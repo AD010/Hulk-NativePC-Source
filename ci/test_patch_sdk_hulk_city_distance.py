@@ -21,7 +21,11 @@ class TestCityDistance(unittest.TestCase):
         self.assertIn('ApplyLodToRead',result)
         self.assertIn('logged[index].exchange(scale_bits',result)
         self.assertIn('record=hulk::city::kLodRecords[index]',result)
-        self.assertIn('file_handle_->Read(hulk::city::kLevelsOffset',result)
+        self.assertEqual(result.count('hulk::city::ReadOriginalRecord(returned,byte_offset,'),3)
+        self.assertIn('return file_handle_->Read(offset,bytes,size,read);',result)
+        self.assertIn('hulk::city::kLevelsOffset,original,read_original',result)
+        self.assertIn('hulk::city::kSkyOffset,original,read_original',result)
+        self.assertIn('record.offset,std::span<uint8_t>(original.data(),record.size),read_original',result)
     def test_reject_unpatched_or_partial(self):
         with self.assertRaises(ValueError):
             patch(INCLUDES+"\n"+OLD_READ)
