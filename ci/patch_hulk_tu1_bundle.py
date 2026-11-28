@@ -18,7 +18,14 @@ def plan(sources):
         matches=[name for name,source in result.items() if target.search(source)]
         if len(matches)!=1:raise ValueError(f'{fix.MARKER}: expected exactly one function file')
         name=matches[0]
+        # A stale marker in another generated translation unit must never
+        # be silently accepted as another valid copy of this regional fix.
+        marked=[n for n,source in result.items() if fix.MARKER in source]
+        if any(n!=name for n in marked):
+            raise ValueError(f'{fix.MARKER}: marker outside its verified owner file')
         result[name]=fix.patch(result[name])
+        if result[name].count(fix.MARKER)!=1:
+            raise ValueError(f'{fix.MARKER}: expected exactly one verified fix marker')
     return result
 
 def main():
