@@ -439,6 +439,24 @@ int main() {
            "Native Documents save path could not be switched back");
     Expect(live_calls==0,"A mounted save root was changed during gameplay");
   }
+  {
+    const auto* fps=hulk::options::FindPcMenuRow("hulk_guest_swap_fps_cap");
+    Expect(fps && hulk::eor::ui::PcStorageNextValue(*fps,"144",true)=="165" &&
+           hulk::eor::ui::PcStorageNextValue(*fps,"165",true)=="240" &&
+           hulk::eor::ui::PcStorageNextValue(*fps,"240",true)=="0",
+           "High refresh FPS presets do not cycle correctly");
+    unsigned calls=0;
+    const auto apply_fps=[&](std::string_view key,std::string_view value){
+      ++calls;return key=="hulk_guest_swap_fps_cap"&&(value=="165"||value=="240");
+    };
+    Expect(hulk::options::CommitOriginalPcMenuValue(fps->key,"165",apply_fps).live_applied &&
+           hulk::options::CommitOriginalPcMenuValue(fps->key,"240",apply_fps).live_applied &&
+           calls==2,"High refresh FPS settings failed");
+    Expect(!hulk::options::CommitOriginalPcMenuValue(fps->key,"241",apply_fps).persisted &&
+           calls==2,"Invalid FPS above SDK cap was accepted");
+    Expect(Read(config).find("hulk_guest_swap_fps_cap = 240")!=std::string::npos,
+           "High refresh FPS preference not persisted");
+  }
   hulk::options::PcMenuPageSession page;
   unsigned bind_rows=0;
   for(const auto& row:hulk::options::kPcMenuRows)
