@@ -3696,12 +3696,15 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   AutomaticArchivePaths archives;
   std::filesystem::path root,candidate;
   std::function<bool(std::function<void()>)> post;
-  bool queued=false,draining=false,pending=false; // guarded by g_mutex
+  bool queued=false,draining=false,pending=false,retired=false; // guarded by g_mutex
+
+  void RetireLocked() noexcept {retired=true;pending=false;}
 
   void NotifyLocked() noexcept {
     // Coalesce source frames arriving during GPU execution. A window
     // callback nested by the driver must never run a second Present on
     // the same exclusive context or mutate its live target owner.
+    if(retired)return;
     if(draining){pending=true;return;}
     if(queued)return;
     try {
@@ -3725,7 +3728,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     try {
       std::lock_guard lock(g_mutex);
       draining=false;
-      if(std::exchange(pending,false))NotifyLocked();
+      if(std::exchange(pending,false) && !retired)NotifyLocked();
     } catch (...) {}
   }
   void Drain() noexcept {
@@ -3738,6 +3741,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     try {
       std::lock_guard lock(g_mutex);
       queued=false;
+      if(retired)return;
       if(draining){pending=true;return;}
       draining=true;
       guard.active=true;
@@ -3833,6 +3837,17 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       std::vector<std::shared_ptr<const model::UploadedOriginalModel>> models;
       staged=true;
       auto draws=owner->Prepare(*frame,models);
+      bool cancelled=false;
+      {
+        std::lock_guard lock(g_mutex);
+        cancelled=retired;
+      }
+      // A nested window close can retire the session during preparation.
+      // Release unsubmitted staging outside the capture lock.
+      if(cancelled) {
+        owner->backend->DiscardUnsubmittedOriginalFontDraws(frame->sequence);
+        return;
+      }
       std::vector<std::shared_ptr<const void>> retained(models.begin(),models.end());
       const auto result=owner->native_executor->Submit(
           owner->contract.output,draws,*frame,std::move(retained));
@@ -3859,6 +3874,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   bool presented_=false;
   std::string last_rejection_;
 };
+// Weak ownership survives deregistration until the last executing Drain
+// exits. Do not create a competing swapchain while that callback is alive.
+std::weak_ptr<ExclusiveEorSession> g_exclusive_session;
 #endif
 std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwnerCatalogForFrame(
     native_x_renderer::Device& host,std::shared_ptr<const Frame> source) {
@@ -4442,7 +4460,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     std::filesystem::path root,candidate;
     {
       std::lock_guard lock(g_mutex);
-      if(g_notify_exclusive_frame || !g_original_shader_capture_index ||
+      if(g_notify_exclusive_frame || !g_exclusive_session.expired() || !g_original_shader_capture_index ||
          !g_original_effect_capture_catalog)return false;
       pack=g_offline_shader_pack;
       root=g_original_game_asset_root;
@@ -4460,8 +4478,9 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
           session->host->Device(),*pack,*paths,root,candidate);
     session->post=std::move(post);
     std::lock_guard lock(g_mutex);
-    if(g_notify_exclusive_frame)return false;
+    if(g_notify_exclusive_frame || !g_exclusive_session.expired())return false;
     g_notify_exclusive_frame=[session] {session->NotifyLocked();};
+    g_exclusive_session=session;
     return true;
   } catch (...) {return false;}
 }
@@ -4471,6 +4490,7 @@ void StopExclusiveEorFrames() noexcept {
   std::function<void()> retired;
   {
     std::lock_guard lock(g_mutex);
+    if(auto session=g_exclusive_session.lock())session->RetireLocked();
     retired.swap(g_notify_exclusive_frame);
   }
 }
