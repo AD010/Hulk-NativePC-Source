@@ -435,12 +435,19 @@ void FrameCapture::Record(RawDraw call) {
   if(!kind)throw std::invalid_argument("Unknown original XDK Draw kind");
   const RawCommand command{*kind,call.function,call.lr,
                            call.gpr,static_cast<uint32_t>(calls_.size())};
-  calls_.push_back(std::move(call));
   try {
-    commands_.push_back(command);
-  } catch (...) {
-    calls_.pop_back(); // never manufacture an unmatched Draw
-    throw;
+    calls_.push_back(std::move(call));
+    try {
+      commands_.push_back(command);
+    } catch (...) {
+      calls_.pop_back(); // never manufacture an unmatched Draw
+      throw;
+    }
+  } catch(const std::bad_alloc&) {
+    // Optional host snapshots must not crash the original game on
+    // memory pressure. A lost Draw disqualifies this entire source epoch.
+    ++dropped_;
+    ++dropped_commands_;
   }
 }
 void FrameCapture::RecordCommand(const RawCommand& command) {
@@ -453,7 +460,8 @@ void FrameCapture::RecordCommand(const RawCommand& command) {
     ++dropped_commands_;
     return;
   }
-  commands_.push_back(command);
+  try {commands_.push_back(command);}
+  catch(const std::bad_alloc&) {++dropped_commands_;}
 }
 bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
   if(!frame.sequence || frame.dropped || frame.dropped_commands ||
@@ -496,10 +504,7 @@ bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
                shader->original_shader_method_guest,
                shader->original_shader_vtable_guest) ||
            !shader->nesting_depth ||
-           shader->nesting_depth>16 ||
-           !ProvenUsaEorShaderMethodVtablePair(
-               shader->original_shader_method_guest,
-               shader->original_shader_vtable_guest))
+           shader->nesting_depth>16)
           return false;
       }
       // Agreement between two observer copies is not XDK provenance.
