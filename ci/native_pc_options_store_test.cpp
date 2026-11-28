@@ -437,10 +437,10 @@ int main() try {
       Expect(row && hulk::eor::ui::PcStorageRowOption(*row,hulk::eor::ui::PcSettingsSection::Graphics),
              "Missing city distance row in original graphics page");
       Expect(hulk::options::IsPcMenuChoice(*row,item.second),"City preset not selectable");
-      unsigned live_calls=0;
+      unsigned lod_live_calls=0;
       const auto result=hulk::options::CommitOriginalPcMenuValue(item.first,item.second,
-          [&](std::string_view,std::string_view){++live_calls;return true;});
-      Expect(result.persisted && result.RestartRequired() && !live_calls,
+          [&](std::string_view,std::string_view){++lod_live_calls;return true;});
+      Expect(result.persisted && result.RestartRequired() && !lod_live_calls,
              "Archive-only setting must persist without claiming live application");
       Expect(Read(config).find(std::string(item.first)+" = "+std::string(item.second))!=std::string::npos,
              "City preset missing from existing configuration");
@@ -453,17 +453,17 @@ int main() try {
     const auto* row=hulk::options::FindPcMenuRow("hulk_native_pc_saves");
     Expect(row && hulk::eor::ui::PcStorageRowOption(*row,hulk::eor::ui::PcSettingsSection::Graphics),
            "Native Documents save path missing from original menu");
-    unsigned live_calls=0;
-    auto apply_save=[&](std::string_view,std::string_view){++live_calls;return true;};
+    unsigned save_live_calls=0;
+    auto apply_save=[&](std::string_view,std::string_view){++save_live_calls;return true;};
     Expect(hulk::options::CommitOriginalPcMenuValue(row->key,"true",apply_save).RestartRequired(),
            "Changing save roots must be deferred until restart");
-    Expect(live_calls==0 && Read(config).find("hulk_native_pc_saves = true")!=std::string::npos,
+    Expect(save_live_calls==0 && Read(config).find("hulk_native_pc_saves = true")!=std::string::npos,
            "Native save setting was not safely persisted");
     Expect(!hulk::options::CommitOriginalPcMenuValue(row->key,"invalid",apply_save).persisted,
            "Invalid native save root preference accepted");
     Expect(hulk::options::CommitOriginalPcMenuValue(row->key,"false",apply_save).RestartRequired(),
            "Native Documents save path could not be switched back");
-    Expect(live_calls==0,"A mounted save root was changed during gameplay");
+    Expect(save_live_calls==0,"A mounted save root was changed during gameplay");
   }
   {
     const auto* fps=hulk::options::FindPcMenuRow("hulk_guest_swap_fps_cap");

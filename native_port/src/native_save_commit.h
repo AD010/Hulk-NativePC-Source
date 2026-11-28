@@ -25,7 +25,8 @@
 namespace hulk::save {
 inline FILE* OpenCommitFile(const std::filesystem::path& path, bool write) {
 #ifdef _WIN32
-  return _wfopen(path.c_str(), write ? L"wb" : L"r+b");
+  FILE* file = nullptr;
+  return _wfopen_s(&file, path.c_str(), write ? L"wb" : L"r+b") == 0 ? file : nullptr;
 #else
   return std::fopen(path.c_str(), write ? "wb" : "r+b");
 #endif
