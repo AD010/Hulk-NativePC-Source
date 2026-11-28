@@ -82,6 +82,27 @@ class IncredibleHulkApp : public rex::ReXApp {
       }
     }
 #endif
+#ifdef _WIN32
+    // The native Documents namespace is an explicit player preference.
+    // Failure to resolve it must not silently launch with a different
+    // compatibility profile and make the existing progress look lost.
+    if (rex::cvar::Query<bool>("hulk_native_pc_saves")) {
+      try {
+        const auto folder=hulk::save::WindowsSaveFolder();
+        if (!folder || folder->empty())
+          throw std::runtime_error("Windows Documents folder unavailable");
+        const auto root=*folder/"NativePC"/"SavedGames";
+        std::error_code ec;
+        std::filesystem::create_directories(root,ec);
+        if (ec || !std::filesystem::is_directory(root,ec) || ec)
+          throw std::runtime_error("Native Documents save directory unavailable");
+      } catch(const std::exception& error) {
+        REXLOG_ERROR("[HULK/SAVE-ROOT] startup refused; native save location unavailable: {}",error.what());
+        app_context().RequestDeferredQuit();
+        return std::nullopt;
+      }
+    }
+#endif
     // Use the actual resolved config path, not a guessed executable folder.
     native_pc_config_ = paths.config_path;
     hulk::options::SetLiveConfigPath(native_pc_config_);
