@@ -18,6 +18,18 @@ class Bundle(unittest.TestCase):
         original=fixtures();original['c']=original['c'].replace('f28.f64 =','f27.f64 =');before=dict(original)
         with self.assertRaises(ValueError):plan(original)
         self.assertEqual(original,before)
+    def test_stray_markers_rejected(self):
+        for fix in FIXES:
+            original=fixtures()
+            original['stale']='// '+fix.MARKER
+            before=dict(original)
+            with self.assertRaises(ValueError):plan(original)
+            self.assertEqual(original,before)
+        original=plan(fixtures())
+        original['stale']='// '+FIXES[-1].MARKER
+        before=dict(original)
+        with self.assertRaises(ValueError):plan(original)
+        self.assertEqual(original,before)
     def test_combined_translation_unit(self):
         original=fixtures();combined={'all':'\n'.join(original.values())}
         updated=plan(combined);self.assertEqual(plan(updated),updated)
