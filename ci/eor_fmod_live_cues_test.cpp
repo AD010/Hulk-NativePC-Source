@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_fmod_live_cues.h"
+#include "../native_port/src/eor_native_audio_xaudio2.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -122,6 +123,31 @@ int main(int argc,char** argv){
     assert(polyphonic.Size()==257&&attempts==257);
     polyphonic.Reconcile({},start_cue,stop_cue);
     assert(polyphonic.Size()==0&&retired==129);
+  }
+  // The host mixer has a lower capacity than the source cue registry.
+  // Temporary backpressure is not a permanent failed-start tombstone.
+  {
+    LiveCueRegistry pressure;
+    std::array<LiveFmodEvent,1> snapshot{e};
+    snapshot[0].cues.clear();
+    for(uint32_t i=0;i<65;++i) {
+      auto c=cue;c.instance_owner+=i;c.channel+=i;snapshot[0].cues.push_back(c);
+    }
+    size_t playing=0;
+    uint64_t serial=0;
+    const auto admit=[&](const auto&,const auto&){++playing;return ++serial;};
+    const auto end=[&](uint64_t){assert(playing);--playing;};
+    const auto ready=[&](const auto&,const auto&){return playing<kMaxNativeAudioVoices;};
+    pressure.ReconcileReady(snapshot,admit,end,65,ready);
+    assert(playing==64 && serial==64 && pressure.Size()==64);
+    unsigned changed=0;
+    pressure.UpdateActive(snapshot,[&](uint64_t,const auto&,const auto&){++changed;return true;},end);
+    assert(changed==64); // full mixer does not block existing controls
+    snapshot[0].cues.erase(snapshot[0].cues.begin());
+    pressure.ReconcileReady(snapshot,admit,end,65,ready);
+    assert(playing==64 && serial==65 && pressure.Size()==64);
+    pressure.Reconcile({},admit,end);
+    assert(playing==0 && pressure.Size()==0);
   }
   auto mix_cue=cue;
   assert(ResolveLiveShadowGain(mix_cue,.7f)==.7f);
