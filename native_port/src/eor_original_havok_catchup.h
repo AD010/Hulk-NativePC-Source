@@ -55,6 +55,31 @@ struct OuterClock {
   uint32_t owner=0,world=0,simulation=0,scheduler=0;
   float elapsed=0,step=0,accumulator=0,simulation_time=0;
 };
+// Host-owned scheduler debt, independent of PPCContext and SDK globals.
+// A load/reset can reuse addresses. A forward discontinuity larger than
+// the maximum possible committed physics work is not a continuation of
+// this accumulator. Never inject its old backlog into the new scene.
+struct OriginalCatchupDebt {
+  uintptr_t runtime=0;
+  uint32_t owner=0,world=0,simulation=0,scheduler=0,ticks=0;
+  float time=0;
+  uint32_t TicksFor(uintptr_t identity,const OuterClock& clock) const noexcept {
+    if(!identity || runtime!=identity || owner!=clock.owner || world!=clock.world ||
+       simulation!=clock.simulation || scheduler!=clock.scheduler ||
+       !std::isfinite(time) || !std::isfinite(clock.simulation_time) ||
+       clock.simulation_time<time)return 0;
+    // The next source floor callback follows at most five committed
+    // 60 Hz steps. Reserve one step of tolerance for float clock rounding.
+    if(double(clock.simulation_time)-double(time)>
+       double(kOriginalStep)*(kCatchupMaxTotalSteps+1u))return 0;
+    return ticks;
+  }
+  void Commit(uintptr_t identity,const OuterClock& clock,uint32_t next) noexcept {
+    *this={identity,clock.owner,clock.world,clock.simulation,clock.scheduler,
+           next,clock.simulation_time};
+  }
+};
+
 template<class Read>
 std::optional<OuterClock> CaptureOuterClock(uint32_t owner,Read&& read) noexcept {
   auto pin=[&](uint32_t address,size_t size,uint64_t expected){
