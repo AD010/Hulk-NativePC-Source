@@ -30,6 +30,19 @@ int main(int argc,char** argv) {
     catch(const std::invalid_argument&){rejected=true;}
     if(!rejected)std::abort();
   }
+  // Exercise create-only publication even on public CI without private saves.
+  {
+    const auto path=std::filesystem::temp_directory_path() /
+        ("hulk-recovery-test-"+std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    if(!hulk::save::CommitMetadata(path,"old",3,false))std::abort();
+    if(hulk::save::CommitMetadata(path,"new",3,false))std::abort();
+    std::ifstream input(path,std::ios::binary);
+    const std::string actual((std::istreambuf_iterator<char>(input)),{});
+    if(actual!="old")std::abort();
+    input.close();
+    std::filesystem::remove(path);
+  }
   // Optional private owner samples, never required or published by CI.
   if(argc==3) {
     for(int i=1;i<=2;++i) {
@@ -46,6 +59,22 @@ int main(int argc,char** argv) {
       if(!input.read(reinterpret_cast<char*>(source.data()),static_cast<std::streamsize>(length)))std::abort();
       const auto native=EncodeNativeProgress(DecodeKnownTables(source,kind));
       if(EncodeKnownTables(DecodeNativeProgress(native))!=source)std::abort();
+      const auto dir=std::filesystem::temp_directory_path() /
+          ("hulk-recovery-sample-"+std::to_string(
+              std::chrono::steady_clock::now().time_since_epoch().count()));
+      const auto mirror=dir/"progress.hpr", recovered=dir/"recovered.sav";
+      if(!StoreNativeProgress(mirror,DecodeKnownTables(source,kind)))std::abort();
+      const auto other=kind==Kind::XboxBigEndian?Kind::RetailPcLittleEndian:Kind::XboxBigEndian;
+      if(RestoreMissingOriginalProgress(mirror,recovered,other)!=NativeRestoreResult::Unsupported ||
+         std::filesystem::exists(recovered))std::abort();
+      if(RestoreMissingOriginalProgress(mirror,recovered,kind)!=NativeRestoreResult::Restored ||
+         RestoreMissingOriginalProgress(mirror,recovered,kind)!=NativeRestoreResult::Existing)std::abort();
+      std::ifstream restored(recovered,std::ios::binary);
+      std::vector<std::byte> roundtrip(source.size());
+      if(!restored.read(reinterpret_cast<char*>(roundtrip.data()),static_cast<std::streamsize>(roundtrip.size())) ||
+         restored.peek()!=std::char_traits<char>::eof() || roundtrip!=source)std::abort();
+      restored.close();
+      std::filesystem::remove_all(dir);
       for(size_t j=0;j<native.size();j+=97){
         auto bad=native;bad[j]^=std::byte{1};
         bool rejected=false;
