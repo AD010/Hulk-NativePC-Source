@@ -1072,15 +1072,10 @@ void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
   // Called from the original floor routine. All other callers must leave
   // even the TLS debt untouched. The scheduler owns r31 at this BL.
   if(static_cast<uint32_t>(ctx.lr)!=havok::kOriginalSchedulerFloorReturn)return;
-  struct Debt {
-    uint8_t* base=nullptr;
-    uint32_t owner=0,world=0,simulation=0,scheduler=0,ticks=0;
-    float time=0;
-  };
   // The original scheduler has finished its pre-step callbacks and read
   // elapsed/step. It has not loaded owner+24 or woken any Havok worker.
   // Inject only into that accumulator at this exact source call boundary.
-  static thread_local Debt debt;
+  static thread_local havok::OriginalCatchupDebt debt;
   if(!base || !REXCVAR_GET(hulk_original_havok_catchup)) {debt={};return;}
   try {
     const auto clock=havok::CaptureOuterClock(ctx.r31.u32,
@@ -1090,11 +1085,9 @@ void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
     if(!clock || !havok::MatchesOriginalSchedulerFloorInput(
         static_cast<uint32_t>(ctx.lr),ctx.f1.f64,clock->elapsed,clock->step))
       {debt={};return;}
-    if(debt.base!=base || debt.owner!=clock->owner || debt.world!=clock->world ||
-       debt.simulation!=clock->simulation || debt.scheduler!=clock->scheduler ||
-       clock->simulation_time<debt.time)debt={};
+    const auto runtime=reinterpret_cast<uintptr_t>(base);
     const auto plan=havok::PlanOriginalCatchup(clock->elapsed,clock->step,
-                                              clock->accumulator,debt.ticks);
+        clock->accumulator,debt.TicksFor(runtime,*clock));
     if(!plan) {debt={};return;}
     if(plan->extra) {
       // Verified writable aligned 4-byte guest accumulator. Never change
@@ -1124,8 +1117,7 @@ void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
       if(std::memcmp(dst,previous.data(),4)!=0) {debt={};return;}
       std::memcpy(dst,next.data(),4);
     }
-    debt={base,clock->owner,clock->world,clock->simulation,clock->scheduler,
-          plan->debt,clock->simulation_time};
+    debt.Commit(runtime,*clock,plan->debt);
   } catch (...) {debt={};}
 #else
   (void)ctx;(void)base;
