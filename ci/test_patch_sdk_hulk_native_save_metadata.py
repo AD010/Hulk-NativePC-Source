@@ -64,8 +64,9 @@ class NativeMetadata(unittest.TestCase):
         self.assertIn('FlushCommitFile(file)',source)
         self.assertIn(FLUSH_CLOSE_NEW,source)
         close=source[source.index(FLUSH_CLOSE_NEW):][:len(FLUSH_CLOSE_NEW)]
-        self.assertLess(close.index('package = DetachPackage(it);'),close.index('delete package;'))
-        self.assertLess(close.index('delete package;'),close.index('(void)HulkFlushHostProgress'))
+        self.assertLess(close.index('package = DetachPackage(it);'),close.index('(void)HulkFlushHostProgress'))
+        self.assertLess(close.index('(void)HulkFlushHostProgress'),close.index('delete package;'))
+        self.assertIn('\n  }\n  delete package;',close)
         self.assertIn('MirrorOriginalProgress(',source)
         self.assertIn('root / "Headers" / "HULK.SAV.hpr"',source)
         self.assertLess(source.index('if (!flushed || !closed)'),source.index('MirrorOriginalProgress('))
