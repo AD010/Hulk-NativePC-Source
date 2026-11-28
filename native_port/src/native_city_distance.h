@@ -36,6 +36,24 @@ inline bool Intersects(std::size_t offset,std::size_t bytes,
   return bytes && offset<=field+3u &&
       (offset>=field || bytes>field-offset);
 }
+// Use the actual original bytes of a complete record already returned
+// by the host read. A split read still requires the full source witness;
+// never cache unverified or previously patched resource bytes.
+template<class Read>
+inline std::span<const uint8_t> ReadOriginalRecord(
+    std::span<const uint8_t> returned,std::size_t read_offset,
+    std::size_t record_offset,std::span<uint8_t> scratch,Read&& read) {
+  if(scratch.empty())return {};
+  if(record_offset>=read_offset) {
+    const auto relative=record_offset-read_offset;
+    if(relative<=returned.size() && scratch.size()<=returned.size()-relative)
+      return returned.subspan(relative,scratch.size());
+  }
+  std::size_t count=0;
+  if(!read(record_offset,scratch.data(),scratch.size(),&count) ||
+     count!=scratch.size())return {};
+  return scratch;
+}
 inline bool IsTargetRead(std::size_t offset,std::size_t bytes) noexcept {
   return Intersects(offset,bytes,kLevelsOffset+kFarPlaneInLevels) ||
          Intersects(offset,bytes,kLevelsOffset+kZoneBufferInLevels);
