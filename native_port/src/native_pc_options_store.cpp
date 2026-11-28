@@ -167,6 +167,18 @@ bool SaveSettings(const std::filesystem::path& config_file,
   std::string line, edited;
   while (std::getline(lines, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
+    // The shipped SDK registry TOML is flat, with bare keys and one-line
+    // values. Never append a root setting inside a user-added table,
+    // rewrite a quoted duplicate key, or edit a multiline value as code.
+    std::string_view syntax=line;
+    if(syntax.starts_with("\xEF\xBB\xBF"))syntax.remove_prefix(3);
+    const auto first=syntax.find_first_not_of(" \t");
+    if(first!=std::string_view::npos && syntax[first]!='#') {
+      syntax.remove_prefix(first);
+      if(syntax.front()=='[' || syntax.front()=='"' || syntax.front()=='\'' ||
+         syntax.find("\"\"\"")!=std::string_view::npos ||
+         syntax.find("'''")!=std::string_view::npos)return false;
+    }
     bool replaced = false;
     for (size_t j = 0; j < updates.size(); ++j) {
       const auto& [key, value] = updates[j];
