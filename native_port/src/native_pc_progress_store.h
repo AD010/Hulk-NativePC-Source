@@ -102,4 +102,29 @@ inline NativeMirrorResult MirrorOriginalProgress(const std::filesystem::path& so
     return StoreNativeProgress(target,data)?NativeMirrorResult::Stored:NativeMirrorResult::IoFailure;
   } catch(...) {return NativeMirrorResult::IoFailure;}
 }
+// Explicit recovery only. A native mirror is never a reason to replace
+// newer progress or silently resurrect a slot deleted by the player.
+enum class NativeRestoreResult { Existing, Restored, Unsupported, IoFailure };
+inline NativeRestoreResult RestoreMissingOriginalProgress(
+    const std::filesystem::path& mirror,const std::filesystem::path& target,
+    Kind expected) noexcept {
+  try {
+    namespace fs=std::filesystem;
+    if(mirror.extension()!=".hpr"||mirror==target||target.empty())
+      return NativeRestoreResult::IoFailure;
+    std::error_code ec;
+    const auto existing=fs::symlink_status(target,ec);
+    if(ec && ec!=std::errc::no_such_file_or_directory)return NativeRestoreResult::IoFailure;
+    if(fs::exists(existing))return NativeRestoreResult::Existing;
+    ec.clear();
+    if(!fs::is_regular_file(fs::symlink_status(mirror,ec))||ec)
+      return NativeRestoreResult::IoFailure;
+    const auto data=LoadNativeProgress(mirror);
+    if(data.kind!=expected)return NativeRestoreResult::Unsupported;
+    const auto bytes=EncodeKnownTables(data);
+    return hulk::save::CommitMetadata(target,bytes.data(),bytes.size(),false)
+        ?NativeRestoreResult::Restored:NativeRestoreResult::IoFailure;
+  } catch(const std::invalid_argument&) {return NativeRestoreResult::Unsupported;}
+  catch(...) {return NativeRestoreResult::IoFailure;}
+}
 }
