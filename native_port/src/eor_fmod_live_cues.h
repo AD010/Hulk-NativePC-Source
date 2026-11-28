@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_fmod_live_binding.h"
+#include <algorithm>
 #include <map>
 #include <tuple>
 #include <utility>
@@ -74,6 +75,8 @@ inline LiveCueKey KeyForLiveCue(const LiveFmodEvent& event,const LiveFmodCue& cu
 // until their observed instance changes; never restart on every update.
 class LiveCueRegistry {
  public:
+  static constexpr size_t kMaxLiveVoices=128u;
+  static constexpr size_t kMaxTrackedCues=4096u;
   template<class Start,class Stop,class Ready>
   void ReconcileReady(std::span<const LiveFmodEvent> active,Start&& start,Stop&& stop,
                       size_t budget,Ready&& ready) {
@@ -102,10 +105,14 @@ class LiveCueRegistry {
       if(it->second)stop(it->second);
       it=voices_.erase(it);
     }
+    // Finished/failed voices remain tombstones until the source ends,
+    // but must not consume the native voice budget of a later event.
+    size_t live=static_cast<size_t>(std::count_if(voices_.begin(),voices_.end(),
+        [](const auto& entry){return entry.second!=0;}));
     for(const auto& event:active){
       // Partial snapshots may contain individually validated cues.
       for(const auto& cue:event.cues){
-        if(!budget||voices_.size()>=128)return;
+        if(!budget||live>=kMaxLiveVoices||voices_.size()>=kMaxTrackedCues)return;
         if(!cue.instance_owner||!cue.channel)continue;
         auto key=KeyForLiveCue(event,cue);
         // Existing voices (including failed-start tombstones) are not
@@ -115,6 +122,7 @@ class LiveCueRegistry {
         auto [it,inserted]=voices_.try_emplace(std::move(key),0);
         if(!inserted)continue;
         --budget;it->second=start(event,cue);
+        if(it->second)++live;
       }
     }
   }
