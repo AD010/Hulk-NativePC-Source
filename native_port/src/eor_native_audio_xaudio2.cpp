@@ -410,7 +410,7 @@ bool NativeXAudio2Mixer::PlayPcm16(Bus bus,std::span<const int16_t> samples,
   Update();
   // Bound simultaneous live voices and copy only the source PCM retained by
   // its XAudio2 voice. Caller may release decoded FMOD bank memory at once.
-  if(state_->voices.size()>=64u || state_->last_voice_id==UINT64_MAX)return false;
+  if(state_->voices.size()>=kMaxNativeAudioVoices || state_->last_voice_id==UINT64_MAX)return false;
   // One bounded original PCM sample can be long-form dialogue or music.
   // Cap TOTAL live voice memory as well; dozens of large simultaneous
   // events must not exhaust RAM or make the game's 3D world stutter.
@@ -424,7 +424,7 @@ bool NativeXAudio2Mixer::PlayPcm16(Bus bus,std::span<const int16_t> samples,
   try {
     // No allocation may fail after playback has started. Keep source
     // sample ownership and the voice registry ready before touching XAudio2.
-    if(state_->voices.capacity()<64u)state_->voices.reserve(64u);
+    if(state_->voices.capacity()<kMaxNativeAudioVoices)state_->voices.reserve(kMaxNativeAudioVoices);
     voice=std::make_unique<State::Voice>();
     voice->bus=bus_id;
     voice->channels=channels;
