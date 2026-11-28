@@ -29,6 +29,10 @@ with tempfile.TemporaryDirectory() as temp:
     assert 'HULK/GUEST-FPS-CAP' in content
     assert 'std::this_thread::sleep_until(next_submit)' in content
     assert 'std::clamp(rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap"), 0, 240)' in content
+    assert 'next_submit += interval;' in content
+    assert 'if (next_submit <= submitted) next_submit = submitted + interval;' in content
+    assert 'next_submit = Clock::now() + interval;' not in content
+    assert content.index('lock(probe_mutex);') < content.index('const auto now = Clock::now();',content.index('lock(probe_mutex);'))
     assert '#include <thread>' in content
     assert 'REXKRNL_INFO("[HULK/FPS] VdSwap rate=' in content
     assert content.count("HULK_FRAME_PROBE_V1") >= 1
@@ -54,11 +58,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         module.patch_sdk(root)
     except ValueError:
-        assert 'next_submit += interval;' in content
-    assert 'if (next_submit <= submitted) next_submit = submitted + interval;' in content
-    assert 'next_submit = Clock::now() + interval;' not in content
-    assert content.index('lock(probe_mutex);') < content.index('const auto now = Clock::now();',content.index('lock(probe_mutex);'))
-    assert "HULK_FRAME_PROBE_V1" not in source.read_text()
+        assert "HULK_FRAME_PROBE_V1" not in source.read_text()
     else:
         raise AssertionError("Unknown SDK version was not rejected")
 print("Hulk VdSwap probe patch tests passed")
