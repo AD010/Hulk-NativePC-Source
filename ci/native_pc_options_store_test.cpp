@@ -517,6 +517,18 @@ int main() {
   Expect(!Save(config, "vsync", "true"), "Duplicate TOML keys must be refused");
   Expect(Read(config) == "vsync = true\nvsync = false\n",
          "Duplicate keys modified unexpectedly");
+  // The live CVar registry uses a flat TOML document. A missing key
+  // must never be silently inserted inside a nested table or string.
+  for(const std::string unsupported:{
+      "game_data_root = \"\"\n[graphics]\nvsync = true\n",
+      "[graphics]\nwindow_width = 1280\n",
+      "\"vsync\" = true\n",
+      "description = \"\"\"\nvsync = true\n\"\"\"\n",
+      "description = '''\nvsync = true\n'''\n"}) {
+    Write(config,unsupported);
+    Expect(!Save(config,"vsync","false") && Read(config)==unsupported,
+           "Unsupported TOML scope modified by menu");
+  }
   Write(config, "game_data_root = \"\"\n");
   Expect(Save(config, "vsync", "true"),
          "Missing but known setting should be appended once");
