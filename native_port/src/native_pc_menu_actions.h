@@ -26,11 +26,14 @@ inline bool IsLivePcMenuOption(std::string_view key) noexcept {
 template<class Persist,class Apply>
 PcMenuCommitResult CommitPcMenuValue(std::string_view key,std::string_view value,
                                     Persist&& persist,Apply&& apply) {
-  if(!persist(key,value))return {};
-  // Persist first. A failed live host change leaves a restart-required
-  // setting, never claims the live engine has accepted it.
-  const bool applied=IsLivePcMenuOption(key) && apply(key,value);
-  return {true,applied};
+  try {if(!persist(key,value))return {};}
+  catch(...) {return {};}
+  // A persisted value remains restart-required if the host setter fails
+  // or throws. Do not unwind into the original StorageOption VM event
+  // after a native option has already been committed to disk.
+  if(!IsLivePcMenuOption(key))return {true,false};
+  try {return {true,apply(key,value)};}
+  catch(...) {return {true,false};}
 }
 template<class Apply>
 PcMenuCommitResult CommitLivePcMenuValue(std::string_view key,std::string_view value,Apply&& apply) {
