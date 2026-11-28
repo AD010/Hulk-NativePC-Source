@@ -97,7 +97,8 @@ bool Allowed(std::string_view key, std::string_view value) {
     return value == "-1" || value == "0" || value == "1";
   if (key == "hulk_guest_swap_fps_cap")
     return value == "0" || value == "30" || value == "60" ||
-           value == "90" || value == "120" || value == "144";
+           value == "90" || value == "120" || value == "144" ||
+           value == "165" || value == "240";
   if (key == "native_x_renderer_resolution_scale")
     return value == "0.0" || value == "1.0" || value == "2.0";
   if (key == "native_x_renderer_scaling")
