@@ -90,6 +90,30 @@ int main(){
     }
     check(debt==0);
   }
+  OriginalCatchupDebt debt;
+  OuterClock clock{1,2,3,4,kOriginalStep,kOriginalStep,0,0};
+  check(debt.TicksFor(10,clock)==0);
+  debt.Commit(10,clock,9);
+  for(unsigned n=0;n<=5;++n){
+    auto next=clock;next.simulation_time+=float(n)*kOriginalStep;
+    check(debt.TicksFor(10,next)==9);
+  }
+  auto next=clock;next.simulation_time=1;
+  check(debt.TicksFor(10,next)==0);
+  next=clock;next.simulation_time=-1;
+  check(debt.TicksFor(10,next)==0);
+  next=clock;next.simulation_time=std::numeric_limits<float>::quiet_NaN();
+  check(debt.TicksFor(10,next)==0);
+  next=clock;++next.world;check(debt.TicksFor(10,next)==0);
+  next=clock;++next.simulation;check(debt.TicksFor(10,next)==0);
+  next=clock;++next.scheduler;check(debt.TicksFor(10,next)==0);
+  next=clock;++next.owner;check(debt.TicksFor(10,next)==0);
+  check(debt.TicksFor(11,clock)==0);
+  for(unsigned i=0;i<24000;++i){
+    clock.simulation_time+=i%4==0?kOriginalStep:0.f;
+    check(debt.TicksFor(10,clock)==9);debt.Commit(10,clock,9);
+  }
+  debt={};check(debt.TicksFor(10,clock)==0);
   check(!PlanOriginalCatchup(0,kOriginalStep,0,1));
   check(!PlanOriginalCatchup(1,kOriginalStep,0,0));
   check(!PlanOriginalCatchup(0.1f,1.0f/30,0,0));
