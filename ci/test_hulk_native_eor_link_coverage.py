@@ -20,6 +20,19 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_retired_exclusive_renderer_never_admits_another_frame(self):
+        source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        session=source.split("class ExclusiveEorSession",1)[1].split("g_exclusive_session;",1)[0]
+        self.assertIn("void RetireLocked() noexcept {retired=true;pending=false;}",session)
+        self.assertIn("if(std::exchange(pending,false) && !retired)NotifyLocked();",session)
+        drain=session.split("void Drain() noexcept",1)[1]
+        self.assertLess(drain.index("if(retired)return;"),drain.index("ClaimLatestIndependentIfSequence("))
+        self.assertLess(drain.index("if(cancelled)"),drain.index("native_executor->Submit("))
+        start=source.split("bool StartExclusiveEorFrames(",1)[1].split("void StopExclusiveEorFrames()",1)[0]
+        self.assertEqual(start.count("!g_exclusive_session.expired()"),2)
+        stop=source.split("void StopExclusiveEorFrames()",1)[1].split("#endif",1)[0]
+        self.assertLess(stop.index("session->RetireLocked()"),stop.index("retired.swap(g_notify_exclusive_frame)"))
+
     def test_every_eor_native_implementation_linked(self):
         cmake = TARGET.read_text(encoding="utf-8")
         sources = sorted((ROOT / "native_port" / "src").glob("eor_*.cpp"))
