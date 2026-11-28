@@ -811,7 +811,13 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
         },
         [&](uint64_t id){(void)g_native_fmod_mixer->StopVoice(id);},
         audio::FmodCaptureSchedule::ShadowStartBudget(),
-        source_ready);
+        [&](const audio::LiveFmodEvent& event,const audio::LiveFmodCue& cue) {
+          // Capacity pressure is not a failed decoder/FEV route. Recheck
+          // after reconciliation stops ended voices and before every new
+          // admission, but never gate updates of already playing voices.
+          return g_native_fmod_mixer->ActiveVoices()<audio::kMaxNativeAudioVoices &&
+                 source_ready(event,cue);
+        });
       g_native_fmod_shadow_voices.UpdateActiveReady(*active,
         [&](uint64_t id,const audio::LiveFmodEvent& event,const audio::LiveFmodCue& cue){
           const auto project=g_native_fmod_catalog->projects.find(event.project);
