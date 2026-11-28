@@ -89,6 +89,28 @@ class NativeMetadata(unittest.TestCase):
             self.assertIn(new,result)
             with self.assertRaises(ValueError):patch_open_identity(source.replace(old,'missing'))
             with self.assertRaises(ValueError):patch_open_identity(result.replace(new,old))
+    def test_sdk_content_type_is_scoped_endian_enum(self):
+        # The pinned SDK stores content_type in be<XContentType>, not u32.
+        # Its only conversion is to the scoped enum. Direct uint32_t(wrapper)
+        # is ill-formed on MSVC/GCC/Clang. Check every generated adapter.
+        from patch_sdk_hulk_native_save_metadata import (
+            WRITE_NEW, XAM_CREATE_NEW, DELETE_GUARD, FLUSH_CPP_NEW,
+            OPEN_IDENTITY_PAIRS)
+        fragments=(WRITE_NEW,XAM_CREATE_NEW,DELETE_GUARD,FLUSH_CPP_NEW,
+                   *(new for _,new in OPEN_IDENTITY_PAIRS))
+        import re
+        for fragment in fragments:
+            self.assertNotRegex(fragment,r'uint32_t\((?:data|content_data)\.content_type\)')
+        self.assertEqual(sum(len(re.findall(r'uint32_t\((?:data|content_data)\.content_type\.get\(\)\)',f))
+                             for f in fragments),6)
+        if SDK:
+            sdk_types=(SDK/'include/rex/types.h').read_text(encoding='utf-8')
+            self.assertIn('operator T() const { return get(); }',sdk_types)
+            self.assertIn('T get() const',sdk_types)
+            sdk_content=(SDK/'include/rex/system/xcontent.h').read_text(encoding='utf-8')
+            self.assertIn('enum class XContentType : uint32_t',sdk_content)
+            sdk_manager=(SDK/'include/rex/system/xam/content_manager.h').read_text(encoding='utf-8')
+            self.assertIn('be<XContentType> content_type;',sdk_manager)
     def test_native_codec(self):
         compiler=shutil.which('clang++') or shutil.which('g++')
         if not compiler:self.skipTest('No portable C++ compiler')
