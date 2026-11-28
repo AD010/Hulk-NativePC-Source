@@ -68,15 +68,16 @@ int main(int argc,char** argv){
   // Missing live pose must not create a permanent failed-start entry.
   active[0]=e;
   bool source_ready=false;
-  const auto readiness=[&](const auto&,const auto&){return source_ready;};
+  unsigned readiness_checks=0;
+  const auto readiness=[&](const auto&,const auto&){++readiness_checks;return source_ready;};
   const auto before_deferred=starts;
   registry.ReconcileReady(active,start,stop,1,readiness);
   assert(registry.Size()==0&&starts==before_deferred);
   source_ready=true;
   registry.ReconcileReady(active,start,stop,1,readiness);
-  assert(registry.Size()==1&&starts==before_deferred+1);
-  registry.ReconcileReady(active,start,stop,1,readiness);
-  assert(registry.Size()==1&&starts==before_deferred+1);
+  assert(registry.Size()==1&&starts==before_deferred+1&&readiness_checks==2);
+  for(unsigned i=0;i<1000;++i)registry.ReconcileReady(active,start,stop,1,readiness);
+  assert(registry.Size()==1&&starts==before_deferred+1&&readiness_checks==2);
   registry.Reconcile({},start,stop);
   // Keep an already playing voice and its sample position through a
   // transient missing pose. A later complete update uses the same ID.
