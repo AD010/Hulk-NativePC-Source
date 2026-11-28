@@ -1,6 +1,6 @@
 #include "../native_port/src/native_pc_save_format.h"
 #include "../native_port/src/native_pc_save_known_tables.h"
-#include "../native_port/src/native_pc_progress_store.h"
+#include "../native_port/src/native_pc_save_recovery.h"
 #include <cstdlib>
 #include <cassert>
 #include <stdexcept>
@@ -74,6 +74,33 @@ int main(int argc,char** argv) {
       if(!restored.read(reinterpret_cast<char*>(roundtrip.data()),static_cast<std::streamsize>(roundtrip.size())) ||
          restored.peek()!=std::char_traits<char>::eof() || roundtrip!=source)std::abort();
       restored.close();
+      // Windows slot recovery is fully host-owned. Require native metadata
+      // and the original Xbox origin even when the file does not exist.
+      const auto root=dir/"NativePC"/"SavedGames";
+      const auto headers=root/"Headers",slot=root/"HULK.SAV";
+      const auto header=headers/"HULK.SAV.header",slot_mirror=headers/"HULK.SAV.hpr";
+      const auto payload=slot/"HULK.SAV";
+      if(!StoreNativeProgress(slot_mirror,DecodeKnownTables(source,kind)))std::abort();
+      if(RecoverNativeXboxSlot(root)!=NativeRestoreResult::IoFailure ||
+         std::filesystem::exists(payload))std::abort();
+      const auto metadata=hulk::save::EncodeNativeMetadata(u"Hulk");
+      if(!metadata)std::abort();
+      auto broken=*metadata;broken[0]^=1u;
+      if(!hulk::save::CommitMetadata(header,broken.data(),broken.size()) ||
+         RecoverNativeXboxSlot(root)!=NativeRestoreResult::Unsupported ||
+         std::filesystem::exists(payload))std::abort();
+      if(!hulk::save::CommitMetadata(header,metadata->data(),metadata->size()))std::abort();
+      const auto outcome=RecoverNativeXboxSlot(root);
+      if(kind==Kind::XboxBigEndian){
+        if(outcome!=NativeRestoreResult::Restored ||
+           RecoverNativeXboxSlot(root)!=NativeRestoreResult::Existing)std::abort();
+        std::ifstream recovered_slot(payload,std::ios::binary);
+        std::vector<std::byte> restored_bytes(source.size());
+        if(!recovered_slot.read(reinterpret_cast<char*>(restored_bytes.data()),
+                                static_cast<std::streamsize>(restored_bytes.size())) ||
+           recovered_slot.peek()!=std::char_traits<char>::eof() || restored_bytes!=source)std::abort();
+      }else if(outcome!=NativeRestoreResult::Unsupported ||
+                std::filesystem::exists(payload))std::abort();
       std::filesystem::remove_all(dir);
       for(size_t j=0;j<native.size();j+=97){
         auto bad=native;bad[j]^=std::byte{1};
