@@ -32,12 +32,15 @@ READ_NEW = READ + '''  // HULK/CITY-DISTANCE: the original indexed Levels record
     std::string name=entry_->name();
     std::transform(name.begin(),name.end(),name.begin(),
                    [](unsigned char c){return static_cast<char>(std::toupper(c));});
+    const auto returned=buffer.first(*out_bytes_read);
+    const auto read_original=[&](size_t offset,uint8_t* bytes,size_t size,size_t* read) {
+      return file_handle_->Read(offset,bytes,size,read);
+    };
     if(name=="QUICKDAT.ARC" && hulk::city::IsTargetRead(byte_offset,*out_bytes_read)) {
       std::array<uint8_t,hulk::city::kLevelsBytes> original{};
-      size_t read=0;
-      if(file_handle_->Read(hulk::city::kLevelsOffset,original.data(),original.size(),&read) &&
-         read==original.size() &&
-         hulk::city::ApplyToRead(buffer.first(*out_bytes_read),byte_offset,original,far,zone)) {
+      const auto source=hulk::city::ReadOriginalRecord(returned,byte_offset,
+          hulk::city::kLevelsOffset,original,read_original);
+      if(hulk::city::ApplyToRead(returned,byte_offset,source,far,zone)) {
         static std::atomic<bool> logged{false};
         if(!logged.exchange(true,std::memory_order_relaxed))
           REXLOG_INFO("[HULK/CITY-DISTANCE] original USA Levels city far={} zone_buffer={} (runtime only)",far,zone);
@@ -46,10 +49,9 @@ READ_NEW = READ + '''  // HULK/CITY-DISTANCE: the original indexed Levels record
       if(far!=hulk::city::kOriginalFarPlane &&
          hulk::city::IsSkyFogRead(byte_offset,*out_bytes_read)) {
         std::array<uint8_t,hulk::city::kSkyBytes> original{};
-        size_t read=0;
-        if(file_handle_->Read(hulk::city::kSkyOffset,original.data(),original.size(),&read) &&
-           read==original.size() &&
-           hulk::city::ApplySkyFogToRead(buffer.first(*out_bytes_read),byte_offset,original,far)) {
+        const auto source=hulk::city::ReadOriginalRecord(returned,byte_offset,
+            hulk::city::kSkyOffset,original,read_original);
+        if(hulk::city::ApplySkyFogToRead(returned,byte_offset,source,far)) {
           static std::atomic<bool> logged{false};
           if(!logged.exchange(true,std::memory_order_relaxed))
             REXLOG_INFO("[HULK/CITY-DISTANCE] original SkyManager day/night FogFar={} (runtime only)",far);
@@ -61,11 +63,9 @@ READ_NEW = READ + '''  // HULK/CITY-DISTANCE: the original indexed Levels record
         const auto& record=hulk::city::kLodRecords[index];
         if(!hulk::city::Intersects(byte_offset,*out_bytes_read,record.offset+record.field))continue;
         std::array<uint8_t,hulk::city::kMaxLodRecordBytes> original{};
-        size_t read=0;
-        if(file_handle_->Read(record.offset,original.data(),record.size,&read) &&
-           read==record.size &&
-           hulk::city::ApplyLodToRead(buffer.first(*out_bytes_read),byte_offset,
-                std::span<const uint8_t>(original.data(),record.size),record,lod)) {
+        const auto source=hulk::city::ReadOriginalRecord(returned,byte_offset,
+            record.offset,std::span<uint8_t>(original.data(),record.size),read_original);
+        if(hulk::city::ApplyLodToRead(returned,byte_offset,source,record,lod)) {
           // Repeated streaming reads must not flood the game/render threads
           // with identical synchronous log work. Emit on first successful
           // patch of each original record, or on a changed multiplier.
