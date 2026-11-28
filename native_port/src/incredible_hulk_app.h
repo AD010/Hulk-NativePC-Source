@@ -21,8 +21,7 @@
 #include "native_pc_save_path.h"
 #include "native_pc_options_store.h"
 #include "native_pc_save_format.h"
-#include "native_pc_progress_store.h"
-#include "native_save_metadata.h"
+#include "native_pc_save_recovery.h"
 #include "native_gpu_autodiag.h"
 #include "pc_menu.h"
 
@@ -168,29 +167,10 @@ class IncredibleHulkApp : public rex::ReXApp {
       if (restore && restore[0]=='1' && restore[1]=='\0') {
         try {
           if (const auto folder=hulk::save::WindowsSaveFolder()) {
-            const auto root=*folder/"NativePC"/"SavedGames";
-            const auto header=root/"Headers"/"HULK.SAV.header";
-            std::error_code ec;
-            // Only restore into an existing, valid native slot. Never
-            // fabricate metadata or reinterpret a retail PC save as Xbox.
-            if (std::filesystem::is_regular_file(
-                    std::filesystem::symlink_status(header,ec)) && !ec) {
-              const auto size=std::filesystem::file_size(header,ec);
-              if (!ec && size<=hulk::save::kNativeMetadataMaximum && size>=14u) {
-                std::ifstream in(header,std::ios::binary);
-                std::vector<uint8_t> bytes(static_cast<size_t>(size));
-                if (in.read(reinterpret_cast<char*>(bytes.data()),
-                            static_cast<std::streamsize>(bytes.size())) &&
-                    in.peek()==std::char_traits<char>::eof() && !in.bad() &&
-                    hulk::save::DecodeNativeMetadata(bytes.data(),bytes.size())) {
-                  const auto result=hulk::save::format::RestoreMissingOriginalProgress(
-                      root/"Headers"/"HULK.SAV.hpr",root/"HULK.SAV"/"HULK.SAV",
-                      hulk::save::format::Kind::XboxBigEndian);
-                  REXLOG_INFO("[HULK/SAVE-RECOVERY] explicit native recovery result={}",
-                              static_cast<unsigned>(result));
-                }
-              }
-            }
+            const auto result=hulk::save::format::RecoverNativeXboxSlot(
+                *folder/"NativePC"/"SavedGames");
+            REXLOG_INFO("[HULK/SAVE-RECOVERY] explicit native recovery result={}",
+                        static_cast<unsigned>(result));
           }
         } catch (const std::exception& error) {
           REXLOG_WARN("[HULK/SAVE-RECOVERY] no recovery performed: {}",error.what());
