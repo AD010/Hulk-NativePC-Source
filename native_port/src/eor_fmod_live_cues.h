@@ -106,11 +106,13 @@ class LiveCueRegistry {
       // Partial snapshots may contain individually validated cues.
       for(const auto& cue:event.cues){
         if(!budget||voices_.size()>=128)return;
-        if(!cue.instance_owner||!cue.channel||!ready(event,cue))continue;
-        // An incomplete live pose/control snapshot is not a decoder failure.
-        // Do not allocate a permanent tombstone or spend admission budget
-        // until the original channel has sufficient current evidence.
-        auto [it,inserted]=voices_.try_emplace(KeyForLiveCue(event,cue),0);
+        if(!cue.instance_owner||!cue.channel)continue;
+        auto key=KeyForLiveCue(event,cue);
+        // Existing voices (including failed-start tombstones) are not
+        // candidates for admission. Avoid a second expensive FEV binding
+        // and pose validation before their separate control-update pass.
+        if(voices_.find(key)!=voices_.end()||!ready(event,cue))continue;
+        auto [it,inserted]=voices_.try_emplace(std::move(key),0);
         if(!inserted)continue;
         --budget;it->second=start(event,cue);
       }
