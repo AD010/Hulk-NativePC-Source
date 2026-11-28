@@ -23,6 +23,8 @@ using VoiceId=uint64_t; // Zero never identifies a playing instance.
 // The original longest MPEG cue needs ~35 MiB decoded. Bound each
 // voice to 48 MiB; the existing aggregate limit remains 96 MiB.
 inline constexpr size_t kMaxNativePcmSamples=24u<<20;
+// Shared with the live event admission gate; a full mixer is transient.
+inline constexpr size_t kMaxNativeAudioVoices=64u;
 inline constexpr bool ValidPcm16(std::span<const int16_t> pcm,
     uint32_t sample_rate,uint16_t channels) noexcept {
   return (channels==1u || channels==2u) &&
