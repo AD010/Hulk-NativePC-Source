@@ -4996,10 +4996,16 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
   // refresh may supply verified owners after residency and ShaderEffects
   // are ready; until then the existing renderer keeps ownership of Present.
   if(owner_catalog && owner_catalog->prepare_live_original_draws) {
-    if(!host.swap_chain() || !owner_catalog->accepts_live_source)return Result::kNotReady;
-    const auto& swap=host.swap_chain()->GetDesc();
-    if(!owner_catalog->accepts_live_source(*source_snapshot,{swap.Width,swap.Height}))
-      return Result::kNotReady;
+    // The final source-target contract may allocate and query Vulkan.
+    // This is still before mixed replay submits any Draw. Handle a failed
+    // allocation or device query here rather than terminating the noexcept
+    // worker. The compatibility presenter is still safe at this boundary.
+    try {
+      if(!host.swap_chain() || !owner_catalog->accepts_live_source)return Result::kNotReady;
+      const auto& swap=host.swap_chain()->GetDesc();
+      if(!owner_catalog->accepts_live_source(*source_snapshot,{swap.Width,swap.Height}))
+        return Result::kNotReady;
+    } catch (...) {return Result::kNotReady;}
     return ReplayVerifiedMixedOriginalFrame(host,std::move(owner_catalog),
         std::move(source_snapshot),source_sequence,independent_claimed);
   }
