@@ -55,16 +55,17 @@ class NativeMetadata(unittest.TestCase):
             FLUSH_CLOSE, FLUSH_CLOSE_NEW)
         paths=(FLUSH_HEADER,SOURCE,XAM_SOURCE)
         inputs=tuple((SDK/p).read_text(encoding='utf-8') for p in paths) if SDK else (
-            FLUSH_DECL,FLUSH_CPP,FLUSH_XAM+'\n'+FLUSH_CLOSE)
+            FLUSH_DECL,FLUSH_CPP+'\n'+FLUSH_CLOSE,FLUSH_XAM)
         header,source,xam,changed=patch_flush(*inputs)
         self.assertTrue(changed)
         for actual,expected in zip((header,source,xam),(FLUSH_DECL_NEW,FLUSH_CPP_NEW,FLUSH_XAM_NEW)):
             self.assertIn(expected,actual)
         self.assertEqual(patch_flush(header,source,xam),(header,source,xam,False))
         self.assertIn('FlushCommitFile(file)',source)
-        self.assertIn(FLUSH_CLOSE_NEW,xam)
-        close=xam[xam.index(FLUSH_CLOSE_NEW):][:len(FLUSH_CLOSE_NEW)]
-        self.assertLess(close.index('(void)manager->FlushNativeHulkContent'),close.index('manager->CloseContent'))
+        self.assertIn(FLUSH_CLOSE_NEW,source)
+        close=source[source.index(FLUSH_CLOSE_NEW):][:len(FLUSH_CLOSE_NEW)]
+        self.assertLess(close.index('package = DetachPackage(it);'),close.index('delete package;'))
+        self.assertLess(close.index('delete package;'),close.index('(void)HulkFlushHostProgress'))
         self.assertIn('MirrorOriginalProgress(',source)
         self.assertIn('root / "Headers" / "HULK.SAV.hpr"',source)
         self.assertLess(source.index('if (!flushed || !closed)'),source.index('MirrorOriginalProgress('))
@@ -74,8 +75,8 @@ class NativeMetadata(unittest.TestCase):
             broken=list(inputs);broken[index]=broken[index].replace(anchor,'missing')
             with self.assertRaises(ValueError):patch_flush(*broken)
         with self.assertRaises(ValueError):patch_flush(header,inputs[1],xam)
-        with self.assertRaises(ValueError):patch_flush(inputs[0],inputs[1],inputs[2].replace(FLUSH_CLOSE,'missing'))
-        with self.assertRaises(ValueError):patch_flush(header,source,xam.replace(FLUSH_CLOSE_NEW,FLUSH_CLOSE))
+        with self.assertRaises(ValueError):patch_flush(inputs[0],inputs[1].replace(FLUSH_CLOSE,'missing'),inputs[2])
+        with self.assertRaises(ValueError):patch_flush(header,source.replace(FLUSH_CLOSE_NEW,FLUSH_CLOSE),xam)
     def test_native_open_identity(self):
         from patch_sdk_hulk_native_save_metadata import patch_open_identity, OPEN_IDENTITY_PAIRS
         source=(SDK/SOURCE).read_text(encoding='utf-8') if SDK else '\n'.join(
@@ -95,14 +96,14 @@ class NativeMetadata(unittest.TestCase):
         # is ill-formed on MSVC/GCC/Clang. Check every generated adapter.
         from patch_sdk_hulk_native_save_metadata import (
             WRITE_NEW, XAM_CREATE_NEW, DELETE_GUARD, FLUSH_CPP_NEW,
-            OPEN_IDENTITY_PAIRS)
-        fragments=(WRITE_NEW,XAM_CREATE_NEW,DELETE_GUARD,FLUSH_CPP_NEW,
+            OPEN_IDENTITY_PAIRS, FLUSH_CLOSE_NEW)
+        fragments=(WRITE_NEW,XAM_CREATE_NEW,DELETE_GUARD,FLUSH_CPP_NEW,FLUSH_CLOSE_NEW,
                    *(new for _,new in OPEN_IDENTITY_PAIRS))
         import re
         for fragment in fragments:
             self.assertNotRegex(fragment,r'uint32_t\((?:data|content_data)\.content_type\)')
         self.assertEqual(sum(len(re.findall(r'uint32_t\((?:data|content_data)\.content_type\.get\(\)\)',f))
-                             for f in fragments),6)
+                             for f in fragments),7)
         if SDK:
             sdk_types=(SDK/'include/rex/types.h').read_text(encoding='utf-8')
             self.assertIn('operator T() const { return get(); }',sdk_types)
