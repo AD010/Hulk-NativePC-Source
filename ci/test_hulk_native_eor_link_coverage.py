@@ -202,7 +202,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertNotIn("(used_slots & (1u << v.BufferSlot))", constructor)
         validator = backend.split("static void ValidateSourceOriginalMaterialPass(", 1)[1]
         validator = validator.split("DiligentEorDirectBackend::DiligentEorDirectBackend(", 1)[0]
-        self.assertIn("ValidateSourceOriginalMaterialPass(owner,bank,effects,frame,formats)", constructor)
+        self.assertIn("ValidateSourceOriginalMaterialPass(owner,bank,effects,frame,formats,state_->original_image_reflection)", constructor)
+        self.assertIn("ValidateSourceOriginalMaterialPass(pass,s.bank,s.effects,s.frame,s.format,s.original_image_reflection)", backend)
+        self.assertIn("OriginalImageReflectionCache& image_cache", validator)
         self.assertIn("else if(!HasVerifiedHostAttributeLayout(pass.exact_host_input_layout))", validator)
         self.assertIn("!SourceRuntimeSlotMask(pass.exact_host_input_layout,symbolic)", validator)
         preflight = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1]
@@ -394,7 +396,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("size()!=5836u", index)
         self.assertIn("Index::LoadPinnedUsaGraphicsArchive(index)", texture)
         self.assertIn("Index::LoadPinnedUsaGraphicsArchive(index)", worker)
-        self.assertIn('root/"index(2).ind"', worker)
+        layout = (ROOT / "native_port/src/eor_original_archive_layout.h").read_text()
+        self.assertIn('OriginalArchiveLocations(root)', worker)
+        self.assertIn('const auto& index=location.index;', worker)
+        self.assertIn('"index(2).ind"', layout)
+        self.assertIn('add(root/name,base)', layout)
+        self.assertIn('dir/"TEXSTREAMS.ARC"', worker)
+        self.assertIn('OpenPinnedUsa(paths.index,paths.textures,paths.streams)', worker)
 
     def test_portable_eor_pack_root_shared_between_app_and_worker(self):
         header = (ROOT / "native_port/src/eor_source_pack_paths.h").read_text()
@@ -755,10 +763,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         window = window.split("size_t DiligentMeshUploadBackend::LiveBufferCount(", 1)[0]
         self.assertIn("mirror.assign(v.begin(),v.end());", upload)
         self.assertIn("extrema.emplace_back(*bounds.first,*bounds.second);", upload)
-        self.assertIn("record.index_block_extrema=std::move(extrema);", upload)
+        self.assertIn("std::shared_ptr<const IndexMetadata> indices;", backend)
+        self.assertIn("auto& extrema=metadata->index_block_extrema;", upload)
+        self.assertIn("record.indices=metadata;", upload)
+        self.assertIn("state_->index_metadata.insert_or_assign(physical,metadata)", upload)
+        self.assertIn("record.indices=std::move(shared);", upload)
+        self.assertIn("const auto& metadata=*it->second.indices;", window)
+        self.assertIn("const auto& indices=metadata.immutable_indices;", window)
         self.assertIn("count>indices.size()-first", window)
         self.assertIn("pos%kIndexBlockElements!=0", window)
-        self.assertIn("it->second.index_block_extrema[pos/kIndexBlockElements]", window)
+        self.assertIn("metadata.index_block_extrema[pos/kIndexBlockElements]", window)
         self.assertIn("int64_t(minimum)+base>=0", window)
 
     def test_native_eor_one_present_attempt_per_source_frame(self):
