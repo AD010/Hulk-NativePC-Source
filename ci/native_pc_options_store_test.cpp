@@ -314,6 +314,18 @@ int main() {
   const auto rejected=hulk::options::CommitLivePcMenuValue("vsync","invalid",apply);
   Expect(!rejected.persisted && !rejected.live_applied && !rejected.RestartRequired() &&
          live_calls==1,"Invalid setting reached live engine");
+  {
+    const auto failing_setter=[](std::string_view,std::string_view)->bool {
+      throw std::runtime_error("synthetic host setter failure");
+    };
+    const auto committed=hulk::options::CommitOriginalPcMenuValue("vsync","false",failing_setter);
+    Expect(committed.RestartRequired() && Read(config).find("vsync = false")!=std::string::npos,
+           "A failed live setter lost a persisted native menu change");
+    unsigned called=0;
+    const auto failed_persist=hulk::options::CommitPcMenuValue("vsync","true",
+        failing_setter,[&](std::string_view,std::string_view){++called;return true;});
+    Expect(!failed_persist.persisted && called==0,"Failed persistence reached live setter");
+  }
   Expect(hulk::options::SaveLiveWindowSize(2560,1600),"Shared native resolution save failed");
   const auto persisted=Read(config);
   Expect(persisted.find("window_width = 2560")!=std::string::npos &&
