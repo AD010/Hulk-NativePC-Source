@@ -50,6 +50,20 @@ inline bool ReplaceCommitFile(const std::filesystem::path& from,
 #endif
 }
 
+// Publish a new name without ever replacing a concurrently created file.
+inline bool PublishNewCommitFile(const std::filesystem::path& from,
+                                 const std::filesystem::path& to) {
+#ifdef _WIN32
+  return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
+#else
+  std::error_code ec;
+  std::filesystem::create_hard_link(from, to, ec);
+  if (ec) return false;
+  std::filesystem::remove(from, ec);
+  return true;
+#endif
+}
+
 inline bool SyncCommitDirectory(const std::filesystem::path& path) {
 #ifdef _WIN32
   // Windows commit uses MoveFileExW with WRITE_THROUGH below. Do not claim
@@ -69,7 +83,7 @@ inline bool SyncCommitDirectory(const std::filesystem::path& path) {
 // Requires one writer process. In-process writers are serialized. Each prior
 // version gets its own backup; existing backups are never overwritten/deleted.
 inline bool CommitMetadata(const std::filesystem::path& target,
-                           const void* bytes, size_t size) {
+                           const void* bytes, size_t size, bool replace_existing = true) {
   if (!bytes || !size || target.empty() || target.filename().empty()) return false;
   static std::mutex mutex;
   static std::atomic<uint64_t> counter{0};
@@ -84,7 +98,7 @@ inline bool CommitMetadata(const std::filesystem::path& target,
     auto status = fs::symlink_status(target, ec);
     if (ec && ec != std::errc::no_such_file_or_directory) return false;
     const bool existed = fs::exists(status);
-    if (existed && !fs::is_regular_file(status)) return false;
+    if (existed && (!replace_existing || !fs::is_regular_file(status))) return false;
     // An exclusively created directory owns both temporary names. A crashed
     // transaction may leave one behind; it is never mistaken for a live save.
     for (unsigned attempt = 0; attempt < 64; ++attempt) {
@@ -125,7 +139,8 @@ inline bool CommitMetadata(const std::filesystem::path& target,
     // Persist recovery-directory entries before replacing the live name.
     if (!SyncCommitDirectory(staging) || !SyncCommitDirectory(parent))
       return false;
-    if (!ReplaceCommitFile(temporary, target)) {
+    if (!(replace_existing ? ReplaceCommitFile(temporary, target) :
+                            PublishNewCommitFile(temporary, target))) {
       fs::remove(temporary, ec);
       // Retain the verified previous version even on a failed replacement.
       if (!existed) fs::remove(staging, ec);
