@@ -95,6 +95,34 @@ int main(int argc,char** argv){
       [](const auto&,const auto&){return true;});
   assert(pose_updates==1&&starts==prior_pose_starts&&stops==prior_pose_stops);
   registry.Reconcile({},start,stop);
+  // Failed or completed native voices cannot starve later source events.
+  {
+    LiveCueRegistry polyphonic;
+    LiveFmodEvent many=e;many.cues.clear();
+    for(uint32_t i=0;i<128;++i){
+      auto c=cue;c.instance_owner+=i;c.channel+=i;many.cues.push_back(c);
+    }
+    std::array<LiveFmodEvent,1> snapshot{many};
+    unsigned attempts=0,retired=0;
+    const auto fail_cue=[&](const auto&,const auto&){++attempts;return uint64_t(0);};
+    const auto start_cue=[&](const auto&,const auto&){return uint64_t(++attempts);};
+    const auto stop_cue=[&](uint64_t id){assert(id);++retired;};
+    polyphonic.Reconcile(snapshot,fail_cue,stop_cue,128);
+    assert(polyphonic.Size()==128&&attempts==128);
+    for(uint32_t i=128;i<257;++i){
+      auto c=cue;c.instance_owner+=i;c.channel+=i;snapshot[0].cues.push_back(c);
+    }
+    polyphonic.Reconcile(snapshot,start_cue,stop_cue,257);
+    assert(polyphonic.Size()==256&&attempts==256);
+    polyphonic.Reconcile(snapshot,start_cue,stop_cue,257);
+    assert(attempts==256); // 128 active voices; the final one must wait
+    polyphonic.UpdateActive(snapshot,[](uint64_t,const auto&,const auto&){return false;},stop_cue);
+    assert(retired==128);
+    polyphonic.Reconcile(snapshot,start_cue,stop_cue,257);
+    assert(polyphonic.Size()==257&&attempts==257);
+    polyphonic.Reconcile({},start_cue,stop_cue);
+    assert(polyphonic.Size()==0&&retired==129);
+  }
   auto mix_cue=cue;
   assert(ResolveLiveShadowGain(mix_cue,.7f)==.7f);
   mix_cue.audibility=LiveFmodAudibility{.8f,.5f,.4f,false};
