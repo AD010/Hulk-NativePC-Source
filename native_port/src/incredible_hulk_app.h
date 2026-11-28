@@ -21,6 +21,8 @@
 #include "native_pc_save_path.h"
 #include "native_pc_options_store.h"
 #include "native_pc_save_format.h"
+#include "native_pc_progress_store.h"
+#include "native_save_metadata.h"
 #include "native_gpu_autodiag.h"
 #include "pc_menu.h"
 
@@ -135,6 +137,44 @@ class IncredibleHulkApp : public rex::ReXApp {
        opt&&opt[0]=='1'&&opt[1]=='\0'){
       native_fmod_service_=hulk::eor::xdk::StartNativeFmodUpdateService();
       REXLOG_INFO("[HULK/FMOD-NATIVE] experimental mixer ready={}",native_fmod_service_);
+    }
+#endif
+#ifdef _WIN32
+    // Recovery is deliberately explicit: normal startup must not resurrect
+    // a deleted slot or replace more recent progress with an old mirror.
+    if (rex::cvar::Query<bool>("hulk_native_pc_saves")) {
+      const char* restore=std::getenv("HULK_RESTORE_NATIVE_PROGRESS");
+      if (restore && restore[0]=='1' && restore[1]=='\0') {
+        try {
+          if (const auto folder=hulk::save::WindowsSaveFolder()) {
+            const auto root=*folder/"NativePC"/"SavedGames";
+            const auto header=root/"Headers"/"HULK.SAV.header";
+            std::error_code ec;
+            // Only restore into an existing, valid native slot. Never
+            // fabricate metadata or reinterpret a retail PC save as Xbox.
+            if (std::filesystem::is_regular_file(
+                    std::filesystem::symlink_status(header,ec)) && !ec) {
+              const auto size=std::filesystem::file_size(header,ec);
+              if (!ec && size<=hulk::save::kNativeMetadataMaximum && size>=14u) {
+                std::ifstream in(header,std::ios::binary);
+                std::vector<uint8_t> bytes(static_cast<size_t>(size));
+                if (in.read(reinterpret_cast<char*>(bytes.data()),
+                            static_cast<std::streamsize>(bytes.size())) &&
+                    in.peek()==std::char_traits<char>::eof() && !in.bad() &&
+                    hulk::save::DecodeNativeMetadata(bytes.data(),bytes.size())) {
+                  const auto result=hulk::save::format::RestoreMissingOriginalProgress(
+                      root/"Headers"/"HULK.SAV.hpr",root/"HULK.SAV"/"HULK.SAV",
+                      hulk::save::format::Kind::XboxBigEndian);
+                  REXLOG_INFO("[HULK/SAVE-RECOVERY] explicit native recovery result={}",
+                              static_cast<unsigned>(result));
+                }
+              }
+            }
+          }
+        } catch (const std::exception& error) {
+          REXLOG_WARN("[HULK/SAVE-RECOVERY] no recovery performed: {}",error.what());
+        }
+      }
     }
 #endif
     // Read-only verification of a real 2008 PC save file, if it exists.
