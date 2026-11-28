@@ -9,6 +9,8 @@
 #include "../native_port/src/native_camera_projection.h"
 
 #include <cmath>
+#include <cstdio>
+#include <source_location>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -18,8 +20,14 @@
 #include <thread>
 
 namespace {
-void Expect(bool yes, const char* error) {
-  if (!yes) throw std::runtime_error(error);
+void Expect(bool yes, const char* error,
+            const std::source_location where=std::source_location::current()) {
+  if (!yes) {
+    std::fprintf(stderr,"[HULK/OPTIONS-TEST] %s:%u: %s\n",where.file_name(),
+                 static_cast<unsigned>(where.line()),error);
+    std::fflush(stderr);
+    throw std::runtime_error(error);
+  }
 }
 std::string Read(const std::filesystem::path& p) {
   std::ifstream f(p, std::ios::binary);
@@ -32,7 +40,7 @@ void Write(const std::filesystem::path& p, const std::string& s) {
 }
 } // namespace
 
-int main() {
+int main() try {
   using hulk::options::Save;
   const auto config = std::filesystem::temp_directory_path() /
                       "hulk-native-pc-settings-unit.toml";
@@ -395,8 +403,14 @@ int main() {
            "Original menu must display confirmation without exiting");
     Expect(exit_event(PcEvent::Back) && exits==0 && visual.title=="PC Settings",
            "Original exit cancellation failed");
+    // The default selection is deliberately No. Selecting it must return
+    // to PC Settings without closing; confirmation requires explicit Yes.
     Expect(exit_event(PcEvent::Select) && exit_event(PcEvent::Select) &&
-           exits==1 && !menu.Owns(10,20),
+           exits==0 && menu.Owns(10,20) && visual.title=="PC Settings",
+           "Original default No must cancel without exiting");
+    Expect(exit_event(PcEvent::Select) && exit_event(PcEvent::Down) &&
+           visual.compact.find(" Yes ")!=std::string::npos &&
+           exit_event(PcEvent::Select) && exits==1 && !menu.Owns(10,20),
            "Original focused confirmation must request one native close");
   }
   {
@@ -552,4 +566,10 @@ int main() {
   Expect(!Save(config, "vsync", "true"),
          "Do not create a second permanent TOML when the original is missing");
   return 0;
+} catch(const std::exception& error) {
+  std::fprintf(stderr,"[HULK/OPTIONS-TEST] failed: %s\n",error.what());
+  return 1;
+} catch(...) {
+  std::fputs("[HULK/OPTIONS-TEST] unknown exception\n",stderr);
+  return 1;
 }
