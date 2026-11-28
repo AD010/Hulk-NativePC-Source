@@ -45,21 +45,34 @@ jobs:
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $packName --dir $packDir --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Existing private EoR pack download failed' }
           } else {
-            # Recovery only from existing PRIVATE game ZIPs; never trust an old
-            # executable or publish a replacement until every bank hash matches.
-            $candidates = $assets | Where-Object { $_.name -match '^Hulk-NativePC-Vulkan-PresentFix-[0-9a-f]{12}\.zip$' } | Sort-Object createdAt -Descending | Select-Object -First 3
-            foreach ($candidate in $candidates) {
-              $oldZip = Join-Path $packDir $candidate.name
+            # Look for separately uploaded owner packs (including browser
+            # filename suffixes) before older private game ZIPs. Never use
+            # public artifacts, trust an old EXE, or accept unpinned banks.
+            $releaseIds = @(gh api --paginate 'repos/AD010/hulk-cloud/releases?per_page=100' --jq '.[].id')
+            if ($LASTEXITCODE -ne 0) { throw 'Private release enumeration failed' }
+            $allAssets = @(
+              foreach ($releaseId in $releaseIds) {
+                $rows = gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | {id,name,created_at,size}'
+                if ($LASTEXITCODE -ne 0) { throw 'Private asset enumeration failed' }
+                foreach ($row in $rows) { $row | ConvertFrom-Json }
+              }
+            )
+            $packs = @($allAssets | Where-Object { $_.name -match '^Hulk-EoR-Offline-USA.*\.zip$' } | Sort-Object created_at -Descending)
+            $builds = @($allAssets | Where-Object { $_.name -match '^Hulk-NativePC-Vulkan(?:-PresentFix-[0-9a-f]{12})?\.zip$' } | Sort-Object created_at -Descending)
+            foreach ($candidate in @($packs + $builds)) {
+              $oldZip = Join-Path $packDir ("candidate-" + $candidate.id + ".zip")
               try {
-                gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $candidate.name --dir $packDir --clobber
-                if ($LASTEXITCODE -ne 0) { continue }
+                # Use the exact private asset ID, not a wildcard filename.
+                try {
+                  Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.id)" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' } -OutFile $oldZip -ErrorAction Stop
+                } catch { Write-Host '[HULK/PRIVATE-PACK] Private candidate download failed'; continue }
                 python ci/stage_hulk_private_eor_pack.py --recover-from-release $oldZip --output-pack $pack
                 if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $pack)) { break }
               } finally {
                 Remove-Item -LiteralPath $oldZip -Force -ErrorAction SilentlyContinue
               }
             }
-            if (-not (Test-Path -LiteralPath $pack)) { throw 'No authenticated private EoR pack or recoverable bank in the three latest private builds' }
+            if (-not (Test-Path -LiteralPath $pack)) { throw 'No authenticated EoR banks found in private release assets. Upload the original Hulk-EoR-Offline-USA.zip to AD010/hulk-cloud release hulk-ci-input-on-publish, then start a new Release run.' }
             python ci/stage_hulk_private_eor_pack.py --check-pack $pack
             if ($LASTEXITCODE -ne 0) { throw 'Recovered pack failed fingerprint validation' }
             gh release upload hulk-ci-input-on-publish $pack --repo AD010/hulk-cloud
