@@ -1,12 +1,11 @@
 name: Hulk NativePC - Manual Windows Release
 on:
-  # One Release workflow. Start only through Run workflow or an explicit
-  # owner-authorized release request marker. Ordinary source commits do not build.
+  # User directive 2026-11-21: do not start another failing Windows
+  # Release while native EoR/Vulkan, in-game UI and actual source issues
+  # remain unresolved. Preserve exactly ONE workflow, manual Release only.
+  # The previous push marker remains archived as source history but it
+  # must never trigger another build by an unrelated commit.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'ci/hulk-release-request-2026-11-21.txt'
 permissions:
   contents: read
 concurrency:
