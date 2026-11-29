@@ -176,6 +176,15 @@ REX_EXTERN(__imp__sub_828AA808);
 REX_HOOK_RAW(sub_828AA808) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t caps = ctx.r5.u32;
+  if(user==0 && caps && hulk::NativeInputOwnsSlotZero()) {
+    // Preserve the exact existing native keyboard fallback capability ABI,
+    // without querying a controller that cannot own slot zero in PC mode.
+    std::memset(base+caps,0,20);
+    base[caps]=1;
+    base[caps+1]=1;
+    ctx.r3.u64=0;
+    return;
+  }
   {
     hulk::XamInputLock lock(hulk::xam_input_mutex);
     __imp__sub_828AA808(ctx, base);
