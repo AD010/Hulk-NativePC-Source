@@ -729,6 +729,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         self.assertIn('#if !defined(HULK_EOR_ONLY)\n#include "device.h"',bridge)
         self.assertIn('void FinishOriginalPresent()',bridge)
+        build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
+        self.assertIn("'-DHULK_EOR_ONLY=ON'",build)
+        self.assertIn("Independent Windows Release unexpectedly contains NativeX compatibility renderer targets",build)
+        self.assertIn("amd_fidelityfx_vk|nvngx_dlss",build)
 
     def test_original_pc_settings_retries_only_authenticated_enter(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()

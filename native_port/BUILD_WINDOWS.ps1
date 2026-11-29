@@ -579,7 +579,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $NativeXAtConfigure -ne $NativeXCommit) {
       throw 'NativeX checkout changed after the reviewed patch chain; refusing CMake configure.'
     }
-    $cmakeArgs += @("-DREXSDK_DIR=$Sdk", '-DHULK_WITH_NATIVE_X=ON',
+    $cmakeArgs += @("-DREXSDK_DIR=$Sdk", '-DHULK_WITH_NATIVE_X=ON', '-DHULK_EOR_ONLY=ON',
       "-DHULK_NATIVE_X_SOURCE_DIR=$NxrFull", '-DREXGLUE_USE_VULKAN=ON',
       '-DREXGLUE_USE_D3D12=OFF', '-DSDL_RENDER=ON',
       '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
@@ -605,6 +605,18 @@ try {
   }
   $targetLines = @(& ninja -C $BuildDir -t targets all)
   if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate actual Release Ninja object targets' }
+  if ($NativeXLink) {
+    # Check the actual generated build graph, not only CMake option values.
+    # The compatibility library and its duplicated SDK shader translator
+    # must not be configured or compiled into this Windows game.
+    $legacyTargets = @($targetLines | Where-Object {
+      ($_ -replace '\\','/') -match '(^|/)CMakeFiles/native_x_renderer(?:_sdk)?[.]dir/|(^|/)native_x_renderer(?:_sdk)?[.](lib|a):'
+    })
+    if ($legacyTargets.Count -ne 0) {
+      throw 'Independent Windows Release unexpectedly contains NativeX compatibility renderer targets'
+    }
+    Write-Host '[HULK/EOR-RELEASE] NativeX compatibility renderer targets absent from actual Ninja graph'
+  }
   # The hand-written implementation is now shared by native static
   # libraries. Looking only inside the EXE would reject valid Release
   # targets after the source move and miss errors in the independent code.
@@ -641,8 +653,49 @@ try {
     if (-not $found) { throw "Missing runtime DLL: $dll; check SDK installation" }
     Copy-Item $found $Deliver -Force
   }
-  # NativeX / SDK may copy additional DLL dependencies next to the built executable.
+  # Only the remaining SDK/Windows dependencies belong in this package.
+  # A reused build directory can still contain old upscaler/runtime DLLs;
+  # never copy those from the retired renderer into the EoR-only ZIP.
   Get-ChildItem -LiteralPath $BuildDir -Filter '*.dll' -File -ErrorAction SilentlyContinue |
+    Where-Object { -not $NativeXLink -or $_.Name -notmatch '^(?:native_x_renderer.*|amd_fidelityfx_vk|nvngx_dlss.*|sl[.].*)[.]dll
+  # Ship one Windows executable, its runtime libraries, and one user-editable
+  # TOML config. Developer scripts, INI profiles, hashes, and probe launchers
+  # stay in the GitHub source tree and must NEVER enter the game ZIP.
+  $Config = Join-Path $Source 'incredible_hulk.toml'
+  if (-not (Test-Path -LiteralPath $Config)) {
+    throw "Missing single-file game configuration: $Config"
+  }
+  Copy-Item -LiteralPath $Config -Destination (Join-Path $Deliver 'incredible_hulk.toml') -Force
+
+  $ReleaseFiles = @(Get-ChildItem -LiteralPath $Deliver -File)
+  $InvalidFiles = @($ReleaseFiles | Where-Object {
+    $_.Extension.ToLowerInvariant() -notin @('.exe', '.dll', '.toml')
+  })
+  if ($InvalidFiles.Count -ne 0) {
+    throw ("Unexpected developer files in release: " + ($InvalidFiles.Name -join ', '))
+  }
+  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.toml' }).Count -ne 1) {
+    throw 'Release must contain exactly one TOML config'
+  }
+  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.exe' }).Count -ne 1) {
+    throw 'Release must contain exactly one EXE'
+  }
+  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.dll' }).Count -lt 2) {
+    throw 'Release is missing runtime DLL dependencies'
+  }
+  Write-Host "SUCCESS: portable EXE + DLLs + one TOML at $Deliver"
+  Write-Host 'Run incredible_hulk.exe directly; edit game_data_root in incredible_hulk.toml if necessary.'
+
+  try { Stop-Transcript | Out-Null } catch {}
+  exit 0
+} catch {
+  Write-Host ("BUILD ERROR: " + $_.Exception.Message) -ForegroundColor Red
+  Write-Host ("Send this file for diagnosis: " + $BuildLog)
+  try { Stop-Transcript | Out-Null } catch {}
+  exit 1
+}
+
+ } |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Deliver -Force }
   # Ship one Windows executable, its runtime libraries, and one user-editable
   # TOML config. Developer scripts, INI profiles, hashes, and probe launchers
