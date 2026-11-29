@@ -53,7 +53,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertEqual(cmake.count("src/" + source), 1)
         self.assertLess(cmake.index("if(HULK_NATIVE_CORE_ONLY)"),
                         cmake.index("include(generated/rexglue.cmake)"))
-        self.assertIn("target_link_libraries(incredible_hulk PRIVATE hulk_native_core)", cmake)
+        self.assertRegex(cmake, r"target_link_libraries\(incredible_hulk PRIVATE hulk_native_core(?:\s+hulk_eor_native_resources)?\)")
+        for lib in ("hulk_eor_native_resources", "hulk_eor_native_gpu"):
+            self.assertIn("target_link_libraries(incredible_hulk PRIVATE " + ("hulk_native_core " if lib.endswith("resources") else "") + lib, cmake)
         self.assertNotRegex(cmake, r"target_link_libraries\(hulk_native_core[^\n]*(?:rex::|native_x_renderer)")
 
     def test_private_build_model_adapter_links_its_dependents(self):
@@ -270,7 +272,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         # The cheap rejected-frame vertex-only path must still authenticate
         # the source VS. The heavy replay gate remains after authentication.
         self.assertIn("CaptureUsaShaderObjects(ctx.r3.u32,ReadGuest,guest_base)",capture)
-        self.assertIn("objects->vertex && !objects->pixel",capture)
+        self.assertIn("if(objects && objects->vertex)identity_only=objects;",capture)
+        self.assertIn("if(!identity_only)",capture)
         self.assertIn("ObserveBoundShaderIdentity(draw,identity_only->vertex,identity_only->pixel",capture)
         self.assertLess(capture.index("ObserveBoundShaderIdentity("),
                         capture.index("const bool capture_heavy="))
@@ -300,7 +303,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_original_font_payload_not_gated_by_full_mesh_capture(self):
         hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         capture=hook.split("void CapturePpcDraw(",1)[1].split("void CapturePpcCommand(",1)[0]
-        inline=capture.split("if(kind==Kind::EndVertices && draw.observed_vs_matrices)",1)[1]
+        inline=capture.split("if(kind==Kind::EndVertices && draw.observed_vs_matrices &&",1)[1]
+        self.assertIn("(!replay || diagnostic_mesh || replay_geometry)",inline)
         branch=inline.split("if(kind!=Kind::EndVertices && (diagnostic_mesh || replay_geometry)",1)[0]
         self.assertIn("CaptureUsaInlineGlyphs(",branch)
         self.assertEqual(capture.count("CaptureUsaInlineGlyphs("),1)
@@ -371,7 +375,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         cmake=(ROOT / "native_port/CMakeLists.txt").read_text()
         executor=(ROOT / "native_port/src/eor_native_frame_executor.cpp").read_text()
-        self.assertIn("target_sources(incredible_hulk PRIVATE src/eor_native_frame_executor.cpp)",cmake)
+        self.assertIn("target_sources(hulk_eor_native_gpu PRIVATE src/eor_native_frame_executor.cpp)",cmake)
+        self.assertIn("target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_gpu",cmake)
+        self.assertIn("hulk_add_eor_native_gpu_target()",cmake)
         self.assertIn("native_executor=std::make_unique<gpu::EorNativeFrameExecutor>(",hook)
         self.assertIn("if(!owned->SameWorkerHandles())return Result::kNotReady;",hook)
         self.assertIn("owner_swapchain==worker_host.swap_chain()",hook)
@@ -715,8 +721,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         start=src.index("void CapturePpcDraw(")
         end=src.index("void CapturePpcCommand(",start)
         capture=src[start:end]
-        self.assertLess(capture.index("draw.source_vb0=draw.source_vertex_streams[0]"),
-                        capture.index("draw.source_ib=SourceIndexBuffer("))
+        self.assertLess(capture.index("draw.source_ib=SourceIndexBuffer("),
+                        capture.index("if(streams&1u)capture_stream(0)"))
+        self.assertLess(capture.index("HasRequiredReplayIndexPayload(draw)"),
+                        capture.index("if(streams&1u)capture_stream(0)"))
         self.assertLess(capture.index("draw.source_ib=SourceIndexBuffer("),
                         capture.index("for(uint32_t slot=1;"))
         self.assertIn("call.source_vertex_streams[slot]",geo)
