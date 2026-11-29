@@ -86,6 +86,39 @@ void CheckReplayIndexPayloadBounds() {
   draw.index_binding.reset();
   assert(!HasRequiredReplayIndexPayload(draw));
 }
+void CheckReplayVertexPayload() {
+  RawDraw draw{};
+  draw.kind=Kind::DrawVertices;
+  draw.observed_vs_matrices=OriginalVsMatrices{};
+  auto& live=*draw.observed_vs_matrices;
+  live.original_vertex_declaration_guest_object=0x1000;
+  draw.vertex_declaration.emplace();
+  draw.vertex_declaration->object=0x1000;
+  draw.vertex_declaration->streams=uint16_t((1u<<0)|(1u<<7));
+  draw.captured_vertex_bindings=true;
+  assert(!HasRequiredReplayVertexPayload(draw));
+  auto data=std::make_shared<OriginalGuestBufferBytes>();
+  data->guest_object=0x2000;
+  data->guest_address=0x3000;
+  data->guest_size=96;
+  data->bytes.resize(96);
+  draw.vertex_bindings[7]=UsaVertexStreamBinding{
+      data->guest_object,data->guest_address,data->guest_size,0,96,24};
+  draw.source_vertex_streams[7]=data;
+  live.original_vertex_buffer_guest_objects[7]=data->guest_object;
+  assert(HasRequiredReplayVertexPayload(draw)); // unused slot zero may be absent
+  live.original_vertex_buffer_guest_objects[7]+=4;
+  assert(!HasRequiredReplayVertexPayload(draw));
+  live.original_vertex_buffer_guest_objects[7]=data->guest_object;
+  draw.vertex_declaration->streams=1;
+  assert(!HasRequiredReplayVertexPayload(draw));
+  draw.vertex_bindings[0]=draw.vertex_bindings[7];
+  draw.source_vb0=data;
+  live.original_vertex_buffer_guest_objects[0]=data->guest_object;
+  assert(HasRequiredReplayVertexPayload(draw)); // legacy slot-zero alias
+  draw.vertex_declaration->object+=4;
+  assert(!HasRequiredReplayVertexPayload(draw));
+}
 void CheckBoundVertexWindow() {
   GuestMemory m;
   constexpr uint32_t device=0x100,object=0x4000,slot=7;
@@ -220,6 +253,7 @@ void CheckBufferSnapshots() {
 }
 int main() {
   CheckReplayIndexPayloadBounds();
+  CheckReplayVertexPayload();
   {
     RawDraw point{};
     point.kind=Kind::DrawVertices;point.function=0x8288DF30u;
