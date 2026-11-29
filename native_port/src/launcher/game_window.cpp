@@ -260,6 +260,16 @@ void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,
 bool GameWindowNativeMenuPointer(float& x,float& y) {
   const HWND hwnd=g_window.load(std::memory_order_acquire);
   if(!hwnd || GetForegroundWindow()!=hwnd || IsIconic(hwnd))return false;
+  // Match the native Vulkan host's physical-pixel client queries on
+  // a DPI-scaled Windows desktop. Restore the original input thread
+  // context on every return, including a failed cursor/window query.
+  struct PhysicalPointerPixels {
+    DPI_AWARENESS_CONTEXT previous=SetThreadDpiAwarenessContext(
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ~PhysicalPointerPixels() noexcept {
+      if(previous)SetThreadDpiAwarenessContext(previous);
+    }
+  } physical;
   RECT rc{};POINT p{};
   if(!GetClientRect(hwnd,&rc) || !GetCursorPos(&p) || !ScreenToClient(hwnd,&p))return false;
   const auto w=rc.right-rc.left,h=rc.bottom-rc.top;
