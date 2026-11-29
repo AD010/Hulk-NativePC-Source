@@ -161,7 +161,12 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
   std::vector<uint8_t> result(size_t(w)*h*4u);
   const auto ox=(w-tw)/2u,oy=(h-th)/2u;
   for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){
-    const auto from=(size_t(uint64_t(y)*sh/th)*sw+uint64_t(x)*sw/tw)*4u;
+    // Map destination pixel centres, not their top-left corners. Exact
+    // integer enlargements still replicate each source texel uniformly;
+    // fractional resize no longer systematically favours the upper/left edge.
+    const auto sy=uint64_t(2u*y+1u)*sh/(2u*th);
+    const auto sx=uint64_t(2u*x+1u)*sw/(2u*tw);
+    const auto from=(size_t(sy)*sw+sx)*4u;
     const auto to=(size_t(y+oy)*w+x+ox)*4u;
     std::copy_n(src.data()+from,4,result.data()+to);
   }
