@@ -404,10 +404,11 @@ thread_local uint64_t g_frontend_pointer_next=0;
 thread_local bool g_frontend_pointer_click=false;
 thread_local uint32_t g_frontend_pointer_keys=0;
 thread_local bool g_frontend_pointer_owns=false;
+thread_local bool g_frontend_pointer_keyboard=false;
 void ResetFrontendPointer() noexcept {
   g_frontend_pointer.Reset();g_frontend_pointer_last.reset();
   g_frontend_pointer_hit.reset();g_frontend_pointer_next=0;g_frontend_pointer_click=false;
-  g_frontend_pointer_keys=0;g_frontend_pointer_owns=false;
+  g_frontend_pointer_keys=0;g_frontend_pointer_owns=false;g_frontend_pointer_keyboard=false;
   hulk::NativeInputSetMenuPointerActive(false);
 }
 struct PcDispatchScope {
@@ -574,7 +575,10 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   if(keys&63u) {
     g_frontend_pointer.Reset();g_frontend_pointer_click=false;
     g_frontend_pointer_keys=0;g_frontend_pointer_owns=false;
-    g_frontend_pointer_last.reset();g_frontend_pointer_hit.reset();
+    g_frontend_pointer_keyboard=true;
+    float kx=0,ky=0;
+    if(hulk::GameWindowNativeMenuPointer(kx,ky))
+      g_frontend_pointer_last=ui::UiPoint{kx,ky};
   }
   if(key==ui::FrontendExitKey::None && !(keys&63u) &&
       g_frontend_exit_view.HasTitleRow()) {
@@ -586,11 +590,13 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
         std::abs(p.x-g_frontend_pointer_last->x)>0.0004f ||
         std::abs(p.y-g_frontend_pointer_last->y)>0.0004f;
       const bool clicked=(edges&64u)!=0;
+      if(moved || clicked)g_frontend_pointer_keyboard=false;
       g_frontend_pointer_click=g_frontend_pointer_click||clicked;
       if(now>=g_frontend_pointer_next || clicked) {
         g_frontend_pointer_next=now+24;
         PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-        if(scratch.stack)try {
+        if(!scratch.stack){ResetFrontendPointer();return modal;}
+        try {
           auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
           ui::OriginalWidgetApi api(read,invoke,true);
           auto find=[&](uint32_t a,uint32_t sym){return api.Find(a,sym);};
@@ -626,7 +632,7 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
                 hulk::NativeInputSetMenuPointerActive(true);
                 const auto hit=ui::HitNativeUiRows(*rows,p);
                 const bool changed=hit!=g_frontend_pointer_hit;
-                if(moved || changed || g_frontend_pointer_click) {
+                if(!g_frontend_pointer_keyboard && (moved || changed || g_frontend_pointer_click)) {
                   if(!hit || *hit==4) {
                     g_frontend_pointer.Reset();
                     if(g_frontend_exit_state.HoverExit(hit.has_value()))

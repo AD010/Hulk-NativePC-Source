@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_exit_confirmation.h"
 #include "../native_port/src/eor_frontend_exit_state.h"
 #include "../native_port/src/eor_native_menu_geometry.h"
+#include "../native_port/src/eor_frontend_pointer_navigation.h"
 #include <cassert>
 using namespace hulk::eor::ui;
 static void CheckFrontendExit(){
@@ -65,7 +66,35 @@ static void CheckNativeMenuGeometry(){
   assert(pointer && pointer->x==0.5f && pointer->y==0.5f);
   assert(!NormalizeNativeUiPointer(1280,40,0,80,2560,1440));
 }
+static void CheckPointerNavigation(){
+  FrontendPointerNavigation n;
+  n.Request(3,true,100);
+  assert(n.Poll(0,100).pulse==PointerPulse::Next);
+  assert(n.Poll(1,174).pulse==PointerPulse::Next);
+  assert(n.Poll(1,175).pulse==PointerPulse::None);
+  assert(n.Poll(1,255).pulse==PointerPulse::Next);
+  assert(n.Poll(2,410).pulse==PointerPulse::Next);
+  assert(n.Poll(3,565).pulse==PointerPulse::Select);
+  assert(n.Poll(3,640).pulse==PointerPulse::None);
+  assert(!n.Poll(3,720).owns);
+  n.Request(0,false,800);
+  assert(n.Poll(3,800).pulse==PointerPulse::Previous);
+  assert(!n.Poll(3,1800).owns);
+  n.Request(2,false,1900);
+  assert(!n.Poll(2,1900).owns);
+  n.Request(4,true,2000);
+  assert(!n.Poll(2,2000).owns);
+  n.Request(2,true,2100);n.Reset();
+  assert(!n.Poll(2,2101).owns);
+  FrontendExitState s;
+  assert(s.HoverExit(true));assert(!s.HoverExit(true));
+  assert(s.HoverExit(false));
+  assert(s.HoverExit(true));assert(s.Key(FrontendExitKey::Select).consume);
+  assert(s.Mode()==FrontendExitMode::Confirm);
+  assert(!s.HoverExit(false));assert(!s.Key(FrontendExitKey::No).close);
+}
 int main(){
+  CheckPointerNavigation();
   CheckFrontendExit();
   CheckNativeMenuGeometry();
   PcExitConfirmation c;
