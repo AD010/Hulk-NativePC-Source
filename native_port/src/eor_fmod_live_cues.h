@@ -154,6 +154,14 @@ class LiveCueRegistry {
     UpdateActiveReady(active,std::forward<Update>(update),std::forward<Stop>(stop),
         [](const LiveFmodEvent&,const LiveFmodCue&){return true;});
   }
+  // A native voice may finish while the original event still exists or
+  // its current parameters/pose are incomplete. Keep its source identity
+  // as a tombstone, but release admission capacity immediately.
+  template<class Owns>
+  void RetireCompleted(Owns&& owns) {
+    for(auto& [key,id]:voices_)
+      if(id && !owns(id))id=0;
+  }
   void Clear() noexcept {voices_.clear();} // caller already stopped mixer
   size_t Size() const noexcept {return voices_.size();}
  private:
