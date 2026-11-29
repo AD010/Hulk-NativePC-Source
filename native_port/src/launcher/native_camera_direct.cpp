@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "native_camera_direct.h"
+#include "eor_guest_memory_range.h"
 
 #include <algorithm>
 #include <bit>
@@ -202,15 +203,12 @@ uint8_t* GuestAddress(
   if (!base || !bytes)
     return nullptr;
 
-  const uint64_t offset =
-      uint64_t(guest) +
-      (guest >= 0xE0000000u ? 4096u : 0u);
-
-  if (offset > UINTPTR_MAX - uintptr_t(base))
-    return nullptr;
-
-  auto* p = reinterpret_cast<uint8_t*>(
-      uintptr_t(base) + uintptr_t(offset));
+  // Reuse the same verified address translation as the original Havok
+  // bridge. Direct camera scalars cannot straddle the reservation gap.
+  const auto range=eor::xdk::memory::PlanGuestMemoryRange(
+      reinterpret_cast<uintptr_t>(base),guest,bytes);
+  if(!range || range->count!=1u)return nullptr;
+  auto* p=reinterpret_cast<uint8_t*>(range->parts[0].address);
 
   MEMORY_BASIC_INFORMATION info{};
   if (VirtualQuery(p, &info, sizeof(info)) != sizeof(info))
@@ -238,11 +236,10 @@ uint8_t* GuestAddress(
   if (!readable || (writable && !canWrite))
     return nullptr;
 
-  const uintptr_t start = uintptr_t(p);
-  const uintptr_t end =
-      uintptr_t(info.BaseAddress) + info.RegionSize;
-
-  if (start > end || bytes > end - start)
+  const uintptr_t start=uintptr_t(info.BaseAddress);
+  const uintptr_t address=uintptr_t(p);
+  if(address<start || address-start>info.RegionSize ||
+     bytes>info.RegionSize-(address-start))
     return nullptr;
 
   return p;
