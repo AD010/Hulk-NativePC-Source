@@ -7,6 +7,7 @@ $report = Join-Path $Scratch 'report'
 New-Item -ItemType Directory -Force -Path $report | Out-Null
 $status = [ordered]@{ source_sha=$env:GITHUB_SHA; software_vulkan='not_run'; game='not_run'; frames=0; visual_acceptance=$false; note='No hardware performance or HDR acceptance' }
 $game = $null
+$oldCapture=$env:HULK_QA_CAPTURE_DIR
 $oldDriver = $env:VK_DRIVER_FILES
 $oldIcd = $env:VK_ICD_FILENAMES
 $oldPath = $env:PATH
@@ -56,13 +57,9 @@ try {
   Expand-Archive -LiteralPath $release -DestinationPath $stage -Force
   Copy-Item -LiteralPath (Join-Path $driver 'vulkan-1.dll') -Destination $stage
   $config=Join-Path $stage 'incredible_hulk.toml'
-  $root=$xex[0].Directory.FullName.Replace('\','/')
-  $toml=Get-Content -LiteralPath $config -Raw
-  if ($toml -notmatch '(?m)^game_data_root = ""\s*$') { throw 'Unexpected test config' }
-  $toml=$toml -replace '(?m)^game_data_root = ""[ \t]*$', ('game_data_root = "'+$root+'"')
-  # Only this isolated copy uses a small software-rendered window.
-  $toml=$toml -replace '(?m)^window_width = 0$','window_width = 640' -replace '(?m)^window_height = 0$','window_height = 400' -replace '(?m)^fullscreen = true$','fullscreen = false'
-  Set-Content -LiteralPath $config -Value $toml -Encoding utf8
+  $root=$xex[0].Directory.FullName
+  $originalConfig=Join-Path $Scratch 'original-game-config.toml'
+  Copy-Item -LiteralPath $config -Destination $originalConfig
   # Desktop capture is supplementary. Hosted Windows may expose no
   # interactive desktop; that must not prevent the real GPU readback.
   $desktopCapture=$false
@@ -83,15 +80,28 @@ public static class HulkCloudWindow {
   } catch {
     $status['desktop_capture_error']=$_.Exception.Message
   }
-  $oldCapture=$env:HULK_QA_CAPTURE_DIR
-  $env:HULK_QA_CAPTURE_DIR=$report
-  $game=Start-Process -FilePath (Join-Path $stage 'incredible_hulk.exe') -WorkingDirectory $stage -RedirectStandardOutput (Join-Path $report 'game.stdout.txt') -RedirectStandardError (Join-Path $report 'game.stderr.txt') -PassThru
-  $env:HULK_QA_CAPTURE_DIR=$oldCapture
-  $status.game='started_no_visual_acceptance'
-  for($i=0;$i -lt 12;$i++) {
+  $status['cases']=[ordered]@{}
+  $status.game='cases_started_no_visual_acceptance'
+  foreach($case in @(@{id='source-aspect';width=640;height=360},@{id='native-16x10';width=640;height=400})) {
+    $caseReport=Join-Path $report $case.id
+    New-Item -ItemType Directory -Force -Path $caseReport | Out-Null
+    $caseResult=[ordered]@{width=$case.width;height=$case.height;state='not_started';desktop_frames=0;resolved_eor_frames=0}
+    $status.cases[$case.id]=$caseResult
+    $game=$null
+    try {
+      # Generate from the pristine shipped TOML each time. Validate the
+      # actual parsed values, including CRLF checkout and arbitrary paths.
+      & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root $case.width $case.height
+      if($LASTEXITCODE -ne 0){throw 'Cloud case configuration rejected'}
+      # Save evidence separately; never overwrite prior run's images/logs.
+      $env:HULK_QA_CAPTURE_DIR=$caseReport
+      $game=Start-Process -FilePath (Join-Path $stage 'incredible_hulk.exe') -WorkingDirectory $stage -RedirectStandardOutput (Join-Path $caseReport 'game.stdout.txt') -RedirectStandardError (Join-Path $caseReport 'game.stderr.txt') -PassThru
+      $env:HULK_QA_CAPTURE_DIR=$oldCapture
+      $caseResult.state='started'
+      for($i=0;$i -lt 12;$i++) {
     Start-Sleep -Seconds 10
     $game.Refresh()
-    if ($game.HasExited) { $status.game='process_exited'; $status['game_exit_code']=$game.ExitCode; break }
+    if ($game.HasExited) { $caseResult.state='process_exited'; $caseResult['exit_code']=$game.ExitCode; break }
     if (-not $desktopCapture) { continue }
     try {
     $hwnd=$game.MainWindowHandle
@@ -106,8 +116,8 @@ public static class HulkCloudWindow {
     try {
       $graphics.CopyFromScreen($point.X,$point.Y,0,0,$bitmap.Size)
       if ([HulkCloudWindow]::GetForegroundWindow() -eq $hwnd) {
-        $bitmap.Save((Join-Path $report ("frame-{0:D2}.png" -f $i)),[Drawing.Imaging.ImageFormat]::Png)
-        $status.frames++
+        $bitmap.Save((Join-Path $caseReport ("frame-{0:D2}.png" -f $i)),[Drawing.Imaging.ImageFormat]::Png)
+        $caseResult.desktop_frames++
       }
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
     } catch {
@@ -115,7 +125,28 @@ public static class HulkCloudWindow {
       $status['desktop_capture_error']=$_.Exception.Message
       # Keep the game alive for the rest of the bounded capture window.
     }
+      }
+    } catch {
+      $caseResult.state='error'
+      $caseResult['error']=$_.Exception.Message
+    } finally {
+      $env:HULK_QA_CAPTURE_DIR=$oldCapture
+      if($game -and -not $game.HasExited) {
+        Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+        if(-not $game.WaitForExit(10000)){throw 'Previous cloud game process did not stop'}
+      }
+      $caseResult.resolved_eor_frames=@(Get-ChildItem -LiteralPath $caseReport -Filter 'eor-source-*.bmp' -File).Count
+      if($caseResult.state -eq 'started') {
+        $caseResult.state=if($caseResult.resolved_eor_frames -gt 0){'resolved_eor_pixels_pending_review'}elseif($caseResult.desktop_frames -gt 0){'desktop_pixels_pending_review'}else{'no_frames_observed'}
+      }
+      $status.frames+=$caseResult.desktop_frames
+      # Copy logs before starting a second process. Retain originals in
+      # the isolated game directory for any additional diagnostic read.
+      Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
+        Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $caseReport -Force -ErrorAction SilentlyContinue }
+    }
   }
+  $status.game='cases_finished_pending_review'
 } catch {
   $status['error']=$_.Exception.Message
   Write-Host '[HULK/CLOUD-QA] Test incomplete; see private report.'
@@ -126,12 +157,8 @@ public static class HulkCloudWindow {
   }
   # Count actual files and preserve game logs even after early exit or
   # a desktop-capture error. Do not replace a crash status with success.
-  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File)
+  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File -Recurse)
   $status['resolved_eor_frames']=$sourceFrames.Count
-  if($status.game -eq 'started_no_visual_acceptance') {
-    if($sourceFrames.Count -gt 0) { $status.game='resolved_eor_pixels_pending_review' }
-    elseif($status.frames -gt 0) { $status.game='desktop_frames_pending_review' }
-  }
   if((Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
     Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
       Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force -ErrorAction SilentlyContinue }

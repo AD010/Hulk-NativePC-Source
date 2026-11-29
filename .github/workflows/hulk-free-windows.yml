@@ -1009,6 +1009,8 @@ jobs:
         timeout-minutes: 55
         run: |
           # No private repository credential is passed to the game or driver.
+          python ci/test_configure_hulk_cloud_case.py
+          if ($LASTEXITCODE -ne 0) { throw 'Cloud QA test configuration regression failed' }
           & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual')
       - name: Save cloud visual diagnostics privately
         if: always() && inputs.cloud_visual_test
