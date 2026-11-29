@@ -84,8 +84,21 @@ static void CheckPointerNavigation(){
   assert(!n.Poll(2,1900).owns);
   n.Request(4,true,2000);
   assert(!n.Poll(2,2000).owns);
-  n.Request(2,true,2100);n.Reset();
-  assert(!n.Poll(2,2101).owns);
+  // The original selector can advance within the 75 ms key pulse.
+  // Acknowledge it immediately and release before sending Select.
+  n.Request(2,true,2010);
+  assert(n.Poll(1,2010).pulse==PointerPulse::Next);
+  assert(n.Poll(2,2034).pulse==PointerPulse::None);
+  assert(n.Poll(2,2060).pulse==PointerPulse::None);
+  assert(n.Poll(2,2165).pulse==PointerPulse::Select);
+  n.Reset();
+  n.Request(1,false,2200);
+  assert(n.Poll(2,2200).pulse==PointerPulse::Previous);
+  assert(n.Poll(0,2224).pulse==PointerPulse::None);
+  assert(n.Poll(0,2355).pulse==PointerPulse::Next);
+  n.Reset();
+  n.Request(2,true,2400);n.Reset();
+  assert(!n.Poll(2,2401).owns);
   FrontendExitState s;
   assert(s.HoverExit(true));assert(!s.HoverExit(true));
   assert(s.HoverExit(false));
