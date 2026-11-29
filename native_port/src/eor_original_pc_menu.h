@@ -93,7 +93,27 @@ std::optional<PcSettingsEvent> CapturePcSettingsEvent(uint32_t root,uint32_t con
 inline constexpr std::string_view kPcEntryText="PC Settings";
 // Menu-driving bindings are editable, but apply only after restart.
 // Gameplay-only bindings, camera, display and graphics remain editable.
-enum class PcSettingsSection { Entry, Categories, Graphics, Controls, Audio, Exit };
+enum class PcSettingsSection { Entry, Categories, Graphics, Controls, Audio, Exit, Display, Enhancements };
+// Keep names, dispatch and wraparound in one table. The stock EoR view
+// has seven authenticated row slots; do not invent additional widgets.
+struct PcSettingsCategory { PcSettingsSection section; std::string_view name; };
+inline constexpr std::array<PcSettingsCategory,6> kPcSettingsCategories{{
+  {PcSettingsSection::Display,"Display"},
+  {PcSettingsSection::Graphics,"Graphics"},
+  {PcSettingsSection::Controls,"Controls"},
+  {PcSettingsSection::Audio,"Audio"},
+  {PcSettingsSection::Enhancements,"Enhancements"},
+  {PcSettingsSection::Exit,"Exit to Windows"}
+}};
+static_assert(kPcSettingsCategories.size()<=kNativePcPageRows);
+inline constexpr size_t PcCategoryCount(bool can_exit) noexcept {
+  return kPcSettingsCategories.size()-(can_exit?0u:1u);
+}
+inline constexpr std::string_view PcCategoryName(PcSettingsSection section) noexcept {
+  for(const auto& category:kPcSettingsCategories)
+    if(category.section==section)return category.name;
+  return "PC Settings";
+}
 inline bool PcStorageRowOption(const options::PcMenuRow& row,PcSettingsSection section) noexcept {
   using S=options::PcMenuSection;using K=options::PcMenuRowKind;
   if(section==PcSettingsSection::Audio)return row.section==S::Audio && row.kind==K::Choice;
@@ -101,9 +121,12 @@ inline bool PcStorageRowOption(const options::PcMenuRow& row,PcSettingsSection s
   // Native EoR uses physical host targets, not NativeX render scales,
   // compatibility presentation filters or compatibility post-AA.
   if(std::string_view(row.key).starts_with("native_x_renderer_"))return false;
-  return section==PcSettingsSection::Graphics && (row.section==S::Display || row.section==S::Graphics ||
-          row.section==S::PostProcessing || row.section==S::Enhancements) &&
-         (row.kind==K::Choice || row.kind==K::Number || row.kind==K::WindowSize);
+  const bool editable=row.kind==K::Choice || row.kind==K::Number || row.kind==K::WindowSize;
+  if(!editable)return false;
+  if(section==PcSettingsSection::Display)return row.section==S::Display;
+  if(section==PcSettingsSection::Enhancements)return row.section==S::Enhancements;
+  return section==PcSettingsSection::Graphics &&
+         (row.section==S::Graphics || row.section==S::PostProcessing);
 }
 inline std::vector<std::string_view> PcStorageChoices(const options::PcMenuRow& row) {
   using K=options::PcMenuRowKind;
@@ -197,12 +220,11 @@ class OriginalPcStorageMenu {
     const auto show_categories=[&]() {
       PcMenuVisual frame;
       frame.title="PC Settings";
-      constexpr std::array<std::string_view,4> names{"Graphics","Controls","Audio","Exit to Windows"};
-      frame.count=request_exit?names.size():names.size()-1;
+      frame.count=PcCategoryCount(bool(request_exit));
       category_%=frame.count;
-      frame.compact=frame.title+": "+std::string(names[category_])+" (Select)";
+      frame.compact=frame.title+": "+std::string(kPcSettingsCategories[category_].name)+" (Select)";
       for(size_t i=0;i<frame.count;++i)
-        frame.rows[i]=(i==category_?"> ":"  ")+std::string(names[i]);
+        frame.rows[i]=(i==category_?"> ":"  ")+std::string(kPcSettingsCategories[i].name);
       if(PaintPcMenuVisual(paint,frame))return true;
       return failed_pc_paint();
     };
@@ -249,16 +271,14 @@ class OriginalPcStorageMenu {
       return show_exit();
     }
     if(section_==PcSettingsSection::Categories) {
-      const size_t count=request_exit?4u:3u;
+      const size_t count=PcCategoryCount(bool(request_exit));
       category_%=count;
       if(event==PcEvent::Up || event==PcEvent::Down) {
         category_=(category_+(event==PcEvent::Up?count-1u:1u))%count;
         return show_categories();
       }
       if(event!=PcEvent::Select)return true;
-      constexpr PcSettingsSection sections[]={PcSettingsSection::Graphics,
-        PcSettingsSection::Controls,PcSettingsSection::Audio,PcSettingsSection::Exit};
-      const auto next=sections[category_];
+      const auto next=kPcSettingsCategories[category_].section;
       if(next==PcSettingsSection::Exit) {
         exit_.Reset();section_=next;return show_exit();
       }
@@ -290,8 +310,7 @@ class OriginalPcStorageMenu {
         }
       }
     }
-    const char* title=section_==PcSettingsSection::Graphics?"Graphics ":
-        section_==PcSettingsSection::Controls?"Controls ":"Audio ";
+    const std::string title=std::string(PcCategoryName(section_))+" ";
     std::string text=title;
     text+=std::to_string(cursor_+1)+"/"+std::to_string(rows.size())+": ";
     text+=selected.label;text+=" = ";text+=value;
