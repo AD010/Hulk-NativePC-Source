@@ -5,6 +5,8 @@ The flat executable ZIP is verified separately first. No source bank is
 added to a public artifact or accepted from an unverified archive.
 """
 import argparse
+import base64
+import lzma
 import hashlib
 import json
 import re
@@ -22,6 +24,29 @@ BANKS = {
     'eor_offline/HEORVRT1.bin': (373984, '82064e54dd6ca98796b08cc92b1f7063321d8e4ca4386bfe861e4569d54f22cd'),
     'eor_offline/HEORCND1.bin': (501060, 'f58d3346f23816d67b40b68e1a770febc96ea85a55be14d35e78e7803bcee123'),
 }
+
+
+PC_UI_PATH = 'eor_offline/HEORPCU1.bin'
+PC_UI_SIZE = 143756
+PC_UI_SHA = 'f5a12728f15536fd4c91bf0da8af38ef80c78c2c3fdf583ef2deb9cc71c1703e'
+PC_UI_XZ_SHA = '3ea81bf2373b489c5a52a47491c263b9bef1c35646c397c7e7977488be4a456f'
+
+
+def verify_pc_ui_bank(data):
+    if len(data) != PC_UI_SIZE or hashlib.sha256(data).hexdigest() != PC_UI_SHA:
+        raise ValueError('Private PC UI bank fingerprint mismatch')
+    return data
+
+
+def decode_pc_ui_bank(encoded, output):
+    text = Path(encoded).read_bytes()
+    if len(text) != 6920:
+        raise ValueError('Private PC UI transport size mismatch')
+    compressed = base64.b64decode(text, validate=True)
+    if hashlib.sha256(compressed).hexdigest() != PC_UI_XZ_SHA:
+        raise ValueError('Private PC UI compressed fingerprint mismatch')
+    raw = verify_pc_ui_bank(lzma.decompress(compressed))
+    Path(output).write_bytes(raw)
 
 
 def verified_pack(path):
@@ -75,12 +100,14 @@ def recover_private_pack(previous_release, output):
             tmp.unlink(missing_ok=True)
 
 
-def append_private_pack(release, pack, source_sha=None, source_tree=None):
+def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_bank=None):
     if bool(source_sha) != bool(source_tree):
         raise ValueError('Source commit and tree must be recorded together')
     if source_sha and not all(re.fullmatch(r'[0-9a-f]{40}', value) for value in (source_sha, source_tree)):
         raise ValueError('Invalid source commit/tree')
     data = verified_pack(pack)
+    if pc_ui_bank is not None:
+        data[PC_UI_PATH] = verify_pc_ui_bank(Path(pc_ui_bank).read_bytes())
     release = Path(release)
     with zipfile.ZipFile(release) as z:
         names = z.namelist()
@@ -128,7 +155,18 @@ def main():
     parser.add_argument('--output-pack', type=Path)
     parser.add_argument('--source-sha')
     parser.add_argument('--source-tree')
+    parser.add_argument('--decode-pc-ui', type=Path)
+    parser.add_argument('--output-pc-ui', type=Path)
+    parser.add_argument('--pc-ui-bank', type=Path)
     args = parser.parse_args()
+    if args.decode_pc_ui:
+        if not args.output_pc_ui:
+            parser.error('--decode-pc-ui requires --output-pc-ui')
+        decode_pc_ui_bank(args.decode_pc_ui, args.output_pc_ui)
+        print('[HULK/PC-UI] 24 original PC textures authenticated')
+        return
+    if args.output_pc_ui:
+        parser.error('--output-pc-ui requires --decode-pc-ui')
     if args.recover_from_release:
         if not args.output_pack:
             parser.error('--recover-from-release requires --output-pack')
@@ -143,7 +181,7 @@ def main():
         return
     if not args.release or not args.pack:
         parser.error('release and pack are required')
-    append_private_pack(args.release, args.pack, args.source_sha, args.source_tree)
+    append_private_pack(args.release, args.pack, args.source_sha, args.source_tree, args.pc_ui_bank)
     print('[HULK/PRIVATE-PACK] All six authenticated EoR banks included in private release')
 
 

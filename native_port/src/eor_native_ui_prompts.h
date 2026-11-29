@@ -72,6 +72,8 @@ inline std::string_view KnownPcPromptAsset(std::string_view token) noexcept {
   if(token=="Enter")return "ui_key_enter_da";
   if(token=="Tab")return "ui_key_tab_da";
   if(token=="Esc")return "ui_key_escape_da";
+  if(token=="Ctrl")return "ui_key_leftcontrol_da";
+  if(token=="Shift")return "ui_key_leftshift_da";
   if(token=="F")return "ui_key_f_da";
   if(token=="M")return "ui_key_m_da";
   if(token=="1")return "ui_key_1_da";

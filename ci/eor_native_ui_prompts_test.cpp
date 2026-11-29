@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_ui_prompts.h"
+#include "../native_port/src/eor_pc_prompt_bank.h"
 #include <cstdlib>
 using namespace hulk::eor::ui;
 static void Check(bool v){if(!v)std::abort();}
@@ -34,6 +35,29 @@ int main(){
   Check(KnownPcPromptAsset("Enter")=="ui_key_enter_da");
   Check(KnownPcPromptAsset("Tab")=="ui_key_tab_da");
   Check(KnownPcPromptAsset("Esc")=="ui_key_escape_da");
+  Check(KnownPcPromptAsset("Ctrl")=="ui_key_leftcontrol_da");
+  Check(KnownPcPromptAsset("Shift")=="ui_key_leftshift_da");
+  // Synthetic record payloads, never private artwork in the source tests.
+  std::vector<uint8_t> bank{'H','E','O','R','P','C','U','1'};
+  auto word=[&](uint32_t v){
+    for(unsigned shift=0;shift<32;shift+=8)bank.push_back(static_cast<uint8_t>(v>>shift));
+  };
+  word(static_cast<uint32_t>(kPcPromptBankRecords.size()));
+  for(const auto& rec:kPcPromptBankRecords){
+    word(rec.hash);word(rec.width);word(rec.height);
+    const auto size=rec.width*rec.height*4u;
+    word(size);bank.resize(bank.size()+size,0x3fu);
+  }
+  auto images=DecodePcPromptBank(bank);
+  Check(images.size()==24u && images.at(0xd813ea9au).width==128u);
+  for(size_t pos:{0u,8u,12u,16u,20u,24u}){
+    auto bad=bank;bad[pos]^=1u;bool rejected=false;
+    try{(void)DecodePcPromptBank(bad);}catch(const std::invalid_argument&){rejected=true;}
+    Check(rejected);
+  }
+  bank.pop_back();bool rejected=false;
+  try{(void)DecodePcPromptBank(bank);}catch(const std::invalid_argument&){rejected=true;}
+  Check(rejected);
   Check(KnownPcPromptAsset("F")=="ui_key_f_da");
   Check(KnownPcPromptAsset("M")=="ui_key_m_da");
   Check(KnownPcPromptAsset("1")=="ui_key_1_da");

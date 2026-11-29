@@ -89,6 +89,14 @@ jobs:
           }
           python ci/stage_hulk_private_eor_pack.py --check-pack $pack
           if ($LASTEXITCODE -ne 0) { throw 'Required EoR pack failed fingerprint validation' }
+          # Fetch the owner-only PC artwork at an immutable private commit.
+          $encodedUi = Join-Path $packDir 'HEORPCU1.xz.b64'
+          $rawUi = Join-Path $packDir 'HEORPCU1.bin'
+          $uiResponse = gh api 'repos/AD010/hulk-cloud/contents/private_ui/HEORPCU1.xz.b64?ref=e757e92c5751917fdfec5d18417a454aabfc4c85' --jq '.content'
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank download failed' }
+          [IO.File]::WriteAllBytes($encodedUi, [Convert]::FromBase64String(($uiResponse -join '')))
+          python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $encodedUi --output-pc-ui $rawUi
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank validation failed' }
           Write-Host "[HULK/RELEASE-SOURCE] $actual"
       - name: Inspect public source for accidentally committed Xbox binaries
         shell: pwsh
@@ -946,7 +954,8 @@ jobs:
           $pack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
           $tree = (git rev-parse 'HEAD^{tree}').Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Unable to record Release source tree' }
-          python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree
+          $rawUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
+          python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack validation/merge/manifest failed' }
           gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Unable to upload versioned ZIP to PRIVATE release; requires Contents read/write.' }

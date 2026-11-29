@@ -6,6 +6,8 @@
 #include "native_resolution.h"
 #include "eor_native_ui_prompts.h"
 #include "eor_ui_original_dds.h"
+#include "eor_pc_prompt_bank.h"
+#include "eor_archive.h"
 #include <cstdlib>
 #include <filesystem>
 #include "RenderDevice.h"
@@ -396,7 +398,12 @@ struct DiligentEorDirectBackend::State {
       std::vector<uint8_t> pixels;
       const auto asset=ui::KnownPcPromptAsset(token);
       if(!asset.empty()) {
-        try {
+        // Prefer the private offline-decoded PC bank beside the EXE.
+        const auto& bank=ui::InstalledPcPromptBank();
+        if(const auto it=bank.find(ResourceHash(asset));it!=bank.end())
+          pixels=ui::FitPcPromptImage(it->second.rgba,it->second.width,it->second.height,
+                                      original.Width,original.Height);
+        if(pixels.empty())try {
           const char* root=std::getenv("HULK_PC2008_UI_DIR");
           const auto folder=root&&*root?std::filesystem::path(root):std::filesystem::current_path();
           auto archive=folder/"textures(1).arc";

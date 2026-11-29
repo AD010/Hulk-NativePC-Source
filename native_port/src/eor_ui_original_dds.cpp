@@ -3,6 +3,16 @@
 #include "eor_archive.h"
 #include <algorithm>
 #include <stdexcept>
+#include "eor_pc_prompt_bank.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace hulk::eor::ui {
 namespace {
@@ -64,6 +74,23 @@ OriginalPcUiImage DecodePcTxflUi(
     image.rgba[i+3]=std::to_integer<uint8_t>(b[size_t(raster_start)+i+3]);
   }
   return image;
+}
+const PcPromptBank& InstalledPcPromptBank() noexcept {
+  static const PcPromptBank bank=[]() -> PcPromptBank {
+    try {
+#ifdef _WIN32
+      std::wstring module(32768u,L'\0');
+      const auto count=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+      if(count==0 || count>=module.size())return {};
+      module.resize(count);
+      const auto root=std::filesystem::path(module).parent_path();
+#else
+      const auto root=std::filesystem::current_path();
+#endif
+      return ReadPcPromptBank(root/"eor_offline"/"HEORPCU1.bin");
+    } catch(...) {return {};}
+  }();
+  return bank;
 }
 OriginalPcUiImage LoadPcMenuArt(
     const std::filesystem::path& index_path,
