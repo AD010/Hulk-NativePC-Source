@@ -34,13 +34,20 @@ std::optional<uint32_t> UsaIndexBufferBinding::Read(
      uint64_t(address)+bytes>(uint64_t{1}<<32) ||
      index>=bytes/element_bytes)return {};
   const uint64_t at=uint64_t(address)+uint64_t(index)*element_bytes;
-  uint32_t value=0;
-  for(uint32_t i=0;i<element_bytes;++i) {
-    const auto physical=(at+i)^ByteXor();
-    if(physical<address || physical-address>=bytes)return {};
-    value|=std::to_integer<uint32_t>(raw[size_t(physical-address)])<<(i*8);
-  }
-  return value;
+  // Every index is naturally aligned. DMA endian modes permute bytes
+  // inside a DWORD; for 16-bit elements they can also exchange lanes.
+  // Validate the complete physical element once, then decode from a
+  // contiguous window rather than repeating bounds checks per byte.
+  const uint32_t mode=ByteXor(), mask=element_bytes-1u;
+  const uint64_t physical=at^(mode&~mask);
+  if(physical<address || physical-address>bytes-element_bytes)return {};
+  const auto* p=raw.data()+size_t(physical-address);
+  const uint32_t lane=mode&mask;
+  const uint32_t low=std::to_integer<uint32_t>(p[lane]) |
+      (std::to_integer<uint32_t>(p[1u^lane])<<8);
+  if(element_bytes==2u)return low;
+  return low | (std::to_integer<uint32_t>(p[2u^lane])<<16) |
+      (std::to_integer<uint32_t>(p[3u^lane])<<24);
 }
 std::optional<UsaVertexDeclaration> ReadUsaVertexDeclaration(
     uint32_t object,ReadGuestBytes read,void* state) noexcept {
