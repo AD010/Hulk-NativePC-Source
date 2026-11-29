@@ -15,10 +15,6 @@ on:
         options:
           - xbox_nativepc
           - pc2008_asi
-  push:
-    branches: [main]
-    paths:
-      - 'ci/hulk-release-request-2026-11-21.txt'
 permissions:
   contents: read
 concurrency:
