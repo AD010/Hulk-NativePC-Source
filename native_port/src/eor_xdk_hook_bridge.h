@@ -25,6 +25,8 @@ void StopNativeFmodUpdateService() noexcept;
 std::optional<audio::FmodUpdateStamp> CaptureOriginalFmodUpdate(const PPCContext& ctx,uint8_t* base) noexcept;
 void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const PPCContext& ctx,uint8_t* base) noexcept;
 void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool direct_method);
+// Preserve actual entry arguments before the AOT VM dispatcher keeps nonvolatile registers host-local.
+void DispatchOriginalEorVmNative(PPCContext& ctx,uint8_t* base,PPCFunc* original);
 // Verified USA EoR script-VM global state_r (original guest 0x8264C798).
 // Its r3 argument is the authentic original VM call context; the
 // function is SHARED by unrelated game scripts. Read-only audit only:

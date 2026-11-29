@@ -430,6 +430,12 @@ thread_local ui::OriginalFrontendExitView g_frontend_exit_view;
 thread_local ui::FrontendExitState g_frontend_exit_state;
 thread_local ui::FrontendExitEdges g_frontend_exit_edges;
 thread_local uint8_t* g_frontend_exit_base=nullptr;
+struct PendingFrontendExit {
+  uint8_t* base=nullptr;
+  ui::OriginalPcOwnerWitness owner{};
+  uint64_t expires=0,next=0;
+};
+thread_local PendingFrontendExit g_pending_frontend_exit;
 thread_local bool g_frontend_exit_release=false;
 thread_local ui::FrontendPointerNavigation g_frontend_pointer;
 thread_local std::optional<ui::UiPoint> g_frontend_pointer_last;
@@ -450,6 +456,7 @@ struct PcDispatchScope {
   ~PcDispatchScope(){g_pc_menu_dispatching=false;}
 };
 void ForgetFrontendExit() noexcept {
+  g_pending_frontend_exit={};
   g_frontend_exit_view.Discard();g_frontend_exit_state.Reset();
   g_frontend_exit_edges.Reset();g_frontend_exit_base=nullptr;g_frontend_exit_release=false;
   ResetFrontendPointer();
@@ -483,6 +490,41 @@ bool ApplyFrontendExitDecision(const ui::FrontendExitDecision& decision,
   return decision.consume;
 }
 template<class Read>
+bool InstallOriginalFrontendExit(PPCContext& ctx,uint8_t* base,uint32_t root,Read& read,bool recovering) {
+  PcMenuGuestScratch scratch(ctx,base);
+  if(!scratch.stack)return false;
+      auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+      ui::OriginalWidgetApi api(read,invoke,true);
+      auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
+      if(!api.Verified())return false;
+      if(recovering) {
+        // The three visible authored rows distinguish the active title
+        // layout from the other states of the same FrontendMenu class.
+        for(const char* name:{"AnimTextTitle","ExtrasChoice","SettingsChoice"}) {
+          const auto choice=find(root,ui::WidgetSymbol(name));
+          if(!choice || choice->definition!=ui::kFrontendChoiceDefinition)return false;
+          const auto text=find(choice->object,ui::WidgetSymbol("MenuTextTitle"));
+          if(!text || ui::ReadOriginalPcTextHidden(text->object,read)!=std::optional<bool>{false})return false;
+        }
+      }
+      if(!g_frontend_exit_view.Capture(root,read,find))return false;
+      g_pending_frontend_exit={};
+      g_frontend_exit_base=base;g_frontend_exit_state.Reset();g_frontend_exit_edges.Reset();
+      // Keep the verified footer shortcut as a fallback when a native
+      // template cannot be created in this particular retail scene.
+      ui::OriginalWidgetApi creator(read,invoke,false);
+      if(creator.Verified()) {
+        const auto orientation=scratch.FrontendTitleOrientation(root,read);
+        const auto created=creator.CreateFrontendExitRow(root,orientation);
+        auto hidden=[&](uint32_t object){return scratch.Hidden(object,read);};
+        if(created && g_frontend_exit_view.AttachTitle(*created,read,find,hidden))
+          REXLOG_INFO("[HULK/FRONTEND-EXIT] independent EoR title widget created root=0x{:08X} row=0x{:08X}",root,created->object);
+      }
+      if(!PaintFrontendExit(scratch,read))return false;
+      REXLOG_INFO("[HULK/FRONTEND-EXIT] original SinglePlayer title text installed root=0x{:08X} recovered={}",root,recovering);
+      return true;
+}
+template<class Read>
 bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool direct_method,Read& read) {
   const uint32_t root=ctx.r3.u32,context=ctx.r4.u32;
   const auto event=ui::CaptureOriginalFrontendEvent(root,context,read);
@@ -497,25 +539,8 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
     {PcDispatchScope scope;(*original)(ctx,base);}
     if(!ui::OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32))return true;
     try {
-      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-      if(!scratch.stack)return true;
-      auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
-      ui::OriginalWidgetApi api(read,invoke,true);
-      auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
-      if(!api.Verified() || !g_frontend_exit_view.Capture(root,read,find))return true;
-      g_frontend_exit_base=base;g_frontend_exit_state.Reset();g_frontend_exit_edges.Reset();
-      // Keep the verified footer shortcut as a fallback when a native
-      // template cannot be created in this particular retail scene.
-      ui::OriginalWidgetApi creator(read,invoke,false);
-      if(creator.Verified()) {
-        const auto orientation=scratch.FrontendTitleOrientation(root,read);
-        const auto created=creator.CreateFrontendExitRow(root,orientation);
-        auto hidden=[&](uint32_t object){return scratch.Hidden(object,read);};
-        if(created && g_frontend_exit_view.AttachTitle(*created,read,find,hidden))
-          REXLOG_INFO("[HULK/FRONTEND-EXIT] independent EoR title widget created root=0x{:08X} row=0x{:08X}",root,created->object);
-      }
-      if(PaintFrontendExit(scratch,read))
-        REXLOG_INFO("[HULK/FRONTEND-EXIT] original SinglePlayer title text installed root=0x{:08X}",root);
+      PcDispatchScope scope;
+      (void)InstallOriginalFrontendExit(ctx,base,root,read,false);
     } catch(...) {
       PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);
     }
@@ -563,10 +588,27 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
 bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,uint32_t& menu_keys) {
   menu_keys=0;
 #ifdef _WIN32
-  if(g_pc_menu_dispatching || !base || g_frontend_exit_base!=base || !g_frontend_exit_view.Owner())return false;
+  if(g_pc_menu_dispatching || !base)return false;
   const auto read=[&](uint32_t a,uint8_t* b,size_t n){
     return ReadGuest(base,a,reinterpret_cast<std::byte*>(b),n);
   };
+  if(!g_frontend_exit_view.Owner() && g_pending_frontend_exit.base) {
+    const auto now=GetTickCount64();
+    auto& candidate=g_pending_frontend_exit;
+    if(candidate.base!=base || now>candidate.expires ||
+       !ui::OriginalPcOwnerStillOwned(candidate.owner,read))candidate={};
+    else if(now>=candidate.next) {
+      candidate.next=now+50u;
+      try {
+        PcDispatchScope scope;
+        (void)InstallOriginalFrontendExit(ctx,base,candidate.owner.id.object,read,true);
+      } catch(...) {
+        PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+        RestoreFrontendExit(scratch,read);
+      }
+    }
+  }
+  if(g_frontend_exit_base!=base || !g_frontend_exit_view.Owner())return false;
   if(!g_frontend_exit_view.Owned(read)){ForgetFrontendExit();return false;}
   const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
   const bool modal=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm;
@@ -1505,6 +1547,15 @@ void ObserveOriginalHavokStep(uint32_t method,const PPCContext& ctx,uint8_t* bas
   } catch (...) {}
 }
 
+namespace {
+struct NativeVmDispatchEntry {uint8_t* base=nullptr;uint32_t vm=0,descriptor=0,context=0;};
+thread_local NativeVmDispatchEntry g_native_vm_dispatch;
+}
+void DispatchOriginalEorVmNative(PPCContext& ctx,uint8_t* base,PPCFunc* original) {
+  struct Restore {NativeVmDispatchEntry previous;~Restore(){g_native_vm_dispatch=previous;}} restore{g_native_vm_dispatch};
+  g_native_vm_dispatch={base,ctx.r3.u32,ctx.r4.u32,ctx.r5.u32};
+  (*original)(ctx,base);
+}
 void ObserveOriginalEorVmState_r(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {
@@ -1551,9 +1602,15 @@ void ObserveOriginalEorVmState_r(
       ? read32(*owner+12u) : std::nullopt;
   const auto previous=output && *output<=UINT32_MAX-12u
       ? read32(*output+12u) : std::nullopt;
+  // The original dispatcher entry arguments are authoritative even when
+  // its generated body never writes r31/r27/r28 into PPCContext.
+  const bool scoped=g_native_vm_dispatch.base==original_guest_base &&
+      g_native_vm_dispatch.vm==original_ctx.r3.u32 &&
+      g_native_vm_dispatch.descriptor && g_native_vm_dispatch.context;
   const auto page=vm::ResolveNativeOwner(
-      call_lr,original_ctx.r3.u32,original_ctx.r31.u32,
-      original_ctx.r27.u32,original_ctx.r28.u32,
+      call_lr,original_ctx.r3.u32,scoped?g_native_vm_dispatch.vm:original_ctx.r31.u32,
+      scoped?g_native_vm_dispatch.descriptor:original_ctx.r27.u32,
+      scoped?g_native_vm_dispatch.context:original_ctx.r28.u32,
       [&](uint32_t address,uint8_t* bytes,size_t length) {
         return ReadGuest(original_guest_base,address,
             reinterpret_cast<std::byte*>(bytes),length);
@@ -1565,7 +1622,26 @@ void ObserveOriginalEorVmState_r(
       page.page==vm::PausePage::AudioSettings?"UIPage_Pause_AudioSettings":
       page.page==vm::PausePage::CameraSettings?"UIPage_Pause_CameraSettings":
       page.page==vm::PausePage::FrontendSettings?"UIWidget_Frontend_Settings":
+      page.page==vm::PausePage::FrontendMenu?"UIWidget_FrontendMenu":
       "PAGE-OWNER UNKNOWN";
+#ifdef _WIN32
+  // Queue only the real title owner from the authenticated interpreter.
+  // state_r itself is a shared getter, not an Enter event. The next input
+  // poll must separately verify the live title widgets before attaching.
+  if(!g_pc_menu_dispatching && page.page==vm::PausePage::FrontendMenu && requested) {
+    if(*requested==0x1697A118u && !g_frontend_exit_view.Owner()) {
+      const auto read=[&](uint32_t a,uint8_t* bytes,size_t n) {
+        return ReadGuest(original_guest_base,a,reinterpret_cast<std::byte*>(bytes),n);
+      };
+      if(ui::IsOriginalFrontendMenu(page.object,read,false)) {
+        const auto id=ui::ReadOriginalWidget(page.object,read);
+        if(id)if(const auto owner=ui::CaptureOriginalPcOwner(*id,read))
+          g_pending_frontend_exit={original_guest_base,*owner,GetTickCount64()+5000u,0u};
+      }
+    } else if(g_pending_frontend_exit.owner.id.object==page.object &&
+              *requested!=0x1697A118u)g_pending_frontend_exit={};
+  }
+#endif
   static std::atomic<uint64_t> calls{0};
   const auto n=calls.fetch_add(1,std::memory_order_relaxed)+1u;
   // Bound log cost and preserve only original PPC virtual addresses.

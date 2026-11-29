@@ -130,6 +130,7 @@ SOURCE_EOR_RENDER_ITEM_METHODS = {
 }
 SOURCE_INLINE_END = {"8288D8F8"}
 SOURCE_EOR_VM_METHODS = {"8264C798"}  # original registered state_r global
+SOURCE_EOR_VM_DISPATCH = {"825EA070"}
 SOURCE_EOR_CAMERA_OPTION_METHODS = {"823399E8", "82339A08", "82339A30"}
 SOURCE_EOR_SUBTITLE_GETTER = {"82338A38"}
 SOURCE_EOR_AUDIO_MENU_METHODS = {"82339D08","82339D20","82339D90","82339E28"}
@@ -142,7 +143,7 @@ SOURCE_EOR_MATERIAL_METHODS = {"825F8A50"}
 SOURCE_EOR_PASS_METHODS = {"825F84C0"}
 if len(sys.argv) >= 5 and (set(mandatory) &
                             (SOURCE_INLINE_END | SOURCE_EOR_SHADER_METHODS | SOURCE_EOR_PC_MENU_EVENTS |
-                             SOURCE_EOR_VM_METHODS | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_CAMERA_OPTION_METHODS | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_SUBTITLE_GETTER | SOURCE_EOR_AUDIO_MENU_METHODS |
+                             SOURCE_EOR_VM_METHODS | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_CAMERA_OPTION_METHODS | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_SUBTITLE_GETTER | SOURCE_EOR_AUDIO_MENU_METHODS |
                              SOURCE_EOR_HAVOK_STEP_METHODS | SOURCE_EOR_HAVOK_CATCHUP_METHODS | SOURCE_EOR_MATERIAL_METHODS |
                              SOURCE_EOR_PASS_METHODS |
                              SOURCE_EOR_RENDER_ITEM_METHODS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER)):
@@ -222,6 +223,13 @@ h += r"""
     REX_HOOK_RAW(sub_##addr) { \
         ::hulk::eor::xdk::ObserveOriginalEorVmState_r(0x##addr,ctx,base); \
         __imp__sub_##addr(ctx,base); \
+    }
+"""
+h += r"""
+#define HULK_EOR_VM_DISPATCH_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        ::hulk::eor::xdk::DispatchOriginalEorVmNative(ctx,base,&__imp__sub_##addr); \
     }
 """
 # Genuine original EoR menu camera options. Capture before original call,
@@ -358,6 +366,7 @@ h += r"""
 """
 Path(sys.argv[3]).parent.mkdir(parents=True,exist_ok=True)
 generated = h + '\n'.join(
+    'HULK_EOR_VM_DISPATCH_HOOK('+addr+')' if addr in SOURCE_EOR_VM_DISPATCH else
     'HULK_EOR_FOG_RENDER_HOOK('+addr+')' if addr in SOURCE_EOR_FOG_RENDER else
     'HULK_EOR_PC_MENU_HOOK('+addr+')' if addr in SOURCE_EOR_PC_MENU_EVENTS else
     'HULK_EOR_INLINE_END_HOOK('+addr+')' if addr in SOURCE_INLINE_END else

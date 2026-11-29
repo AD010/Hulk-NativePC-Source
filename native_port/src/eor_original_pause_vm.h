@@ -8,7 +8,7 @@
 #include <string_view>
 
 namespace hulk::eor::vm {
-enum class PausePage : uint8_t { Unknown, Settings, GameSettings, AudioSettings, CameraSettings, FrontendSettings };
+enum class PausePage : uint8_t { Unknown, Settings, GameSettings, AudioSettings, CameraSettings, FrontendSettings, FrontendMenu };
 inline constexpr bool IsOriginalSettingsRoot(PausePage page) noexcept {
   return page==PausePage::Settings || page==PausePage::FrontendSettings;
 }
@@ -72,6 +72,7 @@ NativeOwner ResolveNativeOwner(uint32_t lr,uint32_t vm,uint32_t dispatcher_vm,
     case 0xDD663BE3u:expected="uipage_pause_audiosettings";resolved=PausePage::AudioSettings;break;
     case 0x141ED2A4u:expected="uipage_pause_camerasettings";resolved=PausePage::CameraSettings;break;
     case 0x30FE31F3u:expected="uiwidget_frontend_settings";resolved=PausePage::FrontendSettings;break;
+    case 0x4FB38334u:expected="uiwidget_frontendmenu";resolved=PausePage::FrontendMenu;break;
     default:return result;
   }
   const auto tagged=word(*definition,4);

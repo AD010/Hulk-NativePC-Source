@@ -187,7 +187,7 @@ from unittest.mock import patch
 import hashlib
 expected_hooks = {0x82338A00,0x82338A18,0x82885FF8,0x82886428,
                   0x82339C18,0x82339C90,0x82338AE8,0x82338B20,0x82738B58,
-                  0x825BAAC8,0x825BAC08,0x82667648,0x826676C0,0x82841DB0,0x825E7668}
+                  0x825BAAC8,0x825BAC08,0x82667648,0x826676C0,0x82841DB0,0x825E7668,0x825EA070}
 # Direct original widget routines must have codegen bodies but must not
 # become XDK hooks. Seed them automatically from the menu dispatcher.
 menu_calls = {0x825B8270,0x825BDEE0,0x825B9528,0x825B9D98,0x8271D340,0x8271AA60}
