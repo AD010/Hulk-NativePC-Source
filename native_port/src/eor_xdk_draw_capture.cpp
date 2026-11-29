@@ -273,7 +273,7 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   const auto& parent=call.original_engine_shader_method;
   const auto& gpu=call.observed_vs_matrices;
   if (!read || call.kind!=Kind::EndVertices || call.function!=0x8288D8F8u ||
-      call.lr!=0x82676344u || !wrapper || !parent || !gpu ||
+      call.lr!=0x82676344u || !parent || !gpu ||
       !parent->original_shader_method_vtable_verified || !parent->nesting_depth ||
       parent->original_shader_method_guest!=0x8266A0C0u ||
       parent->original_shader_vtable_guest!=0x8206ED6Cu ||
@@ -288,37 +288,51 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   };
   const uint64_t engine=wrapper, device=call.gpr[0], stack=sp;
   const uint64_t decl_ref=uint64_t(parent->original_shader_instance_guest)+200u;
-  // The original wrapper stores its actual vertex count and stride.
-  // AOT execution need not materialize a caller's stack spill, so the
-  // stack witness alone must not discard an otherwise authentic glyph batch.
-  // Keep the verified engine shader scope, exact direct BL instruction,
-  // live declaration identity and independent device allocation size.
-  if (word(engine)!=device || word(engine+12u)!=decl_ref ||
-      word(engine+28u)!=13u || word(engine+36u)!=24u ||
-      word(decl_ref)!=gpu->original_vertex_declaration_guest_object ||
-      !gpu->original_vertex_declaration_guest_object) return {};
-  const uint32_t vertices=word(engine+32u);
-  if (!vertices || vertices>65535u || vertices%4u) return {};
-  const uint32_t glyphs=vertices/4u;
-  const bool stack_proven=sp && word(stack)==stack+96u &&
-      word(stack+88u)==0x8266A0B8u;
-  if (stack_proven) {
-    // A present, authenticated stack must agree with the actual wrapper.
-    if (word(stack+176u)!=glyphs) return {};
-  } else {
-    constexpr uint32_t caller=0x82676340u,target=0x8288D8F8u;
-    constexpr uint32_t original_bl=0x48000001u|((target-caller)&0x03fffffcu);
-    if (word(caller)!=original_bl) return {};
-  }
-  // In USA BeginVertices, the returned r3 is written to device+13448
-  // and the allocation's dword count to +13456. These are the bytes
-  // written by the original memcpy, observed before the guest commits.
+  // In USA BeginVertices, the real transient allocation pointer and its
+  // dword count are stored on the live device until EndVertices commits.
+  // Font_Main uses 24 dwords per quad (4 vertices, 24 bytes per vertex).
   const uint32_t payload=word(device+13448u);
-  if (!payload || word(device+13456u)!=glyphs*24u) return {};
+  const uint32_t dwords=word(device+13456u);
+  if(!payload || !dwords || dwords%24u || dwords/24u>65535u/4u)return {};
+  const uint32_t glyphs=dwords/24u,vertices=glyphs*4u;
   const uint32_t decl=gpu->original_vertex_declaration_guest_object;
+  if(!decl || word(decl_ref)!=decl)return {};
   const auto declaration=ReadUsaVertexDeclaration(decl,read,state);
   if(!declaration || !declaration->font_main_elements)return {};
-  auto bytes=buffers.Capture(wrapper,payload,glyphs*96u,read,state);
+  constexpr uint32_t caller=0x82676340u,target=0x8288D8F8u;
+  constexpr uint32_t original_bl=0x48000001u|((target-caller)&0x03fffffcu);
+  const bool exact_call=word(caller)==original_bl;
+  const bool stack_proven=sp && word(stack)==stack+96u &&
+      word(stack+88u)==0x8266A0B8u;
+  // The original wrapper and stack are independent count witnesses
+  // when materialized. Never ignore a contradiction from a real owner.
+  const bool wrapper_owned=wrapper && word(engine)==device;
+  if(wrapper_owned &&
+     (word(engine+12u)!=decl_ref || word(engine+28u)!=13u ||
+      word(engine+36u)!=24u || word(engine+32u)!=vertices))return {};
+  if(stack_proven && word(stack+176u)!=glyphs)return {};
+  if(!stack_proven && !exact_call)return {};
+  if(!wrapper_owned) {
+    // AOT can keep the wrapper's nonvolatile register host-local. Admit
+    // only the exact Font_Main shader/pass and actual live source bindings
+    // in that case; an unrelated EndVertices cannot claim these bytes.
+    const auto& effect=call.observed_live_eor_effect_pass;
+    if(!exact_call || !effect || effect->effect_hash!=0xe601e566u ||
+       effect->pass_index!=0u ||
+       !parent->original_pass_vs_ps_xdk_binding_verified ||
+       !parent->original_pass_sampler_slots_verified ||
+       parent->original_pass_sampler_slot_mask!=1u ||
+       !parent->original_pass_live_texture_objects_present ||
+       !parent->original_pass_vs_xdk_guest_object ||
+       !parent->original_pass_ps_xdk_guest_object ||
+       gpu->original_vs_guest_object!=parent->original_pass_vs_xdk_guest_object ||
+       gpu->original_ps_guest_object!=parent->original_pass_ps_xdk_guest_object ||
+       !gpu->original_texture_guest_objects[0] || !call.original_pixel_texture_keys[0])
+      return {};
+  }
+  // Key the transient allocation by its actual owner. Copy real bytes
+  // before EndVertices commits; the cache retains each distinct revision.
+  auto bytes=buffers.Capture(wrapper_owned?wrapper:call.gpr[0],payload,glyphs*96u,read,state);
   if (!bytes) return {};
   return OriginalInlineGlyphBatch{uint32_t(decl),glyphs*4u,std::move(bytes)};
 }

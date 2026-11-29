@@ -38,7 +38,9 @@ NEW = """#if REX_PLATFORM_WIN32
   }
   if (initial_width < 320 || initial_height < 200 ||
       initial_width > 8192 || initial_height > 8192 ||
-      uint64_t(initial_width) * uint64_t(initial_height) > (64ull << 20)) {
+      uint64_t(initial_width) * uint64_t(initial_height) > (64ull << 20) ||
+      uint64_t(initial_width)*4u < uint64_t(initial_height) ||
+      uint64_t(initial_width) > uint64_t(initial_height)*8u) {
     REXLOG_ERROR("[HULK/DESKTOP-PIXELS] Invalid host extent {}x{}", initial_width, initial_height);
     return false;
   }

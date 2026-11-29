@@ -300,6 +300,16 @@ int main() {
   auto no_sp=xdk::CaptureUsaInlineGlyphs(in,wrapper,0,read,&mem,snapshots);
   assert(no_sp && no_sp->vertex_count==8 && no_sp->payload==in.inline_glyphs->payload);
   assert(capture());
+  auto no_wrapper=xdk::CaptureUsaInlineGlyphs(in,0,0,read,&mem,snapshots);
+  assert(no_wrapper && no_wrapper->vertex_count==8 &&
+         no_wrapper->payload->bytes==in.inline_glyphs->payload->bytes &&
+         no_wrapper->payload->guest_object==dev);
+  auto foreign=in;
+  foreign.observed_live_eor_effect_pass=aot::OriginalEffectPass{0xdad10001u,0u};
+  assert(!xdk::CaptureUsaInlineGlyphs(foreign,0,0,read,&mem,snapshots));
+  foreign=in;
+  foreign.original_engine_shader_method->original_pass_ps_xdk_guest_object^=4u;
+  assert(!xdk::CaptureUsaInlineGlyphs(foreign,0,0,read,&mem,snapshots));
   write(wrapper+32,12);assert(!capture());write(wrapper+32,8);
   write(dev+13456,47);assert(!capture());write(dev+13456,48);
   write(0x7ff0,branch^1u);assert(!capture());

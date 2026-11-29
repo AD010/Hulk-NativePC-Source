@@ -69,14 +69,16 @@ struct HostSize {
   bool operator==(const HostSize&) const = default;
 };
 inline bool IsHostSizeSetting(uint32_t w,uint32_t h) noexcept {
-  return (!w && !h) || IsSupportedHostSize(w,h);
+  // The existing window configuration fields accept physical values up
+  // to 8192; the separate native GPU raster contract may exceed that.
+  return (!w && !h) || (w<=8192u && h<=8192u && IsSupportedHostSize(w,h));
 }
 inline std::optional<HostSize> ResolveHostSize(HostSize configured,
     HostSize current_desktop) noexcept {
   if(!configured.width && !configured.height)
     return IsSupportedHostSize(current_desktop.width,current_desktop.height)?
         std::optional<HostSize>{current_desktop}:std::nullopt;
-  if(!IsSupportedHostSize(configured.width,configured.height))return {};
+  if(!IsHostSizeSetting(configured.width,configured.height))return {};
   return configured;
 }
 inline std::optional<HostSize> ParseHostSize(std::string_view value) noexcept {
@@ -94,7 +96,8 @@ inline std::string NextHostDisplayMode(std::span<const HostSize> reported,
     std::string_view current,bool forward) {
   std::vector<HostSize> modes;
   for(const auto mode:reported)
-    if(IsSupportedHostSize(mode.width,mode.height))modes.push_back(mode);
+    if(mode.width && mode.height && IsHostSizeSetting(mode.width,mode.height))
+      modes.push_back(mode);
   const auto less=[](HostSize a,HostSize b) {
     return a.width<b.width || (a.width==b.width && a.height<b.height);
   };
