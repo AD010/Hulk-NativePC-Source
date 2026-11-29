@@ -405,6 +405,12 @@ if(HULK_WITH_NATIVE_X)
         hulk_add_eor_vulkan_host_target()
     endif()
     hulk_add_eor_native_gpu_target()
+    if(WIN32 AND HULK_EOR_ONLY)
+        # Optional cloud QA, never part of the default build or game ZIP.
+        add_executable(hulk_cloud_vulkan_probe EXCLUDE_FROM_ALL ../ci/hulk_cloud_vulkan_probe.cpp)
+        target_link_libraries(hulk_cloud_vulkan_probe PRIVATE hulk_eor_native_gpu user32)
+        target_compile_definitions(hulk_cloud_vulkan_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
     if(NOT WIN32)
         # Legacy non-Windows compatibility output only. Production Windows
         # uses the independent Vulkan transfer in hulk_eor_win32_vulkan_host.

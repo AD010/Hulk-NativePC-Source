@@ -15,6 +15,10 @@ on:
         options:
           - xbox_nativepc
           - pc2008_asi
+      cloud_visual_test:
+        description: 'Free CPU Vulkan smoke test (SwiftShader; no hardware FPS/HDR claims)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -971,6 +975,42 @@ jobs:
           Write-Host "ZIP SHA256: $digest"
           Write-Host 'Previous private Hulk-NativePC-Vulkan.zip remains unchanged.'
           Write-Host 'No public downloadable game artifact or guest PPC sources were uploaded.'
+      - name: Prepare optional owner-only full game data for cloud visual test
+        if: inputs.cloud_visual_test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $name = 'Hulk-USA-GameData.zip'
+          $assets = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
+          if ($LASTEXITCODE -ne 0) { throw 'Private cloud test asset listing failed' }
+          if (($assets | ConvertFrom-Json).assets | Where-Object { $_.name -eq $name }) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $root --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Private cloud game data download failed' }
+          } else {
+            Write-Host '[HULK/CLOUD-QA] Full game data not present; only Win32 Vulkan host probe will run.'
+          }
+      - name: Free cloud Vulkan visual smoke test (not a Release certification)
+        if: inputs.cloud_visual_test
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          # No private repository credential is passed to the game or driver.
+          & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual')
+      - name: Save cloud visual diagnostics privately
+        if: always() && inputs.cloud_visual_test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual/report'
+          if (-not (Test-Path $report) -or -not $env:GH_TOKEN) { exit 0 }
+          $zip = Join-Path $env:RUNNER_TEMP ("Hulk-Cloud-Visual-" + $env:GITHUB_SHA.Substring(0,12) + "-" + $env:GITHUB_RUN_ID + ".zip")
+          Compress-Archive -Path "$report/*" -DestinationPath $zip -Force
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private visual diagnostics upload failed' }
       - name: Save failure diagnostics privately (never public artifacts)
         if: failure()
         shell: pwsh
