@@ -144,6 +144,7 @@ REX_HOOK_RAW(sub_828AA818) {
           ctx,base,hulk::NativeInputFrontendKeyboardAllowed(connected),menu_keys);
     if(user==0 && state && hulk::NativeInputApply(
          user,connected,base+state,base,frontend_modal,menu_keys)) {
+      native_owned=true;
       ctx.r3.u64=0;
       connected=true;
     }
@@ -160,7 +161,12 @@ REX_HOOK_RAW(sub_828AA818) {
     hulk::Store16(base, state, uint16_t(packet >> 16));
     hulk::Store16(base, state + 2, uint16_t(packet));
   }
-  hulk::ReturnToLauncherTick(user, connected, connected ? hulk::Load16(base, state + 4) : 0);
+  // The launcher chord belongs to a physical controller, not the
+  // PC's Enter/Tab bindings. Never close the game just because two PC
+  // actions happen to share the historical Xbox Start/Back wire bits.
+  const bool launcher_pad=connected && !native_owned;
+  hulk::ReturnToLauncherTick(user,launcher_pad,
+      launcher_pad?hulk::Load16(base,state+4):0);
   hulk::GameWindowTick(connected && hulk::PadChanged(user, base + state));
 }
 
