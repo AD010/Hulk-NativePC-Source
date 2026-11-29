@@ -75,7 +75,10 @@ public static class HulkCloudWindow {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }
 '@
+  $oldCapture=$env:HULK_QA_CAPTURE_DIR
+  $env:HULK_QA_CAPTURE_DIR=$report
   $game=Start-Process -FilePath (Join-Path $stage 'incredible_hulk.exe') -WorkingDirectory $stage -RedirectStandardOutput (Join-Path $report 'game.stdout.txt') -RedirectStandardError (Join-Path $report 'game.stderr.txt') -PassThru
+  $env:HULK_QA_CAPTURE_DIR=$oldCapture
   $status.game='started_no_visual_acceptance'
   for($i=0;$i -lt 12;$i++) {
     Start-Sleep -Seconds 10
@@ -98,7 +101,10 @@ public static class HulkCloudWindow {
       }
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
   }
-  if($status.frames -gt 0) { $status.game='frames_captured_pending_review' }
+  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File)
+  $status['resolved_eor_frames']=$sourceFrames.Count
+  if($sourceFrames.Count -gt 0) { $status.game='resolved_eor_pixels_pending_review' }
+  elseif($status.frames -gt 0 -and $status.game -ne 'process_exited') { $status.game='desktop_frames_pending_review' }
   Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse | Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force }
 } catch {
   $status['error']=$_.Exception.Message
@@ -106,6 +112,7 @@ public static class HulkCloudWindow {
 } finally {
   if($game -and -not $game.HasExited) { Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue }
   $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
+  if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
   $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
   Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; frames={2}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames)
 }

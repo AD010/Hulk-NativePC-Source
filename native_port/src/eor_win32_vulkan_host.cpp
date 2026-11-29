@@ -19,6 +19,12 @@
 #include "TextureView.h"
 #include <memory>
 #include <utility>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+#include <cstring>
+#include "eor_cloud_frame_pixels.h"
 
 namespace hulk::eor::gpu {
 namespace {
@@ -36,6 +42,85 @@ struct PhysicalClientPixels {
     if(previous)SetThreadDpiAwarenessContext(previous);
   }
 };
+
+// Diagnostic-only readback from the actual resolved source image. Do
+// not require an interactive desktop, and never read a swapchain image
+// lacking TRANSFER_SRC usage. Normal game launches do no GPU readback.
+struct CloudFrameCapture {
+  std::filesystem::path directory;
+  unsigned count=0;
+  std::chrono::steady_clock::time_point next{};
+  void Configure() noexcept {
+    try {
+      wchar_t value[32768]{};
+      const DWORD size=GetEnvironmentVariableW(L"HULK_QA_CAPTURE_DIR",value,32768);
+      if(size && size<32768 && std::filesystem::is_directory(value))
+        directory=value;
+    } catch(...) {}
+  }
+  bool Due() noexcept {
+    if(directory.empty() || count>=12)return false;
+    const auto now=std::chrono::steady_clock::now();
+    if(now<next)return false;
+    next=now+std::chrono::seconds(5);
+    return true;
+  }
+  std::vector<std::byte> Read(Diligent::IRenderDevice* device,
+      Diligent::IDeviceContext* context,Diligent::ITexture* image) noexcept {
+    using namespace Diligent;
+    try {
+      if(!device || !context || !image)return {};
+      const auto& original=image->GetDesc();
+      if(original.Type!=RESOURCE_DIM_TEX_2D || original.SampleCount!=1 ||
+         original.ArraySize!=1 || original.MipLevels!=1 ||
+         (original.Format!=TEX_FORMAT_BGRA8_UNORM &&
+          original.Format!=TEX_FORMAT_RGBA8_UNORM) ||
+         !cloudqa::ValidSize(original.Width,original.Height))return {};
+      TextureDesc desc{};
+      desc.Name="Cloud QA original EoR color readback";
+      desc.Type=RESOURCE_DIM_TEX_2D;
+      desc.Width=original.Width;
+      desc.Height=original.Height;
+      desc.Format=original.Format;
+      desc.Usage=USAGE_STAGING;
+      desc.BindFlags=BIND_NONE;
+      desc.CPUAccessFlags=CPU_ACCESS_READ;
+      RefCntAutoPtr<ITexture> staging;
+      device->CreateTexture(desc,nullptr,&staging);
+      if(!staging)return {};
+      context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+      context->CopyTexture({image,RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                           staging,RESOURCE_STATE_TRANSITION_MODE_TRANSITION});
+      context->WaitForIdle();
+      MappedTextureSubresource mapped{};
+      context->MapTextureSubresource(staging,0,0,MAP_READ,MAP_FLAG_DO_NOT_WAIT,nullptr,mapped);
+      if(!mapped.pData)return {};
+      struct Unmap {
+        IDeviceContext* ctx;
+        ITexture* texture;
+        ~Unmap(){ctx->UnmapTextureSubresource(texture,0,0);}
+      } unmap{context,staging.RawPtr()};
+      return cloudqa::EncodeBmp(static_cast<const std::byte*>(mapped.pData),
+          original.Width,original.Height,mapped.Stride,original.Format==TEX_FORMAT_RGBA8_UNORM);
+    } catch(...) {return {};}
+  }
+  void Save(const std::vector<std::byte>& bytes) noexcept {
+    if(bytes.empty())return;
+    try {
+      auto path=directory/("eor-source-"+std::to_string(count)+".bmp");
+      auto temporary=path; temporary+=L".tmp";
+      {
+        std::ofstream stream(temporary,std::ios::binary|std::ios::trunc);
+        stream.write(reinterpret_cast<const char*>(bytes.data()),
+                     static_cast<std::streamsize>(bytes.size()));
+        stream.close();
+        if(!stream){std::filesystem::remove(temporary);return;}
+      }
+      std::filesystem::rename(temporary,path);
+      ++count;
+    } catch(...) {}
+  }
+};
 }
 struct EorWin32VulkanHost::State {
   HWND hwnd=nullptr;
@@ -43,6 +128,7 @@ struct EorWin32VulkanHost::State {
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> context;
   Diligent::RefCntAutoPtr<Diligent::ISwapChain> swapchain;
   VulkanColorTransfer color_transfer;
+  CloudFrameCapture capture;
 };
 EorWin32VulkanHost::EorWin32VulkanHost() noexcept=default;
 EorWin32VulkanHost::~EorWin32VulkanHost() noexcept {Shutdown();}
@@ -89,6 +175,7 @@ bool EorWin32VulkanHost::Create(void* window) noexcept {
     factory->CreateSwapChainVk(
         state->device,state->context,desc,native,&state->swapchain);
     if(!state->swapchain || !state->color_transfer.Initialize(state->device,state->context))return false;
+    state->capture.Configure();
     state_=std::move(state);
     return true;
   } catch (...) {
@@ -157,10 +244,16 @@ bool EorWin32VulkanHost::PresentOriginalColor(
       return false; // the next frame must handle the resize
     auto* current=state_->swapchain->GetCurrentBackBufferRTV();
     if(!state_->color_transfer.Copy(source,current))return false;
+    // Read back the exact resolved EoR source (not an invented screenshot)
+    // only in explicit cloud QA. Skip an aliased swapchain texture.
+    std::vector<std::byte> evidence;
+    if(current && source->GetTexture()!=current->GetTexture() && state_->capture.Due())
+      evidence=state_->capture.Read(state_->device,state_->context,source->GetTexture());
     // Copy can take long enough for WM_SIZE/minimize to arrive. Reuse
-    // the physical client/RTV validation immediately before Present;
-    // never resize the swapchain from this already-recorded GPU frame.
-    return Present(vsync);
+    // the physical client/RTV validation immediately before Present.
+    const bool submitted=Present(vsync);
+    if(submitted)state_->capture.Save(evidence);
+    return submitted;
   } catch (...) {
     // A failed GPU copy is NOT permission to present an older guest frame.
     return false;

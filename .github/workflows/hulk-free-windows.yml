@@ -852,6 +852,12 @@ jobs:
             & $optionTest
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native PC single-TOML persistence regression failed') }
           }
+          $cloudPixels=Join-Path $env:RUNNER_TEMP 'hulk-cloud-pixels-test.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$cloudPixels" ci/eor_cloud_frame_pixels_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Cloud EoR pixel encoder failed MSVC compile') } else {
+            & $cloudPixels
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Cloud EoR pixel encoder regression failed') }
+          }
           if ($cppFailures.Count -gt 0) { throw ('Native C++ preflight failed: ' + ($cppFailures -join '; ')) }
           Write-Host '[HULK/D140] Full source adaptation, native EoR resources and persistent PC menu settings verified.'
       - name: Get original input ONLY from private Hulk release
