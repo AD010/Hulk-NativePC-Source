@@ -278,7 +278,12 @@ std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call
 }
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,ReadGuestBytes read,
-    void* state,OriginalGuestBufferSnapshots& buffers) {
+    void* state,OriginalGuestBufferSnapshots& buffers,const char** failure) {
+  if(failure)*failure=nullptr;
+  const auto reject=[&](const char* reason)->std::optional<OriginalInlineGlyphBatch> {
+    if(failure)*failure=reason;
+    return {};
+  };
   const auto& parent=call.original_engine_shader_method;
   const auto& gpu=call.observed_vs_matrices;
   if (!read || call.kind!=Kind::EndVertices || call.function!=0x8288D8F8u ||
@@ -287,7 +292,7 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
       parent->original_shader_method_guest!=0x8266A0C0u ||
       parent->original_shader_vtable_guest!=0x8206ED6Cu ||
       !parent->original_shader_instance_guest || !call.gpr[0] ||
-      gpu->original_guest_device!=call.gpr[0]) return {};
+      gpu->original_guest_device!=call.gpr[0]) return reject("font call or owner identity");
   const auto word=[&](uint64_t at)->uint32_t {
     std::array<std::byte,4> raw{};
     if (at>UINT32_MAX-3u || !read(state,uint32_t(at),raw.data(),4)) return 0;
@@ -302,12 +307,13 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   // Font_Main uses 24 dwords per quad (4 vertices, 24 bytes per vertex).
   const uint32_t payload=word(device+13448u);
   const uint32_t dwords=word(device+13456u);
-  if(!payload || !dwords || dwords%24u || dwords/24u>65535u/4u)return {};
+  if(!payload)return reject("device inline allocation pointer");
+  if(!dwords || dwords%24u || dwords/24u>65535u/4u)return reject("device inline dword count");
   const uint32_t glyphs=dwords/24u,vertices=glyphs*4u;
   const uint32_t decl=gpu->original_vertex_declaration_guest_object;
-  if(!decl || word(decl_ref)!=decl)return {};
+  if(!decl || word(decl_ref)!=decl)return reject("font instance declaration ownership");
   const auto declaration=ReadUsaVertexDeclaration(decl,read,state);
-  if(!declaration || !declaration->font_main_elements)return {};
+  if(!declaration || !declaration->font_main_elements)return reject("font packed vertex declaration");
   constexpr uint32_t caller=0x82676340u,target=0x8288D8F8u;
   constexpr uint32_t original_bl=0x48000001u|((target-caller)&0x03fffffcu);
   const bool exact_call=word(caller)==original_bl;
@@ -318,9 +324,9 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   const bool wrapper_owned=wrapper && word(engine)==device;
   if(wrapper_owned &&
      (word(engine+12u)!=decl_ref || word(engine+28u)!=13u ||
-      word(engine+36u)!=24u || word(engine+32u)!=vertices))return {};
-  if(stack_proven && word(stack+176u)!=glyphs)return {};
-  if(!stack_proven && !exact_call)return {};
+      word(engine+36u)!=24u || word(engine+32u)!=vertices))return reject("wrapper vertex count or layout");
+  if(stack_proven && word(stack+176u)!=glyphs)return reject("stack glyph count");
+  if(!stack_proven && !exact_call)return reject("original BL or stack provenance");
   if(!wrapper_owned) {
     // AOT can keep the wrapper's nonvolatile register host-local. Admit
     // only the exact Font_Main shader/pass and actual live source bindings
@@ -330,12 +336,12 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     // its bytes even if an optional material state observation was absent.
     // ResolveUsaInlineFontLayout and native material admission still
     // require the real s0 atlas, sampler state and matching original pair.
-    if(!exact_call || !HasUsaFontStage(call))return {};
+    if(!exact_call || !HasUsaFontStage(call))return reject("host-local wrapper font stage provenance");
   }
   // Key the transient allocation by its actual owner. Copy real bytes
   // before EndVertices commits; the cache retains each distinct revision.
   auto bytes=buffers.Capture(wrapper_owned?wrapper:call.gpr[0],payload,glyphs*96u,read,state);
-  if (!bytes) return {};
+  if (!bytes) return reject("inline payload read or snapshot budget");
   return OriginalInlineGlyphBatch{uint32_t(decl),glyphs*4u,std::move(bytes)};
 }
 

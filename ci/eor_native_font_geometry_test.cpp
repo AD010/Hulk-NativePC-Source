@@ -3,6 +3,7 @@
 // authenticated EFontShader and atlas, and native float4/index32 uploads.
 #include "../native_port/src/eor_native_font_geometry.h"
 #include <cassert>
+#include <string_view>
 #include <cstring>
 #include <bit>
 #include <cstddef>
@@ -232,8 +233,13 @@ int main() {
   invalid_font.observed_vs_matrices->original_texture_guest_objects[0]=0;
   assert(!xdk::CaptureUsaFontFetchAtDraw(invalid_font,read,&mem));
   xdk::OriginalGuestBufferSnapshots snapshots;
-  auto capture=[&]{return xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,read,&mem,snapshots);};
+  const char* failure=nullptr;
+  auto capture=[&]{return xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,read,&mem,snapshots,&failure);};
+  write(dev+13456,47);
+  assert(!capture() && failure && std::string_view(failure)=="device inline dword count");
+  write(dev+13456,48);
   in.inline_glyphs=capture();
+  assert(!failure);
   assert(in.inline_glyphs && in.inline_glyphs->vertex_count==8);
   auto source_layout=ui::ResolveUsaInlineFontLayout(in);
   assert(source_layout && source_layout->original_stride==24);

@@ -2546,8 +2546,15 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
   if(kind==Kind::EndVertices && draw.observed_vs_matrices &&
      (!replay || diagnostic_mesh || replay_geometry)) {
     try {
+      const char* failure=nullptr;
       draw.inline_glyphs=CaptureUsaInlineGlyphs(
-          draw,ctx.r31.u32,ctx.r1.u32,ReadGuest,guest_base,g_original_glyph_buffers);
+          draw,ctx.r31.u32,ctx.r1.u32,ReadGuest,guest_base,g_original_glyph_buffers,&failure);
+      if(replay_geometry && !draw.inline_glyphs && failure) {
+        const auto frame=g_collector.NextFrameSequence();
+        if(frame<=5 || frame%120u==0u)
+          REXLOG_WARN("[HULK/EOR-FONT-GAP] frame={} draw={} reason={}",
+                      frame,g_collector.NextDrawOrdinal(),failure);
+      }
     } catch(const std::bad_alloc&) {}
   }
   if(kind!=Kind::EndVertices && (diagnostic_mesh || replay_geometry) &&
