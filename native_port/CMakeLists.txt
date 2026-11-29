@@ -228,6 +228,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_fmod_catalog_test
         eor_native_audio_pcm_test
         eor_native_wave_cache_test
+        eor_native_wave_job_test
         eor_fsb4_pcm_test
         eor_fsb3_bank_test
         eor_fsb3_codec_test

@@ -3,6 +3,7 @@
 #endif
 #include "eor_native_audio_xaudio2.h"
 #include "eor_native_wave_cache.h"
+#include "eor_native_wave_job.h"
 #include "eor_event_voice_group.h"
 #include "eor_fmod_doppler.h"
 #include "eor_live_dsp_stream.h"
@@ -138,22 +139,63 @@ struct NativeXAudio2Mixer::State {
   NativeWaveCache wave_cache;
   const hulk::eor::Index* wave_index=nullptr;
   std::filesystem::path wave_project, wave_archive;
-  std::shared_ptr<const NativeDecodedWave> ReadWave(const hulk::eor::Index& index,
+  struct WaveSource {
+    hulk::eor::Index index;
+    std::filesystem::path project,wave;
+  };
+  using WaveKey=NativeWaveCache::Key;
+  using Wave=NativeWaveCache::Wave;
+  std::shared_ptr<const WaveSource> wave_owner;
+  NativeWaveDecodeJob<WaveSource,WaveKey,Wave> wave_job;
+  std::optional<std::pair<WaveKey,Wave>> prepared_wave;
+  static Wave DecodeWave(const hulk::eor::Index& index,
+      const std::filesystem::path& project,const std::filesystem::path& wave,
+      uint32_t hash,size_t offset) {
+    const auto sample=fmod::ReadProjectWaveform(index,project,wave,hash,offset);
+    if(!sample)return {};
+    const Fsb3Sample source{sample->name,sample->frames,sample->mode,sample->rate,
+        sample->channels,sample->payload};
+    auto pcm=DecodeOriginalFsb3Sample(source);
+    if(!pcm || !ValidPcm16(*pcm,source.rate,source.channels))return {};
+    return std::make_shared<const NativeDecodedWave>(NativeDecodedWave{
+        source.frames,source.rate,source.channels,std::move(*pcm)});
+  }
+  bool PrepareWave(WaveKey key) {
+    std::lock_guard lock(mutex);
+    if(!wave_owner)return false;
+    prepared_wave.reset();
+    if(auto result=wave_job.Poll();result && result->owner==wave_owner) {
+      auto ready=wave_cache.Get(result->key,[&]{return result->wave;});
+      if(result->key==key) {
+        // Null result is also a completed decode: the normal admission
+        // path records one failed cue instead of retrying it every frame.
+        prepared_wave.emplace(key,std::move(ready));
+        return true;
+      }
+    }
+    if(auto ready=wave_cache.Get(key,[]()->Wave{return {};})) {
+      prepared_wave.emplace(key,std::move(ready));
+      return true;
+    }
+    (void)wave_job.Request(wave_owner,key,[](const WaveSource& owner,WaveKey k){
+      return DecodeWave(owner.index,owner.project,owner.wave,k.first,k.second);
+    });
+    return false;
+  }
+  Wave ReadWave(const hulk::eor::Index& index,
       const std::filesystem::path& project,const std::filesystem::path& wave,
       uint32_t hash,size_t offset) {
     std::lock_guard lock(mutex);
     const bool cached=wave_index==&index && wave_project==project && wave_archive==wave;
-    const auto decode=[&]()->std::shared_ptr<const NativeDecodedWave>{
-      const auto sample=fmod::ReadProjectWaveform(index,project,wave,hash,offset);
-      if(!sample)return {};
-      const Fsb3Sample source{sample->name,sample->frames,sample->mode,sample->rate,
-          sample->channels,sample->payload};
-      auto pcm=DecodeOriginalFsb3Sample(source);
-      if(!pcm || !ValidPcm16(*pcm,source.rate,source.channels))return {};
-      return std::make_shared<const NativeDecodedWave>(NativeDecodedWave{
-          source.frames,source.rate,source.channels,std::move(*pcm)});
-    };
-    return cached?wave_cache.Get({hash,offset},decode):decode();
+    const WaveKey key{hash,offset};
+    if(cached && prepared_wave && prepared_wave->first==key) {
+      auto ready=std::move(prepared_wave->second);prepared_wave.reset();
+      return ready;
+    }
+    const auto decode=[&](){return DecodeWave(index,project,wave,hash,offset);};
+    // Explicit standalone API remains synchronous. Live FMOD admission
+    // always calls PrepareProjectWaveform before invoking this route.
+    return cached?wave_cache.Get(key,decode):decode();
   }
   VoiceId last_voice_id=0;
   // FMOD event callbacks can originate from different host worker threads.
@@ -593,13 +635,20 @@ void NativeXAudio2Mixer::BindProjectWaveCache(const hulk::eor::Index& index,
     // Bind only to a new, verified immutable archive generation. Clear
     // before publishing the new borrowed owner, even if paths match.
     state_->wave_cache.Clear();
+    state_->prepared_wave.reset();state_->wave_owner.reset();
     state_->wave_index=nullptr;
     state_->wave_project=project;state_->wave_archive=wave;
+    state_->wave_owner=std::make_shared<const State::WaveSource>(State::WaveSource{index,project,wave});
     state_->wave_index=&index;
   } catch (...) {
     // Allocation failure leaves the optional cache disabled. Direct
     // decoding remains available; never unwind an original audio hook.
   }
+}
+bool NativeXAudio2Mixer::PrepareProjectWaveform(uint32_t hash,size_t offset) noexcept {
+  if(!Ready())return false;
+  try {return state_->PrepareWave({hash,offset});}
+  catch (...) {return false;}
 }
 bool NativeXAudio2Mixer::PlayProjectWaveform(Bus bus,const hulk::eor::Index& index,
     const std::filesystem::path& project_archive,const std::filesystem::path& wave_archive,
@@ -1028,6 +1077,7 @@ void NativeXAudio2Mixer::StopAll() noexcept {
   state_->voices.clear();
   state_->ClearRoomBuses();
   state_->wave_cache.Clear();state_->wave_index=nullptr;
+  state_->prepared_wave.reset();state_->wave_owner.reset();
 }
 size_t NativeXAudio2Mixer::ActiveVoices() const noexcept {
   if(!Ready())return 0u;

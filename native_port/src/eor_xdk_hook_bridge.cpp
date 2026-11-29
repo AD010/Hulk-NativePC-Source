@@ -1074,8 +1074,8 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
     if(bound.size()!=g_native_fmod_bound_events.size())
       REXLOG_INFO("[HULK/FMOD-NATIVE] bound {} of {} observed active event roots to original FEV",bound.size(),active->size());
     if(g_native_fmod_shadow_enabled&&g_native_fmod_catalog&&g_native_fmod_index&&!g_native_fmod_wave_arc.empty()){
-      // Admit a bounded polyphonic batch per shadow update. This remains
-      // a synchronous decode path, not a sample-accurate event scheduler.
+      // Admit a bounded polyphonic batch per shadow update. Archive I/O
+      // and decoding are asynchronous; final voice creation stays here.
       const auto find_binding=[&](const audio::LiveFmodEvent& event)->const audio::LiveFevBinding* {
         const auto it=live_bindings.find(&event);
         return it==live_bindings.end()?nullptr:&it->second;
@@ -1143,8 +1143,13 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
           // Capacity pressure is not a failed decoder/FEV route. Recheck
           // after reconciliation stops ended voices and before every new
           // admission, but never gate updates of already playing voices.
-          return g_native_fmod_mixer->ActiveVoices()<audio::kMaxNativeAudioVoices &&
-                 source_ready(event,cue);
+          if(g_native_fmod_mixer->ActiveVoices()>=audio::kMaxNativeAudioVoices ||
+             !source_ready(event,cue))return false;
+          const auto project=g_native_fmod_catalog->projects.find(event.project);
+          const auto* binding=find_binding(event);
+          if(project==g_native_fmod_catalog->projects.end()||!binding)return false;
+          const auto offset=audio::ResolveLiveFmodCue(project->second.table,*binding,cue);
+          return offset && g_native_fmod_mixer->PrepareProjectWaveform(project->second.hash,*offset);
         });
       g_native_fmod_shadow_voices.UpdateActiveReady(*active,
         [&](uint64_t id,const audio::LiveFmodEvent& event,const audio::LiveFmodCue& cue){
