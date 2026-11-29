@@ -2,6 +2,7 @@
 // Native Windows output for the existing, authentic mixed game PCM.
 // This is the output boundary, not a replacement for original FMOD/XMA
 // event selection or the game-side sound runtime.
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -16,9 +17,15 @@
 #include <rex/logging.h>
 #include <windows.h>
 #include <xaudio2.h>
+#include <objbase.h>
+#if defined(_MSC_VER)
+#pragma comment(lib,"xaudio2.lib")
+#pragma comment(lib,"ole32.lib")
+#endif
 
 namespace rex::audio::hulk_output {
-class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback {
+class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
+                           private IXAudio2EngineCallback {
  public:
   XAudioOutput(memory::Memory* memory,rex::thread::Semaphore* semaphore)
       : AudioDriver(memory),semaphore_(semaphore) {}
@@ -26,7 +33,17 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback {
   bool Initialize() {
     // Windows 10/11 system XAudio2 2.9. The output voice belongs to this
     // driver alone, not to the experimental shadow event mixer.
+    // The caller may already use STA. Balance the temporary thread COM
+    // reference on this thread; retain the process MTA until Shutdown,
+    // which can run on a different game thread.
+    const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(FAILED(com) && com!=RPC_E_CHANGED_MODE)return false;
+    struct ScopedCom {bool owned;~ScopedCom(){if(owned)CoUninitialize();}} scope{SUCCEEDED(com)};
+    if(FAILED(CoIncrementMTAUsage(&mta_)))return false;
+    mta_owned_=true;
     if(FAILED(XAudio2Create(&engine_,0,XAUDIO2_DEFAULT_PROCESSOR)))return false;
+    if(FAILED(engine_->RegisterForCallbacks(this)))return false;
+    callbacks_registered_=true;
     if(FAILED(engine_->CreateMasteringVoice(&master_)))return false;
     XAUDIO2_VOICE_DETAILS details{};
     master_->GetVoiceDetails(&details);
@@ -96,7 +113,12 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback {
     // storage or parent semaphore can be released.
     if(voice_) {voice_->DestroyVoice();voice_=nullptr;}
     if(master_) {master_->DestroyVoice();master_=nullptr;}
-    if(engine_) {engine_->Release();engine_=nullptr;}
+    if(engine_) {
+      if(callbacks_registered_)engine_->UnregisterForCallbacks(this);
+      callbacks_registered_=false;
+      engine_->Release();engine_=nullptr;
+    }
+    if(mta_owned_){CoDecrementMTAUsage(mta_);mta_owned_=false;}
   }
  private:
   static constexpr size_t kSamples=256;
@@ -123,7 +145,12 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback {
   }
   void STDMETHODCALLTYPE OnLoopEnd(void*) noexcept override {}
   void STDMETHODCALLTYPE OnVoiceError(void*,HRESULT) noexcept override {Fail();}
+  void STDMETHODCALLTYPE OnProcessingPassStart() noexcept override {}
+  void STDMETHODCALLTYPE OnProcessingPassEnd() noexcept override {}
+  void STDMETHODCALLTYPE OnCriticalError(HRESULT) noexcept override {Fail();}
   rex::thread::Semaphore* semaphore_;
+  CO_MTA_USAGE_COOKIE mta_{};
+  bool mta_owned_=false,callbacks_registered_=false;
   IXAudio2* engine_=nullptr;
   IXAudio2MasteringVoice* master_=nullptr;
   IXAudio2SourceVoice* voice_=nullptr;
