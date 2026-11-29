@@ -186,7 +186,7 @@ expected_hooks = {0x82338A00,0x82338A18,0x82885FF8,0x82886428,
                   0x825BAAC8,0x825BAC08,0x82667648,0x826676C0,0x82841DB0,0x825E7668}
 # Direct original widget routines must have codegen bodies but must not
 # become XDK hooks. Seed them automatically from the menu dispatcher.
-menu_calls = {0x825B8270,0x825B9528,0x825B9D98,0x8271D340,0x8271AA60}
+menu_calls = {0x825B8270,0x825BDEE0,0x825B9528,0x825B9D98,0x8271D340,0x8271AA60}
 expected = expected_hooks | menu_calls
 assert PINNED_SOURCE_HOOKS == expected
 unmapped = {int(x,16) for x in compiled if x} - {int(x,16) for x in registered}

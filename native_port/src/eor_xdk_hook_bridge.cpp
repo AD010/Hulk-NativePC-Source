@@ -251,6 +251,7 @@ bool ReadGuest(void* state,uint32_t address,std::byte* output,size_t length) noe
 // already allocated MenuItemTxt with a working selector and a text child.
 // On Windows the obsolete console storage action becomes the PC menu.
 REX_EXTERN(sub_825B8270);
+REX_EXTERN(sub_825BDEE0);
 REX_EXTERN(sub_825B9528);
 REX_EXTERN(sub_825B9D98);
 REX_EXTERN(sub_8271D340);
@@ -285,6 +286,7 @@ struct PcMenuGuestScratch {
     PPCFunc* fn=nullptr;
     switch(address) {
       case 0x825B8270u:fn=&sub_825B8270;break;
+      case 0x825BDEE0u:fn=&sub_825BDEE0;break;
       case 0x825B9528u:fn=&sub_825B9528;break;
       case 0x825B9D98u:fn=&sub_825B9D98;break;
       case 0x8271D340u:fn=&sub_8271D340;break;
@@ -299,6 +301,21 @@ struct PcMenuGuestScratch {
     struct RestoreFp {PPCContext& ctx;uint32_t csr;~RestoreFp(){ctx.fpscr.setcsr(csr);}} restore{original,saved};
     (*fn)(child,base);
     return child.r3.u32;
+  }
+  template<class Read>
+  uint32_t FrontendTitleOrientation(uint32_t owner,Read& read) {
+    if(!stack || !ui::VerifyOriginalWidgetAbi(read))return 0;
+    const auto root=ui::ReadUiMatrix(owner,32,read);
+    if(!root || !ui::AffineUiMatrix(*root))return 0;
+    const auto matrix=ui::MultiplyUiMatrices(ui::ExitTitleLocalMatrix(),*root);
+    if(!ui::AffineUiMatrix(matrix))return 0;
+    // 8264CB80 multiplies local orientation by owner+32 before the
+    // direct constructor. Scratch lies above the nested guest call stack.
+    for(size_t i=0;i<matrix.size();++i) {
+      const auto word=std::bit_cast<uint32_t>(matrix[i]);
+      for(unsigned j=0;j<4;++j)text[4*i+j]=uint8_t(word>>(24u-8u*j));
+    }
+    return stack-640u;
   }
   template<class Read>
   std::optional<bool> Hidden(uint32_t object,Read& read) {
@@ -434,6 +451,16 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
       auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
       if(!api.Verified() || !g_frontend_exit_view.Capture(root,read,find))return true;
       g_frontend_exit_base=base;g_frontend_exit_state.Reset();g_frontend_exit_edges.Reset();
+      // Keep the verified footer shortcut as a fallback when a native
+      // template cannot be created in this particular retail scene.
+      ui::OriginalWidgetApi creator(read,invoke,false);
+      if(creator.Verified()) {
+        const auto orientation=scratch.FrontendTitleOrientation(root,read);
+        const auto created=creator.CreateFrontendExitRow(root,orientation);
+        auto hidden=[&](uint32_t object){return scratch.Hidden(object,read);};
+        if(created && g_frontend_exit_view.AttachTitle(*created,read,find,hidden))
+          REXLOG_INFO("[HULK/FRONTEND-EXIT] independent EoR title widget created root=0x{:08X} row=0x{:08X}",root,created->object);
+      }
       if(PaintFrontendExit(scratch,read))
         REXLOG_INFO("[HULK/FRONTEND-EXIT] original SinglePlayer title text installed root=0x{:08X}",root);
     } catch(...) {

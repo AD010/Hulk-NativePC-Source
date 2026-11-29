@@ -1,10 +1,12 @@
 #pragma once
 #include "eor_original_pc_menu.h"
 #include "eor_frontend_exit_state.h"
+#include "eor_native_menu_geometry.h"
 
 namespace hulk::eor::ui {
 inline constexpr uint32_t kFrontendMenuDefinition=WidgetSymbol("UIWidget_FrontendMenu");
-inline constexpr uint32_t kFrontendChoiceDefinition=WidgetSymbol("UIWidget_Frontend_ChoiceBox");
+inline constexpr uint32_t kFrontendChoiceDefinition=WidgetSymbol("UIWidget_TextTitle");
+static_assert(kFrontendChoiceDefinition==kFrontendTitleRowDefinition);
 static_assert(kFrontendMenuDefinition==0x4fb38334u);
 template<class Read>
 bool IsOriginalFrontendMenu(uint32_t root,Read& read,bool require_enabled=true) {
@@ -42,11 +44,38 @@ FrontendEvent CaptureOriginalFrontendEvent(uint32_t root,uint32_t context,Read& 
   return event;
 }
 // Use the actual authored EoR text widgets and restore them on state exit.
-// No host overlay, guessed rectangles, or new guest widget allocation.
+// The independent title row uses the original authenticated EoR constructor.
 class OriginalFrontendExitView {
  public:
   uint32_t Owner() const noexcept {return root_.id.object;}
-  void Discard() noexcept {root_={};back_={};accept_={};}
+  bool HasTitleRow() const noexcept {return title_row_.id.object!=0;}
+  uint32_t TitleText() const noexcept {return title_text_.id.object;}
+  uint32_t BackText() const noexcept {return back_.id.object;}
+  uint32_t AcceptText() const noexcept {return accept_.id.object;}
+  void Discard() noexcept {root_={};back_={};accept_={};title_row_={};title_text_={};}
+  template<class Read>
+  bool TitleStillOwned(Read& read) const {
+    return HasTitleRow() && OriginalPcOwnerStillOwned(title_row_,read) &&
+      title_row_.id.parent==Owner() && OriginalPcTextSlotStillOwned(title_text_,read) &&
+      title_text_.id.parent==title_row_.id.object;
+  }
+  template<class Read,class Find,class Hidden>
+  bool AttachTitle(const OriginalWidgetIdentity& row,Read& read,Find& find,Hidden& hidden) {
+    if(row.parent!=Owner() || row.definition!=kFrontendTitleRowDefinition ||
+       row.symbol!=WidgetSymbol("NativePC_ExitChoice") || !Owned(read))return false;
+    const auto title=find(row.object,WidgetSymbol("MenuTextTitle"));
+    const auto selector=find(row.object,WidgetSymbol("WidgetSelector"));
+    const auto value=find(row.object,WidgetSymbol("ValueOption"));
+    if(!title || !selector || !value || title->parent!=row.object ||
+       selector->parent!=row.object || value->parent!=row.object ||
+       hidden(selector->object)!=std::optional<bool>{true} ||
+       hidden(value->object)!=std::optional<bool>{true})return false;
+    const auto owner=CaptureOriginalPcOwner(row,read);
+    const auto text=CaptureOriginalPcTextSlot(*title,true,read);
+    // New title template is authored with every child initially hidden.
+    if(!owner || !text || !text->hidden)return false;
+    title_row_=*owner;title_text_=*text;return true;
+  }
   template<class Read>
   bool Owned(Read& read,bool enabled=true) const {
     return Owner() && IsOriginalFrontendMenu(Owner(),read,enabled) &&
@@ -72,6 +101,12 @@ class OriginalFrontendExitView {
     if(!Owner())return true;
     if(!Owned(read,false) || !VerifyOriginalPcPageTextAbi(read))return false;
     bool ok=true;
+    if(HasTitleRow()) {
+      if(TitleStillOwned(read)) {
+        if(!hide(title_text_.id.object,true))ok=false;
+        if(!PaintOriginalPcTextIfChanged(title_text_.id.object,title_text_.text,read,paint))ok=false;
+      } else ok=false;
+    }
     for(const auto* slot:{&back_,&accept_}) {
       if(!PaintOriginalPcTextIfChanged(slot->id.object,slot->text,read,paint))ok=false;
       if(!hide(slot->id.object,slot->hidden))ok=false;
@@ -84,6 +119,25 @@ class OriginalFrontendExitView {
     if(!Owned(read) || !VerifyOriginalPcPageTextAbi(read))return false;
     const auto wide=[](std::string_view s){return std::vector<uint16_t>(s.begin(),s.end());};
     const auto mode=state.Mode();
+    if(HasTitleRow()) {
+      if(!TitleStillOwned(read))return false;
+      const auto text=wide(mode==FrontendExitMode::Confirm?"Exit to Windows?":
+        mode==FrontendExitMode::Selected?"> Exit":"Exit");
+      const auto no=wide(state.Yes()?"No (N / Esc)":"> No (N / Esc)");
+      const auto yes=wide(state.Yes()?"> Yes (Y / Enter)":"Yes (Y / Enter)");
+      if(!PaintOriginalPcTextIfChanged(title_text_.id.object,text,read,paint) ||
+         !hide(title_text_.id.object,false))return false;
+      if(mode==FrontendExitMode::Confirm) {
+        return PaintOriginalPcTextIfChanged(back_.id.object,no,read,paint) &&
+          hide(back_.id.object,false) &&
+          PaintOriginalPcTextIfChanged(accept_.id.object,yes,read,paint) &&
+          hide(accept_.id.object,false);
+      }
+      return PaintOriginalPcTextIfChanged(back_.id.object,wide("Exit (Esc)"),read,paint) &&
+        hide(back_.id.object,false) &&
+        PaintOriginalPcTextIfChanged(accept_.id.object,accept_.text,read,paint) &&
+        hide(accept_.id.object,accept_.hidden);
+    }
     const auto b=wide(mode==FrontendExitMode::Confirm?"Exit to Windows?":
       mode==FrontendExitMode::Selected?"> Exit to Windows (Esc)":"Exit to Windows (Esc)");
     auto a=accept_.text;bool hidden=accept_.hidden;
@@ -98,24 +152,55 @@ class OriginalFrontendExitView {
       hide(accept_.id.object,hidden);
   }
  private:
-  OriginalPcOwnerWitness root_{};
-  OriginalPcTextSlot back_{},accept_{};
+  OriginalPcOwnerWitness root_{},title_row_{};
+  OriginalPcTextSlot back_{},accept_{},title_text_{};
 };
+inline constexpr std::array<std::string_view,4> kOriginalFrontendChoices{"AnimTextTitle","OnlineChoice","ExtrasChoice","SettingsChoice"};
 template<class Find,class Hidden>
-FrontendBoundary OriginalFrontendBoundary(uint32_t root,Find& find,Hidden& hidden) {
-  constexpr std::array<std::string_view,4> choices{"AnimTextTitle","OnlineChoice","ExtrasChoice","SettingsChoice"};
+std::optional<size_t> OriginalFrontendSelection(uint32_t root,Find& find,Hidden& hidden) {
+  const auto& choices=kOriginalFrontendChoices;
   size_t active=choices.size(),count=0;
   for(size_t i=0;i<choices.size();++i) {
     const auto choice=find(root,WidgetSymbol(choices[i]));
-    if(!choice || choice->parent!=root || choice->definition!=kFrontendChoiceDefinition)return FrontendBoundary::None;
+    if(!choice || choice->parent!=root || choice->definition!=kFrontendChoiceDefinition)return {};
     const auto selector=find(choice->object,WidgetSymbol("WidgetSelector"));
-    if(!selector || selector->parent!=choice->object)return FrontendBoundary::None;
+    if(!selector || selector->parent!=choice->object)return {};
     const auto visibility=hidden(selector->object);
-    if(!visibility)return FrontendBoundary::None;
+    if(!visibility)return {};
     if(!*visibility){active=i;++count;}
   }
-  if(count!=1)return FrontendBoundary::None;
-  return active==0?FrontendBoundary::First:
-         active==choices.size()-1?FrontendBoundary::Last:FrontendBoundary::None;
+  if(count!=1)return {};
+  return active;
+}
+template<class Find,class Hidden>
+FrontendBoundary OriginalFrontendBoundary(uint32_t root,Find& find,Hidden& hidden) {
+  const auto selected=OriginalFrontendSelection(root,find,hidden);
+  if(!selected)return FrontendBoundary::None;
+  return *selected==0?FrontendBoundary::First:
+    *selected==kOriginalFrontendChoices.size()-1?FrontendBoundary::Last:FrontendBoundary::None;
+}
+template<class Read,class Find>
+std::optional<std::array<UiRect,5>> OriginalFrontendHitRegions(
+    const OriginalFrontendExitView& view,Read& read,Find& find) {
+  if(!view.Owned(read) || !view.TitleStillOwned(read) ||
+     !VerifyNativeUiProjectionAbi(read))return {};
+  const auto camera=ReadOriginalUiCamera(view.Owner(),read);
+  if(!camera)return {};
+  std::array<UiRowAnchor,5> rows{};
+  for(size_t i=0;i<kOriginalFrontendChoices.size();++i) {
+    const auto choice=find(view.Owner(),WidgetSymbol(kOriginalFrontendChoices[i]));
+    if(!choice || choice->parent!=view.Owner() ||
+       choice->definition!=kFrontendTitleRowDefinition)return {};
+    const auto label=find(choice->object,WidgetSymbol("MenuTextTitle"));
+    if(!label || label->parent!=choice->object || label->definition!=kTextTemplate ||
+       ReadOriginalPcTextHidden(label->object,read)!=std::optional<bool>{false})return {};
+    const auto anchor=ReadOriginalUiRow(label->object,*camera,read);
+    if(!anchor)return {};
+    rows[i]=*anchor;
+  }
+  const auto exit=ReadOriginalUiRow(view.TitleText(),*camera,read);
+  if(!exit || ReadOriginalPcTextHidden(view.TitleText(),read)!=std::optional<bool>{false})return {};
+  rows.back()=*exit;
+  return BuildNativeUiHitRegions(rows);
 }
 } // namespace hulk::eor::ui

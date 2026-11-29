@@ -30,6 +30,8 @@ inline constexpr uint32_t kSelectorChild=0x50A17E11u;
 inline constexpr uint32_t kSettingsDefinition=0xD7A9E027u;
 inline constexpr uint32_t kGameSettingsDefinition=0x04AA3A30u;
 inline constexpr uint32_t kFrontendSettingsDefinition=0x30FE31F3u;
+inline constexpr uint32_t kFrontendTitleMenuDefinition=0x4FB38334u;
+inline constexpr uint32_t kFrontendTitleRowDefinition=0xC1E31F66u;
 
 inline constexpr uint32_t WidgetSymbol(std::string_view name) noexcept {
   uint32_t crc=0xffffffffu;
@@ -143,6 +145,40 @@ class OriginalWidgetApi {
     if(!child || !*child)return {};
     const auto result=Find(parent,symbol);
     if(!result || result->object!=*child || result->definition!=kMenuItemTemplate)return {};
+    return result;
+  }
+  // Both retail object archives declare the main rows as UIWidget_TextTitle,
+  // NOT the unrelated animated ChoiceBox. The name and template are fixed;
+  // this is not a generic arbitrary-resource creation API.
+  std::optional<OriginalWidgetIdentity> CreateFrontendExitRow(uint32_t root,
+      uint32_t orientation) {
+    constexpr uint32_t name=WidgetSymbol("NativePC_ExitChoice");
+    if(!creation_allowed_ || !orientation || (orientation&15u) ||
+       uint64_t(orientation)+64>uint64_t(UINT32_MAX)+1u)return {};
+    const auto owner=ReadOriginalWidget(root,read_);
+    const auto source=Find(root,WidgetSymbol("SettingsChoice"));
+    if(!owner || owner->definition!=kFrontendTitleMenuDefinition || !source ||
+       source->definition!=kFrontendTitleRowDefinition)return {};
+    const auto label=Find(source->object,WidgetSymbol("MenuTextTitle"));
+    if(!label || label->definition!=kTextTemplate)return {};
+    std::array<uint8_t,64> matrix{};
+    if(!read_(orientation,matrix.data(),matrix.size()))return {};
+    for(size_t i=0;i<matrix.size();i+=4)
+      if((matrix[i]&0x7fu)==0x7fu && (matrix[i+1]&0x80u))return {};
+    if(matrix[60]!=0x3f || matrix[61]!=0x80 || matrix[62] || matrix[63])return {};
+    const std::array<uint32_t,2> lookup{root,name};
+    const auto old=invoke_(0x825B8270u,std::span<const uint32_t>(lookup));
+    if(!old)return {};
+    if(*old) {
+      const auto found=Find(root,name);
+      if(!found || found->object!=*old || found->definition!=kFrontendTitleRowDefinition)return {};
+      return found;
+    }
+    const std::array<uint32_t,6> args{root,kFrontendTitleRowDefinition,0,orientation,1,name};
+    const auto child=invoke_(0x825BDEE0u,std::span<const uint32_t>(args));
+    if(!child || !*child)return {};
+    const auto result=Find(root,name);
+    if(!result || result->object!=*child || result->definition!=kFrontendTitleRowDefinition)return {};
     return result;
   }
   // Original SetTextWithString_s converts its VM string to a NUL-terminated

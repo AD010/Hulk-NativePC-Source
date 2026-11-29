@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_exit_confirmation.h"
 #include "../native_port/src/eor_frontend_exit_state.h"
+#include "../native_port/src/eor_native_menu_geometry.h"
 #include <cassert>
 using namespace hulk::eor::ui;
 static void CheckFrontendExit(){
@@ -38,8 +39,35 @@ static void CheckFrontendExit(){
   assert(!e.Poll(1,false));assert(!e.Poll(1,true));
   assert(!e.Poll(0,true));assert(e.Poll(1,true)==1);
 }
+static void CheckNativeMenuGeometry(){
+  const auto matrix=ExitTitleLocalMatrix();
+  assert(AffineUiMatrix(matrix));
+  assert(matrix[13]<-2.9f && matrix[13]>-3.0f);
+  const UiMatrix identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+  assert(MultiplyUiMatrices(matrix,identity)==matrix);
+  const auto center=ProjectOriginalUiPoint(identity,identity,0,0);
+  assert(center && center->x==0.5f && center->y==0.5f);
+  auto shifted=identity;shifted[12]=0.5f;
+  const auto point=ProjectOriginalUiPoint(shifted,identity,0,0);
+  assert(point && point->x==0.75f);
+  auto behind=identity;behind[15]=-1;
+  assert(!ProjectOriginalUiPoint(identity,behind,0,0));
+  const std::array<UiRowAnchor,5> rows{{
+    {0.1f,0.4f,0.30f},{0.1f,0.4f,0.36f},{0.1f,0.4f,0.42f},
+    {0.1f,0.4f,0.48f},{0.1f,0.4f,0.54f}
+  }};
+  auto regions=BuildNativeUiHitRegions(rows);
+  assert(regions && HitNativeUiRows(*regions,{0.2f,0.54f})==4u);
+  assert(!HitNativeUiRows(*regions,{0.7f,0.54f}));
+  auto bad=rows;bad[3].center_y=bad[2].center_y;
+  assert(!BuildNativeUiHitRegions(bad));
+  const auto pointer=NormalizeNativeUiPointer(1280,800,0,80,2560,1440);
+  assert(pointer && pointer->x==0.5f && pointer->y==0.5f);
+  assert(!NormalizeNativeUiPointer(1280,40,0,80,2560,1440));
+}
 int main(){
   CheckFrontendExit();
+  CheckNativeMenuGeometry();
   PcExitConfirmation c;
   assert(!c.Yes());
   assert(c.Handle(PcExitInput::Select)==PcExitResult::Cancel);
