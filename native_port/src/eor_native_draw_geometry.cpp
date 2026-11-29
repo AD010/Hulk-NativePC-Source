@@ -22,15 +22,19 @@ bool MatchesOriginalGuestDeclaration(
   const auto source_byte=[](std::byte b) noexcept -> uint32_t {
     return std::to_integer<uint8_t>(b);
   };
-  size_t inputs=mesh.original_attribute_declarations.size()-1u;
-  std::vector<std::array<uint32_t,3>> declared;
-  declared.reserve(inputs);
+  const size_t inputs=mesh.original_attribute_declarations.size()-1u;
+  // Source attribute ends are uint8_t and strictly increasing. At most
+  // 255 distinct offsets can exist; use a direct stack lookup rather than
+  // allocate and repeatedly scan a vector for every archive candidate.
+  constexpr uint32_t absent=UINT32_MAX;
+  std::array<uint32_t,256> declared;
+  declared.fill(absent);
   uint32_t byte_offset=0;
   for(size_t i=0;i<inputs;++i) {
     const auto& entry=mesh.original_attribute_declarations[i];
     const uint32_t next=source_byte(entry[3]);
     if(next<=byte_offset || next>mesh.original_vertex_stride)return false;
-    declared.push_back({byte_offset,source_byte(entry[1]),source_byte(entry[2])});
+    declared[byte_offset]=(source_byte(entry[1])<<8)|source_byte(entry[2]);
     byte_offset=next;
   }
   // Extra independent streams are checked by the already captured XDK
@@ -41,13 +45,8 @@ bool MatchesOriginalGuestDeclaration(
     ++stream_zero;
     const uint32_t usage=(element.original_packed_usage>>16)&255u;
     const uint32_t index=(element.original_packed_usage>>8)&255u;
-    bool matched=false;
-    for(const auto& source:declared)
-      if(source[0]==element.byte_offset && source[1]==usage &&
-         source[2]==index) {
-        matched=true;break;
-      }
-    if(!matched)return false;
+    if(element.byte_offset>=declared.size() ||
+       declared[element.byte_offset]!=((usage<<8)|index))return false;
   }
   return stream_zero!=0;
 }
@@ -140,9 +139,11 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
         // A non-indexed draw supplies its exact vertex interval. Search
         // only complete archive windows containing that interval. Keep
         // interior stream offsets and negative relative origins valid.
+        // Bound the element interval before multiplication/addition.
+        const uint64_t capacity=stream_bytes/stride;
+        if(uint64_t(plain->start_vertex)+plain->vertex_count>capacity)continue;
         const uint64_t begin=uint64_t(stream_offset)+uint64_t(plain->start_vertex)*stride;
         const uint64_t end=begin+uint64_t(plain->vertex_count)*stride;
-        if(end>vb.bytes.size())continue;
         const uint64_t first=end>source.size()?end-source.size():0u;
         const uint64_t last=std::min<uint64_t>(begin,vb.bytes.size()-source.size());
         if(first>last)continue;
