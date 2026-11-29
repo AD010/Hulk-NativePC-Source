@@ -51,6 +51,41 @@ void CheckIndexDmaFormats() {
   W(m,object+24,0xfffffffc);W(m,object+28,8);assert(!ReadUsaIndexBufferBinding(object,ReadFake,&m));
   W(m,object+24,0x4000);W(m,object+28,7);assert(!ReadUsaIndexBufferBinding(object,ReadFake,&m));
 }
+void CheckReplayIndexPayloadBounds() {
+  RawDraw draw{};
+  draw.kind=Kind::DrawIndexedVertices;
+  draw.function=0x8288E318u;
+  draw.lr=0x82668184u;
+  draw.gpr[0]=0x83001000u;
+  draw.gpr[1]=4u;
+  draw.gpr[3]=2u;
+  draw.gpr[4]=3u;
+  auto data=std::make_shared<OriginalGuestBufferBytes>();
+  data->guest_object=0x83002000u;
+  data->guest_address=0x40001000u;
+  data->guest_size=12u;
+  data->bytes.resize(12u);
+  draw.source_ib=data;
+  draw.index_binding=UsaIndexBufferBinding{
+      data->guest_object,data->guest_address,data->guest_size,2u,1u};
+  assert(HasRequiredReplayIndexPayload(draw));
+  draw.gpr[3]=3u;
+  assert(HasRequiredReplayIndexPayload(draw)); // exact end
+  draw.gpr[3]=4u;
+  assert(!HasRequiredReplayIndexPayload(draw)); // crosses end
+  draw.gpr[3]=UINT32_MAX;
+  assert(!HasRequiredReplayIndexPayload(draw)); // overflow
+  draw.gpr[3]=0u;
+  draw.index_binding->element_bytes=4u;
+  assert(HasRequiredReplayIndexPayload(draw));
+  draw.gpr[3]=1u;
+  assert(!HasRequiredReplayIndexPayload(draw));
+  draw.gpr[3]=0u;
+  draw.index_binding->object+=4u;
+  assert(!HasRequiredReplayIndexPayload(draw)); // foreign buffer
+  draw.index_binding.reset();
+  assert(!HasRequiredReplayIndexPayload(draw));
+}
 void CheckBoundVertexWindow() {
   GuestMemory m;
   constexpr uint32_t device=0x100,object=0x4000,slot=7;
@@ -184,6 +219,7 @@ void CheckBufferSnapshots() {
 }
 }
 int main() {
+  CheckReplayIndexPayloadBounds();
   {
     RawDraw point{};
     point.kind=Kind::DrawVertices;point.function=0x8288DF30u;
