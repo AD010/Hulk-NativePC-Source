@@ -241,7 +241,7 @@ class PcMenu final : public rex::ui::ImGuiDialog {
           const std::string current_size =
               current_w > 0 && current_h > 0
                   ? std::to_string(current_w) + "x" +
-                    std::to_string(current_h) : "App default";
+                    std::to_string(current_h) : "Current Windows desktop";
           if (!custom_size_initialized_) {
             custom_size_[0] = std::max(320, current_w);
             custom_size_[1] = std::max(200, current_h);

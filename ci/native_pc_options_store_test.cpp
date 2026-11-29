@@ -105,16 +105,28 @@ int main() try {
            !ParseHostSize("1366x768foo") && !ParseHostSize("0x768"),
            "Native physical mode parsing failed");
     Expect(NextHostDisplayMode(modes,"1366x768",true)=="1920x1200" &&
-           NextHostDisplayMode(modes,"2560x1600",true)=="1366x768" &&
-           NextHostDisplayMode(modes,"1366x768",false)=="2560x1600" &&
+           NextHostDisplayMode(modes,"2560x1600",true)=="0x0" &&
+           NextHostDisplayMode(modes,"0x0",true)=="1366x768" &&
+           NextHostDisplayMode(modes,"1366x768",false)=="0x0" &&
+           NextHostDisplayMode(modes,"0x0",false)=="2560x1600" &&
            NextHostDisplayMode(modes,"1800x1000",false)=="1366x768",
            "Physical mode enumeration order, deduplication or wrap failed");
+    Expect(ParseHostSize("0x0")==HostSize{0,0} &&
+           ResolveHostSize({0,0},{2560,1600})==HostSize{2560,1600} &&
+           ResolveHostSize({1920,1080},{2560,1600})==HostSize{1920,1080} &&
+           !ResolveHostSize({0,720},{2560,1600}) &&
+           !ResolveHostSize({0,0},{0,0}), "Automatic desktop mode must resolve a real positive extent");
     const auto* row=hulk::options::FindPcMenuRow("window_size");
     Expect(row && hulk::options::IsPcMenuChoice(*row,"1366x768"),
            "Native settings rejected a real nonpreset display mode");
   }
   // Host-only W/H: change both TOML keys together, never overwrite
   // guest video_mode_width/height or xenos render-target descriptors.
+  Expect(hulk::options::SaveWindowSize(config, 0, 0),
+         "Automatic desktop resolution was not saved");
+  Expect(Read(config).find("window_width = 0")!=std::string::npos &&
+         Read(config).find("window_height = 0")!=std::string::npos,
+         "Automatic desktop resolution was not atomic");
   Expect(hulk::options::SaveWindowSize(config, 2560, 1600),
          "Native 16:10 window preset save failed");
   Expect(hulk::options::SaveWindowSize(config, 1234, 999),

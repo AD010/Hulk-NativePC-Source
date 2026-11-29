@@ -108,9 +108,9 @@ SHADER_CREATE_OLD="""  device_->CreateShader(create_info, &job.host->shader);
 SHADER_CREATE_NEW="""  // HULK/NVIDIA-COMPILE-BOUNDARY: paired BEGIN/END probes. The log's
   // existing [t] thread ID and shader hash permit correlation with the
   // owner's NVIDIA driver crash, without logging any copyrighted bytecode.
-  REXLOG_INFO("[HULK/NVIDIA-COMPILE-BOUNDARY] BEGIN shader={} words={}", name, spirv.size());
+  REXLOG_DEBUG("[HULK/NVIDIA-COMPILE-BOUNDARY] BEGIN shader={} words={}", name, spirv.size());
   device_->CreateShader(create_info, &job.host->shader);
-  REXLOG_INFO("[HULK/NVIDIA-COMPILE-BOUNDARY] END shader={} ok={}", name, job.host->shader != nullptr);
+  REXLOG_DEBUG("[HULK/NVIDIA-COMPILE-BOUNDARY] END shader={} ok={}", name, job.host->shader != nullptr);
   if (!job.host->shader) {"""
 PIPELINE_OLD="""  auto pipeline = std::make_unique<Pipeline>();
   device_->CreateGraphicsPipelineState(create_info, &pipeline->pso);
@@ -119,11 +119,11 @@ PIPELINE_NEW="""  auto pipeline = std::make_unique<Pipeline>();
   // HULK/NVIDIA-COMPILE-BOUNDARY: identify the exact VS, PS and pipeline
   // requested at the API boundary. RETURN means an object was allocated,
   // NOT that asynchronous driver compilation completed successfully.
-  REXLOG_INFO("[HULK/NVIDIA-COMPILE-BOUNDARY] BEGIN pipeline={} VS={:016X} PS={:016X}",
+  REXLOG_DEBUG("[HULK/NVIDIA-COMPILE-BOUNDARY] BEGIN pipeline={} VS={:016X} PS={:016X}",
               name, vertex_shader.ucode_data_hash(),
               pixel_shader ? pixel_shader->ucode_data_hash() : 0);
   device_->CreateGraphicsPipelineState(create_info, &pipeline->pso);
-  REXLOG_INFO("[HULK/NVIDIA-COMPILE-BOUNDARY] RETURN pipeline={} object_created={}",
+  REXLOG_DEBUG("[HULK/NVIDIA-COMPILE-BOUNDARY] RETURN pipeline={} object_created={}",
               name, pipeline->pso != nullptr);
   if (!pipeline->pso) {"""
 
@@ -133,9 +133,14 @@ DRIVER_OLD = 'PipelineWrapper LogicalDevice::CreateGraphicsPipeline(const VkGrap
 DRIVER_NEW = """    // HULK/VK-DRIVER-COMPILE: runs on the actual compiler worker, including
     // library parts, linking and the later whole-pipeline optimization task.
     // NativeX CreateGraphicsPipelineState returns before those tasks finish.
+#if defined(HULK_VERBOSE_DRIVER_COMPILE)
     LOG_INFO_MESSAGE("[HULK/VK-DRIVER-COMPILE] BEGIN name=", DebugName,
                      " flags=", PipelineCI.flags, " stages=", PipelineCI.stageCount);
+#endif
     VkResult err = vkCreateGraphicsPipelines(m_VkDevice, cache, 1, &PipelineCI, m_VkAllocator, &vkPipeline);
+#if !defined(HULK_VERBOSE_DRIVER_COMPILE)
+    if (err != VK_SUCCESS)
+#endif
     LOG_INFO_MESSAGE("[HULK/VK-DRIVER-COMPILE] END name=", DebugName,
                      " flags=", PipelineCI.flags, " stages=", PipelineCI.stageCount,
                      " result=", static_cast<int>(err));

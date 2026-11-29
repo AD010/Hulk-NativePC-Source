@@ -318,7 +318,7 @@ class OriginalPcStorageMenu {
     const std::string title=std::string(PcCategoryName(section_))+" ";
     std::string text=title;
     text+=std::to_string(cursor_+1)+"/"+std::to_string(rows.size())+": ";
-    text+=selected.label;text+=" = ";text+=value;
+    text+=selected.label;text+=" = ";text+=(selected.kind==options::PcMenuRowKind::WindowSize && value=="0x0")?"Desktop (automatic)":value;
     if(failed)text+=" (save failed)";
     else if(pending_.contains(selected.key))text+=" (restart)";
     PcMenuVisual frame;frame.compact=text;
@@ -333,7 +333,8 @@ class OriginalPcStorageMenu {
       const bool active=start+i==cursor_;
       frame.rows[i]=active?"> ":"  ";
       frame.rows[i]+=r.label;frame.rows[i]+=" = ";
-      frame.rows[i]+=active?value:(p==pending_.end()?read_value(r.key):p->second);
+      const std::string row_value=active?value:(p==pending_.end()?read_value(r.key):p->second);
+      frame.rows[i]+=(r.kind==options::PcMenuRowKind::WindowSize && row_value=="0x0")?"Desktop (automatic)":row_value;
       if(active && failed)frame.rows[i]+=" (save failed)";
       else if(p!=pending_.end())frame.rows[i]+=" (restart)";
     }

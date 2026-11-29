@@ -26,7 +26,8 @@ struct WindowPreset {
   }
 };
 
-inline constexpr std::array<WindowPreset, 17> kWindowPresets = {{
+inline constexpr std::array<WindowPreset, 18> kWindowPresets = {{
+    {"0x0 (Current Windows desktop)", 0, 0},
     {"1024x768 (4:3)", 1024, 768},
     {"1280x720 (16:9)", 1280, 720},
     {"1920x1080 (16:9)", 1920, 1080},
@@ -67,6 +68,17 @@ struct HostSize {
   uint32_t width=0,height=0;
   bool operator==(const HostSize&) const = default;
 };
+inline bool IsHostSizeSetting(uint32_t w,uint32_t h) noexcept {
+  return (!w && !h) || IsSupportedHostSize(w,h);
+}
+inline std::optional<HostSize> ResolveHostSize(HostSize configured,
+    HostSize current_desktop) noexcept {
+  if(!configured.width && !configured.height)
+    return IsSupportedHostSize(current_desktop.width,current_desktop.height)?
+        std::optional<HostSize>{current_desktop}:std::nullopt;
+  if(!IsSupportedHostSize(configured.width,configured.height))return {};
+  return configured;
+}
 inline std::optional<HostSize> ParseHostSize(std::string_view value) noexcept {
   const auto split=value.find('x');
   if(split==std::string_view::npos || split==0 || split+1>=value.size())return {};
@@ -75,7 +87,7 @@ inline std::optional<HostSize> ParseHostSize(std::string_view value) noexcept {
   const auto second=std::from_chars(value.data()+split+1,value.data()+value.size(),size.height);
   if(first.ec!=std::errc{} || first.ptr!=value.data()+split ||
      second.ec!=std::errc{} || second.ptr!=value.data()+value.size() ||
-     !IsSupportedHostSize(size.width,size.height))return {};
+     !IsHostSizeSetting(size.width,size.height))return {};
   return size;
 }
 inline std::string NextHostDisplayMode(std::span<const HostSize> reported,
@@ -89,6 +101,7 @@ inline std::string NextHostDisplayMode(std::span<const HostSize> reported,
   std::sort(modes.begin(),modes.end(),less);
   modes.erase(std::unique(modes.begin(),modes.end()),modes.end());
   if(modes.empty())return {};
+  modes.insert(modes.begin(),HostSize{0,0}); // automatic desktop choice
   size_t index=forward?0u:modes.size()-1u;
   if(const auto size=ParseHostSize(current)) {
     const auto pos=std::lower_bound(modes.begin(),modes.end(),*size,less);

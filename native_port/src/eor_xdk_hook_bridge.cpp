@@ -448,7 +448,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
             if(key=="window_size") {
               const auto w=rex::cvar::Query<int32_t>("window_width");
               const auto h=rex::cvar::Query<int32_t>("window_height");
-              return w>0 && h>0?std::to_string(w)+"x"+std::to_string(h):std::string{"Default"};
+              return w>0 && h>0?std::to_string(w)+"x"+std::to_string(h):std::string{"0x0"};
             }
             return rex::cvar::GetFlagByName(std::string(key));
           },
