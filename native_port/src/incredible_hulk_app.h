@@ -66,8 +66,19 @@ class IncredibleHulkApp : public rex::ReXApp {
     (void)resume;
     auto paths = defaults;
 #if defined(_WIN32) && defined(HULK_NATIVE_X_LINKED)
-    // The same explicit selection is used by both patched SDK presenter
-    // entry points. Never silently override the player's NativeX=false.
+    // Retail Windows starts only the independent EoR presenter. Old
+    // installed TOMLs may still request the compatibility renderer;
+    // enforce the new policy BEFORE either SDK presenter is created.
+    rex::cvar::SetFlagByName("hulk_eor_vulkan_replay","true");
+    rex::cvar::SetFlagByName("hulk_eor_exclusive_vulkan","true");
+    rex::cvar::SetFlagByName("native_x_renderer","false");
+    if(!rex::cvar::Query<bool>("hulk_eor_vulkan_replay") ||
+       !rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||
+       rex::cvar::Query<bool>("native_x_renderer")) {
+      REXLOG_ERROR("[HULK/EOR-STARTUP] independent Windows renderer policy rejected");
+      app_context().RequestDeferredQuit();
+      return std::nullopt;
+    }
     const bool replay=rex::cvar::Query<bool>("hulk_eor_vulkan_replay");
     const bool exclusive=rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||
         (replay && !rex::cvar::Query<bool>("native_x_renderer"));

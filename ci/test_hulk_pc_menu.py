@@ -101,8 +101,8 @@ class TestHulkPcMenu(unittest.TestCase):
         test_cpp = (ROOT/"ci/native_pc_options_store_test.cpp").read_text()
         self.assertIn('Change("native_x_renderer_resolution_scale", "0.0")', menu)
         self.assertIn("HULK/NATIVE-AUTO-PIXELS", menu)
-        self.assertIn('native_x_renderer_resolution_scale = 0.0', config)
-        self.assertIn('native_x_renderer_fill_screen = false', config)
+        self.assertNotIn('native_x_renderer_resolution_scale', config)
+        self.assertNotIn('native_x_renderer_fill_screen', config)
         self.assertIn("HULK/WIDESCREEN-GUARD", gpu)
         self.assertIn("HULK/HOST-PIXELS", menu)
         # HP1 and HP3 recomp menus bound their UI to client size.
@@ -172,8 +172,8 @@ class TestHulkPcMenu(unittest.TestCase):
         self.assertIn('Change("native_x_renderer_sharpness"', menu)
         self.assertIn("DLSS/DLAA requires verified scene", menu)
         config = (ROOT/"native_port/incredible_hulk.toml").read_text()
-        self.assertIn('native_x_renderer_scaling = "bilinear"', config)
-        self.assertIn("native_x_renderer_sharpness = 0.18", config)
+        self.assertNotIn('native_x_renderer_scaling', config)
+        self.assertNotIn("native_x_renderer_sharpness", config)
 
         self.assertIn('Change("hulk_guest_swap_fps_cap", "60")', menu)
         # The actual Xbox guest FPS limit, not a fake on-screen selection.

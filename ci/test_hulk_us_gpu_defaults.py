@@ -26,19 +26,27 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIs(config["vulkan_allow_present_mode_mailbox"], True)
         self.assertIs(config["vulkan_allow_present_mode_fifo_relaxed"], False)
         self.assertEqual((config["window_width"], config["window_height"]), (0, 0))
+        self.assertIs(config["hulk_eor_vulkan_replay"], True)
+        self.assertIs(config["hulk_eor_exclusive_vulkan"], True)
+        self.assertIs(config["hulk_eor_xdk_capture"], True)
+        for key in config:
+            self.assertFalse(key.startswith(("native_x_renderer", "bind_native_x_renderer_", "hulk_native_x_", "draw_resolution_scale_", "video_mode_")), key)
+            self.assertNotIn(key, {"render_target_path_vulkan", "resolution_scale",
+                                  "present_letterbox", "present_effect", "anisotropic_override"})
+        startup = (ROOT / "native_port/src/incredible_hulk_app.h").read_text()
+        finalize = startup.split("OnFinalizePaths(", 1)[1].split("void OnPostLoadXexImage()", 1)[0]
+        self.assertIn('SetFlagByName("hulk_eor_vulkan_replay","true")', finalize)
+        self.assertIn('SetFlagByName("hulk_eor_exclusive_vulkan","true")', finalize)
+        self.assertIn('SetFlagByName("native_x_renderer","false")', finalize)
+        self.assertIn("independent Windows renderer policy rejected", finalize)
         auto_patch = (ROOT / "ci/patch_sdk_hulk_desktop_resolution.py").read_text()
         self.assertIn("SDL_GetCurrentDisplayMode", auto_patch)
         self.assertIn("HULK/DESKTOP-PIXELS", auto_patch)
         self.assertFalse(config.get("hulk_gpu_hook_probe", False))
-        self.assertTrue(config["native_x_renderer"])
-        self.assertTrue(config["native_x_renderer_present_with_swaps"])
-        self.assertTrue(config["native_x_renderer_thread"])
         # Revert unbenchmarked 512 look-ahead; use D140's pinned 256
         # until a matched-case Vulkan benchmark proves a better window.
-        self.assertEqual(config["native_x_renderer_upload_ahead"], 256)
         # D140 records successful shader and PSO variants for subsequent
         # launches; do not rebuild this same game's pipelines every session.
-        self.assertTrue(config["native_x_renderer_pipeline_storage"])
         self.assertTrue(config["ignore_thread_affinities"])
         self.assertTrue(config["ignore_thread_priorities"])
         raw=(ROOT / "native_port/incredible_hulk.toml").read_text()
@@ -50,16 +58,11 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("HULK/CPU-THREAD-PROBE", thread_patch)
         self.assertIn("XSUCCEEDED(result)", thread_patch)
         self.assertIn('thread->SetAffinity(affinity);', thread_patch)
-        self.assertEqual(config["native_x_renderer_antialiasing"], "smaa")
-        self.assertTrue(config["native_x_renderer_hulk_auto_scene_aa"])
-        self.assertTrue(config["native_x_renderer_hulk_expand_msaa_sample_grid"])
         self.assertIn("[HULK/PIPELINE-CACHE-203]", app)
         self.assertIn('rex::cvar::Query<bool>("native_x_renderer_pipeline_storage")', app)
         self.assertIn("!cache.empty()", app)
         self.assertLess(app.index("HULK/PIPELINE-CACHE-203"),
                         app.index('native_x_renderer::Initialize('))
-        self.assertTrue(config["native_x_renderer_hulk_wait_scene_pipelines"])
-        self.assertTrue(config["native_x_renderer_wait_offscreen_pipelines"])
         # 2x native geometry and valid Xbox mip chains are separate.
         # Xenos D44 AF override 4 is 8x on eligible samplers, never new
         # texture pixels. The lightweight mip audit is temporary for QA.
@@ -67,11 +70,6 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         # Vulkan swapchain for 16:9, 16:10, 4K and ultrawide outputs.
         # Guest output stays 1280x720 until game-owned projections are
         # explicitly reverse engineered; not emulator 720p upscaling.
-        self.assertEqual(config["native_x_renderer_resolution_scale"], 0.0)
-        self.assertIs(config["native_x_renderer_fill_screen"], False)
-        self.assertEqual(config["native_x_renderer_aspect"], 0.0)
-        self.assertEqual(config["video_mode_width"], 1280)
-        self.assertEqual(config["video_mode_height"], 720)
         renderer = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
         self.assertIn("[HULK/WIDESCREEN-GUARD]", renderer)
         self.assertIn("!candidate->profile.widens_cameras", renderer)
@@ -79,13 +77,9 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("[HULK/HOST-PIXELS]", renderer)
         self.assertLess(renderer.index("[HULK/HOST-PIXELS]"),
                         renderer.index("native_x_renderer::Initialize("))
-        self.assertEqual(config["anisotropic_override"], 4)
-        self.assertFalse(config["native_x_renderer_hulk_mip_probe"])
         # User log203 proved that an older TOML or saved CVar can override
         # packaged scaling/AF/sharpness settings. Normalize unsupported
         # scaling names before NativeX reads its startup-only values.
-        self.assertEqual(config["native_x_renderer_scaling"], "bilinear")
-        self.assertEqual(config["native_x_renderer_sharpness"], 0.18)
         # #211 exposes stale older TOML 0.90 despite the F10 CAS UI max 0.50.
         # Runtime changes are bounded and validated before Vulkan starts.
         self.assertIn("HULK/QUALITY-211-CAS", app)
@@ -115,12 +109,8 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertEqual(config["hulk_city_lod_multiplier"], 4.0)
         self.assertEqual(config["hulk_original_fog_distance_multiplier"], 2)
         self.assertFalse(config["hulk_world_stream_trace"])
-        self.assertFalse(config["hulk_native_x_verify_only"])
         # Source verification and trace are developer-only: they execute
         # extra per-frame GPU/CPU observer work in the user's retail build.
-        self.assertFalse(config["native_x_renderer_verify"])
-        self.assertFalse(config["native_x_renderer_trace"])
-        self.assertFalse(config["native_x_renderer_lean_setters"])
         # Existing installations may retain a TOML enabling the D140 fast
         # path. Force full capture before Initialize computes g_lean.
         override = 'rex::cvar::SetFlagByName("native_x_renderer_lean_setters", "false")'
@@ -134,9 +124,6 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("Full setter PM4 gap capture enforced (lean OFF)", app)
         self.assertLess(app.index("Unsafe D140 lean setters remain enabled"),
                         app.index('native_x_renderer::Initialize('))
-        self.assertEqual(config["native_x_renderer_verify_at"], 900)
-        self.assertEqual(config["native_x_renderer_trace_dump_at"], 900)
-        self.assertEqual(config["bind_native_x_renderer_verify"], "F11")
         module = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
         self.assertIn('if (verify_only && !native_x_renderer::Renders())', module)
         self.assertIn("[HULK/VERIFY] Xenos visible", module)
