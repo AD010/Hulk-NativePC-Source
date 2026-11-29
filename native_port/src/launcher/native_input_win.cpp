@@ -350,7 +350,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     // game's window no longer owns keyboard and mouse input.
     if(NativeInputFrontendKeyboardAllowed(real_pad_connected))
       f.keys=menu_keys&(input::Up|input::Down|input::Space);
-    input::ApplyFrame(f,state);
+    input::EncodeLegacyXboxState(input::ResolveNativeActions(f),state);
     std::lock_guard<std::mutex> lock(g_state_mutex);
     if(!g_have_last_pad || std::memcmp(g_last_pad.data(),state+4,g_last_pad.size())!=0) {
       std::memcpy(g_last_pad.data(),state+4,g_last_pad.size());
@@ -516,7 +516,8 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
 #endif
   f.mouse_as_right_stick = !direct_camera && !DirectMouseOnly();
   // Writes the actual big-endian XINPUT_STATE game buffer, not host SDL state.
-  input::ApplyFrame(f, state);
+  const auto native_actions=input::ResolveNativeActions(f);
+  input::EncodeLegacyXboxState(native_actions,state);
 #if defined(_WIN32)
   if (REXCVAR_GET(hulk_mouse_diagnostics)) {
     if (f.mouse_dx || f.mouse_dy) {
