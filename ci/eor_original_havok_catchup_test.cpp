@@ -97,6 +97,9 @@ int main(){
     }
     check(debt==0);
   }
+  const auto throwing_read=[](uint32_t,uint8_t*,size_t)->bool {throw 1;};
+  check(!CaptureStep(0x82509C18u,0,1,0,kOriginalStep,throwing_read));
+  check(!CaptureOuterClock(1,throwing_read));
   OriginalCatchupDebt debt;
   OuterClock clock{1,2,3,4,kOriginalStep,kOriginalStep,0,0};
   check(debt.TicksFor(10,clock)==0);

@@ -89,7 +89,7 @@ struct OriginalCatchupDebt {
 };
 
 template<class Read>
-std::optional<OuterClock> CaptureOuterClock(uint32_t owner,Read&& read) noexcept {
+std::optional<OuterClock> CaptureOuterClock(uint32_t owner,Read&& read) noexcept try {
   auto pin=[&](uint32_t address,size_t size,uint64_t expected){
     std::array<uint8_t,284> v{};
     if(size>v.size() || !read(address,v.data(),size))return false;
@@ -127,6 +127,10 @@ std::optional<OuterClock> CaptureOuterClock(uint32_t owner,Read&& read) noexcept
   if(!sim || sim->kind!=Simulation::Multithreaded || dt!=kOriginalStep)return {};
   return OuterClock{owner,*world,sim->simulation,*scheduler,
        std::bit_cast<float>(*elapsed),dt,std::bit_cast<float>(*accum),sim->current_time};
+} catch (...) {
+  // A failed source transport cannot authorize catch-up writes. Return
+  // a rejected clock to ApplyOriginalCatchup instead of std::terminate.
+  return {};
 }
 // Native scheduler-side transaction: source addresses remain 32-bit
 // identities, never reinterpret them as host Havok C++ objects. The

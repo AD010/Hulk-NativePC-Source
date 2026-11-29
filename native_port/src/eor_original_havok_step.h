@@ -20,7 +20,7 @@ struct Step {
 // Never treat a different call site or an unverified heap object as a clock.
 template<class Read>
 std::optional<Step> CaptureStep(uint32_t method,uint32_t lr,uint32_t r3,
-    uint32_t r31,double f1,Read&& read) noexcept {
+    uint32_t r31,double f1,Read&& read) noexcept try {
   const bool split=method==0x82508F60u;
   if((!split && method!=0x82509C18u) || !r3 ||
      !std::isfinite(f1) || f1<0 || f1>1)return {};
@@ -78,5 +78,9 @@ std::optional<Step> CaptureStep(uint32_t method,uint32_t lr,uint32_t r3,
       d=std::bit_cast<float>(*delta);
   if(!std::isfinite(t) || !std::isfinite(p) || !std::isfinite(d))return {};
   return Step{r3,*sim,split?r31:0u,kind,f1,t,p,d,split};
+} catch (...) {
+  // A host transport failure must not terminate the game from a noexcept
+  // physics hook. No source step has been changed or authorized.
+  return {};
 }
 } // namespace hulk::eor::havok
