@@ -361,7 +361,11 @@ if(HULK_WITH_NATIVE_X)
         hulk_add_eor_vulkan_host_target()
     endif()
     hulk_add_eor_native_gpu_target()
-    target_sources(incredible_hulk PRIVATE src/eor_diligent_host_output.cpp)
+    if(NOT WIN32)
+        # Legacy non-Windows compatibility output only. Production Windows
+        # uses the independent Vulkan transfer in hulk_eor_win32_vulkan_host.
+        target_sources(incredible_hulk PRIVATE src/eor_diligent_host_output.cpp)
+    endif()
     target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_gpu
         Diligent-GraphicsEngineVkInterface Diligent-Common volk::volk Vulkan::Headers)
     target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)
