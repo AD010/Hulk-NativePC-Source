@@ -15,6 +15,7 @@ SOURCE_EOR_CAMERA_GETTERS = {"82338A00", "82338A18"}
 SOURCE_EOR_CAMERA_SPEED = {"82339C18", "82339C90", "82338AE8", "82338B20"}
 SOURCE_EOR_HAVOK_FLOOR = {"82738B58"}
 SOURCE_EOR_PC_MENU_EVENTS = {"825BAAC8", "825BAC08"}
+SOURCE_EOR_VM_DISPATCH = {"825EA070"}
 SOURCE_EOR_PC_MENU_CALLS = {"825B8270", "825BDEE0", "825B9528", "825B9D98", "8271D340", "8271AA60"}
 SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS = {"82667648", "826676C0"}
 SOURCE_EOR_FMOD_UPDATE = {"82841DB0"}
@@ -45,7 +46,7 @@ a=[]
 for line in entries:
  line=line.split('#',1)[0].strip().removeprefix('0x').upper()
  if not line:continue
- if not re.fullmatch('[89A-F][0-9A-F]{7}',line) or (line not in valid and line not in SOURCE_PINNED_SEGMENT_HOOKS and line not in SOURCE_EOR_CAMERA_GETTERS and line not in SOURCE_EOR_HAVOK_FLOOR and line not in SOURCE_EOR_CAMERA_SPEED and line not in SOURCE_EOR_PC_MENU_EVENTS and line not in SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS and line not in SOURCE_EOR_FMOD_UPDATE and line not in SOURCE_EOR_FOG_RENDER):raise SystemExit('Not a mapped Hulk guest address: '+line)
+ if not re.fullmatch('[89A-F][0-9A-F]{7}',line) or (line not in valid and line not in SOURCE_PINNED_SEGMENT_HOOKS and line not in SOURCE_EOR_CAMERA_GETTERS and line not in SOURCE_EOR_HAVOK_FLOOR and line not in SOURCE_EOR_CAMERA_SPEED and line not in SOURCE_EOR_PC_MENU_EVENTS and line not in SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS and line not in SOURCE_EOR_FMOD_UPDATE and line not in SOURCE_EOR_FOG_RENDER and line not in SOURCE_EOR_VM_DISPATCH):raise SystemExit('Not a mapped Hulk guest address: '+line)
  if line in a:raise SystemExit('Duplicate hook: '+line)
  a.append(line)
 mandatory = {}
@@ -68,7 +69,7 @@ if len(sys.argv) >= 5:
             raise SystemExit("Wrong original segment hook role: " + addr)
     print("embedded profile hook addresses verified:", len(mandatory))
 if len(sys.argv) == 6:
-    pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER)
+    pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         pinned |= SOURCE_EOR_PC_MENU_CALLS
     verify_pinned_codegen(Path(sys.argv[5]), pinned)
@@ -130,7 +131,6 @@ SOURCE_EOR_RENDER_ITEM_METHODS = {
 }
 SOURCE_INLINE_END = {"8288D8F8"}
 SOURCE_EOR_VM_METHODS = {"8264C798"}  # original registered state_r global
-SOURCE_EOR_VM_DISPATCH = {"825EA070"}
 SOURCE_EOR_CAMERA_OPTION_METHODS = {"823399E8", "82339A08", "82339A30"}
 SOURCE_EOR_SUBTITLE_GETTER = {"82338A38"}
 SOURCE_EOR_AUDIO_MENU_METHODS = {"82339D08","82339D20","82339D90","82339E28"}

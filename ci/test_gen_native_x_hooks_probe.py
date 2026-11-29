@@ -204,6 +204,9 @@ assert "HULK_NATIVE_X_HOOK(82841DB0," not in cpp
 fmod = cpp[cpp.index("#define HULK_EOR_FMOD_UPDATE_HOOK"):cpp.index("#define HULK_EOR_AUDIO_MENU_HOOK")]
 assert fmod.index("CaptureOriginalFmodUpdate") < fmod.index("__imp__sub_##addr(ctx,base)") < fmod.index("FinishOriginalFmodUpdate")
 assert "native_x_renderer::detail::Enter" not in fmod
+assert "HULK_EOR_VM_DISPATCH_HOOK(825EA070)" in cpp
+assert "HULK_NATIVE_X_HOOK(825EA070," not in cpp
+assert "DispatchOriginalEorVmNative(ctx,base,&__imp__sub_##addr)" in cpp
 assert "HULK_EOR_PC_MENU_HOOK(825BAAC8)" in cpp
 assert "HULK_NATIVE_X_HOOK(825BAAC8," not in cpp
 assert "HULK_EOR_PC_MENU_HOOK(825BAC08)" in cpp
