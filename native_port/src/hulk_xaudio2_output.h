@@ -49,17 +49,40 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     master_->GetVoiceDetails(&details);
     const auto mode=GetOutputChannels();
     mono_=mode==OutputChannels::kMono;
-    channels_=mode==OutputChannels::kAuto && details.InputChannels>2 ? 6u:2u;
-    WAVEFORMATEX format{};
-    format.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;
-    format.nChannels=static_cast<WORD>(channels_);
-    format.nSamplesPerSec=48000;
-    format.wBitsPerSample=32;
-    format.nBlockAlign=static_cast<WORD>(channels_*sizeof(float));
-    format.nAvgBytesPerSec=format.nSamplesPerSec*format.nBlockAlign;
-    if(FAILED(engine_->CreateSourceVoice(&voice_,&format,0,
-              XAUDIO2_DEFAULT_FREQ_RATIO,this)))return false;
-    if(FAILED(voice_->Start()))return false;
+    // Only choose six source channels when the endpoint can accept a
+    // surround mix. A plain WAVEFORMATEX cannot describe its speaker order.
+    const auto create_source=[&](uint32_t count) {
+      WAVEFORMATEXTENSIBLE format{};
+      auto& base=format.Format;
+      base.wFormatTag=count==6 ? WAVE_FORMAT_EXTENSIBLE:WAVE_FORMAT_IEEE_FLOAT;
+      base.nChannels=static_cast<WORD>(count);
+      base.nSamplesPerSec=48000;
+      base.wBitsPerSample=32;
+      base.nBlockAlign=static_cast<WORD>(count*sizeof(float));
+      base.nAvgBytesPerSec=base.nSamplesPerSec*base.nBlockAlign;
+      if(count==6) {
+        base.cbSize=22;
+        format.Samples.wValidBitsPerSample=32;
+        // Standard 5.1 interleaved order: FL, FR, FC, LFE, BL, BR.
+        format.dwChannelMask=0x3fu;
+        // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, without an external GUID dependency.
+        format.SubFormat=GUID{0x00000003,0x0000,0x0010,
+                             {0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71}};
+      }
+      IXAudio2SourceVoice* candidate=nullptr;
+      if(FAILED(engine_->CreateSourceVoice(&candidate,&base,0,
+                XAUDIO2_DEFAULT_FREQ_RATIO,this)))return false;
+      if(FAILED(candidate->Start())) {candidate->DestroyVoice();return false;}
+      voice_=candidate;
+      channels_=count;
+      return true;
+    };
+    const bool surround=mode==OutputChannels::kAuto && details.InputChannels>=6;
+    if(surround && !create_source(6)) {
+      REXAPU_WARN("[HULK/XAUDIO2-OUTPUT] surround source unavailable; trying stereo");
+    }
+    if(!voice_ && !create_source(2))return false;
+    if(failed_.load(std::memory_order_acquire))return false;
     REXAPU_INFO("[HULK/XAUDIO2-OUTPUT] active: {} channels at 48000 Hz",channels_);
     return true;
   }
