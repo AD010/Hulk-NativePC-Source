@@ -303,7 +303,16 @@ void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept 
 }
 // Called after the real Xam pad read; returns true when a virtual pad was supplied.
 // Does not override a connected physical controller.
-bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base) {
+bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected) {
+#if defined(_WIN32)
+  const HWND hwnd=g_game_window.load();
+  return NativeInputEnabled() && (!real_pad_connected || REXCVAR_GET(hulk_native_mnk_force)) &&
+         hwnd && GetForegroundWindow()==hwnd && !PcMenuIsOpen();
+#else
+  (void)real_pad_connected;return false;
+#endif
+}
+bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral) {
   if (user != 0 || !state) return false;
   if (!NativeInputEnabled()) {
     eor::ui::PublishPcPromptInput(false);
@@ -317,6 +326,20 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     return false;
   }
   input::Frame f{};
+  if(neutral) {
+    // The verified original title confirmation owns the current input.
+    // Do not accumulate camera or wheel impulses, or synthesize Select.
+    ClearPendingMouseInput();
+    input::ApplyFrame(f,state);
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    if(!g_have_last_pad || std::memcmp(g_last_pad.data(),state+4,g_last_pad.size())!=0) {
+      std::memcpy(g_last_pad.data(),state+4,g_last_pad.size());
+      g_have_last_pad=true;++g_packet;
+    }
+    StorePacket(state,g_packet.load());
+    eor::ui::PublishPcPromptInput(true);
+    return true;
+  }
 #if defined(_WIN32)
   // The original Pause/Game Settings and PC controls share the exact USA
   // camera option bytes when their source fingerprint is valid. RawInput

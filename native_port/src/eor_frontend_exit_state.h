@@ -1,0 +1,92 @@
+#pragma once
+#include <cstdint>
+
+namespace hulk::eor::ui {
+// Source: SinglePlayer state of the original Xbox OBJECTS.ARC.
+// These are serialized method footer IDs, NOT PPC addresses or CRCs of
+// unqualified method names. The PC archive adds QuitGame_z in this state.
+enum class FrontendEvent : uint8_t { None, Enter, Leave, Select, Previous, Next };
+inline constexpr FrontendEvent OriginalFrontendEvent(uint32_t symbol) noexcept {
+  switch(symbol) {
+    case 0xb519fdd6u:return FrontendEvent::Enter;
+    case 0xb138b5c5u:return FrontendEvent::Leave;
+    case 0xfdd0ba95u:return FrontendEvent::Select;
+    case 0x186acb19u:return FrontendEvent::Previous;
+    case 0x2e7a1b31u:return FrontendEvent::Next;
+    default:return FrontendEvent::None;
+  }
+}
+enum class FrontendExitMode : uint8_t { Idle, Selected, Confirm };
+enum class FrontendBoundary : uint8_t { None, First, Last };
+enum class FrontendExitKey : uint8_t { None, Escape, Yes, No, Select, Previous, Next };
+struct FrontendExitDecision { bool consume=false, repaint=false, close=false; };
+class FrontendExitState {
+ public:
+  constexpr FrontendExitMode Mode() const noexcept {return mode_;}
+  constexpr bool Yes() const noexcept {return yes_;}
+  constexpr void Reset() noexcept {
+    mode_=FrontendExitMode::Idle;anchor_=FrontendBoundary::None;yes_=false;
+  }
+  constexpr FrontendExitDecision Handle(FrontendEvent event,FrontendBoundary boundary) noexcept {
+    if(event==FrontendEvent::Leave || event==FrontendEvent::Enter){Reset();return {};}
+    if(mode_==FrontendExitMode::Confirm) {
+      if(event==FrontendEvent::Previous)return Key(FrontendExitKey::Previous);
+      if(event==FrontendEvent::Next)return Key(FrontendExitKey::Next);
+      if(event==FrontendEvent::Select)return Key(FrontendExitKey::Select);
+      return {};
+    }
+    if(mode_==FrontendExitMode::Selected) {
+      if(event==FrontendEvent::Select)return Key(FrontendExitKey::Select);
+      if(event==FrontendEvent::Previous || event==FrontendEvent::Next) {
+        // The retail selector never moved. Return toward the anchor without
+        // dispatch; moving away resumes the original wrap-around action.
+        const bool toward=(anchor_==FrontendBoundary::First && event==FrontendEvent::Next) ||
+                          (anchor_==FrontendBoundary::Last && event==FrontendEvent::Previous);
+        Reset();return {toward,true,false};
+      }
+      return {};
+    }
+    if((boundary==FrontendBoundary::Last && event==FrontendEvent::Next) ||
+       (boundary==FrontendBoundary::First && event==FrontendEvent::Previous)) {
+      anchor_=boundary;mode_=FrontendExitMode::Selected;return {true,true,false};
+    }
+    return {};
+  }
+  constexpr FrontendExitDecision Key(FrontendExitKey key) noexcept {
+    if(key==FrontendExitKey::Escape) {
+      if(mode_==FrontendExitMode::Confirm){Reset();return {true,true,false};}
+      mode_=FrontendExitMode::Confirm;yes_=false;return {true,true,false};
+    }
+    if(mode_==FrontendExitMode::Selected && key==FrontendExitKey::Select) {
+      mode_=FrontendExitMode::Confirm;yes_=false;return {true,true,false};
+    }
+    if(mode_!=FrontendExitMode::Confirm)return {};
+    if(key==FrontendExitKey::Previous || key==FrontendExitKey::Next) {
+      yes_=key==FrontendExitKey::Next;return {true,true,false};
+    }
+    if(key==FrontendExitKey::Yes || key==FrontendExitKey::No || key==FrontendExitKey::Select) {
+      const bool close=key==FrontendExitKey::Yes || (key==FrontendExitKey::Select && yes_);
+      Reset();return {true,true,close};
+    }
+    return {};
+  }
+ private:
+  FrontendExitMode mode_=FrontendExitMode::Idle;
+  FrontendBoundary anchor_=FrontendBoundary::None;
+  bool yes_=false;
+};
+// A focus change or initial entry requires a neutral sample before any
+// shortcut can act. Holding Escape never opens and cancels the same dialog.
+class FrontendExitEdges {
+ public:
+  void Reset() noexcept {previous_=0;armed_=false;}
+  uint32_t Poll(uint32_t keys,bool focused) noexcept {
+    if(!focused){Reset();return 0;}
+    if(!armed_){if(!keys)armed_=true;previous_=keys;return 0;}
+    const auto edges=keys&~previous_;previous_=keys;return edges;
+  }
+ private:
+  uint32_t previous_=0;
+  bool armed_=false;
+};
+} // namespace hulk::eor::ui

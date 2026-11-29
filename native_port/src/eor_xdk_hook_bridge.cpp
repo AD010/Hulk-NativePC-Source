@@ -6,6 +6,7 @@
 #include "eor_original_pause_vm.h"
 #include "eor_native_ui_prompts.h"
 #include "eor_original_pc_menu.h"
+#include "eor_original_frontend_exit.h"
 #include "eor_original_item_draw_owner.h"
 #include "native_pc_options_store.h"
 #include "native_pc_menu_actions.h"
@@ -370,8 +371,170 @@ struct PcMenuGuestScratch {
 thread_local ui::OriginalPcStorageMenu g_original_pc_storage_menu;
 thread_local ui::OriginalPcNativePageView g_original_pc_page_view;
 thread_local bool g_pc_menu_dispatching=false;
+thread_local ui::OriginalFrontendExitView g_frontend_exit_view;
+thread_local ui::FrontendExitState g_frontend_exit_state;
+thread_local ui::FrontendExitEdges g_frontend_exit_edges;
+thread_local uint8_t* g_frontend_exit_base=nullptr;
+thread_local bool g_frontend_exit_release=false;
+struct PcDispatchScope {
+  PcDispatchScope(){g_pc_menu_dispatching=true;}
+  ~PcDispatchScope(){g_pc_menu_dispatching=false;}
+};
+void ForgetFrontendExit() noexcept {
+  g_frontend_exit_view.Discard();g_frontend_exit_state.Reset();
+  g_frontend_exit_edges.Reset();g_frontend_exit_base=nullptr;g_frontend_exit_release=false;
+}
+template<class Read>
+void RestoreFrontendExit(PcMenuGuestScratch& scratch,Read& read) {
+  auto paint=[&](uint32_t object,std::span<const uint16_t> v){return scratch.PaintWide(object,v,read);};
+  auto hide=[&](uint32_t object,bool value){return scratch.SetTextHidden(object,value,read);};
+  if(scratch.stack)try{(void)g_frontend_exit_view.Restore(read,paint,hide);}catch(...){}
+  ForgetFrontendExit();
+}
+template<class Read>
+bool PaintFrontendExit(PcMenuGuestScratch& scratch,Read& read) {
+  auto paint=[&](uint32_t object,std::span<const uint16_t> v){return scratch.PaintWide(object,v,read);};
+  auto hide=[&](uint32_t object,bool value){return scratch.SetTextHidden(object,value,read);};
+  if(scratch.stack && g_frontend_exit_view.Show(g_frontend_exit_state,read,paint,hide))return true;
+  RestoreFrontendExit(scratch,read);return false;
+}
+template<class Read>
+bool ApplyFrontendExitDecision(const ui::FrontendExitDecision& decision,
+    PcMenuGuestScratch& scratch,Read& read) {
+  if(decision.repaint && !PaintFrontendExit(scratch,read))return true;
+  if(decision.close) {
+    // Only the explicit Yes decision can reach this path. A failed
+    // PostMessage leaves the normal title screen usable.
+    if(hulk::GameWindowRequestClose()) {
+      REXLOG_INFO("[HULK/FRONTEND-EXIT] confirmed Windows close");
+      RestoreFrontendExit(scratch,read);
+    } else REXLOG_WARN("[HULK/FRONTEND-EXIT] window close unavailable");
+  }
+  return decision.consume;
+}
+template<class Read>
+bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool direct_method,Read& read) {
+  const uint32_t root=ctx.r3.u32,context=ctx.r4.u32;
+  const auto event=ui::CaptureOriginalFrontendEvent(root,context,read);
+  if(event==ui::FrontendEvent::None)return false;
+  if(direct_method && !ui::VerifyDirectSettingsMethodAbi(read))return false;
+  if(event==ui::FrontendEvent::Enter) {
+    if(g_frontend_exit_view.Owner()) {
+      PcDispatchScope scope;
+      PcMenuGuestScratch scratch(ctx,base);
+      if(g_frontend_exit_base==base)RestoreFrontendExit(scratch,read);else ForgetFrontendExit();
+    }
+    {PcDispatchScope scope;(*original)(ctx,base);}
+    if(!ui::OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32))return true;
+    try {
+      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+      if(!scratch.stack)return true;
+      auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+      ui::OriginalWidgetApi api(read,invoke,true);
+      auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
+      if(!api.Verified() || !g_frontend_exit_view.Capture(root,read,find))return true;
+      g_frontend_exit_base=base;g_frontend_exit_state.Reset();g_frontend_exit_edges.Reset();
+      if(PaintFrontendExit(scratch,read))
+        REXLOG_INFO("[HULK/FRONTEND-EXIT] original SinglePlayer title text installed root=0x{:08X}",root);
+    } catch(...) {
+      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);
+    }
+    return true;
+  }
+  if(g_frontend_exit_base!=base || g_frontend_exit_view.Owner()!=root)return false;
+  if(event==ui::FrontendEvent::Leave) {
+    PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);
+    return false; // preserve the original return object and state transition
+  }
+  if(direct_method)return false; // never synthesize a reference-counted VM result
+  try {
+    PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+    if(!scratch.stack || !g_frontend_exit_view.Owned(read)){ForgetFrontendExit();return false;}
+    const std::array<uint32_t,2> lookup{root,context};
+    const auto method=scratch.Invoke(0x825B9528u,lookup);
+    if(!method || !*method || !scratch.BindOwner(context,root))return false;
+    auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+    ui::OriginalWidgetApi api(read,invoke,true);
+    if(!api.Verified())return false;
+    auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
+    auto hidden=[&](uint32_t obj){return scratch.Hidden(obj,read);};
+    const auto boundary=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Idle?
+      ui::OriginalFrontendBoundary(root,find,hidden):ui::FrontendBoundary::None;
+    const auto decision=g_frontend_exit_state.Handle(event,boundary);
+    if(ApplyFrontendExitDecision(decision,scratch,read)){ctx.r3.u64=1;return true;}
+    // The stock Select may initiate an animation/state transition before
+    // StateExit executes. Remove the host exit entry before that action.
+    if(event==ui::FrontendEvent::Select)RestoreFrontendExit(scratch,read);
+    return false;
+  } catch(...) {
+    PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+    const bool owned_action=g_frontend_exit_state.Mode()!=ui::FrontendExitMode::Idle;
+    RestoreFrontendExit(scratch,read);
+    if(owned_action){ctx.r3.u64=1;return true;}
+    return false;
+  }
+}
 #endif
 } // namespace
+
+// Real PC shortcut processing on the SAME thread as the authenticated
+// title UI session. No virtual controller event is generated for Escape.
+// Called after the retail XInput poll, while a real guest stack is live.
+bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed) {
+#ifdef _WIN32
+  if(g_pc_menu_dispatching || !base || g_frontend_exit_base!=base || !g_frontend_exit_view.Owner())return false;
+  const auto read=[&](uint32_t a,uint8_t* b,size_t n){
+    return ReadGuest(base,a,reinterpret_cast<std::byte*>(b),n);
+  };
+  if(!g_frontend_exit_view.Owned(read)){ForgetFrontendExit();return false;}
+  const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
+  const bool modal=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm;
+  uint32_t keys=0;
+  if(down(VK_ESCAPE))keys|=1u;
+  if(down('Y'))keys|=2u;
+  if(down('N') || down(VK_RBUTTON))keys|=4u;
+  if(down(VK_RETURN) || down(VK_SPACE) || down(VK_LBUTTON))keys|=8u;
+  if(down(VK_LEFT) || down(VK_UP))keys|=16u;
+  if(down(VK_RIGHT) || down(VK_DOWN))keys|=32u;
+  const bool focused=keyboard_allowed && !down(VK_MENU) && !down(VK_CONTROL);
+  const auto edges=g_frontend_exit_edges.Poll(keys,focused);
+  if(!focused) {
+    if(modal && keyboard_allowed)return true;
+    if(modal && !keyboard_allowed) {
+      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+      g_frontend_exit_state.Reset();
+      try{(void)PaintFrontendExit(scratch,read);}catch(...){RestoreFrontendExit(scratch,read);}
+    }
+    return false;
+  }
+  if(g_frontend_exit_release) {
+    if(keys)return true;
+    g_frontend_exit_release=false;
+  }
+  ui::FrontendExitKey key=ui::FrontendExitKey::None;
+  if(edges&1u)key=ui::FrontendExitKey::Escape;
+  else if(modal) {
+    // Cancellation wins simultaneous contradictory shortcuts.
+    if(edges&4u)key=ui::FrontendExitKey::No;
+    else if(edges&2u)key=ui::FrontendExitKey::Yes;
+    else if(edges&8u)key=ui::FrontendExitKey::Select;
+    else if(edges&16u)key=ui::FrontendExitKey::Previous;
+    else if(edges&32u)key=ui::FrontendExitKey::Next;
+  }
+  if(key==ui::FrontendExitKey::None)return modal;
+  PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+  if(!scratch.stack)return modal;
+  try {
+    const auto decision=g_frontend_exit_state.Key(key);
+    const bool consumed=ApplyFrontendExitDecision(decision,scratch,read);
+    if(consumed && g_frontend_exit_view.Owner() &&
+       g_frontend_exit_state.Mode()!=ui::FrontendExitMode::Confirm)g_frontend_exit_release=true;
+    return consumed || modal;
+  } catch(...) {RestoreFrontendExit(scratch,read);return true;}
+#else
+  (void)ctx;(void)base;(void)keyboard_allowed;return false;
+#endif
+}
 
 void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[maybe_unused]] bool direct_method) {
 #ifdef _WIN32
@@ -380,6 +543,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
     const auto read=[&](uint32_t a,uint8_t* bytes,size_t n){
       return ReadGuest(base,a,reinterpret_cast<std::byte*>(bytes),n);
     };
+    if(DispatchFrontendExit(ctx,base,original,direct_method,read))return;
     std::optional<ui::PcSettingsEvent> event;
     try {event=ui::CapturePcSettingsEvent(ctx.r3.u32,ctx.r4.u32,read);}catch(...){}
     if(event && direct_method) {
