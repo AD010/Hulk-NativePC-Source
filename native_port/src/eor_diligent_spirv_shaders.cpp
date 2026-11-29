@@ -1,6 +1,8 @@
 #include "eor_diligent_spirv_shaders.h"
 #include "eor_spirv_cube_gamma.h"
 #include "eor_original_pipeline_key.h"
+#include "eor_native_pipeline_cache_file.h"
+#include "PipelineStateCache.h"
 #include <tuple>
 #include "RenderDevice.h"
 #include "DeviceContext.h"
@@ -15,10 +17,35 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <filesystem>
+#include <fstream>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace hulk::eor::gpu {
 namespace {
 constexpr size_t kRegisterFileBytes=256*4*sizeof(float);
+#ifdef _WIN32
+std::filesystem::path NativePipelineCachePath(const Diligent::GraphicsAdapterInfo& adapter) {
+  // Local user data, never a writable original game directory. Device
+  // separation avoids replacing a discrete GPU's cache on an iGPU run.
+  std::wstring local(32768,L'\0');
+  const DWORD size=GetEnvironmentVariableW(L"LOCALAPPDATA",local.data(),static_cast<DWORD>(local.size()));
+  if(!size || size>=local.size())return {};
+  local.resize(size);
+  std::filesystem::path root(local);
+  if(!root.is_absolute())return {};
+  return root/"SEGA"/"The Incredible Hulk"/"Cache"/
+      ("eor-vulkan-v1-"+std::to_string(adapter.VendorId)+"-"+std::to_string(adapter.DeviceId)+".bin");
+}
+#endif
 const char* FloatBufferName(aot::Stage stage) {
   return stage==aot::Stage::Vertex ? "HulkVertexConstants" : "HulkPixelConstants";
 }
@@ -70,14 +97,78 @@ struct DiligentAotShaderModules::State {
   std::map<std::pair<Diligent::IShader*,Diligent::IShader*>,
            std::vector<CachedGraphics>> graphics;
   size_t graphics_count=0;
+  Diligent::RefCntAutoPtr<Diligent::IPipelineStateCache> driver_cache;
+  std::filesystem::path cache_path;
+  bool driver_cache_dirty=false;
+  void OpenDriverCache() noexcept;
+  void SaveDriverCache() noexcept;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> vertex_floats,pixel_floats;
 };
+void DiligentAotShaderModules::State::OpenDriverCache() noexcept {
+  try {
+    Diligent::PipelineStateCacheCreateInfo ci{};
+    ci.Desc.Name="EoR native Vulkan pipeline cache";
+    std::vector<std::byte> bytes;
+#ifdef _WIN32
+    const auto& adapter=device->GetAdapterInfo();
+    cache_path=NativePipelineCachePath(adapter);
+    bytes=cache::Read(cache_path,adapter.VendorId,adapter.DeviceId);
+#endif
+    // The pinned Vulkan implementation also validates the driver UUID.
+    // This is only a hint to the driver, never a substitute for exact PSO
+    // identity, source shader validation or material binding.
+    if(!bytes.empty()) {
+      ci.pCacheData=bytes.data();
+      ci.CacheDataSize=static_cast<Diligent::Uint32>(bytes.size());
+    }
+    try {device->CreatePipelineStateCache(ci,&driver_cache);}
+    catch (...) {driver_cache.Release();}
+    if(!driver_cache && ci.pCacheData) {
+      ci.pCacheData=nullptr;ci.CacheDataSize=0;
+      device->CreatePipelineStateCache(ci,&driver_cache);
+    }
+  } catch (...) {driver_cache.Release();}
+}
+void DiligentAotShaderModules::State::SaveDriverCache() noexcept {
+#ifdef _WIN32
+  if(!driver_cache_dirty || !driver_cache || cache_path.empty())return;
+  try {
+    Diligent::RefCntAutoPtr<Diligent::IDataBlob> blob;
+    driver_cache->GetData(&blob);
+    if(!blob || !blob->GetConstDataPtr() ||
+       blob->GetSize()>cache::kMaxBytes)return;
+    const auto& adapter=device->GetAdapterInfo();
+    const std::span<const std::byte> bytes{
+        static_cast<const std::byte*>(blob->GetConstDataPtr()),blob->GetSize()};
+    if(!cache::ValidHeader(bytes,adapter.VendorId,adapter.DeviceId))return;
+    std::error_code error;
+    std::filesystem::create_directories(cache_path.parent_path(),error);
+    if(error)return;
+    auto temporary=cache_path;
+    temporary+=L".tmp."+std::to_wstring(GetCurrentProcessId())+L"."+
+        std::to_wstring(reinterpret_cast<uintptr_t>(this));
+    if(!cache::Write(temporary,bytes)) {
+      std::filesystem::remove(temporary,error);
+      return;
+    }
+    if(!MoveFileExW(temporary.c_str(),cache_path.c_str(),
+                    MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+      std::filesystem::remove(temporary,error);
+      return;
+    }
+    driver_cache_dirty=false;
+  } catch (...) { /* Cache I/O may not interfere with renderer shutdown. */ }
+#endif
+}
 DiligentAotShaderModules::DiligentAotShaderModules(Diligent::IRenderDevice* device)
     : state_(device ? std::make_unique<State>(device) : nullptr) {
   if(!device || device->GetDeviceInfo().Type != Diligent::RENDER_DEVICE_TYPE_VULKAN)
     throw std::invalid_argument("Original EoR SPIR-V shader modules require Vulkan");
+  state_->OpenDriverCache();
 }
-DiligentAotShaderModules::~DiligentAotShaderModules() noexcept = default;
+DiligentAotShaderModules::~DiligentAotShaderModules() noexcept {
+  if(state_)state_->SaveDriverCache();
+}
 Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
     const aot::ShaderBank& bank, const aot::Digest& digest, aot::Stage stage,uint16_t xbox_cube_gamma_mask) {
   if(stage!=aot::Stage::Vertex && stage!=aot::Stage::Pixel)
@@ -162,9 +253,11 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
   ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
   ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
   ci.pVS=vertex;ci.pPS=pixel;ci.GraphicsPipeline=graphics;
+  ci.pPSOCache=state_->driver_cache.RawPtr();
   RefCntAutoPtr<IPipelineState> pipeline;
   state_->device->CreateGraphicsPipelineState(ci,&pipeline);
   if(!pipeline)return;
+  if(state_->driver_cache)state_->driver_cache_dirty=true;
   // Bounded generation cache. Overflow uses the normal uncached creation
   // path, not a weaker shader/state key or a forced device synchronization.
   if(state_->graphics_count<4096u &&
@@ -203,6 +296,7 @@ std::size_t DiligentAotShaderModules::ModuleCount() const noexcept {
 }
 void DiligentAotShaderModules::Clear() noexcept {
   if(state_) {
+    state_->SaveDriverCache();
     state_->graphics.clear();
     state_->graphics_count=0;
     state_->modules.clear();
