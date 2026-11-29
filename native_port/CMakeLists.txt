@@ -317,8 +317,14 @@ if(HULK_WITH_NATIVE_X)
     if(NOT REXSDK_DIR OR NOT EXISTS "${REXSDK_DIR}/RECOMP.md")
         message(FATAL_ERROR "NativeX requires the ElGuslml/rexglue-sdk recomp branch")
     endif()
-    if(NOT EXISTS "${HULK_NATIVE_X_SOURCE_DIR}/thirdparty/diligent-core/CMakeLists.txt")
-        message(FATAL_ERROR "NativeX DiligentCore submodule is absent")
+    if(HULK_EOR_ONLY)
+        set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core" CACHE PATH
+            "Pinned independent DiligentCore checkout")
+        if(NOT EXISTS "${HULK_NATIVE_DILIGENT_SOURCE_DIR}/CMakeLists.txt")
+            message(FATAL_ERROR "Independent EoR requires standalone DiligentCore, not NativeX")
+        endif()
+    elseif(NOT EXISTS "${HULK_NATIVE_X_SOURCE_DIR}/thirdparty/diligent-core/CMakeLists.txt")
+        message(FATAL_ERROR "Legacy NativeX DiligentCore submodule is absent")
     endif()
     if(HULK_XDK_PM4_PROBE)
         message(FATAL_ERROR "HULK_XDK_PM4_PROBE conflicts with native dynamic hooks; use one mode at a time")
@@ -353,9 +359,9 @@ if(HULK_WITH_NATIVE_X)
                 hulk_native_x_profile.ini "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
         VERBATIM COMMENT "Generate guest-function NativeX hook wrappers")
     if(HULK_EOR_ONLY)
-        # Use the exact reviewed Diligent dependency/patches already fetched
-        # by the existing CI, but do NOT add the NativeX renderer target.
-        set(NATIVE_X_RENDERER_DILIGENT_DIR "${HULK_NATIVE_X_SOURCE_DIR}/thirdparty/diligent-core")
+        # Pinned DiligentCore is fetched directly; no NativeX checkout,
+        # renderer target or upscaler is needed to configure the game.
+        set(_hulk_diligent_source "${HULK_NATIVE_DILIGENT_SOURCE_DIR}")
         foreach(_option DILIGENT_NO_DIRECT3D11 DILIGENT_NO_DIRECT3D12
             DILIGENT_NO_OPENGL DILIGENT_NO_METAL DILIGENT_NO_WEBGPU
             DILIGENT_NO_ARCHIVER DILIGENT_NO_GLSLANG DILIGENT_NO_HLSL
@@ -365,8 +371,13 @@ if(HULK_WITH_NATIVE_X)
         endforeach()
         set(DILIGENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
         set(DILIGENT_INSTALL_CORE OFF CACHE BOOL "" FORCE)
-        include("${HULK_NATIVE_X_SOURCE_DIR}/cmake/apply_diligent_patches.cmake")
-        add_subdirectory("${NATIVE_X_RENDERER_DILIGENT_DIR}"
+        execute_process(COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_diligent_vulkan.py" "${_hulk_diligent_source}"
+            RESULT_VARIABLE _hulk_diligent_patch_status)
+        if(NOT _hulk_diligent_patch_status EQUAL 0)
+            message(FATAL_ERROR "Pinned independent Diligent Vulkan preparation failed")
+        endif()
+        add_subdirectory("${_hulk_diligent_source}"
             "${CMAKE_BINARY_DIR}/diligent-core" EXCLUDE_FROM_ALL)
         get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
         if(_hulk_diligent_options)

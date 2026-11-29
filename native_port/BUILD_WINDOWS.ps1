@@ -3,6 +3,7 @@
 param(
   [string]$GameRoot = "",
   [switch]$NativeXLink,
+  [switch]$LegacyRendererQA,
   [switch]$Pm4Probe,
   [switch]$InputProbe,
   [switch]$EuTu1Analysis,
@@ -372,6 +373,9 @@ try {
   # Native profile unit tests include NativeXRenderer public headers.
   # Fetch them BEFORE configuring tests, not after the tests have compiled.
   if ($NativeXLink) {
+    # Compatibility patch-chain execution is now developer QA only. The
+    # Windows Release uses the standalone native Vulkan dependency below.
+    if ($LegacyRendererQA) {
     $NxrFull = Join-Path $Source 'native_x_renderer_git'
     if (-not (Test-Path (Join-Path $NxrFull 'include\\native_x_renderer\\native_x_renderer.h'))) {
       if (Test-Path $NxrFull) { throw "Incomplete NativeXRenderer checkout: $NxrFull" }
@@ -549,12 +553,29 @@ try {
     # Preserve bounded, reviewed NativeX pipeline scheduling. The old
     # unhooked wait-all probe was unused and has been removed from main.
     # Do not introduce per-Draw multi-second waits or unverified branches.
+    }
+    $DiligentCommit = '074060cfd1db73064d7a18cf40df86af6531520c'
+    $DiligentRoot = Join-Path $Source 'thirdparty/diligent-core'
+    if (-not (Test-Path (Join-Path $DiligentRoot 'CMakeLists.txt'))) {
+      if (Test-Path $DiligentRoot) { throw "Incomplete independent DiligentCore checkout: $DiligentRoot" }
+      New-Item -ItemType Directory -Force -Path (Split-Path $DiligentRoot -Parent) | Out-Null
+      Invoke-Checked 'git' @('clone', '--no-checkout', '--depth', '1',
+        'https://github.com/DiligentGraphics/DiligentCore.git', $DiligentRoot) $Source
+    }
+    Invoke-Checked 'git' @('-C', $DiligentRoot, 'fetch', '--depth', '1', 'origin', $DiligentCommit) $Source
+    Invoke-Checked 'git' @('-C', $DiligentRoot, 'checkout', '--detach', $DiligentCommit) $Source
+    Invoke-Checked 'git' @('-C', $DiligentRoot, 'submodule', 'update', '--init', '--recursive') $Source
+    $ActualDiligent = (& git -C $DiligentRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $ActualDiligent -ne $DiligentCommit) {
+      throw "Independent DiligentCore checkout not pinned: $ActualDiligent"
+    }
+    Write-Host "[HULK/EOR-RELEASE] standalone DiligentCore $ActualDiligent"
   }
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_gen_native_x_hooks_probe.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_present_hook_profile.py')) $Source
   # Compile and run standalone input tests before the larger game build.
   $TestDir = Join-Path $Source 'out\input-tests'
-  $RequireNativeProfile = if ($NativeXLink) { 'ON' } else { 'OFF' }
+  $RequireNativeProfile = if ($NativeXLink -and $LegacyRendererQA) { 'ON' } else { 'OFF' }
   Invoke-Checked 'cmake' @('-S', (Join-Path $Source 'tests'), '-B', $TestDir, '-G', 'Ninja',
     '-DCMAKE_CXX_COMPILER=clang++', '-DCMAKE_BUILD_TYPE=Release',
     "-DHULK_REQUIRE_NATIVE_PROFILE_TEST=$RequireNativeProfile") $Source
@@ -571,16 +592,18 @@ try {
   if ($NativeXLink) {
     # NativeGPU requires a validated sidecar profile before guest rendering changes.
     if ($Pm4Probe) { throw 'Choose -NativeXLink or -Pm4Probe, not both' }
-    $NxrFull = Join-Path $Source 'native_x_renderer_git'
-    if (-not (Test-Path (Join-Path $NxrFull 'thirdparty\diligent-core\CMakeLists.txt'))) {
-      throw "Pinned NativeX D140 DiligentCore checkout is incomplete: $NxrFull"
+    if ($LegacyRendererQA) {
+      $NativeXAtConfigure = (& git -C $NxrFull rev-parse HEAD).Trim()
+      if ($LASTEXITCODE -ne 0 -or $NativeXAtConfigure -ne $NativeXCommit) {
+        throw 'Legacy QA checkout changed after its reviewed patch chain.'
+      }
     }
-    $NativeXAtConfigure = (& git -C $NxrFull rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0 -or $NativeXAtConfigure -ne $NativeXCommit) {
-      throw 'NativeX checkout changed after the reviewed patch chain; refusing CMake configure.'
+    $DiligentAtConfigure = (& git -C $DiligentRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $DiligentAtConfigure -ne $DiligentCommit) {
+      throw 'Independent DiligentCore checkout changed; refusing CMake configure.'
     }
     $cmakeArgs += @("-DREXSDK_DIR=$Sdk", '-DHULK_WITH_NATIVE_X=ON', '-DHULK_EOR_ONLY=ON',
-      "-DHULK_NATIVE_X_SOURCE_DIR=$NxrFull", '-DREXGLUE_USE_VULKAN=ON',
+      "-DHULK_NATIVE_DILIGENT_SOURCE_DIR=$DiligentRoot", '-DREXGLUE_USE_VULKAN=ON',
       '-DREXGLUE_USE_D3D12=OFF', '-DSDL_RENDER=ON',
       '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
   } else {
