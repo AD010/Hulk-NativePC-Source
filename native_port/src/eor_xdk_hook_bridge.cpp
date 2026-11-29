@@ -1043,12 +1043,16 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
       });
     unsigned reported=0;
     std::vector<BoundNativeFmodEvent> bound;
+    // Bind each immutable event snapshot once. Keep failed/partial
+    // bindings absent: never substitute values from an older update.
+    std::map<const audio::LiveFmodEvent*,audio::LiveFevBinding> live_bindings;
     for(const auto& event:*active){
       if(g_native_fmod_catalog){
         const auto project=g_native_fmod_catalog->projects.find(event.project);
         if(project!=g_native_fmod_catalog->projects.end()){
           auto binding=audio::BindLiveFevEvent(event,project->first,project->second.table);
           if(binding){
+            if(g_native_fmod_shadow_enabled)live_bindings.emplace(&event,*binding);
             const auto& definition=project->second.table.events[binding->event_index];
             BoundNativeFmodEvent item{event.owner,project->second.hash,std::move(*binding),{}};
             for(uint32_t layer=0;layer<definition.layer_records.size();++layer){
@@ -1072,6 +1076,10 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
     if(g_native_fmod_shadow_enabled&&g_native_fmod_catalog&&g_native_fmod_index&&!g_native_fmod_wave_arc.empty()){
       // Admit a bounded polyphonic batch per shadow update. This remains
       // a synchronous decode path, not a sample-accurate event scheduler.
+      const auto find_binding=[&](const audio::LiveFmodEvent& event)->const audio::LiveFevBinding* {
+        const auto it=live_bindings.find(&event);
+        return it==live_bindings.end()?nullptr:&it->second;
+      };
       const auto source_ready=[&](const audio::LiveFmodEvent& event,const audio::LiveFmodCue& cue) {
         // Parameter lists can be incomplete during original event updates.
         // Do not tombstone a new cue or stop an existing voice just because
@@ -1081,14 +1089,14 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
         } else if(!cue.audibility || cue.audibility->spatial)return false;
         const auto project=g_native_fmod_catalog->projects.find(event.project);
         if(project==g_native_fmod_catalog->projects.end())return false;
-        const auto binding=audio::BindLiveFevEvent(event,project->first,project->second.table);
+        const auto* binding=find_binding(event);
         return binding && audio::ResolveLiveFmodCue(project->second.table,*binding,cue).has_value();
       };
       g_native_fmod_shadow_voices.ReconcileReady(*active,
         [&](const audio::LiveFmodEvent& event,const audio::LiveFmodCue& cue)->uint64_t{
           const auto project=g_native_fmod_catalog->projects.find(event.project);
           if(project==g_native_fmod_catalog->projects.end())return 0;
-          const auto binding=audio::BindLiveFevEvent(event,project->first,project->second.table);
+          const auto* binding=find_binding(event);
           if(!binding)return 0;
           const auto offset=audio::ResolveLiveFmodCue(project->second.table,*binding,cue);
           if(!offset)return 0;
@@ -1116,10 +1124,9 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
                 g_native_fmod_project_arc,g_native_fmod_wave_arc,project->second.hash,*offset,audio::ResolveLiveShadowGain(cue,controls->gain),&id,options);
           }else{
             options.live_fev_dsp=true;
-            const std::array<audio::FevParameterSnapshot,1> snapshots{{{0,std::span<const float>(binding->physical_values)}}};
-            accepted=g_native_fmod_mixer->PlayEventVariantWithFevDsp(audio::Bus::Sfx,*g_native_fmod_index,
-                g_native_fmod_project_arc,g_native_fmod_wave_arc,project->second.hash,event.group,event.name,
-                cue.layer,cue.instance,cue.variant,{},snapshots,1.f,&id,options);
+            accepted=g_native_fmod_mixer->PlayBoundLiveCueWithFevDsp(audio::Bus::Sfx,*g_native_fmod_index,
+                g_native_fmod_project_arc,g_native_fmod_wave_arc,project->second.hash,project->second.table,
+                *binding,cue,&id,options);
           }
           REXLOG_INFO("[HULK/FMOD-NATIVE] muted shadow cue {} / {} variant={} admitted={} id={} source_audibility={}",
               event.project,cue.definition,cue.variant,accepted,id,cue.audibility?cue.audibility->combined:-1.f);
@@ -1143,7 +1150,7 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
         [&](uint64_t id,const audio::LiveFmodEvent& event,const audio::LiveFmodCue& cue){
           const auto project=g_native_fmod_catalog->projects.find(event.project);
           if(project==g_native_fmod_catalog->projects.end())return false;
-          const auto binding=audio::BindLiveFevEvent(event,project->first,project->second.table);
+          const auto* binding=find_binding(event);
           if(!binding||!audio::ResolveLiveFmodCue(project->second.table,*binding,cue))return false;
           const auto& definition=project->second.table.events[binding->event_index];
           if(cue.layer>=definition.layer_records.size())return false;

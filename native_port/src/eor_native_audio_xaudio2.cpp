@@ -11,6 +11,7 @@
 #include "eor_fsb4_pcm.h"
 #include "eor_fsb3_ima.h"
 #include "eor_fmod_project.h"
+#include "eor_fmod_live_cues.h"
 #include "eor_archive.h"
 #ifdef _WIN32
 #include <xaudio2.h>
@@ -673,6 +674,39 @@ bool NativeXAudio2Mixer::PlayEventVariantWithFevDsp(Bus bus,const hulk::eor::Ind
       return PlayPcm16(bus,*rendered,sample->rate,sample->channels,gain,started,options);
     }
     return PlayPcm16(bus,pcm,sample->rate,sample->channels,gain,started,options);
+  } catch (...) {return false;}
+}
+bool NativeXAudio2Mixer::PlayBoundLiveCueWithFevDsp(Bus bus,
+    const hulk::eor::Index& index,const std::filesystem::path& project_archive,
+    const std::filesystem::path& wave_archive,uint32_t project_hash,
+    const FevEventTable& table,const LiveFevBinding& binding,const LiveFmodCue& cue,
+    VoiceId* started,VoiceOptions options) {
+  if(started)*started=0;
+  if(!Ready()||!options.live_fev_dsp||options.loop_count||options.static_dsp.count||
+     !options.dsp_blocks.empty()||!options.fev_voice_blocks.empty())return false;
+  try {
+    // The bridge supplies the binding from the current verified source
+    // catalog and observed event snapshot. Recheck the selected waveform;
+    // ReadWave still authenticates the archive and index on a cache miss.
+    const auto offset=ResolveLiveFmodCue(table,binding,cue);
+    if(!offset)return false;
+    const auto sample=state_->ReadWave(index,project_archive,wave_archive,project_hash,*offset);
+    if(!sample)return false;
+    const auto& event=table.events[binding.event_index];
+    const std::array<FevParameterSnapshot,1> snapshots{{{0,
+        std::span<const float>(binding.physical_values)}}};
+    const auto blocks=BuildFevNamedDspBlocks(event,cue.layer,{},snapshots,sample->rate);
+    const auto schedule=BuildFevVoiceSchedule(event,cue.layer,snapshots,
+        options.spatial.has_value(),true);
+    if(!blocks||blocks->size()!=1||!schedule||schedule->size()!=1)return false;
+    const auto& controls=schedule->front().controls;
+    if(controls.offset_ms)
+      options.start_frame=FevOffsetFrame(*controls.offset_ms,sample->frames,sample->rate);
+    options.fev_voice_blocks=*schedule;
+    options.dsp_blocks=*blocks;
+    // Each voice retains its own PCM/DSP state and source cursor. No
+    // project archive re-read or FEV reparse is needed for live controls.
+    return PlayPcm16(bus,sample->pcm,sample->rate,sample->channels,1.f,started,options);
   } catch (...) {return false;}
 }
 std::optional<std::vector<VoiceId>> NativeXAudio2Mixer::PlayEventGroup(Bus bus,

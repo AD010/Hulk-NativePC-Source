@@ -33,6 +33,9 @@ inline constexpr bool ValidPcm16(std::span<const int16_t> pcm,
          pcm.size()%channels==0u;
 }
 
+struct LiveFevBinding;
+struct LiveFmodCue;
+struct FevEventTable;
 struct EventCueRequest {
   uint32_t layer=0,instance=0,variant=0;
   float gain=1.f;
@@ -92,6 +95,12 @@ class NativeXAudio2Mixer {
       uint32_t layer,uint32_t instance,uint32_t variant,
       std::span<const FevDspBinding> bindings,std::span<const FevParameterSnapshot> snapshots,
       float gain=1.f,VoiceId* started=nullptr,VoiceOptions options={});
+  // Current source-verified catalog and live selection only. This is the
+  // one-snapshot DSP route, not arbitrary precomputed event automation.
+  bool PlayBoundLiveCueWithFevDsp(Bus bus,const hulk::eor::Index& index,
+      const std::filesystem::path& project_archive,const std::filesystem::path& wave_archive,
+      uint32_t project_hash,const FevEventTable& table,const LiveFevBinding& binding,
+      const LiveFmodCue& cue,VoiceId* started,VoiceOptions options);
   // An accepted delayed voice has an ID before playback begins. Call once
   // per elapsed game-time interval; pause freezes the pending clock.
   // Admit all explicitly selected cues as a group before starting any.
