@@ -195,5 +195,36 @@ NativeWin32EorCompositeOutput BindNativeWin32EorVulkanOutput(
     return host.CompositeOriginalColor(color,rect,physical,vsync);
   };
 }
+struct NativeWin32EorBackbuffer::State {
+  Diligent::ISwapChain* swapchain=nullptr;
+  VulkanColorTransfer transfer;
+};
+NativeWin32EorBackbuffer::NativeWin32EorBackbuffer() noexcept=default;
+NativeWin32EorBackbuffer::~NativeWin32EorBackbuffer() noexcept=default;
+bool NativeWin32EorBackbuffer::Initialize(Diligent::IRenderDevice* device,
+    Diligent::IDeviceContext* context,Diligent::ISwapChain* chain) noexcept {
+  if(state_ || !device || !context || !chain)return false;
+  try {
+    auto next=std::make_unique<State>();
+    if(!next->transfer.Initialize(device,context))return false;
+    next->swapchain=chain;
+    state_=std::move(next);
+    return true;
+  } catch (...) {return false;}
+}
+bool NativeWin32EorBackbuffer::Composite(Diligent::ITextureView* color,
+    native::Rect rect,native::Size physical) noexcept {
+  if(!state_ || !color)return false;
+  try {
+    auto* texture=color->GetTexture();
+    if(!texture)return false;
+    const auto& src=texture->GetDesc();
+    const auto& dst=state_->swapchain->GetDesc();
+    if(dst.Width!=physical.width || dst.Height!=physical.height ||
+       !native::HasFullNativeCompositePixels({src.Width,src.Height},rect,physical))
+      return false;
+    return state_->transfer.Copy(color,state_->swapchain->GetCurrentBackBufferRTV());
+  } catch (...) {return false;}
+}
 } // namespace hulk::eor::gpu
 #endif
