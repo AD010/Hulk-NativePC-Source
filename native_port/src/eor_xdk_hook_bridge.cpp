@@ -15,6 +15,7 @@
 #include <string>
 #include "eor_original_havok_step.h"
 #include "eor_original_havok_catchup.h"
+#include "eor_guest_memory_range.h"
 #include "eor_original_fog.h"
 #include "eor_usa_material_textures.h"
 #include "eor_diligent_aot_backend.h"
@@ -207,41 +208,68 @@ OriginalTextureOwnerCache g_original_texture_owners; // guarded by g_mutex
 // ReXGlue's guest base is NOT directly an original Xbox VA; use the same
 // guest high-memory padding convention as native_camera_direct.cpp, and
 // reject inaccessible ranges without reading unverified game memory.
+#ifdef _WIN32
+// Leaf functions deliberately contain no C++ objects requiring unwinding.
+// The source region can be retired between VirtualQuery and the actual
+// access. Treat an access violation as an incomplete original snapshot.
+bool CopyReadableGuestBytes(void* output,const void* source,size_t count) noexcept {
+#if defined(_MSC_VER)
+  __try {std::memcpy(output,source,count);return true;}
+  __except(GetExceptionCode()==EXCEPTION_ACCESS_VIOLATION ||
+           GetExceptionCode()==EXCEPTION_IN_PAGE_ERROR ?
+           EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH) {return false;}
+#else
+  std::memcpy(output,source,count);return true;
+#endif
+}
+bool CompareExchangeGuestWord(uintptr_t address,uint32_t expected,uint32_t replacement) noexcept {
+  if(address&3u)return false;
+  const LONG before=std::bit_cast<LONG>(memory::BigEndianWordForLittleHost(expected));
+  const LONG after=std::bit_cast<LONG>(memory::BigEndianWordForLittleHost(replacement));
+#if defined(_MSC_VER)
+  __try {
+    return InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(address),after,before)==before;
+  } __except(GetExceptionCode()==EXCEPTION_ACCESS_VIOLATION ||
+             GetExceptionCode()==EXCEPTION_IN_PAGE_ERROR ?
+             EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH) {return false;}
+#else
+  return InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(address),after,before)==before;
+#endif
+}
+#endif
 bool ReadGuest(void* state,uint32_t address,std::byte* output,size_t length) noexcept {
 #ifdef _WIN32
-  auto* guest_base=static_cast<uint8_t*>(state);
-  if(!guest_base || !output || !length)return false;
-  const uint64_t offset=uint64_t(address)+(address>=0xE0000000u?4096u:0u);
-  if(offset>UINTPTR_MAX-uintptr_t(guest_base))return false;
-  const uintptr_t start=uintptr_t(guest_base)+uintptr_t(offset);
-  if(length>UINTPTR_MAX-start)return false;
-  // A shader/declaration/texture state block may cross two committed
-  // regions with different protections. Walk every region independently,
-  // copying only after verifying that part; never blindly span a gap.
-  uintptr_t cursor=start;
-  size_t remaining=length;
+  if(!state || !output)return false;
+  const auto range=memory::PlanGuestMemoryRange(reinterpret_cast<uintptr_t>(state),address,length);
+  if(!range)return false;
   auto* destination=output;
-  while(remaining) {
-    MEMORY_BASIC_INFORMATION info{};
-    if(VirtualQuery(reinterpret_cast<const void*>(cursor),&info,
-                    sizeof(info))!=sizeof(info) ||
-       info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD))
-      return false;
-    const DWORD protection=info.Protect & 0xffu;
-    if(protection!=PAGE_READONLY && protection!=PAGE_READWRITE &&
-       protection!=PAGE_WRITECOPY && protection!=PAGE_EXECUTE_READ &&
-       protection!=PAGE_EXECUTE_READWRITE &&
-       protection!=PAGE_EXECUTE_WRITECOPY)
-      return false;
-    const uintptr_t region=uintptr_t(info.BaseAddress);
-    if(info.RegionSize>UINTPTR_MAX-region)return false;
-    const uintptr_t end=region+info.RegionSize;
-    if(cursor<region || cursor>=end)return false;
-    const auto chunk=std::min<size_t>(remaining,end-cursor);
-    std::memcpy(destination,reinterpret_cast<const void*>(cursor),chunk);
-    destination+=chunk;
-    remaining-=chunk;
-    cursor+=chunk;
+  // A source allocation may cross the split at E0000000. The two host
+  // mappings differ by a page; do not copy across the unmapped gap.
+  for(size_t n=0;n<range->count;++n) {
+    auto cursor=range->parts[n].address;
+    auto remaining=range->parts[n].size;
+    while(remaining) {
+      MEMORY_BASIC_INFORMATION info{};
+      if(VirtualQuery(reinterpret_cast<const void*>(cursor),&info,
+                      sizeof(info))!=sizeof(info) ||
+         info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD))
+        return false;
+      const DWORD protection=info.Protect & 0xffu;
+      if(protection!=PAGE_READONLY && protection!=PAGE_READWRITE &&
+         protection!=PAGE_WRITECOPY && protection!=PAGE_EXECUTE_READ &&
+         protection!=PAGE_EXECUTE_READWRITE &&
+         protection!=PAGE_EXECUTE_WRITECOPY)return false;
+      const uintptr_t region=uintptr_t(info.BaseAddress);
+      if(info.RegionSize>UINTPTR_MAX-region)return false;
+      const uintptr_t end=region+info.RegionSize;
+      if(cursor<region || cursor>=end)return false;
+      const auto chunk=std::min<size_t>(remaining,end-cursor);
+      if(!CopyReadableGuestBytes(destination,reinterpret_cast<const void*>(cursor),chunk))
+        return false;
+      destination+=chunk;
+      remaining-=chunk;
+      cursor+=chunk;
+    }
   }
   return true;
 #else
@@ -1436,10 +1464,11 @@ void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
       // Verified writable aligned 4-byte guest accumulator. Never change
       // the original global delta, simulation rate or scheduler job fields.
       const uint64_t address=uint64_t(clock->owner)+24u;
-      const uint64_t offset=address+(address>=0xE0000000u?4096u:0u);
-      if(address>UINT32_MAX-3u || (address&3u) || offset>UINTPTR_MAX-uintptr_t(base))
-        {debt={};return;}
-      const auto at=uintptr_t(base)+uintptr_t(offset);
+      if(address>UINT32_MAX-3u || (address&3u)) {debt={};return;}
+      const auto range=memory::PlanGuestMemoryRange(
+          reinterpret_cast<uintptr_t>(base),static_cast<uint32_t>(address),4);
+      if(!range || range->count!=1u) {debt={};return;}
+      const auto at=range->parts[0].address;
       MEMORY_BASIC_INFORMATION info{};
       if(VirtualQuery(reinterpret_cast<void*>(at),&info,sizeof(info))!=sizeof(info) ||
          info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD)) {debt={};return;}
@@ -1450,15 +1479,11 @@ void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
       const auto start=uintptr_t(info.BaseAddress);
       if(at<start || at-start>info.RegionSize || info.RegionSize-(at-start)<4u)
         {debt={};return;}
-      auto raw=std::bit_cast<uint32_t>(plan->accumulator);
-      const auto expected=std::bit_cast<uint32_t>(clock->accumulator);
-      std::array<uint8_t,4> previous{},next{};
-      for(unsigned i=0;i<4;++i) {
-        previous[i]=uint8_t(expected>>(24-8*i));next[i]=uint8_t(raw>>(24-8*i));
-      }
-      auto* dst=reinterpret_cast<uint8_t*>(at);
-      if(std::memcmp(dst,previous.data(),4)!=0) {debt={};return;}
-      std::memcpy(dst,next.data(),4);
+      // Compare and publish the aligned source accumulator atomically.
+      // If its owner changed it after our snapshot, never overwrite the
+      // actual physics clock or count any uncommitted recovery ticks.
+      if(!CompareExchangeGuestWord(at,std::bit_cast<uint32_t>(clock->accumulator),
+          std::bit_cast<uint32_t>(plan->accumulator))) {debt={};return;}
     }
     debt.Commit(runtime,*clock,plan->debt);
   } catch (...) {debt={};}
