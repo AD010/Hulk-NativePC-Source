@@ -87,6 +87,35 @@ int main() {
   truncated.finite_vertex[0] &= ~(uint64_t(1)<<11);
   Reject([&]{(void)aot::PackOriginalXdkFloatConstants(
       truncated,vs,aot::Stage::Vertex,source);});
+  // Compare sparse bitmap traversal with the original linear reference
+  // for both stages, including c63/c64, c127/c128, c191/c192 and c255.
+  {
+    xdk::OriginalShaderRegisters banks{};
+    uint64_t rng=0x6a09e667f3bcc909ull;
+    for(uint32_t i=0;i<256;++i) {
+      Put(banks,xdk::OriginalShaderStage::Vertex,i,float(i*4u));
+      Put(banks,xdk::OriginalShaderStage::Pixel,i,float(1024u+i*4u));
+    }
+    for(auto stage:{aot::Stage::Vertex,aot::Stage::Pixel}) {
+      auto layout=vs;layout.stage=stage;
+      const auto& bank=stage==aot::Stage::Vertex?banks.vertex:banks.pixel;
+      for(unsigned iteration=0;iteration<1024;++iteration) {
+        layout.original_register_bitmap={};
+        for(auto& bits:layout.original_register_bitmap) {
+          rng^=rng<<13;rng^=rng>>7;rng^=rng<<17;
+          bits=iteration==0?0ull:iteration==1?UINT64_MAX:
+              iteration==2?((1ull<<63)|1ull):rng;
+        }
+        std::vector<float> expected;
+        for(uint32_t i=0;i<256;++i)
+          if(layout.original_register_bitmap[i/64]&(1ull<<(i%64)))
+            expected.insert(expected.end(),bank.begin()+4*i,bank.begin()+4*i+4);
+        layout.translated_ubo_float4_count=static_cast<uint32_t>(expected.size()/4);
+        const auto actual=aot::PackOriginalXdkFloatConstants(banks,layout,stage,source);
+        if(actual!=expected)throw std::logic_error("Sparse original register packing differs");
+      }
+    }
+  }
   // Pure native wide-aspect projection: correct only the verified
   // original main-view c11..c14 matrix inside its packed VS shader UBO.
   Put(captured,xdk::OriginalShaderStage::Vertex,12,12.f);

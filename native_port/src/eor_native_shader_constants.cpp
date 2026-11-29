@@ -26,17 +26,22 @@ std::vector<float> PackOriginalXdkFloatConstants(
         "Translated SPIR-V float4 count differs from source Xenos bitmap");
   std::vector<float> packed;
   packed.reserve(size_t(count)*4);
-  for(uint32_t i=0;i<xdk::OriginalShaderRegisters::kRegisterCount;++i) {
-    if((layout.original_register_bitmap[i/64] &
-        (uint64_t(1)<<(i%64)))==0)continue;
-    const auto value=xdk::ReadOriginalShaderFloat4(
-        captured,expected_stage==Stage::Vertex ?
-            xdk::OriginalShaderStage::Vertex :
-            xdk::OriginalShaderStage::Pixel,i);
-    if(!value)
-      throw std::invalid_argument(
-          "Original XDK used VS/PS float4 register absent or non-finite");
-    packed.insert(packed.end(),value->begin(),value->end());
+  // As in XEX Recomp's CopyBanks, visit only set bits in ascending
+  // register order. Keep EoR's independently authenticated compact UBO
+  // ABI and finite-register checks; no foreign XDK offsets are imported.
+  const auto stage=expected_stage==Stage::Vertex ?
+      xdk::OriginalShaderStage::Vertex : xdk::OriginalShaderStage::Pixel;
+  for(uint32_t group=0;group<layout.original_register_bitmap.size();++group) {
+    uint64_t remaining=layout.original_register_bitmap[group];
+    while(remaining) {
+      const uint32_t i=group*64u+static_cast<uint32_t>(std::countr_zero(remaining));
+      remaining&=remaining-1u;
+      const auto value=xdk::ReadOriginalShaderFloat4(captured,stage,i);
+      if(!value)
+        throw std::invalid_argument(
+            "Original XDK used VS/PS float4 register absent or non-finite");
+      packed.insert(packed.end(),value->begin(),value->end());
+    }
   }
   if(packed.size()!=size_t(count)*4)
     throw std::logic_error("Incomplete original shader float4 packing");

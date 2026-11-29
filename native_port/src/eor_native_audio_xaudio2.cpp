@@ -43,10 +43,14 @@ class NativeLiveDspVoice final : public IXAudio2VoiceCallback {
  public:
   LiveDspStream stream;
   bool Prime(IXAudio2SourceVoice* source,uint16_t channels) noexcept {
+    // A voice owns its submitted PCM slots until the host releases them.
+    // Reject a second Prime rather than repopulating queued slot storage.
+    if(!source || source_ || (channels!=1u && channels!=2u) ||
+       disabled_.load() || finished_.load() || stream.AtEnd())return false;
     source_=source;channels_=channels;
     for(auto& slot:slots_){
       if(stream.AtEnd())break;
-      if(!Submit(slot))return false;
+      if(!Submit(slot)){Disable();return false;}
     }
     return true;
   }

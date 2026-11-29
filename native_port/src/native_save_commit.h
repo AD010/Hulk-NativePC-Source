@@ -65,6 +65,15 @@ inline bool PublishNewCommitFile(const std::filesystem::path& from,
 #endif
 }
 
+// A target that did not exist when the transaction began must be
+// published create-only, even when the caller permits normal overwrites.
+// Do not overwrite a file that appeared while staging/flushing the data.
+inline bool PublishPreparedCommitFile(const std::filesystem::path& from,
+                                      const std::filesystem::path& to,
+                                      bool existed) {
+  return existed ? ReplaceCommitFile(from,to) : PublishNewCommitFile(from,to);
+}
+
 inline bool SyncCommitDirectory(const std::filesystem::path& path) {
 #ifdef _WIN32
   // Windows commit uses MoveFileExW with WRITE_THROUGH below. Do not claim
@@ -140,8 +149,7 @@ inline bool CommitMetadata(const std::filesystem::path& target,
     // Persist recovery-directory entries before replacing the live name.
     if (!SyncCommitDirectory(staging) || !SyncCommitDirectory(parent))
       return false;
-    if (!(replace_existing ? ReplaceCommitFile(temporary, target) :
-                            PublishNewCommitFile(temporary, target))) {
+    if (!PublishPreparedCommitFile(temporary,target,existed)) {
       fs::remove(temporary, ec);
       // Retain the verified previous version even on a failed replacement.
       if (!existed) fs::remove(staging, ec);

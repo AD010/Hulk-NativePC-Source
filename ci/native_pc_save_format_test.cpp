@@ -41,6 +41,20 @@ int main(int argc,char** argv) {
     const std::string actual((std::istreambuf_iterator<char>(input)),{});
     if(actual!="old")std::abort();
     input.close();
+    // Simulate a competing creator after the initial absent-target check.
+    auto staged=path;staged+=".staged";
+    if(!hulk::save::CommitMetadata(staged,"new",3,false))std::abort();
+    if(hulk::save::PublishPreparedCommitFile(staged,path,false))std::abort();
+    if(!std::filesystem::is_regular_file(staged))std::abort();
+    std::ifstream unchanged(path,std::ios::binary);
+    const std::string still_old((std::istreambuf_iterator<char>(unchanged)),{});
+    unchanged.close();
+    if(still_old!="old")std::abort();
+    if(!hulk::save::PublishPreparedCommitFile(staged,path,true))std::abort();
+    std::ifstream replacement(path,std::ios::binary);
+    const std::string now_new((std::istreambuf_iterator<char>(replacement)),{});
+    replacement.close();
+    if(now_new!="new")std::abort();
     std::filesystem::remove(path);
   }
   // Optional private owner samples, never required or published by CI.
