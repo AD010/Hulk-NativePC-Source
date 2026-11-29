@@ -94,6 +94,11 @@ public static class HulkCloudWindow {
       & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root $case.width $case.height
       if($LASTEXITCODE -ne 0){throw 'Cloud case configuration rejected'}
       # Save evidence separately; never overwrite prior run's images/logs.
+      # The stage is a disposable extraction of the release, not owner data.
+      # Remove prior-run logs before launching so a failed second case cannot
+      # inherit evidence from the first. Abort on failure to isolate logs.
+      Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop }
       $env:HULK_QA_CAPTURE_DIR=$caseReport
       $game=Start-Process -FilePath (Join-Path $stage 'incredible_hulk.exe') -WorkingDirectory $stage -RedirectStandardOutput (Join-Path $caseReport 'game.stdout.txt') -RedirectStandardError (Join-Path $caseReport 'game.stderr.txt') -PassThru
       $env:HULK_QA_CAPTURE_DIR=$oldCapture
@@ -140,6 +145,7 @@ public static class HulkCloudWindow {
         $caseResult.state=if($caseResult.resolved_eor_frames -gt 0){'resolved_eor_pixels_pending_review'}elseif($caseResult.desktop_frames -gt 0){'desktop_pixels_pending_review'}else{'no_frames_observed'}
       }
       $status.frames+=$caseResult.desktop_frames
+      $caseResult['source_sha']=$env:GITHUB_SHA
       # Copy logs before starting a second process. Retain originals in
       # the isolated game directory for any additional diagnostic read.
       Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
