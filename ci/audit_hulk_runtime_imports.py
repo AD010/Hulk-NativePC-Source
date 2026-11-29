@@ -28,13 +28,22 @@ SYSTEM_DLLS = frozenset({
     "setupapi.dll", "shell32.dll", "shcore.dll", "shlwapi.dll",
     "uxtheme.dll", "ucrtbase.dll", "user32.dll", "userenv.dll",
     "version.dll", "winhttp.dll", "wininet.dll", "winmm.dll",
-    "ws2_32.dll", "xinput1_4.dll",
+    "ws2_32.dll", "xinput1_4.dll", "xaudio2_9.dll", "mfreadwrite.dll",
+    "avrt.dll", "mmdevapi.dll", "audioses.dll", "hid.dll", "normaliz.dll",
 })
 VC_RUNTIME = re.compile(
     r"^(?:msvcp(?:140(?:_\d+)?|\d+)|vcruntime(?:140(?:_\d+)?)|"
     r"concrt(?:140)?|vcomp(?:140)?|mfc140(?:[a-z])?|"
     r"api-ms-win-crt-[a-z0-9-]+)\.dll$", re.IGNORECASE,
 )
+
+
+def retired_renderer_imports(report: dict) -> list[str]:
+    """Detect actual direct/delay-loaded retired renderer modules in every PE."""
+    return sorted({dll.lower() for dependencies in report["binaries"].values()
+                   for dll in dependencies
+                   if dll.lower().startswith(("native_x_renderer", "nvngx_dlss", "sl."))
+                   or dll.lower() == "amd_fidelityfx_vk.dll"})
 
 
 def parse_dependents(output: str) -> list[str]:

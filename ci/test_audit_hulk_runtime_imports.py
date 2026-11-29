@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from audit_hulk_runtime_imports import audit_directory, classify, parse_dependents
+from audit_hulk_runtime_imports import audit_directory, classify, parse_dependents, retired_renderer_imports
 
 
 class RuntimeImportTests(unittest.TestCase):
@@ -41,6 +41,21 @@ Summary
         self.assertEqual(classify("vulkan-1.dll", bundled), "vulkan_loader_driver")
         self.assertEqual(classify("nvngx_dlss.dll", bundled), "unresolved_external")
         self.assertEqual(classify("libwinpthread-1.dll", bundled), "unresolved_external")
+
+    def test_windows_native_audio_and_retired_import_policy(self):
+        for dll in ("xaudio2_9.dll", "mfreadwrite.dll", "avrt.dll", "mmdevapi.dll"):
+            self.assertEqual(classify(dll, set()), "windows_system")
+        report = {"binaries": {"game.exe": {"vulkan-1.dll": "vulkan_loader_driver",
+                                          "xaudio2_9.dll": "windows_system"},
+                               "rexruntime.dll": {"NVNGX_DLSS.DLL": "unresolved_external",
+                                                  "amd_fidelityfx_vk.dll": "unresolved_external",
+                                                  "sl.interposer.dll": "unresolved_external",
+                                                  "native_x_renderer.dll": "unresolved_external"}}}
+        self.assertEqual(retired_renderer_imports(report),
+                         ["amd_fidelityfx_vk.dll", "native_x_renderer.dll",
+                          "nvngx_dlss.dll", "sl.interposer.dll"])
+        self.assertEqual(retired_renderer_imports({"binaries": {"game.exe": {
+            "vulkan-1.dll": "vulkan_loader_driver", "xaudio2_9.dll": "windows_system"}}}), [])
 
     def test_scans_all_shipping_binaries_not_only_exe(self):
         with tempfile.TemporaryDirectory() as path:

@@ -129,6 +129,23 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         module = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
         self.assertIn('if (verify_only && !native_x_renderer::Renders())', module)
         self.assertIn("[HULK/VERIFY] Xenos visible", module)
+    def test_win32_manifest_declares_native_os_and_dpi(self):
+        import xml.etree.ElementTree as ET
+        root=ET.parse(ROOT / "native_port/src/incredible_hulk.manifest").getroot()
+        ns={"c":"urn:schemas-microsoft-com:compatibility.v1",
+            "a":"urn:schemas-microsoft-com:asm.v3",
+            "w":"http://schemas.microsoft.com/SMI/2016/WindowsSettings"}
+        supported=root.find("c:compatibility/c:application/c:supportedOS", ns)
+        self.assertIsNotNone(supported)
+        self.assertEqual(supported.attrib["Id"], "{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}")
+        settings=root.find("a:application/a:windowsSettings", ns)
+        self.assertEqual(settings.find("w:longPathAware",ns).text,"true")
+        self.assertIn("PerMonitorV2",settings.find("w:dpiAwareness",ns).text)
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        self.assertIn("GetNativeSystemInfo(&system)",bridge)
+        self.assertIn("GlobalMemoryStatusEx(&memory)",bridge)
+        self.assertIn("host->Device()->GetAdapterInfo()",bridge)
+
     def test_asset_root_rejects_pal_xex(self):
         source = (ROOT / "native_port/src/assets_locator.cpp").read_text(encoding="utf-8")
         self.assertIn("346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0", source)

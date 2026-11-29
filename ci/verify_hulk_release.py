@@ -7,7 +7,7 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from audit_hulk_runtime_imports import audit_directory
+from audit_hulk_runtime_imports import audit_directory, retired_renderer_imports
 
 CORE = {"incredible_hulk.exe", "incredible_hulk.toml", "rexruntime.dll", "rexgpu-xenos.dll"}
 # Native EoR has no compatibility renderer or old upscaler runtime.
@@ -57,8 +57,9 @@ def verify(path: Path):
 def report_runtime_imports_in_zip(path: Path) -> None:
     """Read imported DLL names only; never place source/game bytes in logs.
 
-    The Windows Actions job has MSVC dumpbin on PATH. This is a nonblocking
-    deployment diagnostic: runtime imports do not verify Vulkan render logic,
+    The Windows Actions job has MSVC dumpbin on PATH. Known retired imports
+    fail the package; other unresolved imports are deployment diagnostics.
+    Runtime imports do not verify Vulkan render logic,
     and a missing DLL is NOT fixed by injecting a random wrapper.
     """
     if not shutil.which("dumpbin"):
@@ -77,6 +78,9 @@ def report_runtime_imports_in_zip(path: Path) -> None:
             # missing diagnostic tool; ZIP validation above remains strict.
             print(f"[HULK/PE-IMPORTS] audit inconclusive: {exc}")
             return
+    retired = retired_renderer_imports(report)
+    if retired:
+        raise ValueError(f"Independent release still imports retired renderer modules: {retired}")
     print("[HULK/PE-IMPORTS] VC++ Redist dependencies:",
           ", ".join(report["requires_system_vc_redist"]) or "none")
     print("[HULK/PE-IMPORTS] Non-system DLLs not bundled:",

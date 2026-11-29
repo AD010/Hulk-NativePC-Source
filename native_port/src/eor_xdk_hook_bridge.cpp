@@ -5106,6 +5106,21 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     std::function<bool(std::function<void()>)> post) noexcept {
   if(!host || !host->Device() || !host->Context() || !host->SwapChain() || !post)return false;
   try {
+    // Report the actual Windows hardware and Vulkan adapter, not XDK
+    // guest capabilities. Never infer a supported feature from vendor ID.
+    SYSTEM_INFO system{};
+    GetNativeSystemInfo(&system);
+    MEMORYSTATUSEX memory{};
+    memory.dwLength=sizeof(memory);
+    const bool has_memory=GlobalMemoryStatusEx(&memory)!=FALSE;
+    const auto& adapter=host->Device()->GetAdapterInfo();
+    REXLOG_INFO("[HULK/WIN32-PLATFORM] logical_processors={} architecture={} ram_mib={}",
+        system.dwNumberOfProcessors,system.wProcessorArchitecture,
+        has_memory?uint64_t(memory.ullTotalPhys>>20u):uint64_t{0});
+    REXLOG_INFO("[HULK/WIN32-VULKAN] adapter={} vendor=0x{:04X} device=0x{:04X} local_mib={} unified_mib={} max_anisotropy={}",
+        static_cast<const char*>(adapter.Description),adapter.VendorId,adapter.DeviceId,
+        uint64_t(adapter.Memory.LocalMemory>>20u),uint64_t(adapter.Memory.UnifiedMemory>>20u),
+        adapter.Sampler.MaxAnisotropy);
     std::optional<OfflineShaderPack> pack;
     std::filesystem::path root,candidate;
     {
