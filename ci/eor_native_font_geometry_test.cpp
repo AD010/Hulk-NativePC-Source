@@ -408,8 +408,8 @@ int main() {
     if(uint64_t(addr)+n>data.size())return false;
     std::memcpy(dest,data.data()+addr,n);return true;
   };
-  const auto partial=xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,absent_spill,&mem,snapshots,nullptr,0x8266A0B8u);
-  assert(partial && partial->payload==in.inline_glyphs->payload);
+  const auto partial_stack_capture=xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,absent_spill,&mem,snapshots,nullptr,0x8266A0B8u);
+  assert(partial_stack_capture && partial_stack_capture->payload==in.inline_glyphs->payload);
   assert(!xdk::CaptureUsaInlineGlyphs(in,0,sp,absent_spill,&mem,snapshots));
   assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,absent_spill,&mem,snapshots));
   write(sp+176,0);
