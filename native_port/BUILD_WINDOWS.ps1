@@ -593,21 +593,38 @@ try {
   # Successful objects are reused by the full build; no second build tree
   # or dummy Diligent headers. Never start the full PPC compile if one fails.
   $nativeSources = @('main.cpp', 'pc_menu.cpp', 'launcher/game_window.cpp',
+    'launcher/native_input_map.cpp', 'launcher/native_camera_direct.cpp',
+    'launcher/native_input_win.cpp', 'launcher/input_hook.cpp',
+    'eor_native_audio_xaudio2.cpp', 'native_pc_save_format.cpp',
     'eor_native_frame.cpp', 'eor_aot_draw_bridge.cpp', 'eor_xdk_draw_capture.cpp')
   if ($NativeXLink) {
     $nativeSources += @('eor_xdk_hook_bridge.cpp', 'eor_diligent_aot_backend.cpp',
       'eor_diligent_original_pipeline.cpp', 'eor_diligent_spirv_shaders.cpp',
-      'eor_native_frame_executor.cpp', 'native_x_renderer_hulk.cpp')
+      'eor_native_frame_executor.cpp', 'native_x_renderer_hulk.cpp',
+      'eor_win32_vulkan_host.cpp', 'eor_vulkan_color_transfer.cpp')
   }
   $targetLines = @(& ninja -C $BuildDir -t targets all)
   if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate actual Release Ninja object targets' }
+  # The hand-written implementation is now shared by native static
+  # libraries. Looking only inside the EXE would reject valid Release
+  # targets after the source move and miss errors in the independent code.
+  $nativeOwnerPattern = '(?:incredible_hulk|hulk_native_core|hulk_eor_native_resources|hulk_eor_native_gpu|hulk_eor_win32_vulkan_host)'
   $nativeObjectTargets = @()
   foreach ($unit in $nativeSources) {
-    $pattern = '^CMakeFiles/incredible_hulk[.]dir/src/' + [regex]::Escape($unit) + '[.](obj|o):'
+    $pattern = '^CMakeFiles/' + $nativeOwnerPattern + '[.]dir/src/' + [regex]::Escape($unit) + '[.](obj|o):'
     $hits = @($targetLines | Where-Object { ($_ -replace '\\','/') -match $pattern })
     if ($hits.Count -ne 1) { throw "Expected one Release compile target for $unit; found $($hits.Count)" }
     $nativeObjectTargets += (($hits[0] -split ': ', 2)[0])
   }
+  # Include all other project-owned handwritten C++ units, not generated
+  # PPC or dependency source files. Ninja reuses these exact objects in
+  # the final link, so this is real early compilation, not a mock build.
+  $allNativePattern = '^CMakeFiles/' + $nativeOwnerPattern + '[.]dir/src/.+[.]cpp[.](obj|o):'
+  $nativeObjectTargets += @($targetLines | Where-Object {
+    ($_ -replace '\\','/') -match $allNativePattern
+  } | ForEach-Object { ($_ -split ': ', 2)[0] })
+  $nativeObjectTargets = @($nativeObjectTargets | Select-Object -Unique)
+  Write-Host "[HULK/RELEASE-PREFLIGHT] Found $($nativeObjectTargets.Count) native integration objects"
   Write-Host '[HULK/RELEASE-PREFLIGHT] Compile real game, native menu and Vulkan integration objects before the full PPC build'
   Invoke-Checked 'ninja' (@('-C', $BuildDir, '-j', '4') + $nativeObjectTargets) $Source
   Write-Host '[HULK/RELEASE-PREFLIGHT] All selected real Release integration objects compiled'
