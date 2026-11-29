@@ -720,9 +720,21 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_windows_eor_only_link_excludes_compatibility_renderer(self):
         cmake=TARGET.read_text()
         self.assertIn('option(HULK_EOR_ONLY',cmake)
-        link=cmake.split('if(NOT HULK_EOR_ONLY)',1)[1].split('endif()',1)[0]
-        self.assertIn('target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)',link)
-        self.assertIn('native_x_renderer_copy_runtime(incredible_hulk)',link)
+        # There are independent legacy-only blocks for the overlay and the
+        # renderer. Locate the guarded link itself, not the first if().
+        link_target='target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)'
+        copy_runtime='native_x_renderer_copy_runtime(incredible_hulk)'
+        legacy_blocks=re.findall(
+            r"(?m)^[ \t]*if\(NOT HULK_EOR_ONLY\)[ \t]*\r?\n([\s\S]*?)^[ \t]*endif\(\)[ \t]*$",
+            cmake)
+        links=[block for block in legacy_blocks if link_target in block]
+        self.assertEqual(len(links),1)
+        self.assertEqual(cmake.count(link_target),1)
+        self.assertEqual(cmake.count(copy_runtime),1)
+        self.assertIn(copy_runtime,links[0])
+        self.assertTrue(any("target_sources(incredible_hulk PRIVATE src/pc_menu.cpp)" in block
+                            for block in legacy_blocks))
+        self.assertNotIn("target_sources(incredible_hulk PRIVATE src/pc_menu.cpp)",links[0])
         self.assertIn('if(WIN32 AND NOT HULK_EOR_ONLY)',cmake)
         generator=(ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
         direct=generator.split('#if defined(HULK_EOR_ONLY)',1)[1].split('#else',1)[0]
