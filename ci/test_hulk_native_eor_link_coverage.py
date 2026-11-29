@@ -633,6 +633,23 @@ class NativeEorLinkCoverage(unittest.TestCase):
         build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
         stage=build.split("$targetLines = @(& ninja -C $BuildDir -t targets all)",1)[1]
         self.assertIn("Expected one Release compile target",stage)
+        owner = re.search(r"\$nativeOwnerPattern = '([^']+)'", stage)
+        self.assertIsNotNone(owner)
+        # Exercise the exact CMake/Ninja object naming pattern for every
+        # migrated library, including nested source paths and both suffixes.
+        for target, unit in (
+            ("incredible_hulk", "main.cpp"),
+            ("hulk_native_core", "launcher/native_camera_direct.cpp"),
+            ("hulk_eor_native_resources", "eor_xdk_draw_capture.cpp"),
+            ("hulk_eor_native_gpu", "eor_native_frame_executor.cpp"),
+            ("hulk_eor_win32_vulkan_host", "eor_win32_vulkan_host.cpp"),
+        ):
+            pattern = r"^CMakeFiles/" + owner.group(1) + r"[.]dir/src/" + re.escape(unit) + r"[.](obj|o):"
+            for ext in ("obj", "o"):
+                self.assertRegex(f"CMakeFiles/{target}.dir/src/{unit}.{ext}: CXX_COMPILER", pattern)
+                self.assertNotRegex(f"CMakeFiles/incredible_hulk_recomp.dir/src/{unit}.{ext}: CXX_COMPILER", pattern)
+        self.assertIn("$allNativePattern", stage)
+        self.assertIn("Select-Object -Unique", stage)
         self.assertLess(stage.index("Invoke-Checked 'ninja'"),stage.index("Invoke-Checked 'cmake' @('--build', $BuildDir"))
         for name in ("eor_xdk_hook_bridge.cpp","eor_diligent_aot_backend.cpp",
                      "eor_diligent_original_pipeline.cpp","eor_diligent_spirv_shaders.cpp",
