@@ -389,12 +389,24 @@ bool HookIat() {
     VirtualProtect(thunk,sizeof(void*),old,&unused);
     return false;
   }
+  // The import may outlive a loader's reference to this ASI. Keep the
+  // destination mapped before publishing the hook; never overwrite a racing
+  // foreign hook between the ownership check and the actual pointer store.
+  HMODULE pinned=nullptr;
+  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                         GET_MODULE_HANDLE_EX_FLAG_PIN,
+      reinterpret_cast<LPCWSTR>(&OnCreate9),&pinned)) {
+    DWORD unused=0;
+    VirtualProtect(thunk,sizeof(void*),old,&unused);
+    return false;
+  }
   realCreate9=reinterpret_cast<Create9>(target);
-  InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(thunk),
-                             reinterpret_cast<PVOID>(&OnCreate9));
+  void* observed=InterlockedCompareExchangePointer(
+      reinterpret_cast<PVOID volatile*>(thunk),
+      reinterpret_cast<PVOID>(&OnCreate9),target);
   DWORD unused=0;
   VirtualProtect(thunk,sizeof(void*),old,&unused);
-  return *thunk==reinterpret_cast<void*>(&OnCreate9);
+  return observed==target;
 }
 DWORD WINAPI TryLateHook(void* context) {
   // The game can parse its camera before its first Direct3DCreate9 call.

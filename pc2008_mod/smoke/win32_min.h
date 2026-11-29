@@ -31,6 +31,9 @@ extern DLLIMPORT BOOL WINAPI WriteFile(HANDLE,const void*,DWORD,DWORD*,LPVOID);
 extern DLLIMPORT BOOL WINAPI VirtualProtect(LPVOID,DWORD,DWORD,DWORD*);
 extern DLLIMPORT long WINAPI InterlockedExchange(volatile long*,long);
 extern DLLIMPORT DWORD WINAPI GetTickCount(void);
+typedef union { void* Ptr; } HULK_INIT_ONCE;
+typedef BOOL (WINAPI* HULK_INIT_CALLBACK)(HULK_INIT_ONCE*,LPVOID,LPVOID*);
+extern DLLIMPORT BOOL WINAPI InitOnceExecuteOnce(HULK_INIT_ONCE*,HULK_INIT_CALLBACK,LPVOID,LPVOID*);
 static LPVOID HulkSwap(LPVOID volatile* slot,LPVOID value) {
  return (LPVOID)InterlockedExchange((volatile long*)slot,(long)value);
 }

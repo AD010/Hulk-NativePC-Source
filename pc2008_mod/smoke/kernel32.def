@@ -16,3 +16,4 @@ EXPORTS
  _VirtualProtect@16=VirtualProtect
  _InterlockedExchange@8=InterlockedExchange
  _GetTickCount@0=GetTickCount
+ _InitOnceExecuteOnce@16=InitOnceExecuteOnce
