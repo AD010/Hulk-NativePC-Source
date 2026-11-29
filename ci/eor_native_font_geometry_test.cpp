@@ -321,6 +321,25 @@ int main() {
   assert(xdk::HasUsaFontStageAndSampler(extra_state));
   extra_state.inline_glyphs=xdk::CaptureUsaInlineGlyphs(extra_state,0,0,read,&mem,snapshots);
   assert(extra_state.inline_glyphs && ui::ResolveUsaInlineFontLayout(extra_state));
+  // The state table can touch a slot with no texture; only the actual
+  // sampled s0 object must be live for this exact Font_Main effect.
+  extra_state.observed_vs_matrices->original_texture_guest_objects[1]=0;
+  extra_state.original_engine_shader_method->original_pass_live_texture_objects_present=false;
+  assert(xdk::HasUsaFontStageAndSampler(extra_state));
+  const auto extra_layout=ui::ResolveUsaInlineFontLayout(extra_state);
+  assert(extra_layout);
+  assert(ui::DecodeOriginalLiveFontDraw(extra_state,*extra_layout,22,3).triangle_indices==
+         glyphs.triangle_indices);
+  assert(xdk::CaptureUsaFontFetchAtDraw(extra_state,read,&mem));
+  auto absent_s0=extra_state;
+  absent_s0.observed_vs_matrices->original_texture_guest_objects[0]=0;
+  assert(!xdk::HasUsaFontStageAndSampler(absent_s0));
+  assert(!ui::ResolveUsaInlineFontLayout(absent_s0));
+  assert(!xdk::CaptureUsaFontFetchAtDraw(absent_s0,read,&mem));
+  auto foreign_pass=extra_state;
+  foreign_pass.observed_live_eor_effect_pass=aot::OriginalEffectPass{0xdad10001u,0u};
+  assert(!xdk::HasUsaFontStageAndSampler(foreign_pass));
+  assert(!ui::ResolveUsaInlineFontLayout(foreign_pass));
   // Actual shader reflection still restricts the source program to s0.
   extra_state.original_engine_shader_method->original_pass_sampler_slot_mask=2u;
   assert(!ui::ResolveUsaInlineFontLayout(extra_state));
