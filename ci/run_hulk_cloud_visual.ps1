@@ -88,17 +88,19 @@ public static class HulkCloudWindow {
     $caseResult=[ordered]@{width=$case.width;height=$case.height;state='not_started';desktop_frames=0;resolved_eor_frames=0}
     $status.cases[$case.id]=$caseResult
     $game=$null
+    $logsIsolated=$false
     try {
-      # Generate from the pristine shipped TOML each time. Validate the
-      # actual parsed values, including CRLF checkout and arbitrary paths.
-      & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root $case.width $case.height
-      if($LASTEXITCODE -ne 0){throw 'Cloud case configuration rejected'}
-      # Save evidence separately; never overwrite prior run's images/logs.
       # The stage is a disposable extraction of the release, not owner data.
       # Remove prior-run logs before launching so a failed second case cannot
       # inherit evidence from the first. Abort on failure to isolate logs.
       Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop }
+      $logsIsolated=$true
+      # Generate from the pristine shipped TOML each time. Validate the
+      # actual parsed values, including CRLF checkout and arbitrary paths.
+      & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root $case.width $case.height
+      if($LASTEXITCODE -ne 0){throw 'Cloud case configuration rejected'}
+      # Save evidence separately; never overwrite prior run's images/logs.
       $env:HULK_QA_CAPTURE_DIR=$caseReport
       $game=Start-Process -FilePath (Join-Path $stage 'incredible_hulk.exe') -WorkingDirectory $stage -RedirectStandardOutput (Join-Path $caseReport 'game.stdout.txt') -RedirectStandardError (Join-Path $caseReport 'game.stderr.txt') -PassThru
       $env:HULK_QA_CAPTURE_DIR=$oldCapture
@@ -148,8 +150,10 @@ public static class HulkCloudWindow {
       $caseResult['source_sha']=$env:GITHUB_SHA
       # Copy logs before starting a second process. Retain originals in
       # the isolated game directory for any additional diagnostic read.
-      Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-        Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $caseReport -Force -ErrorAction SilentlyContinue }
+      if($logsIsolated) {
+        Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
+          Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $caseReport -Force -ErrorAction SilentlyContinue }
+      }
     }
   }
   $status.game='cases_finished_pending_review'
