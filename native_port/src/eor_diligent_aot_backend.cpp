@@ -730,11 +730,12 @@ std::size_t DiligentEorDirectBackend::AdoptVerifiedOriginalMaterialPasses(
   // that the constructor requires of its initial original-source materials.
   for(auto& pass:incoming)
     ValidateSourceOriginalMaterialPass(pass,s.bank,s.effects,s.frame,s.format,s.original_image_reflection);
+  std::map<MaterialKey,const NativeEorPassResources*> pending;
   for(const auto& pass:incoming) {
     const auto key=PassKey(pass);
-    const auto previous=s.material_lookup.find(key);
-    if(previous==s.material_lookup.end())continue;
-    const auto& old=*previous->second;
+    const auto* previous=PriorMaterialGeneration(s.material_lookup,pending,key,pass);
+    if(!previous)continue;
+    const auto& old=*previous;
     if(old.pipeline.original_vertex_shader_sha256!=
            pass.pipeline.original_vertex_shader_sha256 ||
        old.pipeline.original_pixel_shader_sha256!=
@@ -778,9 +779,7 @@ std::size_t DiligentEorDirectBackend::AdoptVerifiedOriginalMaterialPasses(
     const auto key=PassKey(pass);
     if(s.material_lookup.contains(key))continue;
     auto resident=std::make_unique<NativeEorPassResources>(std::move(pass));
-    const auto* verified=resident.get();
-    s.streamed_passes.emplace(key,std::move(resident));
-    s.material_lookup.emplace(key,verified);
+    PublishMaterialGeneration(s.streamed_passes,s.material_lookup,key,std::move(resident));
     ++added;
   }
   // Per-Draw adoption may run thousands of times in the first complete
