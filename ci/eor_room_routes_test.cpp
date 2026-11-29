@@ -20,4 +20,33 @@ int main(){
   s.count=9;for(size_t i=0;i<s.count;++i)s.values[i]={uint32_t(i+1),.1f,Room{1}};assert(!plan());
   s.count=17;assert(!plan());
   auto malformed=*a;malformed.count=99;assert(!malformed.Valid(valid)&&!malformed.SameTopology(malformed));
+  NativeRoomRouteSet<Room> installed;
+  NativeRoomMatrixProgress<int> progress;
+  int topology=0,dry_reads=0,dry_writes=0,wet_writes=0;
+  bool fail_topology=true,fail_dry=false,fail_wet=false;
+  auto apply=[&](const NativeRoomRouteSet<Room>& wanted){
+    return ApplyNativeRoomRouteMatrices(installed,wanted,progress,
+      [&]{++dry_reads;return 42;},
+      [&]{++topology;return !fail_topology;},
+      [&](int dry){++dry_writes;assert(dry==42);return !fail_dry;},
+      [&](size_t i,float gain){++wet_writes;assert(gain==wanted.routes[i].gain);return !(fail_wet&&i==1);});
+  };
+  assert(!apply(*a)&&installed.count==0&&!progress.dirty);
+  fail_topology=false;fail_dry=true;
+  assert(!apply(*a)&&installed.SameTopology(*a)&&progress.dirty&&progress.pending_dry==42);
+  assert(topology==2&&dry_reads==2&&dry_writes==1&&wet_writes==0);
+  fail_dry=false;fail_wet=true;
+  assert(!apply(*a)&&progress.dirty&&!progress.pending_dry&&wet_writes==2);
+  fail_wet=false;
+  assert(apply(*a)&&!progress.dirty&&topology==2&&wet_writes==4);
+  assert(apply(*a)&&wet_writes==4);
+  auto changed=*a;changed.routes[0].gain=.2f;changed.routes[1].gain=.3f;
+  fail_wet=true;assert(!apply(changed)&&progress.dirty&&wet_writes==6);
+  fail_wet=false;assert(apply(changed)&&!progress.dirty&&wet_writes==8);
+  assert(installed.routes[0].gain==.2f&&installed.routes[1].gain==.3f);
+  NativeRoomRouteSet<Room> empty;
+  fail_dry=true;assert(!apply(empty)&&installed.count==0&&progress.pending_dry==42);
+  fail_dry=false;assert(apply(*a)&&!progress.dirty&&!progress.pending_dry);
+  assert(dry_reads==3); // preserve dry mix across a second topology change
+
 }

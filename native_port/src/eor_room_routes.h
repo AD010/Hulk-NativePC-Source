@@ -43,4 +43,39 @@ std::optional<NativeRoomRouteSet<Room,Capacity>> PlanNativeRoomRoutes(const Send
   std::sort(out.routes.begin(),out.routes.begin()+out.count,[](const auto& a,const auto& b){return a.owner<b.owner;});
   return out;
 }
+// XAudio2 SetOutputVoices changes the actual referenced bus owners
+// immediately and resets matrices. A later matrix failure must never
+// make a subsequent identical request look fully applied.
+template<class Matrix>
+struct NativeRoomMatrixProgress {
+  bool dirty=false;
+  std::optional<Matrix> pending_dry;
+};
+template<class Routes,class Matrix,class ReadDry,class ReplaceTopology,class WriteDry,class WriteWet>
+bool ApplyNativeRoomRouteMatrices(Routes& installed,const Routes& wanted,
+    NativeRoomMatrixProgress<Matrix>& progress,ReadDry&& read_dry,
+    ReplaceTopology&& replace_topology,WriteDry&& write_dry,WriteWet&& write_wet) noexcept {
+  if(!installed.SameTopology(wanted)) {
+    const auto dry=progress.pending_dry?*progress.pending_dry:read_dry();
+    if(!replace_topology())return false;
+    // Track actual bus ownership even if any subsequent write fails.
+    installed=wanted;
+    progress.pending_dry=dry;
+    progress.dirty=true;
+  }
+  if(progress.pending_dry) {
+    if(!write_dry(*progress.pending_dry))return false;
+    progress.pending_dry.reset();
+  }
+  for(size_t i=0;i<wanted.count;++i) {
+    if(!progress.dirty && installed.routes[i].gain==wanted.routes[i].gain)continue;
+    if(!write_wet(i,wanted.routes[i].gain)) {
+      progress.dirty=true;
+      return false;
+    }
+  }
+  installed=wanted;
+  progress.dirty=false;
+  return true;
+}
 } // namespace hulk::eor::audio

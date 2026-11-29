@@ -107,6 +107,7 @@ struct NativeXAudio2Mixer::State {
     std::optional<SpatialVoiceState> spatial;
     std::optional<float> pan,spatial_level,reverb_send;
     NativeRoomRoutes room_routes;
+    NativeRoomMatrixProgress<std::array<float,128>> room_matrix_progress;
     std::array<float,128> flat_matrix{};
     uint32_t output_channels=0,sample_rate=0;
     bool looping=false;
@@ -283,27 +284,25 @@ struct NativeXAudio2Mixer::State {
       if(!target)return false;
       routes[i+1]={0,target};
     }
-    const bool same_topology=voice.room_routes.SameTopology(wanted);
-    if(!same_topology){
-      // Retain a tail from the last actual disconnection, including a
-      // long-paused voice whose parameters have not recently changed.
-      TouchRoomBuses(voice);
-      std::array<float,128> dry{};
-      voice.source->GetOutputMatrix(master,voice.channels,voice.output_channels,dry.data());
-      XAUDIO2_VOICE_SENDS sends{static_cast<UINT32>(wanted.count+1),routes.data()};
-      if(FAILED(voice.source->SetOutputVoices(&sends)))return false;
-      // SetOutputVoices resets all matrices. Record the new topology before
-      // any later call can fail, so referenced submixes cannot be evicted.
-      voice.room_routes=wanted;
-      if(FAILED(voice.source->SetOutputMatrix(master,voice.channels,voice.output_channels,dry.data())))return false;
-    }
-    for(size_t i=0;i<wanted.count;++i){
-      if(same_topology&&voice.room_routes.routes[i].gain==wanted.routes[i].gain)continue;
-      const auto matrix=NativeWetMatrix(voice.channels,wanted.routes[i].gain);
-      if(!matrix||FAILED(voice.source->SetOutputMatrix(routes[i+1].pOutputVoice,voice.channels,1,matrix->data())))return false;
-    }
-    voice.room_routes=wanted;
-    return true;
+    return ApplyNativeRoomRouteMatrices(voice.room_routes,wanted,voice.room_matrix_progress,
+        [&]{
+          std::array<float,128> dry{};
+          voice.source->GetOutputMatrix(master,voice.channels,voice.output_channels,dry.data());
+          return dry;
+        },
+        [&]{
+          // Keep the disconnected room's tail alive even for paused voices.
+          TouchRoomBuses(voice);
+          XAUDIO2_VOICE_SENDS sends{static_cast<UINT32>(wanted.count+1),routes.data()};
+          return SUCCEEDED(voice.source->SetOutputVoices(&sends));
+        },
+        [&](const std::array<float,128>& dry){
+          return SUCCEEDED(voice.source->SetOutputMatrix(master,voice.channels,voice.output_channels,dry.data()));
+        },
+        [&](size_t i,float gain){
+          const auto matrix=NativeWetMatrix(voice.channels,gain);
+          return matrix && SUCCEEDED(voice.source->SetOutputMatrix(routes[i+1].pOutputVoice,voice.channels,1,matrix->data()));
+        });
   }
   bool ApplyReverbRoom(const OriginalFmodReverbRoom& room) noexcept {
     if(!ValidOriginalFmodReverbRoom(room))return false;
@@ -408,6 +407,9 @@ struct NativeXAudio2Mixer::State {
     if(FAILED(voice.source->SetOutputMatrix(master,voice.channels,voice.output_channels,matrix.data(),XAUDIO2_COMMIT_NOW))){
       (void)voice.source->SetFrequencyRatio(previous_ratio);return false;
     }
+    // This successfully applied spatial mix supersedes any dry matrix
+    // saved before a failed room topology change. Wet retries remain dirty.
+    voice.room_matrix_progress.pending_dry.reset();
     voice.pan=pan;voice.spatial_level=level;return true;
   }
   bool UpdatePan(Voice& voice,float pan) noexcept {
