@@ -169,6 +169,21 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
              uint64_t(indexed->first_index)+indexed->index_count >
                  index_origin+index_data.size()/index_bytes)
             continue;
+          // A complete mesh match must contain the actual submitted index
+          // interval. Restrict the byte search to every possible such
+          // origin, not the entire shared city index allocation.
+          const uint64_t capacity=index_data.size()/index_bytes;
+          if(mesh.index_count>capacity)continue;
+          const uint64_t draw_end=uint64_t(indexed->first_index)+indexed->index_count;
+          const uint64_t first_possible=std::max<uint64_t>(index_origin,
+              draw_end>mesh.index_count?draw_end-mesh.index_count:0u);
+          const uint64_t last_possible=std::min<uint64_t>(indexed->first_index,
+              uint64_t(index_origin)+capacity-mesh.index_count);
+          if(first_possible>last_possible)continue;
+          const auto search_begin=index_data.begin()+static_cast<std::ptrdiff_t>(
+              (first_possible-index_origin)*index_bytes);
+          const auto search_end=index_data.begin()+static_cast<std::ptrdiff_t>(
+              (last_possible-index_origin+mesh.index_count)*index_bytes);
           for(bool big:{true,false}) {
             if(required_width && big!=required_big)continue;
             std::vector<std::byte> encoded;
@@ -188,10 +203,10 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
               continue;
             const auto index_matcher=std::boyer_moore_horspool_searcher(
                 encoded.begin(),encoded.end());
-            auto ib_from=index_data.begin();
-            while(ib_from!=index_data.end()) {
-              const auto found=std::search(ib_from,index_data.end(),index_matcher);
-              if(found==index_data.end())break;
+            auto ib_from=search_begin;
+            while(ib_from!=search_end) {
+              const auto found=std::search(ib_from,search_end,index_matcher);
+              if(found==search_end)break;
               ib_from=found+1;
               const uint64_t byte_index=uint64_t(found-index_data.begin());
               if(byte_index%index_bytes)continue;
