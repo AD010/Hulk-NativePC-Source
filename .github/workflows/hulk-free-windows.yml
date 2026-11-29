@@ -990,12 +990,17 @@ jobs:
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $root --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Private cloud game data download failed' }
           } else {
-            Write-Host '[HULK/CLOUD-QA] Full game data not present; only Win32 Vulkan host probe will run.'
+            # Keep the owner Drive reference exclusively in the private repo.
+            $encoded = gh api 'repos/AD010/hulk-cloud/contents/private_qa/usa_game_source.json?ref=737ce9ad5a27937ea26022fd561963ff08ef05cc' --jq '.content'
+            if ($LASTEXITCODE -eq 0 -and $encoded) {
+              [IO.File]::WriteAllBytes((Join-Path $root 'private-drive-source.json'), [Convert]::FromBase64String(($encoded -join '')))
+              Write-Host '[HULK/CLOUD-QA] Existing owner cloud source configured.'
+            } else { Write-Host '[HULK/CLOUD-QA] Full game data unavailable; host probe only.' }
           }
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         if: inputs.cloud_visual_test
         shell: pwsh
-        timeout-minutes: 15
+        timeout-minutes: 55
         run: |
           # No private repository credential is passed to the game or driver.
           & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual')

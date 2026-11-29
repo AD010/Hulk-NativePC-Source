@@ -38,9 +38,15 @@ try {
   $status.software_vulkan=if($proc.ExitCode -eq 0){'clear_present_returned_success'}else{'failed'}
   if ($proc.ExitCode -ne 0) { throw 'Software Vulkan probe did not pass' }
   $dataZip = Join-Path $Scratch 'Hulk-USA-GameData.zip'
-  if (-not (Test-Path -LiteralPath $dataZip)) { $status.game='blocked_missing_full_game_data'; return }
   $data=Join-Path $Scratch 'data'
-  Expand-Archive -LiteralPath $dataZip -DestinationPath $data -Force
+  if (Test-Path -LiteralPath $dataZip) {
+    Expand-Archive -LiteralPath $dataZip -DestinationPath $data -Force
+  } elseif (Test-Path -LiteralPath (Join-Path $Scratch 'private-drive-source.json')) {
+    $status.game='preparing_existing_drive_input'
+    # This runs only after the actual software Vulkan probe passed, and
+    # after publishing the unchanged game ZIP. No game bytes leave QA.
+    & (Join-Path $Workspace 'ci/prepare_hulk_cloud_drive_input.ps1') -Scratch $Scratch
+  } else { $status.game='blocked_missing_full_game_data'; return }
   $xex=@(Get-ChildItem -LiteralPath $data -Filter default.xex -File -Recurse)
   if ($xex.Count -ne 1) { throw 'Expected one original game root in private input ZIP' }
   if ((Get-FileHash -LiteralPath $xex[0].FullName -Algorithm SHA256).Hash -ne $env:HULK_PINNED_XEX_SHA256) { throw 'Private game input XEX mismatch' }
