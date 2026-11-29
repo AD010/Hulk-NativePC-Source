@@ -65,6 +65,23 @@ bool InBounds(size_t size, uint64_t address, size_t length) {
   return address <= size && length <= size - address;
 }
 
+// Original PPC camera angles and owner slots are distinct aligned 32-bit
+// fields. Reject malformed layouts before touching any memory.
+bool SeparateCameraFields(uint64_t owner, uint64_t yaw, uint64_t pitch) noexcept {
+  if ((owner | yaw | pitch) & 3u) return false;
+  return owner != yaw && owner != pitch && yaw != pitch;
+}
+bool ValidCameraLayout(const Layout& c) noexcept {
+  return (c.pointer_slot & 3u) == 0 &&
+      (c.yaw_offset & 3u) == 0 && (c.pitch_offset & 3u) == 0 &&
+      c.yaw_offset <= 4096u && c.pitch_offset <= 4096u &&
+      c.yaw_offset != c.pitch_offset &&
+      std::isfinite(c.radians_per_count) &&
+      c.radians_per_count > 0.000001f && c.radians_per_count <= 0.05f &&
+      std::isfinite(c.pitch_min) && std::isfinite(c.pitch_max) &&
+      c.pitch_min >= -kPi && c.pitch_max <= kPi && c.pitch_min < c.pitch_max;
+}
+
 std::filesystem::path ProfilePath() {
   if (const char* env = std::getenv("HULK_DIRECT_CAMERA_PROFILE");
       env && *env)
@@ -181,15 +198,7 @@ Settings LoadSettings() {
 
   result.ready =
       havePointer && haveYaw && havePitch &&
-      c.pointer_slot >= 0x80000000u &&
-      c.yaw_offset <= 4096 &&
-      c.pitch_offset <= 4096 &&
-      c.yaw_offset != c.pitch_offset &&
-      c.radians_per_count > 0.000001f &&
-      c.radians_per_count <= 0.05f &&
-      c.pitch_min >= -kPi &&
-      c.pitch_max <= kPi &&
-      c.pitch_min < c.pitch_max;
+      c.pointer_slot >= 0x80000000u && ValidCameraLayout(c);
 
   return result;
 }
@@ -295,7 +304,7 @@ Angles ApplyDelta(
     const Layout& c, float sensitivity_scale, float sensitivity_y_scale,
     OriginalLookInversion original) {
 
-  if (!std::isfinite(angles.yaw) ||
+  if (!ValidCameraLayout(c) || !std::isfinite(angles.yaw) ||
       !std::isfinite(angles.pitch))
     return angles;
 
@@ -330,7 +339,7 @@ bool ApplyToGuestSpan(
     const Layout& c, int dx, int dy,
     float sensitivity_scale, float sensitivity_y_scale) {
 
-  if (!memory || (!dx && !dy) ||
+  if (!memory || (!dx && !dy) || !ValidCameraLayout(c) ||
       !InBounds(size, c.pointer_slot, 4))
     return false;
 
@@ -343,7 +352,8 @@ bool ApplyToGuestSpan(
   const uint64_t pitchAddress =
       uint64_t(object) + c.pitch_offset;
 
-  if (!object ||
+  if (!object || (object & 3u) ||
+      !SeparateCameraFields(c.pointer_slot,yawAddress,pitchAddress) ||
       !InBounds(size, yawAddress, 4) ||
       !InBounds(size, pitchAddress, 4))
     return false;
@@ -387,7 +397,7 @@ bool ApplyToGameMemory(
     return false;
 
   const uint32_t object = ReadBE32(slot);
-  if (!object)
+  if (!object || (object & 3u))
     return false;
 
   const uint64_t yawAddress =
@@ -397,7 +407,8 @@ bool ApplyToGameMemory(
       uint64_t(object) + c.pitch_offset;
 
   if (yawAddress > UINT32_MAX ||
-      pitchAddress > UINT32_MAX)
+      pitchAddress > UINT32_MAX ||
+      !SeparateCameraFields(c.pointer_slot,yawAddress,pitchAddress))
     return false;
 
   uint8_t* yaw = GuestAddress(
@@ -422,6 +433,16 @@ bool ApplyToGameMemory(
   const Angles next = ApplyDelta(previous, dx, dy, c,
                                  sensitivity_scale, sensitivity_y_scale,
                                  ReadGameLookInversion(base).value_or(OriginalLookInversion{}));
+  // Checkpoint reloads can replace the camera while input is being resolved.
+  // Re-read its owner and both writable mappings immediately before commit.
+  // This is a best-effort guard, not a substitute for an authenticated
+  // original destruction hook or game-thread lifetime synchronization.
+  slot=GuestAddress(base,c.pointer_slot,4,false);
+  if(!slot || ReadBE32(slot)!=object ||
+     GuestAddress(base,uint32_t(yawAddress),4,true)!=yaw ||
+     GuestAddress(base,uint32_t(pitchAddress),4,true)!=pitch ||
+     ReadBEFloat(yaw)!=previous.yaw || ReadBEFloat(pitch)!=previous.pitch)
+    return false;
   WriteBEFloat(yaw, next.yaw);
   WriteBEFloat(pitch, next.pitch);
   return true;

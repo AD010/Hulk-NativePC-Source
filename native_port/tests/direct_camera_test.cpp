@@ -5,6 +5,7 @@
 #include <iostream>
 #define REQUIRE(x) do { if (!(x)) { std::cerr << "FAIL: " #x << " at line " << __LINE__ << "\n"; std::exit(1); } } while (0)
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <iostream>
 static void W(std::vector<uint8_t>& b,uint32_t a,uint32_t v){
@@ -51,6 +52,25 @@ int main(){
  }
  REQUIRE(ApplyToGuestSpan(memory.data(),memory.size(),c,0,10000));
  REQUIRE(std::abs(R(memory,0x228)-1.2f)<1.e-5f);
+ // A malformed profile must not overwrite the camera owner or another
+ // angle, even when every individual byte lies in committed memory.
+ const auto before=memory;
+ for (const auto bad : {Layout{0x80,0x24,0x26,0.01f,-1.2f,1.2f,false},
+                        Layout{0x81,0x24,0x28,0.01f,-1.2f,1.2f,false},
+                        Layout{0x80,0x24,0x24,0.01f,-1.2f,1.2f,false},
+                        Layout{0x80,0x24,0x28,0.01f,1.2f,-1.2f,false},
+                        Layout{0x80,0x24,0x28,std::numeric_limits<float>::quiet_NaN(),-1.2f,1.2f,false}}) {
+   REQUIRE(!ApplyToGuestSpan(memory.data(),memory.size(),bad,10,10));
+   REQUIRE(memory==before);
+ }
+ W(memory,0x80,0x5cu); // yaw field would alias owner slot
+ const auto owner_alias=memory;
+ REQUIRE(!ApplyToGuestSpan(memory.data(),memory.size(),c,10,10));
+ REQUIRE(memory==owner_alias);
+ W(memory,0x80,0x201u); // unaligned camera object
+ const auto unaligned=memory;
+ REQUIRE(!ApplyToGuestSpan(memory.data(),memory.size(),c,10,10));
+ REQUIRE(memory==unaligned);
  W(memory,0x80,0xFFFFFF00u);
  REQUIRE(!ApplyToGuestSpan(memory.data(),memory.size(),c,10,0));
  std::cout<<"Native direct camera big-endian tests passed (synthetic memory)\n";

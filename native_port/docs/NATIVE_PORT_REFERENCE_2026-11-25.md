@@ -238,3 +238,43 @@ exact committed loader header (identical Git blob) read all 24 actual
 images, verified dimensions and transparent/opaque pixels, and rejected
 seven malformed variants. Full Windows link and actual HUD rendering
 remain unverified. Do not repeat extraction; reuse the private bank.
+
+## 2026-11-29 — FCIP Vulkan/HDR and input follow-up
+
+Reviewed actual upstream diffs:
+- [6fc9007](https://github.com/TGP482/Xbox360XEXRecomp/commit/6fc900743f0f14e36d010f26eaeb33136e5736f9):
+  D3D11 dynamic uniform ring discard invalidates previously bound offset contents;
+  always upload swizzles per draw. Hulk native Vulkan validates live fetch swizzles
+  and uses DISCARD per consumed float/shared constant block, no equivalent cached
+  D3D11 offset observed. Do not add unnecessary descriptor copies.
+- [cb915a0](https://github.com/TGP482/FCIP-XEXRecomp/commit/cb915a04a66cb146b31f331f810e697e728f983e):
+  precompiles SPIR-V shader variants from recorded lists, but explicitly leaves
+  Vulkan PSO creation to first draw/driver cache. Hulk already has authentic AOT
+  shader bank, resident material PSO prewarm and persistent driver cache; do not
+  replace this with FCIP HLSL or regenerate private shader bytes.
+- [1706dd0](https://github.com/TGP482/FCIP-XEXRecomp/commit/1706dd085254c5b5dbc91295d83b096a114d9793):
+  HDR10 swapchain on HDR desktop even for SDR game output; sRGB EOTF for SDR,
+  paper-white peak limit, PQ encoding. Useful reference for native HDR output;
+  current Hulk VulkanColorTransfer only authorizes exact or linear 8-bit copy.
+  A proper new color-space-aware pass needs actual source transfer semantics,
+  monitor HDR state, swapchain negotiation, gamut/PQ conversion and HUD treatment.
+  Do not mark HDR working by blitting UNORM into HDR10 or changing format flags.
+- [1993844](https://github.com/TGP482/FCIP-XEXRecomp/commit/19938447eb14813ccc16782e035edc1888b32bd9)
+  uses entity angles instead of animated head bone; [a6dce17](https://github.com/TGP482/FCIP-XEXRecomp/commit/a6dce178916c8da03308f6f4c7ccb96bdaeb2c45)
+  clears local-player reference on destruction. Hulk direct camera reads its owner
+  from the configured slot each call. Adapted owner revalidation immediately
+  before angle write and strict nonoverlapping aligned field/layout validation,
+  including synthetic regression cases; not a complete lifetime lock or verified
+  USA destructor hook. No CryEngine addresses copied. [1dbbba7](https://github.com/TGP482/FCIP-XEXRecomp/commit/1dbbba750de104b208452de32ae17973111ec41d)
+  removes recent-pad gating, and [c6610cd](https://github.com/TGP482/FCIP-XEXRecomp/commit/c6610cd5522bdd7f535155c73bff1359218a52c5)
+  preserves weapon sway; no evidence to apply weapon or pad-specific changes to Hulk.
+- [96b4016](https://github.com/TGP482/Xbox360XEXRecomp/commit/96b4016dfbe23325811e02b1b0759d132b0cc141)
+  fixes MSVC narrowing for VkImageAspectFlags; no matching runtime view constructor
+  in the inspected Hulk transfer implementation. [39547be](https://github.com/TGP482/FCIP-XEXRecomp/commit/39547be20fd73d0715f80cb5aa22edbd19635200)
+  fixes a D3D12 stream-output declaration; not a matching Vulkan draw path.
+- [601b40e](https://github.com/TGP482/FCIP-XEXRecomp/commit/601b40e5ee545214c648edd20ba568e93902f6aa)
+  adds AO and shadow cascades, [e532b4b](https://github.com/TGP482/FCIP-XEXRecomp/commit/e532b4bbe4776a8bfdad669aa2944bb83e35b72e)
+  adds fog/clouds/caustics, [6dc1279](https://github.com/TGP482/FCIP-XEXRecomp/commit/6dc12791ce6089e9189c7b33a57a8ae305f05526)
+  adds motion vectors/TAA. These depend on FCIP-specific pass identification,
+  shader bindings and frame-history contracts; do not graft into Hulk before
+  genuine EoR frame acceptance and verified original effect mapping.
