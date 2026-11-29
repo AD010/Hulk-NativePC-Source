@@ -345,7 +345,11 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     // The verified original title confirmation owns the current input.
     // Mouse navigation is limited to original menu directional/Select input.
     ClearPendingMouseInput();
-    f.keys=menu_keys&(input::Up|input::Down|input::Space);
+    // A queued selector pulse may survive WM_ACTIVATE/Alt+Tab. Do not
+    // execute an original menu confirmation (including Exit) when the
+    // game's window no longer owns keyboard and mouse input.
+    if(NativeInputFrontendKeyboardAllowed(real_pad_connected))
+      f.keys=menu_keys&(input::Up|input::Down|input::Space);
     input::ApplyFrame(f,state);
     std::lock_guard<std::mutex> lock(g_state_mutex);
     if(!g_have_last_pad || std::memcmp(g_last_pad.data(),state+4,g_last_pad.size())!=0) {
