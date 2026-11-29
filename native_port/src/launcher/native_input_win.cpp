@@ -134,6 +134,12 @@ std::mutex inversion_mutex;
 uint8_t* inversion_base=nullptr;
 std::optional<camera::OriginalLookInversion> previous_inversion;
 std::atomic<HWND> g_game_window{nullptr};
+// A visible, non-minimized foreground game window owns native input.
+// In particular, queued RawInput/scroll messages must not leak across Alt+Tab.
+bool HostWindowAcceptsInput() noexcept {
+  const HWND hwnd=g_game_window.load();
+  return hwnd && GetForegroundWindow()==hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd);
+}
 bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 bool BindTokenDown(std::string_view token) {
@@ -252,12 +258,16 @@ bool NativeInputMenuPointerActive() {
 }
 void NativeInputSetMenuPointerActive(bool active) {
 #ifdef _WIN32
-  g_menu_pointer_until.store(active?GetTickCount64()+160:0,std::memory_order_relaxed);
+  g_menu_pointer_until.store(active && HostWindowAcceptsInput()?GetTickCount64()+160:0,
+                            std::memory_order_relaxed);
 #else
   (void)active;
 #endif
 }
 void NativeInputWheel(int steps) {
+#ifdef _WIN32
+  if(!HostWindowAcceptsInput()) {ClearPendingMouseInput();g_menu_pointer_until=0;return;}
+#endif
   if (!NativeInputCapturing() || !steps || PcMenuIsOpen()) return;
   // Positive scroll = LB, negative = RB; keep the pulse long enough to
   // survive multiple XInput polls before the game updates its controls.
@@ -266,6 +276,9 @@ void NativeInputWheel(int steps) {
   g_pending_wheel.fetch_add(std::clamp(steps, -10, 10));
 }
 void NativeInputRawMouse(int dx, int dy) {
+#ifdef _WIN32
+  if(!HostWindowAcceptsInput()) {ClearPendingMouseInput();g_menu_pointer_until=0;return;}
+#endif
   if (!NativeInputCapturing() || PcMenuIsOpen()) return;
   const int x = std::clamp(dx,-2000,2000);
   const int y = std::clamp(dy,-2000,2000);
@@ -330,9 +343,8 @@ void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept 
 // Does not override a connected physical controller.
 bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected) {
 #if defined(_WIN32)
-  const HWND hwnd=g_game_window.load();
   return NativeInputEnabled() && (!real_pad_connected || REXCVAR_GET(hulk_native_mnk_force)) &&
-         hwnd && GetForegroundWindow()==hwnd && !PcMenuIsOpen();
+         HostWindowAcceptsInput() && !PcMenuIsOpen();
 #else
   (void)real_pad_connected;return false;
 #endif
@@ -412,8 +424,8 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
       }
     } else previous_inversion.reset();
   }
-  HWND hwnd = g_game_window;
-  const bool focused = hwnd && GetForegroundWindow() == hwnd;
+  const bool focused = HostWindowAcceptsInput();
+  if(!focused)g_menu_pointer_until=0;
   // Neutral Xbox state while the PC host menu captures keyboard/mouse;
   // gameplay input is untouched once the menu closes.
   const bool gameplay_input = focused && !PcMenuIsOpen();
