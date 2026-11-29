@@ -578,6 +578,10 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   const auto edges=g_frontend_exit_edges.Poll(keys,focused);
   if(!focused) {
     ResetFrontendPointer();
+    // Focus restoration must not turn the first physical cursor sample
+    // into a synthetic hover/navigation action. Keep keyboard ownership
+    // until actual movement or a new click in the original menu.
+    g_frontend_pointer_keyboard=true;
     if(modal && keyboard_allowed)return true;
     if(modal && !keyboard_allowed) {
       PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
@@ -616,9 +620,9 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     if(hulk::GameWindowNativeMenuPointer(x,y)) {
       const auto now=static_cast<uint64_t>(GetTickCount64());
       const ui::UiPoint p{x,y};
-      const bool moved=!g_frontend_pointer_last ||
-        std::abs(p.x-g_frontend_pointer_last->x)>0.0004f ||
-        std::abs(p.y-g_frontend_pointer_last->y)>0.0004f;
+      const bool moved=g_frontend_pointer_last &&
+        (std::abs(p.x-g_frontend_pointer_last->x)>0.0004f ||
+         std::abs(p.y-g_frontend_pointer_last->y)>0.0004f);
       const bool clicked=(edges&64u)!=0;
       if(moved || clicked)g_frontend_pointer_keyboard=false;
       g_frontend_pointer_click=g_frontend_pointer_click||clicked;
