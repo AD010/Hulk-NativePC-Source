@@ -209,3 +209,32 @@ implementation and acceptance requirements, not completed features.
 - [XEXRecomp f95278b2d621b8274ee964efd834aa9ac098d52c](https://github.com/TGP482/Xbox360XEXRecomp/commit/f95278b2d621b8274ee964efd834aa9ac098d52c): preserves register provenance for PPC ori/oris with zero immediate in jump-table analysis. Correct move/no-op semantics; audit the actual pinned Hulk analyzer for a missing case and verify USA callsites before codegen changes. Not integrated in this pass.
 - [NG2 eb045b0de7f230a2be73c216c549a33c211854ed](https://github.com/gamboozino/ng2recomp/commit/eb045b0de7f230a2be73c216c549a33c211854ed): rounds its own final 720p picture scale upward to a whole factor within render scale. Hulk has an independent original target graph and fractional scissor mapping; do not force the entire game through 720p/letterbox or change native 16:10. Adapted the related texel-uniformity principle to the actual original PC prompt replacement: [53182eff8d5970c23834c47f85e552055e501ae2](https://github.com/AD010/Hulk-NativePC-Source/commit/53182eff8d5970c23834c47f85e552055e501ae2) uses destination pixel centres for nearest sampling, retaining exact integer replication and aspect fit. [c41049b554a5a6ce648d3a90c3dab70764dc02ea](https://github.com/AD010/Hulk-NativePC-Source/commit/c41049b554a5a6ce648d3a90c3dab70764dc02ea) adds patterned 5->3 and 5->10 tests. Independent JS arithmetic checked endpoint/midpoint range and integer replication for 1,048,576 dimension pairs; C++ regression and GPU image not yet run.
 - [NG2 56f23d44ab6af69dfe17b8f196e9289e17b7b6cf](https://github.com/gamboozino/ng2recomp/commit/56f23d44ab6af69dfe17b8f196e9289e17b7b6cf): keeps original action slots and remaps virtual controller inputs with prompt updates. Hulk already uses live canonical PC binding tokens for original texture slots; keep native keyboard/mouse goals, do not import virtual controller remapping or game-specific addresses. Future verification: compare prompt labels and actual action bindings after live rebind, including tutorial and menu pages.
+
+## 2026-11-29 — private original PC prompt bank (implemented)
+
+The actual owner-supplied PC index SHA-256 is
+`3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a`;
+PC textures archive SHA-256 is
+`a0b1e95022564e91bc4548386cdb8f56ca5d3dacde1be683007018c42687007c`.
+All 24 original ui_key_*/ui_mouse_* records were located by exact indexed
+CRC32 and TXFL name; all are single-level DDS DXT5, not BGRA8 DDS.
+Offline decoded with Pillow DDS to RGBA8, retaining source dimensions and
+alpha. The 143756-byte HEORPCU1 bank SHA-256 is
+`f5a12728f15536fd4c91bf0da8af38ef80c78c2c3fdf583ef2deb9cc71c1703e`.
+Private storage only: AD010/hulk-cloud commit
+`e757e92c5751917fdfec5d18417a454aabfc4c85`, private_ui/HEORPCU1.xz.b64.
+The existing manual Release verifies the compressed and decoded SHA-256,
+then appends eor_offline/HEORPCU1.bin only to the private final ZIP and
+includes its fingerprint in the build manifest. No proprietary bytes in
+public Git or public artifacts. Source commit
+[733e41c](https://github.com/AD010/Hulk-NativePC-Source/commit/733e41cebf160fd245f9544581af3e5a02c4b371)
+adds exact bank record validation and prioritizes its real art in the
+existing EoR HUD material replacement. Ctrl and Shift now use the retail
+left-control/left-shift art; 15 individual tokens have authenticated art.
+Composite WASD/arrows, wheel and animated prompts are stored, not yet
+bound to verified corresponding live actions. Keep generated keycaps only
+for missing art. A local g++ C++20 -Wall -Wextra -Werror test using the
+exact committed loader header (identical Git blob) read all 24 actual
+images, verified dimensions and transparent/opaque pixels, and rejected
+seven malformed variants. Full Windows link and actual HUD rendering
+remain unverified. Do not repeat extraction; reuse the private bank.
