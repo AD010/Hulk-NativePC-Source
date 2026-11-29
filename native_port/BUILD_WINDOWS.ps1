@@ -256,6 +256,8 @@ try {
     Invoke-Checked 'python' @($SdkBranches, $Sdk) $Source
   }
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_desktop_resolution.py'), $Sdk) $Source
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_flat_assets.py')) $Source
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_flat_assets.py'), $Sdk) $Source
   # Same SSE4.2 baseline for the SDK and generated native PPC target.
   # SIMDe provides the portable implementation when AVX is unavailable.
   $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'

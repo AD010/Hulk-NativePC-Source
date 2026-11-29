@@ -1,6 +1,7 @@
 // Native installation-data discovery. No launch scripts and no extra user files.
 #include "assets_locator.h"
 #include "eor_archive.h"
+#include "eor_original_archive_layout.h"
 #include "native_game_data_root_store.h"
 
 #include <rex/cvar.h>
@@ -83,10 +84,20 @@ void AuditUsIndex(const std::filesystem::path& root) {
   constexpr auto known_us = kPinnedUsaIndexSha256;
   constexpr std::string_view prior =
       "46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820";
-  const std::array<std::filesystem::path, 3> candidates = {
+  const std::array<std::filesystem::path, 5> candidates = {
+      root / "Data" / "INDEX.IND", root / "Assets" / "INDEX.IND",
       root / "DATA" / "XENON" / "INDEX.IND",
       root / "DATA" / "XENON" / "USENGLISH" / "INDEX.IND",
       root / "DATA" / "XENON" / "UKENGLISH" / "INDEX.IND"};
+  // Derive this internal compatibility route from authenticated content
+  // every launch, never trust a stale or manually set configuration flag.
+  const auto flat=hulk::eor::source::VerifiedFlatDataDirectory(root,
+      [&](const auto& index){return MatchesSha256(index,known_us);});
+  const auto layout=flat.empty()?std::string{}:flat.filename().string();
+  if(!rex::cvar::SetFlagByName("hulk_verified_flat_asset_directory",layout))
+    REXLOG_WARN("[HULK/ASSETS] Native flat data routing unavailable");
+  else if(!layout.empty())
+    REXLOG_INFO("[HULK/ASSETS] Verified PC-style resource directory: {}",layout);
   for (const auto& file : candidates) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec)) continue;
@@ -203,7 +214,12 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
   const std::array<std::filesystem::path, 4> candidates = {
       exe / "game", exe, exe.parent_path() / "game", exe.parent_path()};
   for (const auto& candidate : candidates) {
-    if (ContainsXex(candidate)) return candidate;
+    if (ContainsXex(candidate)) {
+#if defined(_WIN32)
+      AuditUsIndex(candidate);
+#endif
+      return candidate;
+    }
   }
 
 #if defined(_WIN32)

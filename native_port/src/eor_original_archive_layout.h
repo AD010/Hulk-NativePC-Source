@@ -46,6 +46,25 @@ inline std::vector<OriginalArchiveLocation> OriginalArchiveLocations(const std::
     for(const auto& base:legacy){add(root/name,base);add(root/name,base/"USENGLISH");add(root/name,base/"UKENGLISH");}
   return result;
 }
+// A physical PC-style archive directory must be authenticated as one
+// coherent USA data family before the remaining original file API can
+// address it. Never choose an ordinary retail PC little-endian index.
+template<class Verify>
+std::filesystem::path VerifiedFlatDataDirectory(const std::filesystem::path& root,
+                                                Verify&& verify) {
+  if(root.empty())return {};
+  std::error_code error;
+  if(std::filesystem::exists(root/"DATA"/"XENON",error) || error)return {};
+  if(std::filesystem::exists(root/"Data"/"Xenon",error) || error)return {};
+  for(const auto& name:{"Data","Assets"}) {
+    const auto dir=root/name;
+    if(!IsArchiveFile(dir/"INDEX.IND") || !IsArchiveFile(dir/"MODELS.ARC") ||
+       !IsArchiveFile(dir/"TEXTURES.ARC") || !IsArchiveFile(dir/"SHADEREF.ARC") ||
+       !IsArchiveFile(dir/"OBJECTS.ARC") || !IsArchiveFile(dir/"QUICKDAT.ARC"))continue;
+    if(verify(dir/"INDEX.IND"))return dir;
+  }
+  return {};
+}
 inline std::filesystem::path OriginalWaveArchive(const OriginalArchiveLocation& location) {
   const auto direct=location.directory/"WAVEBANK.ARC";
   if(IsArchiveFile(direct))return direct;

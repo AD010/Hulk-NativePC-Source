@@ -10,6 +10,20 @@ int main(){
   struct Cleanup {fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{root};
   const auto put=[&](const fs::path& p){fs::create_directories(p.parent_path());std::ofstream(p).put('x');};
   Check(OriginalArchiveLocations({}).empty());Check(OriginalArchiveLocations(root).empty());
+  const auto flat_root=root/"flat";
+  const auto flat=flat_root/"Data";
+  const auto approve=[](const fs::path&){return true;};
+  const auto reject=[](const fs::path&){return false;};
+  Check(VerifiedFlatDataDirectory(flat_root,approve).empty());
+  for(const auto* file:{"INDEX.IND","MODELS.ARC","TEXTURES.ARC","SHADEREF.ARC","OBJECTS.ARC","QUICKDAT.ARC"})
+    put(flat/file);
+  Check(VerifiedFlatDataDirectory(flat_root,approve)==flat);
+  Check(VerifiedFlatDataDirectory(flat_root,reject).empty());
+  fs::create_directories(flat_root/"DATA"/"XENON");
+  Check(VerifiedFlatDataDirectory(flat_root,approve).empty());
+  fs::remove_all(flat_root/"DATA"/"XENON");
+  fs::remove(flat/"MODELS.ARC");
+  Check(VerifiedFlatDataDirectory(flat_root,approve).empty());
   put(root/"Data"/"INDEX.IND");put(root/"Data"/"WAVEBANK.ARC");
   put(root/"DATA"/"XENON"/"USENGLISH"/"INDEX.IND");put(root/"DATA"/"XENON"/"WAVEBANK.ARC");
   put(root/"Assets"/"INDEX.IND");put(root/"index(2).ind");
