@@ -319,7 +319,11 @@ int main() {
   extra_state.original_engine_shader_method->original_pass_sampler_slot_mask|=2u;
   extra_state.observed_vs_matrices->original_texture_guest_objects[1]=0x2400u;
   assert(xdk::HasUsaFontStageAndSampler(extra_state));
-  assert(xdk::CaptureUsaInlineGlyphs(extra_state,0,0,read,&mem,snapshots));
+  extra_state.inline_glyphs=xdk::CaptureUsaInlineGlyphs(extra_state,0,0,read,&mem,snapshots);
+  assert(extra_state.inline_glyphs && ui::ResolveUsaInlineFontLayout(extra_state));
+  // Actual shader reflection still restricts the source program to s0.
+  extra_state.original_engine_shader_method->original_pass_sampler_slot_mask=2u;
+  assert(!ui::ResolveUsaInlineFontLayout(extra_state));
   auto missing_atlas=in;
   missing_atlas.original_pixel_texture_keys[0]=0;
   missing_atlas.original_pixel_texture_owners[0]={};
