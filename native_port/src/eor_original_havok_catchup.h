@@ -63,6 +63,16 @@ struct OuterClock {
   uint32_t owner=0,world=0,simulation=0,scheduler=0;
   float elapsed=0,step=0,accumulator=0,simulation_time=0;
 };
+// An equal accumulator word alone does not prove the same live world.
+// Compare every pinned owner and clock word before a catch-up write.
+inline bool SameOriginalOuterClock(const OuterClock& a,const OuterClock& b) noexcept {
+  return a.owner==b.owner && a.world==b.world &&
+      a.simulation==b.simulation && a.scheduler==b.scheduler &&
+      std::bit_cast<uint32_t>(a.elapsed)==std::bit_cast<uint32_t>(b.elapsed) &&
+      std::bit_cast<uint32_t>(a.step)==std::bit_cast<uint32_t>(b.step) &&
+      std::bit_cast<uint32_t>(a.accumulator)==std::bit_cast<uint32_t>(b.accumulator) &&
+      std::bit_cast<uint32_t>(a.simulation_time)==std::bit_cast<uint32_t>(b.simulation_time);
+}
 // Host-owned scheduler debt, independent of PPCContext and SDK globals.
 // A load/reset can reuse addresses. A forward discontinuity larger than
 // the maximum possible committed physics work is not a continuation of
@@ -155,6 +165,13 @@ void ApplyOriginalCatchup(OriginalCatchupDebt& debt,uintptr_t runtime,
         clock->accumulator,carried);
     if(!plan) {debt={};return;}
     if(plan->extra) {
+      // Recovery only: re-authenticate the world and stopped worker
+      // scheduler immediately before touching the accumulator. The normal
+      // high-refresh fast path does not incur a second source capture.
+      const auto live=CaptureOuterClock(owner,read);
+      if(!live || !SameOriginalOuterClock(*clock,*live)) {
+        debt={};return;
+      }
       // USA 82611848 scheduler owner+24 is a single BE float word.
       // Never write any pointer, vtable, job or simulation field.
       const uint64_t address=uint64_t(clock->owner)+24u;

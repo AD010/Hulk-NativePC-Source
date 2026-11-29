@@ -102,6 +102,23 @@ int main(){
   check(!CaptureOuterClock(1,throwing_read));
   OriginalCatchupDebt debt;
   OuterClock clock{1,2,3,4,kOriginalStep,kOriginalStep,0,0};
+  check(SameOriginalOuterClock(clock,clock));
+  // Identical accumulator in a recycled owner is insufficient. Reject
+  // any change to the world, simulation, worker scheduler or clock bits.
+  for(unsigned field=0;field<8;++field) {
+    auto changed=clock;
+    switch(field) {
+      case 0:++changed.owner;break;
+      case 1:++changed.world;break;
+      case 2:++changed.simulation;break;
+      case 3:++changed.scheduler;break;
+      case 4:changed.elapsed*=2.f;break;
+      case 5:changed.step*=2.f;break;
+      case 6:changed.accumulator=-0.f;break;
+      case 7:changed.simulation_time=kOriginalStep;break;
+    }
+    check(!SameOriginalOuterClock(clock,changed));
+  }
   check(debt.TicksFor(10,clock)==0);
   debt.Commit(10,clock,9);
   for(unsigned n=0;n<=5;++n){
