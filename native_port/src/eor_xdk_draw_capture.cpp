@@ -336,7 +336,12 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     // its bytes even if an optional material state observation was absent.
     // ResolveUsaInlineFontLayout and native material admission still
     // require the real s0 atlas, sampler state and matching original pair.
-    if(!exact_call || !HasUsaFontStage(call))return reject("host-local wrapper font stage provenance");
+    // The authenticated stack has already established the original
+    // EFont caller and its exact glyph count. It is a second independent
+    // call witness even if the AOT image no longer exposes the BL word.
+    // The preceding gate requires at least one call witness; the live
+    // shader/pass and declaration remain mandatory without a wrapper.
+    if(!HasUsaFontStage(call))return reject("host-local wrapper font stage provenance");
   }
   // Key the transient allocation by its actual owner. Copy real bytes
   // before EndVertices commits; the cache retains each distinct revision.

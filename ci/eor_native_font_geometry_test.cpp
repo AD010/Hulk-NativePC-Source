@@ -384,6 +384,16 @@ int main() {
   write(sp+88,0x8266A0B8);
   write(sp+176,3);assert(!capture());write(sp+176,2);
   write(0x7ff0,0);
+  // A verified caller stack and matching live Font_Main are sufficient
+  // even when both the nonvolatile wrapper and BL are not materialized.
+  const auto stack_only=xdk::CaptureUsaInlineGlyphs(in,0,sp,read,&mem,snapshots);
+  assert(stack_only && stack_only->vertex_count==8);
+  assert(stack_only->payload->bytes==in.inline_glyphs->payload->bytes);
+  assert(!xdk::CaptureUsaInlineGlyphs(in,0,0,read,&mem,snapshots));
+  write(sp+176,3);
+  assert(!xdk::CaptureUsaInlineGlyphs(in,0,sp,read,&mem,snapshots));
+  write(sp+176,2);
+  assert(!xdk::CaptureUsaInlineGlyphs(foreign,0,sp,read,&mem,snapshots));
   write(allocation+12,0xff0000ff);auto next=capture();
   assert(next && next->payload!=in.inline_glyphs->payload);
   in.inline_glyphs.reset();assert(!ui::ResolveUsaInlineFontLayout(in));
