@@ -126,6 +126,9 @@ function(hulk_add_eor_native_resources_target)
     target_include_directories(hulk_eor_native_resources PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core)
+    if(WIN32)
+        target_compile_definitions(hulk_eor_native_resources PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
 endfunction()
 
 # Diligent and the physical Windows host are the native GPU dependencies;
