@@ -211,6 +211,8 @@ void CheckCurrentDrawOvertakesStagedPrefetch() {
   RetryUntil([&]{return calls.load()>=before+4;});
   // The fourth Load may still be finishing; the first three are staged.
   stream.RequestSourceVerifiedModels(std::array<uint32_t,1>{73u},true);
+  for(unsigned repeat=0;repeat<1024;++repeat)
+    stream.RequestSourceVerifiedModels(std::array<uint32_t,1>{73u},true);
   RetryUntil([&]{return stream.TickSourceVerifiedModels();});
   assert(stream.LastUploadedOriginalSourceModel()->original_resource_hash==73u);
   assert(stream.Resident(73u) && !stream.Resident(71u));

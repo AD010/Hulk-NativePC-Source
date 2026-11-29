@@ -14,7 +14,7 @@ CVAR_NEW = '''REXCVAR_DEFINE_DOUBLE(hulk_city_far_plane, 6000.0, "Hulk/World",
                      "Original USA city camera far clip (2000 = retail)").range(2000.0, 10000.0);
 REXCVAR_DEFINE_DOUBLE(hulk_city_zone_buffer, 300.0, "Hulk/World",
                      "Original USA city streaming buffer (50 = retail)").range(50.0, 750.0);
-REXCVAR_DEFINE_DOUBLE(hulk_city_lod_multiplier, 3.0, "Hulk/World",
+REXCVAR_DEFINE_DOUBLE(hulk_city_lod_multiplier, 4.0, "Hulk/World",
                      "Original city block and rooftop LODDistance multiplier").range(1.0, 5.0);
 
 ''' + CVAR_ANCHOR

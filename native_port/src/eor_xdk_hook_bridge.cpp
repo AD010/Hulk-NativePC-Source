@@ -1087,6 +1087,10 @@ void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
   // Inject only into that accumulator at this exact source call boundary.
   static thread_local havok::OriginalCatchupDebt debt;
   if(!base || !REXCVAR_GET(hulk_original_havok_catchup)) {debt={};return;}
+  if(havok::CanSkipOriginalCatchup(ctx.f1.f64,debt.ticks)) {
+    debt={}; // no backlog can cross a world/owner transition
+    return;
+  }
   try {
     const auto clock=havok::CaptureOuterClock(ctx.r31.u32,
         [&](uint32_t address,uint8_t* data,size_t size) {
@@ -1867,15 +1871,21 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
   // camera owner, or SPIR-V UBO layout from these register values.
   std::optional<OriginalShaderObjects> identity_only;
   if(kind==Kind::DrawIndexedVertices || kind==Kind::DrawVertices || kind==Kind::EndVertices) {
-    // The owner log shows hundreds of vertex-only draws in rejected
-    // city frames. Preserve their real VS identity and ordinal, but do
-    // not collect unused surfaces/matrices without a live pixel object.
-    // Full research capture and engine material scopes retain all data.
+    // Rejected city frames contain hundreds of Draws. Preserve live
+    // shader identities and ordinals while avoiding unused device snapshots.
+    // Viable frames, engine scopes and explicit research retain full data.
     if(replay && !g_frame_shader_complete.load(std::memory_order_relaxed) &&
        !draw.original_engine_shader_method &&
+       kind!=Kind::EndVertices &&
+       draw.lr!=0x826676A8u && draw.lr!=0x8268BFE4u &&
        !REXCVAR_GET(hulk_eor_xdk_source_mesh_capture)) {
+      // The already-ineligible frame still retains authentic live VS/PS
+      // objects and exact source identities. A parentless ordinary Draw
+      // cannot acquire an EoR material/geometry owner by reading its
+      // full device matrices, surfaces and textures a second time.
+      // Preserve the independently pinned geometry wrappers and font path.
       const auto objects=CaptureUsaShaderObjects(ctx.r3.u32,ReadGuest,guest_base);
-      if(objects && objects->vertex && !objects->pixel)identity_only=objects;
+      if(objects && objects->vertex)identity_only=objects;
     }
     if(!identity_only)
       draw.observed_vs_matrices=CaptureUsaVsMatrices(

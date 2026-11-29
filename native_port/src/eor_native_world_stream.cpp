@@ -121,10 +121,12 @@ void NativeWorldStream::RequestSourceVerifiedModels(
       // during provenance insertion or queue allocation.
       source_known_.insert(hash);
       const bool newly_requested = source_requested_.insert(hash).second;
-      if (!newly_requested && !current_draw) continue;
-      // A live, independently verified current Draw can promote a model
-      // that was already requested as a speculative prefetch candidate.
-      if(current_draw)source_urgent_.insert(hash);
+      // A live current Draw upgrades the pending priority once, not on
+      // every subsequent material/Draw that references the same model.
+      // Repeated urgent requests were rescanning/reordering the queue and
+      // waking its worker without changing the resource's priority.
+      const bool newly_urgent=current_draw && source_urgent_.insert(hash).second;
+      if(!newly_requested && !newly_urgent)continue;
     }
     try {
       Queue(hash,current_draw);

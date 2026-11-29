@@ -51,6 +51,14 @@ inline bool MatchesOriginalSchedulerFloorInput(uint32_t lr,double quotient,
       elapsed>0 && elapsed<=0.25f && step==kOriginalStep &&
       quotient==static_cast<double>(elapsed/step);
 }
+// When the source scheduler would admit every whole step and no recovery
+// is outstanding, the host has nothing to write. Avoid repeated live
+// world/worker/code reads at normal 30-240 Hz; the original floor and
+// fractional carry still run unchanged. Non-finite/negative/discontinuous
+// quotients take the normal validated path so stale debt can be cleared.
+inline bool CanSkipOriginalCatchup(double quotient,uint32_t pending) noexcept {
+  return !pending && std::isfinite(quotient) && quotient>0.0 && quotient<4.0;
+}
 struct OuterClock {
   uint32_t owner=0,world=0,simulation=0,scheduler=0;
   float elapsed=0,step=0,accumulator=0,simulation_time=0;

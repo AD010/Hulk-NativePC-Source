@@ -18,10 +18,17 @@ int main(){
   check(!MatchesOriginalSchedulerFloorInput(kOriginalSchedulerFloorReturn,
         quotient,slow,1.0f/30));
   for(unsigned fps=30;fps<=240;++fps) {
+    check(CanSkipOriginalCatchup(double((1.0f/float(fps))/kOriginalStep),0));
+    check(!CanSkipOriginalCatchup(double((1.0f/float(fps))/kOriginalStep),1));
     const float dt=1.0f/float(fps);
     auto p=PlanOriginalCatchup(dt,kOriginalStep,0,0);
     check(p && !p->extra && !p->debt && p->accumulator==0);
   }
+  check(!CanSkipOriginalCatchup(4.0,0));
+  check(!CanSkipOriginalCatchup(7.25,0));
+  check(!CanSkipOriginalCatchup(0.0,0));
+  check(!CanSkipOriginalCatchup(-1.0,0));
+  check(!CanSkipOriginalCatchup(std::numeric_limits<double>::quiet_NaN(),0));
   auto p=PlanOriginalCatchup(kOriginalStep*7,kOriginalStep,0,0);
   check(p && p->extra==1 && p->debt==3);
   p=PlanOriginalCatchup(kOriginalStep*12,kOriginalStep,0,0);
