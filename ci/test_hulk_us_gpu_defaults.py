@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate USA region, baseline guest pacing and Vulkan FIFO defaults."""
+"""Gate USA region, baseline guest pacing and PC display defaults."""
 from pathlib import Path
 import tomllib
 import unittest
@@ -20,11 +20,11 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         # Only the native application owns the register call.
         app = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
         self.assertEqual(app.count('REXCVAR_DEFINE_INT32(hulk_guest_swap_fps_cap,'), 1)
-        self.assertEqual(config["vsync"], True)
-        for key in ("vulkan_allow_present_mode_immediate",
-                    "vulkan_allow_present_mode_mailbox",
-                    "vulkan_allow_present_mode_fifo_relaxed"):
-            self.assertIs(config[key], False)
+        self.assertIs(config["vsync"], False)
+        self.assertIs(config["vulkan_allow_present_mode_immediate"], True)
+        self.assertIs(config["vulkan_allow_present_mode_mailbox"], True)
+        self.assertIs(config["vulkan_allow_present_mode_fifo_relaxed"], False)
+        self.assertEqual((config["window_width"], config["window_height"]), (2560, 1600))
         self.assertFalse(config.get("hulk_gpu_hook_probe", False))
         self.assertTrue(config["native_x_renderer"])
         self.assertTrue(config["native_x_renderer_present_with_swaps"])

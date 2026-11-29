@@ -2179,11 +2179,13 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     draw.original_font_fetch=CaptureUsaFontFetchAtDraw(draw,ReadGuest,guest_base);
   // Only a requested direct Vulkan render performs byte-exact guest
   // resource capture; diagnostics-only XDK observer is unaffected.
-  // EndVertices is itself part of the source command timeline. Capture
-  // its exact inline font payload even if full replay/mesh capture is off
-  // or an earlier draw made this frame ineligible. This is bounded by the
-  // existing glyph snapshot budget and never authorizes GPU submission.
-  if(kind==Kind::EndVertices && draw.observed_vs_matrices) {
+  // EndVertices still belongs to the command timeline even when a previous
+  // Draw made this epoch ineligible for replay. In that case the real
+  // glyph bytes cannot rescue the epoch; avoid another guest allocation
+  // copy for every HUD string. Retain full capture for viable replay and
+  // explicit mesh diagnostics, and preserve the standalone observer.
+  if(kind==Kind::EndVertices && draw.observed_vs_matrices &&
+     (!replay || diagnostic_mesh || replay_geometry)) {
     try {
       draw.inline_glyphs=CaptureUsaInlineGlyphs(
           draw,ctx.r31.u32,ctx.r1.u32,ReadGuest,guest_base,g_original_glyph_buffers);
