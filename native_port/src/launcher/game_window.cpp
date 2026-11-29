@@ -278,18 +278,20 @@ bool GameWindowNativeMenuPointer(float& x,float& y) {
   if(!GetClientRect(hwnd,&rc) || !GetCursorPos(&p) || !ScreenToClient(hwnd,&p))return false;
   const auto w=rc.right-rc.left,h=rc.bottom-rc.top;
   if(w<=0 || h<=0)return false;
-  display::FitResult fit{};
-  // Exact 16:9 output is unambiguous. Non-16:9 compatibility FIT
-  // mirrors the existing presenter. Unknown direct-output mapping stays off.
   const auto presented=g_presented_native_extent.load(std::memory_order_acquire);
-  if(presented && uint64_t(w)==(presented>>48) &&
-     uint64_t(h)==((presented>>32)&0xffffu)) {
-    // The world fills the physical output, but OriginalAspectHud uses
-    // FitOriginalPicture in the native backend. Invert THAT mapping for
-    // original menu hit testing, including the centered 16:9 HUD at 16:10.
-    fit=display::FitOriginalPicture(uint32_t(w),uint32_t(h),
-        uint32_t((presented>>16)&0xffffu),uint32_t(presented&0xffffu));
-  } else if(int64_t(w)*9==int64_t(h)*16) {
+  if(presented) {
+    const auto hit=display::MapPresentedNativeMenuPoint(
+        presented,{uint32_t(w),uint32_t(h)},p.x,p.y);
+    if(!hit)return false;
+    x=(*hit)[0];y=(*hit)[1];return true;
+  }
+#if defined(HULK_EOR_ONLY)
+  // Native EoR has no compatibility presenter. Never query retired
+  // renderer flags or infer a hit target before the first real Present.
+  return false;
+#else
+  display::FitResult fit{};
+  if(int64_t(w)*9==int64_t(h)*16) {
     fit.width=uint32_t(w);fit.height=uint32_t(h);fit.valid=true;
   } else if(rex::cvar::Query<bool>("native_x_renderer") &&
             !rex::cvar::Query<bool>("native_x_renderer_fill_screen") &&
@@ -300,6 +302,7 @@ bool GameWindowNativeMenuPointer(float& x,float& y) {
   x=float(double(p.x)-fit.x)/float(fit.width);
   y=float(double(p.y)-fit.y)/float(fit.height);
   return true;
+#endif
 }
 bool GameWindowRequestClose() {
   const HWND hwnd=g_window.load(std::memory_order_acquire);

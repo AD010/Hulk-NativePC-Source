@@ -191,4 +191,18 @@ inline FitResult FitOriginalPicture(uint32_t output_w, uint32_t output_h,
   r.valid = r.width > 0 && r.height > 0;
   return r;
 }
+// Menu hit testing is tied to a successfully submitted native frame.
+// During a resize, before the first Present, or outside the original HUD
+// rectangle, no guessed coordinate may activate an original menu row.
+inline std::optional<std::array<float,2>> MapPresentedNativeMenuPoint(
+    uint64_t presented,HostSize client,int64_t x,int64_t y) noexcept {
+  if(!presented || client.width!=(presented>>48u) ||
+     client.height!=((presented>>32u)&0xffffu))return {};
+  const auto fit=FitOriginalPicture(client.width,client.height,
+      uint32_t((presented>>16u)&0xffffu),uint32_t(presented&0xffffu));
+  if(!fit.valid || x<int64_t(fit.x) || y<int64_t(fit.y) ||
+     x>=int64_t(fit.x)+fit.width || y>=int64_t(fit.y)+fit.height)return {};
+  return std::array<float,2>{
+      float(double(x-fit.x)/fit.width),float(double(y-fit.y)/fit.height)};
+}
 }  // namespace hulk::display

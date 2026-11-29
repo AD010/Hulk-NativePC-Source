@@ -37,6 +37,21 @@ template<class F> void MustThrow(F f) {
   assert(found);
 }
 int main() {
+  {
+    using hulk::display::MapPresentedNativeMenuPoint;
+    constexpr uint64_t presented=(uint64_t{2560}<<48u)|(uint64_t{1600}<<32u)|
+        (uint64_t{1280}<<16u)|720u;
+    const auto center=MapPresentedNativeMenuPoint(presented,{2560,1600},1280,800);
+    assert(center && (*center)[0]==0.5f && (*center)[1]==0.5f);
+    const auto origin=MapPresentedNativeMenuPoint(presented,{2560,1600},0,80);
+    assert(origin && (*origin)[0]==0.f && (*origin)[1]==0.f);
+    assert(!MapPresentedNativeMenuPoint(0,{2560,1600},1280,800));
+    assert(!MapPresentedNativeMenuPoint(presented,{2560,1440},1280,800));
+    assert(!MapPresentedNativeMenuPoint(presented,{2560,1600},1280,79));
+    assert(!MapPresentedNativeMenuPoint(presented,{2560,1600},1280,1520));
+    assert(!MapPresentedNativeMenuPoint(presented,{2560,1600},-1,800));
+    assert(!MapPresentedNativeMenuPoint(presented,{2560,1600},2560,800));
+  }
   // Multi-pass city-sized target count: distinct intermediate Resolve
   // resources must not be dropped at an arbitrary 16-image boundary.
   {
