@@ -714,6 +714,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read)",tick)
         self.assertIn("PaintFrontendExit(scratch,read)",tick)
 
+    def test_original_pc_settings_retries_only_authenticated_enter(self):
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
+        self.assertIn("OriginalPcOwnerStillOwned(candidate.owner,read)",retry)
+        self.assertIn("now>candidate.expires",retry)
+        self.assertIn("g_original_pc_page_view.Active()",retry)
+        self.assertIn("VerifySettingsEventAbi(read)",retry)
+        self.assertIn("g_original_pc_storage_menu.Enter(root,row->object,paint)",retry)
+        dispatch=bridge.split("void DispatchOriginalPcMenu(",1)[1].split("CaptureOriginalCameraMenuOption(",1)[0]
+        self.assertLess(dispatch.index("OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32)"),
+                        dispatch.index("g_pending_pc_settings={base,*owner,now+3000u,now+100u}"))
+        self.assertIn("event->event==ui::PcEvent::Back",dispatch)
+        self.assertIn("RetryOriginalPcSettingsEntry(ctx,base,read)",bridge)
+
     def test_existing_native_menu_does_not_require_unused_construction_abi(self):
         widget=(ROOT / "native_port/src/eor_original_widget_api.h").read_text()
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()

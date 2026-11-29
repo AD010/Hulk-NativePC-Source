@@ -425,6 +425,12 @@ struct PcMenuGuestScratch {
 };
 thread_local ui::OriginalPcStorageMenu g_original_pc_storage_menu;
 thread_local ui::OriginalPcNativePageView g_original_pc_page_view;
+struct PendingOriginalPcSettings {
+  uint8_t* base=nullptr;
+  ui::OriginalPcOwnerWitness owner{};
+  uint64_t expires=0,next=0;
+};
+thread_local PendingOriginalPcSettings g_pending_pc_settings;
 thread_local bool g_pc_menu_dispatching=false;
 thread_local ui::OriginalFrontendExitView g_frontend_exit_view;
 thread_local ui::FrontendExitState g_frontend_exit_state;
@@ -513,6 +519,36 @@ bool TryAttachOriginalFrontendTitle(PcMenuGuestScratch& scratch,uint32_t root,Re
   g_frontend_title_retry_until=g_frontend_title_retry_next=0;
   REXLOG_INFO("[HULK/FRONTEND-EXIT] independent EoR title widget attached root=0x{:08X} row=0x{:08X}",root,row->object);
   return true;
+}
+template<class Read>
+void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
+  auto& candidate=g_pending_pc_settings;
+  if(!candidate.base)return;
+  const auto now=GetTickCount64();
+  const auto root=candidate.owner.id.object;
+  const auto flags=ui::WidgetWord(root,16,read);
+  if(candidate.base!=base || now>candidate.expires ||
+     !ui::OriginalPcOwnerStillOwned(candidate.owner,read) ||
+     !flags || (*flags&0x20000000u) || g_original_pc_page_view.Active()) {
+    candidate={};return;
+  }
+  if(now<candidate.next)return;
+  candidate.next=now+100u;
+  PcDispatchScope scope;
+  PcMenuGuestScratch scratch(ctx,base);
+  if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return;
+  auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+  ui::OriginalWidgetApi api(read,invoke,true);
+  if(!api.Verified())return;
+  const auto row=api.Find(root,ui::WidgetSymbol("StorageOption"));
+  if(!row || row->definition!=ui::kMenuItemTemplate ||
+     scratch.Hidden(row->object,read)==std::optional<bool>{true})return;
+  if(g_original_pc_storage_menu.Owns(root,row->object)){candidate={};return;}
+  auto paint=[&](const ui::PcMenuVisual& frame){return scratch.Paint(api,row->object,frame.title);};
+  if(g_original_pc_storage_menu.Enter(root,row->object,paint)) {
+    candidate={};
+    REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] native PC settings entry recovered root=0x{:08X} row=0x{:08X}",root,row->object);
+  }
 }
 template<class Read>
 bool InstallOriginalFrontendExit(PPCContext& ctx,uint8_t* base,uint32_t root,Read& read,bool recovering) {
@@ -614,6 +650,10 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   const auto read=[&](uint32_t a,uint8_t* b,size_t n){
     return ReadGuest(base,a,reinterpret_cast<std::byte*>(b),n);
   };
+  if(g_pending_pc_settings.base) {
+    try {RetryOriginalPcSettingsEntry(ctx,base,read);}
+    catch(...) {g_pending_pc_settings={};}
+  }
   if(!g_frontend_exit_view.Owner() && g_pending_frontend_exit.base) {
     const auto now=GetTickCount64();
     auto& candidate=g_pending_frontend_exit;
@@ -825,6 +865,11 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
         event.reset();
     }
     if(event) {
+      // A new authenticated settings event supersedes a queued retry.
+      // In particular, do not repaint a page after its original Back.
+      if(event->event==ui::PcEvent::Enter || event->event==ui::PcEvent::Back ||
+         (g_pending_pc_settings.base && g_pending_pc_settings.owner.id.object!=event->root))
+        g_pending_pc_settings={};
       const auto apply=[&](bool entering)->bool {
         struct Scope {Scope(){g_pc_menu_dispatching=true;}~Scope(){g_pc_menu_dispatching=false;}} scope;
         PcMenuGuestScratch scratch(ctx,base);
@@ -862,6 +907,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
         if(entering) {
           if(!g_original_pc_storage_menu.Enter(event->root,row->object,paint))
             return reject("original text setter rejected PC entry");
+          g_pending_pc_settings={};
           REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] native PC settings entry installed root=0x{:08X} row=0x{:08X}",
                       event->root,row->object);
           return true;
@@ -916,9 +962,20 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           ~EnterScope(){g_pc_menu_dispatching=false;}
         };
         { EnterScope guard; (*original)(ctx,base); }
-        if(ui::OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32))
-          try{(void)apply(true);}catch(...){}
-        else
+        if(ui::OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32)) {
+          try {
+            if(!apply(true)) {
+              // StateEnter really succeeded, but the original widgets may
+              // be initialized on a later input tick. Retry the text entry
+              // only with the same authenticated owner; never fake a VM event.
+              const auto id=ui::ReadOriginalWidget(event->root,read);
+              if(id)if(const auto owner=ui::CaptureOriginalPcOwner(*id,read)) {
+                const auto now=GetTickCount64();
+                g_pending_pc_settings={base,*owner,now+3000u,now+100u};
+              }
+            }
+          }catch(...){g_pending_pc_settings={};}
+        } else
           REXLOG_WARN("[HULK/ORIGINAL-PC-MENU] original StateEnter did not succeed: direct={} result=0x{:08X}",
                       direct_method,ctx.r3.u32);
         return;
