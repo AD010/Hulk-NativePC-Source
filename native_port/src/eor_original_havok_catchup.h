@@ -128,4 +128,39 @@ std::optional<OuterClock> CaptureOuterClock(uint32_t owner,Read&& read) noexcept
   return OuterClock{owner,*world,sim->simulation,*scheduler,
        std::bit_cast<float>(*elapsed),dt,std::bit_cast<float>(*accum),sim->current_time};
 }
+// Native scheduler-side transaction: source addresses remain 32-bit
+// identities, never reinterpret them as host Havok C++ objects. The
+// transport supplies BE byte reads and an atomic guest-word comparison;
+// no PPCContext, XDK API, Win32 or SDK object layout is needed here.
+template<class Read,class CompareWord>
+void ApplyOriginalCatchup(OriginalCatchupDebt& debt,uintptr_t runtime,
+    bool enabled,uint32_t lr,uint32_t owner,double quotient,
+    Read&& read,CompareWord&& compare_word) noexcept {
+  if(lr!=kOriginalSchedulerFloorReturn)return;
+  if(!runtime || !enabled || CanSkipOriginalCatchup(quotient,debt.ticks)) {
+    debt={};return;
+  }
+  try {
+    const auto clock=CaptureOuterClock(owner,read);
+    if(!clock || !MatchesOriginalSchedulerFloorInput(lr,quotient,
+                                                     clock->elapsed,clock->step)) {
+      debt={};return;
+    }
+    const auto plan=PlanOriginalCatchup(clock->elapsed,clock->step,
+        clock->accumulator,debt.TicksFor(runtime,*clock));
+    if(!plan) {debt={};return;}
+    if(plan->extra) {
+      // USA 82611848 scheduler owner+24 is a single BE float word.
+      // Never write any pointer, vtable, job or simulation field.
+      const uint64_t address=uint64_t(clock->owner)+24u;
+      if(address>UINT32_MAX-3u || (address&3u) ||
+         !compare_word(static_cast<uint32_t>(address),
+             std::bit_cast<uint32_t>(clock->accumulator),
+             std::bit_cast<uint32_t>(plan->accumulator))) {
+        debt={};return;
+      }
+    }
+    debt.Commit(runtime,*clock,plan->debt);
+  } catch (...) {debt={};}
+}
 } // namespace hulk::eor::havok
