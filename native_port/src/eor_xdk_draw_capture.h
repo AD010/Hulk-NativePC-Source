@@ -735,6 +735,24 @@ inline bool ValidOriginalShaderPassSamplerStateAtDraw(
   // but false presence is not promoted to a GPU texture proof.
   return true;
 }
+// State-table writes are not shader reads. Require independent live
+// evidence for precisely the authenticated sampled subset, even when an
+// auxiliary state-only slot is unbound. Do not manufacture an aggregate
+// texture-presence flag or accept a sampled slot missing from the table.
+inline bool HasOriginalLiveSampledPixelSlots(const RawDraw& call,uint16_t sampled) noexcept {
+  if(!call.original_engine_shader_method || !call.observed_vs_matrices ||
+     !ValidOriginalShaderPassStageBinding(call) ||
+     !ValidOriginalShaderPassSamplerStateAtDraw(call))return false;
+  const auto& method=*call.original_engine_shader_method;
+  if(!method.original_pass_vs_ps_xdk_binding_verified ||
+     !method.original_pass_sampler_slots_verified ||
+     (sampled&~method.original_pass_sampler_slot_mask))return false;
+  for(uint32_t slot=0;slot<16u;++slot)
+    if((sampled&(uint16_t(1u)<<slot)) &&
+       !call.observed_vs_matrices->original_texture_guest_objects[slot])
+      return false;
+  return true;
+}
 // The original geometry wrapper source code is fingerprinted separately
 // by the live bridge. This routine independently checks the current
 // callee-saved register owners and hardware device bindings. The actual
