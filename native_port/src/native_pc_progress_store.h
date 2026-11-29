@@ -115,7 +115,11 @@ inline NativeRestoreResult RestoreMissingOriginalProgress(
     std::error_code ec;
     const auto existing=fs::symlink_status(target,ec);
     if(ec && ec!=std::errc::no_such_file_or_directory)return NativeRestoreResult::IoFailure;
-    if(fs::exists(existing))return NativeRestoreResult::Existing;
+    // A directory or symbolic link occupying the payload name is not an
+    // existing game save. Never follow or overwrite it during recovery.
+    if(fs::exists(existing))
+      return fs::is_regular_file(existing)?NativeRestoreResult::Existing:
+          NativeRestoreResult::IoFailure;
     ec.clear();
     if(!fs::is_regular_file(fs::symlink_status(mirror,ec))||ec)
       return NativeRestoreResult::IoFailure;
