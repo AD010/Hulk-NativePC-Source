@@ -36,6 +36,21 @@ int main(){
   constexpr char bad[]="bad";
   assert(CommitMetadata(wrong_marker/"migration-v1.done",bad,sizeof(bad)-1,false));
   assert(MigrateLegacyProgressOnce(wrong_marker,{base,{}})==MigrationResult::IoFailure);
+  // A metadata-only legacy slot is not an empty/new-game profile.
+  auto incomplete_base=tmp/"incomplete-old";
+  auto incomplete_title=incomplete_base/"0000000000000001"/"534507F1";
+  auto orphan=incomplete_title/"Headers"/"00000001"/"HULK.SAV.header";
+  assert(CommitMetadata(orphan,"header",6,false));
+  auto incomplete=tmp/"incomplete-native";
+  assert(MigrateLegacyProgressOnce(incomplete,{incomplete_base,{}})==MigrationResult::IoFailure);
+  assert(!fs::exists(incomplete/"migration-v1.done"));
+  assert(!fs::exists(incomplete/"HULK.SAV"));
+  // A subsequent retry must migrate the now-available original data.
+  auto late=incomplete_title/"00000001"/"HULK.SAV"/"HULK.SAV";
+  assert(CommitMetadata(late,data.data(),data.size(),false));
+  assert(MigrateLegacyProgressOnce(incomplete,{incomplete_base,{}})==MigrationResult::Copied);
+  assert(migration_detail::Read(incomplete/"HULK.SAV"/"HULK.SAV",1024)==data);
+  assert(migration_detail::Read(late,1024)==data);
   auto empty=tmp/"empty";
   assert(MigrateLegacyProgressOnce(empty,{tmp/"missing",{}})==MigrationResult::NewGame);
   assert(MigrateLegacyProgressOnce(empty,{base,{}})==MigrationResult::AlreadyInitialized);
