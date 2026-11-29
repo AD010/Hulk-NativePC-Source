@@ -146,8 +146,9 @@ void ApplyOriginalCatchup(OriginalCatchupDebt& debt,uintptr_t runtime,
                                                      clock->elapsed,clock->step)) {
       debt={};return;
     }
+    const auto carried=debt.TicksFor(runtime,*clock);
     const auto plan=PlanOriginalCatchup(clock->elapsed,clock->step,
-        clock->accumulator,debt.TicksFor(runtime,*clock));
+        clock->accumulator,carried);
     if(!plan) {debt={};return;}
     if(plan->extra) {
       // USA 82611848 scheduler owner+24 is a single BE float word.
@@ -157,7 +158,11 @@ void ApplyOriginalCatchup(OriginalCatchupDebt& debt,uintptr_t runtime,
          !compare_word(static_cast<uint32_t>(address),
              std::bit_cast<uint32_t>(clock->accumulator),
              std::bit_cast<uint32_t>(plan->accumulator))) {
-        debt={};return;
+        // No atomic write was committed. Do not consume existing verified
+        // debt or count this frame's hypothetical new work. Keep the old
+        // clock identity/time so a reset or discontinuity still expires it.
+        if(!carried)debt={};
+        return;
       }
     }
     debt.Commit(runtime,*clock,plan->debt);
