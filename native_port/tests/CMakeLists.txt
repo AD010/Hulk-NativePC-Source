@@ -27,6 +27,9 @@ endif()
 
 add_executable(hulk_direct_camera_test direct_camera_test.cpp ../src/launcher/native_camera_direct.cpp)
 target_compile_features(hulk_direct_camera_test PRIVATE cxx_std_23)
+# The shared source-address mapping header lives in src, not launcher.
+# Use the same include root as the production native core target.
+target_include_directories(hulk_direct_camera_test PRIVATE ../src)
 add_test(NAME direct_camera COMMAND hulk_direct_camera_test)
 
 # Native PC save-path policy only; actual Xbox->PC serializer is a separate gate.
