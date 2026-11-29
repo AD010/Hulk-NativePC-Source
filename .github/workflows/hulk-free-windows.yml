@@ -688,6 +688,7 @@ jobs:
           $spvSamplerTest = Join-Path $env:RUNNER_TEMP 'hulk-original-spirv-texture-bindings-test.exe'
           $spvSamplerArgs = @('/nologo','/std:c++20','/EHsc','/W4','/WX','/utf-8',
                               "/Fe:$spvSamplerTest",
+                              'native_port/src/eor_spirv_bank.cpp',
                               'native_port/src/eor_spirv_texture_bindings.cpp',
                               'ci/eor_spirv_texture_bindings_test.cpp')
           & cl.exe @spvSamplerArgs
