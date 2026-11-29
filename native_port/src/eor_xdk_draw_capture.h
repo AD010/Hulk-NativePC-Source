@@ -893,11 +893,33 @@ inline bool HasRequiredReplayIndexPayload(const RawDraw& draw) noexcept {
   return uint64_t(indexed->first_index)+indexed->index_count<=
       binding.bytes/binding.element_bytes;
 }
+// A buffered Draw needs at least one live stream captured from its actual
+// declaration. Do not require all declared slots: some are not sampled by
+// the bound vertex shader. The producer still checks every required input.
+inline bool HasRequiredReplayVertexPayload(const RawDraw& draw) noexcept {
+  if(!draw.captured_vertex_bindings || !draw.vertex_declaration ||
+     !draw.observed_vs_matrices)return false;
+  const auto& declaration=*draw.vertex_declaration;
+  const auto& state=*draw.observed_vs_matrices;
+  if(!declaration.object ||
+     declaration.object!=state.original_vertex_declaration_guest_object)
+    return false;
+  for(size_t slot=0;slot<draw.source_vertex_streams.size();++slot) {
+    if(!(declaration.streams&(1u<<slot)))continue;
+    const auto& binding=draw.vertex_bindings[slot];
+    const auto* payload=draw.source_vertex_streams[slot].get();
+    if(!payload && !slot)payload=draw.source_vb0.get();
+    if(binding && payload && binding->Matches(*payload) &&
+       binding->object==state.original_vertex_buffer_guest_objects[slot])
+      return true;
+  }
+  return false;
+}
 inline bool HasRequiredReplaySnapshot(const RawDraw& draw) noexcept {
   if(!HasOriginalDrawProgram(draw) || !HasRequiredReplayRegisters(draw))return false;
   if(draw.kind==Kind::EndVertices)return bool(DecodeOriginalFontVertices(draw));
   if(draw.kind!=Kind::DrawVertices && draw.kind!=Kind::DrawIndexedVertices)return false;
-  if(!draw.captured_vertex_bindings || !draw.vertex_declaration)return false;
+  if(!HasRequiredReplayVertexPayload(draw))return false;
   if(draw.kind==Kind::DrawIndexedVertices &&
      !HasRequiredReplayIndexPayload(draw))return false;
   return true;
