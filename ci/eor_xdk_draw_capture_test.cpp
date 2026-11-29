@@ -68,6 +68,25 @@ void CheckReplayIndexPayloadBounds() {
   draw.source_ib=data;
   draw.index_binding=UsaIndexBufferBinding{
       data->guest_object,data->guest_address,data->guest_size,2u,1u};
+  assert(!HasRequiredReplayIndexPayload(draw));
+  draw.observed_vs_matrices.emplace();
+  draw.observed_vs_matrices->original_guest_device=draw.gpr[0];
+  draw.observed_vs_matrices->original_index_buffer_guest_object=data->guest_object;
+  assert(HasRequiredReplayIndexPayload(draw));
+  draw.observed_vs_matrices->original_index_buffer_guest_object+=4u;
+  assert(!HasRequiredReplayIndexPayload(draw));
+  draw.observed_vs_matrices->original_index_buffer_guest_object=data->guest_object;
+  // A naturally aligned 16-bit allocation beginning at DWORD+2 cannot
+  // supply its first physical lane when DMA swaps halfwords.
+  data->guest_address+=2u;
+  draw.index_binding->address=data->guest_address;
+  draw.index_binding->endian=3u;
+  draw.gpr[3]=0u;
+  assert(!HasRequiredReplayIndexPayload(draw));
+  data->guest_address-=2u;
+  draw.index_binding->address=data->guest_address;
+  draw.index_binding->endian=1u;
+  draw.gpr[3]=2u;
   assert(HasRequiredReplayIndexPayload(draw));
   draw.gpr[3]=3u;
   assert(HasRequiredReplayIndexPayload(draw)); // exact end

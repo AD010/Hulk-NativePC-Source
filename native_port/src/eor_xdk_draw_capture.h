@@ -906,11 +906,20 @@ inline bool HasRequiredReplayRegisters(const RawDraw& draw) noexcept {
 // This does not replace per-index DMA decoding or effective vertex checks.
 inline bool HasRequiredReplayIndexPayload(const RawDraw& draw) noexcept {
   const auto indexed=DecodeOriginalIndexedXdkCall(draw);
-  if(!indexed || !draw.index_binding || !draw.source_ib ||
+  if(!indexed || !draw.observed_vs_matrices || !draw.index_binding || !draw.source_ib ||
      !draw.index_binding->Matches(*draw.source_ib))return false;
   const auto& binding=*draw.index_binding;
-  return uint64_t(indexed->first_index)+indexed->index_count<=
-      binding.bytes/binding.element_bytes;
+  const auto& live=*draw.observed_vs_matrices;
+  if(live.original_guest_device!=indexed->guest_device ||
+     live.original_index_buffer_guest_object!=binding.object)return false;
+  const uint64_t end=uint64_t(indexed->first_index)+indexed->index_count;
+  if(!indexed->index_count || end>binding.bytes/binding.element_bytes)return false;
+  // A 16-bit DMA lane exchange can address outside an allocation even
+  // when its logical first/last indices are in range. Check the actual
+  // edge elements before accepting the source snapshot. Interior lanes
+  // remain bounded by the complete intervening DWORDs.
+  return binding.Read(draw.source_ib->bytes,indexed->first_index).has_value() &&
+         binding.Read(draw.source_ib->bytes,static_cast<uint32_t>(end-1u)).has_value();
 }
 // A buffered Draw needs at least one live stream captured from its actual
 // declaration. Do not require all declared slots: some are not sampled by
