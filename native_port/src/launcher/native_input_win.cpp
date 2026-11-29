@@ -205,6 +205,16 @@ bool NativeInputEnabled() {
   return false;
 #endif
 }
+// When the owner explicitly selects forced native keyboard/mouse, slot
+// zero is a PC action source, not a physical or SDK virtual controller.
+// The original Xam wrapper is only needed when controller input can win.
+bool NativeInputOwnsSlotZero() {
+#ifdef _WIN32
+  return NativeInputEnabled() && REXCVAR_GET(hulk_native_mnk_force);
+#else
+  return false;
+#endif
+}
 void NativeInputAttachWindow(void* window) {
 #if defined(_WIN32)
   HWND hwnd = static_cast<HWND>(window);
