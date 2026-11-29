@@ -3,13 +3,35 @@
 import argparse
 import shutil
 import tempfile
+import tomllib
 import zipfile
 from pathlib import Path
 
 from audit_hulk_runtime_imports import audit_directory
 
 CORE = {"incredible_hulk.exe", "incredible_hulk.toml", "rexruntime.dll", "rexgpu-xenos.dll"}
-OPTIONAL = {"amd_fidelityfx_vk.dll", "nvngx_dlss.dll"}
+# Native EoR has no compatibility renderer or old upscaler runtime.
+OPTIONAL = set()
+RETIRED_KEYS = {"render_target_path_vulkan", "resolution_scale",
+                "draw_resolution_scale_x", "draw_resolution_scale_y",
+                "video_mode_width", "video_mode_height", "present_letterbox",
+                "present_effect", "anisotropic_override"}
+RETIRED_PREFIXES = ("native_x_renderer", "bind_native_x_renderer_", "hulk_native_x_")
+
+
+def verify_native_config(raw: bytes):
+    config = tomllib.loads(raw.decode("utf-8-sig"))
+    bad = sorted(key for key in config
+                 if key in RETIRED_KEYS or key.startswith(RETIRED_PREFIXES))
+    if bad:
+        raise ValueError(f"Retired renderer settings in ZIP: {bad}")
+    for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture"):
+        if config.get(key) is not True:
+            raise ValueError(f"Required independent EoR setting disabled: {key}")
+    if (config.get("window_width"), config.get("window_height")) != (0, 0):
+        raise ValueError("Release must default to physical desktop resolution")
+    if config.get("hulk_world_anisotropy") not in (-1, 1, 2, 4, 8, 16):
+        raise ValueError("Native world sampler preference invalid")
 
 
 def verify(path: Path):
@@ -26,6 +48,9 @@ def verify(path: Path):
             raise ValueError(f"Missing: {sorted(missing)}; unexpected: {sorted(extra)}")
         if any(info.file_size == 0 for info in entries):
             raise ValueError("Release contains empty files")
+        if z.getinfo("incredible_hulk.toml").file_size > 2 * 1024 * 1024:
+            raise ValueError("Release configuration exceeds size bound")
+        verify_native_config(z.read("incredible_hulk.toml"))
     return names
 
 

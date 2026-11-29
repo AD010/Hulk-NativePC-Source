@@ -611,7 +611,7 @@ try {
       '-DREXGLUE_USE_D3D12=OFF', '-DSDL_RENDER=ON',
       '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
   } else {
-    $cmakeArgs += @("-DCMAKE_PREFIX_PATH=$SdkInstall", '-DHULK_WITH_NATIVE_X=OFF')
+    $cmakeArgs += @("-DCMAKE_PREFIX_PATH=$SdkInstall", '-DHULK_WITH_NATIVE_X=OFF', '-DHULK_EOR_ONLY=OFF')
   }
   Invoke-Checked 'cmake' $cmakeArgs $Source
   Invoke-Checked 'python' @($CpuAudit, (Join-Path $BuildDir 'compile_commands.json'), $Source) $Source
@@ -619,11 +619,12 @@ try {
   # the final Ninja Release flags, generated PPC headers and SDK includes.
   # Successful objects are reused by the full build; no second build tree
   # or dummy Diligent headers. Never start the full PPC compile if one fails.
-  $nativeSources = @('main.cpp', 'pc_menu.cpp', 'launcher/game_window.cpp',
+  $nativeSources = @('main.cpp', 'launcher/game_window.cpp',
     'launcher/native_input_map.cpp', 'launcher/native_camera_direct.cpp',
     'launcher/native_input_win.cpp', 'launcher/input_hook.cpp',
     'eor_native_audio_xaudio2.cpp', 'native_pc_save_format.cpp',
     'eor_native_frame.cpp', 'eor_aot_draw_bridge.cpp', 'eor_xdk_draw_capture.cpp')
+  if (-not $NativeXLink) { $nativeSources += 'pc_menu.cpp' }
   if ($NativeXLink) {
     $nativeSources += @('eor_xdk_hook_bridge.cpp', 'eor_diligent_aot_backend.cpp',
       'eor_diligent_original_pipeline.cpp', 'eor_diligent_spirv_shaders.cpp',

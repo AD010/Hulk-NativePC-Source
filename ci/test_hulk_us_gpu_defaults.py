@@ -29,6 +29,8 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIs(config["hulk_eor_vulkan_replay"], True)
         self.assertIs(config["hulk_eor_exclusive_vulkan"], True)
         self.assertIs(config["hulk_eor_xdk_capture"], True)
+        self.assertEqual(config["hulk_world_anisotropy"], 16)
+        self.assertIn("RemoveRetiredDisplayOptions", (ROOT / "native_port/src/incredible_hulk_app.h").read_text())
         for key in config:
             self.assertFalse(key.startswith(("native_x_renderer", "bind_native_x_renderer_", "hulk_native_x_", "draw_resolution_scale_", "video_mode_")), key)
             self.assertNotIn(key, {"render_target_path_vulkan", "resolution_scale",

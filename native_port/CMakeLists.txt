@@ -40,7 +40,6 @@ set(INCREDIBLEHULK_SOURCES
     src/crash_report.cpp
     src/native_gpu_autodiag.cpp
     src/assets_locator.cpp
-    src/pc_menu.cpp
     # Existing game-side input/window hooks; no separate launcher is built.
     src/launcher/input_hook.cpp
     src/launcher/native_input_win.cpp
@@ -308,6 +307,9 @@ option(HULK_WITH_NATIVE_X "Compile original EoR XDK bridge and Vulkan host" ON)
 option(HULK_EOR_ONLY "Link Windows game only to independent EoR Vulkan, not the compatibility renderer" ${WIN32})
 if(HULK_EOR_ONLY AND NOT WIN32)
     message(FATAL_ERROR "Independent production EoR host currently requires Windows")
+endif()
+if(NOT HULK_EOR_ONLY)
+    target_sources(incredible_hulk PRIVATE src/pc_menu.cpp)
 endif()
 # Never include the expensive per-XDK-hook PPC ABI profiler in a Release
 # package unless a developer opts into this separate, nondefault build mode.

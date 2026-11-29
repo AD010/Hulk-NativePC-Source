@@ -150,7 +150,8 @@ bool IsRetiredDisplayAssignment(std::string_view line) {
       key=="render_target_path_vulkan" || key=="resolution_scale" ||
       key=="draw_resolution_scale_x" || key=="draw_resolution_scale_y" ||
       key=="video_mode_width" || key=="video_mode_height" ||
-      key=="present_letterbox" || key=="present_effect";
+      key=="present_letterbox" || key=="present_effect" ||
+      key=="anisotropic_override";
 }
 using Setting = std::pair<std::string_view, std::string_view>;
 std::mutex g_live_path_mutex;

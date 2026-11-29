@@ -939,6 +939,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Hand-written game source or configuration changed during build' }
           New-Item -ItemType Directory -Path artifacts -Force | Out-Null
           Compress-Archive -Path native_port/out/HULK_NATIVE_PC_TEST/* -DestinationPath artifacts/Hulk-NativePC-Vulkan.zip -Force
+          python ci/test_verify_hulk_release.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native-only release package regression failed' }
           python ci/verify_hulk_release.py artifacts/Hulk-NativePC-Vulkan.zip
           if ($LASTEXITCODE -ne 0) { throw 'ZIP verification failed' }
       - name: Deliver game ZIP to PRIVATE GitHub release, not public artifact

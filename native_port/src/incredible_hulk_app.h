@@ -525,7 +525,9 @@ class IncredibleHulkApp : public rex::ReXApp {
     eor_virtual_ids_.reset();
     eor_effects_.reset();
     eor_aot_.reset();
+#if !defined(HULK_EOR_ONLY)
     pc_menu_.reset();
+#endif
   }
   // std::unique_ptr<rex::ui::ImGuiDialog> CreateAchievementsOverlay() override;
   // std::unique_ptr<rex::ui::AchievementNotificationDialog>
@@ -545,5 +547,7 @@ class IncredibleHulkApp : public rex::ReXApp {
   std::filesystem::path native_pc_config_;
   std::filesystem::path eor_original_game_root_;
   std::filesystem::path eor_source_pack_root_;
+#if !defined(HULK_EOR_ONLY)
   std::unique_ptr<rex::ui::ImGuiDialog> pc_menu_;
+#endif
 };

@@ -125,9 +125,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   // Log delivery without swallowing the SDK's own F11 bind.
   if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && wp == VK_F11 &&
       !(lp & (1L << 30))) {
+#if defined(HULK_EOR_ONLY)
+    REXLOG_INFO("[HULK/EOR-WIN32] F11 pressed; independent renderer, no compatibility observer");
+#else
     REXLOG_INFO("[HULK/PCMENU] F11 pressed NativeX={} verify_only={}",
                 rex::cvar::Query<bool>("native_x_renderer"),
                 rex::cvar::Query<bool>("hulk_native_x_verify_only"));
+#endif
   }
   if (msg == WM_INPUT && NativeInputCapturing() && !NativeInputMenuPointerActive() &&
       GetForegroundWindow() == hwnd) {
