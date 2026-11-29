@@ -26,6 +26,16 @@ int main(){
       }
     }
   }
+  // Even a corrupted host budget cannot turn the carry admission into
+  // billions of attempts on the game update thread.
+  constexpr auto huge=std::numeric_limits<uint32_t>::max();
+  const auto bounded=AdmitOriginalCatchup(near,near,step,0,0,
+      kMaxVerifiedFractionalCarries,huge);
+  const auto oversized=AdmitOriginalCatchup(near,near,step,0,0,huge,huge);
+  Check(bounded&&oversized&&bounded->extra==oversized->extra&&
+        bounded->accumulator==oversized->accumulator);
+  Check(OriginalFractionalCarries(oversized->accumulator,near,step,0)
+        ==*baseline+oversized->extra);
   Check(!OriginalFractionalCarries(0.f,step,0.f,1));
   Check(!OriginalFractionalCarries(std::numeric_limits<float>::infinity(),step,step,1));
 }
