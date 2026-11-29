@@ -4,6 +4,20 @@
 #include <limits>
 struct V { float x,y,z,rhw,u,v; };
 int main() {
+    const std::uint16_t i16[]={0,2,1,3};
+    const std::uint32_t i32[]={0,2,1,0xffffffffu};
+    assert(hulkpc::HudIndicesInRange(i16,3,2,3));
+    assert(!hulkpc::HudIndicesInRange(i16,4,2,3));
+    assert(hulkpc::HudIndicesInRange(i32,3,4,3));
+    assert(!hulkpc::HudIndicesInRange(i32,4,4,3));
+    assert(!hulkpc::HudIndicesInRange(i16,49153,2,3));
+    assert(!hulkpc::HudIndicesInRange(i16,3,1,3));
+    assert(!hulkpc::HudIndicesInRange(nullptr,3,2,3));
+    assert(!hulkpc::HudIndicesInRange(i16,3,2,0));
+    unsigned char unaligned[sizeof(i32)+1]{};
+    std::memcpy(unaligned+1,i32,sizeof(i32));
+    assert(hulkpc::HudIndicesInRange(unaligned+1,3,4,3));
+    assert(!hulkpc::HudIndicesInRange(unaligned+1,4,4,3));
     V a[]={{-.5f,20,.5f,1,0,0},{100,20,.5f,1,1,0}};
     assert(hulkpc::CenterHudVertices(a,2,sizeof(V),2560,1600));
     assert(std::abs(a[0].x-212.83333f)<.001f);

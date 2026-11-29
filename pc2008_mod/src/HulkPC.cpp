@@ -925,10 +925,13 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE
   if(!realDrawIndexedUP)return D3DERR_INVALIDCALL;
   std::vector<unsigned char> copy;
   // Restrict the pointer interpretation to the unambiguous zero-based case.
-  if(minVertex==0 && primitives && primitives<=16384 && indices &&
-     (format==D3DFMT_INDEX16 || format==D3DFMT_INDEX32) &&
+  if(centerFixedFunctionHud && minVertex==0 && primitives && primitives<=16384 &&
+     indices && (format==D3DFMT_INDEX16 || format==D3DFMT_INDEX32) &&
      (type==D3DPT_TRIANGLELIST || type==D3DPT_TRIANGLESTRIP || type==D3DPT_TRIANGLEFAN) &&
-     PrepareHudVertices(dev,vertices,vertexCount,stride,copy)) {
+     PrepareHudVertices(dev,vertices,vertexCount,stride,copy) &&
+     hulkpc::HudIndicesInRange(indices,
+         type==D3DPT_TRIANGLELIST ? primitives*3u : primitives+2u,
+         format==D3DFMT_INDEX16 ? 2u : 4u,vertexCount)) {
     const HRESULT hr=realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,
                                         indices,format,copy.data(),stride);
     if(SUCCEEDED(hr))LogHudMapping();

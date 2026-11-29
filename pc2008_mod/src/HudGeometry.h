@@ -2,8 +2,29 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <cstdint>
 
 namespace hulkpc {
+// Bound index scanning to the same budget as the copied HUD vertices.
+// memcpy handles unaligned UP index buffers without undefined behavior.
+inline bool HudIndicesInRange(const void* indices, std::size_t count,
+                             unsigned indexBytes, unsigned vertices) noexcept {
+  if (!indices || !count || count > 49152 || !vertices || vertices > 16384 ||
+      (indexBytes != 2 && indexBytes != 4)) return false;
+  const auto* p = static_cast<const unsigned char*>(indices);
+  for (std::size_t i = 0; i < count; ++i) {
+    std::uint32_t value;
+    if (indexBytes == 2) {
+      std::uint16_t small;
+      std::memcpy(&small, p + i * 2, 2);
+      value = small;
+    } else {
+      std::memcpy(&value, p + i * 4, 4);
+    }
+    if (value >= vertices) return false;
+  }
+  return true;
+}
 // Pre-transformed XYZRHW vertices use pixel coordinates (including -0.5).
 // Center the original 4:3 canvas without scaling text, icons or UVs.
 // Reject geometry outside the source canvas instead of moving a full-width
