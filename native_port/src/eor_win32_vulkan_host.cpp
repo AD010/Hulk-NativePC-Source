@@ -116,7 +116,12 @@ bool EorWin32VulkanHost::ResizeToClient() noexcept {
       state_->device->IdleGPU();
       state_->swapchain->Resize(w,h);
     }
-    return true;
+    // A driver can defer a resize while the surface is being recreated.
+    // Do not let the caller build a whole original target graph and PSOs
+    // for a stale swapchain extent, only to reject it later at Present.
+    const auto& actual=state_->swapchain->GetDesc();
+    return actual.Width==w && actual.Height==h &&
+           state_->swapchain->GetCurrentBackBufferRTV()!=nullptr;
   } catch (...) {return false;}
 }
 bool EorWin32VulkanHost::Present(bool vsync) noexcept {
