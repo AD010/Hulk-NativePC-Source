@@ -2,6 +2,7 @@
 # Usage: BUILD_WINDOWS.cmd -GameRoot "E:\Games\IncredibleHulk\games\incredible_hulk\game"
 param(
   [string]$GameRoot = "",
+  [switch]$EorNative,
   [switch]$NativeXLink,
   [switch]$LegacyRendererQA,
   [switch]$Pm4Probe,
@@ -12,6 +13,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Backward-compatible spelling for existing local commands. The game target
+# is EoR-only regardless of which spelling invoked this build.
+$NativeXLink = $NativeXLink -or $EorNative
 $Source = $PSScriptRoot
 $BuildLog = Join-Path $Source 'HULK_BUILD_LOG.txt'
 try { Start-Transcript -Path $BuildLog -Force | Out-Null } catch { Write-Warning 'Could not start build transcript' }

@@ -14,6 +14,16 @@ def git(root, *args, **kwargs):
     return subprocess.run(["git", "-C", str(root), *args], check=True,
                           text=True, capture_output=True, **kwargs).stdout.strip()
 
+def diff_digest(root):
+    # Binary output is stable across Windows console encodings. Verify the
+    # exact cumulative tracked diff; individual reverse checks can conflict
+    # when a later patch edits the same Vulkan source hunk.
+    raw = subprocess.run(["git", "-C", str(root), "diff", "HEAD", "--binary",
+                          "--no-ext-diff", "--ignore-submodules=all"],
+                         check=True, capture_output=True).stdout
+    return hashlib.sha256(raw).hexdigest()
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: prepare_diligent_vulkan.py DILIGENT_ROOT")
@@ -30,18 +40,25 @@ def main():
     stamp = Path(git(root, "rev-parse", "--absolute-git-dir")) / "hulk-vulkan-patches.stamp"
     status = git(root, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")
     if status:
-        if stamp.is_file() and stamp.read_text().strip() == series.hexdigest():
-            # Verify every expected hunk remains present, not only the stamp.
-            for patch in patches:
-                git(root, "apply", "--reverse", "--check", str(patch))
+        expected = series.hexdigest() + "\n" + diff_digest(root)
+        if stamp.is_file() and stamp.read_text().strip() == expected:
             print("Hulk standalone Vulkan patches already installed")
             return
         raise SystemExit("DiligentCore contains unreviewed tracked changes")
     # Apply in order: subsequent patches may require the preceding hunks.
-    for patch in patches:
-        git(root, "apply", "--check", str(patch))
-        git(root, "apply", str(patch))
-    stamp.write_text(series.hexdigest() + "\n")
+    # The checkout was pristine above. On any failure, reverse only the
+    # patches this invocation successfully applied, preserving user files.
+    applied = []
+    try:
+        for patch in patches:
+            git(root, "apply", "--check", str(patch))
+            git(root, "apply", str(patch))
+            applied.append(patch)
+        stamp.write_text(series.hexdigest() + "\n" + diff_digest(root) + "\n")
+    except Exception:
+        for patch in reversed(applied):
+            git(root, "apply", "--reverse", str(patch))
+        raise
     print("Hulk standalone Vulkan patches installed")
 
 if __name__ == "__main__":

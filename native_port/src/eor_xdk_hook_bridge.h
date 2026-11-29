@@ -9,8 +9,12 @@
 #include "eor_native_font_geometry.h"
 #include "eor_original_shader_samplers.h"
 #include "eor_original_virtual_shader_identity.h"
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 #include <rex/ppc/context.h>
 #if defined(HULK_EOR_ONLY)
 namespace native_x_renderer { class Device; } // legacy catalogue pointer declarations only

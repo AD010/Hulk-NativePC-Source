@@ -738,6 +738,12 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("https://github.com/DiligentGraphics/DiligentCore.git",build)
         self.assertIn("if ($LegacyRendererQA)",build)
         self.assertIn('074060cfd1db73064d7a18cf40df86af6531520c',build)
+        workflow=(ROOT / ".github/workflows/hulk-free-windows.yml").read_text()
+        self.assertIn("-EorNative *> $log",workflow)
+        self.assertIn("if ($env:HULK_LEGACY_RENDERER_QA -eq '1')",workflow)
+        prepare=(ROOT / "native_port/tools/prepare_diligent_vulkan.py").read_text()
+        self.assertIn("diff_digest(root)",prepare)
+        self.assertIn("reversed(applied)",prepare)
 
     def test_original_pc_settings_retries_only_authenticated_enter(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()

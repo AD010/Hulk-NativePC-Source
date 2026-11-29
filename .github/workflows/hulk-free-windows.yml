@@ -155,12 +155,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release compile or link failed' }
           ctest --test-dir $coreBuild -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release regression failed' }
-      - name: Verify NativeX D140 complete source adaptation and regression safety
+      - name: Verify original EoR and independent Windows source regressions
         shell: pwsh
         run: |
           $sourceFailures = [System.Collections.Generic.List[string]]::new()
-          python ci/test_native_x_patch_chain.py --d140
-          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_native_x_patch_chain.py --d140'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_native_x_patch_chain.py --d140' }
+          # The retired compatibility renderer is an opt-in QA audit only.
+          if ($env:HULK_LEGACY_RENDERER_QA -eq '1') {
+            python ci/test_native_x_patch_chain.py --d140
+            if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_native_x_patch_chain.py --d140'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_native_x_patch_chain.py --d140' }
+          }
           python ci/test_patch_sdk_hulk_fps_probe.py
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_sdk_hulk_fps_probe.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_sdk_hulk_fps_probe.py' }
           python ci/test_hulk_us_gpu_defaults.py
@@ -879,7 +882,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Guest PPC hook preflight failed' }
           python ci/patch_codegen_retry.py native_port/BUILD_WINDOWS.ps1
           if ($LASTEXITCODE -ne 0) { throw 'PPC codegen recovery patch failed' }
-      - name: Compile Vulkan NativeXRenderer Hulk under Windows (PRIVATE diagnostic logs)
+      - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -887,7 +890,7 @@ jobs:
           Write-Host 'Building Hulk on free Windows runner; compiler output kept off PUBLIC Actions logs.'
           # Do not echo compiler / PPC codegen messages into a public job log.
           $log = Join-Path $env:RUNNER_TEMP 'hulk-compiler-private.log'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot "$env:GITHUB_WORKSPACE/native_port/game" -NativeXLink *> $log
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot "$env:GITHUB_WORKSPACE/native_port/game" -EorNative *> $log
           $rc = $LASTEXITCODE
           New-Item -ItemType Directory -Force -Path native_port/out | Out-Null
           Copy-Item -LiteralPath $log -Destination native_port/out/hulk-compiler-private.log -Force
@@ -896,7 +899,7 @@ jobs:
             # bounded error C/LNK codes, whitelisted public script basenames
             # and unittest case names; never a generated PPC line or XEX.
             python ci/report_hulk_compiler_failure.py $log
-            throw "Windows NativeX build failed (exit $rc). Full diagnostics are delivered to the PRIVATE release, not public logs."
+            throw "Windows independent EoR build failed (exit $rc). Full diagnostics are delivered to the PRIVATE release, not public logs."
           }
           if (-not (Test-Path native_port/out/HULK_NATIVE_PC_TEST/incredible_hulk.exe)) { throw 'Compiled EXE absent; see private diagnostics.' }
       - name: Publish engine render call graph privately (addresses only)
