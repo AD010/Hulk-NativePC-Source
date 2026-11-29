@@ -845,14 +845,15 @@ inline bool HasUsaFontStage(const RawDraw& draw) noexcept {
 // Source-proven Font_Main samples BaseMap s0. The original material
 // state table can contain operations on other slots; their presence is
 // not evidence that the Font_Main bytecode samples additional images.
-// Preserve all existing full-material/descriptor validation at replay.
+// The aggregate live-texture flag covers ALL state-table slots, not just
+// sampled s0. Keep that flag unchanged for generic provenance validation.
+// Font admission independently checks the actual s0 object and exact pair.
 inline bool HasUsaFontStageAndSampler(const RawDraw& draw) noexcept {
   if(!HasUsaFontStage(draw))return false;
   const auto& parent=*draw.original_engine_shader_method;
   const auto& live=*draw.observed_vs_matrices;
   return parent.original_pass_sampler_slots_verified &&
       (parent.original_pass_sampler_slot_mask&1u) &&
-      parent.original_pass_live_texture_objects_present &&
       live.original_texture_guest_objects[0];
 }
 inline bool RecoverUsaFontAtlasOwner(RawDraw& draw,const OriginalTextureOwnerCache& owners,
@@ -870,19 +871,8 @@ inline bool RecoverUsaFontAtlasOwner(RawDraw& draw,const OriginalTextureOwnerCac
 // Called only after the current Draw's texture owner recovery has finished.
 inline std::optional<std::array<uint32_t,6>> CaptureUsaFontFetchAtDraw(
     const RawDraw& draw,ReadGuestBytes read,void* state) {
-  const auto& parent=draw.original_engine_shader_method;
-  const auto& live=draw.observed_vs_matrices;
-  if(!parent || !live || !draw.gpr[0] ||
-     live->original_guest_device!=draw.gpr[0] ||
-     !parent->original_shader_method_vtable_verified ||
-     parent->original_shader_method_guest!=0x8266A0C0u ||
-     parent->original_shader_vtable_guest!=0x8206ED6Cu ||
-     !parent->original_pass_vs_ps_xdk_binding_verified ||
-     !parent->original_pass_sampler_slots_verified ||
-     !(parent->original_pass_sampler_slot_mask&1u) ||
-     !parent->original_pass_live_texture_objects_present ||
-     !draw.original_pixel_texture_keys[0] ||
-     !live->original_texture_guest_objects[0])return {};
+  if(!HasUsaFontStageAndSampler(draw) ||
+     !draw.original_pixel_texture_keys[0])return {};
   return CaptureUsaFontFetch(draw.gpr[0],read,state);
 }
 std::optional<VerticesXdkCall> DecodeOriginalFontVertices(const RawDraw& call);
