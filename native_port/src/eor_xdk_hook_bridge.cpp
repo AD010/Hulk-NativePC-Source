@@ -2586,12 +2586,18 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
         // SetStreamSource retains old bindings. Only the current declaration
         // can consume them. Preserve legacy capture if the declaration is unreadable.
         const uint16_t streams=draw.vertex_declaration ? draw.vertex_declaration->streams : UINT16_MAX;
-        if(streams&1u)capture_stream(0);
-        draw.source_vb0=draw.source_vertex_streams[0];
         if(kind==Kind::DrawIndexedVertices)
           draw.source_ib=SourceIndexBuffer(state.original_index_buffer_guest_object,guest_base,draw.index_binding);
-        for(uint32_t slot=1;slot<draw.source_vertex_streams.size();++slot)
-          if((streams&(1u<<slot)) && state.original_vertex_buffer_guest_objects[slot])capture_stream(slot);
+        // The index interval is mandatory for every indexed replay path.
+        // A rejected interval cannot be rescued by copying vertex streams.
+        // Explicit diagnostics still retain their original capture behavior.
+        if(!replay || diagnostic_mesh || kind!=Kind::DrawIndexedVertices ||
+           HasRequiredReplayIndexPayload(draw)) {
+          if(streams&1u)capture_stream(0);
+          draw.source_vb0=draw.source_vertex_streams[0];
+          for(uint32_t slot=1;slot<draw.source_vertex_streams.size();++slot)
+            if((streams&(1u<<slot)) && state.original_vertex_buffer_guest_objects[slot])capture_stream(slot);
+        }
       }
     } catch (const std::bad_alloc&) {
       draw.source_vb0.reset();
