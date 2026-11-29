@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <system_error>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -44,23 +46,60 @@ inline std::filesystem::path RootUnderDocuments(
          "SavedGames";
 }
 
-inline std::filesystem::path WindowsRoot(uint32_t title, uint32_t type,
-                                         bool enabled) {
-  if (!enabled || title != kHulkTitle || type != kSavedGame) return {};
-#ifdef _WIN32
-  PWSTR documents = nullptr;
-  const HRESULT hr = SHGetKnownFolderPath(
-      FOLDERID_Documents, KF_FLAG_DONT_VERIFY, nullptr, &documents);
-  if (FAILED(hr) || !documents) {
-    if (documents) CoTaskMemFree(documents);
-    return {};
+// One storage owner per game session. The runtime prepares this on its
+// startup thread before any game worker can access saves. Once selected,
+// neither a live cvar edit nor a temporary Documents redirect can switch
+// the game's active namespace mid-save.
+class SessionSaveRoot {
+ public:
+  bool Configure(bool enabled,std::filesystem::path root) {
+    if(configured_)return enabled==enabled_;
+    if(enabled && (root.empty() || !root.is_absolute()))return false;
+    root_=enabled?std::move(root):std::filesystem::path{};
+    enabled_=enabled;
+    configured_=true;
+    return true;
   }
-  const std::filesystem::path root = RootUnderDocuments(
-      std::filesystem::path(documents), title, type);
-  CoTaskMemFree(documents);
+  bool Configured() const noexcept {return configured_;}
+  bool Enabled() const noexcept {return configured_ && enabled_;}
+  std::filesystem::path Resolve(uint32_t title,uint32_t type) const {
+    if(!Enabled() || title!=kHulkTitle || type!=kSavedGame)return {};
+    return root_;
+  }
+ private:
+  std::filesystem::path root_;
+  bool configured_=false,enabled_=false;
+};
+inline SessionSaveRoot& ActiveSessionSaveRoot() {
+  static SessionSaveRoot root;
   return root;
+}
+inline bool PrepareWindowsRoot(bool enabled) noexcept {
+  try {
+    auto& session=ActiveSessionSaveRoot();
+    if(session.Configured())return session.Enabled()==enabled;
+    if(!enabled)return session.Configure(false,{});
+#ifdef _WIN32
+    PWSTR documents=nullptr;
+    const HRESULT hr=SHGetKnownFolderPath(
+        FOLDERID_Documents,KF_FLAG_DONT_VERIFY,nullptr,&documents);
+    struct FreeDocuments {PWSTR ptr;~FreeDocuments(){if(ptr)CoTaskMemFree(ptr);}} free{documents};
+    if(FAILED(hr) || !documents)return false;
+    auto root=RootUnderDocuments(std::filesystem::path(documents),kHulkTitle,kSavedGame);
+    if(root.empty() || !root.is_absolute())return false;
+    std::error_code ec;
+    std::filesystem::create_directories(root,ec);
+    if(ec || !std::filesystem::is_directory(root,ec) || ec)return false;
+    return session.Configure(true,std::move(root));
 #else
-  return {};
+    return false;
 #endif
+  } catch (...) {return false;}
+}
+inline std::filesystem::path WindowsRoot(uint32_t title,uint32_t type,bool enabled) {
+  // The third argument is retained for existing source-pinned SDK callsites.
+  // The startup selection is authoritative for ALL package/header accesses.
+  (void)enabled;
+  return ActiveSessionSaveRoot().Resolve(title,type);
 }
 }  // namespace hulk::native_save

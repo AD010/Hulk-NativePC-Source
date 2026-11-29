@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from patch_sdk_hulk_native_save_root import (
     INCLUDE_ANCHOR, NS_ANCHOR, ROOT_OLD, HEADER_OLD,
-    ROOT_NEW, HEADER_NEW, LIST_OLD, LIST_NEW, patch_cpp, SOURCE
+    ROOT_NEW, HEADER_NEW, LIST_OLD, LIST_NEW, patch_cpp, SOURCE,
+    RUNTIME_SOURCE, RUNTIME_INCLUDE, RUNTIME_OLD, RUNTIME_NEW, patch_runtime
 )
 
 SDK = pathlib.Path(sys.argv.pop(1)) if len(sys.argv)>1 and not sys.argv[1].startswith("-") else None
@@ -30,6 +31,17 @@ class TestHulkNativeSaveRoot(unittest.TestCase):
             patch_cpp(INCLUDE_ANCHOR+NS_ANCHOR+ROOT_NEW+HEADER_OLD)
         with self.assertRaises(ValueError):
             patch_cpp("unknown upstream content manager")
+
+    def test_runtime_session_gate(self):
+        source=(SDK/RUNTIME_SOURCE).read_text(encoding="utf-8") if SDK else (
+            RUNTIME_INCLUDE+"\n"+RUNTIME_OLD)
+        installed,changed=patch_runtime(source)
+        self.assertTrue(changed)
+        self.assertEqual(patch_runtime(installed),(installed,False))
+        self.assertIn(RUNTIME_NEW,installed)
+        self.assertIn('return fail(X_STATUS_UNSUCCESSFUL, "native Windows saved-game root unavailable")',installed)
+        with self.assertRaises(ValueError):
+            patch_runtime(RUNTIME_OLD)
 
     def test_actual_cpp_path_and_title_gate(self):
         compiler=shutil.which("clang++") or shutil.which("g++")
@@ -64,6 +76,24 @@ int main() {
   assert(WindowsRoot(0x534507F1,1,true).empty());
 #endif
   assert(WindowsRoot(0x534507F1,1,false).empty());
+  const auto absolute=std::filesystem::temp_directory_path()/"Hulk-NativePC-Saves";
+  SessionSaveRoot session;
+  assert(!session.Configured());
+  assert(!session.Configure(true,{}));
+  assert(!session.Configure(true,"relative"));
+  assert(!session.Configured());
+  assert(session.Configure(true,absolute));
+  assert(session.Enabled() && session.Configured());
+  assert(session.Resolve(kHulkTitle,kSavedGame)==absolute);
+  assert(session.Resolve(kHulkTitle+1,kSavedGame).empty());
+  assert(session.Resolve(kHulkTitle,2).empty());
+  assert(!session.Configure(false,{}));
+  assert(session.Configure(true,absolute/"changed"));
+  assert(session.Resolve(kHulkTitle,kSavedGame)==absolute);
+  SessionSaveRoot compatibility;
+  assert(compatibility.Configure(false,{}));
+  assert(!compatibility.Configure(true,absolute));
+  assert(compatibility.Resolve(kHulkTitle,kSavedGame).empty());
 }
 '''
         with tempfile.TemporaryDirectory() as temp:

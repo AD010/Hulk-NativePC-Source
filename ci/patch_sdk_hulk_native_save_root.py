@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 
 SOURCE = "src/system/xam/content_manager.cpp"
+RUNTIME_SOURCE = "src/system/runtime.cpp"
 HEADER_PATH = "include/rex/system/xam/hulk_native_save_root.h"
 INCLUDE_ANCHOR = "#include <rex/system/xam/content_manager.h>\n"
 INCLUDE_NEW = "#include <rex/cvar.h>\n#include <rex/system/xam/hulk_native_save_root.h>\n" + INCLUDE_ANCHOR
@@ -99,6 +100,29 @@ def patch_cpp(s: str) -> tuple[str, bool]:
     return s, True
 
 
+RUNTIME_INCLUDE = "#include <rex/system/kernel_state.h>\\n"
+RUNTIME_INCLUDE_NEW = RUNTIME_INCLUDE + "#include <rex/system/xam/hulk_native_save_root.h>\\n"
+RUNTIME_OLD = "  // Initialize SEH exception support for hardware exception handling"
+RUNTIME_NEW = """  // HULK/NATIVE-SAVE-SESSION: establish the Documents owner before any
+  // kernel content manager or original game thread can open a save.
+  // Never silently fall back to a different XUID namespace on failure.
+  if (!config.tool_mode && !hulk::native_save::PrepareWindowsRoot(
+          rex::cvar::Query<bool>("hulk_native_pc_saves"))) {
+    return fail(X_STATUS_UNSUCCESSFUL, "native Windows saved-game root unavailable");
+  }
+
+""" + RUNTIME_OLD
+
+
+def patch_runtime(source: str) -> tuple[str, bool]:
+    if RUNTIME_INCLUDE_NEW in source and RUNTIME_NEW in source:
+        return source, False
+    if RUNTIME_INCLUDE_NEW in source or "HULK/NATIVE-SAVE-SESSION" in source:
+        raise ValueError("Partial native save session patch")
+    return replace_once(replace_once(source, RUNTIME_INCLUDE, RUNTIME_INCLUDE_NEW),
+                        RUNTIME_OLD, RUNTIME_NEW), True
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sdk_hulk_native_save_root.py SDK_ROOT")
@@ -106,12 +130,16 @@ def main() -> None:
     source = root / SOURCE
     before = source.read_text(encoding="utf-8")
     after, changed = patch_cpp(before)
+    runtime = root / RUNTIME_SOURCE
+    runtime_after, runtime_changed = patch_runtime(runtime.read_text(encoding="utf-8"))
     helper = Path(__file__).resolve().parents[1]/"native_port/src/native_windows_save_root.h"
     output = root / HEADER_PATH
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(helper.read_text(encoding="utf-8"),encoding="utf-8",newline="\n")
     if changed:
         source.write_text(after,encoding="utf-8",newline="\n")
+    if runtime_changed:
+        runtime.write_text(runtime_after,encoding="utf-8",newline="\n")
     print("Hulk title-scoped Windows saved-game storage:",
           "installed (disabled until explicitly enabled)" if changed
           else "already installed (disabled until explicitly enabled)")
