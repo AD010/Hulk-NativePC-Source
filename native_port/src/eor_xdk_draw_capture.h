@@ -584,6 +584,9 @@ struct RawDraw {
   std::optional<OriginalGeometryWrapperOwner> original_geometry_wrapper;
   OriginalPixelStageKind original_pixel_stage=OriginalPixelStageKind::Unknown;
   std::array<OriginalTextureOwner,4> original_vertex_texture_owners{};
+  // Non-owning static reason from the inline capture function. Never
+  // retain an exception pointer, a guest address or a transient string.
+  const char* inline_capture_failure=nullptr;
 };
 // This classification is not itself a GPU submission authorization.
 inline bool IsVerifiedVertexOnlyDepthDraw(const RawDraw& draw) noexcept {

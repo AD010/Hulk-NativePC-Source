@@ -399,6 +399,22 @@ int main() {
   write(sp+176,3);
   assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,read,&mem,snapshots,nullptr,0x8266A0B8u));
   write(sp+176,2);
+  // Partially materialized AOT stack: the actual wrapper entry and
+  // live count still prove the call; a missing stack word is not zero.
+  const auto absent_spill=[](void* source,uint32_t addr,std::byte* dest,size_t n) noexcept {
+    if(addr==0x5000u+176u && n==4u)return false;
+    auto& data=*static_cast<std::vector<std::byte>*>(source);
+    if(addr==0x82676340u && n==4u)addr=0x7ff0u;
+    if(uint64_t(addr)+n>data.size())return false;
+    std::memcpy(dest,data.data()+addr,n);return true;
+  };
+  const auto partial=xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,absent_spill,&mem,snapshots,nullptr,0x8266A0B8u);
+  assert(partial && partial->payload==in.inline_glyphs->payload);
+  assert(!xdk::CaptureUsaInlineGlyphs(in,0,sp,absent_spill,&mem,snapshots));
+  assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,absent_spill,&mem,snapshots));
+  write(sp+176,0);
+  assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,read,&mem,snapshots,nullptr,0x8266A0B8u));
+  write(sp+176,2);
   // A verified caller stack and matching live Font_Main are sufficient
   // even when both the nonvolatile wrapper and BL are not materialized.
   const auto stack_only=xdk::CaptureUsaInlineGlyphs(in,0,sp,read,&mem,snapshots);

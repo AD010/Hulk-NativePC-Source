@@ -294,12 +294,13 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
       parent->original_shader_vtable_guest!=0x8206ED6Cu ||
       !parent->original_shader_instance_guest || !call.gpr[0] ||
       gpu->original_guest_device!=call.gpr[0]) return reject("font call or owner identity");
-  const auto word=[&](uint64_t at)->uint32_t {
+  const auto read_word=[&](uint64_t at)->std::optional<uint32_t> {
     std::array<std::byte,4> raw{};
-    if (at>UINT32_MAX-3u || !read(state,uint32_t(at),raw.data(),4)) return 0;
-    uint32_t v=0;
-    for (auto b:raw) v=(v<<8)|std::to_integer<uint8_t>(b);
-    return v;
+    if (at>UINT32_MAX-3u || !read(state,uint32_t(at),raw.data(),4)) return {};
+    return SourceWord(raw.data());
+  };
+  const auto word=[&](uint64_t at)->uint32_t {
+    return read_word(at).value_or(0);
   };
   const uint64_t engine=wrapper, device=call.gpr[0], stack=sp;
   const uint64_t decl_ref=uint64_t(parent->original_shader_instance_guest)+200u;
@@ -318,15 +319,20 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   constexpr uint32_t caller=0x82676340u,target=0x8288D8F8u;
   constexpr uint32_t original_bl=0x48000001u|((target-caller)&0x03fffffcu);
   const bool exact_call=word(caller)==original_bl;
-  const bool stack_proven=sp && word(stack)==stack+96u &&
+  const bool stack_header_proven=sp && word(stack)==stack+96u &&
       word(stack+88u)==0x8266A0B8u;
+  const auto stack_count=stack_header_proven?read_word(stack+176u):std::nullopt;
+  // AOT can materialize the wrapper header but omit the caller's glyph
+  // spill. Missing evidence is not an observed zero or contradiction.
+  // Only a readable matching count can authorize the stack-only route.
+  const bool stack_proven=stack_count && *stack_count==glyphs;
   // The original wrapper and stack are independent count witnesses
   // when materialized. Never ignore a contradiction from a real owner.
   const bool wrapper_owned=wrapper && word(engine)==device;
   if(wrapper_owned &&
      (word(engine+12u)!=decl_ref || word(engine+28u)!=13u ||
       word(engine+36u)!=24u || word(engine+32u)!=vertices))return reject("wrapper vertex count or layout");
-  if(stack_proven && word(stack+176u)!=glyphs)return reject("stack glyph count");
+  if(stack_count && *stack_count!=glyphs)return reject("stack glyph count");
   // The generated AOT wrapper hook directly observes the original caller LR.
   // It is a third call witness only with a live, count-checked wrapper and
   // the exact bound Font_Main stage pair; never accept an arbitrary LR.

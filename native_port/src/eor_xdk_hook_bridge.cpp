@@ -2761,6 +2761,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       }
       draw.inline_glyphs=CaptureUsaInlineGlyphs(
           draw,wrapper,stack,ReadGuest,guest_base,g_original_glyph_buffers,&failure,entry_lr);
+      draw.inline_capture_failure=failure;
       if(replay_geometry && !draw.inline_glyphs && failure) {
         const auto frame=g_collector.NextFrameSequence();
         if(frame<=5 || frame%120u==0u)
@@ -4423,7 +4424,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         const auto ordinal=static_cast<size_t>(missing-frame->calls.begin());
         const auto reason="incomplete XDK Draw snapshot at ordinal "+std::to_string(ordinal)+
             " of "+std::to_string(frame->calls.size())+" kind="+
-            std::to_string(static_cast<unsigned>(missing->kind));
+            std::to_string(static_cast<unsigned>(missing->kind))+
+            (missing->inline_capture_failure?
+                std::string(" inline=")+missing->inline_capture_failure:std::string{});
         ReportRejected(frame->sequence,reason.c_str());
         return;
       }
