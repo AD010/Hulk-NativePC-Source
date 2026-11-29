@@ -1079,6 +1079,12 @@ void NativeXAudio2Mixer::StopAll() noexcept {
   state_->wave_cache.Clear();state_->wave_index=nullptr;
   state_->prepared_wave.reset();state_->wave_owner.reset();
 }
+bool NativeXAudio2Mixer::OwnsVoice(VoiceId id) const noexcept {
+  if(!Ready()||!id)return false;
+  std::lock_guard lock(state_->mutex);
+  return std::any_of(state_->voices.begin(),state_->voices.end(),
+      [id](const auto& voice){return voice && voice->id==id;});
+}
 size_t NativeXAudio2Mixer::ActiveVoices() const noexcept {
   if(!Ready())return 0u;
   std::lock_guard lock(state_->mutex);
