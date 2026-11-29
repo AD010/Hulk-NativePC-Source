@@ -79,7 +79,14 @@ inline MigrationResult MigrateLegacyProgressOnce(const std::filesystem::path& ro
         const auto title=profile.path()/"534507F1";
         const auto type=title/"00000001";
         const auto legacy_slot=type/"HULK.SAV";
-        if(!Exists(legacy_slot))continue;
+        const auto legacy_header=title/"Headers"/"00000001"/"HULK.SAV.header";
+        // A header with no corresponding loose payload is NOT an empty
+        // profile. Do not write the irreversible NewGame marker and hide
+        // an incomplete/temporarily unavailable save from later migration.
+        if(!Exists(legacy_slot)) {
+          if(Exists(legacy_header))return MigrationResult::IoFailure;
+          continue;
+        }
         if(!fs::is_directory(fs::symlink_status(title)) ||
            !fs::is_directory(fs::symlink_status(type)) ||
            !fs::is_directory(fs::symlink_status(legacy_slot)))return MigrationResult::IoFailure;
