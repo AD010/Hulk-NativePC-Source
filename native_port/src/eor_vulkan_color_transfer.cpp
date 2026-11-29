@@ -38,7 +38,8 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination) {
     const auto& v=view->GetDesc();
     return NativeColorSurface{t.Width,t.Height,uint32_t(t.Format),uint32_t(v.Format),
         t.SampleCount,t.ArraySize,t.MipLevels,v.ViewType==TEXTURE_VIEW_SHADER_RESOURCE,
-        v.ViewType==TEXTURE_VIEW_RENDER_TARGET};
+        v.ViewType==TEXTURE_VIEW_RENDER_TARGET,
+        v.MostDetailedMip,v.NumMipLevels,v.FirstArraySlice,v.NumArraySlices};
   };
   const auto from=surface(source),to=surface(destination);
   const auto linear8=[](uint32_t format) {
@@ -48,6 +49,14 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination) {
       linear8(from.format) && linear8(to.format) &&
       from.format==from.view_format && to.format==to.view_format);
   if(path==NativeColorPresentPath::Reject)return false;
+  // Distinct interface objects may still wrap the same underlying VkImage.
+  // Never submit a copy/blit with overlapping source and destination images.
+  RefCntAutoPtr<ITextureVk> input(src,IID_TextureVk),output(dst,IID_TextureVk);
+  if(!input || !output || !input->GetVkImage() || !output->GetVkImage() ||
+     (src!=dst && input->GetVkImage()==output->GetVkImage()))return false;
+  if(src->GetState()==RESOURCE_STATE_UNKNOWN ||
+     dst->GetState()==RESOURCE_STATE_UNKNOWN ||
+     src->GetState()==RESOURCE_STATE_UNDEFINED)return false;
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   if(path==NativeColorPresentPath::AlreadyBackbuffer)return true;
   if(path==NativeColorPresentPath::ExactCopy) {
@@ -59,16 +68,17 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination) {
     return format==TEX_FORMAT_RGBA8_UNORM?rgba_:bgra_;
   };
   if(!blit_ || !(features(from.format)&VK_FORMAT_FEATURE_BLIT_SRC_BIT) ||
-     !(features(to.format)&VK_FORMAT_FEATURE_BLIT_DST_BIT) ||
-     src->GetState()==RESOURCE_STATE_UNKNOWN || dst->GetState()==RESOURCE_STATE_UNKNOWN)
+     !(features(to.format)&VK_FORMAT_FEATURE_BLIT_DST_BIT))
     return false;
-  RefCntAutoPtr<ITextureVk> input(src,IID_TextureVk),output(dst,IID_TextureVk);
-  if(!input || !output)return false;
   // Keep layout tracking in Diligent. GetVkCommandBuffer flushes the barriers.
   StateTransitionDesc barriers[]{
       {src,RESOURCE_STATE_UNKNOWN,RESOURCE_STATE_COPY_SOURCE,STATE_TRANSITION_FLAG_UPDATE_STATE},
       {dst,RESOURCE_STATE_UNKNOWN,RESOURCE_STATE_COPY_DEST,STATE_TRANSITION_FLAG_UPDATE_STATE}};
   context_->TransitionResourceStates(2,barriers);
+  // The pinned Diligent context guarantees a submitted command buffer and
+  // flushes pending barriers here. Verify the tracked layouts before raw blit.
+  if(input->GetLayout()!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ||
+     output->GetLayout()!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)return false;
   const auto commands=context_->GetVkCommandBuffer();
   if(!commands)return false;
   VkImageBlit region{};

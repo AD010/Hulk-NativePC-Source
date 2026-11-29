@@ -1,5 +1,7 @@
 #include "../native_port/src/eor_native_present_contract.h"
 #include <cassert>
+#include <limits>
+#include "../native_port/src/eor_hdr10_reference.h"
 using namespace hulk::eor::gpu;
 int main() {
   const NativeColorSurface native{2560,1600,87,87,1,1,1,true,false};
@@ -8,7 +10,9 @@ int main() {
   auto direct=native;
   direct.render_target=true;
   assert(SelectNativeColorPresentPath(direct,back,true)==NativeColorPresentPath::AlreadyBackbuffer);
-  assert(SelectNativeColorPresentPath(native,back,true)==NativeColorPresentPath::Reject);
+  assert(SelectNativeColorPresentPath(native,back,true)==NativeColorPresentPath::AlreadyBackbuffer);
+  auto unbound=native;unbound.shader_resource=false;
+  assert(SelectNativeColorPresentPath(unbound,back,true)==NativeColorPresentPath::Reject);
   auto wrong=native;
   wrong.height=1440;
   assert(SelectNativeColorPresentPath(wrong,back,false)==NativeColorPresentPath::Reject);
@@ -37,6 +41,45 @@ int main() {
   assert(SelectNativeColorPresentPath(invalid,converted,false,true)==NativeColorPresentPath::Reject);
   invalid=native;invalid.shader_resource=false;
   assert(SelectNativeColorPresentPath(invalid,converted,false,true)==NativeColorPresentPath::Reject);
+  for(unsigned field=0;field<4;++field) {
+    auto partial=native;
+    if(field==0)partial.first_mip=1;
+    if(field==1)partial.view_mips=2;
+    if(field==2)partial.first_slice=1;
+    if(field==3)partial.view_slices=2;
+    assert(SelectNativeColorPresentPath(partial,back,false)==NativeColorPresentPath::Reject);
+    assert(SelectNativeColorPresentPath(partial,back,true)==NativeColorPresentPath::Reject);
+    auto partial_dst=back;
+    if(field==0)partial_dst.first_mip=1;
+    if(field==1)partial_dst.view_mips=2;
+    if(field==2)partial_dst.first_slice=1;
+    if(field==3)partial_dst.view_slices=2;
+    assert(SelectNativeColorPresentPath(native,partial_dst,false)==NativeColorPresentPath::Reject);
+  }
   auto dst=back;dst.render_target=false;
   assert(SelectNativeColorPresentPath(native,dst,false)==NativeColorPresentPath::Reject);
+  using namespace hulk::eor::gpu::hdr;
+  assert(std::abs(SrgbToLinear(0.5)-0.21404114048223255)<1e-12);
+  assert(std::abs(NitsToPq(100.0)-0.508078421517399)<1e-10);
+  assert(std::abs(NitsToPq(1000.0)-0.751827096247041)<1e-10);
+  auto white=EncodeSdrWhiteToHdr10({1,1,1},203.0);
+  auto black=EncodeSdrWhiteToHdr10({0,0,0},203.0);
+  assert(white && black);
+  for(size_t c=0;c<3;++c) {
+    assert(std::abs((*white)[c]-NitsToPq(203.0))<1e-10);
+    assert(std::abs((*black)[c]-NitsToPq(0.0))<1e-10);
+  }
+  auto red=EncodeSdrWhiteToHdr10({1,0,0},203.0);
+  assert(red && (*red)[0]>(*red)[1] && (*red)[1]>(*red)[2]);
+  assert(!EncodeSdrWhiteToHdr10({1,1,1},0.0));
+  assert(!EncodeSdrWhiteToHdr10({1,1,1},10001.0));
+  assert(!EncodeSdrWhiteToHdr10({1,1,1},std::numeric_limits<double>::quiet_NaN()));
+  assert(!EncodeSdrWhiteToHdr10({-0.01,1,1},203.0));
+  assert(!EncodeSdrWhiteToHdr10({1,1,std::numeric_limits<double>::infinity()},203.0));
+  double previous=0;
+  for(unsigned i=0;i<=4096;++i) {
+    const double code=NitsToPq(10000.0*double(i)/4096.0);
+    assert(code>=previous && code<=1.0);
+    previous=code;
+  }
 }

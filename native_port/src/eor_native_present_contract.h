@@ -12,6 +12,7 @@ struct NativeColorSurface {
   uint32_t width=0, height=0, format=0, view_format=0;
   uint32_t sample_count=0, array_size=0, mip_levels=0;
   bool shader_resource=false, render_target=false;
+  uint32_t first_mip=0, view_mips=1, first_slice=0, view_slices=1;
 };
 constexpr NativeColorPresentPath SelectNativeColorPresentPath(
     const NativeColorSurface& src,const NativeColorSurface& dst,
@@ -21,12 +22,16 @@ constexpr NativeColorPresentPath SelectNativeColorPresentPath(
      src.sample_count!=1 || dst.sample_count!=1 ||
      src.array_size!=1 || dst.array_size!=1 ||
      src.mip_levels!=1 || dst.mip_levels!=1 ||
+     src.first_mip || dst.first_mip || src.view_mips!=1 || dst.view_mips!=1 ||
+     src.first_slice || dst.first_slice || src.view_slices!=1 || dst.view_slices!=1 ||
      !dst.render_target)
     return NativeColorPresentPath::Reject;
   const bool exact=src.format==dst.format &&
                    src.view_format==dst.view_format;
   if(same_texture)
-    return exact && src.render_target?
+    // An SRV of the exact same completed physical image is also valid.
+    // The destination RTV proves render-target ownership. No self-copy.
+    return exact && (src.render_target || src.shader_resource)?
         NativeColorPresentPath::AlreadyBackbuffer:
         NativeColorPresentPath::Reject;
   if(!src.shader_resource)return NativeColorPresentPath::Reject;
