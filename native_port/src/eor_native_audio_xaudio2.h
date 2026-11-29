@@ -51,6 +51,10 @@ class NativeXAudio2Mixer {
   bool PlayPcm16(Bus bus,std::span<const int16_t> samples,
                  uint32_t sample_rate,uint16_t channels,float gain=1.f,VoiceId* started=nullptr,
                  VoiceOptions options={});
+  // Owner must outlive this cache generation. StopAll invalidates it.
+  // Used only with the live, pinned index and immutable source archives.
+  void BindProjectWaveCache(const hulk::eor::Index& index,
+      const std::filesystem::path& project,const std::filesystem::path& wave);
   // Real PCM16 sample from a validated original FMOD Ex FSB4 bank.
   // XMA/ADPCM/MPEG requires its own decoder and is never misplayed as PCM.
   bool PlayFsb4Pcm16(Bus bus,std::span<const std::byte> bank,

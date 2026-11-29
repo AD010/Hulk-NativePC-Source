@@ -884,6 +884,8 @@ void ConfigureNativeFmodSource(const std::filesystem::path& root) noexcept {
         g_native_fmod_wave_arc=std::move(wave);
         g_native_fmod_catalog=std::move(catalog);
         g_native_fmod_bound_events.clear();
+        g_native_fmod_mixer->BindProjectWaveCache(*g_native_fmod_index,
+            g_native_fmod_project_arc,g_native_fmod_wave_arc);
         return;
       } catch (...) {}
     }
@@ -1004,6 +1006,8 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
       g_native_fmod_capture_schedule.Reset();
       g_native_fmod_capture_failed=false;
       g_native_fmod_owner=stamp->owner;
+      if(g_native_fmod_index)g_native_fmod_mixer->BindProjectWaveCache(
+          *g_native_fmod_index,g_native_fmod_project_arc,g_native_fmod_wave_arc);
     } catch (...) {return;}
   }
   if(!g_native_fmod_mixer->AdvanceScheduledVoices(*delta))

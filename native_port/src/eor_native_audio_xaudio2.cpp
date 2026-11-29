@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "eor_native_audio_xaudio2.h"
+#include "eor_native_wave_cache.h"
 #include "eor_event_voice_group.h"
 #include "eor_fmod_doppler.h"
 #include "eor_live_dsp_stream.h"
@@ -133,6 +134,26 @@ struct NativeXAudio2Mixer::State {
   std::vector<std::unique_ptr<Voice>> voices;
   std::array<float,3> bus_volumes{1.f,1.f,1.f};
   bool muted=false;
+  NativeWaveCache wave_cache;
+  const hulk::eor::Index* wave_index=nullptr;
+  std::filesystem::path wave_project, wave_archive;
+  std::shared_ptr<const NativeDecodedWave> ReadWave(const hulk::eor::Index& index,
+      const std::filesystem::path& project,const std::filesystem::path& wave,
+      uint32_t hash,size_t offset) {
+    std::lock_guard lock(mutex);
+    const bool cached=wave_index==&index && wave_project==project && wave_archive==wave;
+    const auto decode=[&]()->std::shared_ptr<const NativeDecodedWave>{
+      const auto sample=fmod::ReadProjectWaveform(index,project,wave,hash,offset);
+      if(!sample)return {};
+      const Fsb3Sample source{sample->name,sample->frames,sample->mode,sample->rate,
+          sample->channels,sample->payload};
+      auto pcm=DecodeOriginalFsb3Sample(source);
+      if(!pcm || !ValidPcm16(*pcm,source.rate,source.channels))return {};
+      return std::make_shared<const NativeDecodedWave>(NativeDecodedWave{
+          source.frames,source.rate,source.channels,std::move(*pcm)});
+    };
+    return cached?wave_cache.Get({hash,offset},decode):decode();
+  }
   VoiceId last_voice_id=0;
   // FMOD event callbacks can originate from different host worker threads.
   // Protect live voice and bus state; recursive lock permits PlayPcm16()
@@ -563,18 +584,25 @@ bool NativeXAudio2Mixer::PlayProjectWaveSample(Bus bus,const hulk::eor::Index& i
     return pcm && PlayPcm16(bus,*pcm,source.rate,source.channels,gain,started);
   } catch (...) {return false;}
 }
+void NativeXAudio2Mixer::BindProjectWaveCache(const hulk::eor::Index& index,
+    const std::filesystem::path& project,const std::filesystem::path& wave) {
+  if(!Ready())return;
+  std::lock_guard lock(state_->mutex);
+  // Bind only to a new, verified immutable archive generation. Clear
+  // before publishing the new borrowed owner, even if paths match.
+  state_->wave_cache.Clear();
+  state_->wave_index=nullptr;
+  state_->wave_project=project;state_->wave_archive=wave;
+  state_->wave_index=&index;
+}
 bool NativeXAudio2Mixer::PlayProjectWaveform(Bus bus,const hulk::eor::Index& index,
     const std::filesystem::path& project_archive,const std::filesystem::path& wave_archive,
     uint32_t project_hash,size_t fev_offset,float gain,VoiceId* started,VoiceOptions options) {
   if(started)*started=0;
   if(!Ready()||!ValidGain(gain))return false;
   try {
-    const auto sample=fmod::ReadProjectWaveform(index,project_archive,wave_archive,project_hash,fev_offset);
-    if(!sample)return false;
-    const Fsb3Sample source{sample->name,sample->frames,sample->mode,sample->rate,
-        sample->channels,sample->payload};
-    const auto pcm=DecodeOriginalFsb3Sample(source);
-    return pcm && PlayPcm16(bus,*pcm,source.rate,source.channels,gain,started,options);
+    const auto sample=state_->ReadWave(index,project_archive,wave_archive,project_hash,fev_offset);
+    return sample && PlayPcm16(bus,sample->pcm,sample->rate,sample->channels,gain,started,options);
   } catch (...) {return false;}
 }
 bool NativeXAudio2Mixer::PlayEventVariant(Bus bus,const hulk::eor::Index& index,
@@ -603,7 +631,7 @@ bool NativeXAudio2Mixer::PlayEventVariantWithFevDsp(Bus bus,const hulk::eor::Ind
     const auto offset=fmod::ResolveEventWaveform(index,project_archive,project_hash,
         group,event_name,layer,instance,variant);
     if(!offset)return false;
-    const auto sample=fmod::ReadProjectWaveform(index,project_archive,wave_archive,project_hash,*offset);
+    const auto sample=state_->ReadWave(index,project_archive,wave_archive,project_hash,*offset);
     if(!sample)return false;
     const auto blocks=fmod::ResolveEventNamedDsp(index,project_archive,project_hash,
         group,event_name,layer,bindings,snapshots,sample->rate);
@@ -616,20 +644,17 @@ bool NativeXAudio2Mixer::PlayEventVariantWithFevDsp(Bus bus,const hulk::eor::Ind
       if(controls.offset_ms)options.start_frame=FevOffsetFrame(*controls.offset_ms,sample->frames,sample->rate);
       options.fev_voice_blocks=*schedule;
     }
-    const Fsb3Sample source{sample->name,sample->frames,sample->mode,sample->rate,
-        sample->channels,sample->payload};
-    const auto pcm=DecodeOriginalFsb3Sample(source);
     options.dsp_blocks=*blocks;
-    if(!pcm)return false;
+    const auto& pcm=sample->pcm;
     if(options.live_fev_dsp&&(!schedule||schedule->size()!=1||blocks->size()!=1))return false;
     // The predeclared offset trajectory and DSP must share event time.
     // Bake only source selection, then run DSP on the continuous playback
     // sequence, rather than jumping through previously filtered PCM.
     if(schedule&&HasMovingFevOffset(*schedule)&&
        std::any_of(blocks->begin(),blocks->end(),[](const auto& b){return b.chain.count!=0;})){
-      const auto rendered=RenderFevSeekPcm(*pcm,source.rate,source.channels,*schedule,kMaxNativePcmSamples);
+      const auto rendered=RenderFevSeekPcm(pcm,sample->rate,sample->channels,*schedule,kMaxNativePcmSamples);
       if(!rendered)return false;
-      const size_t frames=rendered->size()/source.channels;
+      const size_t frames=rendered->size()/sample->channels;
       const auto voice_end=std::lower_bound(schedule->begin(),schedule->end(),frames,
           [](const FevVoiceBlock& b,size_t f){return b.first_frame<f;});
       schedule->erase(voice_end,schedule->end());
@@ -640,9 +665,9 @@ bool NativeXAudio2Mixer::PlayEventVariantWithFevDsp(Bus bus,const hulk::eor::Ind
       options.fev_voice_blocks=*schedule;
       options.dsp_blocks=std::span<const DspParameterBlock>(*blocks).first(
           static_cast<size_t>(dsp_end-blocks->begin()));
-      return PlayPcm16(bus,*rendered,source.rate,source.channels,gain,started,options);
+      return PlayPcm16(bus,*rendered,sample->rate,sample->channels,gain,started,options);
     }
-    return PlayPcm16(bus,*pcm,source.rate,source.channels,gain,started,options);
+    return PlayPcm16(bus,pcm,sample->rate,sample->channels,gain,started,options);
   } catch (...) {return false;}
 }
 std::optional<std::vector<VoiceId>> NativeXAudio2Mixer::PlayEventGroup(Bus bus,
@@ -963,6 +988,7 @@ void NativeXAudio2Mixer::StopAll() noexcept {
   std::lock_guard lock(state_->mutex);
   state_->voices.clear();
   state_->ClearRoomBuses();
+  state_->wave_cache.Clear();state_->wave_index=nullptr;
 }
 size_t NativeXAudio2Mixer::ActiveVoices() const noexcept {
   if(!Ready())return 0u;
