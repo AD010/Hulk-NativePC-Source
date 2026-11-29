@@ -8,6 +8,7 @@
 #include "../native_port/src/native_resolution.h"
 #include "../native_port/src/native_camera_projection.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <source_location>
@@ -362,7 +363,24 @@ int main() try {
     };
     auto event=[&](PcEvent ev){return menu.Handle(10,20,ev,true,paint,read,action);};
     Expect(menu.Enter(10,20,paint) && event(PcEvent::Select) && visual.title=="PC Settings" &&
-           event(PcEvent::Select) && event(PcEvent::Down),
+           visual.count==PcCategoryCount(false),"Original categories unavailable");
+    // Select what the player actually sees rather than assuming fixed category
+    // offsets. A new settings page must not break unrelated audio/exit tests.
+    const auto select_category=[&](std::string_view name,const auto& send) {
+      Expect(visual.title=="PC Settings" && visual.count>0 && visual.count<=visual.rows.size(),
+             "Original category list unavailable");
+      const auto selected="> "+std::string(name);
+      const auto category_attempts=visual.count;
+      for(size_t category_index=0;category_index<category_attempts;++category_index) {
+        if(std::find(visual.rows.begin(),visual.rows.end(),selected)!=visual.rows.end()) {
+          Expect(send(PcEvent::Select),"Original category could not open");return;
+        }
+        Expect(send(PcEvent::Down),"Original category navigation failed");
+      }
+      throw std::runtime_error("Original category missing: "+std::string(name));
+    };
+    select_category("Display",event);
+    Expect(visual.title.starts_with("Display") && event(PcEvent::Down),
            "Original settings page did not select its resolution row");
     Expect(event(PcEvent::Increase) && visual.compact.find("2560x1600 (restart)")!=std::string::npos,
            "Original resolution action did not display its pending setting");
@@ -370,11 +388,22 @@ int main() try {
     Expect(text.find("window_width = 2560")!=std::string::npos &&
            text.find("window_height = 1600")!=std::string::npos &&
            text.find("window_size =")==std::string::npos,"Resolution transaction malformed");
-    Expect(event(PcEvent::Back) && event(PcEvent::Down) && event(PcEvent::Select) &&
-           visual.title.starts_with("Controls") &&
-           event(PcEvent::Back) && event(PcEvent::Down) && event(PcEvent::Select) &&
-           visual.title.starts_with("Audio") && event(PcEvent::Increase) && muted,
-           "Original audio page failed to apply mute");
+    Expect(event(PcEvent::Back),"Original Display page could not return");
+    select_category("Graphics",event);
+    Expect(visual.title.starts_with("Graphics") && event(PcEvent::Back),
+           "Original Graphics page could not open and return");
+    select_category("Controls",event);
+    Expect(visual.title.starts_with("Controls") && event(PcEvent::Back),
+           "Original Controls page could not open and return");
+    select_category("Enhancements",event);
+    Expect(visual.title.starts_with("Enhancements") &&
+           std::any_of(visual.rows.begin(),visual.rows.end(),[](const auto& menu_row){
+             return menu_row.find("Native Documents saves")!=std::string::npos;
+           }) && event(PcEvent::Back),"Original Enhancements page lacks native save setting");
+    select_category("Audio",event);
+    Expect(visual.title.starts_with("Audio") && !muted && Read(config)==text,
+           "Original page navigation unexpectedly changed settings");
+    Expect(event(PcEvent::Increase) && muted,"Original audio page failed to apply mute");
     Expect(event(PcEvent::Down) && event(PcEvent::Increase) &&
            visual.compact.find("Music volume = 60 (restart)")!=std::string::npos,
            "Original music preference not selectable");
@@ -397,18 +426,21 @@ int main() try {
     auto exit_event=[&](PcEvent ev,bool focused=true) {
       return menu.Handle(10,20,ev,focused,paint,read,action,[&]{++exits;return true;});
     };
-    Expect(exit_event(PcEvent::Select) && visual.count==4 &&
-           exit_event(PcEvent::Up) && exit_event(PcEvent::Select) &&
-           visual.title.find("Exit to Windows?")!=std::string::npos && exits==0,
+    Expect(exit_event(PcEvent::Select) && visual.count==PcCategoryCount(true),
+           "Original Exit category unavailable");
+    select_category("Exit to Windows",exit_event);
+    Expect(visual.title.find("Exit to Windows?")!=std::string::npos && exits==0,
            "Original menu must display confirmation without exiting");
     Expect(exit_event(PcEvent::Back) && exits==0 && visual.title=="PC Settings",
            "Original exit cancellation failed");
     // The default selection is deliberately No. Selecting it must return
     // to PC Settings without closing; confirmation requires explicit Yes.
-    Expect(exit_event(PcEvent::Select) && exit_event(PcEvent::Select) &&
+    select_category("Exit to Windows",exit_event);
+    Expect(exit_event(PcEvent::Select) &&
            exits==0 && menu.Owns(10,20) && visual.title=="PC Settings",
            "Original default No must cancel without exiting");
-    Expect(exit_event(PcEvent::Select) && exit_event(PcEvent::Down) &&
+    select_category("Exit to Windows",exit_event);
+    Expect(exit_event(PcEvent::Down) &&
            visual.compact.find(" Yes ")!=std::string::npos &&
            exit_event(PcEvent::Select) && exits==1 && !menu.Owns(10,20),
            "Original focused confirmation must request one native close");
@@ -451,8 +483,9 @@ int main() try {
   }
   {
     const auto* row=hulk::options::FindPcMenuRow("hulk_native_pc_saves");
-    Expect(row && hulk::eor::ui::PcStorageRowOption(*row,hulk::eor::ui::PcSettingsSection::Graphics),
-           "Native Documents save path missing from original menu");
+    Expect(row && hulk::eor::ui::PcStorageRowOption(*row,hulk::eor::ui::PcSettingsSection::Enhancements) &&
+           !hulk::eor::ui::PcStorageRowOption(*row,hulk::eor::ui::PcSettingsSection::Graphics),
+           "Native Documents save path missing from original Enhancements menu");
     unsigned save_live_calls=0;
     auto apply_save=[&](std::string_view,std::string_view){++save_live_calls;return true;};
     Expect(hulk::options::CommitOriginalPcMenuValue(row->key,"true",apply_save).RestartRequired(),
