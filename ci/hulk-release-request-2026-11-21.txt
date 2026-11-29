@@ -51,3 +51,5 @@ Retry 15: use the exact one-shot marker accepted by ci/test_native_x_d140_dispat
 
 2026-11-28: Explicit user-requested Windows Release after fixing build 190.
 Source fixes: 65eb37da125173d933de9b623960cf503e524139
+
+2026-11-29: Retry owner-requested Windows Release after reproducing and correcting all three TU1 bundle failures from build 191; 17/17 local TU1 tests passed, with exact Git blobs. Source: ab42d0353f0df6e61f0d6116e9f8469542430112
