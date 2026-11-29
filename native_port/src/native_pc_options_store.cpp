@@ -80,6 +80,8 @@ bool Allowed(std::string_view key, std::string_view value) {
   if (key == "hulk_city_lod_multiplier")
     return value=="1.0" || value=="2.0" || value=="3.0" ||
            value=="4.0" || value=="5.0";
+  if (key == "hulk_world_anisotropy")
+    return value=="-1" || value=="1" || value=="2" || value=="4" || value=="8" || value=="16";
   if (key == "anisotropic_override")
     return value=="-1" || value=="0" || value=="1" || value=="2" ||
            value=="3" || value=="4" || value=="5";
@@ -131,6 +133,25 @@ bool IsAssignment(std::string_view line, std::string_view key) {
   return p != std::string_view::npos && line[p] == '=';
 }
 
+// Only retired display/renderer keys are removed. Original Xbox source
+// metadata is not a user display option. Keep all unrelated preferences.
+bool IsRetiredDisplayAssignment(std::string_view line) {
+  const auto start=line.find_first_not_of(" \t");
+  if(start==std::string_view::npos)return false;
+  line.remove_prefix(start);
+  const auto eq=line.find('=');
+  if(eq==std::string_view::npos)return false;
+  auto key=line.substr(0,eq);
+  const auto last=key.find_last_not_of(" \t");
+  if(last==std::string_view::npos)return false;
+  key=key.substr(0,last+1);
+  return key=="native_x_renderer" || key.starts_with("native_x_renderer_") ||
+      key.starts_with("bind_native_x_renderer_") || key.starts_with("hulk_native_x_") ||
+      key=="render_target_path_vulkan" || key=="resolution_scale" ||
+      key=="draw_resolution_scale_x" || key=="draw_resolution_scale_y" ||
+      key=="video_mode_width" || key=="video_mode_height" ||
+      key=="present_letterbox" || key=="present_effect";
+}
 using Setting = std::pair<std::string_view, std::string_view>;
 std::mutex g_live_path_mutex;
 std::filesystem::path g_live_config_path;
@@ -139,8 +160,8 @@ std::filesystem::path g_live_config_path;
 // single controls and a paired window resolution to avoid half-saved
 // W/H dimensions after disk or permission errors.
 bool SaveSettings(const std::filesystem::path& config_file,
-                  std::span<const Setting> updates) {
-  if (config_file.empty() || updates.empty() || updates.size() > 2)
+                  std::span<const Setting> updates,bool native_display_only=false) {
+  if (config_file.empty() || (updates.empty() && !native_display_only) || updates.size() > 2)
     return false;
   // The original guest UI can save from the game thread while the host
   // menu writes from the window thread. Serialize the entire read/edit/
@@ -163,8 +184,9 @@ bool SaveSettings(const std::filesystem::path& config_file,
   const std::string ending = crlf ? "\r\n" : "\n";
   const bool bom = original.starts_with("\xEF\xBB\xBF");
   std::array<unsigned, 2> matched{};
-  std::istringstream lines(original);
-  std::string line, edited;
+  std::istringstream lines(bom?original.substr(3):original);
+  std::string line, edited=bom?"\xEF\xBB\xBF":"";
+  bool retired_removed=false;
   while (std::getline(lines, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     // The shipped SDK registry TOML is flat, with bare keys and one-line
@@ -179,15 +201,14 @@ bool SaveSettings(const std::filesystem::path& config_file,
          syntax.find("\"\"\"")!=std::string_view::npos ||
          syntax.find("'''")!=std::string_view::npos)return false;
     }
+    if(native_display_only && IsRetiredDisplayAssignment(line)) {
+      retired_removed=true;continue;
+    }
     bool replaced = false;
     for (size_t j = 0; j < updates.size(); ++j) {
       const auto& [key, value] = updates[j];
       if (!IsAssignment(line, key)) continue;
       if (++matched[j] > 1) return false;
-      // The original byte-order mark belongs to the FILE, not to the
-      // first setting: preserve it if that setting is replaced.
-      if (edited.empty() && bom)
-        edited += "\xEF\xBB\xBF";
       edited += std::string(key) + " = ";
       if (key == "native_x_renderer_scaling" || key == "native_x_renderer_antialiasing" || IsBindingOption(key))
         edited += "\"" + std::string(value) + "\"";
@@ -209,7 +230,7 @@ bool SaveSettings(const std::filesystem::path& config_file,
       edited += value;
     edited += ending;
   }
-  if (edited == original) return true;
+  if (edited == original || (updates.empty() && !retired_removed)) return true;
   if (edited.size() > (2u << 20)) return false;
   auto temporary = config_file;
   temporary += ".nativepc-writing";
@@ -237,6 +258,11 @@ bool SaveSettings(const std::filesystem::path& config_file,
   return replaced;
 }
 }  // namespace
+
+bool RemoveRetiredDisplayOptions(const std::filesystem::path& config_file) noexcept {
+  try {return SaveSettings(config_file,{},true);}
+  catch(...) {return false;}
+}
 
 bool Save(const std::filesystem::path& config_file,
           std::string_view key, std::string_view value) noexcept {

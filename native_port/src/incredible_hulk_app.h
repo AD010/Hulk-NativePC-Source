@@ -130,6 +130,16 @@ class IncredibleHulkApp : public rex::ReXApp {
     // Use the actual resolved config path, not a guessed executable folder.
     native_pc_config_ = paths.config_path;
     hulk::options::SetLiveConfigPath(native_pc_config_);
+#if defined(HULK_EOR_ONLY)
+    // Older installations must not keep the retired 720p / upscaling
+    // switches. The SDK has already loaded them; native startup ignores
+    // the retired presentation path, and the next launch sees clean TOML.
+    std::error_code migration_error;
+    if(std::filesystem::is_regular_file(native_pc_config_,migration_error) &&
+       !hulk::options::RemoveRetiredDisplayOptions(native_pc_config_)) {
+      REXLOG_WARN("[HULK/CONFIG] unable to safely migrate existing renderer keys; original TOML preserved");
+    }
+#endif
     // HULK/PCMENU-CONFIG-LATE: F10 may already exist when this callback
     // runs. The dialog now holds a live reference to this resolved path.
     std::error_code config_error;
@@ -479,11 +489,16 @@ class IncredibleHulkApp : public rex::ReXApp {
     if (window()) window()->RequestPaint();
   }
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+#if defined(HULK_EOR_ONLY)
+    (void)drawer;
+    return; // independent release uses the original EoR interface only
+#else
     if(!hulk::PcDebugOverlayEnabled())return;
     pc_menu_ = hulk::CreatePcMenu(drawer, window(), native_pc_config_, [this] {
       if (window()) window()->RequestClose();
     });
     REXLOG_INFO("[HULK/PCMENU] PC settings registered on F10");
+#endif
   }
   void OnShutdown() override {
 #if defined(_WIN32) && defined(HULK_NATIVE_X_LINKED)

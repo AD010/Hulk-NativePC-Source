@@ -350,6 +350,9 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
+  // Publish at arbitration, before any focus-loss/neutral/camera early
+  // return. The original UI can render while no gameplay input is held.
+  eor::ui::PublishPcPromptInput(true);
   input::Frame f{};
   if(neutral) {
     // The verified original title confirmation owns the current input.

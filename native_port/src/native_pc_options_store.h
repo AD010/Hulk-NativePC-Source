@@ -15,6 +15,10 @@ namespace hulk::options {
 bool Save(const std::filesystem::path& config_file,
           std::string_view key, std::string_view value) noexcept;
 
+// Migrate an existing flat game TOML in place, preserving every unrelated
+// setting. Refuse ambiguous syntax, and never truncate on write failure.
+bool RemoveRetiredDisplayOptions(const std::filesystem::path& config_file) noexcept;
+
 // Save BOTH physical window dimensions as a single transaction. They
 // never modify the guest 1280x720 video mode or its Xenos XDK pitches.
 bool SaveWindowSize(const std::filesystem::path& config_file,

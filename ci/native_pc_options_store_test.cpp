@@ -59,6 +59,34 @@ int main() try {
       "native_x_renderer_antialiasing = \"smaa\"\r\n"
       "native_x_renderer_sharpness = 0.0\r\n"
       "native_x_renderer_trace = false\r\n";
+  // Native display migration is separate from the legacy diagnostic writer.
+  // It is atomic, idempotent, preserves UTF-8 BOM, CRLF, input and paths.
+  const auto migration=std::filesystem::path(config).concat(".migration");
+  Write(migration,"\xEF\xBB\xBF" "native_x_renderer = true\r\n" + original +
+      "render_target_path_vulkan = \"rtv\"\r\n"
+      "resolution_scale = 2\r\n"
+      "draw_resolution_scale_x = 2\r\n"
+      "draw_resolution_scale_y = 2\r\n"
+      "hulk_bind_forward = \"W\"\r\n"
+      "# native_x_renderer is a retired option\r\n");
+  Expect(hulk::options::RemoveRetiredDisplayOptions(migration),"Native display migration failed");
+  const auto clean=Read(migration);
+  Expect(clean.starts_with("\xEF\xBB\xBF" "game_data_root") &&
+         clean.find("native_x_renderer =")==std::string::npos &&
+         clean.find("native_x_renderer_resolution_scale")==std::string::npos &&
+         clean.find("video_mode_height")==std::string::npos &&
+         clean.find("draw_resolution_scale_x")==std::string::npos &&
+         clean.find("hulk_bind_forward = \"W\"\r\n")!=std::string::npos &&
+         clean.find("window_width = 1280\r\n")!=std::string::npos &&
+         clean.find("# native_x_renderer is a retired option")!=std::string::npos,
+         "Native display migration damaged preferences or retained retired keys");
+  Expect(hulk::options::RemoveRetiredDisplayOptions(migration) && Read(migration)==clean,
+         "Native display migration not idempotent");
+  const auto ambiguous=clean+"[custom]\r\nnative_x_renderer = true\r\n";
+  Write(migration,ambiguous);
+  Expect(!hulk::options::RemoveRetiredDisplayOptions(migration) && Read(migration)==ambiguous,
+         "Migration must preserve an ambiguous TOML");
+  std::filesystem::remove(migration);
   Write(config, original);
   Expect(Save(config, "vsync", "false"), "Vsync TOML update failed");
   Expect(Save(config, "hulk_eor_vulkan_replay", "true"),

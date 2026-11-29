@@ -96,6 +96,8 @@ REXCVAR_DEFINE_BOOL(hulk_original_havok_step_probe, false, "Hulk/Diagnostics",
                     "Verify original Havok world and split-step delta; does not modify timing");
 REXCVAR_DEFINE_BOOL(hulk_original_havok_catchup, false, "Hulk/Physics",
                     "Experimental bounded catch-up in original 60Hz EoR physics scheduler");
+REXCVAR_DEFINE_INT32(hulk_world_anisotropy,16,"Hulk/Graphics",
+                    "Native Vulkan world texture anisotropy: -1 original, 1/2/4/8/16x").range(-1,16);
 REXCVAR_DEFINE_INT32(hulk_original_fog_distance_multiplier,1,"Hulk/Graphics",
                     "Experimental original atmosphere distance multiplier; 1 preserves original fog").range(1,4);
 REXCVAR_DEFINE_INT32(hulk_original_subtitles, -1, "Hulk/Original Settings",
@@ -4077,8 +4079,11 @@ struct AutomaticEorOwner {
           "hulk_bind_menu_down","hulk_bind_menu_left","hulk_bind_menu_right"})
         pc_bindings.emplace(key,rex::cvar::Query<std::string>(key));
     }
-    if(!backend->SetHostPresentationOptions(rex::cvar::Query<int32_t>("anisotropic_override"),
-                                            std::move(pc_bindings)))
+    // Native AF is a real Vulkan sampler option, not an SDK/Xenos override.
+    const auto native_af=rex::cvar::Query<int32_t>("hulk_world_anisotropy");
+    const int32_t encoded_af=native_af==16?5:native_af==8?4:native_af==4?3:
+        native_af==2?2:native_af==1?1:-1;
+    if(!backend->SetHostPresentationOptions(encoded_af,std::move(pc_bindings)))
       throw std::runtime_error("Native host settings cannot change during an active scene");
     std::vector<aot::BoundIndexedDraw> ordered;
     ordered.reserve(frame.calls.size());
