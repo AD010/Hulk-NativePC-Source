@@ -1122,6 +1122,8 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
         const auto* binding=find_binding(event);
         return binding && audio::ResolveLiveFmodCue(project->second.table,*binding,cue).has_value();
       };
+      g_native_fmod_shadow_voices.RetireCompleted(
+          [&](uint64_t id){return g_native_fmod_mixer->OwnsVoice(id);});
       g_native_fmod_shadow_voices.ReconcileReady(*active,
         [&](const audio::LiveFmodEvent& event,const audio::LiveFmodCue& cue)->uint64_t{
           const auto project=g_native_fmod_catalog->projects.find(event.project);
