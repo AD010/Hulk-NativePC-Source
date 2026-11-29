@@ -117,12 +117,16 @@ int main(int argc,char** argv){
     assert(polyphonic.Size()==256&&attempts==256);
     polyphonic.Reconcile(snapshot,start_cue,stop_cue,257);
     assert(attempts==256); // 128 active voices; the final one must wait
-    polyphonic.UpdateActive(snapshot,[](uint64_t,const auto&,const auto&){return false;},stop_cue);
-    assert(retired==128);
+    // Mixer completion is authoritative even if no source control
+    // snapshot is ready. Do not stop or restart finished native IDs.
+    polyphonic.RetireCompleted([](uint64_t){return false;});
+    assert(retired==0);
+    polyphonic.UpdateActive(snapshot,[](uint64_t,const auto&,const auto&){assert(false);return false;},stop_cue);
+    assert(retired==0);
     polyphonic.Reconcile(snapshot,start_cue,stop_cue,257);
     assert(polyphonic.Size()==257&&attempts==257);
     polyphonic.Reconcile({},start_cue,stop_cue);
-    assert(polyphonic.Size()==0&&retired==129);
+    assert(polyphonic.Size()==0&&retired==1);
   }
   // The host mixer has a lower capacity than the source cue registry.
   // Temporary backpressure is not a permanent failed-start tombstone.
