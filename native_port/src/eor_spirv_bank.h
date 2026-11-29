@@ -4,6 +4,7 @@
 // Does not create GPU PSOs until vertex layouts and descriptors are verified.
 #pragma once
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <optional>
 #include <cstddef>
@@ -28,6 +29,19 @@ struct SpirvImageResource {
   bool image_arrayed=false;
   bool image_multisampled=false;
 };
+// Keep Blob an aggregate and copyable for synthetic source fixtures.
+// A copied or moved Blob gets an empty derived cache; only the bank's
+// immutable resident bytecode may publish its own reflection.
+struct SpirvImageCache {
+  using Value=std::shared_ptr<const std::vector<SpirvImageResource>>;
+  mutable std::atomic<Value> value{};
+  SpirvImageCache() noexcept=default;
+  SpirvImageCache(const SpirvImageCache&) noexcept {}
+  SpirvImageCache& operator=(const SpirvImageCache&) noexcept {
+    value.store(Value{},std::memory_order_relaxed);
+    return *this;
+  }
+};
 struct Blob {
   Stage stage = Stage::Vertex;
   std::vector<uint32_t> spirv;
@@ -37,7 +51,7 @@ struct Blob {
   std::optional<bool> scalar_preserves_clip_xyw{};
   // Only ShaderBank::Images publishes this immutable static reflection.
   // It is never a live material, texture handle, sampler state or PSO.
-  mutable std::shared_ptr<const std::vector<SpirvImageResource>> cached_images{};
+  SpirvImageCache cached_images{};
 };
 class ShaderBank {
  public:

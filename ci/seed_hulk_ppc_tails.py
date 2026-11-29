@@ -40,8 +40,8 @@ PINNED_SOURCE_HOOKS = frozenset((
     0x82841DB0,
     # Temporary atmosphere render-state builder, pinned in eor_original_fog.h.
     0x825E7668,
-    # Both original settings dispatchers and five widget/property call targets.
-    0x825BAAC8, 0x825BAC08, 0x825B8270, 0x825B9528, 0x825B9D98, 0x8271D340, 0x8271AA60,
+    # Both original settings dispatchers and six widget/property call targets.
+    0x825BAAC8, 0x825BAC08, 0x825B8270, 0x825BDEE0, 0x825B9528, 0x825B9D98, 0x8271D340, 0x8271AA60,
 ))
 
 FUNCTION = re.compile(r"(?m)^0x([0-9a-fA-F]{8})\s*=\s*\{\s*\}\s*$")
@@ -71,7 +71,7 @@ def required_hook_targets(root: pathlib.Path) -> tuple[int, ...]:
             raise ValueError(f"Invalid renderer hook address: {raw!r}")
         requested.add(int(part, 16))
     if requested.intersection((0x825BAAC8,0x825BAC08)):
-        requested.update((0x825B8270,0x825B9528,0x825B9D98,0x8271D340,0x8271AA60))
+        requested.update((0x825B8270,0x825BDEE0,0x825B9528,0x825B9D98,0x8271D340,0x8271AA60))
     input_source = input_path.read_text(encoding="utf-8-sig")
     input_hooks = re.findall(r"\b(?:REX_HOOK_RAW|HULK_LOCKED_INPUT)\s*\(\s*sub_([0-9a-fA-F]{8})\s*\)", input_source)
     if not input_hooks:
