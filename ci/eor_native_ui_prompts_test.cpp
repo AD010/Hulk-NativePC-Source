@@ -68,4 +68,26 @@ int main(){
   Check(fit[(16u*64u)*4u+3u]==255);
   Check(fit[(48u*64u)*4u+3u]==0);
   Check(FitPcPromptImage(source,4,4,64,64).empty());
+  // The retail PC image may be larger than the console glyph slot.
+  // Centre sampling preserves both outer texels and the middle of 5->3.
+  std::vector<uint8_t> pattern(5u*5u*4u);
+  for(uint32_t y=0;y<5;++y)for(uint32_t x=0;x<5;++x){
+    const auto i=(y*5u+x)*4u;
+    pattern[i]=static_cast<uint8_t>(x);
+    pattern[i+1]=static_cast<uint8_t>(y);
+    pattern[i+3]=255;
+  }
+  const auto reduced=FitPcPromptImage(pattern,5,5,3,3);
+  Check(reduced.size()==3u*3u*4u);
+  for(uint32_t y=0;y<3;++y)for(uint32_t x=0;x<3;++x){
+    const auto i=(y*3u+x)*4u;
+    Check(reduced[i]==x*2u && reduced[i+1]==y*2u && reduced[i+3]==255);
+  }
+  // Whole-scale enlargements retain exact, uniform source texel blocks.
+  const auto enlarged=FitPcPromptImage(pattern,5,5,10,10);
+  Check(enlarged.size()==10u*10u*4u);
+  for(uint32_t y=0;y<10;++y)for(uint32_t x=0;x<10;++x){
+    const auto i=(y*10u+x)*4u;
+    Check(enlarged[i]==x/2u && enlarged[i+1]==y/2u && enlarged[i+3]==255);
+  }
 }
