@@ -1,4 +1,5 @@
 #include "eor_diligent_aot_backend.h"
+#include "eor_resource_generation.h"
 #include "eor_live_projection.h"
 #include "eor_original_font_source.h"
 #include "eor_host_vertex_layout.h"
@@ -1129,7 +1130,10 @@ std::size_t DiligentEorDirectBackend::PrewarmResidentOriginalPipelines(
   // insertion and retirement may change this map between Presents.
   auto cursor=s.prewarm_cursor ? s.material_lookup.upper_bound(*s.prewarm_cursor)
                                : s.material_lookup.begin();
-  for(std::size_t remaining=s.material_lookup.size();
+  // A catalogue can have thousands of nonresident or already warmed
+  // materials. Bound inspected entries too; the persistent cursor resumes
+  // after this slice. Exact demanded PSOs still go through frame preflight.
+  for(std::size_t remaining=std::min(s.material_lookup.size(),NativePrewarmScanBudget(max_new));
       remaining && warmed<max_new && attempted<attempt_budget;--remaining) {
     if(cursor==s.material_lookup.end())cursor=s.material_lookup.begin();
     const auto& [key,owner_ptr]=*cursor++;
