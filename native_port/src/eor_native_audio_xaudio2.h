@@ -54,7 +54,7 @@ class NativeXAudio2Mixer {
   // Owner must outlive this cache generation. StopAll invalidates it.
   // Used only with the live, pinned index and immutable source archives.
   void BindProjectWaveCache(const hulk::eor::Index& index,
-      const std::filesystem::path& project,const std::filesystem::path& wave);
+      const std::filesystem::path& project,const std::filesystem::path& wave) noexcept;
   // Real PCM16 sample from a validated original FMOD Ex FSB4 bank.
   // XMA/ADPCM/MPEG requires its own decoder and is never misplayed as PCM.
   bool PlayFsb4Pcm16(Bus bus,std::span<const std::byte> bank,

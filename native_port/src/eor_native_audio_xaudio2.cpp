@@ -585,15 +585,20 @@ bool NativeXAudio2Mixer::PlayProjectWaveSample(Bus bus,const hulk::eor::Index& i
   } catch (...) {return false;}
 }
 void NativeXAudio2Mixer::BindProjectWaveCache(const hulk::eor::Index& index,
-    const std::filesystem::path& project,const std::filesystem::path& wave) {
+    const std::filesystem::path& project,const std::filesystem::path& wave) noexcept {
   if(!Ready())return;
-  std::lock_guard lock(state_->mutex);
-  // Bind only to a new, verified immutable archive generation. Clear
-  // before publishing the new borrowed owner, even if paths match.
-  state_->wave_cache.Clear();
-  state_->wave_index=nullptr;
-  state_->wave_project=project;state_->wave_archive=wave;
-  state_->wave_index=&index;
+  try {
+    std::lock_guard lock(state_->mutex);
+    // Bind only to a new, verified immutable archive generation. Clear
+    // before publishing the new borrowed owner, even if paths match.
+    state_->wave_cache.Clear();
+    state_->wave_index=nullptr;
+    state_->wave_project=project;state_->wave_archive=wave;
+    state_->wave_index=&index;
+  } catch (...) {
+    // Allocation failure leaves the optional cache disabled. Direct
+    // decoding remains available; never unwind an original audio hook.
+  }
 }
 bool NativeXAudio2Mixer::PlayProjectWaveform(Bus bus,const hulk::eor::Index& index,
     const std::filesystem::path& project_archive,const std::filesystem::path& wave_archive,
