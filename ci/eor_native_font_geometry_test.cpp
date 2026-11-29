@@ -306,6 +306,20 @@ int main() {
          no_wrapper->payload->guest_object==dev);
   // The original vertices can be captured before the atlas identity
   // is available. The actual GPU font layout still rejects unknown atlas.
+  auto missing_sampler=in;
+  missing_sampler.original_engine_shader_method->original_pass_sampler_slots_verified=false;
+  missing_sampler.original_engine_shader_method->original_pass_sampler_slot_mask=0;
+  missing_sampler.original_engine_shader_method->original_pass_live_texture_objects_present=false;
+  missing_sampler.inline_glyphs=xdk::CaptureUsaInlineGlyphs(missing_sampler,0,0,read,&mem,snapshots);
+  assert(missing_sampler.inline_glyphs &&
+         missing_sampler.inline_glyphs->payload==no_wrapper->payload);
+  assert(!ui::ResolveUsaInlineFontLayout(missing_sampler));
+  assert(!xdk::HasUsaFontStageAndSampler(missing_sampler));
+  auto extra_state=in;
+  extra_state.original_engine_shader_method->original_pass_sampler_slot_mask|=2u;
+  extra_state.observed_vs_matrices->original_texture_guest_objects[1]=0x2400u;
+  assert(xdk::HasUsaFontStageAndSampler(extra_state));
+  assert(xdk::CaptureUsaInlineGlyphs(extra_state,0,0,read,&mem,snapshots));
   auto missing_atlas=in;
   missing_atlas.original_pixel_texture_keys[0]=0;
   missing_atlas.original_pixel_texture_owners[0]={};

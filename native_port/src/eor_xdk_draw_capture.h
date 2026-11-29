@@ -820,10 +820,10 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     ReadGuestBytes reader,void* state,OriginalGuestBufferSnapshots& buffers);
 std::optional<std::array<uint32_t,6>> CaptureUsaFontFetch(
     uint32_t device, ReadGuestBytes read,void* state);
-// Font_Main has one source-proven BaseMap sampler. Recover the actual
-// live ERTexture owner independently of the generic SPIR-V fetch analyzer.
-// This does not authorize any missing shader, sampler state or geometry.
-inline bool HasUsaFontStageAndSampler(const RawDraw& draw) noexcept {
+// A source-authenticated Font_Main program can own real vertex bytes
+// even before its texture descriptors have been recovered. Do not couple
+// acquisition of the transient allocation to later GPU material admission.
+inline bool HasUsaFontStage(const RawDraw& draw) noexcept {
   const auto& parent=draw.original_engine_shader_method;
   const auto& live=draw.observed_vs_matrices;
   const auto& pass=draw.observed_live_eor_effect_pass;
@@ -837,14 +837,23 @@ inline bool HasUsaFontStageAndSampler(const RawDraw& draw) noexcept {
       parent->original_shader_instance_guest &&
       parent->nesting_depth && parent->nesting_depth<=16u &&
       parent->original_pass_vs_ps_xdk_binding_verified &&
-      parent->original_pass_sampler_slots_verified &&
-      parent->original_pass_sampler_slot_mask==1u &&
-      parent->original_pass_live_texture_objects_present &&
       parent->original_pass_vs_xdk_guest_object &&
       parent->original_pass_ps_xdk_guest_object &&
       live->original_vs_guest_object==parent->original_pass_vs_xdk_guest_object &&
-      live->original_ps_guest_object==parent->original_pass_ps_xdk_guest_object &&
-      live->original_texture_guest_objects[0];
+      live->original_ps_guest_object==parent->original_pass_ps_xdk_guest_object;
+}
+// Source-proven Font_Main samples BaseMap s0. The original material
+// state table can contain operations on other slots; their presence is
+// not evidence that the Font_Main bytecode samples additional images.
+// Preserve all existing full-material/descriptor validation at replay.
+inline bool HasUsaFontStageAndSampler(const RawDraw& draw) noexcept {
+  if(!HasUsaFontStage(draw))return false;
+  const auto& parent=*draw.original_engine_shader_method;
+  const auto& live=*draw.observed_vs_matrices;
+  return parent.original_pass_sampler_slots_verified &&
+      (parent.original_pass_sampler_slot_mask&1u) &&
+      parent.original_pass_live_texture_objects_present &&
+      live.original_texture_guest_objects[0];
 }
 inline bool RecoverUsaFontAtlasOwner(RawDraw& draw,const OriginalTextureOwnerCache& owners,
     ReadGuestBytes read,void* state) noexcept {

@@ -318,11 +318,12 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     // AOT can keep the wrapper's nonvolatile register host-local. Admit
     // only the exact Font_Main shader/pass and actual live source bindings
     // in that case; an unrelated EndVertices cannot claim these bytes.
-    // Geometry is independent of archive identity: require the exact
-    // Font_Main pass, device, declaration and source call, but do not
-    // discard its real vertices just because the atlas hash is unresolved.
-    // ResolveUsaInlineFontLayout still requires that hash before any Draw.
-    if(!exact_call || !HasUsaFontStageAndSampler(call))return {};
+    // The live source allocation, exact BL, font declaration and actual
+    // bound VS/PS prove the geometry independently of the atlas. Capture
+    // its bytes even if an optional material state observation was absent.
+    // ResolveUsaInlineFontLayout and native material admission still
+    // require the real s0 atlas, sampler state and matching original pair.
+    if(!exact_call || !HasUsaFontStage(call))return {};
   }
   // Key the transient allocation by its actual owner. Copy real bytes
   // before EndVertices commits; the cache retains each distinct revision.
