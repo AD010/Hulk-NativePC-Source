@@ -63,8 +63,12 @@ try {
   # Only this isolated copy uses a small software-rendered window.
   $toml=$toml -replace '(?m)^window_width = 0$','window_width = 640' -replace '(?m)^window_height = 0$','window_height = 400' -replace '(?m)^fullscreen = true$','fullscreen = false'
   Set-Content -LiteralPath $config -Value $toml -Encoding utf8
-  Add-Type -AssemblyName System.Drawing
-  Add-Type -TypeDefinition @'
+  # Desktop capture is supplementary. Hosted Windows may expose no
+  # interactive desktop; that must not prevent the real GPU readback.
+  $desktopCapture=$false
+  try {
+    Add-Type -AssemblyName System.Drawing
+    Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class HulkCloudWindow {
@@ -75,6 +79,10 @@ public static class HulkCloudWindow {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }
 '@
+    $desktopCapture=$true
+  } catch {
+    $status['desktop_capture_error']=$_.Exception.Message
+  }
   $oldCapture=$env:HULK_QA_CAPTURE_DIR
   $env:HULK_QA_CAPTURE_DIR=$report
   $game=Start-Process -FilePath (Join-Path $stage 'incredible_hulk.exe') -WorkingDirectory $stage -RedirectStandardOutput (Join-Path $report 'game.stdout.txt') -RedirectStandardError (Join-Path $report 'game.stderr.txt') -PassThru
@@ -84,6 +92,8 @@ public static class HulkCloudWindow {
     Start-Sleep -Seconds 10
     $game.Refresh()
     if ($game.HasExited) { $status.game='process_exited'; $status['game_exit_code']=$game.ExitCode; break }
+    if (-not $desktopCapture) { continue }
+    try {
     $hwnd=$game.MainWindowHandle
     if ($hwnd -eq [IntPtr]::Zero -or [HulkCloudWindow]::GetForegroundWindow() -ne $hwnd) { continue }
     $rect=New-Object HulkCloudWindow+RECT
@@ -100,17 +110,32 @@ public static class HulkCloudWindow {
         $status.frames++
       }
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
+    } catch {
+      $desktopCapture=$false
+      $status['desktop_capture_error']=$_.Exception.Message
+      # Keep the game alive for the rest of the bounded capture window.
+    }
   }
-  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File)
-  $status['resolved_eor_frames']=$sourceFrames.Count
-  if($sourceFrames.Count -gt 0) { $status.game='resolved_eor_pixels_pending_review' }
-  elseif($status.frames -gt 0 -and $status.game -ne 'process_exited') { $status.game='desktop_frames_pending_review' }
-  Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse | Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force }
 } catch {
   $status['error']=$_.Exception.Message
   Write-Host '[HULK/CLOUD-QA] Test incomplete; see private report.'
 } finally {
-  if($game -and -not $game.HasExited) { Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue }
+  if($game -and -not $game.HasExited) {
+    Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+    [void]$game.WaitForExit(10000)
+  }
+  # Count actual files and preserve game logs even after early exit or
+  # a desktop-capture error. Do not replace a crash status with success.
+  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File)
+  $status['resolved_eor_frames']=$sourceFrames.Count
+  if($status.game -eq 'started_no_visual_acceptance') {
+    if($sourceFrames.Count -gt 0) { $status.game='resolved_eor_pixels_pending_review' }
+    elseif($status.frames -gt 0) { $status.game='desktop_frames_pending_review' }
+  }
+  if((Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
+    Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
+      Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force -ErrorAction SilentlyContinue }
+  }
   $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
   if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
   $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
