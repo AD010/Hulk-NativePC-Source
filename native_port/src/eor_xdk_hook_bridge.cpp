@@ -2762,7 +2762,13 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           for(auto byte:word)device=(device<<8)|std::to_integer<uint8_t>(byte);
           if(device==draw.gpr[0]) {
             wrapper=entry.owner;
-            stack=entry.stack-96u;
+            // Generated AOT may keep its adjusted r1 host-local. Never
+            // fabricate a materialized stack frame by subtracting 96
+            // from the saved entry SP: those bytes can belong to stale
+            // calls. Use the actual nested context only when it observed
+            // the source prologue; otherwise rely on the verified live
+            // wrapper, allocation, declaration and Font_Main stage pair.
+            if(stack!=entry.stack-96u)stack=0;
             entry_lr=entry.lr;
           }
         }
