@@ -344,11 +344,8 @@ std::optional<uint32_t> IdentifyLiveOriginalXdkMaterialSurface(
     return std::nullopt;
   const auto& method=*draw.original_engine_shader_method;
   const auto& state=*draw.observed_vs_matrices;
-  if(!method.original_pass_vs_ps_xdk_binding_verified ||
-     !method.original_pass_sampler_slots_verified ||
-     !method.original_pass_live_texture_objects_present ||
-     !method.original_pass_material_context_guest ||
-     (mask&~method.original_pass_sampler_slot_mask)!=0)
+  if(!method.original_pass_material_context_guest ||
+     !xdk::HasOriginalLiveSampledPixelSlots(draw,mask))
     return std::nullopt;
   // Each sampled texture key must be read from the actual guest source
   // material-context setter and agree with a CURRENT bound XDK texture
