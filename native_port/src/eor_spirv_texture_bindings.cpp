@@ -1,6 +1,7 @@
 #include "eor_spirv_texture_bindings.h"
 #include "eor_spirv_literal_string.h"
 #include <map>
+#include <atomic>
 #include <charconv>
 #include <set>
 #include <stdexcept>
@@ -154,5 +155,19 @@ std::vector<SpirvImageResource> InspectSpirvImageResources(
                       resource->dim,resource->arrayed,resource->multisampled});
   }
   return result;
+}
+std::shared_ptr<const std::vector<SpirvImageResource>> ShaderBank::Images(
+    const Digest& digest,Stage stage) const {
+  const auto* blob=Find(digest,stage);
+  if(!blob)throw std::invalid_argument("Original EoR shader reflection source unavailable");
+  auto current=std::atomic_load_explicit(&blob->cached_images,std::memory_order_acquire);
+  if(current)return current;
+  // A malformed or unsupported shader must still fail the actual Draw,
+  // not be cached as an empty resource list. A failed parse publishes nothing.
+  auto parsed=std::make_shared<const std::vector<SpirvImageResource>>(
+      InspectSpirvImageResources(blob->spirv,stage));
+  if(std::atomic_compare_exchange_strong_explicit(&blob->cached_images,&current,
+      parsed,std::memory_order_acq_rel,std::memory_order_acquire))return parsed;
+  return current; // another reader already published the identical reflection
 }
 } // namespace hulk::eor::aot

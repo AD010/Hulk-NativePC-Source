@@ -135,7 +135,7 @@ class ScalarAnalysisCache {
     const auto key=std::pair{digest,stage};
     if(const auto it=entries_.find(key);it!=entries_.end())return it->second;
     Analysis analysis{InspectScalarInterface(*shader),
-        aot::InspectSpirvImageResources(shader->spirv,stage)};
+        *bank.Images(digest,stage)};
     return entries_.emplace(key,std::move(analysis)).first->second;
   }
  private:

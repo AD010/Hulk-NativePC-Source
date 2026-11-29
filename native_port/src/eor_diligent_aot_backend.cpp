@@ -295,7 +295,7 @@ std::vector<NativeEorDrawBuffers> PositionOnlyDrawBuffersFromOriginalModels(
     throw std::invalid_argument("No indexed Xbox source geometry resident");
   return result;
 }
-using OriginalImageReflectionCache=std::map<std::pair<aot::Digest,aot::Stage>,std::vector<aot::SpirvImageResource>>;
+using OriginalImageReflectionCache=std::map<std::pair<aot::Digest,aot::Stage>,std::shared_ptr<const std::vector<aot::SpirvImageResource>>>;
 struct DiligentEorDirectBackend::State {
   State(Diligent::IRenderDevice* d,Diligent::IDeviceContext* c,
         DiligentSceneTargets& sc,DiligentMeshUploadBackend& ms,
@@ -542,8 +542,8 @@ static void ValidateSourceOriginalMaterialPass(
           pass.original_vertex_shader_sha256:pass.original_pixel_shader_sha256,stage);
       auto found=image_cache.find(key);
       if(found==image_cache.end())
-        found=image_cache.emplace(key,aot::InspectSpirvImageResources(binary->spirv,stage)).first;
-      const auto& reflected=found->second;
+        found=image_cache.emplace(key,bank.Images(key.first,stage)).first;
+      const auto& reflected=*found->second;
       for(const auto& image:reflected) {
         if((image.spirv_dim!=0 && image.spirv_dim!=1 && image.spirv_dim!=3) ||
            image.image_multisampled || (image.spirv_dim!=1 && image.image_arrayed))

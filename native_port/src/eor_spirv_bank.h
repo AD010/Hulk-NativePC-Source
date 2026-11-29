@@ -10,12 +10,24 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <string>
 #include <span>
 #include <vector>
 
 namespace hulk::eor::aot {
 enum class Stage : uint32_t { Vertex = 1, Pixel = 2 };
 using Digest = std::array<uint8_t, 32>;
+struct SpirvImageResource {
+  std::string exact_variable_name;
+  uint32_t descriptor_set=UINT32_MAX;
+  uint32_t binding=UINT32_MAX;
+  // SPIR-V OpTypeImage operands: Dim=1 is 2D, Arrayed=1 requires
+  // Texture2DArray even if the texture has only one array layer.
+  uint32_t spirv_dim=UINT32_MAX;
+  bool image_arrayed=false;
+  bool image_multisampled=false;
+};
 struct Blob {
   Stage stage = Stage::Vertex;
   std::vector<uint32_t> spirv;
@@ -23,6 +35,9 @@ struct Blob {
   // Synthetic caller-created Blobs can omit these and use uncached analysis.
   std::optional<std::bitset<256>> scalar_register_reads{};
   std::optional<bool> scalar_preserves_clip_xyw{};
+  // Only ShaderBank::Images publishes this immutable static reflection.
+  // It is never a live material, texture handle, sampler state or PSO.
+  mutable std::shared_ptr<const std::vector<SpirvImageResource>> cached_images{};
 };
 class ShaderBank {
  public:
@@ -30,6 +45,10 @@ class ShaderBank {
   // Throws on corrupt payloads, duplicate keys, unsupported SPIR-V and tails.
   void Load(const std::filesystem::path& private_bank);
   const Blob* Find(const Digest& shader_sha256, Stage stage) const;
+  // Lazily analyze only shaders actually used by the game. Concurrent
+  // readers share the same immutable result; a new bank has a new cache.
+  std::shared_ptr<const std::vector<SpirvImageResource>> Images(
+      const Digest& shader_sha256,Stage stage) const;
   size_t size() const noexcept { return shaders_.size(); }
   size_t expected() const noexcept { return expected_; }
   bool HasFullArchiveCoverage() const noexcept {

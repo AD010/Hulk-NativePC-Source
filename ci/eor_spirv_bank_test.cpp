@@ -72,6 +72,12 @@ int main() {
   Digest two{};two.fill(2);
   assert(bank.Find(two,Stage::Pixel) && bank.Find(two,Stage::Pixel)->spirv.size()==15);
   assert(!bank.Find(two,Stage::Pixel)->scalar_register_reads.has_value());
+  const auto images=bank.Images(one,Stage::Vertex);
+  assert(images && images->empty());
+  assert(bank.Images(one,Stage::Vertex)==images);
+  const auto pixel_images=bank.Images(two,Stage::Pixel);
+  assert(pixel_images && pixel_images!=images && pixel_images->empty());
+  Bad([&]{(void)bank.Images(one,Stage::Pixel);});
   // A new successful load derives its own evidence; no SHA/address cache
   // survives an AOT generation or trusts caller-provided mutable bytecode.
   // First OpCapability word starts at the first record's 5-word header end.
@@ -111,5 +117,7 @@ int main() {
   Write(p,damaged);Bad([&]{bank.Load(p);});
   damaged=Bank(3,2);Write(p,damaged);bank.Load(p);
   assert(bank.size()==2 && !bank.HasFullArchiveCoverage());
+  const auto reloaded_images=bank.Images(one,Stage::Vertex);
+  assert(reloaded_images && reloaded_images!=images && reloaded_images->empty());
   std::filesystem::remove(p);
 }

@@ -308,9 +308,9 @@ void ReplayAotScene(const native::FrameGeometry& frame,
   // render pass. No placeholder shaders or compatibility GPU fallback.
   std::vector<native::IndexedDraw> commands;
   commands.reserve(draws.size());
-  // SPIR-V descriptor parsing is O(shader word count), so do it only once
-  // per unique shader digest per stage for this frame, NOT for every Draw.
-  std::map<Digest,std::vector<SpirvImageResource>> vsImageCache,psImageCache;
+  // Reuse the immutable shader-bank reflection across Presents. The
+  // per-frame map only retains references to each distinct source module.
+  std::map<Digest,std::shared_ptr<const std::vector<SpirvImageResource>>> vsImageCache,psImageCache;
   uint64_t captured_frame=0;
   uint32_t expected_draw_ordinal=0;
   bool captured_source=false,anonymous_source=false;
@@ -347,8 +347,8 @@ void ReplayAotScene(const native::FrameGeometry& frame,
       auto found=vsImageCache.find(value.vertex_source_sha256);
       if(found==vsImageCache.end())
         found=vsImageCache.emplace(value.vertex_source_sha256,
-            InspectSpirvImageResources(vs->spirv,Stage::Vertex)).first;
-      if(!found->second.empty())
+            bank.Images(value.vertex_source_sha256,Stage::Vertex)).first;
+      if(!found->second->empty())
         throw std::invalid_argument("Vertex-only depth Draw has unbound source images");
       commands.push_back(value.draw);
       continue;
@@ -367,8 +367,8 @@ void ReplayAotScene(const native::FrameGeometry& frame,
       auto& cache=stage==Stage::Vertex ? vsImageCache : psImageCache;
       auto found=cache.find(key);
       if(found==cache.end())
-        found=cache.emplace(key,InspectSpirvImageResources(program->spirv,stage)).first;
-      const auto& images=found->second;
+        found=cache.emplace(key,bank.Images(key,stage)).first;
+      const auto& images=*found->second;
       for(const auto& image:images) {
         size_t matches=0;
         const auto fixed=DecodeFixedAotImageSlot(image.exact_variable_name);
