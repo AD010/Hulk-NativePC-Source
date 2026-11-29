@@ -100,8 +100,8 @@ def patch_cpp(s: str) -> tuple[str, bool]:
     return s, True
 
 
-RUNTIME_INCLUDE = "#include <rex/system/kernel_state.h>\\n"
-RUNTIME_INCLUDE_NEW = RUNTIME_INCLUDE + "#include <rex/system/xam/hulk_native_save_root.h>\\n"
+RUNTIME_INCLUDE = "#include <rex/system/kernel_state.h>\n"
+RUNTIME_INCLUDE_NEW = RUNTIME_INCLUDE + "#include <rex/system/xam/hulk_native_save_root.h>\n"
 RUNTIME_OLD = "  // Initialize SEH exception support for hardware exception handling"
 RUNTIME_NEW = """  // HULK/NATIVE-SAVE-SESSION: establish the Documents owner before any
   // kernel content manager or original game thread can open a save.
