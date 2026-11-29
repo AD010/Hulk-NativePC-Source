@@ -836,7 +836,7 @@ std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t wrapper_sp,
     ReadGuestBytes reader,void* state,OriginalGuestBufferSnapshots& buffers,
-    const char** failure=nullptr);
+    const char** failure=nullptr,uint32_t observed_wrapper_entry_lr=0);
 std::optional<std::array<uint32_t,6>> CaptureUsaFontFetch(
     uint32_t device, ReadGuestBytes read,void* state);
 // A source-authenticated Font_Main program can own real vertex bytes

@@ -2635,7 +2635,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
      (!replay || diagnostic_mesh || replay_geometry)) {
     try {
       const char* failure=nullptr;
-      uint32_t wrapper=ctx.r31.u32,stack=ctx.r1.u32;
+      uint32_t wrapper=ctx.r31.u32,stack=ctx.r1.u32,entry_lr=0;
       // The source-defined 82676328 wrapper saves r3 in a nonvolatile
       // register that may be host-local in generated PPC. Prefer the
       // actual entry argument only when its source owner points at the
@@ -2651,11 +2651,12 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           if(device==draw.gpr[0]) {
             wrapper=entry.owner;
             stack=entry.stack-96u;
+            entry_lr=entry.lr;
           }
         }
       }
       draw.inline_glyphs=CaptureUsaInlineGlyphs(
-          draw,wrapper,stack,ReadGuest,guest_base,g_original_glyph_buffers,&failure);
+          draw,wrapper,stack,ReadGuest,guest_base,g_original_glyph_buffers,&failure,entry_lr);
       if(replay_geometry && !draw.inline_glyphs && failure) {
         const auto frame=g_collector.NextFrameSequence();
         if(frame<=5 || frame%120u==0u)

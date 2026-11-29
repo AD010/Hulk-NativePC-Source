@@ -278,7 +278,8 @@ std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call
 }
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,ReadGuestBytes read,
-    void* state,OriginalGuestBufferSnapshots& buffers,const char** failure) {
+    void* state,OriginalGuestBufferSnapshots& buffers,const char** failure,
+    uint32_t observed_wrapper_entry_lr) {
   if(failure)*failure=nullptr;
   const auto reject=[&](const char* reason)->std::optional<OriginalInlineGlyphBatch> {
     if(failure)*failure=reason;
@@ -326,7 +327,13 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
      (word(engine+12u)!=decl_ref || word(engine+28u)!=13u ||
       word(engine+36u)!=24u || word(engine+32u)!=vertices))return reject("wrapper vertex count or layout");
   if(stack_proven && word(stack+176u)!=glyphs)return reject("stack glyph count");
-  if(!stack_proven && !exact_call)return reject("original BL or stack provenance");
+  // The generated AOT wrapper hook directly observes the original caller LR.
+  // It is a third call witness only with a live, count-checked wrapper and
+  // the exact bound Font_Main stage pair; never accept an arbitrary LR.
+  const bool entry_proven=observed_wrapper_entry_lr==0x8266A0B8u &&
+      wrapper_owned && HasUsaFontStage(call);
+  if(!stack_proven && !exact_call && !entry_proven)
+    return reject("original BL, stack or wrapper entry provenance");
   if(!wrapper_owned) {
     // AOT can keep the wrapper's nonvolatile register host-local. Admit
     // only the exact Font_Main shader/pass and actual live source bindings

@@ -384,6 +384,21 @@ int main() {
   write(sp+88,0x8266A0B8);
   write(sp+176,3);assert(!capture());write(sp+176,2);
   write(0x7ff0,0);
+  // The actual AOT wrapper entry can replace an unmaterialized BL and
+  // stack, but cannot replace any live owner, count or stage witness.
+  auto entry_only=xdk::CaptureUsaInlineGlyphs(in,wrapper,0,read,&mem,snapshots,nullptr,0x8266A0B8u);
+  assert(entry_only && entry_only->vertex_count==8 &&
+         entry_only->payload==in.inline_glyphs->payload);
+  assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,0,read,&mem,snapshots));
+  assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,0,read,&mem,snapshots,nullptr,0x8266A0BCu));
+  assert(!xdk::CaptureUsaInlineGlyphs(in,0,0,read,&mem,snapshots,nullptr,0x8266A0B8u));
+  assert(!xdk::CaptureUsaInlineGlyphs(foreign,wrapper,0,read,&mem,snapshots,nullptr,0x8266A0B8u));
+  write(wrapper+32,12);
+  assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,0,read,&mem,snapshots,nullptr,0x8266A0B8u));
+  write(wrapper+32,8);
+  write(sp+176,3);
+  assert(!xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,read,&mem,snapshots,nullptr,0x8266A0B8u));
+  write(sp+176,2);
   // A verified caller stack and matching live Font_Main are sufficient
   // even when both the nonvolatile wrapper and BL are not materialized.
   const auto stack_only=xdk::CaptureUsaInlineGlyphs(in,0,sp,read,&mem,snapshots);
