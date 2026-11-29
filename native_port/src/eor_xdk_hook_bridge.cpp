@@ -1436,57 +1436,34 @@ void ApplyOriginalFogRenderDistance(uint32_t owner,uint32_t stack,uint32_t lr,ui
 }
 void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
 #ifdef _WIN32
-  // Called from the original floor routine. All other callers must leave
-  // even the TLS debt untouched. The scheduler owns r31 at this BL.
-  if(static_cast<uint32_t>(ctx.lr)!=havok::kOriginalSchedulerFloorReturn)return;
-  // The original scheduler has finished its pre-step callbacks and read
-  // elapsed/step. It has not loaded owner+24 or woken any Havok worker.
-  // Inject only into that accumulator at this exact source call boundary.
+  // Only the platform transport remains here. The native scheduler owns
+  // all source-clock validation, catch-up admission and debt accounting.
   static thread_local havok::OriginalCatchupDebt debt;
-  if(!base || !REXCVAR_GET(hulk_original_havok_catchup)) {debt={};return;}
-  if(havok::CanSkipOriginalCatchup(ctx.f1.f64,debt.ticks)) {
-    debt={}; // no backlog can cross a world/owner transition
-    return;
-  }
-  try {
-    const auto clock=havok::CaptureOuterClock(ctx.r31.u32,
-        [&](uint32_t address,uint8_t* data,size_t size) {
-          return ReadGuest(base,address,reinterpret_cast<std::byte*>(data),size);
-        });
-    if(!clock || !havok::MatchesOriginalSchedulerFloorInput(
-        static_cast<uint32_t>(ctx.lr),ctx.f1.f64,clock->elapsed,clock->step))
-      {debt={};return;}
-    const auto runtime=reinterpret_cast<uintptr_t>(base);
-    const auto plan=havok::PlanOriginalCatchup(clock->elapsed,clock->step,
-        clock->accumulator,debt.TicksFor(runtime,*clock));
-    if(!plan) {debt={};return;}
-    if(plan->extra) {
-      // Verified writable aligned 4-byte guest accumulator. Never change
-      // the original global delta, simulation rate or scheduler job fields.
-      const uint64_t address=uint64_t(clock->owner)+24u;
-      if(address>UINT32_MAX-3u || (address&3u)) {debt={};return;}
-      const auto range=memory::PlanGuestMemoryRange(
-          reinterpret_cast<uintptr_t>(base),static_cast<uint32_t>(address),4);
-      if(!range || range->count!=1u) {debt={};return;}
-      const auto at=range->parts[0].address;
-      MEMORY_BASIC_INFORMATION info{};
-      if(VirtualQuery(reinterpret_cast<void*>(at),&info,sizeof(info))!=sizeof(info) ||
-         info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD)) {debt={};return;}
-      const auto protection=info.Protect&0xffu;
-      if(protection!=PAGE_READWRITE && protection!=PAGE_WRITECOPY &&
-         protection!=PAGE_EXECUTE_READWRITE && protection!=PAGE_EXECUTE_WRITECOPY)
-        {debt={};return;}
-      const auto start=uintptr_t(info.BaseAddress);
-      if(at<start || at-start>info.RegionSize || info.RegionSize-(at-start)<4u)
-        {debt={};return;}
-      // Compare and publish the aligned source accumulator atomically.
-      // If its owner changed it after our snapshot, never overwrite the
-      // actual physics clock or count any uncommitted recovery ticks.
-      if(!CompareExchangeGuestWord(at,std::bit_cast<uint32_t>(clock->accumulator),
-          std::bit_cast<uint32_t>(plan->accumulator))) {debt={};return;}
-    }
-    debt.Commit(runtime,*clock,plan->debt);
-  } catch (...) {debt={};}
+  havok::ApplyOriginalCatchup(debt,reinterpret_cast<uintptr_t>(base),
+      REXCVAR_GET(hulk_original_havok_catchup),static_cast<uint32_t>(ctx.lr),
+      ctx.r31.u32,ctx.f1.f64,
+      [&](uint32_t address,uint8_t* data,size_t size) {
+        return ReadGuest(base,address,reinterpret_cast<std::byte*>(data),size);
+      },
+      [&](uint32_t address,uint32_t expected,uint32_t replacement) noexcept {
+        const auto range=memory::PlanGuestMemoryRange(
+            reinterpret_cast<uintptr_t>(base),address,4);
+        if(!range || range->count!=1u)return false;
+        const auto at=range->parts[0].address;
+        MEMORY_BASIC_INFORMATION info{};
+        if(VirtualQuery(reinterpret_cast<void*>(at),&info,sizeof(info))!=sizeof(info) ||
+           info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD))return false;
+        const auto protection=info.Protect&0xffu;
+        if(protection!=PAGE_READWRITE && protection!=PAGE_WRITECOPY &&
+           protection!=PAGE_EXECUTE_READWRITE && protection!=PAGE_EXECUTE_WRITECOPY)
+          return false;
+        const auto start=uintptr_t(info.BaseAddress);
+        if(at<start || at-start>info.RegionSize || info.RegionSize-(at-start)<4u)
+          return false;
+        // Compare original BE bits, never cast the source word to a host
+        // float pointer or overwrite a concurrently changed accumulator.
+        return CompareExchangeGuestWord(at,expected,replacement);
+      });
 #else
   (void)ctx;(void)base;
 #endif
