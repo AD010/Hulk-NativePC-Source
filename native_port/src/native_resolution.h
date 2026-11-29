@@ -76,7 +76,8 @@ inline bool IsHostSizeSetting(uint32_t w,uint32_t h) noexcept {
 inline std::optional<HostSize> ResolveHostSize(HostSize configured,
     HostSize current_desktop) noexcept {
   if(!configured.width && !configured.height)
-    return IsSupportedHostSize(current_desktop.width,current_desktop.height)?
+    return current_desktop.width && current_desktop.height &&
+        IsHostSizeSetting(current_desktop.width,current_desktop.height)?
         std::optional<HostSize>{current_desktop}:std::nullopt;
   if(!IsHostSizeSetting(configured.width,configured.height))return {};
   return configured;

@@ -276,7 +276,7 @@ class PcMenu final : public rex::ui::ImGuiDialog {
           ImGui::InputInt2("Custom width / height", custom_size_);
           const bool custom_valid = custom_size_[0] > 0 &&
               custom_size_[1] > 0 &&
-              display::IsSupportedHostSize(
+              display::IsHostSizeSetting(
                   static_cast<uint32_t>(custom_size_[0]),
                   static_cast<uint32_t>(custom_size_[1]));
           if (ImGui::Button("Save custom size (restart)")) {
@@ -289,7 +289,7 @@ class PcMenu final : public rex::ui::ImGuiDialog {
             }
           }
           if(!custom_valid)
-            ImGui::TextDisabled("Choose 320..16384 pixels, up to 64M total pixels.");
+            ImGui::TextDisabled("Choose 320..8192 width, 200..8192 height, up to 64M total pixels.");
           else
             ImGui::Text("Custom aspect %.3f:1",
                         double(custom_size_[0])/custom_size_[1]);

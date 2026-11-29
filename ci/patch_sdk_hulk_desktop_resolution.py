@@ -27,8 +27,15 @@ NEW = """#if REX_PLATFORM_WIN32
     }
     // SDL's mode dimensions are screen coordinates; pixel_density
     // is not Windows display content/UI scale (e.g. 175% DPI).
-    initial_width = int(std::lround(double(mode->w) * mode->pixel_density));
-    initial_height = int(std::lround(double(mode->h) * mode->pixel_density));
+    const double physical_w = double(mode->w) * mode->pixel_density;
+    const double physical_h = double(mode->h) * mode->pixel_density;
+    if (physical_w < 320.0 || physical_h < 200.0 ||
+        physical_w > 8192.0 || physical_h > 8192.0) {
+      REXLOG_ERROR("[HULK/DESKTOP-PIXELS] Unsupported physical display extent");
+      return false;
+    }
+    initial_width = int(std::lround(physical_w));
+    initial_height = int(std::lround(physical_h));
   } else if (configured_w > 0 && configured_h > 0) {
     initial_width = configured_w;
     initial_height = configured_h;
