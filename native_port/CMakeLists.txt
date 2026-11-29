@@ -40,42 +40,6 @@ set(INCREDIBLEHULK_SOURCES
     src/crash_report.cpp
     src/native_gpu_autodiag.cpp
     src/assets_locator.cpp
-    # Self-contained, native original EoR resource backend. No SDK dependency.
-    src/eor_usa_index.cpp
-    src/eor_verified_sampler_bindings.cpp
-    src/eor_model_resource.cpp
-    src/eor_model_material_refs.cpp
-    src/eor_model_surfaces.cpp
-    src/eor_native_mesh_geometry.cpp
-    src/eor_native_attributes.cpp
-    src/eor_native_mesh_upload.cpp
-    src/eor_model_surface_materials.cpp
-    src/eor_original_model_assets.cpp
-    src/eor_original_texture_assets.cpp
-    src/eor_original_texture_streams.cpp
-    src/eor_original_texture_mip_ranges.cpp
-    src/eor_original_texture_gpu_layout.cpp
-    src/eor_source_mip_resolver.cpp
-    src/eor_xenos_texture_mips.cpp
-    src/eor_original_texture_usa.cpp
-    src/eor_original_model_upload.cpp
-    src/eor_native_world_stream.cpp
-    src/eor_native_archive_source.cpp
-    src/eor_font_pack.cpp
-    src/eor_native_font_geometry.cpp
-    src/eor_motion_vectors.cpp
-    src/eor_native_frame.cpp
-    src/eor_spirv_bank.cpp
-    # Collision-free original Xbox virtual-header -> full source program
-    # identity. No proprietary shader bytes or guest assets linked here.
-    src/eor_original_virtual_shader_identity.cpp
-    src/eor_native_shader_constants.cpp
-    src/eor_spirv_texture_bindings.cpp
-    src/eor_aot_draw_bridge.cpp
-    src/eor_native_draw_geometry.cpp
-    src/eor_xdk_draw_capture.cpp
-    src/eor_ui_asset_catalog.cpp
-    src/eor_ui_original_dds.cpp
     src/pc_menu.cpp
     # Existing game-side input/window hooks; no separate launcher is built.
     src/launcher/input_hook.cpp
@@ -122,42 +86,9 @@ function(hulk_add_eor_vulkan_host_target)
         Diligent-Common PRIVATE volk::volk Vulkan::Headers)
 endfunction()
 
-# This is a host library build, not a second game executable or a release.
-# It can be compiled and exercised without fetching any SDK or game bytes.
-option(HULK_NATIVE_CORE_ONLY "Build native host services without the transitional runtime" OFF)
-option(HULK_NATIVE_EOR_VULKAN_ONLY
-    "Build the existing Win32 EoR/Vulkan device and swapchain without ReXGlue or NativeX" OFF)
-if(HULK_NATIVE_EOR_VULKAN_ONLY)
-    if(NOT WIN32)
-        message(FATAL_ERROR "EoR Win32/Vulkan host target requires Windows")
-    endif()
-    # DiligentCore is the native Vulkan API backend, not a NativeX runtime.
-    # Accept a standalone existing checkout; retain the old submodule only
-    # as a backward-compatible source location, never as a linked renderer.
-    set(HULK_NATIVE_DILIGENT_SOURCE_DIR "" CACHE PATH
-        "Existing standalone DiligentCore checkout (no NativeX required)")
-    if(HULK_NATIVE_DILIGENT_SOURCE_DIR)
-        set(_hulk_diligent_source "${HULK_NATIVE_DILIGENT_SOURCE_DIR}")
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/CMakeLists.txt")
-        set(_hulk_diligent_source "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core")
-    else()
-        set(HULK_NATIVE_X_SOURCE_DIR
-            "${CMAKE_CURRENT_SOURCE_DIR}/native_x_renderer" CACHE PATH
-            "Legacy location for already-checked-out DiligentCore")
-        set(_hulk_diligent_source "${HULK_NATIVE_X_SOURCE_DIR}/thirdparty/diligent-core")
-    endif()
-    if(NOT EXISTS "${_hulk_diligent_source}/CMakeLists.txt")
-        message(FATAL_ERROR
-            "Native Vulkan requires an existing DiligentCore checkout; "
-            "pass -DHULK_NATIVE_DILIGENT_SOURCE_DIR=... (NativeX is not required)")
-    endif()
-    add_subdirectory("${_hulk_diligent_source}"
-        "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
-    hulk_add_eor_vulkan_host_target()
-    # Original EoR archives, models, materials, LOD, image decoding,
-    # ShaderEffects, SPIR-V bank, source Draw and render-target chronology.
-    # Every source is the SAME file used in the current game executable,
-    # compiled without a generated PPC table, ReXGlue or NativeX.
+# The production game and isolated host build use the very same native
+# archive/geometry/shader library. SDK target settings stay on the adapter.
+function(hulk_add_eor_native_resources_target)
     add_library(hulk_eor_native_resources STATIC
         src/eor_usa_index.cpp
         src/eor_verified_sampler_bindings.cpp
@@ -195,11 +126,12 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     target_include_directories(hulk_eor_native_resources PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core)
-    # Compile the actual existing native EoR DrawIndexed, SPIR-V/PSO,
-    # textures, model buffers and intermediate Resolve pipeline here too.
-    # This reuses SAME sources as the current game; it imports NO ReXGlue,
-    # NativeX renderer device, Xenia or guest OS services. No second game
-    # executable or automated release workflow is introduced.
+endfunction()
+
+# Diligent and the physical Windows host are the native GPU dependencies;
+# only the game-side adapter links NativeX. Keep all rendering code here
+# in both production and standalone host modes.
+function(hulk_add_eor_native_gpu_target)
     add_library(hulk_eor_native_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_scene_targets.cpp
@@ -208,13 +140,63 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
         src/eor_diligent_spirv_shaders.cpp
         src/eor_diligent_original_pipeline.cpp
         src/eor_diligent_aot_backend.cpp
-        src/eor_diligent_texture_residency.cpp
-        src/eor_native_frame_executor.cpp)
+        src/eor_diligent_texture_residency.cpp)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_gpu PUBLIC
-        hulk_eor_win32_vulkan_host hulk_eor_native_resources hulk_native_core
+        hulk_eor_native_resources hulk_native_core
+        Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
+    if(WIN32)
+        target_sources(hulk_eor_native_gpu PRIVATE src/eor_native_frame_executor.cpp)
+        target_link_libraries(hulk_eor_native_gpu PUBLIC hulk_eor_win32_vulkan_host)
+        target_compile_definitions(hulk_eor_native_gpu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
+# This is a host library build, not a second game executable or a release.
+# It can be compiled and exercised without fetching any SDK or game bytes.
+option(HULK_NATIVE_CORE_ONLY "Build native host services without the transitional runtime" OFF)
+option(HULK_NATIVE_EOR_VULKAN_ONLY
+    "Build the existing Win32 EoR/Vulkan device and swapchain without ReXGlue or NativeX" OFF)
+if(HULK_NATIVE_EOR_VULKAN_ONLY)
+    if(NOT WIN32)
+        message(FATAL_ERROR "EoR Win32/Vulkan host target requires Windows")
+    endif()
+    # DiligentCore is the native Vulkan API backend, not a NativeX runtime.
+    # Accept a standalone existing checkout; retain the old submodule only
+    # as a backward-compatible source location, never as a linked renderer.
+    set(HULK_NATIVE_DILIGENT_SOURCE_DIR "" CACHE PATH
+        "Existing standalone DiligentCore checkout (no NativeX required)")
+    if(HULK_NATIVE_DILIGENT_SOURCE_DIR)
+        set(_hulk_diligent_source "${HULK_NATIVE_DILIGENT_SOURCE_DIR}")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/CMakeLists.txt")
+        set(_hulk_diligent_source "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core")
+    else()
+        set(HULK_NATIVE_X_SOURCE_DIR
+            "${CMAKE_CURRENT_SOURCE_DIR}/native_x_renderer" CACHE PATH
+            "Legacy location for already-checked-out DiligentCore")
+        set(_hulk_diligent_source "${HULK_NATIVE_X_SOURCE_DIR}/thirdparty/diligent-core")
+    endif()
+    if(NOT EXISTS "${_hulk_diligent_source}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "Native Vulkan requires an existing DiligentCore checkout; "
+            "pass -DHULK_NATIVE_DILIGENT_SOURCE_DIR=... (NativeX is not required)")
+    endif()
+    add_subdirectory("${_hulk_diligent_source}"
+        "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
+    hulk_add_eor_vulkan_host_target()
+    # Original EoR archives, models, materials, LOD, image decoding,
+    # ShaderEffects, SPIR-V bank, source Draw and render-target chronology.
+    # Every source is the SAME file used in the current game executable,
+    # compiled without a generated PPC table, ReXGlue or NativeX.
+    hulk_add_eor_native_resources_target()
+    # Compile the actual existing native EoR DrawIndexed, SPIR-V/PSO,
+    # textures, model buffers and intermediate Resolve pipeline here too.
+    # This reuses SAME sources as the current game; it imports NO ReXGlue,
+    # NativeX renderer device, Xenia or guest OS services. No second game
+    # executable or automated release workflow is introduced.
+    hulk_add_eor_native_gpu_target()
     return()
 endif()
 if(HULK_NATIVE_CORE_ONLY)
@@ -299,6 +281,7 @@ endif()
 
 # Temporary generated-code and host compatibility integration. Native core
 # above deliberately does not consume this package or its target settings.
+hulk_add_eor_native_resources_target()
 include(generated/rexglue.cmake)
 
 if(WIN32)
@@ -311,7 +294,7 @@ else()
     add_executable(incredible_hulk ${INCREDIBLEHULK_SOURCES})
 endif()
 
-target_link_libraries(incredible_hulk PRIVATE hulk_native_core)
+target_link_libraries(incredible_hulk PRIVATE hulk_native_core hulk_eor_native_resources)
 rexglue_setup_target(incredible_hulk GPU_PLUGINS xenos)
 
 # Native Vulkan renderer integration (NativeXRenderer + validated game-specific XDK profile).
@@ -369,23 +352,15 @@ if(HULK_WITH_NATIVE_X)
         target_sources(incredible_hulk PRIVATE src/native_gpu_hook_probe.cpp)
         target_compile_definitions(incredible_hulk PRIVATE HULK_NATIVE_GPU_HOOK_PROBE=1)
     endif()
-    # Native EoR GPU buffers are immutable DiligentCore allocations, independent
-    # of guest Xenos/PM4 emulation. Runtime creation needs an actual host device.
-    target_sources(incredible_hulk PRIVATE src/eor_diligent_mesh_buffers.cpp
-        src/eor_diligent_scene_targets.cpp src/eor_diligent_xenos_textures.cpp
-        src/eor_diligent_material_textures.cpp src/eor_diligent_spirv_shaders.cpp
-        src/eor_diligent_original_pipeline.cpp src/eor_diligent_aot_backend.cpp
-        src/eor_diligent_texture_residency.cpp
-        src/eor_diligent_host_output.cpp)
-    target_link_libraries(incredible_hulk PRIVATE Diligent-GraphicsEngineVkInterface Diligent-Common
-        volk::volk Vulkan::Headers)
+    # Native EoR GPU sources are compiled outside the ReXGlue executable
+    # target. Keep only the current host-output adapter on the game side.
     if(WIN32)
-        # Existing physical host now builds as a separate native static
-        # library in BOTH modes: no duplicated implementation or game EXE.
         hulk_add_eor_vulkan_host_target()
-        target_link_libraries(incredible_hulk PRIVATE hulk_eor_win32_vulkan_host)
-        target_sources(incredible_hulk PRIVATE src/eor_native_frame_executor.cpp)
     endif()
+    hulk_add_eor_native_gpu_target()
+    target_sources(incredible_hulk PRIVATE src/eor_diligent_host_output.cpp)
+    target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_gpu
+        Diligent-GraphicsEngineVkInterface Diligent-Common volk::volk Vulkan::Headers)
     target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)
     target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${HULK_NATIVE_X_SOURCE_DIR}/src")
