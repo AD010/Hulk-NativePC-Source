@@ -66,8 +66,7 @@ std::optional<VerifiedFontVertexLayout> ResolveUsaFontMaterial(
      parent->original_shader_vtable_guest!=0x8206ED6Cu ||
      !parent->original_shader_method_vtable_verified ||
      !parent->original_pass_vs_ps_xdk_binding_verified ||
-     !parent->original_pass_sampler_slots_verified || !(parent->original_pass_sampler_slot_mask&1u) ||
-     !parent->original_pass_live_texture_objects_present ||
+     !xdk::HasUsaFontStageAndSampler(call) ||
      !declaration || declaration!=device->original_vertex_declaration_guest_object ||
      !call.original_pixel_texture_keys[0] || !device->original_texture_guest_objects[0])
     return {};
@@ -129,7 +128,8 @@ LiveFontGeometry DecodeOriginalLiveFontDraw(
      !parent.original_shader_instance_guest || !parent.nesting_depth ||
      !parent.original_pass_vs_ps_xdk_binding_verified ||
      !parent.original_pass_sampler_slots_verified ||
-     !parent.original_pass_live_texture_objects_present ||
+     (!parent.original_pass_live_texture_objects_present &&
+      (layout.original_pixel_texture_slot!=0 || !xdk::HasUsaFontStageAndSampler(call))) ||
      !(parent.original_pass_sampler_slot_mask&slot) ||
      state.original_guest_device!=call.gpr[0] ||
      state.original_vertex_declaration_guest_object!=
