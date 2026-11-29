@@ -347,9 +347,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_exclusive_startup_guard_precedes_runtime_and_preserves_config(self):
         app=(ROOT / "native_port/src/incredible_hulk_app.h").read_text()
         finalize=app.split("OnFinalizePaths(",1)[1].split("void OnPostLoadXexImage()",1)[0]
-        self.assertIn('std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN")',finalize)
-        self.assertIn('SetFlagByName("hulk_eor_exclusive_vulkan","false")',finalize)
-        self.assertLess(finalize.index('SetFlagByName("hulk_eor_exclusive_vulkan","false")'),
+        self.assertNotIn('std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN")',finalize)
+        self.assertIn('SetFlagByName("hulk_eor_exclusive_vulkan","true")',finalize)
+        self.assertIn('SetFlagByName("native_x_renderer","false")',finalize)
+        self.assertLess(finalize.index('SetFlagByName("hulk_eor_exclusive_vulkan","true")'),
                         finalize.index("LocateOrSelectGameData("))
         self.assertNotIn("SaveLiveOption",finalize)
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
@@ -619,15 +620,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("recoveredOwner[0].original_model_hash==0xCAFE",cxx)
         self.assertIn("sourceFrame.calls[0].source_vb0.reset();",cxx)
 
-    def test_direct_eor_request_enters_shared_vulkan_host_without_native_x_manual_toggle(self):
+    def test_direct_eor_request_never_forces_native_x(self):
         source=(ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
-        assert_line='rex::cvar::Query<bool>("hulk_eor_vulkan_replay")'
-        self.assertIn(assert_line,source)
-        self.assertIn('rex::cvar::SetFlagByName(\n        "native_x_renderer","true")',source)
-        self.assertLess(source.index('rex::cvar::SetFlagByName(\n        "native_x_renderer","true")'),
-                        source.index('if (!native_requested && !verify_only && !eor_observer_only)'))
-        self.assertIn('native_requested=selected &&',source)
-        self.assertIn('preserving Xenos',source)
+        self.assertIn('rex::cvar::Query<bool>("hulk_eor_vulkan_replay")',source)
+        block=source.split("if(direct_eor_requested && !native_requested)",1)[1].split("const bool verify_only",1)[0]
+        self.assertIn("refusing NativeX fallback",block)
+        self.assertIn("return false;",block)
+        self.assertNotIn('SetFlagByName',block)
 
     def test_release_preflight_compiles_actual_integration_objects_before_full_ppc(self):
         build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
@@ -683,8 +682,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
             patch_presenter_ownership(sdk)
             self.assertEqual(first,(app.read_text(),runtime.read_text()))
             for initialization in first:
-                self.assertIn('!rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan")',initialization)
-                self.assertIn('std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN")',initialization)
+                self.assertIn('rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan")',initialization)
+                self.assertIn('rex::cvar::Query<bool>("hulk_eor_vulkan_replay")',initialization)
+                self.assertIn('!rex::cvar::Query<bool>("native_x_renderer")',initialization)
+                self.assertNotIn('std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN")',initialization)
                 self.assertIn("#include <cstdlib>",initialization)
 
     def test_original_menu_is_default_and_exit_posts_real_window_close(self):

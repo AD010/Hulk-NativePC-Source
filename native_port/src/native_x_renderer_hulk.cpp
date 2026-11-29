@@ -242,16 +242,11 @@ bool NativeXInitialize(
   }
 
   if(direct_eor_requested && !native_requested) {
-    const bool selected=rex::cvar::SetFlagByName(
-        "native_x_renderer","true");
-    native_requested=selected &&
-        rex::cvar::Query<bool>("native_x_renderer");
-    if(!native_requested)
-      REXLOG_WARN("[HULK/EOR-WORKER] direct EoR requested but native "
-                  "Vulkan host could not be enabled; preserving Xenos");
-    else
-      REXLOG_INFO("[HULK/EOR-WORKER] enabling the shared native Vulkan "
-                  "device for direct original EoR replay");
+    // Explicit native_x_renderer=false must not silently activate the
+    // compatibility renderer. The exclusive branch above is the only
+    // independent Windows presentation path.
+    REXLOG_ERROR("[HULK/EOR-WORKER] independent renderer requested but exclusive host not selected; refusing NativeX fallback");
+    return false;
   }
   const bool verify_only = rex::cvar::Query<bool>("hulk_native_x_verify_only") &&
                            !native_requested;

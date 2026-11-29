@@ -41,22 +41,19 @@ def patch_sdk(path: Path) -> None:
     path.write_text(source, encoding="utf-8", newline="\n")
 
 def patch_presenter_ownership(sdk: Path) -> None:
-    # ReXApp creates a presenter before the window opens. Runtime::Setup can
-    # create another one later unless it takes the pinned SDK's headless GPU path.
+    # Honor the same explicit renderer choice before either SDK presenter
+    # is allocated. No hidden environment variable and no competing swapchain.
+    exclusive = ('(rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||\n'
+                 '       (rex::cvar::Query<bool>("hulk_eor_vulkan_replay") &&\n'
+                 '        !rex::cvar::Query<bool>("native_x_renderer")))')
     changes = (
         ("src/ui/rex_app.cpp", "if (config_.graphics) {\n    X_STATUS status = config_.graphics->SetupPresentation",
-         'const char* hulk_exclusive_opt_in = std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN");\n'
-         '  if (config_.graphics && (!rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||\n'
-         '      !hulk_exclusive_opt_in || hulk_exclusive_opt_in[0] != \'1\' || hulk_exclusive_opt_in[1] != \'\\0\')) {\n'
+         'if (config_.graphics && !' + exclusive + ') {\n'
          '    X_STATUS status = config_.graphics->SetupPresentation'),
         ("src/system/runtime.cpp", "bool with_presentation = (app_context_ != nullptr);",
-         'const char* hulk_exclusive_opt_in = std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN");\n'
-         '    bool with_presentation = app_context_ != nullptr &&\n'
-         '        (!rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||\n'
-         '         !hulk_exclusive_opt_in || hulk_exclusive_opt_in[0] != \'1\' || hulk_exclusive_opt_in[1] != \'\\0\');'),
+         'bool with_presentation = app_context_ != nullptr &&\n'
+         '        !' + exclusive + ';'),
     )
-    # Also support the previous project-owned patch in a reused SDK cache.
-    # Never match an unknown upstream source or partially update either file.
     old_patches = {
         "src/ui/rex_app.cpp":
             'if (config_.graphics && !rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan")) {\n'
@@ -65,14 +62,26 @@ def patch_presenter_ownership(sdk: Path) -> None:
             'bool with_presentation = app_context_ != nullptr &&\n'
             '        !rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan");',
     }
+    guarded_patches = {
+        "src/ui/rex_app.cpp":
+            'const char* hulk_exclusive_opt_in = std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN");\n'
+            '  if (config_.graphics && (!rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||\n'
+            '      !hulk_exclusive_opt_in || hulk_exclusive_opt_in[0] != \'1\' || hulk_exclusive_opt_in[1] != \'\\0\')) {\n'
+            '    X_STATUS status = config_.graphics->SetupPresentation',
+        "src/system/runtime.cpp":
+            'const char* hulk_exclusive_opt_in = std::getenv("HULK_EXPERIMENTAL_EXCLUSIVE_VULKAN");\n'
+            '    bool with_presentation = app_context_ != nullptr &&\n'
+            '        (!rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||\n'
+            '         !hulk_exclusive_opt_in || hulk_exclusive_opt_in[0] != \'1\' || hulk_exclusive_opt_in[1] != \'\\0\');',
+    }
     pending = []
     for name, before, after in changes:
         path = sdk / name
         source = path.read_text(encoding="utf-8")
         if source.count(after) == 1 and before not in source:
             continue
-        old = old_patches[name]
-        candidates = [anchor for anchor in (before, old) if source.count(anchor) == 1]
+        candidates = [anchor for anchor in (before, old_patches[name], guarded_patches[name])
+                      if source.count(anchor) == 1]
         if len(candidates) != 1 or after in source:
             raise ValueError(f"unexpected presenter initialization in {name}")
         updated = source.replace(candidates[0], after)
@@ -81,7 +90,6 @@ def patch_presenter_ownership(sdk: Path) -> None:
         pending.append((path, updated))
     for path, source in pending:
         path.write_text(source, encoding="utf-8", newline="\n")
-
 
 def main() -> int:
     if len(sys.argv) != 2:
