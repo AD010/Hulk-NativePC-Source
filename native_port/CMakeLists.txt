@@ -43,9 +43,7 @@ set(INCREDIBLEHULK_SOURCES
     src/pc_menu.cpp
     # Existing game-side input/window hooks; no separate launcher is built.
     src/launcher/input_hook.cpp
-    src/launcher/native_input_map.cpp
     src/launcher/native_input_win.cpp
-    src/launcher/native_camera_direct.cpp
     src/launcher/return_to_launcher.cpp
     src/launcher/game_window.cpp
 )
@@ -54,6 +52,8 @@ set(INCREDIBLEHULK_SOURCES
 # No SDK include directories, generated PPC, GPU plugin or guest runtime
 # link dependencies are inherited by these translation units.
 add_library(hulk_native_core STATIC
+    src/launcher/native_input_map.cpp
+    src/launcher/native_camera_direct.cpp
     src/native_game_data_root_store.cpp
     src/eor_archive.cpp
     src/eor_fmod_project.cpp
