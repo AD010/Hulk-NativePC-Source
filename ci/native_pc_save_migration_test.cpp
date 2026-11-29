@@ -1,0 +1,34 @@
+#include "../native_port/src/native_pc_save_migration.h"
+#include <cassert>
+#include <chrono>
+namespace fs=std::filesystem;
+using namespace hulk::save;
+int main(){
+  auto tmp=fs::temp_directory_path()/("hulk-migration-"+std::to_string(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directory(tmp);
+  struct Cleanup {fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{tmp};
+  auto base=tmp/"old", native=tmp/"native";
+  auto source=base/"0000000000000001"/"534507F1"/"00000001"/"HULK.SAV"/"HULK.SAV";
+  std::vector<uint8_t> data(256,17);
+  auto crc=NativeMetadataCrc(data.data()+12,data.size()-12);
+  for(unsigned i=0;i<4;++i)data[i]=uint8_t(crc>>(24-8*i));
+  assert(CommitMetadata(source,data.data(),data.size(),false));
+  assert(MigrateLegacyProgressOnce(native,{base,{}})==MigrationResult::Copied);
+  assert(migration_detail::Read(native/"HULK.SAV"/"HULK.SAV",1024)==data);
+  assert(migration_detail::Read(source,1024)==data);
+  fs::remove_all(native/"HULK.SAV");
+  assert(MigrateLegacyProgressOnce(native,{base,{}})==MigrationResult::AlreadyInitialized);
+  assert(!fs::exists(native/"HULK.SAV"));
+  auto second=base/"0000000000000002"/"534507F1"/"00000001"/"HULK.SAV"/"HULK.SAV";
+  data[15]^=1;crc=NativeMetadataCrc(data.data()+12,data.size()-12);
+  for(unsigned i=0;i<4;++i)data[i]=uint8_t(crc>>(24-8*i));
+  assert(CommitMetadata(second,data.data(),data.size(),false));
+  auto conflict=tmp/"conflict";
+  assert(MigrateLegacyProgressOnce(conflict,{base,{}})==MigrationResult::Conflict);
+  assert(!fs::exists(conflict/"HULK.SAV"));
+  assert(!fs::exists(conflict/"migration-v1.done"));
+  auto empty=tmp/"empty";
+  assert(MigrateLegacyProgressOnce(empty,{tmp/"missing",{}})==MigrationResult::NewGame);
+  assert(MigrateLegacyProgressOnce(empty,{base,{}})==MigrationResult::AlreadyInitialized);
+}

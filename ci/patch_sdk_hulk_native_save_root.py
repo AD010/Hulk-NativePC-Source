@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare title-specific native Windows save roots without XUID folders.
 
-Opt-in only (disabled until validated migration). Retail PC HULK.sav is never
+Default for new installations; preserve explicit compatibility settings. Retail PC HULK.sav is never
 opened/written/deleted by this feature. It preserves opaque Xbox-format
 HULK.SAV package payloads in a separate Windows Documents/SEGA/.../NativePC
 namespace and retains existing ReXGlue storage when disabled. DLC and other
@@ -17,8 +17,8 @@ INCLUDE_ANCHOR = "#include <rex/system/xam/content_manager.h>\n"
 INCLUDE_NEW = "#include <rex/cvar.h>\n#include <rex/system/xam/hulk_native_save_root.h>\n" + INCLUDE_ANCHOR
 NS_ANCHOR = "namespace rex {\nnamespace system {\nnamespace xam {\n"
 NS_NEW = (
-    'REXCVAR_DEFINE_BOOL(hulk_native_pc_saves, false, "Hulk/Storage",\n'
-    '  "Opt in to native Windows Hulk save-package folders; does not convert Xbox data to PC 2008 format");\n\n'
+    'REXCVAR_DEFINE_BOOL(hulk_native_pc_saves, true, "Hulk/Storage",\n'
+    '  "Use Windows Hulk save folders; original progress bytes remain compatible with game serializer");\n\n'
     + NS_ANCHOR
 )
 ROOT_OLD = """std::filesystem::path ContentManager::ResolvePackageRoot(uint64_t xuid, XContentType content_type,
@@ -141,8 +141,8 @@ def main() -> None:
     if runtime_changed:
         runtime.write_text(runtime_after,encoding="utf-8",newline="\n")
     print("Hulk title-scoped Windows saved-game storage:",
-          "installed (disabled until explicitly enabled)" if changed
-          else "already installed (disabled until explicitly enabled)")
+          "installed (native default)" if changed or runtime_changed
+          else "already installed (native default)")
 
 
 if __name__=="__main__":

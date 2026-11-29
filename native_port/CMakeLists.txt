@@ -221,6 +221,7 @@ if(HULK_NATIVE_CORE_ONLY)
     enable_testing()
     foreach(_test IN ITEMS
         native_pc_save_format_test
+        native_pc_save_migration_test
         native_pc_options_store_test
         native_game_data_root_store_test
         eor_fmod_project_test

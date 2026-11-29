@@ -22,6 +22,7 @@
 #include "native_pc_options_store.h"
 #include "native_pc_save_format.h"
 #include "native_pc_save_recovery.h"
+#include "native_pc_save_migration.h"
 #include "native_gpu_autodiag.h"
 #include "pc_menu.h"
 
@@ -122,6 +123,27 @@ class IncredibleHulkApp : public rex::ReXApp {
       return std::nullopt;
     }
     paths.game_data_root = *game;
+#ifdef _WIN32
+    if(rex::cvar::Query<bool>("hulk_native_pc_saves")) {
+      try {
+        const auto folder=hulk::save::WindowsSaveFolder();
+        if(!folder)throw std::runtime_error("Windows Documents unavailable");
+        const auto profile=rex::cvar::Query<std::string>("profile_root");
+        const auto profile_path=profile.empty()?std::filesystem::path{}:std::filesystem::u8path(profile);
+        const auto user=paths.user_data_root.empty()?paths.game_data_root:paths.user_data_root;
+        const auto migrated=hulk::save::MigrateLegacyProgressOnce(
+            *folder/"NativePC"/"SavedGames",{user,profile_path});
+        if(migrated==hulk::save::MigrationResult::Conflict ||
+           migrated==hulk::save::MigrationResult::IoFailure)
+          throw std::runtime_error("Legacy save migration ambiguous or unreadable; original files preserved. Select the old profile or temporarily disable native storage.");
+        REXLOG_INFO("[HULK/SAVE-MIGRATION] result={}",static_cast<unsigned>(migrated));
+      } catch(const std::exception& error) {
+        REXLOG_ERROR("[HULK/SAVE-MIGRATION] {}",error.what());
+        app_context().RequestDeferredQuit();
+        return std::nullopt;
+      }
+    }
+#endif
     eor_original_game_root_=*game;
     return paths;
   }

@@ -20,6 +20,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         # Only the native application owns the register call.
         app = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
         self.assertEqual(app.count('REXCVAR_DEFINE_INT32(hulk_guest_swap_fps_cap,'), 1)
+        self.assertIs(config["hulk_native_pc_saves"], True)
         self.assertIs(config["vsync"], False)
         self.assertIs(config["vulkan_allow_present_mode_immediate"], True)
         self.assertIs(config["vulkan_allow_present_mode_mailbox"], True)

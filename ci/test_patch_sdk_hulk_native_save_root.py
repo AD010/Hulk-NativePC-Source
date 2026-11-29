@@ -21,7 +21,7 @@ class TestHulkNativeSaveRoot(unittest.TestCase):
         installed,changed=patch_cpp(cpp)
         self.assertTrue(changed)
         self.assertEqual(patch_cpp(installed),(installed,False))
-        self.assertIn('REXCVAR_DEFINE_BOOL(hulk_native_pc_saves, false',installed)
+        self.assertIn('REXCVAR_DEFINE_BOOL(hulk_native_pc_saves, true',installed)
         self.assertIn("HULK/NATIVE-PC-SAVE-ROOT",installed)
         self.assertIn("HULK/NATIVE-PC-SAVE-HEADER",installed)
         self.assertIn(LIST_NEW, installed)
