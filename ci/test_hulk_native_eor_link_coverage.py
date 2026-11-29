@@ -700,6 +700,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("return hulk::GameWindowRequestClose();",bridge)
         self.assertIn("actual->size()==label.size()",bridge)
 
+    def test_native_frontend_exit_retries_title_without_duplicate_creation(self):
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        attach=bridge.split("bool TryAttachOriginalFrontendTitle(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
+        self.assertIn("g_frontend_exit_view.Owned(read)",attach)
+        self.assertLess(attach.index('find(root,ui::WidgetSymbol("NativePC_ExitChoice"))'),
+                        attach.index("creator.CreateFrontendExitRow"))
+        self.assertIn("g_frontend_exit_view.AttachTitle",attach)
+        tick=bridge.split("bool TickOriginalFrontendExit(",1)[1].split("const auto down=",1)[0]
+        self.assertIn("now>g_frontend_title_retry_until",tick)
+        self.assertIn("g_frontend_title_retry_next=now+100u",tick)
+        self.assertIn("g_frontend_exit_state.Mode()==ui::FrontendExitMode::Idle",tick)
+        self.assertIn("TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read)",tick)
+        self.assertIn("PaintFrontendExit(scratch,read)",tick)
+
     def test_existing_native_menu_does_not_require_unused_construction_abi(self):
         widget=(ROOT / "native_port/src/eor_original_widget_api.h").read_text()
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()

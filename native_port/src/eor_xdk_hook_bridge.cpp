@@ -436,6 +436,7 @@ struct PendingFrontendExit {
   uint64_t expires=0,next=0;
 };
 thread_local PendingFrontendExit g_pending_frontend_exit;
+thread_local uint64_t g_frontend_title_retry_until=0,g_frontend_title_retry_next=0;
 thread_local bool g_frontend_exit_release=false;
 thread_local ui::FrontendPointerNavigation g_frontend_pointer;
 thread_local std::optional<ui::UiPoint> g_frontend_pointer_last;
@@ -457,6 +458,7 @@ struct PcDispatchScope {
 };
 void ForgetFrontendExit() noexcept {
   g_pending_frontend_exit={};
+  g_frontend_title_retry_until=g_frontend_title_retry_next=0;
   g_frontend_exit_view.Discard();g_frontend_exit_state.Reset();
   g_frontend_exit_edges.Reset();g_frontend_exit_base=nullptr;g_frontend_exit_release=false;
   ResetFrontendPointer();
@@ -490,6 +492,29 @@ bool ApplyFrontendExitDecision(const ui::FrontendExitDecision& decision,
   return decision.consume;
 }
 template<class Read>
+bool TryAttachOriginalFrontendTitle(PcMenuGuestScratch& scratch,uint32_t root,Read& read) {
+  if(!scratch.stack || g_frontend_exit_view.Owner()!=root ||
+     !g_frontend_exit_view.Owned(read))return false;
+  if(g_frontend_exit_view.HasTitleRow())return true;
+  auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+  ui::OriginalWidgetApi api(read,invoke,true);
+  if(!api.Verified())return false;
+  auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
+  auto hidden=[&](uint32_t object){return scratch.Hidden(object,read);};
+  // A previous creation can have returned before its authored children
+  // became readable. Reuse the exact attached row before creating one.
+  auto row=find(root,ui::WidgetSymbol("NativePC_ExitChoice"));
+  if(!row) {
+    ui::OriginalWidgetApi creator(read,invoke,false);
+    if(!creator.Verified())return false;
+    row=creator.CreateFrontendExitRow(root,scratch.FrontendTitleOrientation(root,read));
+  }
+  if(!row || !g_frontend_exit_view.AttachTitle(*row,read,find,hidden))return false;
+  g_frontend_title_retry_until=g_frontend_title_retry_next=0;
+  REXLOG_INFO("[HULK/FRONTEND-EXIT] independent EoR title widget attached root=0x{:08X} row=0x{:08X}",root,row->object);
+  return true;
+}
+template<class Read>
 bool InstallOriginalFrontendExit(PPCContext& ctx,uint8_t* base,uint32_t root,Read& read,bool recovering) {
   PcMenuGuestScratch scratch(ctx,base);
   if(!scratch.stack)return false;
@@ -510,15 +535,12 @@ bool InstallOriginalFrontendExit(PPCContext& ctx,uint8_t* base,uint32_t root,Rea
       if(!g_frontend_exit_view.Capture(root,read,find))return false;
       g_pending_frontend_exit={};
       g_frontend_exit_base=base;g_frontend_exit_state.Reset();g_frontend_exit_edges.Reset();
-      // Keep the verified footer shortcut as a fallback when a native
-      // template cannot be created in this particular retail scene.
-      ui::OriginalWidgetApi creator(read,invoke,false);
-      if(creator.Verified()) {
-        const auto orientation=scratch.FrontendTitleOrientation(root,read);
-        const auto created=creator.CreateFrontendExitRow(root,orientation);
-        auto hidden=[&](uint32_t object){return scratch.Hidden(object,read);};
-        if(created && g_frontend_exit_view.AttachTitle(*created,read,find,hidden))
-          REXLOG_INFO("[HULK/FRONTEND-EXIT] independent EoR title widget created root=0x{:08X} row=0x{:08X}",root,created->object);
+      // The footer remains a temporary fallback, not a permanent
+      // replacement for the independently authored title row.
+      if(!TryAttachOriginalFrontendTitle(scratch,root,read)) {
+        const auto now=GetTickCount64();
+        g_frontend_title_retry_until=now+3000u;
+        g_frontend_title_retry_next=now+100u;
       }
       if(!PaintFrontendExit(scratch,read))return false;
       REXLOG_INFO("[HULK/FRONTEND-EXIT] original SinglePlayer title text installed root=0x{:08X} recovered={}",root,recovering);
@@ -610,6 +632,27 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   }
   if(g_frontend_exit_base!=base || !g_frontend_exit_view.Owner())return false;
   if(!g_frontend_exit_view.Owned(read)){ForgetFrontendExit();return false;}
+  // The title layout can finish its authored animation after the first
+  // successful footer installation. Retry only within this live owner,
+  // at a bounded cadence, and never while the confirmation is active.
+  if(g_frontend_title_retry_until && !g_frontend_exit_view.HasTitleRow()) {
+    const auto now=GetTickCount64();
+    if(now>g_frontend_title_retry_until)
+      g_frontend_title_retry_until=g_frontend_title_retry_next=0;
+    else if(keyboard_allowed && now>=g_frontend_title_retry_next &&
+            g_frontend_exit_state.Mode()==ui::FrontendExitMode::Idle) {
+      g_frontend_title_retry_next=now+100u;
+      try {
+        PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+        if(TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read) &&
+           !PaintFrontendExit(scratch,read))return false;
+      } catch(...) {
+        PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+        RestoreFrontendExit(scratch,read);
+        return false;
+      }
+    }
+  }
   const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
   const bool modal=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm;
   uint32_t keys=0;
