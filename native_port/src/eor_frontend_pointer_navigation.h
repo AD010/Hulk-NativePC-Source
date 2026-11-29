@@ -17,7 +17,17 @@ class FrontendPointerNavigation {
   }
   PointerPoll Poll(size_t current,uint64_t now) noexcept {
     if(!target_ || current>=4 || now>=until_){Reset();return {};}
-    if(now<hold_)return {true,pulse_};
+    // The native selector can acknowledge a directional input before its
+    // minimum pulse expires. Release immediately when it reaches (or
+    // passes) the requested row; otherwise a repeating original selector
+    // can move past the mouse target before the click is dispatched.
+    if(now<hold_) {
+      const bool reached=(pulse_==PointerPulse::Next && current>=*target_) ||
+                         (pulse_==PointerPulse::Previous && current<=*target_);
+      if(!reached)return {true,pulse_};
+      hold_=now;
+      pulse_=PointerPulse::None;
+    }
     if(now<next_)return {true,PointerPulse::None};
     if(current==*target_ && !click_){Reset();return {};}
     pulse_=current==*target_?PointerPulse::Select:
