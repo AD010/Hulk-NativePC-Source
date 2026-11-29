@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace hulk::eor::native {
 
@@ -88,6 +89,10 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
   std::vector<std::byte> normalized;
   uint32_t index_origin=0,required_width=0;
   bool required_big=false;
+  // Exact live index format lets us bound the vertex search before
+  // scanning archive candidates. Legacy untyped fixtures retain the
+  // existing full search and per-match validation.
+  std::optional<std::pair<uint64_t,uint64_t>> indexed_vertex_interval;
   if(ib) {
     index_data=ib->bytes;
     if(draw.captured_vertex_bindings) {
@@ -109,6 +114,19 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
       if(indexed->first_index<index_origin ||
          uint64_t(indexed->first_index)+indexed->index_count>
              index_origin+index_data.size()/required_width)return {};
+      const uint64_t capacity=stream_bytes/binding->stride;
+      uint64_t lo=capacity,hi=0;
+      for(uint64_t k=indexed->first_index;
+          k<uint64_t(indexed->first_index)+indexed->index_count;++k) {
+        const auto value=format->Read(ib->bytes,static_cast<uint32_t>(k));
+        if(!value)return {};
+        const int64_t vertex=int64_t(*value)+indexed->base_vertex;
+        if(vertex<0 || uint64_t(vertex)>=capacity)return {};
+        lo=std::min(lo,uint64_t(vertex));
+        hi=std::max(hi,uint64_t(vertex)+1u);
+      }
+      if(lo>=hi)return {};
+      indexed_vertex_interval=std::pair{lo,hi};
     }
   }
   std::optional<ExactOriginalGuestMesh> unique;
@@ -135,15 +153,17 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
           source.begin(),source.end());
       auto vb_from=vb.bytes.begin();
       auto vb_end=vb.bytes.end();
-      if(plain) {
-        // A non-indexed draw supplies its exact vertex interval. Search
-        // only complete archive windows containing that interval. Keep
-        // interior stream offsets and negative relative origins valid.
-        // Bound the element interval before multiplication/addition.
+      if(plain || indexed_vertex_interval) {
+        // Bound the complete archive window by the real referenced
+        // vertices, including a signed BaseVertex for indexed draws.
+        // Preserve interior stream offsets and negative relative origins.
+        const uint64_t first_vertex=plain?plain->start_vertex:indexed_vertex_interval->first;
+        const uint64_t end_vertex=plain?uint64_t(plain->start_vertex)+plain->vertex_count:
+            indexed_vertex_interval->second;
         const uint64_t capacity=stream_bytes/stride;
-        if(uint64_t(plain->start_vertex)+plain->vertex_count>capacity)continue;
-        const uint64_t begin=uint64_t(stream_offset)+uint64_t(plain->start_vertex)*stride;
-        const uint64_t end=begin+uint64_t(plain->vertex_count)*stride;
+        if(end_vertex>capacity || end_vertex-first_vertex>mesh.vertex_count)continue;
+        const uint64_t begin=uint64_t(stream_offset)+first_vertex*stride;
+        const uint64_t end=uint64_t(stream_offset)+end_vertex*stride;
         const uint64_t first=end>source.size()?end-source.size():0u;
         const uint64_t last=std::min<uint64_t>(begin,vb.bytes.size()-source.size());
         if(first>last)continue;
