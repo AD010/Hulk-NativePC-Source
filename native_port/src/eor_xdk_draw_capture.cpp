@@ -59,7 +59,9 @@ std::optional<UsaVertexDeclaration> ReadUsaVertexDeclaration(
   constexpr std::array<uint32_t,9> font{
       0,0x2A23B9,0, 12,0x182886,0xA0000, 16,0x2C23A5,0x50000};
   UsaVertexDeclaration declaration{object,0,count==3};
-  declaration.elements.reserve(count);
+  // This reader is noexcept. Allocation pressure must reject the source
+  // declaration rather than terminate the game in the original Draw hook.
+  try {declaration.elements.reserve(count);}catch(const std::bad_alloc&){return {};}
   for(uint32_t i=0;i<count;++i) {
     const auto* entry=raw.data()+i*entry_bytes;
     const uint32_t stream_offset=SourceWord(entry);

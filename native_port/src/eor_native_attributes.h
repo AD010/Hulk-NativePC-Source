@@ -5,6 +5,7 @@
 #include "eor_native_mesh_geometry.h"
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 namespace hulk::eor::model {
 enum class AttributeEncoding : uint8_t {
@@ -32,4 +33,9 @@ std::vector<VerifiedAttributeLayout> DecodeOriginalXboxAttributeLayouts(
 // overflow and missing original bytes before returning any converted array.
 std::vector<HostAttribute> DecodeVerifiedAttribute(
     const NativeIndexedMesh& mesh, VerifiedAttributeLayout verified_layout);
+// Decode an immutable native source vertex window without manufacturing a
+// mesh or copying its interleaved data. Count/stride/layout are still checked.
+std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
+    std::span<const std::byte> source, uint32_t stride, size_t vertex_count,
+    VerifiedAttributeLayout verified_layout);
 }

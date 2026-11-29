@@ -31,14 +31,13 @@ VerifiedFontVertexLayout UsaInlineDeclaration() {
 }
 void DecodeFontAttributes(std::span<const std::byte> bytes,
                           const VerifiedFontVertexLayout& layout,LiveFontGeometry& output) {
-  model::NativeIndexedMesh temporary;
-  temporary.original_vertex_stride=layout.original_stride;
-  temporary.positions.resize(bytes.size()/layout.original_stride);
-  temporary.original_vertex_stream.assign(bytes.begin(),bytes.end());
-  output.positions=model::DecodeVerifiedAttribute(temporary,layout.position);
-  output.texcoords=model::DecodeVerifiedAttribute(temporary,layout.texcoord);
+  if(!layout.original_stride || bytes.size()%layout.original_stride)
+    throw std::invalid_argument("Incomplete original font vertex window");
+  const size_t count=bytes.size()/layout.original_stride;
+  output.positions=model::DecodeVerifiedAttributeBytes(bytes,layout.original_stride,count,layout.position);
+  output.texcoords=model::DecodeVerifiedAttributeBytes(bytes,layout.original_stride,count,layout.texcoord);
   if(layout.color)
-    output.colors=model::DecodeVerifiedAttribute(temporary,*layout.color);
+    output.colors=model::DecodeVerifiedAttributeBytes(bytes,layout.original_stride,count,*layout.color);
 }
 void AppendQuadIndices(uint32_t vertices,std::vector<uint32_t>& indices) {
   indices.reserve(vertices/4u*6u);

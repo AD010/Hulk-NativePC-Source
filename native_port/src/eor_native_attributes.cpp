@@ -132,7 +132,12 @@ std::vector<VerifiedAttributeLayout> DecodeOriginalXboxAttributeLayouts(
 }
 std::vector<HostAttribute> DecodeVerifiedAttribute(
     const NativeIndexedMesh& mesh, VerifiedAttributeLayout layout) {
-  const uint32_t stride=mesh.original_vertex_stride;
+  return DecodeVerifiedAttributeBytes(mesh.original_vertex_stream,
+      mesh.original_vertex_stride,mesh.positions.size(),layout);
+}
+std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
+    std::span<const std::byte> source,uint32_t stride,size_t vertex_count,
+    VerifiedAttributeLayout layout) {
   const uint32_t bytes=ComponentBytes(layout.encoding);
   const bool packed=layout.encoding==AttributeEncoding::BigUInt10_10_10 ||
                     layout.encoding==AttributeEncoding::BigSNorm10_10_10;
@@ -142,14 +147,14 @@ std::vector<HostAttribute> DecodeVerifiedAttribute(
      layout.original_byte_offset>stride ||
      (packed ? (layout.components!=3 || bytes>stride-layout.original_byte_offset) :
       uint32_t(layout.components)*bytes>stride-layout.original_byte_offset) ||
-     mesh.positions.size()>SIZE_MAX/stride ||
-     mesh.original_vertex_stream.size()!=mesh.positions.size()*stride)
+     vertex_count>SIZE_MAX/stride ||
+     source.size()!=vertex_count*stride)
     throw std::invalid_argument("Unverified/out-of-range EoR vertex attribute layout");
   std::vector<HostAttribute> out;
-  out.reserve(mesh.positions.size());
-  for(size_t i=0;i<mesh.positions.size();++i) {
+  out.reserve(vertex_count);
+  for(size_t i=0;i<vertex_count;++i) {
     HostAttribute value{};
-    const std::byte* p=mesh.original_vertex_stream.data()+i*stride+layout.original_byte_offset;
+    const std::byte* p=source.data()+i*stride+layout.original_byte_offset;
     if(packed) {
       const uint32_t word=Read32(p);
       for(uint32_t c=0;c<3;++c) {

@@ -46,6 +46,12 @@ int main(){
  const auto m=Mesh();
  auto uv=DecodeVerifiedAttribute(m,{12,2,AttributeEncoding::BigFloat32});
  assert(uv.size()==3 && uv[1][0]==0.25f && uv[1][1]==0.5f && uv[1][2]==0);
+ assert(DecodeVerifiedAttributeBytes(m.original_vertex_stream,m.original_vertex_stride,3,{12,2,AttributeEncoding::BigFloat32})==uv);
+ const auto window=std::span<const std::byte>{m.original_vertex_stream}.subspan(28,28);
+ assert(DecodeVerifiedAttributeBytes(window,28,1,{12,2,AttributeEncoding::BigFloat32})[0]==uv[1]);
+ Reject([&]{(void)DecodeVerifiedAttributeBytes(window,28,2,{12,2,AttributeEncoding::BigFloat32});});
+ Reject([&]{(void)DecodeVerifiedAttributeBytes(window,0,1,{12,2,AttributeEncoding::BigFloat32});});
+ Reject([&]{(void)DecodeVerifiedAttributeBytes(window.first(27),28,1,{12,2,AttributeEncoding::BigFloat32});});
  auto n=DecodeVerifiedAttribute(m,{20,3,AttributeEncoding::BigSNorm16});
  assert(n.size()==3 && n[0][0]==0 && n[0][2]==1.0f);
  auto byte=DecodeVerifiedAttribute(m,{25,1,AttributeEncoding::UInt8});

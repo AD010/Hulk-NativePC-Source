@@ -616,7 +616,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
                                          sequence[i],sequence[i+2],sequence[i+3]});
   }
   if(out.indices.size()!=*index_count)throw std::logic_error("Transient index count mismatch");
-  std::map<uint32_t,model::NativeIndexedMesh> streams;
+  std::map<uint32_t,std::vector<std::byte>> streams;
   for(const auto& input:shader.inputs) {
     const xdk::UsaVertexElement* element=nullptr;
     for(const auto& e:call.vertex_declaration->elements) {
@@ -639,9 +639,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
       throw std::invalid_argument("Transient vertex window outside source allocation");
     auto [it,inserted]=streams.try_emplace(slot);
     if(inserted) {
-      auto& mesh=it->second;mesh.original_vertex_stride=binding->stride;
-      mesh.positions.resize(out.vertex_count);
-      mesh.original_vertex_stream=GatherRuntimeVertexBytes(bytes->bytes,
+      it->second=GatherRuntimeVertexBytes(bytes->bytes,
           binding->offset,binding->length,binding->stride,owners);
     }
     const auto format=RuntimeAttribute(*element);
@@ -650,7 +648,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
        (input.location==9u && (!input.uint_bits ||
           format->encoding!=model::AttributeEncoding::UInt8)))
       throw std::invalid_argument("Unsupported transient scalar vertex format");
-    auto values=model::DecodeVerifiedAttribute(it->second,*format);
+    auto values=model::DecodeVerifiedAttributeBytes(it->second,binding->stride,out.vertex_count,*format);
     if(format->components<4u)for(auto& v:values)v[3]=1.f;
     out.attributes.emplace_back();out.integer_attributes.emplace_back();
     if(input.location==9u) {
