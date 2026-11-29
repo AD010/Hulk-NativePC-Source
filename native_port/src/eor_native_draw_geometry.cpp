@@ -120,24 +120,38 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
       const auto& source=mesh.original_source_vertex_bytes;
       const uint32_t stride=mesh.original_vertex_stride;
       if(!stride || (draw.captured_vertex_bindings && binding->stride!=stride) ||
-         (draw.vertex_declaration && !draw.vertex_declaration->elements.empty() &&
-          !MatchesOriginalGuestDeclaration(*draw.vertex_declaration,mesh)) ||
          !mesh.vertex_count ||
          source.size()!=uint64_t(mesh.vertex_count)*stride ||
          source.size()>vb.bytes.size() ||
          mesh.host_indices.size()!=mesh.index_count ||
          mesh.index_count>UINT32_MAX/2u ||
          (indexed && mesh.index_count<indexed->index_count) ||
-         (plain && mesh.vertex_count<plain->vertex_count))
+         (plain && mesh.vertex_count<plain->vertex_count) ||
+         (draw.vertex_declaration && !draw.vertex_declaration->elements.empty() &&
+          !MatchesOriginalGuestDeclaration(*draw.vertex_declaration,mesh)))
         continue;
       // Preserve the actual packed Xbox bytes. Decoded float3 geometry is
       // NOT a valid substitute for the XDK SetStreamSource input.
       const auto vb_matcher=std::boyer_moore_horspool_searcher(
           source.begin(),source.end());
       auto vb_from=vb.bytes.begin();
-      while(vb_from!=vb.bytes.end()) {
-        const auto v=std::search(vb_from,vb.bytes.end(),vb_matcher);
-        if(v==vb.bytes.end())break;
+      auto vb_end=vb.bytes.end();
+      if(plain) {
+        // A non-indexed draw supplies its exact vertex interval. Search
+        // only complete archive windows containing that interval. Keep
+        // interior stream offsets and negative relative origins valid.
+        const uint64_t begin=uint64_t(stream_offset)+uint64_t(plain->start_vertex)*stride;
+        const uint64_t end=begin+uint64_t(plain->vertex_count)*stride;
+        if(end>vb.bytes.size())continue;
+        const uint64_t first=end>source.size()?end-source.size():0u;
+        const uint64_t last=std::min<uint64_t>(begin,vb.bytes.size()-source.size());
+        if(first>last)continue;
+        vb_from+=static_cast<std::ptrdiff_t>(first);
+        vb_end=vb.bytes.begin()+static_cast<std::ptrdiff_t>(last+source.size());
+      }
+      while(vb_from!=vb_end) {
+        const auto v=std::search(vb_from,vb_end,vb_matcher);
+        if(v==vb_end)break;
         vb_from=v+1;
         const int64_t delta=(v-vb.bytes.begin())-int64_t(stream_offset);
         if(delta%stride)continue;
