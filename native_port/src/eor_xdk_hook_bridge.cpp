@@ -30,7 +30,9 @@
 #include <cstdlib>
 #include "eor_fmod_project.h"
 #endif
+#ifndef _WIN32
 #include "eor_diligent_host_output.h"
+#endif
 #include "eor_live_material_producer.h"
 #include "eor_live_projection.h"
 #include "eor_resource_generation.h"
