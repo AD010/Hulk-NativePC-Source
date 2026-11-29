@@ -8,8 +8,12 @@ class TestEorObserverOnly(unittest.TestCase):
         renderer=(ROOT/"native_port/src/native_x_renderer_hulk.cpp").read_text()
         hooks=(ROOT/"native_port/tools/gen_native_x_hooks.py").read_text()
         conf=(ROOT/"native_port/incredible_hulk.toml").read_text()
-        self.assertIn('hulk_eor_xdk_capture = false',conf)
+        # The observer is now a legacy diagnostic route, not the retail
+        # default. Independent Windows EoR must capture the real Draws.
+        self.assertIn('hulk_eor_xdk_capture = true',conf)
         self.assertIn('hulk_eor_vulkan_replay = true',conf)
+        self.assertIn('hulk_eor_exclusive_vulkan = true',conf)
+        self.assertNotIn('native_x_renderer =',conf)
         self.assertIn('hulk::eor::xdk::HasVerifiedSourceShaderPack() ||',renderer)
         self.assertIn('rex::cvar::SetFlagByName("hulk_eor_vulkan_replay","false")',renderer)
         self.assertLess(renderer.index('if(!available)'),renderer.index('if(direct_eor_requested && !native_requested)'))
@@ -28,6 +32,27 @@ class TestEorObserverOnly(unittest.TestCase):
         self.assertIn('CommandKind::Present',hooks)
         self.assertIn('::hulk::eor::xdk::EndPpcHook(type); return;',hooks)
         self.assertIn('__imp__sub_##addr(ctx,base);',hooks)
+    def test_independent_release_preserves_real_xdk_call_through(self):
+        renderer=(ROOT/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        hooks=(ROOT/"native_port/tools/gen_native_x_hooks.py").read_text()
+        app=(ROOT/"native_port/src/incredible_hulk_app.h").read_text()
+        direct=renderer.split("namespace hulk {\n#if defined(HULK_EOR_ONLY)",1)[1].split("#else",1)[0]
+        self.assertIn("graphics->has_presentation() || graphics->presenter()",direct)
+        self.assertIn("graphics->SetHostRendering(false)",direct)
+        self.assertIn("StartExclusiveEorFrames(",direct)
+        self.assertIn('SetFlagByName("hulk_eor_xdk_capture","true")',direct)
+        self.assertNotIn("native_x_renderer::Initialize",direct)
+        self.assertNotIn("nx::Install",direct)
+        self.assertIn('SetFlagByName("hulk_eor_exclusive_vulkan","true")',app)
+        wrapper=hooks.split("#if defined(HULK_EOR_ONLY)",1)[1].split("#else",1)[0]
+        capture=wrapper.index("CaptureOriginalSourceCall(role")
+        original=wrapper.index("__imp__sub_##addr(ctx,base);")
+        present=wrapper.index("FinishOriginalPresent();")
+        self.assertLess(capture,original)
+        self.assertLess(original,present)
+        self.assertEqual(wrapper.count("__imp__sub_##addr(ctx,base);"),1)
+        self.assertNotIn("native_x_renderer::detail",wrapper)
+
     def test_live_replay_refuses_unowned_frame_before_mailbox_take(self):
         source=(ROOT/"native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         replay=source.split("bool ReplayNextVerifiedPpcFrame(",1)[1].split(
