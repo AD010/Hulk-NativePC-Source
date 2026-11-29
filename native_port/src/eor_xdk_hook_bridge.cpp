@@ -414,14 +414,22 @@ struct PcMenuGuestScratch {
     if(!stack || label.empty() || label.size()>255u)return false;
     for(char c:label)if(static_cast<unsigned char>(c)<32u ||
                         static_cast<unsigned char>(c)>126u)return false;
+    const auto read=[&](uint32_t address,uint8_t* bytes,size_t count){
+      return ReadGuest(base,address,reinterpret_cast<std::byte*>(bytes),count);
+    };
+    // The expanded original settings page repaints the same header on
+    // every arrow press. Do not invalidate EFont geometry when the actual
+    // authenticated child already contains that exact text.
+    if(const auto before=api.Find(row,ui::kTextChild);before && before->parent==row) {
+      const auto current=ui::ReadOriginalPcText(before->object,read);
+      if(current && current->size()==label.size() &&
+         std::equal(current->begin(),current->end(),label.begin(),label.end()))return true;
+    }
     for(size_t i=0;i<label.size();++i){text[2*i]=0;text[2*i+1]=uint8_t(label[i]);}
     text[2*label.size()]=text[2*label.size()+1]=0;
     if(!api.SetRowText(row,stack-640u,label.size()))return false;
     const auto child=api.Find(row,ui::kTextChild);
-    if(!child)return false;
-    const auto read=[&](uint32_t address,uint8_t* bytes,size_t count){
-      return ReadGuest(base,address,reinterpret_cast<std::byte*>(bytes),count);
-    };
+    if(!child || child->parent!=row)return false;
     const auto actual=ui::ReadOriginalPcText(child->object,read);
     return actual && actual->size()==label.size() &&
         std::equal(actual->begin(),actual->end(),label.begin(),label.end());

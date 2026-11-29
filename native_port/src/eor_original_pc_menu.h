@@ -343,9 +343,11 @@ class OriginalPcStorageMenu {
     if(event==PcEvent::Increase || event==PcEvent::Decrease || event==PcEvent::Select) {
       const bool forward=event!=PcEvent::Decrease;
       std::string next;
+      // A connected Windows mode provider is authoritative. Its failure
+      // must not silently switch to a guessed fixed console/preset mode.
       if(selected.kind==options::PcMenuRowKind::WindowSize && next_resolution)
         next=next_resolution(value,forward);
-      if(next.empty())next=PcStorageNextValue(selected,value,forward);
+      else next=PcStorageNextValue(selected,value,forward);
       if(!next.empty() && options::IsPcMenuChoice(selected,next) &&
          !PcStorageSameValue(value,next)) {
         const auto result=commit(selected.key,next);

@@ -224,7 +224,11 @@ bool NativeInputOwnsSlotZero() {
 void NativeInputAttachWindow(void* window) {
 #if defined(_WIN32)
   HWND hwnd = static_cast<HWND>(window);
-  if (!hwnd || !NativeInputEnabled()) return;
+  if (!hwnd) return;
+  // A forced PC slot is already owned before the first Xam poll. Publish
+  // that real policy now so the first frontend frame uses PC artwork.
+  eor::ui::PublishPcPromptInput(NativeInputOwnsSlotZero());
+  if (!NativeInputEnabled()) return;
   g_game_window = hwnd;
   RAWINPUTDEVICE device{};
   device.usUsagePage = 0x01;

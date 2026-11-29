@@ -242,6 +242,13 @@ std::string GameWindowNextResolution(std::string_view current,bool forward) {
   info.cbSize=sizeof(info);
   if(!monitor || !GetMonitorInfoW(monitor,reinterpret_cast<MONITORINFO*>(&info)))return {};
   std::vector<display::HostSize> modes;
+  // Include the actual desktop even when the driver omits it from its
+  // indexed mode list (common on internal laptop panels).
+  DEVMODEW desktop{};
+  desktop.dmSize=sizeof(desktop);
+  if(EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&desktop) &&
+     (desktop.dmFields&(DM_PELSWIDTH|DM_PELSHEIGHT))==(DM_PELSWIDTH|DM_PELSHEIGHT))
+    modes.push_back({desktop.dmPelsWidth,desktop.dmPelsHeight});
   // Win32 enumerates actual physical modes of the window's display,
   // not console resolution presets or DPI-virtualized client pixels.
   for(DWORD i=0;i<4096;++i) {

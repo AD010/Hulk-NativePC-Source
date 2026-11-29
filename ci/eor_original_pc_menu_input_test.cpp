@@ -141,6 +141,27 @@ int main(){
   Check(event(PcEvent::Down)&&event(PcEvent::Select)&&exits==1);
   Check(!menu.Owns(owner,row));
 
+  // The connected Windows display provider, including its failure, is
+  // authoritative. Never fall back to guessed presets in that case.
+  Check(menu.Enter(owner,row,capture));
+  auto read_display=[](std::string_view key){return key=="window_size"?std::string("0x0"):std::string("false");};
+  std::string mode_written;unsigned mode_writes=0;
+  auto save_mode=[&](std::string_view key,std::string_view value){
+    Check(key=="window_size");mode_written=value;++mode_writes;
+    return PcMenuCommitResult{true,false};
+  };
+  auto display_event=[&](PcEvent e,const std::function<std::string(std::string_view,bool)>& modes){
+    return menu.Handle(owner,row,e,true,capture,read_display,save_mode,{},modes);
+  };
+  auto unavailable=[](std::string_view,bool){return std::string{};};
+  Check(display_event(PcEvent::Select,unavailable));
+  Check(display_event(PcEvent::Select,unavailable));
+  Check(display_event(PcEvent::Down,unavailable));
+  Check(display_event(PcEvent::Increase,unavailable)&&mode_writes==0);
+  auto actual_mode=[](std::string_view,bool){return std::string("2560x1600");};
+  Check(display_event(PcEvent::Increase,actual_mode)&&mode_writes==1&&mode_written=="2560x1600");
+  Check(frame.rows[1].find("2560x1600")!=std::string::npos);
+
   // No exit callback: no inaccessible sixth category or unsafe dispatch.
   Check(menu.Enter(owner,row,capture));
   auto no_exit=[&](PcEvent e){return menu.Handle(owner,row,e,true,capture,read,save);};
