@@ -10,6 +10,8 @@ import patch_hulk_tu1_water_exit as exit_fix
 import patch_hulk_tu1_ledge_region as ledge
 
 FIXES=(origin,trajectory,exit_fix,ledge)
+# The trajectory transfer changes four distinct instructions in one owner.
+MARKER_COUNTS={origin.MARKER:1,trajectory.MARKER:4,exit_fix.MARKER:1,ledge.MARKER:1}
 
 def plan(sources):
     result=dict(sources)
@@ -24,8 +26,10 @@ def plan(sources):
         if any(n!=name for n in marked):
             raise ValueError(f'{fix.MARKER}: marker outside its verified owner file')
         result[name]=fix.patch(result[name])
-        if result[name].count(fix.MARKER)!=1:
-            raise ValueError(f'{fix.MARKER}: expected exactly one verified fix marker')
+        expected=MARKER_COUNTS[fix.MARKER]
+        observed=result[name].count(fix.MARKER)
+        if observed!=expected:
+            raise ValueError(f'{fix.MARKER}: expected {expected} verified fix markers, found {observed}')
     return result
 
 def main():

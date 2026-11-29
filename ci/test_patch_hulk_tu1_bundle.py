@@ -12,7 +12,8 @@ class Bundle(unittest.TestCase):
     def test_complete(self):
         original=fixtures();updated=plan(original)
         self.assertEqual(plan(updated),updated)
-        for fix in FIXES:self.assertIn(fix.MARKER,'\n'.join(updated.values()))
+        combined='\n'.join(updated.values())
+        self.assertEqual([combined.count(fix.MARKER) for fix in FIXES],[1,4,1,1])
         self.assertEqual(original,fixtures())
     def test_failure_keeps_input(self):
         original=fixtures();original['c']=original['c'].replace('f28.f64 =','f27.f64 =');before=dict(original)
@@ -30,6 +31,15 @@ class Bundle(unittest.TestCase):
         before=dict(original)
         with self.assertRaises(ValueError):plan(original)
         self.assertEqual(original,before)
+    def test_partial_or_duplicate_trajectory_rejected(self):
+        updated=plan(fixtures())
+        marker=FIXES[1].MARKER
+        for replacement in ("REMOVED_MARKER",marker+" "+marker):
+            broken=dict(updated)
+            broken["b"]=broken["b"].replace(marker,replacement,1)
+            before=dict(broken)
+            with self.assertRaises(ValueError):plan(broken)
+            self.assertEqual(broken,before)
     def test_combined_translation_unit(self):
         original=fixtures();combined={'all':'\n'.join(original.values())}
         updated=plan(combined);self.assertEqual(plan(updated),updated)

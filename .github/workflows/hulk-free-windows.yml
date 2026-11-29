@@ -253,6 +253,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_hulk_eor_virtual_shader_identity.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_hulk_eor_virtual_shader_identity.py' }
           python ci/test_ghidra_hulk_ui_hash_xrefs.py
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_ghidra_hulk_ui_hash_xrefs.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_ghidra_hulk_ui_hash_xrefs.py' }
+          # Run all synthetic late-codegen FMOD/TU1 tests before any expensive private codegen.
+          python ci/test_patch_hulk_fmod_start_trace.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_fmod_start_trace.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_fmod_start_trace.py' }
+          python ci/test_patch_hulk_tu1_water_origin.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_tu1_water_origin.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_tu1_water_origin.py' }
+          python ci/test_patch_hulk_tu1_water_trajectory.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_tu1_water_trajectory.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_tu1_water_trajectory.py' }
+          python ci/test_patch_hulk_tu1_water_exit.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_tu1_water_exit.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_tu1_water_exit.py' }
+          python ci/test_patch_hulk_tu1_ledge_region.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_tu1_ledge_region.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_tu1_ledge_region.py' }
+          python ci/test_patch_hulk_tu1_bundle.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_tu1_bundle.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_tu1_bundle.py' }
           if ($sourceFailures.Count -gt 0) { throw ('Source preflight failed: ' + ($sourceFailures -join '; ')) }
           $cppFailures = [System.Collections.Generic.List[string]]::new()
           # Compile the real native C++ asset backend against the Windows
