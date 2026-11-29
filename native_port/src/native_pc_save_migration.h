@@ -8,6 +8,9 @@
 #include <fstream>
 #include <filesystem>
 #include <vector>
+#include <stdexcept>
+#include <utility>
+#include <string_view>
 
 namespace hulk::save {
 enum class MigrationResult { AlreadyInitialized, NewGame, Copied, Conflict, IoFailure };
@@ -50,13 +53,22 @@ inline MigrationResult MigrateLegacyProgressOnce(const std::filesystem::path& ro
     const auto slot=root/"HULK.SAV";
     const auto target=slot/"HULK.SAV";
     const auto header=root/"Headers"/"HULK.SAV.header";
-    if(Exists(marker))return fs::is_regular_file(fs::symlink_status(marker))?
-        MigrationResult::AlreadyInitialized:MigrationResult::IoFailure;
-    const auto mark=[&](){constexpr char done[]="HULK-MIGRATION-1";
-      return CommitMetadata(marker,done,sizeof(done)-1,false);};
-    // Existing native data always wins, including partially recovered slots.
-    if(Exists(slot) || Exists(header))
+    constexpr std::string_view done="HULK-MIGRATION-1";
+    if(Exists(marker)) {
+      const auto bytes=Read(marker,done.size());
+      return std::string_view(reinterpret_cast<const char*>(bytes.data()),bytes.size())==done?
+          MigrationResult::AlreadyInitialized:MigrationResult::IoFailure;
+    }
+    const auto mark=[&](){return CommitMetadata(marker,done.data(),done.size(),false);};
+    // An existing COMPLETE native slot always wins. An incomplete copy
+    // must not mark migration done or turn a failed write into a new game.
+    if(Exists(slot) || Exists(header)) {
+      if(!fs::is_directory(fs::symlink_status(slot)) || !Exists(target))
+        return MigrationResult::IoFailure;
+      const auto bytes=Read(target,kLegacyProgressMaximum);
+      if(!ValidLegacyProgress(bytes.data(),bytes.size()))return MigrationResult::IoFailure;
       return mark()?MigrationResult::AlreadyInitialized:MigrationResult::IoFailure;
+    }
     std::vector<uint8_t> selected;
     for(const auto& base:legacy_roots) {
       if(base.empty() || !Exists(base))continue;

@@ -28,6 +28,14 @@ int main(){
   assert(MigrateLegacyProgressOnce(conflict,{base,{}})==MigrationResult::Conflict);
   assert(!fs::exists(conflict/"HULK.SAV"));
   assert(!fs::exists(conflict/"migration-v1.done"));
+  auto partial=tmp/"partial";
+  fs::create_directories(partial/"HULK.SAV");
+  assert(MigrateLegacyProgressOnce(partial,{base,{}})==MigrationResult::IoFailure);
+  assert(!fs::exists(partial/"migration-v1.done"));
+  auto wrong_marker=tmp/"wrong-marker";
+  constexpr char bad[]="bad";
+  assert(CommitMetadata(wrong_marker/"migration-v1.done",bad,sizeof(bad)-1,false));
+  assert(MigrateLegacyProgressOnce(wrong_marker,{base,{}})==MigrationResult::IoFailure);
   auto empty=tmp/"empty";
   assert(MigrateLegacyProgressOnce(empty,{tmp/"missing",{}})==MigrationResult::NewGame);
   assert(MigrateLegacyProgressOnce(empty,{base,{}})==MigrationResult::AlreadyInitialized);
