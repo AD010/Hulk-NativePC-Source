@@ -127,7 +127,8 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
          source.size()>vb.bytes.size() ||
          mesh.host_indices.size()!=mesh.index_count ||
          mesh.index_count>UINT32_MAX/2u ||
-         (ib && mesh.index_count==0))
+         (indexed && mesh.index_count<indexed->index_count) ||
+         (plain && mesh.vertex_count<plain->vertex_count))
         continue;
       // Preserve the actual packed Xbox bytes. Decoded float3 geometry is
       // NOT a valid substitute for the XDK SetStreamSource input.
@@ -201,17 +202,14 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
                      first+mesh.index_count)
                 continue;
               bool window_valid=true;
-              const uint64_t begin=uint64_t(indexed->first_index);
+              // The full encoded source mesh has just matched byte-for-byte,
+              // including its original width and DMA-normalized order.
+              // Read its already decoded indices rather than decoding that
+              // identical guest subrange again for every possible origin.
+              const uint64_t begin=uint64_t(indexed->first_index)-first;
               const uint64_t finish=begin+indexed->index_count;
               for(uint64_t k=begin;k<finish;++k) {
-                uint32_t index=0;
-                for(uint32_t byte=0;byte<index_bytes;++byte) {
-                  const uint32_t value=std::to_integer<uint8_t>(
-                      index_data[(k-index_origin)*index_bytes+byte]);
-                  const uint32_t shift=8u*(big?
-                      index_bytes-1u-byte:byte);
-                  index|=value<<shift;
-                }
+                const uint32_t index=mesh.host_indices[static_cast<size_t>(k)];
                 const int64_t guest_vertex=
                     int64_t(index)+indexed->base_vertex;
                 if(guest_vertex<0 || guest_vertex>=limit || guest_vertex<origin ||
