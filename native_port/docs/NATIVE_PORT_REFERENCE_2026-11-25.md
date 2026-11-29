@@ -278,3 +278,33 @@ Reviewed actual upstream diffs:
   adds motion vectors/TAA. These depend on FCIP-specific pass identification,
   shader bindings and frame-history contracts; do not graft into Hulk before
   genuine EoR frame acceptance and verified original effect mapping.
+
+## Native output and HDR10 reference follow-up
+
+[6b59e2b](https://github.com/AD010/Hulk-NativePC-Source/commit/6b59e2b374943d0edc79d3f16c18fdec5ab3e4b5)
+tightens the actual shared Win32 Vulkan transfer: full single-mip/single-layer
+view validation, rejection of distinct wrappers aliasing a VkImage, known
+source/target states and verified transfer layouts, and acceptance of an
+SRV of the already-completed physical backbuffer without self-copy.
+Retains exact physical pixel contract. Pinned DiligentCore
+074060cfd1db73064d7a18cf40df86af6531520c confirms transfer-destination
+usage for render-target swapchains, and GetVkCommandBuffer/EnsureVkCmdBuffer
+keeps the command buffer eligible for submission and flushes barriers.
+The exact committed present-contract header, HDR reference header, and
+test (matching Git blob hashes) compiled locally with g++ C++20
+-O2 -Wall -Wextra -Werror -pedantic and passed, including 4097 PQ samples.
+The GPU translation unit has not been Windows-compiled or exercised.
+
+FCIP's 1706dd0 inspired the explicit sRGB EOTF, Rec.709 to BT.2020 and
+ST.2084 paper-white reference in eor_hdr10_reference.h. This is a CPU
+reference, not a live HDR render pass or inverse tone mapper. Pinned
+SwapChainVkImpl chooses the first matching VkFormat's color space;
+do not infer HDR10 from RGB10A2_UNORM or UNORM input. Remaining required
+work: explicit surface format + color-space pair negotiation including
+VK_EXT_swapchain_colorspace, monitor/desktop HDR state and recreation,
+verified source transfer function, offline-compiled SPIR-V output pass,
+HUD/peak luminance policy, actual Windows HDR display validation.
+Diligent's runtime GLSL/HLSL compilers are disabled in independent build;
+do not reintroduce them just for HDR. AO/cascades, fog/caustics and motion
+vectors/TAA remain gated on authenticated original target graph and
+complete live EoR frame, not FCIP-specific pass signatures.
