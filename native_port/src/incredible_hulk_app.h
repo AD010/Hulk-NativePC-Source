@@ -131,8 +131,19 @@ class IncredibleHulkApp : public rex::ReXApp {
         const auto profile=rex::cvar::Query<std::string>("profile_root");
         const auto profile_path=profile.empty()?std::filesystem::path{}:std::filesystem::u8path(profile);
         const auto user=paths.user_data_root.empty()?paths.game_data_root:paths.user_data_root;
+        const auto save_root=*folder/"NativePC"/"SavedGames";
+        // Explicit recovery must precede migration and SDK content mounting.
+        // An interrupted native slot can otherwise stop migration before
+        // OnPostSetup is ever reached. Recovery remains create-only and
+        // validates the native metadata and original progress checksum.
+        if(const char* restore=std::getenv("HULK_RESTORE_NATIVE_PROGRESS");
+           restore && restore[0]=='1' && restore[1]=='\0') {
+          const auto result=hulk::save::format::RecoverNativeXboxSlot(save_root);
+          REXLOG_INFO("[HULK/SAVE-RECOVERY] pre-mount explicit native recovery result={}",
+                      static_cast<unsigned>(result));
+        }
         const auto migrated=hulk::save::MigrateLegacyProgressOnce(
-            *folder/"NativePC"/"SavedGames",{user,profile_path});
+            save_root,{user,profile_path});
         if(migrated==hulk::save::MigrationResult::Conflict ||
            migrated==hulk::save::MigrationResult::IoFailure)
           throw std::runtime_error("Legacy save migration ambiguous or unreadable; original files preserved. Select the old profile or temporarily disable native storage.");
@@ -179,25 +190,6 @@ class IncredibleHulkApp : public rex::ReXApp {
        opt&&opt[0]=='1'&&opt[1]=='\0'){
       native_fmod_service_=hulk::eor::xdk::StartNativeFmodUpdateService();
       REXLOG_INFO("[HULK/FMOD-NATIVE] experimental mixer ready={}",native_fmod_service_);
-    }
-#endif
-#ifdef _WIN32
-    // Recovery is deliberately explicit: normal startup must not resurrect
-    // a deleted slot or replace more recent progress with an old mirror.
-    if (rex::cvar::Query<bool>("hulk_native_pc_saves")) {
-      const char* restore=std::getenv("HULK_RESTORE_NATIVE_PROGRESS");
-      if (restore && restore[0]=='1' && restore[1]=='\0') {
-        try {
-          if (const auto folder=hulk::save::WindowsSaveFolder()) {
-            const auto result=hulk::save::format::RecoverNativeXboxSlot(
-                *folder/"NativePC"/"SavedGames");
-            REXLOG_INFO("[HULK/SAVE-RECOVERY] explicit native recovery result={}",
-                        static_cast<unsigned>(result));
-          }
-        } catch (const std::exception& error) {
-          REXLOG_WARN("[HULK/SAVE-RECOVERY] no recovery performed: {}",error.what());
-        }
-      }
     }
 #endif
     // Read-only verification of a real 2008 PC save file, if it exists.
