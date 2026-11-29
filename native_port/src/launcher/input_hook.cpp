@@ -44,6 +44,7 @@ void ReturnToLauncherTick(uint32_t user, bool connected, uint16_t buttons);  // 
 void GameWindowTick(bool pad_used);                                          // game_window.cpp
 bool PadChanged(uint32_t user, const uint8_t* state16);                      // game_window.cpp
 bool NativeInputEnabled();
+bool NativeInputOwnsSlotZero();
 bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral,uint32_t menu_keys);
 bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected);
 
@@ -111,18 +112,41 @@ REX_EXTERN(__imp__sub_828AA818);
 REX_HOOK_RAW(sub_828AA818) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t state = ctx.r4.u32;
-  {
-    hulk::XamInputLock lock(hulk::xam_input_mutex);
-    __imp__sub_828AA818(ctx, base);
-  }
-  bool connected = ctx.r3.u32 == 0 && state;
-  if (!connected && state) std::memset(base + state, 0, 16);
+  bool connected=false;
+  bool native_owned=false;
+  bool frontend_polled=false;
   uint32_t menu_keys=0;
-  const bool frontend_modal=user==0 && state &&
-      hulk::eor::xdk::TickOriginalFrontendExit(ctx,base,hulk::NativeInputFrontendKeyboardAllowed(connected),menu_keys);
-  if (user == 0 && state && hulk::NativeInputApply(user, connected, base + state, base,frontend_modal,menu_keys)) {
-    ctx.r3.u64 = 0;  // virtual XInput slot 0 exposed to the guest
-    connected = true;
+  bool frontend_modal=false;
+  if(user==0 && state && hulk::NativeInputOwnsSlotZero()) {
+    // Forced PC mode has no reason to call the SDK controller service on
+    // every input poll. Retain the original game-facing return ABI until
+    // its EoR action consumers have been fully migrated.
+    frontend_modal=hulk::eor::xdk::TickOriginalFrontendExit(
+        ctx,base,hulk::NativeInputFrontendKeyboardAllowed(false),menu_keys);
+    frontend_polled=true;
+    native_owned=hulk::NativeInputApply(user,false,base+state,base,frontend_modal,menu_keys);
+    if(native_owned) {
+      ctx.r3.u64=0;
+      connected=true;
+    }
+  }
+  if(!native_owned) {
+    // Physical controller mode and a concurrent PC ownership change still
+    // use the original wrapper. Do not dispatch frontend events twice.
+    {
+      hulk::XamInputLock lock(hulk::xam_input_mutex);
+      __imp__sub_828AA818(ctx, base);
+    }
+    connected=ctx.r3.u32==0 && state;
+    if(!connected && state)std::memset(base+state,0,16);
+    if(user==0 && state && !frontend_polled)
+      frontend_modal=hulk::eor::xdk::TickOriginalFrontendExit(
+          ctx,base,hulk::NativeInputFrontendKeyboardAllowed(connected),menu_keys);
+    if(user==0 && state && hulk::NativeInputApply(
+         user,connected,base+state,base,frontend_modal,menu_keys)) {
+      ctx.r3.u64=0;
+      connected=true;
+    }
   }
   if (user == 0 && state && hulk::DevPad()) {
     static uint32_t packet = 0;
