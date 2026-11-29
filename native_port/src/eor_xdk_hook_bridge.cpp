@@ -3395,6 +3395,10 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   const double source_aspect=double(source.width)/source.height;
   const bool aspect_change=uint64_t(backbuffer.width)*source.height!=
                            uint64_t(backbuffer.height)*source.width;
+  // The same original vertex program can occur hundreds of times in a
+  // city frame. Cache only immutable SPIR-V clip semantics; live camera
+  // register validation below remains per Draw.
+  std::map<aot::Digest,bool> clip_programs;
   if(aspect_change && (!pack.shaders || !pack.reflection || !pack.effects || !pack.virtual_ids))return {};
   // All known source images have a single output. A distinct source RT is
   // never aliased to the main scene just because it is the same extent.
@@ -3433,9 +3437,11 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
         const auto* reflection=pack.reflection->Find(*vs,aot::Stage::Vertex);
         if(!shader || !reflection)return {};
-        const bool clip_xyw_preserved=shader->scalar_preserves_clip_xyw ?
+        const auto [clip,inserted]=clip_programs.try_emplace(*vs,false);
+        if(inserted)clip->second=shader->scalar_preserves_clip_xyw ?
             *shader->scalar_preserves_clip_xyw :
             aot::ScalarPreservesClipXYW(shader->spirv);
+        const bool clip_xyw_preserved=clip->second;
         // A real Font_Main or already clip-space shader does not consume
         // camera matrices for 16:10 projection. Perspective world Draws do:
         // never dereference missing full registers or invent a FOV.
