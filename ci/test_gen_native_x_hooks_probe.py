@@ -20,6 +20,10 @@ with tempfile.TemporaryDirectory() as d:
     cpp = generated.read_text()
     assert "HULK_NATIVE_X_HOOK(8289D730,0)" in cpp
     assert "HULK_NATIVE_X_HOOK(8289D888,1)" in cpp
+    assert "case 0x8289D888u: return native_x_renderer::Call::kClearF;" in cpp
+    assert "case 0x8289D730u: return native_x_renderer::Call::kClear;" not in cpp
+    assert "direct_eor || type==::native_x_renderer::Call::kCount" in cpp
+    assert "direct_eor ? ::hulk::nx::CompiledEorCall" in cpp
     # The default release wrapper does not even link the PPC ABI
     # profiler; the original NativeX Enter/Leave call-through is kept.
     assert "#if defined(HULK_NATIVE_GPU_HOOK_PROBE)" in cpp

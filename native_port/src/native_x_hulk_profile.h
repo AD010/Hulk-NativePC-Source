@@ -27,6 +27,11 @@ bool LoadGameProfileFromText(std::string_view text, GameProfile& out);
 // Set once on the UI thread, before the guest CPU starts.
 void Install(const GameProfile* p);
 native_x_renderer::Call Lookup(uint32_t guest);
+// The independent EoR host uses the immutable compiled source roles,
+// not a mutable renderer profile or the old Enter/Leave execution path.
+void SetDirectEorHookRouting(bool enabled) noexcept;
+bool DirectEorHookRouting() noexcept;
+native_x_renderer::Call CompiledEorCall(uint32_t guest) noexcept;
 // Generated from the same allowlist as the strong ReXGlue hooks.
 // Runtime profile entries not compiled into the executable must fail closed.
 bool IsCompiledHook(uint32_t guest);

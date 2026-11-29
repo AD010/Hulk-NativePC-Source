@@ -161,6 +161,50 @@ bool NativeXInitialize(
     return false;
   }
 
+#ifdef _WIN32
+  // This choice is made on the window thread before guest execution or
+  // NativeX worker startup. Preserve the compatibility mode in existing configs.
+  if(exclusive_requested) {
+    using Call=native_x_renderer::Call;
+    if(nx::CompiledEorCall(0x82880778u)!=Call::kPresent ||
+       nx::CompiledEorCall(0x82888C40u)!=Call::kClearF ||
+       nx::CompiledEorCall(0x8288E318u)!=Call::kDrawIndexedVertices) {
+      REXLOG_ERROR("[HULK/EOR-WIN32] compiled source Draw roles unavailable");
+      return false;
+    }
+    if(graphics->has_presentation() || graphics->presenter()) {
+      REXLOG_ERROR("[HULK/EOR-WIN32] SDK already owns presentation; exclusive startup rejected");
+      return false;
+    }
+    rex::cvar::SetFlagByName("hulk_eor_xdk_capture","true");
+    eor::xdk::InstallOriginalEorMaterialCandidateIndexPath(original_source_root/"HEORCND1.bin");
+    auto* hwnd=window->GetNativeWindowHandle();
+    if(!hwnd || !eor::xdk::CaptureEnabled()) {
+      REXLOG_ERROR("[HULK/EOR-WIN32] missing game window or original Draw capture");
+      return false;
+    }
+    auto host=std::make_unique<eor::gpu::EorWin32VulkanHost>();
+    if(!graphics->SetHostRendering(false) || !host->Create(hwnd)) {
+      REXLOG_ERROR("[HULK/EOR-WIN32] could not start sync-only guest GPU and native swapchain");
+      return false;
+    }
+    auto& ui=window->app_context();
+    if(!eor::xdk::StartExclusiveEorFrames(std::move(host),[&ui](std::function<void()> task) {
+         return ui.CallInUIThreadDeferred(std::move(task));
+       })) {
+      REXLOG_ERROR("[HULK/EOR-WIN32] could not bind original resources to the exclusive host");
+      return false;
+    }
+    // Direct capture uses the generated, pinned XDK roles only. Do not
+    // create or install a compatibility renderer profile in this mode.
+    nx::SetDirectEorHookRouting(true);
+    g_exclusive_eor=true;
+    g_initialized=true;
+    REXLOG_INFO("[HULK/EOR-WIN32] exclusive Vulkan host initialized; awaiting original Draw sequence");
+    return true;
+  }
+#endif
+
   auto candidate = std::make_unique<nx::GameProfile>();
   bool loaded = false;
 
@@ -197,41 +241,6 @@ bool NativeXInitialize(
     return false;
   }
 
-#ifdef _WIN32
-  // This choice is made on the window thread before guest execution or
-  // NativeX worker startup. Preserve the compatibility mode in existing configs.
-  if(exclusive_requested) {
-    if(graphics->has_presentation() || graphics->presenter()) {
-      REXLOG_ERROR("[HULK/EOR-WIN32] SDK already owns presentation; exclusive startup rejected");
-      return false;
-    }
-    rex::cvar::SetFlagByName("hulk_eor_xdk_capture","true");
-    eor::xdk::InstallOriginalEorMaterialCandidateIndexPath(original_source_root/"HEORCND1.bin");
-    auto* hwnd=window->GetNativeWindowHandle();
-    if(!hwnd || !eor::xdk::CaptureEnabled()) {
-      REXLOG_ERROR("[HULK/EOR-WIN32] missing game window or original Draw capture");
-      return false;
-    }
-    auto host=std::make_unique<eor::gpu::EorWin32VulkanHost>();
-    if(!graphics->SetHostRendering(false) || !host->Create(hwnd)) {
-      REXLOG_ERROR("[HULK/EOR-WIN32] could not start sync-only guest GPU and native swapchain");
-      return false;
-    }
-    auto& ui=window->app_context();
-    if(!eor::xdk::StartExclusiveEorFrames(std::move(host),[&ui](std::function<void()> task) {
-         return ui.CallInUIThreadDeferred(std::move(task));
-       })) {
-      REXLOG_ERROR("[HULK/EOR-WIN32] could not bind original resources to the exclusive host");
-      return false;
-    }
-    g_profile=std::move(candidate);
-    nx::Install(g_profile.get());
-    g_exclusive_eor=true;
-    g_initialized=true;
-    REXLOG_INFO("[HULK/EOR-WIN32] exclusive Vulkan host initialized; awaiting original Draw sequence");
-    return true;
-  }
-#endif
   if(direct_eor_requested && !native_requested) {
     const bool selected=rex::cvar::SetFlagByName(
         "native_x_renderer","true");

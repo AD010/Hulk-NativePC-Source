@@ -1,6 +1,7 @@
 // Hulk NativeXRenderer full configuration parser and hook address registry.
 #include "native_x_hulk_profile.h"
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <charconv>
 #include <fstream>
@@ -11,6 +12,7 @@
 namespace hulk::nx {
 namespace {
 const GameProfile* g_active = nullptr;
+std::atomic<bool> g_direct_eor{false};
 std::string Trim(std::string s) {
   const auto p=s.find_first_not_of(" \t\r\n");
   if(p==s.npos) return {};
@@ -45,6 +47,8 @@ constexpr std::pair<std::string_view,native_x_renderer::Call> kCalls[]={
 };
 }
 void Install(const GameProfile* p) {g_active=p;}
+void SetDirectEorHookRouting(bool enabled) noexcept {g_direct_eor.store(enabled,std::memory_order_release);}
+bool DirectEorHookRouting() noexcept {return g_direct_eor.load(std::memory_order_acquire);}
 native_x_renderer::Call Lookup(uint32_t guest) {
   if(!g_active)return native_x_renderer::Call::kCount;
   const auto iter=g_active->calls.find(guest);
