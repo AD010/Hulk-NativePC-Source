@@ -71,14 +71,20 @@ class IncredibleHulkApp : public rex::ReXApp {
     // enforce the new policy BEFORE either SDK presenter is created.
     rex::cvar::SetFlagByName("hulk_eor_vulkan_replay","true");
     rex::cvar::SetFlagByName("hulk_eor_exclusive_vulkan","true");
+#if !defined(HULK_EOR_ONLY)
     rex::cvar::SetFlagByName("native_x_renderer","false");
+#endif
     if(!rex::cvar::Query<bool>("hulk_eor_vulkan_replay") ||
-       !rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||
-       rex::cvar::Query<bool>("native_x_renderer")) {
+       !rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan")
+#if !defined(HULK_EOR_ONLY)
+       || rex::cvar::Query<bool>("native_x_renderer")
+#endif
+       ) {
       REXLOG_ERROR("[HULK/EOR-STARTUP] independent Windows renderer policy rejected");
       app_context().RequestDeferredQuit();
       return std::nullopt;
     }
+#if !defined(HULK_EOR_ONLY)
     const bool replay=rex::cvar::Query<bool>("hulk_eor_vulkan_replay");
     const bool exclusive=rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan") ||
         (replay && !rex::cvar::Query<bool>("native_x_renderer"));
@@ -98,6 +104,7 @@ class IncredibleHulkApp : public rex::ReXApp {
       }
       REXLOG_WARN("[HULK/EOR-STARTUP] explicit independent Vulkan; no NativeX presentation fallback; full frame not yet verified");
     }
+#endif // legacy compatibility selection
 #endif
 #ifdef _WIN32
     // The native Documents namespace is an explicit player preference.
@@ -489,7 +496,9 @@ class IncredibleHulkApp : public rex::ReXApp {
 #ifdef _WIN32
     hulk::eor::xdk::StopExclusiveEorFrames();
 #endif
+#if !defined(HULK_EOR_ONLY)
     native_x_renderer::SetHulkEorPresentCallback(nullptr);
+#endif
     hulk::eor::xdk::ClearVerifiedWorkerEorFrame();
     hulk::eor::xdk::ClearVerifiedSourceShaderPack();
     hulk::eor::xdk::ClearOriginalEorGameAssetRoot();

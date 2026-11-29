@@ -304,7 +304,11 @@ rexglue_setup_target(incredible_hulk GPU_PLUGINS xenos)
 # The bridge is real, unlike the old v0.2 link-only stub: profile loading,
 # dynamic call binding and Initialize() are wired in. The GPU path cannot be
 # enabled until Hulk's actual XDK 6534 layouts and entrypoints are known.
-option(HULK_WITH_NATIVE_X "Compile native Vulkan renderer and runtime XDK hook bridge" ON)
+option(HULK_WITH_NATIVE_X "Compile original EoR XDK bridge and Vulkan host" ON)
+option(HULK_EOR_ONLY "Link Windows game only to independent EoR Vulkan, not the compatibility renderer" ${WIN32})
+if(HULK_EOR_ONLY AND NOT WIN32)
+    message(FATAL_ERROR "Independent production EoR host currently requires Windows")
+endif()
 # Never include the expensive per-XDK-hook PPC ABI profiler in a Release
 # package unless a developer opts into this separate, nondefault build mode.
 option(HULK_NATIVE_GPU_HOOK_PROBE "Compile developer-only Hulk XDK hook profiler" OFF)
@@ -348,9 +352,36 @@ if(HULK_WITH_NATIVE_X)
         DEPENDS tools/gen_native_x_hooks.py native_hook_addresses.txt analysis/guest_host_mapping.csv
                 hulk_native_x_profile.ini "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
         VERBATIM COMMENT "Generate guest-function NativeX hook wrappers")
-    add_subdirectory("${HULK_NATIVE_X_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_x_renderer")
+    if(HULK_EOR_ONLY)
+        # Use the exact reviewed Diligent dependency/patches already fetched
+        # by the existing CI, but do NOT add the NativeX renderer target.
+        set(NATIVE_X_RENDERER_DILIGENT_DIR "${HULK_NATIVE_X_SOURCE_DIR}/thirdparty/diligent-core")
+        foreach(_option DILIGENT_NO_DIRECT3D11 DILIGENT_NO_DIRECT3D12
+            DILIGENT_NO_OPENGL DILIGENT_NO_METAL DILIGENT_NO_WEBGPU
+            DILIGENT_NO_ARCHIVER DILIGENT_NO_GLSLANG DILIGENT_NO_HLSL
+            DILIGENT_NO_DSR DILIGENT_NO_FSR DILIGENT_NO_SUPER_RESOLUTION
+            DILIGENT_NO_FORMAT_VALIDATION)
+            set(${_option} ON CACHE BOOL "Hulk independent Vulkan" FORCE)
+        endforeach()
+        set(DILIGENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(DILIGENT_INSTALL_CORE OFF CACHE BOOL "" FORCE)
+        include("${HULK_NATIVE_X_SOURCE_DIR}/cmake/apply_diligent_patches.cmake")
+        add_subdirectory("${NATIVE_X_RENDERER_DILIGENT_DIR}"
+            "${CMAKE_BINARY_DIR}/diligent-core" EXCLUDE_FROM_ALL)
+        get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
+        if(_hulk_diligent_options)
+            list(TRANSFORM _hulk_diligent_options REPLACE "-mavx2" "")
+            list(TRANSFORM _hulk_diligent_options REPLACE "/arch:AVX2" "")
+            set_property(TARGET Diligent-BuildSettings PROPERTY INTERFACE_COMPILE_OPTIONS "${_hulk_diligent_options}")
+        endif()
+        target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_ONLY=1)
+        message(STATUS "Hulk Windows: independent EoR Vulkan; compatibility renderer not linked")
+    else()
+        add_subdirectory("${HULK_NATIVE_X_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_x_renderer")
+        target_sources(incredible_hulk PRIVATE src/native_x_hulk_profile.cpp)
+    endif()
     target_sources(incredible_hulk PRIVATE src/eor_xdk_hook_bridge.cpp src/native_x_renderer_hulk.cpp
-        src/native_x_hulk_profile.cpp "${_hulk_hooks}")
+        "${_hulk_hooks}")
     if(HULK_NATIVE_GPU_HOOK_PROBE)
         target_sources(incredible_hulk PRIVATE src/native_gpu_hook_probe.cpp)
         target_compile_definitions(incredible_hulk PRIVATE HULK_NATIVE_GPU_HOOK_PROBE=1)
@@ -368,13 +399,15 @@ if(HULK_WITH_NATIVE_X)
     endif()
     target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_gpu
         Diligent-GraphicsEngineVkInterface Diligent-Common volk::volk Vulkan::Headers)
-    target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)
-    target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        "${HULK_NATIVE_X_SOURCE_DIR}/src")
-    native_x_renderer_copy_runtime(incredible_hulk)
+    target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    if(NOT HULK_EOR_ONLY)
+        target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)
+        target_include_directories(incredible_hulk PRIVATE "${HULK_NATIVE_X_SOURCE_DIR}/src")
+        native_x_renderer_copy_runtime(incredible_hulk)
+    endif()
     target_compile_definitions(incredible_hulk PRIVATE HULK_NATIVE_X_LINKED=1)
 
-    if(WIN32)
+    if(WIN32 AND NOT HULK_EOR_ONLY)
         # rc.exe searches its current work directory and /I paths; a relative
         # RCDATA path in src/incredible_hulk.rc fails from Ninja build dirs.
         # Generate a separate Windows resource with a deterministic absolute

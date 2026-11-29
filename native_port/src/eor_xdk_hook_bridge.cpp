@@ -47,7 +47,9 @@
 #include "eor_native_world_stream.h"
 #include "eor_native_archive_source.h"
 #include "eor_original_material_candidate_index.h"
+#if !defined(HULK_EOR_ONLY)
 #include "device.h"
+#endif
 #include "SwapChain.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -2859,8 +2861,30 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
     g_frame_shader_complete.store(false,std::memory_order_relaxed);
   g_collector.RecordCommand(event);
 }
+void CaptureOriginalSourceCall(OriginalSourceCall role,uint32_t guest,
+    const PPCContext& ctx,uint8_t* base) {
+  if(!CaptureEnabled())return;
+  switch(role) {
+    case OriginalSourceCall::DrawVertices: CapturePpcDraw(Kind::DrawVertices,guest,ctx,base); break;
+    case OriginalSourceCall::DrawIndexedVertices: CapturePpcDraw(Kind::DrawIndexedVertices,guest,ctx,base); break;
+    case OriginalSourceCall::DrawVerticesUP: CapturePpcDraw(Kind::DrawVerticesUP,guest,ctx,base); break;
+    case OriginalSourceCall::SetRenderTarget: CapturePpcCommand(CommandKind::SetRenderTarget,guest,ctx,base); break;
+    case OriginalSourceCall::SetDepthStencilSurface: CapturePpcCommand(CommandKind::SetDepthStencilSurface,guest,ctx,base); break;
+    case OriginalSourceCall::ClearF: CapturePpcCommand(CommandKind::ClearF,guest,ctx,base); break;
+    case OriginalSourceCall::Resolve: CapturePpcCommand(CommandKind::Resolve,guest,ctx,base); break;
+    case OriginalSourceCall::BeginTiling: CapturePpcCommand(CommandKind::BeginTiling,guest,ctx,base); break;
+    case OriginalSourceCall::EndTiling: CapturePpcCommand(CommandKind::EndTiling,guest,ctx,base); break;
+    case OriginalSourceCall::Present: CapturePpcCommand(CommandKind::Present,guest,ctx,base); break;
+    default: break;
+  }
+}
+#if !defined(HULK_EOR_ONLY)
 void EndPpcHook(native_x_renderer::Call kind) {
-  if (kind != native_x_renderer::Call::kPresent || !CaptureEnabled()) return;
+  if(kind==native_x_renderer::Call::kPresent)FinishOriginalPresent();
+}
+#endif
+void FinishOriginalPresent() {
+  if (!CaptureEnabled()) return;
   Frame frame;
   std::vector<CallsiteEvidenceRecord> hot;
   uint64_t untracked=0;
@@ -3865,19 +3889,31 @@ struct OriginalFrameGpu {
 #ifdef _WIN32
     if(window)return window->Device();
 #endif
+#if defined(HULK_EOR_ONLY)
+    return nullptr; // independent host above is mandatory
+#else
     return worker->device();
+#endif
   }
   Diligent::IDeviceContext* context() const noexcept {
 #ifdef _WIN32
     if(window)return window->Context();
 #endif
+#if defined(HULK_EOR_ONLY)
+    return nullptr; // independent host above is mandatory
+#else
     return worker->context();
+#endif
   }
   Diligent::ISwapChain* swap_chain() const noexcept {
 #ifdef _WIN32
     if(window)return window->SwapChain();
 #endif
+#if defined(HULK_EOR_ONLY)
+    return nullptr; // independent host above is mandatory
+#else
     return worker->swap_chain();
+#endif
   }
 };
 struct AutomaticEorOwner {
@@ -4485,6 +4521,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
 // exits. Do not create a competing swapchain while that callback is alive.
 std::weak_ptr<ExclusiveEorSession> g_exclusive_session;
 #endif
+#if !defined(HULK_EOR_ONLY)
 std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwnerCatalogForFrame(
     native_x_renderer::Device& host,std::shared_ptr<const Frame> source) {
   if(!host.device() || !host.context() || !host.swap_chain())return {};
@@ -4886,6 +4923,7 @@ native_x_renderer::HulkEorPresentResult ReplayVerifiedMixedOriginalFrame(
     return Result::kNotReady;
   }
 }
+#endif // legacy shared worker replay
 // Persist ONLY independently observed live original ShaderEffects pairs as
 // private AOT compilation demands. This works even before any GPU source
 // owner catalogue, so the first real city draw can feed the original
@@ -5104,6 +5142,7 @@ void StopExclusiveEorFrames() noexcept {
   }
 }
 #endif
+#if !defined(HULK_EOR_ONLY)
 native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
     native_x_renderer::Device& host) noexcept {
   using Result=native_x_renderer::HulkEorPresentResult;
@@ -5802,4 +5841,5 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
     return Result::kFailedAfterGpu;
   }
 }
+#endif // legacy shared worker callback
 }  // namespace hulk::eor::xdk

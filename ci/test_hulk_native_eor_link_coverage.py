@@ -714,6 +714,22 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read)",tick)
         self.assertIn("PaintFrontendExit(scratch,read)",tick)
 
+    def test_windows_eor_only_link_excludes_compatibility_renderer(self):
+        cmake=TARGET.read_text()
+        self.assertIn('option(HULK_EOR_ONLY',cmake)
+        link=cmake.split('if(NOT HULK_EOR_ONLY)',1)[1].split('endif()',1)[0]
+        self.assertIn('target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)',link)
+        self.assertIn('native_x_renderer_copy_runtime(incredible_hulk)',link)
+        self.assertIn('if(WIN32 AND NOT HULK_EOR_ONLY)',cmake)
+        generator=(ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
+        direct=generator.split('#if defined(HULK_EOR_ONLY)',1)[1].split('#else',1)[0]
+        self.assertIn('CompiledSourceCall',direct)
+        self.assertIn('FinishOriginalPresent()',direct)
+        self.assertNotIn('native_x_renderer::detail',direct)
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        self.assertIn('#if !defined(HULK_EOR_ONLY)\n#include "device.h"',bridge)
+        self.assertIn('void FinishOriginalPresent()',bridge)
+
     def test_original_pc_settings_retries_only_authenticated_enter(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]

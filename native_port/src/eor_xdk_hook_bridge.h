@@ -12,7 +12,11 @@
 #include <functional>
 #include <optional>
 #include <rex/ppc/context.h>
+#if defined(HULK_EOR_ONLY)
+namespace native_x_renderer { class Device; } // legacy catalogue pointer declarations only
+#else
 #include <native_x_renderer/native_x_renderer.h>
+#endif
 
 namespace hulk::eor::gpu {class DiligentEorDirectBackend;class EorWin32VulkanHost;}
 namespace hulk::eor::world {class NativeWorldStream;class OriginalMaterialCandidateIndex;}
@@ -124,7 +128,17 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     uint8_t* guest_base);
 void CapturePpcCommand(CommandKind kind, uint32_t guest,
                        const PPCContext& ctx,uint8_t* guest_base);
+enum class OriginalSourceCall : uint8_t {
+  None, DrawVertices, DrawIndexedVertices, DrawVerticesUP, SetRenderTarget,
+  SetDepthStencilSurface, ClearF, Resolve, BeginTiling, EndTiling, Present
+};
+OriginalSourceCall CompiledSourceCall(uint32_t guest) noexcept;
+void CaptureOriginalSourceCall(OriginalSourceCall role,uint32_t guest,
+    const PPCContext& ctx,uint8_t* base);
+void FinishOriginalPresent();
+#if !defined(HULK_EOR_ONLY)
 void EndPpcHook(native_x_renderer::Call kind);
+#endif
 // The only completed read-only guest frame handoff to a source-verified
 // native renderer. Callers must reject missing witnesses, missed frames,
 // wrong resource ownership and incomplete shader bank BEFORE Vulkan BeginScene.
@@ -290,10 +304,12 @@ struct VerifiedWorkerEorOwnerCatalog {
   std::function<bool(uint64_t)> submit_original_gpu_frame;
   // Full source-verified Draw sequence to the same native executor used
   // by the independent Win32 host. Current worker still owns physical Present.
+#if !defined(HULK_EOR_ONLY)
   std::function<native_x_renderer::HulkEorPresentResult(
       const Frame&,std::span<const aot::BoundIndexedDraw>,
       std::span<const std::shared_ptr<const model::UploadedOriginalModel>>)>
       execute_original_frame;
+#endif
 };
 bool InstallVerifiedWorkerEorOwnerCatalog(
     std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> catalog);
@@ -349,6 +365,8 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     std::function<bool(std::function<void()>)> post) noexcept;
 void StopExclusiveEorFrames() noexcept;
 #endif
+#if !defined(HULK_EOR_ONLY)
 native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
     native_x_renderer::Device& device) noexcept;
+#endif
 }
