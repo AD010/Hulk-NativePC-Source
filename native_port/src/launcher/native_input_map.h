@@ -27,5 +27,18 @@ struct Frame {
 // Does not access guest memory outside the 16-byte state. Pure and independently testable.
 // Five user-selected walking/running levels, calculated without guest memory.
 float MovementStrength(int level, float min_strength);
+// Host action snapshot: no Xbox button mask, guest pointer, packet counter
+// or source endian layout. Raw look motion remains separate from movement.
+struct NativeActionState {
+  uint32_t actions=0;
+  int16_t move_x=0,move_y=0;
+  int32_t look_dx=0,look_dy=0;
+  float look_sensitivity_x=4.0f,look_sensitivity_y=4.0f;
+  bool legacy_look=true;
+};
+NativeActionState ResolveNativeActions(const Frame& frame) noexcept;
+// Transitional serializer only. All guest button bits and BE writes stay
+// here until the original EoR action consumers are fully ported.
+void EncodeLegacyXboxState(const NativeActionState& actions,uint8_t state[16]) noexcept;
 void ApplyFrame(const Frame& frame, uint8_t state[16]);
 }
