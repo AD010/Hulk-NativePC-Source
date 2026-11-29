@@ -6,6 +6,7 @@
 #include "eor_usa_material_textures.h"
 #include "eor_original_resolve_region.h"
 #include "eor_original_virtual_shader_identity.h"
+#include "eor_original_font_source.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -819,6 +820,44 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     ReadGuestBytes reader,void* state,OriginalGuestBufferSnapshots& buffers);
 std::optional<std::array<uint32_t,6>> CaptureUsaFontFetch(
     uint32_t device, ReadGuestBytes read,void* state);
+// Font_Main has one source-proven BaseMap sampler. Recover the actual
+// live ERTexture owner independently of the generic SPIR-V fetch analyzer.
+// This does not authorize any missing shader, sampler state or geometry.
+inline bool HasUsaFontStageAndSampler(const RawDraw& draw) noexcept {
+  const auto& parent=draw.original_engine_shader_method;
+  const auto& live=draw.observed_vs_matrices;
+  const auto& pass=draw.observed_live_eor_effect_pass;
+  return parent && live && pass && draw.gpr[0] &&
+      live->original_guest_device==draw.gpr[0] &&
+      pass->effect_hash==ui::kOriginalFontMainEffectHash &&
+      pass->pass_index==ui::kOriginalFontMainPassIndex &&
+      parent->original_shader_method_guest==0x8266A0C0u &&
+      parent->original_shader_vtable_guest==0x8206ED6Cu &&
+      parent->original_shader_method_vtable_verified &&
+      parent->original_shader_instance_guest &&
+      parent->nesting_depth && parent->nesting_depth<=16u &&
+      parent->original_pass_vs_ps_xdk_binding_verified &&
+      parent->original_pass_sampler_slots_verified &&
+      parent->original_pass_sampler_slot_mask==1u &&
+      parent->original_pass_live_texture_objects_present &&
+      parent->original_pass_vs_xdk_guest_object &&
+      parent->original_pass_ps_xdk_guest_object &&
+      live->original_vs_guest_object==parent->original_pass_vs_xdk_guest_object &&
+      live->original_ps_guest_object==parent->original_pass_ps_xdk_guest_object &&
+      live->original_texture_guest_objects[0];
+}
+inline bool RecoverUsaFontAtlasOwner(RawDraw& draw,const OriginalTextureOwnerCache& owners,
+    ReadGuestBytes read,void* state) noexcept {
+  if(!HasUsaFontStageAndSampler(draw))return false;
+  if(draw.original_pixel_texture_keys[0])return true; // keep current direct source evidence
+  const auto bound=draw.observed_vs_matrices->original_texture_guest_objects[0];
+  if(draw.original_pixel_texture_owners[0].asset)return false;
+  const auto owner=owners.Find(bound,read,state);
+  if(!owner)return false;
+  draw.original_pixel_texture_owners[0]=*owner;
+  draw.original_pixel_texture_keys[0]=owner->hash;
+  return true;
+}
 // Called only after the current Draw's texture owner recovery has finished.
 inline std::optional<std::array<uint32_t,6>> CaptureUsaFontFetchAtDraw(
     const RawDraw& draw,ReadGuestBytes read,void* state) {

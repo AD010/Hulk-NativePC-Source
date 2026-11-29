@@ -304,6 +304,31 @@ int main() {
   assert(no_wrapper && no_wrapper->vertex_count==8 &&
          no_wrapper->payload->bytes==in.inline_glyphs->payload->bytes &&
          no_wrapper->payload->guest_object==dev);
+  // The original vertices can be captured before the atlas identity
+  // is available. The actual GPU font layout still rejects unknown atlas.
+  auto missing_atlas=in;
+  missing_atlas.original_pixel_texture_keys[0]=0;
+  missing_atlas.original_pixel_texture_owners[0]={};
+  missing_atlas.inline_glyphs=xdk::CaptureUsaInlineGlyphs(missing_atlas,0,0,read,&mem,snapshots);
+  assert(missing_atlas.inline_glyphs);
+  assert(!ui::ResolveUsaInlineFontLayout(missing_atlas));
+  xdk::OriginalTextureOwnerCache atlas_owners;
+  assert(!xdk::RecoverUsaFontAtlasOwner(missing_atlas,atlas_owners,read,&mem));
+  constexpr uint32_t atlas_asset=0x2000,atlas_wrapper=0x2100;
+  const uint32_t bound_atlas=in.observed_vs_matrices->original_texture_guest_objects[0];
+  write(atlas_asset,0x82070CB8u);write(atlas_asset+12,atlas_key);
+  write(atlas_asset+20,atlas_wrapper);write(atlas_wrapper+24,bound_atlas);
+  const auto atlas=xdk::ReadOriginalTextureOwner(atlas_asset,bound_atlas,read,&mem);
+  assert(atlas);
+  atlas_owners.Remember(*atlas,read,&mem);
+  assert(xdk::RecoverUsaFontAtlasOwner(missing_atlas,atlas_owners,read,&mem));
+  assert(missing_atlas.original_pixel_texture_keys[0]==atlas_key);
+  assert(ui::ResolveUsaInlineFontLayout(missing_atlas));
+  auto recycled=missing_atlas;
+  recycled.original_pixel_texture_keys[0]=0;recycled.original_pixel_texture_owners[0]={};
+  write(atlas_wrapper+24,bound_atlas^4u);
+  assert(!xdk::RecoverUsaFontAtlasOwner(recycled,atlas_owners,read,&mem));
+  write(atlas_wrapper+24,bound_atlas);
   auto foreign=in;
   foreign.observed_live_eor_effect_pass=aot::OriginalEffectPass{0xdad10001u,0u};
   assert(!xdk::CaptureUsaInlineGlyphs(foreign,0,0,read,&mem,snapshots));

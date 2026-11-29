@@ -2539,12 +2539,14 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       } catch(const std::bad_alloc&) { /* Missing source policy rejects only direct replay. */ }
     }
   }
-  // Recovering an authentic cached ERTexture can establish the atlas
-  // only in the sampler loop above. Capture its live s0 descriptor now,
-  // not before ownership recovery, or StageVerifiedOriginalFontDraw
-  // rejects an otherwise complete original menu/HUD frame.
-  if(replay_geometry)
+  // The exact original Font_Main pass has an independently verified
+  // BaseMap s0. Recover its live archive owner even when the generic
+  // pixel-fetch analyzer cannot establish its own sampled-slot metadata.
+  // No atlas is guessed: the cache revalidates ERTexture -> XDK binding.
+  if(replay_geometry) {
+    (void)RecoverUsaFontAtlasOwner(draw,g_original_texture_owners,ReadGuest,guest_base);
     draw.original_font_fetch=CaptureUsaFontFetchAtDraw(draw,ReadGuest,guest_base);
+  }
   // Only a requested direct Vulkan render performs byte-exact guest
   // resource capture; diagnostics-only XDK observer is unaffected.
   // EndVertices still belongs to the command timeline even when a previous

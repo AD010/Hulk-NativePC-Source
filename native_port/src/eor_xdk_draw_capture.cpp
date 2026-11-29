@@ -318,19 +318,11 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     // AOT can keep the wrapper's nonvolatile register host-local. Admit
     // only the exact Font_Main shader/pass and actual live source bindings
     // in that case; an unrelated EndVertices cannot claim these bytes.
-    const auto& effect=call.observed_live_eor_effect_pass;
-    if(!exact_call || !effect || effect->effect_hash!=0xe601e566u ||
-       effect->pass_index!=0u ||
-       !parent->original_pass_vs_ps_xdk_binding_verified ||
-       !parent->original_pass_sampler_slots_verified ||
-       parent->original_pass_sampler_slot_mask!=1u ||
-       !parent->original_pass_live_texture_objects_present ||
-       !parent->original_pass_vs_xdk_guest_object ||
-       !parent->original_pass_ps_xdk_guest_object ||
-       gpu->original_vs_guest_object!=parent->original_pass_vs_xdk_guest_object ||
-       gpu->original_ps_guest_object!=parent->original_pass_ps_xdk_guest_object ||
-       !gpu->original_texture_guest_objects[0] || !call.original_pixel_texture_keys[0])
-      return {};
+    // Geometry is independent of archive identity: require the exact
+    // Font_Main pass, device, declaration and source call, but do not
+    // discard its real vertices just because the atlas hash is unresolved.
+    // ResolveUsaInlineFontLayout still requires that hash before any Draw.
+    if(!exact_call || !HasUsaFontStageAndSampler(call))return {};
   }
   // Key the transient allocation by its actual owner. Copy real bytes
   // before EndVertices commits; the cache retains each distinct revision.
