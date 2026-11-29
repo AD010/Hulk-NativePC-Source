@@ -6,15 +6,24 @@ on:
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Release target (Xbox NativePC or original PC x86 ASI)'
+        required: true
+        default: xbox_nativepc
+        type: choice
+        options:
+          - xbox_nativepc
+          - pc2008_asi
 permissions:
   contents: read
 concurrency:
-  group: hulk-native-public-windows
+  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -962,3 +971,49 @@ jobs:
       # Intentionally NO actions/upload-artifact, NO actions/cache and NO public release.
       # Generated PPC and proprietary input exist only in this ephemeral runner.
       # No branch deletion or source modification after publication.
+  pc2008_asi:
+    name: Original PC 2008 - Win32 ASI Release candidate
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compile original PC ASI and run Win32 loader tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source revision mismatch' }
+          $output = Join-Path $env:RUNNER_TEMP 'hulk-pc2008-candidates'
+          & ./pc2008_mod/Build-PC-ASI.ps1 -OutputRoot $output
+          if (-not $?) { throw 'PC ASI build failed' }
+          $candidate = @(Get-ChildItem -LiteralPath $output -Directory)
+          if ($candidate.Count -ne 1) { throw 'Expected one verified candidate directory' }
+          $manifest = Get-Content -LiteralPath (Join-Path $candidate[0].FullName 'manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.architecture -ne 'PE32/i386' -or $manifest.visual_game_acceptance -ne $false) { throw 'Invalid candidate metadata' }
+          $expected = @('HulkPC.asi','dinput8.dll','HulkPC.ini')
+          $actual = @($manifest.files | ForEach-Object { $_.path })
+          if ($actual.Count -ne $expected.Count -or @(Compare-Object $expected $actual).Count -ne 0) { throw 'Unexpected candidate file manifest' }
+          foreach ($file in $manifest.files) {
+            $digest = (Get-FileHash -LiteralPath (Join-Path $candidate[0].FullName $file.path) -Algorithm SHA256).Hash
+            if ($digest -ne $file.sha256) { throw 'Candidate SHA256 mismatch' }
+          }
+          $manifest | Add-Member -NotePropertyName source_commit -NotePropertyValue $env:GITHUB_SHA
+          $stage = Join-Path $env:RUNNER_TEMP 'hulk-pc2008-artifact'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          foreach ($name in $expected) { Copy-Item -LiteralPath (Join-Path $candidate[0].FullName $name) -Destination $stage }
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $stage 'manifest.json') -Encoding UTF8
+          git diff --exit-code -- pc2008_mod
+          if ($LASTEXITCODE -ne 0) { throw 'PC source changed during build' }
+          "HULKPC_ARTIFACT=$stage" >> $env:GITHUB_ENV
+          Write-Host 'Win32 build candidate only; no original game files or GPU acceptance.'
+      - name: Upload PC-only test candidate (not game release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HulkPC-ASI-x86-candidate-${{ github.sha }}
+          path: ${{ env.HULKPC_ARTIFACT }}
+          if-no-files-found: error
+          retention-days: 7
