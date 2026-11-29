@@ -4037,7 +4037,8 @@ struct AutomaticEorOwner {
     return owner_swapchain && owner_swapchain==worker_host.swap_chain() &&
         backend && backend->UsesNativeHostGpu(worker_host.device(),worker_host.context());
   }
-  bool Accepts(const Frame& frame,native::Size size) {
+  bool Accepts(const Frame& frame,native::Size size,
+      const AutomaticSceneContract* planned=nullptr) {
     // Same HWND/extent is not proof that the Vulkan owner survived a reset.
     // Rebuild the catalog before dereferencing a replaced swapchain.
     if(!SameWorkerHandles()) {
@@ -4061,12 +4062,18 @@ struct AutomaticEorOwner {
     checked_size=size;
     checked_accepts=false;
     checked_rebuild=false;
-    const auto live=OriginalTargetContract(frame,size,pack);
-    if(!live)return false;
-    checked_rebuild=!SameAutomaticScene(contract,*live);
-    if(checked_rebuild || !backend->RebindOriginalFrontBuffer(live->format))
+    // Exclusive mode has already validated this immutable frame against
+    // the current shader generation and physical extent. Reuse that plan.
+    std::optional<AutomaticSceneContract> computed;
+    if(!planned) {
+      computed=OriginalTargetContract(frame,size,pack);
+      if(!computed)return false;
+      planned=&*computed;
+    }
+    checked_rebuild=!SameAutomaticScene(contract,*planned);
+    if(checked_rebuild || !backend->RebindOriginalFrontBuffer(planned->format))
       return false;
-    contract=*live;
+    contract=*planned;
     checked_accepts=true;
     return true;
   }
@@ -4438,6 +4445,20 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         ReportRejected(frame->sequence,"native host device unavailable");
         return;
       }
+      if(!host->ResizeToClient()) {
+        ReportRejected(frame->sequence,"host swapchain resize unavailable");
+        return;
+      }
+      const auto& swap=host->SwapChain()->GetDesc();
+      const native::Size physical{swap.Width,swap.Height};
+      // Validate target ownership and live projection before loading any
+      // archive catalogue or replacing the current GPU resource generation.
+      // A rejected new frame must not retire an otherwise usable owner.
+      const auto contract=OriginalTargetContract(*frame,physical,*current);
+      if(!contract) {
+        ReportRejected(frame->sequence,"original target contract incomplete");
+        return;
+      }
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
           resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
           resources && resources->MatchesShaderPack(*current));
@@ -4454,20 +4475,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         resources->shaders.Clear();
         resources->pack=*current;
       }
-      if(!host->ResizeToClient()) {
-        ReportRejected(frame->sequence,"host swapchain resize unavailable");
-        return;
-      }
-      const auto& swap=host->SwapChain()->GetDesc();
-      const native::Size physical{swap.Width,swap.Height};
-      if(!owner || !owner->Accepts(*frame,physical)) {
+      if(!owner || !owner->Accepts(*frame,physical,&*contract)) {
         if(owner && !owner->checked_rebuild) {
           ReportRejected(frame->sequence,"existing target owner rejected source frame");
-          return;
-        }
-        const auto contract=OriginalTargetContract(*frame,physical,resources->pack);
-        if(!contract) {
-          ReportRejected(frame->sequence,"original target contract incomplete");
           return;
         }
         owner=std::make_unique<AutomaticEorOwner>(
@@ -5124,13 +5134,11 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
         static_cast<const char*>(adapter.Description),adapter.VendorId,adapter.DeviceId,
         uint64_t(adapter.Memory.LocalMemory>>20u),uint64_t(adapter.Memory.UnifiedMemory>>20u),
         adapter.Sampler.MaxAnisotropy);
-    std::optional<OfflineShaderPack> pack;
     std::filesystem::path root,candidate;
     {
       std::lock_guard lock(g_mutex);
       if(g_notify_exclusive_frame || !g_exclusive_session.expired() || !g_original_shader_capture_index ||
          !g_original_effect_capture_catalog)return false;
-      pack=g_offline_shader_pack;
       root=g_original_game_asset_root;
       candidate=g_original_material_candidate_index;
     }
@@ -5141,9 +5149,8 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     session->root=root;
     session->candidate=candidate;
     session->archives=*paths;
-    if(pack && pack->samplers && pack->virtual_ids)
-      session->resources=std::make_shared<AutomaticEorResources>(
-          session->host->Device(),*pack,*paths,root,candidate);
+    // Defer GPU/archive resource construction until the first complete,
+    // independently claimable source frame passes its physical target plan.
     session->post=std::move(post);
     std::lock_guard lock(g_mutex);
     if(g_notify_exclusive_frame || !g_exclusive_session.expired())return false;

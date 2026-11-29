@@ -1081,6 +1081,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         failed.index("return Result::kNotReady;"))
         self.assertNotIn("return submitted ? Result::kBackbufferReady : Result::kFailedAfterGpu;", worker)
 
+    def test_exclusive_target_plan_precedes_resource_generation(self):
+        source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        drain=source.split("class ExclusiveEorSession",1)[1].split("void Start",1)[0]
+        plan=drain.index("OriginalTargetContract(*frame,physical,*current)")
+        allocate=drain.index("std::make_shared<AutomaticEorResources>")
+        update=drain.index("SelectNativeResourceUpdate")
+        accept=drain.index("owner->Accepts(*frame,physical,&*contract)")
+        self.assertLess(plan,update)
+        self.assertLess(update,allocate)
+        self.assertLess(allocate,accept)
+        self.assertEqual(drain[:accept].count("OriginalTargetContract(*frame"),1)
+        start=source.split("bool StartExclusiveEorFrames(",1)[1].split("void StopExclusiveEorFrames()",1)[0]
+        self.assertNotIn("std::make_shared<AutomaticEorResources>",start)
+
     def test_worker_checks_real_guest_mesh_material_shader_before_vulkan(self):
         worker=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         api=(ROOT / "native_port/src/eor_xdk_hook_bridge.h").read_text()
