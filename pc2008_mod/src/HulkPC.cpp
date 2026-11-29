@@ -29,7 +29,6 @@ using PresentFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const RECT*,con
 using ResetFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*);
 using CreateVSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
 using CreatePSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
-using SetVSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,IDirect3DVertexShader9*);
 using SetVSConstFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const float*,UINT);
 using SamplerFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 using SetTextureFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
@@ -43,7 +42,6 @@ ReleaseVSFn realReleaseVS{};
 ResetFn realReset{};
 CreateVSFn realCreateVS{};
 CreatePSFn realCreatePS{};
-SetVSFn realSetVS{};
 SetVSConstFn realVSConst{};
 SamplerFn realSampler{};
 SetTextureFn realSetTexture{};
@@ -70,7 +68,6 @@ struct ShaderInfo {
 };
 std::mutex shaderMutex, logMutex;
 std::unordered_map<void*,ShaderInfo> shaderMap;
-IDirect3DVertexShader9* activeVS{};
 std::atomic<uint32_t> vsCount{0}, psCount{0}, viewProjCount{0};
 std::once_flag configOnce;
 wchar_t ini[MAX_PATH]{}, logFile[MAX_PATH]{};
@@ -83,9 +80,7 @@ bool centerFixedFunctionHud = false;
 std::atomic<unsigned> mappedHudDraws{0};
 // Optional texture-quality enhancement; disabled unless explicitly configured.
 bool forceTrilinearMip = false;
-DWORD mipLinearCaps2D = 0, mipLinearCapsCube = 0, mipLinearCapsVolume = 0;
-DWORD anisotropicCaps2D = 0, anisotropicCapsCube = 0, anisotropicCapsVolume = 0;
-uint32_t width = 0, height = 0, anisotropy = 0, maxAnisotropy = 1;
+uint32_t width = 0, height = 0, anisotropy = 0;
 double sourceAspect = 4.0 / 3.0;
 // D3D9's hFocusWindow can differ from the actual device presentation window.
 // Track the effective hDeviceWindow for accurate client/backbuffer diagnostics.
@@ -353,7 +348,6 @@ HRESULT STDMETHODCALLTYPE OnPresent(IDirect3DDevice9*,const RECT*,const RECT*,HW
 HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*);
 HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
 HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
-HRESULT STDMETHODCALLTYPE OnSetVS(IDirect3DDevice9*,IDirect3DVertexShader9*);
 HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9*,UINT,const float*,UINT);
 HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 HRESULT STDMETHODCALLTYPE OnSetTexture(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
@@ -494,27 +488,16 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     // and Reset does not destroy managed shader objects. Clearing the global
     // map here could silently disable Hor+ on an unrelated live device.
     // Keep existing entries until shader/device lifetime tracking is added.
-    {std::lock_guard lock(shaderMutex);
-     activeVS=nullptr;}
     D3DCAPS9 caps{};
     // D3D9 has separate mip-filter capabilities for 2D/cube/volume textures.
     // Keep the exact device caps: DXVK or older native drivers may differ.
-    mipLinearCaps2D=mipLinearCapsCube=mipLinearCapsVolume=0;
-    anisotropicCaps2D=anisotropicCapsCube=anisotropicCapsVolume=0;
-    maxAnisotropy=1;
-    if(SUCCEEDED((*result)->GetDeviceCaps(&caps))) {
-      maxAnisotropy=std::max<DWORD>(1,caps.MaxAnisotropy);
-      anisotropicCaps2D=caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC;
-      anisotropicCapsCube=caps.CubeTextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC;
-      anisotropicCapsVolume=caps.VolumeTextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC;
-      mipLinearCaps2D=caps.TextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR;
-      mipLinearCapsCube=caps.CubeTextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR;
-      mipLinearCapsVolume=caps.VolumeTextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR;
-    }
+    const bool capsKnown=SUCCEEDED((*result)->GetDeviceCaps(&caps));
+    const DWORD mipLinearCaps2D=capsKnown ? caps.TextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR : 0;
+    const DWORD mipLinearCapsCube=capsKnown ? caps.CubeTextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR : 0;
+    const DWORD mipLinearCapsVolume=capsKnown ? caps.VolumeTextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR : 0;
     ReplaceVtable(*result,16,&OnReset,realReset);
     ReplaceVtable(*result,17,&OnPresent,realPresent);
     ReplaceVtable(*result,91,&OnCreateVS,realCreateVS);
-    ReplaceVtable(*result,92,&OnSetVS,realSetVS);
     ReplaceVtable(*result,94,&OnVSConstants,realVSConst);
     ReplaceVtable(*result,106,&OnCreatePS,realCreatePS);
     const bool textureHooked=ReplaceVtable(*result,65,&OnSetTexture,realSetTexture);
@@ -600,7 +583,6 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
       if(SUCCEEDED(dev->GetCreationParameters(&creation)))
         effectiveWindow=creation.hFocusWindow;
     }
-    {std::lock_guard lock(shaderMutex);activeVS=nullptr;}
     {std::lock_guard lock(mipMutex);
      auto& state=samplerStates[dev];
      const bool filteringHooksReady=state.filteringHooksReady;
@@ -696,7 +678,6 @@ ULONG STDMETHODCALLTYPE OnReleaseVS(IDirect3DVertexShader9* shader) {
   if(remaining==0) {
     std::lock_guard lock(shaderMutex);
     shaderMap.erase(shader);
-    if(activeVS==shader)activeVS=nullptr;
   }
   return remaining;
 }
@@ -727,12 +708,6 @@ HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9* dev,const DWORD* data,
   if(!realCreatePS)return D3DERR_INVALIDCALL;
   const HRESULT hr=realCreatePS(dev,data,output);
   if(SUCCEEDED(hr))++psCount;
-  return hr;
-}
-HRESULT STDMETHODCALLTYPE OnSetVS(IDirect3DDevice9* dev,IDirect3DVertexShader9* shader) {
-  if(!realSetVS)return D3DERR_INVALIDCALL;
-  const HRESULT hr=realSetVS(dev,shader);
-  if(SUCCEEDED(hr)){std::lock_guard lock(shaderMutex);activeVS=shader;}
   return hr;
 }
 HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9* dev,UINT reg,
