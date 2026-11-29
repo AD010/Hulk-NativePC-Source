@@ -272,12 +272,24 @@ int main(){
   xdk::RawDraw materialSource{};
   materialSource.original_engine_shader_method.emplace();
   auto& engine=*materialSource.original_engine_shader_method;
+  engine.original_shader_method_guest=0x8265B420u;
+  engine.original_shader_vtable_guest=0x82066504u;
+  engine.original_shader_method_vtable_verified=true;
+  engine.original_pass_state_one_based=1;
+  engine.original_pass_vertex_handle_entry_guest=0x83004000u;
+  engine.original_pass_pixel_handle_entry_guest=0x83005000u;
+  engine.original_pass_vs_xdk_guest_object=0x83006000u;
+  engine.original_pass_ps_xdk_guest_object=0x83007000u;
   engine.original_pass_material_context_guest=0x83001000u;
   engine.original_pass_vs_ps_xdk_binding_verified=true;
   engine.original_pass_sampler_slots_verified=true;
   engine.original_pass_live_texture_objects_present=true;
   engine.original_pass_sampler_slot_mask=1u;
   materialSource.observed_vs_matrices.emplace();
+  materialSource.gpr[0]=0x83008000u;
+  materialSource.observed_vs_matrices->original_guest_device=materialSource.gpr[0];
+  materialSource.observed_vs_matrices->original_vs_guest_object=engine.original_pass_vs_xdk_guest_object;
+  materialSource.observed_vs_matrices->original_ps_guest_object=engine.original_pass_ps_xdk_guest_object;
   materialSource.observed_vs_matrices->original_texture_guest_objects[0]=0x83002000u;
   materialSource.observed_live_eor_effect_pass=
       aot::OriginalEffectPass{0x1234u,0u};
@@ -312,6 +324,14 @@ int main(){
   engine.original_pass_sampler_slot_mask=1u;
   materialSource.original_pixel_texture_keys[1]=0u;
   live_texture_objects[1]=0u;
+  // Auxiliary state writes may name an unbound slot that the shader never reads.
+  engine.original_pass_sampler_slot_mask=3u;
+  engine.original_pass_live_texture_objects_present=false;
+  assert(native::IdentifyLiveOriginalXdkMaterialSurface(resident,materialSource,1u)==0u);
+  assert(!native::IdentifyLiveOriginalXdkMaterialSurface(resident,materialSource,3u));
+  engine.original_pass_live_texture_objects_present=true;
+  assert(!native::IdentifyLiveOriginalXdkMaterialSurface(resident,materialSource,1u));
+  engine.original_pass_sampler_slot_mask=1u;
   auto bad_texture=original.original_sampler_slots;
   bad_texture[0].original_texture_hash=0xFEEDu;
   assert(!native::IdentifyOriginalMaterialSurface(resident,bad_texture));
