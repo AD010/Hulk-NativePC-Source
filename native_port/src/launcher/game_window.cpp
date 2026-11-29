@@ -50,6 +50,9 @@ namespace {
 std::atomic<HWND> g_window{nullptr};
 std::atomic<WNDPROC> g_old_proc{nullptr};
 std::atomic<bool> g_hidden{false};
+// One atomic extent from the exclusive renderer's successful Present.
+// Zero means the current native viewport has not been established.
+std::atomic<uint64_t> g_presented_native_extent{0};
 // Restore mouse capture only if it was active before Alt+Tab or PC menu.
 std::atomic<bool> g_restore_after_focus{false};
 std::atomic<bool> g_restore_after_menu{false};
@@ -76,6 +79,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // HULK/AUTO-GPU-213-EXIT: include Alt+F4 and normal window closes.
     ReportAutomaticGpuDiagnostics();
   }
+  if (msg == WM_SIZE || msg == WM_DESTROY)
+    g_presented_native_extent.store(0,std::memory_order_release);
   if (msg == WM_DESTROY) {
     // HULK/AUTO-GPU-211: the Xbox guest can hard-exit without calling
     // IncredibleHulkApp::OnShutdown. Emit once while Win32/logging is live.
@@ -244,6 +249,9 @@ std::string GameWindowNextResolution(std::string_view current,bool forward) {
   }
   return display::NextHostDisplayMode(modes,current,forward);
 }
+void GameWindowPublishNativeViewport(uint32_t width,uint32_t height) noexcept {
+  g_presented_native_extent.store((uint64_t(width)<<32)|height,std::memory_order_release);
+}
 bool GameWindowNativeMenuPointer(float& x,float& y) {
   const HWND hwnd=g_window.load(std::memory_order_acquire);
   if(!hwnd || GetForegroundWindow()!=hwnd || IsIconic(hwnd))return false;
@@ -254,7 +262,12 @@ bool GameWindowNativeMenuPointer(float& x,float& y) {
   display::FitResult fit{};
   // Exact 16:9 output is unambiguous. Non-16:9 compatibility FIT
   // mirrors the existing presenter. Unknown direct-output mapping stays off.
-  if(int64_t(w)*9==int64_t(h)*16) {
+  const auto presented=g_presented_native_extent.load(std::memory_order_acquire);
+  const uint64_t client=(uint64_t(uint32_t(w))<<32)|uint32_t(h);
+  if(presented && presented==client) {
+    // Full physical EoR output: no console FIT bars in the presented frame.
+    fit.width=uint32_t(w);fit.height=uint32_t(h);fit.valid=true;
+  } else if(int64_t(w)*9==int64_t(h)*16) {
     fit.width=uint32_t(w);fit.height=uint32_t(h);fit.valid=true;
   } else if(rex::cvar::Query<bool>("native_x_renderer") &&
             !rex::cvar::Query<bool>("native_x_renderer_fill_screen") &&

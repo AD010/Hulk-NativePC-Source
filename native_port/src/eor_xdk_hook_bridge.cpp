@@ -107,6 +107,9 @@ REXCVAR_DEFINE_INT32(hulk_original_dialog_volume,-1,"Hulk/Original Settings",
 namespace hulk {
 bool GameWindowRequestClose();
 bool GameWindowNativeMenuPointer(float& x,float& y);
+#ifdef _WIN32
+void GameWindowPublishNativeViewport(uint32_t width,uint32_t height) noexcept;
+#endif
 void NativeInputSetMenuPointerActive(bool active);
 std::string GameWindowNextResolution(std::string_view current,bool forward);
 void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept;
@@ -4237,8 +4240,14 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         const auto* detail=owner->native_executor->LastFailure();
         ReportRejected(frame->sequence,*detail?detail:
             (staged?"incomplete original GPU source":"native GPU submission failed"));
-      } else
+      } else {
         last_rejection_.clear();
+        // The exclusive executor owns the actual Present. Publish the
+        // full physical viewport only after success, not from a cvar or
+        // a merely planned scene. A retired session must not publish.
+        std::lock_guard lock(g_mutex);
+        if(!retired)hulk::GameWindowPublishNativeViewport(physical.width,physical.height);
+      }
       if(result==gpu::NativeFrameSubmission::Submitted && !presented_) {
         presented_=true;
         REXLOG_INFO("[HULK/EOR-WIN32] submitted first original frame to swapchain Present: sequence={} draws={} pixels={}x{}",
@@ -4862,6 +4871,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     if(g_notify_exclusive_frame || !g_exclusive_session.expired())return false;
     g_notify_exclusive_frame=[session] {session->NotifyLocked();};
     g_exclusive_session=session;
+    hulk::GameWindowPublishNativeViewport(0,0);
     return true;
   } catch (...) {return false;}
 }
@@ -4872,6 +4882,7 @@ void StopExclusiveEorFrames() noexcept {
   {
     std::lock_guard lock(g_mutex);
     if(auto session=g_exclusive_session.lock())session->RetireLocked();
+    hulk::GameWindowPublishNativeViewport(0,0);
     retired.swap(g_notify_exclusive_frame);
   }
 }
