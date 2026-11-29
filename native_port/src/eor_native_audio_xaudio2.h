@@ -141,6 +141,9 @@ class NativeXAudio2Mixer {
   void Update() noexcept;
   void StopAll() noexcept;
   size_t ActiveVoices() const noexcept;
+  // Includes scheduled and paused voices. AdvanceScheduledVoices removes
+  // completed/failed voices before the original event registry queries this.
+  bool OwnsVoice(VoiceId id) const noexcept;
  private:
   // Called only while the mixer mutex is held; no pruning or iterator invalidation.
   bool ReplaceVoiceAt(VoiceId id,uint32_t frame,std::optional<size_t> automation_block) noexcept;
