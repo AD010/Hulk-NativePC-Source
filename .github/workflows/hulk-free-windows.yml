@@ -286,6 +286,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_tu1_ledge_region.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_tu1_ledge_region.py' }
           python ci/test_patch_hulk_tu1_bundle.py
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_hulk_tu1_bundle.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_hulk_tu1_bundle.py' }
+          # Both are pure Python source regressions: finish them before any MSVC work.
+          python ci/test_gen_native_x_hooks_probe.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_gen_native_x_hooks_probe.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_gen_native_x_hooks_probe.py' }
+          python ci/test_hulk_eor_xdk_observer_only.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_hulk_eor_xdk_observer_only.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_hulk_eor_xdk_observer_only.py' }
           if ($sourceFailures.Count -gt 0) { throw ('Source preflight failed: ' + ($sourceFailures -join '; ')) }
           $cppFailures = [System.Collections.Generic.List[string]]::new()
           # Compile the real native C++ asset backend against the Windows
@@ -459,11 +464,7 @@ jobs:
             & $shaderFloats
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original EoR translated constant register packing regression failed') }
           }
-          # Real USA XDK call provenance observer (no guest writes, no GPU redirection).
-          python ci/test_gen_native_x_hooks_probe.py
-          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Hulk verified XDK wrapper generator regression failed') }
-          python ci/test_hulk_eor_xdk_observer_only.py
-          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Hulk observer-only Xenos and real XDK call-through regression failed') }
+          # Real USA XDK C++ capture regression (Python contracts ran earlier).
           $xdkTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-xdk-capture-test.exe'
           $xdkArgs = @('/nologo', '/std:c++20', '/EHsc', '/W4', '/WX', '/utf-8',
                        "/Fe:$xdkTest", 'native_port/src/eor_xdk_draw_capture.cpp',
