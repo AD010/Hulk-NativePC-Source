@@ -51,4 +51,20 @@ using NativeWin32EorCompositeOutput=std::function<bool(
     Diligent::ITextureView*,native::Rect,native::Size)>;
 NativeWin32EorCompositeOutput BindNativeWin32EorVulkanOutput(
     EorWin32VulkanHost& host,bool vsync=false);
+// Native physical-pixel output for an existing Vulkan window owner.
+// This class borrows only Diligent handles, never a console renderer.
+// It deliberately does not resize or present the borrowed swapchain.
+class NativeWin32EorBackbuffer final {
+ public:
+  NativeWin32EorBackbuffer() noexcept;
+  ~NativeWin32EorBackbuffer() noexcept;
+  NativeWin32EorBackbuffer(const NativeWin32EorBackbuffer&)=delete;
+  NativeWin32EorBackbuffer& operator=(const NativeWin32EorBackbuffer&)=delete;
+  bool Initialize(Diligent::IRenderDevice*,Diligent::IDeviceContext*,
+                  Diligent::ISwapChain*) noexcept;
+  bool Composite(Diligent::ITextureView*,native::Rect,native::Size) noexcept;
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 } // namespace hulk::eor::gpu
