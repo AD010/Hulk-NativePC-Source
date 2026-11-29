@@ -882,13 +882,24 @@ inline bool HasRequiredReplayRegisters(const RawDraw& draw) noexcept {
   return draw.observed_vs_matrices && draw.observed_shader_constants &&
       draw.observed_shader_constants->fixed_graphics_state;
 }
+// Reject a source index interval outside its captured allocation before
+// expensive subsequent Draw snapshots, PSO preparation and GPU uploads.
+// This does not replace per-index DMA decoding or effective vertex checks.
+inline bool HasRequiredReplayIndexPayload(const RawDraw& draw) noexcept {
+  const auto indexed=DecodeOriginalIndexedXdkCall(draw);
+  if(!indexed || !draw.index_binding || !draw.source_ib ||
+     !draw.index_binding->Matches(*draw.source_ib))return false;
+  const auto& binding=*draw.index_binding;
+  return uint64_t(indexed->first_index)+indexed->index_count<=
+      binding.bytes/binding.element_bytes;
+}
 inline bool HasRequiredReplaySnapshot(const RawDraw& draw) noexcept {
   if(!HasOriginalDrawProgram(draw) || !HasRequiredReplayRegisters(draw))return false;
   if(draw.kind==Kind::EndVertices)return bool(DecodeOriginalFontVertices(draw));
   if(draw.kind!=Kind::DrawVertices && draw.kind!=Kind::DrawIndexedVertices)return false;
   if(!draw.captured_vertex_bindings || !draw.vertex_declaration)return false;
   if(draw.kind==Kind::DrawIndexedVertices &&
-     (!draw.index_binding || !draw.source_ib || !draw.index_binding->Matches(*draw.source_ib)))return false;
+     !HasRequiredReplayIndexPayload(draw))return false;
   return true;
 }
 // Original USA frontend DrawVertices prim=6 (D3DPT_TRIANGLEFAN) emits two
