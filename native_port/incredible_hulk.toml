@@ -89,3 +89,4 @@ hulk_native_pc_saves = true
 hulk_bind_back = "F"
 hulk_bind_secondary = "MouseRight"
 hulk_bind_alt_back = "E"
+hulk_xaudio2_output = true
