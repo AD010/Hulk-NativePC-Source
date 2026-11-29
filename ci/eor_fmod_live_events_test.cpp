@@ -1,8 +1,40 @@
 #include "../native_port/src/eor_fmod_live_events.h"
 #include <cassert>
 #include <map>
+#include <string_view>
 using namespace hulk::eor::audio;
+static void CheckBoundedNames(){
+  std::array<std::byte,8192> bytes{};
+  const auto put=[&](uint32_t at,std::string_view name){
+    for(char c:name)bytes[at++]=std::byte(static_cast<unsigned char>(c));
+    bytes[at]=std::byte{0};
+  };
+  size_t calls=0;
+  auto read=[&](uint32_t at,std::byte* dst,size_t n){
+    ++calls;
+    if(at>=bytes.size()||n>bytes.size()-at)return false;
+    // A read must not cross a source memory page.
+    assert(n<=4096u-(at&4095u));
+    std::copy_n(bytes.data()+at,n,dst);return true;
+  };
+  put(128,"destruction_event");
+  assert(ReadLiveFmodName(128,read)=="destruction_event"&&calls==1);
+  calls=0;put(4093,"boundary");
+  assert(ReadLiveFmodName(4093,read)=="boundary"&&calls==2);
+  put(200,"cue");calls=0;
+  auto limited=[&](uint32_t at,std::byte* dst,size_t n){
+    if(at<200||at>204||n>204-at){++calls;return false;}
+    return read(at,dst,n);
+  };
+  assert(ReadLiveFmodName(200,limited)=="cue"&&calls==5);
+  assert(!ReadLiveFmodName(0,read));
+  assert(!ReadLiveFmodName(UINT32_MAX,read));
+  bytes[300]=std::byte{0x7f};assert(!ReadLiveFmodName(300,read));
+  std::fill_n(bytes.data()+512,256,std::byte{'a'});
+  assert(!ReadLiveFmodName(512,read));
+}
 int main(){
+  CheckBoundedNames();
   std::map<uint32_t,std::byte> mem;
   auto put=[&](uint32_t a,uint32_t x){for(unsigned i=0;i<4;++i)mem[a+i]=std::byte(x>>(24-8*i));};
   auto str=[&](uint32_t a,const char* s){do{mem[a++]=std::byte(*s);}while(*s++);};
