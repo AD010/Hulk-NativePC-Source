@@ -2240,6 +2240,10 @@ bool DiligentEorDirectBackend::Composite(native::Rect dest,native::Size output) 
     s.last_composited_frame=s.prepared_frame;
   s.active={};s.selected=nullptr;s.scene_open=false;
   s.requested_model=0;s.requested_surface=UINT32_MAX;s.surface_ready=false;
+  // Periodic driver-cache checkpoint after an actual native source Present,
+  // never during Draw/preflight. A failed cache write cannot reject a frame.
+  if(s.source_timeline_active && s.source_present_recorded)
+    s.shaders.CheckpointDriverCache();
   return true;
 }
 } // namespace hulk::eor::gpu

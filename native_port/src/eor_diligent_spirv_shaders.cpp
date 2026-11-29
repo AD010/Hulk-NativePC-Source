@@ -100,6 +100,7 @@ struct DiligentAotShaderModules::State {
   Diligent::RefCntAutoPtr<Diligent::IPipelineStateCache> driver_cache;
   std::filesystem::path cache_path;
   bool driver_cache_dirty=false;
+  cache::CheckpointThrottle checkpoint;
   void OpenDriverCache() noexcept;
   void SaveDriverCache() noexcept;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> vertex_floats,pixel_floats;
@@ -290,6 +291,14 @@ void DiligentAotShaderModules::BindDirectFloatRegisters(Diligent::IDeviceContext
   std::memcpy(mapped,registers.data(),registers.size_bytes());
   context->UnmapBuffer(buffer,MAP_WRITE);
   if(var->Get()!=buffer)var->Set(buffer,SET_SHADER_RESOURCE_FLAG_ALLOW_OVERWRITE);
+}
+void DiligentAotShaderModules::CheckpointDriverCache() noexcept {
+#ifdef _WIN32
+  if(state_ && state_->driver_cache_dirty && state_->driver_cache &&
+     !state_->cache_path.empty() &&
+     state_->checkpoint.Due(cache::CheckpointThrottle::Clock::now(),true))
+    state_->SaveDriverCache();
+#endif
 }
 std::size_t DiligentAotShaderModules::ModuleCount() const noexcept {
   return state_ ? state_->modules.size() : 0;

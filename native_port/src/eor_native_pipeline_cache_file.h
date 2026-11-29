@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -7,6 +8,21 @@
 #include <vector>
 
 namespace hulk::eor::gpu::cache {
+// Rate-limit checkpoints on the renderer's owning thread. Failed writes
+// are retried at the same cadence, never on every successful frame.
+class CheckpointThrottle {
+ public:
+  using Clock=std::chrono::steady_clock;
+  bool Due(Clock::time_point now,bool dirty) noexcept {
+    if(!dirty)return false;
+    if(!started_ || now<last_) {started_=true;last_=now;return false;}
+    if(now-last_<std::chrono::seconds(30))return false;
+    last_=now;return true;
+  }
+ private:
+  bool started_=false;
+  Clock::time_point last_{};
+};
 inline constexpr size_t kMaxBytes=32u<<20;
 inline uint32_t Word(std::span<const std::byte> bytes,size_t offset) noexcept {
   uint32_t word=0;

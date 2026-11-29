@@ -43,6 +43,8 @@ class DiligentAotShaderModules final {
   void BindDirectFloatRegisters(Diligent::IDeviceContext* context,
       Diligent::IShaderResourceBinding* resources,aot::Stage stage,
       std::span<const float> registers);
+  // Only after successful native Present, on the owning render thread.
+  void CheckpointDriverCache() noexcept;
   std::size_t ModuleCount() const noexcept;
   void Clear() noexcept; // only after GPU completion fence
  private:

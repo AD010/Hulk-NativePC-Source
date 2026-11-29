@@ -6,6 +6,20 @@
 namespace fs=std::filesystem;
 using namespace hulk::eor::gpu::cache;
 int main(){
+  using namespace std::chrono_literals;
+  CheckpointThrottle throttle;
+  const CheckpointThrottle::Clock::time_point t{};
+  assert(!throttle.Due(t,false));
+  assert(!throttle.Due(t,true));
+  assert(!throttle.Due(t+29s,true));
+  assert(throttle.Due(t+30s,true));
+  assert(!throttle.Due(t+30s,true));
+  assert(!throttle.Due(t+59s,true));
+  assert(throttle.Due(t+60s,true));
+  assert(!throttle.Due(t+90s,false));
+  assert(throttle.Due(t+90s,true));
+  assert(!throttle.Due(t+1s,true));
+  assert(throttle.Due(t+31s,true));
   std::vector<std::byte> bytes(48);
   const auto put=[&](size_t at,uint32_t value){
     for(size_t i=0;i<4;++i)bytes[at+i]=std::byte((value>>(8*i))&255u);
