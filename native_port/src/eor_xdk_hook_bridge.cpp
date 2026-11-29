@@ -3657,7 +3657,11 @@ struct AutomaticEorOwner {
   gpu::DiligentMeshUploadBackend& meshes;
   gpu::DiligentAotShaderModules& shaders;
   gpu::DiligentOriginalTextureResidency& textures;
+#ifdef _WIN32
+  std::unique_ptr<gpu::NativeWin32EorBackbuffer> worker_output;
+#else
   std::unique_ptr<gpu::DiligentEorHostOutput> worker_output;
+#endif
   Diligent::RefCntAutoPtr<Diligent::IBuffer> shared_constants;
   std::shared_ptr<world::NativeWorldStream> source_models;
   std::shared_ptr<world::OriginalMaterialCandidateIndex> candidates;
@@ -3688,11 +3692,21 @@ struct AutomaticEorOwner {
     } else
 #endif
     {
+#ifdef _WIN32
+      worker_output=std::make_unique<gpu::NativeWin32EorBackbuffer>();
+      if(!worker_output->Initialize(host.device(),host.context(),host.swap_chain()))
+        throw std::invalid_argument("Incomplete native Windows EoR scene output");
+      composite=[output=worker_output.get()](Diligent::ITextureView* color,
+          native::Rect rect,native::Size size) {
+        return output->Composite(color,rect,size);
+      };
+#else
       worker_output=std::make_unique<gpu::DiligentEorHostOutput>(
           *host.device(),*host.context(),*host.swap_chain());
       if(!worker_output->Initialize())
         throw std::invalid_argument("Incomplete live EoR scene output");
       composite=gpu::BindNativeEorVulkanBackbuffer(*worker_output);
+#endif
     }
     std::array<uint32_t,8> native_values{};
     Diligent::BufferDesc desc{};
