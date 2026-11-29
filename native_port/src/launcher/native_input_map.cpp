@@ -43,9 +43,22 @@ float MovementStrength(int level, float min_strength) {
   const float t = static_cast<float>(std::clamp(level, 0, 4)) / 4.0f;
   return min_strength + (1.0f - min_strength) * t;
 }
-void ApplyFrame(const Frame& f, uint8_t state[16]) {
+NativeActionState ResolveNativeActions(const Frame& f) noexcept {
+  const auto pressed=[&](uint32_t bit){return (f.keys&bit)!=0;};
+  NativeActionState out{};
+  out.actions=f.keys;
+  out.move_x=Axis((pressed(D)?1:0)-(pressed(A)?1:0),f.move_stick_strength);
+  out.move_y=Axis((pressed(W)?1:0)-(pressed(S)?1:0),f.move_stick_strength);
+  out.look_dx=f.mouse_dx;
+  out.look_dy=f.mouse_dy;
+  out.look_sensitivity_x=MouseSensitivity(f.sensitivity_x,f.sensitivity);
+  out.look_sensitivity_y=MouseSensitivity(f.sensitivity_y,f.sensitivity);
+  out.legacy_look=f.mouse_as_right_stick;
+  return out;
+}
+void EncodeLegacyXboxState(const NativeActionState& f,uint8_t state[16]) noexcept {
   std::memset(state + 4, 0, 12);
-  const auto pressed = [&](uint32_t bit){ return (f.keys & bit) != 0; };
+  const auto pressed = [&](uint32_t bit){ return (f.actions & bit) != 0; };
   uint16_t buttons = 0;
   // D-pad arrows: suitable for navigating game menus as well as movement with WASD.
   if (pressed(Up)) buttons |= 0x0001;
@@ -64,15 +77,14 @@ void ApplyFrame(const Frame& f, uint8_t state[16]) {
   StoreBE16(state, 4, buttons);
   state[6] = pressed(Shift) ? 255 : 0;
   state[7] = pressed(Ctrl) ? 255 : 0;
-  const int x = (pressed(D)?1:0)-(pressed(A)?1:0);
-  const int y = (pressed(W)?1:0)-(pressed(S)?1:0);
-  StoreBE16(state, 8, static_cast<uint16_t>(Axis(x, f.move_stick_strength)));
-  StoreBE16(state, 10, static_cast<uint16_t>(Axis(y, f.move_stick_strength)));
-  const float sx = MouseSensitivity(f.sensitivity_x, f.sensitivity);
-  const float sy = MouseSensitivity(f.sensitivity_y, f.sensitivity);
-  const auto rx = f.mouse_as_right_stick ? MouseAxis(f.mouse_dx, sx) : int16_t(0);
-  const auto ry = f.mouse_as_right_stick ? MouseAxis(-static_cast<int64_t>(f.mouse_dy), sy) : int16_t(0);
+  StoreBE16(state, 8, static_cast<uint16_t>(f.move_x));
+  StoreBE16(state, 10, static_cast<uint16_t>(f.move_y));
+  const auto rx = f.legacy_look ? MouseAxis(f.look_dx, f.look_sensitivity_x) : int16_t(0);
+  const auto ry = f.legacy_look ? MouseAxis(-static_cast<int64_t>(f.look_dy), f.look_sensitivity_y) : int16_t(0);
   StoreBE16(state, 12, static_cast<uint16_t>(rx));
   StoreBE16(state, 14, static_cast<uint16_t>(ry));
+}
+void ApplyFrame(const Frame& f,uint8_t state[16]) {
+  EncodeLegacyXboxState(ResolveNativeActions(f),state);
 }
 }
