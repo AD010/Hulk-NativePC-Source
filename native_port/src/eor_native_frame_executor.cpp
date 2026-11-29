@@ -95,6 +95,21 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
     const xdk::Frame& source,
     std::vector<std::shared_ptr<const void>> retained) noexcept {
   if(state_)state_->SetFailure("");
+  bool began_gpu=false;
+  // A previous GPU failure is NOT proof that this new source frame was
+  // submitted. Release only the never-submitted current epoch, including
+  // early validation/resize/fence failures. Do not free an earlier
+  // in-flight frame or a duplicate source sequence.
+  struct UnsubmittedGuard {
+    State* state;
+    uint64_t sequence;
+    const bool& began_gpu;
+    ~UnsubmittedGuard() noexcept {
+      if(state && state->backend && sequence &&
+         sequence>state->last_submitted_frame && !began_gpu)
+        state->backend->DiscardUnsubmittedOriginalFontDraws(sequence);
+    }
+  } unsubmitted{state_.get(),source.sequence,began_gpu};
   if(state_ && state_->completion_failed) {
     state_->SetFailure("Previous GPU completion failed; device recovery required");
     return NativeFrameSubmission::FailedAfterGpu;
@@ -173,7 +188,6 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
   auto& current=state_->pending.back();
   current.source_frame=source.sequence;
   current.owners.swap(retained); // nonthrowing; value=0 means not fenced yet
-  bool began_gpu=false;
   try {
     aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
         *state_->reflection,*state_->backend,&source,&began_gpu);
@@ -218,8 +232,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       return NativeFrameSubmission::FailedAfterGpu;
     }
     state_->pending.pop_back(); // no GPU work consumed this record
-    state_->backend->DiscardUnsubmittedOriginalFontDraws(source.sequence);
-    return NativeFrameSubmission::IncompleteSource;
+    return NativeFrameSubmission::IncompleteSource; // guard releases this epoch
   }
 }
 void EorNativeFrameExecutor::Shutdown() noexcept {
