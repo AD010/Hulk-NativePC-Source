@@ -657,45 +657,7 @@ try {
   # A reused build directory can still contain old upscaler/runtime DLLs;
   # never copy those from the retired renderer into the EoR-only ZIP.
   Get-ChildItem -LiteralPath $BuildDir -Filter '*.dll' -File -ErrorAction SilentlyContinue |
-    Where-Object { -not $NativeXLink -or $_.Name -notmatch '^(?:native_x_renderer.*|amd_fidelityfx_vk|nvngx_dlss.*|sl[.].*)[.]dll
-  # Ship one Windows executable, its runtime libraries, and one user-editable
-  # TOML config. Developer scripts, INI profiles, hashes, and probe launchers
-  # stay in the GitHub source tree and must NEVER enter the game ZIP.
-  $Config = Join-Path $Source 'incredible_hulk.toml'
-  if (-not (Test-Path -LiteralPath $Config)) {
-    throw "Missing single-file game configuration: $Config"
-  }
-  Copy-Item -LiteralPath $Config -Destination (Join-Path $Deliver 'incredible_hulk.toml') -Force
-
-  $ReleaseFiles = @(Get-ChildItem -LiteralPath $Deliver -File)
-  $InvalidFiles = @($ReleaseFiles | Where-Object {
-    $_.Extension.ToLowerInvariant() -notin @('.exe', '.dll', '.toml')
-  })
-  if ($InvalidFiles.Count -ne 0) {
-    throw ("Unexpected developer files in release: " + ($InvalidFiles.Name -join ', '))
-  }
-  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.toml' }).Count -ne 1) {
-    throw 'Release must contain exactly one TOML config'
-  }
-  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.exe' }).Count -ne 1) {
-    throw 'Release must contain exactly one EXE'
-  }
-  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.dll' }).Count -lt 2) {
-    throw 'Release is missing runtime DLL dependencies'
-  }
-  Write-Host "SUCCESS: portable EXE + DLLs + one TOML at $Deliver"
-  Write-Host 'Run incredible_hulk.exe directly; edit game_data_root in incredible_hulk.toml if necessary.'
-
-  try { Stop-Transcript | Out-Null } catch {}
-  exit 0
-} catch {
-  Write-Host ("BUILD ERROR: " + $_.Exception.Message) -ForegroundColor Red
-  Write-Host ("Send this file for diagnosis: " + $BuildLog)
-  try { Stop-Transcript | Out-Null } catch {}
-  exit 1
-}
-
- } |
+    Where-Object { -not $NativeXLink -or $_.Name -notmatch '^(?:native_x_renderer.*|amd_fidelityfx_vk|nvngx_dlss.*|sl[.].*)[.]dll$' } |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Deliver -Force }
   # Ship one Windows executable, its runtime libraries, and one user-editable
   # TOML config. Developer scripts, INI profiles, hashes, and probe launchers
