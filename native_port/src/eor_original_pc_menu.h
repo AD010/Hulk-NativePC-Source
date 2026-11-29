@@ -191,6 +191,38 @@ inline std::string_view PcStorageNextValue(const options::PcMenuRow& row,
   }
   return forward?values.front():values.back();
 }
+// Presentation only: keep persisted/runtime values untouched. The retail
+// font accepts ASCII; do not feed its setter unsupported control bytes.
+inline std::string PcStorageDisplayValue(const options::PcMenuRow& row,std::string_view value) {
+  const std::string_view key=row.key;
+  if(value.empty())return "Unavailable";
+  if(row.kind==options::PcMenuRowKind::WindowSize && value=="0x0")return "Desktop (automatic)";
+  if(row.choices=="false|true") {
+    if(options::KeyNameEquals(value,"true"))return "On";
+    if(options::KeyNameEquals(value,"false"))return "Off";
+  }
+  if(key=="hulk_guest_swap_fps_cap" && value=="0")return "Unlimited";
+  if((key=="hulk_original_music_volume" || key=="hulk_original_sfx_volume" ||
+      key=="hulk_original_dialog_volume") && value=="-1")return "Game default";
+  if(row.kind==options::PcMenuRowKind::Binding) {
+    std::string out;
+    options::AnyBindingKey(value,[&](std::string_view token){
+      if(!out.empty())out+=" / ";
+      if(options::KeyNameEquals(token,"MouseLeft"))out+="LMB";
+      else if(options::KeyNameEquals(token,"MouseRight"))out+="RMB";
+      else if(options::KeyNameEquals(token,"MouseMiddle"))out+="MMB";
+      else out+=token;
+      return false;
+    });
+    if(!out.empty())return out;
+  }
+  std::string out;
+  for(unsigned char c:value) {
+    if(out.size()>=100u)break;
+    out+=char(c>=32u && c<=126u?c:'?');
+  }
+  return out;
+}
 // Session is called ONLY on the original owning game/VM thread, with
 // freshly authenticated native row visibility and selector focus.
 class OriginalPcStorageMenu {
@@ -210,7 +242,6 @@ class OriginalPcStorageMenu {
       const std::function<bool()>& request_exit={},
       const std::function<std::string(std::string_view,bool)>& next_resolution={}) {
     if(!Owns(owner,row))return false;
-    if(!focused) {if(section_!=PcSettingsSection::Entry) {section_=PcSettingsSection::Entry;cursor_=category_=0;(void)PaintPcMenuEntry(paint,kPcEntryText);}return false;}
     // Once the focused PC row consumed an input, a repaint failure must
     // never dispatch that same input to the retail StorageOption action.
     // Restore native rows/entry if possible, then invalidate the session.
@@ -218,6 +249,15 @@ class OriginalPcStorageMenu {
       try {(void)PaintPcMenuEntry(paint,kPcEntryText);}catch(...){}
       Leave();return true;
     };
+    try {
+    if(!focused) {
+      if(section_!=PcSettingsSection::Entry) {
+        // Never let a retail action run against a partially restored page.
+        if(!PaintPcMenuEntry(paint,kPcEntryText))return failed_pc_paint();
+        section_=PcSettingsSection::Entry;cursor_=category_=0;exit_.Reset();
+      }
+      return false;
+    }
     const auto show_categories=[&]() {
       PcMenuVisual frame;
       frame.title="PC Settings";
@@ -266,8 +306,9 @@ class OriginalPcStorageMenu {
       if(result==PcExitResult::Confirm) {
         if(request_exit && request_exit()){Leave();return true;}
         exit_.Reset();
-        (void)PaintPcMenuEntry(paint,"Exit unavailable - Back to cancel");
-        return true;
+        // Restore the category list, not a hidden confirmation session.
+        section_=PcSettingsSection::Categories;
+        return show_categories();
       }
       return show_exit();
     }
@@ -305,7 +346,8 @@ class OriginalPcStorageMenu {
       if(selected.kind==options::PcMenuRowKind::WindowSize && next_resolution)
         next=next_resolution(value,forward);
       if(next.empty())next=PcStorageNextValue(selected,value,forward);
-      if(!next.empty() && options::IsPcMenuChoice(selected,next)) {
+      if(!next.empty() && options::IsPcMenuChoice(selected,next) &&
+         !PcStorageSameValue(value,next)) {
         const auto result=commit(selected.key,next);
         failed=!result.persisted;
         if(result.persisted) {
@@ -318,7 +360,7 @@ class OriginalPcStorageMenu {
     const std::string title=std::string(PcCategoryName(section_))+" ";
     std::string text=title;
     text+=std::to_string(cursor_+1)+"/"+std::to_string(rows.size())+": ";
-    text+=selected.label;text+=" = ";text+=(selected.kind==options::PcMenuRowKind::WindowSize && value=="0x0")?"Desktop (automatic)":value;
+    text+=selected.label;text+=" = ";text+=PcStorageDisplayValue(selected,value);
     if(failed)text+=" (save failed)";
     else if(pending_.contains(selected.key))text+=" (restart)";
     PcMenuVisual frame;frame.compact=text;
@@ -334,7 +376,7 @@ class OriginalPcStorageMenu {
       frame.rows[i]=active?"> ":"  ";
       frame.rows[i]+=r.label;frame.rows[i]+=" = ";
       const std::string row_value=active?value:(p==pending_.end()?read_value(r.key):p->second);
-      frame.rows[i]+=(r.kind==options::PcMenuRowKind::WindowSize && row_value=="0x0")?"Desktop (automatic)":row_value;
+      frame.rows[i]+=PcStorageDisplayValue(r,row_value);
       if(active && failed)frame.rows[i]+=" (save failed)";
       else if(p!=pending_.end())frame.rows[i]+=" (restart)";
     }
@@ -342,6 +384,11 @@ class OriginalPcStorageMenu {
     // The event belonged to the PC page even when no setting was saved.
     // A vanished widget ends the session before another event can apply.
     return failed_pc_paint();
+    } catch(...) {
+      // The original handler must never receive a PC event again after
+      // a host callback failed, especially after a successful disk write.
+      return failed_pc_paint();
+    }
   }
  private:
   uint32_t owner_=0,row_=0;PcSettingsSection section_=PcSettingsSection::Entry;size_t cursor_=0,category_=0;

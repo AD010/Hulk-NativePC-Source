@@ -93,6 +93,16 @@ std::optional<std::vector<uint16_t>> ReadOriginalPcText(uint32_t object,Read& re
   }
   return {};
 }
+// Compare the actual live retail text, never a host-side cached string.
+// Avoid regenerating unchanged EFont geometry on every selector step.
+// All callers have already authenticated the owning row and text slot.
+template<class Read,class Paint>
+bool PaintOriginalPcTextIfChanged(uint32_t object,const std::vector<uint16_t>& desired,
+                                 Read& read,Paint& paint) {
+  const auto current=ReadOriginalPcText(object,read);
+  if(current && *current==desired)return true;
+  return paint(object,desired);
+}
 template<class Read>
 std::optional<OriginalPcTextSlot> CaptureOriginalPcTextSlot(
     const OriginalWidgetIdentity& id,bool label,Read& read) {
@@ -155,7 +165,7 @@ class OriginalPcNativePageView {
       const auto& l=labels_[i];const auto& v=values_[i];
       if(OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) &&
          OriginalPcOwnerStillOwned(rows_[i],read) && OriginalPcTextSlotStillOwned(l,read)) {
-        if(!paint(l.id.object,l.text))ok=false;
+        if(!PaintOriginalPcTextIfChanged(l.id.object,l.text,read,paint))ok=false;
         if(!hide(l.id.object,l.hidden))ok=false;
       } else ok=false;
       if(OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) && OriginalPcTextSlotStillOwned(v,read)) {
@@ -187,7 +197,7 @@ class OriginalPcNativePageView {
     try {
       for(size_t i=0;i<kNativePcPageRows;++i) {
         if(!hide(values_[i].id.object,true) ||
-           (i<frame.count && !paint(labels_[i].id.object,text[i])) ||
+           (i<frame.count && !PaintOriginalPcTextIfChanged(labels_[i].id.object,text[i],read,paint)) ||
            !hide(labels_[i].id.object,i>=frame.count)) {
           (void)Restore(owner,read,paint,hide);return false;
         }

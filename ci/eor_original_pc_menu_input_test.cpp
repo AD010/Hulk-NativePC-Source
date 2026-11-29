@@ -33,8 +33,40 @@ static void CheckNativeOwnerWitness(){
   put(object+124,resource);Check(OriginalPcOwnerStillOwned(*witness,read));
   memory.erase(object+12);Check(!OriginalPcOwnerStillOwned(*witness,read));
 }
+static void CheckNativeTextUpdate(){
+  // Minimal retail UTF-16 object fixture. The owning page still performs
+  // full ABI/ancestry verification before it calls the update helper.
+  std::map<uint32_t,uint8_t> mem;
+  auto put=[&](uint32_t p,uint32_t val){
+    for(unsigned i=0;i<4;++i)mem[p+i]=uint8_t(val>>(24u-8u*i));
+  };
+  auto read=[&](uint32_t p,void* out,size_t n){
+    auto* bytes=static_cast<uint8_t*>(out);
+    for(size_t i=0;i<n;++i){
+      auto it=mem.find(p+uint32_t(i));
+      if(it==mem.end())return false;
+      bytes[i]=it->second;
+    }
+    return true;
+  };
+  constexpr uint32_t object=0x1000,buf=0x2000;
+  put(object,kOriginalPcTextVtable);put(object+496,buf|1u);
+  put(buf,0x00410000u);
+  unsigned writes=0;
+  auto paint=[&](uint32_t obj,const std::vector<uint16_t>& value){
+    ++writes;Check(obj==object);Check(value==std::vector<uint16_t>{66});
+    put(buf,0x00420000u);return true;
+  };
+  Check(PaintOriginalPcTextIfChanged(object,{65},read,paint)&&writes==0);
+  Check(PaintOriginalPcTextIfChanged(object,{66},read,paint)&&writes==1);
+  Check(PaintOriginalPcTextIfChanged(object,{66},read,paint)&&writes==1);
+  // If retail changes text independently, the next paint must repair it.
+  put(buf,0x00410000u);
+  Check(PaintOriginalPcTextIfChanged(object,{66},read,paint)&&writes==2);
+}
 int main(){
   CheckNativeOwnerWitness();
+  CheckNativeTextUpdate();
   constexpr uint32_t owner=1,row=2;
   OriginalPcStorageMenu menu;
   bool reject=false,save_ok=false;
@@ -115,4 +147,37 @@ int main(){
   Check(no_exit(PcEvent::Select)&&frame.count==5);
   Check(no_exit(PcEvent::Up)&&frame.rows[4]=="> Enhancements");
   Check(no_exit(PcEvent::Down)&&frame.rows[0]=="> Display");
+
+  Check(PcStorageDisplayValue(*FindPcMenuRow("fullscreen"),"true")=="On");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("vsync"),"false")=="Off");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("window_size"),"0x0")=="Desktop (automatic)");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_guest_swap_fps_cap"),"0")=="Unlimited");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_original_music_volume"),"-1")=="Game default");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_bind_primary"),"MouseLeft, F")=="LMB / F");
+
+  // Failed restoration on focus loss must not invoke a retail action.
+  Check(menu.Enter(owner,row,capture));
+  Check(no_exit(PcEvent::Select));
+  auto fail_restore=[](const PcMenuVisual&){return false;};
+  Check(menu.Handle(owner,row,PcEvent::Down,false,fail_restore,read,save));
+  Check(!menu.Owns(owner,row));
+
+  // Host callback exceptions are consumed and invalidate the page.
+  Check(menu.Enter(owner,row,capture));
+  Check(no_exit(PcEvent::Select));
+  auto bad_read=[](std::string_view)->std::string{throw 1;};
+  Check(menu.Handle(owner,row,PcEvent::Select,true,capture,bad_read,save));
+  Check(!menu.Owns(owner,row));
+
+  // Unavailable exit restores category navigation; no trapped dialog.
+  Check(menu.Enter(owner,row,capture));
+  auto failed_exit=[&](PcEvent e){
+    return menu.Handle(owner,row,e,true,capture,read,save,[](){return false;});
+  };
+  Check(failed_exit(PcEvent::Select));
+  Check(failed_exit(PcEvent::Up));
+  Check(failed_exit(PcEvent::Select));
+  Check(failed_exit(PcEvent::Down));
+  Check(failed_exit(PcEvent::Select)&&frame.count==6&&frame.rows[5]=="> Exit to Windows");
+  Check(menu.Owns(owner,row));
 }
