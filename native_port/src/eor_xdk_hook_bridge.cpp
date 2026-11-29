@@ -2768,7 +2768,12 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           REXLOG_WARN("[HULK/EOR-FONT-GAP] frame={} draw={} reason={}",
                       frame,g_collector.NextDrawOrdinal(),failure);
       }
-    } catch(const std::bad_alloc&) {}
+    } catch(const std::bad_alloc&) {
+      draw.inline_capture_failure="inline capture allocation failure";
+    }
+  } else if(kind==Kind::EndVertices) {
+    draw.inline_capture_failure=draw.observed_vs_matrices ?
+        "earlier replay admission rejected this epoch" : "missing live device state";
   }
   if(kind!=Kind::EndVertices && (diagnostic_mesh || replay_geometry) &&
      draw.observed_vs_matrices) {
@@ -2792,10 +2797,13 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           if(binding)draw.source_vertex_streams[slot]=g_original_buffers.Capture(object,
               binding->allocation_address,binding->allocation_bytes,ReadGuest,guest_base);
         };
-        // SetStreamSource retains old bindings. Only the current declaration
-        // can consume them. Preserve legacy capture if the declaration is unreadable.
-        const uint16_t streams=draw.vertex_declaration ? draw.vertex_declaration->streams : UINT16_MAX;
-        if(kind==Kind::DrawIndexedVertices)
+        // SetStreamSource retains old bindings. A missing declaration is
+        // a hard replay rejection, so do not read any IB/VB allocations
+        // for this Draw merely because stale stream objects are still bound.
+        // Observer-only mesh research retains its original all-stream path.
+        const uint16_t streams=draw.vertex_declaration ? draw.vertex_declaration->streams :
+            (replay ? uint16_t{0} : UINT16_MAX);
+        if(kind==Kind::DrawIndexedVertices && (!replay || draw.vertex_declaration))
           draw.source_ib=SourceIndexBuffer(state.original_index_buffer_guest_object,guest_base,draw.index_binding);
         // The index interval is mandatory for every indexed replay path.
         // A rejected interval cannot be rescued by copying vertex streams.
@@ -5264,13 +5272,14 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
         REXLOG_WARN("[HULK/EOR-PRESENT-GATE] frame={} first_draw={} kind={} "
                     "function=0x{:08X} LR=0x{:08X} program={} registers={} "
                     "vertex_bindings={} declaration={} index_binding={} "
-                    "index_payload={} font_payload={}",
+                    "index_payload={} font_payload={} font_reason={}",
                     source_sequence,static_cast<size_t>(missing-calls.begin()),
                     static_cast<unsigned>(missing->kind),missing->function,missing->lr,
                     HasOriginalDrawProgram(*missing),HasRequiredReplayRegisters(*missing),
                     missing->captured_vertex_bindings,bool(missing->vertex_declaration),
                     bool(missing->index_binding),bool(missing->source_ib),
-                    bool(missing->inline_glyphs));
+                    bool(missing->inline_glyphs),
+                    missing->inline_capture_failure ? missing->inline_capture_failure : "none");
       } else {
         REXLOG_WARN("[HULK/EOR-PRESENT-GATE] frame={} draws={} commands={} "
                     "dropped_draws={} dropped_commands={} timeline={}",
