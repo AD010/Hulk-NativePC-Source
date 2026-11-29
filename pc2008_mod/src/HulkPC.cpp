@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d9.h>
+#include "HudGeometry.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -32,6 +33,8 @@ using SetVSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,IDirect3DVertexSh
 using SetVSConstFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const float*,UINT);
 using SamplerFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 using SetTextureFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
+using DrawUPFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,const void*,UINT);
+using DrawIndexedUPFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT,UINT,const void*,D3DFORMAT,const void*,UINT);
 Create9 realCreate9{};
 CreateDeviceFn realCreateDevice{};
 PresentFn realPresent{};
@@ -44,6 +47,8 @@ SetVSFn realSetVS{};
 SetVSConstFn realVSConst{};
 SamplerFn realSampler{};
 SetTextureFn realSetTexture{};
+DrawUPFn realDrawUP{};
+DrawIndexedUPFn realDrawIndexedUP{};
 // Sampler requests must be reapplied when a texture of another type is bound.
 std::mutex mipMutex;
 // Isolate sampler rollback state by D3D9 device, including DXVK devices.
@@ -55,6 +60,7 @@ struct DeviceSamplerState {
   // Presentation HWND belongs to the device, never to the last CreateDevice.
   HWND presentationWindow = nullptr;
   bool filteringHooksReady = false;
+  bool hudHooksReady = false;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
 struct ShaderInfo {
@@ -73,6 +79,8 @@ bool fixAspect = false;
 bool forceImmediatePresent = false;
 // Optional experimental support for full-size offscreen 3D scene passes.
 bool allowOffscreenHorPlus = false;
+bool centerFixedFunctionHud = false;
+std::atomic<unsigned> mappedHudDraws{0};
 // Optional texture-quality enhancement; disabled unless explicitly configured.
 bool forceTrilinearMip = false;
 DWORD mipLinearCaps2D = 0, mipLinearCapsCube = 0, mipLinearCapsVolume = 0;
@@ -123,6 +131,8 @@ void LoadConfig() {
         L"Graphics",L"ForceVSyncOff",0,ini)==1;
     allowOffscreenHorPlus=GetPrivateProfileIntW(
         L"Graphics",L"ExperimentalHorPlusSceneTargets",0,ini)==1;
+    centerFixedFunctionHud=GetPrivateProfileIntW(
+        L"Graphics",L"ExperimentalCenterFixedFunctionHUD",0,ini)==1;
     anisotropy=GetPrivateProfileIntW(L"Graphics",L"ForceAnisotropy",0,ini);
     forceTrilinearMip=GetPrivateProfileIntW(L"Graphics",L"ForceTrilinearMipFilter",0,ini)==1;
     if(anisotropy!=2&&anisotropy!=4&&anisotropy!=8&&anisotropy!=16)anisotropy=0;
@@ -136,6 +146,7 @@ void LoadConfig() {
     if(GetPrivateProfileIntW(L"Graphics",L"ProtectOriginalHUD",1,ini)!=0) {
       fixAspect=false;
       allowOffscreenHorPlus=false;
+      centerFixedFunctionHud=false;
       width=height=0;
     }
     wchar_t value[64]{};
@@ -346,6 +357,8 @@ HRESULT STDMETHODCALLTYPE OnSetVS(IDirect3DDevice9*,IDirect3DVertexShader9*);
 HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9*,UINT,const float*,UINT);
 HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 HRESULT STDMETHODCALLTYPE OnSetTexture(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
+HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,const void*,UINT);
+HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT,UINT,const void*,D3DFORMAT,const void*,UINT);
 
 // A failed early attempt must not permanently consume the only install chance:
 // the loader may not yet have finished preparing the original camera parser.
@@ -508,6 +521,13 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     const bool samplerHooked=textureHooked && ReplaceVtable(*result,69,&OnSampler,realSampler);
     {std::lock_guard lock(mipMutex);
      samplerStates[*result].filteringHooksReady=textureHooked && samplerHooked;}
+    if(centerFixedFunctionHud) {
+      const bool up=ReplaceVtable(*result,83,&OnDrawUP,realDrawUP);
+      const bool indexed=up && ReplaceVtable(*result,84,&OnDrawIndexedUP,realDrawIndexedUP);
+      {std::lock_guard lock(mipMutex);
+       samplerStates[*result].hudHooksReady=up && indexed;}
+      Log("[HUD] fixed-function UP mapper hooks ready=%u\r\n",(unsigned)(up && indexed));
+    }
     if(!samplerHooked)
       Log("[D3D9] Filtering disabled for device: incomplete texture/sampler hooks\r\n");
     Log("[D3D9] trilinear mip: requested=%u caps 2D=%u cube=%u volume=%u\r\n",
@@ -584,8 +604,10 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
     {std::lock_guard lock(mipMutex);
      auto& state=samplerStates[dev];
      const bool filteringHooksReady=state.filteringHooksReady;
+     const bool hudHooksReady=state.hudHooksReady;
      state=DeviceSamplerState{};
      state.filteringHooksReady=filteringHooksReady;
+     state.hudHooksReady=hudHooksReady;
      state.presentationWindow=effectiveWindow;}
   }
   if(pp)Log("[D3D9] Reset %ux%u windowed=%u hr=0x%08lX\r\n",
@@ -857,6 +879,88 @@ bool FilteringHooksReady(IDirect3DDevice9* dev) {
   std::lock_guard lock(mipMutex);
   const auto it=samplerStates.find(dev);
   return it!=samplerStates.end() && it->second.filteringHooksReady;
+}
+// Narrow opt-in HUD path: only fixed-function pre-transformed screen geometry
+// submitted through UP calls, with no vertex/pixel shader, depth or scissor.
+// This is not a classifier for the game's shader-based UI or vertex buffers.
+bool PrepareHudVertices(IDirect3DDevice9* dev,const void* vertices,UINT count,
+                        UINT stride,std::vector<unsigned char>& copy) {
+  if(!centerFixedFunctionHud || !vertices || !count || count>16384 ||
+     stride<16 || stride>256)return false;
+  {std::lock_guard lock(mipMutex);
+   const auto it=samplerStates.find(dev);
+   if(it==samplerStates.end() || !it->second.hudHooksReady)return false;}
+  DWORD fvf=0,z=0,scissor=0;
+  if(FAILED(dev->GetFVF(&fvf)) || (fvf&D3DFVF_POSITION_MASK)!=D3DFVF_XYZRHW ||
+     FAILED(dev->GetRenderState(D3DRS_ZENABLE,&z)) || z!=D3DZB_FALSE ||
+     FAILED(dev->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor)) || scissor)
+    return false;
+  IDirect3DVertexShader9* vs=nullptr;
+  const HRESULT vsHr=dev->GetVertexShader(&vs);
+  const bool fixedVS=SUCCEEDED(vsHr) && !vs;
+  if(vs)vs->Release();
+  if(!fixedVS)return false;
+  IDirect3DPixelShader9* ps=nullptr;
+  const HRESULT psHr=dev->GetPixelShader(&ps);
+  const bool fixedPS=SUCCEEDED(psHr) && !ps;
+  if(ps)ps->Release();
+  if(!fixedPS)return false;
+  D3DVIEWPORT9 vp{};
+  if(FAILED(dev->GetViewport(&vp)) || vp.X || vp.Y || !vp.Width || !vp.Height ||
+     vp.Width>16384 || vp.Height>16384)return false;
+  IDirect3DSurface9* rt=nullptr;
+  const HRESULT rtHr=dev->GetRenderTarget(0,&rt);
+  IDirect3DSurface9* back=nullptr;
+  const HRESULT backHr=dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back);
+  D3DSURFACE_DESC desc{};
+  const bool full=SUCCEEDED(rtHr) && SUCCEEDED(backHr) && rt && rt==back &&
+                  SUCCEEDED(rt->GetDesc(&desc)) &&
+                  desc.Width==vp.Width && desc.Height==vp.Height;
+  if(back)back->Release();
+  if(rt)rt->Release();
+  if(!full || double(vp.Width)<=double(vp.Height)*4.0/3.0+2.0)return false;
+  try { copy.resize(size_t(count)*stride); } catch(...) { return false; }
+  memcpy(copy.data(),vertices,copy.size());
+  return hulkpc::CenterHudVertices(copy.data(),count,stride,vp.Width,vp.Height);
+}
+void LogHudMapping() {
+  const auto n=mappedHudDraws.fetch_add(1,std::memory_order_relaxed);
+  if(n==0)Log("[HUD] first fixed-function XYZRHW draw centered; shader HUD not covered\r\n");
+}
+HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
+                                    UINT primitives,const void* vertices,UINT stride) {
+  if(!realDrawUP)return D3DERR_INVALIDCALL;
+  UINT count=0;
+  if(primitives && primitives<=16384) {
+    if(type==D3DPT_TRIANGLELIST && primitives<=16384/3)count=primitives*3;
+    else if((type==D3DPT_TRIANGLESTRIP || type==D3DPT_TRIANGLEFAN) &&
+            primitives<=16382)count=primitives+2;
+  }
+  std::vector<unsigned char> copy;
+  if(count && PrepareHudVertices(dev,vertices,count,stride,copy)) {
+    const HRESULT hr=realDrawUP(dev,type,primitives,copy.data(),stride);
+    if(SUCCEEDED(hr))LogHudMapping();
+    return hr;
+  }
+  return realDrawUP(dev,type,primitives,vertices,stride);
+}
+HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
+    UINT minVertex,UINT vertexCount,UINT primitives,const void* indices,
+    D3DFORMAT format,const void* vertices,UINT stride) {
+  if(!realDrawIndexedUP)return D3DERR_INVALIDCALL;
+  std::vector<unsigned char> copy;
+  // Restrict the pointer interpretation to the unambiguous zero-based case.
+  if(minVertex==0 && primitives && primitives<=16384 && indices &&
+     (format==D3DFMT_INDEX16 || format==D3DFMT_INDEX32) &&
+     (type==D3DPT_TRIANGLELIST || type==D3DPT_TRIANGLESTRIP || type==D3DPT_TRIANGLEFAN) &&
+     PrepareHudVertices(dev,vertices,vertexCount,stride,copy)) {
+    const HRESULT hr=realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,
+                                        indices,format,copy.data(),stride);
+    if(SUCCEEDED(hr))LogHudMapping();
+    return hr;
+  }
+  return realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,
+                           indices,format,vertices,stride);
 }
 HRESULT STDMETHODCALLTYPE OnSetTexture(IDirect3DDevice9* dev,DWORD stage,
                                        IDirect3DBaseTexture9* texture) {
