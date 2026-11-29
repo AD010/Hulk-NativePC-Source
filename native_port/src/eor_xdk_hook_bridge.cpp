@@ -7,6 +7,8 @@
 #include "eor_native_ui_prompts.h"
 #include "eor_original_pc_menu.h"
 #include "eor_original_frontend_exit.h"
+#include "eor_frontend_pointer_navigation.h"
+#include "launcher/native_input_map.h"
 #include "eor_original_item_draw_owner.h"
 #include "native_pc_options_store.h"
 #include "native_pc_menu_actions.h"
@@ -101,6 +103,8 @@ REXCVAR_DEFINE_INT32(hulk_original_dialog_volume,-1,"Hulk/Original Settings",
                     "Original EoR dialogue volume, -1 inherits game").range(-1,100);
 namespace hulk {
 bool GameWindowRequestClose();
+bool GameWindowNativeMenuPointer(float& x,float& y);
+void NativeInputSetMenuPointerActive(bool active);
 std::string GameWindowNextResolution(std::string_view current,bool forward);
 void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept;
 void RestoreOriginalCameraMenuOptions(uint8_t* base) noexcept;
@@ -393,6 +397,19 @@ thread_local ui::FrontendExitState g_frontend_exit_state;
 thread_local ui::FrontendExitEdges g_frontend_exit_edges;
 thread_local uint8_t* g_frontend_exit_base=nullptr;
 thread_local bool g_frontend_exit_release=false;
+thread_local ui::FrontendPointerNavigation g_frontend_pointer;
+thread_local std::optional<ui::UiPoint> g_frontend_pointer_last;
+thread_local std::optional<size_t> g_frontend_pointer_hit;
+thread_local uint64_t g_frontend_pointer_next=0;
+thread_local bool g_frontend_pointer_click=false;
+thread_local uint32_t g_frontend_pointer_keys=0;
+thread_local bool g_frontend_pointer_owns=false;
+void ResetFrontendPointer() noexcept {
+  g_frontend_pointer.Reset();g_frontend_pointer_last.reset();
+  g_frontend_pointer_hit.reset();g_frontend_pointer_next=0;g_frontend_pointer_click=false;
+  g_frontend_pointer_keys=0;g_frontend_pointer_owns=false;
+  hulk::NativeInputSetMenuPointerActive(false);
+}
 struct PcDispatchScope {
   PcDispatchScope(){g_pc_menu_dispatching=true;}
   ~PcDispatchScope(){g_pc_menu_dispatching=false;}
@@ -400,6 +417,7 @@ struct PcDispatchScope {
 void ForgetFrontendExit() noexcept {
   g_frontend_exit_view.Discard();g_frontend_exit_state.Reset();
   g_frontend_exit_edges.Reset();g_frontend_exit_base=nullptr;g_frontend_exit_release=false;
+  ResetFrontendPointer();
 }
 template<class Read>
 void RestoreFrontendExit(PcMenuGuestScratch& scratch,Read& read) {
@@ -507,7 +525,8 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
 // Real PC shortcut processing on the SAME thread as the authenticated
 // title UI session. No virtual controller event is generated for Escape.
 // Called after the retail XInput poll, while a real guest stack is live.
-bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed) {
+bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,uint32_t& menu_keys) {
+  menu_keys=0;
 #ifdef _WIN32
   if(g_pc_menu_dispatching || !base || g_frontend_exit_base!=base || !g_frontend_exit_view.Owner())return false;
   const auto read=[&](uint32_t a,uint8_t* b,size_t n){
@@ -520,12 +539,14 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   if(down(VK_ESCAPE))keys|=1u;
   if(down('Y'))keys|=2u;
   if(down('N') || down(VK_RBUTTON))keys|=4u;
-  if(down(VK_RETURN) || down(VK_SPACE) || down(VK_LBUTTON))keys|=8u;
+  if(down(VK_RETURN) || down(VK_SPACE))keys|=8u;
+  if(down(VK_LBUTTON))keys|=64u;
   if(down(VK_LEFT) || down(VK_UP))keys|=16u;
   if(down(VK_RIGHT) || down(VK_DOWN))keys|=32u;
   const bool focused=keyboard_allowed && !down(VK_MENU) && !down(VK_CONTROL);
   const auto edges=g_frontend_exit_edges.Poll(keys,focused);
   if(!focused) {
+    ResetFrontendPointer();
     if(modal && keyboard_allowed)return true;
     if(modal && !keyboard_allowed) {
       PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
@@ -547,6 +568,101 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     else if(edges&8u)key=ui::FrontendExitKey::Select;
     else if(edges&16u)key=ui::FrontendExitKey::Previous;
     else if(edges&32u)key=ui::FrontendExitKey::Next;
+  }
+  // Mouse coordinates come from the actual client viewport and the
+  // original scene camera. Fail closed during transitions or unknown layout.
+  if(keys&63u) {
+    g_frontend_pointer.Reset();g_frontend_pointer_click=false;
+    g_frontend_pointer_keys=0;g_frontend_pointer_owns=false;
+    g_frontend_pointer_last.reset();g_frontend_pointer_hit.reset();
+  }
+  if(key==ui::FrontendExitKey::None && !(keys&63u) &&
+      g_frontend_exit_view.HasTitleRow()) {
+    float x=0,y=0;
+    if(hulk::GameWindowNativeMenuPointer(x,y)) {
+      const auto now=static_cast<uint64_t>(GetTickCount64());
+      const ui::UiPoint p{x,y};
+      const bool moved=!g_frontend_pointer_last ||
+        std::abs(p.x-g_frontend_pointer_last->x)>0.0004f ||
+        std::abs(p.y-g_frontend_pointer_last->y)>0.0004f;
+      const bool clicked=(edges&64u)!=0;
+      g_frontend_pointer_click=g_frontend_pointer_click||clicked;
+      if(now>=g_frontend_pointer_next || clicked) {
+        g_frontend_pointer_next=now+24;
+        PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+        if(scratch.stack)try {
+          auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+          ui::OriginalWidgetApi api(read,invoke,true);
+          auto find=[&](uint32_t a,uint32_t sym){return api.Find(a,sym);};
+          auto hidden=[&](uint32_t a){return scratch.Hidden(a,read);};
+          if(api.Verified() && g_frontend_exit_view.TitleStillOwned(read)) {
+            if(modal) {
+              g_frontend_pointer.Reset();
+              const auto camera=ui::VerifyNativeUiProjectionAbi(read)?
+                ui::ReadOriginalUiCamera(g_frontend_exit_view.Owner(),read):std::nullopt;
+              if(camera) {
+                const auto no=ui::ReadOriginalUiTextBox(g_frontend_exit_view.BackText(),*camera,read);
+                const auto yes=ui::ReadOriginalUiTextBox(g_frontend_exit_view.AcceptText(),*camera,read);
+                if(no && yes && (no->right<=yes->left || yes->right<=no->left ||
+                    no->bottom<=yes->top || yes->bottom<=no->top)) {
+                  hulk::NativeInputSetMenuPointerActive(true);
+                  const auto hit=ui::HitNativeUiRows(std::array<ui::UiRect,2>{*no,*yes},p);
+                  if(hit && g_frontend_pointer_click)
+                    (void)ApplyFrontendExitDecision(g_frontend_exit_state.Key(
+                      *hit?ui::FrontendExitKey::Yes:ui::FrontendExitKey::No),scratch,read);
+                  else if(hit && moved && g_frontend_exit_state.Yes()!=(*hit==1))
+                    (void)ApplyFrontendExitDecision(g_frontend_exit_state.Key(
+                      *hit?ui::FrontendExitKey::Next:ui::FrontendExitKey::Previous),scratch,read);
+                  g_frontend_pointer_click=false;g_frontend_pointer_last=p;
+                  if(g_frontend_exit_state.Mode()!=ui::FrontendExitMode::Confirm)
+                    g_frontend_exit_release=true;
+                  return true;
+                }
+              }
+            } else {
+              const auto rows=ui::OriginalFrontendHitRegions(g_frontend_exit_view,read,find);
+              const auto selected=ui::OriginalFrontendSelection(g_frontend_exit_view.Owner(),find,hidden);
+              if(rows && selected) {
+                hulk::NativeInputSetMenuPointerActive(true);
+                const auto hit=ui::HitNativeUiRows(*rows,p);
+                const bool changed=hit!=g_frontend_pointer_hit;
+                if(moved || changed || g_frontend_pointer_click) {
+                  if(!hit || *hit==4) {
+                    g_frontend_pointer.Reset();
+                    if(g_frontend_exit_state.HoverExit(hit.has_value()))
+                      (void)PaintFrontendExit(scratch,read);
+                    if(hit && g_frontend_pointer_click && g_frontend_exit_view.Owner())
+                      (void)ApplyFrontendExitDecision(g_frontend_exit_state.Key(ui::FrontendExitKey::Select),scratch,read);
+                  } else {
+                    if(g_frontend_exit_state.HoverExit(false))
+                      (void)PaintFrontendExit(scratch,read);
+                    if(g_frontend_exit_view.Owner())
+                      g_frontend_pointer.Request(*hit,g_frontend_pointer_click,now);
+                  }
+                }
+                g_frontend_pointer_hit=hit;g_frontend_pointer_last=p;g_frontend_pointer_click=false;
+                const auto nav=g_frontend_pointer.Poll(*selected,now);
+                switch(nav.pulse){
+                  case ui::PointerPulse::Previous:menu_keys=input::Up;break;
+                  case ui::PointerPulse::Next:menu_keys=input::Down;break;
+                  case ui::PointerPulse::Select:menu_keys=input::Space;break;
+                  default:break;
+                }
+                g_frontend_pointer_keys=menu_keys;g_frontend_pointer_owns=nav.owns;
+                return nav.owns || (keys&64u) || g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm;
+              }
+            }
+          }
+          ResetFrontendPointer();
+        } catch(...) {ResetFrontendPointer();}
+      } else if(g_frontend_pointer_last) {
+        // Preserve held/released pulses between geometry samples. Never
+        // reuse a stale selection to start a fresh pulse.
+        hulk::NativeInputSetMenuPointerActive(true);
+        menu_keys=g_frontend_pointer_keys;
+        return modal || g_frontend_pointer_owns || (keys&64u);
+      }
+    } else ResetFrontendPointer();
   }
   if(key==ui::FrontendExitKey::None)return modal;
   PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);

@@ -148,6 +148,22 @@ std::optional<std::array<UiRect,N>> BuildNativeUiHitRegions(
   }
   return result;
 }
+// Confirmation buttons use their own projected text transforms, not
+// a screen-wide click or guessed half-screen split.
+template<class Read>
+std::optional<UiRect> ReadOriginalUiTextBox(uint32_t text,
+    const UiMatrix& camera,Read& read) {
+  const auto m=ReadUiMatrix(text,32,read);if(!m)return {};
+  UiRect box{1,1,0,0};
+  for(float x:{-0.5f,0.5f})for(float y:{-0.5f,0.5f}){
+    const auto p=ProjectOriginalUiPoint(*m,camera,x,y);if(!p)return {};
+    box.left=std::min(box.left,p->x);box.top=std::min(box.top,p->y);
+    box.right=std::max(box.right,p->x);box.bottom=std::max(box.bottom,p->y);
+  }
+  if(box.left<0 || box.top<0 || box.right>1 || box.bottom>1 ||
+     box.right-box.left<0.008f || box.bottom-box.top<0.005f)return {};
+  return box;
+}
 template<size_t N>
 std::optional<size_t> HitNativeUiRows(const std::array<UiRect,N>& rows,UiPoint p) noexcept {
   if(!std::isfinite(p.x) || !std::isfinite(p.y))return {};

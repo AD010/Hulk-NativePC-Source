@@ -35,7 +35,7 @@
 #include <rex/hook.h>
 
 namespace hulk::eor::xdk {
-bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed);
+bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,uint32_t& menu_keys);
 }
 
 namespace hulk {
@@ -44,7 +44,7 @@ void ReturnToLauncherTick(uint32_t user, bool connected, uint16_t buttons);  // 
 void GameWindowTick(bool pad_used);                                          // game_window.cpp
 bool PadChanged(uint32_t user, const uint8_t* state16);                      // game_window.cpp
 bool NativeInputEnabled();
-bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral);
+bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral,uint32_t menu_keys);
 bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected);
 
 namespace {
@@ -117,9 +117,10 @@ REX_HOOK_RAW(sub_828AA818) {
   }
   bool connected = ctx.r3.u32 == 0 && state;
   if (!connected && state) std::memset(base + state, 0, 16);
+  uint32_t menu_keys=0;
   const bool frontend_modal=user==0 && state &&
-      hulk::eor::xdk::TickOriginalFrontendExit(ctx,base,hulk::NativeInputFrontendKeyboardAllowed(connected));
-  if (user == 0 && state && hulk::NativeInputApply(user, connected, base + state, base,frontend_modal)) {
+      hulk::eor::xdk::TickOriginalFrontendExit(ctx,base,hulk::NativeInputFrontendKeyboardAllowed(connected),menu_keys);
+  if (user == 0 && state && hulk::NativeInputApply(user, connected, base + state, base,frontend_modal,menu_keys)) {
     ctx.r3.u64 = 0;  // virtual XInput slot 0 exposed to the guest
     connected = true;
   }

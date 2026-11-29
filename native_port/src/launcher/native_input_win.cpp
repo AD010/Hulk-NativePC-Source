@@ -114,6 +114,7 @@ bool NativeInputUsesEscape() {
 }
 namespace {
 std::atomic<bool> g_capture{true};
+std::atomic<uint64_t> g_menu_pointer_until{0};
 // GetAsyncKeyState still sees the key after the host has consumed WM_KEYDOWN.
 std::atomic<bool> g_host_escape{false};
 std::atomic<int32_t> g_dx{0}, g_dy{0};
@@ -232,6 +233,20 @@ void NativeInputSetCapture(bool enabled) {
 void NativeInputToggleCapture() { NativeInputSetCapture(!g_capture.load()); }
 void NativeInputReleaseCapture() { NativeInputSetCapture(false); }
 bool NativeInputCapturing() { return g_capture && NativeInputEnabled(); }
+bool NativeInputMenuPointerActive() {
+#ifdef _WIN32
+  return GetTickCount64()<g_menu_pointer_until.load(std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+void NativeInputSetMenuPointerActive(bool active) {
+#ifdef _WIN32
+  g_menu_pointer_until.store(active?GetTickCount64()+160:0,std::memory_order_relaxed);
+#else
+  (void)active;
+#endif
+}
 void NativeInputWheel(int steps) {
   if (!NativeInputCapturing() || !steps || PcMenuIsOpen()) return;
   // Positive scroll = LB, negative = RB; keep the pulse long enough to
@@ -312,7 +327,7 @@ bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected) {
   (void)real_pad_connected;return false;
 #endif
 }
-bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral) {
+bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral,uint32_t menu_keys) {
   if (user != 0 || !state) return false;
   if (!NativeInputEnabled()) {
     eor::ui::PublishPcPromptInput(false);
@@ -328,8 +343,9 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   input::Frame f{};
   if(neutral) {
     // The verified original title confirmation owns the current input.
-    // Do not accumulate camera or wheel impulses, or synthesize Select.
+    // Mouse navigation is limited to original menu directional/Select input.
     ClearPendingMouseInput();
+    f.keys=menu_keys&(input::Up|input::Down|input::Space);
     input::ApplyFrame(f,state);
     std::lock_guard<std::mutex> lock(g_state_mutex);
     if(!g_have_last_pad || std::memcmp(g_last_pad.data(),state+4,g_last_pad.size())!=0) {
@@ -408,7 +424,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
       f.keys |= input::Enter; // original game Start/Pause, including the title screen
     add(REXCVAR_GET(hulk_bind_select), input::Tab);
     // F8 releases mouse capture, not keyboard movement or menu controls.
-    if (g_capture) {
+    if (g_capture && !NativeInputMenuPointerActive()) {
       add(REXCVAR_GET(hulk_bind_primary), input::MouseLeft);
       add(REXCVAR_GET(hulk_bind_alt_back), input::MouseRight);
       add(REXCVAR_GET(hulk_bind_rstick_click), input::MouseMiddle);

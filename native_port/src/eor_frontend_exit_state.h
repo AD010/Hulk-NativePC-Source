@@ -52,6 +52,14 @@ class FrontendExitState {
     }
     return {};
   }
+  constexpr bool HoverExit(bool on) noexcept {
+    if(mode_==FrontendExitMode::Confirm)return false;
+    if(on && mode_==FrontendExitMode::Idle){
+      mode_=FrontendExitMode::Selected;anchor_=FrontendBoundary::Last;return true;
+    }
+    if(!on && mode_==FrontendExitMode::Selected){Reset();return true;}
+    return false;
+  }
   constexpr FrontendExitDecision Key(FrontendExitKey key) noexcept {
     if(key==FrontendExitKey::Escape) {
       if(mode_==FrontendExitMode::Confirm){Reset();return {true,true,false};}

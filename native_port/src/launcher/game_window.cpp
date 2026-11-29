@@ -39,6 +39,7 @@ void NativeInputSetCapture(bool enabled);
 void NativeInputReleaseCapture();
 bool NativeInputEnabled();
 bool NativeInputCapturing();
+bool NativeInputMenuPointerActive();
 void NativeInputConsumeEscape(bool consumed);
 bool NativeInputEscapeConsumed();
 void NativeInputWheel(int steps);
@@ -123,7 +124,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 rex::cvar::Query<bool>("native_x_renderer"),
                 rex::cvar::Query<bool>("hulk_native_x_verify_only"));
   }
-  if (msg == WM_INPUT && NativeInputCapturing() &&
+  if (msg == WM_INPUT && NativeInputCapturing() && !NativeInputMenuPointerActive() &&
       GetForegroundWindow() == hwnd) {
     // A mouse RAWINPUT packet has a fixed C ABI size; avoid a heap allocation
     // and a separate size-query syscall for every motion message on SDL's UI
@@ -153,7 +154,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     PostMessageW(hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(hwnd),
                  MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
   }
-  if (msg == WM_MOUSEWHEEL && NativeInputCapturing()) {
+  if (msg == WM_MOUSEWHEEL && NativeInputCapturing() && !NativeInputMenuPointerActive()) {
     static int wheel_remainder = 0; // SDL window thread
     wheel_remainder += GET_WHEEL_DELTA_WPARAM(wp);
     const int steps = wheel_remainder / WHEEL_DELTA;
@@ -161,6 +162,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (steps) NativeInputWheel(steps);
   }
   if (msg == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
+    if(NativeInputMenuPointerActive()){SetCursor(LoadCursorA(nullptr,IDC_ARROW));return TRUE;}
     if (NativeInputCapturing() || (g_hidden && !NativeInputEnabled())) {
       SetCursor(nullptr);
       return TRUE;
@@ -242,6 +244,28 @@ std::string GameWindowNextResolution(std::string_view current,bool forward) {
   }
   return display::NextHostDisplayMode(modes,current,forward);
 }
+bool GameWindowNativeMenuPointer(float& x,float& y) {
+  const HWND hwnd=g_window.load(std::memory_order_acquire);
+  if(!hwnd || GetForegroundWindow()!=hwnd || IsIconic(hwnd))return false;
+  RECT rc{};POINT p{};
+  if(!GetClientRect(hwnd,&rc) || !GetCursorPos(&p) || !ScreenToClient(hwnd,&p))return false;
+  const auto w=rc.right-rc.left,h=rc.bottom-rc.top;
+  if(w<=0 || h<=0)return false;
+  display::FitResult fit{};
+  // Exact 16:9 output is unambiguous. Non-16:9 compatibility FIT
+  // mirrors the existing presenter. Unknown direct-output mapping stays off.
+  if(int64_t(w)*9==int64_t(h)*16) {
+    fit.width=uint32_t(w);fit.height=uint32_t(h);fit.valid=true;
+  } else if(rex::cvar::Query<bool>("native_x_renderer") &&
+            !rex::cvar::Query<bool>("native_x_renderer_fill_screen") &&
+            !rex::cvar::Query<bool>("hulk_eor_vulkan_replay")) {
+    fit=display::FitOriginalPicture(uint32_t(w),uint32_t(h));
+  }
+  if(!fit.valid)return false;
+  x=float(double(p.x)-fit.x)/float(fit.width);
+  y=float(double(p.y)-fit.y)/float(fit.height);
+  return true;
+}
 bool GameWindowRequestClose() {
   const HWND hwnd=g_window.load(std::memory_order_acquire);
   DWORD process=0;
@@ -279,6 +303,7 @@ void GameWindowTick(bool pad_used) {
 void GameWindowTick(bool) {}
 void GameWindowMenuClosed() {}
 bool GameWindowRequestClose() {return false;}
+bool GameWindowNativeMenuPointer(float&,float&) {return false;}
 std::string GameWindowNextResolution(std::string_view,bool) {return {};}
 #endif
 
