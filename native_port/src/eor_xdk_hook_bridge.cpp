@@ -2252,6 +2252,18 @@ static void ObserveBoundShaderIdentity(RawDraw& draw,uint32_t vertex,
   if(vs)draw.observed_live_vertex_shader_header=std::move(v);
   if(ps)draw.observed_live_pixel_shader_header=std::move(p);
 }
+namespace {
+struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0;};
+thread_local OriginalFontEndEntry g_font_end_entry;
+}
+void DispatchOriginalFontEndWrapper(PPCContext& ctx,uint8_t* base,PPCFunc* original) {
+  struct Restore {
+    OriginalFontEndEntry previous;
+    ~Restore(){g_font_end_entry=previous;}
+  } restore{g_font_end_entry};
+  g_font_end_entry={base,ctx.r3.u32,ctx.r1.u32,static_cast<uint32_t>(ctx.lr)};
+  (*original)(ctx,base);
+}
 void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     uint8_t* guest_base) {
   if (!CaptureEnabled()) return;
@@ -2623,8 +2635,27 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
      (!replay || diagnostic_mesh || replay_geometry)) {
     try {
       const char* failure=nullptr;
+      uint32_t wrapper=ctx.r31.u32,stack=ctx.r1.u32;
+      // The source-defined 82676328 wrapper saves r3 in a nonvolatile
+      // register that may be host-local in generated PPC. Prefer the
+      // actual entry argument only when its source owner points at the
+      // current device and the nested call has the exact EndVertices LR.
+      const auto& entry=g_font_end_entry;
+      if(entry.base==guest_base && entry.lr==0x8266A0B8u &&
+         draw.function==0x8288D8F8u && draw.lr==0x82676344u &&
+         entry.owner && entry.stack>=96u) {
+        std::array<std::byte,4> word{};
+        if(ReadGuest(guest_base,entry.owner,word.data(),word.size())) {
+          uint32_t device=0;
+          for(auto byte:word)device=(device<<8)|std::to_integer<uint8_t>(byte);
+          if(device==draw.gpr[0]) {
+            wrapper=entry.owner;
+            stack=entry.stack-96u;
+          }
+        }
+      }
       draw.inline_glyphs=CaptureUsaInlineGlyphs(
-          draw,ctx.r31.u32,ctx.r1.u32,ReadGuest,guest_base,g_original_glyph_buffers,&failure);
+          draw,wrapper,stack,ReadGuest,guest_base,g_original_glyph_buffers,&failure);
       if(replay_geometry && !draw.inline_glyphs && failure) {
         const auto frame=g_collector.NextFrameSequence();
         if(frame<=5 || frame%120u==0u)
