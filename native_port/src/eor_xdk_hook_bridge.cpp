@@ -108,7 +108,8 @@ namespace hulk {
 bool GameWindowRequestClose();
 bool GameWindowNativeMenuPointer(float& x,float& y);
 #ifdef _WIN32
-void GameWindowPublishNativeViewport(uint32_t width,uint32_t height) noexcept;
+void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,
+    uint32_t source_width,uint32_t source_height) noexcept;
 #endif
 void NativeInputSetMenuPointerActive(bool active);
 std::string GameWindowNextResolution(std::string_view current,bool forward);
@@ -4246,7 +4247,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         // full physical viewport only after success, not from a cvar or
         // a merely planned scene. A retired session must not publish.
         std::lock_guard lock(g_mutex);
-        if(!retired)hulk::GameWindowPublishNativeViewport(physical.width,physical.height);
+        if(!retired)hulk::GameWindowPublishNativeViewport(physical.width,physical.height,
+            owner->contract.output.original_guest.width,owner->contract.output.original_guest.height);
       }
       if(result==gpu::NativeFrameSubmission::Submitted && !presented_) {
         presented_=true;
@@ -4871,7 +4873,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     if(g_notify_exclusive_frame || !g_exclusive_session.expired())return false;
     g_notify_exclusive_frame=[session] {session->NotifyLocked();};
     g_exclusive_session=session;
-    hulk::GameWindowPublishNativeViewport(0,0);
+    hulk::GameWindowPublishNativeViewport(0,0,0,0);
     return true;
   } catch (...) {return false;}
 }
@@ -4882,7 +4884,7 @@ void StopExclusiveEorFrames() noexcept {
   {
     std::lock_guard lock(g_mutex);
     if(auto session=g_exclusive_session.lock())session->RetireLocked();
-    hulk::GameWindowPublishNativeViewport(0,0);
+    hulk::GameWindowPublishNativeViewport(0,0,0,0);
     retired.swap(g_notify_exclusive_frame);
   }
 }

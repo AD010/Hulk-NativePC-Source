@@ -50,8 +50,8 @@ namespace {
 std::atomic<HWND> g_window{nullptr};
 std::atomic<WNDPROC> g_old_proc{nullptr};
 std::atomic<bool> g_hidden{false};
-// One atomic extent from the exclusive renderer's successful Present.
-// Zero means the current native viewport has not been established.
+// One atomic host/source extent pair from the exclusive renderer's successful Present.
+// Zero means the current native HUD viewport has not been established.
 std::atomic<uint64_t> g_presented_native_extent{0};
 // Restore mouse capture only if it was active before Alt+Tab or PC menu.
 std::atomic<bool> g_restore_after_focus{false};
@@ -249,8 +249,13 @@ std::string GameWindowNextResolution(std::string_view current,bool forward) {
   }
   return display::NextHostDisplayMode(modes,current,forward);
 }
-void GameWindowPublishNativeViewport(uint32_t width,uint32_t height) noexcept {
-  g_presented_native_extent.store((uint64_t(width)<<32)|height,std::memory_order_release);
+void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,
+    uint32_t source_width,uint32_t source_height) noexcept {
+  const bool valid=width && height && source_width && source_height &&
+      width<=16384u && height<=16384u && source_width<=16384u && source_height<=16384u;
+  const uint64_t packed=valid?(uint64_t(width)<<48)|(uint64_t(height)<<32)|
+      (uint64_t(source_width)<<16)|source_height:0u;
+  g_presented_native_extent.store(packed,std::memory_order_release);
 }
 bool GameWindowNativeMenuPointer(float& x,float& y) {
   const HWND hwnd=g_window.load(std::memory_order_acquire);
@@ -263,10 +268,13 @@ bool GameWindowNativeMenuPointer(float& x,float& y) {
   // Exact 16:9 output is unambiguous. Non-16:9 compatibility FIT
   // mirrors the existing presenter. Unknown direct-output mapping stays off.
   const auto presented=g_presented_native_extent.load(std::memory_order_acquire);
-  const uint64_t client=(uint64_t(uint32_t(w))<<32)|uint32_t(h);
-  if(presented && presented==client) {
-    // Full physical EoR output: no console FIT bars in the presented frame.
-    fit.width=uint32_t(w);fit.height=uint32_t(h);fit.valid=true;
+  if(presented && uint64_t(w)==(presented>>48) &&
+     uint64_t(h)==((presented>>32)&0xffffu)) {
+    // The world fills the physical output, but OriginalAspectHud uses
+    // FitOriginalPicture in the native backend. Invert THAT mapping for
+    // original menu hit testing, including the centered 16:9 HUD at 16:10.
+    fit=display::FitOriginalPicture(uint32_t(w),uint32_t(h),
+        uint32_t((presented>>16)&0xffffu),uint32_t(presented&0xffffu));
   } else if(int64_t(w)*9==int64_t(h)*16) {
     fit.width=uint32_t(w);fit.height=uint32_t(h);fit.valid=true;
   } else if(rex::cvar::Query<bool>("native_x_renderer") &&
