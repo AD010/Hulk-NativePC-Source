@@ -116,25 +116,49 @@ bool OriginalPcTextSlotStillOwned(const OriginalPcTextSlot& slot,Read& read) {
       id->definition==slot.id.definition && WidgetWord(id->object,124,read)==slot.resource &&
       WidgetWord(id->object,0,read)==slot.vtable;
 }
+// A leaf can retain its old fields while a parent page has already been
+// replaced. Pin the actual EoR ancestry as well as each text slot.
+struct OriginalPcOwnerWitness {
+  OriginalWidgetIdentity id{};
+  uint32_t resource=0,vtable=0;
+};
+template<class Read>
+std::optional<OriginalPcOwnerWitness> CaptureOriginalPcOwner(
+    const OriginalWidgetIdentity& expected,Read& read) {
+  const auto id=ReadOriginalWidget(expected.object,read);
+  const auto resource=WidgetWord(expected.object,124,read);
+  const auto vtable=WidgetWord(expected.object,0,read);
+  if(!id || id->parent!=expected.parent || id->symbol!=expected.symbol ||
+     id->definition!=expected.definition || !resource || !*resource ||
+     !vtable || !*vtable)return {};
+  return OriginalPcOwnerWitness{*id,*resource,*vtable};
+}
+template<class Read>
+bool OriginalPcOwnerStillOwned(const OriginalPcOwnerWitness& witness,Read& read) {
+  const auto live=CaptureOriginalPcOwner(witness.id,read);
+  return live && live->resource==witness.resource && live->vtable==witness.vtable;
+}
 class OriginalPcNativePageView {
  public:
   bool Active() const noexcept {return owner_!=0;}
-  void Discard() noexcept {owner_=resource_=0;labels_={};values_={};}
+  void Discard() noexcept {owner_=resource_=0;root_={};groups_={};rows_={};labels_={};values_={};}
   template<class Read,class Paint,class Hide>
   bool Restore(uint32_t owner,Read& read,Paint& paint,Hide& hide) {
     if(!Active())return true;
     if(!VerifyOriginalPcPageTextAbi(read))return false;
-    if(owner_!=owner || WidgetWord(owner_,124,read)!=resource_)return false;
+    if(owner_!=owner || WidgetWord(owner_,124,read)!=resource_ ||
+       !OriginalPcOwnerStillOwned(root_,read))return false;
     bool ok=true;
     // Restore only still-owned widgets. A partially replaced page must not
     // authorize writes to the new objects.
     for(size_t i=0;i<kNativePcPageRows;++i) {
       const auto& l=labels_[i];const auto& v=values_[i];
-      if(OriginalPcTextSlotStillOwned(l,read)) {
+      if(OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) &&
+         OriginalPcOwnerStillOwned(rows_[i],read) && OriginalPcTextSlotStillOwned(l,read)) {
         if(!paint(l.id.object,l.text))ok=false;
         if(!hide(l.id.object,l.hidden))ok=false;
       } else ok=false;
-      if(OriginalPcTextSlotStillOwned(v,read)) {
+      if(OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) && OriginalPcTextSlotStillOwned(v,read)) {
         if(!hide(v.id.object,v.hidden))ok=false;
       } else ok=false;
     }
@@ -145,9 +169,12 @@ class OriginalPcNativePageView {
   bool Show(uint32_t owner,const PcMenuVisual& frame,Read& read,Find& find,Paint& paint,Hide& hide) {
     if(!frame.count || frame.count>kNativePcPageRows || !VerifyOriginalPcPageTextAbi(read))return false;
     if(!Active() && !Capture(owner,read,find))return false;
-    if(owner_!=owner || WidgetWord(owner_,124,read)!=resource_)return false;
+    if(owner_!=owner || WidgetWord(owner_,124,read)!=resource_ ||
+       !OriginalPcOwnerStillOwned(root_,read))return false;
     for(size_t i=0;i<kNativePcPageRows;++i)
-      if(!OriginalPcTextSlotStillOwned(labels_[i],read) || !OriginalPcTextSlotStillOwned(values_[i],read))return false;
+      if(!OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) ||
+         !OriginalPcOwnerStillOwned(rows_[i],read) ||
+         !OriginalPcTextSlotStillOwned(labels_[i],read) || !OriginalPcTextSlotStillOwned(values_[i],read))return false;
     // Prepare all strings before changing any native object.
     std::array<std::vector<uint16_t>,kNativePcPageRows> text;
     for(size_t i=0;i<frame.count;++i) {
@@ -178,6 +205,12 @@ class OriginalPcNativePageView {
     const auto game=find(owner,WidgetSymbol("gameOptions"));
     const auto audio=find(owner,WidgetSymbol("audioOptions"));
     if(!game || game->definition!=kGameSettingsDefinition || !audio || audio->definition!=0xDD663BE3u)return false;
+    if(game->parent!=owner || audio->parent!=owner)return false;
+    const auto root_witness=CaptureOriginalPcOwner(*root,read);
+    const auto game_witness=CaptureOriginalPcOwner(*game,read);
+    const auto audio_witness=CaptureOriginalPcOwner(*audio,read);
+    if(!root_witness || !game_witness || !audio_witness)return false;
+    std::array<OriginalPcOwnerWitness,kNativePcPageRows> rows{};
     constexpr std::array<std::string_view,kNativePcPageRows> label_names{
       "InvXLookTxt","InvYLookTxt","VibrationTxt","MusicVolTxt","SFXVolTxt","DialogVolTxt","SubtitlesTxt"};
     constexpr std::array<std::string_view,kNativePcPageRows> value_names{
@@ -188,9 +221,13 @@ class OriginalPcNativePageView {
       const auto group=i<3u?game->object:audio->object;
       const auto row=find(group,WidgetSymbol(label_names[i]));
       const auto value=find(group,WidgetSymbol(value_names[i]));
-      if(!row || row->definition!=kMenuItemTemplate || !value)return false;
+      if(!row || row->definition!=kMenuItemTemplate || row->parent!=group ||
+         !value || value->parent!=group)return false;
+      const auto row_witness=CaptureOriginalPcOwner(*row,read);
+      if(!row_witness)return false;
+      rows[i]=*row_witness;
       const auto label=find(row->object,kTextChild);
-      if(!label)return false;
+      if(!label || label->parent!=row->object)return false;
       auto l=CaptureOriginalPcTextSlot(*label,true,read);
       auto v=CaptureOriginalPcTextSlot(*value,false,read);
       if(!l || !v)return false;
@@ -199,10 +236,14 @@ class OriginalPcNativePageView {
     }
     std::sort(objects.begin(),objects.end());
     if(std::adjacent_find(objects.begin(),objects.end())!=objects.end())return false;
+    root_=*root_witness;groups_={*game_witness,*audio_witness};rows_=rows;
     labels_=std::move(labels);values_=std::move(values);owner_=owner;resource_=*resource;
     return true;
   }
   uint32_t owner_=0,resource_=0;
+  OriginalPcOwnerWitness root_{};
+  std::array<OriginalPcOwnerWitness,2> groups_{};
+  std::array<OriginalPcOwnerWitness,kNativePcPageRows> rows_{};
   std::array<OriginalPcTextSlot,kNativePcPageRows> labels_{},values_{};
 };
 } // namespace hulk::eor::ui

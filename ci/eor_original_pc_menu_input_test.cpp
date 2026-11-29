@@ -1,8 +1,40 @@
 #include "../native_port/src/eor_original_pc_menu.h"
 #include <cstdlib>
+#include <map>
 using namespace hulk::eor::ui;
 static void Check(bool b){if(!b)std::abort();}
+// Synthetic identity fixture only: original code pins are not bypassed.
+static void CheckNativeOwnerWitness(){
+  std::map<uint32_t,uint8_t> memory;
+  auto put=[&](uint32_t p,uint32_t v){
+    for(unsigned i=0;i<4;++i)memory[p+i]=uint8_t(v>>(24u-8u*i));
+  };
+  auto read=[&](uint32_t p,void* out,size_t n){
+    auto* b=static_cast<uint8_t*>(out);
+    for(size_t i=0;i<n;++i){
+      auto it=memory.find(p+uint32_t(i));
+      if(it==memory.end())return false;
+      b[i]=it->second;
+    }
+    return true;
+  };
+  constexpr uint32_t object=0x1000,resource=0x2000,definition=0x3000;
+  put(object,0x82070000u);put(object+12,42);put(object+116,0x4000);
+  put(object+124,resource);put(resource+8,definition);
+  put(definition,0x8206A4D0u);put(definition+12,kMenuItemTemplate);
+  const auto id=ReadOriginalWidget(object,read);Check(id.has_value());
+  const auto witness=CaptureOriginalPcOwner(*id,read);Check(witness.has_value());
+  Check(OriginalPcOwnerStillOwned(*witness,read));
+  put(object+116,0x5000);Check(!OriginalPcOwnerStillOwned(*witness,read));
+  put(object+116,0x4000);put(object,0x82070004u);
+  Check(!OriginalPcOwnerStillOwned(*witness,read));
+  put(object,0x82070000u);put(object+124,0x6000);
+  put(0x6000+8,definition);Check(!OriginalPcOwnerStillOwned(*witness,read));
+  put(object+124,resource);Check(OriginalPcOwnerStillOwned(*witness,read));
+  memory.erase(object+12);Check(!OriginalPcOwnerStillOwned(*witness,read));
+}
 int main(){
+  CheckNativeOwnerWitness();
   constexpr uint32_t owner=1,row=2;
   OriginalPcStorageMenu menu;
   bool reject=false,save_ok=false;
