@@ -3,6 +3,7 @@
 #include "eor_fmod_live_spatial.h"
 #include "eor_fmod_live_mix.h"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <string>
@@ -36,6 +37,33 @@ struct LiveFmodEvent {
   bool cue_channels_complete=false;
   std::vector<LiveFmodChannelIdentity> unresolved_channels;
 };
+// Read short source identifiers in bounded blocks instead of issuing a
+// VirtualQuery/memory copy for every character on the game audio thread.
+// Fall back to exact byte reads if the block extends beyond the readable
+// allocation. Never require readable padding after a terminating NUL.
+template<class Read>
+std::optional<std::string> ReadLiveFmodName(uint32_t address,Read&& read) {
+  if(!address||address>UINT32_MAX-255u)return {};
+  std::string s;
+  std::array<std::byte,32> block{};
+  for(uint32_t i=0;i<256u;) {
+    const uint32_t at=address+i;
+    const uint32_t count=(std::min)({uint32_t(block.size()),256u-i,
+                                   4096u-(at&4095u)});
+    const bool bulk=read(at,block.data(),count);
+    for(uint32_t j=0;j<count;++j) {
+      std::byte c{};
+      if(bulk)c=block[j];
+      else if(!read(at+j,&c,1))return {};
+      const auto v=std::to_integer<unsigned char>(c);
+      if(!v)return s.empty()?std::nullopt:std::optional<std::string>(std::move(s));
+      if(v<32||v>=127)return {};
+      s.push_back(static_cast<char>(v));
+    }
+    i+=count;
+  }
+  return {};
+}
 struct NoLiveFmodChildSelection {
   std::optional<LiveFmodSelectedOrdinal> operator()(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t) const noexcept {return {};}
 };
@@ -52,16 +80,7 @@ std::optional<std::vector<LiveFmodEvent>> CaptureLiveFmodEvents(uint32_t system,
   };
   const auto name=[&](uint32_t object,uint32_t off)->std::optional<std::string>{
     const auto address=word(object,off);
-    if(!address||!*address||*address>UINT32_MAX-255u)return {};
-    std::string s;
-    for(uint32_t i=0;i<256;++i){
-      std::byte c{};if(!read(*address+i,&c,1))return {};
-      auto v=std::to_integer<unsigned char>(c);
-      if(!v)return s.empty()?std::nullopt:std::optional<std::string>(std::move(s));
-      if(v<32||v>=127)return {};
-      s.push_back(static_cast<char>(v));
-    }
-    return {};
+    return address?ReadLiveFmodName(*address,read):std::nullopt;
   };
   // USA 8283A3DC walks the sound instance's child list at +120.
   // 82838664..82838678 selects through the parent (+76); the index at
