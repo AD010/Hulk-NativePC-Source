@@ -207,7 +207,8 @@ class OriginalPcStorageMenu {
   template<class Paint,class ReadValue,class Commit>
   bool Handle(uint32_t owner,uint32_t row,PcEvent event,bool focused,
       Paint&& paint,ReadValue&& read_value,Commit&& commit,
-      const std::function<bool()>& request_exit={}) {
+      const std::function<bool()>& request_exit={},
+      const std::function<std::string(std::string_view,bool)>& next_resolution={}) {
     if(!Owns(owner,row))return false;
     if(!focused) {if(section_!=PcSettingsSection::Entry) {section_=PcSettingsSection::Entry;cursor_=category_=0;(void)PaintPcMenuEntry(paint,kPcEntryText);}return false;}
     // Once the focused PC row consumed an input, a repaint failure must
@@ -299,7 +300,11 @@ class OriginalPcStorageMenu {
     std::string value=pending==pending_.end()?read_value(selected.key):pending->second;
     bool failed=false;
     if(event==PcEvent::Increase || event==PcEvent::Decrease || event==PcEvent::Select) {
-      const auto next=PcStorageNextValue(selected,value,event!=PcEvent::Decrease);
+      const bool forward=event!=PcEvent::Decrease;
+      std::string next;
+      if(selected.kind==options::PcMenuRowKind::WindowSize && next_resolution)
+        next=next_resolution(value,forward);
+      if(next.empty())next=PcStorageNextValue(selected,value,forward);
       if(!next.empty() && options::IsPcMenuChoice(selected,next)) {
         const auto result=commit(selected.key,next);
         failed=!result.persisted;

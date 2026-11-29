@@ -38,10 +38,9 @@ PcMenuCommitResult CommitPcMenuValue(std::string_view key,std::string_view value
 template<class Apply>
 PcMenuCommitResult CommitLivePcMenuValue(std::string_view key,std::string_view value,Apply&& apply) {
   if(key=="window_size") {
-    for(const auto& preset:display::kWindowPresets)
-      if(value==preset.Dimensions())
-        return {SaveLiveWindowSize(preset.width,preset.height),false};
-    return {};
+    const auto size=display::ParseHostSize(value);
+    return size?PcMenuCommitResult{SaveLiveWindowSize(size->width,size->height),false}:
+                PcMenuCommitResult{};
   }
   return CommitPcMenuValue(key,value,SaveLiveOption,apply);
 }

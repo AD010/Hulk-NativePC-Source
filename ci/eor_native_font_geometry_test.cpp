@@ -205,6 +205,8 @@ int main() {
   write(allocation+12,0xff804020u);
   auto read=[](void* source,uint32_t addr,std::byte* dest,size_t n) noexcept {
     auto& data=*static_cast<std::vector<std::byte>*>(source);
+    // A synthetic read-only source instruction at the pinned BL site.
+    if(addr==0x82676340u && n==4u)addr=0x7ff0u;
     if(uint64_t(addr)+n>data.size())return false;
     std::memcpy(dest,data.data()+addr,n);return true;
   };
@@ -290,8 +292,20 @@ int main() {
   assert(glyphs.triangle_indices==std::vector<uint32_t>({0,1,2,0,2,3,4,5,6,4,6,7}));
   assert(glyphs.colors[0]==model::HostAttribute({128/255.f,64/255.f,32/255.f,1.f}));
   write(decl+68,0);assert(!capture());write(decl+68,0x182886);
-  write(sp+88,0);assert(!capture());write(sp+88,0x8266A0B8);
+  write(sp+88,0);assert(!capture());
+  // Direct original BL plus independent wrapper/device counts admits
+  // real transient geometry when an AOT stack spill is not materialized.
+  constexpr uint32_t branch=0x48000001u|((0x8288D8F8u-0x82676340u)&0x03fffffcu);
+  write(0x7ff0,branch);
+  auto no_sp=xdk::CaptureUsaInlineGlyphs(in,wrapper,0,read,&mem,snapshots);
+  assert(no_sp && no_sp->vertex_count==8 && no_sp->payload==in.inline_glyphs->payload);
+  assert(capture());
+  write(wrapper+32,12);assert(!capture());write(wrapper+32,8);
   write(dev+13456,47);assert(!capture());write(dev+13456,48);
+  write(0x7ff0,branch^1u);assert(!capture());
+  write(sp+88,0x8266A0B8);
+  write(sp+176,3);assert(!capture());write(sp+176,2);
+  write(0x7ff0,0);
   write(allocation+12,0xff0000ff);auto next=capture();
   assert(next && next->payload!=in.inline_glyphs->payload);
   in.inline_glyphs.reset();assert(!ui::ResolveUsaInlineFontLayout(in));

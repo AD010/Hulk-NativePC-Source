@@ -273,7 +273,7 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   const auto& parent=call.original_engine_shader_method;
   const auto& gpu=call.observed_vs_matrices;
   if (!read || call.kind!=Kind::EndVertices || call.function!=0x8288D8F8u ||
-      call.lr!=0x82676344u || !wrapper || !sp || !parent || !gpu ||
+      call.lr!=0x82676344u || !wrapper || !parent || !gpu ||
       !parent->original_shader_method_vtable_verified || !parent->nesting_depth ||
       parent->original_shader_method_guest!=0x8266A0C0u ||
       parent->original_shader_vtable_guest!=0x8206ED6Cu ||
@@ -288,15 +288,28 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   };
   const uint64_t engine=wrapper, device=call.gpr[0], stack=sp;
   const uint64_t decl_ref=uint64_t(parent->original_shader_instance_guest)+200u;
-  // The wrapper at 82676328 saves its caller LR at old SP-8 then
-  // allocates 96 bytes. The font emitter keeps the glyph count at old SP+80.
-  if (word(stack)!=stack+96u || word(stack+88u)!=0x8266A0B8u ||
-      word(engine)!=device || word(engine+12u)!=decl_ref ||
+  // The original wrapper stores its actual vertex count and stride.
+  // AOT execution need not materialize a caller's stack spill, so the
+  // stack witness alone must not discard an otherwise authentic glyph batch.
+  // Keep the verified engine shader scope, exact direct BL instruction,
+  // live declaration identity and independent device allocation size.
+  if (word(engine)!=device || word(engine+12u)!=decl_ref ||
       word(engine+28u)!=13u || word(engine+36u)!=24u ||
       word(decl_ref)!=gpu->original_vertex_declaration_guest_object ||
       !gpu->original_vertex_declaration_guest_object) return {};
-  const uint32_t glyphs=word(stack+96u+80u);
-  if (!glyphs || glyphs>65535u/4 || word(engine+32u)!=glyphs*4u) return {};
+  const uint32_t vertices=word(engine+32u);
+  if (!vertices || vertices>65535u || vertices%4u) return {};
+  const uint32_t glyphs=vertices/4u;
+  const bool stack_proven=sp && word(stack)==stack+96u &&
+      word(stack+88u)==0x8266A0B8u;
+  if (stack_proven) {
+    // A present, authenticated stack must agree with the actual wrapper.
+    if (word(stack+176u)!=glyphs) return {};
+  } else {
+    constexpr uint32_t caller=0x82676340u,target=0x8288D8F8u;
+    constexpr uint32_t original_bl=0x48000001u|((target-caller)&0x03fffffcu);
+    if (word(caller)!=original_bl) return {};
+  }
   // In USA BeginVertices, the returned r3 is written to device+13448
   // and the allocation's dword count to +13456. These are the bytes
   // written by the original memcpy, observed before the guest commits.

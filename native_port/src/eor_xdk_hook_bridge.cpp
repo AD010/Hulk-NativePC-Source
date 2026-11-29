@@ -100,6 +100,7 @@ REXCVAR_DEFINE_INT32(hulk_original_dialog_volume,-1,"Hulk/Original Settings",
                     "Original EoR dialogue volume, -1 inherits game").range(-1,100);
 namespace hulk {
 bool GameWindowRequestClose();
+std::string GameWindowNextResolution(std::string_view current,bool forward);
 void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept;
 void RestoreOriginalCameraMenuOptions(uint8_t* base) noexcept;
 }
@@ -454,7 +455,10 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           [](std::string_view key,std::string_view value){
             return options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
               return rex::cvar::SetFlagByName(std::string(k),std::string(v));});
-          },[] {return hulk::GameWindowRequestClose();});
+          },[] {return hulk::GameWindowRequestClose();},
+          [](std::string_view current,bool forward) {
+            return hulk::GameWindowNextResolution(current,forward);
+          });
       };
       if(event->event==ui::PcEvent::Enter) {
         g_original_pc_storage_menu.Leave();

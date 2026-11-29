@@ -8,6 +8,11 @@
 #include <algorithm>
 #include <cstdint>
 #include <string_view>
+#include <string>
+#include <charconv>
+#include <optional>
+#include <span>
+#include <vector>
 #include "native_camera_projection.h"
 
 namespace hulk::display {
@@ -57,6 +62,44 @@ inline bool IsSupportedHostSize(uint32_t width,uint32_t height) noexcept {
          uint64_t(width)*height<=uint64_t(64)*1024*1024 &&
          uint64_t(width)*4>=height &&
          uint64_t(width)<=uint64_t(height)*8;
+}
+struct HostSize {
+  uint32_t width=0,height=0;
+  bool operator==(const HostSize&) const = default;
+};
+inline std::optional<HostSize> ParseHostSize(std::string_view value) noexcept {
+  const auto split=value.find('x');
+  if(split==std::string_view::npos || split==0 || split+1>=value.size())return {};
+  HostSize size;
+  const auto first=std::from_chars(value.data(),value.data()+split,size.width);
+  const auto second=std::from_chars(value.data()+split+1,value.data()+value.size(),size.height);
+  if(first.ec!=std::errc{} || first.ptr!=value.data()+split ||
+     second.ec!=std::errc{} || second.ptr!=value.data()+value.size() ||
+     !IsSupportedHostSize(size.width,size.height))return {};
+  return size;
+}
+inline std::string NextHostDisplayMode(std::span<const HostSize> reported,
+    std::string_view current,bool forward) {
+  std::vector<HostSize> modes;
+  for(const auto mode:reported)
+    if(IsSupportedHostSize(mode.width,mode.height))modes.push_back(mode);
+  const auto less=[](HostSize a,HostSize b) {
+    return a.width<b.width || (a.width==b.width && a.height<b.height);
+  };
+  std::sort(modes.begin(),modes.end(),less);
+  modes.erase(std::unique(modes.begin(),modes.end()),modes.end());
+  if(modes.empty())return {};
+  size_t index=forward?0u:modes.size()-1u;
+  if(const auto size=ParseHostSize(current)) {
+    const auto pos=std::lower_bound(modes.begin(),modes.end(),*size,less);
+    const auto i=static_cast<size_t>(pos-modes.begin());
+    if(forward)
+      index=(i+(pos!=modes.end() && *pos==*size?1u:0u))%modes.size();
+    else
+      index=(i+modes.size()-1u)%modes.size();
+  }
+  const auto mode=modes[index];
+  return std::to_string(mode.width)+"x"+std::to_string(mode.height);
 }
 // HULK/NATIVE-3D-PIXELS: a REAL nonuniform host raster target for
 // a future validated USA camera-projection hook. Guest EDRAM layout,

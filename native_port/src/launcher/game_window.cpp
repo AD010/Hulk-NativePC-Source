@@ -25,6 +25,7 @@
 #include <array>
 
 #include "pc_menu.h"
+#include "native_resolution.h"
 #include "native_gpu_autodiag.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -221,6 +222,26 @@ void Attach() {
 
 }  // namespace
 
+std::string GameWindowNextResolution(std::string_view current,bool forward) {
+  const HWND hwnd=g_window.load(std::memory_order_acquire);
+  DWORD process=0;
+  if(!hwnd || !GetWindowThreadProcessId(hwnd,&process) || process!=GetCurrentProcessId())return {};
+  const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+  MONITORINFOEXW info{};
+  info.cbSize=sizeof(info);
+  if(!monitor || !GetMonitorInfoW(monitor,reinterpret_cast<MONITORINFO*>(&info)))return {};
+  std::vector<display::HostSize> modes;
+  // Win32 enumerates actual physical modes of the window's display,
+  // not console resolution presets or DPI-virtualized client pixels.
+  for(DWORD i=0;i<4096;++i) {
+    DEVMODEW mode{};
+    mode.dmSize=sizeof(mode);
+    if(!EnumDisplaySettingsW(info.szDevice,i,&mode))break;
+    if((mode.dmFields&(DM_PELSWIDTH|DM_PELSHEIGHT))==(DM_PELSWIDTH|DM_PELSHEIGHT))
+      modes.push_back({mode.dmPelsWidth,mode.dmPelsHeight});
+  }
+  return display::NextHostDisplayMode(modes,current,forward);
+}
 bool GameWindowRequestClose() {
   const HWND hwnd=g_window.load(std::memory_order_acquire);
   DWORD process=0;
@@ -258,6 +279,7 @@ void GameWindowTick(bool pad_used) {
 void GameWindowTick(bool) {}
 void GameWindowMenuClosed() {}
 bool GameWindowRequestClose() {return false;}
+std::string GameWindowNextResolution(std::string_view,bool) {return {};}
 #endif
 
 // What the input hook passes: the state it saw last for slot `user`, and whether it changed.

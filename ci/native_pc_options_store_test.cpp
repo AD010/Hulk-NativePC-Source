@@ -95,6 +95,24 @@ int main() try {
   Expect(hulk::options::IsBindingToken("MouseRight") &&
          !hulk::options::IsBindingToken("MouseWheelDown"),
          "Keyboard/mouse selector accepted an unsupported token");
+  // Display enumeration supplies arbitrary supported dimensions to the
+  // original settings action, with deduplication and correct wraparound.
+  {
+    using namespace hulk::display;
+    const std::array<HostSize,6> modes{{{2560,1600},{1366,768},{1920,1200},
+        {1366,768},{0,0},{16384,16384}}};
+    Expect(ParseHostSize("1366x768")==HostSize{1366,768} &&
+           !ParseHostSize("1366x768foo") && !ParseHostSize("0x768"),
+           "Native physical mode parsing failed");
+    Expect(NextHostDisplayMode(modes,"1366x768",true)=="1920x1200" &&
+           NextHostDisplayMode(modes,"2560x1600",true)=="1366x768" &&
+           NextHostDisplayMode(modes,"1366x768",false)=="2560x1600" &&
+           NextHostDisplayMode(modes,"1800x1000",false)=="1366x768",
+           "Physical mode enumeration order, deduplication or wrap failed");
+    const auto* row=hulk::options::FindPcMenuRow("window_size");
+    Expect(row && hulk::options::IsPcMenuChoice(*row,"1366x768"),
+           "Native settings rejected a real nonpreset display mode");
+  }
   // Host-only W/H: change both TOML keys together, never overwrite
   // guest video_mode_width/height or xenos render-target descriptors.
   Expect(hulk::options::SaveWindowSize(config, 2560, 1600),
