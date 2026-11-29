@@ -422,10 +422,10 @@ inline ProducedWorldMaterial ProduceOriginalWorldMaterial(
   const auto& live=*call.observed_vs_matrices;
   const auto& method=*call.original_engine_shader_method;
   if(!method.original_shader_method_vtable_verified ||
-     !method.original_pass_vs_ps_xdk_binding_verified ||
-     !method.original_pass_sampler_slots_verified ||
-     !method.original_pass_live_texture_objects_present)
-    throw std::invalid_argument("Original indexed engine material setter not captured");
+     !call.observed_live_pixel_shader_header->pixel_sampling ||
+     !xdk::HasOriginalLiveSampledPixelSlots(call,
+         call.observed_live_pixel_shader_header->pixel_sampling->sampled_slots))
+    throw std::invalid_argument("Original indexed engine sampled material bindings not captured");
   const auto vs=aot::ResolveOriginalLiveXdkShaderSource(identities,
       *call.observed_live_vertex_shader_header,live.original_vs_guest_object,
       aot::Stage::Vertex,frame,ordinal);
@@ -751,8 +751,8 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
   const bool material_context=method && method->original_shader_method_vtable_verified &&
      method->original_pass_vs_ps_xdk_binding_verified &&
      method->original_pass_material_context_guest &&
-     (!sampling->sampled_slots || (method->original_pass_sampler_slots_verified &&
-                                  method->original_pass_live_texture_objects_present));
+     (!sampling->sampled_slots ||
+      xdk::HasOriginalLiveSampledPixelSlots(call,sampling->sampled_slots));
   if(!material_context) {
     for(uint32_t slot=0;slot<16;++slot)
       if((sampling->sampled_slots&(1u<<slot)) &&
