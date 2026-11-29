@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cfloat>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -846,7 +847,13 @@ HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9* dev,UINT reg,
   const uint64_t overlapEnd=std::min(writeEnd,matrixEnd);
   for(uint64_t column=overlapBegin;column<overlapEnd;++column) {
     const size_t xComponent=size_t(column-writeBegin)*4;
-    changed[xComponent]=float(changed[xComponent]*scale);
+    // Fail closed for the entire upload rather than introducing infinity
+    // or propagating a nonfinite candidate through the corrected matrix.
+    const double corrected=double(changed[xComponent])*scale;
+    if(!std::isfinite(corrected) ||
+       std::abs(corrected)>double(FLT_MAX))
+      return realVSConst(dev,reg,data,count);
+    changed[xComponent]=static_cast<float>(corrected);
   }
   return realVSConst(dev,reg,changed,count);
 }
