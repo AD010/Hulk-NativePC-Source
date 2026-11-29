@@ -29,10 +29,33 @@
 namespace hulk::eor::gpu {
 namespace {
 using MaterialKey=std::tuple<uint32_t,uint32_t,uint32_t,uint32_t,bool,bool,uint32_t,uint64_t>;
-// Exact fixed-function variants of a single verified material. The source
-// register tuple includes every input of DeriveOriginalXdkGraphicsPipelineState;
-// it is intentionally not a lossy hash or the guest shader-object address.
+// Exact effective fixed-function variants of a single verified material.
+// Keep all source register reads and validate the unmodified snapshot via
+// DeriveOriginalXdkGraphicsPipelineState/MatchesOriginalXdkGraphicsState
+// before using a key. Only discard state that cannot affect this Vulkan PSO.
 using PipelineVariantKey=std::pair<MaterialKey,std::array<uint32_t,11>>;
+constexpr uint32_t EffectiveVariantDepth(uint32_t depth) noexcept {
+  // XDK RB_DEPTHCONTROL: depth enable/write/compare, stencil enable,
+  // front ops, and back ops only when two-sided stencil is enabled.
+  uint32_t mask=2u; // depth enable itself
+  if(depth&2u)mask|=0x74u;
+  if(depth&1u)mask|=(depth&0x80u)?0xffffff81u:0x000fff81u;
+  return depth&mask;
+}
+constexpr uint32_t EffectiveVariantStencilMask(uint32_t depth,uint32_t ref_mask,
+                                               bool back) noexcept {
+  if(!(depth&1u) || (back && !(depth&0x80u)))return 0u;
+  // Reference is dynamic per Draw. Shared read/write masks are immutable.
+  return ref_mask&0x00ffff00u;
+}
+static_assert(EffectiveVariantDepth(0xfffffffcu)==0u);
+static_assert(EffectiveVariantDepth(0xfffffffeu)==0x76u);
+static_assert(EffectiveVariantDepth(0xffffff7du)==0x000fff01u);
+static_assert(EffectiveVariantDepth(0xffffffffu)==0xfffffff7u);
+static_assert(EffectiveVariantStencilMask(1u,0x12abcd34u,false)==0x00abcd00u);
+static_assert(EffectiveVariantStencilMask(1u,0x12abcd34u,true)==0u);
+static_assert(EffectiveVariantStencilMask(0x81u,0x12abcd34u,true)==0x00abcd00u);
+static_assert(EffectiveVariantStencilMask(0u,0xffffffffu,false)==0u);
 std::optional<PipelineVariantKey> OriginalPipelineVariantKey(
     const MaterialKey& material,const xdk::OriginalXdkFixedGraphicsState& source) {
   constexpr std::array<uint32_t,11> registers{
@@ -44,6 +67,10 @@ std::optional<PipelineVariantKey> OriginalPipelineVariantKey(
     if(!value)return std::nullopt;
     key.second[i]=*value;
   }
+  const auto raw_depth=key.second[6]; // RB_DEPTHCONTROL (0x2200)
+  key.second[4]=EffectiveVariantStencilMask(raw_depth,key.second[4],true);
+  key.second[5]=EffectiveVariantStencilMask(raw_depth,key.second[5],false);
+  key.second[6]=EffectiveVariantDepth(raw_depth);
   return key;
 }
 MaterialKey PassKey(uint32_t model,uint32_t surface,const VerifiedOriginalGraphicsPass& pass) {
