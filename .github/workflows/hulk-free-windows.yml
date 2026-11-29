@@ -149,6 +149,16 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: amd64
+      - name: Compile and run original EFont geometry regression before private codegen
+        shell: pwsh
+        run: |
+          # Same four public translation units as hulk_original_font_draw_test.
+          # Keep assertions enabled and use the actual Release clang toolchain.
+          $fontDraw = Join-Path $env:RUNNER_TEMP 'hulk-original-font-draw-preflight.exe'
+          clang++ -std=c++23 -UNDEBUG -march=x86-64-v2 -mno-avx -mno-avx2 -I native_port/src ci/eor_native_font_geometry_test.cpp native_port/src/eor_native_font_geometry.cpp native_port/src/eor_native_attributes.cpp native_port/src/eor_xdk_draw_capture.cpp -o $fontDraw
+          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight compile/link failed' }
+          & $fontDraw
+          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight regression failed' }
       - name: Compile and test actual native core with Windows Release toolchain
         shell: pwsh
         run: |
