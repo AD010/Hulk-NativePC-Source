@@ -1,3 +1,0 @@
-Owner-requested Release retry after correcting the SDK city distance dependency in run 211.
-Source baseline e691aa3df324a1a28d14480a08758b922788e3bd
-Mandatory cloud Vulkan QA. One-shot trigger.
