@@ -24,6 +24,7 @@ inline constexpr PcMenuRow kPcMenuRows[] = {
   {"60 Hz Havok catch-up","hulk_original_havok_catchup",PcMenuSection::Enhancements,PcMenuRowKind::Choice,"false|true"},
   {"Vertical synchronization","vsync",PcMenuSection::Display,PcMenuRowKind::Choice,"false|true"},
   {"Subtitles","hulk_original_subtitles",PcMenuSection::Display,PcMenuRowKind::Choice,"-1|0|1"},
+  {"Fullscreen mode","fullscreen_exclusive",PcMenuSection::Display,PcMenuRowKind::Choice,"false|true"},
   {"Rendering scale","native_x_renderer_resolution_scale",PcMenuSection::Graphics,PcMenuRowKind::Choice,"0.0|1.0|2.0"},
   {"Post antialiasing","native_x_renderer_antialiasing",PcMenuSection::PostProcessing,PcMenuRowKind::Choice,"off|fxaa|smaa"},
   {"Presentation filter","native_x_renderer_scaling",PcMenuSection::PostProcessing,PcMenuRowKind::Choice,"bilinear|fsr|nis"},

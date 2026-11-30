@@ -186,6 +186,10 @@ int main(){
   Check(PcStorageDisplayValue(*subtitles,"-1")=="Game default");
   Check(PcStorageDisplayValue(*subtitles,"0")=="Off");
   Check(PcStorageDisplayValue(*subtitles,"1")=="On");
+  const auto* fullscreen_mode=FindPcMenuRow("fullscreen_exclusive");
+  Check(fullscreen_mode && PcStorageRowOption(*fullscreen_mode,PcSettingsSection::Display));
+  Check(PcStorageDisplayValue(*fullscreen_mode,"true")=="Exclusive");
+  Check(PcStorageDisplayValue(*fullscreen_mode,"false")=="Borderless");
   Check(PcStorageDisplayValue(*FindPcMenuRow("fullscreen"),"true")=="On");
   Check(PcStorageDisplayValue(*FindPcMenuRow("vsync"),"false")=="Off");
   Check(PcStorageDisplayValue(*FindPcMenuRow("window_size"),"0x0")=="Desktop (automatic)");

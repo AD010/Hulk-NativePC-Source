@@ -59,7 +59,7 @@ bool Allowed(std::string_view key, std::string_view value) {
   // guest flags. All token values are single, known BindTokenDown names.
   if (IsBindingOption(key)) return IsBindingToken(value);
   if (IsHostAudioOption(key)) return IsHostAudioValue(key,value);
-  if (key == "vsync" || key == "fullscreen" ||
+  if (key == "vsync" || key == "fullscreen" || key == "fullscreen_exclusive" ||
       key == "hulk_original_havok_catchup" ||
       key == "hulk_native_pc_saves" ||
       key == "hulk_eor_vulkan_replay" ||

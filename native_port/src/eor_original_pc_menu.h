@@ -199,6 +199,10 @@ inline std::string PcStorageDisplayValue(const options::PcMenuRow& row,std::stri
   const std::string_view key=row.key;
   if(value.empty())return "Unavailable";
   if(row.kind==options::PcMenuRowKind::WindowSize && value=="0x0")return "Desktop (automatic)";
+  if(key=="fullscreen_exclusive") {
+    if(options::KeyNameEquals(value,"true"))return "Exclusive";
+    if(options::KeyNameEquals(value,"false"))return "Borderless";
+  }
   if(row.choices=="false|true") {
     if(options::KeyNameEquals(value,"true"))return "On";
     if(options::KeyNameEquals(value,"false"))return "Off";

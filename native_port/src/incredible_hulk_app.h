@@ -216,27 +216,8 @@ class IncredibleHulkApp : public rex::ReXApp {
       REXLOG_INFO("[HULK/FMOD-NATIVE] experimental mixer ready={}",native_fmod_service_);
     }
 #endif
-    // Read-only verification of a real 2008 PC save file, if it exists.
-    // Never overwrite it or reinterpret PC pointer-valued fields as Xbox.
-    // This is not a guest save-load hook or PC-format conversion.
-    if (auto root=hulk::save::WindowsSaveFolder(); root) {
-      std::error_code ec;
-      const auto retail=*root / "HULK.sav";
-      if (std::filesystem::is_regular_file(retail,ec) && !ec) {
-        try {
-          const auto check=hulk::save::format::Read(
-              retail,hulk::save::format::Kind::RetailPcLittleEndian);
-          REXLOG_INFO("[HULK/RETAIL-PC-SAVE] valid original PC CRC32 "
-                      "leading_fields={} verified_tables={} verified_fields={} "
-                      "(read-only; guest serializer unchanged)",
-                      check.sorted_field_count,check.verified_table_count,
-                      check.verified_field_count);
-        } catch (const std::exception& error) {
-          REXLOG_WARN("[HULK/RETAIL-PC-SAVE] existing PC save not imported "
-                      "or modified: {}",error.what());
-        }
-      }
-    }
+    // Retail PC saves are reference inputs for offline format analysis only.
+    // Do not open another game's save file during normal Windows startup.
     // Load only OWNER-generated original USA ShaderEffects inputs.
     // Three independent source artifacts are needed by ReplayAotScene:
     // SPIR-V source digests, actual effect/pass ownership, and full VS/PS
