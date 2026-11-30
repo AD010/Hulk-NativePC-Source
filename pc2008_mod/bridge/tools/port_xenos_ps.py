@@ -44,10 +44,10 @@ def program(data):
     raise ValueError('missing END')
 
 
-def reflection(table):
+def reflection(table, endian='<'):
     def read(fmt, at):
         require(0 <= at <= len(table)-struct.calcsize(fmt), 'CTAB field out of bounds')
-        return struct.unpack_from(fmt, table, at)
+        return struct.unpack_from(endian+fmt[1:], table, at)
     size, creator, version, count, offset, flags, target = read('<7I', 0)
     require(size == 28 and count <= 256 and offset >= 28, 'unsupported CTAB header')
     def name(at):
@@ -60,8 +60,13 @@ def reflection(table):
         no, rs, reg, slots, reserved, ty, default = read('<I4H2I', offset+20*i)
         symbol = name(no)
         shape = read('<6HI', ty)
-        # Only float4 vector and 2D sampler (no arrays, structs or defaults).
-        require(not reserved and not default and slots == 1 and
+        # Only float4 vector and 2D sampler. Preserve original PC defaults
+        # by restoring its complete CTAB after validated compilation.
+        if default:
+            require(rs == 2 and default >= 28 and default % 4 == 0,
+                    'unsupported CTAB default')
+            read('<4f', default)
+        require(not reserved and slots == 1 and
                 (rs == 2 and shape == (1,3,1,4,1,0,0) and reg < 224 or
                  rs == 3 and shape == (4,12,1,1,1,0,0) and reg < 16),
                 'unsupported CTAB constant layout: '+symbol)
@@ -72,10 +77,27 @@ def reflection(table):
     return version, result
 
 
-def lower(generated, original):
+def xenos_reflection(data):
+    require(36 <= len(data) <= 8<<20, 'invalid Xenos container size')
+    flags, virtual, physical, _, ct, defs, shader, z1, z2 = struct.unpack_from('>9I', data)
+    require(flags == 0x102a1100 and virtual >= 36 and physical > 0 and
+            virtual+physical == len(data) and 36 <= ct <= virtual-4 and
+            36 <= shader < virtual and (not defs or 36 <= defs < virtual) and not z1 and not z2,
+            'invalid Xenos pixel shader envelope')
+    size = struct.unpack_from('>I', data, ct)[0]
+    require(28 <= size <= virtual-ct-4, 'invalid Xenos CTAB extent')
+    _, bindings = reflection(data[ct+4:ct+4+size], '>')
+    return bindings
+
+
+def lower(generated, original, xbox=None):
     version, table, _ = program(original)
     rv, bindings = reflection(table[2])
     require(rv == version, 'CTAB shader version mismatch')
+    source_bindings = bindings if xbox is None else xenos_reflection(xbox)
+    require(set(source_bindings)==set(bindings) and all(
+        (rs,shape)==(source_bindings[name][0],source_bindings[name][2])
+        for name,(rs,_,shape) in bindings.items()), 'PC/Xbox named constant types differ')
     prefix, sep, tail = generated.partition('void main(')
     require(sep and 'cbuffer PixelShaderConstants' in prefix, 'unknown XenosRecomp PS dialect')
     signature, sep, body = tail.partition(')\n{')
@@ -96,13 +118,14 @@ def lower(generated, original):
                    re.findall(r'\buint\s+(\w+)_(Texture2D|Sampler)DescriptorIndex\s*:\s*packoffset\(c(\d+)\.([xyzw])\);',prefix)}
     declarations=[]
     for name,(rs,reg,shape) in sorted(bindings.items()):
+        source_reg=source_bindings[name][1]
         if rs == 2:
-            require(constants.get(name) == str(reg), 'unmatched Xbox float register: '+name)
+            require(constants.get(name) == str(source_reg), 'unmatched Xbox float register: '+name)
             require(reg < (32 if version == 0xffff0200 else 224), 'PC float register limit')
             declarations.append(f'float4 {name} : register(c{reg});')
         else:
-            require(descriptors.get((name,'Texture2D')) == reg and
-                    descriptors.get((name,'Sampler')) == reg+48, 'unmatched Xbox sampler: '+name)
+            require(descriptors.get((name,'Texture2D')) == source_reg and
+                    descriptors.get((name,'Sampler')) == source_reg+48, 'unmatched Xbox sampler: '+name)
             declarations.append(f'sampler2D {name} : register(s{reg});')
     def fetch(m):
         name, uv = m.groups()
@@ -132,6 +155,7 @@ def normalize(original, compiled):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--pc-bin',type=Path,required=True)
+    p.add_argument('--xbox-bin',type=Path,required=True,help='verified matching original Xenos pixel container')
     p.add_argument('--generated-hlsl',type=Path,required=True,help='private output of XenosRecomp for the verified matching PS')
     p.add_argument('--fxc',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True,help='private HulkBridge/shaders directory')
@@ -140,7 +164,7 @@ def main():
     require(out!=repo and repo not in out.parents,'shader cache must stay outside source repository')
     original=a.pc_bin.read_bytes(); version,_,_=program(original)
     generated=a.generated_hlsl.read_text(encoding='utf-8')
-    source=lower(generated,original)
+    source=lower(generated,original,a.xbox_bin.read_bytes())
     with tempfile.TemporaryDirectory(prefix='hulk_d3d9_') as folder:
         src=Path(folder)/'port.hlsl'; dst=Path(folder)/'port.bin'
         src.write_text(source,encoding='utf-8')
