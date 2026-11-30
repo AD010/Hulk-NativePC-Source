@@ -200,13 +200,23 @@ class OriginalPcNativePageView {
   template<class Read,class Find,class Paint,class Hide>
   bool Show(uint32_t owner,const PcMenuVisual& frame,Read& read,Find& find,Paint& paint,Hide& hide) {
     if(!frame.count || frame.count>kNativePcPageRows || !VerifyOriginalPcPageTextAbi(read))return false;
+    // Retail may rebuild one row or switch roots during a display change.
+    // Recover the page from the live tree rather than closing the PC menu.
+    const auto slots_owned=[&](){
+      if(owner_!=owner || !OwnerStillLive(read))return false;
+      for(size_t i=0;i<kNativePcPageRows;++i)
+        if(!OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) ||
+           !OriginalPcOwnerStillOwned(rows_[i],read) ||
+           !OriginalPcTextSlotStillOwned(labels_[i],read) ||
+           !OriginalPcTextSlotStillOwned(values_[i],read))return false;
+      return true;
+    };
+    if(Active() && !slots_owned()) {
+      if(!OwnerStillLive(read))Discard();
+      else if(!RestoreOwned(read,paint,hide))return false;
+    }
     if(!Active() && !Capture(owner,read,find))return false;
-    if(owner_!=owner || WidgetWord(owner_,124,read)!=resource_ ||
-       !OriginalPcOwnerStillOwned(root_,read))return false;
-    for(size_t i=0;i<kNativePcPageRows;++i)
-      if(!OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) ||
-         !OriginalPcOwnerStillOwned(rows_[i],read) ||
-         !OriginalPcTextSlotStillOwned(labels_[i],read) || !OriginalPcTextSlotStillOwned(values_[i],read))return false;
+    if(!slots_owned())return false;
     // Prepare all strings before changing any native object.
     std::array<std::vector<uint16_t>,kNativePcPageRows> text;
     for(size_t i=0;i<frame.count;++i) {

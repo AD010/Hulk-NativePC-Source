@@ -753,6 +753,17 @@ class NativeEorLinkCoverage(unittest.TestCase):
                 patch_native_gpu_lifetime(sdk)
             self.assertEqual(path.read_text(encoding="utf-8"), before)
 
+    def test_original_settings_rebuild_recovers_without_closing_owned_page(self):
+        view=(ROOT / "native_port/src/eor_original_pc_page_view.h").read_text()
+        show=view.split("bool Show(uint32_t owner,",1)[1].split(" private:",1)[0]
+        self.assertIn("if(Active() && !slots_owned())",show)
+        self.assertIn("else if(!RestoreOwned(read,paint,hide))return false;",show)
+        self.assertLess(show.index("RestoreOwned(read,paint,hide)"),show.index("Capture(owner,read,find)"))
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
+        self.assertLess(retry.index("g_original_pc_storage_menu.Owns(root,row->object)"),
+                        retry.index("g_original_pc_page_view.RestoreOwned("))
+
     def test_exclusive_startup_covers_both_sdk_presenter_entry_points(self):
         with tempfile.TemporaryDirectory() as directory:
             sdk=Path(directory)

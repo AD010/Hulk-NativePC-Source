@@ -561,18 +561,20 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
   PcDispatchScope scope;
   PcMenuGuestScratch scratch(ctx,base);
   if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return;
-  if(g_original_pc_page_view.Active()) {
-    auto paint=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
-    auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
-    if(!g_original_pc_page_view.RestoreOwned(read,paint,hide))return;
-  }
   auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
   ui::OriginalWidgetApi api(read,invoke,true);
   if(!api.Verified())return;
   const auto row=api.Find(root,ui::WidgetSymbol("StorageOption"));
   if(!row || row->definition!=ui::kMenuItemTemplate ||
      scratch.Hidden(row->object,read)==std::optional<bool>{true})return;
+  // A deferred retry of an already installed entry must not restore and
+  // hide the page the player is currently navigating.
   if(g_original_pc_storage_menu.Owns(root,row->object)){candidate={};return;}
+  if(g_original_pc_page_view.Active()) {
+    auto paint=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
+    auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
+    if(!g_original_pc_page_view.RestoreOwned(read,paint,hide))return;
+  }
   auto paint=[&](const ui::PcMenuVisual& frame){return scratch.Paint(api,row->object,frame.title);};
   if(g_original_pc_storage_menu.Enter(root,row->object,paint)) {
     candidate={};
