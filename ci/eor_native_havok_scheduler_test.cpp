@@ -33,6 +33,27 @@ int main() {
   while(world.CatchUpAndRun().must_catch_up_before_present) {}
   Check(world.CompletedTicks()==17 && calls==17 && !world.Faulted());
 
+  // A short host interval below the comparison tolerance still belongs
+  // to the original physics clock. Polling alone must not erase it.
+  FixedStepScheduler precise;
+  for(unsigned i=0;i<1000;++i)precise.Advance(1e-11);
+  Check(std::abs(precise.QueuedSeconds()-1e-8)<1e-17);
+  Check(precise.TotalTicks()==0);
+  NativeHavokTickRunner residual(Proof(),[](double){return true;});
+  Check(residual.AdvanceAndRun(kStep+5e-11).simulation_steps==1);
+  Check(residual.QueuedSeconds()>0.0 && residual.QueuedSeconds()<1e-10);
+  // Match ten seconds of wall time at each tested display cadence.
+  // The callback always consumes an original 60 Hz world step.
+  for(unsigned fps:{30u,60u,120u,144u,165u,240u}) {
+    unsigned ticks=0;
+    NativeHavokTickRunner cadence(Proof(),[&](double dt){
+      Check(std::abs(dt-kStep)<1e-12);++ticks;return true;
+    });
+    for(unsigned i=0;i<fps*10u;++i)
+      Check(!cadence.AdvanceAndRun(1.0/fps).must_catch_up_before_present);
+    Check(ticks==600 && cadence.CompletedTicks()==600);
+  }
+
   // A game callback can synchronously invoke the scheduler. Never schedule
   // the same original hkpWorld recursively or append new elapsed time.
   NativeHavokTickRunner* nested_ptr=nullptr;
