@@ -92,7 +92,15 @@ def report_runtime_imports_in_zip(path: Path) -> None:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--config-only", action="store_true",
+                        help="Validate the actual Release TOML before compilation")
     args = parser.parse_args()
+    if args.config_only:
+        if args.archive.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("Release configuration exceeds size bound")
+        verify_native_config(args.archive.read_bytes())
+        print("Hulk Release TOML verified before compilation")
+        return
     verified_names = verify(args.archive)
     print("Hulk release ZIP verified:", ", ".join(verified_names))
     report_runtime_imports_in_zip(args.archive)
