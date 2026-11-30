@@ -48,5 +48,19 @@ int main(){
   fail_dry=true;assert(!apply(empty)&&installed.count==0&&progress.pending_dry==42);
   fail_dry=false;assert(apply(*a)&&!progress.dirty&&!progress.pending_dry);
   assert(dry_reads==3); // preserve dry mix across a second topology change
+  // Old hardware source failed a dry write before an explicit seek.
+  // A replacement successfully applied its own dry/wet state.
+  fail_dry=true;assert(!apply(empty)&&progress.pending_dry==42);
+  NativeRoomMatrixProgress<int> replacement_progress;
+  AdoptReplacementRoomState(installed,progress,*a,replacement_progress);
+  assert(installed.SameTopology(*a)&&!progress.dirty&&!progress.pending_dry);
+  fail_dry=false;
+  const auto writes_before=dry_writes;
+  assert(apply(*a)&&dry_writes==writes_before); // never replay the old dry matrix
+  // Also preserve the exact state of a replacement, rather than always
+  // clearing progress unconditionally.
+  replacement_progress.dirty=true;replacement_progress.pending_dry=17;
+  AdoptReplacementRoomState(installed,progress,empty,replacement_progress);
+  assert(installed.count==0&&progress.dirty&&progress.pending_dry==17);
 
 }

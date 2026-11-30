@@ -51,6 +51,15 @@ struct NativeRoomMatrixProgress {
   bool dirty=false;
   std::optional<Matrix> pending_dry;
 };
+// Commit hardware-specific routing only after the replacement source is
+// successfully admitted. Do not preserve dirty matrix retries belonging
+// to the old source voice.
+template<class Routes,class Matrix>
+void AdoptReplacementRoomState(Routes& installed,NativeRoomMatrixProgress<Matrix>& progress,
+    const Routes& replacement,const NativeRoomMatrixProgress<Matrix>& replacement_progress) noexcept {
+  installed=replacement;
+  progress=replacement_progress;
+}
 template<class Routes,class Matrix,class ReadDry,class ReplaceTopology,class WriteDry,class WriteWet>
 bool ApplyNativeRoomRouteMatrices(Routes& installed,const Routes& wanted,
     NativeRoomMatrixProgress<Matrix>& progress,ReadDry&& read_dry,

@@ -1023,6 +1023,12 @@ bool NativeXAudio2Mixer::ReplaceVoiceAt(VoiceId id,uint32_t frame,std::optional<
       }
     }
     std::swap(old.source,next.source); // next's destructor retires old source
+    // SetOutputVoices and its dry/wet matrices belong to the SOURCE VOICE,
+    // not the logical event ID. A pending matrix from the destroyed voice
+    // must never be retried on the newly admitted replacement.
+    AdoptReplacementRoomState(old.room_routes,old.room_matrix_progress,
+                              next.room_routes,next.room_matrix_progress);
+    old.output_channels=next.output_channels;
     old.first_frame=plan->frame;
     if(automation_block)old.automation_clock.Rebase();
     else old.automation_clock={plan->frame,0};
