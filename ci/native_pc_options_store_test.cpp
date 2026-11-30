@@ -488,9 +488,9 @@ int main() try {
            "Original Controls page could not open and return");
     select_category("Enhancements",event);
     Expect(visual.title.starts_with("Enhancements") &&
-           std::any_of(visual.rows.begin(),visual.rows.end(),[](const auto& menu_row){
+           std::none_of(visual.rows.begin(),visual.rows.end(),[](const auto& menu_row){
              return menu_row.find("Native Documents saves")!=std::string::npos;
-           }) && event(PcEvent::Back),"Original Enhancements page lacks native save setting");
+           }) && event(PcEvent::Back),"Original Enhancements page exposes retired storage toggle");
     select_category("Audio",event);
     Expect(visual.title.starts_with("Audio") && !muted && Read(config)==text,
            "Original page navigation unexpectedly changed settings");
@@ -573,21 +573,16 @@ int main() try {
     }
   }
   {
-    const auto* row=hulk::options::FindPcMenuRow("hulk_native_pc_saves");
-    Expect(row && hulk::eor::ui::PcStorageRowOption(*row,hulk::eor::ui::PcSettingsSection::Enhancements) &&
-           !hulk::eor::ui::PcStorageRowOption(*row,hulk::eor::ui::PcSettingsSection::Graphics),
-           "Native Documents save path missing from original Enhancements menu");
+    Expect(!hulk::options::FindPcMenuRow("hulk_native_pc_saves"),
+           "Mandatory native storage must not be a menu toggle");
     unsigned save_live_calls=0;
     auto apply_save=[&](std::string_view,std::string_view){++save_live_calls;return true;};
-    Expect(hulk::options::CommitOriginalPcMenuValue(row->key,"true",apply_save).RestartRequired(),
-           "Changing save roots must be deferred until restart");
-    Expect(save_live_calls==0 && Read(config).find("hulk_native_pc_saves = true")!=std::string::npos,
-           "Native save setting was not safely persisted");
-    Expect(!hulk::options::CommitOriginalPcMenuValue(row->key,"invalid",apply_save).persisted,
-           "Invalid native save root preference accepted");
-    Expect(hulk::options::CommitOriginalPcMenuValue(row->key,"false",apply_save).RestartRequired(),
-           "Native Documents save path could not be switched back");
-    Expect(save_live_calls==0,"A mounted save root was changed during gameplay");
+    const auto before=Read(config);
+    for(const auto value:{"true","false","invalid"})
+      Expect(!hulk::options::CommitOriginalPcMenuValue("hulk_native_pc_saves",value,apply_save).persisted,
+             "Retired storage policy accepted a user menu change");
+    Expect(save_live_calls==0 && Read(config)==before,
+           "A mounted save root or its configuration was changed during gameplay");
   }
   {
     const auto* fps=hulk::options::FindPcMenuRow("hulk_guest_swap_fps_cap");

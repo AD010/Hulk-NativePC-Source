@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Prepare title-specific native Windows save roots without XUID folders.
 
-Default for new installations; preserve explicit compatibility settings. Retail PC HULK.sav is never
-opened/written/deleted by this feature. It preserves opaque Xbox-format
-HULK.SAV package payloads in a separate Windows Documents/SEGA/.../NativePC
-namespace and retains existing ReXGlue storage when disabled. DLC and other
-titles are untouched. No new workflows, no original game/source bytes.
+Mandatory for Windows Hulk; never fall back to a legacy XUID namespace.
+Retail PC HULK.sav is never opened/written/deleted. The original game
+serializer still writes opaque source-format progress in an isolated
+Windows Documents/SEGA/.../NativePC namespace. DLC and other titles are
+untouched. No new workflows, no original game/source bytes.
 """
 from pathlib import Path
 import sys
@@ -18,7 +18,7 @@ INCLUDE_NEW = "#include <rex/cvar.h>\n#include <rex/system/xam/hulk_native_save_
 NS_ANCHOR = "namespace rex {\nnamespace system {\nnamespace xam {\n"
 NS_NEW = (
     'REXCVAR_DEFINE_BOOL(hulk_native_pc_saves, true, "Hulk/Storage",\n'
-    '  "Use Windows Hulk save folders; original progress bytes remain compatible with game serializer");\n\n'
+    '  "Reserved native Windows Hulk storage policy; always enabled on Windows");\n\n'
     + NS_ANCHOR
 )
 ROOT_OLD = """std::filesystem::path ContentManager::ResolvePackageRoot(uint64_t xuid, XContentType content_type,
@@ -106,8 +106,12 @@ RUNTIME_OLD = "  // Initialize SEH exception support for hardware exception hand
 RUNTIME_NEW = """  // HULK/NATIVE-SAVE-SESSION: establish the Documents owner before any
   // kernel content manager or original game thread can open a save.
   // Never silently fall back to a different XUID namespace on failure.
+#ifdef _WIN32
+  if (!config.tool_mode && !hulk::native_save::PrepareWindowsRoot(true)) {
+#else
   if (!config.tool_mode && !hulk::native_save::PrepareWindowsRoot(
           rex::cvar::Query<bool>("hulk_native_pc_saves"))) {
+#endif
     return fail(X_STATUS_UNSUCCESSFUL, "native Windows saved-game root unavailable");
   }
 

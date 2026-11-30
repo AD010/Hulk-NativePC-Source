@@ -39,6 +39,11 @@ class TestHulkNativeSaveRoot(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual(patch_runtime(installed),(installed,False))
         self.assertIn(RUNTIME_NEW,installed)
+        self.assertIn("if (!config.tool_mode && !hulk::native_save::PrepareWindowsRoot(true))", installed)
+        app=(pathlib.Path(__file__).resolve().parents[1]/"native_port/src/incredible_hulk_app.h").read_text(encoding="utf-8")
+        self.assertNotIn("MigrateLegacyProgressOnce(",app)
+        self.assertNotIn('#include "native_pc_save_migration.h"',app)
+        self.assertIn('SetFlagByName("hulk_native_pc_saves","true")',app)
         self.assertIn('return fail(X_STATUS_UNSUCCESSFUL, "native Windows saved-game root unavailable")',installed)
         with self.assertRaises(ValueError):
             patch_runtime(RUNTIME_OLD)

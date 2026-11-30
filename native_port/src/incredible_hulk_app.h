@@ -22,7 +22,6 @@
 #include "native_pc_options_store.h"
 #include "native_pc_save_format.h"
 #include "native_pc_save_recovery.h"
-#include "native_pc_save_migration.h"
 #include "native_gpu_autodiag.h"
 #include "pc_menu.h"
 
@@ -107,10 +106,10 @@ class IncredibleHulkApp : public rex::ReXApp {
 #endif // legacy compatibility selection
 #endif
 #ifdef _WIN32
-    // The native Documents namespace is an explicit player preference.
-    // Failure to resolve it must not silently launch with a different
-    // compatibility profile and make the existing progress look lost.
-    if (rex::cvar::Query<bool>("hulk_native_pc_saves")) {
+    // Windows Documents is the only retail Hulk save namespace.
+    // Ignore the retired compatibility preference from old configurations.
+    {
+      rex::cvar::SetFlagByName("hulk_native_pc_saves","true");
       try {
         const auto folder=hulk::save::WindowsSaveFolder();
         if (!folder || folder->empty())
@@ -158,32 +157,23 @@ class IncredibleHulkApp : public rex::ReXApp {
     }
     paths.game_data_root = *game;
 #ifdef _WIN32
-    if(rex::cvar::Query<bool>("hulk_native_pc_saves")) {
+    {
       try {
         const auto folder=hulk::save::WindowsSaveFolder();
         if(!folder)throw std::runtime_error("Windows Documents unavailable");
-        const auto profile=rex::cvar::Query<std::string>("profile_root");
-        const auto profile_path=profile.empty()?std::filesystem::path{}:std::filesystem::u8path(profile);
-        const auto user=paths.user_data_root.empty()?paths.game_data_root:paths.user_data_root;
         const auto save_root=*folder/"NativePC"/"SavedGames";
-        // Explicit recovery must precede migration and SDK content mounting.
-        // An interrupted native slot can otherwise stop migration before
-        // OnPostSetup is ever reached. Recovery remains create-only and
-        // validates the native metadata and original progress checksum.
+        // Only explicit recovery of this port's own native Documents slot.
+        // Never scan profile_root, Xenia user_data_root or game archives
+        // for progress. A new installation starts with a new game.
         if(const char* restore=std::getenv("HULK_RESTORE_NATIVE_PROGRESS");
            restore && restore[0]=='1' && restore[1]=='\0') {
           const auto result=hulk::save::format::RecoverNativeXboxSlot(save_root);
           REXLOG_INFO("[HULK/SAVE-RECOVERY] pre-mount explicit native recovery result={}",
                       static_cast<unsigned>(result));
         }
-        const auto migrated=hulk::save::MigrateLegacyProgressOnce(
-            save_root,{user,profile_path});
-        if(migrated==hulk::save::MigrationResult::Conflict ||
-           migrated==hulk::save::MigrationResult::IoFailure)
-          throw std::runtime_error("Legacy save migration ambiguous or unreadable; original files preserved. Select the old profile or temporarily disable native storage.");
-        REXLOG_INFO("[HULK/SAVE-MIGRATION] result={}",static_cast<unsigned>(migrated));
+        REXLOG_INFO("[HULK/SAVE-ROOT] native Documents only; no automatic legacy import");
       } catch(const std::exception& error) {
-        REXLOG_ERROR("[HULK/SAVE-MIGRATION] {}",error.what());
+        REXLOG_ERROR("[HULK/SAVE-ROOT] {}",error.what());
         app_context().RequestDeferredQuit();
         return std::nullopt;
       }
