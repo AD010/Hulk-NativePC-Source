@@ -254,7 +254,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   std::set<uint32_t> colors,depths,resolve_destinations;
   struct DeferredDepth {
     uint32_t object;
-    xdk::OriginalSurfaceExtent extent;
+    std::optional<xdk::OriginalSurfaceExtent> extent;
   };
   std::vector<DeferredDepth> deferred_depth;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
@@ -297,16 +297,15 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        !register_color(state.original_rt0_guest_object,format->format.color))return false;
     colors.insert(state.original_rt0_guest_object);
     if(state.original_depth_guest_object) {
-      if(!state.original_depth_extent)return false;
-      // A color-only clear does not consume the retained depth attachment.
-      // Neither its format nor its sample count can be inferred from RB
-      // state for the color image. Keep identity/extent only until use.
+      // A color-only operation does not access the selected depth image.
+      // The guest pointer is enough to preserve binding chronology. Its
+      // extent can be unreadable until a later depth-consuming operation.
       if(!depth_consumed) {
         deferred_depth.push_back({state.original_depth_guest_object,
-            *state.original_depth_extent});
+            state.original_depth_extent});
         return true;
       }
-      if(format->format.depth!=NativeDepthFormat::D24S8 ||
+      if(!state.original_depth_extent || format->format.depth!=NativeDepthFormat::D24S8 ||
          *state.original_depth_extent!=extent)return false;
       if(!register_extent(state.original_depth_guest_object,*state.original_depth_extent) ||
          !register_samples(state.original_depth_guest_object,format->samples))return false;
@@ -347,10 +346,20 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // or reject an otherwise complete original color pass.
   std::set<uint32_t> depth_owners=depths;
   for(const auto& observed:deferred_depth) {
-    if(!register_extent(observed.object,observed.extent))return {};
+    if(observed.extent && !register_extent(observed.object,*observed.extent))return {};
     depth_owners.insert(observed.object);
     if(!depths.contains(observed.object))
       graph.unused_depth_bindings.insert(observed.object);
+  }
+  // The original XDK can select and replace a depth surface between
+  // two color operations without ever consuming it. Keep the actual
+  // recorded selection, but do not allocate guessed native storage.
+  for(const auto& cmd:source.commands) {
+    if(cmd.kind!=xdk::CommandKind::SetDepthStencilSurface || !cmd.gpr[1])continue;
+    if(cmd.gpr[0]!=screen.guest_device)return {};
+    depth_owners.insert(cmd.gpr[1]);
+    if(!depths.contains(cmd.gpr[1]))
+      graph.unused_depth_bindings.insert(cmd.gpr[1]);
   }
   for(auto id:depth_owners)if(colors.contains(id))return {};
   if((graph.first_depth && !depth_owners.contains(graph.first_depth)) ||

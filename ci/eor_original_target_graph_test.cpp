@@ -190,6 +190,30 @@ int main() {
   assert(!unused_graph.HasDepthImage(8) && unused_graph.unused_depth_bindings.contains(8));
   assert(!unused_graph.sample_counts.contains(8));
   assert(gpu::OriginalTargetGraphFitsBudget(unused_graph,native::PlanFrame(setup)));
+  // A retained unused depth pointer may have no readable size until
+  // later use. This must not discard the original color-only frame.
+  auto unknown_extent=unused;
+  auto unknown_state=*unknown_extent.commands[2].captured_clear_targets;
+  unknown_state.original_depth_extent.reset();
+  unknown_extent.commands[2].captured_clear_targets=
+      std::make_shared<const OriginalVsMatrices>(unknown_state);
+  const auto unknown_plan=gpu::PlanOriginalNativeTargets(unknown_extent,1280,720);
+  assert(unknown_plan && unknown_plan->format.original_graph.HasDepth(8));
+  assert(!unknown_plan->format.original_graph.extents.contains(8));
+  assert(!unknown_plan->format.original_graph.HasDepthImage(8));
+  unknown_extent.commands[2].captured_clear->flags=unknown_extent.commands[2].gpr[1]=0x11u;
+  assert(!gpu::PlanOriginalNativeTargets(unknown_extent,1280,720));
+  // A transient depth selection may occur exclusively between Clear and
+  // color Resolve. Replay the genuine selection without inventing storage.
+  auto transient_depth=frame;
+  transient_depth.commands.insert(transient_depth.commands.begin()+2,
+      RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,8}});
+  transient_depth.commands.insert(transient_depth.commands.begin()+4,
+      RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}});
+  const auto transient_plan=gpu::PlanOriginalNativeTargets(transient_depth,1280,720);
+  assert(transient_plan && transient_plan->format.original_graph.HasDepth(8));
+  assert(!transient_plan->format.original_graph.HasDepthImage(8));
+  assert(!transient_plan->format.original_graph.extents.contains(8));
   // A retained depth surface can have the same extent but an unsupported
   // depth encoding. A color-only operation never reads or writes it.
   auto same_extent=unused;
