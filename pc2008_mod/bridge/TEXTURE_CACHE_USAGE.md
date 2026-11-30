@@ -15,8 +15,9 @@ and the current IAT slot matches the real export. This path is experimental:
 the exact original game texture-load call has not been observed. If the
 game uses a different loader, the hook may install zero slots or no
 replacement may occur. No per-draw work; hashing and file reads occur
-only during eligible texture creation. Explicit sizes/metadata requests
-are not changed. A refused or rescaled replacement falls back to the
+only during eligible texture creation. Explicit dimensions matching the original DDS are promoted to the higher
+resolution; intentional resizing, mip truncation, format conversion and
+metadata output requests are not changed. A refused or rescaled replacement falls back to the
 original load. Original D3D9/DXVK DLL is untouched.
 
 PC TXFL embedded DDS evidence: https://www.zenhax.com/viewtopic.php@t=9223.html
@@ -28,3 +29,11 @@ No other game's code or assets copied.
 
 Portable DDS parser and synthetic Python tests executed locally.
 Win32 ASI compilation and actual game/GPU acceptance still required.
+
+2026-11-30: The D3DX Ex source-sized request policy was compiled and executed
+with GCC and Clang on synthetic cases. Existing opt-in remains unchanged.
+No actual game texture-load call or Windows build was verified. This is not a
+geometry/zone streaming or fog fix; see native_port/docs/HULK_CITY_LOD_FOG_2026-11-08.md
+for independent Xbox source findings. The PC equivalents of HiResDataset and
+ZoneLowLod must be verified separately. Do not increase camera far plane or
+remove fog alone as a replacement for high-detail geometry.

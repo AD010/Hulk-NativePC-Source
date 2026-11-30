@@ -1,0 +1,20 @@
+#include "TextureLoadPolicy.h"
+#include <cassert>
+using namespace hulkpc::texturecache;
+int main(){
+  ImageShape a{128,64,8,0x31545844}, b{512,256,10,0x31545844};
+  LoadRequest out{};
+  assert(UpgradeRequest({128,64,8,a.format},a,b,out));
+  assert(out.width==512 && out.height==256 && out.levels==10 && out.format==a.format);
+  assert(UpgradeRequest({Default,NonPow2,FromFile,0},a,b,out));
+  assert(out.width==Default && out.height==NonPow2 && out.levels==FromFile && out.format==0);
+  assert(!UpgradeRequest({64,64,8,a.format},a,b,out));
+  assert(!UpgradeRequest({128,64,1,a.format},a,b,out));
+  assert(!UpgradeRequest({128,64,8,0x35545844},a,b,out));
+  assert(!UpgradeRequest({128,64,8,a.format},a,{512,128,10,a.format},out));
+  assert(!UpgradeRequest({128,64,8,a.format},a,{512,256,7,a.format},out));
+  assert(!UpgradeRequest({128,64,8,a.format},a,a,out));
+  assert(!UpgradeRequest({128,64,1,a.format},{128,64,1,a.format},b,out));
+  assert(!UpgradeRequest({128,64,NonPow2,a.format},a,b,out));
+  assert(UpgradeRequest({128,64,1,a.format},{128,64,1,a.format},{512,256,1,a.format},out));
+}

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <mutex>
 #include "../bridge/tools/DdsCacheFormat.h"
+#include "TextureLoadPolicy.h"
 
 namespace hulkpc::texturecache {
 using Basic=HRESULT (WINAPI*)(IDirect3DDevice9*,const void*,UINT,IDirect3DTexture9**);
@@ -80,19 +81,26 @@ inline HRESULT WINAPI HookBasic(IDirect3DDevice9* dev,const void* bytes,UINT len
   } catch(...) {}
   return originalBasic(dev,bytes,len,out);
 }
-inline bool DefaultDimension(UINT n) {return n==0xffffffffu || n==0xfffffffeu || n==0xfffffffdu;}
 inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UINT w,UINT h,UINT levels,DWORD usage,
     D3DFORMAT format,D3DPOOL pool,DWORD filter,DWORD mipFilter,D3DCOLOR color,void* info,PALETTEENTRY* palette,IDirect3DTexture9** out) {
-  // Preserve explicit dimensions, render targets, metadata outputs and special
-  // color conversion requests. Only ordinary source-driven BC texture loads.
-  if(dev && out && DefaultDimension(w) && DefaultDimension(h) &&
-     (levels==0 || levels==0xffffffffu || levels==0xfffffffdu) &&
-     usage==0 && format==D3DFMT_UNKNOWN && !color && !info && !palette)try {
-    std::vector<uint8_t> cache;dds::Info target;
-    if(Load(bytes,len,cache,target)) {
-      IDirect3DTexture9* tex=nullptr;
-      HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),w,h,levels,usage,format,pool,filter,mipFilter,color,nullptr,nullptr,&tex);
-      if(Accept(hr,tex,target,out))return hr;
+  // Source-sized explicit dimensions are common in D3DX loaders. Upgrade
+  // only values proven equal to the original DDS; deliberate downscaling,
+  // format conversion, mip truncation and metadata outputs stay unchanged.
+  if(dev && out && usage==0 && !color && !info && !palette)try {
+    dds::Info original;
+    if(dds::Parse(bytes,len,original)) {
+      std::vector<uint8_t> cache;dds::Info target;
+      LoadRequest request{};
+      if(Load(bytes,len,cache,target) &&
+         UpgradeRequest({w,h,levels,static_cast<uint32_t>(format)},
+             {original.width,original.height,original.levels,original.format},
+             {target.width,target.height,target.levels,target.format},request)) {
+        IDirect3DTexture9* tex=nullptr;
+        HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),
+            request.width,request.height,request.levels,usage,
+            static_cast<D3DFORMAT>(request.format),pool,filter,mipFilter,color,nullptr,nullptr,&tex);
+        if(Accept(hr,tex,target,out))return hr;
+      }
     }
   } catch(...) {}
   return originalEx(dev,bytes,len,w,h,levels,usage,format,pool,filter,mipFilter,color,info,palette,out);
