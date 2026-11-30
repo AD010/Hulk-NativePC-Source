@@ -41,6 +41,21 @@ inline std::optional<uint16_t> ReadUsaPassSamplerSlots(
   return mask;
 }
 
+// Read the actual live shader instance, rather than accepting the context
+// stored in an outer TLS frame after another material has run.
+inline std::optional<uint32_t> ReadUsaLiveShaderMaterialContext(
+    uint32_t instance,uint32_t expected_vtable,ReadGuestBytes read,void* base) noexcept {
+  if(!instance || !expected_vtable || !read ||
+     uint64_t(instance)+52u>(uint64_t{1}<<32))return {};
+  std::array<std::byte,4> word{};
+  if(!read(base,instance,word.data(),word.size()) ||
+     MaterialWord(word.data())!=expected_vtable ||
+     !read(base,instance+48u,word.data(),word.size()))return {};
+  const uint32_t context=MaterialWord(word.data());
+  if(!context)return {};
+  return context;
+}
+
 // A single last setter loses the active Font_Main state when another
 // material is selected in a nested shader call. Retain bounded per-context
 // setter evidence, not old register snapshots or inferred pass indices.

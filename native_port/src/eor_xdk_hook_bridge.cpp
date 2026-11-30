@@ -1945,7 +1945,14 @@ void ObserveOriginalEorShaderPass(
   g_source_material_history.Invalidate(original_guest_base,original_ctx.r3.u32);
   if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
   g_applied_item_material={};
-  ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],
+  auto& scope=g_source_shader_method_stack[g_source_shader_method_depth-1u];
+  // A nested setter for an unrelated material must not erase this outer
+  // shader's last source pass. The actual Draw will validate its stages.
+  const auto live_context=ReadUsaLiveShaderMaterialContext(
+      scope.original_shader_instance_guest,scope.original_shader_vtable_guest,
+      ReadGuest,original_guest_base);
+  if(live_context && *live_context==original_ctx.r3.u32)
+    ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],
       original_ctx.r3.u32,original_ctx.r4.u32,original_guest_base);
 }
 
@@ -2414,6 +2421,42 @@ static void ObserveBoundShaderIdentity(RawDraw& draw,uint32_t vertex,
   if(ps)draw.observed_live_pixel_shader_header=std::move(p);
 }
 namespace {
+void RefreshObservedOriginalPassAtDraw(RawDraw& draw,uint8_t* base) noexcept {
+  if(!draw.original_engine_shader_method || !draw.observed_vs_matrices)return;
+  auto& owner=*draw.original_engine_shader_method;
+  const auto& live=*draw.observed_vs_matrices;
+  if(!owner.original_shader_method_vtable_verified ||
+     !ProvenUsaEorShaderMethodVtablePair(owner.original_shader_method_guest,
+          owner.original_shader_vtable_guest) ||
+     live.original_guest_device!=draw.gpr[0] ||
+     !live.original_vs_guest_object || !live.original_ps_guest_object)return;
+  const auto context=ReadUsaLiveShaderMaterialContext(
+      owner.original_shader_instance_guest,owner.original_shader_vtable_guest,ReadGuest,base);
+  if(!context)return;
+  const auto selected=g_source_pass_history.Find(base,*context,ReadGuest);
+  if(!selected)return;
+  // A newer invalid setter is not a license to fall back to an older
+  // pass. Read the original material record again, and replace the
+  // attribution only if both live XDK stages independently agree.
+  if(*selected==owner.original_pass_state_one_based &&
+     *context==owner.original_pass_material_context_guest &&
+     owner.original_pass_state_record_captured &&
+     owner.original_pass_sampler_slots_verified &&
+     owner.original_pass_vs_xdk_guest_object==live.original_vs_guest_object &&
+     owner.original_pass_ps_xdk_guest_object==live.original_ps_guest_object)return;
+  auto recovered=owner;
+  ReadOriginalPassAtSource(recovered,*context,*selected,base);
+  if(recovered.original_pass_state_record_captured &&
+     recovered.original_pass_sampler_slots_verified &&
+     recovered.original_pass_vs_xdk_guest_object==live.original_vs_guest_object &&
+     recovered.original_pass_ps_xdk_guest_object==live.original_ps_guest_object)
+    owner=std::move(recovered);
+  else if(*context==owner.original_pass_material_context_guest) {
+    // Do not retain a stale valid state for this same material after
+    // a real observed newer state failed source authentication.
+    owner=std::move(recovered);
+  }
+}
 struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0;};
 thread_local OriginalFontEndEntry g_font_end_entry;
 bool RecoverOriginalFontWrapperScope(RawDraw& draw,
@@ -2580,6 +2623,9 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
         } catch(const std::bad_alloc&) { /* Keep real Draw and reject unproved owner. */ }
       }
       if(draw.original_engine_shader_method) {
+        // Inline EFont has its own verified wrapper recovery above.
+        // World and buffered UI Draws need the same live-context repair.
+        if(kind!=Kind::EndVertices)RefreshObservedOriginalPassAtDraw(draw,guest_base);
         auto& owner=*draw.original_engine_shader_method;
         const auto& actual=*draw.observed_vs_matrices;
         // The method stack may contain observations from an earlier pass.
@@ -2654,13 +2700,12 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
   }
   if (draw.original_engine_shader_method && draw.observed_vs_matrices) {
     const auto& owner=*draw.original_engine_shader_method;
-    // Only this exact source-authenticated Font_Main owner may use the
-    // independently observed descriptor, and its live bytes are rechecked.
-    const auto applied=(kind==Kind::EndVertices &&
-        owner.original_shader_method_guest==0x8266A0C0u)
-        ? g_source_material_history.Find(guest_base,owner.original_pass_material_context_guest,
-                                         ReadGuest).value_or(UsaAppliedMaterial{})
-        : g_applied_item_material;
+    // A nested material can replace the thread's last descriptor before
+    // this original Draw. Recover only the exact current material context;
+    // the resolver rechecks the descriptor and every live XDK texture.
+    const auto remembered=g_source_material_history.Find(
+        guest_base,owner.original_pass_material_context_guest,ReadGuest);
+    const auto applied=remembered.value_or(UsaAppliedMaterial{});
     if (owner.original_decal_item_material_binding_verified &&
         ValidOriginalDecalItemMaterialBinding(draw)) {
       draw.original_pixel_texture_keys=ReadUsaMaterialPixelTextures(
@@ -2671,7 +2716,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                owner.original_engine_item_material_source_verified &&
                owner.original_pass_vs_ps_xdk_binding_verified) {
       draw.original_pixel_texture_keys=ReadUsaItemPixelTextures(
-          g_applied_item_material,owner.original_pass_material_context_guest,
+          applied,owner.original_pass_material_context_guest,
           owner.original_engine_render_item_material_guest,
           draw.observed_vs_matrices->original_texture_guest_objects,ReadGuest,guest_base,
           &draw.original_pixel_texture_owners);

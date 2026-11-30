@@ -221,6 +221,17 @@ int main() {
   assert(!xdk::ReadUsaPassSamplerSlots(sampler_table,0u,20u,read,&mem));
   assert(!xdk::ReadUsaPassSamplerSlots(0xfffffffcu,1u,1u,read,&mem));
   assert(!xdk::ReadUsaPassSamplerSlots(sampler_table,0u,256u,read,&mem));
+  // A live shader's material context is tied to its original vtable and
+  // +48 pointer, not to the thread's most recent unrelated setter.
+  write(instance,0x8206ED6Cu);
+  write(instance+48u,0x1000u);
+  assert(xdk::ReadUsaLiveShaderMaterialContext(instance,0x8206ED6Cu,read,&mem)==0x1000u);
+  write(instance+48u,0x1110u);
+  assert(xdk::ReadUsaLiveShaderMaterialContext(instance,0x8206ED6Cu,read,&mem)==0x1110u);
+  assert(!xdk::ReadUsaLiveShaderMaterialContext(instance,0x8206ED60u,read,&mem));
+  assert(!xdk::ReadUsaLiveShaderMaterialContext(0xfffffffcu,0x8206ED6Cu,read,&mem));
+  write(instance+48u,0u);
+  assert(!xdk::ReadUsaLiveShaderMaterialContext(instance,0x8206ED6Cu,read,&mem));
   // Interleaved original material setters must not lose the font state.
   // Recycled material record tables and guest-base changes invalidate it.
   xdk::OriginalObservedPassHistory history;
