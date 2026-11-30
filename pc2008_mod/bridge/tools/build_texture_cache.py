@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Build a local PC DDS replacement cache from matching PC/Xbox EoR textures."""
+import argparse
+import hashlib
+import json
+import struct
+from pathlib import Path
+import xbox_texture_to_dds as x
+
+PC_INDEX = '3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a'
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def pc_textures(path):
+    raw=path.read_bytes()
+    x.require(sha(raw)==PC_INDEX,'wrong PC index')
+    x.convert(raw,'<','>')
+    n=struct.unpack_from('<I',raw)[0]
+    offsets=struct.unpack_from('<'+'I'*(n+1),raw,4)
+    for i in range(0,n,2):
+        a,b,c=offsets[i:i+3]
+        if raw[a:b].split(b'\0',1)[0]==b'Textures':
+            count=struct.unpack_from('<I',raw,b)[0]
+            return {struct.unpack_from('<I',raw,b+4+4*j)[0]:
+                    struct.unpack_from('<III',raw,b+4+4*count+12*j) for j in range(count)}
+    raise ValueError('PC Textures group missing')
+
+def dds_info(data):
+    x.require(128<=len(data)<=x.LIMIT and data[:4]==b'DDS ','invalid DDS')
+    v=struct.unpack_from('<31I',data,4)
+    h,w=v[2:4]; count=v[6] or 1
+    x.require(v[0]==124 and v[18]==32 and v[19]&4 and v[20] in (0x31545844,0x35545844)
+              and v[27]==0 and 0<w<=8192 and 0<h<=8192 and count<=max(w,h).bit_length(),
+              'unsupported DDS format')
+    bpb=8 if v[20]==0x31545844 else 16
+    size=sum(((max(1,w>>i)+3)//4)*((max(1,h>>i)+3)//4)*bpb for i in range(count))
+    x.require(len(data)==128+size,'DDS mip extent mismatch')
+    return w,h,count,v[20]
+
+def pc_dds(raw,key):
+    x.require(raw[:4]==b'TXFL','not a PC TXFL')
+    end=raw.find(b'\0',4,133)
+    name=raw[4:end] if end>4 else b''
+    x.require(name and all(33<=v<=126 and v not in (47,92) for v in name)
+              and x.resource_hash(name)==key,'PC texture name/hash mismatch')
+    at=raw.find(b'DDS ',end+1,min(len(raw),512))
+    x.require(at>=0,'no embedded DDS in PC TXFL')
+    data=raw[at:]
+    dds_info(data)
+    return name,data
+
+def match(pc,key,xb,stream=None,stream_key=None):
+    name,old=pc_dds(pc,key)
+    xn,new=x.decode(xb,key,stream,stream_key)
+    x.require(name.upper()==xn.upper(),'texture names differ')
+    w,h,m,fmt=dds_info(old); W,H,M,F=dds_info(new)
+    x.require(fmt==F and W*h==H*w and W>=w and H>=h and M>=m and (W>w or H>h),
+              'not a compatible higher-resolution BC texture')
+    return sha(old),new,{'name':name.decode('ascii'),'pc':[w,h,m],'xbox':[W,H,M]}
+
+def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out):
+    pc=pc_textures(pc_index); xbox=x.read_index(xb_index,region)
+    textures=xbox['Textures']; stream_entries=xbox.get('TexStreams',{})
+    out.mkdir(parents=True,exist_ok=False)
+    records=[]; skipped=[]; conflicts=set(); seen={}
+    # A byte-identical PC DDS can be used by unrelated resources. Do not
+    # substitute it globally unless its original ownership is unique.
+    owners={}
+    for key in sorted(pc):
+        try:
+            _,old=pc_dds(x.read_record(pc_arc,pc,key),key)
+            digest=sha(old)
+            if digest in owners: conflicts.add(digest)
+            owners[digest]=key
+        except (ValueError, OSError, struct.error, UnicodeError):
+            continue
+    for key in sorted(pc.keys() & textures.keys()):
+        try:
+            p=x.read_record(pc_arc,pc,key); b=x.read_record(xb_arc,textures,key)
+            end=b.find(b'\0',4,133)
+            x.require(end>4,'missing Xbox name')
+            sk=x.resource_hash(b[4:end]+b'_STREAM')
+            st=None
+            if sk in stream_entries:
+                x.require(streams is not None,'TexStreams required')
+                st=x.read_record(streams,stream_entries,sk)
+            digest,data,meta=match(p,key,b,st,sk if st is not None else None)
+            new_sha=sha(data)
+            if digest in conflicts:
+                raise ValueError('ambiguous identical PC DDS')
+            if digest not in seen:
+                (out/(digest+'.dds')).write_bytes(data)
+            seen[digest]=new_sha
+            records.append(dict(meta,resource_hash=f'{key:08x}',pc_dds_sha256=digest,xbox_dds_sha256=new_sha))
+        except (ValueError, OSError, struct.error, UnicodeError) as exc:
+            skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
+    records=[r for r in records if r['pc_dds_sha256'] not in conflicts]
+    report={'region':region,'pc_count':len(pc),'xbox_count':len(textures),'shared':len(pc.keys() & textures.keys()),
+            'replacements':records,'skipped':skipped,'conflicting_pc_dds':sorted(conflicts)}
+    (out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    return report
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ('pc-index','pc-arc','xb-index','xb-arc','out'):
+        p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--streams',type=Path)
+    p.add_argument('--region',choices=x.INDEX_HASHES,required=True)
+    a=p.parse_args()
+    r=build(a.pc_index,a.pc_arc,a.xb_index,a.xb_arc,a.streams,a.region,a.out)
+    print(len(r['replacements']),'matched higher-resolution textures; see report.json')
+
+if __name__=='__main__': main()
