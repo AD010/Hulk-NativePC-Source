@@ -55,7 +55,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertFalse(any(row.lstrip().startswith("#") for row in raw.splitlines()))
         self.assertEqual(config["hulk_bind_back"], "F")
         self.assertEqual(config["hulk_bind_secondary"], "MouseRight")
-        self.assertFalse(config["hulk_guest_thread_probe"])
+        self.assertNotIn("hulk_guest_thread_probe", config)
         thread_patch = (ROOT / "ci/patch_sdk_hulk_thread_probe.py").read_text()
         self.assertIn("HULK/CPU-THREAD-PROBE", thread_patch)
         self.assertIn("XSUCCEEDED(result)", thread_patch)
@@ -110,7 +110,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("v!=0x8263BF50u", source)
         self.assertEqual(config["hulk_city_lod_multiplier"], 4.0)
         self.assertEqual(config["hulk_original_fog_distance_multiplier"], 2)
-        self.assertFalse(config["hulk_world_stream_trace"])
+        self.assertNotIn("hulk_world_stream_trace", config)
         # Source verification and trace are developer-only: they execute
         # extra per-frame GPU/CPU observer work in the user's retail build.
         # Existing installations may retain a TOML enabling the D140 fast

@@ -155,7 +155,8 @@ class TestHulkPcMenu(unittest.TestCase):
         self.assertIn("g_held_dx = g_held_dy = 0;", inputcode)
         self.assertIn("g_mouse_hold_until = 0;", inputcode)
         self.assertIn("g_pending_wheel = g_wheel_dir = 0;", inputcode)
-        self.assertRegex(inputcode, r"else \{\s*// Do not replay a held look delta[^\n]*\n[^\n]*\n\s*ClearPendingMouseInput\(\);")
+        # Verify the actual suppressed-input branch, not a comment's wording.
+        self.assertRegex(inputcode, r"else \{\s*(?://[^\n]*\n\s*)*g_pending_pause_press\.store\(false\);\s*ClearPendingMouseInput\(\);\s*\}")
         self.assertIn("hulk_guest_swap_fps_cap", menu)
         self.assertNotIn('"gpu_guest_fps_limit"', menu)
         self.assertIn("HULK/PC-GRAPHICS", menu)
