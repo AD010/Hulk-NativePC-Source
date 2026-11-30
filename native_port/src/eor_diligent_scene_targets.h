@@ -229,6 +229,13 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   auto& graph=output.format.original_graph;
   auto& screen=output.format.original_screen;
   std::set<uint32_t> colors,depths,resolve_destinations;
+  struct DeferredDepth {
+    uint32_t object;
+    xdk::OriginalSurfaceExtent extent;
+    uint32_t color_samples;
+    bool matching_extent;
+  };
+  std::vector<DeferredDepth> deferred_depth;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
     if(!id || !size.width || !size.height || size.width>8192u || size.height>8192u)return false;
     const auto [it,inserted]=graph.extents.emplace(id,size);
@@ -272,9 +279,15 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(format->format.depth!=NativeDepthFormat::D24S8 ||
          !state.original_depth_extent)return false;
       // A color-only clear does not consume the retained depth attachment.
-      // Its sample count cannot be inferred from the current color target.
-      // Register it at a matching Draw or combined clear instead.
-      if(*state.original_depth_extent!=extent)return !depth_consumed;
+      // Even equal extents do not prove equal MSAA. Defer until all actual
+      // depth-consuming passes have established the attachment's samples.
+      if(!depth_consumed) {
+        deferred_depth.push_back({state.original_depth_guest_object,
+            *state.original_depth_extent,format->samples,
+            *state.original_depth_extent==extent});
+        return true;
+      }
+      if(*state.original_depth_extent!=extent)return false;
       if(!register_extent(state.original_depth_guest_object,*state.original_depth_extent) ||
          !register_samples(state.original_depth_guest_object,format->samples))return false;
       depths.insert(state.original_depth_guest_object);
@@ -298,6 +311,20 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
          !cmd.captured_clear ||
          !register_targets(*cmd.captured_clear_targets,*cmd.captured_clear_fixed,false,
                            (cmd.captured_clear->flags&0x30u)!=0))return {};
+    }
+  }
+  // Prefer the actual depth-consuming Draw/Clear contract over any
+  // temporarily retained binding. Preserve the existing same-extent
+  // handling for a depth object that is never consumed in this frame.
+  const auto consumed_depths=depths;
+  for(const auto& observed:deferred_depth) {
+    if(consumed_depths.contains(observed.object)) {
+      if(!register_extent(observed.object,observed.extent))return {};
+    } else if(observed.matching_extent) {
+      if(!register_extent(observed.object,observed.extent) ||
+         !register_samples(observed.object,observed.color_samples))return {};
+      depths.insert(observed.object);
+      output.format.depth=NativeDepthFormat::D24S8;
     }
   }
   if((graph.first_depth && !depths.contains(graph.first_depth)) ||

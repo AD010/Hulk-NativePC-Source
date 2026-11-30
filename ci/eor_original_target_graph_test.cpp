@@ -136,6 +136,33 @@ int main() {
   assert(initial_graph.first_color==2 && initial_graph.first_depth==8);
   assert(initial_graph.extents.at(2).width==320 &&
          initial_graph.extents.at(8).width==1280);
+  // Same extent does not prove same sample count. The first color-only
+  // pass uses 1x; the retained depth belongs to the later 4x pass.
+  auto sample_transition=initial_mismatch;
+  auto early=State(2,1280,720);
+  early.original_depth_guest_object=8;
+  early.original_depth_extent=OriginalSurfaceExtent{1280,720};
+  sample_transition.commands[2].captured_clear_targets=
+      std::make_shared<const OriginalVsMatrices>(early);
+  sample_transition.commands[2].captured_clear_fixed=
+      std::make_shared<const OriginalXdkFixedGraphicsState>(Fixed(1280));
+  auto main_fixed=Fixed(1280);
+  main_fixed.original_register_values[0]|=2u<<16;
+  sample_transition.commands[5].captured_clear_fixed=
+      std::make_shared<const OriginalXdkFixedGraphicsState>(main_fixed);
+  auto main_constants=std::make_shared<OriginalShaderRegisters>();
+  main_constants->fixed_graphics_state=main_fixed;
+  sample_transition.calls[0].observed_shader_constants=main_constants;
+  const auto sample_plan=gpu::PlanOriginalNativeTargets(sample_transition,1280,720);
+  assert(sample_plan);
+  const auto& sample_graph=sample_plan->format.original_graph;
+  assert(sample_graph.Samples(2,0)==1 && sample_graph.Samples(4,0)==4 &&
+         sample_graph.Samples(8,0)==4);
+  // A real combined clear in the first pass would instead consume
+  // the depth at 1x and must reject the inconsistent subsequent 4x Draw.
+  sample_transition.commands[2].captured_clear->flags=0x11u;
+  sample_transition.commands[2].gpr[1]=0x11u;
+  assert(!gpu::PlanOriginalNativeTargets(sample_transition,1280,720));
   // The same mismatched pair is still NOT legal for a combined clear.
   auto bad_clear=mixed;
   auto bad=Clear(2,320,180);
