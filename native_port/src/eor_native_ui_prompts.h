@@ -166,6 +166,13 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
   const auto ox=(w-tw)/2u,oy=(h-th)/2u;
   for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){
     const auto to=(size_t(y+oy)*w+x+ox)*4u;
+    if(tw>=sw && th>=sh) {
+      const auto sy=uint64_t(2u*y+1u)*sh/(2u*th);
+      const auto sx=uint64_t(2u*x+1u)*sw/(2u*tw);
+      const auto from=(size_t(sy)*sw+sx)*4u;
+      std::copy_n(src.data()+from,4,result.data()+to);
+      continue;
+    }
     // When reducing retail PC artwork, integrate the actual fractional
     // source footprint in premultiplied alpha. Nearest-centre sampling
     // discards thin strokes and makes glyphs shimmer after a mip change.
