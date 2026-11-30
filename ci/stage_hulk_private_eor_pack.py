@@ -16,7 +16,7 @@ import shutil
 import tempfile
 import zipfile
 
-from verify_hulk_release import CORE, verify, verify_native_config
+from verify_hulk_release import CORE, OPTIONAL, verify, verify_native_config
 
 BANKS = {
     'eor_offline/hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
@@ -154,11 +154,14 @@ def verify_final_release(path, source_sha, source_tree):
     if not all(re.fullmatch(r'[0-9a-f]{40}', value)
                for value in (source_sha, source_tree)):
         raise ValueError('Invalid expected source commit/tree')
-    expected = CORE | set(BANKS) | {PC_UI_PATH, 'build_manifest.json'}
+    required = CORE | set(BANKS) | {PC_UI_PATH, 'build_manifest.json'}
     with zipfile.ZipFile(path) as z:
         entries = z.infolist()
         names = [entry.filename for entry in entries]
-        if len(names) != len(expected) or set(names) != expected:
+        expected = set(names)
+        if (len(names) != len({name.casefold() for name in names})
+                or not required.issubset(expected)
+                or expected - required - OPTIONAL):
             raise ValueError('Unexpected, missing or duplicate final game files')
         if any(entry.is_dir() or not entry.file_size for entry in entries):
             raise ValueError('Empty or non-file final game entry')

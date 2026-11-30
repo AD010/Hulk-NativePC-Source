@@ -160,3 +160,22 @@ visual ZIP, not frequent intermediate changes or speculative claims.
 This is a standing instruction for every subsequent NativePC session, including after conversation limits or agent changes. Read the [linear completion gates and checkpoint](native_port/docs/HULK_RESEARCH_CROSS_PLATFORM_2026-11-30.md#linear-completion-gate--owner-direction-2026-11-30), then establish the current actual HEAD and latest Release result. The dated checkpoint is historical; use the actual current evidence, not the old status.
 
 Work on the first unpassed gate until its measurable acceptance criteria pass. Current critical sequence: successful game startup, full original EoR frame, graphical correctness, original menu, native input, Windows display integration, performance, Havok, audio, saves, runtime independence, final verified archive/playthrough. Resolve a dependency of the active gate if necessary, but do not introduce unrelated features, speculative optimizations, repeated extraction or research, or churn already verified systems. For each change, identify the exact defect and its reproduction, preserve previous passing behaviors, apply the smallest complete compatible fix, verify the focused regression and actual integration, then advance. A build, a commit or a synthetic test is not evidence of a visible game result by itself. Do not claim a gate passed until observed. Use existing donor research and forks to solve the current defect, not to repeatedly rewrite architecture. Do not change the manual-only Release policy or launch competing builds. If current evidence is unavailable while an authorized build runs, do not invent a cause or edit unrelated code merely to produce a commit. Keep the user's established goals and constraints across sessions; do not require them to repeat these instructions.
+
+## Owner clarification: retail packaging and runtime transition (2026-11-30)
+
+Do not prematurely remove `rexruntime.dll` or `rexgpu-xenos.dll` from a
+development or test ZIP. Modify their source implementations and the EXE
+call boundaries in place, preserving the ABI until verified Win32/native
+replacements are exercised. The owner's final goal remains independent
+Windows x64 execution, not a mandatory one-file EXE or an arbitrary ban
+on DLLs. Required native runtime libraries and runtime asset directories
+are explicitly permitted. Review provenance, redistribution rights and
+actual imports/dynamic loads; explicitly list every required addition in
+the packaging inventory. Never include development SDKs, build scripts,
+headers, probes or redundant compatibility implementations. Do not rename
+DLLs or statically link old console code merely to claim independence.
+Keep the current two transitional DLLs until replacements have passed
+the applicable functional tests. The existing EoR runtime bank directory
+is a valid required resource directory. The latest release inventory is
+a current allowlist, not a prohibition on adding legitimate native
+libraries or resource folders as the implementation evolves.

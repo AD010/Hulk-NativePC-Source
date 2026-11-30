@@ -157,6 +157,18 @@ def patch_sync_only_optional_features(sdk: Path) -> None:
         if updated != originals[path]:
             path.write_text(updated, encoding="utf-8", newline="\n")
 
+def patch_sync_only_shader_storage(sdk: Path) -> None:
+    """Leave legacy persistent shader storage out of exclusive EoR startup."""
+    path = sdk / "src/graphics/graphics_system.cpp"
+    source = path.read_text(encoding="utf-8")
+    before = "void GraphicsSystem::InitializeShaderStorage(const std::filesystem::path& cache_root,\n                                             uint32_t title_id, bool blocking) {\n  if (!REXCVAR_GET(store_shaders)) {"
+    after = "void GraphicsSystem::InitializeShaderStorage(const std::filesystem::path& cache_root,\n                                             uint32_t title_id, bool blocking) {\n  // A sole EoR presenter loads its verified offline shader bank itself.\n  // The command processor still owns guest synchronization and live shader\n  // observations, but it must not block launch on legacy shader storage.\n  if (command_processor_ && !command_processor_->host_rendering() &&\n      (rex::cvar::Query<bool>(\"hulk_eor_exclusive_vulkan\") ||\n       (rex::cvar::Query<bool>(\"hulk_eor_vulkan_replay\") &&\n        !rex::cvar::Query<bool>(\"native_x_renderer\")))) {\n    return;\n  }\n  if (!REXCVAR_GET(store_shaders)) {"
+    if source.count(after) == 1 and before not in source:
+        return
+    if source.count(before) != 1 or after in source:
+        raise ValueError("unexpected legacy shader storage initialization")
+    path.write_text(source.replace(before, after), encoding="utf-8", newline="\n")
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: patch_sdk_native_only.py PATH_TO_REXGLUE_SDK", file=sys.stderr)
@@ -170,6 +182,7 @@ def main() -> int:
         patch_headless_provider_guard(sdk)
         patch_native_gpu_lifetime(sdk)
         patch_sync_only_optional_features(sdk)
+        patch_sync_only_shader_storage(sdk)
         patch_presenter_ownership(sdk)
         patch_sdk(path)
     except (OSError, ValueError) as exc:

@@ -115,6 +115,18 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             write(files)
             self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
                              set(files))
+            # A reviewed native runtime DLL is permitted when explicitly
+            # listed and authenticated, never through a wildcard SDK copy.
+            native = 'hulk-native-service.dll'
+            optional_files = {**files, native: b'native'}
+            optional_manifest = {**manifest, 'files_sha256': {
+                **manifest['files_sha256'], native: digest(b'native')}}
+            optional_files['build_manifest.json'] = json.dumps(optional_manifest).encode()
+            with patch.object(private_pack, 'OPTIONAL', {native}):
+                write(optional_files)
+                self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
+                                 set(optional_files))
+            write(files)
             with self.assertRaises(ValueError):
                 private_pack.verify_final_release(path, 'c' * 40, source_tree)
             for altered in ({**files, 'sdk/tool.exe': b'tool'},

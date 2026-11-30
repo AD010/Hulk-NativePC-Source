@@ -13,7 +13,8 @@ import unittest
 import tempfile
 
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
-                                   patch_native_gpu_lifetime, patch_sync_only_optional_features)
+                                   patch_native_gpu_lifetime, patch_sync_only_optional_features,
+                                    patch_sync_only_shader_storage)
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
@@ -733,6 +734,27 @@ class NativeEorLinkCoverage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 patch_headless_provider_guard(sdk)
             self.assertEqual(path.read_text(encoding="utf-8"), "unexpected SDK")
+
+    def test_sync_only_shader_storage_preserves_legacy_rendering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            path = sdk / "src/graphics/graphics_system.cpp"
+            path.parent.mkdir(parents=True)
+            original = "void GraphicsSystem::InitializeShaderStorage(const std::filesystem::path& cache_root,\n                                             uint32_t title_id, bool blocking) {\n  if (!REXCVAR_GET(store_shaders)) {\n    return;\n  }\n  if (blocking) { /* original storage path */ }\n}\n"
+            path.write_text(original, encoding="utf-8")
+            patch_sync_only_shader_storage(sdk)
+            result = path.read_text(encoding="utf-8")
+            self.assertIn("command_processor_ && !command_processor_->host_rendering()", result)
+            self.assertIn('rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan")', result)
+            self.assertLess(result.index("!command_processor_->host_rendering()"),
+                            result.index("REXCVAR_GET(store_shaders)"))
+            self.assertIn("if (blocking) { /* original storage path */ }", result)
+            patch_sync_only_shader_storage(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), result)
+            path.write_text("unknown SDK", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                patch_sync_only_shader_storage(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), "unknown SDK")
 
     def test_sync_only_optional_vulkan_features(self):
         with tempfile.TemporaryDirectory() as directory:
