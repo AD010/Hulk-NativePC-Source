@@ -217,6 +217,12 @@ thread_local uint8_t g_source_shader_method_depth=0;
 thread_local uint32_t g_source_shader_rejected_nesting=0;
 // A nested shader or completed render item may change device bindings.
 thread_local UsaAppliedMaterial g_applied_item_material{};
+// Keep the actual last pass/descriptor setter arguments independently of
+// the optional virtual-method scope. AOT can call the inline font wrapper
+// outside that scope. Re-read all source records at the actual Draw.
+struct ObservedFontPass {uint8_t* base=nullptr;uint32_t context=0,state=0;};
+thread_local ObservedFontPass g_last_source_pass{};
+thread_local UsaAppliedMaterial g_last_source_material{};
 OriginalTextureOwnerCache g_original_texture_owners; // guarded by g_mutex
 // ReXGlue's guest base is NOT directly an original Xbox VA; use the same
 // guest high-memory padding convention as native_camera_direct.cpp, and
@@ -1777,14 +1783,9 @@ void ObserveOriginalEorVmState_r(
                 static_cast<bool>(requested && previous),page_name,page.object,page.definition,page.key);
 }
 
-void ObserveOriginalEorShaderPass(
-    uint32_t original_method_guest,const PPCContext& original_ctx,
-    uint8_t* original_guest_base) noexcept {
-  if(!CaptureEnabled() || original_method_guest!=0x825F84C0u ||
-     !original_guest_base || !g_source_shader_method_depth ||
-     g_source_shader_rejected_nesting)return;
-  g_applied_item_material={};
-  auto& scope=g_source_shader_method_stack[g_source_shader_method_depth-1u];
+static void ReadOriginalPassAtSource(
+    OriginalEorShaderMethodAtDraw& scope,uint32_t material_argument,
+    uint32_t state_index,uint8_t* original_guest_base) noexcept {
   // Every source 0x825F84C0 pass resets the existing stage evidence.
   // If a new pass fails to materialize, the previous pass CANNOT be
   // carried over to a Draw from a different material/state slot.
@@ -1806,9 +1807,9 @@ void ObserveOriginalEorShaderPass(
          scope.original_shader_vtable_guest) ||
      !scope.original_shader_instance_guest ||
      scope.original_shader_instance_guest>UINT32_MAX-48u ||
-     original_ctx.r4.u32==0u || original_ctx.r4.u32>512u ||
-     original_ctx.r3.u32==0u ||
-     original_ctx.r3.u32>UINT32_MAX-196u)
+     state_index==0u || state_index>512u ||
+     material_argument==0u ||
+     material_argument>UINT32_MAX-196u)
     return;
   const auto read32=[&](uint32_t guest)->std::optional<uint32_t> {
     if(!guest || guest>UINT32_MAX-4u)return std::nullopt;
@@ -1823,14 +1824,14 @@ void ObserveOriginalEorShaderPass(
   // USA EoR class methods e.g. 0x826432F0 load shader+48 as the
   // material context passed to 0x825F84C0. It is not XDK device.
   const auto material_ctx=read32(scope.original_shader_instance_guest+48u);
-  if(!material_ctx || *material_ctx!=original_ctx.r3.u32)return;
+  if(!material_ctx || *material_ctx!=material_argument)return;
   const auto records=read32(*material_ctx+112u);
   const auto vstable=read32(*material_ctx+124u);
   const auto pstable=read32(*material_ctx+136u);
   if(!records || !vstable || !pstable ||
      !*records || !*vstable || !*pstable)return;
   const uint64_t start=uint64_t(*records)+
-      uint64_t(original_ctx.r4.u32-1u)*92u;
+      uint64_t(state_index-1u)*92u;
   if(start>UINT32_MAX-91u)return;
   // The original material pass selector 0x825F84C0 reads byte
   // slot indexes at original 92-byte state record +84 (VS), +85 (PS),
@@ -1854,7 +1855,7 @@ void ObserveOriginalEorShaderPass(
   const auto bound_ps=read32(static_cast<uint32_t>(ps_entry));
   if(!bound_vs || !bound_ps || !*bound_vs || !*bound_ps)return;
   scope.original_pass_material_context_guest=*material_ctx;
-  scope.original_pass_state_one_based=original_ctx.r4.u32;
+  scope.original_pass_state_one_based=state_index;
   scope.original_pass_vertex_handle_entry_guest=static_cast<uint32_t>(vs_entry);
   scope.original_pass_pixel_handle_entry_guest=static_cast<uint32_t>(ps_entry);
   scope.original_pass_vs_xdk_guest_object=*bound_vs;
@@ -1904,16 +1905,29 @@ void ObserveOriginalEorShaderPass(
   // original texture object IDs are live.
 }
 
+void ObserveOriginalEorShaderPass(
+    uint32_t original_method_guest,const PPCContext& original_ctx,
+    uint8_t* original_guest_base) noexcept {
+  if(!CaptureEnabled() || original_method_guest!=0x825F84C0u ||
+     !original_guest_base)return;
+  g_last_source_pass={original_guest_base,original_ctx.r3.u32,original_ctx.r4.u32};
+  g_last_source_material={};
+  if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
+  g_applied_item_material={};
+  ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],
+      original_ctx.r3.u32,original_ctx.r4.u32,original_guest_base);
+}
+
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {
   if(!CaptureEnabled() || original_method_guest!=0x825F8A50u ||
-     !original_guest_base || !g_source_shader_method_depth ||
-     g_source_shader_rejected_nesting)
-    return;
+     !original_guest_base)return;
+  g_last_source_material=ReadUsaAppliedMaterial(original_ctx.r3.u32,original_ctx.r4.u32,
+                                               ReadGuest,original_guest_base);
+  if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
   auto& scope=g_source_shader_method_stack[g_source_shader_method_depth-1u];
-  g_applied_item_material=ReadUsaAppliedMaterial(original_ctx.r3.u32,original_ctx.r4.u32,
-                                                 ReadGuest,original_guest_base);
+  g_applied_item_material=g_last_source_material;
   if(scope.original_shader_method_guest!=0x8265B420u ||
      scope.original_shader_vtable_guest!=0x82066504u ||
      !scope.original_shader_method_vtable_verified)
@@ -2370,6 +2384,50 @@ static void ObserveBoundShaderIdentity(RawDraw& draw,uint32_t vertex,
 namespace {
 struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0;};
 thread_local OriginalFontEndEntry g_font_end_entry;
+bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint8_t* base) noexcept {
+  if(draw.original_engine_shader_method || !draw.observed_vs_matrices ||
+     draw.kind!=Kind::EndVertices || draw.function!=0x8288D8F8u ||
+     draw.lr!=0x82676344u)return false;
+  const auto& entry=g_font_end_entry;
+  const auto& live=*draw.observed_vs_matrices;
+  if(entry.base!=base || entry.lr!=0x8266A0B8u || !entry.owner ||
+     g_last_source_pass.base!=base || live.original_guest_device!=draw.gpr[0])return false;
+  const auto word=[&](uint32_t object,uint32_t offset)->std::optional<uint32_t>{
+    std::array<std::byte,4> bytes{};
+    if(!object || uint64_t(object)+offset+4u>(uint64_t{1}<<32) ||
+       !ReadGuest(base,object+offset,bytes.data(),bytes.size()))return {};
+    uint32_t value=0;
+    for(auto b:bytes)value=(value<<8)|std::to_integer<uint8_t>(b);
+    return value;
+  };
+  const auto decl_ref=word(entry.owner,12u);
+  const auto count=word(entry.owner,32u);
+  const auto dwords=word(draw.gpr[0],13456u);
+  if(!decl_ref || *decl_ref<=200u || !count || !*count || *count>65535u ||
+     *count%4u || !dwords || *dwords!=*count*6u ||
+     word(entry.owner,0u)!=draw.gpr[0] || word(entry.owner,28u)!=13u ||
+     word(entry.owner,36u)!=24u || !live.original_vertex_declaration_guest_object ||
+     word(*decl_ref,0u)!=live.original_vertex_declaration_guest_object)return false;
+  const uint32_t instance=*decl_ref-200u;
+  if(word(instance,0u)!=0x8206ED6Cu ||
+     !ProvenUsaEorShaderMethodVtablePair(0x8266A0C0u,0x8206ED6Cu))return false;
+  OriginalEorShaderMethodAtDraw owner{};
+  owner.original_shader_method_guest=0x8266A0C0u;
+  owner.original_shader_instance_guest=instance;
+  owner.original_shader_vtable_guest=0x8206ED6Cu;
+  owner.original_shader_method_vtable_verified=true;
+  owner.nesting_depth=1; // exact observed wrapper call, not an inferred virtual stack
+  ReadOriginalPassAtSource(owner,g_last_source_pass.context,g_last_source_pass.state,base);
+  if(!owner.original_pass_material_context_guest ||
+     !owner.original_pass_sampler_slots_verified || !(owner.original_pass_sampler_slot_mask&1u) ||
+     !live.original_vs_guest_object || !live.original_ps_guest_object ||
+     owner.original_pass_vs_xdk_guest_object!=live.original_vs_guest_object ||
+     owner.original_pass_ps_xdk_guest_object!=live.original_ps_guest_object)return false;
+  // The ordinary Draw validation will independently authenticate stage
+  // binding and the exact SPIR-V effect, and capture the actual bytes.
+  draw.original_engine_shader_method=owner;
+  return true;
+}
 }
 void DispatchOriginalFontEndWrapper(PPCContext& ctx,uint8_t* base,PPCFunc* original) {
   struct Restore {
@@ -2437,6 +2495,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       draw.observed_vs_matrices=CaptureUsaVsMatrices(
           ctx.r3.u32,ReadGuest,guest_base);
     if(draw.observed_vs_matrices) {
+      (void)RecoverOriginalFontWrapperScope(draw,guest_base);
       if(draw.original_engine_shader_method) {
         auto& owner=*draw.original_engine_shader_method;
         const auto& actual=*draw.observed_vs_matrices;
@@ -2508,6 +2567,12 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
   }
   if (draw.original_engine_shader_method && draw.observed_vs_matrices) {
     const auto& owner=*draw.original_engine_shader_method;
+    // Only this exact source-authenticated Font_Main owner may use the
+    // independently observed descriptor, and its live bytes are rechecked.
+    const auto& applied=(kind==Kind::EndVertices &&
+        owner.original_shader_method_guest==0x8266A0C0u &&
+        !g_applied_item_material.context && g_last_source_pass.base==guest_base)
+        ? g_last_source_material : g_applied_item_material;
     if (owner.original_decal_item_material_binding_verified &&
         ValidOriginalDecalItemMaterialBinding(draw)) {
       draw.original_pixel_texture_keys=ReadUsaMaterialPixelTextures(
@@ -2524,15 +2589,15 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           &draw.original_pixel_texture_owners);
     } else if (owner.original_pass_vs_ps_xdk_binding_verified &&
                owner.original_pass_sampler_slots_verified &&
-               g_applied_item_material.context &&
-               g_applied_item_material.context==
+               applied.context &&
+               applied.context==
                    owner.original_pass_material_context_guest &&
-               g_applied_item_material.descriptor &&
-               g_applied_item_material.selector &&
-               g_applied_item_material.parameters &&
-               g_applied_item_material==ReadUsaAppliedMaterial(
+               applied.descriptor &&
+               applied.selector &&
+               applied.parameters &&
+               applied==ReadUsaAppliedMaterial(
                    owner.original_pass_material_context_guest,
-                   g_applied_item_material.descriptor,ReadGuest,guest_base)) {
+                   applied.descriptor,ReadGuest,guest_base)) {
       // EFontShader and other non-Decal EoR classes can bind an original
       // material without the independent per-item descriptor ABI. The
       // setter is observed in THIS original shader-method TLS scope;
@@ -2541,7 +2606,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // archive hash. Never infer an atlas from a similar shader or logo.
       const auto current=ReadUsaMaterialPixelTextures(
           owner.original_pass_material_context_guest,
-          g_applied_item_material.selector,g_applied_item_material.parameters,
+          applied.selector,applied.parameters,
           draw.observed_vs_matrices->original_texture_guest_objects,
           ReadGuest,guest_base,&draw.original_pixel_texture_owners);
       for(uint32_t slot=0;slot<current.size();++slot) {
