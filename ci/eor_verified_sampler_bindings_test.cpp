@@ -53,4 +53,31 @@ int main() {
   bad=two;bad.original_pass_index=4;
   Reject([&]{ValidateOriginalEorSamplers(std::vector<VerifiedEorSampler>{s,bad});});
   ValidateOriginalEorSamplers(std::span<const VerifiedEorSampler>{});
+  auto vertex=s;vertex.stage=OriginalSamplerStage::Vertex;
+  // Stage namespaces are independent, even for identical names/registers.
+  ValidateOriginalEorSamplers(std::vector<VerifiedEorSampler>{s,vertex});
+  std::vector<VerifiedEorSampler> maximum;
+  for(uint32_t i=0;i<128u;++i){
+    auto entry=s;entry.original_fetch_register=i;
+    entry.exact_shader_variable_name="g_"+std::to_string(i);
+    maximum.push_back(entry);
+  }
+  ValidateOriginalEorSamplers(maximum);
+  maximum.push_back(s);Reject([&]{ValidateOriginalEorSamplers(maximum);});
+  maximum.pop_back();
+  struct Resident {VerifiedEorSampler identity;};
+  std::vector<Resident> resident{{two},{s}};
+  const std::vector<VerifiedEorSampler> expected{s,two};
+  const auto match=[&](const std::vector<VerifiedEorSampler>& a,
+      const std::vector<Resident>& b) {
+    return ExactOriginalSamplerBijection(std::span<const VerifiedEorSampler>(a),
+        std::span<const Resident>(b),[](const Resident& value)->const VerifiedEorSampler& {return value.identity;});
+  };
+  assert(match(expected,resident));
+  resident[0].identity=s;assert(!match(expected,resident));
+  resident[0].identity=two;resident[0].identity.original_runtime_material=true;
+  assert(!match(expected,resident));
+  resident.clear();for(auto i=maximum.rbegin();i!=maximum.rend();++i)resident.push_back({*i});
+  assert(match(maximum,resident));
+  resident[0].identity.original_resolved_guest_object=7u;assert(!match(maximum,resident));
 }

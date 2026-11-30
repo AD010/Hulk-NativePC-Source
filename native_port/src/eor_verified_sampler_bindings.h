@@ -2,6 +2,8 @@
 // Proven original Xbox 360 EoR material -> Xenos sampler -> shader variable
 // contract. It does not discover resource slots or invent a shader ABI.
 #include <cstdint>
+#include <bitset>
+#include <cstddef>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,7 +27,28 @@ struct VerifiedEorSampler {
   // TEXTURES.ARC resource hash. Exactly one of these two identities is set.
   uint32_t original_resolved_guest_object=0;
   bool original_runtime_material=false;
+  bool operator==(const VerifiedEorSampler&) const = default;
 };
+inline constexpr size_t kMaxOriginalEorSamplers=128;
+// Exact one-to-one correspondence. Compare every identity field without
+// allocating a tree node per sampler in either preflight or live Draw.
+template<class Resident,class Identity>
+bool ExactOriginalSamplerBijection(std::span<const VerifiedEorSampler> expected,
+    std::span<const Resident> resident,Identity identity) {
+  if(expected.size()!=resident.size() || expected.size()>kMaxOriginalEorSamplers)return false;
+  std::bitset<kMaxOriginalEorSamplers> matched;
+  for(const auto& slot:expected) {
+    size_t unique=resident.size();
+    for(size_t i=0;i<resident.size();++i)
+      if(slot==identity(resident[i])) {
+        if(unique!=resident.size())return false;
+        unique=i;
+      }
+    if(unique==resident.size() || matched[unique])return false;
+    matched.set(unique);
+  }
+  return matched.count()==resident.size();
+}
 inline bool IsOriginalScalarVertexTexture(const VerifiedEorSampler& slot) noexcept {
   constexpr std::string_view names[]={"HulkTexture2D_s0","HulkTexture2D_s1",
                                       "HulkTexture2D_s2","HulkTexture2D_s3"};

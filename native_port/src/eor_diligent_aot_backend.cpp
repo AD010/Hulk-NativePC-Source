@@ -96,39 +96,12 @@ bool Same(native::Rect a,native::Rect b) {
   return a.left==b.left && a.top==b.top &&
          a.width==b.width && a.height==b.height;
 }
-bool Same(const VerifiedEorSampler& a,const VerifiedEorSampler& b) {
-  return a.original_runtime_material==b.original_runtime_material && a.original_model_hash==b.original_model_hash &&
-         a.original_surface_ordinal==b.original_surface_ordinal &&
-         a.original_effect_hash==b.original_effect_hash &&
-         a.original_pass_index==b.original_pass_index &&
-         a.original_texture_hash==b.original_texture_hash &&
-         a.original_resolved_guest_object==b.original_resolved_guest_object &&
-         a.original_fetch_register==b.original_fetch_register &&
-         a.stage==b.stage &&
-         a.exact_shader_variable_name==b.exact_shader_variable_name &&
-         a.original_material_ownership_verified==b.original_material_ownership_verified &&
-         a.original_shader_fetch_slot_verified==b.original_shader_fetch_slot_verified &&
-         a.original_texture_format_and_mips_verified==b.original_texture_format_and_mips_verified;
-}
-// The entire original shader image/SRV set must be a one-to-one mapping.
-// Perform this exact check in BOTH frame preflight and live Draw binding;
-// duplicate samplers must fail before the first native Vulkan clear/Draw.
+// Exact material/SRV mapping, shared by frame preflight and live Draw.
 bool HasExactSourceSamplerBijection(
     std::span<const VerifiedEorSampler> expected,
     std::span<const OriginalDiligentSampler> resident) {
-  if(expected.size()!=resident.size())return false;
-  std::set<size_t> matched;
-  for(const auto& slot:expected) {
-    size_t unique=resident.size();
-    for(size_t i=0;i<resident.size();++i)
-      if(Same(slot,resident[i].identity)) {
-        if(unique!=resident.size())return false;
-        unique=i;
-      }
-    if(unique==resident.size() || !matched.insert(unique).second)
-      return false;
-  }
-  return matched.size()==resident.size();
+  return ExactOriginalSamplerBijection(expected,resident,
+      [](const OriginalDiligentSampler& value)->const VerifiedEorSampler& {return value.identity;});
 }
 // Validate actual byte-addressed host vertex allocation before accepting
 // source-mapped shader attributes. Diligent AUTO_OFFSET and AUTO_STRIDE must
@@ -1562,7 +1535,6 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
   std::map<State::DrawKey,State::PackedConstants> prepared_constants;
   std::set<MaterialKey> needed_materials;
   std::map<PipelineVariantKey,VerifiedOriginalGraphicsPass> needed_variants;
-  std::set<std::pair<uint64_t,uint32_t>> captured_calls;
   uint64_t captured_frame=0;
   uint32_t next_original_ordinal=0;
   bool saw_captured_draw=false;
@@ -1575,8 +1547,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       // Guest Draws must reach native preflight in the complete captured
       // original order; skipping/reordering one may corrupt resolves/HUD.
       if(saw_anonymous_draw || d.source_ordinal!=next_original_ordinal ||
-         (captured_frame && d.source_frame!=captured_frame) ||
-         !captured_calls.emplace(d.source_frame,d.source_ordinal).second)
+         (captured_frame && d.source_frame!=captured_frame))
         return false;
       if(next_original_ordinal==UINT32_MAX)return false;
       ++next_original_ordinal;

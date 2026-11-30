@@ -1,15 +1,17 @@
 #include "eor_verified_sampler_bindings.h"
 #include <cstddef>
-#include <set>
+#include <array>
+#include <bitset>
 #include <stdexcept>
-#include <string>
-#include <tuple>
 namespace hulk::eor::gpu {
 void ValidateOriginalEorSamplers(std::span<const VerifiedEorSampler> slots) {
-  if(slots.size()>128)
+  if(slots.size()>kMaxOriginalEorSamplers)
     throw std::invalid_argument("Excess original EoR shader samplers");
-  std::set<std::pair<int,std::string>> used_names;
-  std::set<std::pair<int,uint32_t>> used_fetches;
+  // The original sampler census is bounded; keep validation on the stack
+  // rather than copying strings into two allocating trees for each Draw.
+  std::array<std::bitset<128>,2> used_fetches{};
+  std::array<std::array<std::string_view,kMaxOriginalEorSamplers>,2> used_names{};
+  std::array<size_t,2> name_counts{};
   uint32_t model=0,surface=UINT32_MAX,effect=0,pass=UINT32_MAX;
   bool runtime=false;
   for(const auto& slot:slots) {
@@ -45,10 +47,14 @@ void ValidateOriginalEorSamplers(std::span<const VerifiedEorSampler> slots) {
               pass!=slot.original_pass_index) {
       throw std::invalid_argument("Mixed original EoR Draw sampler ownership");
     }
-    const int stage=static_cast<int>(slot.stage);
-    if(!used_names.emplace(stage,slot.exact_shader_variable_name).second ||
-       !used_fetches.emplace(stage,slot.original_fetch_register).second)
+    const size_t stage=slot.stage==OriginalSamplerStage::Vertex?0u:1u;
+    if(used_fetches[stage][slot.original_fetch_register])
       throw std::invalid_argument("Ambiguous original EoR fetch/host shader sampler slot");
+    for(size_t i=0;i<name_counts[stage];++i)
+      if(used_names[stage][i]==slot.exact_shader_variable_name)
+        throw std::invalid_argument("Ambiguous original EoR fetch/host shader sampler slot");
+    used_fetches[stage].set(slot.original_fetch_register);
+    used_names[stage][name_counts[stage]++]=slot.exact_shader_variable_name;
   }
 }
 } // namespace hulk::eor::gpu
