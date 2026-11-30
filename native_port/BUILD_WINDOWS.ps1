@@ -243,7 +243,7 @@ try {
   # FPS control must be a real registered SDK cvar/limiter, not just
   # decorative F10 buttons. Validate the source patch before game codegen.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_fps_probe.py')) $Source
-  # Instrument real guest VdSwap frequency to locate the source of 30 FPS.
+  # Apply the real user-selectable frame cap; remove the retired VdSwap probe.
   $FpsPatch = Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_fps_probe.py'
   Invoke-Checked 'python' @($FpsPatch, $Sdk) $Source
   # The SDK carries a couple of symlinks which Git on Windows may check out as text files.

@@ -18,7 +18,7 @@ RETIRED_KEYS = {"render_target_path_vulkan", "resolution_scale",
                 "present_effect", "anisotropic_override"}
 RETIRED_PREFIXES = ("native_x_renderer", "bind_native_x_renderer_", "hulk_native_x_")
 DEVELOPER_ONLY_KEYS = {"hulk_mouse_diagnostics", "hulk_guest_thread_probe",
-                       "hulk_world_stream_trace"}
+                       "hulk_world_stream_trace", "hulk_frame_probe"}
 
 
 def verify_native_config(raw: bytes):
@@ -33,7 +33,7 @@ def verify_native_config(raw: bytes):
     for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_original_havok_catchup", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
         if config.get(key) is not True:
             raise ValueError(f"Required NativePC release setting disabled or missing: {key}")
-    for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive", "hulk_frame_probe"):
+    for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive"):
         if config.get(key) is not False:
             raise ValueError(f"Required disabled release setting enabled or missing: {key}")
     for key in ("hulk_bind_forward", "hulk_bind_backward", "hulk_bind_left", "hulk_bind_right", "hulk_bind_confirm", "hulk_bind_primary", "hulk_bind_lb", "hulk_bind_rb", "hulk_bind_lt", "hulk_bind_rt", "hulk_bind_start", "hulk_bind_select", "hulk_bind_rstick_click", "hulk_bind_walk", "hulk_bind_menu_up", "hulk_bind_menu_down", "hulk_bind_menu_left", "hulk_bind_menu_right", "hulk_bind_back", "hulk_bind_secondary", "hulk_bind_alt_back"):
@@ -45,6 +45,42 @@ def verify_native_config(raw: bytes):
         raise ValueError("Release must default to physical desktop resolution")
     if config.get("hulk_world_anisotropy") not in (-1, 1, 2, 4, 8, 16):
         raise ValueError("Native world sampler preference invalid")
+
+
+# Detect implementation-specific strings, not old key names intentionally
+# retained by the executable's config migration. These checks supplement
+# the source/link guards; they are not a full disassembly audit.
+RETAIL_FORBIDDEN_MARKERS = {
+    "incredible_hulk.exe": (
+        "Win32 RawInput: messages=", "hulk_native_x_verify_only",
+    ),
+    "rexruntime.dll": (
+        "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe",
+        "[HULK/CPU-XTHREAD]", "[HULK/CPU-AFFINITY]", "[HULK/STREAM]",
+        "[HULK/FPS] VdSwap rate=",
+    ),
+    "rexgpu-xenos.dll": (
+        "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe",
+        "[HULK/FPS] VdSwap rate=",
+    ),
+}
+
+
+def verify_retail_binary_markers(archive, name):
+    markers = [(label, label.encode(encoding))
+               for label in RETAIL_FORBIDDEN_MARKERS.get(name, ())
+               for encoding in ("ascii", "utf-16-le")]
+    if not markers:
+        return
+    overlap = max(len(value) for _, value in markers) - 1
+    tail = b""
+    with archive.open(name) as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            data = tail + block
+            for label, value in markers:
+                if value in data:
+                    raise ValueError(f"Retired developer implementation in {name}: {label}")
+            tail = data[-overlap:]
 
 
 def verify(path: Path):
@@ -64,6 +100,8 @@ def verify(path: Path):
         if z.getinfo("incredible_hulk.toml").file_size > 2 * 1024 * 1024:
             raise ValueError("Release configuration exceeds size bound")
         verify_native_config(z.read("incredible_hulk.toml"))
+        for name in names:
+            verify_retail_binary_markers(z, name)
     return names
 
 

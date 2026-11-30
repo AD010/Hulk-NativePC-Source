@@ -154,7 +154,8 @@ bool IsRetiredDisplayAssignment(std::string_view line) {
       key=="present_letterbox" || key=="present_effect" ||
       key=="anisotropic_override" ||
       key=="hulk_mouse_diagnostics" ||
-      key=="hulk_guest_thread_probe" || key=="hulk_world_stream_trace";
+      key=="hulk_guest_thread_probe" || key=="hulk_world_stream_trace" ||
+      key=="hulk_frame_probe";
 }
 using Setting = std::pair<std::string_view, std::string_view>;
 std::mutex g_live_path_mutex;

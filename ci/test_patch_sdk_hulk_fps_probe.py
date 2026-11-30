@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
     source.write_text(text, encoding="utf-8")
     module.patch_sdk(root)
     content = source.read_text()
-    assert 'REXCVAR_DEFINE_BOOL(hulk_frame_probe' in content
+    assert 'hulk_frame_probe' not in content
     assert 'REXCVAR_DEFINE_INT32(hulk_guest_swap_fps_cap' not in content
     assert 'rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")' in content
     assert 'gpu_guest_fps_limit' not in content
@@ -32,12 +32,19 @@ with tempfile.TemporaryDirectory() as temp:
     assert 'next_submit += interval;' in content
     assert 'if (next_submit <= submitted) next_submit = submitted + interval;' in content
     assert 'next_submit = Clock::now() + interval;' not in content
-    assert content.index('lock(probe_mutex);') < content.index('const auto now = Clock::now();',content.index('lock(probe_mutex);'))
+    assert 'probe_mutex' not in content
     assert '#include <thread>' in content
-    assert 'REXKRNL_INFO("[HULK/FPS] VdSwap rate=' in content
-    assert content.count("HULK_FRAME_PROBE_V1") >= 1
+    assert '[HULK/FPS] VdSwap rate=' not in content
+    assert "HULK_FRAME_PROBE_V1" not in content
     module.patch_sdk(root)
     assert content == source.read_text()
+    # Cached SDK containing the previous diagnostic version must become
+    # byte-identical to the clean retail build while preserving pacing.
+    old = content.replace(module.CVAR_ANCHOR, module.CVAR + module.CVAR_ANCHOR)
+    old = old.replace(module.FPS_PACER, module.FPS_PACER + module.PRELUDE)
+    source.write_text(old, encoding="utf-8")
+    module.patch_sdk(root)
+    assert source.read_text() == content
     # Fail closed on partially applied or duplicate injected code, preserving
     # the original bytes for forensic inspection.
     for damaged in (
@@ -45,6 +52,8 @@ with tempfile.TemporaryDirectory() as temp:
         content.replace('rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")',
                         'rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap_missing")'),
         content + '\n' + "std::this_thread::sleep_until(next_submit)" + '\n',
+        old.replace(module.PRELUDE, ""),
+        old.replace(module.CVAR, ""),
     ):
         source.write_text(damaged, encoding="utf-8")
         try:
@@ -61,4 +70,4 @@ with tempfile.TemporaryDirectory() as temp:
         assert "HULK_FRAME_PROBE_V1" not in source.read_text()
     else:
         raise AssertionError("Unknown SDK version was not rejected")
-print("Hulk VdSwap probe patch tests passed")
+print("Hulk retail VdSwap pacing and old probe removal tests passed")

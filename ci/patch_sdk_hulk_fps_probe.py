@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Install read-only VdSwap frame-frequency probe into our private ReXGlue SDK build.
+"""Install only the functional VdSwap frame cap into the retail SDK.
 
-This does not rewrite guest time, add a limiter, or change rendering.
-It counts actual XDK VdSwap calls per second. Supports the SDK 'recomp'
-source version, refusing unsupported source layouts to avoid bad patches.
+Keep the reviewed pacing algorithm byte-for-byte. Migrate the old exact
+probe+limiter patch in cached SDK sources without retaining diagnostic code.
+Reject partial, duplicated or unknown prior transformations.
 """
 from __future__ import annotations
 
@@ -75,32 +75,35 @@ PRELUDE = '''  // HULK_FRAME_PROBE_V1: wall-clock XDK swap count. The VdSwap exp
 def patch_sdk(root: pathlib.Path) -> None:
     path = root / "src/kernel/xboxkrnl/xboxkrnl_video.cpp"
     original = path.read_text(encoding="utf-8-sig")
-    if PATCH_MARKER in original:
-        # A partially applied patch must not silently pass source preflight.
-        required = (
-            "REXCVAR_DEFINE_BOOL(hulk_frame_probe",
-            'rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")',
-            'std::clamp(rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap"), 0, 240)',
-            "std::this_thread::sleep_until(next_submit)",
-            'REXKRNL_INFO("[HULK/FPS] VdSwap rate=',
-        )
-        if any(original.count(token) != 1 for token in required):
-            raise ValueError("Partial or duplicated Hulk VdSwap probe patch")
-        print("Hulk guest VdSwap probe already installed and verified")
-        return
-    if original.count(INCLUDE_ANCHOR) != 1:
-        raise ValueError("Unexpected SDK includes; no patch performed")
-    updated = original.replace(INCLUDE_ANCHOR,
-        '#include <chrono>\n#include <mutex>\n#include <thread>\n' + INCLUDE_ANCHOR, 1)
-    if updated.count(CVAR_ANCHOR) != 1:
-        raise ValueError("Expected one VdSwap exported function")
-    updated = updated.replace(CVAR_ANCHOR, CVAR + CVAR_ANCHOR, 1)
     marker = "  // All of these parameters are REQUIRED.\n"
-    if updated.count(marker) != 1:
-        raise ValueError("Unexpected VdSwap body; no patch performed")
-    updated = updated.replace(marker, FPS_PACER + PRELUDE + marker, 1)
-    path.write_text(updated, encoding="utf-8", newline="\n")
-    print("Installed Hulk VdSwap probe with single app-owned guest FPS cap")
+    pacing_tokens = (
+        'rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")',
+        "std::this_thread::sleep_until(next_submit)",
+    )
+    if PATCH_MARKER in original or FPS_PACER in original or any(
+            token in original for token in pacing_tokens):
+        if original.count(FPS_PACER) != 1 or any(
+                original.count(token) != 1 for token in pacing_tokens):
+            raise ValueError("Partial or duplicated Hulk VdSwap pacing patch")
+        if PATCH_MARKER in original:
+            if original.count(CVAR) != 1 or original.count(PRELUDE) != 1:
+                raise ValueError("Partial or duplicated Hulk VdSwap diagnostic patch")
+            updated = original.replace(CVAR, "").replace(PRELUDE, "")
+        else:
+            updated = original
+        if (PATCH_MARKER in updated or "hulk_frame_probe" in updated
+                or '[HULK/FPS] VdSwap rate=' in updated):
+            raise ValueError("Retired VdSwap diagnostics remain")
+    else:
+        if any(original.count(anchor) != 1 for anchor in (
+                INCLUDE_ANCHOR, CVAR_ANCHOR, marker)):
+            raise ValueError("Unexpected SDK VdSwap source; no patch performed")
+        updated = original.replace(INCLUDE_ANCHOR,
+            '#include <chrono>\n#include <mutex>\n#include <thread>\n' + INCLUDE_ANCHOR, 1)
+        updated = updated.replace(marker, FPS_PACER + marker, 1)
+    if updated != original:
+        path.write_text(updated, encoding="utf-8", newline="\n")
+    print("Hulk VdSwap: functional frame cap only; diagnostic probe excluded")
 
 def main() -> int:
     if len(sys.argv) != 2:
