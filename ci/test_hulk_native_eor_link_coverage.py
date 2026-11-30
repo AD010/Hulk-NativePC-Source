@@ -14,7 +14,7 @@ import tempfile
 
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
                                    patch_native_gpu_lifetime, patch_sync_only_optional_features,
-                                    patch_sync_only_shader_storage)
+                                    patch_sync_only_shader_storage, patch_provider_free_eor_sync)
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
@@ -734,6 +734,33 @@ class NativeEorLinkCoverage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 patch_headless_provider_guard(sdk)
             self.assertEqual(path.read_text(encoding="utf-8"), "unexpected SDK")
+
+    def test_provider_free_eor_keeps_existing_guest_command_processor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            gs = sdk / "src/graphics/graphics_system.cpp"
+            vk = sdk / "src/graphics/vulkan/graphics_system.cpp"
+            gs.parent.mkdir(parents=True)
+            vk.parent.mkdir(parents=True)
+            gs_source = "  // Headless path: no one set up presentation, so build a no-presentation\n  // provider just for the command processor.\n  if (!provider_) {\n    CreateProvider(false);\n    provider_supports_presentation_ = false;\n  }\n  // VulkanCommandProcessor dereferences provider() in its constructor.\n  // A software or hardware adapter missing the legacy backend's required\n  // features must return a setup error, not an access violation.\n  if (!provider_) {\n    return X_STATUS_UNSUCCESSFUL;\n  }\nbool GraphicsSystem::SetHostRendering(bool enabled) {\n  if (!command_processor_) {\n    return false;\n  }\n}\n"
+            vk_source = "#include <rex/graphics/vulkan/command_processor.h>\nstd::unique_ptr<CommandProcessor> VulkanGraphicsSystem::CreateCommandProcessor() {\n  return std::make_unique<VulkanCommandProcessor>(this, kernel_state_);\n}\n"
+            gs.write_text(gs_source, encoding="utf-8")
+            vk.write_text(vk_source, encoding="utf-8")
+            patch_provider_free_eor_sync(sdk)
+            first = gs.read_text(), vk.read_text()
+            self.assertIn('name() == "Vulkan" && !provider_', first[0])
+            self.assertIn("if (enabled && !provider_)", first[0])
+            self.assertIn("class HulkSyncCommandProcessor final : public CommandProcessor", first[1])
+            self.assertIn("CommandProcessor::SetupContext()", first[1])
+            self.assertIn("std::make_unique<VulkanCommandProcessor>(this, kernel_state_)", first[1])
+            self.assertIn("std::make_unique<Shader>(type, hash, code, count)", first[1])
+            patch_provider_free_eor_sync(sdk)
+            self.assertEqual(first, (gs.read_text(), vk.read_text()))
+            gs.write_text(gs_source, encoding="utf-8")
+            vk.write_text("unexpected SDK", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                patch_provider_free_eor_sync(sdk)
+            self.assertEqual(gs.read_text(), gs_source)
 
     def test_sync_only_shader_storage_preserves_legacy_rendering(self):
         with tempfile.TemporaryDirectory() as directory:

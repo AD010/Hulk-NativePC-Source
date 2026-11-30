@@ -169,6 +169,31 @@ def patch_sync_only_shader_storage(sdk: Path) -> None:
         raise ValueError("unexpected legacy shader storage initialization")
     path.write_text(source.replace(before, after), encoding="utf-8", newline="\n")
 
+def patch_provider_free_eor_sync(sdk: Path) -> None:
+    """Use the existing CPU guest command processor without a second GPU."""
+    changes = (
+        ("src/graphics/graphics_system.cpp", "  // Headless path: no one set up presentation, so build a no-presentation\n  // provider just for the command processor.\n  if (!provider_) {\n    CreateProvider(false);\n    provider_supports_presentation_ = false;\n  }\n  // VulkanCommandProcessor dereferences provider() in its constructor.\n  // A software or hardware adapter missing the legacy backend's required\n  // features must return a setup error, not an access violation.\n  if (!provider_) {", "  // Only the Vulkan plugin has a provider-free command processor.\n  // The game's independent EoR host is the sole GPU renderer.\n  const bool hulk_provider_free = name() == \"Vulkan\" && !provider_ &&\n      (rex::cvar::Query<bool>(\"hulk_eor_exclusive_vulkan\") ||\n       (rex::cvar::Query<bool>(\"hulk_eor_vulkan_replay\") &&\n        !rex::cvar::Query<bool>(\"native_x_renderer\")));\n  if (!provider_ && !hulk_provider_free) {\n    CreateProvider(false);\n    provider_supports_presentation_ = false;\n  }\n  if (!provider_ && !hulk_provider_free) {"),
+        ("src/graphics/graphics_system.cpp", "bool GraphicsSystem::SetHostRendering(bool enabled) {\n  if (!command_processor_) {", "bool GraphicsSystem::SetHostRendering(bool enabled) {\n  // A provider-free backend cannot be switched into SDK rasterization.\n  if (enabled && !provider_) {\n    return false;\n  }\n  if (!command_processor_) {"),
+        ("src/graphics/vulkan/graphics_system.cpp", "#include <rex/graphics/vulkan/command_processor.h>", "#include <algorithm>\n#include <bit>\n#include <map>\n#include <rex/hash.h>\n#include <rex/math.h>\n#include <rex/logging.h>\n#include <rex/graphics/pipeline/shader/shader.h>\n#include <rex/graphics/vulkan/command_processor.h>"),
+        ("src/graphics/vulkan/graphics_system.cpp", "std::unique_ptr<CommandProcessor> VulkanGraphicsSystem::CreateCommandProcessor() {\n  return std::make_unique<VulkanCommandProcessor>(this, kernel_state_);\n}", "namespace {\n// This processor uses the SDK's existing ring, register, interrupt, gamma\n// and fence implementation. It owns no VkDevice, EDRAM, pipeline cache or\n// swapchain. Real draws are owned by the separate EoR XDK/Vulkan path.\nclass HulkSyncCommandProcessor final : public CommandProcessor {\n public:\n  HulkSyncCommandProcessor(GraphicsSystem* graphics, system::KernelState* kernel)\n      : CommandProcessor(graphics, kernel) {\n    SetHostRendering(false);\n  }\n  void IssueSwap(uint32_t, uint32_t, uint32_t) override {\n    // Base packet handler still advances the guest swap count and observer.\n  }\n protected:\n  bool SetupContext() override { return CommandProcessor::SetupContext(); }\n  void ShutdownContext() override { CommandProcessor::ShutdownContext(); }\n  bool IssueDraw(xenos::PrimitiveType, uint32_t, IndexBufferInfo*, bool) override {\n    return false; // No false claim of rasterization in the sync processor.\n  }\n  bool IssueCopy() override { return false; }\n  Shader* LoadShader(xenos::ShaderType type, uint32_t, const uint32_t* code,\n                     uint32_t count) override {\n    if (!code || !count ||\n        (type != xenos::ShaderType::kVertex && type != xenos::ShaderType::kPixel))\n      return nullptr;\n    // Retain exact live shader identity for base draw observers, without\n    // instantiating VulkanShader or running a legacy shader translator.\n    const auto hash = XXH3_64bits(code, size_t(count) * sizeof(uint32_t));\n    const auto key = std::make_pair(type, hash);\n    auto range = shaders_.equal_range(key);\n    for (auto it = range.first; it != range.second; ++it) {\n      const auto& data = it->second->ucode_data();\n      if (data.size() == count &&\n          std::equal(data.begin(), data.end(), code, [](uint32_t decoded, uint32_t raw) {\n            if constexpr (std::endian::native == std::endian::little)\n              return decoded == rex::byte_swap(raw);\n            return decoded == raw;\n          }))\n        return it->second.get();\n    }\n    auto shader = std::make_unique<Shader>(type, hash, code, count);\n    auto* result = shader.get();\n    shaders_.emplace(key, std::move(shader));\n    return result;\n  }\n private:\n  // Objects remain alive as long as base active/pending shader references\n  // may use them, matching the existing command processor lifetime.\n  std::multimap<std::pair<xenos::ShaderType, uint64_t>, std::unique_ptr<Shader>> shaders_;\n};\n} // namespace\n\nstd::unique_ptr<CommandProcessor> VulkanGraphicsSystem::CreateCommandProcessor() {\n  if (!provider()) {\n    REXGPU_INFO(\"Hulk EoR: provider-free guest synchronization processor\");\n    return std::make_unique<HulkSyncCommandProcessor>(this, kernel_state_);\n  }\n  return std::make_unique<VulkanCommandProcessor>(this, kernel_state_);\n}"),
+    )
+    originals = {}
+    pending = {}
+    for name, before, after in changes:
+        path = sdk / name
+        if path not in originals:
+            originals[path] = path.read_text(encoding="utf-8")
+            pending[path] = originals[path]
+        current = pending[path]
+        if current.count(after) == 1:
+            continue
+        if current.count(before) != 1 or after in current:
+            raise ValueError(f"unexpected provider-free sync anchor in {name}")
+        pending[path] = current.replace(before, after)
+    for path, updated in pending.items():
+        if updated != originals[path]:
+            path.write_text(updated, encoding="utf-8", newline="\n")
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: patch_sdk_native_only.py PATH_TO_REXGLUE_SDK", file=sys.stderr)
@@ -183,6 +208,7 @@ def main() -> int:
         patch_native_gpu_lifetime(sdk)
         patch_sync_only_optional_features(sdk)
         patch_sync_only_shader_storage(sdk)
+        patch_provider_free_eor_sync(sdk)
         patch_presenter_ownership(sdk)
         patch_sdk(path)
     except (OSError, ValueError) as exc:
