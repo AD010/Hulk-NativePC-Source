@@ -120,6 +120,7 @@ void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,
 #endif
 void NativeInputSetMenuPointerActive(bool active);
 std::string GameWindowNextResolution(std::string_view current,bool forward);
+bool GameWindowQueueResolution(std::string_view value);
 void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept;
 void RestoreOriginalCameraMenuOptions(uint8_t* base) noexcept;
 }
@@ -978,8 +979,13 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
             return rex::cvar::GetFlagByName(std::string(key));
           },
           [](std::string_view key,std::string_view value){
-            return options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
+            const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
               return rex::cvar::SetFlagByName(std::string(k),std::string(v));});
+            // Persist first; queued window work is NOT live-applied until
+            // the UI thread verifies its actual client dimensions.
+            if(result.persisted && key=="window_size")
+              (void)hulk::GameWindowQueueResolution(value);
+            return result;
           },[] {return hulk::GameWindowRequestClose();},
           [](std::string_view current,bool forward) {
             return hulk::GameWindowNextResolution(current,forward);

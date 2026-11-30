@@ -61,7 +61,74 @@ std::atomic<bool> g_restore_after_menu{false};
 
 POINT g_last_mouse{-100000, -100000};
 
+UINT NativeResizeMessage() noexcept {
+  static const UINT message=RegisterWindowMessageW(L"Hulk.NativePC.PhysicalResize.v1");
+  return message;
+}
+// Only a regular windowed client can be resized in place. Borderless and
+// exclusive fullscreen retain their separate SDL display-mode ownership.
+bool CanResizeWindowed(HWND hwnd) noexcept {
+  if(!hwnd || !IsWindow(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd))return false;
+  const auto style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
+  return (style&WS_CAPTION)==WS_CAPTION && !(style&WS_CHILD);
+}
+bool ApplyWindowedPhysicalSize(HWND hwnd,display::HostSize requested) {
+  if(!CanResizeWindowed(hwnd) || !requested.width || !requested.height ||
+     !display::IsHostSizeSetting(requested.width,requested.height))return false;
+  struct PhysicalResizePixels {
+    DPI_AWARENESS_CONTEXT previous=SetThreadDpiAwarenessContext(
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ~PhysicalResizePixels() noexcept {
+      if(previous)SetThreadDpiAwarenessContext(previous);
+    }
+  } physical;
+  if(!physical.previous)return false;
+  RECT old{},client{};
+  if(!GetWindowRect(hwnd,&old) || !GetClientRect(hwnd,&client))return false;
+  RECT bounds{0,0,LONG(requested.width),LONG(requested.height)};
+  const auto dpi=GetDpiForWindow(hwnd);
+  if(!dpi || !AdjustWindowRectExForDpi(&bounds,
+      static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,
+      static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi))return false;
+  const auto old_w=rex::cvar::Query<int32_t>("window_width");
+  const auto old_h=rex::cvar::Query<int32_t>("window_height");
+  // Keep the last presented pointer geometry invalid during WM_SIZE.
+  g_presented_native_extent.store(0,std::memory_order_release);
+  if(!SetWindowPos(hwnd,nullptr,0,0,bounds.right-bounds.left,bounds.bottom-bounds.top,
+                   SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))return false;
+  const bool exact=GetClientRect(hwnd,&client) &&
+      client.right-client.left==LONG(requested.width) &&
+      client.bottom-client.top==LONG(requested.height);
+  if(exact &&
+     rex::cvar::SetFlagByName("window_width",std::to_string(requested.width)) &&
+     rex::cvar::SetFlagByName("window_height",std::to_string(requested.height))) {
+    REXLOG_INFO("[HULK/DISPLAY] live window client {}x{}; Vulkan resize follows",requested.width,requested.height);
+    return true;
+  }
+  // A constrained or rejected native resize must not report a fake
+  // applied mode. Restore the previous physical client and runtime flags.
+  (void)rex::cvar::SetFlagByName("window_width",std::to_string(old_w));
+  (void)rex::cvar::SetFlagByName("window_height",std::to_string(old_h));
+  (void)SetWindowPos(hwnd,nullptr,old.left,old.top,old.right-old.left,old.bottom-old.top,
+                     SWP_NOZORDER|SWP_NOACTIVATE);
+  return false;
+}
+
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if(const auto resize=NativeResizeMessage();resize && msg==resize) {
+    // Registered private message carries only bounded values; no pointers
+    // or references to a destroyed guest menu are queued.
+    if(hwnd==g_window.load(std::memory_order_acquire) &&
+       wp<=8192u && lp>0 && lp<=8192) {
+      try {
+        if(!ApplyWindowedPhysicalSize(hwnd,{uint32_t(wp),uint32_t(lp)}))
+          REXLOG_WARN("[HULK/DISPLAY] live window resize unavailable; saved mode requires restart");
+      } catch (...) {
+        REXLOG_WARN("[HULK/DISPLAY] live window resize failed");
+      }
+    }
+    return 0;
+  }
   // Rearm on physical release even if no game poll occurs between clicks.
   if(msg==WM_LBUTTONUP)NativeInputMouseButtonReleased(input::MouseLeft);
   if(msg==WM_RBUTTONUP)NativeInputMouseButtonReleased(input::MouseRight);
@@ -240,6 +307,16 @@ void Attach() {
 
 }  // namespace
 
+bool GameWindowQueueResolution(std::string_view value) {
+  const auto requested=display::ParseHostSize(value);
+  const HWND hwnd=g_window.load(std::memory_order_acquire);
+  DWORD process=0;
+  if(!requested || !requested->width || !requested->height ||
+     !CanResizeWindowed(hwnd) ||
+     !GetWindowThreadProcessId(hwnd,&process) || process!=GetCurrentProcessId())return false;
+  const auto message=NativeResizeMessage();
+  return message && PostMessageW(hwnd,message,requested->width,requested->height)!=0;
+}
 std::string GameWindowNextResolution(std::string_view current,bool forward) {
   const HWND hwnd=g_window.load(std::memory_order_acquire);
   DWORD process=0;
@@ -357,6 +434,7 @@ void GameWindowMenuClosed() {}
 bool GameWindowRequestClose() {return false;}
 bool GameWindowNativeMenuPointer(float&,float&) {return false;}
 std::string GameWindowNextResolution(std::string_view,bool) {return {};}
+bool GameWindowQueueResolution(std::string_view) {return false;}
 #endif
 
 // What the input hook passes: the state it saw last for slot `user`, and whether it changed.
