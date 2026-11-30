@@ -31,3 +31,17 @@ visual parity are unverified. No original shader bytes committed.
 Use --pc-archive, --bank, --xenosrecomp, --common, --fxc, --out. Use
 --extract-only to verify source identities without compilers or bytecode
 output. Keep all inputs and outputs outside Git.
+
+## Independent Windows runner verification
+
+The existing manual Windows Release workflow now runs the PC converter Python
+regressions before the x86 ASI build and includes a Win32 test of the actual
+system D3DCompiler runtime path (both PS2 and PS3, original CTAB/DCL,
+cache reuse, changed-register rejection and missing-file fallback). The
+optional pc2008_toolchain input also builds both pinned tool forks and checks
+FXC. No additional workflow, no automatic push build, no change to the Xbox
+job steps, no proprietary files uploaded. The workflow is not yet dispatched:
+this connector does not expose dispatch, and both local execution interfaces
+return ClientError even for an empty command. Therefore no Windows test or
+successful release is claimed. Private game input banks are not staged on
+this PC job yet; actual console content and visual acceptance remain separate.

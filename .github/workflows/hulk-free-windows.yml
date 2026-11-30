@@ -15,6 +15,10 @@ on:
         options:
           - xbox_nativepc
           - pc2008_asi
+      pc2008_toolchain:
+        description: 'PC only: also build pinned XenosRecomp and XenonRecomp forks and test FXC'
+        type: boolean
+        default: false
       cloud_visual_test:
         description: 'Free CPU Vulkan smoke test (SwiftShader; no hardware FPS/HDR claims)'
         type: boolean
@@ -1127,13 +1131,21 @@ jobs:
     name: Original PC 2008 - Win32 ASI Release candidate
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Checkout exact source revision
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Run PC resource and shader converter regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'PC resource converter regression failed' }
+          python -m unittest discover -s pc2008_mod/bridge/tools -p 'test_port_xenos_ps.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'PC shader converter regression failed' }
       - name: Compile original PC ASI and run Win32 loader tests
         shell: pwsh
         run: |
@@ -1162,6 +1174,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PC source changed during build' }
           "HULKPC_ARTIFACT=$stage" >> $env:GITHUB_ENV
           Write-Host 'Win32 build candidate only; no original game files or GPU acceptance.'
+      - name: Build pinned private-port tools and verify actual FXC profiles
+        if: inputs.pc2008_toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python pc2008_mod/bridge/tools/bootstrap_stuff_pack_tools.py --work (Join-Path $env:RUNNER_TEMP 'hulk-pc-tools')
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned toolchain build or FXC smoke test failed' }
       - name: Upload PC-only test candidate (not game release)
         uses: actions/upload-artifact@v4
         with:
