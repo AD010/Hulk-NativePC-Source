@@ -30,3 +30,20 @@ contract normalization and malformed input). Actual original shader
 inputs, FXC, game and GPU were unavailable in this session; no actual
 Xbox shader compiled, installed or visually validated. No workflow or
 native_port change.
+
+## Original PC runtime HLSL compilation
+
+The main HulkPC.asi (not the obsolete HulkShader.asi) now optionally compiles
+an adapted local PS_<original SHA256>.hlsl with system D3DCompiler 47 if no
+compatible precompiled cache entry is present. It uses the original shader
+model, compares original DCL and leaf CTAB name/register/type bindings,
+restores the original CTAB bytes and retains the game's original object if
+compilation or native device creation fails. Success/failure is cached per
+original shader identity for the current process. Unsupported CTAB layouts
+fail closed. Requires both EnableExperimentalPixelShaderCache and
+EnableExperimentalHlslCompile. No shader includes, no compiler DLL from
+the game directory, no per-draw compilation. Batch converter stages adapted
+HLSL privately in hlsl_candidates, not the runtime folder. This is not
+proof of visual equivalence or a SM3 vertex/pixel migration. Added portable
+normalization regression cases, not run: compute environment returns ClientError.
+Win32 build, real D3DCompiler execution and actual game remain unverified.

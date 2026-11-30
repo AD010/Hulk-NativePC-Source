@@ -4,10 +4,13 @@
 #include <vector>
 #include <algorithm>
 #include <utility>
+#include <string>
+#include <map>
 namespace hulkpc::shadercache {
 struct Contract {
   uint32_t version{};
   std::vector<uint32_t> ctab, declarations;
+  size_t commentBegin{}, commentEnd{};
 };
 // Only bounded SM2/SM3 pixel bytecode. Compare original CTAB and DCL
 // exactly: a replacement must preserve the published register ABI.
@@ -26,6 +29,7 @@ inline bool Parse(const uint32_t* p,size_t n,Contract& result) {
       if(p[at]==0x42415443u) {
         if(!c.ctab.empty() || len<8)return false;
         c.ctab.assign(p+at,p+at+len);
+        c.commentBegin=at-1; c.commentEnd=at+len;
       }
       at+=len;continue;
     }
@@ -43,5 +47,66 @@ inline bool Compatible(const uint32_t* original,size_t n,const uint32_t* replace
   Contract a,b;
   return Parse(original,n,a) && Parse(replacement,m,b) && a.version==b.version &&
          a.ctab==b.ctab && a.declarations==b.declarations;
+}
+
+// Conservative leaf-only CTAB reader shared by runtime HLSL compilation.
+// A distinct compiler may reorder records and change the creator string.
+// Match names, register assignments and types, not those incidental bytes.
+struct Binding {
+  uint16_t set{}, index{}, count{}, cls{}, type{}, rows{}, cols{}, elements{};
+  bool operator==(const Binding& b) const {
+    return set==b.set && index==b.index && count==b.count && cls==b.cls &&
+           type==b.type && rows==b.rows && cols==b.cols && elements==b.elements;
+  }
+};
+inline bool ReflectLeaf(const Contract& c,std::map<std::string,Binding>& out) {
+  if(c.ctab.size()<8)return false;
+  const auto p=reinterpret_cast<const uint8_t*>(c.ctab.data()+1);
+  const size_t n=(c.ctab.size()-1)*4;
+  auto in=[&](size_t at,size_t len){return at<=n && len<=n-at;};
+  auto u16=[&](size_t at)->uint16_t{return uint16_t(p[at])|uint16_t(p[at+1])<<8;};
+  auto u32=[&](size_t at)->uint32_t{return uint32_t(u16(at))|uint32_t(u16(at+2))<<16;};
+  if(u32(0)!=28 || u32(8)!=c.version)return false;
+  const uint32_t count=u32(12), table=u32(16);
+  if(count>256 || (count && table<28) || !in(table,size_t(count)*20))return false;
+  std::map<std::string,Binding> bindings;
+  bool usedFloat[224]{},usedSampler[16]{};
+  for(size_t i=0;i<count;++i) {
+    const size_t at=table+i*20;
+    const uint32_t name=u32(at), ty=u32(at+12), def=u32(at+16);
+    if(name<28 || !in(name,1) || ty<28 || !in(ty,16) || u16(at+10))return false;
+    size_t end=name;
+    while(end<n && p[end] && end-name<128)++end;
+    if(end==name || end==n || p[end])return false;
+    Binding b{u16(at+4),u16(at+6),u16(at+8),u16(ty),u16(ty+2),
+              u16(ty+4),u16(ty+6),u16(ty+8)};
+    if(b.count!=1 || b.elements!=1 || u16(ty+10) || u32(ty+12))return false;
+    if(b.set==2 && b.cls==1 && b.type==3 && b.rows==1 && (b.cols==3 || b.cols==4)) {
+      const unsigned limit=c.version==0xffff0200u?32u:224u;
+      if(b.index>=limit || usedFloat[b.index] || (def && (def<28 || !in(def,16))))return false;
+      usedFloat[b.index]=true;
+    } else if(b.set==3 && b.cls==4 && b.type==12 && b.rows==1 && b.cols==1) {
+      if(b.index>=16 || usedSampler[b.index] || def)return false;
+      usedSampler[b.index]=true;
+    } else return false;
+    if(!bindings.emplace(std::string(reinterpret_cast<const char*>(p+name),end-name),b).second)return false;
+  }
+  out=std::move(bindings);return true;
+}
+inline bool NormalizeCompiled(const std::vector<uint32_t>& original,
+                              const std::vector<uint32_t>& compiled,
+                              std::vector<uint32_t>& output) {
+  Contract a,b;
+  if(!Parse(original.data(),original.size(),a) ||
+     !Parse(compiled.data(),compiled.size(),b) ||
+     a.version!=b.version || a.declarations!=b.declarations)return false;
+  std::map<std::string,Binding> ar,br;
+  if(!ReflectLeaf(a,ar) || !ReflectLeaf(b,br) || ar!=br)return false;
+  std::vector<uint32_t> normalized;
+  normalized.insert(normalized.end(),compiled.begin(),compiled.begin()+b.commentBegin);
+  normalized.insert(normalized.end(),original.begin()+a.commentBegin,original.begin()+a.commentEnd);
+  normalized.insert(normalized.end(),compiled.begin()+b.commentEnd,compiled.end());
+  if(!Compatible(original.data(),original.size(),normalized.data(),normalized.size()))return false;
+  output=std::move(normalized);return true;
 }
 }

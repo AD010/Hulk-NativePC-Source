@@ -63,12 +63,22 @@ def main():
     for name,p,x,pc,xb in rows:
         item={'effect':name,'pc_sha256':p,'xbox_sha256':x,'status':'extracted'};report.append(item)
         if a.extract_only:continue
-        from port_xenos_ps import compile_shader
+        from port_xenos_ps import compile_shader, lower
         try:
             with tempfile.TemporaryDirectory(dir=out,prefix='.candidate-') as work:
                 w=Path(work);source=w/'input.bin';hlsl=w/'generated.hlsl';source.write_bytes(xb)
                 subprocess.run([str(a.xenosrecomp.resolve()),'--hulk-hlsl',str(source),str(hlsl),str(a.common.resolve())],check=True,timeout=60,capture_output=True)
                 generated=hlsl.read_text(encoding='utf-8')
+                # Stage the adapted same-profile source separately. It is not
+                # an approved runtime replacement until its compile contract passes.
+                try:
+                    adapted=lower(generated,pc,xb)
+                    stage=out/'hlsl_candidates';stage.mkdir(exist_ok=True)
+                    tmp=w/'adapted.hlsl';tmp.write_text(adapted,encoding='utf-8')
+                    tmp.replace(stage/('PS_'+p+'.hlsl'))
+                    item['hlsl']='adapted_candidate'
+                except ValueError as exc:
+                    item['hlsl']='rejected';item['hlsl_reason']=str(exc)[:240]
                 for sm3 in (False,True):
                     profile='sm3' if sm3 else 'original'
                     try:
