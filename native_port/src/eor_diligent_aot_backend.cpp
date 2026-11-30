@@ -1960,10 +1960,11 @@ bool DiligentEorDirectBackend::BindSurfaceImpl(uint32_t model,uint32_t ordinal,b
 }
 bool DiligentEorDirectBackend::BindOriginalEffect(uint32_t effect,uint32_t pass) {
   auto& s=*state_;
-  if(!s.scene_open || s.finished || !s.surface_ready || !effect ||
-     pass==UINT32_MAX)return false;
+  // Even a rejected mode/effect transition invalidates the previous material.
   s.selected=nullptr;s.active={};
   s.constants_ready=s.program_ready=s.textures_ready=false;
+  if(!s.scene_open || s.finished || !s.surface_ready || !effect ||
+     pass==UINT32_MAX)return false;
   const auto item=s.material_lookup.find(
       {s.requested_model,s.requested_surface,effect,pass,!s.scene.DepthBound(),s.requested_runtime,
        s.format.original_graph.active()?s.scene.ActiveOriginalColor():0u,
@@ -1975,6 +1976,9 @@ bool DiligentEorDirectBackend::BindOriginalEffect(uint32_t effect,uint32_t pass)
 bool DiligentEorDirectBackend::BindOriginalVertexOnlyProgram(
     const aot::Digest& digest,const aot::Blob& vertex,const aot::ReflectedShader& reflection) {
   auto& s=*state_;
+  // Vertex-only passes cannot inherit a textured pass after a failed switch.
+  s.selected=nullptr;s.active={};
+  s.constants_ready=s.program_ready=s.textures_ready=false;
   if(!s.scene_open || s.finished || !s.surface_ready || !s.requested_runtime ||
      reflection.stage!=aot::Stage::Vertex || s.bank.Find(digest,aot::Stage::Vertex)!=&vertex)
     return false;
@@ -1983,12 +1987,12 @@ bool DiligentEorDirectBackend::BindOriginalVertexOnlyProgram(
        s.format.original_graph.active()?s.scene.ActiveOriginalColor():0u,s.prepared_frame});
   if(item==s.material_lookup.end() || !item->second->pipeline.original_vertex_only ||
      item->second->pipeline.original_vertex_shader_sha256!=digest)return false;
-  s.selected=item->second;
-  const auto key=PassKey(*s.selected);
+  const auto key=PassKey(*item->second);
   const auto pipeline=s.pipeline_cache.find(key);
   const auto binding=s.material_bindings.find(key);
   if(pipeline==s.pipeline_cache.end() || binding==s.material_bindings.end() ||
      !pipeline->second.pipeline || !binding->second)return false;
+  s.selected=item->second;
   s.active.pipeline=pipeline->second.pipeline;s.active.bindings=binding->second;
   s.vertex=reflection;s.pixel=aot::ReflectedShader{};s.pixel.stage=aot::Stage::Pixel;
   s.constants_ready=true;s.program_ready=true;s.textures_ready=false;
