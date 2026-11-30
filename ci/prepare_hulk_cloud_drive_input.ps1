@@ -21,9 +21,28 @@ try {
   if($LASTEXITCODE -ne 0) { throw 'Private input downloader setup failed' }
   & $python -m pip install --disable-pip-version-check 'gdown==5.2.0' *>> $log
   if($LASTEXITCODE -ne 0) { throw 'Private input downloader installation failed' }
-  & $python -m gdown $cfg.drive_file_id -O $archive --quiet *>> $log
-  if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $archive)) { throw 'Existing Drive archive unavailable or quota exceeded' }
-  if((Get-Item -LiteralPath $archive).Length -ne [long]$cfg.archive_bytes) { throw 'Existing Drive archive length mismatch' }
+  # Reuse the owner's existing 5.81 GB archive. A temporary transport
+  # error must not force another upload or discard a resumable download.
+  # gdown 5.2.0 supports --continue; the exact archive length and original
+  # extracted XEX/graphics SHA256 checks remain mandatory.
+  $downloaded=$false
+  for($attempt=1;$attempt -le 3;$attempt++) {
+    if((Test-Path -LiteralPath $archive -PathType Leaf) -and
+       (Get-Item -LiteralPath $archive).Length -eq [long]$cfg.archive_bytes) {
+      $downloaded=$true;break
+    }
+    if(Test-Path -LiteralPath $archive -PathType Leaf) {
+      # A completed but wrong-length final file is not a resume fragment.
+      Remove-Item -LiteralPath $archive -Force
+    }
+    & $python -m gdown $cfg.drive_file_id -O $archive --quiet --continue *>> $log
+    if($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf) -and
+       (Get-Item -LiteralPath $archive).Length -eq [long]$cfg.archive_bytes) {
+      $downloaded=$true;break
+    }
+    if($attempt -lt 3) { Start-Sleep -Seconds (5*$attempt) }
+  }
+  if(-not $downloaded) { throw 'Existing Drive archive download incomplete after bounded retries (access, quota or transport)' }
   $seven=(Get-Command 7z.exe -ErrorAction Stop).Source
   & $seven x $archive "-o$unpack" -y *>> $log
   if($LASTEXITCODE -ne 0) { throw 'Original disc archive extraction failed' }

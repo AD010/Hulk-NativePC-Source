@@ -951,8 +951,20 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
         // host session exists. Recover on the next authenticated UI event,
         // without stealing focus or consuming the original Back action.
         if(!g_original_pc_storage_menu.Owns(event->root,row->object)) {
-          if(event->event==ui::PcEvent::Back || g_original_pc_page_view.Active() ||
-             !g_original_pc_storage_menu.Enter(event->root,row->object,paint))return false;
+          if(event->event==ui::PcEvent::Back)return false;
+          // A retail root can be destroyed/replaced without delivering its
+          // StateEnter through our wrapper. A stale expanded-page flag
+          // must not permanently block the first real PC settings event.
+          // Restore still-live rows through their original witnesses;
+          // never write to a recycled/destroyed owner.
+          if(g_original_pc_page_view.Active()) {
+            if(!g_original_pc_page_view.OwnerStillLive(read))
+              g_original_pc_page_view.Discard();
+            else if(!g_original_pc_page_view.RestoreOwned(read,paint_text,hide))
+              return false;
+          }
+          if(!g_original_pc_storage_menu.Enter(event->root,row->object,paint))
+            return false;
         }
         const auto selector=api.Find(row->object,ui::kSelectorChild);
         const bool focused=selector && scratch.Hidden(selector->object,read)==std::optional<bool>{false};
