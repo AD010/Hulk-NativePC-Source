@@ -1,0 +1,1 @@
+Owner-requested full independent Vulkan EoR verification after original EFont scope recovery ec13b0a1251d; keep both physical frame gates mandatory.
