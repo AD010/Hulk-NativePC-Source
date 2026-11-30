@@ -17,7 +17,7 @@ void ValidateOriginalEorSamplers(std::span<const VerifiedEorSampler> slots) {
   for(const auto& slot:slots) {
     if(!slot.original_model_hash ||
        slot.original_surface_ordinal==UINT32_MAX ||
-       !slot.original_effect_hash ||
+       (!slot.original_effect_hash && !IsOriginalVertexOnlySampler(slot)) ||
        slot.original_pass_index==UINT32_MAX ||
        (bool(slot.original_texture_hash)==bool(slot.original_resolved_guest_object)) ||
        (slot.original_resolved_guest_object && slot.stage!=OriginalSamplerStage::Pixel &&

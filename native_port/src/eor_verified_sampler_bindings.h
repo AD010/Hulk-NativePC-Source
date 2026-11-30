@@ -55,6 +55,13 @@ inline bool IsOriginalScalarVertexTexture(const VerifiedEorSampler& slot) noexce
   return slot.stage==OriginalSamplerStage::Vertex && slot.original_fetch_register<4u &&
       slot.exact_shader_variable_name==names[slot.original_fetch_register];
 }
+// A genuine null-PS depth/stencil Draw has no ShaderEffect pair. It
+// uses the runtime device/ordinal namespace with effect=0 and pass=0.
+// Only exact, independently witnessed scalar VS images may use it.
+inline bool IsOriginalVertexOnlySampler(const VerifiedEorSampler& slot) noexcept {
+  return slot.original_runtime_material && !slot.original_effect_hash &&
+      slot.original_pass_index==0u && IsOriginalScalarVertexTexture(slot);
+}
 // Rejects incomplete/ambiguous original texture ownership before touching GPU.
 // These explicit evidentiary flags must originate in a real EoR runtime/Shader
 // reflection capture. They are NEVER inferred from nearby model hashes.

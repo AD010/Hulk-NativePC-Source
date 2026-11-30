@@ -4605,7 +4605,7 @@ struct AutomaticEorOwner {
         };
         if(IsVerifiedVertexOnlyDepthDraw(call)) {
           auto produced=gpu::live::ProduceOriginalVertexOnlyMaterial(call,frame.sequence,ordinal,
-              *pack.shaders,pack.virtual_ids,contract.format,scalar_analysis);
+              *pack.shaders,pack.virtual_ids,contract.format,scalar_analysis,*pack.samplers,textures);
           project(produced.material.original_pipeline,produced.material.original_pipeline.original_vertex_shader_sha256);
           ordered.push_back(backend->StageOriginalRuntimeDraw(call,frame.sequence,ordinal,
               produced.material,produced.geometry,textures));

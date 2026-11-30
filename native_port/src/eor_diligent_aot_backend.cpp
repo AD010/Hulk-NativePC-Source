@@ -199,7 +199,9 @@ std::vector<NativeEorPassResources> AcquireVerifiedNativeMaterialPasses(
     const auto& pass=p.original_pipeline;
     if(!p.original_model_hash || p.original_surface_ordinal==UINT32_MAX ||
        (pass.original_vertex_only ? (pass.original_effect_hash || pass.original_pass_index!=0 ||
-                                     !p.original_images.empty()) :
+                                     !std::all_of(p.original_images.begin(),p.original_images.end(),[](const auto& image) {
+                                       return IsOriginalVertexOnlySampler(image.original_binding);
+                                     })) :
                                     (!pass.original_effect_hash || pass.original_pass_index==UINT32_MAX)) ||
        !pass.material_pass_verified || !pass.original_render_state_verified ||
        !pass.original_host_vertex_layout_verified ||
@@ -613,7 +615,10 @@ static void ValidateSourceOriginalMaterialPass(
     }
     if(pass.original_vertex_only) {
       const auto& proof=*pass.original_vertex_only;
-      if(!proof.identities || !owner.original_textures.empty() ||
+      if(!proof.identities ||
+         !std::all_of(owner.original_textures.begin(),owner.original_textures.end(),[](const auto& image) {
+           return IsOriginalVertexOnlySampler(image.identity);
+         }) ||
          proof.frame!=pass.original_runtime_frame || proof.ordinal!=owner.original_surface_ordinal ||
          proof.live.original_guest_device!=owner.original_model_hash ||
          pass.original_effect_hash || pass.original_pass_index!=0 ||
@@ -1381,11 +1386,21 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
   if(pass.original_vertex_only) {
     const auto& proof=*pass.original_vertex_only;
     if(!xdk::IsVerifiedVertexOnlyDepthDraw(call) || proof.frame!=frame || proof.ordinal!=ordinal ||
-       material.original_model_hash!=live.original_guest_device || !material.original_images.empty() ||
+       material.original_model_hash!=live.original_guest_device ||
        proof.live.original_vs_guest_object!=live.original_vs_guest_object ||
        !call.observed_shader_constants->fixed_graphics_state ||
        proof.fixed.original_register_values!=call.observed_shader_constants->fixed_graphics_state->original_register_values)
       throw std::invalid_argument("Vertex-only transient draw proof mismatch");
+    std::vector<VerifiedEorSampler> bindings;
+    for(const auto& image:material.original_images) {
+      if(image.original_binding.original_resolved_guest_object &&
+         !s.format.original_graph.HasResolve(image.original_binding.original_resolved_guest_object))
+        throw std::invalid_argument("Depth VS texture is not a resident source Resolve");
+      bindings.push_back(image.original_binding);
+    }
+    if(!aot::ProvesOriginalVertexOnlyTextureBindings(call,bindings,material.original_model_hash,
+          ordinal,pass.original_vertex_shader_sha256))
+      throw std::invalid_argument("Vertex-only transient texture proof mismatch");
   } else if(pass.original_direct_xdk_runtime) {
     std::vector<VerifiedEorSampler> bindings;
     for(const auto& image:material.original_images) {
@@ -1834,9 +1849,11 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         return aot::DecodeFixedAotImageSlot(texture.identity.exact_shader_variable_name).has_value();
       });
       if(!scalar)continue;
-      if(!item.original_pixel_sampling || item.original_pixel_sampling->source!=item.pixel_source_sha256)
+      if(item.draw.original_vertex_only) {
+        if(item.original_pixel_sampling)return false;
+      } else if(!item.original_pixel_sampling || item.original_pixel_sampling->source!=item.pixel_source_sha256)
         return false;
-      const auto& controls=*item.original_pixel_sampling;
+      const auto* controls=item.original_pixel_sampling ? &*item.original_pixel_sampling : nullptr;
       const auto& captured=*item.draw.guest_shader_constants;
       auto& binding=prepared.draw_bindings;
       // A scalar AOT image needs its own live sampler state for this Draw.
@@ -1871,17 +1888,17 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
           bound_vertex|=bit;
           continue;
         }
-        if(id.stage!=OriginalSamplerStage::Pixel || !image || image->dimension==2 || image->dimension>3 ||
+        if(!controls || id.stage!=OriginalSamplerStage::Pixel || !image || image->dimension==2 || image->dimension>3 ||
            image->slot!=id.original_fetch_register)return false;
         const auto bit=static_cast<uint16_t>(1u<<image->slot);
-        if(!(controls.sampled_slots&bit) || !(captured.valid_pixel_fetch&bit) || (bound&bit))
+        if(!(controls->sampled_slots&bit) || !(captured.valid_pixel_fetch&bit) || (bound&bit))
           return false;
         if(id.original_resolved_guest_object) {
           if(image->dimension!=1u || !s.format.original_graph.HasResolve(id.original_resolved_guest_object) ||
              item.draw.guest_vs_matrices->original_texture_guest_objects[image->slot]!=id.original_resolved_guest_object)
             return false;
           PrepareOriginalResolvedPixelSampler(s.device,binding,image->slot,captured.pixel_fetch[image->slot],
-              (controls.point_slots&bit)!=0,
+              (controls->point_slots&bit)!=0,
               s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).width,
               s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).height,
               s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float);
@@ -1892,14 +1909,14 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
               pass.original_view_space==VerifiedOriginalViewSpace::MainPerspective &&
               pass.source_main_view.has_value();
           BindOriginalPixelImage2D(s.device,binding,*texture.uploaded,image->slot,
-                                   captured.pixel_fetch[image->slot],(controls.point_slots&bit)!=0,
+                                   captured.pixel_fetch[image->slot],(controls->point_slots&bit)!=0,
                                    (pass.original_xbox_cube_gamma_mask&bit)!=0,
                                    world?s.world_anisotropy:-1,
                                    s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]));
         }
         bound|=bit;
       }
-      if(bound!=controls.sampled_slots ||
+      if(bound!=(controls?controls->sampled_slots:0u) ||
          bound_vertex!=(item.original_vertex_sampling?item.original_vertex_sampling->sampled_slots:0u))return false;
     }
   } catch (...) {return false;}

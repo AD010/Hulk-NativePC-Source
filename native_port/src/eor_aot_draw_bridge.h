@@ -75,6 +75,24 @@ inline bool ProvesOriginalVertexTextureBindings(const xdk::RawDraw& source,
   return seen==(policy?policy->sampled_slots:0u);
 }
 
+// Null-PS passes must authenticate the same original vertex image owners
+// as paired shaders without fabricating a pixel shader or an effect ID.
+inline bool ProvesOriginalVertexOnlyTextureBindings(const xdk::RawDraw& source,
+    std::span<const gpu::VerifiedEorSampler> samplers,uint32_t owner,uint32_t ordinal,
+    const Digest& vertex) noexcept {
+  if(!xdk::IsVerifiedVertexOnlyDepthDraw(source) || !owner ||
+     ordinal==UINT32_MAX || owner!=source.gpr[0] ||
+     owner!=source.observed_vs_matrices->original_guest_device ||
+     !source.observed_shader_constants ||
+     !source.observed_shader_constants->fixed_graphics_state ||
+     !ProvesOriginalVertexTextureBindings(source,samplers,&vertex))return false;
+  for(const auto& image:samplers)
+    if(!gpu::IsOriginalVertexOnlySampler(image) ||
+       image.original_model_hash!=owner ||
+       image.original_surface_ordinal!=ordinal)return false;
+  return true;
+}
+
 // A UI/post-process draw can bind original programs outside the engine's
 // observed material method. The exact device+Draw ordinal is then a
 // transient owner, not an archive hash. Admit only exact original

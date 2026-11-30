@@ -307,6 +307,35 @@ int main(){
     assert(depth_backend.verified_vertex_only_programs==1 &&
            depth_backend.verified_program_pairs==0 && depth_backend.draw==1 &&
            depth_backend.composite==1);
+    // Verify ownership of a source-proven VS-only sampled image separately
+    // from the synthetic untextured shader used by this replay fixture.
+    auto sampled=original;
+    auto regs=std::make_shared<xdk::OriginalShaderRegisters>(*original.observed_shader_constants);
+    sampled.observed_shader_constants=regs;
+    sampled.observed_live_vertex_shader_header->vertex_sampling=OriginalVertexSamplerControls{};
+    sampled.observed_live_vertex_shader_header->vertex_sampling->source=depth_draw.vertex_source_sha256;
+    sampled.observed_live_vertex_shader_header->vertex_sampling->sampled_slots=1u;
+    regs->valid_vertex_fetch=1u;
+    sampled.observed_vs_matrices->original_vertex_texture_guest_objects[0]=0x82004000u;
+    gpu::VerifiedEorSampler depth_image{};
+    depth_image.original_runtime_material=true;depth_image.original_model_hash=sampled.gpr[0];
+    depth_image.original_surface_ordinal=0;depth_image.original_pass_index=0;
+    depth_image.original_fetch_register=0;depth_image.stage=gpu::OriginalSamplerStage::Vertex;
+    depth_image.exact_shader_variable_name="HulkTexture2D_s0";
+    depth_image.original_resolved_guest_object=0x82004000u;
+    depth_image.original_material_ownership_verified=true;
+    depth_image.original_shader_fetch_slot_verified=true;
+    depth_image.original_texture_format_and_mips_verified=true;
+    assert(ProvesOriginalVertexOnlyTextureBindings(sampled,{&depth_image,1},sampled.gpr[0],
+        0,depth_draw.vertex_source_sha256));
+    assert(!ProvesOriginalVertexOnlyTextureBindings(sampled,{},sampled.gpr[0],
+        0,depth_draw.vertex_source_sha256));
+    depth_image.original_surface_ordinal=1;
+    assert(!ProvesOriginalVertexOnlyTextureBindings(sampled,{&depth_image,1},sampled.gpr[0],
+        0,depth_draw.vertex_source_sha256));
+    depth_image.original_surface_ordinal=0;depth_image.original_resolved_guest_object+=4;
+    assert(!ProvesOriginalVertexOnlyTextureBindings(sampled,{&depth_image,1},sampled.gpr[0],
+        0,depth_draw.vertex_source_sha256));
     original.original_pixel_stage=xdk::OriginalPixelStageKind::Unknown;
     RejectSourceMismatch(depth_source,{depth_draw});
     original.original_pixel_stage=xdk::OriginalPixelStageKind::VertexOnlyDepthStencil;

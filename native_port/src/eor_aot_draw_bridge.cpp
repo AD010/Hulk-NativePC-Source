@@ -42,7 +42,9 @@ bool MatchesOriginalXdkDraw(
        source.observed_shader_constants!=draw.guest_shader_constants ||
        !xdk::IsVerifiedVertexOnlyDepthDraw(source) || !host.original_runtime_draw ||
        host.effect_hash || host.pass_index!=0 || host.pixel_source_sha256!=Digest{} ||
-       !host.original_samplers.empty() || !source.observed_vs_matrices ||
+       !ProvesOriginalVertexOnlyTextureBindings(source,host.original_samplers,
+           host.original_model_hash,draw.source_ordinal,host.vertex_source_sha256) ||
+       !source.observed_vs_matrices ||
        host.original_model_hash!=source.gpr[0] ||
        host.original_model_hash!=source.observed_vs_matrices->original_guest_device)
       return false;
@@ -158,7 +160,7 @@ class ForwardingBackend final : public native::Backend {
     if(draw.original_vertex_only) {
       if(!target_.BindOriginalVertexOnlyProgram(pair.vertex_source_sha256,*vs,*vr))
         return reject("BindOriginalVertexOnlyProgram");
-      if(!target_.BindOriginalSamplers({}) || !target_.DrawIndexed(draw))
+      if(!target_.BindOriginalSamplers(pair.original_samplers) || !target_.DrawIndexed(draw))
         return reject("VertexOnlyDrawIndexed");
       return true;
     }
@@ -340,7 +342,7 @@ void ReplayAotScene(const native::FrameGeometry& frame,
       const auto* vr=reflection.Find(value.vertex_source_sha256,Stage::Vertex);
       if(!exact_original_timeline || !value.draw.source_frame || !vs || !vr ||
          value.effect_hash || value.pass_index!=0 || value.draw.pixel_shader ||
-         value.pixel_source_sha256!=Digest{} || !value.original_samplers.empty() ||
+         value.pixel_source_sha256!=Digest{} ||
          !ExtractOriginalDrawVsMatrices(*vr,value.draw) ||
          !ValidateCapturedOriginalShaderRegisters(*vr,value.draw))
         throw std::invalid_argument("Incomplete source vertex-only Draw");
@@ -348,8 +350,20 @@ void ReplayAotScene(const native::FrameGeometry& frame,
       if(found==vsImageCache.end())
         found=vsImageCache.emplace(value.vertex_source_sha256,
             bank.Images(value.vertex_source_sha256,Stage::Vertex)).first;
-      if(!found->second->empty())
+      gpu::ValidateOriginalEorSamplers(value.original_samplers);
+      const auto& images=*found->second;
+      if(images.size()!=value.original_samplers.size())
         throw std::invalid_argument("Vertex-only depth Draw has unbound source images");
+      for(const auto& sampler:value.original_samplers) {
+        if(!gpu::IsOriginalVertexOnlySampler(sampler) ||
+           sampler.original_model_hash!=value.original_model_hash ||
+           sampler.original_surface_ordinal!=value.original_surface_ordinal ||
+           std::count_if(images.begin(),images.end(),[&](const auto& image) {
+             return image.exact_variable_name==sampler.exact_shader_variable_name &&
+                    image.spirv_dim==1u && !image.image_arrayed && !image.image_multisampled;
+           })!=1)
+          throw std::invalid_argument("Vertex-only Draw has mismatched original VS image");
+      }
       commands.push_back(value.draw);
       continue;
     }

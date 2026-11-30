@@ -257,25 +257,16 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   pass.original_render_state_verified=true;
   return pass;
 }
-inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
-    const xdk::RawDraw& call,const aot::Digest& vs,const aot::Digest& ps,
+inline std::vector<VerifiedNativeMaterialImage> OriginalScalarVertexImages(
+    const xdk::RawDraw& call,const aot::Digest& vs,
     const aot::ShaderBank& bank,const aot::OriginalXdkShaderSamplers& samplers,
-    uint32_t model,uint32_t surface,uint16_t source_mask,
+    uint32_t model,uint32_t surface,uint32_t effect,uint32_t pass_index,
     DiligentOriginalTextureResidency& residency,const VerifiedSceneFormat& scene,
-    ScalarAnalysisCache* cached=nullptr) {
-  const auto* v=bank.Find(vs,aot::Stage::Vertex);
-  const auto* p=bank.Find(ps,aot::Stage::Pixel);
-  if(!v || !p || !call.observed_vs_matrices || !call.observed_shader_constants ||
-     !call.observed_live_pixel_shader_header ||
-     !call.observed_live_pixel_shader_header->pixel_sampling ||
-     !samplers.Find(vs,aot::Stage::Vertex) || !samplers.Find(ps,aot::Stage::Pixel))
-    throw std::invalid_argument("Unsupported original scalar sampler stages");
-  ScalarAnalysisCache local;
-  auto& cache=cached?*cached:local;
-  const auto& sampling=*call.observed_live_pixel_shader_header->pixel_sampling;
-  if(sampling.source!=ps || (sampling.sampled_slots&~source_mask))
-    throw std::invalid_argument("Original scalar sampler program differs from live material");
-  uint16_t used=0;
+    ScalarAnalysisCache& cache) {
+  if(!bank.Find(vs,aot::Stage::Vertex) || !call.observed_vs_matrices ||
+     !call.observed_shader_constants)
+    throw std::invalid_argument("Original vertex scalar sampler stages unavailable");
+  const auto* declarations=samplers.Find(vs,aot::Stage::Vertex);
   std::vector<VerifiedNativeMaterialImage> out;
   // GPURain samples its occlusion image in VS physical TFETCH 16
   // (logical s0), independently of the fragment-stage s0.
@@ -295,8 +286,7 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
     if(!guest || (vertex_used&bit) || !(vertex_policy->sampled_slots&bit) ||
        !(captured.valid_vertex_fetch&bit) || (captured.vertex_fetch[slot->slot][0]&1023u)!=2u)
       throw std::invalid_argument("Original vertex TFETCH slot not captured");
-    const auto& declarations=*samplers.Find(vs,aot::Stage::Vertex);
-    if(std::count_if(declarations.begin(),declarations.end(),[&](const auto& decl){
+    if(!declarations || std::count_if(declarations->begin(),declarations->end(),[&](const auto& decl){
          return decl.original_sampler_register==slot->slot;
        })!=1)
       throw std::invalid_argument("Original vertex CTAB slot missing");
@@ -311,14 +301,38 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
       if(!uploaded || uploaded->original_texture_hash!=hash || !uploaded->SRV())
         throw std::invalid_argument("Original vertex image not resident");
     }
-    VerifiedEorSampler binding{model,surface,call.observed_live_eor_effect_pass->effect_hash,
-      call.observed_live_eor_effect_pass->pass_index,hash,slot->slot,OriginalSamplerStage::Vertex,
+    VerifiedEorSampler binding{model,surface,effect,
+      pass_index,hash,slot->slot,OriginalSamplerStage::Vertex,
       image.exact_variable_name,true,true,true,resolved?guest:0u};
     out.push_back({std::move(binding),OriginalTextureColorSpace::Linear,OriginalTextureViewKind::Native2D});
     vertex_used|=bit;
   }
   if(vertex_used!=(vertex_policy?vertex_policy->sampled_slots:0u))
     throw std::invalid_argument("Incomplete original vertex sampler mapping");
+  return out;
+}
+inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
+    const xdk::RawDraw& call,const aot::Digest& vs,const aot::Digest& ps,
+    const aot::ShaderBank& bank,const aot::OriginalXdkShaderSamplers& samplers,
+    uint32_t model,uint32_t surface,uint16_t source_mask,
+    DiligentOriginalTextureResidency& residency,const VerifiedSceneFormat& scene,
+    ScalarAnalysisCache* cached=nullptr) {
+  const auto* v=bank.Find(vs,aot::Stage::Vertex);
+  const auto* p=bank.Find(ps,aot::Stage::Pixel);
+  if(!v || !p || !call.observed_vs_matrices || !call.observed_shader_constants ||
+     !call.observed_live_pixel_shader_header ||
+     !call.observed_live_pixel_shader_header->pixel_sampling ||
+     !samplers.Find(vs,aot::Stage::Vertex) || !samplers.Find(ps,aot::Stage::Pixel))
+    throw std::invalid_argument("Unsupported original scalar sampler stages");
+  ScalarAnalysisCache local;
+  auto& cache=cached?*cached:local;
+  const auto& sampling=*call.observed_live_pixel_shader_header->pixel_sampling;
+  if(sampling.source!=ps || (sampling.sampled_slots&~source_mask))
+    throw std::invalid_argument("Original scalar sampler program differs from live material");
+  uint16_t used=0;
+  auto out=OriginalScalarVertexImages(call,vs,bank,samplers,model,surface,
+      call.observed_live_eor_effect_pass->effect_hash,
+      call.observed_live_eor_effect_pass->pass_index,residency,scene,cache);
   for(const auto& image:cache.Get(bank,ps,aot::Stage::Pixel).images) {
     const auto slot=aot::DecodeFixedAotImageSlot(image.exact_variable_name);
     if(!slot || slot->slot>=16u || slot->dimension==2u || slot->dimension>3u || image.spirv_dim!=slot->dimension ||
@@ -696,7 +710,8 @@ struct ProducedRuntimeMaterial {
 inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
     const xdk::RawDraw& call,uint64_t frame,uint32_t ordinal,const aot::ShaderBank& bank,
     std::shared_ptr<const aot::OriginalVirtualShaderIdentity> identities,
-    const VerifiedSceneFormat& format,ScalarAnalysisCache& cache) {
+    const VerifiedSceneFormat& format,ScalarAnalysisCache& cache,
+    const aot::OriginalXdkShaderSamplers& samplers,DiligentOriginalTextureResidency& residency) {
   if(!identities || !xdk::IsVerifiedVertexOnlyDepthDraw(call) ||
      !call.observed_shader_constants || !call.observed_shader_constants->fixed_graphics_state ||
      !call.captured_vertex_bindings || !call.vertex_declaration)
@@ -714,7 +729,7 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
       live.original_vs_guest_object,aot::Stage::Vertex,frame,ordinal);
   if(!vs)throw std::invalid_argument("Original depth VS identity unavailable");
   const auto& analysis=cache.Get(bank,*vs,aot::Stage::Vertex);
-  if(!analysis.interface.supported || !analysis.images.empty() ||
+  if(!analysis.interface.supported ||
      ((analysis.interface.shared_members&1u) && !xdk::PackOriginalScalarBooleans(*call.observed_shader_constants)))
     throw std::invalid_argument("Original depth VS ABI unsupported");
   ProducedRuntimeMaterial out;
@@ -726,7 +741,18 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
   pass.exact_host_input_layout=out.geometry.layout;
   pass.original_host_vertex_layout_verified=true;
   pass.original_runtime_draw_verified=true;pass.original_runtime_frame=frame;
-  pass.original_direct_xdk_runtime=true;pass.material_pass_verified=true;
+  pass.original_direct_xdk_runtime=true;
+  material.original_images=OriginalScalarVertexImages(call,*vs,bank,samplers,
+      material.original_model_hash,ordinal,0u,0u,residency,format,cache);
+  std::vector<VerifiedEorSampler> bindings;
+  for(auto& image:material.original_images) {
+    image.original_binding.original_runtime_material=true;
+    bindings.push_back(image.original_binding);
+  }
+  if(!aot::ProvesOriginalVertexOnlyTextureBindings(call,bindings,
+       material.original_model_hash,ordinal,*vs))
+    throw std::invalid_argument("Original depth VS texture ownership unavailable");
+  pass.material_pass_verified=true;
   pass.original_vertex_only=std::make_shared<const OriginalVertexOnlyPipelineSource>(
       OriginalVertexOnlyPipelineSource{std::move(identities),*call.observed_live_vertex_shader_header,
         live,fixed,frame,ordinal});

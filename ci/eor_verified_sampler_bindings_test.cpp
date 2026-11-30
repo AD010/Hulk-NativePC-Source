@@ -56,6 +56,24 @@ int main() {
   auto vertex=s;vertex.stage=OriginalSamplerStage::Vertex;
   // Stage namespaces are independent, even for identical names/registers.
   ValidateOriginalEorSamplers(std::vector<VerifiedEorSampler>{s,vertex});
+  // No effect pair exists for a source-authenticated null-PS depth pass.
+  auto depth=vertex;
+  depth.original_effect_hash=0;depth.original_pass_index=0;
+  depth.original_runtime_material=true;depth.original_fetch_register=0;
+  depth.exact_shader_variable_name="HulkTexture2D_s0";
+  assert(IsOriginalVertexOnlySampler(depth));
+  ValidateOriginalEorSamplers(std::span(&depth,1));
+  auto invalid_depth=depth;invalid_depth.stage=OriginalSamplerStage::Pixel;
+  Reject([&]{ValidateOriginalEorSamplers(std::span(&invalid_depth,1));});
+  invalid_depth=depth;invalid_depth.original_runtime_material=false;
+  Reject([&]{ValidateOriginalEorSamplers(std::span(&invalid_depth,1));});
+  invalid_depth=depth;invalid_depth.original_pass_index=1;
+  Reject([&]{ValidateOriginalEorSamplers(std::span(&invalid_depth,1));});
+  invalid_depth=depth;invalid_depth.original_fetch_register=4;
+  Reject([&]{ValidateOriginalEorSamplers(std::span(&invalid_depth,1));});
+  Reject([&]{ValidateOriginalEorSamplers(std::vector<VerifiedEorSampler>{depth,s});});
+  depth.original_texture_hash=0;depth.original_resolved_guest_object=7;
+  ValidateOriginalEorSamplers(std::span(&depth,1));
   std::vector<VerifiedEorSampler> maximum;
   for(uint32_t i=0;i<128u;++i){
     auto entry=s;entry.original_fetch_register=i;
