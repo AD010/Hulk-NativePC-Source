@@ -16,6 +16,7 @@ struct PcMenuCommitResult {
 inline bool IsLivePcMenuOption(std::string_view key) noexcept {
   return IsBindingOption(key) ||
       key=="hulk_mouse_invert_x" || key=="hulk_mouse_invert_y" ||
+      key=="hulk_mouse_sensitivity" ||
       key=="hulk_mouse_horizontal_multiplier" || key=="hulk_mouse_vertical_multiplier" ||
       key=="vsync" || key=="hulk_guest_swap_fps_cap" ||
       key=="hulk_world_anisotropy" ||

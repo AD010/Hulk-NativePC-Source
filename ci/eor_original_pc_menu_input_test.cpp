@@ -176,6 +176,16 @@ int main(){
   Check(no_exit(PcEvent::Up)&&frame.rows[4]=="> Enhancements");
   Check(no_exit(PcEvent::Down)&&frame.rows[0]=="> Display");
 
+  const auto* sensitivity=FindPcMenuRow("hulk_mouse_sensitivity");
+  Check(sensitivity && PcStorageRowOption(*sensitivity,PcSettingsSection::Controls));
+  Check(PcStorageNextValue(*sensitivity,"4.0",true)=="5.0");
+  Check(PcStorageNextValue(*sensitivity,"4.5",false)=="4.0");
+  Check(PcStorageNextValue(*sensitivity,"15.0",true)=="20.0");
+  const auto* subtitles=FindPcMenuRow("hulk_original_subtitles");
+  Check(subtitles && PcStorageRowOption(*subtitles,PcSettingsSection::Display));
+  Check(PcStorageDisplayValue(*subtitles,"-1")=="Game default");
+  Check(PcStorageDisplayValue(*subtitles,"0")=="Off");
+  Check(PcStorageDisplayValue(*subtitles,"1")=="On");
   Check(PcStorageDisplayValue(*FindPcMenuRow("fullscreen"),"true")=="On");
   Check(PcStorageDisplayValue(*FindPcMenuRow("vsync"),"false")=="Off");
   Check(PcStorageDisplayValue(*FindPcMenuRow("window_size"),"0x0")=="Desktop (automatic)");

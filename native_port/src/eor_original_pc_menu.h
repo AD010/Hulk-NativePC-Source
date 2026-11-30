@@ -137,6 +137,8 @@ inline std::vector<std::string_view> PcStorageChoices(const options::PcMenuRow& 
     return sizes;
   }
   if(row.kind==K::Number) {
+    if(std::string_view(row.key)=="hulk_mouse_sensitivity")
+      return {"0.1","0.25","0.5","1.0","2.0","3.0","4.0","5.0","6.0","8.0","10.0","12.0","15.0","20.0"};
     if(std::string_view(row.key)=="native_x_renderer_sharpness")
       return {"0.0","0.1","0.2","0.3","0.4","0.5"};
     return {"0.25","0.5","0.75","1.0","1.25","1.5","2.0","3.0","4.0"};
@@ -202,6 +204,11 @@ inline std::string PcStorageDisplayValue(const options::PcMenuRow& row,std::stri
     if(options::KeyNameEquals(value,"false"))return "Off";
   }
   if(key=="hulk_guest_swap_fps_cap" && value=="0")return "Unlimited";
+  if(key=="hulk_original_subtitles") {
+    if(value=="-1")return "Game default";
+    if(value=="0")return "Off";
+    if(value=="1")return "On";
+  }
   if((key=="hulk_original_music_volume" || key=="hulk_original_sfx_volume" ||
       key=="hulk_original_dialog_volume") && value=="-1")return "Game default";
   if(row.kind==options::PcMenuRowKind::Binding) {

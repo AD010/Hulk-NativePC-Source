@@ -107,6 +107,7 @@ bool Allowed(std::string_view key, std::string_view value) {
     return value == "bilinear" || value == "fsr" || value == "nis";
   if (key == "native_x_renderer_antialiasing")
     return value == "off" || value == "fxaa" || value == "smaa";
+  if (key == "hulk_mouse_sensitivity") return ValidDecimal(value,0.1,20.0);
   if (key == "hulk_mouse_horizontal_multiplier" ||
       key == "hulk_mouse_vertical_multiplier") {
     return ValidDecimal(value,0.25,4.0);
