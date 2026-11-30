@@ -38,6 +38,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Preflight actual Release config and source-only package tests
+        shell: pwsh
+        run: |
+          python ci/verify_hulk_release.py --config-only native_port/incredible_hulk.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Actual Release TOML validation failed before private download' }
+          python ci/test_verify_hulk_release.py
+          if ($LASTEXITCODE -ne 0) { throw 'Release package regression failed before compilation' }
+          python ci/test_configure_hulk_cloud_case.py
+          if ($LASTEXITCODE -ne 0) { throw 'Cloud QA configuration regression failed before compilation' }
       - name: Pin Release source revision and verify required private EoR banks
         shell: pwsh
         env:
@@ -915,6 +924,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PPC codegen recovery patch failed' }
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
+        env:
+          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
