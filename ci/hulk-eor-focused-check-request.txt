@@ -1,1 +1,1 @@
-Verify latest original color/depth consumer format and MSAA change on Windows: 68428da03e5f86e7b4dd18c38b69ebd026a0ac64
+Verify native visual content and keyboard probe source changes on Windows: f2d2b036d70a9e5b5aacb86071fede5eb2c3cdd7
