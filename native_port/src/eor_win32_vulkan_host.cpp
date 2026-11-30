@@ -169,7 +169,11 @@ bool EorWin32VulkanHost::Create(void* window) noexcept {
     // still compares the real allocated formats and never guesses.
     desc.ColorBufferFormat=Diligent::TEX_FORMAT_BGRA8_UNORM;
     desc.DepthBufferFormat=Diligent::TEX_FORMAT_UNKNOWN;
-    desc.BufferCount=3;
+    // Request one additional image so a GPU-bound frame can overlap the
+    // queued/displayed images without an avoidable acquire stall. The
+    // pinned Diligent Vulkan backend clamps this request to surface caps.
+    // Candidate for A/B validation: the extra image may increase latency.
+    desc.BufferCount=4;
     desc.Usage=Diligent::SWAP_CHAIN_USAGE_RENDER_TARGET;
     Diligent::Win32NativeWindow native{hwnd};
     factory->CreateSwapChainVk(
