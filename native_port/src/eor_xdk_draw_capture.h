@@ -873,6 +873,18 @@ inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
       owner->original_pass_vs_xdk_guest_object==live->original_vs_guest_object &&
       owner->original_pass_ps_xdk_guest_object==live->original_ps_guest_object;
 }
+// An original pass setter can select another state in the SAME live EFont
+// material while retaining the same bound VS/PS. The stage pair alone does
+// not prove the old sampler/alpha state still applies to this glyph batch.
+inline bool NeedsUsaInlineFontPassRefresh(const RawDraw& draw,
+    uint32_t recovered_instance,uint32_t observed_context,
+    uint32_t observed_state) noexcept {
+  if(!HasCurrentUsaInlineFontScope(draw))return false;
+  const auto& owner=*draw.original_engine_shader_method;
+  return recovered_instance==owner.original_shader_instance_guest &&
+      observed_context==owner.original_pass_material_context_guest &&
+      observed_state && observed_state!=owner.original_pass_state_one_based;
+}
 inline bool HasUsaFontStage(const RawDraw& draw) noexcept {
   const auto& parent=draw.original_engine_shader_method;
   const auto& live=draw.observed_vs_matrices;

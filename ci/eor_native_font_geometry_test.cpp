@@ -259,6 +259,15 @@ int main() {
   scope.original_pass_material_context_guest=0x1000u;
   scope.original_pass_state_one_based=1u;
   assert(xdk::HasCurrentUsaInlineFontScope(current_scope));
+  const auto& font_scope=*current_scope.original_engine_shader_method;
+  const auto font_context=font_scope.original_pass_material_context_guest;
+  const auto font_state=font_scope.original_pass_state_one_based;
+  const auto font_instance=font_scope.original_shader_instance_guest;
+  assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context,font_state));
+  assert(xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context,font_state+1u));
+  assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance+4u,font_context,font_state+1u));
+  assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context+4u,font_state+1u));
+  assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context,0u));
   scope.original_pass_ps_xdk_guest_object^=4u;
   assert(!xdk::HasCurrentUsaInlineFontScope(current_scope));
   scope.original_pass_ps_xdk_guest_object^=4u;

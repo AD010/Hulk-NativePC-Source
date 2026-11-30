@@ -2416,7 +2416,12 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint
   else
     instance=ReadUsaInlineFontOwner(draw,r31,sp,0u,ReadGuest,base);
   if(!instance)return false;
-  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==*instance)
+  const bool refresh_same_instance=current_scope &&
+      g_last_source_pass.base==base &&
+      NeedsUsaInlineFontPassRefresh(draw,*instance,g_last_source_pass.context,
+                                    g_last_source_pass.state);
+  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==*instance &&
+     !refresh_same_instance)
     return false;
   // The actual live wrapper has proved a DIFFERENT font instance. Do not
   // let stale TLS ownership authorize its declaration or glyph batch.
@@ -2445,7 +2450,12 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint
      !owner.original_pass_sampler_slots_verified || !(owner.original_pass_sampler_slot_mask&1u) ||
      !live.original_vs_guest_object || !live.original_ps_guest_object ||
      owner.original_pass_vs_xdk_guest_object!=live.original_vs_guest_object ||
-     owner.original_pass_ps_xdk_guest_object!=live.original_ps_guest_object)return false;
+     owner.original_pass_ps_xdk_guest_object!=live.original_ps_guest_object) {
+    // The newer authenticated setter supersedes the old state even if
+    // its new snapshot fails. Never attach the previous pass to this Draw.
+    if(refresh_same_instance)draw.original_engine_shader_method.reset();
+    return false;
+  }
   // The ordinary Draw validation will independently authenticate stage
   // binding and the exact SPIR-V effect, and capture the actual bytes.
   draw.original_engine_shader_method=owner;
