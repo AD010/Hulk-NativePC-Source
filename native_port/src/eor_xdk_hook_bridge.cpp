@@ -3901,6 +3901,7 @@ struct AutomaticArchivePaths {
 };
 std::optional<AutomaticArchivePaths> FindAutomaticArchives(
     const std::filesystem::path& root) {
+  std::optional<AutomaticArchivePaths> resident_only;
   for(const auto& location:hulk::eor::source::OriginalArchiveLocations(root)) {
     const auto& index=location.index;
     const auto& dir=location.directory;
@@ -3908,15 +3909,18 @@ std::optional<AutomaticArchivePaths> FindAutomaticArchives(
     const auto textures=dir/"TEXTURES.ARC";
     if(!hulk::eor::source::IsArchiveFile(models) ||
        !hulk::eor::source::IsArchiveFile(textures))continue;
-    std::filesystem::path streams;
-    for(const auto& candidate:{dir/"TEXSTREAMS.ARC",dir/"TEXSTREAM.ARC",dir/"TexStreams.arc"})
-      if(hulk::eor::source::IsArchiveFile(candidate)){streams=candidate;break;}
+    const auto streams=hulk::eor::source::OriginalTextureStreamArchive(location);
     try {
       (void)Index::LoadPinnedUsaGraphicsArchive(index);
-      return AutomaticArchivePaths{index,models,textures,streams};
+      AutomaticArchivePaths candidate{index,models,textures,streams};
+      // Prefer the complete indexed texture family rather than silently
+      // choosing a resident-only directory before a later full pack.
+      // Never borrow the streaming archive from a different family.
+      if(!streams.empty())return candidate;
+      if(!resident_only)resident_only=std::move(candidate);
     } catch(const std::exception&) {}
   }
-  return {};
+  return resident_only;
 }
 // Archive identity, immutable GPU mesh allocations, texture residency and
 // compiled source shader modules are independent of the current screen RT

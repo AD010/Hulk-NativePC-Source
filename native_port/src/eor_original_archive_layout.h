@@ -65,6 +65,17 @@ std::filesystem::path VerifiedFlatDataDirectory(const std::filesystem::path& roo
   }
   return {};
 }
+// Original extracted discs and owner-supplied archives may use the
+// eight-character TEXSTREA spelling. Keep the candidate within the same
+// authenticated resource family: the indexed LFXT/stream reader still
+// validates every record, byte range and original mip descriptor.
+inline std::filesystem::path OriginalTextureStreamArchive(const OriginalArchiveLocation& location) {
+  for(const auto* name:{"TEXSTREAMS.ARC","TEXSTREAM.ARC","TexStreams.arc","TEXSTREA.ARC"}) {
+    const auto candidate=location.directory/name;
+    if(IsArchiveFile(candidate))return candidate;
+  }
+  return {};
+}
 inline std::filesystem::path OriginalWaveArchive(const OriginalArchiveLocation& location) {
   const auto direct=location.directory/"WAVEBANK.ARC";
   if(IsArchiveFile(direct))return direct;

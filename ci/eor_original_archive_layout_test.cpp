@@ -30,6 +30,15 @@ int main(){
   auto choices=OriginalArchiveLocations(root);
   Check(!choices.empty()&&choices.front()==OriginalArchiveLocation{root/"Data"/"INDEX.IND",root/"Data"});
   Check(OriginalWaveArchive(choices.front())==root/"Data"/"WAVEBANK.ARC");
+  Check(OriginalTextureStreamArchive(choices.front()).empty());
+  put(root/"DATA"/"XENON"/"TEXSTREA.ARC");
+  Check(OriginalTextureStreamArchive(choices.front()).empty());
+  const OriginalArchiveLocation source_streams{root/"DATA"/"XENON"/"USENGLISH"/"INDEX.IND",root/"DATA"/"XENON"};
+  Check(OriginalTextureStreamArchive(source_streams)==root/"DATA"/"XENON"/"TEXSTREA.ARC");
+  put(root/"Data"/"TEXSTREA.ARC");
+  Check(OriginalTextureStreamArchive(choices.front())==root/"Data"/"TEXSTREA.ARC");
+  put(root/"Data"/"TEXSTREAMS.ARC");
+  Check(OriginalTextureStreamArchive(choices.front())==root/"Data"/"TEXSTREAMS.ARC");
   const auto has=[&](fs::path i,fs::path d){return std::find(choices.begin(),choices.end(),OriginalArchiveLocation{i,d})!=choices.end();};
   Check(has(root/"DATA"/"XENON"/"USENGLISH"/"INDEX.IND",root/"DATA"/"XENON"));
   Check(has(root/"index(2).ind",root/"DATA"/"XENON"));
