@@ -165,14 +165,33 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
   std::vector<uint8_t> result(size_t(w)*h*4u);
   const auto ox=(w-tw)/2u,oy=(h-th)/2u;
   for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){
-    // Map destination pixel centres, not their top-left corners. Exact
-    // integer enlargements still replicate each source texel uniformly;
-    // fractional resize no longer systematically favours the upper/left edge.
-    const auto sy=uint64_t(2u*y+1u)*sh/(2u*th);
-    const auto sx=uint64_t(2u*x+1u)*sw/(2u*tw);
-    const auto from=(size_t(sy)*sw+sx)*4u;
     const auto to=(size_t(y+oy)*w+x+ox)*4u;
-    std::copy_n(src.data()+from,4,result.data()+to);
+    // When reducing retail PC artwork, integrate the actual fractional
+    // source footprint in premultiplied alpha. Nearest-centre sampling
+    // discards thin strokes and makes glyphs shimmer after a mip change.
+    // Use integer coverage weights: no precision loss or platform-specific
+    // rounding. Preserve exact texel replication for non-reducing axes.
+    const uint64_t x0=uint64_t(x)*sw,x1=uint64_t(x+1u)*sw;
+    const uint64_t y0=uint64_t(y)*sh,y1=uint64_t(y+1u)*sh;
+    const bool reduce_x=tw<sw,reduce_y=th<sh;
+    const uint64_t sx0=reduce_x?x0/tw:uint64_t(2u*x+1u)*sw/(2u*tw);
+    const uint64_t sy0=reduce_y?y0/th:uint64_t(2u*y+1u)*sh/(2u*th);
+    const uint64_t sx1=reduce_x?(x1+tw-1u)/tw:sx0+1u;
+    const uint64_t sy1=reduce_y?(y1+th-1u)/th:sy0+1u;
+    uint64_t coverage=0,alpha=0;
+    std::array<uint64_t,3> rgb{};
+    for(uint64_t sy=sy0;sy<sy1;++sy)for(uint64_t sx=sx0;sx<sx1;++sx) {
+      const uint64_t wx=reduce_x?std::min(x1,(sx+1u)*tw)-std::max(x0,sx*tw):1u;
+      const uint64_t wy=reduce_y?std::min(y1,(sy+1u)*th)-std::max(y0,sy*th):1u;
+      const uint64_t weight=wx*wy;
+      const auto from=(size_t(sy)*sw+size_t(sx))*4u;
+      const uint64_t a=src[from+3u]*weight;
+      coverage+=weight;alpha+=a;
+      for(size_t c=0;c<3;++c)rgb[c]+=uint64_t(src[from+c])*a;
+    }
+    if(alpha)for(size_t c=0;c<3;++c)
+      result[to+c]=static_cast<uint8_t>((rgb[c]+alpha/2u)/alpha);
+    result[to+3u]=static_cast<uint8_t>((alpha+coverage/2u)/coverage);
   }
   return result;
 }

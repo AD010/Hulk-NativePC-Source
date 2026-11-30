@@ -131,6 +131,22 @@ int main(){
     const auto i=(y*3u+x)*4u;
     Check(reduced[i]==x*2u && reduced[i+1]==y*2u && reduced[i+3]==255);
   }
+  // A one-pixel stroke between sample centres must not disappear.
+  // Transparent colored neighbors cannot darken or tint the visible stroke.
+  std::vector<uint8_t> stroke(5u*5u*4u);
+  for(uint32_t y=0;y<5;++y)for(uint32_t x=0;x<5;++x) {
+    const auto i=(y*5u+x)*4u;
+    stroke[i+2]=255;
+    if(x==1u){stroke[i]=255;stroke[i+2]=0;stroke[i+3]=255;}
+  }
+  const auto filtered=FitPcPromptImage(stroke,5,5,3,3);
+  Check(filtered.size()==36u);
+  for(uint32_t y=0;y<3;++y) {
+    const auto i=y*12u;
+    Check(filtered[i]==255u && filtered[i+2]==0u && filtered[i+3]==102u);
+    Check(filtered[i+4]==255u && filtered[i+6]==0u && filtered[i+7]==51u);
+    Check(filtered[i+11]==0u);
+  }
   // Whole-scale enlargements retain exact, uniform source texel blocks.
   const auto enlarged=FitPcPromptImage(pattern,5,5,10,10);
   Check(enlarged.size()==10u*10u*4u);
