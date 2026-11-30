@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Install a USA city-only runtime view of original QUICKDAT.ARC Levels.
 
-Apply AFTER patch_sdk_hulk_world_stream_trace.py. No archive modification;
+Independent of retired archive-read tracing. No archive modification;
 validate the complete original Levels record on every intersecting read.
 """
 from pathlib import Path
 import sys
+from patch_sdk_hulk_world_stream_trace import OLD_READ, NEW_READ as TRACE_READ, NEW_INCLUDES as TRACE_INCLUDES
 
 INCLUDE = '#include <rex/filesystem/devices/host_path_file.h>\n'
-INCLUDE_NEW = INCLUDE + '#include <rex/filesystem/hulk_city_distance.h>\n'
-CVAR_ANCHOR = 'REXCVAR_DEFINE_BOOL(hulk_world_stream_trace, false, "Hulk",'
+CITY_HEADER = '#include <rex/filesystem/hulk_city_distance.h>\n'
 CVAR_NEW = '''REXCVAR_DEFINE_DOUBLE(hulk_city_far_plane, 6000.0, "Hulk/World",
                      "Original USA city camera far clip (2000 = retail)").range(2000.0, 10000.0);
 REXCVAR_DEFINE_DOUBLE(hulk_city_zone_buffer, 300.0, "Hulk/World",
@@ -17,7 +17,8 @@ REXCVAR_DEFINE_DOUBLE(hulk_city_zone_buffer, 300.0, "Hulk/World",
 REXCVAR_DEFINE_DOUBLE(hulk_city_lod_multiplier, 4.0, "Hulk/World",
                      "Original city block and rooftop LODDistance multiplier").range(1.0, 5.0);
 
-''' + CVAR_ANCHOR
+'''
+INCLUDE_NEW = INCLUDE + CITY_HEADER + '''\n#include <rex/cvar.h>\n#include <rex/logging.h>\n#include <algorithm>\n#include <array>\n#include <atomic>\n#include <bit>\n#include <cctype>\n#include <cstdint>\n#include <string>\n\n''' + CVAR_NEW
 READ = '  const bool ok = file_handle_->Read(byte_offset, buffer.data(), buffer.size(), out_bytes_read);\n'
 READ_NEW = READ + '''  // HULK/CITY-DISTANCE: the original indexed Levels record, not
   // shader fog guesses or global magic-number replacement.
@@ -81,13 +82,31 @@ READ_NEW = READ + '''  // HULK/CITY-DISTANCE: the original indexed Levels record
 '''
 
 def patch(source: str) -> tuple[str, bool]:
-    if all(x in source for x in (INCLUDE_NEW, CVAR_NEW, READ_NEW)):
+    retail_read = READ_NEW + "  return ok ? X_STATUS_SUCCESS : X_STATUS_END_OF_FILE;"
+    if INCLUDE_NEW in source and retail_read in source:
+        if source.count(INCLUDE_NEW) != 1 or source.count(retail_read) != 1 or "hulk_world_stream_trace" in source:
+            raise ValueError("Mixed retail city patch")
         return source, False
-    if 'HULK/CITY-DISTANCE' in source or INCLUDE_NEW in source or CVAR_NEW in source:
-        raise ValueError("Partial Hulk city distance patch")
-    if any(source.count(x)!=1 for x in (INCLUDE, CVAR_ANCHOR, READ)):
-        raise ValueError("Unknown Hulk host archive read path; apply world stream trace first")
-    return source.replace(INCLUDE,INCLUDE_NEW).replace(CVAR_ANCHOR,CVAR_NEW).replace(READ,READ_NEW), True
+
+    # Migrate an exact older cached SDK which installed city distance after
+    # the trace. Keep the real archive transformation, remove only tracing.
+    legacy_includes = TRACE_INCLUDES.replace(INCLUDE, INCLUDE + CITY_HEADER).replace(
+        'REXCVAR_DEFINE_BOOL(hulk_world_stream_trace, false, "Hulk",',
+        CVAR_NEW + 'REXCVAR_DEFINE_BOOL(hulk_world_stream_trace, false, "Hulk",')
+    legacy_read = TRACE_READ.replace(READ, READ_NEW)
+    variants = ((legacy_includes, legacy_read),
+                (TRACE_INCLUDES, TRACE_READ),
+                (INCLUDE, OLD_READ))
+    for includes, read in variants:
+        if source.count(includes) == 1 and source.count(read) == 1:
+            if includes == INCLUDE and ("HULK/CITY-DISTANCE" in source or
+                                       "hulk_world_stream_trace" in source or CITY_HEADER in source):
+                break
+            result = source.replace(includes, INCLUDE_NEW).replace(read, retail_read)
+            if "hulk_world_stream_trace" in result or "HULK/STREAM-LIFETIME" in result:
+                raise ValueError("Retired trace remains after city migration")
+            return result, True
+    raise ValueError("Unknown or partial Hulk host archive read path")
 
 def main():
     if len(sys.argv)!=2:

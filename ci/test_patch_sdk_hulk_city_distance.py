@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 import unittest
-from patch_sdk_hulk_world_stream_trace import INCLUDES, OLD_READ, apply_patch
-from patch_sdk_hulk_city_distance import patch, READ_NEW, INCLUDE_NEW, CVAR_NEW
+from patch_sdk_hulk_world_stream_trace import INCLUDES, OLD_READ, NEW_READ as TRACE_READ, NEW_INCLUDES as TRACE_INCLUDES, apply_patch
+from patch_sdk_hulk_city_distance import patch, READ_NEW, INCLUDE_NEW, CVAR_NEW, CITY_HEADER, READ
 
 class TestCityDistance(unittest.TestCase):
     def test_original_read_path(self):
         original=INCLUDES+"\n"+OLD_READ
         trace, changed=apply_patch(original)
         self.assertTrue(changed)
-        result, changed=patch(trace)
+        result, changed=patch(original)
         self.assertTrue(changed)
+        self.assertEqual(patch(trace),(result,True))
+        legacy=TRACE_INCLUDES.replace(INCLUDES,INCLUDES+CITY_HEADER).replace(
+            'REXCVAR_DEFINE_BOOL(hulk_world_stream_trace, false, "Hulk",',
+            CVAR_NEW+'REXCVAR_DEFINE_BOOL(hulk_world_stream_trace, false, "Hulk",')
+        legacy+="\n"+TRACE_READ.replace(READ,READ_NEW)
+        self.assertEqual(patch(legacy),(result,True))
+        self.assertNotIn("hulk_world_stream_trace",result)
+        self.assertNotIn("HULK/STREAM-LIFETIME",result)
+        self.assertEqual(result.count("file_handle_->Read(byte_offset"),1)
         self.assertIn(READ_NEW,result)
         self.assertIn(INCLUDE_NEW,result)
         self.assertIn(CVAR_NEW,result)
@@ -26,11 +35,13 @@ class TestCityDistance(unittest.TestCase):
         self.assertIn('hulk::city::kLevelsOffset,original,read_original',result)
         self.assertIn('hulk::city::kSkyOffset,original,read_original',result)
         self.assertIn('record.offset,std::span<uint8_t>(original.data(),record.size),read_original',result)
-    def test_reject_unpatched_or_partial(self):
-        with self.assertRaises(ValueError):
-            patch(INCLUDES+"\n"+OLD_READ)
+    def test_reject_partial(self):
         with self.assertRaises(ValueError):
             patch(INCLUDE_NEW)
+        with self.assertRaises(ValueError):
+            patch(INCLUDES+"\n"+OLD_READ+"\nHULK/CITY-DISTANCE")
+        with self.assertRaises(ValueError):
+            patch(INCLUDES+"\n"+OLD_READ+"\nhulk_world_stream_trace")
 
 if __name__=="__main__":
     unittest.main()
