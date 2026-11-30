@@ -74,7 +74,15 @@ Diligent::IFramebuffer* DiligentSceneTargets::State::ClearFramebuffer(
       a.Format=view->GetDesc().Format;
       a.SampleCount=samples;
       a.InitialState=a.FinalState=ref.State;
-      // LOAD/STORE all planes, including untouched D24S8 depth or stencil.
+      // A rectangular ClearF preserves every pixel outside its rectangle
+      // and the other depth/stencil aspect. Make preservation explicit;
+      // never rely on API defaults for a partial clear render pass.
+      a.LoadOp=ATTACHMENT_LOAD_OP_LOAD;
+      a.StoreOp=ATTACHMENT_STORE_OP_STORE;
+      if(view==dsv) {
+        a.StencilLoadOp=ATTACHMENT_LOAD_OP_LOAD;
+        a.StencilStoreOp=ATTACHMENT_STORE_OP_STORE;
+      }
     };
     if(rtv) {
       add(rtv,color_ref);

@@ -258,6 +258,23 @@ int main() {
   materials.Invalidate(&other_memory,second_context);
   assert(!materials.Find(&mem,first_context,read));
   assert(!materials.Find(&other_memory,first_context,read));
+  // Two distinct material contexts collide in the previous 64-slot
+  // history (0x1000 and 0x1400). Neither may erase the other's live pass.
+  constexpr uint32_t collision_context=0x1400u;
+  write(collision_context+112u,0x2000u);
+  write(collision_context+124u,0x2100u);
+  write(collision_context+136u,0x2200u);
+  history.Remember(&mem,first_context,4u,read);
+  history.Remember(&mem,collision_context,6u,read);
+  assert(history.Find(&mem,first_context,read)==4u);
+  assert(history.Find(&mem,collision_context,read)==6u);
+  materials.Remember(&mem,first_context,first_descriptor,read);
+  materials.Remember(&mem,collision_context,second_descriptor,read);
+  assert(materials.Find(&mem,first_context,read)->descriptor==first_descriptor);
+  assert(materials.Find(&mem,collision_context,read)->descriptor==second_descriptor);
+  materials.Invalidate(&mem,collision_context);
+  assert(materials.Find(&mem,first_context,read));
+  assert(!materials.Find(&mem,collision_context,read));
   // Test actual recovery from live wrapper, declaration, device allocation
   // and independently observed outer call; no TLS or fabricated shader.
   write(instance,0x8206ED6Cu);

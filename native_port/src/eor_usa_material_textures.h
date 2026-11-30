@@ -28,18 +28,23 @@ class OriginalObservedPassHistory {
  public:
   void Remember(void* base,uint32_t context,uint32_t state,
                 ReadGuestBytes read) noexcept {
-    if(base_!=base) { entries_={}; base_=base; }
+    if(base_!=base) { entries_.clear(); base_=base; }
     if(!base || !context)return;
-    auto& entry=entries_[Slot(context)];
-    entry={}; // invalidate previous witness even if the new read fails
-    if(const auto tables=ReadTables(base,context,read))
-      entry={context,state,*tables};
+    // A different material context must never overwrite this witness just
+    // because its guest address hashes to the same bucket.
+    entries_.erase(context);
+    if(entries_.size()>=4096u)return;
+    if(const auto tables=ReadTables(base,context,read)) {
+      try {entries_.emplace(context,Entry{state,*tables});}
+      catch(...) {} // absence is safer than reusing a stale setter
+    }
   }
   std::optional<uint32_t> Find(void* base,uint32_t context,
                               ReadGuestBytes read) const noexcept {
     if(!base || base_!=base || !context)return {};
-    const auto& entry=entries_[Slot(context)];
-    if(entry.context!=context)return {};
+    const auto found=entries_.find(context);
+    if(found==entries_.end())return {};
+    const auto& entry=found->second;
     const auto tables=ReadTables(base,context,read);
     if(!tables || *tables!=entry.tables)return {};
     // Preserve a genuinely observed invalid state as well, so the caller
@@ -48,10 +53,7 @@ class OriginalObservedPassHistory {
   }
  private:
   using Tables=std::array<uint32_t,3>;
-  struct Entry {uint32_t context=0,state=0;Tables tables{};};
-  static constexpr size_t Slot(uint32_t context) noexcept {
-    return ((context>>4u)^(context>>12u)^(context>>20u))&63u;
-  }
+  struct Entry {uint32_t state=0;Tables tables{};};
   static std::optional<Tables> ReadTables(void* base,uint32_t context,
                                          ReadGuestBytes read) noexcept {
     std::array<std::byte,28> bytes{};
@@ -63,7 +65,7 @@ class OriginalObservedPassHistory {
     return result;
   }
   void* base_=nullptr;
-  std::array<Entry,64> entries_{};
+  std::map<uint32_t,Entry> entries_;
 };
 
 // An archive identity is recoverable outside the original material scope
@@ -148,32 +150,32 @@ inline UsaAppliedMaterial ReadUsaAppliedMaterial(uint32_t context, uint32_t desc
 class OriginalObservedMaterialHistory {
  public:
   void Invalidate(void* base,uint32_t context) noexcept {
-    if(base_!=base) {entries_={};base_=base;}
-    auto& entry=entries_[Slot(context)];
-    if(entry.context==context)entry={};
+    if(base_!=base) {entries_.clear();base_=base;}
+    entries_.erase(context);
   }
   void Remember(void* base,uint32_t context,uint32_t descriptor,
                 ReadGuestBytes read) noexcept {
     Invalidate(base,context);
     if(!base || !context)return;
     const auto applied=ReadUsaAppliedMaterial(context,descriptor,read,base);
-    if(applied.context==context && applied.selector && applied.parameters)
-      entries_[Slot(context)]=applied;
+    if(applied.context==context && applied.selector && applied.parameters &&
+       entries_.size()<4096u) {
+      try {entries_.emplace(context,applied);}
+      catch(...) {} // the previous descriptor was already invalidated
+    }
   }
   std::optional<UsaAppliedMaterial> Find(void* base,uint32_t context,
                                          ReadGuestBytes read) const noexcept {
     if(!base || base_!=base || !context)return {};
-    const auto& entry=entries_[Slot(context)];
-    if(entry.context!=context ||
-       entry!=ReadUsaAppliedMaterial(context,entry.descriptor,read,base))return {};
+    const auto found=entries_.find(context);
+    if(found==entries_.end())return {};
+    const auto& entry=found->second;
+    if(entry!=ReadUsaAppliedMaterial(context,entry.descriptor,read,base))return {};
     return entry;
   }
  private:
-  static constexpr size_t Slot(uint32_t context) noexcept {
-    return ((context>>4u)^(context>>12u)^(context>>20u))&63u;
-  }
   void* base_=nullptr;
-  std::array<UsaAppliedMaterial,64> entries_{};
+  std::map<uint32_t,UsaAppliedMaterial> entries_;
 };
 
 // USA 0x825F87B0 selects a pixel binding row. 0x825F9D48 walks its
