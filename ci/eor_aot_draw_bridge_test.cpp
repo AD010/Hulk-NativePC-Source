@@ -280,6 +280,7 @@ int main(){
   // must agree with that chronological capability, but not before Resolve.
   auto next_target=rt;next_target.gpr[2]=0x8200EE00u;
   auto terminal_selection=source_frame;
+  terminal_selection.commands[3].gpr[3]=present.gpr[1];
   terminal_selection.commands.insert(terminal_selection.commands.end()-1,next_target);
   Backend terminal_ok;
   terminal_ok.accept_original_timeline=true;
@@ -290,6 +291,7 @@ int main(){
   assert(terminal_ok.draw==1 && terminal_ok.composite==1 &&
          terminal_ok.original_gpu_commands.size()==5);
   auto early_selection=source_frame;
+  early_selection.commands[3].gpr[3]=present.gpr[1];
   early_selection.commands.insert(early_selection.commands.begin()+1,next_target);
   Backend early_rejected;
   early_rejected.accept_original_timeline=true;
