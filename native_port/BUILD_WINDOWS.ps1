@@ -119,7 +119,7 @@ try {
   # Independent, synthetic-only PM4 provenance and visual-regression triage.
   # They never read copyrighted game bytes and cannot modify GPU state.
   # Shader disassembly must never access outside diagnostic filter tables.
-  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_fetch_disasm_bounds.py')) $Source
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_shader_disasm.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_cf_bounds.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_pm4_register_oracle.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_render_log_audit.py')) $Source
@@ -224,9 +224,7 @@ try {
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_city_distance.py'), $Sdk) $Source
   # The original Xenos vertex disassembler can format a null format name;
   # this is not a US XEX string-table offset. Keep shader analysis live.
-  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_shader_disasm.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_shader_disasm.py'), $Sdk) $Source
-  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_fetch_disasm_bounds.py'), $Sdk) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_cf_bounds.py'), $Sdk) $Source
   # Validate a single SDK texture-fetch fix against known upstream anchors.
   # It affects shader colour math, NOT the native-GPU/XDK verification gate.
