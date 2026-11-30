@@ -1921,41 +1921,13 @@ static void ReadOriginalPassAtSource(
   scope.original_pass_state_record_captured=true;
   const uint32_t active_sampler_records=
       std::to_integer<uint8_t>(shader_slots[7]);
-  if(active_sampler_records<=16u) {
-    bool valid=true;
-    uint16_t mask=0u;
-    if(active_sampler_records) {
-      const auto sampler_table=read32(*material_ctx+196u);
-      const uint32_t first=(
-          uint32_t(std::to_integer<uint8_t>(shader_slots[0]))<<8) |
-          uint32_t(std::to_integer<uint8_t>(shader_slots[1]));
-      const uint64_t begin=sampler_table ?
-          uint64_t(*sampler_table)+uint64_t(first)*4u : 0u;
-      if(!sampler_table || !*sampler_table ||
-         begin>UINT32_MAX-active_sampler_records*4u) {
-        valid=false;
-      } else {
-        for(uint32_t i=0;i<active_sampler_records;++i) {
-          std::array<std::byte,4> record{};
-          if(!ReadGuest(original_guest_base,
-                        static_cast<uint32_t>(begin+uint64_t(i)*4u),
-                        record.data(),record.size())) {
-            valid=false;break;
-          }
-          // The original EoR method masks off high type bits before
-          // passing the source sampler register to 0x82675E00.
-          const uint32_t slot=std::to_integer<uint8_t>(record[0])&0x7fu;
-          if(slot>=16u || (mask&(uint16_t(1u)<<slot))) {
-            valid=false;break;
-          }
-          mask|=uint16_t(1u)<<slot;
-        }
-      }
-    }
-    if(valid) {
-      scope.original_pass_sampler_slot_mask=mask;
-      scope.original_pass_sampler_slots_verified=true;
-    }
+  const uint32_t first=(uint32_t(std::to_integer<uint8_t>(shader_slots[0]))<<8) |
+      uint32_t(std::to_integer<uint8_t>(shader_slots[1]));
+  const auto sampler_table=active_sampler_records?read32(*material_ctx+196u):std::nullopt;
+  if(const auto mask=ReadUsaPassSamplerSlots(sampler_table.value_or(0u),first,
+          active_sampler_records,ReadGuest,original_guest_base)) {
+    scope.original_pass_sampler_slot_mask=*mask;
+    scope.original_pass_sampler_slots_verified=true;
   }
   // Only the later real XDK Draw's captured device shadow, not the
   // EoR setter itself, may prove stage GPU objects and sampler-bound

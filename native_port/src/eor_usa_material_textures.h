@@ -19,6 +19,28 @@ inline uint32_t MaterialWord(const std::byte* p) noexcept {
          uint32_t(std::to_integer<uint8_t>(p[3]));
 }
 
+// The pinned USA 825F84C0 loop executes a byte-sized COUNT of 4-byte
+// sampler STATE records, not a list of unique sampled shader resources.
+// Repeated state writes to the same slot are valid; the final live fetch
+// registers independently supply the actual state consumed by each Draw.
+inline std::optional<uint16_t> ReadUsaPassSamplerSlots(
+    uint32_t table,uint32_t first,uint32_t count,ReadGuestBytes read,void* base) noexcept {
+  if(count>255u || first>65535u)return {};
+  if(!count)return uint16_t{0};
+  const uint64_t begin=uint64_t(table)+uint64_t(first)*4u;
+  if(!read || !table || begin+uint64_t(count)*4u>(uint64_t{1}<<32))return {};
+  uint16_t mask=0;
+  for(uint32_t i=0;i<count;++i) {
+    std::array<std::byte,4> record{};
+    if(!read(base,static_cast<uint32_t>(begin+uint64_t(i)*4u),
+             record.data(),record.size()))return {};
+    const uint32_t slot=std::to_integer<uint8_t>(record[0])&0x7fu;
+    if(slot>=16u)return {};
+    mask|=uint16_t(1u)<<slot;
+  }
+  return mask;
+}
+
 // A single last setter loses the active Font_Main state when another
 // material is selected in a nested shader call. Retain bounded per-context
 // setter evidence, not old register snapshots or inferred pass indices.

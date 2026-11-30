@@ -211,6 +211,16 @@ int main() {
     if(uint64_t(addr)+n>data.size())return false;
     std::memcpy(dest,data.data()+addr,n);return true;
   };
+  // The source pass loop writes multiple sampler state records; the
+  // observed slot set is not the number of original records.
+  constexpr uint32_t sampler_table=0x3000u;
+  for(uint32_t i=0;i<20u;++i)write(sampler_table+4u*i,(i%2u?0x83000000u:0u));
+  assert(xdk::ReadUsaPassSamplerSlots(sampler_table,0u,20u,read,&mem)==9u);
+  assert(xdk::ReadUsaPassSamplerSlots(0u,0u,0u,read,&mem)==0u);
+  write(sampler_table+4u*19u,0x10000000u);
+  assert(!xdk::ReadUsaPassSamplerSlots(sampler_table,0u,20u,read,&mem));
+  assert(!xdk::ReadUsaPassSamplerSlots(0xfffffffcu,1u,1u,read,&mem));
+  assert(!xdk::ReadUsaPassSamplerSlots(sampler_table,0u,256u,read,&mem));
   // Interleaved original material setters must not lose the font state.
   // Recycled material record tables and guest-base changes invalidate it.
   xdk::OriginalObservedPassHistory history;
