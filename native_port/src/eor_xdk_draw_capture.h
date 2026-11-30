@@ -875,7 +875,10 @@ std::optional<std::array<uint32_t,6>> CaptureUsaFontFetch(
 // yet. Keep a TLS parent only if it describes the actual Font_Main method
 // and the live stage pair. A stale outer scope must not block recovery
 // from the independently authenticated original inline wrapper.
-inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
+// The entered original EFont method proves its instance independently of
+// its material state. Use this only to recover the geometry owner, never
+// to admit a Draw or to infer a sampler/shader pair.
+inline bool HasCurrentUsaInlineFontMethodScope(const RawDraw& draw) noexcept {
   const auto& owner=draw.original_engine_shader_method;
   const auto& live=draw.observed_vs_matrices;
   return draw.kind==Kind::EndVertices && draw.function==0x8288D8F8u &&
@@ -885,13 +888,19 @@ inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
       owner->original_shader_vtable_guest==0x8206ED6Cu &&
       owner->original_shader_method_vtable_verified &&
       owner->original_shader_instance_guest && owner->nesting_depth &&
-      owner->nesting_depth<=16u && owner->original_pass_material_context_guest &&
-      owner->original_pass_state_one_based &&
-      owner->original_pass_sampler_slots_verified &&
-      (owner->original_pass_sampler_slot_mask&1u) &&
-      live->original_vs_guest_object && live->original_ps_guest_object &&
-      owner->original_pass_vs_xdk_guest_object==live->original_vs_guest_object &&
-      owner->original_pass_ps_xdk_guest_object==live->original_ps_guest_object;
+      owner->nesting_depth<=16u &&
+      live->original_vs_guest_object && live->original_ps_guest_object;
+}
+inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
+  if(!HasCurrentUsaInlineFontMethodScope(draw))return false;
+  const auto& owner=*draw.original_engine_shader_method;
+  const auto& live=*draw.observed_vs_matrices;
+  return owner.original_pass_material_context_guest &&
+      owner.original_pass_state_one_based &&
+      owner.original_pass_sampler_slots_verified &&
+      (owner.original_pass_sampler_slot_mask&1u) &&
+      owner.original_pass_vs_xdk_guest_object==live.original_vs_guest_object &&
+      owner.original_pass_ps_xdk_guest_object==live.original_ps_guest_object;
 }
 // An original pass setter can select another state in the SAME live EFont
 // material while retaining the same bound VS/PS. The stage pair alone does

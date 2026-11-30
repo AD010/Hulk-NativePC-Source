@@ -289,6 +289,32 @@ int main() {
   auto stale_scope=current_scope;
   stale_scope.original_engine_shader_method->original_pass_ps_xdk_guest_object^=4u;
   assert(!xdk::RecoverUsaInlineFontScopeWitness(stale_scope,sp,read,&mem));
+  // A genuine current EFont method can be entered before its pass metadata
+  // has been captured. Recover only the geometry witness in this case;
+  // the renderer still needs the separately observed setter and live pass.
+  auto incomplete_scope=current_scope;
+  auto& incomplete=*incomplete_scope.original_engine_shader_method;
+  incomplete.original_pass_material_context_guest=0;
+  incomplete.original_pass_state_one_based=0;
+  incomplete.original_pass_sampler_slots_verified=false;
+  incomplete.original_pass_sampler_slot_mask=0;
+  incomplete.original_pass_vs_xdk_guest_object=0;
+  incomplete.original_pass_ps_xdk_guest_object=0;
+  incomplete.original_pass_vs_ps_xdk_binding_verified=false;
+  assert(xdk::HasCurrentUsaInlineFontMethodScope(incomplete_scope));
+  assert(!xdk::HasCurrentUsaInlineFontScope(incomplete_scope));
+  assert(!xdk::HasUsaFontStage(incomplete_scope));
+  auto incomplete_witness=xdk::RecoverUsaInlineFontScopeWitness(incomplete_scope,sp,read,&mem);
+  assert(incomplete_witness && incomplete_witness->instance==instance &&
+         incomplete_witness->wrapper==0u && incomplete_witness->stack==sp);
+  assert(!xdk::SelectUsaInlineFontPassState(incomplete_scope,instance,0x1000u,0u,false));
+  assert(xdk::SelectUsaInlineFontPassState(incomplete_scope,instance,0x1000u,1u,true)==1u);
+  incomplete.original_pass_vs_xdk_guest_object=0xffffffffu;
+  assert(!xdk::RecoverUsaInlineFontScopeWitness(incomplete_scope,sp,read,&mem));
+  incomplete.original_pass_vs_xdk_guest_object=0;
+  incomplete.original_shader_method_guest=0x826432F0u;
+  assert(!xdk::RecoverUsaInlineFontScopeWitness(incomplete_scope,sp,read,&mem));
+
   const auto& font_scope=*current_scope.original_engine_shader_method;
   const auto font_context=font_scope.original_pass_material_context_guest;
   const auto font_state=font_scope.original_pass_state_one_based;

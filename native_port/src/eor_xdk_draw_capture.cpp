@@ -314,9 +314,17 @@ std::optional<uint32_t> ReadUsaInlineFontOwner(
 }
 std::optional<UsaInlineFontWitness> RecoverUsaInlineFontScopeWitness(
     const RawDraw& draw,uint32_t live_stack,ReadGuestBytes read,void* state) {
-  if(!read || !HasCurrentUsaInlineFontScope(draw))return {};
+  if(!read || !HasCurrentUsaInlineFontMethodScope(draw))return {};
   const auto& owner=*draw.original_engine_shader_method;
   const auto& live=*draw.observed_vs_matrices;
+  // A host-local wrapper can hide its owner before the pass snapshot is
+  // complete. Recover the actual method instance first. A missing stage
+  // observation is not a conflicting observation: reject known mismatches
+  // and let RecoverOriginalFontWrapperScope re-read the exact live pass.
+  if((owner.original_pass_vs_xdk_guest_object &&
+      owner.original_pass_vs_xdk_guest_object!=live.original_vs_guest_object) ||
+     (owner.original_pass_ps_xdk_guest_object &&
+      owner.original_pass_ps_xdk_guest_object!=live.original_ps_guest_object))return {};
   const auto word=[&](uint64_t at)->std::optional<uint32_t> {
     std::array<std::byte,4> bytes{};
     if(at>UINT32_MAX-3u || !read(state,static_cast<uint32_t>(at),bytes.data(),bytes.size()))return {};
