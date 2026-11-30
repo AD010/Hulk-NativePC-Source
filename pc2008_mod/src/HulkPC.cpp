@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include "HudGeometry.h"
+#include "SamplerCapsCache.h"
 #include "TextureCacheBridge.h"
 #include "PixelShaderCache.h"
 #include <algorithm>
@@ -61,6 +62,8 @@ struct DeviceSamplerState {
   // Presentation HWND belongs to the device, never to the last CreateDevice.
   HWND presentationWindow = nullptr;
   bool filteringHooksReady = false;
+  bool fixedHardwareProcessing = false;
+  hulkpc::SamplerCapsCache<D3DCAPS9> samplerCaps;
   bool hudHooksReady = false;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
@@ -499,6 +502,8 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     // D3D9 has separate mip-filter capabilities for 2D/cube/volume textures.
     // Keep the exact device caps: DXVK or older native drivers may differ.
     const bool capsKnown=SUCCEEDED((*result)->GetDeviceCaps(&caps));
+    const bool fixedHardware=(flags&D3DCREATE_HARDWARE_VERTEXPROCESSING)!=0 &&
+      (flags&(D3DCREATE_MIXED_VERTEXPROCESSING|D3DCREATE_SOFTWARE_VERTEXPROCESSING))==0;
     const DWORD mipLinearCaps2D=capsKnown ? caps.TextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR : 0;
     const DWORD mipLinearCapsCube=capsKnown ? caps.CubeTextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR : 0;
     const DWORD mipLinearCapsVolume=capsKnown ? caps.VolumeTextureFilterCaps & D3DPTFILTERCAPS_MIPFLINEAR : 0;
@@ -510,7 +515,10 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     const bool textureHooked=ReplaceVtable(*result,65,&OnSetTexture,realSetTexture);
     const bool samplerHooked=textureHooked && ReplaceVtable(*result,69,&OnSampler,realSampler);
     {std::lock_guard lock(mipMutex);
-     samplerStates[*result].filteringHooksReady=textureHooked && samplerHooked;}
+     auto& state=samplerStates[*result];
+     state.filteringHooksReady=textureHooked && samplerHooked;
+     state.fixedHardwareProcessing=fixedHardware;
+     state.samplerCaps.Update(fixedHardware,capsKnown,caps); }
     if(centerFixedFunctionHud) {
       const bool up=ReplaceVtable(*result,83,&OnDrawUP,realDrawUP);
       const bool indexed=up && ReplaceVtable(*result,84,&OnDrawIndexedUP,realDrawIndexedUP);
@@ -590,6 +598,13 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
       if(SUCCEEDED(dev->GetCreationParameters(&creation)))
         effectiveWindow=creation.hFocusWindow;
     }
+    // Refresh only after successful Reset, outside the state mutex.
+    bool fixedHardware=false;
+    {std::lock_guard lock(mipMutex);
+     const auto it=samplerStates.find(dev);
+     if(it!=samplerStates.end())fixedHardware=it->second.fixedHardwareProcessing;}
+    D3DCAPS9 caps{};
+    const bool capsKnown=fixedHardware && SUCCEEDED(dev->GetDeviceCaps(&caps));
     {std::lock_guard lock(mipMutex);
      auto& state=samplerStates[dev];
      const bool filteringHooksReady=state.filteringHooksReady;
@@ -597,6 +612,8 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
      state=DeviceSamplerState{};
      state.filteringHooksReady=filteringHooksReady;
      state.hudHooksReady=hudHooksReady;
+     state.fixedHardwareProcessing=fixedHardware;
+     state.samplerCaps.Update(fixedHardware,capsKnown,caps);
      state.presentationWindow=effectiveWindow;}
   }
   if(pp)Log("[D3D9] Reset %ux%u windowed=%u hr=0x%08lX\r\n",
@@ -1137,7 +1154,15 @@ HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9* dev,DWORD sampler,
   D3DCAPS9 currentCaps{};
   const bool haveCaps=(forceTrilinearMip && trackMip && pointRequested) ||
                       (anisotropy && trackMin && linearRequested);
-  const bool capsValid=haveCaps && SUCCEEDED(dev->GetDeviceCaps(&currentCaps));
+  bool capsValid=false;
+  if(haveCaps) {
+    {std::lock_guard lock(mipMutex);
+     const auto it=samplerStates.find(dev);
+     if(it!=samplerStates.end())capsValid=it->second.samplerCaps.CopyTo(currentCaps);}
+    // Mixed/software vertex processing may change the reported capabilities;
+    // preserve live queries there, and on any failed hardware snapshot.
+    if(!capsValid)capsValid=SUCCEEDED(dev->GetDeviceCaps(&currentCaps));
+  }
   // Preserve NONE (no mip sampling) and MIN/MAG filters. Use the capability
   // for the actual bound texture kind rather than requiring every texture
   // class to support linear mip filtering. GetTexture returns an AddRef'd
