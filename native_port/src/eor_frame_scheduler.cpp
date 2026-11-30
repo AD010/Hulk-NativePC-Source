@@ -39,7 +39,6 @@ StepBatch FixedStepScheduler::Drain() {
   if (steps > UINT64_MAX - total_ticks_)
     throw std::overflow_error("Native original Havok fixed tick overflow");
   accumulated_ = std::max(0.0, accumulated_ - double(steps) * step_);
-  if (accumulated_ < kEpsilon) accumulated_ = 0.0;
   total_ticks_ += steps;
   // Preserve every unexecuted Havok step; no large-dt fast-forward or silent drop.
   // A presenter must skip interpolation while must_catch_up_before_present.
@@ -116,7 +115,6 @@ StepBatch NativeHavokTickRunner::Run() {
       throw std::runtime_error("Source-verified original Havok step did not complete");
     }
     pending_=std::max(0.0,pending_-fixed_dt_);
-    if(pending_<kEpsilon)pending_=0.0;
     ++total_ticks_;
     ++dispatched;
   }
