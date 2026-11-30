@@ -124,6 +124,25 @@ class BridgeTests(unittest.TestCase):
         for invalid in (old,x.make_dds(16,16,18,[b'\0'*128,b'\0'*32]),
                         x.make_dds(8,8,20,[b'\0'*64,b'\0'*16])):
             with self.assertRaises(ValueError):bridge.texture_override(original,key,invalid)
+    def test_texture_override_exact_source_mip_subset(self):
+        import xbox_texture_to_dds as x
+        key=bridge.crc_hash('wall')
+        prefix=b'TXFLwall\0'+b'\x11'*40
+        for fmt,bpb in ((18,8),(20,16)):
+            def mips(w,h,n):
+                return [bytes([i+1])*(((max(1,w>>i)+3)//4)*((max(1,h>>i)+3)//4)*bpb)
+                        for i in range(n)]
+            src=mips(32,16,6)
+            old=x.make_dds(8,4,fmt,[b'\xff'*len(m) for m in mips(8,4,3)])
+            result=bridge.texture_override(prefix+old,key,x.make_dds(32,16,fmt,src))
+            self.assertEqual(result,prefix+old[:128]+b''.join(src[2:5]))
+            bridge.validate_texture_override(prefix+old,result,key)
+            same=x.make_dds(8,4,fmt,mips(8,4,4))
+            self.assertEqual(bridge.texture_override(prefix+old,key,same),
+                             prefix+old[:128]+b''.join(mips(8,4,3)))
+            for w,h,n in ((32,16,4),(12,6,4),(16,16,4),(4,2,3)):
+                with self.assertRaises(ValueError):
+                    bridge.texture_override(prefix+old,key,x.make_dds(w,h,fmt,mips(w,h,n)))
     def test_shader_format_refuses_xenos_without_d3d9_tokens(self):
         name=b'Ribbon\0'
         key=bridge.crc_hash('Ribbon')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate private PC-native same-shape TXFL overrides from original Xbox DDS cache.
+"""Generate private PC-native TXFL overrides from exact original Xbox DDS mip levels.
 The resulting group manifest can join converted Models/ShaderEffects in one world package.
 Never modifies original archives, copies Xbox headers, or installs game files.
 """
@@ -17,7 +17,7 @@ def stage(index,arc,cache_dir,out):
     entries=dict(bridge.parse_index(index_raw))['Textures']
     if out.exists():raise ValueError('output exists')
     report=json.loads((cache_dir/'report.json').read_text(encoding='utf-8'))
-    records=[];skipped=[];seen=set()
+    records=[];skipped=[];seen=set();mip_subsets=0
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.texture-overrides-',dir=out.parent) as temp:
         root=Path(temp)/'complete';root.mkdir()
@@ -36,13 +36,14 @@ def stage(index,arc,cache_dir,out):
                 payload=bridge.texture_override(original,key,new)
                 path=f'{key:08x}.txfl'
                 (root/path).write_bytes(payload)
+                if cache.dds_info(old)!=cache.dds_info(new):mip_subsets+=1
                 records.append({'resource_hash':key,'pc_payload_path':path,
                     'sha256':bridge.hash256(payload),'dependencies':[]})
             except (ValueError,OSError,KeyError) as exc:
                 skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
         manifest={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9','groups':{'Textures':records}}
         (root/'world.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
-        (root/'stage_report.json').write_text(json.dumps({'converted':len(records),'skipped':skipped,
+        (root/'stage_report.json').write_text(json.dumps({'converted':len(records),'source_mip_subsets':mip_subsets,'skipped':skipped,
             'live_game_verified':False},indent=2)+'\n',encoding='utf-8')
         if out.exists():raise ValueError('output exists')
         root.rename(out)

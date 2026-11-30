@@ -89,3 +89,17 @@ accepted. Higher resolution textures remain on the separate D3DX path until
 PC TXFL metadata is decoded. No game install or original-file changes.
 Synthetic regression added, not executed (compute unavailable); no real
 texture cache or Windows gameplay verified.
+
+### Exact original mip selection for native TXFL
+
+When a higher-resolution Xbox DDS has an exact matching PC mip extent and
+sufficient subsequent levels, the staging converter now copies that original
+BC mip subset. It also accepts extra source mip levels at the original size.
+It preserves the PC TXFL envelope, DDS header, format, dimensions, mip count
+and byte length. It rejects missing levels, format/aspect mismatch, and
+identical artwork. No BC recompression or resampling occurs. The full-size
+Xbox DDS remains available via the existing separate D3DX replacement path;
+this native ARC path restores artwork at the original PC resolution only.
+See Microsoft DDS layout: https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dds-file-layout-for-textures
+Stage reports count source_mip_subsets separately. Real game visual acceptance
+and high-resolution TXFL metadata changes remain unverified.

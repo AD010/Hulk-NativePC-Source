@@ -110,15 +110,15 @@ def validate_effect(payload:bytes, resource_id:int):
 
 
 def texture_override(original:bytes, key:int, new_dds:bytes):
-    """Replace only BC blocks in the original same-shape PC TXFL envelope."""
+    """Replace BC blocks using exact source mips in the original PC envelope."""
     from build_texture_cache import pc_dds, dds_info
+    from pc_texture_mips import select_pc_mip_blocks
     name, old=pc_dds(original,key)
-    if dds_info(old)!=dds_info(new_dds) or len(old)!=len(new_dds):
-        raise ValueError('PC texture envelope requires identical format/dimensions/mip count')
-    if old[128:]==new_dds[128:]:
+    blocks=select_pc_mip_blocks(old,new_dds,dds_info)
+    if old[128:]==blocks:
         raise ValueError('Identical texture BC blocks')
     offset=len(original)-len(old)
-    result=original[:offset+128]+new_dds[128:]
+    result=original[:offset+128]+blocks
     if len(result)!=len(original) or pc_dds(result,key)[0]!=name:
         raise ValueError('Unexpected PC TXFL layout change')
     return result
