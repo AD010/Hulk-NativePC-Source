@@ -41,6 +41,26 @@ jobs:
       - name: Preflight actual Release config and source-only package tests
         shell: pwsh
         run: |
+          # Parse every tracked PowerShell entry point before private download,
+          # code generation or the expensive Windows build. Syntax errors
+          # in the final cloud QA stage must fail here, not after 40 minutes.
+          $scripts = @(git ls-files -- '*.ps1')
+          if ($LASTEXITCODE -ne 0 -or $scripts.Count -eq 0) { throw 'Cannot enumerate PowerShell sources' }
+          $syntaxFailures = [System.Collections.Generic.List[string]]::new()
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $env:GITHUB_WORKSPACE $script), [ref]$tokens, [ref]$parseErrors)
+            foreach ($parseError in $parseErrors) {
+              $syntaxFailures.Add(("{0}:{1}: {2}" -f $script, $parseError.Extent.StartLineNumber, $parseError.ErrorId))
+            }
+          }
+          if ($syntaxFailures.Count) {
+            $syntaxFailures | ForEach-Object { Write-Host "[HULK/PREFLIGHT-PS] $_" }
+            throw 'PowerShell source syntax preflight failed'
+          }
+          Write-Host "[HULK/PREFLIGHT-PS] Parsed $($scripts.Count) tracked scripts"
           python ci/verify_hulk_release.py --config-only native_port/incredible_hulk.toml
           if ($LASTEXITCODE -ne 0) { throw 'Actual Release TOML validation failed before private download' }
           python ci/test_verify_hulk_release.py

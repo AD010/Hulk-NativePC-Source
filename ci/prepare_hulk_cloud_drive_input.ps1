@@ -103,19 +103,7 @@ $stage='downloader_setup'
     if($matches.Count -ne 1 -or $matches[0].Length -le 0) { throw 'Missing or ambiguous original graphics archive' }
     $actual=(Get-FileHash -LiteralPath $matches[0].FullName -Algorithm SHA256).Hash
     $pin=$required[$name]
-    if($null -ne $pin -and ($pin -notmatch '^[0-9a-fA-F]{64}
-} catch {
-  # Publish only a fixed stage identifier, not private paths, Drive IDs,
-  # archive contents or raw transport errors. The detailed report remains private.
-  Write-Host "[HULK/CLOUD-INPUT] Failed stage=$stage"
-  throw
-} finally {
-  foreach($leaf in @('source.7z','disc','xdvdfs','xdvdfs.zip')) {
-    Remove-Item -LiteralPath (Join-Path $Scratch $leaf) -Recurse -Force -ErrorAction SilentlyContinue
-  }
-  Remove-Item -LiteralPath (Join-Path $Scratch 'private-drive-source.json') -Force -ErrorAction SilentlyContinue
-}
- -or $actual -ne $pin)) { throw 'Original graphics archive fingerprint mismatch' }
+    if($null -ne $pin -and ($pin -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $pin)) { throw 'Original graphics archive fingerprint mismatch' }
     $observed.archives[$name]=[ordered]@{bytes=$matches[0].Length;sha256=$actual;independent_pin_verified=($null -ne $pin)}
   }
   $observed | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'original-source-fingerprints.json') -Encoding utf8
