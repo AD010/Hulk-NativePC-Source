@@ -2602,7 +2602,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
             if(!(entry.base==guest_base && owns_device(entry.owner)) &&
                !owns_device(ctx.r31.u32))
               font_witness=RecoverUsaInlineFontScopeWitness(draw,ctx.r1.u32,
-                                                            ReadGuest,guest_base);
+                                                            ReadGuest,guest_base,true);
           }
           (void)RecoverOriginalFontWrapperScope(draw,font_witness,guest_base);
         } catch(const std::bad_alloc&) { /* Keep real Draw and reject unproved owner. */ }
@@ -2610,7 +2610,11 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       if(draw.original_engine_shader_method) {
         auto& owner=*draw.original_engine_shader_method;
         const auto& actual=*draw.observed_vs_matrices;
-        if(owner.original_pass_material_context_guest &&
+        // The method stack may contain observations from an earlier pass.
+        // Recompute per-Draw flags rather than retaining a stale true value
+        // when an interleaved material changes the bound XDK objects.
+        owner.original_pass_vs_ps_xdk_binding_verified=
+           owner.original_pass_material_context_guest &&
            owner.original_pass_state_one_based &&
            owner.original_pass_vs_xdk_guest_object &&
            owner.original_pass_ps_xdk_guest_object &&
@@ -2618,8 +2622,8 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
            actual.original_vs_guest_object==
                owner.original_pass_vs_xdk_guest_object &&
            actual.original_ps_guest_object==
-               owner.original_pass_ps_xdk_guest_object)
-          owner.original_pass_vs_ps_xdk_binding_verified=true;
+               owner.original_pass_ps_xdk_guest_object;
+        owner.original_pass_live_texture_objects_present=false;
         if(owner.original_pass_vs_ps_xdk_binding_verified &&
            owner.original_pass_sampler_slots_verified) {
           bool all_source_slots_have_real_guest_textures=true;

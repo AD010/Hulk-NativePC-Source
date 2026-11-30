@@ -911,7 +911,8 @@ inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
 // Recover the live font instance even when the compiled wrapper register is host-local.
 // Requires a verified current method, real declaration and exact call evidence.
 std::optional<UsaInlineFontWitness> RecoverUsaInlineFontScopeWitness(
-    const RawDraw& draw,uint32_t live_stack,ReadGuestBytes read,void* state);
+    const RawDraw& draw,uint32_t live_stack,ReadGuestBytes read,void* state,
+    bool reauthenticate_live_pass=false);
 inline bool UsaInlineFontMaterialContextChanged(const RawDraw& draw,
     uint32_t recovered_instance,uint32_t live_context) noexcept {
   if(!HasCurrentUsaInlineFontScope(draw))return false;

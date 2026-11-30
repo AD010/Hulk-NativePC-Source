@@ -337,6 +337,16 @@ int main() {
   auto stale_scope=current_scope;
   stale_scope.original_engine_shader_method->original_pass_ps_xdk_guest_object^=4u;
   assert(!xdk::RecoverUsaInlineFontScopeWitness(stale_scope,sp,read,&mem));
+  // Recover the exact geometry owner for the immediate live-pass refresh,
+  // but never reuse the stale pass when no newer setter was observed.
+  auto stale_geometry=xdk::RecoverUsaInlineFontScopeWitness(stale_scope,sp,read,&mem,true);
+  assert(stale_geometry && stale_geometry->instance==instance);
+  assert(!xdk::SelectUsaInlineFontPassState(stale_scope,instance,0x1000u,0u,false));
+  assert(xdk::SelectUsaInlineFontPassState(stale_scope,instance,0x1000u,2u,true)==2u);
+  assert(!xdk::HasUsaFontStage(stale_scope));
+  write(instance+200u,decl+4u);
+  assert(!xdk::RecoverUsaInlineFontScopeWitness(stale_scope,sp,read,&mem,true));
+  write(instance+200u,decl);
   // A genuine current EFont method can be entered before its pass metadata
   // has been captured. Recover only the geometry witness in this case;
   // the renderer still needs the separately observed setter and live pass.
