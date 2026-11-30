@@ -12,7 +12,8 @@ import re
 import unittest
 import tempfile
 
-from patch_sdk_native_only import patch_presenter_ownership, patch_headless_provider_guard
+from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
+                                   patch_native_gpu_lifetime)
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
@@ -732,6 +733,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 patch_headless_provider_guard(sdk)
             self.assertEqual(path.read_text(encoding="utf-8"), "unexpected SDK")
+
+    def test_native_gpu_worker_lifetime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            path = sdk / "src/graphics/graphics_system.cpp"
+            path.parent.mkdir(parents=True)
+            source = "  command_processor_ = CreateCommandProcessor();\n  if (!command_processor_ || !command_processor_->Initialize()) {\n}\n\nvoid GraphicsSystem::Shutdown() {\n  if (command_processor_) {\n    command_processor_->Shutdown();\n    command_processor_.reset();\n  }\n\n  if (vsync_worker_thread_) {\n    vsync_worker_running_ = false;\n    vsync_worker_thread_->Wait(0, 0, 0, nullptr);\n    vsync_worker_thread_.reset();\n  }\n\n  if (presenter_) {"
+            path.write_text(source, encoding="utf-8")
+            patch_native_gpu_lifetime(sdk)
+            result = path.read_text(encoding="utf-8")
+            self.assertLess(result.index("SetHostRendering(false)"), result.index("command_processor_->Initialize()"))
+            self.assertLess(result.index("vsync_worker_thread_->Wait"), result.index("command_processor_.reset()"))
+            patch_native_gpu_lifetime(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), result)
+            path.write_text(source.replace("void GraphicsSystem::Shutdown()", "unexpected"), encoding="utf-8")
+            before = path.read_text(encoding="utf-8")
+            with self.assertRaises(ValueError):
+                patch_native_gpu_lifetime(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
 
     def test_exclusive_startup_covers_both_sdk_presenter_entry_points(self):
         with tempfile.TemporaryDirectory() as directory:

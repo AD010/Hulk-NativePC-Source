@@ -99,9 +99,32 @@ def patch_headless_provider_guard(sdk: Path) -> None:
     after = "  // Headless path: no one set up presentation, so build a no-presentation\n  // provider just for the command processor.\n  if (!provider_) {\n    CreateProvider(false);\n    provider_supports_presentation_ = false;\n  }\n  // VulkanCommandProcessor dereferences provider() in its constructor.\n  // A software or hardware adapter missing the legacy backend's required\n  // features must return a setup error, not an access violation.\n  if (!provider_) {\n    REXGPU_ERROR(\"Unable to create headless graphics provider\");\n    return X_STATUS_UNSUCCESSFUL;\n  }\n\n  // Create command processor. This will spin up a thread to process all\n  // incoming ringbuffer packets.\n  command_processor_ = CreateCommandProcessor();\n  if (!command_processor_ || !command_processor_->Initialize()) {"
     if source.count(after) == 1 and before not in source:
         return
+    # Cached SDK may already have the subsequent native lifetime patch.
+    if (before not in source and source.count('REXGPU_ERROR("Unable to create headless graphics provider")') == 1
+            and source.count('if (!command_processor_ || !command_processor_->Initialize())') == 1
+            and source.count('command_processor_->SetHostRendering(false);') == 1):
+        return
     if source.count(before) != 1 or after in source:
         raise ValueError("unexpected headless graphics provider initialization")
     path.write_text(source.replace(before, after), encoding="utf-8", newline="\n")
+
+def patch_native_gpu_lifetime(sdk: Path) -> None:
+    """Select sync-only ownership before worker startup and join before deletion."""
+    path = sdk / "src/graphics/graphics_system.cpp"
+    source = path.read_text(encoding="utf-8")
+    changes = (
+        ("  command_processor_ = CreateCommandProcessor();\n  if (!command_processor_ || !command_processor_->Initialize()) {", "  command_processor_ = CreateCommandProcessor();\n  // In native EoR mode the SDK owns guest synchronization only.\n  // Establish that contract BEFORE the command worker starts.\n  if (command_processor_ &&\n      (rex::cvar::Query<bool>(\"hulk_eor_exclusive_vulkan\") ||\n       (rex::cvar::Query<bool>(\"hulk_eor_vulkan_replay\") &&\n        !rex::cvar::Query<bool>(\"native_x_renderer\")))) {\n    command_processor_->SetHostRendering(false);\n  }\n  if (!command_processor_ || !command_processor_->Initialize()) {"),
+        ("void GraphicsSystem::Shutdown() {\n  if (command_processor_) {\n    command_processor_->Shutdown();\n    command_processor_.reset();\n  }\n\n  if (vsync_worker_thread_) {\n    vsync_worker_running_ = false;\n    vsync_worker_thread_->Wait(0, 0, 0, nullptr);\n    vsync_worker_thread_.reset();\n  }\n\n  if (presenter_) {", "void GraphicsSystem::Shutdown() {\n  // Keep the command processor alive while the vblank thread can still\n  // call MarkVblank. Let pending GPU waits complete before stopping vblank.\n  if (command_processor_) {\n    command_processor_->Shutdown();\n  }\n\n  if (vsync_worker_thread_) {\n    vsync_worker_running_ = false;\n    vsync_worker_thread_->Wait(0, 0, 0, nullptr);\n    vsync_worker_thread_.reset();\n  }\n  command_processor_.reset();\n\n  if (presenter_) {"),
+    )
+    updated = source
+    for before, after in changes:
+        if updated.count(after) == 1 and before not in updated:
+            continue
+        if updated.count(before) != 1 or after in updated:
+            raise ValueError("unexpected native GPU worker lifetime")
+        updated = updated.replace(before, after)
+    if updated != source:
+        path.write_text(updated, encoding="utf-8", newline="\n")
 
 def main() -> int:
     if len(sys.argv) != 2:
@@ -114,6 +137,7 @@ def main() -> int:
         return 1
     try:
         patch_headless_provider_guard(sdk)
+        patch_native_gpu_lifetime(sdk)
         patch_presenter_ownership(sdk)
         patch_sdk(path)
     except (OSError, ValueError) as exc:
