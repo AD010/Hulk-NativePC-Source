@@ -950,8 +950,12 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
     // Physical copy mappings must also be proven before any GPU Draw.
     const auto& graph=plan->format.original_graph;
     uint32_t active=graph.first_color;
+    bool final_resolved=false;
     for(const auto& cmd:source.commands) {
       if(cmd.draw_ordinal!=UINT32_MAX)continue;
+      // The planner verified these terminal state changes and their
+      // device. Do not require a native allocation for a future frame.
+      if(final_resolved && xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1]))continue;
       // A source graph can have valid texture mappings while containing
       // unsupported tiling, ClearF or target-binding commands. Reject them
       // BEFORE BeginScene instead of abandoning a partially written
@@ -975,6 +979,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,a.width,a.height);
       if(!region || !xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
                                   ha.width,ha.height,hd.width,hd.height))return false;
+      final_resolved=cmd.gpr[3]==graph.front_buffer;
     }
     return true;
   }
@@ -1055,8 +1060,17 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
 }
 bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
     const xdk::RawCommand& cmd) {
-  if(!state_ || !CanReplayOriginalXdkCommand(cmd))return false;
+  if(!state_)return false;
   auto& s=*state_;
+  // The final native Resolve is physically deferred to ResolveScene.
+  // Keep its actual color attachment selected even if guest state has
+  // moved on. These commands were checked by the full source timeline.
+  if(s.format.original_graph.active() && s.scene_open && !s.finished &&
+     s.source_timeline_active && s.source_resolve_recorded &&
+     cmd.draw_ordinal==UINT32_MAX &&
+     cmd.gpr[0]==s.format.original_screen.guest_device &&
+     xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1]))return true;
+  if(!CanReplayOriginalXdkCommand(cmd))return false;
   if(cmd.kind==xdk::CommandKind::Present) {
     // Validate the source Present BEFORE CompositeOutput touches the
     // physical swapchain. This records authorization, not a GPU Present.

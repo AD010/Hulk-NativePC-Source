@@ -354,7 +354,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // The original XDK can select and replace a depth surface between
   // two color operations without ever consuming it. Keep the actual
   // recorded selection, but do not allocate guessed native storage.
+  const auto front=source.commands.back().gpr[1];
   for(const auto& cmd:source.commands) {
+    // No depth binding after the terminal Resolve is consumed by this
+    // frame. Do not add a next-frame attachment to its physical graph.
+    if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]==front)break;
     if(cmd.kind!=xdk::CommandKind::SetDepthStencilSurface || !cmd.gpr[1])continue;
     if(cmd.gpr[0]!=screen.guest_device)return {};
     depth_owners.insert(cmd.gpr[1]);
@@ -365,7 +369,6 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   if((graph.first_depth && !depth_owners.contains(graph.first_depth)) ||
      !output.samples || colors.empty() ||
      colors.size()>kMaxOriginalColorTargets || depth_owners.size()>kMaxOriginalDepthTargets)return {};
-  const auto front=source.commands.back().gpr[1];
   if(!front || colors.contains(front) || depth_owners.contains(front))return {};
   uint32_t active_color=graph.first_color;
   std::optional<uint32_t> active_depth=graph.first_depth;
@@ -430,6 +433,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         return {};
       continue;
     }
+    // The guest can select its next attachments after the final copy.
+    // The current frame's graph and final color identity remain frozen.
+    // Device identity and command ABI were already checked above.
+    if(final_resolved && xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1]))continue;
     switch(cmd.kind) {
       case xdk::CommandKind::SetRenderTarget:
         if(final_resolved)return {};

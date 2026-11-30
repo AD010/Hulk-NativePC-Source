@@ -59,6 +59,15 @@ inline constexpr bool IsUnusedOriginalColorSlotUnbind(
     CommandKind kind,uint32_t slot,uint32_t surface) noexcept {
   return kind==CommandKind::SetRenderTarget && slot>=1u && slot<=3u && !surface;
 }
+// The terminal Resolve already owns the source pixels. Subsequent target
+// selections are guest state for the next frame, not native image writes.
+// This is valid ONLY after that frame's final color Resolve, and never
+// authorizes another Draw, Clear, Resolve or tiling command.
+inline constexpr bool IsOriginalTerminalTargetSelection(
+    CommandKind kind,uint32_t slot) noexcept {
+  return kind==CommandKind::SetDepthStencilSurface ||
+      (kind==CommandKind::SetRenderTarget && slot<=3u);
+}
 // Source-verified ClearF(dev, flags, rect, color*, Z in f1, stencil).
 // Values are BE-decoded at the REAL PPC call, before guest memory can
 // change. Original bound surfaces still require independent ownership proof.

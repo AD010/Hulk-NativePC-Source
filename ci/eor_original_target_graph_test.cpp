@@ -91,6 +91,30 @@ int main() {
   // Inherited RT0 is not invalidated by disabling a higher slot.
   auto inherited=unbind;inherited.commands.erase(inherited.commands.begin());
   assert(gpu::PlanOriginalNativeTargets(inherited,1280,720));
+  // Next-frame target setup after the terminal Resolve cannot redirect
+  // the already determined output to a different physical attachment.
+  auto terminal=frame;
+  terminal.commands.insert(terminal.commands.end()-1,{
+      RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,77}},
+      RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,2,88}},
+      RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,99}}});
+  assert(ValidateOriginalCommandTimeline(terminal));
+  const auto terminal_plan=gpu::PlanOriginalNativeTargets(terminal,1280,720);
+  assert(terminal_plan && terminal_plan->format.original_graph==plan->format.original_graph);
+  assert(!terminal_plan->format.original_graph.HasColor(77));
+  assert(!terminal_plan->format.original_graph.HasDepth(99));
+  auto invalid_terminal=terminal;
+  invalid_terminal.commands[invalid_terminal.commands.size()-4].gpr[1]=4;
+  assert(!gpu::PlanOriginalNativeTargets(invalid_terminal,1280,720));
+  invalid_terminal=terminal;
+  invalid_terminal.commands[invalid_terminal.commands.size()-2].gpr[0]=2;
+  assert(!gpu::PlanOriginalNativeTargets(invalid_terminal,1280,720));
+  invalid_terminal=terminal;
+  invalid_terminal.commands.insert(invalid_terminal.commands.end()-1,Clear(77,1280,720));
+  assert(!gpu::PlanOriginalNativeTargets(invalid_terminal,1280,720));
+  invalid_terminal=terminal;
+  invalid_terminal.commands.insert(invalid_terminal.commands.end()-1,frame.commands[6]);
+  assert(!gpu::PlanOriginalNativeTargets(invalid_terminal,1280,720));
   const auto& graph=plan->format.original_graph;
   assert(graph.first_color==2 && graph.final_color==4 && graph.front_buffer==5);
   assert(graph.HasColor(2) && graph.HasColor(4) && graph.HasResolve(3));
