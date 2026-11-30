@@ -1,20 +1,47 @@
 import unittest
-from configure_hulk_cloud_case import configure
+from configure_hulk_cloud_case import CLOUD_CASES, configure, count_matching_frames
+from pathlib import Path
+import struct
+import tempfile
 import tomllib
 
 BASE='game_data_root = ""\nwindow_width = 0\nwindow_height = 0\nfullscreen = true\nhulk_eor_vulkan_replay = true\n'
 
 class CloudCaseTest(unittest.TestCase):
+    def test_ordered_native_viewports(self):
+        self.assertEqual([(c["width"], c["height"]) for c in CLOUD_CASES],
+                         [(1280,720),(2560,1440),(1280,800),(2560,1600)])
+        self.assertEqual(len({c["id"] for c in CLOUD_CASES}),4)
+        self.assertTrue(all(c["samples"] >= 12 for c in CLOUD_CASES))
     def test_two_aspects_and_newlines(self):
         for sep in ("\n", "\r\n"):
-            for w,h in ((640,360),(640,400)):
+            for case in CLOUD_CASES:
+                w,h=case['width'],case['height']
                 out=configure(BASE.replace("\n",sep),r'C:\Temp\Hulk "USA"',w,h)
                 values=tomllib.loads(out)
                 self.assertEqual(values,{"game_data_root":'C:/Temp/Hulk "USA"',"window_width":w,"window_height":h,"fullscreen":False,"hulk_eor_vulkan_replay":True})
     def test_reject_invalid_config(self):
-        for base,w,h in ((BASE,720,480),(BASE.replace("window_width = 0","window_width = 1280"),640,400),(BASE.replace("fullscreen = true","fullscreen = false"),640,360),(BASE+'window_width = 0\n',640,360)):
+        for base,w,h in ((BASE,640,360),(BASE,640,400),(BASE,720,480),(BASE.replace("window_width = 0","window_width = 1280"),1280,800),(BASE.replace("fullscreen = true","fullscreen = false"),1280,720),(BASE+'window_width = 0\n',1280,720)):
             with self.assertRaises(ValueError):
                 configure(base,"C:/Test",w,h)
+
+    def test_native_capture_extent_and_complete_file(self):
+        def bmp(w,h):
+            pixels=w*h*4
+            header=bytearray(54)
+            struct.pack_into("<2sI",header,0,b"BM",54+pixels)
+            struct.pack_into("<IIiiHHII",header,10,54,40,w,-h,1,32,0,pixels)
+            return bytes(header)+bytes(pixels)
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/"eor-source-0.bmp").write_bytes(bmp(1280,720))
+            (root/"eor-source-1.bmp").write_bytes(bmp(640,360))
+            (root/"eor-source-2.bmp").write_bytes(bmp(1280,720)[:-1])
+            (root/"eor-source-3.bmp").write_bytes(b"BM")
+            (root/"frame-00.bmp").write_bytes(bmp(1280,720))
+            self.assertEqual(count_matching_frames(root,1280,720),1)
+            self.assertEqual(count_matching_frames(root,640,360),1)
+            self.assertEqual(count_matching_frames(root,1280,800),0)
 
 if __name__ == "__main__":
     unittest.main()
