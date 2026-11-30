@@ -312,6 +312,38 @@ std::optional<uint32_t> ReadUsaInlineFontOwner(
   if(wrapper_entry_lr!=0x8266A0B8u && (!stack_count || *stack_count!=*count/4u))return {};
   return instance;
 }
+std::optional<UsaInlineFontWitness> RecoverUsaInlineFontScopeWitness(
+    const RawDraw& draw,uint32_t live_stack,ReadGuestBytes read,void* state) {
+  if(!read || !HasCurrentUsaInlineFontScope(draw))return {};
+  const auto& owner=*draw.original_engine_shader_method;
+  const auto& live=*draw.observed_vs_matrices;
+  const auto word=[&](uint64_t at)->std::optional<uint32_t> {
+    std::array<std::byte,4> bytes{};
+    if(at>UINT32_MAX-3u || !read(state,static_cast<uint32_t>(at),bytes.data(),bytes.size()))return {};
+    return SourceWord(bytes.data());
+  };
+  const uint32_t instance=owner.original_shader_instance_guest;
+  const auto declaration=live.original_vertex_declaration_guest_object;
+  if(!declaration || word(instance)!=0x8206ED6Cu ||
+     word(uint64_t(instance)+200u)!=declaration)return {};
+  const auto layout=ReadUsaVertexDeclaration(declaration,read,state);
+  if(!layout || !layout->font_main_elements)return {};
+  const auto dwords=word(uint64_t(draw.gpr[0])+13456u);
+  const auto payload=word(uint64_t(draw.gpr[0])+13448u);
+  if(!dwords || !*dwords || *dwords%24u || *dwords/24u>65535u/4u ||
+     !payload || !*payload)return {};
+  const bool stack_header=live_stack && live_stack<=UINT32_MAX-176u &&
+      word(live_stack)==live_stack+96u &&
+      word(uint64_t(live_stack)+88u)==0x8266A0B8u;
+  const auto count=stack_header?word(uint64_t(live_stack)+176u):std::nullopt;
+  if(count && *count!=*dwords/24u)return {};
+  constexpr uint32_t caller=0x82676340u,target=0x8288D8F8u;
+  constexpr uint32_t bl=0x48000001u|((target-caller)&0x03fffffcu);
+  if(!count && word(caller)!=bl)return {};
+  // No wrapper pointer is invented. The existing material-pass recovery
+  // re-reads the live instance context and verifies the bound VS/PS.
+  return UsaInlineFontWitness{instance,0u,stack_header?live_stack:0u,0u};
+}
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,ReadGuestBytes read,
     void* state,OriginalGuestBufferSnapshots& buffers,const char** failure,

@@ -899,6 +899,10 @@ inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
 // The live instance's +48 pointer is authenticated separately from the
 // last observed setter. A reused EFont object can change material context
 // without changing its XDK shader pair. An unrelated setter is not proof.
+// Recover the live font instance even when the compiled wrapper register is host-local.
+// Requires a verified current method, real declaration and exact call evidence.
+std::optional<UsaInlineFontWitness> RecoverUsaInlineFontScopeWitness(
+    const RawDraw& draw,uint32_t live_stack,ReadGuestBytes read,void* state);
 inline bool UsaInlineFontMaterialContextChanged(const RawDraw& draw,
     uint32_t recovered_instance,uint32_t live_context) noexcept {
   if(!HasCurrentUsaInlineFontScope(draw))return false;
