@@ -1,1 +1,1 @@
-Compile original target graph and EFont tests at a4760662070d with retained incompatible depth color-only draw support. Keep full Release 223 active.
+Check actual depth-consuming target storage and equal-extent MSAA color-only transition at 91d5a0bd9b9a without interrupting full Release 223.
