@@ -13,7 +13,7 @@ import unittest
 import tempfile
 
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
-                                   patch_native_gpu_lifetime)
+                                   patch_native_gpu_lifetime, patch_sync_only_optional_features)
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
@@ -733,6 +733,31 @@ class NativeEorLinkCoverage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 patch_headless_provider_guard(sdk)
             self.assertEqual(path.read_text(encoding="utf-8"), "unexpected SDK")
+
+    def test_sync_only_optional_vulkan_features(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            device = sdk / "src/ui/vulkan/vulkan_device.cpp"
+            cp = sdk / "src/graphics/vulkan/command_processor.cpp"
+            device.parent.mkdir(parents=True)
+            cp.parent.mkdir(parents=True)
+            device_original = "    if (REXCVAR_GET(vulkan_require_geometry_shader) && !supported_features.geometryShader) {\n    }\n    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid) && !supported_features.fillModeNonSolid) {\n    }\n"
+            cp_original = "    if (REXCVAR_GET(vulkan_require_geometry_shader)) {\n    }\n    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid)) {\n    }\n"
+            device.write_text(device_original, encoding="utf-8")
+            cp.write_text(cp_original, encoding="utf-8")
+            patch_sync_only_optional_features(sdk)
+            first = device.read_text(), cp.read_text()
+            self.assertIn("!with_swapchain &&", first[0])
+            self.assertIn('rex::cvar::Query<bool>("hulk_eor_exclusive_vulkan")', first[0])
+            self.assertEqual(first[0].count("!hulk_sync_only && REXCVAR_GET("), 2)
+            self.assertEqual(first[1].count("host_rendering() && REXCVAR_GET("), 2)
+            patch_sync_only_optional_features(sdk)
+            self.assertEqual(first, (device.read_text(), cp.read_text()))
+            device.write_text(device_original, encoding="utf-8")
+            cp.write_text("unexpected SDK", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                patch_sync_only_optional_features(sdk)
+            self.assertEqual(device.read_text(), device_original)
 
     def test_native_gpu_worker_lifetime(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -126,6 +126,37 @@ def patch_native_gpu_lifetime(sdk: Path) -> None:
     if updated != source:
         path.write_text(updated, encoding="utf-8", newline="\n")
 
+def patch_sync_only_optional_features(sdk: Path) -> None:
+    """Do not require optional rasterization features in the sole EoR sync path.
+
+    Release 208: SwiftShader supports the real EoR host but the headless
+    compatibility device was rejected solely on geometryShader. Preserve
+    all mandatory Vulkan features, SDK drawing requirements, and the
+    independent renderer's own device/PSO checks.
+    """
+    changes = (
+        ("src/ui/vulkan/vulkan_device.cpp", "    if (REXCVAR_GET(vulkan_require_geometry_shader) && !supported_features.geometryShader) {", "    // Hulk's exclusive EoR presenter owns all host drawing. This headless\n    // SDK device remains for guest synchronization, not primitive rendering.\n    const bool hulk_sync_only = !with_swapchain &&\n        (rex::cvar::Query<bool>(\"hulk_eor_exclusive_vulkan\") ||\n         (rex::cvar::Query<bool>(\"hulk_eor_vulkan_replay\") &&\n          !rex::cvar::Query<bool>(\"native_x_renderer\")));\n    if (!hulk_sync_only && REXCVAR_GET(vulkan_require_geometry_shader) &&\n        !supported_features.geometryShader) {"),
+        ("src/ui/vulkan/vulkan_device.cpp", "    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid) && !supported_features.fillModeNonSolid) {", "    if (!hulk_sync_only && REXCVAR_GET(vulkan_require_fill_mode_non_solid) &&\n        !supported_features.fillModeNonSolid) {"),
+        ("src/graphics/vulkan/command_processor.cpp", "    if (REXCVAR_GET(vulkan_require_geometry_shader)) {", "    if (host_rendering() && REXCVAR_GET(vulkan_require_geometry_shader)) {"),
+        ("src/graphics/vulkan/command_processor.cpp", "    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid)) {", "    if (host_rendering() && REXCVAR_GET(vulkan_require_fill_mode_non_solid)) {"),
+    )
+    originals = {}
+    pending = {}
+    for name, before, after in changes:
+        path = sdk / name
+        if path not in originals:
+            originals[path] = path.read_text(encoding="utf-8")
+            pending[path] = originals[path]
+        current = pending[path]
+        if current.count(after) == 1 and before not in current:
+            continue
+        if current.count(before) != 1 or after in current:
+            raise ValueError(f"unexpected optional Vulkan feature guard in {name}")
+        pending[path] = current.replace(before, after)
+    for path, updated in pending.items():
+        if updated != originals[path]:
+            path.write_text(updated, encoding="utf-8", newline="\n")
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: patch_sdk_native_only.py PATH_TO_REXGLUE_SDK", file=sys.stderr)
@@ -138,6 +169,7 @@ def main() -> int:
     try:
         patch_headless_provider_guard(sdk)
         patch_native_gpu_lifetime(sdk)
+        patch_sync_only_optional_features(sdk)
         patch_presenter_ownership(sdk)
         patch_sdk(path)
     except (OSError, ValueError) as exc:
