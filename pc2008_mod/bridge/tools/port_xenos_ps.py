@@ -90,10 +90,12 @@ def xenos_reflection(data):
     return bindings
 
 
-def lower(generated, original, xbox=None):
+def lower(generated, original, xbox=None, *, target_profile=None):
     version, table, _ = program(original)
     rv, bindings = reflection(table[2])
     require(rv == version, 'CTAB shader version mismatch')
+    require(target_profile in (None, 'ps_2_0', 'ps_3_0'), 'unsupported D3D9 target profile')
+    target = target_profile or ('ps_2_0' if version == 0xffff0200 else 'ps_3_0')
     source_bindings = bindings if xbox is None else xenos_reflection(xbox)
     require(set(source_bindings)==set(bindings) and all(
         (rs,shape)==(source_bindings[name][0],source_bindings[name][2])
@@ -121,7 +123,7 @@ def lower(generated, original, xbox=None):
         source_reg=source_bindings[name][1]
         if rs == 2:
             require(constants.get(name) == str(source_reg), 'unmatched Xbox float register: '+name)
-            require(reg < (32 if version == 0xffff0200 else 224), 'PC float register limit')
+            require(reg < (32 if target == 'ps_2_0' else 224), 'PC float register limit')
             if shape[3] == 3:
                 # XenosRecomp declares every register as float4 even where
                 # the original game CTAB defines a float3. Never invent .w.
@@ -160,6 +162,26 @@ def normalize(original, compiled):
     return result
 
 
+def compile_shader(fxc, generated, original, xbox, *, probe_sm3=False):
+    version,_,_=program(original)
+    profile='ps_3_0' if probe_sm3 else ('ps_2_0' if version==0xffff0200 else 'ps_3_0')
+    source=lower(generated,original,xbox,target_profile=profile)
+    with tempfile.TemporaryDirectory(prefix='hulk_d3d9_') as folder:
+        src=Path(folder)/'port.hlsl'; dst=Path(folder)/'port.bin'
+        src.write_text(source,encoding='utf-8')
+        subprocess.run([str(fxc.resolve()),'/nologo','/T',profile,'/E','main','/Fo',str(dst),str(src)],check=True,timeout=120)
+        compiled=dst.read_bytes()
+    if probe_sm3:
+        # An SM3 candidate cannot inherit an SM2 CTAB or DCL ABI. Never
+        # install it as a runtime override without verified VS/PS pairing.
+        v,ctab,_=program(compiled)
+        require(v==0xffff0300 and reflection(ctab[2])[0]==v,'compiler returned wrong SM3 profile')
+        require(reflection(program(original)[1][2])[1]==reflection(ctab[2])[1],
+                'SM3 candidate changed constant ABI')
+        return compiled
+    return normalize(original,compiled)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--pc-bin',type=Path,required=True)
@@ -167,19 +189,18 @@ def main():
     p.add_argument('--generated-hlsl',type=Path,required=True,help='private output of XenosRecomp for the verified matching PS')
     p.add_argument('--fxc',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True,help='private HulkBridge/shaders directory')
+    p.add_argument('--probe-sm3',action='store_true',help='compile SM3 candidate for inspection only, never install it')
     a=p.parse_args()
     repo=Path(__file__).resolve().parents[3]; out=a.out.resolve()
     require(out!=repo and repo not in out.parents,'shader cache must stay outside source repository')
-    original=a.pc_bin.read_bytes(); version,_,_=program(original)
+    original=a.pc_bin.read_bytes()
     generated=a.generated_hlsl.read_text(encoding='utf-8')
-    source=lower(generated,original,a.xbox_bin.read_bytes())
-    with tempfile.TemporaryDirectory(prefix='hulk_d3d9_') as folder:
-        src=Path(folder)/'port.hlsl'; dst=Path(folder)/'port.bin'
-        src.write_text(source,encoding='utf-8')
-        subprocess.run([str(a.fxc.resolve()),'/nologo','/T','ps_2_0' if version==0xffff0200 else 'ps_3_0','/E','main','/Fo',str(dst),str(src)],check=True,timeout=120)
-        compiled=normalize(original,dst.read_bytes())
+    compiled=compile_shader(a.fxc,generated,original,a.xbox_bin.read_bytes(),probe_sm3=a.probe_sm3)
+    # Deliberately distinct directory AND file suffix from the ASI lookup.
+    if a.probe_sm3:
+        out=out/'sm3_research'
     out.mkdir(parents=True,exist_ok=True)
-    name='PS_'+hashlib.sha256(original).hexdigest()+'.bin'
+    name=('SM3_CANDIDATE_' if a.probe_sm3 else 'PS_')+hashlib.sha256(original).hexdigest()+('.ps30' if a.probe_sm3 else '.bin')
     with (out/name).open('xb') as f:f.write(compiled)
     print('Compiled cache candidate:',name,'(requires Windows game validation)')
 
