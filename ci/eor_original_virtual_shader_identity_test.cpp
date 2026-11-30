@@ -93,6 +93,23 @@ int main() {
   assert(!OriginalPixelDebugHeaderKey(debug) && !OriginalPixelMetadataKey(stripped));
   stripped[68]=1;assert(OriginalVertexMetadataKey(stripped)!=vertex_meta);
   stripped[68]=0;debug[3]=0;stripped[3]=0;
+  // Repeated normalized lookup must never carry the previous stage or
+  // a changed executable metadata byte across a cache hit.
+  const auto stable_debug=OriginalPixelDebugHeaderKey(debug);
+  const auto stable_meta=OriginalPixelMetadataKey(stripped);
+  assert(stable_debug && stable_meta);
+  for(unsigned repeat=0;repeat<1024;++repeat) {
+    assert(OriginalPixelDebugHeaderKey(debug)==stable_debug);
+    assert(OriginalPixelMetadataKey(stripped)==stable_meta);
+    assert(!OriginalVertexDebugHeaderKey(debug));
+    assert(!OriginalVertexMetadataKey(stripped));
+    auto edited=stripped;
+    edited[68]=static_cast<uint8_t>(repeat%255u+1u);
+    assert(OriginalPixelMetadataKey(edited)!=stable_meta);
+    auto invalid=debug;
+    invalid[43]=0xffu;
+    assert(!OriginalPixelDebugHeaderKey(invalid));
+  }
   // Independent Python hashlib reference SHA256 for a 36-byte Xenos
   // virtual stage header; no source program was embedded in the test.
   const auto vs=SourceHeader(Stage::Vertex),ps=SourceHeader(Stage::Pixel);

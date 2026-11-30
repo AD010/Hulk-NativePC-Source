@@ -94,7 +94,7 @@ namespace {
 // Thread-local bounded storage also avoids locking the PPC render thread.
 Digest ExactHeaderDigest(std::span<const uint8_t> bytes) noexcept {
   constexpr size_t kSlots=512, kMaxCachedBytes=4096;
-  if(bytes.size()>kMaxCachedBytes)return OriginalShaderVirtualSha256(bytes);
+  if(bytes.empty() || bytes.size()>kMaxCachedBytes)return OriginalShaderVirtualSha256(bytes);
   struct Entry {std::vector<uint8_t> bytes; Digest digest{};};
   static thread_local std::array<Entry,kSlots> cache;
   // Fast non-cryptographic slot selection only. The exact byte comparison
@@ -182,7 +182,39 @@ std::optional<Digest> OriginalVirtualShaderIdentity::FindOriginalSource(
   return it->second.full_source_sha;
 }
 namespace {
-std::optional<Digest> DebugHeaderKey(
+// Cache canonicalization, not identity or shader-bank admission. The same
+// XDK shader often appears in thousands of draws; repeated normalization
+// used to allocate and copy its virtual header before each alias lookup.
+// Separate caches for each normalization policy, and compare all live bytes
+// and the stage on every hit. Never cache allocation failures.
+template<auto Normalize>
+std::optional<Digest> CachedNormalizedHeaderKey(
+    std::span<const uint8_t> header,Stage stage) noexcept {
+  constexpr size_t kSlots=256,kMaxBytes=4096;
+  if(header.empty() || header.size()>kMaxBytes)return Normalize(header,stage);
+  struct Entry {
+    std::vector<uint8_t> bytes;
+    Stage stage=Stage::Vertex;
+    std::optional<Digest> result;
+  };
+  static thread_local std::array<Entry,kSlots> cache;
+  const auto hash=ExactHeaderDigest(header);
+  const auto slot=static_cast<size_t>(hash[0]);
+  auto& entry=cache[slot];
+  if(entry.result && entry.stage==stage && entry.bytes.size()==header.size() &&
+     std::equal(header.begin(),header.end(),entry.bytes.begin()))return entry.result;
+  const auto result=Normalize(header,stage);
+  if(result)try {
+    entry.bytes.assign(header.begin(),header.end());
+    entry.stage=stage;
+    entry.result=result;
+  } catch (...) {
+    entry.result.reset();
+    entry.bytes.clear();
+  }
+  return result;
+}
+std::optional<Digest> UncachedDebugHeaderKey(
     std::span<const uint8_t> header,Stage stage) noexcept {
   // All 5,194 original USA vertex/pixel containers have this exact UPDB record
   // layout: +12 -> debug record, +16 -> next section; record flags and
@@ -216,7 +248,11 @@ std::optional<Digest> DebugHeaderKey(
     return ExactHeaderDigest(canonical);
   } catch (...) {return {};}
 }
-std::optional<Digest> MetadataKey(
+std::optional<Digest> DebugHeaderKey(
+    std::span<const uint8_t> header,Stage stage) noexcept {
+  return CachedNormalizedHeaderKey<UncachedDebugHeaderKey>(header,stage);
+}
+std::optional<Digest> UncachedMetadataKey(
     std::span<const uint8_t> header,Stage stage) noexcept {
   // Both pinned USA stages use this exact 36-byte directory.
   // +4 virtual size, +12 UPDB, +16 CTAB, +20 optional definitions,
@@ -246,6 +282,10 @@ std::optional<Digest> MetadataKey(
     write(20,defs?defs-removed:0u);write(24,desc-removed);
     return ExactHeaderDigest(canonical);
   } catch (...) {return {};}
+}
+std::optional<Digest> MetadataKey(
+    std::span<const uint8_t> header,Stage stage) noexcept {
+  return CachedNormalizedHeaderKey<UncachedMetadataKey>(header,stage);
 }
 } // namespace
 std::optional<Digest> OriginalPixelDebugHeaderKey(std::span<const uint8_t> header) noexcept {
