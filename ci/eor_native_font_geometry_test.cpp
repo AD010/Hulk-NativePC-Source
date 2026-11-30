@@ -235,6 +235,15 @@ int main() {
   xdk::OriginalGuestBufferSnapshots snapshots;
   const char* failure=nullptr;
   auto capture=[&]{return xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,read,&mem,snapshots,&failure);};
+  // Distinguish the actual failure classes reported by user build 200.
+  auto missing_font_owner=in;
+  missing_font_owner.original_engine_shader_method.reset();
+  assert(!xdk::CaptureUsaInlineGlyphs(missing_font_owner,wrapper,sp,read,&mem,snapshots,&failure));
+  assert(failure && std::string_view(failure)=="font shader owner absent");
+  auto wrong_font_device=in;
+  wrong_font_device.observed_vs_matrices->original_guest_device=dev+4u;
+  assert(!xdk::CaptureUsaInlineGlyphs(wrong_font_device,wrapper,sp,read,&mem,snapshots,&failure));
+  assert(failure && std::string_view(failure)=="font live device identity");
   write(dev+13456,47);
   assert(!capture() && failure && std::string_view(failure)=="device inline dword count");
   write(dev+13456,48);

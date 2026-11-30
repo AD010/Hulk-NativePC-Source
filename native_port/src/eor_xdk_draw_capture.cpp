@@ -288,12 +288,14 @@ std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
   const auto& parent=call.original_engine_shader_method;
   const auto& gpu=call.observed_vs_matrices;
   if (!read || call.kind!=Kind::EndVertices || call.function!=0x8288D8F8u ||
-      call.lr!=0x82676344u || !parent || !gpu ||
-      !parent->original_shader_method_vtable_verified || !parent->nesting_depth ||
+      call.lr!=0x82676344u) return reject("font EndVertices callsite");
+  if(!gpu || !call.gpr[0] || gpu->original_guest_device!=call.gpr[0])
+    return reject("font live device identity");
+  if(!parent)return reject("font shader owner absent");
+  if(!parent->original_shader_method_vtable_verified || !parent->nesting_depth ||
       parent->original_shader_method_guest!=0x8266A0C0u ||
       parent->original_shader_vtable_guest!=0x8206ED6Cu ||
-      !parent->original_shader_instance_guest || !call.gpr[0] ||
-      gpu->original_guest_device!=call.gpr[0]) return reject("font call or owner identity");
+      !parent->original_shader_instance_guest) return reject("font shader owner mismatch");
   const auto read_word=[&](uint64_t at)->std::optional<uint32_t> {
     std::array<std::byte,4> raw{};
     if (at>UINT32_MAX-3u || !read(state,uint32_t(at),raw.data(),4)) return {};
