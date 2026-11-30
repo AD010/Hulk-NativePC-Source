@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_ui_prompts.h"
+#include "../native_port/src/eor_original_sampler_mips.h"
 #include "../native_port/src/eor_pc_prompt_bank.h"
 #include <cstdlib>
 using namespace hulk::eor::ui;
@@ -98,6 +99,23 @@ int main(){
   auto odd=BuildPcPromptMips(std::vector<uint8_t>(5u*3u*4u,255),5,3,3);
   Check(odd.size()==3 && odd[1].width==2 && odd[1].height==1 && odd[2].rgba.size()==4);
   Check(BuildPcPromptMips(std::vector<uint8_t>(16,255),2,2,3).empty());
+  // A streamed UI texture starts at the actual guest-visible mip.
+  // Upload only the suffix and preserve every relative LOD.
+  const auto full=BuildPcPromptMips(RasterPcKeycap("Space",64,32),64,32,7);
+  Check(full.size()==7);
+  for(uint32_t base=0;base<full.size();++base) {
+    const auto w=hulk::eor::gpu::PlanOriginalMipWindow(64,32,7,
+        full[base].width,full[base].height);
+    Check(w && w->base==base && w->count==full.size()-base);
+    for(uint32_t level=0;level<w->count;++level) {
+      const auto& mip=full[w->base+level];
+      Check(mip.width==std::max(1u,full[base].width>>level));
+      Check(mip.height==std::max(1u,full[base].height>>level));
+      Check(mip.rgba.size()==size_t(mip.width)*mip.height*4u);
+    }
+  }
+  Check(!hulk::eor::gpu::PlanOriginalMipWindow(64,32,7,32,8));
+
   // The retail PC image may be larger than the console glyph slot.
   // Centre sampling preserves both outer texels and the middle of 5->3.
   std::vector<uint8_t> pattern(5u*5u*4u);
