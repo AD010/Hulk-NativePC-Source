@@ -18,11 +18,12 @@ try {
   $chrome = Join-Path $Scratch 'chrome'
   Invoke-WebRequest -Uri "https://storage.googleapis.com/chrome-for-testing-public/$version/win64/chrome-win64.zip" -OutFile $archive
   Expand-Archive -LiteralPath $archive -DestinationPath $chrome -Force
+  $status['driver_archive_sha256'] = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+  Remove-Item -LiteralPath $archive -Force
   $driver = Join-Path $chrome 'chrome-win64'
   foreach ($file in @('vulkan-1.dll','vk_swiftshader.dll','vk_swiftshader_icd.json')) {
     if (-not (Test-Path -LiteralPath (Join-Path $driver $file) -PathType Leaf)) { throw "Missing test Vulkan component: $file" }
   }
-  $status['driver_archive_sha256'] = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
   $env:VK_DRIVER_FILES = Join-Path $driver 'vk_swiftshader_icd.json'
   $env:VK_ICD_FILENAMES = $env:VK_DRIVER_FILES
   $env:PATH = "$driver;$oldPath"

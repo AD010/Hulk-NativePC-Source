@@ -25,6 +25,12 @@ $stage='downloader_setup'
   if($LASTEXITCODE -ne 0) { throw 'Private input downloader setup failed' }
   & $python -m pip install --disable-pip-version-check 'gdown==6.5.2' *>> $log
   if($LASTEXITCODE -ne 0) { throw 'Private input downloader installation failed' }
+  # Verify the installed executable and required options before attempting
+  # a multi-gigabyte transfer. The pinned package installs a CLI entrypoint.
+  $gdown=Join-Path $Scratch 'download-env/Scripts/gdown.exe'
+  if(-not (Test-Path -LiteralPath $gdown -PathType Leaf)) { throw 'Private input downloader executable unavailable' }
+  $help=(& $gdown --help 2>&1 | Out-String)
+  if($LASTEXITCODE -ne 0 -or $help -notmatch '--continue' -or $help -notmatch '--retries') { throw 'Private input downloader CLI contract mismatch' }
   # Reuse the owner's existing 5.81 GB archive. A temporary transport
   # error must not force another upload or discard a resumable download.
   # Current pinned gdown validates resume responses and handles transient
@@ -41,7 +47,7 @@ $stage='downloader_setup'
       # A completed but wrong-length final file is not a resume fragment.
       Remove-Item -LiteralPath $archive -Force
     }
-    & $python -m gdown $cfg.drive_file_id -O $archive --quiet --continue --retries 2 *>> $log
+    & $gdown $cfg.drive_file_id -O $archive --quiet --continue --retries 2 *>> $log
     if($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf) -and
        (Get-Item -LiteralPath $archive).Length -eq [long]$cfg.archive_bytes) {
       $downloaded=$true;break
@@ -75,15 +81,45 @@ $stage='downloader_setup'
   $stage='source_fingerprints'
   $xex=@(Get-ChildItem -LiteralPath $data -Filter default.xex -File -Recurse)
   if($xex.Count -ne 1 -or (Get-FileHash -LiteralPath $xex[0].FullName -Algorithm SHA256).Hash -ne $cfg.xex_sha256) { throw 'Extracted USA executable fingerprint mismatch' }
+  $gameRoot=$xex[0].Directory.FullName
+  # The exact USA index is already pinned by the native archive loader.
+  # Do not confuse the earlier Xbox regional index with the USA source.
+  $indexSha='ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d'
+  $indexes=@(Get-ChildItem -LiteralPath $gameRoot -Filter INDEX.IND -File -Recurse |
+    Where-Object {(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $indexSha})
+  if($indexes.Count -lt 1) { throw 'Pinned USA global resource index unavailable' }
+  # The previous TEXTURES.ARC pin contained only 58 hex characters and
+  # could never match SHA256. No independently verified complete texture
+  # digest is available. Record observed full digests in the private QA
+  # report; optionally require an independently supplied descriptor pin.
+  # Preserve the real model pin and never claim unpinned texture identity.
   $required=@{
     'MODELS.ARC'='dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c'
-    'TEXTURES.ARC'='fa6506b73759d2b359db70a11d25ebce7da3ee530c59aff43d4b260b8e'
+    'TEXTURES.ARC'=$cfg.textures_arc_sha256
   }
-  foreach($name in $required.Keys) {
-    $matches=@(Get-ChildItem -LiteralPath $xex[0].Directory.FullName -Filter $name -File -Recurse)
-    if($matches.Count -ne 1 -or (Get-FileHash -LiteralPath $matches[0].FullName -Algorithm SHA256).Hash -ne $required[$name]) { throw 'Original graphics archive fingerprint mismatch' }
+  $observed=[ordered]@{xex_sha256=$cfg.xex_sha256;usa_index_sha256=$indexSha;archives=[ordered]@{}}
+  foreach($name in @('MODELS.ARC','TEXTURES.ARC')) {
+    $matches=@(Get-ChildItem -LiteralPath $gameRoot -Filter $name -File -Recurse)
+    if($matches.Count -ne 1 -or $matches[0].Length -le 0) { throw 'Missing or ambiguous original graphics archive' }
+    $actual=(Get-FileHash -LiteralPath $matches[0].FullName -Algorithm SHA256).Hash
+    $pin=$required[$name]
+    if($null -ne $pin -and ($pin -notmatch '^[0-9a-fA-F]{64}
+} catch {
+  # Publish only a fixed stage identifier, not private paths, Drive IDs,
+  # archive contents or raw transport errors. The detailed report remains private.
+  Write-Host "[HULK/CLOUD-INPUT] Failed stage=$stage"
+  throw
+} finally {
+  foreach($leaf in @('source.7z','disc','xdvdfs','xdvdfs.zip')) {
+    Remove-Item -LiteralPath (Join-Path $Scratch $leaf) -Recurse -Force -ErrorAction SilentlyContinue
   }
-  Write-Host '[HULK/CLOUD-QA] Existing original USA disc and graphics archives authenticated.'
+  Remove-Item -LiteralPath (Join-Path $Scratch 'private-drive-source.json') -Force -ErrorAction SilentlyContinue
+}
+ -or $actual -ne $pin)) { throw 'Original graphics archive fingerprint mismatch' }
+    $observed.archives[$name]=[ordered]@{bytes=$matches[0].Length;sha256=$actual;independent_pin_verified=($null -ne $pin)}
+  }
+  $observed | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'original-source-fingerprints.json') -Encoding utf8
+  Write-Host '[HULK/CLOUD-QA] USA XEX, global index and model pin verified; texture digest recorded privately.'
 } catch {
   # Publish only a fixed stage identifier, not private paths, Drive IDs,
   # archive contents or raw transport errors. The detailed report remains private.
