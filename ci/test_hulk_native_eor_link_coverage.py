@@ -628,6 +628,22 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("return false;",block)
         self.assertNotIn('SetFlagByName',block)
 
+    def test_release_config_package_and_cloud_link_preflight_precede_expensive_build(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        early=workflow.index("Preflight actual Release config and source-only package tests")
+        private=workflow.index("Pin Release source revision and verify required private EoR banks")
+        self.assertLess(early,private)
+        for command in ("python ci/verify_hulk_release.py --config-only native_port/incredible_hulk.toml",
+                        "python ci/test_verify_hulk_release.py",
+                        "python ci/test_configure_hulk_cloud_case.py"):
+            self.assertIn(command,workflow[early:private])
+        self.assertIn("HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}",workflow)
+        self.assertIn("$NativeXLink -and $env:HULK_RELEASE_CLOUD_QA -eq 'true'",build)
+        self.assertLess(build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'hulk_cloud_vulkan_probe', '--parallel', '4') $Source"),
+                        build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source"))
+        self.assertIn("python ci/verify_hulk_release.py artifacts/Hulk-NativePC-Vulkan.zip",workflow)
+
     def test_release_preflight_compiles_actual_integration_objects_before_full_ppc(self):
         build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
         stage=build.split("$targetLines = @(& ninja -C $BuildDir -t targets all)",1)[1]
