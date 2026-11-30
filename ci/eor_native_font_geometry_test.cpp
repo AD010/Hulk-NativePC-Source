@@ -211,6 +211,32 @@ int main() {
     if(uint64_t(addr)+n>data.size())return false;
     std::memcpy(dest,data.data()+addr,n);return true;
   };
+  // Interleaved original material setters must not lose the font state.
+  // Recycled material record tables and guest-base changes invalidate it.
+  xdk::OriginalObservedPassHistory history;
+  constexpr uint32_t first_context=0x1000u,second_context=0x1110u;
+  for(auto context:{first_context,second_context}) {
+    write(context+112u,0x2000u);write(context+124u,0x2100u);
+    write(context+136u,0x2200u);
+  }
+  history.Remember(&mem,first_context,1u,read);
+  history.Remember(&mem,second_context,3u,read);
+  assert(history.Find(&mem,first_context,read)==1u);
+  assert(history.Find(&mem,second_context,read)==3u);
+  history.Remember(&mem,first_context,0u,read);
+  assert(history.Find(&mem,first_context,read)==0u);
+  history.Remember(&mem,first_context,2u,read);
+  assert(history.Find(&mem,first_context,read)==2u);
+  write(first_context+124u,0x2300u);
+  assert(!history.Find(&mem,first_context,read));
+  history.Remember(&mem,first_context,4u,read);
+  assert(history.Find(&mem,first_context,read)==4u);
+  auto other_memory=mem;
+  assert(!history.Find(&other_memory,first_context,read));
+  history.Remember(&other_memory,second_context,5u,read);
+  assert(!history.Find(&mem,second_context,read));
+  assert(history.Find(&other_memory,second_context,read)==5u);
+  assert(!history.Find(&other_memory,first_context,read));
   // Test actual recovery from live wrapper, declaration, device allocation
   // and independently observed outer call; no TLS or fabricated shader.
   write(instance,0x8206ED6Cu);

@@ -223,6 +223,7 @@ thread_local UsaAppliedMaterial g_applied_item_material{};
 // outside that scope. Re-read all source records at the actual Draw.
 struct ObservedFontPass {uint8_t* base=nullptr;uint32_t context=0,state=0;};
 thread_local ObservedFontPass g_last_source_pass{};
+thread_local OriginalObservedPassHistory g_source_pass_history;
 thread_local UsaAppliedMaterial g_last_source_material{};
 OriginalTextureOwnerCache g_original_texture_owners; // guarded by g_mutex
 // ReXGlue's guest base is NOT directly an original Xbox VA; use the same
@@ -1955,6 +1956,8 @@ void ObserveOriginalEorShaderPass(
   if(!CaptureEnabled() || original_method_guest!=0x825F84C0u ||
      !original_guest_base)return;
   g_last_source_pass={original_guest_base,original_ctx.r3.u32,original_ctx.r4.u32};
+  g_source_pass_history.Remember(original_guest_base,original_ctx.r3.u32,
+                                 original_ctx.r4.u32,ReadGuest);
   g_last_source_material={};
   if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
   g_applied_item_material={};
@@ -2453,9 +2456,11 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,
   // identical shader objects and state index do not imply immutable state.
   const bool last_matches=g_last_source_pass.base==base &&
       g_last_source_pass.context==material_context;
+  const auto older=last_matches?std::optional<uint32_t>{}:
+      g_source_pass_history.Find(base,material_context,ReadGuest);
   const auto selected_state=SelectUsaInlineFontPassState(
-      draw,instance,material_context,last_matches?g_last_source_pass.state:0u,
-      last_matches);
+      draw,instance,material_context,last_matches?g_last_source_pass.state:older.value_or(0u),
+      last_matches || older.has_value());
   if(!selected_state) {
     draw.original_engine_shader_method.reset();
     return false;

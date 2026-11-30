@@ -19,6 +19,53 @@ inline uint32_t MaterialWord(const std::byte* p) noexcept {
          uint32_t(std::to_integer<uint8_t>(p[3]));
 }
 
+// A single last setter loses the active Font_Main state when another
+// material is selected in a nested shader call. Retain bounded per-context
+// setter evidence, not old register snapshots or inferred pass indices.
+// Require the same live record/stage tables before recovering an older
+// observation; a different guest allocation cannot borrow its state.
+class OriginalObservedPassHistory {
+ public:
+  void Remember(void* base,uint32_t context,uint32_t state,
+                ReadGuestBytes read) noexcept {
+    if(base_!=base) { entries_={}; base_=base; }
+    if(!base || !context)return;
+    auto& entry=entries_[Slot(context)];
+    entry={}; // invalidate previous witness even if the new read fails
+    if(const auto tables=ReadTables(base,context,read))
+      entry={context,state,*tables};
+  }
+  std::optional<uint32_t> Find(void* base,uint32_t context,
+                              ReadGuestBytes read) const noexcept {
+    if(!base || base_!=base || !context)return {};
+    const auto& entry=entries_[Slot(context)];
+    if(entry.context!=context)return {};
+    const auto tables=ReadTables(base,context,read);
+    if(!tables || *tables!=entry.tables)return {};
+    // Preserve a genuinely observed invalid state as well, so the caller
+    // rejects it rather than falling back to an older shader-method scope.
+    return entry.state;
+  }
+ private:
+  using Tables=std::array<uint32_t,3>;
+  struct Entry {uint32_t context=0,state=0;Tables tables{};};
+  static constexpr size_t Slot(uint32_t context) noexcept {
+    return ((context>>4u)^(context>>12u)^(context>>20u))&63u;
+  }
+  static std::optional<Tables> ReadTables(void* base,uint32_t context,
+                                         ReadGuestBytes read) noexcept {
+    std::array<std::byte,28> bytes{};
+    if(!read || uint64_t(context)+140u>(uint64_t{1}<<32) ||
+       !read(base,context+112u,bytes.data(),bytes.size()))return {};
+    Tables result{MaterialWord(bytes.data()),MaterialWord(bytes.data()+12),
+                  MaterialWord(bytes.data()+24)};
+    if(!result[0] || !result[1] || !result[2])return {};
+    return result;
+  }
+  void* base_=nullptr;
+  std::array<Entry,64> entries_{};
+};
+
 // An archive identity is recoverable outside the original material scope
 // only by re-reading the SAME ERTexture -> wrapper -> live XDK object.
 struct OriginalTextureOwner {
