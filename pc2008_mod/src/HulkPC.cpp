@@ -318,13 +318,19 @@ ShaderInfo ReadCtab(IDirect3DVertexShader9* shader) {
   const UINT allocated=bytes;
   if(FAILED(shader->GetFunction(code.data(),&bytes)) ||
      bytes>allocated || bytes<44 || (bytes&3u))return info;
-  for(size_t i=0;i+36<bytes;i+=4) {
-    if(memcmp(code.data()+i,"CTAB",4))continue;
-    const size_t base=i+4;
+  // CTAB is a D3D9 COMMENT payload, not an arbitrary four-byte signature
+  // in shader instructions. Bound all offsets to that comment, not the shader.
+  for(size_t i=4;i+8<=bytes;i+=4) {
+    const DWORD token=U32(code.data()+i);
+    if((token&0xffffu)!=0xfffeu || memcmp(code.data()+i+4,"CTAB",4))continue;
+    const size_t words=(token>>16)&0x7fffu;
+    if(words<8 || words>(bytes-i-4)/4)continue;
+    const size_t base=i+8, extent=(words-1)*4;
     if(U32(code.data()+base)!=28)continue;
     const size_t count=U32(code.data()+base+12);
     const size_t offset=U32(code.data()+base+16);
-    if(count>128 || offset>bytes-base || 20*count>bytes-base-offset)continue;
+    if(count>128 || offset>extent || 20*count>extent-offset)continue;
+    ShaderInfo candidate{};
     for(size_t j=0;j<count;++j) {
       const size_t at=base+offset+j*20;
       const auto nameOff=U32(code.data()+at);
@@ -332,17 +338,31 @@ ShaderInfo ReadCtab(IDirect3DVertexShader9* shader) {
       const auto reg=U16(code.data()+at+6);
       const auto size=U16(code.data()+at+8);
       const auto type=U32(code.data()+at+12);
-      if(nameOff>=bytes-base || type>bytes-base-16 || set!=2 ||
+      if(nameOff>=extent || type>extent-16 || set!=2 ||
          size!=4 || reg>252)continue;
       const char* name=reinterpret_cast<const char*>(code.data()+base+nameOff);
-      if(!memchr(name,'\0',bytes-base-nameOff))continue;
+      if(!memchr(name,'\0',extent-nameOff))continue;
+      const auto* shape=code.data()+base+type;
+      // D3DXPT_FLOAT, four rows/columns, one element, no struct members.
+      if(U16(shape+2)!=3 || U16(shape+4)!=4 || U16(shape+6)!=4 ||
+         U16(shape+8)!=1 || U16(shape+10)!=0)continue;
+      const WORD matrixClass=U16(shape);
+      if(matrixClass!=2 && matrixClass!=3)continue;
       if(!strcmp(name,"ViewProj")) {
-        info.view=reg;info.matrixClass=U16(code.data()+base+type);
-        info.hasView=true;
+        if(candidate.hasView)return {};
+        candidate.view=reg;candidate.matrixClass=matrixClass;
+        candidate.hasView=true;
       }
-      if(!strcmp(name,"World")) {info.world=reg;info.hasWorld=true;}
+      if(!strcmp(name,"World")) {
+        if(candidate.hasWorld)return {};
+        candidate.world=reg;candidate.hasWorld=true;
+      }
     }
-    break;
+    // Aliased World/ViewProj registers cannot establish camera semantics.
+    if(candidate.hasView && candidate.hasWorld &&
+       candidate.view<candidate.world+4 && candidate.world<candidate.view+4)
+      return {};
+    return candidate;
   }
   return info;
 }
