@@ -29,6 +29,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace hulk::eor::gpu {
 namespace {
@@ -455,7 +456,11 @@ struct DiligentEorDirectBackend::State {
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> variant_pipeline;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> draw_bindings;
   };
-  std::map<DrawKey,PackedConstants> packed_constants;
+  // Preflight admits a single source frame with consecutive zero-based
+  // ordinals. Store constants in submission order instead of allocating
+  // and searching a tree node for every Draw. The source frame is still
+  // checked independently at consumption.
+  std::vector<PackedConstants> packed_constants;
   bool frame_preflight_ready=false;
   bool first_draw_depth_bound=false;
   uint64_t prepared_frame=0,last_composited_frame=0;
@@ -1532,7 +1537,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
   s.frame_preflight_ready=false;
   s.packed_constants.clear();
   if(draws.empty())return false;
-  std::map<State::DrawKey,State::PackedConstants> prepared_constants;
+  std::vector<State::PackedConstants> prepared_constants;
+  try {prepared_constants.reserve(draws.size());}
+  catch (...) {return false;}
   std::set<MaterialKey> needed_materials;
   std::map<PipelineVariantKey,VerifiedOriginalGraphicsPass> needed_variants;
   uint64_t captured_frame=0;
@@ -1693,9 +1700,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
             direct ? aot::FloatRegisterOrder::Original : aot::FloatRegisterOrder::Packed);
         }
       }
-      if(!prepared_constants.emplace(State::DrawKey{d.source_frame,
-                        d.source_ordinal},std::move(packed)).second)
-        return false;
+      if(d.source_ordinal!=prepared_constants.size())return false;
+      prepared_constants.push_back(std::move(packed));
     } catch (...) {return false;}
     // Reject duplicated/missing original SRVs BEFORE opening a host frame.
     // Previously two copies of one sampler passed this loop, then failed
@@ -1807,7 +1813,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       if(!item.draw.source_frame)continue;
       const auto key=DrawPassKey(item,s.format.original_graph.active());
       const auto& textures=s.material_lookup.at(key)->original_textures;
-      auto& prepared=prepared_constants.at({item.draw.source_frame,item.draw.source_ordinal});
+      if(item.draw.source_frame!=captured_frame)return false;
+      auto& prepared=prepared_constants.at(item.draw.source_ordinal);
       auto* pipeline=s.pipeline_cache.at(key).pipeline.RawPtr();
       if(prepared.variant) {
         const auto& variant=s.pipeline_variants.at(*prepared.variant);
@@ -2129,14 +2136,13 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     // verified values for this exact frame/call before touching GPU state.
     // Shader-specific SPIR-V UBO layouts are an independent provenance gate.
     const auto matrices=aot::ExtractOriginalDrawVsMatrices(s.vertex,draw);
-    const auto packed=s.packed_constants.find({
-        draw.source_frame,draw.source_ordinal});
-    if(packed==s.packed_constants.end())return false;
+    if(!draw.source_frame || draw.source_frame!=s.prepared_frame ||
+       draw.source_ordinal>=s.packed_constants.size())return false;
+    const auto& constants=s.packed_constants[draw.source_ordinal];
     auto* resources=is_font ? resident.font_bindings.RawPtr() :
-        packed->second.draw_bindings ? packed->second.draw_bindings.RawPtr() : s.active.bindings.RawPtr();
+        constants.draw_bindings ? constants.draw_bindings.RawPtr() : s.active.bindings.RawPtr();
     if(!resources || !matrices || !draw.guest_shader_constants)return false;
     const auto& regs=*draw.guest_shader_constants;
-    const auto& constants=packed->second;
     // The scalar Hulk AOT ABI retains c0..c255, including holes and
     // relatively indexed registers. Legacy translators can use compact UBOs.
     const std::span<const float> vs=constants.vs_abi==FloatRegisterAbi::Direct256 && constants.vertex.empty()
@@ -2153,7 +2159,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
       s.shaders.BindDirectFloatRegisters(s.context,resources,aot::Stage::Vertex,vs);
     if(constants.ps_abi==FloatRegisterAbi::Direct256)
       s.shaders.BindDirectFloatRegisters(s.context,resources,aot::Stage::Pixel,ps);
-    const auto& raster=packed->second.raster;
+    const auto& raster=constants.raster;
     const auto& clip=raster.scissor;
     const Diligent::Viewport original_viewport{
         raster.x,raster.y,raster.width,raster.height,raster.min_depth,raster.max_depth};

@@ -917,6 +917,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("metadata.index_block_extrema[pos/kIndexBlockElements]", window)
         self.assertIn("int64_t(minimum)+base>=0", window)
 
+    def test_native_eor_dense_constants_keep_exact_frame_ordinal(self):
+        backend = (ROOT / "native_port/src/eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
+        self.assertIn("std::vector<PackedConstants> packed_constants;", backend)
+        prepare = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1]
+        prepare = prepare.split("bool DiligentEorDirectBackend::BeginScene(", 1)[0]
+        self.assertIn("d.source_ordinal!=next_original_ordinal", prepare)
+        self.assertIn("d.source_ordinal!=prepared_constants.size()", prepare)
+        self.assertIn("prepared_constants.reserve(draws.size())", prepare)
+        self.assertIn("prepared_constants.push_back(std::move(packed));", prepare)
+        self.assertIn("item.draw.source_frame!=captured_frame", prepare)
+        self.assertLess(prepare.index("s.packed_constants=std::move(prepared_constants)"),
+                        prepare.index("s.frame_preflight_ready=true"))
+        draw = backend.split("bool DiligentEorDirectBackend::DrawIndexed(", 1)[1]
+        self.assertIn("draw.source_frame!=s.prepared_frame", draw)
+        self.assertIn("draw.source_ordinal>=s.packed_constants.size()", draw)
+        self.assertLess(draw.index("draw.source_ordinal>=s.packed_constants.size()"),
+                        draw.index("s.packed_constants[draw.source_ordinal]"))
+        self.assertNotIn("s.packed_constants.find(", draw)
+
     def test_native_eor_one_present_attempt_per_source_frame(self):
         backend = (ROOT / "native_port" / "src" /
                    "eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
