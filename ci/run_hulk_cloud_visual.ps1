@@ -45,7 +45,7 @@ try {
   } elseif (Test-Path -LiteralPath (Join-Path $Scratch 'private-drive-source.json')) {
     $status.game='preparing_existing_drive_input'
     # This runs only after the actual software Vulkan probe passed, and
-    # after publishing the unchanged game ZIP. No game bytes leave QA.
+    # after packaging the candidate game ZIP. No game bytes leave QA.
     & (Join-Path $Workspace 'ci/prepare_hulk_cloud_drive_input.ps1') -Scratch $Scratch
   } else { $status.game='blocked_missing_full_game_data'; return }
   $xex=@(Get-ChildItem -LiteralPath $data -Filter default.xex -File -Recurse)
