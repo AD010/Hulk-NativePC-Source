@@ -756,7 +756,7 @@ std::size_t DiligentEorDirectBackend::AdoptVerifiedOriginalMaterialPasses(
     for(size_t i=0;i<pass.original_textures.size();++i) {
       const auto& a=old.original_textures[i];
       const auto& b=pass.original_textures[i];
-      if(!Same(a.identity,b.identity) ||
+      if(!(a.identity==b.identity) ||
          a.required_view!=b.required_view ||
          a.uploaded!=b.uploaded)
         throw std::invalid_argument(
