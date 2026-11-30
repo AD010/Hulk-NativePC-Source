@@ -1,1 +1,1 @@
-Owner-requested new physical viewport QA matrix 1280x720, 2560x1440, 1280x800, 2560x1600; independently classify saved run 216 report and retain private candidate.
+Owner requests complete Windows Release with current original EFont live-pass repair and Vulkan acquired-image identity fix; use existing private input and require cloud native frame evidence.
