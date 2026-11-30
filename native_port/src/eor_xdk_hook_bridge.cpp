@@ -119,6 +119,7 @@ void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,
     uint32_t source_width,uint32_t source_height) noexcept;
 #endif
 void NativeInputSetMenuPointerActive(bool active);
+bool NativeInputTakeQueuedPausePress() noexcept;
 std::string GameWindowNextResolution(std::string_view current,bool forward);
 bool GameWindowQueueResolution(std::string_view value);
 void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept;
@@ -448,6 +449,24 @@ struct PcMenuGuestScratch {
 };
 thread_local ui::OriginalPcStorageMenu g_original_pc_storage_menu;
 thread_local ui::OriginalPcNativePageView g_original_pc_page_view;
+struct OriginalPcSettingsShortcutOwner {
+  uint8_t* base=nullptr;
+  ui::OriginalPcOwnerWitness root{},row{};
+};
+thread_local OriginalPcSettingsShortcutOwner g_pc_settings_shortcut;
+thread_local ui::PcSettingsEscapeEdges g_pc_settings_escape_edges;
+template<class Read>
+void RememberOriginalPcSettingsShortcut(uint8_t* base,uint32_t root,
+    const ui::OriginalWidgetIdentity& row,Read& read) {
+  g_pc_settings_shortcut={};
+  g_pc_settings_escape_edges.Reset();
+  const auto id=ui::ReadOriginalWidget(root,read);
+  if(!base || !id || row.parent!=root || row.definition!=ui::kMenuItemTemplate ||
+     (id->definition!=ui::kSettingsDefinition && id->definition!=ui::kFrontendSettingsDefinition))return;
+  const auto a=ui::CaptureOriginalPcOwner(*id,read);
+  const auto b=ui::CaptureOriginalPcOwner(row,read);
+  if(a && b)g_pc_settings_shortcut={base,*a,*b};
+}
 struct PendingOriginalPcSettings {
   uint8_t* base=nullptr;
   ui::OriginalPcOwnerWitness owner{};
@@ -551,6 +570,77 @@ bool TryAttachOriginalFrontendTitle(PcMenuGuestScratch& scratch,uint32_t root,Re
   REXLOG_INFO("[HULK/FRONTEND-EXIT] independent EoR title widget attached root=0x{:08X} row=0x{:08X}",root,row->object);
   return true;
 }
+
+template<class Read,class Api>
+bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
+    uint32_t root,uint32_t row,const ui::PcMenuVisual& frame,Read& read) {
+  auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
+  auto paint_text=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
+  auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
+  if(!frame.count) {
+    if(g_original_pc_page_view.Active()) {
+      if(!g_original_pc_page_view.OwnerStillLive(read))
+        g_original_pc_page_view.Discard();
+      else if(!g_original_pc_page_view.RestoreOwned(read,paint_text,hide))
+        return false;
+    }
+    return scratch.Paint(api,row,frame.title);
+  }
+  // Retire a prior root before switching to the next expanded
+  // page. A destroyed old root cannot block current settings.
+  if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
+    g_original_pc_page_view.Discard();
+  if(g_original_pc_page_view.Show(root,frame,read,find,paint_text,hide)) {
+    if(!scratch.Paint(api,row,frame.title))return false;
+    if(std::getenv("HULK_QA_CAPTURE_DIR"))
+      REXLOG_INFO("[HULK/QA-PC-PAGE] title={} rows={}",frame.title,frame.count);
+    return true;
+  }
+  // A complete native row census is required for the expanded view.
+  // Keep the existing single-row PC interface when the live layout differs.
+  if(g_original_pc_page_view.Active() &&
+     !g_original_pc_page_view.RestoreOwned(read,paint_text,hide))return false;
+  return scratch.Paint(api,row,frame.compact);
+}
+template<class Read>
+bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,Read& read) {
+  auto& shortcut=g_pc_settings_shortcut;
+  const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
+  const bool focused=keyboard_allowed && !down(VK_MENU) && !down(VK_CONTROL);
+  const bool held=down(VK_ESCAPE);
+  bool active=g_original_pc_storage_menu.HasOpenPage() && shortcut.base==base &&
+      g_original_pc_storage_menu.Owns(shortcut.root.id.object,shortcut.row.id.object);
+  if(active) {
+    const auto flags=ui::WidgetWord(shortcut.root.id.object,16,read);
+    active=flags && !(*flags&0x20000000u) &&
+        ui::OriginalPcOwnerStillOwned(shortcut.root,read) &&
+        ui::OriginalPcOwnerStillOwned(shortcut.row,read);
+    if(!active) {shortcut={};g_original_pc_storage_menu.Leave();}
+  }
+  const bool queued=active && focused && hulk::NativeInputTakeQueuedPausePress();
+  const auto decision=g_pc_settings_escape_edges.Poll(active,focused,held,queued);
+  if(!decision.back)return decision.consume;
+  try {
+    PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+    if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return true;
+    auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+    ui::OriginalWidgetApi api(read,invoke,true);
+    if(!api.Verified())return true;
+    const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
+    const auto entry=api.Find(root,ui::WidgetSymbol("StorageOption"));
+    if(!entry || entry->object!=row || entry->definition!=ui::kMenuItemTemplate ||
+       scratch.Hidden(row,read)==std::optional<bool>{true})return true;
+    const auto selector=api.Find(row,ui::kSelectorChild);
+    if(!selector || scratch.Hidden(selector->object,read)!=std::optional<bool>{false})return true;
+    auto paint=[&](const ui::PcMenuVisual& frame) {
+      return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
+    };
+    (void)g_original_pc_storage_menu.Escape(root,row,paint,[] {return hulk::GameWindowRequestClose();});
+  } catch(...) {}
+  // The input is owned by the original PC page; don't emit Start/Pause
+  // even if the underlying native text update failed.
+  return true;
+}
 template<class Read>
 void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
   auto& candidate=g_pending_pc_settings;
@@ -586,6 +676,7 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
   }
   auto paint=[&](const ui::PcMenuVisual& frame){return scratch.Paint(api,row->object,frame.title);};
   if(g_original_pc_storage_menu.Enter(root,row->object,paint)) {
+    RememberOriginalPcSettingsShortcut(base,root,*row,read);
     candidate={};
     REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] native PC settings entry recovered root=0x{:08X} row=0x{:08X}",root,row->object);
   }
@@ -694,6 +785,7 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     try {RetryOriginalPcSettingsEntry(ctx,base,read);}
     catch(...) {g_pending_pc_settings={};}
   }
+  if(TickOriginalPcSettingsEscape(ctx,base,keyboard_allowed,read))return true;
   if(!g_frontend_exit_view.Owner() && g_pending_frontend_exit.base) {
     const auto now=GetTickCount64();
     auto& candidate=g_pending_frontend_exit;
@@ -929,38 +1021,15 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           return reject("original StorageOption row not found");
         if(scratch.Hidden(row->object,read)==std::optional<bool>{true})
           return reject("original StorageOption row hidden");
-        auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
         auto paint_text=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
         auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
         auto paint=[&](const ui::PcMenuVisual& frame){
-          if(!frame.count) {
-            if(g_original_pc_page_view.Active()) {
-              if(!g_original_pc_page_view.OwnerStillLive(read))
-                g_original_pc_page_view.Discard();
-              else if(!g_original_pc_page_view.RestoreOwned(read,paint_text,hide))
-                return false;
-            }
-            return scratch.Paint(api,row->object,frame.title);
-          }
-          // Retire a prior root before switching to the next expanded
-          // page. A destroyed old root cannot block current settings.
-          if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
-            g_original_pc_page_view.Discard();
-          if(g_original_pc_page_view.Show(event->root,frame,read,find,paint_text,hide)) {
-            if(!scratch.Paint(api,row->object,frame.title))return false;
-            if(std::getenv("HULK_QA_CAPTURE_DIR"))
-              REXLOG_INFO("[HULK/QA-PC-PAGE] title={} rows={}",frame.title,frame.count);
-            return true;
-          }
-          // A complete native row census is required for the expanded view.
-          // Keep the existing single-row PC interface when the live layout differs.
-          if(g_original_pc_page_view.Active() &&
-             !g_original_pc_page_view.RestoreOwned(read,paint_text,hide))return false;
-          return scratch.Paint(api,row->object,frame.compact);
+          return PaintOriginalPcSettingsVisual(scratch,api,event->root,row->object,frame,read);
         };
         if(entering) {
           if(!g_original_pc_storage_menu.Enter(event->root,row->object,paint))
             return reject("original text setter rejected PC entry");
+          RememberOriginalPcSettingsShortcut(base,event->root,*row,read);
           g_pending_pc_settings={};
           REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] native PC settings entry installed root=0x{:08X} row=0x{:08X}",
                       event->root,row->object);
@@ -988,6 +1057,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           }
           if(!g_original_pc_storage_menu.Enter(event->root,row->object,paint))
             return false;
+          RememberOriginalPcSettingsShortcut(base,event->root,*row,read);
         }
         const auto selector=api.Find(row->object,ui::kSelectorChild);
         const bool focused=selector && scratch.Hidden(selector->object,read)==std::optional<bool>{false};
@@ -1014,6 +1084,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           });
       };
       if(event->event==ui::PcEvent::Enter) {
+        g_pc_settings_shortcut={};g_pc_settings_escape_edges.Reset();
         g_original_pc_storage_menu.Leave();
         // The original StateEnter reconstructs page state; restore any
         // still-owned text before it executes, never write to a new owner.

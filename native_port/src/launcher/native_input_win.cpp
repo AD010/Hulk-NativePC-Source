@@ -239,6 +239,11 @@ void NativeInputQueuePausePress() {
     g_pending_pause_press.store(true);
 #endif
 }
+// Called only by an authenticated original PC settings page before the
+// normal input poll. Gameplay/title input retain their ordinary path.
+bool NativeInputTakeQueuedPausePress() noexcept {
+  return g_pending_pause_press.exchange(false);
+}
 bool NativeInputEscapeConsumed() { return g_host_escape.load(); }
 bool NativeInputEnabled() {
 #if defined(_WIN32)

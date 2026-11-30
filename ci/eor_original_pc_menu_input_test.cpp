@@ -67,6 +67,23 @@ static void CheckNativeTextUpdate(){
 int main(){
   CheckNativeOwnerWitness();
   CheckNativeTextUpdate();
+  PcSettingsEscapeEdges escape;
+  Check(!escape.Poll(true,true,false,false).consume);
+  auto edge=escape.Poll(true,true,true,true);
+  Check(edge.back && edge.consume);
+  edge=escape.Poll(true,true,true,false);
+  Check(!edge.back && edge.consume);
+  Check(!escape.Poll(true,true,false,false).consume);
+  edge=escape.Poll(true,true,false,true); // short tap between game polls
+  Check(edge.back && edge.consume);
+  Check(!escape.Poll(true,false,true,false).consume);
+  edge=escape.Poll(true,true,true,false); // held during Alt+Tab
+  Check(!edge.back && edge.consume);
+  Check(!escape.Poll(true,true,false,false).consume);
+  Check(escape.Poll(true,true,true,false).back);
+  edge=escape.Poll(false,true,true,false); // closed last page, still held
+  Check(!edge.back && edge.consume);
+  Check(!escape.Poll(false,true,false,false).consume);
   // A replaced row is no longer ours to mutate. A failed write to a
   // surviving row must still keep restoration pending.
   static_assert(OriginalPcNativePageView::RestoreSlotComplete(false,false));
@@ -138,7 +155,9 @@ int main(){
   Check(frame.rows[0].find("Fullscreen")!=std::string::npos);
   Check(event(PcEvent::Increase)&&written_key=="fullscreen"&&writes==1);
   Check(frame.rows[0].find("(restart)")!=std::string::npos);
-  Check(event(PcEvent::Back)&&frame.rows[0]=="> Display");
+  Check(menu.HasOpenPage());
+  Check(menu.Escape(owner,row,capture,[&](){++exits;return true;}) &&
+        frame.rows[0]=="> Display" && writes==1 && exits==0);
   Check(event(PcEvent::Down)&&frame.rows[1]=="> Graphics");
   Check(event(PcEvent::Select)&&frame.title.starts_with("Graphics ")&&writes==1);
   Check(event(PcEvent::Back));
@@ -149,6 +168,9 @@ int main(){
   Check(event(PcEvent::Back));
   Check(event(PcEvent::Down)&&frame.rows[5]=="> Exit to Windows");
   Check(event(PcEvent::Select)&&frame.title=="Exit to Windows?"&&exits==0);
+  Check(menu.Escape(owner,row,capture,[&](){++exits;return true;}) &&
+        frame.rows[5]=="> Exit to Windows" && exits==0);
+  Check(event(PcEvent::Select)&&frame.title=="Exit to Windows?");
   Check(event(PcEvent::Select)&&exits==0); // default No
   Check(event(PcEvent::Select)&&frame.title=="Exit to Windows?");
   Check(event(PcEvent::Down)&&event(PcEvent::Select)&&exits==1);

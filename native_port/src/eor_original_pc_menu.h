@@ -234,6 +234,33 @@ inline std::string PcStorageDisplayValue(const options::PcMenuRow& row,std::stri
   }
   return out;
 }
+// Native Escape is a separate menu shortcut, not the legacy Start bit.
+// Arm on a neutral focused sample, retain a short Win32 key tap, and
+// suppress a held key even after Back closes the last expanded page.
+struct PcSettingsEscapeDecision {bool back=false,consume=false;};
+class PcSettingsEscapeEdges {
+ public:
+  void Reset() noexcept {armed_=down_=suppress_=false;}
+  PcSettingsEscapeDecision Poll(bool active,bool focused,bool held,bool queued) noexcept {
+    if(!focused){Reset();return {};}
+    if(!active) {
+      const bool consume=suppress_ && held;
+      if(!held)Reset();
+      else {armed_=false;down_=true;}
+      return {false,consume};
+    }
+    if(!armed_) {
+      if(!held && !queued)armed_=true;
+      down_=held;suppress_=held;
+      return {false,held||queued};
+    }
+    const bool back=!down_ && (held||queued);
+    down_=held;suppress_=held;
+    return {back,held||queued};
+  }
+ private:
+  bool armed_=false,down_=false,suppress_=false;
+};
 // Session is called ONLY on the original owning game/VM thread, with
 // freshly authenticated native row visibility and selector focus.
 class OriginalPcStorageMenu {
@@ -241,6 +268,19 @@ class OriginalPcStorageMenu {
   void Leave() noexcept {owner_=row_=0;section_=PcSettingsSection::Entry;cursor_=category_=0;exit_.Reset();}
   bool Owns(uint32_t owner,uint32_t row) const noexcept {
     return owner_ && row_ && owner_==owner && row_==row;
+  }
+  bool HasOpenPage() const noexcept {
+    return owner_ && row_ && section_!=PcSettingsSection::Entry;
+  }
+  template<class Paint>
+  bool Escape(uint32_t owner,uint32_t row,Paint& paint,
+              const std::function<bool()>& request_exit={}) {
+    if(!HasOpenPage() || !Owns(owner,row))return false;
+    // Back changes only navigation, never a setting or the exit choice.
+    return Handle(owner,row,PcEvent::Back,true,paint,
+        [](std::string_view){return std::string{};},
+        [](std::string_view,std::string_view){return options::PcMenuCommitResult{};},
+        request_exit);
   }
   template<class Paint>
   bool Enter(uint32_t owner,uint32_t row,Paint&& paint) {
