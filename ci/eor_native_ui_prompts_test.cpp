@@ -21,6 +21,32 @@ int main(){
   Check(PcPromptBinding(0xEBDDBBC2u)=="hulk_bind_menu_right");
   Check(PcPromptBinding(0).empty());
   Check(PcPromptBinding(0x6592347Eu).empty()); // composite D-pad is not one key
+  // Resource ownership, not the viewport's camera classification, proves
+  // replacement eligibility for both direct and offscreen original UI.
+  hulk::eor::gpu::VerifiedEorSampler sampler{};
+  sampler.original_texture_hash=0x044B1949u;
+  sampler.original_fetch_register=2u;
+  sampler.stage=hulk::eor::gpu::OriginalSamplerStage::Pixel;
+  sampler.original_material_ownership_verified=true;
+  sampler.original_shader_fetch_slot_verified=true;
+  sampler.original_texture_format_and_mips_verified=true;
+  Check(PcPromptBindingForVerifiedTexture(sampler,0x044B1949u)=="hulk_bind_back");
+  Check(PcPromptBindingForVerifiedTexture(sampler,0x16FEB6A7u).empty());
+  auto invalid=sampler;
+  invalid.original_material_ownership_verified=false;
+  Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
+  invalid=sampler;invalid.original_shader_fetch_slot_verified=false;
+  Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
+  invalid=sampler;invalid.original_texture_format_and_mips_verified=false;
+  Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
+  invalid=sampler;invalid.original_resolved_guest_object=1;
+  Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
+  invalid=sampler;invalid.original_fetch_register=16;
+  Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
+  invalid=sampler;invalid.stage=hulk::eor::gpu::OriginalSamplerStage::Vertex;
+  Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
+  invalid=sampler;invalid.original_texture_hash=0x12345678u;
+  Check(PcPromptBindingForVerifiedTexture(invalid,0x12345678u).empty());
   Check(!PcPromptInputActive());
   for(unsigned i=0;i<1000;++i) {
     PublishPcPromptInput(true);Check(PcPromptInputActive());

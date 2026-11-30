@@ -332,16 +332,16 @@ struct DiligentEorDirectBackend::State {
   std::map<std::string,std::string,std::less<>> pc_bindings;
   OriginalResolveReuse resolve_reuse;
   Diligent::ITextureView* AcquirePcPrompt(const UploadedEorTexture& source,
-      const VerifiedOriginalGraphicsPass& pass,const std::array<uint32_t,6>& fetch) noexcept {
+      const VerifiedEorSampler& sampler,const std::array<uint32_t,6>& fetch) noexcept {
     try {
       using namespace Diligent;
-      if(!pass.original_view_space_verified ||
-         pass.original_view_space!=VerifiedOriginalViewSpace::OriginalAspectHud ||
-         !pass.original_hud_clip_coordinates_verified ||
-         pc_bindings.empty() ||
+      // A source-owned controller button can appear in an offscreen UI
+      // pass too. Authenticate its exact archived pixel resource rather
+      // than requiring a particular camera/viewport classification.
+      if(pc_bindings.empty() ||
          source.view_kind!=OriginalTextureViewKind::Native2D ||
          !source.host_texture || !source.original_mip_levels)return nullptr;
-      const auto key_name=ui::PcPromptBinding(source.original_texture_hash);
+      const auto key_name=ui::PcPromptBindingForVerifiedTexture(sampler,source.original_texture_hash);
       if(key_name.empty())return nullptr;
       const auto binding=pc_bindings.find(key_name);
       if(binding==pc_bindings.end())return nullptr;
@@ -1892,7 +1892,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
                                    captured.pixel_fetch[image->slot],(controls.point_slots&bit)!=0,
                                    (pass.original_xbox_cube_gamma_mask&bit)!=0,
                                    world?s.world_anisotropy:-1,
-                                   s.AcquirePcPrompt(*texture.uploaded,pass,captured.pixel_fetch[image->slot]));
+                                   s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]));
         }
         bound|=bit;
       }

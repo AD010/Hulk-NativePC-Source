@@ -3,6 +3,7 @@
 // cross-checked in the decoded PC/Xbox360 texture indices. The label
 // must come from the same NativePC binding consumed by the input bridge.
 #include "native_pc_bindings.h"
+#include "eor_verified_sampler_bindings.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -41,6 +42,21 @@ inline std::string_view PcPromptBinding(uint32_t source_hash) noexcept {
     case 0xEBDDBBC2u:return "hulk_bind_menu_right";
     default:return {};
   }
+}
+// The actual archived button artwork, independently authenticated by
+// the original material and sampled pixel resource, identifies the prompt.
+// HUD projection classification is NOT a texture identity: original UI
+// can render into an offscreen pass before the full-screen composite.
+inline std::string_view PcPromptBindingForVerifiedTexture(
+    const gpu::VerifiedEorSampler& sampler,uint32_t uploaded_hash) noexcept {
+  if(!uploaded_hash || sampler.original_texture_hash!=uploaded_hash ||
+     sampler.stage!=gpu::OriginalSamplerStage::Pixel ||
+     sampler.original_fetch_register>=16u ||
+     sampler.original_resolved_guest_object ||
+     !sampler.original_material_ownership_verified ||
+     !sampler.original_shader_fetch_slot_verified ||
+     !sampler.original_texture_format_and_mips_verified)return {};
+  return PcPromptBinding(uploaded_hash);
 }
 inline std::string_view FirstPromptToken(std::string_view bindings) noexcept {
   std::string_view token;
