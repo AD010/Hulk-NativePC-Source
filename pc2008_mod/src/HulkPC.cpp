@@ -7,6 +7,7 @@
 #include <d3d9.h>
 #include "HudGeometry.h"
 #include "TextureCacheBridge.h"
+#include "PixelShaderCache.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -713,7 +714,13 @@ HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9* dev,const DWORD* data,
                                      IDirect3DPixelShader9** output) {
   if(!realCreatePS)return D3DERR_INVALIDCALL;
   const HRESULT hr=realCreatePS(dev,data,output);
-  if(SUCCEEDED(hr))++psCount;
+  if(SUCCEEDED(hr)) {
+    ++psCount;
+    try {
+      if(hulkpc::shadercache::Replace(ini,dev,output,realCreatePS))
+        Log("[ShaderCache] explicit PC pixel shader replacement accepted by D3D9\r\n");
+    } catch(...) { /* keep original shader */ }
+  }
   return hr;
 }
 HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9* dev,UINT reg,
