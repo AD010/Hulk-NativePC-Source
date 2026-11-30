@@ -2403,8 +2403,10 @@ struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0
 thread_local OriginalFontEndEntry g_font_end_entry;
 bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint8_t* base) {
   if(draw.kind!=Kind::EndVertices || draw.function!=0x8288D8F8u ||
-     draw.lr!=0x82676344u || !draw.observed_vs_matrices ||
-     HasCurrentUsaInlineFontScope(draw) || g_last_source_pass.base!=base)return false;
+     draw.lr!=0x82676344u || !draw.observed_vs_matrices)return false;
+  const bool current_scope=HasCurrentUsaInlineFontScope(draw);
+  // A matching stage pair is not sufficient to identify the font
+  // instance: different live EFont objects can share Font_Main.
   const auto& entry=g_font_end_entry;
   const auto& live=*draw.observed_vs_matrices;
   std::optional<uint32_t> instance;
@@ -2414,6 +2416,14 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint
   else
     instance=ReadUsaInlineFontOwner(draw,r31,sp,0u,ReadGuest,base);
   if(!instance)return false;
+  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==*instance)
+    return false;
+  // The actual live wrapper has proved a DIFFERENT font instance. Do not
+  // let stale TLS ownership authorize its declaration or glyph batch.
+  if(draw.original_engine_shader_method &&
+     draw.original_engine_shader_method->original_shader_instance_guest!=*instance)
+    draw.original_engine_shader_method.reset();
+  if(g_last_source_pass.base!=base)return false;
   // Preserve other genuine engine observations only when they belong
   // to the exact same recovered font instance and vtable.
   OriginalEorShaderMethodAtDraw owner{};
@@ -2585,7 +2595,9 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     // independently observed descriptor, and its live bytes are rechecked.
     const auto& applied=(kind==Kind::EndVertices &&
         owner.original_shader_method_guest==0x8266A0C0u &&
-        !g_applied_item_material.context && g_last_source_pass.base==guest_base)
+        g_last_source_pass.base==guest_base &&
+        g_last_source_material.context &&
+        g_last_source_material.context==owner.original_pass_material_context_guest)
         ? g_last_source_material : g_applied_item_material;
     if (owner.original_decal_item_material_binding_verified &&
         ValidOriginalDecalItemMaterialBinding(draw)) {
