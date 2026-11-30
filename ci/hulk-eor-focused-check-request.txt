@@ -1,1 +1,1 @@
-Verify native visual content and keyboard probe source changes on Windows: f2d2b036d70a9e5b5aacb86071fede5eb2c3cdd7
+Compile original target graph and EFont tests at a4760662070d with retained incompatible depth color-only draw support. Keep full Release 223 active.

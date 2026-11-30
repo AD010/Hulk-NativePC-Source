@@ -5,6 +5,10 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths:
+      - 'ci/hulk-eor-focused-check-request.txt'
   workflow_dispatch:
     inputs:
       target:
@@ -26,12 +30,45 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-focused-source-repair' || (inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows') }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  check_original_eor_repair:
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.event_name == 'push'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure MSVC and clang-cl
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Compile and run original EFont and Clear Resolve graph regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fontDraw = Join-Path $env:RUNNER_TEMP 'hulk-original-font-draw-preflight.exe'
+          clang++ -std=c++23 -UNDEBUG -march=x86-64-v2 -mno-avx -mno-avx2 -I native_port/src ci/eor_native_font_geometry_test.cpp native_port/src/eor_native_font_geometry.cpp native_port/src/eor_native_attributes.cpp native_port/src/eor_xdk_draw_capture.cpp -o $fontDraw
+          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight compile/link failed' }
+          & $fontDraw
+          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight regression failed' }
+          $targetGraphTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-original-target-graph-test.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$targetGraphTest" native_port/src/eor_xdk_draw_capture.cpp native_port/src/eor_native_frame.cpp ci/eor_original_target_graph_test.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'Original Clear/Resolve target graph compile failed' }
+          & $targetGraphTest
+          if ($LASTEXITCODE -ne 0) { throw 'Original Clear/Resolve target graph regression failed' }
+          $tokens=$null; $parseErrors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'ci/run_hulk_cloud_visual.ps1'),[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count){$parseErrors | Out-String | Write-Host;throw 'Cloud QA PowerShell syntax error'}
+          python ci/test_configure_hulk_cloud_case.py
+          if ($LASTEXITCODE -ne 0) { throw 'Cloud QA matrix regression failed' }
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi' && github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1129,7 +1166,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi' && github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
