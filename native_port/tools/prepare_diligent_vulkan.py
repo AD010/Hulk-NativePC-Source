@@ -24,6 +24,14 @@ def diff_digest(root):
     return hashlib.sha256(raw).hexdigest()
 
 
+def series_digest(patches):
+    digest = hashlib.sha256()
+    for patch in patches:
+        digest.update(patch.name.encode())
+        digest.update(patch.read_bytes())
+    return digest.hexdigest()
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: prepare_diligent_vulkan.py DILIGENT_ROOT")
@@ -33,28 +41,34 @@ def main():
     patches = sorted(PATCHES.glob("*.patch"))
     if len(patches) != 10:
         raise SystemExit("Incomplete reviewed Vulkan patch series")
-    series = hashlib.sha256()
-    for patch in patches:
-        series.update(patch.name.encode())
-        series.update(patch.read_bytes())
+    series = series_digest(patches)
     stamp = Path(git(root, "rev-parse", "--absolute-git-dir")) / "hulk-vulkan-patches.stamp"
     status = git(root, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")
+    pending = patches
     if status:
-        expected = series.hexdigest() + "\n" + diff_digest(root)
-        if stamp.is_file() and stamp.read_text().strip() == expected:
+        diff = diff_digest(root)
+        recorded = stamp.read_text().strip() if stamp.is_file() else ""
+        if recorded == series + "\n" + diff:
             print("Hulk standalone Vulkan patches already installed")
             return
-        raise SystemExit("DiligentCore contains unreviewed tracked changes")
-    # Apply in order: subsequent patches may require the preceding hunks.
-    # The checkout was pristine above. On any failure, reverse only the
-    # patches this invocation successfully applied, preserving user files.
+        # Upgrade only the exact previously stamped nine-patch series.
+        # Never reverse or overwrite somebody's unreviewed modifications.
+        if (patches[-1].name == "0013-Hulk-verify-native-acquire-and-present-result.patch"
+                and recorded == series_digest(patches[:-1]) + "\n" + diff):
+            pending = patches[-1:]
+        else:
+            raise SystemExit("DiligentCore contains unreviewed tracked changes")
+    # Apply in order. Roll back only patches applied by this invocation.
+    # This also preserves the nine existing patches during a failed upgrade.
     applied = []
     try:
-        for patch in patches:
+        for patch in pending:
             git(root, "apply", "--check", str(patch))
             git(root, "apply", str(patch))
             applied.append(patch)
-        stamp.write_text(series.hexdigest() + "\n" + diff_digest(root) + "\n")
+        temporary = stamp.with_suffix(".tmp")
+        temporary.write_text(series + "\n" + diff_digest(root) + "\n")
+        temporary.replace(stamp)
     except Exception:
         for patch in reversed(applied):
             git(root, "apply", "--reverse", str(patch))

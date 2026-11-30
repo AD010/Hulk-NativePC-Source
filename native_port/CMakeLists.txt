@@ -170,10 +170,13 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # as a backward-compatible source location, never as a linked renderer.
     set(HULK_NATIVE_DILIGENT_SOURCE_DIR "" CACHE PATH
         "Existing standalone DiligentCore checkout (no NativeX required)")
+    set(_hulk_pinned_standalone FALSE)
     if(HULK_NATIVE_DILIGENT_SOURCE_DIR)
         set(_hulk_diligent_source "${HULK_NATIVE_DILIGENT_SOURCE_DIR}")
+        set(_hulk_pinned_standalone TRUE)
     elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/CMakeLists.txt")
         set(_hulk_diligent_source "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core")
+        set(_hulk_pinned_standalone TRUE)
     else()
         set(HULK_NATIVE_X_SOURCE_DIR
             "${CMAKE_CURRENT_SOURCE_DIR}/native_x_renderer" CACHE PATH
@@ -185,9 +188,21 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             "Native Vulkan requires an existing DiligentCore checkout; "
             "pass -DHULK_NATIVE_DILIGENT_SOURCE_DIR=... (NativeX is not required)")
     endif()
+    if(_hulk_pinned_standalone)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        execute_process(COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_diligent_vulkan.py" "${_hulk_diligent_source}"
+            RESULT_VARIABLE _hulk_diligent_patch_status)
+        if(NOT _hulk_diligent_patch_status EQUAL 0)
+            message(FATAL_ERROR "Pinned standalone Diligent Vulkan preparation failed")
+        endif()
+    endif()
     add_subdirectory("${_hulk_diligent_source}"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
     hulk_add_eor_vulkan_host_target()
+    if(_hulk_pinned_standalone)
+        target_compile_definitions(hulk_eor_win32_vulkan_host PRIVATE HULK_DILIGENT_PRESENT_RESULT=1)
+    endif()
     # Original EoR archives, models, materials, LOD, image decoding,
     # ShaderEffects, SPIR-V bank, source Draw and render-target chronology.
     # Every source is the SAME file used in the current game executable,

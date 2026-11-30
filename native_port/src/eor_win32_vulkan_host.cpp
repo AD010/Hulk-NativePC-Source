@@ -300,6 +300,10 @@ bool EorWin32VulkanHost::PresentOriginalColor(
     const auto& final_desc=state_->swapchain->GetDesc();
     if(final_desc.Width!=static_cast<Diligent::Uint32>(after.right-after.left) ||
        final_desc.Height!=static_cast<Diligent::Uint32>(after.bottom-after.top))return false;
+    // Diligent may recreate the swapchain INSIDE Present (including a
+    // VSync change). Do not retain an external image view across that call:
+    // its release path must destroy every old swapchain image view first.
+    acquired_view.Release();
     state_->swapchain->Present(vsync?1u:0u);
 #ifdef HULK_DILIGENT_PRESENT_RESULT
     const auto result=state_->vulkan_swapchain->GetLastPresentResult();

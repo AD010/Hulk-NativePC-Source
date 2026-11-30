@@ -969,6 +969,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         prepare=(ROOT / "native_port/tools/prepare_diligent_vulkan.py").read_text()
         self.assertIn("diff_digest(root)",prepare)
         self.assertIn("reversed(applied)",prepare)
+        self.assertIn("series_digest(patches[:-1])",prepare)
+        self.assertIn("pending = patches[-1:]",prepare)
+        self.assertIn("temporary.replace(stamp)",prepare)
+        self.assertEqual(cmake.count("HULK_DILIGENT_PRESENT_RESULT=1"),2)
 
     def test_native_win32_acquires_backbuffer_only_at_presentation(self):
         host=(ROOT / "native_port/src/eor_win32_vulkan_host.cpp").read_text()
@@ -986,6 +990,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         submit=color.index("state_->swapchain->Present(vsync?1u:0u)")
         self.assertLess(color.index("acquired_view{current}"),copy)
         self.assertLess(copy,identity)
+        self.assertLess(identity,color.index("acquired_view.Release()"))
+        self.assertLess(color.index("acquired_view.Release()"),submit)
         self.assertLess(identity,submit)
         self.assertLess(submit,color.index("state_->vulkan_swapchain->GetLastPresentResult()"))
         self.assertLess(color.index("if(result!=VK_SUCCESS && result!=VK_SUBOPTIMAL_KHR)return false;"),
