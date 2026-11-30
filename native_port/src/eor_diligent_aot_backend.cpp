@@ -6,6 +6,7 @@
 #include "eor_spirv_texture_bindings.h"
 #include "native_resolution.h"
 #include "eor_native_ui_prompts.h"
+#include "eor_original_sampler_mips.h"
 #include "eor_ui_original_dds.h"
 #include "eor_pc_prompt_bank.h"
 #include "eor_archive.h"
@@ -351,7 +352,7 @@ struct DiligentEorDirectBackend::State {
   // ShaderEffect pair yet use different source-proven blend/depth/cull or
   // vertex input state. Sharing a PSO keyed by technique alone was unsafe.
   std::map<MaterialKey,const NativeEorPassResources*> material_lookup;
-  using PromptKey=std::tuple<uint32_t,std::string,uint32_t,uint32_t,uint32_t,Diligent::TEXTURE_FORMAT>;
+  using PromptKey=std::tuple<uint32_t,std::string,uint32_t,uint32_t,uint32_t,uint32_t,Diligent::TEXTURE_FORMAT>;
   std::map<PromptKey,Diligent::RefCntAutoPtr<Diligent::ITexture>> pc_prompt_images;
   int32_t world_anisotropy=-1;
   std::map<std::string,std::string,std::less<>> pc_bindings;
@@ -373,11 +374,15 @@ struct DiligentEorDirectBackend::State {
       const auto token=ui::FirstPromptToken(binding->second);
       if(token.empty())return nullptr;
       const auto& original=source.host_texture->GetDesc();
-      // A streamed suffix is not the full art slot. Keep the original
-      // sampler path for it until its exact replacement view is supported.
-      if(original.MipLevels!=source.original_mip_levels || original.ArraySize!=1u ||
-         original.Width!=(fetch[2]&8191u)+1u ||
-         original.Height!=((fetch[2]>>13)&8191u)+1u ||
+      // Build from the authenticated full art, then expose exactly the
+      // same mip suffix as the original material. Relative LOD zero must
+      // address the live guest base, never the largest replacement mip.
+      const uint32_t guest_width=(fetch[2]&8191u)+1u;
+      const uint32_t guest_height=((fetch[2]>>13)&8191u)+1u;
+      const auto window=PlanOriginalMipWindow(original.Width,original.Height,
+          original.MipLevels,guest_width,guest_height);
+      if(!window || original.MipLevels!=source.original_mip_levels ||
+         original.ArraySize!=1u || original.SampleCount!=1u ||
          original.Width<16 || original.Height<16 || original.Width>256 ||
          original.Height>256)
         return nullptr;
@@ -393,7 +398,7 @@ struct DiligentEorDirectBackend::State {
         default:return nullptr;
       }
       const PromptKey key{source.original_texture_hash,std::string(token),
-          original.Width,original.Height,original.MipLevels,original.Format};
+          original.Width,original.Height,original.MipLevels,window->base,original.Format};
       if(const auto it=pc_prompt_images.find(key);it!=pc_prompt_images.end())
         return it->second?it->second->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE):nullptr;
       // Limit cache ownership. Current Draw SRBs retain their own references
@@ -422,9 +427,9 @@ struct DiligentEorDirectBackend::State {
       auto mips=ui::BuildPcPromptMips(std::move(pixels),original.Width,
                                         original.Height,original.MipLevels);
       if(mips.size()!=original.MipLevels)return nullptr;
-      std::vector<TextureSubResData> data(mips.size());
-      for(size_t level=0;level<mips.size();++level) {
-        auto& mip=mips[level];
+      std::vector<TextureSubResData> data(window->count);
+      for(size_t level=0;level<data.size();++level) {
+        auto& mip=mips[window->base+level];
         if(prompt_format==TEX_FORMAT_BGRA8_UNORM)
           for(size_t i=0;i<mip.rgba.size();i+=4)std::swap(mip.rgba[i],mip.rgba[i+2]);
         data[level].pData=mip.rgba.data();data[level].Stride=mip.width*4u;
@@ -432,8 +437,8 @@ struct DiligentEorDirectBackend::State {
       TextureDesc desc{};
       desc.Name="Native PC key in original EoR UI material";
       desc.Type=RESOURCE_DIM_TEX_2D;desc.Format=prompt_format;
-      desc.Width=original.Width;desc.Height=original.Height;
-      desc.ArraySize=1;desc.MipLevels=original.MipLevels;desc.SampleCount=1;
+      desc.Width=guest_width;desc.Height=guest_height;
+      desc.ArraySize=1;desc.MipLevels=window->count;desc.SampleCount=1;
       desc.Usage=USAGE_IMMUTABLE;desc.BindFlags=BIND_SHADER_RESOURCE;
       TextureData initial{};initial.pSubResources=data.data();
       initial.NumSubresources=static_cast<uint32_t>(data.size());
