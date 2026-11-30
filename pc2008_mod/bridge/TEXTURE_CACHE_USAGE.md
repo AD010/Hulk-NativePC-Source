@@ -1,0 +1,30 @@
+# PC Xbox texture Stuff Pack: experimental cache integration
+
+Use build_texture_cache.py with --pc-index, --pc-arc (original PC
+TEXTURES.ARC), --xb-index, --xb-arc, --streams, --region, and
+--out <original PC game directory>/HulkBridge/textures.
+Output directory must not exist. Original archives are read-only.
+Each eligible DXT1/DXT5 higher-resolution texture is stored under the
+SHA256 of the complete original PC DDS. Inspect report.json and exclude
+any visually incompatible content before enabling EnableXboxTextureCache=1
+in HulkPC.ini. Delete or rename the cache and disable the option to revert.
+No original PC index replacement is necessary.
+
+The ASI hooks named D3DX9_35 in-memory texture imports only if found
+and the current IAT slot matches the real export. This path is experimental:
+the exact original game texture-load call has not been observed. If the
+game uses a different loader, the hook may install zero slots or no
+replacement may occur. No per-draw work; hashing and file reads occur
+only during eligible texture creation. Explicit sizes/metadata requests
+are not changed. A refused or rescaled replacement falls back to the
+original load. Original D3D9/DXVK DLL is untouched.
+
+PC TXFL embedded DDS evidence: https://www.zenhax.com/viewtopic.php@t=9223.html
+and https://reshax.com/topic/238-arc-files-from-the-incredible-hulk-game-2008/.
+Architecture inspiration: NFS MW Xbox 360 Stuff Pack (texture conversion
+and separate graphics ASI), reTHAWed (individual console assets/effects),
+Saints Row 2 Juiced (converted assets and native PC patches).
+No other game's code or assets copied.
+
+Portable DDS parser and synthetic Python tests executed locally.
+Win32 ASI compilation and actual game/GPU acceptance still required.

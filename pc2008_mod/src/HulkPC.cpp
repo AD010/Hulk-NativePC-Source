@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include "HudGeometry.h"
+#include "TextureCacheBridge.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -369,6 +370,10 @@ IDirect3D9* WINAPI OnCreate9(UINT sdk) {
   if(!realCreate9)return nullptr;
   LoadConfig();
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
+  if(GetPrivateProfileIntW(L"Graphics",L"EnableXboxTextureCache",0,ini)==1) {
+    const unsigned hooks=hulkpc::texturecache::Install(ini);
+    Log("[TextureCache] matching D3DX9 texture imports hooked: %u\r\n",hooks);
+  }
   auto* api=realCreate9(sdk);
   if(api && ReplaceVtable(api,16,&OnCreateDevice,realCreateDevice))
     Log("[ASI] HULK.EXE x86; Direct3DCreate9 / CreateDevice hook installed\r\n");

@@ -1,0 +1,160 @@
+#pragma once
+// Original PC D3DX9 texture loading only. No dependency on Xenos or DXVK internals.
+#include <windows.h>
+#include <d3d9.h>
+#include <bcrypt.h>
+#include <vector>
+#include <string>
+#include <cstring>
+#include <mutex>
+#include "../bridge/tools/DdsCacheFormat.h"
+
+namespace hulkpc::texturecache {
+using Basic=HRESULT (WINAPI*)(IDirect3DDevice9*,const void*,UINT,IDirect3DTexture9**);
+using Ex=HRESULT (WINAPI*)(IDirect3DDevice9*,const void*,UINT,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,DWORD,DWORD,D3DCOLOR,void*,PALETTEENTRY*,IDirect3DTexture9**);
+inline Basic originalBasic=nullptr;
+inline Ex originalEx=nullptr;
+inline std::wstring root;
+inline std::once_flag installOnce;
+inline unsigned installed=0;
+inline volatile LONG firstReplacement=0;
+
+inline bool Digest(const void* data,UINT size,wchar_t (&hex)[65]) {
+  static BCRYPT_ALG_HANDLE alg=nullptr;
+  static std::once_flag once;
+  std::call_once(once,[]{ BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0); });
+  if(!alg)return false;
+  BCRYPT_HASH_HANDLE hash=nullptr;
+  if(BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)<0)return false;
+  unsigned char bytes[32]{};
+  bool ok=BCryptHashData(hash,static_cast<PUCHAR>(const_cast<void*>(data)),size,0)>=0 &&
+          BCryptFinishHash(hash,bytes,sizeof(bytes),0)>=0;
+  BCryptDestroyHash(hash);
+  if(!ok)return false;
+  constexpr wchar_t digits[]=L"0123456789abcdef";
+  for(unsigned i=0;i<32;++i){hex[2*i]=digits[bytes[i]>>4];hex[2*i+1]=digits[bytes[i]&15];}
+  hex[64]=0;return true;
+}
+inline bool Load(const void* data,UINT size,std::vector<uint8_t>& replacement,dds::Info& target) {
+  dds::Info original;
+  if(!dds::Parse(data,size,original))return false;
+  wchar_t hex[65]{};
+  if(!Digest(data,size,hex))return false;
+  std::wstring path=root+hex+L".dds";
+  HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE)return false;
+  LARGE_INTEGER length{};
+  bool ok=GetFileSizeEx(file,&length) && length.QuadPart>=128 && length.QuadPart<=(64ll<<20);
+  if(ok) {
+    try {replacement.resize(static_cast<size_t>(length.QuadPart));}
+    catch(...) {CloseHandle(file);return false;}
+    DWORD got=0;
+    ok=ReadFile(file,replacement.data(),static_cast<DWORD>(replacement.size()),&got,nullptr) &&
+       got==replacement.size();
+  }
+  CloseHandle(file);
+  return ok && dds::Parse(replacement.data(),replacement.size(),target) && dds::Upgrade(original,target);
+}
+inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& target,IDirect3DTexture9** out) {
+  D3DSURFACE_DESC d{};
+  if(SUCCEEDED(hr) && candidate && SUCCEEDED(candidate->GetLevelDesc(0,&d)) &&
+      d.Width==target.width && d.Height==target.height &&
+      d.Format==static_cast<D3DFORMAT>(target.format) &&
+      candidate->GetLevelCount()>=target.levels) {
+    *out=candidate;
+    if(InterlockedExchange(&firstReplacement,1)==0)
+      OutputDebugStringA("[HulkPC] Xbox DDS cache: higher-resolution texture accepted by D3D9\n");
+    return true;
+  }
+  if(candidate)candidate->Release();
+  return false;
+}
+inline HRESULT WINAPI HookBasic(IDirect3DDevice9* dev,const void* bytes,UINT len,IDirect3DTexture9** out) {
+  if(dev && out)try {
+    std::vector<uint8_t> cache;dds::Info target;
+    if(Load(bytes,len,cache,target)) {
+      IDirect3DTexture9* tex=nullptr;
+      HRESULT hr=originalBasic(dev,cache.data(),static_cast<UINT>(cache.size()),&tex);
+      if(Accept(hr,tex,target,out))return hr;
+    }
+  } catch(...) {}
+  return originalBasic(dev,bytes,len,out);
+}
+inline bool DefaultDimension(UINT n) {return n==0xffffffffu || n==0xfffffffeu || n==0xfffffffdu;}
+inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UINT w,UINT h,UINT levels,DWORD usage,
+    D3DFORMAT format,D3DPOOL pool,DWORD filter,DWORD mipFilter,D3DCOLOR color,void* info,PALETTEENTRY* palette,IDirect3DTexture9** out) {
+  // Preserve explicit dimensions, render targets, metadata outputs and special
+  // color conversion requests. Only ordinary source-driven BC texture loads.
+  if(dev && out && DefaultDimension(w) && DefaultDimension(h) &&
+     (levels==0 || levels==0xffffffffu || levels==0xfffffffdu) &&
+     usage==0 && format==D3DFMT_UNKNOWN && !color && !info && !palette)try {
+    std::vector<uint8_t> cache;dds::Info target;
+    if(Load(bytes,len,cache,target)) {
+      IDirect3DTexture9* tex=nullptr;
+      HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),w,h,levels,usage,format,pool,filter,mipFilter,color,nullptr,nullptr,&tex);
+      if(Accept(hr,tex,target,out))return hr;
+    }
+  } catch(...) {}
+  return originalEx(dev,bytes,len,w,h,levels,usage,format,pool,filter,mipFilter,color,info,palette,out);
+}
+template<class Fn> inline bool Patch(void** slot,FARPROC exportAddress,Fn hook,Fn& original) {
+  void* target=reinterpret_cast<void*>(exportAddress);
+  if(!target || *slot!=target)return false;
+  DWORD protect=0;
+  if(!VirtualProtect(slot,sizeof(void*),PAGE_READWRITE,&protect))return false;
+  original=reinterpret_cast<Fn>(exportAddress);
+  void* observed=InterlockedCompareExchangePointer(reinterpret_cast<PVOID volatile*>(slot),reinterpret_cast<PVOID>(hook),target);
+  DWORD ignored=0;VirtualProtect(slot,sizeof(void*),protect,&ignored);
+  return observed==target;
+}
+inline unsigned Install(const wchar_t* ini) {
+  std::call_once(installOnce,[&]{
+    if(!ini || !*ini || GetPrivateProfileIntW(L"Graphics",L"EnableXboxTextureCache",0,ini)!=1)return;
+    std::wstring path(ini);
+    auto pos=path.find_last_of(L"\\/");
+    if(pos==std::wstring::npos)return;
+    root=path.substr(0,pos+1)+L"HulkBridge\\textures\\";
+    auto base=reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    if(!base)return;
+    auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew!=0x40)return;
+    auto nt=reinterpret_cast<IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       nt->OptionalHeader.SizeOfImage!=0x81b000u || nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       nt->FileHeader.TimeDateStamp!=0x48503ec6u || nt->OptionalHeader.AddressOfEntryPoint!=0x24e129u)return;
+    const DWORD image=nt->OptionalHeader.SizeOfImage;
+    auto within=[&](DWORD rva,size_t n){return rva>0 && rva<image && n<=image-rva;};
+    auto stringAt=[&](DWORD rva)->const char* {
+      if(!within(rva,1))return nullptr;
+      auto p=reinterpret_cast<const char*>(base+rva);
+      return memchr(p,0,image-rva)?p:nullptr;
+    };
+    auto imports=nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if(!within(imports.VirtualAddress,imports.Size))return;
+    HMODULE dll=GetModuleHandleW(L"d3dx9_35.dll");
+    if(!dll)return;
+    auto desc=reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base+imports.VirtualAddress);
+    for(size_t i=0;i<imports.Size/sizeof(*desc) && desc[i].Name;++i) {
+      const char* name=stringAt(desc[i].Name);
+      if(!name || _stricmp(name,"d3dx9_35.dll")!=0)continue;
+      DWORD names=desc[i].OriginalFirstThunk,slots=desc[i].FirstThunk;
+      if(!within(names,4) || !within(slots,4))continue;
+      size_t count=(image-names)/4;
+      if(count>(image-slots)/4)count=(image-slots)/4;
+      auto entries=reinterpret_cast<const IMAGE_THUNK_DATA32*>(base+names);
+      auto table=reinterpret_cast<void**>(base+slots);
+      for(size_t j=0;j<count && entries[j].u1.AddressOfData;++j) {
+        DWORD at=entries[j].u1.AddressOfData;
+        if(IMAGE_SNAP_BY_ORDINAL32(at) || !within(at,3))continue;
+        const char* imported=stringAt(at+2);
+        if(!imported)continue;
+        if(strcmp(imported,"D3DXCreateTextureFromFileInMemory")==0)
+          installed+=Patch(&table[j],GetProcAddress(dll,imported),&HookBasic,originalBasic)?1:0;
+        else if(strcmp(imported,"D3DXCreateTextureFromFileInMemoryEx")==0)
+          installed+=Patch(&table[j],GetProcAddress(dll,imported),&HookEx,originalEx)?1:0;
+      }
+    }
+  });
+  return installed;
+}
+}
