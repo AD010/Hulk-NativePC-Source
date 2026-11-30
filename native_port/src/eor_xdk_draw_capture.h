@@ -850,6 +850,29 @@ std::optional<std::array<uint32_t,6>> CaptureUsaFontFetch(
 // A source-authenticated Font_Main program can own real vertex bytes
 // even before its texture descriptors have been recovered. Do not couple
 // acquisition of the transient allocation to later GPU material admission.
+// At wrapper entry the live shader binding has been read, but the
+// effect identity and final per-Draw verification flags are not populated
+// yet. Keep a TLS parent only if it describes the actual Font_Main method
+// and the live stage pair. A stale outer scope must not block recovery
+// from the independently authenticated original inline wrapper.
+inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
+  const auto& owner=draw.original_engine_shader_method;
+  const auto& live=draw.observed_vs_matrices;
+  return draw.kind==Kind::EndVertices && draw.function==0x8288D8F8u &&
+      draw.lr==0x82676344u && owner && live && draw.gpr[0] &&
+      live->original_guest_device==draw.gpr[0] &&
+      owner->original_shader_method_guest==0x8266A0C0u &&
+      owner->original_shader_vtable_guest==0x8206ED6Cu &&
+      owner->original_shader_method_vtable_verified &&
+      owner->original_shader_instance_guest && owner->nesting_depth &&
+      owner->nesting_depth<=16u && owner->original_pass_material_context_guest &&
+      owner->original_pass_state_one_based &&
+      owner->original_pass_sampler_slots_verified &&
+      (owner->original_pass_sampler_slot_mask&1u) &&
+      live->original_vs_guest_object && live->original_ps_guest_object &&
+      owner->original_pass_vs_xdk_guest_object==live->original_vs_guest_object &&
+      owner->original_pass_ps_xdk_guest_object==live->original_ps_guest_object;
+}
 inline bool HasUsaFontStage(const RawDraw& draw) noexcept {
   const auto& parent=draw.original_engine_shader_method;
   const auto& live=draw.observed_vs_matrices;

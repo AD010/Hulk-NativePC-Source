@@ -252,8 +252,21 @@ int main() {
   const char* failure=nullptr;
   auto capture=[&]{return xdk::CaptureUsaInlineGlyphs(in,wrapper,sp,read,&mem,snapshots,&failure);};
   // Distinguish the actual failure classes reported by user build 200.
+  // Before the effect lookup, a complete current font scope is valid;
+  // stale outer or stale stage bindings need independent wrapper recovery.
+  auto current_scope=in;
+  auto& scope=*current_scope.original_engine_shader_method;
+  scope.original_pass_material_context_guest=0x1000u;
+  scope.original_pass_state_one_based=1u;
+  assert(xdk::HasCurrentUsaInlineFontScope(current_scope));
+  scope.original_pass_ps_xdk_guest_object^=4u;
+  assert(!xdk::HasCurrentUsaInlineFontScope(current_scope));
+  scope.original_pass_ps_xdk_guest_object^=4u;
+  scope.original_shader_method_guest=0x826432F0u;
+  assert(!xdk::HasCurrentUsaInlineFontScope(current_scope));
   auto missing_font_owner=in;
   missing_font_owner.original_engine_shader_method.reset();
+  assert(!xdk::HasCurrentUsaInlineFontScope(missing_font_owner));
   assert(!xdk::CaptureUsaInlineGlyphs(missing_font_owner,wrapper,sp,read,&mem,snapshots,&failure));
   assert(failure && std::string_view(failure)=="font shader owner absent");
   auto wrong_font_device=in;

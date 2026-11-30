@@ -923,11 +923,16 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
             }
             return scratch.Paint(api,row->object,frame.title);
           }
+          // Retire a prior root before switching to the next expanded
+          // page. A destroyed old root cannot block current settings.
+          if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
+            g_original_pc_page_view.Discard();
           if(g_original_pc_page_view.Show(event->root,frame,read,find,paint_text,hide))
             return scratch.Paint(api,row->object,frame.title);
           // A complete native row census is required for the expanded view.
           // Keep the existing single-row PC interface when the live layout differs.
-          if(g_original_pc_page_view.Active() && !g_original_pc_page_view.Restore(event->root,read,paint_text,hide))return false;
+          if(g_original_pc_page_view.Active() &&
+             !g_original_pc_page_view.RestoreOwned(read,paint_text,hide))return false;
           return scratch.Paint(api,row->object,frame.compact);
         };
         if(entering) {
@@ -2397,8 +2402,9 @@ namespace {
 struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0;};
 thread_local OriginalFontEndEntry g_font_end_entry;
 bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint8_t* base) {
-  if(draw.original_engine_shader_method || !draw.observed_vs_matrices ||
-     g_last_source_pass.base!=base)return false;
+  if(draw.kind!=Kind::EndVertices || draw.function!=0x8288D8F8u ||
+     draw.lr!=0x82676344u || !draw.observed_vs_matrices ||
+     HasCurrentUsaInlineFontScope(draw) || g_last_source_pass.base!=base)return false;
   const auto& entry=g_font_end_entry;
   const auto& live=*draw.observed_vs_matrices;
   std::optional<uint32_t> instance;
@@ -2408,14 +2414,24 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint
   else
     instance=ReadUsaInlineFontOwner(draw,r31,sp,0u,ReadGuest,base);
   if(!instance)return false;
+  // Preserve other genuine engine observations only when they belong
+  // to the exact same recovered font instance and vtable.
   OriginalEorShaderMethodAtDraw owner{};
+  if(draw.original_engine_shader_method) {
+    const auto& prior=*draw.original_engine_shader_method;
+    if(prior.original_shader_method_guest==0x8266A0C0u &&
+       prior.original_shader_vtable_guest==0x8206ED6Cu &&
+       prior.original_shader_instance_guest==*instance &&
+       prior.original_shader_method_vtable_verified &&
+       prior.nesting_depth && prior.nesting_depth<=16u)owner=prior;
+  }
   owner.original_shader_method_guest=0x8266A0C0u;
   owner.original_shader_instance_guest=*instance;
   owner.original_shader_vtable_guest=0x8206ED6Cu;
   owner.original_shader_method_vtable_verified=true;
-  owner.nesting_depth=1; // exact observed wrapper call, not an inferred virtual stack
+  if(!owner.nesting_depth)owner.nesting_depth=1; // exact observed wrapper call
   ReadOriginalPassAtSource(owner,g_last_source_pass.context,g_last_source_pass.state,base);
-  if(!owner.original_pass_material_context_guest ||
+  if(!owner.original_pass_material_context_guest || !owner.original_pass_state_one_based ||
      !owner.original_pass_sampler_slots_verified || !(owner.original_pass_sampler_slot_mask&1u) ||
      !live.original_vs_guest_object || !live.original_ps_guest_object ||
      owner.original_pass_vs_xdk_guest_object!=live.original_vs_guest_object ||
