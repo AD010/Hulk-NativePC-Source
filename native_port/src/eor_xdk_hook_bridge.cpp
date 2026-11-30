@@ -2423,7 +2423,6 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,
     const std::optional<UsaInlineFontWitness>& witness,uint8_t* base) {
   if(draw.kind!=Kind::EndVertices || draw.function!=0x8288D8F8u ||
      draw.lr!=0x82676344u || !draw.observed_vs_matrices)return false;
-  const bool current_scope=HasCurrentUsaInlineFontScope(draw);
   // A matching stage pair is not sufficient to identify the font
   // instance: different live EFont objects can share Font_Main.
   const auto& live=*draw.observed_vs_matrices;
@@ -2439,26 +2438,24 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,
       for(const auto byte:bytes)
         material_context=(material_context<<8)|std::to_integer<uint8_t>(byte);
   }
-  const bool changed_context=UsaInlineFontMaterialContextChanged(
-      draw,instance,material_context);
-  const bool refresh_same_instance=current_scope &&
-      g_last_source_pass.base==base &&
-      g_last_source_pass.context==material_context &&
-      (changed_context || NeedsUsaInlineFontPassRefresh(draw,instance,
-          g_last_source_pass.context,g_last_source_pass.state));
-  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==instance) {
-    if(!material_context || (changed_context && !refresh_same_instance)) {
-      draw.original_engine_shader_method.reset();
-      return false;
-    }
-    if(!refresh_same_instance)return false;
+  // A newer setter for this exact material is authoritative. Otherwise
+  // the verified live method scope supplies the state index, NOT its old
+  // captured state bytes. Read the current record for every inline batch:
+  // identical shader objects and state index do not imply immutable state.
+  const bool last_matches=g_last_source_pass.base==base &&
+      g_last_source_pass.context==material_context;
+  const auto selected_state=SelectUsaInlineFontPassState(
+      draw,instance,material_context,last_matches?g_last_source_pass.state:0u,
+      last_matches);
+  if(!selected_state) {
+    draw.original_engine_shader_method.reset();
+    return false;
   }
   // The actual live wrapper has proved a DIFFERENT font instance. Do not
   // let stale TLS ownership authorize its declaration or glyph batch.
   if(draw.original_engine_shader_method &&
      draw.original_engine_shader_method->original_shader_instance_guest!=instance)
     draw.original_engine_shader_method.reset();
-  if(g_last_source_pass.base!=base)return false;
   // Preserve other genuine engine observations only when they belong
   // to the exact same recovered font instance and vtable.
   OriginalEorShaderMethodAtDraw owner{};
@@ -2475,15 +2472,14 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,
   owner.original_shader_vtable_guest=0x8206ED6Cu;
   owner.original_shader_method_vtable_verified=true;
   if(!owner.nesting_depth)owner.nesting_depth=1; // exact observed wrapper call
-  ReadOriginalPassAtSource(owner,g_last_source_pass.context,g_last_source_pass.state,base);
+  ReadOriginalPassAtSource(owner,material_context,*selected_state,base);
   if(!owner.original_pass_material_context_guest || !owner.original_pass_state_one_based ||
      !owner.original_pass_sampler_slots_verified || !(owner.original_pass_sampler_slot_mask&1u) ||
      !live.original_vs_guest_object || !live.original_ps_guest_object ||
      owner.original_pass_vs_xdk_guest_object!=live.original_vs_guest_object ||
      owner.original_pass_ps_xdk_guest_object!=live.original_ps_guest_object) {
-    // The newer authenticated setter supersedes the old state even if
-    // its new snapshot fails. Never attach the previous pass to this Draw.
-    if(refresh_same_instance)draw.original_engine_shader_method.reset();
+    // A failed re-read must not leave the old pass attached to this Draw.
+    draw.original_engine_shader_method.reset();
     return false;
   }
   // The ordinary Draw validation will independently authenticate stage

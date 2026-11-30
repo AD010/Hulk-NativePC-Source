@@ -915,6 +915,21 @@ inline bool NeedsUsaInlineFontPassRefresh(const RawDraw& draw,
       observed_context==owner.original_pass_material_context_guest &&
       observed_state && observed_state!=owner.original_pass_state_one_based;
 }
+// Select only a state observed for the current live material. The caller
+// must re-read its full source record and validate both XDK shader objects.
+inline std::optional<uint32_t> SelectUsaInlineFontPassState(
+    const RawDraw& draw,uint32_t instance,uint32_t context,
+    uint32_t last_state,bool last_matches) noexcept {
+  if(!instance || !context)return {};
+  if(last_matches)
+    return last_state && last_state<=512u?std::optional<uint32_t>{last_state}:std::nullopt;
+  if(!HasCurrentUsaInlineFontScope(draw))return {};
+  const auto& owner=*draw.original_engine_shader_method;
+  if(owner.original_shader_instance_guest!=instance ||
+     owner.original_pass_material_context_guest!=context ||
+     owner.original_pass_state_one_based>512u)return {};
+  return owner.original_pass_state_one_based;
+}
 inline bool HasUsaFontStage(const RawDraw& draw) noexcept {
   const auto& parent=draw.original_engine_shader_method;
   const auto& live=draw.observed_vs_matrices;

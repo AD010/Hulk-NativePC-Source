@@ -284,6 +284,13 @@ int main() {
   assert(xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance,font_context+4u));
   assert(xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance,0u));
   assert(!xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance+4u,font_context+4u));
+  assert(xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,0u,false)==font_state);
+  assert(xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,2u,true)==2u);
+  assert(!xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,0u,true));
+  assert(!xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,513u,true));
+  assert(!xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context+4u,0u,false));
+  assert(!xdk::SelectUsaInlineFontPassState(current_scope,font_instance+4u,font_context,0u,false));
+  assert(xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context+4u,3u,true)==3u);
   assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context,font_state));
   assert(xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context,font_state+1u));
   assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance+4u,font_context,font_state+1u));
