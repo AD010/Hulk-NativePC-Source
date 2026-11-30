@@ -163,6 +163,12 @@ class OriginalPcNativePageView {
         OriginalPcOwnerStillOwned(root_,read);
   }
   void Discard() noexcept {owner_=resource_=0;root_={};groups_={};rows_={};labels_={};values_={};}
+  // A removed/recreated native row has no original text left for this
+  // session to restore. Only failures writing still-owned objects should
+  // keep the old view active and block the next page.
+  static constexpr bool RestoreSlotComplete(bool still_owned,bool write_succeeded) noexcept {
+    return !still_owned || write_succeeded;
+  }
   template<class Read,class Paint,class Hide>
   bool Restore(uint32_t owner,Read& read,Paint& paint,Hide& hide) {
     if(!Active())return true;
@@ -174,14 +180,19 @@ class OriginalPcNativePageView {
     // authorize writes to the new objects.
     for(size_t i=0;i<kNativePcPageRows;++i) {
       const auto& l=labels_[i];const auto& v=values_[i];
-      if(OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) &&
-         OriginalPcOwnerStillOwned(rows_[i],read) && OriginalPcTextSlotStillOwned(l,read)) {
-        if(!PaintOriginalPcTextIfChanged(l.id.object,l.text,read,paint))ok=false;
-        if(!hide(l.id.object,l.hidden))ok=false;
-      } else ok=false;
-      if(OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) && OriginalPcTextSlotStillOwned(v,read)) {
-        if(!hide(v.id.object,v.hidden))ok=false;
-      } else ok=false;
+      const bool group_owned=OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read);
+      const bool label_owned=group_owned && OriginalPcOwnerStillOwned(rows_[i],read) &&
+          OriginalPcTextSlotStillOwned(l,read);
+      bool label_restored=false;
+      if(label_owned) {
+        const bool painted=PaintOriginalPcTextIfChanged(l.id.object,l.text,read,paint);
+        const bool visibility=hide(l.id.object,l.hidden);
+        label_restored=painted && visibility;
+      }
+      if(!RestoreSlotComplete(label_owned,label_restored))ok=false;
+      const bool value_owned=group_owned && OriginalPcTextSlotStillOwned(v,read);
+      const bool value_restored=value_owned && hide(v.id.object,v.hidden);
+      if(!RestoreSlotComplete(value_owned,value_restored))ok=false;
     }
     if(ok)Discard();
     return ok;

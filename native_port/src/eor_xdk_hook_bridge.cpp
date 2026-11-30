@@ -551,14 +551,21 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
   const auto flags=ui::WidgetWord(root,16,read);
   if(candidate.base!=base || now>candidate.expires ||
      !ui::OriginalPcOwnerStillOwned(candidate.owner,read) ||
-     !flags || (*flags&0x20000000u) || g_original_pc_page_view.Active()) {
+     !flags || (*flags&0x20000000u)) {
     candidate={};return;
   }
+  if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
+    g_original_pc_page_view.Discard();
   if(now<candidate.next)return;
   candidate.next=now+100u;
   PcDispatchScope scope;
   PcMenuGuestScratch scratch(ctx,base);
   if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return;
+  if(g_original_pc_page_view.Active()) {
+    auto paint=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
+    auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
+    if(!g_original_pc_page_view.RestoreOwned(read,paint,hide))return;
+  }
   auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
   ui::OriginalWidgetApi api(read,invoke,true);
   if(!api.Verified())return;
@@ -4585,6 +4592,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     if(!frame)return;
     bool staged=false;
     try {
+      // Retire GPU-pinned transient glyphs and models even when this
+      // source frame is rejected before target planning or Submit.
+      // The independent UI-thread host owns this fence and its backend.
+      if(owner && owner->native_executor)owner->native_executor->RetireCompleted();
       if(!host || !host->Device() || !host->Context() || !host->SwapChain()) {
         ReportRejected(frame->sequence,"native host device unavailable");
         return;

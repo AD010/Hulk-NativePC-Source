@@ -67,6 +67,12 @@ static void CheckNativeTextUpdate(){
 int main(){
   CheckNativeOwnerWitness();
   CheckNativeTextUpdate();
+  // A replaced row is no longer ours to mutate. A failed write to a
+  // surviving row must still keep restoration pending.
+  static_assert(OriginalPcNativePageView::RestoreSlotComplete(false,false));
+  static_assert(OriginalPcNativePageView::RestoreSlotComplete(false,true));
+  static_assert(!OriginalPcNativePageView::RestoreSlotComplete(true,false));
+  static_assert(OriginalPcNativePageView::RestoreSlotComplete(true,true));
   // Empty view has no live owner and requires no guest calls to restore.
   OriginalPcNativePageView empty_view;
   auto no_read=[](uint32_t,void*,size_t)->bool{std::abort();};
