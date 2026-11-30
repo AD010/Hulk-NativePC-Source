@@ -296,6 +296,10 @@ int main(){
     depth_draw.original_model_hash=real_call.gpr[0];
     depth_draw.original_runtime_draw=true;
     depth_draw.original_direct_xdk_runtime=true;
+    auto depth_registers=std::make_shared<xdk::OriginalShaderRegisters>(*depth_draw.draw.guest_shader_constants);
+    depth_registers->fixed_graphics_state=xdk::OriginalXdkFixedGraphicsState{};
+    depth_registers->fixed_graphics_state->original_guest_device=real_call.gpr[0];
+    depth_draw.draw.guest_shader_constants=depth_registers;
     auto& original=depth_source.calls[0];
     original.observed_vs_matrices=depth_draw.draw.guest_vs_matrices;
     original.observed_shader_constants=depth_draw.draw.guest_shader_constants;

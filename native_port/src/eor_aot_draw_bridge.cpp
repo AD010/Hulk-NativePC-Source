@@ -1,5 +1,6 @@
 #include "eor_aot_draw_bridge.h"
 #include "eor_spirv_texture_bindings.h"
+#include <algorithm>
 #include <bit>
 #include <stdexcept>
 #include <string>
