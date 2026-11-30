@@ -52,3 +52,25 @@ changes that were previously discarded solely due to equal resolution.
 It does not add missing objects or shader passes. Regression cases added;
 not executed in this session because both compute containers are returning
 ClientError. No real cache generated, Win32 compilation or visual test.
+
+## 2026-11-30: original PC input and selective stream source
+
+Actual HULK.EXE PE import table confirms d3dx9_35.dll imports
+D3DXCreateTextureFromFileInMemoryEx at IAT RVA 003CC320 (no basic 2D
+in-memory import). This is static evidence for the existing hook, not
+proof of execution. Actual original PC texture index and archive directory
+end both 131661931; all 1365 records are TXFL with embedded DDS and matching
+name CRCs. 783 DXT1, 398 DXT5, 184 other; 1180 BC DDS have exact mip extents
+under the audited size formula, one has additional bytes. 729 shared IDs
+with USA Xbox, 345 without linked streams. These are input counts, not
+converted texture counts.
+
+`--samples` accepts the retained Hulk_TexStreams_Samples.zip directly,
+validating each manifest name CRC, offset, size, reserved field and stream
+prefix against the pinned original Xbox index. Existing full ARC path
+remains unchanged. Default now excludes ui_, hud_, frontend_, system_
+resources from console artwork replacement to preserve PC input prompts
+and menus; --include-platform-ui explicitly overrides. New regression
+cases added, not executed: compute container stopped responding again
+after materializing the two full TexStreams volumes. No actual output DDS
+cache or Windows package generated in this pass. Original data untouched.

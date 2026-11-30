@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import struct
+import re
+import zipfile
 from pathlib import Path
 import xbox_texture_to_dds as x
 
@@ -65,9 +67,40 @@ def match(pc,key,xb,stream=None,stream_key=None,*,include_same_resolution=False)
     return sha(old),new,{'name':name.decode('ascii'),'pc':[w,h,m],'xbox':[W,H,M],
                          'replacement_kind':'original_art' if same else 'higher_resolution'}
 
-def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_resolution=False):
+def sample_streams(path, entries):
+    """Read the owner's indexed sample ZIP without extracting arbitrary paths."""
+    if path is None:return {}
+    result={}
+    with zipfile.ZipFile(path) as z:
+        info=z.getinfo('manifest.txt')
+        x.require(info.file_size<=65536,'oversized sample manifest')
+        lines=z.read(info).decode('utf-8-sig').splitlines()
+        for line in lines:
+            m=re.fullmatch(r'([A-Za-z0-9_.-]+) hash=0x([0-9A-Fa-f]{8}) offset=(\d+) size=(\d+)',line)
+            if not m:continue
+            name,key,offset,size=m.groups()
+            key=int(key,16);offset=int(offset);size=int(size)
+            x.require(key not in result and x.resource_hash(name.encode('ascii')+b'_STREAM')==key
+                      and entries.get(key)==(offset,size,0),'sample stream index mismatch')
+            info=z.getinfo('samples/'+name+'_'+f'{key:08X}'+'.bin')
+            x.require(56<=size<=x.LIMIT and info.file_size==size,'sample extent mismatch')
+            raw=z.read(info)
+            x.require(x.u32(raw,0)==size-4,'sample stream envelope mismatch')
+            result[key]=raw
+    x.require(bool(result),'no matching source streams in sample ZIP')
+    return result
+
+
+def is_platform_ui(name):
+    return name.lower().startswith((b'ui_',b'hud_',b'frontend_',b'system_'))
+
+
+def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_resolution=False,
+          samples=None,include_platform_ui=False):
     pc=pc_textures(pc_index); xbox=x.read_index(xb_index,region)
     textures=xbox['Textures']; stream_entries=xbox.get('TexStreams',{})
+    x.require(not (streams and samples),'choose full streams ARC or sample ZIP, not both')
+    partial=sample_streams(samples,stream_entries)
     out.mkdir(parents=True,exist_ok=False)
     records=[]; skipped=[]; conflicts=set(); seen={}
     # A byte-identical PC DDS can be used by unrelated resources. Do not
@@ -86,11 +119,16 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
             p=x.read_record(pc_arc,pc,key); b=x.read_record(xb_arc,textures,key)
             end=b.find(b'\0',4,133)
             x.require(end>4,'missing Xbox name')
+            x.require(include_platform_ui or not is_platform_ui(b[4:end]),
+                      'platform-specific UI excluded')
             sk=x.resource_hash(b[4:end]+b'_STREAM')
             st=None
             if sk in stream_entries:
-                x.require(streams is not None,'TexStreams required')
-                st=x.read_record(streams,stream_entries,sk)
+                if streams is not None:
+                    st=x.read_record(streams,stream_entries,sk)
+                else:
+                    x.require(sk in partial,'original TexStreams record unavailable')
+                    st=partial[sk]
             digest,data,meta=match(p,key,b,st,sk if st is not None else None,
                                    include_same_resolution=include_same_resolution)
             new_sha=sha(data)
@@ -105,6 +143,8 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
     records=[r for r in records if r['pc_dds_sha256'] not in conflicts]
     report={'region':region,'pc_count':len(pc),'xbox_count':len(textures),'shared':len(pc.keys() & textures.keys()),
             'include_same_resolution':include_same_resolution,
+            'include_platform_ui':include_platform_ui,
+            'stream_source':'full_arc' if streams else ('sample_zip' if samples else 'none'),
             'replacements':records,'skipped':skipped,'conflicting_pc_dds':sorted(conflicts)}
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     return report
@@ -114,11 +154,14 @@ def main():
     for k in ('pc-index','pc-arc','xb-index','xb-arc','out'):
         p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--streams',type=Path)
+    p.add_argument('--samples',type=Path,help='owner-provided TexStreams sample ZIP')
+    p.add_argument('--include-platform-ui',action='store_true',help='explicitly include console UI resources')
     p.add_argument('--region',choices=x.INDEX_HASHES,required=True)
     p.add_argument('--include-same-resolution',action='store_true',help='also include distinct original Xbox BC mip content at equal dimensions')
     a=p.parse_args()
     r=build(a.pc_index,a.pc_arc,a.xb_index,a.xb_arc,a.streams,a.region,a.out,
-            include_same_resolution=a.include_same_resolution)
+            include_same_resolution=a.include_same_resolution,samples=a.samples,
+            include_platform_ui=a.include_platform_ui)
     print(len(r['replacements']),'matched original Xbox texture replacements; see report.json')
 
 if __name__=='__main__': main()

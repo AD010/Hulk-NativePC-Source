@@ -1,4 +1,4 @@
-import sys,struct,unittest
+import sys,struct,unittest,tempfile,zipfile
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
@@ -36,6 +36,20 @@ class CacheTest(unittest.TestCase):
             with patch.object(x,'decode',return_value=(name,replacement)):
                 with self.assertRaises(ValueError):
                     c.match(raw,key,b'',include_same_resolution=True)
+    def test_private_stream_samples(self):
+        name='building_test';key=x.resource_hash(name.encode()+b'_STREAM')
+        size=56;raw=struct.pack('>I',size-4)+bytes(size-4)
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/'samples.zip'
+            with zipfile.ZipFile(p,'w') as z:
+                z.writestr('manifest.txt',f'{name} hash=0x{key:08X} offset=1234 size={size}\n')
+                z.writestr(f'samples/{name}_{key:08X}.bin',raw)
+            self.assertEqual(c.sample_streams(p,{key:(1234,size,0)}),{key:raw})
+            with self.assertRaises(ValueError):c.sample_streams(p,{key:(1235,size,0)})
+    def test_platform_ui(self):
+        for name in (b'ui_xbox360_a_da',b'HUD_maptext',b'frontend_lightmap_dir',b'system_ribbon'):
+            self.assertTrue(c.is_platform_ui(name))
+        self.assertFalse(c.is_platform_ui(b'building_brick41c_grunge_ds'))
     def test_dds_cube_rejected(self):
         raw=bytearray(x.make_dds(4,4,18,[b'\0'*8]))
         struct.pack_into('<I',raw,112,0x200)
