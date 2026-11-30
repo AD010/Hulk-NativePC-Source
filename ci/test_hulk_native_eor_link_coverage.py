@@ -420,7 +420,17 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn('const auto& index=location.index;', worker)
         self.assertIn('"index(2).ind"', layout)
         self.assertIn('add(root/name,base)', layout)
-        self.assertIn('dir/"TEXSTREAMS.ARC"', worker)
+        streams = layout.split("inline std::filesystem::path OriginalTextureStreamArchive(", 1)[1].split("inline std::filesystem::path OriginalWaveArchive(", 1)[0]
+        for name in ("TEXSTREAMS.ARC", "TEXSTREAM.ARC", "TexStreams.arc", "TEXSTREA.ARC"):
+            self.assertIn('"' + name + '"', streams)
+        self.assertIn("location.directory/name", streams)
+        self.assertIn("IsArchiveFile(candidate)", streams)
+        find = worker.split("std::optional<AutomaticArchivePaths> FindAutomaticArchives(", 1)[1].split("struct AutomaticEorResources", 1)[0]
+        self.assertIn("OriginalTextureStreamArchive(location)", find)
+        self.assertLess(find.index("Index::LoadPinnedUsaGraphicsArchive(index)"),
+                        find.index("if(!streams.empty())return candidate;"))
+        self.assertLess(find.index("if(!streams.empty())return candidate;"),
+                        find.index("return resident_only;"))
         self.assertIn('OpenPinnedUsa(paths.index,paths.textures,paths.streams)', worker)
 
     def test_portable_eor_pack_root_shared_between_app_and_worker(self):
@@ -834,7 +844,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         preflight=source[source.index("bool DiligentEorDirectBackend::PreflightOriginalScene("):start]
         self.assertIn("VerifiedOriginalViewSpace::OriginalAspectHud",preflight)
         self.assertIn("native::MapOriginalRasterWindow(",preflight)
-        self.assertIn("raster=packed->second.raster",render)
+        # The dense source-ordinal table replaces the old map iterator.
+        # Keep exact source-frame ownership and per-Draw raster validation.
+        self.assertIn("draw.source_frame!=s.prepared_frame",render)
+        self.assertIn("draw.source_ordinal>=s.packed_constants.size()",render)
+        self.assertIn("const auto& constants=s.packed_constants[draw.source_ordinal];",render)
+        self.assertIn("const auto& raster=constants.raster;",render)
+        self.assertLess(render.index("draw.source_ordinal>=s.packed_constants.size()"),
+                        render.index("s.packed_constants[draw.source_ordinal]"))
+        self.assertLess(render.index("const auto& raster=constants.raster;"),
+                        render.index("SetViewports("))
         self.assertIn("raster.min_depth,raster.max_depth",render)
         self.assertIn("s.context->SetViewports(1,&original_viewport",render)
         self.assertIn("s.context->SetScissorRects(1,&original_scissor",render)
