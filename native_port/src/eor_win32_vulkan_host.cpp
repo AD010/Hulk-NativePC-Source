@@ -15,6 +15,9 @@
 #include "DeviceContext.h"
 #include "RenderDevice.h"
 #include "SwapChain.h"
+#ifdef HULK_DILIGENT_PRESENT_RESULT
+#include "SwapChainVk.h"
+#endif
 #include "Texture.h"
 #include "TextureView.h"
 #include <memory>
@@ -127,6 +130,9 @@ struct EorWin32VulkanHost::State {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> context;
   Diligent::RefCntAutoPtr<Diligent::ISwapChain> swapchain;
+#ifdef HULK_DILIGENT_PRESENT_RESULT
+  Diligent::RefCntAutoPtr<Diligent::ISwapChainVk> vulkan_swapchain;
+#endif
   VulkanColorTransfer color_transfer;
   CloudFrameCapture capture;
 };
@@ -175,6 +181,11 @@ bool EorWin32VulkanHost::Create(void* window) noexcept {
     factory->CreateSwapChainVk(
         state->device,state->context,desc,native,&state->swapchain);
     if(!state->swapchain || !state->color_transfer.Initialize(state->device,state->context))return false;
+#ifdef HULK_DILIGENT_PRESENT_RESULT
+    state->vulkan_swapchain=Diligent::RefCntAutoPtr<Diligent::ISwapChainVk>(
+        state->swapchain.RawPtr(),Diligent::IID_SwapChainVk);
+    if(!state->vulkan_swapchain)return false;
+#endif
     state->capture.Configure();
     state_=std::move(state);
     return true;
@@ -240,7 +251,12 @@ bool EorWin32VulkanHost::Present(bool vsync) noexcept {
        after.right-after.left!=rect.right-rect.left ||
        after.bottom-after.top!=rect.bottom-rect.top)return false;
     state_->swapchain->Present(vsync?1u:0u);
+#ifdef HULK_DILIGENT_PRESENT_RESULT
+    const auto result=state_->vulkan_swapchain->GetLastPresentResult();
+    return result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR;
+#else
     return true;
+#endif
   } catch (...) {return false;}
 }
 bool EorWin32VulkanHost::PresentOriginalColor(
@@ -285,6 +301,10 @@ bool EorWin32VulkanHost::PresentOriginalColor(
     if(final_desc.Width!=static_cast<Diligent::Uint32>(after.right-after.left) ||
        final_desc.Height!=static_cast<Diligent::Uint32>(after.bottom-after.top))return false;
     state_->swapchain->Present(vsync?1u:0u);
+#ifdef HULK_DILIGENT_PRESENT_RESULT
+    const auto result=state_->vulkan_swapchain->GetLastPresentResult();
+    if(result!=VK_SUCCESS && result!=VK_SUBOPTIMAL_KHR)return false;
+#endif
     state_->capture.Save(evidence);
     return true;
   } catch (...) {

@@ -987,6 +987,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(color.index("acquired_view{current}"),copy)
         self.assertLess(copy,identity)
         self.assertLess(identity,submit)
+        self.assertLess(submit,color.index("state_->vulkan_swapchain->GetLastPresentResult()"))
+        self.assertLess(color.index("if(result!=VK_SUCCESS && result!=VK_SUBOPTIMAL_KHR)return false;"),
+                        color.index("state_->capture.Save(evidence)"))
         self.assertLess(submit,color.index("state_->capture.Save(evidence)"))
         self.assertNotIn("Present(vsync);",color)
 

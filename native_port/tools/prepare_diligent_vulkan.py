@@ -31,7 +31,7 @@ def main():
     if git(root, "rev-parse", "HEAD") != PIN:
         raise SystemExit("Incorrect standalone DiligentCore source pin")
     patches = sorted(PATCHES.glob("*.patch"))
-    if len(patches) != 9:
+    if len(patches) != 10:
         raise SystemExit("Incomplete reviewed Vulkan patch series")
     series = hashlib.sha256()
     for patch in patches:

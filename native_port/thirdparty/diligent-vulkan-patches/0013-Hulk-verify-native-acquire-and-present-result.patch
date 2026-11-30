@@ -1,0 +1,166 @@
+diff --git a/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp b/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp
+--- a/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp
++++ b/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp
+@@ -74,7 +74,12 @@
+     virtual VkSwapchainKHR DILIGENT_CALL_TYPE GetVkSwapChain() override final { return m_VkSwapChain; }
+ 
+     /// Implementation of ISwapChainVk::SetPresentModes().
+-    virtual void DILIGENT_CALL_TYPE SetPresentModes(const VkPresentModeKHR* pModes, Uint32 NumModes) override final;
++    virtual void DILIGENT_CALL_TYPE SetPresentModes(const VkPresentModeKHR* pModes, Uint32 NumModes) override final;
++
++    virtual VkResult DILIGENT_CALL_TYPE GetLastPresentResult() override final
++    {
++        return m_LastPresentResult;
++    }
+ 
+     /// Implementation of ISwapChain::GetCurrentBackBufferRTV() in Vulkan backend.
+     virtual ITextureViewVk* DILIGENT_CALL_TYPE GetCurrentBackBufferRTV() override final
+@@ -81,8 +86,10 @@
+     {
+         // The image Present left to acquire is acquired when first needed.
+-        if (m_AcquireDeferred)
+-            AcquireDeferredImage();
+-        VERIFY_EXPR(m_BackBufferIndex < m_SwapChainDesc.BufferCount);
++        if (m_AcquireDeferred)
++            AcquireDeferredImage();
++        if (!m_ImageAcquired || m_BackBufferIndex >= m_pBackBufferRTV.size())
++            return nullptr;
++        VERIFY_EXPR(m_BackBufferIndex < m_SwapChainDesc.BufferCount);
+         return m_pBackBufferRTV[m_BackBufferIndex];
+     }
+ 
+@@ -135,8 +142,9 @@
+     bool     m_VSyncEnabled    = true;
+     bool     m_ImageAcquired   = false;
+     // Present does not acquire the next image: GetCurrentBackBufferRTV() or the next Present does.
+-    bool     m_AcquireDeferred = false;
+-    Uint32   m_FrameIndex      = 1;
++    bool     m_AcquireDeferred = false;
++    VkResult m_LastPresentResult = VK_NOT_READY;
++    Uint32   m_FrameIndex      = 1;
+ 
+     // The application's present modes (SetPresentModes), in place of the sync interval's; changed since the swap
+     // chain was created: it is created again at the next Present.
+diff --git a/Graphics/GraphicsEngineVulkan/interface/SwapChainVk.h b/Graphics/GraphicsEngineVulkan/interface/SwapChainVk.h
+--- a/Graphics/GraphicsEngineVulkan/interface/SwapChainVk.h
++++ b/Graphics/GraphicsEngineVulkan/interface/SwapChainVk.h
+@@ -59,9 +59,12 @@
+     /// interval picks (FIFO_RELAXED and FIFO with VSync; MAILBOX, IMMEDIATE and FIFO without). FIFO, which every
+     /// surface supports, is used when the surface supports none of them. An empty list goes back to the sync
+     /// interval's. The swap chain is created again at the next Present when the list changes.
+-    VIRTUAL void METHOD(SetPresentModes)(THIS_
+-                                         const VkPresentModeKHR* pModes,
+-                                         Uint32                  NumModes) PURE;
++    VIRTUAL void METHOD(SetPresentModes)(THIS_
++                                         const VkPresentModeKHR* pModes,
++                                         Uint32                  NumModes) PURE;
++
++    /// Result of the most recent Vulkan presentation, not CPU return status.
++    VIRTUAL VkResult METHOD(GetLastPresentResult)(THIS) PURE;
+ };
+ DILIGENT_END_INTERFACE
+ 
+@@ -72,7 +75,8 @@
+ // clang-format off
+ 
+ #    define ISwapChainVk_GetVkSwapChain(This)       CALL_IFACE_METHOD(SwapChainVk, GetVkSwapChain,  This)
+-#    define ISwapChainVk_SetPresentModes(This, ...) CALL_IFACE_METHOD(SwapChainVk, SetPresentModes, This, __VA_ARGS__)
++#    define ISwapChainVk_SetPresentModes(This, ...) CALL_IFACE_METHOD(SwapChainVk, SetPresentModes, This, __VA_ARGS__)
++#    define ISwapChainVk_GetLastPresentResult(This) CALL_IFACE_METHOD(SwapChainVk, GetLastPresentResult, This)
+ 
+ // clang-format on
+ 
+diff --git a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+@@ -696,7 +696,10 @@
+         SleepWhileNoImageIsFree();
+         res = vkAcquireNextImageKHR(LogicalDevice.GetVkDevice(), m_VkSwapChain, 0, ImageAcquiredSemaphore->Get(), VK_NULL_HANDLE, &m_BackBufferIndex);
+     }
+-    m_ImageAcquired = (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR);
++    m_ImageAcquired = (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR);
++    // Clear the deferred flag before initializing an acquired image:
++    // GetCurrentBackBufferRTV() is used by the initialization below.
++    m_AcquireDeferred = false;
+ #if PLATFORM_APPLE
+     if (res == VK_SUBOPTIMAL_KHR)
+     {
+@@ -724,10 +727,14 @@
+         pDeviceCtxVk->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+     }
+ 
+-    return res;
+-}
+-
+-void SwapChainVkImpl::AcquireDeferredImage()
++    // Retry a recoverable failed acquisition on the next frame, even
++    // when the swapchain was recreated but is already out of date again.
++    m_AcquireDeferred = !m_ImageAcquired &&
++        (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_NOT_READY || res == VK_TIMEOUT);
++    return res;
++}
++
++void SwapChainVkImpl::AcquireDeferredImage()
+ {
+     m_AcquireDeferred = false;
+     RefCntAutoPtr<IDeviceContext> pDeviceContext = m_wpDeviceContext.Lock();
+@@ -756,9 +763,10 @@
+     }
+ }
+ 
+-void SwapChainVkImpl::Present(Uint32 SyncInterval)
+-{
+-    if (SyncInterval != 0 && SyncInterval != 1)
++void SwapChainVkImpl::Present(Uint32 SyncInterval)
++{
++    m_LastPresentResult = VK_NOT_READY;
++    if (SyncInterval != 0 && SyncInterval != 1)
+         LOG_WARNING_MESSAGE_ONCE("Vulkan only supports 0 and 1 present intervals");
+ 
+     RefCntAutoPtr<IDeviceContext> pDeviceContext = m_wpDeviceContext.Lock();
+@@ -771,12 +779,13 @@
+     DeviceContextVkImpl* pImmediateCtxVk = pDeviceContext.RawPtr<DeviceContextVkImpl>();
+     RenderDeviceVkImpl*  pDeviceVk       = m_pRenderDevice.RawPtr<RenderDeviceVkImpl>();
+ 
+-    // Nothing asked for the back buffer since the last Present: acquire it now.
+-    if (m_AcquireDeferred)
+-        AcquireDeferredImage();
+-
+-    ITexture* pBackBuffer = GetCurrentBackBufferRTV()->GetTexture();
+-    pImmediateCtxVk->UnbindTextureFromFramebuffer(ClassPtrCast<TextureVkImpl>(pBackBuffer), false);
++    // The getter acquires at most once per attempt. An unsuccessful
++    // acquisition cannot be used as a render target or presented.
++    ITextureView* pRTV = GetCurrentBackBufferRTV();
++    if (pRTV == nullptr)
++        return;
++    ITexture* pBackBuffer = pRTV->GetTexture();
++    pImmediateCtxVk->UnbindTextureFromFramebuffer(ClassPtrCast<TextureVkImpl>(pBackBuffer), false);
+ 
+     // To properly handle the case where vkAcquireNextImageKHR returns the same index twice in a row, use
+     // a separate semaphore per swapchain image and index these semaphores using the index of the acquired image
+@@ -813,14 +822,17 @@
+             PresentInfo.pResults        = &Result;
+             pDeviceVk->LockCmdQueueAndRun(
+                 pImmediateCtxVk->GetCommandQueueId(),
+-                [&PresentInfo](ICommandQueueVk* pCmdQueueVk) //
+-                {
+-                    pCmdQueueVk->Present(PresentInfo);
+-                } //
+-            );
+-        }
+-
+-        if (Result == VK_SUBOPTIMAL_KHR || Result == VK_ERROR_OUT_OF_DATE_KHR)
++                [&PresentInfo, &Result](ICommandQueueVk* pCmdQueueVk) //
++                {
++                    const VkResult QueueResult = pCmdQueueVk->Present(PresentInfo);
++                    if (QueueResult != VK_SUCCESS)
++                        Result = QueueResult;
++                } //
++            );
++            m_LastPresentResult = Result;
++        }
++
++        if (Result == VK_SUBOPTIMAL_KHR || Result == VK_ERROR_OUT_OF_DATE_KHR)
+         {
+             RecreateVulkanSwapchain(pImmediateCtxVk);
+             m_SemaphoreIndex = m_SwapChainDesc.BufferCount - 1; // To start with 0 index when acquire next image
