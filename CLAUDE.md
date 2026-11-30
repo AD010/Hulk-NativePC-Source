@@ -62,9 +62,9 @@ different dependency stages. Do not resurrect obsolete per-fix scripts.
    standalone MSVC source-unit link dependency inventory. Avoid tests that
    merely accept their own hard-coded expected strings.
 3. Real C++ modules compile and link with all dependent sources; use strict
-   MSVC `/W4 /WX` where supported. The last attempted 2026-11-17 Release
-   **failed** on missing link inputs. The source fix is not yet Windows
-   compiled. Stop and correct errors LOCALLY before requesting any release.
+   MSVC `/W4 /WX` where supported. Consult the current Actions run and exact
+   revision for the latest verified compilation result. Stop and correct
+   errors with focused source and integration tests before requesting a release.
 4. Only when all independent tests pass and the owner approves a final
    evaluation build may the one manual Windows Release be dispatched.
    Return success only with its real build SHA, complete passed job,

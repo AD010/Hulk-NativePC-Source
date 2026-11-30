@@ -14,14 +14,17 @@ explicitly dispatch a Release. The original USA XEX stays in a separate
 private repository, and any validated ZIP is delivered privately, never
 attached as a public Actions artifact.
 
-The last confirmed internal Windows compilation was #179 (2026-11-25,
-commit b61cbe07348a). It did not publish a game ZIP. The next owner-requested
-test build #180 was started from 624591a71f44; see Actions for its result.
-Neither compilation nor ZIP verification establishes independent EoR
-gameplay rendering. See
-[`native_port/README.md`](native_port/README.md) for the consolidated
-NativeX patch dispatcher, cleanup and required pre-release gates.
+## Repository layout
 
-This is an experimental recompilation: native Vulkan drawing, higher frame rates, TU1 and the water-jump physics correction are not yet verified as working. The European TU1 is incompatible with the currently pinned USA XEX and cannot just be placed next to it.
+| Directory | Purpose |
+| --- | --- |
+| [native_port/](native_port/) | Windows x64 recompilation of the original Xbox 360 USA game; independent EoR Vulkan is the target |
+| [pc2008_mod/](pc2008_mod/) | Separate Win32 Direct3D 9 modification for the original PC release |
+| [ci/](ci/) | Build-time transformations, source checks, tests and private-input tooling |
+| [tools/](tools/) | Optional reverse-engineering and GPU inspection tools |
+
+Read [CLAUDE.md](CLAUDE.md) for the engineering contract, the [NativePC README](native_port/README.md) for build and architecture details, and [Actions](https://github.com/AD010/Hulk-NativePC-Source/actions) for the latest actual build result. The [shared checkpoint](native_port/docs/HULK_SHARED_INTEGRATION_CHECKPOINT.md) is dated evidence, not a live build status.
+
+The NativePC project is experimental. Compilation and ZIP verification do not establish authentic independent EoR gameplay, original menu rendering or stable FPS. Do not install an incompatible European TU1 alongside the pinned USA executable.
 
 **Start here:** [SECURE_BUILD_SETUP_RU.md](SECURE_BUILD_SETUP_RU.md). Keep source-only contributions free of copyrighted game assets and credentials.

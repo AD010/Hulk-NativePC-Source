@@ -23,44 +23,24 @@ MIT copyright notices in the repository root and this directory.
   private release; this public repository contains no game executable.
   Previous versioned ZIP releases are retained.
 
-## Confirmed and unconfirmed status
+## Current status and engineering references
 
-Current checkpoint (2026-11-25): **#179** completed internal Windows
-compilation without a release ZIP. **#180** was requested for testing all
-accumulated main changes; use its actual Actions status rather than assuming
-success. The complete private EoR shader bank is supplied separately when
-the optional release asset is absent. See
-`docs/NATIVE_PORT_REFERENCE_2026-11-25.md` for the current acceptance criteria.
+Use [Actions](https://github.com/AD010/Hulk-NativePC-Source/actions) for the
+actual current Windows build result. Do not infer gameplay from a successful
+compile or packaging test. The independent renderer, original menu, PC input,
+display, physics, audio, saves and final runtime independence must pass their
+own integration and gameplay gates.
 
-Historical checkpoint: on 2026-11-14, GitHub Actions **#112** completed source validation,
-Windows compilation, archive verification and versioned private delivery.
-The binary's scene rendering, missing menu text, colored flashes, texture
-clarity at 2x, native mouse behavior and physics above 30 FPS are **not**
-proven correct by CI. No general claim of a finished remaster is implied.
+Start with these documents:
 
-Relevant current notes:
-- `docs/HULK_HISTORICAL_RENDERER_AND_BUILD_NOTES.md` (historical D127–D140 migrations and renderer/build failures)
-- `docs/HULK_D140_LOG201_VISUAL_PERFORMANCE_2026-11-14.md`
-- `docs/HULK_FULL_NATIVE_PORT_SYSTEM_CONTRACT_2026-11-11.md`
-- `docs/HULK_EU_TU1_VERIFIED_STFS_2026-11-08.md`
+- [Engineering contract](../CLAUDE.md) — mandatory acceptance gates and owner instructions.
+- [Native-port reference](docs/NATIVE_PORT_REFERENCE_2026-11-25.md) — verified technical decisions.
+- [Shared integration checkpoint](docs/HULK_SHARED_INTEGRATION_CHECKPOINT.md) — dated subsystem evidence; always check actual HEAD.
+- [Research and linear execution](docs/HULK_RESEARCH_CROSS_PLATFORM_2026-11-30.md) — verified donor findings and sequential acceptance gates.
+- [Chronological evidence](docs/HULK_CHRONOLOGICAL_EVIDENCE_AND_REGRESSION_LEDGER.md) and [historical renderer/build notes](docs/HULK_HISTORICAL_RENDERER_AND_BUILD_NOTES.md) — historical diagnoses, not current build instructions.
 
 The European Title Update is not directly compatible with the pinned USA
 XEX; never replace a full original game archive with a TU differential.
-The older technical reports under `docs/` are retained as audit history,
-not extra build configurations.
-
-## Historical continuation (2026-11-15)
-
-Latest recorded source updates: per-axis mouse controls and F10 bindings,
-EoR original UI CRC32/xref evidence collection, and one-workflow source tests.
-For authenticated detail and unpassed release gates see
-`docs/HULK_EOR_UI_PC_X360_SOURCE_AUDIT_2026-11-14.md` (2026-11-15 addendum).
-**The real `UIPage_Pause_Settings` host/guest integration has NOT been
-completed.** Xbox USA camera and native 16:10, corrupted PM4 shaders,
-GPU flashes/low-clarity signs, 60+FPS physics, Alt+Tab, and Windows game
-compilation beyond the unsuccessful #114 are not validated. Never call
-source-only tests or a successfully produced ZIP a fully fixed game.
-
 
 ## Original EoR shader compilation to Vulkan (source-only 2026-11-15)
 
