@@ -85,7 +85,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // HULK/AUTO-GPU-213-EXIT: include Alt+F4 and normal window closes.
     ReportAutomaticGpuDiagnostics();
   }
-  if (msg == WM_SIZE || msg == WM_DESTROY)
+  if (msg == WM_SIZE || msg == WM_DESTROY ||
+      msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE)
     g_presented_native_extent.store(0,std::memory_order_release);
   if (msg == WM_DESTROY) {
     // HULK/AUTO-GPU-211: the Xbox guest can hard-exit without calling

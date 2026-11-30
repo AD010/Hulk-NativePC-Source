@@ -183,8 +183,17 @@ inline FitResult FitOriginalPicture(uint32_t output_w, uint32_t output_h,
   // the actual 3D draw-target scale remains >= 1.
   const double fit = std::min(horizontal, vertical);
   r.scale = std::max(1.0, fit);
-  r.width = std::min(output_w, static_cast<uint32_t>(guest_w * fit));
-  r.height = std::min(output_h, static_cast<uint32_t>(guest_h * fit));
+  // Fit the authored UI into physical pixels with exact integer ratios.
+  // Multiplying a rounded double by the source extent can lose a pixel
+  // even on the limiting axis. Renderer and pointer mapping must agree
+  // on the same half-open rectangle on every supported display.
+  if(uint64_t(output_w)*guest_h<=uint64_t(output_h)*guest_w) {
+    r.width=output_w;
+    r.height=static_cast<uint32_t>(uint64_t(output_w)*guest_h/guest_w);
+  } else {
+    r.width=static_cast<uint32_t>(uint64_t(output_h)*guest_w/guest_h);
+    r.height=output_h;
+  }
   r.x = (output_w - r.width) / 2;
   r.y = (output_h - r.height) / 2;
   r.has_bars = r.width != output_w || r.height != output_h;

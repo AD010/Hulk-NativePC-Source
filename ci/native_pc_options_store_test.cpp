@@ -327,6 +327,35 @@ int main() try {
          fit_small.height == 576 && fit_small.y == 96 &&
          fit_small.scale == 1.0,
          "Below-720p NativeX must not create sub-1x guest draw targets");
+  // These fractional modes previously lost one pixel to floating-point
+  // truncation, producing an inconsistent authored HUD safe rectangle.
+  const auto fit_fractional=hulk::display::FitOriginalPicture(368,237,1280,720);
+  Expect(fit_fractional.valid && fit_fractional.width==368 &&
+         fit_fractional.height==207 && fit_fractional.y==15,
+         "Fractional physical HUD fit must use exact integer ratios");
+  const auto fit_other_source=hulk::display::FitOriginalPicture(490,306,1920,1080);
+  Expect(fit_other_source.valid && fit_other_source.width==490 &&
+         fit_other_source.height==275,
+         "The limiting axis must use the entire physical client");
+  for(const auto size:std::array<hulk::display::HostSize,12>{{
+      {800,600},{1280,1024},{1366,768},{1920,1080},{1920,1200},
+      {2560,1600},{3440,1440},{3840,2160},{5120,1440},{7680,4320},
+      {1080,1920},{1920,1920}}}) {
+    const auto fit=hulk::display::FitOriginalPicture(size.width,size.height);
+    Expect(fit.valid && fit.width<=size.width && fit.height<=size.height &&
+           (fit.width==size.width || fit.height==size.height),
+           "Display aspect must have an exact physical limiting axis");
+    const uint64_t presented=(uint64_t(size.width)<<48u)|(uint64_t(size.height)<<32u)|
+        (uint64_t(1280)<<16u)|720u;
+    const auto first=hulk::display::MapPresentedNativeMenuPoint(presented,size,fit.x,fit.y);
+    const auto last=hulk::display::MapPresentedNativeMenuPoint(presented,size,
+        fit.x+fit.width-1u,fit.y+fit.height-1u);
+    Expect(first && last && (*first)[0]==0.0f && (*first)[1]==0.0f &&
+           (*last)[0]<1.0f && (*last)[1]<1.0f &&
+           !hulk::display::MapPresentedNativeMenuPoint(presented,size,fit.x+fit.width,fit.y) &&
+           !hulk::display::MapPresentedNativeMenuPoint(presented,size,fit.x,fit.y+fit.height),
+           "Native menu pointer must match the exact half-open HUD viewport");
+  }
   Expect(!hulk::display::FitOriginalPicture(0, 720).valid,
          "Zero-resolution framebuffer must fail closed");
   Write(config, "hulk_mouse_invert_x = true\nhulk_mouse_invert_y = true\nvsync = false\n");
