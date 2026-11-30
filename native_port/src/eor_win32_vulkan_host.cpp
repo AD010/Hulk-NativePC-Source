@@ -59,10 +59,10 @@ struct CloudFrameCapture {
     } catch(...) {}
   }
   bool Due() noexcept {
-    if(directory.empty() || count>=12)return false;
+    if(directory.empty() || count>=24)return false;
     const auto now=std::chrono::steady_clock::now();
     if(now<next)return false;
-    next=now+std::chrono::seconds(5);
+    next=now+std::chrono::seconds(10);
     return true;
   }
   std::vector<std::byte> Read(Diligent::IRenderDevice* device,

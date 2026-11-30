@@ -503,7 +503,15 @@ template<class Read>
 bool PaintFrontendExit(PcMenuGuestScratch& scratch,Read& read) {
   auto paint=[&](uint32_t object,std::span<const uint16_t> v){return scratch.PaintWide(object,v,read);};
   auto hide=[&](uint32_t object,bool value){return scratch.SetTextHidden(object,value,read);};
-  if(scratch.stack && g_frontend_exit_view.Show(g_frontend_exit_state,read,paint,hide))return true;
+  if(scratch.stack && g_frontend_exit_view.Show(g_frontend_exit_state,read,paint,hide)) {
+    // Record only a successful original widget mutation, not an expected
+    // event or a synthetic QA menu. GPU readback remains a separate gate.
+    if(std::getenv("HULK_QA_CAPTURE_DIR"))
+      REXLOG_INFO("[HULK/QA-FRONTEND] mode={} yes={}",
+          g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm?"confirm":"title",
+          g_frontend_exit_state.Yes());
+    return true;
+  }
   RestoreFrontendExit(scratch,read);return false;
 }
 template<class Read>
@@ -938,8 +946,12 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           // page. A destroyed old root cannot block current settings.
           if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
             g_original_pc_page_view.Discard();
-          if(g_original_pc_page_view.Show(event->root,frame,read,find,paint_text,hide))
-            return scratch.Paint(api,row->object,frame.title);
+          if(g_original_pc_page_view.Show(event->root,frame,read,find,paint_text,hide)) {
+            if(!scratch.Paint(api,row->object,frame.title))return false;
+            if(std::getenv("HULK_QA_CAPTURE_DIR"))
+              REXLOG_INFO("[HULK/QA-PC-PAGE] title={} rows={}",frame.title,frame.count);
+            return true;
+          }
           // A complete native row census is required for the expanded view.
           // Keep the existing single-row PC interface when the live layout differs.
           if(g_original_pc_page_view.Active() &&

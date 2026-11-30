@@ -77,6 +77,7 @@ public static class HulkCloudWindow {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
 }
 '@
     $desktopCapture=$true
@@ -94,7 +95,7 @@ public static class HulkCloudWindow {
     $captureThisCase=$desktopCapture
     $caseReport=Join-Path $report $case.id
     New-Item -ItemType Directory -Force -Path $caseReport | Out-Null
-    $caseResult=[ordered]@{width=$case.width;height=$case.height;state='not_started';desktop_frames=0;resolved_eor_frames=0;matching_eor_frames=0}
+    $caseResult=[ordered]@{width=$case.width;height=$case.height;state='not_started';desktop_frames=0;resolved_eor_frames=0;matching_eor_frames=0;visible_eor_frames=0;exit_probe='not_started';native_menu_pages=@()}
     $status.cases[$case.id]=$caseResult
     $game=$null
     $logsIsolated=$false
@@ -128,6 +129,37 @@ public static class HulkCloudWindow {
       $caseResult.state='process_exited'
       $caseResult['exit_code']=$game.ExitCode
       break
+    }
+    # Only exercise the disposable game, never another foreground
+    # application or an unrecognized game state. Observe the real native
+    # title/confirmation widget mutations before choosing the next key.
+    if($case.id -eq 'source-aspect' -and $desktopCapture -and
+       $caseResult.exit_probe -ne 'cancelled') {
+      try {
+        $hwnd=$game.MainWindowHandle
+        if($hwnd -ne [IntPtr]::Zero -and [HulkCloudWindow]::GetForegroundWindow() -eq $hwnd) {
+          $logs=@(Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse)
+          $marks=@(foreach($log in $logs) {
+            Select-String -LiteralPath $log.FullName -Pattern '\[HULK/QA-FRONTEND\] mode=(title|confirm)' |
+              ForEach-Object { $_.Matches[0].Groups[1].Value }
+          })
+          $mode=if($marks.Count){$marks[-1]}else{''}
+          if($caseResult.exit_probe -eq 'not_started' -and $mode -eq 'title') {
+            $visible=& python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') --count-visible-frames $caseReport $case.width $case.height
+            if($LASTEXITCODE -eq 0 -and [int]$visible -gt 0) {
+              [HulkCloudWindow]::keybd_event(27,0,0,[UIntPtr]::Zero)
+              try {Start-Sleep -Milliseconds 400} finally {[HulkCloudWindow]::keybd_event(27,0,2,[UIntPtr]::Zero)}
+              $caseResult.exit_probe='escape_sent'
+            }
+          } elseif($caseResult.exit_probe -eq 'escape_sent' -and $mode -eq 'confirm') {
+            [HulkCloudWindow]::keybd_event(78,0,0,[UIntPtr]::Zero)
+            try {Start-Sleep -Milliseconds 400} finally {[HulkCloudWindow]::keybd_event(78,0,2,[UIntPtr]::Zero)}
+            $caseResult.exit_probe='cancel_sent'
+          } elseif($caseResult.exit_probe -eq 'cancel_sent' -and $mode -eq 'title') {
+            $caseResult.exit_probe='cancelled'
+          }
+        }
+      } catch {$caseResult['input_probe_error']=$_.Exception.Message}
     }
     if (-not $captureThisCase) { continue }
     try {
@@ -169,12 +201,22 @@ public static class HulkCloudWindow {
         $matching = & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') --count-frames $caseReport $case.width $case.height
         if($LASTEXITCODE -ne 0){throw 'Native frame dimension check failed'}
         $caseResult.matching_eor_frames=[int]$matching
+        $visible = & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') --count-visible-frames $caseReport $case.width $case.height
+        if($LASTEXITCODE -ne 0){throw 'Native frame content check failed'}
+        $caseResult.visible_eor_frames=[int]$visible
       } catch {
         $caseResult.state='error'
         $caseResult['error']=$_.Exception.Message
       }
       if($caseResult.state -eq 'started') {
-        $caseResult.state=if($caseResult.matching_eor_frames -gt 0){'resolved_eor_pixels_pending_review'}elseif($caseResult.resolved_eor_frames -gt 0){'native_extent_mismatch'}elseif($caseResult.desktop_frames -gt 0){'desktop_pixels_pending_review'}else{'no_frames_observed'}
+        $caseResult.state=if($caseResult.visible_eor_frames -gt 0){'resolved_eor_pixels_pending_review'}elseif($caseResult.matching_eor_frames -gt 0){'blank_or_flat_native_frames'}elseif($caseResult.resolved_eor_frames -gt 0){'native_extent_mismatch'}elseif($caseResult.desktop_frames -gt 0){'desktop_pixels_pending_review'}else{'no_frames_observed'}
+      }
+      if($logsIsolated) {
+        $pages=@(foreach($log in @(Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse)) {
+          Select-String -LiteralPath $log.FullName -Pattern '\[HULK/QA-PC-PAGE\] title=(PC Settings|Graphics|Controls|Display|Audio|Enhancements|Exit to Windows\?)' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value }
+        })
+        $caseResult.native_menu_pages=@($pages | Sort-Object -Unique)
       }
       $status.frames+=$caseResult.desktop_frames
       $caseResult['source_sha']=$env:GITHUB_SHA
@@ -182,6 +224,7 @@ public static class HulkCloudWindow {
       # Raw game logs, data paths and source assets stay private.
       $exitCode=if($caseResult.Contains('exit_code')){[string]$caseResult.exit_code}else{'not_exited'}
       Write-Host ("[HULK/CLOUD-CASE] {0}: requested={1}x{2}; state={3}; exit={4}; native_frames={5}; matching_native_frames={6}; desktop_frames={7}" -f $case.id,$case.width,$case.height,$caseResult.state,$exitCode,$caseResult.resolved_eor_frames,$caseResult.matching_eor_frames,$caseResult.desktop_frames)
+      Write-Host ("[HULK/CLOUD-CONTENT] {0}: nonflat_native_frames={1}; exit_probe={2}; native_pages={3}" -f $case.id,$caseResult.visible_eor_frames,$caseResult.exit_probe,($caseResult.native_menu_pages -join ','))
       # Preserve the text crash report privately before the next launch
       # overwrites it. Never copy the minidump into the release archive.
       if($logsIsolated) {
@@ -258,10 +301,13 @@ public static class HulkCloudWindow {
       $id=$case.id
       if(-not $status.cases.Contains($id) -or
          $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
-         $status.cases[$id].matching_eor_frames -lt 1) {
+         $status.cases[$id].visible_eor_frames -lt 1) {
         $sourceGate=$false;break
       }
     }
   }
-  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a matching native EoR frame in every requested resolution; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
+  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a nonflat native EoR frame in every requested resolution; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
+  if($status.cases['source-aspect'].exit_probe -ne 'cancelled'){
+    throw 'Native keyboard Escape and cancellation not verified on the original title UI. Candidate only.'
+  }
 }

@@ -42,6 +42,18 @@ class CloudCaseTest(unittest.TestCase):
             self.assertEqual(count_matching_frames(root,1280,720),1)
             self.assertEqual(count_matching_frames(root,640,360),1)
             self.assertEqual(count_matching_frames(root,1280,800),0)
+            self.assertEqual(count_matching_frames(root,1280,720,True),0)
+            flat = bytearray(bmp(1280,720))
+            flat[54:] = bytes((80,80,80,255))*(1280*720)
+            (root/"eor-source-4.bmp").write_bytes(flat)
+            self.assertEqual(count_matching_frames(root,1280,720,True),0)
+            varied = bytearray(bmp(1280,720))
+            for y in range(720):
+                varied[54+y*1280*4:54+(y+1)*1280*4] = bytes(
+                    (y%256, (y//3)%256, 90, 255))*1280
+            (root/"eor-source-5.bmp").write_bytes(varied)
+            self.assertEqual(count_matching_frames(root,1280,720,True),1)
+            self.assertEqual(count_matching_frames(root,1280,720),3)
 
 if __name__ == "__main__":
     unittest.main()
