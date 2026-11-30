@@ -88,10 +88,14 @@ class FrontendExitState {
 class FrontendExitEdges {
  public:
   void Reset() noexcept {previous_=0;armed_=false;}
-  uint32_t Poll(uint32_t keys,bool focused) noexcept {
+  uint32_t Poll(uint32_t keys,bool focused,bool queued_escape=false) noexcept {
     if(!focused){Reset();return 0;}
-    if(!armed_){if(!keys)armed_=true;previous_=keys;return 0;}
-    const auto edges=keys&~previous_;previous_=keys;return edges;
+    // A real WM_KEYDOWN may be followed by WM_KEYUP before the next
+    // original game poll. Consume that short tap without inventing a
+    // held key or losing the neutral-sample protection on focus changes.
+    if(!armed_){if(!keys && !queued_escape)armed_=true;previous_=keys;return 0;}
+    const auto edges=(keys&~previous_) | (queued_escape?1u:0u);
+    previous_=keys;return edges;
   }
  private:
   uint32_t previous_=0;

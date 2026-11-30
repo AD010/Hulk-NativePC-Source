@@ -836,7 +836,12 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   if(down(VK_LEFT) || down(VK_UP))keys|=16u;
   if(down(VK_RIGHT) || down(VK_DOWN))keys|=32u;
   const bool focused=keyboard_allowed && !down(VK_MENU) && !down(VK_CONTROL);
-  const auto edges=g_frontend_exit_edges.Poll(keys,focused);
+  // The title owns Escape just as the expanded PC settings page does.
+  // Consume its real queued Win32 tap before NativeInputApply can turn
+  // it into the retail controller Start bit.
+  const bool queued_escape=focused && hulk::NativeInputTakeQueuedPausePress();
+  const auto edges=g_frontend_exit_edges.Poll(keys,focused,queued_escape);
+  if(queued_escape)keys|=1u;
   if(!focused) {
     ResetFrontendPointer();
     // Focus restoration must not turn the first physical cursor sample
@@ -965,9 +970,9 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
       }
     } else ResetFrontendPointer();
   }
-  if(key==ui::FrontendExitKey::None)return modal;
+  if(key==ui::FrontendExitKey::None)return modal || (keys&1u)!=0;
   PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-  if(!scratch.stack)return modal;
+  if(!scratch.stack)return modal || (keys&1u)!=0;
   try {
     const auto decision=g_frontend_exit_state.Key(key);
     const bool consumed=ApplyFrontendExitDecision(decision,scratch,read);

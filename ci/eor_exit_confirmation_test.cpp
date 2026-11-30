@@ -39,6 +39,16 @@ static void CheckFrontendExit(){
   assert(e.Poll(1,true)==1);assert(!e.Poll(1,true));
   assert(!e.Poll(1,false));assert(!e.Poll(1,true));
   assert(!e.Poll(0,true));assert(e.Poll(1,true)==1);
+  // Real quick Escape taps between input polls open/cancel exactly once.
+  e.Reset();assert(!e.Poll(0,true,true));assert(!e.Poll(0,true));
+  assert(e.Poll(0,true,true)==1);assert(!e.Poll(0,true));
+  assert(e.Poll(0,true,true)==1);assert(!e.Poll(0,true));
+  // The same WM_KEYDOWN plus a held physical key is one event.
+  assert(e.Poll(1,true,true)==1);assert(!e.Poll(1,true));
+  assert(!e.Poll(0,true));
+  // Focus loss discards a queued press and requires a fresh neutral sample.
+  assert(!e.Poll(0,false,true));assert(!e.Poll(0,true,true));
+  assert(!e.Poll(0,true));assert(e.Poll(0,true,true)==1);
 }
 static void CheckNativeMenuGeometry(){
   const auto matrix=ExitTitleLocalMatrix();
