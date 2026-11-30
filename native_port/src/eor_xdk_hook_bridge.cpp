@@ -3870,6 +3870,22 @@ struct AutomaticEorResources {
   std::shared_ptr<world::NativeWorldStream> source_models;
   std::shared_ptr<world::OriginalMaterialCandidateIndex> candidates;
   gpu::live::ScalarAnalysisCache scalar_analysis;
+  // This index is loaded once per authenticated archive generation and
+  // never mutated afterwards. Keep bounded PREFETCH hints across frames
+  // and render-target rebuilds, not any live Draw or GPU residency proof.
+  using TextureSetKey=std::pair<uint16_t,std::array<uint32_t,16>>;
+  std::map<TextureSetKey,std::vector<world::OriginalSurfaceCandidate>> candidate_hints;
+  const std::vector<world::OriginalSurfaceCandidate>& PrefetchCandidates(
+      const std::array<uint32_t,16>& keys,uint16_t mask) {
+    const TextureSetKey key{mask,keys};
+    if(auto found=candidate_hints.find(key);found!=candidate_hints.end())
+      return found->second;
+    auto matches=candidates->FindLiveSurfaceCandidates(keys,mask,0,96);
+    // Bound cache ownership to <= 4096 sets of <= 96 source surfaces.
+    // Eviction changes lookup cost only, never the original owner selection.
+    if(candidate_hints.size()>=4096u)candidate_hints.erase(candidate_hints.begin());
+    return candidate_hints.emplace(key,std::move(matches)).first->second;
+  }
 
   AutomaticEorResources(Diligent::IRenderDevice* render_device,OfflineShaderPack source,
       const AutomaticArchivePaths& paths,const std::filesystem::path& source_root,
@@ -4204,12 +4220,9 @@ struct AutomaticEorOwner {
     std::map<uint32_t,std::shared_ptr<const model::UploadedOriginalModel>> models;
     std::set<size_t> runtime_required;
     std::set<uint32_t> requested;
-    // Multiple city draws can sample the same immutable archive texture
-    // set. Cache the intersection for this frame only. This is strictly
-    // a prefetch hint: geometry, shader and material still require their
-    // own exact per-Draw evidence in ProduceOriginalWorldMaterial.
-    using TextureSetKey=std::pair<uint16_t,std::array<uint32_t,16>>;
-    std::map<TextureSetKey,std::vector<world::OriginalSurfaceCandidate>> frame_candidates;
+    // Cache only immutable archive intersections across source frames.
+    // Recheck actual residency, live geometry, shaders and materials below
+    // on EVERY Draw, including when a cached hint contains no candidates.
     // Discover only source-proven texture candidates. Request ALL unique
     // original archive owners for the sampled texture set (bounded).
     // A unique match among an incomplete subset is not archive proof.
@@ -4231,9 +4244,7 @@ struct AutomaticEorOwner {
       auto keys=call.original_pixel_texture_keys;
       for(uint32_t slot=0;slot<16;++slot)
         if(!(mask&(1u<<slot)))keys[slot]=0;
-      auto [entry,inserted]=frame_candidates.try_emplace(TextureSetKey{mask,keys});
-      if(inserted)entry->second=candidates->FindLiveSurfaceCandidates(keys,mask,0,96);
-      const auto& surfaces=entry->second;
+      const auto& surfaces=resources->PrefetchCandidates(keys,mask);
       if(surfaces.empty()){runtime_required.insert(ordinal);continue;}
       for(const auto& surface:surfaces) {
         const auto hash=surface.original_model_hash;
