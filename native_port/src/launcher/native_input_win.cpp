@@ -143,6 +143,13 @@ bool HostWindowAcceptsInput() noexcept {
 }
 bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 input::MouseRearm g_mouse_rearm;
+// Sample every physical button, including one with no current game binding.
+// A menu or inactive window can consume its press before gameplay resumes.
+void ObserveSuppressedMouseButtons() noexcept {
+  g_mouse_rearm.Accept(input::MouseLeft,Down(VK_LBUTTON),false);
+  g_mouse_rearm.Accept(input::MouseRight,Down(VK_RBUTTON),false);
+  g_mouse_rearm.Accept(input::MouseMiddle,Down(VK_MBUTTON),false);
+}
 
 bool BindTokenDown(std::string_view token) {
   if (token.empty()) return false;
@@ -175,8 +182,7 @@ bool BindTokenDown(std::string_view token) {
     const int vk=is("MouseLeft")?VK_LBUTTON:is("MouseRight")?VK_RBUTTON:VK_MBUTTON;
     const bool down=Down(vk);
     // Observe release even when mouse action delivery is inhibited.
-    const bool accepted=g_mouse_rearm.Accept(button,down);
-    return captured && accepted;
+    return g_mouse_rearm.Accept(button,down,captured);
   }
   return false;
 }
@@ -291,8 +297,13 @@ bool NativeInputMenuPointerActive() {
 }
 void NativeInputSetMenuPointerActive(bool active) {
 #ifdef _WIN32
-  g_menu_pointer_until.store(active && HostWindowAcceptsInput()?GetTickCount64()+160:0,
+  const bool owns_pointer=active && HostWindowAcceptsInput();
+  g_menu_pointer_until.store(owns_pointer?GetTickCount64()+160:0,
                             std::memory_order_relaxed);
+  if(owns_pointer) {
+    ObserveSuppressedMouseButtons();
+    ClearPendingMouseInput();
+  }
 #else
   (void)active;
 #endif
@@ -400,6 +411,9 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   eor::ui::PublishPcPromptInput(true);
   input::Frame f{};
   if(neutral) {
+#ifdef _WIN32
+    ObserveSuppressedMouseButtons();
+#endif
     // The verified original title confirmation owns the current input.
     // Mouse navigation is limited to original menu directional/Select input.
     ClearPendingMouseInput();
@@ -462,6 +476,8 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   // Neutral Xbox state while the PC host menu captures keyboard/mouse;
   // gameplay input is untouched once the menu closes.
   const bool gameplay_input = focused && !PcMenuIsOpen();
+  if(!gameplay_input || !g_capture.load() || NativeInputMenuPointerActive())
+    ObserveSuppressedMouseButtons();
   if (gameplay_input) {
     const auto add = [&](std::string_view name, uint32_t bit) {
       if (BindDown(name)) f.keys |= bit;

@@ -26,6 +26,16 @@ int main() {
  CHECK(!gate.Accept(MouseMiddle,true));
  gate.OnCapture(0);
  CHECK(gate.Accept(MouseMiddle,true));
+ // Menu-owned press remains blocked on return to gameplay, even when
+ // capture itself never changed. Other physical buttons remain independent.
+ CHECK(!gate.Accept(MouseLeft,true,false));
+ CHECK(!gate.Accept(MouseLeft,true,true));
+ CHECK(gate.Accept(MouseRight,true,true));
+ CHECK(!gate.Accept(MouseLeft,false,false));
+ CHECK(gate.Accept(MouseLeft,true,true));
+ CHECK(!gate.Accept(MouseMiddle,true,false));
+ gate.OnRelease(MouseMiddle);
+ CHECK(gate.Accept(MouseMiddle,true,true));
  std::array<uint8_t,16> s{};
  s.fill(0xCC);
  ApplyFrame({}, s.data());
