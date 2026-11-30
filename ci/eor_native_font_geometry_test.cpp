@@ -237,6 +237,27 @@ int main() {
   assert(!history.Find(&mem,second_context,read));
   assert(history.Find(&other_memory,second_context,read)==5u);
   assert(!history.Find(&other_memory,first_context,read));
+  xdk::OriginalObservedMaterialHistory materials;
+  constexpr uint32_t first_descriptor=0x2400u,second_descriptor=0x2420u;
+  write(first_descriptor,0x2500u);write(first_descriptor+8u,0x2600u);
+  write(second_descriptor,0x2700u);write(second_descriptor+8u,0x2800u);
+  materials.Remember(&mem,first_context,first_descriptor,read);
+  materials.Remember(&mem,second_context,second_descriptor,read);
+  assert(materials.Find(&mem,first_context,read)->descriptor==first_descriptor);
+  assert(materials.Find(&mem,second_context,read)->descriptor==second_descriptor);
+  materials.Invalidate(&mem,second_context);
+  assert(!materials.Find(&mem,second_context,read));
+  assert(materials.Find(&mem,first_context,read));
+  write(first_descriptor+8u,0x2900u);
+  assert(!materials.Find(&mem,first_context,read));
+  materials.Remember(&mem,first_context,first_descriptor,read);
+  assert(materials.Find(&mem,first_context,read)->parameters==0x2900u);
+  materials.Remember(&mem,first_context,0u,read);
+  assert(!materials.Find(&mem,first_context,read));
+  materials.Remember(&mem,first_context,first_descriptor,read);
+  materials.Invalidate(&other_memory,second_context);
+  assert(!materials.Find(&mem,first_context,read));
+  assert(!materials.Find(&other_memory,first_context,read));
   // Test actual recovery from live wrapper, declaration, device allocation
   // and independently observed outer call; no TLS or fabricated shader.
   write(instance,0x8206ED6Cu);

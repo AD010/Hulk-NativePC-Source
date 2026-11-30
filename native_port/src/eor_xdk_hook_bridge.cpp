@@ -224,7 +224,7 @@ thread_local UsaAppliedMaterial g_applied_item_material{};
 struct ObservedFontPass {uint8_t* base=nullptr;uint32_t context=0,state=0;};
 thread_local ObservedFontPass g_last_source_pass{};
 thread_local OriginalObservedPassHistory g_source_pass_history;
-thread_local UsaAppliedMaterial g_last_source_material{};
+thread_local OriginalObservedMaterialHistory g_source_material_history;
 OriginalTextureOwnerCache g_original_texture_owners; // guarded by g_mutex
 // ReXGlue's guest base is NOT directly an original Xbox VA; use the same
 // guest high-memory padding convention as native_camera_direct.cpp, and
@@ -1958,7 +1958,7 @@ void ObserveOriginalEorShaderPass(
   g_last_source_pass={original_guest_base,original_ctx.r3.u32,original_ctx.r4.u32};
   g_source_pass_history.Remember(original_guest_base,original_ctx.r3.u32,
                                  original_ctx.r4.u32,ReadGuest);
-  g_last_source_material={};
+  g_source_material_history.Invalidate(original_guest_base,original_ctx.r3.u32);
   if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
   g_applied_item_material={};
   ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],
@@ -1970,11 +1970,12 @@ void ObserveOriginalEorMaterialDescriptor(
     uint8_t* original_guest_base) noexcept {
   if(!CaptureEnabled() || original_method_guest!=0x825F8A50u ||
      !original_guest_base)return;
-  g_last_source_material=ReadUsaAppliedMaterial(original_ctx.r3.u32,original_ctx.r4.u32,
-                                               ReadGuest,original_guest_base);
+  g_source_material_history.Remember(original_guest_base,original_ctx.r3.u32,
+                                     original_ctx.r4.u32,ReadGuest);
   if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
   auto& scope=g_source_shader_method_stack[g_source_shader_method_depth-1u];
-  g_applied_item_material=g_last_source_material;
+  g_applied_item_material=ReadUsaAppliedMaterial(original_ctx.r3.u32,original_ctx.r4.u32,
+                                                ReadGuest,original_guest_base);
   if(scope.original_shader_method_guest!=0x8265B420u ||
      scope.original_shader_vtable_guest!=0x82066504u ||
      !scope.original_shader_method_vtable_verified)
@@ -2667,12 +2668,11 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     const auto& owner=*draw.original_engine_shader_method;
     // Only this exact source-authenticated Font_Main owner may use the
     // independently observed descriptor, and its live bytes are rechecked.
-    const auto& applied=(kind==Kind::EndVertices &&
-        owner.original_shader_method_guest==0x8266A0C0u &&
-        g_last_source_pass.base==guest_base &&
-        g_last_source_material.context &&
-        g_last_source_material.context==owner.original_pass_material_context_guest)
-        ? g_last_source_material : g_applied_item_material;
+    const auto applied=(kind==Kind::EndVertices &&
+        owner.original_shader_method_guest==0x8266A0C0u)
+        ? g_source_material_history.Find(guest_base,owner.original_pass_material_context_guest,
+                                         ReadGuest).value_or(UsaAppliedMaterial{})
+        : g_applied_item_material;
     if (owner.original_decal_item_material_binding_verified &&
         ValidOriginalDecalItemMaterialBinding(draw)) {
       draw.original_pixel_texture_keys=ReadUsaMaterialPixelTextures(
