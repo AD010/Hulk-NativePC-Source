@@ -67,6 +67,13 @@ static void CheckNativeTextUpdate(){
 int main(){
   CheckNativeOwnerWitness();
   CheckNativeTextUpdate();
+  // Empty view has no live owner and requires no guest calls to restore.
+  OriginalPcNativePageView empty_view;
+  auto no_read=[](uint32_t,void*,size_t)->bool{std::abort();};
+  auto no_paint=[](uint32_t,const std::vector<uint16_t>&)->bool{std::abort();};
+  auto no_hide=[](uint32_t,bool)->bool{std::abort();};
+  Check(!empty_view.OwnerStillLive(no_read));
+  Check(empty_view.RestoreOwned(no_read,no_paint,no_hide));
   constexpr uint32_t owner=1,row=2;
   OriginalPcStorageMenu menu;
   bool reject=false,save_ok=false;

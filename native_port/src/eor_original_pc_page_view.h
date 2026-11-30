@@ -151,6 +151,17 @@ bool OriginalPcOwnerStillOwned(const OriginalPcOwnerWitness& witness,Read& read)
 class OriginalPcNativePageView {
  public:
   bool Active() const noexcept {return owner_!=0;}
+  // When StateEnter changes roots, restore the old page through its own
+  // authenticated identity, never through the newly entered page address.
+  template<class Read,class Paint,class Hide>
+  bool RestoreOwned(Read& read,Paint& paint,Hide& hide) {
+    return Restore(owner_,read,paint,hide);
+  }
+  template<class Read>
+  bool OwnerStillLive(Read& read) const {
+    return Active() && WidgetWord(owner_,124,read)==resource_ &&
+        OriginalPcOwnerStillOwned(root_,read);
+  }
   void Discard() noexcept {owner_=resource_=0;root_={};groups_={};rows_={};labels_={};values_={};}
   template<class Read,class Paint,class Hide>
   bool Restore(uint32_t owner,Read& read,Paint& paint,Hide& hide) {

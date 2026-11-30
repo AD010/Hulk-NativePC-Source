@@ -915,7 +915,12 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
         auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
         auto paint=[&](const ui::PcMenuVisual& frame){
           if(!frame.count) {
-            if(g_original_pc_page_view.Active() && !g_original_pc_page_view.Restore(event->root,read,paint_text,hide))return false;
+            if(g_original_pc_page_view.Active()) {
+              if(!g_original_pc_page_view.OwnerStillLive(read))
+                g_original_pc_page_view.Discard();
+              else if(!g_original_pc_page_view.RestoreOwned(read,paint_text,hide))
+                return false;
+            }
             return scratch.Paint(api,row->object,frame.title);
           }
           if(g_original_pc_page_view.Show(event->root,frame,read,find,paint_text,hide))
@@ -972,9 +977,16 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           if(scratch.stack && ui::VerifyOriginalPcPageTextAbi(read)) {
             auto paint=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
             auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
-            try{(void)g_original_pc_page_view.Restore(event->root,read,paint,hide);}catch(...){}
+            try {
+              (void)g_original_pc_page_view.RestoreOwned(read,paint,hide);
+            } catch(...) {}
           }
-          g_original_pc_page_view.Discard();
+          // If the previous page is still alive but restoration failed,
+          // retain its witness for a later retry instead of losing its
+          // original strings. An expired owner must never receive writes.
+          if(g_original_pc_page_view.Active() &&
+             !g_original_pc_page_view.OwnerStillLive(read))
+            g_original_pc_page_view.Discard();
         }
         // Suppress only nested PC-menu interception during the original
         // entry routine. Preserve all of the real VM register/return state.
