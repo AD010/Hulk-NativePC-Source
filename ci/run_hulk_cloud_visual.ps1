@@ -175,205 +175,23 @@ public static class HulkCloudWindow {
         }
       }
       if($game -and $caseResult.state -eq 'process_exited') {
-        # WER Event 1000 can identify startup exceptions before the game's
-        # own filter is installed. Match exact process and start time.
-        # Only a bounded module basename and hexadecimal code/offset leave
-        # the private runner log; no paths, addresses or game bytes.
+        # Match the exact process and start time; emit only sanitized metadata.
         try {
           $events=Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=$caseStarted} -MaxEvents 32 -ErrorAction Stop
           foreach($event in $events) {
             $eventFields=@{}
-            foreach($field in ([xml]$event.ToXml()).Event.EventData.Data) {
+            $eventXml=[xml]($event.ToXml())
+            foreach($field in $eventXml.Event.EventData.Data) {
               if($field.Name){$eventFields[[string]$field.Name]=[string]$field.'#text'}
             }
             $pidText=[string]$eventFields['ProcessId']
-            if($pidText -notmatch '^(?:0x[0-9A-Fa-f]+|[0-9]+)
-        Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-          Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $caseReport -Force -ErrorAction SilentlyContinue }
-      }
-    }
-  }
-  $status.game='cases_finished_pending_review'
-} catch {
-  $status['error']=$_.Exception.Message
-  Write-Host '[HULK/CLOUD-QA] Test incomplete; see private report.'
-} finally {
-  if($game -and -not $game.HasExited) {
-    Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
-    [void]$game.WaitForExit(10000)
-  }
-  # Count actual files and preserve game logs even after early exit or
-  # a desktop-capture error. Do not replace a crash status with success.
-  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File -Recurse)
-  $status['resolved_eor_frames']=$sourceFrames.Count
-  if((Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
-    Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-      Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force -ErrorAction SilentlyContinue }
-  }
-  $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
-  if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
-  $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
-  Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; desktop_frames={2}; resolved_eor_frames={3}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames,$status.resolved_eor_frames)
-  # A smoke test selected by the owner must never return a green check
-  # when only a clear probe ran, original data was unavailable, or the
-  # independent renderer produced no resolved source frame. The finally
-  # block writes the private report BEFORE failing the workflow.
-  $sourceGate=$status.software_vulkan -eq 'clear_present_returned_success' -and
-      $status.game -eq 'cases_finished_pending_review' -and
-      $null -ne $status.cases
-  if($sourceGate) {
-    foreach($id in @('source-aspect','native-16x10')) {
-      if(-not $status.cases.Contains($id) -or
-         $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
-         $status.cases[$id].resolved_eor_frames -lt 1) {
-        $sourceGate=$false;break
-      }
-    }
-  }
-  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a native EoR frame in both cases; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
-}
-){continue}
+            if($pidText -notmatch '^(?:0x[0-9A-Fa-f]+|[0-9]+)$'){continue}
             $eventPid=if($pidText.StartsWith('0x')){[Convert]::ToUInt64($pidText.Substring(2),16)}else{[uint64]$pidText}
             if($eventPid -ne $game.Id -or $eventFields['AppName'] -ne 'incredible_hulk.exe'){continue}
             $module=[string]$eventFields['ModuleName']
             $code=[string]$eventFields['ExceptionCode']
             $offset=[string]$eventFields['FaultingOffset']
-            if($module -match '^[A-Za-z0-9_.-]{1,96}
-        Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-          Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $caseReport -Force -ErrorAction SilentlyContinue }
-      }
-    }
-  }
-  $status.game='cases_finished_pending_review'
-} catch {
-  $status['error']=$_.Exception.Message
-  Write-Host '[HULK/CLOUD-QA] Test incomplete; see private report.'
-} finally {
-  if($game -and -not $game.HasExited) {
-    Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
-    [void]$game.WaitForExit(10000)
-  }
-  # Count actual files and preserve game logs even after early exit or
-  # a desktop-capture error. Do not replace a crash status with success.
-  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File -Recurse)
-  $status['resolved_eor_frames']=$sourceFrames.Count
-  if((Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
-    Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-      Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force -ErrorAction SilentlyContinue }
-  }
-  $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
-  if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
-  $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
-  Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; desktop_frames={2}; resolved_eor_frames={3}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames,$status.resolved_eor_frames)
-  # A smoke test selected by the owner must never return a green check
-  # when only a clear probe ran, original data was unavailable, or the
-  # independent renderer produced no resolved source frame. The finally
-  # block writes the private report BEFORE failing the workflow.
-  $sourceGate=$status.software_vulkan -eq 'clear_present_returned_success' -and
-      $status.game -eq 'cases_finished_pending_review' -and
-      $null -ne $status.cases
-  if($sourceGate) {
-    foreach($id in @('source-aspect','native-16x10')) {
-      if(-not $status.cases.Contains($id) -or
-         $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
-         $status.cases[$id].resolved_eor_frames -lt 1) {
-        $sourceGate=$false;break
-      }
-    }
-  }
-  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a native EoR frame in both cases; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
-}
- -and $code -match '^(?:0x)?[0-9A-Fa-f]{8}
-        Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-          Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $caseReport -Force -ErrorAction SilentlyContinue }
-      }
-    }
-  }
-  $status.game='cases_finished_pending_review'
-} catch {
-  $status['error']=$_.Exception.Message
-  Write-Host '[HULK/CLOUD-QA] Test incomplete; see private report.'
-} finally {
-  if($game -and -not $game.HasExited) {
-    Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
-    [void]$game.WaitForExit(10000)
-  }
-  # Count actual files and preserve game logs even after early exit or
-  # a desktop-capture error. Do not replace a crash status with success.
-  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File -Recurse)
-  $status['resolved_eor_frames']=$sourceFrames.Count
-  if((Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
-    Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-      Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force -ErrorAction SilentlyContinue }
-  }
-  $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
-  if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
-  $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
-  Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; desktop_frames={2}; resolved_eor_frames={3}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames,$status.resolved_eor_frames)
-  # A smoke test selected by the owner must never return a green check
-  # when only a clear probe ran, original data was unavailable, or the
-  # independent renderer produced no resolved source frame. The finally
-  # block writes the private report BEFORE failing the workflow.
-  $sourceGate=$status.software_vulkan -eq 'clear_present_returned_success' -and
-      $status.game -eq 'cases_finished_pending_review' -and
-      $null -ne $status.cases
-  if($sourceGate) {
-    foreach($id in @('source-aspect','native-16x10')) {
-      if(-not $status.cases.Contains($id) -or
-         $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
-         $status.cases[$id].resolved_eor_frames -lt 1) {
-        $sourceGate=$false;break
-      }
-    }
-  }
-  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a native EoR frame in both cases; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
-}
- -and $offset -match '^(?:0x)?[0-9A-Fa-f]{1,16}
-        Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-          Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $caseReport -Force -ErrorAction SilentlyContinue }
-      }
-    }
-  }
-  $status.game='cases_finished_pending_review'
-} catch {
-  $status['error']=$_.Exception.Message
-  Write-Host '[HULK/CLOUD-QA] Test incomplete; see private report.'
-} finally {
-  if($game -and -not $game.HasExited) {
-    Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
-    [void]$game.WaitForExit(10000)
-  }
-  # Count actual files and preserve game logs even after early exit or
-  # a desktop-capture error. Do not replace a crash status with success.
-  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File -Recurse)
-  $status['resolved_eor_frames']=$sourceFrames.Count
-  if((Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
-    Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
-      Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force -ErrorAction SilentlyContinue }
-  }
-  $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
-  if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
-  $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
-  Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; desktop_frames={2}; resolved_eor_frames={3}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames,$status.resolved_eor_frames)
-  # A smoke test selected by the owner must never return a green check
-  # when only a clear probe ran, original data was unavailable, or the
-  # independent renderer produced no resolved source frame. The finally
-  # block writes the private report BEFORE failing the workflow.
-  $sourceGate=$status.software_vulkan -eq 'clear_present_returned_success' -and
-      $status.game -eq 'cases_finished_pending_review' -and
-      $null -ne $status.cases
-  if($sourceGate) {
-    foreach($id in @('source-aspect','native-16x10')) {
-      if(-not $status.cases.Contains($id) -or
-         $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
-         $status.cases[$id].resolved_eor_frames -lt 1) {
-        $sourceGate=$false;break
-      }
-    }
-  }
-  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a native EoR frame in both cases; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
-}
-) {
+            if($module -match '^[A-Za-z0-9_.-]{1,96}$' -and $code -match '^(?:0x)?[0-9A-Fa-f]{8}$' -and $offset -match '^(?:0x)?[0-9A-Fa-f]{1,16}$') {
               $caseResult['fault_module']=$module
               $caseResult['fault_code']=$code
               $caseResult['fault_offset']=$offset
