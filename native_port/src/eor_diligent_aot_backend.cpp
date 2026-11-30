@@ -862,6 +862,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
     return false;
   switch(cmd.kind) {
     case xdk::CommandKind::SetRenderTarget:
+      if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))return true;
       return cmd.gpr[1]==0 && (s.format.original_graph.active() ?
           s.format.original_graph.HasColor(cmd.gpr[2]) : cmd.gpr[2]==original.guest_rt0);
     case xdk::CommandKind::SetDepthStencilSurface:
@@ -951,7 +952,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       // BEFORE BeginScene instead of abandoning a partially written
       // backbuffer and losing the compatible frame after GPU submission.
       if(!CanReplayOriginalXdkCommand(cmd))return false;
-      if(cmd.kind==xdk::CommandKind::SetRenderTarget)active=cmd.gpr[2];
+      if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0)active=cmd.gpr[2];
       if(cmd.kind==xdk::CommandKind::ClearF) {
         // The generic command validator allows any graph target size.
         // This command must match the CURRENT source RT, not another
@@ -992,7 +993,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
   bool pre_draw_rt_change=false,pre_draw_depth_change=false;
   for(const auto& event:source.commands) {
     if(event.draw_ordinal!=UINT32_MAX)break;
-    if(event.kind==xdk::CommandKind::SetRenderTarget)
+    if(event.kind==xdk::CommandKind::SetRenderTarget && event.gpr[1]==0)
       pre_draw_rt_change=true;
     else if(event.kind==xdk::CommandKind::SetDepthStencilSurface)
       pre_draw_depth_change=true;
@@ -1016,6 +1017,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
     switch(cmd.kind) {
       case xdk::CommandKind::SetRenderTarget:
         if(resolved)return false;
+        if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
         rt=true;break;
       case xdk::CommandKind::SetDepthStencilSurface:
         if(resolved)return false;
@@ -1066,6 +1068,7 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       return s.format.original_graph.active() ? s.scene.SetOriginalDepthTarget(cmd.gpr[1]) :
                                                 s.scene.SetDepthBound(cmd.gpr[1]!=0);
     case xdk::CommandKind::SetRenderTarget:
+      if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))return true;
       if(s.format.original_graph.active())return s.scene.SetOriginalColorTarget(cmd.gpr[2]);
       return true;
     case xdk::CommandKind::BeginTiling:

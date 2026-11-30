@@ -71,6 +71,26 @@ int main() {
   const auto physical_plan=native::PlanFrame(physical);
   const auto final_extent=alternate_graph.HostExtent(alternate_graph.final_color,physical_plan);
   assert(final_extent.width==2560 && final_extent.height==1600);
+  // Explicit disabling of unused higher color slots cannot change RT0,
+  // its initialization, or its subsequent Resolve.
+  auto unbind=frame;
+  unbind.commands.insert(unbind.commands.begin()+1,
+      RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,1,0}});
+  unbind.commands.insert(unbind.commands.begin()+5,
+      RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,3,0}});
+  unbind.commands.insert(unbind.commands.end()-2,
+      RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,2,0}});
+  assert(ValidateOriginalCommandTimeline(unbind));
+  const auto unbind_plan=gpu::PlanOriginalNativeTargets(unbind,1280,720);
+  assert(unbind_plan && unbind_plan->format.original_graph==plan->format.original_graph);
+  // A real MRT bind or invalid slot still needs explicit native support.
+  auto mrt=unbind;mrt.commands[1].gpr[2]=6;
+  assert(!gpu::PlanOriginalNativeTargets(mrt,1280,720));
+  mrt=unbind;mrt.commands[1].gpr[1]=4;
+  assert(!gpu::PlanOriginalNativeTargets(mrt,1280,720));
+  // Inherited RT0 is not invalidated by disabling a higher slot.
+  auto inherited=unbind;inherited.commands.erase(inherited.commands.begin());
+  assert(gpu::PlanOriginalNativeTargets(inherited,1280,720));
   const auto& graph=plan->format.original_graph;
   assert(graph.first_color==2 && graph.final_color==4 && graph.front_buffer==5);
   assert(graph.HasColor(2) && graph.HasColor(4) && graph.HasResolve(3));

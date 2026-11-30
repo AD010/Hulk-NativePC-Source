@@ -52,6 +52,13 @@ enum class CommandKind : uint8_t {
   SetRenderTarget, SetDepthStencilSurface,
   ClearF, Resolve, BeginTiling, EndTiling, Present, EndVertices
 };
+// The original SetRenderTarget ABI uses r4 for the slot and r5 for
+// the surface pointer. In a native RT0-only graph, explicit unbinding of
+// slots 1..3 is a no-op, not a request for multiple render targets.
+inline constexpr bool IsUnusedOriginalColorSlotUnbind(
+    CommandKind kind,uint32_t slot,uint32_t surface) noexcept {
+  return kind==CommandKind::SetRenderTarget && slot>=1u && slot<=3u && !surface;
+}
 // Source-verified ClearF(dev, flags, rect, color*, Z in f1, stencil).
 // Values are BE-decoded at the REAL PPC call, before guest memory can
 // change. Original bound surfaces still require independent ownership proof.

@@ -373,7 +373,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   for(const auto& cmd:source.commands) {
     if(cmd.draw_ordinal!=UINT32_MAX ||
        (cmd.kind==xdk::CommandKind::ClearF && cmd.captured_clear_targets))break;
-    if(cmd.kind==xdk::CommandKind::SetRenderTarget)active_color=0;
+    if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0)active_color=0;
     if(cmd.kind==xdk::CommandKind::SetDepthStencilSurface)active_depth.reset();
   }
   std::set<uint32_t> initialized_color,initialized_depth,initialized_stencil;
@@ -432,7 +432,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     }
     switch(cmd.kind) {
       case xdk::CommandKind::SetRenderTarget:
-        if(final_resolved || cmd.gpr[1]!=0 || !colors.contains(cmd.gpr[2]))return {};
+        if(final_resolved)return {};
+        if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
+        if(cmd.gpr[1]!=0 || !colors.contains(cmd.gpr[2]))return {};
         active_color=cmd.gpr[2];break;
       case xdk::CommandKind::SetDepthStencilSurface:
         if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};
