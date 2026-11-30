@@ -121,6 +121,14 @@ std::vector<Fixup> DecodeFixups(std::span<const std::byte> bytes,
   return result;
 }
 
+TypedGraph DecodeTypedGraph(std::span<const std::byte> bytes,
+                            uint32_t hash, Platform plat) {
+  const auto pack=Inspect(bytes,hash,plat);
+  const auto edges=DecodeFixups(bytes,hash,plat);
+  return DecodeTypeReferences(bytes,pack,edges,plat==Platform::PC,
+      [](const Fixup& f){return f.kind==FixupKind::VirtualClass;});
+}
+
 Packfile ReadIndexed(const Index& index,const std::filesystem::path& archive,
                      std::string_view category,uint32_t hash,size_t maximum_size) {
   if(category!="Havoks"&&category!="HavokMopps")
