@@ -9,6 +9,7 @@
 #include <mutex>
 #include "../bridge/tools/DdsCacheFormat.h"
 #include "TextureLoadPolicy.h"
+#include "XboxArchiveTextures.h"
 
 namespace hulkpc::texturecache {
 using Basic=HRESULT (WINAPI*)(IDirect3DDevice9*,const void*,UINT,IDirect3DTexture9**);
@@ -19,6 +20,7 @@ inline std::wstring root;
 inline std::once_flag installOnce;
 inline unsigned installed=0;
 inline bool includeSameResolution=false;
+inline arc::Source xboxSource;
 inline volatile LONG firstReplacement=0;
 
 inline bool Digest(const void* data,UINT size,wchar_t (&hex)[65]) {
@@ -44,7 +46,10 @@ inline bool Load(const void* data,UINT size,std::vector<uint8_t>& replacement,dd
   if(!Digest(data,size,hex))return false;
   std::wstring path=root+hex+L".dds";
   HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-  if(file==INVALID_HANDLE_VALUE)return false;
+  if(file==INVALID_HANDLE_VALUE) {
+    if(!xboxSource.Convert(hex,original,includeSameResolution,replacement) ||
+       !dds::Parse(replacement.data(),replacement.size(),target))return false;
+  } else {
   LARGE_INTEGER length{};
   bool ok=GetFileSizeEx(file,&length) && length.QuadPart>=128 && length.QuadPart<=(64ll<<20);
   if(ok) {
@@ -57,6 +62,7 @@ inline bool Load(const void* data,UINT size,std::vector<uint8_t>& replacement,dd
   CloseHandle(file);
   if(!ok || !dds::Parse(replacement.data(),replacement.size(),target) ||
      !dds::Upgrade(original,target,includeSameResolution))return false;
+  }
   // Same-size DDS headers can differ even when the actual BC blocks are identical.
   if(target.width==original.width && target.height==original.height &&
      replacement.size()==size && memcmp(static_cast<const uint8_t*>(data)+128,
@@ -133,7 +139,11 @@ inline unsigned Install(const wchar_t* ini) {
     // With a cache present, each candidate still has to pass the exact original
     // DDS hash, dimensions/format/mip checks and native driver creation.
     const DWORD attributes=GetFileAttributesW(root.c_str());
-    if(attributes==INVALID_FILE_ATTRIBUTES || !(attributes&FILE_ATTRIBUTE_DIRECTORY))return;
+    const bool hasCache=attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_DIRECTORY);
+    if(GetPrivateProfileIntW(L"Graphics",L"EnableXboxArchiveTextures",1,ini)==1) {
+      try { xboxSource.Init(std::filesystem::path(path.substr(0,pos+1)),&Digest); } catch(...) {}
+    }
+    if(!hasCache && !xboxSource.Active())return;
     root+=L"\\";
     includeSameResolution=GetPrivateProfileIntW(L"Graphics",L"EnableXboxSameResolutionTextures",0,ini)==1;
     auto base=reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
