@@ -6,6 +6,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
+#include <cwchar>
+#include <utility>
+#include <list>
 namespace hulkpc::arc {
 namespace fs=std::filesystem;
 struct Record {uint32_t offset,size;};
@@ -57,7 +60,12 @@ inline bool ReadRecord(const fs::path& path,const Records& records,uint32_t key,
 class Source {
   fs::path pcArc,xbArc,streamsArc;
   Records pc,xb,streams;
-  std::unordered_map<std::wstring,uint32_t> owners;
+  struct Owner{uint32_t key;std::string name;};
+  std::unordered_map<std::wstring,Owner> owners;
+  struct Cached {std::wstring key;Bytes bytes;};
+  std::list<Cached> cache;
+  size_t cacheBytes=0;
+  static constexpr size_t CacheBudget=32u<<20;
   std::unordered_set<std::wstring> conflicts,failed;
   bool ready=false,hasStreams=false;
   std::mutex mutex;
@@ -89,7 +97,8 @@ public:
       dds::Info info;
       if(!dds::Parse(raw.data()+pos,len,info))continue;
       wchar_t hash[65]{};if(!digest(raw.data()+pos,UINT(len),hash))continue;
-      if(!owners.emplace(hash,item.first).second)conflicts.emplace(hash);
+      for(auto& c:name)c=Upper(c);
+      if(!owners.emplace(hash,Owner{item.first,std::move(name)}).second)conflicts.emplace(hash);
     }
     ready=!owners.empty();return ready;
   }
@@ -98,9 +107,14 @@ public:
     std::lock_guard<std::mutex> lock(mutex);
     if(!ready||conflicts.count(hash)||failed.count(hash))return false;
     auto owner=owners.find(hash);if(owner==owners.end())return false;
-    uint32_t key=owner->second;Bytes raw,st;
+    for(auto it=cache.begin();it!=cache.end();++it)if(it->key==hash){
+      result=it->bytes;cache.splice(cache.begin(),cache,it);return true;
+    }
+    uint32_t key=owner->second.key;Bytes raw,st;
     std::string name;size_t base;
     if(!ReadRecord(xbArc,xb,key,raw)||!Name(raw,"LFXT",key,name,base)||PlatformUi(name)){failed.emplace(hash);return false;}
+    for(auto& c:name)c=Upper(c);
+    if(name!=owner->second.name){failed.emplace(hash);return false;}
     uint32_t sk=Hash(name+"_STREAM");const Bytes* stream=nullptr;
     if(streams.count(sk)){
       if(!hasStreams||!ReadRecord(streamsArc,streams,sk,st)){failed.emplace(hash);return false;}
@@ -109,6 +123,12 @@ public:
     dds::Info shape;
     if(!Decode(raw,key,stream,result)||!dds::Parse(result.data(),result.size(),shape)||
        !dds::Upgrade(original,shape,same)){failed.emplace(hash);return false;}
+    if(result.size()<=CacheBudget){
+      while(!cache.empty()&&cacheBytes+result.size()>CacheBudget){
+        cacheBytes-=cache.back().bytes.size();cache.pop_back();
+      }
+      cache.push_front({hash,result});cacheBytes+=result.size();
+    }
     return true;
   }
 };

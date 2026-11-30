@@ -7,6 +7,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <utility>
+#include <cstddef>
 namespace hulkpc::arc {
 using Bytes=std::vector<uint8_t>;
 constexpr size_t Limit=64u<<20;

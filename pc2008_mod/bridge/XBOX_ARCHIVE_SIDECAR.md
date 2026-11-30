@@ -12,8 +12,9 @@ Same-resolution artwork remains a separate opt-in. PC interface prefixes
 are excluded. Movies remain untouched; user reports cross-version movies
 are compatible. No independent movie playback test.
 
-On-demand conversion does not yet persist a generated DDS cache; previous
-offline cache remains supported. This is not an automatic loader of all
+On-demand conversion uses a bounded 32 MiB in-process LRU cache and checks
+case-insensitive PC/Xbox resource names in addition to CRC. It does not yet
+persist generated DDS across restarts; previous offline cache remains supported. This is not an automatic loader of all
 Xbox assets: shaders, models, physics, datasets and new scene passes
 remain unconverted. C++ regression added for original-layout synthetic
 BC1 input; Windows compilation, tests, real game execution not verified.
