@@ -668,6 +668,13 @@ try {
   Write-Host '[HULK/RELEASE-PREFLIGHT] Compile real game, native menu and Vulkan integration objects before the full PPC build'
   Invoke-Checked 'ninja' (@('-C', $BuildDir, '-j', '4') + $nativeObjectTargets) $Source
   Write-Host '[HULK/RELEASE-PREFLIGHT] All selected real Release integration objects compiled'
+  # The optional native Vulkan QA probe links the actual GPU/host libraries.
+  # Build it now rather than discovering a probe or native-library link
+  # failure only after the full generated PPC target has compiled.
+  if ($NativeXLink -and $env:HULK_RELEASE_CLOUD_QA -eq 'true') {
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'hulk_cloud_vulkan_probe', '--parallel', '4') $Source
+    Write-Host '[HULK/RELEASE-PREFLIGHT] Cloud Vulkan probe compiled and linked'
+  }
   Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source
   $exe = Join-Path $BuildDir 'incredible_hulk.exe'
   if (-not (Test-Path $exe)) { throw "Build exited without producing $exe" }
