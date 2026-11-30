@@ -2,6 +2,7 @@
 // Never writes guest memory, never bypasses the original NativeX or Xenos.
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
+#include "eor_pass_ledger.h"
 #include "eor_original_archive_layout.h"
 #include "eor_original_pause_vm.h"
 #include "eor_native_ui_prompts.h"
@@ -90,6 +91,8 @@ REXCVAR_DEFINE_BOOL(hulk_eor_xdk_capture, false, "Hulk/Diagnostics",
 // without enabling a second Vulkan renderer or guessing material owners.
 REXCVAR_DEFINE_BOOL(hulk_eor_xdk_source_mesh_capture, false, "Hulk/Diagnostics",
                     "Read-only original XDK VB/IB bytes; 64 MiB frame cap");
+REXCVAR_DEFINE_BOOL(hulk_eor_pass_ledger, false, "Hulk/Diagnostics",
+                    "Summarize observed command segments at sampled rejected frames; no GPU timing");
 REXCVAR_DEFINE_BOOL(hulk_eor_vulkan_replay, false, "Hulk/Diagnostics",
                     "Opt-in direct EoR Vulkan replay; requires verified sole presenter");
 REXCVAR_DEFINE_BOOL(hulk_original_havok_step_probe, false, "Hulk/Diagnostics",
@@ -5300,6 +5303,26 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
                     source_sequence,calls.size(),source_snapshot->commands.size(),
                     source_snapshot->dropped,source_snapshot->dropped_commands,
                     ValidateOriginalCommandTimeline(*source_snapshot));
+      }
+      // FH1 Native Renderer R0 inspired: use only the immutable original
+      // command chronology, never insert packets, skip passes or admit a
+      // previously rejected frame. No per-Draw instrumentation.
+      if(REXCVAR_GET(hulk_eor_pass_ledger)) {
+        const auto ordinal=static_cast<uint64_t>(missing-calls.begin());
+        const auto ledger=hulk::eor::xdk::SummarizeObservedPasses(
+            source_snapshot->commands,
+            missing!=calls.end() && ordinal<UINT32_MAX ?
+                static_cast<uint32_t>(ordinal) : UINT32_MAX);
+        REXLOG_WARN("[HULK/EOR-PASS-LEDGER] frame={} observed_segments={} "
+                    "observed_draw_commands={} resolves={} presents={} "
+                    "unassigned_draws={} dropped_draws={} dropped_commands={} "
+                    "focus_matches={} focus_segment={} focus_first_cmd={} "
+                    "focus_last_cmd={} focus_draws={} focus_clears={} focus_target_changes={}",
+                    source_sequence,ledger.segments,ledger.draws,ledger.resolves,
+                    ledger.presents,ledger.unassigned_draws,source_snapshot->dropped,
+                    source_snapshot->dropped_commands,ledger.focus_matches,
+                    ledger.focus_segment,ledger.focus.first,ledger.focus.last,
+                    ledger.focus.draws,ledger.focus.clears,ledger.focus.target_changes);
       }
     }
     return Result::kNotReady;
