@@ -73,6 +73,42 @@ class BridgeTests(unittest.TestCase):
                 self.assertFalse((root/'Rejected').exists())
             finally:
                 bridge.SHA256_PC_INDEX=previous_expected
+    def test_world_archive_transaction_and_dependency_closure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data=root/'original';data.mkdir()
+            model=sample_model('world_model');mkey=bridge.crc_hash('world_model')
+            shader=b'Ribbon\0'+struct.pack('<II',0xfffe0200,0x0044fffe)+b'CTAB'+b'\0'*32+b'\xff\xff\0\0'+struct.pack('<II',0xffff0200,0x0044fffe)+b'CTAB'+b'\0'*32+b'\xff\xff\0\0'+b'\0'*160
+            skey=bridge.crc_hash('Ribbon')
+            tables={}
+            for group,name,key,payload in [('Models','world_model',mkey,model),('ShaderEffects','Ribbon',skey,shader)]:
+                rows={key:(4,len(payload),0)};tables[group]=rows
+                arc=bytearray(struct.pack('<I',4+len(payload))+payload)
+                arc+=bridge.pack_arc_footer(rows,{key:(name.encode(),b'\0'*8)},len(arc))
+                (data/bridge.CATEGORIES[group]).write_bytes(arc)
+                (root/(group+'.bin')).write_bytes(payload)
+            idx=bridge.pack_index([(g,tables.get(g,{})) for g in GROUPS])
+            index=root/'index.ind';index.write_bytes(idx)
+            previous=bridge.SHA256_PC_INDEX
+            try:
+                bridge.SHA256_PC_INDEX=bridge.hash256(idx)
+                config={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9','groups':{
+                    'Models':[{'resource_hash':mkey,'pc_payload_path':'Models.bin','sha256':bridge.hash256(model),
+                        'dependencies':[{'group':'ShaderEffects','resource_hash':skey}]}],
+                    'ShaderEffects':[{'resource_hash':skey,'pc_payload_path':'ShaderEffects.bin','sha256':bridge.hash256(shader),'dependencies':[]}]}}
+                manifest=root/'world.json';manifest.write_text(json.dumps(config))
+                out=root/'package'
+                report=bridge.build_world_package(index,data,manifest,out)
+                self.assertEqual(report['declared_dependency_edges'],1)
+                self.assertFalse(report['installation_approved'])
+                final=dict(bridge.parse_index((out/'Data'/'index.ind').read_bytes()))
+                for group in tables:
+                    self.assertGreater(final[group][next(iter(tables[group]))][0],4)
+                    bridge.parse_arc_footer((out/'Data'/bridge.CATEGORIES[group]).read_bytes(),final[group])
+                config['groups']['Models'][0]['dependencies'][0]['resource_hash']=1
+                manifest.write_text(json.dumps(config))
+                with self.assertRaises(ValueError):bridge.build_world_package(index,data,manifest,root/'rejected')
+                self.assertFalse((root/'rejected').exists())
+            finally:bridge.SHA256_PC_INDEX=previous
     def test_shader_format_refuses_xenos_without_d3d9_tokens(self):
         name=b'Ribbon\0'
         key=bridge.crc_hash('Ribbon')

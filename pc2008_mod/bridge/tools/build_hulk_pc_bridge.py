@@ -246,10 +246,108 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
     return report
 
 
+def resource_key(value):
+    key=int(value,0) if isinstance(value,str) else value
+    if type(key) is not int or not 0<key<=0xffffffff:
+        raise ValueError('Invalid dependency resource hash')
+    return key
+
+def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Path):
+    """One coherent PC index + all converted ARC groups, never a partial mix.
+    Declared links are a conversion contract, NOT inferred object/VM semantics.
+    Only currently supported PC payload types are accepted.
+    """
+    raw=base_index.read_bytes()
+    if hash256(raw)!=SHA256_PC_INDEX:
+        raise ValueError('Wrong original PC index')
+    original=dict(parse_index(raw))
+    info=json.loads(manifest.read_text(encoding='utf-8'))
+    if info.get('format')!='HulkBridgePC-world-v1' or info.get('platform')!='PC_D3D9':
+        raise ValueError('Expected a PC-target world conversion manifest')
+    batches=info.get('groups')
+    if not isinstance(batches,dict) or not batches or any(k not in CATEGORIES for k in batches):
+        raise ValueError('Unsupported converted world archive group')
+    if output.exists():
+        raise ValueError('Refusing to replace a previous package')
+    # Check all explicitly declared graph edges against the FINAL namespace.
+    # Shared CRCs in different groups are distinct resource identities.
+    final_ids={name:set(rows) for name,rows in original.items()}
+    normalized={}
+    for group,records in batches.items():
+        if not isinstance(records,list) or not 1<=len(records)<=1000:
+            raise ValueError('Invalid converted group')
+        seen=set();normalized[group]=[]
+        for row in records:
+            key=resource_key(row['resource_hash'])
+            if key in seen:raise ValueError('Duplicate converted resource')
+            seen.add(key);final_ids[group].add(key)
+            local=Path(row['pc_payload_path'])
+            local=(manifest.parent/local).resolve()
+            deps=row.get('dependencies')
+            if not isinstance(deps,list):
+                raise ValueError('Every changed resource needs explicit dependency declaration')
+            normalized[group].append(dict(row,pc_payload_path=str(local)))
+    edge_count=0
+    for group,records in normalized.items():
+        for row in records:
+            seen=set()
+            for ref in row['dependencies']:
+                target_group=ref['group'];target=resource_key(ref['resource_hash'])
+                edge=(target_group,target)
+                if edge in seen:raise ValueError('Duplicate dependency edge')
+                seen.add(edge)
+                if target not in final_ids.get(target_group,set()):
+                    raise ValueError('Unresolved dependency '+target_group+':'+hex(target))
+                edge_count+=1
+    output.parent.mkdir(parents=True,exist_ok=True)
+    # Stage separate validated groups, combine only their own index tables.
+    # Existing builder preserves the original archive contents and directory.
+    with tempfile.TemporaryDirectory(prefix='.hulk-world-',dir=output.parent) as tmp:
+        root=Path(tmp);stage=root/'complete';stage.mkdir()
+        data=stage/'Data';data.mkdir()
+        final=dict(original);reports={}
+        for group,records in sorted(normalized.items()):
+            sub=root/(group+'.json')
+            sub.write_text(json.dumps({'format':'HulkBridgePC-v1','platform':'PC_D3D9',
+                'category':group,'records':records}),encoding='utf-8')
+            package=root/group
+            name=CATEGORIES[group]
+            reports[group]=build(base_index,pc_data/name,sub,package)
+            rows=dict(parse_index((package/'index.ind').read_bytes()))
+            if any(rows[k]!=original[k] for k in original if k!=group):
+                raise ValueError('Unexpected change outside converted group')
+            final[group]=rows[group]
+            (package/'data'/name).replace(data/name)
+        packed=pack_index(list(final.items()))
+        if dict(parse_index(packed))!=final:
+            raise ValueError('Combined PC index roundtrip mismatch')
+        for group in normalized:
+            arc=(data/CATEGORIES[group]).read_bytes()
+            parse_arc_footer(arc,final[group])
+            if any(off<4 or size<=0 or reserved or off+size>int.from_bytes(arc[:4],'little')
+                   for off,size,reserved in final[group].values()):
+                raise ValueError('Combined ARC/index extent mismatch')
+        (data/'index.ind').write_bytes(packed)
+        report={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9',
+                'groups':reports,'declared_dependency_edges':edge_count,
+                'index_sha256':hash256(packed),'declared_dependencies_resolved':True,
+                'complete_engine_dependency_graph_verified':False,
+                'live_game_verified':False,
+                'installation_approved':False}
+        (stage/'world_report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+        if output.exists():raise ValueError('Output already exists')
+        stage.rename(output)
+    return report
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for key in ('pc-index','pc-archive','manifest','output-dir'):
+    for key in ('pc-index','manifest','output-dir'):
         p.add_argument('--'+key,type=Path,required=True)
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--pc-archive',type=Path)
+    mode.add_argument('--pc-data',type=Path,help='build a coherent multi-ARC PC candidate')
     a=p.parse_args()
-    print(json.dumps(build(a.pc_index,a.pc_archive,a.manifest,a.output_dir),indent=2))
+    result=(build_world_package(a.pc_index,a.pc_data,a.manifest,a.output_dir)
+            if a.pc_data else build(a.pc_index,a.pc_archive,a.manifest,a.output_dir))
+    print(json.dumps(result,indent=2))
 if __name__=='__main__':main()
