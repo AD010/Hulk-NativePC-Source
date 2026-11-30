@@ -84,11 +84,11 @@ MaterialKey PassKey(uint32_t model,uint32_t surface,const VerifiedOriginalGraphi
 MaterialKey PassKey(const NativeEorPassResources& owner) {
   return PassKey(owner.original_model_hash,owner.original_surface_ordinal,owner.pipeline);
 }
-MaterialKey DrawPassKey(const aot::BoundIndexedDraw& item,bool graph) {
+MaterialKey DrawPassKey(const aot::BoundIndexedDraw& item,const OriginalNativeTargetGraph& graph) {
   const auto& live=*item.draw.guest_vs_matrices;
   return {item.original_model_hash,item.original_surface_ordinal,item.effect_hash,item.pass_index,
-          !live.original_depth_guest_object,item.original_runtime_draw,
-          graph?live.original_rt0_guest_object:0u,item.original_runtime_draw?item.draw.source_frame:0u};
+          !OriginalDrawDepthAttachment(graph,live),item.original_runtime_draw,
+          graph.active()?live.original_rt0_guest_object:0u,item.original_runtime_draw?item.draw.source_frame:0u};
 }
 bool Same(native::Size a,native::Size b) {
   return a.width==b.width && a.height==b.height;
@@ -1200,7 +1200,8 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
   auto cpu=ui::DecodeOriginalLiveFontDraw(call,layout,frame,ordinal);
   const MaterialKey material{
       original_font_resource_hash,surface_ordinal,
-      cpu.original_effect_hash,cpu.original_pass_index,!live.original_depth_guest_object,false,
+      cpu.original_effect_hash,cpu.original_pass_index,
+      !OriginalDrawDepthAttachment(s.format.original_graph,live),false,
       s.format.original_graph.active()?live.original_rt0_guest_object:0u,0u};
   const auto found=s.material_lookup.find(material);
   if(found==s.material_lookup.end())
@@ -1570,7 +1571,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
        !d.index_count || !item.original_model_hash || item.original_surface_ordinal==UINT32_MAX)
       return false;
     if(!d.guest_vs_matrices)return false;
-    const auto key=DrawPassKey(item,s.format.original_graph.active());
+    const auto key=DrawPassKey(item,s.format.original_graph);
     const auto owner=s.material_lookup.find(key);
     const NativeEorPassResources* selected=
         owner==s.material_lookup.end()?nullptr:owner->second;
@@ -1811,7 +1812,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     }
     for(const auto& item:draws) {
       if(!item.draw.source_frame)continue;
-      const auto key=DrawPassKey(item,s.format.original_graph.active());
+      const auto key=DrawPassKey(item,s.format.original_graph);
       const auto& textures=s.material_lookup.at(key)->original_textures;
       if(item.draw.source_frame!=captured_frame)return false;
       auto& prepared=prepared_constants.at(item.draw.source_ordinal);

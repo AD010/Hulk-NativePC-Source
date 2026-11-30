@@ -62,9 +62,9 @@ struct OriginalNativeTargetGraph {
   std::map<uint32_t,NativeColorFormat> color_formats;
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
-  // A retained depth binding can be observed only in color-only clears
-  // and resolves. Keep its real guest identity without allocating an
-  // image whose sample count was never proved. No Draw may use it.
+  // Retained depth identities can be observed in color-only clears,
+  // resolves and draws with depth/stencil disabled. Only a proven
+  // compatible attachment can be bound to a Vulkan graphics pipeline.
   std::set<uint32_t> unused_depth_bindings;
   uint32_t first_color=0,first_depth=0,final_color=0,front_buffer=0;
   bool operator==(const OriginalNativeTargetGraph&) const=default;
@@ -92,6 +92,13 @@ struct OriginalNativeTargetGraph {
   }
   uint32_t Samples(uint32_t id,uint32_t fallback) const noexcept {
     const auto it=sample_counts.find(id);return it==sample_counts.end()?fallback:it->second;
+  }
+  bool HasCompatibleDepthImage(uint32_t color,uint32_t depth) const noexcept {
+    if(!HasDepthImage(depth))return false;
+    const auto c=extents.find(color),d=extents.find(depth);
+    const auto cs=sample_counts.find(color),ds=sample_counts.find(depth);
+    return c!=extents.end() && d!=extents.end() && c->second==d->second &&
+           cs!=sample_counts.end() && ds!=sample_counts.end() && cs->second==ds->second;
   }
   bool HasResolve(uint32_t id) const noexcept {
     return std::binary_search(resolves.begin(),resolves.end(),id);
@@ -150,6 +157,11 @@ struct VerifiedSceneFormat {
 // RGBA8, RGBA16F and D24S8 cases. The guest frontbuffer/resolve and
 // tiling ownership remain independent, mandatory XDK witnesses: never
 // promote this format decoder alone to a permitted Vulkan Present.
+inline bool OriginalDrawDepthAttachment(const OriginalNativeTargetGraph& graph,
+    const xdk::OriginalVsMatrices& live) noexcept {
+  return graph.active() ? graph.HasCompatibleDepthImage(live.original_rt0_guest_object,
+      live.original_depth_guest_object) : live.original_depth_guest_object!=0;
+}
 struct OriginalSourceTargetFormat {
   VerifiedSceneFormat format;
   uint32_t samples=0;
@@ -309,9 +321,18 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       if(!draw.observed_vs_matrices || !draw.observed_shader_constants ||
-         !draw.observed_shader_constants->fixed_graphics_state ||
-         !register_targets(*draw.observed_vs_matrices,
-                           *draw.observed_shader_constants->fixed_graphics_state,true,true))return {};
+         !draw.observed_shader_constants->fixed_graphics_state)return {};
+      const auto& live=*draw.observed_vs_matrices;
+      const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
+      const auto control=fixed.ReadOriginalXenosRegister(0x2200u);
+      if(!control)return {};
+      // A differently sized retained depth surface is not accessed by a
+      // draw with both depth and stencil tests disabled. Do not derive
+      // its storage from the color pass's RB state.
+      const bool compatible_extent=live.original_depth_extent && live.original_color_extent &&
+          *live.original_depth_extent==*live.original_color_extent;
+      const bool consumes_depth=(*control&3u)!=0u;
+      if(!register_targets(live,fixed,true,consumes_depth || compatible_extent))return {};
     } else if(cmd.kind==xdk::CommandKind::ClearF &&
               (cmd.captured_clear_targets || cmd.captured_clear_fixed)) {
       if(!cmd.captured_clear_targets || !cmd.captured_clear_fixed ||
@@ -361,12 +382,15 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(final_resolved || !active_color || !active_depth ||
          active_color!=gpu.original_rt0_guest_object ||
          *active_depth!=gpu.original_depth_guest_object ||
-         (*active_depth && !depths.contains(*active_depth)))return {};
+         (*active_depth && !depth_owners.contains(*active_depth)))return {};
       const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
       const auto control=fixed.ReadOriginalXenosRegister(0x2200u);
       const auto color_mask=fixed.ReadOriginalXenosRegister(0x2104u);
       const auto color_control=fixed.ReadOriginalXenosRegister(0x2202u);
       if(!control || !color_mask || !color_control)return {};
+      if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
+          graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
+          graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return {};
       // An authenticated depth/stencil-only pass cannot consume or write
       // color. Its depth/stencil planes still require independent initialization.
       // Do not mark color initialized: later color draws and Resolve still
@@ -501,8 +525,8 @@ inline bool MatchesVerifiedOriginalXdkDrawTargets(
   return format.original_screen.exact_guest_to_native_targets_verified &&
          observed.original_guest_device==format.original_screen.guest_device &&
          graph.HasColor(observed.original_rt0_guest_object) &&
-         (!observed.original_depth_guest_object || graph.HasDepthImage(observed.original_depth_guest_object)) &&
-         bool(observed.original_depth_guest_object)==depth_bound &&
+         graph.HasDepth(observed.original_depth_guest_object) &&
+         OriginalDrawDepthAttachment(graph,observed)==depth_bound &&
          observed.original_vertex_declaration_guest_object &&
          observed.original_vs_guest_object &&
          (vertex_only ? (depth_bound && !observed.original_ps_guest_object) :

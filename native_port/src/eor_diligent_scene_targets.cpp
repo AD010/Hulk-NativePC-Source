@@ -406,7 +406,10 @@ bool DiligentSceneTargets::BeginScene() {
   } catch (...) {AbortScene();return false;}
 }
 bool DiligentSceneTargets::DepthBound() const noexcept {
-  return state_->bound && state_->depth_bound;
+  if(!state_ || !state_->bound || !state_->depth_bound)return false;
+  if(!state_->formats.original_graph.active())return true;
+  return state_->formats.original_graph.HasCompatibleDepthImage(
+      state_->active_color,state_->active_depth);
 }
 bool DiligentSceneTargets::SetDepthBound(bool bind) {
   if(!state_ || !state_->bound || (bind && !state_->depth))return false;
@@ -436,14 +439,14 @@ bool DiligentSceneTargets::BindOriginalAttachments() {
   auto* dsv=state_->depth_bound ? state_->depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
   if(!rtv || (state_->depth_bound && !dsv))return false;
   try {
-    // XDK changes RT and depth independently. Defer Vulkan framebuffer
-    // binding during the intermediate mismatched pair. Whole-frame source
-    // preflight prohibits a Clear/Draw/Resolve that uses that pair.
+    // XDK changes RT and depth independently. Preserve the logical
+    // depth selection but bind only color for an incompatible pair.
+    // Source preflight still rejects any operation consuming that depth.
     if(state_->depth_bound) {
       const auto& a=state_->color->GetDesc();
       const auto& b=state_->depth->GetDesc();
       if(a.Width!=b.Width || a.Height!=b.Height || a.SampleCount!=b.SampleCount) {
-        state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+        state_->context->SetRenderTargets(1,&rtv,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         return true;
       }
     }

@@ -142,6 +142,29 @@ int main() {
   assert(initial_graph.first_color==2 && initial_graph.first_depth==8);
   assert(initial_graph.extents.at(2).width==320 &&
          initial_graph.extents.at(8).width==1280);
+  // An actual color-only Draw before the depth owner is used at its
+  // proper size must preserve both original draws and both resolves.
+  auto color_draw=initial_mismatch;
+  auto early_draw=color_draw.calls.front();
+  early_draw.observed_vs_matrices=initial;
+  auto early_constants=std::make_shared<OriginalShaderRegisters>();
+  early_constants->fixed_graphics_state=Fixed(320);
+  early_draw.observed_shader_constants=early_constants;
+  color_draw.calls.insert(color_draw.calls.begin(),early_draw);
+  for(auto& cmd:color_draw.commands)if(cmd.draw_ordinal!=UINT32_MAX)++cmd.draw_ordinal;
+  color_draw.commands.insert(color_draw.commands.begin()+3,
+      RawCommand{CommandKind::DrawIndexedVertices,early_draw.function,early_draw.lr,early_draw.gpr,0});
+  const auto color_draw_plan=gpu::PlanOriginalNativeTargets(color_draw,1280,720);
+  assert(color_draw_plan);
+  const auto& draw_graph=color_draw_plan->format.original_graph;
+  assert(!gpu::OriginalDrawDepthAttachment(draw_graph,initial));
+  assert(gpu::OriginalDrawDepthAttachment(draw_graph,*color_draw.calls[1].observed_vs_matrices));
+  auto invalid_early=Fixed(320);
+  invalid_early.original_register_values[16+21+5]=2u; // depth enabled
+  auto invalid_constants=std::make_shared<OriginalShaderRegisters>();
+  invalid_constants->fixed_graphics_state=invalid_early;
+  color_draw.calls[0].observed_shader_constants=invalid_constants;
+  assert(!gpu::PlanOriginalNativeTargets(color_draw,1280,720));
   // Identical attachment owners and formats, different initial depth
   // selection; do not recreate GPU storage for a normal pass transition.
   assert(gpu::SameOriginalTargetStorage(mixed_plan->format.original_graph,initial_graph));

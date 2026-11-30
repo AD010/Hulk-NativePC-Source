@@ -236,7 +236,8 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
     pass.original_pass_index=call.observed_live_eor_effect_pass->pass_index;
   } else pass.original_pass_index=0;
   pass.original_vertex_shader_sha256=vs;pass.original_pixel_shader_sha256=ps;
-  pass.original_depth_unbound=!call.observed_vs_matrices->original_depth_guest_object;
+  pass.original_depth_unbound=!OriginalDrawDepthAttachment(
+      format.original_graph,*call.observed_vs_matrices);
   pass.original_color_owner=format.original_graph.active()?call.observed_vs_matrices->original_rt0_guest_object:0u;
   const auto color=format.original_graph.ColorFormat(pass.original_color_owner,format.color);
   auto& state=pass.exact_render_state;
