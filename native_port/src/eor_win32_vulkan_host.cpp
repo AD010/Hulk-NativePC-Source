@@ -227,8 +227,18 @@ bool EorWin32VulkanHost::Present(bool vsync) noexcept {
   try {
     const auto& desc=state_->swapchain->GetDesc();
     if(desc.Width!=static_cast<Diligent::Uint32>(rect.right-rect.left) ||
-       desc.Height!=static_cast<Diligent::Uint32>(rect.bottom-rect.top) ||
-       !state_->swapchain->GetCurrentBackBufferRTV())return false;
+       desc.Height!=static_cast<Diligent::Uint32>(rect.bottom-rect.top))return false;
+    if(!state_->swapchain->GetCurrentBackBufferRTV())return false;
+    // Deferred acquire can recreate the swapchain. Never submit a frame
+    // against an extent that changed during acquire (including Alt+Tab).
+    const auto& acquired=state_->swapchain->GetDesc();
+    RECT after{};
+    if(IsIconic(state_->hwnd) || !GetClientRect(state_->hwnd,&after) ||
+       after.right<=after.left || after.bottom<=after.top ||
+       acquired.Width!=static_cast<Diligent::Uint32>(after.right-after.left) ||
+       acquired.Height!=static_cast<Diligent::Uint32>(after.bottom-after.top) ||
+       after.right-after.left!=rect.right-rect.left ||
+       after.bottom-after.top!=rect.bottom-rect.top)return false;
     state_->swapchain->Present(vsync?1u:0u);
     return true;
   } catch (...) {return false;}
@@ -252,17 +262,31 @@ bool EorWin32VulkanHost::PresentOriginalColor(
     const auto& acquired=state_->swapchain->GetDesc();
     if(!current || acquired.Width!=static_cast<Diligent::Uint32>(rect.right-rect.left) ||
        acquired.Height!=static_cast<Diligent::Uint32>(rect.bottom-rect.top))return false;
+    // Keep the exact acquired RTV alive until the transfer and final
+    // identity check finish, even if deferred acquire recreates images.
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> acquired_view{current};
     if(!state_->color_transfer.Copy(source,current))return false;
     // Read back the exact resolved EoR source (not an invented screenshot)
     // only in explicit cloud QA. Skip an aliased swapchain texture.
     std::vector<std::byte> evidence;
     if(current && source->GetTexture()!=current->GetTexture() && state_->capture.Due())
       evidence=state_->capture.Read(state_->device,state_->context,source->GetTexture());
-    // Copy can take long enough for WM_SIZE/minimize to arrive. Reuse
-    // the physical client/RTV validation immediately before Present.
-    const bool submitted=Present(vsync);
-    if(submitted)state_->capture.Save(evidence);
-    return submitted;
+    // A resize/minimize can arrive during Copy or QA readback. Following
+    // the recoverable-present principle in Project Vekta patches 2054/2057,
+    // skip this frame rather than present an image that was not rendered.
+    // In particular, do not call Present() here: it can acquire another
+    // RTV and would certify that other image using this frame's evidence.
+    RECT after{};
+    if(IsIconic(state_->hwnd) || !GetClientRect(state_->hwnd,&after) ||
+       after.right-after.left!=rect.right-rect.left ||
+       after.bottom-after.top!=rect.bottom-rect.top)return false;
+    if(state_->swapchain->GetCurrentBackBufferRTV()!=acquired_view.RawPtr())return false;
+    const auto& final_desc=state_->swapchain->GetDesc();
+    if(final_desc.Width!=static_cast<Diligent::Uint32>(after.right-after.left) ||
+       final_desc.Height!=static_cast<Diligent::Uint32>(after.bottom-after.top))return false;
+    state_->swapchain->Present(vsync?1u:0u);
+    state_->capture.Save(evidence);
+    return true;
   } catch (...) {
     // A failed GPU copy is NOT permission to present an older guest frame.
     return false;
