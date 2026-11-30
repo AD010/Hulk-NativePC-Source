@@ -41,8 +41,14 @@ function Assert-X86Dll([string]$Path) {
     } finally { $stream.Dispose() }
 }
 $build = Join-Path ([IO.Path]::GetTempPath()) ('HulkPC-ASI-' + [guid]::NewGuid().ToString('N'))
-$sourceFiles = @('CMakeLists.txt','src/HulkPC.cpp','src/HudGeometry.h','smoke/dinput8_proxy.c',
-    'smoke/dinput8.def','smoke/win32_min.h','tests/test_hud_geometry.cpp','tests/test_loader_win32.cpp','HulkPC.ini')
+$sourceFiles = @('CMakeLists.txt','HulkPC.ini') + @(
+    foreach ($relative in @('src','smoke','tests','bridge/tests','bridge/tools')) {
+        Get-ChildItem -LiteralPath (Join-Path $source $relative) -Recurse -File |
+            Where-Object { $_.Extension -in @('.h','.hpp','.c','.cpp','.def') } |
+            ForEach-Object { $_.FullName.Substring($source.Length + 1).Replace('\','/') }
+    }
+)
+$sourceFiles = @($sourceFiles | Sort-Object -Unique)
 function Get-SourceHashes {
     @($sourceFiles | ForEach-Object {
         $f = Join-Path $source $_

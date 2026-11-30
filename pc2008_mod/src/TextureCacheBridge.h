@@ -121,7 +121,13 @@ inline unsigned Install(const wchar_t* ini) {
     std::wstring path(ini);
     auto pos=path.find_last_of(L"\\/");
     if(pos==std::wstring::npos)return;
-    root=path.substr(0,pos+1)+L"HulkBridge\\textures\\";
+    root=path.substr(0,pos+1)+L"HulkBridge\\textures";
+    // No supplied cache: do not hook D3DX or hash the game's original textures.
+    // With a cache present, each candidate still has to pass the exact original
+    // DDS hash, dimensions/format/mip checks and native driver creation.
+    const DWORD attributes=GetFileAttributesW(root.c_str());
+    if(attributes==INVALID_FILE_ATTRIBUTES || !(attributes&FILE_ATTRIBUTE_DIRECTORY))return;
+    root+=L"\\";
     auto base=reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     if(!base)return;
     auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
