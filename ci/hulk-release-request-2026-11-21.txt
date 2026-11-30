@@ -1,0 +1,3 @@
+Owner-requested integration Release: provider-free EoR sync and strict game package.
+Source baseline bef2ff107ba949af7be4b99597f421316b56f675
+Mandatory cloud visual QA.
