@@ -145,6 +145,33 @@ int main() {
   // Identical attachment owners and formats, different initial depth
   // selection; do not recreate GPU storage for a normal pass transition.
   assert(gpu::SameOriginalTargetStorage(mixed_plan->format.original_graph,initial_graph));
+  // A retained depth attachment that is never consumed by this frame
+  // has no proven sample count. The original color-only pass still
+  // has a valid Vulkan graph and must not allocate a guessed depth image.
+  auto unused=frame;
+  auto retained=*unused.commands[1].captured_clear_targets;
+  retained.original_depth_guest_object=8;
+  retained.original_depth_extent=OriginalSurfaceExtent{1280,720};
+  unused.commands[1].captured_clear_targets=
+      std::make_shared<const OriginalVsMatrices>(retained);
+  unused.commands.insert(unused.commands.begin(),
+      RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,8}});
+  unused.commands.insert(unused.commands.begin()+4,
+      RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}});
+  const auto unused_plan=gpu::PlanOriginalNativeTargets(unused,1280,720);
+  assert(unused_plan && unused_plan->format.depth==gpu::NativeDepthFormat::None);
+  const auto& unused_graph=unused_plan->format.original_graph;
+  assert(unused_graph.first_depth==8 && unused_graph.HasDepth(8));
+  assert(!unused_graph.HasDepthImage(8) && unused_graph.unused_depth_bindings.contains(8));
+  assert(!unused_graph.sample_counts.contains(8));
+  assert(gpu::OriginalTargetGraphFitsBudget(unused_graph,native::PlanFrame(setup)));
+  auto illegal_depth_clear=unused;
+  illegal_depth_clear.commands[2].captured_clear->flags=0x11u;
+  illegal_depth_clear.commands[2].gpr[1]=0x11u;
+  assert(!gpu::PlanOriginalNativeTargets(illegal_depth_clear,1280,720));
+  auto alias=unused;
+  alias.commands[3].gpr[3]=8;
+  assert(!gpu::PlanOriginalNativeTargets(alias,1280,720));
   auto invalid_start=initial_graph;
   invalid_start.first_depth=UINT32_MAX;
   assert(!gpu::SameOriginalTargetStorage(initial_graph,invalid_start));

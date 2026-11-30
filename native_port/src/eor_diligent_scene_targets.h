@@ -62,14 +62,21 @@ struct OriginalNativeTargetGraph {
   std::map<uint32_t,NativeColorFormat> color_formats;
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
+  // A retained depth binding can be observed only in color-only clears
+  // and resolves. Keep its real guest identity without allocating an
+  // image whose sample count was never proved. No Draw may use it.
+  std::set<uint32_t> unused_depth_bindings;
   uint32_t first_color=0,first_depth=0,final_color=0,front_buffer=0;
   bool operator==(const OriginalNativeTargetGraph&) const=default;
   bool active() const noexcept {return !colors.empty();}
   bool HasColor(uint32_t id) const noexcept {
     return std::binary_search(colors.begin(),colors.end(),id);
   }
+  bool HasDepthImage(uint32_t id) const noexcept {
+    return id && std::binary_search(depths.begin(),depths.end(),id);
+  }
   bool HasDepth(uint32_t id) const noexcept {
-    return !id || std::binary_search(depths.begin(),depths.end(),id);
+    return !id || HasDepthImage(id) || unused_depth_bindings.contains(id);
   }
   native::Size SourceExtent(uint32_t id,native::Size fallback) const noexcept {
     const auto it=extents.find(id);
@@ -102,7 +109,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     uint64_t budget=kMaxOriginalSceneImageBytes) noexcept {
   if(!graph.active() || !graph.HasColor(graph.final_color) ||
      graph.colors.size()>kMaxOriginalColorTargets ||
-     graph.depths.size()>kMaxOriginalDepthTargets ||
+     graph.depths.size()+graph.unused_depth_bindings.size()>kMaxOriginalDepthTargets ||
      graph.resolves.size()>kMaxOriginalResolveTargets)return false;
   uint64_t remaining=budget;
   const auto charge=[&](uint32_t id,bool depth,bool single_sample) {
@@ -327,11 +334,22 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       output.format.depth=NativeDepthFormat::D24S8;
     }
   }
-  if((graph.first_depth && !depths.contains(graph.first_depth)) ||
+  // Only after all consuming passes have been examined can a retained
+  // unmatched depth attachment be classified as binding-only. Preserve
+  // its observed extent and identity but never invent a sample count.
+  std::set<uint32_t> depth_owners=depths;
+  for(const auto& observed:deferred_depth) {
+    if(!register_extent(observed.object,observed.extent))return {};
+    depth_owners.insert(observed.object);
+    if(!depths.contains(observed.object))
+      graph.unused_depth_bindings.insert(observed.object);
+  }
+  for(auto id:depth_owners)if(colors.contains(id))return {};
+  if((graph.first_depth && !depth_owners.contains(graph.first_depth)) ||
      !output.samples || colors.empty() ||
-     colors.size()>kMaxOriginalColorTargets || depths.size()>kMaxOriginalDepthTargets)return {};
+     colors.size()>kMaxOriginalColorTargets || depth_owners.size()>kMaxOriginalDepthTargets)return {};
   const auto front=source.commands.back().gpr[1];
-  if(!front || colors.contains(front) || depths.contains(front))return {};
+  if(!front || colors.contains(front) || depth_owners.contains(front))return {};
   uint32_t active_color=graph.first_color;
   std::optional<uint32_t> active_depth=graph.first_depth;
   // Do not infer a binding backwards across an explicit earlier rebind.
@@ -354,7 +372,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto& gpu=*draw.observed_vs_matrices;
       if(final_resolved || !active_color || !active_depth ||
          active_color!=gpu.original_rt0_guest_object ||
-         *active_depth!=gpu.original_depth_guest_object)return {};
+         *active_depth!=gpu.original_depth_guest_object ||
+         (*active_depth && !depths.contains(*active_depth)))return {};
       const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
       const auto control=fixed.ReadOriginalXenosRegister(0x2200u);
       const auto color_mask=fixed.ReadOriginalXenosRegister(0x2104u);
@@ -380,14 +399,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
          !OriginalSampledTargetsReady(
              draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots,
              registers.valid_pixel_fetch,gpu.original_texture_guest_objects,
-             registers.pixel_fetch,colors,depths,declared_resolves,completed_resolves,graph.extents))
+             registers.pixel_fetch,colors,depth_owners,declared_resolves,completed_resolves,graph.extents))
         return {};
       if(draw.observed_live_vertex_shader_header &&
          draw.observed_live_vertex_shader_header->vertex_sampling &&
          !OriginalSampledTargetsReady(
              draw.observed_live_vertex_shader_header->vertex_sampling->sampled_slots,
              registers.valid_vertex_fetch,gpu.original_vertex_texture_guest_objects,
-             registers.vertex_fetch,colors,depths,declared_resolves,completed_resolves,graph.extents))
+             registers.vertex_fetch,colors,depth_owners,declared_resolves,completed_resolves,graph.extents))
         return {};
       continue;
     }
@@ -396,7 +415,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         if(final_resolved || cmd.gpr[1]!=0 || !colors.contains(cmd.gpr[2]))return {};
         active_color=cmd.gpr[2];break;
       case xdk::CommandKind::SetDepthStencilSurface:
-        if(final_resolved || (cmd.gpr[1] && !depths.contains(cmd.gpr[1])))return {};
+        if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};
         active_depth=cmd.gpr[1];break;
       case xdk::CommandKind::ClearF: {
         if(final_resolved || !cmd.captured_clear || !active_color ||
@@ -410,7 +429,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         // Color-only clears are valid between independent XDK rebinds.
         if(!xdk::IsValidOriginalTargetClear(*cmd.captured_clear,extent.width,extent.height) ||
            ((cmd.captured_clear->flags&0x30u) &&
-             (!active_depth || !*active_depth || !graph.extents.contains(*active_depth) ||
+             (!active_depth || !*active_depth || !depths.contains(*active_depth) || !graph.extents.contains(*active_depth) ||
               (graph.extents.at(*active_depth)!=extent || graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))))return {};
         const bool full=xdk::IsOriginalFullTargetClear(*cmd.captured_clear,extent.width,extent.height);
         const auto flags=cmd.captured_clear->flags;
@@ -432,7 +451,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         // when the pass contains no visible geometry. Such a Resolve is
         // real source content, not an invented or uninitialized texture.
         if(final_resolved || !initialized_color.contains(active_color) || !dest ||
-           colors.contains(dest) || depths.contains(dest))return {};
+           colors.contains(dest) || depth_owners.contains(dest))return {};
         const auto extent=graph.extents.at(active_color);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,extent.width,extent.height);
         if(!region)return {};
@@ -494,7 +513,7 @@ inline bool MatchesVerifiedOriginalXdkDrawTargets(
   return format.original_screen.exact_guest_to_native_targets_verified &&
          observed.original_guest_device==format.original_screen.guest_device &&
          graph.HasColor(observed.original_rt0_guest_object) &&
-         graph.HasDepth(observed.original_depth_guest_object) &&
+         (!observed.original_depth_guest_object || graph.HasDepthImage(observed.original_depth_guest_object)) &&
          bool(observed.original_depth_guest_object)==depth_bound &&
          observed.original_vertex_declaration_guest_object &&
          observed.original_vs_guest_object &&

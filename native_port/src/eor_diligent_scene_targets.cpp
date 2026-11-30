@@ -224,7 +224,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     if(graph.active()) {
       state_->active_color=graph.first_color;state_->active_depth=graph.first_depth;
       state_->color=state_->colors.at(graph.first_color);
-      if(graph.first_depth)state_->depth=state_->depths.at(graph.first_depth);
+      if(graph.HasDepthImage(graph.first_depth))state_->depth=state_->depths.at(graph.first_depth);
       else state_->depth.Release();
     }
     state_->prepared=true;
@@ -360,7 +360,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   if(graph.active()) {
     state_->active_color=graph.first_color;state_->active_depth=graph.first_depth;
     state_->color=state_->colors.at(graph.first_color);
-    if(graph.first_depth)state_->depth=state_->depths.at(graph.first_depth);
+    if(graph.HasDepthImage(graph.first_depth))state_->depth=state_->depths.at(graph.first_depth);
     else state_->depth.Release();
   }
   state_->physical=frame.world;state_->original=frame.original_guest;
@@ -375,7 +375,8 @@ bool DiligentSceneTargets::BeginScene() {
   try {
     auto* rtv=state_->color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET);
     state_->depth_bound=state_->formats.original_graph.active() ?
-        state_->active_depth!=0 : state_->formats.depth!=NativeDepthFormat::None;
+        state_->formats.original_graph.HasDepthImage(state_->active_depth) :
+        state_->formats.depth!=NativeDepthFormat::None;
     auto* dsv=state_->depth ? state_->depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
     if(!rtv || (state_->depth_bound && !dsv))return false;
     // A driver may bind the target and then throw (device loss/resize).
@@ -467,10 +468,13 @@ bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
 bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
   if(!state_ || !state_->bound || !state_->formats.original_graph.active())return false;
   if(guest==state_->active_depth)return true;
+  const auto& graph=state_->formats.original_graph;
+  if(!graph.HasDepth(guest))return false;
   const auto it=state_->depths.find(guest);
-  if(guest && it==state_->depths.end())return false;
-  if(guest)state_->depth=it->second;else state_->depth.Release();
-  state_->active_depth=guest;state_->depth_bound=guest!=0;
+  const bool physical=graph.HasDepthImage(guest);
+  if(physical && it==state_->depths.end())return false;
+  if(physical)state_->depth=it->second;else state_->depth.Release();
+  state_->active_depth=guest;state_->depth_bound=physical;
   if(!BindOriginalAttachments()) {
     AbortScene();
     return false;

@@ -28,6 +28,7 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   if(!valid(a) || !valid(b))return false;
   if(a.colors!=b.colors || a.depths!=b.depths || a.resolves!=b.resolves ||
      a.partial_msaa_sources!=b.partial_msaa_sources ||
+     a.unused_depth_bindings!=b.unused_depth_bindings ||
      a.final_color!=b.final_color)return false;
   // The first selected color/depth pair is per-frame command state,
   // not storage. Prepare binds the new pair before the first Clear/Draw;

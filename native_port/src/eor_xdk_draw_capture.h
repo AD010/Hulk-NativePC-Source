@@ -936,11 +936,21 @@ inline std::optional<uint32_t> SelectUsaInlineFontPassState(
   if(!instance || !context)return {};
   if(last_matches)
     return last_state && last_state<=512u?std::optional<uint32_t>{last_state}:std::nullopt;
-  if(!HasCurrentUsaInlineFontScope(draw))return {};
+  // A previously observed exact state index is enough to request a
+  // fresh read, not to authorize a Draw. Requiring its sampler snapshot
+  // to be complete here prevents that read from repairing missing data.
+  if(!HasCurrentUsaInlineFontMethodScope(draw))return {};
   const auto& owner=*draw.original_engine_shader_method;
+  const auto& live=*draw.observed_vs_matrices;
   if(owner.original_shader_instance_guest!=instance ||
      owner.original_pass_material_context_guest!=context ||
-     owner.original_pass_state_one_based>512u)return {};
+     !owner.original_pass_state_one_based ||
+     owner.original_pass_state_one_based>512u ||
+     !owner.original_pass_state_record_captured ||
+     (owner.original_pass_vs_xdk_guest_object &&
+      owner.original_pass_vs_xdk_guest_object!=live.original_vs_guest_object) ||
+     (owner.original_pass_ps_xdk_guest_object &&
+      owner.original_pass_ps_xdk_guest_object!=live.original_ps_guest_object))return {};
   return owner.original_pass_state_one_based;
 }
 inline bool HasUsaFontStage(const RawDraw& draw) noexcept {

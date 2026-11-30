@@ -275,6 +275,7 @@ int main() {
   auto& scope=*current_scope.original_engine_shader_method;
   scope.original_pass_material_context_guest=0x1000u;
   scope.original_pass_state_one_based=1u;
+  scope.original_pass_state_record_captured=true;
   assert(xdk::HasCurrentUsaInlineFontScope(current_scope));
   auto scope_witness=xdk::RecoverUsaInlineFontScopeWitness(current_scope,sp,read,&mem);
   assert(scope_witness && scope_witness->instance==instance &&
@@ -324,6 +325,15 @@ int main() {
   assert(xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance,0u));
   assert(!xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance+4u,font_context+4u));
   assert(xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,0u,false)==font_state);
+  auto incomplete_sampler=current_scope;
+  incomplete_sampler.original_engine_shader_method->original_pass_sampler_slots_verified=false;
+  assert(!xdk::HasCurrentUsaInlineFontScope(incomplete_sampler));
+  assert(xdk::SelectUsaInlineFontPassState(incomplete_sampler,font_instance,font_context,0u,false)==font_state);
+  incomplete_sampler.original_engine_shader_method->original_pass_state_record_captured=false;
+  assert(!xdk::SelectUsaInlineFontPassState(incomplete_sampler,font_instance,font_context,0u,false));
+  incomplete_sampler.original_engine_shader_method->original_pass_state_record_captured=true;
+  incomplete_sampler.original_engine_shader_method->original_pass_ps_xdk_guest_object^=4u;
+  assert(!xdk::SelectUsaInlineFontPassState(incomplete_sampler,font_instance,font_context,0u,false));
   assert(xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,2u,true)==2u);
   assert(!xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,0u,true));
   assert(!xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,513u,true));
