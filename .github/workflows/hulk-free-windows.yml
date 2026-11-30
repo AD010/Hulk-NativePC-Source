@@ -5,10 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths:
-      - 'ci/hulk-cloud-diagnostic-request.txt'
   workflow_dispatch:
     inputs:
       target:
@@ -30,82 +26,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-saved-cloud-report-214' || (inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows') }}
+  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
-  inspect_saved_cloud_report:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.event_name == 'push'
-    runs-on: windows-2022
-    timeout-minutes: 5
-    steps:
-      - name: Classify existing private run 214 logs without rebuilding
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'hulk-saved-report'
-          New-Item -ItemType Directory -Force -Path $root | Out-Null
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-Cloud-Visual-39f610232861-46486912768.zip' --dir $root
-          if ($LASTEXITCODE -ne 0) { throw 'Private report retrieval failed' }
-          $zip = Join-Path $root 'Hulk-Cloud-Visual-39f610232861-46486912768.zip'
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '14CF1BFD827A06138205AB5A3744F971BA7F055E1FFCEE9C1032069CE668EDB2') { throw 'Private report digest mismatch' }
-          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $root 'report')
-          # Only predetermined labels and counts leave the runner.
-          $patterns = [ordered]@{
-            host_initialized='independent Vulkan host initialized|exclusive Vulkan host initialized'
-            host_startup_failed='exclusive renderer unavailable|startup failed:|independent Windows renderer policy rejected'
-            xdk_draw_seen='HULK/EOR-XDK-PROVENANCE'
-            font_gap='HULK/EOR-FONT-GAP'
-            font_payload='device inline allocation pointer|device inline dword count|inline payload read or snapshot budget'
-            font_owner='font shader owner absent|font shader owner mismatch|font instance declaration ownership'
-            font_layout='font packed vertex declaration|wrapper vertex count or layout|stack glyph count'
-            font_provenance='original BL, stack or wrapper entry provenance|host-local wrapper font stage provenance'
-            frame_rejected='not presented:'
-            frame_claim='source frame not independently claimable'
-            frame_draw='incomplete XDK Draw snapshot'
-            frame_timeline='incomplete original XDK command timeline|backend cannot replay complete original timeline'
-            frame_target='original target contract incomplete|existing target owner rejected source frame'
-            frame_bank='verified shader bank or metadata unavailable'
-            frame_empty='no original XDK Draw calls'
-            frame_gpu='native GPU submission failed|GPU replay exception'
-            frame_present='submitted first original frame to swapchain Present'
-            audio='HULK/XAUDIO2|HULK/FMOD'
-            errors='\\[error\\]|\\[critical\\]|\\[fatal\\]'
-          }
-          foreach ($id in @('source-aspect','native-16x10')) {
-            $dir = Join-Path (Join-Path $root 'report') $id
-            $files = @(Get-ChildItem -LiteralPath $dir -File -Recurse | Where-Object { $_.Extension -in @('.log','.txt') })
-            Write-Host ("[HULK/SAVED-QA] case={0} log_files={1}" -f $id,$files.Count)
-            foreach ($key in $patterns.Keys) {
-              $count = 0
-              foreach ($file in $files) {
-                $count += @(Select-String -LiteralPath $file.FullName -Pattern $patterns[$key]).Count
-              }
-              Write-Host ("[HULK/SAVED-QA] {0} {1}={2}" -f $id,$key,$count)
-            }
-            Add-Type -AssemblyName System.Drawing
-            $images=@(Get-ChildItem -LiteralPath $dir -Filter 'frame-*.png' -File)
-            $black=0; $uniform=0; $varying=0
-            foreach($img in $images) {
-              $bitmap=[Drawing.Bitmap]::new($img.FullName)
-              try {
-                $lo=255; $hi=0
-                for($y=1;$y -le 15;$y++) {
-                  for($x=1;$x -le 15;$x++) {
-                    $pixel=$bitmap.GetPixel([int][Math]::Floor($x*$bitmap.Width/16),[int][Math]::Floor($y*$bitmap.Height/16))
-                    $lo=[Math]::Min($lo,[Math]::Min($pixel.R,[Math]::Min($pixel.G,$pixel.B)))
-                    $hi=[Math]::Max($hi,[Math]::Max($pixel.R,[Math]::Max($pixel.G,$pixel.B)))
-                  }
-                }
-                if($hi -le 4){$black++} elseif($hi-$lo -le 4){$uniform++} else {$varying++}
-              } finally {$bitmap.Dispose()}
-            }
-            Write-Host ("[HULK/SAVED-QA] {0} desktop_images={1} black={2} uniform_nonblack={3} varying={4}" -f $id,$images.Count,$black,$uniform,$varying)
-          }
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1203,7 +1129,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
