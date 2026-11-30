@@ -836,6 +836,11 @@ struct VerticesXdkCall {
   uint32_t primitive=0, start_vertex=0, vertex_count=0;
 };
 std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call);
+// Recover the actual source instance from a verified Font wrapper/stack.
+// Material and stage provenance must still be established by the caller.
+std::optional<uint32_t> ReadUsaInlineFontOwner(
+    const RawDraw& call,uint32_t wrapper,uint32_t sp,uint32_t wrapper_entry_lr,
+    ReadGuestBytes read,void* state);
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t wrapper_sp,
     ReadGuestBytes reader,void* state,OriginalGuestBufferSnapshots& buffers,

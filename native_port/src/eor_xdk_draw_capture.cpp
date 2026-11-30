@@ -276,6 +276,42 @@ std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call
   return VerticesXdkCall{call.function,call.lr,call.gpr[0],call.gpr[1],
                          call.gpr[2],call.gpr[3]};
 }
+std::optional<uint32_t> ReadUsaInlineFontOwner(
+    const RawDraw& call,uint32_t wrapper,uint32_t sp,uint32_t wrapper_entry_lr,
+    ReadGuestBytes read,void* state) {
+  if(!read || !wrapper || call.kind!=Kind::EndVertices ||
+     call.function!=0x8288D8F8u || call.lr!=0x82676344u ||
+     !call.observed_vs_matrices || !call.gpr[0])return {};
+  const auto& live=*call.observed_vs_matrices;
+  if(live.original_guest_device!=call.gpr[0] ||
+     !live.original_vertex_declaration_guest_object)return {};
+  const auto word=[&](uint32_t object,uint32_t offset)->std::optional<uint32_t>{
+    std::array<std::byte,4> bytes{};
+    if(!object || uint64_t(object)+offset+4u>(uint64_t{1}<<32) ||
+       !read(state,object+offset,bytes.data(),bytes.size()))return {};
+    return SourceWord(bytes.data());
+  };
+  const auto ref=word(wrapper,12u),count=word(wrapper,32u);
+  const auto dwords=word(call.gpr[0],13456u),payload=word(call.gpr[0],13448u);
+  if(!ref || *ref<=200u || !count || !*count || *count>65535u ||
+     *count%4u || !dwords || *dwords!=*count*6u || !payload || !*payload ||
+     word(wrapper,0u)!=call.gpr[0] || word(wrapper,28u)!=13u ||
+     word(wrapper,36u)!=24u ||
+     word(*ref,0u)!=live.original_vertex_declaration_guest_object)return {};
+  const uint32_t instance=*ref-200u;
+  if(word(instance,0u)!=0x8206ED6Cu ||
+     !ProvenUsaEorShaderMethodVtablePair(0x8266A0C0u,0x8206ED6Cu))return {};
+  const auto decl=ReadUsaVertexDeclaration(live.original_vertex_declaration_guest_object,read,state);
+  if(!decl || !decl->font_main_elements)return {};
+  const bool stack_header=sp && sp<=UINT32_MAX-96u &&
+      word(sp,0u)==sp+96u && word(sp,88u)==0x8266A0B8u;
+  const auto stack_count=stack_header?word(sp,176u):std::nullopt;
+  if(stack_count && *stack_count!=*count/4u)return {};
+  // An actual nested wrapper hook OR materialized matching caller stack
+  // independently proves that this is the EFont source call.
+  if(wrapper_entry_lr!=0x8266A0B8u && (!stack_count || *stack_count!=*count/4u))return {};
+  return instance;
+}
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,ReadGuestBytes read,
     void* state,OriginalGuestBufferSnapshots& buffers,const char** failure,

@@ -2384,36 +2384,21 @@ static void ObserveBoundShaderIdentity(RawDraw& draw,uint32_t vertex,
 namespace {
 struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0;};
 thread_local OriginalFontEndEntry g_font_end_entry;
-bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint8_t* base) noexcept {
+bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint8_t* base) {
   if(draw.original_engine_shader_method || !draw.observed_vs_matrices ||
-     draw.kind!=Kind::EndVertices || draw.function!=0x8288D8F8u ||
-     draw.lr!=0x82676344u)return false;
+     g_last_source_pass.base!=base)return false;
   const auto& entry=g_font_end_entry;
   const auto& live=*draw.observed_vs_matrices;
-  if(entry.base!=base || entry.lr!=0x8266A0B8u || !entry.owner ||
-     g_last_source_pass.base!=base || live.original_guest_device!=draw.gpr[0])return false;
-  const auto word=[&](uint32_t object,uint32_t offset)->std::optional<uint32_t>{
-    std::array<std::byte,4> bytes{};
-    if(!object || uint64_t(object)+offset+4u>(uint64_t{1}<<32) ||
-       !ReadGuest(base,object+offset,bytes.data(),bytes.size()))return {};
-    uint32_t value=0;
-    for(auto b:bytes)value=(value<<8)|std::to_integer<uint8_t>(b);
-    return value;
-  };
-  const auto decl_ref=word(entry.owner,12u);
-  const auto count=word(entry.owner,32u);
-  const auto dwords=word(draw.gpr[0],13456u);
-  if(!decl_ref || *decl_ref<=200u || !count || !*count || *count>65535u ||
-     *count%4u || !dwords || *dwords!=*count*6u ||
-     word(entry.owner,0u)!=draw.gpr[0] || word(entry.owner,28u)!=13u ||
-     word(entry.owner,36u)!=24u || !live.original_vertex_declaration_guest_object ||
-     word(*decl_ref,0u)!=live.original_vertex_declaration_guest_object)return false;
-  const uint32_t instance=*decl_ref-200u;
-  if(word(instance,0u)!=0x8206ED6Cu ||
-     !ProvenUsaEorShaderMethodVtablePair(0x8266A0C0u,0x8206ED6Cu))return false;
+  std::optional<uint32_t> instance;
+  if(entry.base==base && entry.lr==0x8266A0B8u && entry.owner)
+    instance=ReadUsaInlineFontOwner(draw,entry.owner,
+        entry.stack>=96u && sp==entry.stack-96u?sp:0u,entry.lr,ReadGuest,base);
+  else
+    instance=ReadUsaInlineFontOwner(draw,r31,sp,0u,ReadGuest,base);
+  if(!instance)return false;
   OriginalEorShaderMethodAtDraw owner{};
   owner.original_shader_method_guest=0x8266A0C0u;
-  owner.original_shader_instance_guest=instance;
+  owner.original_shader_instance_guest=*instance;
   owner.original_shader_vtable_guest=0x8206ED6Cu;
   owner.original_shader_method_vtable_verified=true;
   owner.nesting_depth=1; // exact observed wrapper call, not an inferred virtual stack
@@ -2495,7 +2480,8 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       draw.observed_vs_matrices=CaptureUsaVsMatrices(
           ctx.r3.u32,ReadGuest,guest_base);
     if(draw.observed_vs_matrices) {
-      (void)RecoverOriginalFontWrapperScope(draw,guest_base);
+      try {(void)RecoverOriginalFontWrapperScope(draw,ctx.r31.u32,ctx.r1.u32,guest_base);}
+      catch(const std::bad_alloc&) { /* Keep real Draw and reject unproved owner. */ }
       if(draw.original_engine_shader_method) {
         auto& owner=*draw.original_engine_shader_method;
         const auto& actual=*draw.observed_vs_matrices;

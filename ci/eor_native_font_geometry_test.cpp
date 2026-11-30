@@ -211,6 +211,22 @@ int main() {
     if(uint64_t(addr)+n>data.size())return false;
     std::memcpy(dest,data.data()+addr,n);return true;
   };
+  // Test actual recovery from live wrapper, declaration, device allocation
+  // and independently observed outer call; no TLS or fabricated shader.
+  write(instance,0x8206ED6Cu);
+  assert(xdk::ReadUsaInlineFontOwner(in,wrapper,sp,0u,read,&mem)==instance);
+  assert(xdk::ReadUsaInlineFontOwner(in,wrapper,0,0x8266A0B8u,read,&mem)==instance);
+  assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,0,0u,read,&mem));
+  assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,0,0x8266A0BCu,read,&mem));
+  write(sp+176,3);
+  assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,sp,0x8266A0B8u,read,&mem));
+  write(sp+176,2);
+  write(instance,0);
+  assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,sp,0u,read,&mem));
+  write(instance,0x8206ED6Cu);
+  write(wrapper+32,12);
+  assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,sp,0u,read,&mem));
+  write(wrapper+32,8);
   assert(!xdk::CaptureUsaFontFetch(dev,read,&mem));
   write(dev+1152,2);write(dev+1156,0x32100006);write(dev+1164,0x00550c14);
   const auto fetch=xdk::CaptureUsaFontFetch(dev,read,&mem);
