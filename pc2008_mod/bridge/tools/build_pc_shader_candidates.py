@@ -55,9 +55,12 @@ def main():
     for n in ('pc-archive','bank','out'):p.add_argument('--'+n,type=Path,required=True)
     for n in ('xenosrecomp','common','fxc'):p.add_argument('--'+n,type=Path)
     p.add_argument('--extract-only',action='store_true')
+    p.add_argument('--hlsl-only',action='store_true',help='export adapted candidates without FXC; not runtime-approved')
     a=p.parse_args();out=a.out.resolve();repo=Path(__file__).resolve().parents[3]
     if out==repo or repo in out.parents:p.error('private output outside repository')
-    if not a.extract_only and not all((a.xenosrecomp,a.common,a.fxc)):p.error('all compiler paths required')
+    if a.extract_only and a.hlsl_only:p.error('choose one extraction mode')
+    if not a.extract_only and not all((a.xenosrecomp,a.common)):p.error('translator and common header required')
+    if not (a.extract_only or a.hlsl_only) and not a.fxc:p.error('FXC required for binary candidates')
     rows=list(extract(a.pc_archive.read_bytes(),a.bank));out.mkdir(parents=True,exist_ok=True)
     report=[]
     for name,p,x,pc,xb in rows:
@@ -79,6 +82,9 @@ def main():
                     item['hlsl']='adapted_candidate'
                 except ValueError as exc:
                     item['hlsl']='rejected';item['hlsl_reason']=str(exc)[:240]
+                if a.hlsl_only:
+                    item['status']='attempted'
+                    continue
                 for sm3 in (False,True):
                     profile='sm3' if sm3 else 'original'
                     try:
@@ -93,6 +99,7 @@ def main():
             item['status']='translation_failed';item['reason']=type(exc).__name__
     (out/'candidate_report.json').write_text(json.dumps({'pairs':report,'runtime_verified':False,'installed':0},indent=2)+'\n',encoding='utf-8')
     print('Verified',len(rows),'private source pairs; no automatic installation')
+    if a.hlsl_only:return 0 if all(i.get('hlsl')=='adapted_candidate' for i in report) else 1
     return 0 if a.extract_only or all(any(i.get(k,{}).get('status')=='compiled' for k in ('original','sm3')) for i in report) else 1
 
 if __name__=='__main__':raise SystemExit(main())
