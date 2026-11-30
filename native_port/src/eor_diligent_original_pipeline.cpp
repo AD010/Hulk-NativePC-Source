@@ -99,7 +99,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   // is independently required before the pass can be declared verified.
   if(source_proven_attachments.DSVFormat!=TEX_FORMAT_UNKNOWN &&
      (source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT ||
-      ((*original_depth_rt>>16u)&1u)!=0u))
+      ((*depth&3u) && ((*original_depth_rt>>16u)&1u)!=0u)))
     return {};
   // Only directly equivalent Xenos states are emitted as a native Vulkan
   // PSO. Alpha test/coverage require faithful source pixel-shader lowering,

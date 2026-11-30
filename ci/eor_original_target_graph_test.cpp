@@ -108,6 +108,8 @@ int main() {
   state.original_depth_guest_object=8;
   state.original_depth_extent=OriginalSurfaceExtent{1280,720};
   mixed.commands[4].captured_clear_targets=std::make_shared<const OriginalVsMatrices>(state);
+  // This is a real depth consumer, not just a retained matching binding.
+  mixed.commands[4].captured_clear->flags=mixed.commands[4].gpr[1]=0x11u;
   mixed.calls[0].observed_vs_matrices=state;
   mixed.commands.insert(mixed.commands.begin()+2,
       RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,8}});
@@ -239,6 +241,25 @@ int main() {
   const auto& sample_graph=sample_plan->format.original_graph;
   assert(sample_graph.Samples(2,0)==1 && sample_graph.Samples(4,0)==4 &&
          sample_graph.Samples(8,0)==4);
+  // Same-sized retained depth from a later 4x pass is not a 1x attachment.
+  // The original early color-only Draw must not assign it the wrong samples.
+  auto sample_draw=sample_transition;
+  auto early_sample_draw=sample_draw.calls.front();
+  early_sample_draw.observed_vs_matrices=early;
+  auto early_sample_constants=std::make_shared<OriginalShaderRegisters>();
+  auto early_sample_fixed=Fixed(1280);
+  early_sample_fixed.original_register_values[2]|=1u<<16; // inactive depth encoding
+  early_sample_constants->fixed_graphics_state=early_sample_fixed;
+  early_sample_draw.observed_shader_constants=early_sample_constants;
+  sample_draw.calls.insert(sample_draw.calls.begin(),early_sample_draw);
+  for(auto& cmd:sample_draw.commands)if(cmd.draw_ordinal!=UINT32_MAX)++cmd.draw_ordinal;
+  sample_draw.commands.insert(sample_draw.commands.begin()+3,
+      RawCommand{CommandKind::DrawIndexedVertices,early_sample_draw.function,
+                 early_sample_draw.lr,early_sample_draw.gpr,0});
+  const auto sample_draw_plan=gpu::PlanOriginalNativeTargets(sample_draw,1280,720);
+  assert(sample_draw_plan);
+  assert(!gpu::OriginalDrawDepthAttachment(sample_draw_plan->format.original_graph,early));
+  assert(sample_draw_plan->format.original_graph.Samples(8,0)==4);
   // A real combined clear in the first pass would instead consume
   // the depth at 1x and must reject the inconsistent subsequent 4x Draw.
   sample_transition.commands[2].captured_clear->flags=0x11u;

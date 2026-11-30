@@ -326,13 +326,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
       const auto control=fixed.ReadOriginalXenosRegister(0x2200u);
       if(!control)return {};
-      // A differently sized retained depth surface is not accessed by a
-      // draw with both depth and stencil tests disabled. Do not derive
-      // its storage from the color pass's RB state.
-      const bool compatible_extent=live.original_depth_extent && live.original_color_extent &&
-          *live.original_depth_extent==*live.original_color_extent;
+      // A retained depth binding is not accessed by a draw with both
+      // depth and stencil tests disabled. Matching extents do NOT prove
+      // matching samples or a valid depth encoding. Only a genuine
+      // consuming Draw or Clear can establish physical depth storage.
       const bool consumes_depth=(*control&3u)!=0u;
-      if(!register_targets(live,fixed,true,consumes_depth || compatible_extent))return {};
+      if(!register_targets(live,fixed,true,consumes_depth))return {};
     } else if(cmd.kind==xdk::CommandKind::ClearF &&
               (cmd.captured_clear_targets || cmd.captured_clear_fixed)) {
       if(!cmd.captured_clear_targets || !cmd.captured_clear_fixed ||
