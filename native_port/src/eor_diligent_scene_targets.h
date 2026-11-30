@@ -157,7 +157,8 @@ struct OriginalSourceTargetFormat {
 inline std::optional<OriginalSourceTargetFormat>
 ResolveOriginalXdkSurfaceFormats(
     const xdk::OriginalVsMatrices& guest,
-    const xdk::OriginalXdkFixedGraphicsState& registers) noexcept {
+    const xdk::OriginalXdkFixedGraphicsState& registers,
+    bool depth_consumed=true) noexcept {
   if(!guest.original_guest_device || !guest.original_rt0_guest_object ||
      registers.original_guest_device!=guest.original_guest_device)
     return std::nullopt;
@@ -176,7 +177,7 @@ ResolveOriginalXdkSurfaceFormats(
   if(color_code==0u)result.format.color=NativeColorFormat::Rgba8;
   else if(color_code==7u)result.format.color=NativeColorFormat::Rgba16Float;
   else return std::nullopt;
-  if(guest.original_depth_guest_object) {
+  if(guest.original_depth_guest_object && depth_consumed) {
     // Xenos depth format 1 is 20e4 float-depth+8 stencil, not
     // interchangeable with a host 32f depth format or UNORM24.
     if(depth_code!=0u)return std::nullopt;
@@ -185,7 +186,10 @@ ResolveOriginalXdkSurfaceFormats(
     result.format.depth=NativeDepthFormat::None;
   }
   result.format.original_color_format_verified=true;
-  result.format.original_depth_format_verified=true;
+  // A color-only pass has not authenticated the retained depth format.
+  // The graph will authenticate it separately if a later command uses it.
+  result.format.original_depth_format_verified=
+      depth_consumed || !guest.original_depth_guest_object;
   result.format.original_screen.guest_device=guest.original_guest_device;
   result.format.original_screen.guest_rt0=guest.original_rt0_guest_object;
   result.format.original_screen.guest_depth=guest.original_depth_guest_object;
@@ -239,8 +243,6 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   struct DeferredDepth {
     uint32_t object;
     xdk::OriginalSurfaceExtent extent;
-    uint32_t color_samples;
-    bool matching_extent;
   };
   std::vector<DeferredDepth> deferred_depth;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
@@ -258,7 +260,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   };
   const auto register_targets=[&](const xdk::OriginalVsMatrices& state,
       const xdk::OriginalXdkFixedGraphicsState& fixed,bool draw,bool depth_consumed) {
-    const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed);
+    const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed);
     const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
     const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
     if(!format || !surface || (draw && (!mask || (*mask&~15u))) ||
@@ -283,18 +285,17 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        !register_color(state.original_rt0_guest_object,format->format.color))return false;
     colors.insert(state.original_rt0_guest_object);
     if(state.original_depth_guest_object) {
-      if(format->format.depth!=NativeDepthFormat::D24S8 ||
-         !state.original_depth_extent)return false;
+      if(!state.original_depth_extent)return false;
       // A color-only clear does not consume the retained depth attachment.
-      // Even equal extents do not prove equal MSAA. Defer until all actual
-      // depth-consuming passes have established the attachment's samples.
+      // Neither its format nor its sample count can be inferred from RB
+      // state for the color image. Keep identity/extent only until use.
       if(!depth_consumed) {
         deferred_depth.push_back({state.original_depth_guest_object,
-            *state.original_depth_extent,format->samples,
-            *state.original_depth_extent==extent});
+            *state.original_depth_extent});
         return true;
       }
-      if(*state.original_depth_extent!=extent)return false;
+      if(format->format.depth!=NativeDepthFormat::D24S8 ||
+         *state.original_depth_extent!=extent)return false;
       if(!register_extent(state.original_depth_guest_object,*state.original_depth_extent) ||
          !register_samples(state.original_depth_guest_object,format->samples))return false;
       depths.insert(state.original_depth_guest_object);
@@ -320,23 +321,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
                            (cmd.captured_clear->flags&0x30u)!=0))return {};
     }
   }
-  // Prefer the actual depth-consuming Draw/Clear contract over any
-  // temporarily retained binding. Preserve the existing same-extent
-  // handling for a depth object that is never consumed in this frame.
-  const auto consumed_depths=depths;
-  for(const auto& observed:deferred_depth) {
-    if(consumed_depths.contains(observed.object)) {
-      if(!register_extent(observed.object,observed.extent))return {};
-    } else if(observed.matching_extent) {
-      if(!register_extent(observed.object,observed.extent) ||
-         !register_samples(observed.object,observed.color_samples))return {};
-      depths.insert(observed.object);
-      output.format.depth=NativeDepthFormat::D24S8;
-    }
-  }
-  // Only after all consuming passes have been examined can a retained
-  // unmatched depth attachment be classified as binding-only. Preserve
-  // its observed extent and identity but never invent a sample count.
+  // Only actual Draw/Clear depth consumers establish physical storage.
+  // Equal extents alone do not establish format or sample count, either.
+  // Retained unconsumed depth identities must not force Vulkan allocation
+  // or reject an otherwise complete original color pass.
   std::set<uint32_t> depth_owners=depths;
   for(const auto& observed:deferred_depth) {
     if(!register_extent(observed.object,observed.extent))return {};

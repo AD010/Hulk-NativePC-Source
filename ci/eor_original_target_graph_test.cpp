@@ -165,6 +165,25 @@ int main() {
   assert(!unused_graph.HasDepthImage(8) && unused_graph.unused_depth_bindings.contains(8));
   assert(!unused_graph.sample_counts.contains(8));
   assert(gpu::OriginalTargetGraphFitsBudget(unused_graph,native::PlanFrame(setup)));
+  // A retained depth surface can have the same extent but an unsupported
+  // depth encoding. A color-only operation never reads or writes it.
+  auto same_extent=unused;
+  auto same_state=*same_extent.commands[2].captured_clear_targets;
+  same_state.original_depth_extent=OriginalSurfaceExtent{320,180};
+  same_extent.commands[2].captured_clear_targets=
+      std::make_shared<const OriginalVsMatrices>(same_state);
+  auto unused_fixed=Fixed(320);
+  unused_fixed.original_register_values[2]|=1u<<16; // 20e4 depth encoding
+  same_extent.commands[2].captured_clear_fixed=
+      std::make_shared<const OriginalXdkFixedGraphicsState>(unused_fixed);
+  const auto same_plan=gpu::PlanOriginalNativeTargets(same_extent,1280,720);
+  assert(same_plan && same_plan->format.depth==gpu::NativeDepthFormat::None);
+  assert(same_plan->format.original_graph.unused_depth_bindings.contains(8));
+  assert(!same_plan->format.original_graph.sample_counts.contains(8));
+  // A real depth operation still needs the supported depth encoding.
+  same_extent.commands[2].captured_clear->flags=0x11u;
+  same_extent.commands[2].gpr[1]=0x11u;
+  assert(!gpu::PlanOriginalNativeTargets(same_extent,1280,720));
   auto illegal_depth_clear=unused;
   illegal_depth_clear.commands[2].captured_clear->flags=0x11u;
   illegal_depth_clear.commands[2].gpr[1]=0x11u;
