@@ -1,0 +1,5 @@
+# Xbox BC texture conversion for original PC (experimental)
+
+Run `python pc2008_mod/bridge/tools/xbox_texture_to_dds.py --index XBOX/INDEX.IND --region usa --textures XBOX/TEXTURES.ARC --texstreams XBOX/TEXSTREA.ARC --hash 0xRESOURCE --output local.dds` using local licensed archives. Select older only for the explicitly pinned older index. The tool reads original compressed blocks, reorders tiles, preserves high-resolution streamed mips and writes legacy DDS (DXT1 or DXT5) for D3D9. It checks source index SHA, ARC directory extent, resource identity, descriptor, stream sizes and mip layout; it does not overwrite output. This is an offline conversion primitive, not a PC ARC format converter or live replacement. No cube, RGBA, Havok or shader conversion. No game bytes are committed. Use exact material identity before a replacement is enabled. Native_port remains unchanged.
+
+Tests: `python -m unittest discover -s pc2008_mod/bridge/tests -p test_xbox_texture_to_dds.py`. Synthetic inputs only; actual game archives and Windows GPU not tested in this change.
