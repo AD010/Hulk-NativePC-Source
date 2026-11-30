@@ -37,3 +37,18 @@ geometry/zone streaming or fog fix; see native_port/docs/HULK_CITY_LOD_FOG_2026-
 for independent Xbox source findings. The PC equivalents of HiResDataset and
 ZoneLowLod must be verified separately. Do not increase camera far plane or
 remove fog alone as a replacement for high-detail geometry.
+
+## Restore original Xbox artwork without upscaling
+
+The cache generator now optionally includes same-dimension DXT1/DXT5 resources
+with distinct original BC mip contents and identical resource names/hashes.
+Use `--include-same-resolution` and set `EnableXboxSameResolutionTextures=1`
+in the existing ASI configuration. Default remains disabled for this new
+class of replacements; higher-resolution behavior is unchanged. The engine
+continues to reject format/shape changes, fewer mip levels, deliberate
+resizing, ambiguous ownership and metadata-only differences. The builder
+records `replacement_kind` for comparison. This permits original artwork
+changes that were previously discarded solely due to equal resolution.
+It does not add missing objects or shader passes. Regression cases added;
+not executed in this session because both compute containers are returning
+ClientError. No real cache generated, Win32 compilation or visual test.

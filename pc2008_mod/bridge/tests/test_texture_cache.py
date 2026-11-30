@@ -20,6 +20,22 @@ class CacheTest(unittest.TestCase):
                 with self.assertRaises(ValueError): c.match(raw,key,b'')
         with self.assertRaises(ValueError): c.pc_dds(raw[:-1],key)
         with self.assertRaises(ValueError): c.pc_dds(raw,key+1)
+    def test_same_resolution_original_art(self):
+        name=b'test';key=x.resource_hash(name)
+        old=x.make_dds(8,8,18,[b'\x01'*32,b'\x02'*8])
+        new=x.make_dds(8,8,18,[b'\x03'*32,b'\x02'*8])
+        raw=b'TXFL'+name+b'\0'+b'\0'*40+old
+        with patch.object(x,'decode',return_value=(name,new)):
+            with self.assertRaises(ValueError):c.match(raw,key,b'')
+            digest,data,meta=c.match(raw,key,b'',include_same_resolution=True)
+            self.assertEqual((digest,data),(c.sha(old),new))
+            self.assertEqual(meta['replacement_kind'],'original_art')
+        header_only=bytearray(old);header_only[32]=1
+        for replacement in (bytes(header_only),x.make_dds(8,8,18,[b'\x03'*32]),
+                            x.make_dds(8,8,20,[b'\x03'*64,b'\x02'*16])):
+            with patch.object(x,'decode',return_value=(name,replacement)):
+                with self.assertRaises(ValueError):
+                    c.match(raw,key,b'',include_same_resolution=True)
     def test_dds_cube_rejected(self):
         raw=bytearray(x.make_dds(4,4,18,[b'\0'*8]))
         struct.pack_into('<I',raw,112,0x200)

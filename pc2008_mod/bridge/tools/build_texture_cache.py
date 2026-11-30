@@ -50,16 +50,22 @@ def pc_dds(raw,key):
     dds_info(data)
     return name,data
 
-def match(pc,key,xb,stream=None,stream_key=None):
+def match(pc,key,xb,stream=None,stream_key=None,*,include_same_resolution=False):
     name,old=pc_dds(pc,key)
     xn,new=x.decode(xb,key,stream,stream_key)
     x.require(name.upper()==xn.upper(),'texture names differ')
     w,h,m,fmt=dds_info(old); W,H,M,F=dds_info(new)
-    x.require(fmt==F and W*h==H*w and W>=w and H>=h and M>=m and (W>w or H>h),
-              'not a compatible higher-resolution BC texture')
-    return sha(old),new,{'name':name.decode('ascii'),'pc':[w,h,m],'xbox':[W,H,M]}
+    x.require(fmt==F and W*h==H*w and W>=w and H>=h and M>=m,
+              'incompatible BC texture shape or format')
+    same=W==w and H==h
+    if same:
+        x.require(include_same_resolution,'same-resolution Xbox texture disabled')
+        # Different container/header bytes alone are not different artwork.
+        x.require(old[128:]!=new[128:],'identical BC mip payload')
+    return sha(old),new,{'name':name.decode('ascii'),'pc':[w,h,m],'xbox':[W,H,M],
+                         'replacement_kind':'original_art' if same else 'higher_resolution'}
 
-def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out):
+def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_resolution=False):
     pc=pc_textures(pc_index); xbox=x.read_index(xb_index,region)
     textures=xbox['Textures']; stream_entries=xbox.get('TexStreams',{})
     out.mkdir(parents=True,exist_ok=False)
@@ -85,7 +91,8 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out):
             if sk in stream_entries:
                 x.require(streams is not None,'TexStreams required')
                 st=x.read_record(streams,stream_entries,sk)
-            digest,data,meta=match(p,key,b,st,sk if st is not None else None)
+            digest,data,meta=match(p,key,b,st,sk if st is not None else None,
+                                   include_same_resolution=include_same_resolution)
             new_sha=sha(data)
             if digest in conflicts:
                 raise ValueError('ambiguous identical PC DDS')
@@ -97,6 +104,7 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out):
             skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
     records=[r for r in records if r['pc_dds_sha256'] not in conflicts]
     report={'region':region,'pc_count':len(pc),'xbox_count':len(textures),'shared':len(pc.keys() & textures.keys()),
+            'include_same_resolution':include_same_resolution,
             'replacements':records,'skipped':skipped,'conflicting_pc_dds':sorted(conflicts)}
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     return report
@@ -107,8 +115,10 @@ def main():
         p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--streams',type=Path)
     p.add_argument('--region',choices=x.INDEX_HASHES,required=True)
+    p.add_argument('--include-same-resolution',action='store_true',help='also include distinct original Xbox BC mip content at equal dimensions')
     a=p.parse_args()
-    r=build(a.pc_index,a.pc_arc,a.xb_index,a.xb_arc,a.streams,a.region,a.out)
-    print(len(r['replacements']),'matched higher-resolution textures; see report.json')
+    r=build(a.pc_index,a.pc_arc,a.xb_index,a.xb_arc,a.streams,a.region,a.out,
+            include_same_resolution=a.include_same_resolution)
+    print(len(r['replacements']),'matched original Xbox texture replacements; see report.json')
 
 if __name__=='__main__': main()

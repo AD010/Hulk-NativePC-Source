@@ -25,9 +25,9 @@ inline bool Parse(const void* data,size_t size,Info& out) {
   if(expected!=size)return false;
   out=d;return true;
 }
-inline bool Upgrade(const Info& a,const Info& b) {
+inline bool Upgrade(const Info& a,const Info& b,bool includeSameResolution=false) {
   return a.format==b.format && b.width>=a.width && b.height>=a.height &&
-    (b.width>a.width || b.height>a.height) && b.levels>=a.levels &&
+    (includeSameResolution || b.width>a.width || b.height>a.height) && b.levels>=a.levels &&
     uint64_t(b.width)*a.height==uint64_t(b.height)*a.width;
 }
 }

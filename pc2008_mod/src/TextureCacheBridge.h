@@ -18,6 +18,7 @@ inline Ex originalEx=nullptr;
 inline std::wstring root;
 inline std::once_flag installOnce;
 inline unsigned installed=0;
+inline bool includeSameResolution=false;
 inline volatile LONG firstReplacement=0;
 
 inline bool Digest(const void* data,UINT size,wchar_t (&hex)[65]) {
@@ -54,7 +55,13 @@ inline bool Load(const void* data,UINT size,std::vector<uint8_t>& replacement,dd
        got==replacement.size();
   }
   CloseHandle(file);
-  return ok && dds::Parse(replacement.data(),replacement.size(),target) && dds::Upgrade(original,target);
+  if(!ok || !dds::Parse(replacement.data(),replacement.size(),target) ||
+     !dds::Upgrade(original,target,includeSameResolution))return false;
+  // Same-size DDS headers can differ even when the actual BC blocks are identical.
+  if(target.width==original.width && target.height==original.height &&
+     replacement.size()==size && memcmp(static_cast<const uint8_t*>(data)+128,
+                                      replacement.data()+128,size-128)==0)return false;
+  return true;
 }
 inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& target,IDirect3DTexture9** out) {
   D3DSURFACE_DESC d{};
@@ -64,7 +71,7 @@ inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& targ
       candidate->GetLevelCount()>=target.levels) {
     *out=candidate;
     if(InterlockedExchange(&firstReplacement,1)==0)
-      OutputDebugStringA("[HulkPC] Xbox DDS cache: higher-resolution texture accepted by D3D9\n");
+      OutputDebugStringA("[HulkPC] Xbox DDS cache: compatible original texture accepted by D3D9\n");
     return true;
   }
   if(candidate)candidate->Release();
@@ -94,7 +101,7 @@ inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UI
       if(Load(bytes,len,cache,target) &&
          UpgradeRequest({w,h,levels,static_cast<uint32_t>(format)},
              {original.width,original.height,original.levels,original.format},
-             {target.width,target.height,target.levels,target.format},request)) {
+             {target.width,target.height,target.levels,target.format},request,includeSameResolution)) {
         IDirect3DTexture9* tex=nullptr;
         HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),
             request.width,request.height,request.levels,usage,
@@ -128,6 +135,7 @@ inline unsigned Install(const wchar_t* ini) {
     const DWORD attributes=GetFileAttributesW(root.c_str());
     if(attributes==INVALID_FILE_ATTRIBUTES || !(attributes&FILE_ATTRIBUTE_DIRECTORY))return;
     root+=L"\\";
+    includeSameResolution=GetPrivateProfileIntW(L"Graphics",L"EnableXboxSameResolutionTextures",0,ini)==1;
     auto base=reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     if(!base)return;
     auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);

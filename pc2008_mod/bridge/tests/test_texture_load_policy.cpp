@@ -14,6 +14,9 @@ int main(){
   assert(!UpgradeRequest({128,64,8,a.format},a,{512,128,10,a.format},out));
   assert(!UpgradeRequest({128,64,8,a.format},a,{512,256,7,a.format},out));
   assert(!UpgradeRequest({128,64,8,a.format},a,a,out));
+  assert(UpgradeRequest({128,64,8,a.format},a,a,out,true));
+  assert(out.width==128 && out.height==64 && out.levels==8);
+  assert(!UpgradeRequest({64,64,8,a.format},a,a,out,true));
   assert(!UpgradeRequest({128,64,1,a.format},{128,64,1,a.format},b,out));
   assert(!UpgradeRequest({128,64,NonPow2,a.format},a,b,out));
   assert(UpgradeRequest({128,64,1,a.format},{128,64,1,a.format},{512,256,1,a.format},out));

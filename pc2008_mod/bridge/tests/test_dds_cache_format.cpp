@@ -13,6 +13,7 @@ static std::vector<uint8_t> Dds(unsigned w,unsigned h,unsigned n,unsigned bytes)
 int main(){
   auto p=Dds(4,4,1,8),q=Dds(8,8,2,8);Info a,b;
   assert(Parse(p.data(),p.size(),a));assert(Parse(q.data(),q.size(),b));assert(Upgrade(a,b));assert(!Upgrade(b,a));
+  assert(!Upgrade(a,a));assert(Upgrade(a,a,true));assert(!Upgrade(b,a,true));
   assert(!Parse(q.data(),q.size()-1,b));q[112]=1;assert(!Parse(q.data(),q.size(),b));
   auto cube=Dds(4,4,4,8);assert(!Parse(cube.data(),cube.size(),b));
   auto wrong=Dds(8,4,1,8);assert(Parse(wrong.data(),wrong.size(),b));assert(!Upgrade(a,b));

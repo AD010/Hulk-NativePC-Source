@@ -10,10 +10,10 @@ inline bool RewriteDimension(uint32_t request,uint32_t original,uint32_t target,
   out=target;return true;
 }
 inline bool UpgradeRequest(const LoadRequest& request,const ImageShape& original,
-                           const ImageShape& target,LoadRequest& out) {
+                           const ImageShape& target,LoadRequest& out,bool includeSameResolution=false) {
   if(!original.width || !original.height || !original.levels ||
      target.width<original.width || target.height<original.height ||
-     (target.width==original.width && target.height==original.height) ||
+     (!includeSameResolution && target.width==original.width && target.height==original.height) ||
      target.levels<original.levels || target.format!=original.format ||
      uint64_t(target.width)*original.height!=uint64_t(target.height)*original.width)return false;
   LoadRequest result=request;
