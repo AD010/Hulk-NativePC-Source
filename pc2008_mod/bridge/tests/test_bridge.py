@@ -109,6 +109,21 @@ class BridgeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):bridge.build_world_package(index,data,manifest,root/'rejected')
                 self.assertFalse((root/'rejected').exists())
             finally:bridge.SHA256_PC_INDEX=previous
+    def test_texture_override_preserves_pc_envelope(self):
+        import xbox_texture_to_dds as x
+        key=bridge.crc_hash('wall')
+        old=x.make_dds(8,8,18,[b'\x01'*32,b'\x02'*8])
+        new=x.make_dds(8,8,18,[b'\x03'*32,b'\x04'*8])
+        prefix=b'TXFLwall\0'+b'\x11'*40
+        original=prefix+old
+        result=bridge.texture_override(original,key,new)
+        self.assertEqual(result,prefix+old[:128]+new[128:])
+        bridge.validate_texture_override(original,result,key)
+        bad=bytearray(result);bad[20]^=1
+        with self.assertRaises(ValueError):bridge.validate_texture_override(original,bad,key)
+        for invalid in (old,x.make_dds(16,16,18,[b'\0'*128,b'\0'*32]),
+                        x.make_dds(8,8,20,[b'\0'*64,b'\0'*16])):
+            with self.assertRaises(ValueError):bridge.texture_override(original,key,invalid)
     def test_shader_format_refuses_xenos_without_d3d9_tokens(self):
         name=b'Ribbon\0'
         key=bridge.crc_hash('Ribbon')

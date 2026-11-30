@@ -11,7 +11,7 @@ from pathlib import Path
 
 SHA256_PC_INDEX = '3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a'
 # File basename to original PC index group, allow only formats we validate.
-CATEGORIES = {'ShaderEffects': 'SHADEREF.ARC', 'Models': 'MODELS.ARC'}
+CATEGORIES = {'ShaderEffects': 'SHADEREF.ARC', 'Models': 'MODELS.ARC', 'Textures': 'TEXTURES.ARC'}
 HEADER = b'HULKBRIDGE-PC-v1\n'
 
 
@@ -109,6 +109,26 @@ def validate_effect(payload:bytes, resource_id:int):
 
 
 
+def texture_override(original:bytes, key:int, new_dds:bytes):
+    """Replace only BC blocks in the original same-shape PC TXFL envelope."""
+    from build_texture_cache import pc_dds, dds_info
+    name, old=pc_dds(original,key)
+    if dds_info(old)!=dds_info(new_dds) or len(old)!=len(new_dds):
+        raise ValueError('PC texture envelope requires identical format/dimensions/mip count')
+    if old[128:]==new_dds[128:]:
+        raise ValueError('Identical texture BC blocks')
+    offset=len(original)-len(old)
+    result=original[:offset+128]+new_dds[128:]
+    if len(result)!=len(original) or pc_dds(result,key)[0]!=name:
+        raise ValueError('Unexpected PC TXFL layout change')
+    return result
+
+def validate_texture_override(original, incoming, key):
+    from build_texture_cache import pc_dds
+    _,dds=pc_dds(incoming,key)
+    if texture_override(original,key,dds)!=incoming:
+        raise ValueError('PC TXFL prefix/header modification forbidden')
+
 def parse_arc_footer(arc:bytes, entries:dict):
     if len(arc)<8 or len(arc)>512*1024*1024:
         raise ValueError('Invalid PC EoR ARC size')
@@ -162,6 +182,8 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         raise ValueError('Must provide converted PC-target resources, NOT Xbox ARC')
     selected=info.get('category')
     if selected not in CATEGORIES:raise ValueError('No PC resource format validator for '+str(selected))
+    if selected=='Textures' and info.get('world_transaction') is not True:
+        raise ValueError('Texture ARC requires coherent world package mode')
     mapping=dict(groups)
     original=mapping[selected]
     arc=base_arc.read_bytes()
@@ -197,7 +219,12 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         if not 0<len(src)<16*1024*1024:raise ValueError('Unsafe converted PC payload length')
         if hash256(src)!=r.get('sha256'):
             raise ValueError('PC payload SHA-256 does not match supplied manifest')
-        (validate_model(src,key) if selected=='Models' else validate_effect(src,key))
+        if selected=='Models':validate_model(src,key)
+        elif selected=='ShaderEffects':validate_effect(src,key)
+        else:
+            if key not in original:raise ValueError('No original PC TXFL envelope for extra texture')
+            off,size,_=original[key]
+            validate_texture_override(arc[off:off+size],src,key)
         # No in-place mutation of original bytes; every changed ID points to
         # appended PC-compatible bytes in the virtual ARC.
         pos=len(new_arc)
@@ -208,8 +235,9 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
             names[key]=(name,b'\0'*8)
         else:
             # Replacements must preserve original source resource name.
-            nend=src.find(b'\0',6 if selected=='Models' else 0)
-            incoming=src[(6 if selected=='Models' else 0):nend]
+            name_start=6 if selected=='Models' else (4 if selected=='Textures' else 0)
+            nend=src.find(b'\0',name_start)
+            incoming=src[name_start:nend]
             if incoming!=names[key][0]:
                 raise ValueError('Replacement PC resource name mismatch')
         new[key]=(pos,len(src),0)
@@ -309,7 +337,7 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
         for group,records in sorted(normalized.items()):
             sub=root/(group+'.json')
             sub.write_text(json.dumps({'format':'HulkBridgePC-v1','platform':'PC_D3D9',
-                'category':group,'records':records}),encoding='utf-8')
+                'category':group,'records':records,'world_transaction':True}),encoding='utf-8')
             package=root/group
             name=CATEGORIES[group]
             reports[group]=build(base_index,pc_data/name,sub,package)

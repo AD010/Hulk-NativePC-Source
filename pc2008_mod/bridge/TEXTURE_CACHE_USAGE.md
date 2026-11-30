@@ -74,3 +74,18 @@ and menus; --include-platform-ui explicitly overrides. New regression
 cases added, not executed: compute container stopped responding again
 after materializing the two full TexStreams volumes. No actual output DDS
 cache or Windows package generated in this pass. Original data untouched.
+
+## Native PC archive path (experimental)
+
+`stage_pc_texture_overrides.py --pc-index ... --pc-arc ... --cache ... --out ...`
+converts verified cache entries to PC TXFL records when the format, dimensions,
+mip count and full DDS size are unchanged. Original PC TXFL and DDS headers
+are preserved exactly; only BC blocks are replaced. Combine the generated
+world.json group with other PC-native archive groups, resolving payload paths
+relative to the combined manifest. `build_hulk_pc_bridge.py --pc-index ...
+--pc-data ... --manifest ... --output-dir ...` builds the coherent staged Data
+package. No raw Xbox record or new texture without a verified PC template is
+accepted. Higher resolution textures remain on the separate D3DX path until
+PC TXFL metadata is decoded. No game install or original-file changes.
+Synthetic regression added, not executed (compute unavailable); no real
+texture cache or Windows gameplay verified.

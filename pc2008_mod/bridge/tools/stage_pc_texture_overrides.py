@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Generate private PC-native same-shape TXFL overrides from original Xbox DDS cache.
+The resulting group manifest can join converted Models/ShaderEffects in one world package.
+Never modifies original archives, copies Xbox headers, or installs game files.
+"""
+import argparse
+import json
+import tempfile
+from pathlib import Path
+import build_hulk_pc_bridge as bridge
+import build_texture_cache as cache
+import xbox_texture_to_dds as x
+
+def stage(index,arc,cache_dir,out):
+    index_raw=index.read_bytes()
+    if bridge.hash256(index_raw)!=bridge.SHA256_PC_INDEX:raise ValueError('wrong original PC index')
+    entries=dict(bridge.parse_index(index_raw))['Textures']
+    if out.exists():raise ValueError('output exists')
+    report=json.loads((cache_dir/'report.json').read_text(encoding='utf-8'))
+    records=[];skipped=[];seen=set()
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.texture-overrides-',dir=out.parent) as temp:
+        root=Path(temp)/'complete';root.mkdir()
+        for row in report['replacements']:
+            key=int(row['resource_hash'],16)
+            if key in seen:raise ValueError('duplicate texture replacement identity')
+            seen.add(key)
+            try:
+                original=x.read_record(arc,entries,key)
+                name,old=cache.pc_dds(original,key)
+                if name.decode('ascii')!=row['name']:raise ValueError('resource name mismatch')
+                digest=bridge.hash256(old)
+                if digest!=row['pc_dds_sha256']:raise ValueError('original DDS digest mismatch')
+                new=(cache_dir/(digest+'.dds')).read_bytes()
+                if bridge.hash256(new)!=row['xbox_dds_sha256']:raise ValueError('replacement DDS digest mismatch')
+                payload=bridge.texture_override(original,key,new)
+                path=f'{key:08x}.txfl'
+                (root/path).write_bytes(payload)
+                records.append({'resource_hash':key,'pc_payload_path':path,
+                    'sha256':bridge.hash256(payload),'dependencies':[]})
+            except (ValueError,OSError,KeyError) as exc:
+                skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
+        manifest={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9','groups':{'Textures':records}}
+        (root/'world.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+        (root/'stage_report.json').write_text(json.dumps({'converted':len(records),'skipped':skipped,
+            'live_game_verified':False},indent=2)+'\n',encoding='utf-8')
+        if out.exists():raise ValueError('output exists')
+        root.rename(out)
+    return len(records)
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ('pc-index','pc-arc','cache','out'):p.add_argument('--'+k,type=Path,required=True)
+    a=p.parse_args()
+    count=stage(a.pc_index,a.pc_arc,a.cache,a.out)
+    print(count,'PC TXFL replacements staged; not installed')
+    return 0 if count else 1
+if __name__=='__main__':raise SystemExit(main())
