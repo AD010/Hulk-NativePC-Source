@@ -148,13 +148,19 @@ class OriginalDualStagePassTests(unittest.TestCase):
         self.assertIn("original_method_guest!=0x825F84C0u",bridge)
         self.assertIn("*92u",bridge)
         observer=bridge.split("void ObserveOriginalEorShaderPass(",1)[1].split("void ObserveOriginalEorMaterialDescriptor(",1)[0]
-        self.assertIn("if(start>UINT32_MAX-91u)return;",observer)
-        self.assertIn("std::array<std::byte,92> original_state{}",observer)
-        self.assertRegex(observer,r"if\(!ReadGuest\(original_guest_base,static_cast<uint32_t>\(start\),\s*original_state.data\(\),original_state.size\(\)\)\)return;")
-        self.assertIn("const auto* shader_slots=original_state.data()+80u;",observer)
-        self.assertIn("scope.original_pass_state_record=original_state;",observer)
-        self.assertIn("scope.original_pass_state_record_captured=true;",observer)
-        self.assertLess(observer.index("if(!ReadGuest(original_guest_base,static_cast<uint32_t>(start)"),observer.index("scope.original_pass_state_record=original_state;"))
+        # Both the original observer and recovered Font_Main scope use
+        # the same pass-record reader. Verify the delegation and the reader.
+        self.assertIn("ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],",observer)
+        self.assertIn("original_ctx.r3.u32,original_ctx.r4.u32,original_guest_base);",observer)
+        reader=bridge.split("static void ReadOriginalPassAtSource(",1)[1].split("void ObserveOriginalEorShaderPass(",1)[0]
+        self.assertIn("scope.original_pass_state_record_captured=false;",reader)
+        self.assertIn("if(start>UINT32_MAX-91u)return;",reader)
+        self.assertIn("std::array<std::byte,92> original_state{}",reader)
+        self.assertRegex(reader,r"if\(!ReadGuest\(original_guest_base,static_cast<uint32_t>\(start\),\s*original_state.data\(\),original_state.size\(\)\)\)return;")
+        self.assertIn("const auto* shader_slots=original_state.data()+80u;",reader)
+        self.assertIn("scope.original_pass_state_record=original_state;",reader)
+        self.assertIn("scope.original_pass_state_record_captured=true;",reader)
+        self.assertLess(reader.index("if(!ReadGuest(original_guest_base,static_cast<uint32_t>(start)"),reader.index("scope.original_pass_state_record=original_state;"))
         self.assertIn("vs_index=std::to_integer<uint8_t>(shader_slots[4])",bridge)
         self.assertIn("ps_index=std::to_integer<uint8_t>(shader_slots[5])",bridge)
         self.assertIn("8u*vs_index",bridge)

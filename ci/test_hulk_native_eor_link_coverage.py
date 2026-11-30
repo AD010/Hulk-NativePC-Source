@@ -149,8 +149,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("bool HasExactSourceSamplerBijection(", backend)
         function = backend.split("bool HasExactSourceSamplerBijection(", 1)[1]
         function = function.split("\n}", 1)[0]
-        self.assertIn("matched.insert(unique).second", function)
-        self.assertIn("unique!=resident.size()", function)
+        # The backend delegates to the shared allocation-free matcher.
+        # Check its actual duplicate/identity guards, not the retired std::set.
+        self.assertIn("ExactOriginalSamplerBijection(expected,resident,", function)
+        self.assertIn("return value.identity;", function)
+        sampler = (ROOT / "native_port/src/eor_verified_sampler_bindings.h").read_text(encoding="utf-8")
+        matcher = sampler.split("bool ExactOriginalSamplerBijection(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("expected.size()!=resident.size()", matcher)
+        self.assertIn("expected.size()>kMaxOriginalEorSamplers", matcher)
+        self.assertIn("slot==identity(resident[i])", matcher)
+        self.assertIn("if(unique!=resident.size())return false;", matcher)
+        self.assertIn("if(unique==resident.size() || matched[unique])return false;", matcher)
+        self.assertIn("matched.set(unique);", matcher)
+        self.assertIn("return matched.count()==resident.size();", matcher)
+        self.assertIn("bool operator==(const VerifiedEorSampler&) const = default;", sampler)
         preflight = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1]
         preflight = preflight.split("bool DiligentEorDirectBackend::BeginScene(", 1)[0]
         self.assertIn("HasExactSourceSamplerBijection(", preflight)
