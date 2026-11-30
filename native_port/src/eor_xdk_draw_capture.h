@@ -896,6 +896,16 @@ inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
 // An original pass setter can select another state in the SAME live EFont
 // material while retaining the same bound VS/PS. The stage pair alone does
 // not prove the old sampler/alpha state still applies to this glyph batch.
+// The live instance's +48 pointer is authenticated separately from the
+// last observed setter. A reused EFont object can change material context
+// without changing its XDK shader pair. An unrelated setter is not proof.
+inline bool UsaInlineFontMaterialContextChanged(const RawDraw& draw,
+    uint32_t recovered_instance,uint32_t live_context) noexcept {
+  if(!HasCurrentUsaInlineFontScope(draw))return false;
+  const auto& owner=*draw.original_engine_shader_method;
+  return recovered_instance==owner.original_shader_instance_guest &&
+      live_context!=owner.original_pass_material_context_guest;
+}
 inline bool NeedsUsaInlineFontPassRefresh(const RawDraw& draw,
     uint32_t recovered_instance,uint32_t observed_context,
     uint32_t observed_state) noexcept {

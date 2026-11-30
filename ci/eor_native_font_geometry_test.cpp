@@ -280,6 +280,10 @@ int main() {
   const auto font_context=font_scope.original_pass_material_context_guest;
   const auto font_state=font_scope.original_pass_state_one_based;
   const auto font_instance=font_scope.original_shader_instance_guest;
+  assert(!xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance,font_context));
+  assert(xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance,font_context+4u));
+  assert(xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance,0u));
+  assert(!xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance+4u,font_context+4u));
   assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context,font_state));
   assert(xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance,font_context,font_state+1u));
   assert(!xdk::NeedsUsaInlineFontPassRefresh(current_scope,font_instance+4u,font_context,font_state+1u));

@@ -2429,13 +2429,30 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,
   const auto& live=*draw.observed_vs_matrices;
   if(!witness)return false;
   const auto instance=witness->instance;
+  // USA shader instances keep the active material context at +48, the
+  // same source field checked by ReadOriginalPassAtSource. Revalidate it
+  // even if the currently bound VS/PS and font instance are unchanged.
+  uint32_t material_context=0;
+  if(instance && instance<=UINT32_MAX-48u) {
+    std::array<std::byte,4> bytes{};
+    if(ReadGuest(base,instance+48u,bytes.data(),bytes.size()))
+      for(const auto byte:bytes)
+        material_context=(material_context<<8)|std::to_integer<uint8_t>(byte);
+  }
+  const bool changed_context=UsaInlineFontMaterialContextChanged(
+      draw,instance,material_context);
   const bool refresh_same_instance=current_scope &&
       g_last_source_pass.base==base &&
-      NeedsUsaInlineFontPassRefresh(draw,instance,g_last_source_pass.context,
-                                    g_last_source_pass.state);
-  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==instance &&
-     !refresh_same_instance)
-    return false;
+      g_last_source_pass.context==material_context &&
+      (changed_context || NeedsUsaInlineFontPassRefresh(draw,instance,
+          g_last_source_pass.context,g_last_source_pass.state));
+  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==instance) {
+    if(!material_context || (changed_context && !refresh_same_instance)) {
+      draw.original_engine_shader_method.reset();
+      return false;
+    }
+    if(!refresh_same_instance)return false;
+  }
   // The actual live wrapper has proved a DIFFERENT font instance. Do not
   // let stale TLS ownership authorize its declaration or glyph batch.
   if(draw.original_engine_shader_method &&
