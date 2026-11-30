@@ -1,3 +1,0 @@
-Owner explicitly requested a fresh Windows Release with cloud Vulkan verification.
-Source baseline 0d07a9376ac1ec25fc13bca70b3ca697954362ae
-One-shot trigger; restore manual-only workflow immediately after the run is registered.
