@@ -39,7 +39,7 @@ clarity at 2x, native mouse behavior and physics above 30 FPS are **not**
 proven correct by CI. No general claim of a finished remaster is implied.
 
 Relevant current notes:
-- `docs/NATIVEX_D140_MIGRATION_2026-11-13.md`
+- `docs/HULK_HISTORICAL_RENDERER_AND_BUILD_NOTES.md` (historical D127–D140 migrations and renderer/build failures)
 - `docs/HULK_D140_LOG201_VISUAL_PERFORMANCE_2026-11-14.md`
 - `docs/HULK_FULL_NATIVE_PORT_SYSTEM_CONTRACT_2026-11-11.md`
 - `docs/HULK_EU_TU1_VERIFIED_STFS_2026-11-08.md`

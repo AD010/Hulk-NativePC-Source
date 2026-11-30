@@ -27,7 +27,7 @@ command-processor/synchronization dependency.
 The native graphics API is a SEPARATE choice from the capture boundary:
 - Preserve the existing NativeXRenderer + DiligentCore/Vulkan baseline and
   the user's native Vulkan target during experiments.
-- An earlier note, HULK_D3D11_PRIMARY_RENDERER_DECISION_2026-11-09.md, proposes
+- An earlier note, [the historical D3D11 decision](HULK_HISTORICAL_RENDERER_AND_BUILD_NOTES.md), proposes
   D3D11 FL11_0 for an alternative future renderer. It is not implemented and
   does not prove D3D11 fixes Hulk's missing frames. The API choice should
   be decided by shader/RT parity and GPU tests, not copied from another title.
