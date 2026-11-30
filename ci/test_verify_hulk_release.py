@@ -12,6 +12,42 @@ hulk_eor_xdk_capture = true
 window_width = 0
 window_height = 0
 hulk_world_anisotropy = 16
+hulk_native_mnk = true
+hulk_native_mnk_force = true
+hulk_original_havok_catchup = true
+hulk_native_pc_saves = true
+hulk_xaudio2_output = true
+fullscreen = true
+mnk_mode = false
+audio_mute = false
+vsync = false
+fullscreen_exclusive = false
+hulk_mouse_diagnostics = false
+hulk_guest_thread_probe = false
+hulk_world_stream_trace = false
+hulk_frame_probe = false
+hulk_guest_swap_fps_cap = 0
+hulk_bind_forward = "W"
+hulk_bind_backward = "S"
+hulk_bind_left = "A"
+hulk_bind_right = "D"
+hulk_bind_confirm = "Space"
+hulk_bind_primary = "MouseLeft"
+hulk_bind_lb = "Q"
+hulk_bind_rb = "R"
+hulk_bind_lt = "Shift"
+hulk_bind_rt = "Ctrl"
+hulk_bind_start = "Enter"
+hulk_bind_select = "Tab"
+hulk_bind_rstick_click = "MouseMiddle"
+hulk_bind_walk = "C"
+hulk_bind_menu_up = "Up"
+hulk_bind_menu_down = "Down"
+hulk_bind_menu_left = "Left"
+hulk_bind_menu_right = "Right"
+hulk_bind_back = "F"
+hulk_bind_secondary = "MouseRight"
+hulk_bind_alt_back = "E"
 """
 
 class NativeReleaseTests(unittest.TestCase):
@@ -39,6 +75,15 @@ class NativeReleaseTests(unittest.TestCase):
         self.check(CONFIG.replace("window_height = 0", "window_height = 720"), valid=False)
         self.check(CONFIG.replace("hulk_eor_vulkan_replay = true",
                                   "hulk_eor_vulkan_replay = false"), valid=False)
+
+    def test_required_native_defaults(self):
+        for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_original_havok_catchup", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
+            self.check(CONFIG.replace(key + " = true\n", key + " = false\n"), valid=False)
+            self.check(CONFIG.replace(key + " = true\n", ""), valid=False)
+        for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive", "hulk_mouse_diagnostics", "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe"):
+            self.check(CONFIG.replace(key + " = false\n", key + " = true\n"), valid=False)
+        self.check(CONFIG.replace('hulk_bind_forward = "W"\n', ""), valid=False)
+        self.check(CONFIG.replace("hulk_guest_swap_fps_cap = 0", "hulk_guest_swap_fps_cap = 30"), valid=False)
 
 if __name__ == "__main__":
     unittest.main()

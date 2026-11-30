@@ -25,9 +25,17 @@ def verify_native_config(raw: bytes):
                  if key in RETIRED_KEYS or key.startswith(RETIRED_PREFIXES))
     if bad:
         raise ValueError(f"Retired renderer settings in ZIP: {bad}")
-    for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture"):
+    for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_original_havok_catchup", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
         if config.get(key) is not True:
-            raise ValueError(f"Required independent EoR setting disabled: {key}")
+            raise ValueError(f"Required NativePC release setting disabled or missing: {key}")
+    for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive", "hulk_mouse_diagnostics", "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe"):
+        if config.get(key) is not False:
+            raise ValueError(f"Required disabled release setting enabled or missing: {key}")
+    for key in ("hulk_bind_forward", "hulk_bind_backward", "hulk_bind_left", "hulk_bind_right", "hulk_bind_confirm", "hulk_bind_primary", "hulk_bind_lb", "hulk_bind_rb", "hulk_bind_lt", "hulk_bind_rt", "hulk_bind_start", "hulk_bind_select", "hulk_bind_rstick_click", "hulk_bind_walk", "hulk_bind_menu_up", "hulk_bind_menu_down", "hulk_bind_menu_left", "hulk_bind_menu_right", "hulk_bind_back", "hulk_bind_secondary", "hulk_bind_alt_back"):
+        if not isinstance(config.get(key), str) or not config[key].strip():
+            raise ValueError(f"Missing default PC input binding: {key}")
+    if type(config.get("hulk_guest_swap_fps_cap")) is not int or config["hulk_guest_swap_fps_cap"] != 0:
+        raise ValueError("Release must default to uncapped frame rate")
     if (config.get("window_width"), config.get("window_height")) != (0, 0):
         raise ValueError("Release must default to physical desktop resolution")
     if config.get("hulk_world_anisotropy") not in (-1, 1, 2, 4, 8, 16):
