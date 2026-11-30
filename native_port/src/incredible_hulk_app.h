@@ -54,6 +54,11 @@ class IncredibleHulkApp : public rex::ReXApp {
   // ReXGlue's Xenos plugin supplies GPU command synchronization and fences.
   // When NativeXRenderer validates the Hulk profile, Vulkan owns host drawing.
   void OnPreSetup(rex::RuntimeConfig& config) override {
+#ifdef _WIN32
+    // Capture startup exceptions before the SDK constructs the runtime.
+    // OnPostSetup reinstalls the filter after SDK exception initialization.
+    hulk::InstallCrashReport();
+#endif
 #if defined(_WIN32) && defined(HULK_NATIVE_X_LINKED)
     // SDK SetupPresentation calls OnPreSetup BEFORE OnFinalizePaths.
     // Choose the sole native renderer before the SDK can allocate its own

@@ -91,6 +91,18 @@ def patch_presenter_ownership(sdk: Path) -> None:
     for path, source in pending:
         path.write_text(source, encoding="utf-8", newline="\n")
 
+def patch_headless_provider_guard(sdk: Path) -> None:
+    """Guard the pinned SDK's null provider before command processor construction."""
+    path = sdk / "src/graphics/graphics_system.cpp"
+    source = path.read_text(encoding="utf-8")
+    before = "  // Headless path: no one set up presentation, so build a no-presentation\n  // provider just for the command processor.\n  if (!provider_) {\n    CreateProvider(false);\n    provider_supports_presentation_ = false;\n  }\n\n  // Create command processor. This will spin up a thread to process all\n  // incoming ringbuffer packets.\n  command_processor_ = CreateCommandProcessor();\n  if (!command_processor_->Initialize()) {"
+    after = "  // Headless path: no one set up presentation, so build a no-presentation\n  // provider just for the command processor.\n  if (!provider_) {\n    CreateProvider(false);\n    provider_supports_presentation_ = false;\n  }\n  // VulkanCommandProcessor dereferences provider() in its constructor.\n  // A software or hardware adapter missing the legacy backend's required\n  // features must return a setup error, not an access violation.\n  if (!provider_) {\n    REXGPU_ERROR(\"Unable to create headless graphics provider\");\n    return X_STATUS_UNSUCCESSFUL;\n  }\n\n  // Create command processor. This will spin up a thread to process all\n  // incoming ringbuffer packets.\n  command_processor_ = CreateCommandProcessor();\n  if (!command_processor_ || !command_processor_->Initialize()) {"
+    if source.count(after) == 1 and before not in source:
+        return
+    if source.count(before) != 1 or after in source:
+        raise ValueError("unexpected headless graphics provider initialization")
+    path.write_text(source.replace(before, after), encoding="utf-8", newline="\n")
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: patch_sdk_native_only.py PATH_TO_REXGLUE_SDK", file=sys.stderr)
@@ -101,6 +113,7 @@ def main() -> int:
         print(f"Missing vendored SDL configuration: {path}", file=sys.stderr)
         return 1
     try:
+        patch_headless_provider_guard(sdk)
         patch_presenter_ownership(sdk)
         patch_sdk(path)
     except (OSError, ValueError) as exc:

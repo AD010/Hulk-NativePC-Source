@@ -12,7 +12,7 @@ import re
 import unittest
 import tempfile
 
-from patch_sdk_native_only import patch_presenter_ownership
+from patch_sdk_native_only import patch_presenter_ownership, patch_headless_provider_guard
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
@@ -713,6 +713,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertIn("'"+name+"'",build)
         cmake=(ROOT / "native_port/CMakeLists.txt").read_text()
         self.assertIn("target_compile_definitions(incredible_hulk PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)",cmake)
+
+    def test_headless_provider_guard_before_command_processor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            path = sdk / "src/graphics/graphics_system.cpp"
+            path.parent.mkdir(parents=True)
+            original = "  // Headless path: no one set up presentation, so build a no-presentation\n  // provider just for the command processor.\n  if (!provider_) {\n    CreateProvider(false);\n    provider_supports_presentation_ = false;\n  }\n\n  // Create command processor. This will spin up a thread to process all\n  // incoming ringbuffer packets.\n  command_processor_ = CreateCommandProcessor();\n  if (!command_processor_->Initialize()) {"
+            path.write_text(original, encoding="utf-8")
+            patch_headless_provider_guard(sdk)
+            result = path.read_text(encoding="utf-8")
+            self.assertLess(result.index('REXGPU_ERROR("Unable to create headless graphics provider")'),
+                            result.index("command_processor_ = CreateCommandProcessor();"))
+            self.assertIn("if (!command_processor_ || !command_processor_->Initialize())", result)
+            patch_headless_provider_guard(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), result)
+            path.write_text("unexpected SDK", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                patch_headless_provider_guard(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), "unexpected SDK")
 
     def test_exclusive_startup_covers_both_sdk_presenter_entry_points(self):
         with tempfile.TemporaryDirectory() as directory:
