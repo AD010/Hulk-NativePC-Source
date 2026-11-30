@@ -60,14 +60,14 @@ def reflection(table, endian='<'):
         no, rs, reg, slots, reserved, ty, default = read('<I4H2I', offset+20*i)
         symbol = name(no)
         shape = read('<6HI', ty)
-        # Only float4 vector and 2D sampler. Preserve original PC defaults
+        # Only float3/float4 vectors and 2D sampler. Preserve original PC defaults
         # by restoring its complete CTAB after validated compilation.
         if default:
             require(rs == 2 and default >= 28 and default % 4 == 0,
                     'unsupported CTAB default')
-            read('<4f', default)
+            read('<%df' % shape[3], default) if shape[3] in (3,4) else require(False, 'unsupported default vector width')
         require(not reserved and slots == 1 and
-                (rs == 2 and shape == (1,3,1,4,1,0,0) and reg < 224 or
+                (rs == 2 and shape in ((1,3,1,3,1,0,0),(1,3,1,4,1,0,0)) and reg < 224 or
                  rs == 3 and shape == (4,12,1,1,1,0,0) and reg < 16),
                 'unsupported CTAB constant layout: '+symbol)
         require(re.fullmatch(r'[A-Za-z_]\w*', symbol, re.ASCII) and
@@ -122,7 +122,15 @@ def lower(generated, original, xbox=None):
         if rs == 2:
             require(constants.get(name) == str(source_reg), 'unmatched Xbox float register: '+name)
             require(reg < (32 if version == 0xffff0200 else 224), 'PC float register limit')
-            declarations.append(f'float4 {name} : register(c{reg});')
+            if shape[3] == 3:
+                # XenosRecomp declares every register as float4 even where
+                # the original game CTAB defines a float3. Never invent .w.
+                # Every body use must be an explicit swizzle of xyz only.
+                for use in re.finditer(r'\b'+re.escape(name)+r'\b',body):
+                    swizzle=re.match(r'\.([xyzwrgba]{1,4})\b',body[use.end():])
+                    require(swizzle and len(swizzle[1])<=4 and not any(
+                        c in 'wa' for c in swizzle[1]), 'unbound fourth component: '+name)
+            declarations.append(f'float{shape[3]} {name} : register(c{reg});')
         else:
             require(descriptors.get((name,'Texture2D')) == source_reg and
                     descriptors.get((name,'Sampler')) == source_reg+48, 'unmatched Xbox sampler: '+name)
