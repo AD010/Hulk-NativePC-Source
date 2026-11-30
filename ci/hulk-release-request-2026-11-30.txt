@@ -1,1 +1,1 @@
-Owner requests complete Windows Release with current original EFont live-pass repair and Vulkan acquired-image identity fix; use existing private input and require cloud native frame evidence.
+Owner-requested full Windows Release after correcting outdated Present source regression 024493f252af; require original resolved frame and menu evidence.
