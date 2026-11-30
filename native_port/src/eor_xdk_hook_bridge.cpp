@@ -2401,32 +2401,27 @@ static void ObserveBoundShaderIdentity(RawDraw& draw,uint32_t vertex,
 namespace {
 struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0;};
 thread_local OriginalFontEndEntry g_font_end_entry;
-bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint8_t* base) {
+bool RecoverOriginalFontWrapperScope(RawDraw& draw,
+    const std::optional<UsaInlineFontWitness>& witness,uint8_t* base) {
   if(draw.kind!=Kind::EndVertices || draw.function!=0x8288D8F8u ||
      draw.lr!=0x82676344u || !draw.observed_vs_matrices)return false;
   const bool current_scope=HasCurrentUsaInlineFontScope(draw);
   // A matching stage pair is not sufficient to identify the font
   // instance: different live EFont objects can share Font_Main.
-  const auto& entry=g_font_end_entry;
   const auto& live=*draw.observed_vs_matrices;
-  std::optional<uint32_t> instance;
-  if(entry.base==base && entry.lr==0x8266A0B8u && entry.owner)
-    instance=ReadUsaInlineFontOwner(draw,entry.owner,
-        entry.stack>=96u && sp==entry.stack-96u?sp:0u,entry.lr,ReadGuest,base);
-  else
-    instance=ReadUsaInlineFontOwner(draw,r31,sp,0u,ReadGuest,base);
-  if(!instance)return false;
+  if(!witness)return false;
+  const auto instance=witness->instance;
   const bool refresh_same_instance=current_scope &&
       g_last_source_pass.base==base &&
-      NeedsUsaInlineFontPassRefresh(draw,*instance,g_last_source_pass.context,
+      NeedsUsaInlineFontPassRefresh(draw,instance,g_last_source_pass.context,
                                     g_last_source_pass.state);
-  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==*instance &&
+  if(current_scope && draw.original_engine_shader_method->original_shader_instance_guest==instance &&
      !refresh_same_instance)
     return false;
   // The actual live wrapper has proved a DIFFERENT font instance. Do not
   // let stale TLS ownership authorize its declaration or glyph batch.
   if(draw.original_engine_shader_method &&
-     draw.original_engine_shader_method->original_shader_instance_guest!=*instance)
+     draw.original_engine_shader_method->original_shader_instance_guest!=instance)
     draw.original_engine_shader_method.reset();
   if(g_last_source_pass.base!=base)return false;
   // Preserve other genuine engine observations only when they belong
@@ -2436,12 +2431,12 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,uint32_t r31,uint32_t sp,uint
     const auto& prior=*draw.original_engine_shader_method;
     if(prior.original_shader_method_guest==0x8266A0C0u &&
        prior.original_shader_vtable_guest==0x8206ED6Cu &&
-       prior.original_shader_instance_guest==*instance &&
+       prior.original_shader_instance_guest==instance &&
        prior.original_shader_method_vtable_verified &&
        prior.nesting_depth && prior.nesting_depth<=16u)owner=prior;
   }
   owner.original_shader_method_guest=0x8266A0C0u;
-  owner.original_shader_instance_guest=*instance;
+  owner.original_shader_instance_guest=instance;
   owner.original_shader_vtable_guest=0x8206ED6Cu;
   owner.original_shader_method_vtable_verified=true;
   if(!owner.nesting_depth)owner.nesting_depth=1; // exact observed wrapper call
@@ -2507,6 +2502,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
   // the original Draw executes. Do not infer original EoR model identity,
   // camera owner, or SPIR-V UBO layout from these register values.
   std::optional<OriginalShaderObjects> identity_only;
+  std::optional<UsaInlineFontWitness> font_witness;
   if(kind==Kind::DrawIndexedVertices || kind==Kind::DrawVertices || kind==Kind::EndVertices) {
     // Rejected city frames contain hundreds of Draws. Preserve live
     // shader identities and ordinals while avoiding unused device snapshots.
@@ -2528,8 +2524,15 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       draw.observed_vs_matrices=CaptureUsaVsMatrices(
           ctx.r3.u32,ReadGuest,guest_base);
     if(draw.observed_vs_matrices) {
-      try {(void)RecoverOriginalFontWrapperScope(draw,ctx.r31.u32,ctx.r1.u32,guest_base);}
-      catch(const std::bad_alloc&) { /* Keep real Draw and reject unproved owner. */ }
+      if(kind==Kind::EndVertices) {
+        try {
+          const auto& entry=g_font_end_entry;
+          font_witness=ResolveUsaInlineFontWitness(draw,
+              entry.base==guest_base?entry.owner:0u,entry.stack,entry.lr,
+              ctx.r31.u32,ctx.r1.u32,ReadGuest,guest_base);
+          (void)RecoverOriginalFontWrapperScope(draw,font_witness,guest_base);
+        } catch(const std::bad_alloc&) { /* Keep real Draw and reject unproved owner. */ }
+      }
       if(draw.original_engine_shader_method) {
         auto& owner=*draw.original_engine_shader_method;
         const auto& actual=*draw.observed_vs_matrices;
@@ -2857,7 +2860,11 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // actual entry argument only when its source owner points at the
       // current device and the nested call has the exact EndVertices LR.
       const auto& entry=g_font_end_entry;
-      if(entry.base==guest_base && entry.lr==0x8266A0B8u &&
+      if(font_witness) {
+        wrapper=font_witness->wrapper;
+        stack=font_witness->stack;
+        entry_lr=font_witness->entry_lr;
+      } else if(entry.base==guest_base && entry.lr==0x8266A0B8u &&
          draw.function==0x8288D8F8u && draw.lr==0x82676344u &&
          entry.owner && entry.stack>=96u) {
         std::array<std::byte,4> word{};

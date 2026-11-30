@@ -218,6 +218,23 @@ int main() {
   assert(xdk::ReadUsaInlineFontOwner(in,wrapper,0,0x8266A0B8u,read,&mem)==instance);
   assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,0,0u,read,&mem));
   assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,0,0x8266A0BCu,read,&mem));
+  auto witness=xdk::ResolveUsaInlineFontWitness(in,wrapper,sp+96u,0x8266A0B8u,
+      0u,sp,read,&mem);
+  assert(witness&&witness->instance==instance&&witness->wrapper==wrapper&&
+         witness->stack==sp&&witness->entry_lr==0x8266A0B8u);
+  // Entry argument still names the device, but its layout/count is wrong.
+  // The independently materialized nested wrapper is the valid source.
+  constexpr uint32_t stale_wrapper=0x4100u;
+  write(stale_wrapper,dev);write(stale_wrapper+12,instance+200u);
+  write(stale_wrapper+28,13u);write(stale_wrapper+32,12u);write(stale_wrapper+36,24u);
+  witness=xdk::ResolveUsaInlineFontWitness(in,stale_wrapper,sp+96u,0x8266A0B8u,
+      wrapper,sp,read,&mem);
+  assert(witness&&witness->instance==instance&&witness->wrapper==wrapper&&
+         witness->stack==sp&&witness->entry_lr==0u);
+  assert(!xdk::ResolveUsaInlineFontWitness(in,stale_wrapper,sp+96u,0x8266A0B8u,
+      wrapper,0u,read,&mem));
+  assert(!xdk::ResolveUsaInlineFontWitness(in,wrapper,0u,0x8266A0BCu,
+      wrapper,0u,read,&mem));
   write(sp+176,3);
   assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,sp,0x8266A0B8u,read,&mem));
   write(sp+176,2);
