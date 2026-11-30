@@ -12,38 +12,49 @@ inline bool OnlyCompositedOriginalUploads(const UploadMap& uploads,
       uploads.rbegin()->first.first<=last_composited_frame);
 }
 // Compare source-owned offscreen allocations independently of the rotating
-// Present destination. The front buffer is NOT allocated by SceneTargets:
-// the final color image is composited to the physical host swapchain.
+// Present destination and logical depth selections that never use storage.
+// The front buffer is NOT allocated by SceneTargets.
 template<class Graph>
 bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   if(!a.active() || !b.active())return a==b;
   const auto valid=[](const Graph& g) {
     const auto id=g.front_buffer;
-    return id && !g.HasColor(id) && !g.HasDepth(id) && !g.HasResolve(id) &&
-        g.HasColor(g.first_color) && g.HasDepth(g.first_depth) &&
-        g.HasColor(g.final_color) &&
-        g.extents.contains(id) && g.color_formats.contains(id) &&
-        g.sample_counts.contains(id) && g.sample_counts.at(id)==1u;
+    if(!id || g.HasColor(id) || g.HasDepth(id) || g.HasResolve(id) ||
+       !g.HasColor(g.first_color) || !g.HasDepth(g.first_depth) ||
+       !g.HasColor(g.final_color) || !g.extents.contains(id) ||
+       !g.color_formats.contains(id) || !g.sample_counts.contains(id) ||
+       g.sample_counts.at(id)!=1u)return false;
+    for(const auto depth:g.unused_depth_bindings)
+      if(!depth || g.HasColor(depth) || g.HasDepthImage(depth) ||
+         g.HasResolve(depth) || g.sample_counts.contains(depth) ||
+         g.color_formats.contains(depth))return false;
+    return true;
   };
   if(!valid(a) || !valid(b))return false;
   if(a.colors!=b.colors || a.depths!=b.depths || a.resolves!=b.resolves ||
      a.partial_msaa_sources!=b.partial_msaa_sources ||
-     a.unused_depth_bindings!=b.unused_depth_bindings ||
      a.final_color!=b.final_color)return false;
-  // The first selected color/depth pair is per-frame command state,
-  // not storage. Prepare binds the new pair before the first Clear/Draw;
-  // the final color identity remains fixed because resolved aliases it.
-  const auto same=[&](const auto& x,const auto& y) {
-    if(x.size()!=y.size() || x.at(a.front_buffer)!=y.at(b.front_buffer))return false;
-    for(const auto& [id,value]:x) {
-      if(id==a.front_buffer)continue;
-      if(id==b.front_buffer)return false;
-      const auto it=y.find(id);
-      if(it==y.end() || it->second!=value)return false;
-    }
-    return true;
+  // Initial bindings and unused depth IDs have no physical allocation.
+  // Prepare adopts the new complete graph before replay. The final color
+  // identity remains fixed because the resolved image may alias it.
+  const auto same=[&](const auto& x,const auto& y,bool ignore_unused) {
+    if(x.at(a.front_buffer)!=y.at(b.front_buffer))return false;
+    const auto matches=[&](const auto& from,const auto& to,
+                          const Graph& source,const Graph& dest) {
+      for(const auto& [id,value]:from) {
+        if(id==source.front_buffer ||
+           (ignore_unused && source.unused_depth_bindings.contains(id)))continue;
+        if(id==dest.front_buffer ||
+           (ignore_unused && dest.unused_depth_bindings.contains(id)))return false;
+        const auto it=to.find(id);
+        if(it==to.end() || it->second!=value)return false;
+      }
+      return true;
+    };
+    return matches(x,y,a,b) && matches(y,x,b,a);
   };
-  return same(a.extents,b.extents) && same(a.color_formats,b.color_formats) &&
-         same(a.sample_counts,b.sample_counts);
+  return same(a.extents,b.extents,true) &&
+         same(a.color_formats,b.color_formats,false) &&
+         same(a.sample_counts,b.sample_counts,false);
 }
 } // namespace hulk::eor::gpu

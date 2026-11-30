@@ -214,6 +214,24 @@ int main() {
   assert(transient_plan && transient_plan->format.original_graph.HasDepth(8));
   assert(!transient_plan->format.original_graph.HasDepthImage(8));
   assert(!transient_plan->format.original_graph.extents.contains(8));
+  // Only physical allocations determine storage reuse. Per-frame
+  // metadata still changes and must be adopted before the next replay.
+  assert(gpu::SameOriginalTargetStorage(graph,unused_graph));
+  assert(gpu::SameOriginalTargetStorage(unused_graph,graph));
+  assert(gpu::SameOriginalTargetStorage(unused_graph,unknown_plan->format.original_graph));
+  assert(gpu::SameOriginalTargetStorage(graph,transient_plan->format.original_graph));
+  auto renamed_depth=unused_graph;
+  renamed_depth.unused_depth_bindings.erase(8);
+  renamed_depth.unused_depth_bindings.insert(9);
+  renamed_depth.first_depth=9;
+  renamed_depth.extents.erase(8);
+  renamed_depth.extents.emplace(9,OriginalSurfaceExtent{320,180});
+  assert(gpu::SameOriginalTargetStorage(unused_graph,renamed_depth));
+  renamed_depth.sample_counts[9]=1;
+  assert(!gpu::SameOriginalTargetStorage(unused_graph,renamed_depth));
+  renamed_depth.sample_counts.erase(9);
+  renamed_depth.extents.at(4).width=640;
+  assert(!gpu::SameOriginalTargetStorage(unused_graph,renamed_depth));
   // A retained depth surface can have the same extent but an unsupported
   // depth encoding. A color-only operation never reads or writes it.
   auto same_extent=unused;
