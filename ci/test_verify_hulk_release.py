@@ -5,6 +5,10 @@ import unittest
 import zipfile
 from pathlib import Path
 from verify_hulk_release import CORE, verify
+from unittest.mock import patch
+import hashlib
+import json
+import stage_hulk_private_eor_pack as private_pack
 
 CONFIG = """hulk_eor_exclusive_vulkan = true
 hulk_eor_vulkan_replay = true
@@ -84,6 +88,51 @@ class NativeReleaseTests(unittest.TestCase):
             self.check(CONFIG.replace(key + " = false\n", key + " = true\n"), valid=False)
         self.check(CONFIG.replace('hulk_bind_forward = "W"\n', ""), valid=False)
         self.check(CONFIG.replace("hulk_guest_swap_fps_cap = 0", "hulk_guest_swap_fps_cap = 30"), valid=False)
+
+class FinalPrivateReleaseTests(unittest.TestCase):
+    def test_final_inventory_provenance_and_banks(self):
+        source_sha, source_tree = 'a' * 40, 'b' * 40
+        bank_name = 'eor_offline/test.bin'
+        bank = b'bank'
+        ui = b'ui'
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        files = {name: CONFIG.encode() if name.endswith('.toml') else b'test'
+                 for name in CORE}
+        files.update({bank_name: bank, private_pack.PC_UI_PATH: ui})
+        manifest = {'schema': 1, 'source_commit': source_sha,
+                    'source_tree': source_tree,
+                    'runtime_status': 'development_build_not_gameplay_certified',
+                    'files_sha256': {name: digest(data) for name, data in files.items()}}
+        files['build_manifest.json'] = json.dumps(manifest).encode()
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(
+                private_pack, BANKS={bank_name: (len(bank), digest(bank))},
+                PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui)):
+            path = Path(tmp) / 'final.zip'
+            def write(entries):
+                with zipfile.ZipFile(path, 'w') as archive:
+                    for name, data in entries.items():
+                        archive.writestr(name, data)
+            write(files)
+            self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
+                             set(files))
+            with self.assertRaises(ValueError):
+                private_pack.verify_final_release(path, 'c' * 40, source_tree)
+            for altered in ({**files, 'sdk/tool.exe': b'tool'},
+                            {**files, 'stale.dll': b'old'},
+                            {**files, bank_name: b'fake'},
+                            {n: d for n, d in files.items() if n != private_pack.PC_UI_PATH}):
+                write(altered)
+                with self.assertRaises(ValueError):
+                    private_pack.verify_final_release(path, source_sha, source_tree)
+            # Even a changed manifest cannot authorize unpinned bank bytes.
+            changed = {**files, bank_name: b'fake'}
+            bad = {**manifest, 'files_sha256': {**manifest['files_sha256'],
+                                               bank_name: digest(b'fake')}}
+            changed['build_manifest.json'] = json.dumps(bad).encode()
+            write(changed)
+            with self.assertRaisesRegex(ValueError, 'authenticated bank'):
+                private_pack.verify_final_release(path, source_sha, source_tree)
+
 
 if __name__ == "__main__":
     unittest.main()

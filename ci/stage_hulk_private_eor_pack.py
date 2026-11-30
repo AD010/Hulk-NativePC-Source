@@ -16,6 +16,8 @@ import shutil
 import tempfile
 import zipfile
 
+from verify_hulk_release import CORE, verify, verify_native_config
+
 BANKS = {
     'eor_offline/hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
     'eor_offline/HEORMAT2.bin': (187000, 'a0ca20fce21a1eb9a5159a40205e0d7f92c970fdf7506a0834432e2d4e20b03d'),
@@ -109,6 +111,7 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
     if pc_ui_bank is not None:
         data[PC_UI_PATH] = verify_pc_ui_bank(Path(pc_ui_bank).read_bytes())
     release = Path(release)
+    verify(release)
     with zipfile.ZipFile(release) as z:
         names = z.namelist()
         if len(names) != len({n.casefold() for n in names}) or any('/' in n or '\\' in n for n in names):
@@ -146,6 +149,53 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
         tmp.unlink(missing_ok=True)
 
 
+def verify_final_release(path, source_sha, source_tree):
+    """Verify the actual delivered ZIP, not just the intermediate executable ZIP."""
+    if not all(re.fullmatch(r'[0-9a-f]{40}', value)
+               for value in (source_sha, source_tree)):
+        raise ValueError('Invalid expected source commit/tree')
+    expected = CORE | set(BANKS) | {PC_UI_PATH, 'build_manifest.json'}
+    with zipfile.ZipFile(path) as z:
+        entries = z.infolist()
+        names = [entry.filename for entry in entries]
+        if len(names) != len(expected) or set(names) != expected:
+            raise ValueError('Unexpected, missing or duplicate final game files')
+        if any(entry.is_dir() or not entry.file_size for entry in entries):
+            raise ValueError('Empty or non-file final game entry')
+        if z.getinfo('incredible_hulk.toml').file_size > 2 * 1024 * 1024:
+            raise ValueError('Release configuration exceeds size bound')
+        verify_native_config(z.read('incredible_hulk.toml'))
+        for name, (size, _) in BANKS.items():
+            if z.getinfo(name).file_size != size:
+                raise ValueError('Final bank size mismatch: ' + name)
+        if z.getinfo(PC_UI_PATH).file_size != PC_UI_SIZE:
+            raise ValueError('Final PC UI bank size mismatch')
+        if z.getinfo('build_manifest.json').file_size > 64 * 1024:
+            raise ValueError('Final build manifest exceeds size bound')
+        manifest = json.loads(z.read('build_manifest.json'))
+        if (not isinstance(manifest, dict) or manifest.get('schema') != 1
+                or manifest.get('source_commit') != source_sha
+                or manifest.get('source_tree') != source_tree
+                or manifest.get('runtime_status') != 'development_build_not_gameplay_certified'):
+            raise ValueError('Final release provenance mismatch')
+        fingerprints = manifest.get('files_sha256')
+        if not isinstance(fingerprints, dict) or set(fingerprints) != expected - {'build_manifest.json'}:
+            raise ValueError('Final manifest file inventory mismatch')
+        for name in sorted(fingerprints):
+            digest = hashlib.sha256()
+            with z.open(name) as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b''):
+                    digest.update(block)
+            actual = digest.hexdigest()
+            if actual != fingerprints[name]:
+                raise ValueError('Final manifest fingerprint mismatch: ' + name)
+            if name in BANKS and actual != BANKS[name][1]:
+                raise ValueError('Final authenticated bank fingerprint mismatch: ' + name)
+            if name == PC_UI_PATH and actual != PC_UI_SHA:
+                raise ValueError('Final authenticated PC UI fingerprint mismatch')
+    return sorted(expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('release', type=Path, nargs='?')
@@ -158,7 +208,14 @@ def main():
     parser.add_argument('--decode-pc-ui', type=Path)
     parser.add_argument('--output-pc-ui', type=Path)
     parser.add_argument('--pc-ui-bank', type=Path)
+    parser.add_argument('--verify-final', type=Path)
     args = parser.parse_args()
+    if args.verify_final:
+        if not args.source_sha or not args.source_tree:
+            parser.error('--verify-final requires --source-sha and --source-tree')
+        verify_final_release(args.verify_final, args.source_sha, args.source_tree)
+        print('[HULK/PRIVATE-PACK] Exact final game inventory and fingerprints verified')
+        return
     if args.decode_pc_ui:
         if not args.output_pc_ui:
             parser.error('--decode-pc-ui requires --output-pc-ui')

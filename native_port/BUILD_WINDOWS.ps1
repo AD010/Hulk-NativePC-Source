@@ -686,12 +686,9 @@ try {
     if (-not $found) { throw "Missing runtime DLL: $dll; check SDK installation" }
     Copy-Item $found $Deliver -Force
   }
-  # Only the remaining SDK/Windows dependencies belong in this package.
-  # A reused build directory can still contain old upscaler/runtime DLLs;
-  # never copy those from the retired renderer into the EoR-only ZIP.
-  Get-ChildItem -LiteralPath $BuildDir -Filter '*.dll' -File -ErrorAction SilentlyContinue |
-    Where-Object { -not $NativeXLink -or $_.Name -notmatch '^(?:native_x_renderer.*|amd_fidelityfx_vk|nvngx_dlss.*|sl[.].*)[.]dll$' } |
-    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Deliver -Force }
+  # Copy only the two explicitly required transitional runtime modules above.
+  # Never copy arbitrary DLLs from a reused build tree: tools, old upscalers,
+  # debug layers and SDK plugins are not part of the shipped game.
   # Ship one Windows executable, its runtime libraries, and one user-editable
   # TOML config. Developer scripts, INI profiles, hashes, and probe launchers
   # stay in the GitHub source tree and must NEVER enter the game ZIP.
@@ -701,21 +698,18 @@ try {
   }
   Copy-Item -LiteralPath $Config -Destination (Join-Path $Deliver 'incredible_hulk.toml') -Force
 
-  $ReleaseFiles = @(Get-ChildItem -LiteralPath $Deliver -File)
+  $ReleaseFiles = @(Get-ChildItem -LiteralPath $Deliver -Force)
+  $ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')
   $InvalidFiles = @($ReleaseFiles | Where-Object {
-    $_.Extension.ToLowerInvariant() -notin @('.exe', '.dll', '.toml')
+    $_.PSIsContainer -or $_.Name -cnotin $ExpectedFiles -or $_.Length -eq 0
   })
-  if ($InvalidFiles.Count -ne 0) {
-    throw ("Unexpected developer files in release: " + ($InvalidFiles.Name -join ', '))
+  if ($InvalidFiles.Count -ne 0 -or $ReleaseFiles.Count -ne $ExpectedFiles.Count) {
+    throw 'Unexpected, empty, or missing game delivery files'
   }
-  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.toml' }).Count -ne 1) {
-    throw 'Release must contain exactly one TOML config'
-  }
-  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.exe' }).Count -ne 1) {
-    throw 'Release must contain exactly one EXE'
-  }
-  if (@($ReleaseFiles | Where-Object { $_.Extension -eq '.dll' }).Count -lt 2) {
-    throw 'Release is missing runtime DLL dependencies'
+  foreach ($name in $ExpectedFiles) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Deliver $name) -PathType Leaf)) {
+      throw ("Missing game delivery file: " + $name)
+    }
   }
   Write-Host "SUCCESS: portable EXE + DLLs + one TOML at $Deliver"
   Write-Host 'Run incredible_hulk.exe directly; edit game_data_root in incredible_hulk.toml if necessary.'

@@ -1060,6 +1060,8 @@ jobs:
           $rawUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
           python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack validation/merge/manifest failed' }
+          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Final private game ZIP inventory failed' }
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         if: inputs.cloud_visual_test
         shell: pwsh
@@ -1092,6 +1094,10 @@ jobs:
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
           $versioned = "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
           if (-not (Test-Path -LiteralPath $versioned -PathType Leaf)) { throw 'Versioned candidate missing' }
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to verify final Release source tree' }
+          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Final delivery archive changed or invalid' }
           if ('${{ inputs.cloud_visual_test }}' -eq 'true') { Write-Host 'Native frame smoke gate passed; visual review still required.' } else { Write-Host 'Cloud verification explicitly disabled; compiled candidate only.' }
           gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Unable to upload versioned ZIP to PRIVATE release; requires Contents read/write.' }
