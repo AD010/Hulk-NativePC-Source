@@ -479,6 +479,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         "A failing Draw must consume previous material/matrix bindings")
         self.assertIn("!source_bindings_ready", draw)
 
+    def test_rejected_native_pass_switch_invalidates_previous_material(self):
+        backend = (ROOT / "native_port/src/eor_diligent_aot_backend.cpp").read_text()
+        effect = backend.split("bool DiligentEorDirectBackend::BindOriginalEffect(", 1)[1]
+        effect, vertex = effect.split("bool DiligentEorDirectBackend::BindOriginalVertexOnlyProgram(", 1)
+        vertex = vertex.split("bool DiligentEorDirectBackend::BindOriginalConstants(", 1)[0]
+        for bind in (effect, vertex):
+            reject = bind.index("if(!s.scene_open")
+            self.assertLess(bind.index("s.selected=nullptr;s.active={};"), reject)
+            self.assertLess(bind.index("s.constants_ready=s.program_ready=s.textures_ready=false;"), reject)
+        self.assertLess(vertex.index("!pipeline->second.pipeline || !binding->second"),
+                        vertex.index("s.selected=item->second;"))
+        self.assertLess(vertex.index("s.selected=item->second;"),
+                        vertex.index("s.constants_ready=true;"))
+
     def test_live_vulkan_begin_scene_detaches_after_partial_bind_failure(self):
         source = (ROOT / "native_port" / "src" /
                   "eor_diligent_scene_targets.cpp").read_text(encoding="utf-8")
