@@ -130,10 +130,10 @@ struct NativeXAudio2Mixer::State {
   std::optional<OriginalFmodReverbRoom> reverb_room;
   struct RoomBus {uint32_t owner=0;IXAudio2SubmixVoice* voice=nullptr;OriginalFmodReverbRoom room{};uint64_t last_used=0;};
   std::array<RoomBus,32> room_buses{};
-  bool com_owned=false;
+  CO_MTA_USAGE_COOKIE mta{};
+  bool mta_owned=false;
   X3DAUDIO_HANDLE spatial_handle{};
   bool spatial_ready=false;
-  DWORD owner_thread_id=0;
   std::vector<std::unique_ptr<Voice>> voices;
   std::array<float,3> bus_volumes{1.f,1.f,1.f};
   bool muted=false;
@@ -209,11 +209,9 @@ struct NativeXAudio2Mixer::State {
     if(reverb)reverb->DestroyVoice();
     if(master)master->DestroyVoice();
     if(engine)engine->Release();
-    // XAudio2's COM initialization is paired on the owning game thread.
-    // The mixer is a single-thread-owner audio service, not an apartment-
-    // transferable pointer.
-    if(com_owned && GetCurrentThreadId()==owner_thread_id)
-      CoUninitialize();
+    // Keep the process MTA alive through the last XAudio2 resource release.
+    // The cookie can be released on a different normal shutdown thread.
+    if(mta_owned)CoDecrementMTAUsage(mta);
   }
   static bool ConfigureRoom(IXAudio2SubmixVoice* target,const OriginalFmodReverbRoom& room) noexcept {
     if(!target||!ValidOriginalFmodReverbRoom(room))return false;
@@ -435,11 +433,18 @@ struct NativeXAudio2Mixer::State {
   }
 };
 NativeXAudio2Mixer::NativeXAudio2Mixer() {
-  auto next=std::make_unique<State>();
-  next->owner_thread_id=GetCurrentThreadId();
   const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-  if(SUCCEEDED(hr))next->com_owned=true;
-  else if(hr!=RPC_E_CHANGED_MODE)return; // another existing COM mode
+  if(FAILED(hr) && hr!=RPC_E_CHANGED_MODE)return;
+  // A thread's COM reference must be balanced on that same thread.
+  // Hold a separate process MTA cookie across the mixer lifetime, as
+  // with the existing Windows PCM output. This also handles STA callers.
+  struct ScopedThreadCom {
+    bool owned;
+    ~ScopedThreadCom() noexcept {if(owned)CoUninitialize();}
+  } thread_com{SUCCEEDED(hr)};
+  auto next=std::make_unique<State>();
+  if(FAILED(CoIncrementMTAUsage(&next->mta)))return;
+  next->mta_owned=true;
   if(FAILED(XAudio2Create(&next->engine,0,XAUDIO2_DEFAULT_PROCESSOR)) ||
      !next->engine ||
      FAILED(next->engine->CreateMasteringVoice(&next->master)) ||
