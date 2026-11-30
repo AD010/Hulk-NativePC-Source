@@ -160,11 +160,14 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
   if(!resident_view)throw std::runtime_error("Original streamed mip view unavailable");
   if(verified_pc_prompt) {
     const auto* replacement=verified_pc_prompt->GetTexture();
-    if(!replacement || window->base || cube || one_dimensional)
+    if(!replacement || cube || one_dimensional)
       throw std::invalid_argument("PC glyph replacement differs from original UI sampling contract");
     const auto& art=replacement->GetDesc();
-    if(art.Width!=image.Width || art.Height!=image.Height ||
-       art.ArraySize!=1u || art.SampleCount!=1u || art.MipLevels!=image.MipLevels ||
+    // Replacement is an independent immutable image containing the exact
+    // guest-visible suffix. Its default view has the same relative LODs
+    // as the original resident suffix; it is not a scaled larger image.
+    if(art.Width!=guest_width || art.Height!=guest_height ||
+       art.ArraySize!=1u || art.SampleCount!=1u || art.MipLevels!=window->count ||
        hi>=art.MipLevels ||
        (art.Format!=TEX_FORMAT_RGBA8_UNORM && art.Format!=TEX_FORMAT_BGRA8_UNORM))
       throw std::invalid_argument("PC glyph mip chain differs from original UI sampling contract");
