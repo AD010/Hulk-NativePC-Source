@@ -14,7 +14,7 @@ import tempfile
 
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
                                    patch_native_gpu_lifetime, patch_sync_only_optional_features,
-                                    patch_sync_only_shader_storage, patch_provider_free_eor_sync)
+                                    patch_sync_only_shader_storage, patch_provider_free_eor_sync, remove_retired_developer_probes)
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
@@ -735,6 +735,29 @@ class NativeEorLinkCoverage(unittest.TestCase):
                 patch_headless_provider_guard(sdk)
             self.assertEqual(path.read_text(encoding="utf-8"), "unexpected SDK")
 
+    def test_retail_removes_cached_developer_probes(self):
+        import patch_sdk_hulk_thread_probe as thread_probe
+        import patch_sdk_hulk_world_stream_trace as stream_trace
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            thread = sdk / thread_probe.SOURCE
+            stream = sdk / "src/filesystem/devices/host_path_file.cpp"
+            thread.parent.mkdir(parents=True)
+            stream.parent.mkdir(parents=True)
+            thread_original = thread_probe.DECL + thread_probe.CREATE_REPLACEMENT + "\n" + thread_probe.AFFINITY_REPLACEMENT
+            stream_original = stream_trace.NEW_INCLUDES + stream_trace.NEW_READ
+            thread.write_text(thread_original, encoding="utf-8")
+            stream.write_text(stream_original, encoding="utf-8")
+            remove_retired_developer_probes(sdk)
+            self.assertEqual(thread.read_text(), thread_probe.CREATE + "\n" + thread_probe.AFFINITY)
+            self.assertEqual(stream.read_text(), stream_trace.INCLUDES + stream_trace.OLD_READ)
+            remove_retired_developer_probes(sdk)
+            thread.write_text(thread_original, encoding="utf-8")
+            stream.write_text("HULK/STREAM-LIFETIME", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                remove_retired_developer_probes(sdk)
+            self.assertEqual(thread.read_text(), thread_original)
+
     def test_provider_free_eor_keeps_existing_guest_command_processor(self):
         with tempfile.TemporaryDirectory() as directory:
             sdk = Path(directory)
@@ -928,7 +951,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
         self.assertIn("'-DHULK_EOR_ONLY=ON'",build)
         self.assertIn("Independent Windows Release unexpectedly contains NativeX compatibility renderer targets",build)
-        self.assertIn("amd_fidelityfx_vk|nvngx_dlss",build)
+        # Release 209: the old blacklist text was removed when staging
+        # switched to an exact allowlist. Check the stronger invariant.
+        self.assertIn("$ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')",build)
+        self.assertIn("$_.Name -cnotin $ExpectedFiles",build)
+        self.assertNotIn("Get-ChildItem -LiteralPath $BuildDir -Filter '*.dll'",build)
+        self.assertNotIn("'ci/patch_sdk_hulk_thread_probe.py'), $Sdk",build)
+        self.assertNotIn("'ci/patch_sdk_hulk_world_stream_trace.py'), $Sdk",build)
         self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR",cmake)
         self.assertIn("prepare_diligent_vulkan.py",cmake)
         self.assertIn("https://github.com/DiligentGraphics/DiligentCore.git",build)

@@ -17,6 +17,8 @@ RETIRED_KEYS = {"render_target_path_vulkan", "resolution_scale",
                 "video_mode_width", "video_mode_height", "present_letterbox",
                 "present_effect", "anisotropic_override"}
 RETIRED_PREFIXES = ("native_x_renderer", "bind_native_x_renderer_", "hulk_native_x_")
+DEVELOPER_ONLY_KEYS = {"hulk_mouse_diagnostics", "hulk_guest_thread_probe",
+                       "hulk_world_stream_trace"}
 
 
 def verify_native_config(raw: bytes):
@@ -25,10 +27,13 @@ def verify_native_config(raw: bytes):
                  if key in RETIRED_KEYS or key.startswith(RETIRED_PREFIXES))
     if bad:
         raise ValueError(f"Retired renderer settings in ZIP: {bad}")
+    developer = sorted(DEVELOPER_ONLY_KEYS.intersection(config))
+    if developer:
+        raise ValueError(f"Developer-only settings in ZIP: {developer}")
     for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_original_havok_catchup", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
         if config.get(key) is not True:
             raise ValueError(f"Required NativePC release setting disabled or missing: {key}")
-    for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive", "hulk_mouse_diagnostics", "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe"):
+    for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive", "hulk_frame_probe"):
         if config.get(key) is not False:
             raise ValueError(f"Required disabled release setting enabled or missing: {key}")
     for key in ("hulk_bind_forward", "hulk_bind_backward", "hulk_bind_left", "hulk_bind_right", "hulk_bind_confirm", "hulk_bind_primary", "hulk_bind_lb", "hulk_bind_rb", "hulk_bind_lt", "hulk_bind_rt", "hulk_bind_start", "hulk_bind_select", "hulk_bind_rstick_click", "hulk_bind_walk", "hulk_bind_menu_up", "hulk_bind_menu_down", "hulk_bind_menu_left", "hulk_bind_menu_right", "hulk_bind_back", "hulk_bind_secondary", "hulk_bind_alt_back"):

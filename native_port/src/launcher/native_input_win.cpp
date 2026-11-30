@@ -81,8 +81,10 @@ REXCVAR_DEFINE_DOUBLE(hulk_walk_min_strength, 0.36, "Hulk/PC Controls/Movement",
     .range(0.26, 0.95);
 REXCVAR_DEFINE_STRING(hulk_bind_walk, "C", "Hulk/PC Controls/Movement",
                       "Hold to walk slowly without changing saved speed");
+#if defined(HULK_DEV_TOOLS)
 REXCVAR_DEFINE_BOOL(hulk_mouse_diagnostics, true, "Hulk/PC Controls/Diagnostics",
                     "Report Win32 Raw Input and mapped stick motion every 5 seconds");
+#endif
 
 namespace hulk {
 // Native pause can use Escape when no configured game action owns it.
@@ -119,9 +121,11 @@ std::atomic<uint64_t> g_menu_pointer_until{0};
 // GetAsyncKeyState still sees the key after the host has consumed WM_KEYDOWN.
 std::atomic<bool> g_host_escape{false};
 std::atomic<int32_t> g_dx{0}, g_dy{0};
+#if defined(HULK_DEV_TOOLS)
 std::atomic<uint32_t> g_raw_messages{0}, g_stick_motion_polls{0};
 std::atomic<uint64_t> g_raw_abs_x{0}, g_raw_abs_y{0};
 std::atomic<uint64_t> g_last_report{0};
+#endif
 std::atomic<int32_t> g_held_dx{0}, g_held_dy{0};
 std::atomic<uint64_t> g_mouse_hold_until{0};
 std::atomic<int> g_pending_wheel{0}, g_wheel_dir{0};
@@ -328,9 +332,11 @@ void NativeInputRawMouse(int dx, int dy) {
   const int y = std::clamp(dy,-2000,2000);
   g_dx.fetch_add(x, std::memory_order_relaxed);
   g_dy.fetch_add(y, std::memory_order_relaxed);
+#if defined(HULK_DEV_TOOLS)
   g_raw_messages.fetch_add(1, std::memory_order_relaxed);
   g_raw_abs_x.fetch_add(static_cast<uint64_t>(std::abs(x)), std::memory_order_relaxed);
   g_raw_abs_y.fetch_add(static_cast<uint64_t>(std::abs(y)), std::memory_order_relaxed);
+#endif
 }
 // The original page may initialize before the first keyboard/gamepad poll.
 // Restore once per original guest lifetime, using the same lock and state
@@ -594,7 +600,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   // Writes the actual big-endian XINPUT_STATE game buffer, not host SDL state.
   const auto native_actions=input::ResolveNativeActions(f);
   input::EncodeLegacyXboxState(native_actions,state);
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(HULK_DEV_TOOLS)
   if (REXCVAR_GET(hulk_mouse_diagnostics)) {
     if (f.mouse_dx || f.mouse_dy) {
       g_stick_motion_polls.fetch_add(1, std::memory_order_relaxed);

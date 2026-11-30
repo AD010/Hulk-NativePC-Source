@@ -8,6 +8,8 @@ guest XINPUT_STATE without requiring a physical SDL joystick.
 """
 from pathlib import Path
 import sys
+import patch_sdk_hulk_thread_probe as thread_probe
+import patch_sdk_hulk_world_stream_trace as stream_trace
 
 def patch_sdk(path: Path) -> None:
     source = path.read_text(encoding="utf-8-sig")
@@ -194,6 +196,38 @@ def patch_provider_free_eor_sync(sdk: Path) -> None:
         if updated != originals[path]:
             path.write_text(updated, encoding="utf-8", newline="\n")
 
+def remove_retired_developer_probes(sdk: Path) -> None:
+    """Reverse only previously applied, exact diagnostic-only edits in cached SDK."""
+    changes = (
+        (thread_probe.SOURCE, thread_probe.MARKER, (
+            (thread_probe.DECL, ""),
+            (thread_probe.CREATE_REPLACEMENT, thread_probe.CREATE),
+            (thread_probe.AFFINITY_REPLACEMENT, thread_probe.AFFINITY),
+        )),
+        ("src/filesystem/devices/host_path_file.cpp", "HULK/STREAM-LIFETIME", (
+            (stream_trace.NEW_INCLUDES, stream_trace.INCLUDES),
+            (stream_trace.NEW_READ, stream_trace.OLD_READ),
+        )),
+    )
+    pending = []
+    for name, marker, edits in changes:
+        path = sdk / name
+        original = path.read_text(encoding="utf-8-sig")
+        if marker not in original:
+            if any(old in original for old, _ in edits):
+                raise ValueError(f"partial retired probe in {name}")
+            continue
+        updated = original
+        for old, new in edits:
+            if updated.count(old) != 1:
+                raise ValueError(f"unexpected cached developer probe in {name}")
+            updated = updated.replace(old, new)
+        if marker in updated:
+            raise ValueError(f"retired developer probe remains in {name}")
+        pending.append((path, updated))
+    for path, updated in pending:
+        path.write_text(updated, encoding="utf-8", newline="\n")
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: patch_sdk_native_only.py PATH_TO_REXGLUE_SDK", file=sys.stderr)
@@ -204,6 +238,7 @@ def main() -> int:
         print(f"Missing vendored SDL configuration: {path}", file=sys.stderr)
         return 1
     try:
+        remove_retired_developer_probes(sdk)
         patch_headless_provider_guard(sdk)
         patch_native_gpu_lifetime(sdk)
         patch_sync_only_optional_features(sdk)

@@ -34,8 +34,10 @@
 // Independent GPU register observer can run while Xenos still draws a
 // visible scene. This isolates XDK 6534 register/texture-state mismatches
 // from native renderer output and never takes ownership of the swap chain.
+#if !defined(HULK_EOR_ONLY)
 REXCVAR_DEFINE_BOOL(hulk_native_x_verify_only, false, "Hulk",
                     "Use NativeX Trace/Observer while Xenos still renders (no NativeX Vulkan display)");
+#endif
 
 #ifdef _WIN32
 REXCVAR_DEFINE_BOOL(hulk_eor_exclusive_vulkan,false,"Hulk/Graphics",

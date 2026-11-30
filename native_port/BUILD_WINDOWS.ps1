@@ -189,7 +189,7 @@ try {
   # Read-only guest XThread creation/affinity evidence, OFF unless requested.
   # This neither schedules Havok jobs nor changes 30/60 Hz simulation.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_thread_probe.py')) $Source
-  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_thread_probe.py'), $Sdk) $Source
+  # Observer patch is retained for source analysis, not compiled into retail DLLs.
   # Protect save package names before any host filesystem operation.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_save_names.py'), $Sdk) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_save_names.py'), $Sdk) $Source
@@ -219,7 +219,7 @@ try {
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_xenia_edge.py'), 'packed-mip', $Sdk) $Source
   # Hulk original city: locate real low/high LOD archive ranges, no rendering changes.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_world_stream_trace.py')) $Source
-  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_world_stream_trace.py'), $Sdk) $Source
+  # Archive read tracing is a developer-only source tool, not a retail service.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_city_distance.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_city_distance.py'), $Sdk) $Source
   # The original Xenos vertex disassembler can format a null format name;
