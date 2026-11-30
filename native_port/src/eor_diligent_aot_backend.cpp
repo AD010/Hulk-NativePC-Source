@@ -921,10 +921,14 @@ bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneForm
      a.guest_device!=b.guest_device || a.guest_rt0!=b.guest_rt0 ||
      a.guest_depth!=b.guest_depth ||
      !SameOriginalTargetStorage(s.format.original_graph,verified.original_graph))return false;
-  if(a.guest_front_buffer==b.guest_front_buffer)return true;
-  // Only the guest Present identity changes; the storage contract above
-  // proves all resident native attachments are identical. Successfully
-  // composited epochs can keep their uploads until the real GPU fence.
+  if(s.format.original_graph==verified.original_graph &&
+     a.guest_front_buffer==b.guest_front_buffer &&
+     a.original_tiling_has_no_host_aliases_verified==
+         b.original_tiling_has_no_host_aliases_verified)return true;
+  // The Present identity or initial attachment selection can change
+  // without changing resident native allocations. Refresh the complete
+  // per-frame graph before validating its exact command chronology.
+  // Successfully composited epochs can keep their uploads until the GPU fence.
   // Reject unfinished staging, not ordinary asynchronous GPU ownership.
   if(!OnlyCompositedOriginalUploads(s.runtime_uploads,s.last_composited_frame) ||
      !OnlyCompositedOriginalUploads(s.font_uploads,s.last_composited_frame))return false;

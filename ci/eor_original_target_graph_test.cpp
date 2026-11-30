@@ -86,6 +86,12 @@ int main() {
   assert(next && next->format.original_graph.front_buffer==7);
   assert(gpu::SameOriginalTargetStorage(graph,next->format.original_graph));
   assert(graph!=next->format.original_graph);
+  auto changed_start=next->format.original_graph;
+  changed_start.first_color=changed_start.final_color;
+  assert(changed_start!=next->format.original_graph);
+  assert(gpu::SameOriginalTargetStorage(graph,changed_start));
+  changed_start.first_color=UINT32_MAX;
+  assert(!gpu::SameOriginalTargetStorage(graph,changed_start));
   auto incompatible=next->format.original_graph;
   incompatible.extents.at(2).width=640;
   assert(!gpu::SameOriginalTargetStorage(graph,incompatible));
@@ -136,6 +142,12 @@ int main() {
   assert(initial_graph.first_color==2 && initial_graph.first_depth==8);
   assert(initial_graph.extents.at(2).width==320 &&
          initial_graph.extents.at(8).width==1280);
+  // Identical attachment owners and formats, different initial depth
+  // selection; do not recreate GPU storage for a normal pass transition.
+  assert(gpu::SameOriginalTargetStorage(mixed_plan->format.original_graph,initial_graph));
+  auto invalid_start=initial_graph;
+  invalid_start.first_depth=UINT32_MAX;
+  assert(!gpu::SameOriginalTargetStorage(initial_graph,invalid_start));
   // Same extent does not prove same sample count. The first color-only
   // pass uses 1x; the retained depth belongs to the later 4x pass.
   auto sample_transition=initial_mismatch;

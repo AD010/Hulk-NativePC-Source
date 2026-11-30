@@ -20,14 +20,18 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   const auto valid=[](const Graph& g) {
     const auto id=g.front_buffer;
     return id && !g.HasColor(id) && !g.HasDepth(id) && !g.HasResolve(id) &&
+        g.HasColor(g.first_color) && g.HasDepth(g.first_depth) &&
+        g.HasColor(g.final_color) &&
         g.extents.contains(id) && g.color_formats.contains(id) &&
         g.sample_counts.contains(id) && g.sample_counts.at(id)==1u;
   };
   if(!valid(a) || !valid(b))return false;
   if(a.colors!=b.colors || a.depths!=b.depths || a.resolves!=b.resolves ||
      a.partial_msaa_sources!=b.partial_msaa_sources ||
-     a.first_color!=b.first_color || a.first_depth!=b.first_depth ||
      a.final_color!=b.final_color)return false;
+  // The first selected color/depth pair is per-frame command state,
+  // not storage. Prepare binds the new pair before the first Clear/Draw;
+  // the final color identity remains fixed because resolved aliases it.
   const auto same=[&](const auto& x,const auto& y) {
     if(x.size()!=y.size() || x.at(a.front_buffer)!=y.at(b.front_buffer))return false;
     for(const auto& [id,value]:x) {
