@@ -15,6 +15,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "native_input_map.h"
 #include <windowsx.h>
 #endif
 
@@ -34,6 +35,7 @@ REXCVAR_DECLARE(bool, hulk_from_launcher);  // return_to_launcher.cpp
 
 namespace hulk {
 void NativeInputAttachWindow(void* window);
+void NativeInputMouseButtonReleased(uint32_t button) noexcept;
 void NativeInputToggleCapture();
 void NativeInputSetCapture(bool enabled);
 void NativeInputReleaseCapture();
@@ -60,6 +62,10 @@ std::atomic<bool> g_restore_after_menu{false};
 POINT g_last_mouse{-100000, -100000};
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  // Rearm on physical release even if no game poll occurs between clicks.
+  if(msg==WM_LBUTTONUP)NativeInputMouseButtonReleased(input::MouseLeft);
+  if(msg==WM_RBUTTONUP)NativeInputMouseButtonReleased(input::MouseRight);
+  if(msg==WM_MBUTTONUP)NativeInputMouseButtonReleased(input::MouseMiddle);
   // HULK/WINDOW-FOCUS-RECAPTURE: never accumulate RawInput while Windows
   // owns focus (Alt+Tab, Print Screen tools, minimize). Restore the exact
   // prior capture state, not a forced mouse lock on every return.

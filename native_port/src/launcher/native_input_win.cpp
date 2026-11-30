@@ -3,6 +3,7 @@
 // If a verified camera layout is supplied, mouse deltas update guest yaw/pitch directly.
 // Otherwise, the original right-stick fallback remains for playability.
 #include "native_input_map.h"
+#include "native_mouse_rearm.h"
 #include "eor_native_ui_prompts.h"
 #include "native_pc_bindings.h"
 #include "native_pc_options_store.h"
@@ -141,6 +142,7 @@ bool HostWindowAcceptsInput() noexcept {
   return hwnd && GetForegroundWindow()==hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd);
 }
 bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+input::MouseRearm g_mouse_rearm;
 
 bool BindTokenDown(std::string_view token) {
   if (token.empty()) return false;
@@ -162,9 +164,9 @@ bool BindTokenDown(std::string_view token) {
   if (is("Down")) return Down(VK_DOWN);
   if (is("Left")) return Down(VK_LEFT);
   if (is("Right")) return Down(VK_RIGHT);
-  if (is("MouseLeft")) return Down(VK_LBUTTON);
-  if (is("MouseRight")) return Down(VK_RBUTTON);
-  if (is("MouseMiddle")) return Down(VK_MBUTTON);
+  if (is("MouseLeft")) return g_mouse_rearm.Accept(input::MouseLeft,Down(VK_LBUTTON));
+  if (is("MouseRight")) return g_mouse_rearm.Accept(input::MouseRight,Down(VK_RBUTTON));
+  if (is("MouseMiddle")) return g_mouse_rearm.Accept(input::MouseMiddle,Down(VK_MBUTTON));
   return false;
 }
 bool BindDown(std::string_view names) {
@@ -246,7 +248,23 @@ void NativeInputAttachWindow(void* window) {
   (void)window;
 #endif
 }
+void NativeInputMouseButtonReleased(uint32_t button) noexcept {
+#ifdef _WIN32
+  g_mouse_rearm.OnRelease(button);
+#else
+  (void)button;
+#endif
+}
 void NativeInputSetCapture(bool enabled) {
+#ifdef _WIN32
+  if(enabled && !g_capture.load()) {
+    uint32_t held=0;
+    if(Down(VK_LBUTTON))held|=input::MouseLeft;
+    if(Down(VK_RBUTTON))held|=input::MouseRight;
+    if(Down(VK_MBUTTON))held|=input::MouseMiddle;
+    g_mouse_rearm.OnCapture(held);
+  }
+#endif
   g_capture.store(enabled);
   ClearPendingMouseInput();
 }

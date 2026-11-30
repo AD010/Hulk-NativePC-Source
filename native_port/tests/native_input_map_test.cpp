@@ -1,4 +1,5 @@
 #include "../src/launcher/native_input_map.h"
+#include "../src/launcher/native_mouse_rearm.h"
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -9,6 +10,22 @@ static int16_t be(const std::array<uint8_t,16>& s, int at) {
  return static_cast<int16_t>((s[at]<<8)|s[at+1]);
 }
 int main() {
+ MouseRearm gate;
+ CHECK(gate.Accept(MouseLeft,true));
+ gate.OnCapture(MouseLeft|MouseRight);
+ CHECK(!gate.Accept(MouseLeft,true));
+ CHECK(!gate.Accept(MouseRight,true));
+ CHECK(gate.Accept(MouseMiddle,true));
+ CHECK(!gate.Accept(MouseLeft,false));
+ CHECK(gate.Accept(MouseLeft,true));
+ CHECK(!gate.Accept(MouseRight,true));
+ gate.OnRelease(MouseRight);
+ CHECK(gate.Accept(MouseRight,true));
+ gate.OnCapture(MouseMiddle);
+ CHECK(gate.Accept(MouseLeft,true));
+ CHECK(!gate.Accept(MouseMiddle,true));
+ gate.OnCapture(0);
+ CHECK(gate.Accept(MouseMiddle,true));
  std::array<uint8_t,16> s{};
  s.fill(0xCC);
  ApplyFrame({}, s.data());
