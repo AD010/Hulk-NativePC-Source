@@ -25,3 +25,18 @@ BC1 input; Windows compilation, tests, real game execution not verified.
 
 Persistent cache source changes are not yet compiled or executed. Local
 container returns ClientError, including for simple shell commands.
+
+## Shared all-group source catalog
+
+The runtime now decodes all groups in the pinned original index, associates
+each nonempty group with its bounded original ARC, and provides category/hash
+reads to consumers. Objects, Havoks, HavokMopps, WaveBanks, Sounds,
+FmodProjects, Models, ShaderEffects, Datasets and other groups are no longer
+excluded at index parsing. The path accepts HulkBridge/Xbox360 or its Data
+subdirectory without mixing source families. The texture converter uses
+this shared catalog rather than its previous two-group parser. All other
+categories still need their format-specific PC conversion and live loader
+integration. The name convention and matching indexed end are structural
+checks, not cryptographic authentication of every ARC payload. No raw
+Xbox record is redirected to a PC loader. Portable multi-category regression
+added; compile and runtime remain unverified.

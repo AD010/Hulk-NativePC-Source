@@ -1,5 +1,5 @@
 #pragma once
-#include "XboxTextureCodec.h"
+#include "XboxArchiveCatalog.h"
 #include "../bridge/tools/DdsCacheFormat.h"
 #include <filesystem>
 #include <fstream>
@@ -12,8 +12,6 @@
 #include <windows.h>
 namespace hulkpc::arc {
 namespace fs=std::filesystem;
-struct Record {uint32_t offset,size;};
-using Records=std::unordered_map<uint32_t,Record>;
 using DigestFn=bool(*)(const void*,UINT,wchar_t(&)[65]);
 inline bool ReadFilePart(const fs::path& path,uint64_t off,size_t len,Bytes& out){
   if(!len||len>Limit)return false;
@@ -24,45 +22,65 @@ inline bool ReadFilePart(const fs::path& path,uint64_t off,size_t len,Bytes& out
   if(!f.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(len)))return false;
   out=std::move(data);return true;
 }
-inline bool ReadIndex(const fs::path& path,bool pc,DigestFn digest,Records& textures,Records& streams){
+inline bool ReadIndex(const fs::path& path,bool pc,DigestFn digest,Groups& groups){
   std::error_code ec;auto n=fs::file_size(path,ec);Bytes b;
-  if(ec||n<16||n>1048576||!ReadFilePart(path,0,size_t(n),b))return false;
+  if(ec||n<24||n>1048576||!ReadFilePart(path,0,size_t(n),b))return false;
   wchar_t hash[65]{};if(!digest(b.data(),UINT(b.size()),hash))return false;
   if(pc?std::wcscmp(hash,L"3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a")!=0:
      (std::wcscmp(hash,L"ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d")&&
       std::wcscmp(hash,L"46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820")))return false;
-  auto u=[&](size_t at){return pc?Le(b.data()+at):Be(b.data()+at);};
-  uint32_t count=u(0);
-  if(!count||count%2||count>128||4+4*(count+1)>b.size())return false;
-  for(unsigned i=0;i<count;i+=2){
-    size_t a=u(4+4*i),p=u(8+4*i),e=u(12+4*i);
-    if(a>=p||p>=e||e>b.size()||e-p<4)return false;
-    auto zero=std::find(b.begin()+a,b.begin()+p,uint8_t(0));
-    if(zero==b.begin()+p)return false;
-    std::string name(b.begin()+a,zero);
-    Records* dst=name=="Textures"?&textures:name=="TexStreams"?&streams:nullptr;
-    if(!dst)continue;
-    uint32_t c=u(p);if(uint64_t(c)*16+4!=e-p)return false;
-    for(unsigned j=0;j<c;++j){
-      size_t at=p+4+4*c+12*j;uint32_t k=u(p+4+4*j),off=u(at),len=u(at+4);
-      if(off<4||!len||u(at+8)||!dst->emplace(k,Record{off,len}).second)return false;
-    }
-  }
-  return !textures.empty();
+  return DecodeIndex(b,pc,groups);
 }
 inline bool ArchiveMatches(const fs::path& path,const Records& records){
-  uint64_t end=4;for(const auto& item:records)end=std::max(end,uint64_t(item.second.offset)+item.second.size);
+  uint64_t end=0;if(!IndexedEnd(records,end))return false;
   Bytes prefix;std::error_code ec;auto len=fs::file_size(path,ec);
   return !ec&&end<=len&&ReadFilePart(path,0,4,prefix)&&Le(prefix.data())==end;
 }
-inline bool ReadRecord(const fs::path& path,const Records& records,uint32_t key,Bytes& data){
-  auto it=records.find(key);return it!=records.end()&&ReadFilePart(path,it->second.offset,it->second.size,data);
-}
+// Unified source router: a consumer may ask for any category/hash, but
+// no raw Xbox record is returned to a PC engine API without its codec.
+class Catalog {
+  Groups groups;
+  std::map<std::string,fs::path> archives;
+public:
+  bool Open(const fs::path& index,const fs::path& directory,bool pc,DigestFn digest){
+    Groups parsed;
+    if(!ReadIndex(index,pc,digest,parsed))return false;
+    // Reject ambiguous truncated category names, even with identical extents.
+    std::map<std::string,unsigned> names;
+    for(const auto& g:parsed){auto file=ArchiveFilename(g.first);if(!file.empty())++names[file];}
+    std::map<std::string,fs::path> available;
+    for(const auto& g:parsed){
+      auto file=ArchiveFilename(g.first);
+      if(file.empty()||names[file]!=1)continue;
+      auto path=directory/fs::path(file);
+      if(ArchiveMatches(path,g.second))available.emplace(g.first,std::move(path));
+      else if(g.first=="TexStreams"){
+        for(const auto* alt:{L"TEXSTREAMS.ARC",L"TEXSTREAM.ARC"}){
+          auto candidate=directory/alt;
+          if(ArchiveMatches(candidate,g.second)){available.emplace(g.first,std::move(candidate));break;}
+        }
+      }
+    }
+    groups=std::move(parsed);archives=std::move(available);return true;
+  }
+  const Groups& Index()const{return groups;}
+  const Records* Find(const std::string& category)const{
+    auto it=groups.find(category);return it==groups.end()?nullptr:&it->second;
+  }
+  bool Available(const std::string& category)const{return archives.count(category)!=0;}
+  size_t Mounted()const{return archives.size();}
+  bool Read(const std::string& category,uint32_t key,Bytes& out)const{
+    auto rows=Find(category);auto source=archives.find(category);
+    if(!rows||source==archives.end())return false;
+    auto r=rows->find(key);
+    return r!=rows->end()&&ReadFilePart(source->second,r->second.offset,r->second.size,out);
+  }
+};
 class Source {
-  fs::path pcArc,xbArc,streamsArc,diskRoot;
+  fs::path diskRoot;
+  Catalog pcCatalog,xboxCatalog;
   DigestFn digestFn=nullptr;
   bool diskCache=false;
-  Records pc,xb,streams;
   struct Owner{uint32_t key;std::string name;};
   std::unordered_map<std::wstring,Owner> owners;
   struct Cached {std::wstring key;Bytes bytes;};
@@ -125,22 +143,24 @@ public:
     diskCache=persist;
     diskRoot=game/L"HulkBridge"/L"cache"/L"textures-v1";
     const auto data=game/L"data",source=game/L"HulkBridge"/L"Xbox360";
-    Records ignored;
-    if(!ReadIndex(data/L"index.ind",true,digest,pc,ignored)){
-      pc.clear();ignored.clear();
-      if(!ReadIndex(game/L"index.ind",true,digest,pc,ignored))return false;
+    if(!pcCatalog.Open(data/L"index.ind",data,true,digest)||!pcCatalog.Available("Textures")){
+      if(!pcCatalog.Open(game/L"index.ind",data,true,digest)||!pcCatalog.Available("Textures"))
+        if(!pcCatalog.Open(game/L"index.ind",game,true,digest)||!pcCatalog.Available("Textures"))return false;
     }
-    pcArc=data/L"TEXTURES.ARC";
-    if(!ArchiveMatches(pcArc,pc)){pcArc=game/L"TEXTURES.ARC";if(!ArchiveMatches(pcArc,pc))return false;}
-    xbArc=source/L"TEXTURES.ARC";
-    if(!ReadIndex(source/L"INDEX.IND",false,digest,xb,streams)||!ArchiveMatches(xbArc,xb))return false;
-    streamsArc=source/L"TEXSTREA.ARC";hasStreams=ArchiveMatches(streamsArc,streams);
+    // Use a single original source family, including the optional Data layout.
+    if(!xboxCatalog.Open(source/L"INDEX.IND",source,false,digest)||!xboxCatalog.Available("Textures")){
+      const auto nested=source/L"Data";
+      if(!xboxCatalog.Open(nested/L"INDEX.IND",nested,false,digest)||!xboxCatalog.Available("Textures"))return false;
+    }
+    hasStreams=xboxCatalog.Available("TexStreams");
+    const auto* pc=pcCatalog.Find("Textures");
+    if(!pc)return false;
     // Scan one record at a time to map the actual original PC DDS digest.
     // No wholesale ARC read or memory mapping; unrelated identical DDS
     // payloads are excluded even when one is not present on Xbox.
-    for(const auto& item:pc){
+    for(const auto& item:*pc){
       Bytes raw;std::string name;size_t base;
-      if(!ReadRecord(pcArc,pc,item.first,raw)||!Name(raw,"TXFL",item.first,name,base))continue;
+      if(!pcCatalog.Read("Textures",item.first,raw)||!Name(raw,"TXFL",item.first,name,base))continue;
       const size_t limit=std::min(raw.size(),size_t(512));
       if(base>=limit)continue;
       const uint8_t magic[]={'D','D','S',' '};
@@ -156,6 +176,7 @@ public:
     ready=!owners.empty();return ready;
   }
   bool Active()const{return ready;}
+  const Catalog& OriginalXboxCatalog()const{return xboxCatalog;}
   bool Convert(const wchar_t* hash,const dds::Info& original,bool same,Bytes& result){
     std::lock_guard<std::mutex> lock(mutex);
     if(!ready||conflicts.count(hash)||failed.count(hash))return false;
@@ -165,12 +186,13 @@ public:
     }
     uint32_t key=owner->second.key;Bytes raw,st;
     std::string name;size_t base;
-    if(!ReadRecord(xbArc,xb,key,raw)||!Name(raw,"LFXT",key,name,base)||PlatformUi(name)){failed.emplace(hash);return false;}
+    if(!xboxCatalog.Read("Textures",key,raw)||!Name(raw,"LFXT",key,name,base)||PlatformUi(name)){failed.emplace(hash);return false;}
     for(auto& c:name)c=Upper(c);
     if(name!=owner->second.name){failed.emplace(hash);return false;}
     uint32_t sk=Hash(name+"_STREAM");const Bytes* stream=nullptr;
-    if(streams.count(sk)){
-      if(!hasStreams||!ReadRecord(streamsArc,streams,sk,st)){failed.emplace(hash);return false;}
+    const auto* streams=xboxCatalog.Find("TexStreams");
+    if(streams&&streams->count(sk)){
+      if(!hasStreams||!xboxCatalog.Read("TexStreams",sk,st)){failed.emplace(hash);return false;}
       stream=&st;
     }
     std::wstring diskKey;
