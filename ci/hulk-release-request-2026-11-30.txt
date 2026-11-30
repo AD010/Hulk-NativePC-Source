@@ -1,1 +1,1 @@
-Owner-requested full independent Vulkan EoR verification after original EFont scope recovery ec13b0a1251d; keep both physical frame gates mandatory.
+Owner-requested new physical viewport QA matrix 1280x720, 2560x1440, 1280x800, 2560x1600; independently classify saved run 216 report and retain private candidate.

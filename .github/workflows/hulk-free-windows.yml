@@ -5,6 +5,10 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths:
+      - 'ci/hulk-release-request-2026-11-30.txt'
   workflow_dispatch:
     inputs:
       target:
@@ -30,6 +34,76 @@ concurrency:
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  inspect_saved_cloud_report:
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.event_name == 'push'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Classify existing private run 216 logs without rebuilding
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'hulk-saved-report'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-Cloud-Visual-acbb7f46a7fc-46497249391.zip' --dir $root
+          if ($LASTEXITCODE -ne 0) { throw 'Private report retrieval failed' }
+          $zip = Join-Path $root 'Hulk-Cloud-Visual-acbb7f46a7fc-46497249391.zip'
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '5447F6E302CECDB69B3FE69D2A60C6F90F9E8FD6769E671147FBD2F240A3437F') { throw 'Private report digest mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $root 'report')
+          # Only predetermined labels and counts leave the runner.
+          $patterns = [ordered]@{
+            host_initialized='independent Vulkan host initialized|exclusive Vulkan host initialized'
+            host_startup_failed='exclusive renderer unavailable|startup failed:|independent Windows renderer policy rejected'
+            xdk_draw_seen='HULK/EOR-XDK-PROVENANCE'
+            font_gap='HULK/EOR-FONT-GAP'
+            font_payload='device inline allocation pointer|device inline dword count|inline payload read or snapshot budget'
+            font_owner='font shader owner absent|font shader owner mismatch|font instance declaration ownership'
+            font_layout='font packed vertex declaration|wrapper vertex count or layout|stack glyph count'
+            font_provenance='original BL, stack or wrapper entry provenance|host-local wrapper font stage provenance'
+            frame_rejected='not presented:'
+            frame_claim='source frame not independently claimable'
+            frame_draw='incomplete XDK Draw snapshot'
+            frame_timeline='incomplete original XDK command timeline|backend cannot replay complete original timeline'
+            frame_target='original target contract incomplete|existing target owner rejected source frame'
+            frame_bank='verified shader bank or metadata unavailable'
+            frame_empty='no original XDK Draw calls'
+            frame_gpu='native GPU submission failed|GPU replay exception'
+            frame_present='submitted first original frame to swapchain Present'
+            audio='HULK/XAUDIO2|HULK/FMOD'
+            errors='\\[error\\]|\\[critical\\]|\\[fatal\\]'
+          }
+          foreach ($id in @('source-aspect','native-16x10')) {
+            $dir = Join-Path (Join-Path $root 'report') $id
+            $files = @(Get-ChildItem -LiteralPath $dir -File -Recurse | Where-Object { $_.Extension -in @('.log','.txt') })
+            Write-Host ("[HULK/SAVED-QA] case={0} log_files={1}" -f $id,$files.Count)
+            foreach ($key in $patterns.Keys) {
+              $count = 0
+              foreach ($file in $files) {
+                $count += @(Select-String -LiteralPath $file.FullName -Pattern $patterns[$key]).Count
+              }
+              Write-Host ("[HULK/SAVED-QA] {0} {1}={2}" -f $id,$key,$count)
+            }
+            Add-Type -AssemblyName System.Drawing
+            $images=@(Get-ChildItem -LiteralPath $dir -Filter 'frame-*.png' -File)
+            $black=0; $uniform=0; $varying=0
+            foreach($img in $images) {
+              $bitmap=[Drawing.Bitmap]::new($img.FullName)
+              try {
+                $lo=255; $hi=0
+                for($y=1;$y -le 15;$y++) {
+                  for($x=1;$x -le 15;$x++) {
+                    $pixel=$bitmap.GetPixel([int][Math]::Floor($x*$bitmap.Width/16),[int][Math]::Floor($y*$bitmap.Height/16))
+                    $lo=[Math]::Min($lo,[Math]::Min($pixel.R,[Math]::Min($pixel.G,$pixel.B)))
+                    $hi=[Math]::Max($hi,[Math]::Max($pixel.R,[Math]::Max($pixel.G,$pixel.B)))
+                  }
+                }
+                if($hi -le 4){$black++} elseif($hi-$lo -le 4){$uniform++} else {$varying++}
+              } finally {$bitmap.Dispose()}
+            }
+            Write-Host ("[HULK/SAVED-QA] {0} desktop_images={1} black={2} uniform_nonblack={3} varying={4}" -f $id,$images.Count,$black,$uniform,$varying)
+          }
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
@@ -947,7 +1021,7 @@ jobs:
           python ci/patch_codegen_retry.py native_port/BUILD_WINDOWS.ps1
           if ($LASTEXITCODE -ne 0) { throw 'PPC codegen recovery patch failed' }
       - name: Prepare optional owner-only full game data for cloud visual test
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -969,7 +1043,7 @@ jobs:
             } else { Write-Host '[HULK/CLOUD-QA] Full game data unavailable; host probe only.' }
           }
       - name: Verify original cloud game input before expensive compilation
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -987,7 +1061,7 @@ jobs:
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
-          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}
+          HULK_RELEASE_CLOUD_QA: ${{ github.event_name == 'push' || inputs.cloud_visual_test }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
@@ -1066,8 +1140,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack validation/merge/manifest failed' }
           python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final private game ZIP inventory failed' }
+      - name: Preserve verified compiled ZIP as explicitly unvalidated private owner test candidate
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $versioned = "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to verify candidate source tree' }
+          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate package verification failed' }
+          $candidate = Join-Path $env:RUNNER_TEMP "Hulk-NativePC-TEST-UNVALIDATED-$shortSha.zip"
+          Copy-Item -LiteralPath $versioned -Destination $candidate
+          gh release upload hulk-ci-input-on-publish $candidate --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private test candidate upload failed' }
+          Write-Host "Private owner test candidate: Hulk-NativePC-TEST-UNVALIDATED-$shortSha.zip"
+          Write-Host 'Not a passed graphics/menu test and not a retail certification.'
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -1076,7 +1169,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cloud QA test configuration regression failed' }
           & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual')
       - name: Save cloud visual diagnostics privately
-        if: always() && inputs.cloud_visual_test
+        if: always() && (github.event_name == 'push' || inputs.cloud_visual_test)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -1102,7 +1195,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Unable to verify final Release source tree' }
           python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final delivery archive changed or invalid' }
-          if ('${{ inputs.cloud_visual_test }}' -eq 'true') { Write-Host 'Native frame smoke gate passed; visual review still required.' } else { Write-Host 'Cloud verification explicitly disabled; compiled candidate only.' }
+          if ('${{ github.event_name == 'push' || inputs.cloud_visual_test }}' -eq 'true') { Write-Host 'Native frame smoke gate passed; visual review still required.' } else { Write-Host 'Cloud verification explicitly disabled; compiled candidate only.' }
           gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Unable to upload versioned ZIP to PRIVATE release; requires Contents read/write.' }
           $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash
