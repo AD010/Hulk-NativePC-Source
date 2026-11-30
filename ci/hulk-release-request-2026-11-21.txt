@@ -55,3 +55,5 @@ Source fixes: 65eb37da125173d933de9b623960cf503e524139
 2026-11-29: Retry owner-requested Windows Release after reproducing and correcting all three TU1 bundle failures from build 191; 17/17 local TU1 tests passed, with exact Git blobs. Source: ab42d0353f0df6e61f0d6116e9f8469542430112
 
 2026-11-29: Retry requested NativePC Windows Release after correcting build 192's original menu navigation regression. Exact menu navigation excerpt reproduced the failure and passed corrected scenario on GCC/Clang with a mock store; actual Windows persistence regression remains mandatory. Source: 18c587195058fb7a9a01fc2746d55b8d5a0c84c2
+
+2026-11-30: Owner explicitly requests immediate Release of current main after build 204. Source f0da80166b772b1c0915223040315a233d779859 fixes cloud input before long compilation. One authorized run; mandatory real native EoR source frames in both cases; no bypass or fallback. Restore manual-only after this request.

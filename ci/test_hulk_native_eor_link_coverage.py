@@ -674,7 +674,12 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         "python ci/test_verify_hulk_release.py",
                         "python ci/test_configure_hulk_cloud_case.py"):
             self.assertIn(command,workflow[early:private])
-        self.assertIn("HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}",workflow)
+        expected_cloud = ("github.event_name == 'push' || inputs.cloud_visual_test"
+                          if "\n  push:\n" in workflow else "inputs.cloud_visual_test")
+        self.assertIn("HULK_RELEASE_CLOUD_QA: ${{ " + expected_cloud + " }}",workflow)
+        if "\n  push:\n" in workflow:
+            self.assertIn("if: github.event_name == 'push' || inputs.cloud_visual_test",workflow)
+            self.assertIn("if: always() && (github.event_name == 'push' || inputs.cloud_visual_test)",workflow)
         self.assertIn("$NativeXLink -and $env:HULK_RELEASE_CLOUD_QA -eq 'true'",build)
         self.assertLess(build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'hulk_cloud_vulkan_probe', '--parallel', '4') $Source"),
                         build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source"))
