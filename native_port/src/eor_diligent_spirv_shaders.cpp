@@ -14,6 +14,8 @@
 #include "RefCntAutoPtr.hpp"
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -97,6 +99,11 @@ struct DiligentAotShaderModules::State {
   std::map<std::pair<Diligent::IShader*,Diligent::IShader*>,
            std::vector<CachedGraphics>> graphics;
   size_t graphics_count=0;
+  // Keep one recent overflow PSO when the permanent cache is saturated.
+  // Like the hot-path reuse in EdgeOfTimeRecomp, this avoids rebuilding
+  // consecutive identical graphics state without sharing mutable SRBs.
+  std::pair<Diligent::IShader*,Diligent::IShader*> overflow_pair{};
+  std::optional<CachedGraphics> overflow_graphics;
   Diligent::RefCntAutoPtr<Diligent::IPipelineStateCache> driver_cache;
   std::filesystem::path cache_path;
   bool driver_cache_dirty=false;
@@ -243,9 +250,20 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
     throw std::invalid_argument("Invalid original graphics pipeline request");
   const auto pair=std::make_pair(vertex,pixel);
   const auto found=state_->graphics.find(pair);
-  if(found!=state_->graphics.end())for(const auto& entry:found->second) {
-    if(!entry.key.Matches(graphics))continue;
-    *result=entry.pipeline.RawPtr();
+  if(found!=state_->graphics.end()) {
+    auto& entries=found->second;
+    for(size_t i=0;i<entries.size();++i) {
+      if(!entries[i].key.Matches(graphics))continue;
+      // Hot PSO first; reorder only owning cache records, never GPU state.
+      if(i)std::swap(entries[0],entries[i]);
+      *result=entries.front().pipeline.RawPtr();
+      (*result)->AddRef();
+      return;
+    }
+  }
+  if(state_->overflow_graphics && state_->overflow_pair==pair &&
+     state_->overflow_graphics->key.Matches(graphics)) {
+    *result=state_->overflow_graphics->pipeline.RawPtr();
     (*result)->AddRef();
     return;
   }
@@ -259,15 +277,22 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
   state_->device->CreateGraphicsPipelineState(ci,&pipeline);
   if(!pipeline)return;
   if(state_->driver_cache)state_->driver_cache_dirty=true;
-  // Bounded generation cache. Overflow uses the normal uncached creation
-  // path, not a weaker shader/state key or a forced device synchronization.
-  if(state_->graphics_count<4096u &&
-     (found==state_->graphics.end() || found->second.size()<32u)) {
-    try {
-      state_->graphics[pair].push_back({OriginalGraphicsPipelineKey(graphics),pipeline});
+  // Bounded generation cache plus one hot overflow entry. Returned PSOs
+  // keep their own reference; replacing the cache's reference does not
+  // invalidate a material or variant already holding the pipeline.
+  try {
+    if(state_->graphics_count<4096u &&
+       (found==state_->graphics.end() || found->second.size()<32u)) {
+      auto& entries=state_->graphics[pair];
+      entries.push_back({OriginalGraphicsPipelineKey(graphics),pipeline});
       ++state_->graphics_count;
-    } catch (...) { /* Optional cache allocation must not lose a valid PSO. */ }
-  }
+      if(entries.size()>1)std::swap(entries.front(),entries.back());
+    } else {
+      State::CachedGraphics hot{OriginalGraphicsPipelineKey(graphics),pipeline};
+      state_->overflow_graphics.emplace(std::move(hot));
+      state_->overflow_pair=pair;
+    }
+  } catch (...) { /* Optional cache allocation must not lose a valid PSO. */ }
   *result=pipeline.Detach();
 }
 FloatRegisterAbi DiligentAotShaderModules::GetFloatRegisterAbi(
@@ -306,6 +331,8 @@ std::size_t DiligentAotShaderModules::ModuleCount() const noexcept {
 void DiligentAotShaderModules::Clear() noexcept {
   if(state_) {
     state_->SaveDriverCache();
+    state_->overflow_graphics.reset();
+    state_->overflow_pair={};
     state_->graphics.clear();
     state_->graphics_count=0;
     state_->modules.clear();
