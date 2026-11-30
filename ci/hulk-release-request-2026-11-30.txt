@@ -1,0 +1,3 @@
+Owner requested a runnable test build after EFont recovery work.
+Source baseline b9734045349814b5b9f92f1747a1ee56983305cc
+Preserve verified compiled candidate privately under UNVALIDATED name; mandatory cloud gate remains.
