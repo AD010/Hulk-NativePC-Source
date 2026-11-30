@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Scratch)
 $ErrorActionPreference='Stop'
 $report=Join-Path $Scratch 'report'
+New-Item -ItemType Directory -Force -Path $report | Out-Null
 $log=Join-Path $report 'drive-input.log'
 $stage='descriptor'
 try {
@@ -78,36 +79,76 @@ $stage='downloader_setup'
     if($xex.Count -ne 1) { throw 'Unrecognized original disc layout' }
     Move-Item -LiteralPath $unpack -Destination $data
   } else { throw 'Ambiguous disc image count' }
-  $stage='source_fingerprints'
+  $stage='source_xex'
   $xex=@(Get-ChildItem -LiteralPath $data -Filter default.xex -File -Recurse)
-  if($xex.Count -ne 1 -or (Get-FileHash -LiteralPath $xex[0].FullName -Algorithm SHA256).Hash -ne $cfg.xex_sha256) { throw 'Extracted USA executable fingerprint mismatch' }
+  if($xex.Count -ne 1) { throw 'Extracted original executable count mismatch' }
+  $actualXex=(Get-FileHash -LiteralPath $xex[0].FullName -Algorithm SHA256).Hash
+  $observed=[ordered]@{xex_sha256=$actualXex;archives=[ordered]@{};index_candidates=@()}
+  $fingerprintReport=Join-Path $report 'original-source-fingerprints.json'
+  $observed | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $fingerprintReport -Encoding utf8
+  if($actualXex -ne $cfg.xex_sha256) { throw 'Extracted USA executable fingerprint mismatch' }
   $gameRoot=$xex[0].Directory.FullName
-  # The exact USA index is already pinned by the native archive loader.
-  # Do not confuse the earlier Xbox regional index with the USA source.
-  $indexSha='ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d'
-  $indexes=@(Get-ChildItem -LiteralPath $gameRoot -Filter INDEX.IND -File -Recurse |
-    Where-Object {(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $indexSha})
-  if($indexes.Count -lt 1) { throw 'Pinned USA global resource index unavailable' }
-  # The previous TEXTURES.ARC pin contained only 58 hex characters and
-  # could never match SHA256. No independently verified complete texture
-  # digest is available. Record observed full digests in the private QA
-  # report; optionally require an independently supplied descriptor pin.
-  # Preserve the real model pin and never claim unpinned texture identity.
-  $required=@{
-    'MODELS.ARC'='dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c'
-    'TEXTURES.ARC'=$cfg.textures_arc_sha256
+  $stage='source_index'
+  # Mirror Index::LoadPinnedUsaGraphicsArchive: BOTH exact original
+  # index variants are supported by the renderer, not arbitrary regions.
+  $indexPins=@('ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d',
+               '46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820')
+  $indexNames=@('INDEX.IND','indexXBOX360.ind','index(1).ind','index(2).ind')
+  $indexes=@(Get-ChildItem -LiteralPath $gameRoot -File -Recurse |
+    Where-Object {$_.Name -in $indexNames -and $_.Length -eq 534176})
+  $families=@()
+  foreach($index in $indexes) {
+    $digest=(Get-FileHash -LiteralPath $index.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $observed.index_candidates+=@{bytes=$index.Length;sha256=$digest;accepted=($digest -in $indexPins)}
+    if($digest -notin $indexPins){continue}
+    $dirs=@($index.Directory)
+    if($index.Directory.Name -in @('USENGLISH','UKENGLISH')){$dirs+=@($index.Directory.Parent)}
+    foreach($dir in $dirs) {
+      $models=Join-Path $dir.FullName 'MODELS.ARC'
+      $textures=Join-Path $dir.FullName 'TEXTURES.ARC'
+      if(!(Test-Path -LiteralPath $models -PathType Leaf) -or !(Test-Path -LiteralPath $textures -PathType Leaf)){continue}
+      $stream=$null
+      foreach($name in @('TEXSTREAMS.ARC','TEXSTREAM.ARC','TexStreams.arc','TEXSTREA.ARC')) {
+        $candidate=Join-Path $dir.FullName $name
+        if(Test-Path -LiteralPath $candidate -PathType Leaf){$stream=$candidate;break}
+      }
+      $families+=@{index=$index.FullName;sha=$digest;models=$models;textures=$textures;streams=$stream}
+    }
   }
-  $observed=[ordered]@{xex_sha256=$cfg.xex_sha256;usa_index_sha256=$indexSha;archives=[ordered]@{}}
-  foreach($name in @('MODELS.ARC','TEXTURES.ARC')) {
-    $matches=@(Get-ChildItem -LiteralPath $gameRoot -Filter $name -File -Recurse)
-    if($matches.Count -ne 1 -or $matches[0].Length -le 0) { throw 'Missing or ambiguous original graphics archive' }
-    $actual=(Get-FileHash -LiteralPath $matches[0].FullName -Algorithm SHA256).Hash
+  $observed | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $fingerprintReport -Encoding utf8
+  if(!($observed.index_candidates | Where-Object {$_.accepted})){throw 'No supported original USA graphics index'}
+  $stage='source_archive_family'
+  # Prefer a complete family just as FindAutomaticArchives does. Never
+  # select a stream archive from an unrelated directory.
+  $family=$families | Where-Object {$_.streams} | Select-Object -First 1
+  if(!$family){$family=$families | Select-Object -First 1}
+  if(!$family){throw 'No coherent original graphics archive family'}
+  $observed['usa_index_sha256']=$family.sha
+  # Earlier local source archive hashes are recorded for comparison, not
+  # universal disc pins. Only an explicitly supplied owner pin is a
+  # mandatory full-file digest. The exact original index and XEX remain
+  # mandatory; the runtime authenticates the indexed resource records.
+  $stage='source_archive_fingerprints'
+  $files=[ordered]@{'MODELS.ARC'=$family.models;'TEXTURES.ARC'=$family.textures}
+  if($family.streams){$files['TEXSTREAMS.ARC']=$family.streams}
+  $required=@{'MODELS.ARC'=$cfg.models_arc_sha256;'TEXTURES.ARC'=$cfg.textures_arc_sha256;'TEXSTREAMS.ARC'=$cfg.texstreams_arc_sha256}
+  $reference=@{'MODELS.ARC'='dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c'}
+  foreach($name in $files.Keys) {
+    $file=Get-Item -LiteralPath $files[$name]
+    if($file.Length -le 0){throw 'Empty original graphics archive'}
+    $actual=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $pin=$required[$name]
-    if($null -ne $pin -and ($pin -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $pin)) { throw 'Original graphics archive fingerprint mismatch' }
-    $observed.archives[$name]=[ordered]@{bytes=$matches[0].Length;sha256=$actual;independent_pin_verified=($null -ne $pin)}
+    $observed.archives[$name]=[ordered]@{bytes=$file.Length;sha256=$actual;reference_match=($actual -eq $reference[$name]);independent_pin_verified=($null -ne $pin -and $actual -eq $pin)}
+    $observed | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $fingerprintReport -Encoding utf8
+    if($null -ne $pin -and ($pin -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $pin)){throw 'Explicit owner graphics archive fingerprint mismatch'}
   }
-  $observed | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'original-source-fingerprints.json') -Encoding utf8
-  Write-Host '[HULK/CLOUD-QA] USA XEX, global index and model pin verified; texture digest recorded privately.'
+  if($cfg.texstreams_arc_sha256 -and !$family.streams){throw 'Explicitly pinned texture stream archive missing'}
+  $stage='source_archive_ranges'
+  # Reuse the existing EoR index parser to ensure every indexed graphics
+  # resource lies within the same selected physical archive. No fake mips.
+  & python (Join-Path $PSScriptRoot 'verify_hulk_cloud_archive_ranges.py') $family.index $family.models $family.textures $(if($family.streams){$family.streams}else{'-'})
+  if($LASTEXITCODE -ne 0){throw 'Original graphics archive indexed ranges invalid'}
+  Write-Host '[HULK/CLOUD-INPUT] Original USA XEX, supported index and graphics archive ranges verified.'
 } catch {
   # Publish only a fixed stage identifier, not private paths, Drive IDs,
   # archive contents or raw transport errors. The detailed report remains private.

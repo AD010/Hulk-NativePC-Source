@@ -41,7 +41,9 @@ try {
   if ($proc.ExitCode -ne 0) { throw 'Software Vulkan probe did not pass' }
   $dataZip = Join-Path $Scratch 'Hulk-USA-GameData.zip'
   $data=Join-Path $Scratch 'data'
-  if (Test-Path -LiteralPath $dataZip) {
+  if (Test-Path -LiteralPath $data -PathType Container) {
+    $status.game='using_prepared_original_input'
+  } elseif (Test-Path -LiteralPath $dataZip) {
     Expand-Archive -LiteralPath $dataZip -DestinationPath $data -Force
   } elseif (Test-Path -LiteralPath (Join-Path $Scratch 'private-drive-source.json')) {
     $status.game='preparing_existing_drive_input'

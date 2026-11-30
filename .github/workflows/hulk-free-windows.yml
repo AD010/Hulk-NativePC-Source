@@ -942,6 +942,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Guest PPC hook preflight failed' }
           python ci/patch_codegen_retry.py native_port/BUILD_WINDOWS.ps1
           if ($LASTEXITCODE -ne 0) { throw 'PPC codegen recovery patch failed' }
+      - name: Prepare optional owner-only full game data for cloud visual test
+        if: inputs.cloud_visual_test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $name = 'Hulk-USA-GameData.zip'
+          $assets = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
+          if ($LASTEXITCODE -ne 0) { throw 'Private cloud test asset listing failed' }
+          if (($assets | ConvertFrom-Json).assets | Where-Object { $_.name -eq $name }) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $root --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Private cloud game data download failed' }
+          } else {
+            # Keep the owner Drive reference exclusively in the private repo.
+            $encoded = gh api 'repos/AD010/hulk-cloud/contents/private_qa/usa_game_source.json?ref=737ce9ad5a27937ea26022fd561963ff08ef05cc' --jq '.content'
+            if ($LASTEXITCODE -eq 0 -and $encoded) {
+              [IO.File]::WriteAllBytes((Join-Path $root 'private-drive-source.json'), [Convert]::FromBase64String(($encoded -join '')))
+              Write-Host '[HULK/CLOUD-QA] Existing owner cloud source configured.'
+            } else { Write-Host '[HULK/CLOUD-QA] Full game data unavailable; host probe only.' }
+          }
+      - name: Verify original cloud game input before expensive compilation
+        if: inputs.cloud_visual_test
+        shell: pwsh
+        timeout-minutes: 55
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual'
+          $data = Join-Path $root 'data'
+          $zip = Join-Path $root 'Hulk-USA-GameData.zip'
+          if (Test-Path -LiteralPath $zip -PathType Leaf) {
+            Expand-Archive -LiteralPath $zip -DestinationPath $data -Force
+            Remove-Item -LiteralPath $zip -Force
+            $xex = @(Get-ChildItem -LiteralPath $data -Filter default.xex -File -Recurse)
+            if ($xex.Count -ne 1 -or (Get-FileHash -LiteralPath $xex[0].FullName -Algorithm SHA256).Hash -ne $env:HULK_PINNED_XEX_SHA256) { throw 'Private QA ZIP original USA XEX mismatch' }
+          } elseif (Test-Path -LiteralPath (Join-Path $root 'private-drive-source.json') -PathType Leaf) {
+            & ./ci/prepare_hulk_cloud_drive_input.ps1 -Scratch $root
+          } else { throw 'Private QA full original game input missing' }
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
@@ -1022,28 +1060,6 @@ jobs:
           $rawUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
           python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack validation/merge/manifest failed' }
-      - name: Prepare optional owner-only full game data for cloud visual test
-        if: inputs.cloud_visual_test
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual'
-          New-Item -ItemType Directory -Force -Path $root | Out-Null
-          $name = 'Hulk-USA-GameData.zip'
-          $assets = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
-          if ($LASTEXITCODE -ne 0) { throw 'Private cloud test asset listing failed' }
-          if (($assets | ConvertFrom-Json).assets | Where-Object { $_.name -eq $name }) {
-            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $root --clobber
-            if ($LASTEXITCODE -ne 0) { throw 'Private cloud game data download failed' }
-          } else {
-            # Keep the owner Drive reference exclusively in the private repo.
-            $encoded = gh api 'repos/AD010/hulk-cloud/contents/private_qa/usa_game_source.json?ref=737ce9ad5a27937ea26022fd561963ff08ef05cc' --jq '.content'
-            if ($LASTEXITCODE -eq 0 -and $encoded) {
-              [IO.File]::WriteAllBytes((Join-Path $root 'private-drive-source.json'), [Convert]::FromBase64String(($encoded -join '')))
-              Write-Host '[HULK/CLOUD-QA] Existing owner cloud source configured.'
-            } else { Write-Host '[HULK/CLOUD-QA] Full game data unavailable; host probe only.' }
-          }
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         if: inputs.cloud_visual_test
         shell: pwsh
