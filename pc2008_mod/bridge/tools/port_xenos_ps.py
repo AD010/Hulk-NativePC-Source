@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Offline XenosRecomp -> legacy D3D9 pixel shader adapter (bounded subset).
+Private input/output only. Same effect/technique must be independently verified.
+Unsupported constructs fail closed; never claim shader or material parity.
+"""
+import argparse
+import hashlib
+import math
+import re
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def program(data):
+    require(12 <= len(data) <= 524288 and len(data) % 4 == 0, 'invalid shader size')
+    w = struct.unpack('<%dI' % (len(data)//4), data)
+    require(w[0] in (0xffff0200, 0xffff0300), 'expected PC ps_2_0 or ps_3_0')
+    at = 1; table = None; decl = []
+    while at < len(w):
+        token = w[at]; op = token & 65535
+        if op == 65535:
+            require(token == 65535 and at == len(w)-1 and table is not None, 'invalid END/CTAB')
+            return w[0], table, tuple(decl)
+        if op == 65534:
+            n = (token >> 16) & 32767
+            require(n and at+1+n <= len(w), 'invalid comment')
+            if w[at+1] == 0x42415443:
+                require(table is None and n >= 8, 'invalid CTAB')
+                table = (at*4, (at+1+n)*4, data[(at+2)*4:(at+1+n)*4])
+        else:
+            n = (token >> 24) & 15
+            require(not token & 0x80000000 and at+1+n <= len(w), 'invalid instruction')
+            if op == 31:
+                require(n == 2, 'invalid DCL')
+                decl.append(w[at:at+3])
+        at += 1+n
+    raise ValueError('missing END')
+
+
+def reflection(table):
+    def read(fmt, at):
+        require(0 <= at <= len(table)-struct.calcsize(fmt), 'CTAB field out of bounds')
+        return struct.unpack_from(fmt, table, at)
+    size, creator, version, count, offset, flags, target = read('<7I', 0)
+    require(size == 28 and count <= 256 and offset >= 28, 'unsupported CTAB header')
+    def name(at):
+        require(0 < at < len(table), 'CTAB string out of bounds')
+        end = table.find(b'\0', at)
+        require(end > at, 'unterminated CTAB string')
+        return table[at:end].decode('ascii')
+    result = {}; occupied = set()
+    for i in range(count):
+        no, rs, reg, slots, reserved, ty, default = read('<I4H2I', offset+20*i)
+        symbol = name(no)
+        shape = read('<6HI', ty)
+        # Only float4 vector and 2D sampler (no arrays, structs or defaults).
+        require(not reserved and not default and slots == 1 and
+                (rs == 2 and shape == (1,3,1,4,1,0,0) and reg < 224 or
+                 rs == 3 and shape == (4,12,1,1,1,0,0) and reg < 16),
+                'unsupported CTAB constant layout: '+symbol)
+        require(re.fullmatch(r'[A-Za-z_]\w*', symbol, re.ASCII) and
+                symbol not in result and (rs,reg) not in occupied, 'ambiguous CTAB binding')
+        result[symbol] = (rs,reg,shape)
+        occupied.add((rs,reg))
+    return version, result
+
+
+def lower(generated, original):
+    version, table, _ = program(original)
+    rv, bindings = reflection(table[2])
+    require(rv == version, 'CTAB shader version mismatch')
+    prefix, sep, tail = generated.partition('void main(')
+    require(sep and 'cbuffer PixelShaderConstants' in prefix, 'unknown XenosRecomp PS dialect')
+    signature, sep, body = tail.partition(')\n{')
+    require(sep and body.rstrip().endswith('}'), 'unknown entry shape')
+    body = body.rstrip()[:-1]
+    # Only a single color output, original interpolator semantics, no position/face.
+    outputs = re.findall(r'out\s+float4\s+(\w+)\s*:\s*SV_Target(\d+)', signature)
+    require(outputs == [('oC0','0')] and len(re.findall(r'\bout\b',signature)) == 1,
+            'unsupported pixel outputs')
+    params=[]
+    for symbol, semantic in re.findall(r'in\s+float4\s+(\w+)\s*:\s*(\w+)', signature):
+        if re.search(r'\b'+re.escape(symbol)+r'\b', body):
+            require(re.fullmatch(r'(?:TEXCOORD|COLOR)\d+',semantic), 'unsupported interpolator: '+semantic)
+            params.append('in float4 '+symbol+' : '+semantic)
+    body = re.sub(r'\bCubeMapData\s+cubeMapData\s*=\s*\(CubeMapData\)0\s*;', '', body)
+    constants = dict(re.findall(r'\bfloat4\s+(\w+)\s*:\s*packoffset\(c(\d+)\);',prefix))
+    descriptors = {(name,kind):int(slot)*4+'xyzw'.index(component) for name,kind,slot,component in
+                   re.findall(r'\buint\s+(\w+)_(Texture2D|Sampler)DescriptorIndex\s*:\s*packoffset\(c(\d+)\.([xyzw])\);',prefix)}
+    declarations=[]
+    for name,(rs,reg,shape) in sorted(bindings.items()):
+        if rs == 2:
+            require(constants.get(name) == str(reg), 'unmatched Xbox float register: '+name)
+            require(reg < (32 if version == 0xffff0200 else 224), 'PC float register limit')
+            declarations.append(f'float4 {name} : register(c{reg});')
+        else:
+            require(descriptors.get((name,'Texture2D')) == reg and
+                    descriptors.get((name,'Sampler')) == reg+48, 'unmatched Xbox sampler: '+name)
+            declarations.append(f'sampler2D {name} : register(s{reg});')
+    def fetch(m):
+        name, uv = m.groups()
+        require(name in bindings and bindings[name][0] == 3, 'unmatched texture fetch')
+        return f'tex2D({name}, {uv})'
+    body = re.sub(r'\btfetch2D\(\s*(\w+)_Texture2DDescriptorIndex\s*,\s*\1_SamplerDescriptorIndex\s*,\s*(\w+(?:\.[xyzw]{2})?)\s*,\s*float2\(\s*0(?:\.0+)?\s*,\s*0(?:\.0+)?\s*\)\s*\)',fetch,body)
+    def literal(m):
+        vals=[struct.unpack('<f',struct.pack('<I',int(v,16)))[0] for v in m.groups()]
+        require(all(math.isfinite(v) for v in vals), 'nonfinite source literal')
+        return 'float4('+', '.join(repr(v) for v in vals)+')'
+    body=re.sub(r'asfloat\(uint4\(\s*(0x[0-9A-Fa-f]{1,8})\s*,\s*(0x[0-9A-Fa-f]{1,8})\s*,\s*(0x[0-9A-Fa-f]{1,8})\s*,\s*(0x[0-9A-Fa-f]{1,8})\s*\)\)',literal,body)
+    require(not re.search(r'\b(?:iPos|iFace|cubeMapData|CubeMapData|uint\w*|asfloat|asuint|select|switch|while|for|discard|clip|g_\w*|tfetch\w*|getWeights\w*|getPixelCoord|\w*DescriptorIndex)\b|vk::|#|\[\[',body), 'unsupported Xenos operation or state')
+    params.append('out float4 oC0 : COLOR0')
+    return '\n'.join(declarations)+'\nvoid main('+', '.join(params)+')\n{'+body+'}\n'
+
+
+def normalize(original, compiled):
+    v,a,d = program(original); V,b,D = program(compiled)
+    require(v == V and d == D and reflection(a[2]) == reflection(b[2]),
+            'compiled PC register/interpolator contract differs')
+    # Retain original metadata exactly (the existing runtime gate checks it).
+    result=compiled[:b[0]]+original[a[0]:a[1]]+compiled[b[1]:]
+    require(program(result)[1][2] == a[2], 'CTAB normalization failed')
+    return result
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--pc-bin',type=Path,required=True)
+    p.add_argument('--generated-hlsl',type=Path,required=True,help='private output of XenosRecomp for the verified matching PS')
+    p.add_argument('--fxc',type=Path,required=True)
+    p.add_argument('--out',type=Path,required=True,help='private HulkBridge/shaders directory')
+    a=p.parse_args()
+    repo=Path(__file__).resolve().parents[3]; out=a.out.resolve()
+    require(out!=repo and repo not in out.parents,'shader cache must stay outside source repository')
+    original=a.pc_bin.read_bytes(); version,_,_=program(original)
+    generated=a.generated_hlsl.read_text(encoding='utf-8')
+    source=lower(generated,original)
+    with tempfile.TemporaryDirectory(prefix='hulk_d3d9_') as folder:
+        src=Path(folder)/'port.hlsl'; dst=Path(folder)/'port.bin'
+        src.write_text(source,encoding='utf-8')
+        subprocess.run([str(a.fxc.resolve()),'/nologo','/T','ps_2_0' if version==0xffff0200 else 'ps_3_0','/E','main','/Fo',str(dst),str(src)],check=True,timeout=120)
+        compiled=normalize(original,dst.read_bytes())
+    out.mkdir(parents=True,exist_ok=True)
+    name='PS_'+hashlib.sha256(original).hexdigest()+'.bin'
+    with (out/name).open('xb') as f:f.write(compiled)
+    print('Compiled cache candidate:',name,'(requires Windows game validation)')
+
+if __name__=='__main__':main()
