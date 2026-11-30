@@ -129,6 +129,17 @@ TypedGraph DecodeTypedGraph(std::span<const std::byte> bytes,
       [](const Fixup& f){return f.kind==FixupKind::VirtualClass;});
 }
 
+TypedGraph ReadIndexedTyped(const Index& index,const std::filesystem::path& archive,
+                            std::string_view category,uint32_t hash,size_t maximum_size) {
+  if(category!="Havoks"&&category!="HavokMopps")
+    throw std::invalid_argument("Unknown original EoR Havok resource group");
+  const auto record=index.FindHash(category,hash);
+  if(!record || record->reserved || !record->size)
+    throw std::invalid_argument("Original EoR Havok resource not indexed");
+  const auto platform=index.byte_order()==ByteOrder::Big?Platform::Xbox360:Platform::PC;
+  return DecodeTypedGraph(ReadResource(archive,*record,maximum_size),hash,platform);
+}
+
 Packfile ReadIndexed(const Index& index,const std::filesystem::path& archive,
                      std::string_view category,uint32_t hash,size_t maximum_size) {
   if(category!="Havoks"&&category!="HavokMopps")

@@ -36,6 +36,11 @@ std::vector<Fixup> DecodeFixups(std::span<const std::byte> bytes,
 // Typed original object identities; not native Havok object instances.
 TypedGraph DecodeTypedGraph(std::span<const std::byte> bytes,
                             uint32_t index_hash, Platform platform);
+// Read the type graph directly from the authenticated archive record;
+// never use a PC index to interpret Xbox byte order or substitute resources.
+TypedGraph ReadIndexedTyped(const Index& index,const std::filesystem::path& archive,
+                            std::string_view category,uint32_t hash,
+                            size_t maximum_size=4u<<20);
 Packfile ReadIndexed(const Index& index, const std::filesystem::path& archive,
                      std::string_view category, uint32_t hash,
                      size_t maximum_size = 4u << 20);

@@ -378,6 +378,16 @@ jobs:
             & $havokTest
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Havok 5.1 indexed packfile reader regression failed') }
           }
+          # Standalone source regressions shared by concurrent NativePC work.
+          # Same manual Release workflow; no proprietary files or extra runner.
+          foreach ($case in @('eor_havok_type_refs_test','eor_pass_ledger_test','eor_room_routes_test')) {
+            $exe = Join-Path $env:RUNNER_TEMP "$case.exe"
+            & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$exe" "ci/$case.cpp"
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add("$case MSVC compile failed") } else {
+              & $exe
+              if ($LASTEXITCODE -ne 0) { $cppFailures.Add("$case regression failed") }
+            }
+          }
           # Original PC 10-profile and Xbox 9-profile font_clean layout:
           # tests use only synthetic data, never redistribute original fonts.
           $fontTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-font-test.exe'

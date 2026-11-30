@@ -19,6 +19,12 @@ std::vector<std::byte> Fixture(bool xbox,uint32_t hash=0xAABBAA11u) {
   b[m+17]=std::byte{static_cast<unsigned char>(xbox?0:1)};
   b[m+18]=std::byte{0};b[m+19]=std::byte{1};
   Put32(b,m+20,3,xbox);
+  // Root object in data, corresponding class string in classnames.
+  Put32(b,m+24,1,xbox);Put32(b,m+28,8,xbox);
+  Put32(b,m+32,0,xbox);Put32(b,m+36,0,xbox);
+  constexpr std::string_view root_type{"hkpRigidBody"};
+  for(size_t i=0;i<root_type.size();++i)
+    b[m+208+i]=std::byte(static_cast<unsigned char>(root_type[i]));
   constexpr std::string_view version{"Havok-5.1.0-r1"};
   for(size_t i=0;i<version.size();++i)
     b[m+40+i]=std::byte{static_cast<unsigned char>(version[i])};
@@ -75,6 +81,9 @@ int main() {
            edges[0].to_section==1 && edges[0].to_offset==8);
     assert(edges[1].kind==FixupKind::Global && edges[1].to_section==1);
     assert(edges[2].kind==FixupKind::VirtualClass && edges[2].to_section==0);
+    const auto typed=DecodeTypedGraph(b,0xAABBAA11u,plat);
+    assert(typed.root_name=="hkpRigidBody"&&typed.root_virtual_witness);
+    assert(typed.objects.size()==1&&typed.objects.at(ObjectRef{1,8})=="hkpRigidBody");
     MustThrow([&]{(void)Inspect(b,0xAABBAA10u,plat);});
     MustThrow([&]{(void)Inspect(b,0xAABBAA11u,xbox?Platform::PC:Platform::Xbox360);});
     b[(xbox?29u:34u)+44]=std::byte{0};
