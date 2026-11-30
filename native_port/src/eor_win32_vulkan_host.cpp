@@ -207,8 +207,12 @@ bool EorWin32VulkanHost::ResizeToClient() noexcept {
     // Do not let the caller build a whole original target graph and PSOs
     // for a stale swapchain extent, only to reject it later at Present.
     const auto& actual=state_->swapchain->GetDesc();
-    return actual.Width==w && actual.Height==h &&
-           state_->swapchain->GetCurrentBackBufferRTV()!=nullptr;
+    // The pinned Vulkan backend defers vkAcquireNextImageKHR until the
+    // first GetCurrentBackBufferRTV(). Querying it here (before original
+    // Draw/Resolve) defeats that optimization and can block the window
+    // thread on the next display refresh. Validate the actual acquired
+    // image only in PresentOriginalColor/Present, after scene rendering.
+    return actual.Width==w && actual.Height==h;
   } catch (...) {return false;}
 }
 bool EorWin32VulkanHost::Present(bool vsync) noexcept {
@@ -243,6 +247,11 @@ bool EorWin32VulkanHost::PresentOriginalColor(
        desc.Height!=static_cast<Diligent::Uint32>(rect.bottom-rect.top))
       return false; // the next frame must handle the resize
     auto* current=state_->swapchain->GetCurrentBackBufferRTV();
+    // Deferred acquire may recreate the Vulkan swapchain. Revalidate the
+    // physical extent and the real RTV before recording the transfer.
+    const auto& acquired=state_->swapchain->GetDesc();
+    if(!current || acquired.Width!=static_cast<Diligent::Uint32>(rect.right-rect.left) ||
+       acquired.Height!=static_cast<Diligent::Uint32>(rect.bottom-rect.top))return false;
     if(!state_->color_transfer.Copy(source,current))return false;
     // Read back the exact resolved EoR source (not an invented screenshot)
     // only in explicit cloud QA. Skip an aliased swapchain texture.

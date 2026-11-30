@@ -970,6 +970,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("diff_digest(root)",prepare)
         self.assertIn("reversed(applied)",prepare)
 
+    def test_native_win32_acquires_backbuffer_only_at_presentation(self):
+        host=(ROOT / "native_port/src/eor_win32_vulkan_host.cpp").read_text()
+        resize=host.split("bool EorWin32VulkanHost::ResizeToClient()",1)[1].split("bool EorWin32VulkanHost::Present(",1)[0]
+        self.assertNotIn("state_->swapchain->GetCurrentBackBufferRTV()",resize)
+        self.assertIn("return actual.Width==w && actual.Height==h;",resize)
+        color=host.split("bool EorWin32VulkanHost::PresentOriginalColor(",1)[1].split("void EorWin32VulkanHost::Shutdown()",1)[0]
+        self.assertLess(color.index("GetCurrentBackBufferRTV()"),color.index("const auto& acquired="))
+        self.assertLess(color.index("if(!current || acquired.Width"),color.index("state_->color_transfer.Copy("))
+        self.assertLess(color.index("state_->color_transfer.Copy("),color.index("Present(vsync)"))
+
     def test_original_pc_settings_retries_only_authenticated_enter(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
