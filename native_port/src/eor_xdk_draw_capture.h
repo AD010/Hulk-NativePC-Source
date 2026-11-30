@@ -913,6 +913,17 @@ inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
 std::optional<UsaInlineFontWitness> RecoverUsaInlineFontScopeWitness(
     const RawDraw& draw,uint32_t live_stack,ReadGuestBytes read,void* state,
     bool reauthenticate_live_pass=false);
+// The exact EFont EndVertices call can occur under another authenticated
+// shader scope. Recover a uniquely evidenced font ancestor, not simply
+// the topmost TLS entry or a shader with a similar name.
+struct UsaInlineFontAncestorWitness {
+  UsaInlineFontWitness geometry;
+  OriginalEorShaderMethodAtDraw owner;
+};
+std::optional<UsaInlineFontAncestorWitness> RecoverUsaInlineFontAncestorWitness(
+    const RawDraw& draw,uint32_t live_stack,
+    std::span<const OriginalEorShaderMethodAtDraw> active_scopes,
+    ReadGuestBytes read,void* state);
 inline bool UsaInlineFontMaterialContextChanged(const RawDraw& draw,
     uint32_t recovered_instance,uint32_t live_context) noexcept {
   if(!HasCurrentUsaInlineFontScope(draw))return false;

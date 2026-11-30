@@ -358,6 +358,29 @@ std::optional<UsaInlineFontWitness> RecoverUsaInlineFontScopeWitness(
   // re-reads the live instance context and verifies the bound VS/PS.
   return UsaInlineFontWitness{instance,0u,stack_header?live_stack:0u,0u};
 }
+std::optional<UsaInlineFontAncestorWitness> RecoverUsaInlineFontAncestorWitness(
+    const RawDraw& draw,uint32_t live_stack,
+    std::span<const OriginalEorShaderMethodAtDraw> active_scopes,
+    ReadGuestBytes read,void* state) {
+  if(active_scopes.empty() || active_scopes.size()>16u || !draw.observed_vs_matrices)return {};
+  RawDraw probe{};
+  probe.kind=draw.kind;probe.function=draw.function;probe.lr=draw.lr;
+  probe.gpr=draw.gpr;probe.observed_vs_matrices=draw.observed_vs_matrices;
+  std::optional<UsaInlineFontAncestorWitness> result;
+  for(auto it=active_scopes.rbegin();it!=active_scopes.rend();++it) {
+    if(it->original_shader_method_guest!=0x8266A0C0u ||
+       it->original_shader_vtable_guest!=0x8206ED6Cu)continue;
+    probe.original_engine_shader_method=*it;
+    const auto witness=RecoverUsaInlineFontScopeWitness(probe,live_stack,read,state,true);
+    if(!witness)continue;
+    // Two independently live font instances can use the same declaration.
+    // Without the actual wrapper there is no unique allocation owner.
+    if(result && result->geometry.instance!=witness->instance)return {};
+    if(!result)result=UsaInlineFontAncestorWitness{*witness,*it};
+  }
+  return result;
+}
+
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,ReadGuestBytes read,
     void* state,OriginalGuestBufferSnapshots& buffers,const char** failure,

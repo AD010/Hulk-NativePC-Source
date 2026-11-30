@@ -2615,9 +2615,17 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
             // from the already authenticated live EFont method if neither
             // entry nor materialized register points at this device.
             if(!(entry.base==guest_base && owns_device(entry.owner)) &&
-               !owns_device(ctx.r31.u32))
-              font_witness=RecoverUsaInlineFontScopeWitness(draw,ctx.r1.u32,
-                                                            ReadGuest,guest_base,true);
+               !owns_device(ctx.r31.u32) && !g_source_shader_rejected_nesting) {
+              const auto ancestor=RecoverUsaInlineFontAncestorWitness(
+                  draw,ctx.r1.u32,
+                  std::span<const OriginalEorShaderMethodAtDraw>{
+                      g_source_shader_method_stack.data(),g_source_shader_method_depth},
+                  ReadGuest,guest_base);
+              if(ancestor) {
+                font_witness=ancestor->geometry;
+                draw.original_engine_shader_method=ancestor->owner;
+              }
+            }
           }
           (void)RecoverOriginalFontWrapperScope(draw,font_witness,guest_base);
         } catch(const std::bad_alloc&) { /* Keep real Draw and reject unproved owner. */ }

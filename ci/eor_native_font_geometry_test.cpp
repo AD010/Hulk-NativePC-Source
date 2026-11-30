@@ -366,6 +366,26 @@ int main() {
   assert(scope_witness && scope_witness->instance==instance &&
          scope_witness->wrapper==0u && scope_witness->stack==sp);
   assert(!xdk::RecoverUsaInlineFontScopeWitness(current_scope,0u,read,&mem));
+  // The authenticated outer EFont survives a nested unrelated shader.
+  auto nested=*current_scope.original_engine_shader_method;
+  nested.original_shader_method_guest=0x826432F0u;
+  nested.nesting_depth=2u;
+  std::array<xdk::OriginalEorShaderMethodAtDraw,2> ancestry{scope,nested};
+  auto nested_draw=current_scope;
+  nested_draw.original_engine_shader_method=nested;
+  const auto ancestor=xdk::RecoverUsaInlineFontAncestorWitness(
+      nested_draw,sp,ancestry,read,&mem);
+  assert(ancestor && ancestor->geometry.instance==instance &&
+         ancestor->owner.original_shader_method_guest==0x8266A0C0u);
+  auto second_font=scope;
+  constexpr uint32_t second_instance=0x6800u;
+  second_font.original_shader_instance_guest=second_instance;
+  second_font.nesting_depth=2u;
+  write(second_instance,0x8206ED6Cu);write(second_instance+200u,decl);
+  ancestry[1]=second_font;
+  assert(!xdk::RecoverUsaInlineFontAncestorWitness(nested_draw,sp,ancestry,read,&mem));
+  write(second_instance+200u,0u);
+  assert(xdk::RecoverUsaInlineFontAncestorWitness(nested_draw,sp,ancestry,read,&mem));
   write(sp+176,3u);
   assert(!xdk::RecoverUsaInlineFontScopeWitness(current_scope,sp,read,&mem));
   write(sp+176,2u);
