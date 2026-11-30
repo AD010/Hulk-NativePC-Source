@@ -1,1 +1,1 @@
-Owner-requested full Windows Release after correcting outdated Present source regression 024493f252af; require original resolved frame and menu evidence.
+Owner-requested consolidated Windows Release and full game visual verification of dfed277a1750; require original nonflat Vulkan frames; include bounded private report rejection counts. No separate focused runs.
