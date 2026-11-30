@@ -978,7 +978,17 @@ class NativeEorLinkCoverage(unittest.TestCase):
         color=host.split("bool EorWin32VulkanHost::PresentOriginalColor(",1)[1].split("void EorWin32VulkanHost::Shutdown()",1)[0]
         self.assertLess(color.index("GetCurrentBackBufferRTV()"),color.index("const auto& acquired="))
         self.assertLess(color.index("if(!current || acquired.Width"),color.index("state_->color_transfer.Copy("))
-        self.assertLess(color.index("state_->color_transfer.Copy("),color.index("Present(vsync)"))
+        # The acquired image must still be the same after the GPU copy and
+        # any QA readback. Calling the generic Present helper can acquire
+        # another RTV, so verify the direct submission and its ordering.
+        copy=color.index("state_->color_transfer.Copy(")
+        identity=color.index("GetCurrentBackBufferRTV()!=acquired_view.RawPtr()")
+        submit=color.index("state_->swapchain->Present(vsync?1u:0u)")
+        self.assertLess(color.index("acquired_view{current}"),copy)
+        self.assertLess(copy,identity)
+        self.assertLess(identity,submit)
+        self.assertLess(submit,color.index("state_->capture.Save(evidence)"))
+        self.assertNotIn("Present(vsync);",color)
 
     def test_original_pc_settings_retries_only_authenticated_enter(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
