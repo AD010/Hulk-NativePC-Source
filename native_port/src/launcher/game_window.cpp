@@ -43,6 +43,7 @@ bool NativeInputEnabled();
 bool NativeInputCapturing();
 bool NativeInputMenuPointerActive();
 void NativeInputConsumeEscape(bool consumed);
+void NativeInputQueuePausePress();
 bool NativeInputEscapeConsumed();
 void NativeInputWheel(int steps);
 void NativeInputRawMouse(int dx, int dy);
@@ -173,6 +174,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   const bool close_with_escape = msg == WM_KEYDOWN && wp == VK_ESCAPE &&
                                  !(lp & (1L << 29)) && PcMenuIsOpen();
+  if(msg == WM_KEYDOWN && wp == VK_ESCAPE && !(lp & (1L << 29)) &&
+     !(lp & (1L << 30)) && !close_with_escape)
+    NativeInputQueuePausePress();
   if ((PcDebugOverlayEnabled() && key_down && wp == VK_F10) || close_with_escape) {
     if (lp & (1L << 30)) return 0;
     if (close_with_escape) NativeInputConsumeEscape(true);

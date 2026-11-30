@@ -47,6 +47,20 @@ class TestWin32Menu(unittest.TestCase):
         app=(R/"native_port/src/incredible_hulk_app.h").read_text()
         self.assertIn("PC settings registered on F10",app)
         self.assertIn("window()->RequestClose();",app)
+    def test_short_pause_press_survives_until_game_poll(self):
+        win=(R/"native_port/src/launcher/game_window.cpp").read_text()
+        code=(R/"native_port/src/launcher/native_input_win.cpp").read_text()
+        self.assertIn("!(lp & (1L << 30)) && !close_with_escape)",win)
+        self.assertIn("NativeInputQueuePausePress();",win)
+        queue=code.split("void NativeInputQueuePausePress() {",1)[1].split("bool NativeInputEscapeConsumed()",1)[0]
+        self.assertIn("HostWindowAcceptsInput() && !PcMenuIsOpen()",queue)
+        self.assertIn("!g_host_escape.load() && !NativeInputUsesEscape()",queue)
+        self.assertIn("g_pending_pause_press.store(true);",queue)
+        self.assertIn("g_pending_pause_press.exchange(false)",code)
+        self.assertIn("held_pause || (queued_pause",code)
+        self.assertIn("if(neutral) {\n    g_pending_pause_press.store(false);",code)
+        self.assertIn("g_host_escape.store(consumed);\n  g_pending_pause_press.store(false);",code)
+
     def test_observer_inactive_message(self):
         source=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()
         # A source-only XDK observer may run with Xenos rendering; the

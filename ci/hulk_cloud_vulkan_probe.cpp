@@ -7,6 +7,8 @@
 #include "DeviceContext.h"
 #include "SwapChain.h"
 #include "TextureView.h"
+#include "Texture.h"
+#include "RefCntAutoPtr.hpp"
 
 int main() {
   const wchar_t* name=L"HulkCloudVulkanProbe";
@@ -27,13 +29,26 @@ int main() {
       if(std::strstr(adapter.Description,"SwiftShader")==nullptr)result=13;
       else if(!host.ResizeToClient())result=14;
       else {
-        auto* view=host.SwapChain()->GetCurrentBackBufferRTV();
-        if(view) {
+        // Exercise the same offscreen native color -> swapchain path
+        // as the game, not just a direct backbuffer clear.
+        const auto& extent=host.SwapChain()->GetDesc();
+        Diligent::TextureDesc desc{};
+        desc.Name="Hulk cloud native color transfer";
+        desc.Type=Diligent::RESOURCE_DIM_TEX_2D;
+        desc.Width=extent.Width;
+        desc.Height=extent.Height;
+        desc.Format=extent.ColorBufferFormat;
+        desc.BindFlags=Diligent::BIND_RENDER_TARGET | Diligent::BIND_SHADER_RESOURCE;
+        Diligent::RefCntAutoPtr<Diligent::ITexture> image;
+        host.Device()->CreateTexture(desc,nullptr,&image);
+        auto* view=image?image->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET):nullptr;
+        auto* source=image?image->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE):nullptr;
+        if(view && source) {
           const float color[4]={0.12f,0.65f,0.22f,1.0f};
           host.Context()->SetRenderTargets(1,&view,nullptr,Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
           host.Context()->ClearRenderTarget(view,color,Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-          result=host.Present(true)?0:15;
-          if(!result)std::puts("SwiftShader Win32 clear and Present returned success; no gameplay acceptance");
+          result=host.PresentOriginalColor(source,true)?0:15;
+          if(!result)std::puts("SwiftShader Win32 offscreen native color transfer and Present returned success; no gameplay acceptance");
         } else result=16;
       }
     }

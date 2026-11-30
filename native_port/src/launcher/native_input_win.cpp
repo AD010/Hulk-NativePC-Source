@@ -120,6 +120,8 @@ std::atomic<bool> g_capture{true};
 std::atomic<uint64_t> g_menu_pointer_until{0};
 // GetAsyncKeyState still sees the key after the host has consumed WM_KEYDOWN.
 std::atomic<bool> g_host_escape{false};
+// Retain a short physical Escape tap until the next game input poll.
+std::atomic<bool> g_pending_pause_press{false};
 std::atomic<int32_t> g_dx{0}, g_dy{0};
 #if defined(HULK_DEV_TOOLS)
 std::atomic<uint32_t> g_raw_messages{0}, g_stick_motion_polls{0};
@@ -225,7 +227,18 @@ void StorePacket(uint8_t* state, uint32_t packet) {
   state[3] = uint8_t(packet);
 }
 }
-void NativeInputConsumeEscape(bool consumed) { g_host_escape.store(consumed); }
+void NativeInputConsumeEscape(bool consumed) {
+  g_host_escape.store(consumed);
+  g_pending_pause_press.store(false);
+}
+bool NativeInputEnabled();
+void NativeInputQueuePausePress() {
+#ifdef _WIN32
+  if(NativeInputEnabled() && HostWindowAcceptsInput() && !PcMenuIsOpen() &&
+     !g_host_escape.load() && !NativeInputUsesEscape())
+    g_pending_pause_press.store(true);
+#endif
+}
 bool NativeInputEscapeConsumed() { return g_host_escape.load(); }
 bool NativeInputEnabled() {
 #if defined(_WIN32)
@@ -402,6 +415,7 @@ bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected) {
 bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral,uint32_t menu_keys) {
   if (user != 0 || !state) return false;
   if (!NativeInputEnabled()) {
+    g_pending_pause_press.store(false);
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -409,6 +423,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   // Xam reports a connected pad and the previous bridge silently did nothing.
   // Do not override a physical controller unless the user opts in explicitly.
   if (real_pad_connected && !REXCVAR_GET(hulk_native_mnk_force)) {
+    g_pending_pause_press.store(false);
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -417,6 +432,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   eor::ui::PublishPcPromptInput(true);
   input::Frame f{};
   if(neutral) {
+    g_pending_pause_press.store(false);
 #ifdef _WIN32
     ObserveSuppressedMouseButtons();
 #endif
@@ -504,7 +520,10 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     add(REXCVAR_GET(hulk_bind_lt), input::Shift);
     add(REXCVAR_GET(hulk_bind_rt), input::Ctrl);
     add(REXCVAR_GET(hulk_bind_start), input::Enter);
-    if (BindTokenDown("Esc") && !NativeInputUsesEscape())
+    const bool queued_pause=g_pending_pause_press.exchange(false);
+    const bool held_pause=BindTokenDown("Esc") && !NativeInputUsesEscape();
+    if (held_pause || (queued_pause && !g_host_escape.load() &&
+                       !Down(VK_MENU) && !NativeInputUsesEscape()))
       f.keys |= input::Enter; // original game Start/Pause, including the title screen
     add(REXCVAR_GET(hulk_bind_select), input::Tab);
     // Resolve every configurable action regardless of its default device.
@@ -566,8 +585,9 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     const int level = std::clamp(REXCVAR_GET(hulk_move_speed_level), 0, 4);
     f.move_stick_strength = input::MovementStrength(walking ? 0 : level, min);
   } else {
-    // Do not replay a held look delta or wheel pulse after opening F10
-    // or changing foreground window.
+    // Do not replay a short Escape, look delta or wheel pulse after
+    // opening F10 or changing foreground window.
+    g_pending_pause_press.store(false);
     ClearPendingMouseInput();
   }
 #endif
