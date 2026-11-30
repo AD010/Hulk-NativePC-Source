@@ -54,6 +54,16 @@ class IncredibleHulkApp : public rex::ReXApp {
   // ReXGlue's Xenos plugin supplies GPU command synchronization and fences.
   // When NativeXRenderer validates the Hulk profile, Vulkan owns host drawing.
   void OnPreSetup(rex::RuntimeConfig& config) override {
+#if defined(_WIN32) && defined(HULK_NATIVE_X_LINKED)
+    // SDK SetupPresentation calls OnPreSetup BEFORE OnFinalizePaths.
+    // Choose the sole native renderer before the SDK can allocate its own
+    // presentation resources, including with stale user configuration.
+    rex::cvar::SetFlagByName("hulk_eor_vulkan_replay","true");
+    rex::cvar::SetFlagByName("hulk_eor_exclusive_vulkan","true");
+#if !defined(HULK_EOR_ONLY)
+    rex::cvar::SetFlagByName("native_x_renderer","false");
+#endif
+#endif
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
   }
   // This is a directly launchable Windows game, not a PowerShell project.

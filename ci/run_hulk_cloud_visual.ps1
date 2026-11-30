@@ -111,7 +111,12 @@ public static class HulkCloudWindow {
       for($i=0;$i -lt 12;$i++) {
     Start-Sleep -Seconds 10
     $game.Refresh()
-    if ($game.HasExited) { $caseResult.state='process_exited'; $caseResult['exit_code']=$game.ExitCode; break }
+    if ($game.HasExited) {
+      $game.WaitForExit()
+      $caseResult.state='process_exited'
+      $caseResult['exit_code']=$game.ExitCode
+      break
+    }
     if (-not $desktopCapture) { continue }
     try {
     $hwnd=$game.MainWindowHandle
@@ -151,6 +156,10 @@ public static class HulkCloudWindow {
       }
       $status.frames+=$caseResult.desktop_frames
       $caseResult['source_sha']=$env:GITHUB_SHA
+      # Report only fixed case labels and numeric process/frame results.
+      # Raw game logs, data paths and source assets stay private.
+      $exitCode=if($caseResult.Contains('exit_code')){[string]$caseResult.exit_code}else{'not_exited'}
+      Write-Host ("[HULK/CLOUD-CASE] {0}: state={1}; exit={2}; native_frames={3}; desktop_frames={4}" -f $case.id,$caseResult.state,$exitCode,$caseResult.resolved_eor_frames,$caseResult.desktop_frames)
       # Copy logs before starting a second process. Retain originals in
       # the isolated game directory for any additional diagnostic read.
       if($logsIsolated) {
@@ -179,7 +188,7 @@ public static class HulkCloudWindow {
   $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
   if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
   $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
-  Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; frames={2}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames)
+  Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; desktop_frames={2}; resolved_eor_frames={3}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames,$status.resolved_eor_frames)
   # A smoke test selected by the owner must never return a green check
   # when only a clear probe ran, original data was unavailable, or the
   # independent renderer produced no resolved source frame. The finally

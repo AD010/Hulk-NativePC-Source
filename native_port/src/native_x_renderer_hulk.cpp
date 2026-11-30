@@ -68,13 +68,30 @@ bool NativeXInitialize(rex::system::IGraphicsSystem* graphics,
   const auto root=source_root.empty()?eor::source::ResolvePackRoot(cache,{}):source_root;
   if(!HasVerifiedSourceShaderPack() &&
      !InstallVerifiedSourceShaderPackFromDirectory(root) &&
-     !HasVerifiedOriginalShaderCaptureIndex())return false;
+     !HasVerifiedOriginalShaderCaptureIndex()) {
+    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: original shader identity bank unavailable");
+    return false;
+  }
   rex::cvar::SetFlagByName("hulk_eor_xdk_capture","true");
-  if(!CaptureEnabled())return false;
+  if(!CaptureEnabled()) {
+    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: original Draw capture disabled");
+    return false;
+  }
   InstallOriginalEorMaterialCandidateIndexPath(root/"HEORCND1.bin");
   auto* hwnd=window->GetNativeWindowHandle();
+  if(!hwnd) {
+    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: native HWND missing");
+    return false;
+  }
+  if(!graphics->SetHostRendering(false)) {
+    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: SDK synchronization-only mode rejected");
+    return false;
+  }
   auto host=std::make_unique<eor::gpu::EorWin32VulkanHost>();
-  if(!hwnd || !graphics->SetHostRendering(false) || !host->Create(hwnd))return false;
+  if(!host->Create(hwnd)) {
+    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: independent Vulkan device or swapchain creation");
+    return false;
+  }
   auto& ui=window->app_context();
   if(!StartExclusiveEorFrames(std::move(host),[&ui](std::function<void()> task) {
        return ui.CallInUIThreadDeferred(std::move(task));
