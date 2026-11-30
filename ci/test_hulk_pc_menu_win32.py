@@ -47,6 +47,23 @@ class TestWin32Menu(unittest.TestCase):
         app=(R/"native_port/src/incredible_hulk_app.h").read_text()
         self.assertIn("PC settings registered on F10",app)
         self.assertIn("window()->RequestClose();",app)
+    def test_independent_input_window_uses_actual_vulkan_hwnd(self):
+        win=(R/"native_port/src/launcher/game_window.cpp").read_text()
+        host=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        attach=win.split("void Attach() {",1)[1].split("}  // namespace",1)[0]
+        self.assertIn("HWND hwnd=g_renderer_window.load",attach)
+        self.assertIn("#if !defined(HULK_EOR_ONLY)\n  if(!hwnd)EnumWindows",attach)
+        self.assertIn("process!=GetCurrentProcessId()",attach)
+        self.assertIn("g_renderer_window.store(hwnd,std::memory_order_release)",win)
+        self.assertIn("if(msg==WM_NCDESTROY)",win)
+        self.assertIn("g_renderer_window.compare_exchange_strong(expected,nullptr",win)
+        self.assertEqual(host.count("GameWindowRegisterNativeWindow(hwnd);"),2)
+        independent=host.split("bool NativeXInitialize(",1)[1].split("#else",1)[0]
+        self.assertLess(independent.index("window->GetNativeWindowHandle()"),
+                        independent.index("GameWindowRegisterNativeWindow(hwnd);"))
+        self.assertLess(independent.index("host->Create(hwnd)"),
+                        independent.index("GameWindowRegisterNativeWindow(hwnd);"))
+
     def test_short_pause_press_survives_until_game_poll(self):
         win=(R/"native_port/src/launcher/game_window.cpp").read_text()
         code=(R/"native_port/src/launcher/native_input_win.cpp").read_text()

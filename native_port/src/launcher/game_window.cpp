@@ -51,6 +51,9 @@ void NativeInputRawMouse(int dx, int dy);
 namespace {
 
 std::atomic<HWND> g_window{nullptr};
+// Independent Vulkan startup supplies the actual swapchain HWND.
+// Never infer the game's input target from an unrelated process window.
+std::atomic<HWND> g_renderer_window{nullptr};
 std::atomic<WNDPROC> g_old_proc{nullptr};
 std::atomic<bool> g_hidden{false};
 // One atomic host/source extent pair from the exclusive renderer's successful Present.
@@ -266,10 +269,21 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     g_last_mouse = p;
   }
   const WNDPROC previous = g_old_proc.load(std::memory_order_acquire);
-  return previous ? CallWindowProcW(previous, hwnd, msg, wp, lp)
-                  : DefWindowProcW(hwnd, msg, wp, lp);
+  const auto result=previous ? CallWindowProcW(previous, hwnd, msg, wp, lp)
+                             : DefWindowProcW(hwnd, msg, wp, lp);
+  if(msg==WM_NCDESTROY) {
+    // Do not carry a destroyed window or old subclass procedure into
+    // the next game window. Clear only the identities this callback owns.
+    HWND expected=hwnd;
+    if(g_window.compare_exchange_strong(expected,nullptr,std::memory_order_acq_rel))
+      g_old_proc.store(nullptr,std::memory_order_release);
+    expected=hwnd;
+    g_renderer_window.compare_exchange_strong(expected,nullptr,std::memory_order_acq_rel);
+  }
+  return result;
 }
 
+#if !defined(HULK_EOR_ONLY)
 BOOL CALLBACK FindOwnWindow(HWND hwnd, LPARAM out) {
   DWORD pid = 0;
   GetWindowThreadProcessId(hwnd, &pid);
@@ -277,11 +291,19 @@ BOOL CALLBACK FindOwnWindow(HWND hwnd, LPARAM out) {
   *reinterpret_cast<HWND*>(out) = hwnd;
   return FALSE;
 }
+#endif
 
 void Attach() {
-  HWND hwnd = nullptr;
-  EnumWindows(&FindOwnWindow, LPARAM(&hwnd));
-  if (!hwnd) return;
+  HWND hwnd=g_renderer_window.load(std::memory_order_acquire);
+#if !defined(HULK_EOR_ONLY)
+  if(!hwnd)EnumWindows(&FindOwnWindow, LPARAM(&hwnd));
+#endif
+  DWORD process=0;
+  if(!hwnd || !IsWindow(hwnd) || !GetWindowThreadProcessId(hwnd,&process) ||
+     process!=GetCurrentProcessId())return;
+  // The old fallback is intentionally absent from the independent build.
+  // Input, menu pointer and resize must all address the actual swapchain.
+  if(g_window.load(std::memory_order_acquire)==hwnd)return;
   // Publish the existing procedure BEFORE substituting the thunk: Windows
   // may deliver a focus/resize/Alt+Tab message on the UI thread between the
   // SetWindowLongPtrW call and our next instruction. A null old-proc caused
@@ -311,6 +333,13 @@ void Attach() {
 
 }  // namespace
 
+void GameWindowRegisterNativeWindow(void* handle) noexcept {
+  const HWND hwnd=static_cast<HWND>(handle);
+  DWORD process=0;
+  if(!hwnd || !IsWindow(hwnd) || !GetWindowThreadProcessId(hwnd,&process) ||
+     process!=GetCurrentProcessId())return;
+  g_renderer_window.store(hwnd,std::memory_order_release);
+}
 bool GameWindowQueueResolution(std::string_view value) {
   const auto requested=display::ParseHostSize(value);
   const HWND hwnd=g_window.load(std::memory_order_acquire);

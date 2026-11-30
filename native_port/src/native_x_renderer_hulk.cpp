@@ -50,6 +50,9 @@ REXCVAR_DEFINE_INT32(hulk_guest_swap_fps_cap, 0, "Hulk/Performance",
                      "Maximum XDK VdSwap rate, 0 means no additional pacing");
 
 namespace hulk {
+#ifdef _WIN32
+void GameWindowRegisterNativeWindow(void* handle) noexcept;
+#endif
 #if defined(HULK_EOR_ONLY)
 // The SDK still provides the original PPC/XDK synchronization ABI, but
 // the game never instantiates a NativeX profile, device, worker or callback.
@@ -98,6 +101,7 @@ bool NativeXInitialize(rex::system::IGraphicsSystem* graphics,
   if(!StartExclusiveEorFrames(std::move(host),[&ui](std::function<void()> task) {
        return ui.CallInUIThreadDeferred(std::move(task));
      }))return false;
+  GameWindowRegisterNativeWindow(hwnd);
   REXLOG_INFO("[HULK/EOR-WIN32] independent Vulkan host initialized without NativeX renderer linkage; awaiting original frame");
   return true;
 }
@@ -255,6 +259,7 @@ bool NativeXInitialize(
     }
     // Direct capture uses the generated, pinned XDK roles only. Do not
     // create or install a compatibility renderer profile in this mode.
+    GameWindowRegisterNativeWindow(hwnd);
     nx::SetDirectEorHookRouting(true);
     g_exclusive_eor=true;
     g_initialized=true;
