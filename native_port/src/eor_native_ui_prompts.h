@@ -10,6 +10,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <bit>
+#include <utility>
 
 namespace hulk::eor::ui {
 // Published by actual slot-zero input arbitration, not an assumption
@@ -173,5 +175,37 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
     std::copy_n(src.data()+from,4,result.data()+to);
   }
   return result;
+}
+// Native replacement art owns its complete mip chain. Preserve straight
+// alpha while filtering (transparent padding must not darken edge pixels).
+struct PcPromptMip {uint32_t width,height;std::vector<uint8_t> rgba;};
+inline std::vector<PcPromptMip> BuildPcPromptMips(std::vector<uint8_t> rgba,
+    uint32_t width,uint32_t height,uint32_t levels) {
+  if(!width || !height || width>256u || height>256u || !levels ||
+     levels>static_cast<uint32_t>(std::bit_width(std::max(width,height))) ||
+     rgba.size()!=size_t(width)*height*4u)return {};
+  std::vector<PcPromptMip> out;out.reserve(levels);
+  out.push_back({width,height,std::move(rgba)});
+  while(out.size()<levels) {
+    const auto& src=out.back();
+    const uint32_t w=std::max(1u,src.width/2u),h=std::max(1u,src.height/2u);
+    PcPromptMip dst{w,h,std::vector<uint8_t>(size_t(w)*h*4u)};
+    for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
+      const uint32_t x0=x*src.width/w,x1=(x+1u)*src.width/w;
+      const uint32_t y0=y*src.height/h,y1=(y+1u)*src.height/h;
+      uint32_t alpha=0,n=0;std::array<uint32_t,3> sum{};
+      for(uint32_t sy=y0;sy<y1;++sy)for(uint32_t sx=x0;sx<x1;++sx) {
+        const auto i=(size_t(sy)*src.width+sx)*4u;
+        const uint32_t a=src.rgba[i+3u];alpha+=a;++n;
+        for(size_t c=0;c<3u;++c)sum[c]+=uint32_t(src.rgba[i+c])*a;
+      }
+      const auto i=(size_t(y)*w+x)*4u;
+      if(alpha)for(size_t c=0;c<3u;++c)
+        dst.rgba[i+c]=static_cast<uint8_t>((sum[c]+alpha/2u)/alpha);
+      dst.rgba[i+3u]=static_cast<uint8_t>((alpha+n/2u)/n);
+    }
+    out.push_back(std::move(dst));
+  }
+  return out;
 }
 } // namespace hulk::eor::ui

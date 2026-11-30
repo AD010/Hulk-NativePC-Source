@@ -92,6 +92,12 @@ int main(){
   Check(fit[(16u*64u)*4u+3u]==255);
   Check(fit[(48u*64u)*4u+3u]==0);
   Check(FitPcPromptImage(source,4,4,64,64).empty());
+  auto mips=BuildPcPromptMips({255,0,0,255,0,0,0,0,0,0,0,0,0,0,0,0},2,2,2);
+  Check(mips.size()==2 && mips[1].width==1 && mips[1].height==1);
+  Check(mips[1].rgba==std::vector<uint8_t>({255,0,0,64}));
+  auto odd=BuildPcPromptMips(std::vector<uint8_t>(5u*3u*4u,255),5,3,3);
+  Check(odd.size()==3 && odd[1].width==2 && odd[1].height==1 && odd[2].rgba.size()==4);
+  Check(BuildPcPromptMips(std::vector<uint8_t>(16,255),2,2,3).empty());
   // The retail PC image may be larger than the console glyph slot.
   // Centre sampling preserves both outer texels and the middle of 5->3.
   std::vector<uint8_t> pattern(5u*5u*4u);

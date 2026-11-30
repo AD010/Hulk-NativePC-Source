@@ -158,9 +158,17 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
   // view of the verified suffix, not a rescaled or fabricated image.
   auto* resident_view=texture.MipSuffixSRV(window->base,window->count);
   if(!resident_view)throw std::runtime_error("Original streamed mip view unavailable");
-  if(verified_pc_prompt && (window->base || cube || one_dimensional ||
-      image.MipLevels!=1u || hi!=0u || lo!=0u))
-    throw std::invalid_argument("PC glyph replacement differs from original UI sampling contract");
+  if(verified_pc_prompt) {
+    const auto* replacement=verified_pc_prompt->GetTexture();
+    if(!replacement || window->base || cube || one_dimensional)
+      throw std::invalid_argument("PC glyph replacement differs from original UI sampling contract");
+    const auto& art=replacement->GetDesc();
+    if(art.Width!=image.Width || art.Height!=image.Height ||
+       art.ArraySize!=1u || art.SampleCount!=1u || art.MipLevels!=image.MipLevels ||
+       hi>=art.MipLevels ||
+       (art.Format!=TEX_FORMAT_RGBA8_UNORM && art.Format!=TEX_FORMAT_BGRA8_UNORM))
+      throw std::invalid_argument("PC glyph mip chain differs from original UI sampling contract");
+  }
   resource->Set(verified_pc_prompt?verified_pc_prompt:resident_view);
   sampler->Set(native);
 }

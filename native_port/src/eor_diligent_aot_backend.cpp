@@ -351,7 +351,7 @@ struct DiligentEorDirectBackend::State {
   // ShaderEffect pair yet use different source-proven blend/depth/cull or
   // vertex input state. Sharing a PSO keyed by technique alone was unsafe.
   std::map<MaterialKey,const NativeEorPassResources*> material_lookup;
-  using PromptKey=std::tuple<uint32_t,std::string,uint32_t,uint32_t,Diligent::TEXTURE_FORMAT>;
+  using PromptKey=std::tuple<uint32_t,std::string,uint32_t,uint32_t,uint32_t,Diligent::TEXTURE_FORMAT>;
   std::map<PromptKey,Diligent::RefCntAutoPtr<Diligent::ITexture>> pc_prompt_images;
   int32_t world_anisotropy=-1;
   std::map<std::string,std::string,std::less<>> pc_bindings;
@@ -365,8 +365,7 @@ struct DiligentEorDirectBackend::State {
          !pass.original_hud_clip_coordinates_verified ||
          pc_bindings.empty() ||
          source.view_kind!=OriginalTextureViewKind::Native2D ||
-         !source.host_texture || source.original_mip_levels!=1u ||
-         (fetch[4]>>2&255u) || (fetch[5]>>12&0x1ffffu))return nullptr;
+         !source.host_texture || !source.original_mip_levels)return nullptr;
       const auto key_name=ui::PcPromptBinding(source.original_texture_hash);
       if(key_name.empty())return nullptr;
       const auto binding=pc_bindings.find(key_name);
@@ -374,7 +373,11 @@ struct DiligentEorDirectBackend::State {
       const auto token=ui::FirstPromptToken(binding->second);
       if(token.empty())return nullptr;
       const auto& original=source.host_texture->GetDesc();
-      if(original.MipLevels!=1u || original.ArraySize!=1u ||
+      // A streamed suffix is not the full art slot. Keep the original
+      // sampler path for it until its exact replacement view is supported.
+      if(original.MipLevels!=source.original_mip_levels || original.ArraySize!=1u ||
+         original.Width!=(fetch[2]&8191u)+1u ||
+         original.Height!=((fetch[2]>>13)&8191u)+1u ||
          original.Width<16 || original.Height<16 || original.Width>256 ||
          original.Height>256)
         return nullptr;
@@ -390,7 +393,7 @@ struct DiligentEorDirectBackend::State {
         default:return nullptr;
       }
       const PromptKey key{source.original_texture_hash,std::string(token),
-          original.Width,original.Height,original.Format};
+          original.Width,original.Height,original.MipLevels,original.Format};
       if(const auto it=pc_prompt_images.find(key);it!=pc_prompt_images.end())
         return it->second?it->second->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE):nullptr;
       // Limit cache ownership. Current Draw SRBs retain their own references
@@ -416,16 +419,24 @@ struct DiligentEorDirectBackend::State {
       }
       if(pixels.empty())pixels=ui::RasterPcKeycap(token,original.Width,original.Height);
       if(pixels.empty())return nullptr;
-      if(prompt_format==TEX_FORMAT_BGRA8_UNORM)
-        for(size_t i=0;i<pixels.size();i+=4)std::swap(pixels[i],pixels[i+2]);
+      auto mips=ui::BuildPcPromptMips(std::move(pixels),original.Width,
+                                        original.Height,original.MipLevels);
+      if(mips.size()!=original.MipLevels)return nullptr;
+      std::vector<TextureSubResData> data(mips.size());
+      for(size_t level=0;level<mips.size();++level) {
+        auto& mip=mips[level];
+        if(prompt_format==TEX_FORMAT_BGRA8_UNORM)
+          for(size_t i=0;i<mip.rgba.size();i+=4)std::swap(mip.rgba[i],mip.rgba[i+2]);
+        data[level].pData=mip.rgba.data();data[level].Stride=mip.width*4u;
+      }
       TextureDesc desc{};
       desc.Name="Native PC key in original EoR UI material";
       desc.Type=RESOURCE_DIM_TEX_2D;desc.Format=prompt_format;
       desc.Width=original.Width;desc.Height=original.Height;
-      desc.ArraySize=1;desc.MipLevels=1;desc.SampleCount=1;
+      desc.ArraySize=1;desc.MipLevels=original.MipLevels;desc.SampleCount=1;
       desc.Usage=USAGE_IMMUTABLE;desc.BindFlags=BIND_SHADER_RESOURCE;
-      TextureSubResData data{};data.pData=pixels.data();data.Stride=original.Width*4u;
-      TextureData initial{};initial.pSubResources=&data;initial.NumSubresources=1;
+      TextureData initial{};initial.pSubResources=data.data();
+      initial.NumSubresources=static_cast<uint32_t>(data.size());
       RefCntAutoPtr<ITexture> texture;
       device->CreateTexture(desc,&initial,&texture);
       auto view=texture?texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE):nullptr;
