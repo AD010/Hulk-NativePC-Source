@@ -177,4 +177,21 @@ public static class HulkCloudWindow {
   if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
   $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
   Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; frames={2}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames)
+  # A smoke test selected by the owner must never return a green check
+  # when only a clear probe ran, original data was unavailable, or the
+  # independent renderer produced no resolved source frame. The finally
+  # block writes the private report BEFORE failing the workflow.
+  $sourceGate=$status.software_vulkan -eq 'clear_present_returned_success' -and
+      $status.game -eq 'cases_finished_pending_review' -and
+      $null -ne $status.cases
+  if($sourceGate) {
+    foreach($id in @('source-aspect','native-16x10')) {
+      if(-not $status.cases.Contains($id) -or
+         $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
+         $status.cases[$id].resolved_eor_frames -lt 1) {
+        $sourceGate=$false;break
+      }
+    }
+  }
+  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a native EoR frame in both cases; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
 }
