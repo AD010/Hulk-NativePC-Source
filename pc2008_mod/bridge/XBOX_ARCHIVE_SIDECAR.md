@@ -13,8 +13,15 @@ are excluded. Movies remain untouched; user reports cross-version movies
 are compatible. No independent movie playback test.
 
 On-demand conversion uses a bounded 32 MiB in-process LRU cache and checks
-case-insensitive PC/Xbox resource names in addition to CRC. It does not yet
-persist generated DDS across restarts; previous offline cache remains supported. This is not an automatic loader of all
+case-insensitive PC/Xbox resource names in addition to CRC. It also persists DDS in HulkBridge/cache/textures-v1 by default. Each
+entry is keyed by exact PC DDS SHA256, resident and stream SHA256 and
+codec version, with payload digest and shape validation. Atomic writes
+avoid exposing partially written entries. Original archives are still
+read and hashed to verify the cache; disk space is not yet quota-managed.
+Cache can be deleted with the game closed. Previous offline cache remains supported. This is not an automatic loader of all
 Xbox assets: shaders, models, physics, datasets and new scene passes
 remain unconverted. C++ regression added for original-layout synthetic
 BC1 input; Windows compilation, tests, real game execution not verified.
+
+Persistent cache source changes are not yet compiled or executed. Local
+container returns ClientError, including for simple shell commands.

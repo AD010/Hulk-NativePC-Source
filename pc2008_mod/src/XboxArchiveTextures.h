@@ -9,6 +9,7 @@
 #include <cwchar>
 #include <utility>
 #include <list>
+#include <windows.h>
 namespace hulkpc::arc {
 namespace fs=std::filesystem;
 struct Record {uint32_t offset,size;};
@@ -58,7 +59,9 @@ inline bool ReadRecord(const fs::path& path,const Records& records,uint32_t key,
   auto it=records.find(key);return it!=records.end()&&ReadFilePart(path,it->second.offset,it->second.size,data);
 }
 class Source {
-  fs::path pcArc,xbArc,streamsArc;
+  fs::path pcArc,xbArc,streamsArc,diskRoot;
+  DigestFn digestFn=nullptr;
+  bool diskCache=false;
   Records pc,xb,streams;
   struct Owner{uint32_t key;std::string name;};
   std::unordered_map<std::wstring,Owner> owners;
@@ -69,8 +72,58 @@ class Source {
   std::unordered_set<std::wstring> conflicts,failed;
   bool ready=false,hasStreams=false;
   std::mutex mutex;
+  // A cache entry is tied to the exact PC DDS, Xbox resident bytes,
+  // original stream bytes and codec version. Never trust an old file merely
+  // because a resource ID or timestamp matches.
+  std::wstring DiskKey(const wchar_t* pcHash,const Bytes& raw,const Bytes* stream){
+    wchar_t a[65]{},b[65]{};
+    if(!digestFn||!digestFn(raw.data(),UINT(raw.size()),a))return {};
+    if(stream&&!digestFn(stream->data(),UINT(stream->size()),b))return {};
+    std::wstring key=std::wstring(L"v1-")+pcHash+L"-"+a+L"-"+(stream?b:L"none");
+    wchar_t result[65]{};
+    if(!digestFn(key.data(),UINT(key.size()*sizeof(wchar_t)),result))return {};
+    return result;
+  }
+  bool ReadDisk(const std::wstring& key,const dds::Info& original,bool same,Bytes& result){
+    if(key.empty())return false;
+    const auto path=diskRoot/(key+L".hbc");
+    std::error_code ec;auto n=fs::file_size(path,ec);
+    if(ec||n<128+64||n>Limit+64)return false;
+    std::ifstream f(path,std::ios::binary);
+    if(!f)return false;
+    char expected[64]{};
+    Bytes bytes(size_t(n)-64);
+    if(!f.read(expected,64)||!f.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))return false;
+    wchar_t actual[65]{};
+    if(!digestFn(bytes.data(),UINT(bytes.size()),actual))return false;
+    for(unsigned i=0;i<64;++i)if(actual[i]!=wchar_t(expected[i]))return false;
+    dds::Info shape;
+    if(!dds::Parse(bytes.data(),bytes.size(),shape)||!dds::Upgrade(original,shape,same))return false;
+    result=std::move(bytes);return true;
+  }
+  void WriteDisk(const std::wstring& key,const Bytes& result){
+    if(key.empty()||result.size()>Limit)return;
+    wchar_t sha[65]{};
+    if(!digestFn(result.data(),UINT(result.size()),sha))return;
+    std::error_code ec;fs::create_directories(diskRoot,ec);if(ec)return;
+    const auto dest=diskRoot/(key+L".hbc");
+    // Unique temporary sibling and atomic rename; no partial file is exposed.
+    wchar_t temp[MAX_PATH]{};
+    if(!GetTempFileNameW(diskRoot.c_str(),L"hbc",0,temp))return;
+    struct Temp {const wchar_t* p;~Temp(){DeleteFileW(p);}} cleanup{temp};
+    std::ofstream f(fs::path(temp),std::ios::binary|std::ios::trunc);
+    if(!f)return;
+    char ascii[64];for(unsigned i=0;i<64;++i)ascii[i]=char(sha[i]);
+    f.write(ascii,64);
+    f.write(reinterpret_cast<const char*>(result.data()),static_cast<std::streamsize>(result.size()));
+    f.close();if(!f)return;
+    MoveFileExW(temp,dest.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
+  }
 public:
-  bool Init(const fs::path& game,DigestFn digest){
+  bool Init(const fs::path& game,DigestFn digest,bool persist=true){
+    digestFn=digest;
+    diskCache=persist;
+    diskRoot=game/L"HulkBridge"/L"cache"/L"textures-v1";
     const auto data=game/L"data",source=game/L"HulkBridge"/L"Xbox360";
     Records ignored;
     if(!ReadIndex(data/L"index.ind",true,digest,pc,ignored)){
@@ -120,9 +173,18 @@ public:
       if(!hasStreams||!ReadRecord(streamsArc,streams,sk,st)){failed.emplace(hash);return false;}
       stream=&st;
     }
-    dds::Info shape;
-    if(!Decode(raw,key,stream,result)||!dds::Parse(result.data(),result.size(),shape)||
-       !dds::Upgrade(original,shape,same)){failed.emplace(hash);return false;}
+    std::wstring diskKey;
+    bool loaded=false;
+    if(diskCache)try {
+      diskKey=DiskKey(hash,raw,stream);
+      loaded=ReadDisk(diskKey,original,same,result);
+    } catch(...) {}
+    if(!loaded){
+      dds::Info shape;
+      if(!Decode(raw,key,stream,result)||!dds::Parse(result.data(),result.size(),shape)||
+         !dds::Upgrade(original,shape,same)){failed.emplace(hash);return false;}
+      if(diskCache)try {WriteDisk(diskKey,result);}catch(...) {}
+    }
     if(result.size()<=CacheBudget){
       while(!cache.empty()&&cacheBytes+result.size()>CacheBudget){
         cacheBytes-=cache.back().bytes.size();cache.pop_back();

@@ -48,7 +48,9 @@ inline size_t Storage(uint32_t w,uint32_t h,unsigned bpb){
   return size_t(((w+127)/128)*32)*(((h+127)/128)*32)*bpb;
 }
 inline size_t Tile(uint32_t x,uint32_t y,uint32_t pitch,unsigned bpb){
-  size_t v=((((size_t(y>>5)*(pitch>>5)+(x>>5))<<6)|(((y>>1)&7)<<3)|(x&7))<<(bpb==8?3:4));
+  const size_t macro=(size_t(y>>5)*(pitch>>5)+(x>>5))<<6;
+  const size_t micro=(((y>>1)&7)<<3)|(x&7);
+  const size_t v=(macro|micro)<<(bpb==8?3:4);
   auto bank=(y>>4)&1,pipe=((x>>3)&3)^(((y>>3)&1)<<1);
   return ((y&1)<<4)|(pipe<<6)|(bank<<11)|(v&15)|(((v>>4)&1)<<5)|(((v>>5)&7)<<8)|((v>>8)<<12);
 }

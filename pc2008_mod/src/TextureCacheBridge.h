@@ -141,7 +141,8 @@ inline unsigned Install(const wchar_t* ini) {
     const DWORD attributes=GetFileAttributesW(root.c_str());
     const bool hasCache=attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_DIRECTORY);
     if(GetPrivateProfileIntW(L"Graphics",L"EnableXboxArchiveTextures",1,ini)==1) {
-      try { xboxSource.Init(std::filesystem::path(path.substr(0,pos+1)),&Digest); } catch(...) {}
+      try { xboxSource.Init(std::filesystem::path(path.substr(0,pos+1)),&Digest,
+          GetPrivateProfileIntW(L"Graphics",L"EnableXboxPersistentTextureCache",1,ini)==1); } catch(...) {}
     }
     if(!hasCache && !xboxSource.Active())return;
     root+=L"\\";
