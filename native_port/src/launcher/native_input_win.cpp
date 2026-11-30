@@ -164,9 +164,20 @@ bool BindTokenDown(std::string_view token) {
   if (is("Down")) return Down(VK_DOWN);
   if (is("Left")) return Down(VK_LEFT);
   if (is("Right")) return Down(VK_RIGHT);
-  if (is("MouseLeft")) return g_mouse_rearm.Accept(input::MouseLeft,Down(VK_LBUTTON));
-  if (is("MouseRight")) return g_mouse_rearm.Accept(input::MouseRight,Down(VK_RBUTTON));
-  if (is("MouseMiddle")) return g_mouse_rearm.Accept(input::MouseMiddle,Down(VK_MBUTTON));
+  // Capture is a property of the physical mouse, not of the original
+  // action slot. A rebind to a keyboard key must remain usable with F8
+  // capture released; a rebind to a mouse button must not leak menu clicks.
+  if (is("MouseLeft") || is("MouseRight") || is("MouseMiddle")) {
+    const bool captured=g_capture.load() && HostWindowAcceptsInput() &&
+        GetTickCount64()>=g_menu_pointer_until.load(std::memory_order_relaxed);
+    const uint32_t button=is("MouseLeft")?input::MouseLeft:
+        is("MouseRight")?input::MouseRight:input::MouseMiddle;
+    const int vk=is("MouseLeft")?VK_LBUTTON:is("MouseRight")?VK_RBUTTON:VK_MBUTTON;
+    const bool down=Down(vk);
+    // Observe release even when mouse action delivery is inhibited.
+    const bool accepted=g_mouse_rearm.Accept(button,down);
+    return captured && accepted;
+  }
   return false;
 }
 bool BindDown(std::string_view names) {
@@ -474,11 +485,13 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     if (BindTokenDown("Esc") && !NativeInputUsesEscape())
       f.keys |= input::Enter; // original game Start/Pause, including the title screen
     add(REXCVAR_GET(hulk_bind_select), input::Tab);
-    // F8 releases mouse capture, not keyboard movement or menu controls.
+    // Resolve every configurable action regardless of its default device.
+    // BindTokenDown gates actual mouse buttons, while keyboard alternatives
+    // remain usable with capture released. Only look and wheel need capture.
+    add(REXCVAR_GET(hulk_bind_primary), input::MouseLeft);
+    add(REXCVAR_GET(hulk_bind_alt_back), input::MouseRight);
+    add(REXCVAR_GET(hulk_bind_rstick_click), input::MouseMiddle);
     if (g_capture && !NativeInputMenuPointerActive()) {
-      add(REXCVAR_GET(hulk_bind_primary), input::MouseLeft);
-      add(REXCVAR_GET(hulk_bind_alt_back), input::MouseRight);
-      add(REXCVAR_GET(hulk_bind_rstick_click), input::MouseMiddle);
       f.mouse_dx = g_dx.exchange(0);
       f.mouse_dy = g_dy.exchange(0);
       if (!original_inversion_bound && REXCVAR_GET(hulk_mouse_invert_x)) f.mouse_dx = -f.mouse_dx;
