@@ -1846,18 +1846,7 @@ static void ReadOriginalPassAtSource(
   // Every source 0x825F84C0 pass resets the existing stage evidence.
   // If a new pass fails to materialize, the previous pass CANNOT be
   // carried over to a Draw from a different material/state slot.
-  scope.original_pass_material_context_guest=0u;
-  scope.original_pass_state_one_based=0u;
-  scope.original_pass_vertex_handle_entry_guest=0u;
-  scope.original_pass_pixel_handle_entry_guest=0u;
-  scope.original_pass_vs_xdk_guest_object=0u;
-  scope.original_pass_ps_xdk_guest_object=0u;
-  scope.original_pass_vs_ps_xdk_binding_verified=false;
-  scope.original_pass_state_record={};
-  scope.original_pass_state_record_captured=false;
-  scope.original_pass_sampler_slot_mask=0u;
-  scope.original_pass_sampler_slots_verified=false;
-  scope.original_pass_live_texture_objects_present=false;
+  ClearOriginalShaderPassObservation(scope);
   if(!scope.original_shader_method_vtable_verified ||
      !ProvenUsaEorShaderMethodVtablePair(
          scope.original_shader_method_guest,
@@ -2429,12 +2418,19 @@ void RefreshObservedOriginalPassAtDraw(RawDraw& draw,uint8_t* base) noexcept {
      !ProvenUsaEorShaderMethodVtablePair(owner.original_shader_method_guest,
           owner.original_shader_vtable_guest) ||
      live.original_guest_device!=draw.gpr[0] ||
-     !live.original_vs_guest_object || !live.original_ps_guest_object)return;
+     !live.original_vs_guest_object || !live.original_ps_guest_object) {
+    ClearOriginalShaderPassObservation(owner);
+    return;
+  }
   const auto context=ReadUsaLiveShaderMaterialContext(
       owner.original_shader_instance_guest,owner.original_shader_vtable_guest,ReadGuest,base);
-  if(!context)return;
-  const auto selected=g_source_pass_history.Find(base,*context,ReadGuest);
-  if(!selected)return;
+  const auto selected=context?g_source_pass_history.Find(base,*context,ReadGuest):std::nullopt;
+  if(!context || !selected) {
+    // A stale engine attribution must not block the independently
+    // authenticated direct XDK runtime Draw or claim its old textures.
+    ClearOriginalShaderPassObservation(owner);
+    return;
+  }
   // A newer invalid setter is not a license to fall back to an older
   // pass. Read the original material record again, and replace the
   // attribution only if both live XDK stages independently agree.
@@ -2451,10 +2447,12 @@ void RefreshObservedOriginalPassAtDraw(RawDraw& draw,uint8_t* base) noexcept {
      recovered.original_pass_vs_xdk_guest_object==live.original_vs_guest_object &&
      recovered.original_pass_ps_xdk_guest_object==live.original_ps_guest_object)
     owner=std::move(recovered);
-  else if(*context==owner.original_pass_material_context_guest) {
-    // Do not retain a stale valid state for this same material after
-    // a real observed newer state failed source authentication.
-    owner=std::move(recovered);
+  else {
+    // A different material can bind the same two stages. A failed
+    // current-state read is never evidence for the previous material.
+    // Clear the obsolete pass; runtime admission still requires genuine
+    // live shader/fetch/geometry evidence and exact texture ownership.
+    ClearOriginalShaderPassObservation(owner);
   }
 }
 struct OriginalFontEndEntry {uint8_t* base=nullptr;uint32_t owner=0,stack=0,lr=0;};

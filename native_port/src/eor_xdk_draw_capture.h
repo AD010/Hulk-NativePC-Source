@@ -523,6 +523,23 @@ struct OriginalEorShaderMethodAtDraw {
   bool original_engine_item_material_source_verified=false;
   bool original_engine_item_abi_verified=false;
 };
+// Reset only the pass observation. The independently verified original
+// engine method, item and geometry ownership remain intact. A direct
+// XDK Draw can still authenticate its own shader and texture identities.
+inline void ClearOriginalShaderPassObservation(OriginalEorShaderMethodAtDraw& scope) noexcept {
+  scope.original_pass_material_context_guest=0u;
+  scope.original_pass_state_one_based=0u;
+  scope.original_pass_vertex_handle_entry_guest=0u;
+  scope.original_pass_pixel_handle_entry_guest=0u;
+  scope.original_pass_vs_xdk_guest_object=0u;
+  scope.original_pass_ps_xdk_guest_object=0u;
+  scope.original_pass_vs_ps_xdk_binding_verified=false;
+  scope.original_pass_state_record={};
+  scope.original_pass_state_record_captured=false;
+  scope.original_pass_sampler_slot_mask=0u;
+  scope.original_pass_sampler_slots_verified=false;
+  scope.original_pass_live_texture_objects_present=false;
+}
 // BeginVertices returns a writable inline allocation. EndVertices commits it
 // without binding a VB, so the old device stream 0 is unrelated.
 struct OriginalInlineGlyphBatch {

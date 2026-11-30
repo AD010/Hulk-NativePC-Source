@@ -153,7 +153,12 @@ class OriginalDualStagePassTests(unittest.TestCase):
         self.assertIn("ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],",observer)
         self.assertIn("original_ctx.r3.u32,original_ctx.r4.u32,original_guest_base);",observer)
         reader=bridge.split("static void ReadOriginalPassAtSource(",1)[1].split("void ObserveOriginalEorShaderPass(",1)[0]
-        self.assertIn("scope.original_pass_state_record_captured=false;",reader)
+        self.assertIn("ClearOriginalShaderPassObservation(scope);",reader)
+        self.assertIn("scope.original_pass_state_record_captured=false;",capture)
+        refresh=bridge.split("void RefreshObservedOriginalPassAtDraw(",1)[1].split("struct OriginalFontEndEntry",1)[0]
+        self.assertIn("ReadUsaLiveShaderMaterialContext(",refresh)
+        self.assertIn("ClearOriginalShaderPassObservation(owner);",refresh)
+        self.assertNotIn("else if(*context==owner.original_pass_material_context_guest)",refresh)
         self.assertIn("if(start>UINT32_MAX-91u)return;",reader)
         self.assertIn("std::array<std::byte,92> original_state{}",reader)
         self.assertRegex(reader,r"if\(!ReadGuest\(original_guest_base,static_cast<uint32_t>\(start\),\s*original_state.data\(\),original_state.size\(\)\)\)return;")

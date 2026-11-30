@@ -392,6 +392,29 @@ int main() {
   write(instance+200u,decl+4u);
   assert(!xdk::RecoverUsaInlineFontScopeWitness(current_scope,sp,read,&mem));
   write(instance+200u,decl);
+  // Dropping an obsolete material witness must not discard independently
+  // observed engine ownership or the live Draw's own shader objects.
+  auto obsolete_scope=scope;
+  obsolete_scope.original_pass_vertex_handle_entry_guest=0x2300u;
+  obsolete_scope.original_pass_pixel_handle_entry_guest=0x2400u;
+  obsolete_scope.original_engine_render_item_guest=0x1234u;
+  obsolete_scope.original_pass_state_record[0]=std::byte{0xff};
+  xdk::ClearOriginalShaderPassObservation(obsolete_scope);
+  assert(obsolete_scope.original_shader_instance_guest==instance &&
+         obsolete_scope.original_shader_method_guest==scope.original_shader_method_guest &&
+         obsolete_scope.original_engine_render_item_guest==0x1234u);
+  assert(!obsolete_scope.original_pass_material_context_guest &&
+         !obsolete_scope.original_pass_state_one_based &&
+         !obsolete_scope.original_pass_vertex_handle_entry_guest &&
+         !obsolete_scope.original_pass_pixel_handle_entry_guest &&
+         !obsolete_scope.original_pass_vs_xdk_guest_object &&
+         !obsolete_scope.original_pass_ps_xdk_guest_object &&
+         !obsolete_scope.original_pass_state_record_captured &&
+         !obsolete_scope.original_pass_vs_ps_xdk_binding_verified &&
+         !obsolete_scope.original_pass_sampler_slot_mask &&
+         !obsolete_scope.original_pass_sampler_slots_verified &&
+         !obsolete_scope.original_pass_live_texture_objects_present &&
+         obsolete_scope.original_pass_state_record[0]==std::byte{});
   auto stale_scope=current_scope;
   stale_scope.original_engine_shader_method->original_pass_ps_xdk_guest_object^=4u;
   assert(!xdk::RecoverUsaInlineFontScopeWitness(stale_scope,sp,read,&mem));
