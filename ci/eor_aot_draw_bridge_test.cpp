@@ -15,14 +15,23 @@ struct Backend final:ShaderBindingBackend {
   bool refuse_samplers=false,refuse_preflight=false;
   bool accept_original_timeline=false;
   bool refuse_terminal_present=false;
+  bool allow_terminal_selection=false;
+  bool refuse_next_frame_target=false;
   std::vector<xdk::CommandKind> original_gpu_commands;
   std::vector<char> presentation_order;
   bool CanReplayOriginalXdkTimeline(const xdk::Frame& source) const override {
     return accept_original_timeline &&
            xdk::ValidateOriginalCommandTimeline(source);
   }
-  bool CanReplayOriginalXdkCommand(const xdk::RawCommand&) const override {
-    return accept_original_timeline;
+  bool CanReplayOriginalXdkCommand(const xdk::RawCommand& cmd) const override {
+    return accept_original_timeline &&
+        !(refuse_next_frame_target && cmd.kind==xdk::CommandKind::SetRenderTarget &&
+          cmd.gpr[2]==0x8200EE00u);
+  }
+  bool CanReplayOriginalXdkTerminalSelection(const xdk::RawCommand& cmd) const override {
+    return (allow_terminal_selection && accept_original_timeline &&
+            xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1])) ||
+        CanReplayOriginalXdkCommand(cmd);
   }
   bool ReplayOriginalXdkCommand(const xdk::RawCommand& call) override {
     if(!accept_original_timeline ||
@@ -266,6 +275,39 @@ int main(){
                 xdk::CommandKind::ClearF,
                 xdk::CommandKind::Resolve,
                 xdk::CommandKind::Present}));
+  // The real whole-frame graph may admit a future attachment without
+  // allocating it in the current native frame. The generic replay gate
+  // must agree with that chronological capability, but not before Resolve.
+  auto next_target=rt;next_target.gpr[2]=0x8200EE00u;
+  auto terminal_selection=source_frame;
+  terminal_selection.commands.insert(terminal_selection.commands.end()-1,next_target);
+  Backend terminal_ok;
+  terminal_ok.accept_original_timeline=true;
+  terminal_ok.refuse_next_frame_target=true;
+  terminal_ok.allow_terminal_selection=true;
+  ReplayAotScene(geometry,capturedDraws,shaders,effects,reflection,
+                 terminal_ok,&terminal_selection);
+  assert(terminal_ok.draw==1 && terminal_ok.composite==1 &&
+         terminal_ok.original_gpu_commands.size()==5);
+  auto early_selection=source_frame;
+  early_selection.commands.insert(early_selection.commands.begin()+1,next_target);
+  Backend early_rejected;
+  early_rejected.accept_original_timeline=true;
+  early_rejected.refuse_next_frame_target=true;
+  early_rejected.allow_terminal_selection=true;
+  bool early_refused=false;
+  try {ReplayAotScene(geometry,capturedDraws,shaders,effects,reflection,
+                      early_rejected,&early_selection);}
+  catch(const std::invalid_argument&) {early_refused=true;}
+  assert(early_refused && early_rejected.begin==0 && early_rejected.preflights==0);
+  Backend legacy_selection;
+  legacy_selection.accept_original_timeline=true;
+  legacy_selection.refuse_next_frame_target=true;
+  bool legacy_refused=false;
+  try {ReplayAotScene(geometry,capturedDraws,shaders,effects,reflection,
+                      legacy_selection,&terminal_selection);}
+  catch(const std::invalid_argument&) {legacy_refused=true;}
+  assert(legacy_refused && legacy_selection.begin==0);
   // A host indexed Draw MUST correspond to the same original USA indexed
   // XDK call, not merely a matching ordinal or shader pair. The host mesh
   // offsets can be rebased, but index COUNT and guest device cannot.

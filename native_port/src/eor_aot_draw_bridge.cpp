@@ -461,11 +461,24 @@ void ReplayAotScene(const native::FrameGeometry& frame,
     if(!backend.CanReplayOriginalXdkTimeline(source))
       throw std::invalid_argument(
           "Incomplete original Xbox XDK command timeline for native GPU");
-    for(const auto& event:source.commands)
-      if(event.draw_ordinal==UINT32_MAX &&
-         !backend.CanReplayOriginalXdkCommand(event))
+    bool terminal_resolved=false;
+    const auto front=source.commands.back().gpr[1];
+    for(const auto& event:source.commands) {
+      if(event.draw_ordinal!=UINT32_MAX)continue;
+      // Individual command admission must use the same chronological
+      // distinction as the authenticated native target graph. Otherwise
+      // an unused next-frame surface rejects a valid final Resolve.
+      const bool selection=terminal_resolved &&
+          xdk::IsOriginalTerminalTargetSelection(event.kind,event.gpr[1]);
+      const bool supported=selection ?
+          backend.CanReplayOriginalXdkTerminalSelection(event) :
+          backend.CanReplayOriginalXdkCommand(event);
+      if(!supported)
         throw std::invalid_argument(
             "Native Vulkan has no source-proven RT/Clear/Resolve/Present handler");
+      if(event.kind==xdk::CommandKind::Resolve && front && event.gpr[3]==front)
+        terminal_resolved=true;
+    }
   }
   // A captured live USA Draw must never bypass its original RT/depth/resolve
   // chronology. Anonymous offline scenes remain usable for unit tests.

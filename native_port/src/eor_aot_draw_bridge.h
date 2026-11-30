@@ -187,6 +187,14 @@ class ShaderBindingBackend : public native::Backend {
   }
   virtual bool CanReplayOriginalXdkCommand(
       const xdk::RawCommand&) const {return false;}
+  // The full timeline has already authenticated the terminal Resolve.
+  // Backends which defer the physical copy may preserve its attachment
+  // while accepting guest target selections for the next frame. Default
+  // backends retain the ordinary strict command capability check.
+  virtual bool CanReplayOriginalXdkTerminalSelection(
+      const xdk::RawCommand& command) const {
+    return CanReplayOriginalXdkCommand(command);
+  }
   // Called in original source order, on the same renderer thread as Draw.
   // Does NOT magically transform guest surface pointers into host views.
   virtual bool ReplayOriginalXdkCommand(

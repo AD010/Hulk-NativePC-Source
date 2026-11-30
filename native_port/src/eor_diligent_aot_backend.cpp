@@ -908,6 +908,19 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
       return false;
   }
 }
+bool DiligentEorDirectBackend::CanReplayOriginalXdkTerminalSelection(
+    const xdk::RawCommand& cmd) const {
+  if(!state_ || !state_->format.original_graph.active())
+    return CanReplayOriginalXdkCommand(cmd);
+  const auto& screen=state_->format.original_screen;
+  return screen.exact_guest_to_native_targets_verified &&
+      screen.final_resolve_to_front_buffer_verified && screen.guest_device &&
+      screen.guest_front_buffer && cmd.gpr[0]==screen.guest_device &&
+      cmd.draw_ordinal==UINT32_MAX &&
+      xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1]) &&
+      ((cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.function==0x8287F2C0u) ||
+       (cmd.kind==xdk::CommandKind::SetDepthStencilSurface && cmd.function==0x8287F628u));
+}
 bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneFormat& verified) {
   if(!state_ || state_->scene_open || state_->frame_preflight_ready)return false;
   auto& s=*state_;
@@ -955,7 +968,10 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       if(cmd.draw_ordinal!=UINT32_MAX)continue;
       // The planner verified these terminal state changes and their
       // device. Do not require a native allocation for a future frame.
-      if(final_resolved && xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1]))continue;
+      if(final_resolved && xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1])) {
+        if(!CanReplayOriginalXdkTerminalSelection(cmd))return false;
+        continue;
+      }
       // A source graph can have valid texture mappings while containing
       // unsupported tiling, ClearF or target-binding commands. Reject them
       // BEFORE BeginScene instead of abandoning a partially written
@@ -1067,9 +1083,8 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
   // moved on. These commands were checked by the full source timeline.
   if(s.format.original_graph.active() && s.scene_open && !s.finished &&
      s.source_timeline_active && s.source_resolve_recorded &&
-     cmd.draw_ordinal==UINT32_MAX &&
-     cmd.gpr[0]==s.format.original_screen.guest_device &&
-     xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1]))return true;
+     xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1]))
+    return CanReplayOriginalXdkTerminalSelection(cmd);
   if(!CanReplayOriginalXdkCommand(cmd))return false;
   if(cmd.kind==xdk::CommandKind::Present) {
     // Validate the source Present BEFORE CompositeOutput touches the

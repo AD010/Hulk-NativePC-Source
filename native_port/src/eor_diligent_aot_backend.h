@@ -184,6 +184,8 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   bool CanReplayOriginalXdkTimeline(const xdk::Frame& source) const override;
   bool CanReplayOriginalXdkCommand(
       const xdk::RawCommand& command) const override;
+  bool CanReplayOriginalXdkTerminalSelection(
+      const xdk::RawCommand& command) const override;
   bool ReplayOriginalXdkCommand(
       const xdk::RawCommand& command) override;
 
