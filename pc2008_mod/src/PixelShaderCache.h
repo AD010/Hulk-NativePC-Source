@@ -7,6 +7,7 @@ namespace hulkpc::shadercache {
 using CreatePS=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
 inline std::once_flag config;
 inline bool enabled=false,capture=false,compileHlsl=false;
+inline bool vertexEnabled=false,vertexCapture=false;
 inline std::mutex hlslMutex;
 // Empty vector means this identity failed; do not retry every CreateShader.
 inline std::unordered_map<std::wstring,std::vector<uint32_t>> hlslResults;
@@ -22,7 +23,9 @@ inline void Configure(const wchar_t* ini) {
     enabled=GetPrivateProfileIntW(L"Graphics",L"EnableExperimentalPixelShaderCache",0,ini)==1;
     compileHlsl=GetPrivateProfileIntW(L"Graphics",L"EnableExperimentalHlslCompile",0,ini)==1;
     capture=GetPrivateProfileIntW(L"Graphics",L"CaptureOriginalPixelShaders",0,ini)==1;
-    if(capture) {
+    vertexEnabled=GetPrivateProfileIntW(L"Graphics",L"EnableExperimentalVertexShaderCache",0,ini)==1;
+    vertexCapture=GetPrivateProfileIntW(L"Graphics",L"CaptureOriginalVertexShaders",0,ini)==1;
+    if(capture || vertexCapture) {
       CreateDirectoryW(root.c_str(),nullptr);
       CreateDirectoryW(dumpDir.c_str(),nullptr);
     }
@@ -73,7 +76,8 @@ inline bool CompileLocalHlsl(const std::wstring& key,const std::vector<uint32_t>
   }
   auto& cached=hlslResults[key];
   Contract contract;
-  if(!Parse(original.data(),original.size(),contract))return false;
+  if(!Parse(original.data(),original.size(),contract) ||
+     (contract.version!=0xffff0200u && contract.version!=0xffff0300u))return false;
   std::map<std::string,Binding> bindings;
   if(!ReflectLeaf(contract,bindings))return false;
   std::vector<char> source;
@@ -123,9 +127,44 @@ inline bool Replace(const wchar_t* ini,IDirect3DDevice9* dev,IDirect3DPixelShade
      !Compatible(code.data(),code.size(),replacement.data(),replacement.size())) {
     if(!compileHlsl || !CompileLocalHlsl(key,code,replacement))return false;
   }
-  if(code==replacement)return false;
+  if(code==replacement || (code[0]!=0xffff0200u && code[0]!=0xffff0300u))return false;
   IDirect3DPixelShader9* candidate=nullptr;
   HRESULT hr=create(dev,reinterpret_cast<const DWORD*>(replacement.data()),&candidate);
+  if(FAILED(hr) || !candidate) {
+    if(candidate)candidate->Release();
+    return false;
+  }
+  (*output)->Release();*output=candidate;
+  return true;
+}
+
+// Same-profile vertex cache. Intentionally no automatic SM2 -> SM3
+// promotion: the original VS/PS linkage must stay valid. Capture operates
+// independently of replacement, including on the original Font shader.
+using CreateVS=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
+inline bool ReplaceVertex(const wchar_t* ini,IDirect3DDevice9* dev,
+                          IDirect3DVertexShader9** output,CreateVS create,
+                          bool protectFont) {
+  Configure(ini);
+  if((!vertexEnabled && !vertexCapture) || !dev || !output || !*output || !create)return false;
+  UINT size=0;
+  if(FAILED((*output)->GetFunction(nullptr,&size)) || size<12 || size>524288 || size%4)return false;
+  std::vector<uint32_t> original(size/4);
+  UINT actual=size;
+  if(FAILED((*output)->GetFunction(original.data(),&actual)) || actual!=size)return false;
+  if(original[0]!=0xfffe0200u && original[0]!=0xfffe0300u)return false;
+  wchar_t digest[65]{};
+  if(!texturecache::Digest(original.data(),size,digest))return false;
+  const std::wstring filename=std::wstring(L"VS_")+digest+L".bin";
+  if(vertexCapture)Capture(dumpDir+filename,original);
+  // The existing Font viewport correction is keyed to original bytecode.
+  // Do not combine it with an unverified vertex replacement.
+  if(!vertexEnabled || protectFont)return false;
+  std::vector<uint32_t> replacement;
+  if(!Read(shaderDir+filename,replacement) || replacement==original ||
+     !Compatible(original.data(),original.size(),replacement.data(),replacement.size()))return false;
+  IDirect3DVertexShader9* candidate=nullptr;
+  const HRESULT hr=create(dev,reinterpret_cast<const DWORD*>(replacement.data()),&candidate);
   if(FAILED(hr) || !candidate) {
     if(candidate)candidate->Release();
     return false;

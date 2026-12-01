@@ -39,4 +39,10 @@ int main(){
   b=a;b[1]=0x7ffffffe;assert(!Compatible(a.data(),a.size(),b.data(),b.size()));
   assert(!Compatible(a.data(),a.size(),a.data(),a.size()-1));
   b=a;b.push_back(0);assert(!Compatible(a.data(),a.size(),b.data(),b.size()));
+  // Native VS can use the same strict bytecode/CTAB contract, but not PS.
+  a[0]=0xfffe0300u;b=a;b[14]^=1;
+  assert(Compatible(a.data(),a.size(),b.data(),b.size()));
+  b[0]=0xffff0300u;assert(!Compatible(a.data(),a.size(),b.data(),b.size()));
+  b=a;b[0]=0xfffe0200u;assert(!Compatible(a.data(),a.size(),b.data(),b.size()));
+  b=a;b[12]^=1;assert(!Compatible(a.data(),a.size(),b.data(),b.size()));
 }

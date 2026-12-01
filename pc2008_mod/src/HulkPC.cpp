@@ -920,6 +920,10 @@ HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9* dev,const DWORD* data,
              L"9fbf5ecc75924160204d24fb0ebe9811f435af7a27131c9808c6da8a1240d655")==0;
       }
     }
+    try {
+      if(hulkpc::shadercache::ReplaceVertex(ini,dev,output,realCreateVS,reflection.originalFont))
+        Log("[ShaderCache] explicit PC vertex shader replacement accepted by D3D9\r\n");
+    } catch(...) { /* retain original shader */ }
     // Vertex shaders are COM objects. Remove their reflection when the last
     // reference goes away; otherwise an address reused for another object
     // can inherit stale camera metadata. Never overwrite a foreign hook.

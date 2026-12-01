@@ -12,10 +12,11 @@ struct Contract {
   std::vector<uint32_t> ctab, declarations;
   size_t commentBegin{}, commentEnd{};
 };
-// Only bounded SM2/SM3 pixel bytecode. Compare original CTAB and DCL
+// Only bounded native SM2/SM3 vertex or pixel bytecode. Compare original CTAB and DCL
 // exactly: a replacement must preserve the published register ABI.
 inline bool Parse(const uint32_t* p,size_t n,Contract& result) {
-  if(!p || n<3 || n>131072 || (p[0]!=0xffff0200u && p[0]!=0xffff0300u))return false;
+  if(!p || n<3 || n>131072 || (p[0]!=0xffff0200u && p[0]!=0xffff0300u &&
+                        p[0]!=0xfffe0200u && p[0]!=0xfffe0300u))return false;
   Contract c;c.version=p[0];
   for(size_t at=1;at<n;) {
     uint32_t token=p[at++],op=token&0xffffu;
@@ -70,7 +71,7 @@ inline bool ReflectLeaf(const Contract& c,std::map<std::string,Binding>& out) {
   const uint32_t count=u32(12), table=u32(16);
   if(count>256 || (count && table<28) || !in(table,size_t(count)*20))return false;
   std::map<std::string,Binding> bindings;
-  bool usedFloat[224]{},usedSampler[16]{};
+  bool usedFloat[256]{},usedSampler[16]{};
   for(size_t i=0;i<count;++i) {
     const size_t at=table+i*20;
     const uint32_t name=u32(at), ty=u32(at+12), def=u32(at+16);
@@ -83,11 +84,13 @@ inline bool ReflectLeaf(const Contract& c,std::map<std::string,Binding>& out) {
     if(b.count!=1 || b.elements!=1 || u16(ty+10) || u32(ty+12))return false;
     if(b.set==2 && b.type==3 && b.rows==1 &&
        ((b.cls==0 && b.cols==1) || (b.cls==1 && b.cols>=2 && b.cols<=4))) {
-      const unsigned limit=c.version==0xffff0200u?32u:224u;
+      const unsigned limit=c.version==0xffff0200u?32u:
+                           (c.version==0xffff0300u?224u:256u);
       if(b.index>=limit || usedFloat[b.index] || (def && (def<28 || !in(def,16))))return false;
       usedFloat[b.index]=true;
     } else if(b.set==3 && b.cls==4 && b.type==12 && b.rows==1 && b.cols==1) {
-      if(b.index>=16 || usedSampler[b.index] || def)return false;
+      const unsigned limit=c.version==0xfffe0200u?0u:(c.version==0xfffe0300u?4u:16u);
+      if(b.index>=limit || usedSampler[b.index] || def)return false;
       usedSampler[b.index]=true;
     } else return false;
     if(!bindings.emplace(std::string(reinterpret_cast<const char*>(p+name),end-name),b).second)return false;
