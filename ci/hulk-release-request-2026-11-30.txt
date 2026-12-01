@@ -1,1 +1,1 @@
-Owner-requested consolidated Windows Release and full cloud Vulkan visual validation on 2026-12-01. Base b88ac8bd0c0562e786086054c36ce21dd84ed6a2; includes EFont ancestor and logical RT0 fixes. Existing private input and delivery gates unchanged.
+Owner-requested full Windows Release and Vulkan QA after original immediate stream and viewport transform fixes. Source 8a21e18f7b6add19c31a9ebf7cebfc914163c801. Do not deliver unverified frame.
