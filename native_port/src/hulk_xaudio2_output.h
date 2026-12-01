@@ -38,13 +38,20 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     CloseEndpoint();
     failed_.store(false,std::memory_order_release);
     if(OpenEndpoint())return true;
+    const bool wait_for_endpoint=missing_default_endpoint_;
     CloseEndpoint();
     failed_.store(true,std::memory_order_release);
+    if(wait_for_endpoint) {
+      next_reopen_=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+      REXAPU_WARN("[HULK/XAUDIO2-OUTPUT] no default endpoint; preserving audio clock while waiting for a real device");
+      return true;
+    }
     return false;
   }
  private:
   // This runs only on the owner/producer thread, never an XAudio2 callback.
   bool OpenEndpoint() {
+    missing_default_endpoint_=false;
     // Windows 10/11 system XAudio2 2.9. The output voice belongs to this
     // driver alone, not to the experimental shadow event mixer.
     // The caller may already use STA. Balance the temporary thread COM
@@ -58,7 +65,10 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     if(FAILED(XAudio2Create(&engine_,0,XAUDIO2_DEFAULT_PROCESSOR)))return false;
     if(FAILED(engine_->RegisterForCallbacks(this)))return false;
     callbacks_registered_=true;
-    if(FAILED(engine_->CreateMasteringVoice(&master_)))return false;
+    const HRESULT mastering_result=engine_->CreateMasteringVoice(&master_);
+    missing_default_endpoint_=mastering_result==HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ||
+        mastering_result==static_cast<HRESULT>(ERROR_NOT_FOUND);
+    if(missing_default_endpoint_ || FAILED(mastering_result) || !master_)return false;
     XAUDIO2_VOICE_DETAILS details{};
     master_->GetVoiceDetails(&details);
     const auto mode=GetOutputChannels();
@@ -231,7 +241,7 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
   std::atomic<bool> failed_{false};
   std::mutex lifecycle_;
   std::chrono::steady_clock::time_point next_reopen_{};
-  bool shutdown_=false;
+  bool shutdown_=false,missing_default_endpoint_=false;
   uint32_t channels_=2;
   bool mono_=false;
 };
