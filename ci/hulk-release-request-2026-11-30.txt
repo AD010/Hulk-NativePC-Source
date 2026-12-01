@@ -1,1 +1,1 @@
-Owner-requested consolidated full Windows and Vulkan visual check of 9be3dd165748, including EFont fixes after 227 and depth extent ownership. Source-only gate before private download. Fixed rejection labels only.
+Owner-requested consolidated Windows Release and full cloud Vulkan visual validation on 2026-12-01. Base b88ac8bd0c0562e786086054c36ce21dd84ed6a2; includes EFont ancestor and logical RT0 fixes. Existing private input and delivery gates unchanged.
