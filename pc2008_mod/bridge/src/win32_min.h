@@ -63,4 +63,5 @@ static int HulkAppend(char* p,unsigned cap,unsigned pos,const char* suf) {
 extern DLLIMPORT DWORD WINAPI GetFileAttributesA(LPCSTR);
 extern DLLIMPORT BOOL WINAPI ReadFile(HANDLE,LPVOID,DWORD,DWORD*,LPVOID);
 extern DLLIMPORT DWORD WINAPI GetFileSize(HANDLE,DWORD*);
+extern DLLIMPORT DWORD WINAPI SetFilePointer(HANDLE,long,long*,DWORD);
 #endif

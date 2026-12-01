@@ -25,3 +25,4 @@ EXPORTS
  _GetFileAttributesA@4=GetFileAttributesA
  _ReadFile@20=ReadFile
  _GetFileSize@8=GetFileSize
+ _SetFilePointer@16=SetFilePointer

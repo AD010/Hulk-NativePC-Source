@@ -1,5 +1,6 @@
 #include "win32_min.h"
 #include "BridgeMap.h"
+#include "BridgeIndex.h"
 // Original 2008 PC HULK.EXE, verified PE32 x86 only. Read-only resource
 // redirection: original files, Direct3D9 (including DXVK), saves untouched.
 // HulkBridge is opt-in through HulkBridge.ini and is never an Xbox ARC loader.
@@ -88,12 +89,55 @@ static HANDLE WINAPI HookCreateFileA(LPCSTR path,DWORD access,DWORD sharing,
  }
  return originalCreateFile(path,access,sharing,attrs,creation,flags,template_file);
 }
-static int ReadableFile(const char* path){
+/* Read the small index/footer only, not hundreds of megabytes of ARC data. */
+static unsigned char *ReadIndex(const char *path,DWORD *bytes){
  HANDLE f=CreateFileA(path,0x80000000u,1u,0,HB_OPEN_EXISTING,0,0);
  if(f==(HANDLE)(-1))return 0;
- DWORD high=0,low=GetFileSize(f,&high);
- CloseHandle(f);
- return !high && low>0 && low!=0xffffffffu;
+ DWORD high=0,n=GetFileSize(f,&high),got=0;
+ unsigned char *p=0;
+ if(!high&&n>=220&&n<=8u*1024u*1024u){
+  p=(unsigned char*)HeapAlloc(GetProcessHeap(),0,n);
+  if(p&&(!ReadFile(f,p,n,&got,0)||got!=n)){
+   HeapFree(GetProcessHeap(),0,p);p=0;
+  }
+ }
+ CloseHandle(f);if(p)*bytes=n;return p;
+}
+static int CheckArc(const char *path,const HbGroup *g){
+ HANDLE f=CreateFileA(path,0x80000000u,1u,0,HB_OPEN_EXISTING,0,0);
+ if(f==(HANDLE)(-1))return 0;
+ DWORD high=0,n=GetFileSize(f,&high),got=0;
+ unsigned char prefix[4];int ok=0;
+ if(!high&&n>=32&&n<=512u*1024u*1024u&&ReadFile(f,prefix,4,&got,0)&&got==4){
+  DWORD end=HbU32(prefix);
+  if(end>=4&&end<n&&n-end<=8u*1024u*1024u&&SetFilePointer(f,(long)end,0,0)==end){
+   unsigned char *p=(unsigned char*)HeapAlloc(GetProcessHeap(),0,n-end);
+   if(p){
+    if(ReadFile(f,p,n-end,&got,0)&&got==n-end)
+     ok=HbArcDirectory(g,end,n,p,got);
+    HeapFree(GetProcessHeap(),0,p);
+   }
+  }
+ }
+ CloseHandle(f);return ok;
+}
+static int CheckPackageIndex(unsigned mask){
+ char source[MAX_PATH];
+ if(!Join(source,MAX_PATH,game_folder,"Data\\index.ind"))return 0;
+ DWORD oldSize=0,newSize=0;
+ unsigned char *old=ReadIndex(source,&oldSize);
+ unsigned char *next=ReadIndex(virtual_index,&newSize);
+ HbGroup a[26],b[26];int ok=0;
+ if(old&&next&&HbIndex(old,oldSize,a)&&HbIndex(next,newSize,b)&&HbIndexCompatible(a,b,mask)){
+  ok=1;
+  for(unsigned i=0;i<26&&ok;++i){
+   unsigned bit=HbGroupMask(b+i)&mask;
+   if(bit)ok=CheckArc(virtual_arcs[bit==1?0:bit==2?1:2],b+i);
+  }
+ }
+ if(old)HeapFree(GetProcessHeap(),0,old);
+ if(next)HeapFree(GetProcessHeap(),0,next);
+ return ok;
 }
 static int PackageReady(int category){
  // Validate the complete explicit map and every selected file before
@@ -107,9 +151,7 @@ static int PackageReady(int category){
  CloseHandle(f);
  if(!ok)return 0;
  unsigned mask=HbMapMask(buf,got,category);
- if(!mask || !ReadableFile(virtual_index))return 0;
- for(unsigned i=0;i<3;++i)
-  if((mask&(1u<<i)) && !ReadableFile(virtual_arcs[i]))return 0;
+ if(!mask || !CheckPackageIndex(mask))return 0;
  active_mask=mask;
  return 1;
 }
