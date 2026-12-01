@@ -174,3 +174,20 @@ paired vertex shader, pass configuration and other enclosing effect metadata.
 The preview INI enables only the staged binary cache; local HLSL compilation
 and shader capture remain disabled. This remains an experimental package,
 not live-game acceptance. No changes to installed game files.
+
+Additional original-USA resource import switches for the private preparation command:
+
+- `--xbox-environment-cubes`: nine missing BC3 cube textures, with six-face
+  order verified against the original PC Sunset reference. The four
+  supported cube sizes use the original PC cube envelope with updated
+  extent and length fields.
+- `--xbox-standalone-textures`: missing BC1/BC3 2D textures with a complete
+  standalone allocation, no external stream, and an unambiguous exact
+  PC TXFL/DDS header at the same dimensions. The packer reconstructs the
+  expected output independently from the pinned original PC/USA archives.
+  On the actual originals this currently accepts six additional resources;
+  it rejects packed mip tails, unsupported formats and missing streams.
+
+Neither switch replaces unrelated PC resources or automatically binds the
+new resources to original PC materials. Both are private experimental
+asset staging, not completed Xbox rendering or gameplay integration.

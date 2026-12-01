@@ -214,6 +214,11 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
     substitutions=info.get('records')
     if not isinstance(substitutions,list) or not 1<=len(substitutions)<=MAX_GROUP_RECORDS:
         raise ValueError('No explicit converted PC records supplied')
+    from stage_pc_standalone_textures import SOURCE_FIELDS,verify_batch
+    source_records=[r for r in substitutions if any(field in r for field in SOURCE_FIELDS)]
+    if source_records and selected!='Textures':
+        raise ValueError('Standalone texture source fields require Textures group')
+    extra_standalone=verify_batch(arc,original,source_records,manifest.parent)
     new=dict(original)
     new_arc=bytearray(arc[:directory])
     original_bytes=len(arc)
@@ -238,14 +243,18 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         elif selected=='ShaderEffects':validate_effect(src,key)
         else:
             if key not in original:
-                # Additional texture IDs are allowed only for the exact
-                # decoded native cube records, never raw Xbox textures.
-                from stage_pc_cube_maps import TEMPLATE_KEY,validate_extra_cube
-                if (TEMPLATE_KEY not in original or 'runtime_dds_path' in r or
-                    'runtime_dds_sha256' in r):
-                    raise ValueError('No original PC cube envelope or invalid extra texture alias')
-                off,size,_=original[TEMPLATE_KEY]
-                validate_extra_cube(src,key,arc[off:off+size])
+                # Extra native texture records are accepted only after
+                # independent conversion from the pinned source family.
+                if key in extra_standalone:
+                    if hash256(src)!=extra_standalone[key]:
+                        raise ValueError('Extra texture differs from original source conversion')
+                else:
+                    from stage_pc_cube_maps import TEMPLATE_KEY,validate_extra_cube
+                    if (TEMPLATE_KEY not in original or 'runtime_dds_path' in r or
+                        'runtime_dds_sha256' in r):
+                        raise ValueError('No original PC cube envelope or invalid extra texture alias')
+                    off,size,_=original[TEMPLATE_KEY]
+                    validate_extra_cube(src,key,arc[off:off+size])
             else:
                 off,size,_=original[key]
                 resident=arc[off:off+size]
@@ -259,7 +268,7 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         # TXFL validation above proves identical envelope, header and size.
         # Modify only the independent virtual ARC copy, retaining original
         # offsets and avoiding hundreds of MB of unreachable texture data.
-        # Models/effects and authenticated extra cubes append new records.
+        # Models/effects and authenticated extra textures append new records.
         if selected=='Textures' and key in original:
             pos,size,_=original[key]
             if len(src)!=size:raise ValueError('PC TXFL size changed')
@@ -436,7 +445,7 @@ def merge_world_manifests(manifests):
                     raise ValueError('Duplicate converted resource across world manifests')
                 owners.add((group,key))
                 item=dict(row)
-                for field in ('pc_payload_path','runtime_dds_path'):
+                for field in ('pc_payload_path','runtime_dds_path','source_xbox_index_path','source_xbox_arc_path'):
                     if field in item:
                         if not isinstance(item[field],str) or not item[field]:
                             raise ValueError('Invalid converted payload path')

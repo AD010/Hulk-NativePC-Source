@@ -211,6 +211,49 @@ class BridgeTests(unittest.TestCase):
                         bridge.build_world_package(index,data,manifest,root/'bad')
                     self.assertFalse((root/'bad').exists())
 
+    def test_extra_standalone_texture_is_rederived_from_pinned_source(self):
+        from unittest.mock import patch
+        import stage_pc_standalone_textures as extra
+        import xbox_texture_to_dds as x
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data=root/'original';data.mkdir()
+            name=b'wall';key=x.resource_hash(name)
+            payload=b'TXFL'+name+b'\0'+b'\x11'*40+x.make_dds(4,4,18,[b'\x01'*8])
+            rows={key:(4,len(payload),0)}
+            raw=bytearray(struct.pack('<I',4+len(payload))+payload)
+            raw.extend(bridge.pack_arc_footer(rows,{key:(name,b'\0'*8)},len(raw)))
+            (data/'TEXTURES.ARC').write_bytes(raw)
+            idx=bridge.pack_index([(g,rows if g=='Textures' else {}) for g in GROUPS])
+            index=root/'index.ind';index.write_bytes(idx)
+            newname=b'wall_normal';newkey=x.resource_hash(newname)
+            converted=b'TXFL'+newname+b'\0'+b'\x11'*40+x.make_dds(4,4,18,[b'\x02'*8])
+            (root/'new.txfl').write_bytes(converted)
+            row={'resource_hash':newkey,'pc_payload_path':'new.txfl','sha256':bridge.hash256(converted),
+                 'dependencies':[],'source_kind':extra.SOURCE_KIND,
+                 'source_xbox_index_path':'source.ind','source_xbox_arc_path':'source.arc'}
+            config={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9','groups':{'Textures':[row]}}
+            manifest=root/'world.json';manifest.write_text(json.dumps(config))
+            with patch.object(bridge,'SHA256_PC_INDEX',bridge.hash256(idx)), \
+                 patch.object(extra,'verify_batch',return_value={newkey:bridge.hash256(converted)}) as verify:
+                out=root/'complete'
+                bridge.build_world_package(index,data,manifest,out)
+                verify.assert_called_once()
+                record=verify.call_args.args[2][0]
+                self.assertEqual(record['source_xbox_index_path'],str(root/'source.ind'))
+                self.assertEqual(record['source_xbox_arc_path'],str(root/'source.arc'))
+                final=dict(bridge.parse_index((out/'Data'/'index.ind').read_bytes()))['Textures']
+                arc=(out/'Data'/'TEXTURES.ARC').read_bytes()
+                self.assertEqual(final[key],rows[key])
+                off,size,_=final[newkey]
+                self.assertEqual(arc[off:off+size],converted)
+                changed=converted[:-1]+b'\xff'
+                (root/'new.txfl').write_bytes(changed)
+                row['sha256']=bridge.hash256(changed)
+                manifest.write_text(json.dumps(config))
+                with self.assertRaises(ValueError):
+                    bridge.build_world_package(index,data,manifest,root/'bad')
+                self.assertFalse((root/'bad').exists())
+
     def test_texture_override_preserves_pc_envelope(self):
         import xbox_texture_to_dds as x
         key=bridge.crc_hash('wall')
