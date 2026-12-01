@@ -64,6 +64,20 @@ class Index {
   std::map<std::string, std::vector<Resource>> groups_;
 };
 
+// A pinned IND authenticates the resource table, not the physical ARC
+// selected beside it. Check all indexed ranges before choosing an archive
+// family. Use a 64-bit sum: a large final record must never wrap at 4 GiB.
+inline bool ArchiveCoversIndexedGroup(std::span<const Resource> records,
+                                      const std::filesystem::path& archive) {
+  if(records.empty() || archive.empty())return false;
+  std::error_code error;
+  const auto bytes=std::filesystem::file_size(archive,error);
+  if(error || !bytes)return false;
+  for(const auto& record:records)
+    if(uint64_t(record.offset)+uint64_t(record.size)>bytes)return false;
+  return true;
+}
+
 // Exact, bounded resource payload; does not guess or transform its format.
 // All file I/O stays native: no guest memory, callbacks, or global state.
 std::vector<std::byte> ReadResource(const std::filesystem::path& archive,
