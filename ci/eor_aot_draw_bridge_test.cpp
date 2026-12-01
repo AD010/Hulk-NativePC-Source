@@ -374,6 +374,8 @@ int main(){
     auto depth_registers=std::make_shared<xdk::OriginalShaderRegisters>(*depth_draw.draw.guest_shader_constants);
     depth_registers->fixed_graphics_state=xdk::OriginalXdkFixedGraphicsState{};
     depth_registers->fixed_graphics_state->original_guest_device=real_call.gpr[0];
+    constexpr size_t depth_control_index=16u+21u+5u; // 0x2200
+    depth_registers->fixed_graphics_state->original_register_values[depth_control_index]=6u;
     depth_draw.draw.guest_shader_constants=depth_registers;
     auto& original=depth_source.calls[0];
     original.observed_vs_matrices=depth_draw.draw.guest_vs_matrices;
@@ -415,6 +417,27 @@ int main(){
     depth_image.original_surface_ordinal=0;depth_image.original_resolved_guest_object+=4;
     assert(!ProvesOriginalVertexOnlyTextureBindings(sampled,{&depth_image,1},sampled.gpr[0],
         0,depth_draw.vertex_source_sha256));
+    auto no_color_source=depth_source;
+    auto no_color_draw=depth_draw;
+    auto no_color_regs=std::make_shared<xdk::OriginalShaderRegisters>(*depth_registers);
+    no_color_regs->fixed_graphics_state->original_register_values[depth_control_index]=0u;
+    no_color_draw.draw.guest_shader_constants=no_color_regs;
+    no_color_draw.draw.guest_vs_matrices->original_depth_guest_object=0;
+    auto& no_color=no_color_source.calls[0];
+    no_color.original_pixel_stage=xdk::OriginalPixelStageKind::VertexOnlyNoColor;
+    no_color.observed_shader_constants=no_color_regs;
+    no_color.observed_vs_matrices=no_color_draw.draw.guest_vs_matrices;
+    assert(xdk::MatchesOriginalVertexOnlyFixedState(no_color));
+    Backend no_color_backend;no_color_backend.accept_original_timeline=true;
+    ReplayAotScene(geometry,std::span<const BoundIndexedDraw>(&no_color_draw,1),
+                   shaders,effects,reflection,no_color_backend,&no_color_source);
+    assert(no_color_backend.verified_vertex_only_programs==1 &&
+           no_color_backend.draw==1 && no_color_backend.composite==1);
+    no_color_regs->fixed_graphics_state->original_register_values[16u+4u]=1u;
+    RejectSourceMismatch(no_color_source,{no_color_draw});
+    no_color_regs->fixed_graphics_state->original_register_values[16u+4u]=0u;
+    no_color_regs->fixed_graphics_state->original_register_values[depth_control_index]=2u;
+    RejectSourceMismatch(no_color_source,{no_color_draw});
     original.original_pixel_stage=xdk::OriginalPixelStageKind::Unknown;
     RejectSourceMismatch(depth_source,{depth_draw});
     original.original_pixel_stage=xdk::OriginalPixelStageKind::VertexOnlyDepthStencil;

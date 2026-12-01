@@ -283,6 +283,10 @@ CaptureUsaFixedGraphicsState(uint32_t guest_device,ReadGuestBytes read,
 enum class OriginalPixelStageKind : uint8_t {
   Unknown, BoundProgram, VertexOnlyDepthStencil, VertexOnlyNoColor
 };
+inline constexpr bool IsOriginalVertexOnlyStage(OriginalPixelStageKind stage) noexcept {
+  return stage==OriginalPixelStageKind::VertexOnlyDepthStencil ||
+         stage==OriginalPixelStageKind::VertexOnlyNoColor;
+}
 inline constexpr OriginalPixelStageKind ClassifyOriginalPixelStage(
     uint32_t vertex,uint32_t pixel,uint32_t depth_object,
     uint32_t color_mask,uint32_t depth_control,uint32_t color_control) noexcept {
@@ -290,7 +294,7 @@ inline constexpr OriginalPixelStageKind ClassifyOriginalPixelStage(
   if(pixel)return OriginalPixelStageKind::BoundProgram;
   // RB_COLOR_MASK covers all four color targets. Alpha test and
   // alpha-to-coverage must not be silently removed with the pixel stage.
-  if((color_mask&0xffffu) || (color_control&0x18u))
+  if(color_mask || (color_control&0x18u))
     return OriginalPixelStageKind::Unknown;
   if(depth_control&3u)
     return depth_object?OriginalPixelStageKind::VertexOnlyDepthStencil:

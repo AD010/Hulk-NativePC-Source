@@ -41,7 +41,7 @@ bool MatchesOriginalXdkDraw(
   if(draw.original_vertex_only) {
     if(!source.observed_shader_constants || !draw.guest_shader_constants ||
        source.observed_shader_constants!=draw.guest_shader_constants ||
-       !xdk::IsVerifiedVertexOnlyDepthDraw(source) || !host.original_runtime_draw ||
+       !xdk::MatchesOriginalVertexOnlyFixedState(source) || !host.original_runtime_draw ||
        host.effect_hash || host.pass_index!=0 || host.pixel_source_sha256!=Digest{} ||
        !ProvesOriginalVertexOnlyTextureBindings(source,host.original_samplers,
            host.original_model_hash,draw.source_ordinal,host.vertex_source_sha256) ||

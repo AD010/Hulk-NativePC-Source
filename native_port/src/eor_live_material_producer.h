@@ -228,7 +228,7 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   using namespace Diligent;
   if(point_list && !xdk::IsOriginalRuntimePointDraw(call))
     throw std::invalid_argument("Unverified original point topology");
-  if((!call.observed_live_eor_effect_pass && !xdk::IsVerifiedVertexOnlyDepthDraw(call)) ||
+  if((!call.observed_live_eor_effect_pass && !xdk::IsVerifiedVertexOnlyDraw(call)) ||
      !call.observed_vs_matrices ||
      !call.observed_shader_constants || !call.observed_shader_constants->fixed_graphics_state)
     throw std::invalid_argument("Original scalar material state not captured");
@@ -735,7 +735,7 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
     std::shared_ptr<const aot::OriginalVirtualShaderIdentity> identities,
     const VerifiedSceneFormat& format,ScalarAnalysisCache& cache,
     const aot::OriginalXdkShaderSamplers& samplers,DiligentOriginalTextureResidency& residency) {
-  if(!identities || !xdk::IsVerifiedVertexOnlyDepthDraw(call) ||
+  if(!identities || !xdk::MatchesOriginalVertexOnlyFixedState(call) ||
      !call.observed_shader_constants || !call.observed_shader_constants->fixed_graphics_state ||
      !call.captured_vertex_bindings || !call.vertex_declaration)
     throw std::invalid_argument("Original vertex-only geometry or registers unavailable");
@@ -746,7 +746,7 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
   const auto color=fixed.ReadOriginalXenosRegister(0x2202u);
   if(!mask || !depth || !color ||
      xdk::ClassifyOriginalPixelStage(live.original_vs_guest_object,live.original_ps_guest_object,
-       live.original_depth_guest_object,*mask,*depth,*color)!=xdk::OriginalPixelStageKind::VertexOnlyDepthStencil)
+       live.original_depth_guest_object,*mask,*depth,*color)!=call.original_pixel_stage)
     throw std::invalid_argument("Original vertex-only fixed-state proof changed");
   const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*identities,*call.observed_live_vertex_shader_header,
       live.original_vs_guest_object,aot::Stage::Vertex,frame,ordinal);

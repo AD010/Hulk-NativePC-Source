@@ -1067,7 +1067,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       MatchesVerifiedOriginalXdkMainDrawTargets(
           *first.observed_vs_matrices,state_->format.original_screen,
           first.observed_vs_matrices->original_depth_guest_object!=0,
-          xdk::IsVerifiedVertexOnlyDepthDraw(first));
+          xdk::IsVerifiedVertexOnlyDraw(first));
   bool pre_draw_rt_change=false,pre_draw_depth_change=false;
   for(const auto& event:source.commands) {
     if(event.draw_ordinal!=UINT32_MAX)break;
@@ -1087,7 +1087,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
          call.observed_vs_matrices->original_depth_guest_object!=*depth ||
          !MatchesVerifiedOriginalXdkMainDrawTargets(*call.observed_vs_matrices,
              state_->format.original_screen,*depth!=0,
-             xdk::IsVerifiedVertexOnlyDepthDraw(call)))return false;
+             xdk::IsVerifiedVertexOnlyDraw(call)))return false;
       drew=true;
       continue;
     }
@@ -1479,7 +1479,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
   if(!state_ || state_->scene_open || state_->frame_preflight_ready ||
      !frame || ordinal==UINT32_MAX || !call.observed_vs_matrices ||
      !call.observed_shader_constants ||
-     (!call.observed_live_eor_effect_pass && !xdk::IsVerifiedVertexOnlyDepthDraw(call)) ||
+     (!call.observed_live_eor_effect_pass && !xdk::IsVerifiedVertexOnlyDraw(call)) ||
      !material.original_pipeline.original_runtime_draw_verified ||
      material.original_pipeline.original_runtime_frame!=frame ||
      material.original_surface_ordinal!=ordinal || cpu.layout.size()!=cpu.attributes.size() ||
@@ -1494,7 +1494,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
   const auto& pass=material.original_pipeline;
   if(pass.original_vertex_only) {
     const auto& proof=*pass.original_vertex_only;
-    if(!xdk::IsVerifiedVertexOnlyDepthDraw(call) || proof.frame!=frame || proof.ordinal!=ordinal ||
+    if(!xdk::MatchesOriginalVertexOnlyFixedState(call) || proof.frame!=frame || proof.ordinal!=ordinal ||
        material.original_model_hash!=live.original_guest_device ||
        proof.live.original_vs_guest_object!=live.original_vs_guest_object ||
        !call.observed_shader_constants->fixed_graphics_state ||

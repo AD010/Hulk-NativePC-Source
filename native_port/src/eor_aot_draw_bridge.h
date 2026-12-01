@@ -80,7 +80,7 @@ inline bool ProvesOriginalVertexTextureBindings(const xdk::RawDraw& source,
 inline bool ProvesOriginalVertexOnlyTextureBindings(const xdk::RawDraw& source,
     std::span<const gpu::VerifiedEorSampler> samplers,uint32_t owner,uint32_t ordinal,
     const Digest& vertex) noexcept {
-  if(!xdk::IsVerifiedVertexOnlyDepthDraw(source) || !owner ||
+  if(!xdk::MatchesOriginalVertexOnlyFixedState(source) || !owner ||
      ordinal==UINT32_MAX || owner!=source.gpr[0] ||
      owner!=source.observed_vs_matrices->original_guest_device ||
      !source.observed_shader_constants ||

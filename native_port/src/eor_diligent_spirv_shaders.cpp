@@ -235,11 +235,14 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
   if(!pixel) {
     // Vulkan permits a vertex-only raster pipeline, but never replace
     // a color-writing/alpha-tested pass with an absent fragment program.
+    const auto& ds=graphics.DepthStencilDesc;
+    // An absent fragment stage is valid only without color writes.
+    // Execute the original vertex and raster work even without depth.
     if(graphics.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
-       graphics.DSVFormat==TEX_FORMAT_UNKNOWN ||
-       (!graphics.DepthStencilDesc.DepthEnable && !graphics.DepthStencilDesc.StencilEnable) ||
+       ((ds.DepthEnable || ds.StencilEnable) && graphics.DSVFormat==TEX_FORMAT_UNKNOWN) ||
+       (!ds.DepthEnable && ds.DepthWriteEnable) ||
        graphics.BlendDesc.AlphaToCoverageEnable)
-      throw std::invalid_argument("Original vertex-only pipeline lacks depth/stencil contract");
+      throw std::invalid_argument("Original vertex-only pipeline has invalid attachment state");
     for(Uint32 i=0;i<graphics.NumRenderTargets;++i)
       if(graphics.BlendDesc.RenderTargets[graphics.BlendDesc.IndependentBlendEnable?i:0].RenderTargetWriteMask!=COLOR_MASK_NONE)
         throw std::invalid_argument("Original vertex-only pipeline writes color");

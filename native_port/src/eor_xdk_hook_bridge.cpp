@@ -4026,7 +4026,7 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
   for(size_t i=0;i<frame.calls.size();++i) {
     const auto& call=frame.calls[i];
     if(i>=UINT32_MAX || !HasOriginalDrawProgram(call) ||
-       IsVerifiedVertexOnlyDepthDraw(call) ||
+       IsVerifiedVertexOnlyDraw(call) ||
        (call.original_engine_shader_method &&
         call.original_engine_shader_method->original_shader_method_guest==0x8266a0c0u) ||
        !call.observed_vs_matrices || !call.observed_shader_constants ||
@@ -4117,7 +4117,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
           aot::Stage::Vertex,frame.sequence,static_cast<uint32_t>(ordinal));
       if(!vs)return {};
       bool font_program=false;
-      if(!IsVerifiedVertexOnlyDepthDraw(draw)) {
+      if(!IsVerifiedVertexOnlyDraw(draw)) {
         const auto ps=aot::ResolveOriginalLiveXdkShaderSource(*pack.virtual_ids,
             *draw.observed_live_pixel_shader_header,state.original_ps_guest_object,
             aot::Stage::Pixel,frame.sequence,static_cast<uint32_t>(ordinal));
@@ -4694,7 +4694,7 @@ struct AutomaticEorOwner {
         // independently verified against its actual declaration, VB/IB and
         // original material setter, not treated as an approximate archive match.
         std::optional<gpu::live::ProducedWorldMaterial> archived;
-        if(!IsVerifiedVertexOnlyDepthDraw(call) && !runtime_required.contains(i)) {
+        if(!IsVerifiedVertexOnlyDraw(call) && !runtime_required.contains(i)) {
           try {
             archived=gpu::live::ProduceOriginalWorldMaterial(frame,ordinal,
                 borrowed,mesh_lookup,*pack.shaders,*pack.effects,*pack.virtual_ids,*pack.samplers,
@@ -4775,7 +4775,7 @@ struct AutomaticEorOwner {
           pipeline.source_main_view=gpu::VerifiedOriginalMainView{
               projection->proof,projection->registers.index,source_aspect,true};
         };
-        if(IsVerifiedVertexOnlyDepthDraw(call)) {
+        if(IsVerifiedVertexOnlyDraw(call)) {
           auto produced=gpu::live::ProduceOriginalVertexOnlyMaterial(call,frame.sequence,ordinal,
               *pack.shaders,pack.virtual_ids,contract.format,scalar_analysis,*pack.samplers,textures);
           project(produced.material.original_pipeline,produced.material.original_pipeline.original_vertex_shader_sha256);
@@ -5497,7 +5497,7 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
   std::set<std::pair<uint32_t,uint32_t>> observed;
   for(size_t ordinal=0;ordinal<snapshot.calls.size();++ordinal) {
     const auto& draw=snapshot.calls[ordinal];
-    if(draw.original_pixel_stage==OriginalPixelStageKind::VertexOnlyDepthStencil &&
+    if(IsOriginalVertexOnlyStage(draw.original_pixel_stage) &&
        !draw.observed_live_pixel_shader_header && !draw.observed_live_eor_effect_pass &&
        draw.observed_live_vertex_shader_header && identities && catalog && ordinal<=UINT32_MAX) {
       const auto& witness=*draw.observed_live_vertex_shader_header;

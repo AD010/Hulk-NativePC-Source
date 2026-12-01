@@ -322,7 +322,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         for field in ("observed_live_vertex_shader_header","observed_live_pixel_shader_header",
                       "observed_live_eor_effect_pass"):
             self.assertIn("draw."+field,programs)
-        self.assertIn("IsVerifiedVertexOnlyDepthDraw(draw)",programs)
+        self.assertIn("IsVerifiedVertexOnlyDraw(draw)",programs)
         self.assertRegex(capture,r"capture_heavy=diagnostic_mesh\s*\|\|\s*\(replay && verified_draw_program &&")
         self.assertIn("g_frame_shader_complete.load(std::memory_order_relaxed)",capture)
         self.assertIn("replay && capture_heavy && verified_draw_program",capture)
@@ -369,7 +369,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("COLOR_MASK_NONE",modules)
         self.assertIn("CreateOrReuseOriginalGraphicsPipeline(vertex,nullptr",pipeline)
         self.assertIn("ResolveOriginalLiveXdkShaderSource(identities,witness",pipeline)
-        self.assertIn("VertexOnlyDepthStencil",pipeline)
+        self.assertIn("IsOriginalVertexOnlyStage(xdk::ClassifyOriginalPixelStage",pipeline)
+        self.assertIn("(!ds.DepthEnable && ds.DepthWriteEnable)",modules)
+        raw=(ROOT / "native_port/src/eor_xdk_draw_capture.h").read_text()
+        self.assertIn("MatchesOriginalVertexOnlyFixedState",raw)
+        self.assertIn("==draw.original_pixel_stage",raw)
         producer=(ROOT / "native_port/src/eor_live_material_producer.h").read_text()
         backend=(ROOT / "native_port/src/eor_diligent_aot_backend.cpp").read_text()
         replay=(ROOT / "native_port/src/eor_aot_draw_bridge.cpp").read_text()

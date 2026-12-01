@@ -53,7 +53,7 @@ inline bool MatchesVerifiedOriginalXdkMainDrawTargets(
          observed.original_depth_guest_object == (depth_bound ? screen.guest_depth : 0u) &&
          observed.original_vertex_declaration_guest_object &&
          observed.original_vs_guest_object &&
-         (vertex_only ? (depth_bound && !observed.original_ps_guest_object) :
+         (vertex_only ? !observed.original_ps_guest_object :
                         observed.original_ps_guest_object!=0u);
 }
 // Each original XDK surface object owns a distinct native image. Sequential
@@ -1098,7 +1098,7 @@ inline bool MatchesVerifiedOriginalXdkDrawTargets(
          OriginalDrawDepthAttachment(graph,observed)==depth_bound &&
          observed.original_vertex_declaration_guest_object &&
          observed.original_vs_guest_object &&
-         (vertex_only ? (depth_bound && !observed.original_ps_guest_object) :
+         (vertex_only ? !observed.original_ps_guest_object :
                         observed.original_ps_guest_object!=0u);
 }
 class DiligentSceneTargets {

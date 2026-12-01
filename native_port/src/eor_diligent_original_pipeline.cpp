@@ -338,9 +338,10 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
   const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
   const auto color=fixed.ReadOriginalXenosRegister(0x2202u);
   if(!mask || !depth || !color ||
-     xdk::ClassifyOriginalPixelStage(live.original_vs_guest_object,live.original_ps_guest_object,
-       live.original_depth_guest_object,*mask,*depth,*color)!=xdk::OriginalPixelStageKind::VertexOnlyDepthStencil)
-    throw std::invalid_argument("Original Draw is not a verified vertex-only depth/stencil pass");
+     !xdk::IsOriginalVertexOnlyStage(xdk::ClassifyOriginalPixelStage(
+       live.original_vs_guest_object,live.original_ps_guest_object,
+       live.original_depth_guest_object,*mask,*depth,*color)))
+    throw std::invalid_argument("Original Draw is not a verified vertex-only pass");
   const auto digest=aot::ResolveOriginalLiveXdkShaderSource(identities,witness,
       live.original_vs_guest_object,aot::Stage::Vertex,frame,ordinal);
   auto graphics=DeriveOriginalXdkGraphicsPipelineState(fixed,attachments);

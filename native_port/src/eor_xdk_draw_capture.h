@@ -643,17 +643,35 @@ struct RawDraw {
   std::optional<OriginalInlineVertexBatch> inline_vertices;
 };
 // This classification is not itself a GPU submission authorization.
-inline bool IsVerifiedVertexOnlyDepthDraw(const RawDraw& draw) noexcept {
-  return draw.original_pixel_stage==OriginalPixelStageKind::VertexOnlyDepthStencil &&
+inline bool IsVerifiedVertexOnlyDraw(const RawDraw& draw) noexcept {
+  return IsOriginalVertexOnlyStage(draw.original_pixel_stage) &&
       draw.observed_vs_matrices && draw.observed_live_vertex_shader_header &&
+      draw.observed_vs_matrices->original_vs_guest_object &&
       !draw.observed_live_pixel_shader_header && !draw.observed_live_eor_effect_pass &&
       !draw.observed_vs_matrices->original_ps_guest_object &&
-      draw.observed_vs_matrices->original_depth_guest_object;
+      (draw.original_pixel_stage!=OriginalPixelStageKind::VertexOnlyDepthStencil ||
+       draw.observed_vs_matrices->original_depth_guest_object);
+}
+// The capture gate precedes the heavy register snapshot. Replay rechecks
+// the immutable original registers before binding the native pipeline.
+inline bool MatchesOriginalVertexOnlyFixedState(const RawDraw& draw) noexcept {
+  if(!IsVerifiedVertexOnlyDraw(draw) || !draw.observed_shader_constants ||
+     !draw.observed_shader_constants->fixed_graphics_state)return false;
+  const auto& live=*draw.observed_vs_matrices;
+  const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
+  if(!live.original_guest_device || live.original_guest_device!=draw.gpr[0] ||
+     fixed.original_guest_device!=live.original_guest_device)return false;
+  const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
+  const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
+  const auto color=fixed.ReadOriginalXenosRegister(0x2202u);
+  return mask && depth && color &&
+      ClassifyOriginalPixelStage(live.original_vs_guest_object,live.original_ps_guest_object,
+          live.original_depth_guest_object,*mask,*depth,*color)==draw.original_pixel_stage;
 }
 inline bool HasOriginalDrawProgram(const RawDraw& draw) noexcept {
   return draw.observed_live_vertex_shader_header &&
       ((draw.observed_live_pixel_shader_header && draw.observed_live_eor_effect_pass) ||
-       IsVerifiedVertexOnlyDepthDraw(draw));
+       IsVerifiedVertexOnlyDraw(draw));
 }
 // Original USA Decal direct XDK call is at guest 0x8265B538.
 // An engine render-item->geometry witness, if present, must match the
