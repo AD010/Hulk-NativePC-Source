@@ -77,7 +77,7 @@ int main() {
     // host scalar UBO layout and the actual zero-flags Draw state.
     auto flags=base;
     const std::vector<uint32_t> uniform{
-      (7u<<16)|5u,30,0x6b6c7548u,0x72616853u,0x6f436465u,0x6174736eu,0x00007374u,
+      (7u<<16)|5u,30,0x6b6c7548u,0x72616853u,0x6f436465u,0x6174736eu,0x0073746eu,
       (4u<<16)|71u,30,34,2,(4u<<16)|71u,30,33,0,
       (4u<<16)|21u,21,32,0,(2u<<16)|20u,22,
       (7u<<16)|30u,23,21,21,21,2,21,
