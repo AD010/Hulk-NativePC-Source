@@ -1,1 +1,1 @@
-Consolidated Release after observer regression correction, source-only early gate, guest vblank cadence and partial MSAA scratch reuse; require original frame visual verification.
+Owner-requested consolidated full Windows and Vulkan visual check of 9be3dd165748, including EFont fixes after 227 and depth extent ownership. Source-only gate before private download. Fixed rejection labels only.
