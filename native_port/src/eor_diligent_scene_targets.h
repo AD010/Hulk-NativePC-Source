@@ -142,15 +142,35 @@ inline std::optional<uint32_t> EffectiveOriginalColorWriteMask(
   }
   return mask;
 }
+// Only attachments up to the highest written slot must be part of the
+// native render pass. A retained, write-masked trailing slot may be
+// sparse or have another extent, without affecting the consumed prefix.
+inline bool VerifiedOriginalColorAttachmentPrefix(
+    const xdk::OriginalVsMatrices& live,uint32_t count) noexcept {
+  if(!count || count>4u || !live.original_color_attachments ||
+     !live.original_rt0_guest_object || !live.original_color_extent)return false;
+  const auto& colors=*live.original_color_attachments;
+  if(colors[0].guest_object!=live.original_rt0_guest_object ||
+     colors[0].extent!=live.original_color_extent)return false;
+  for(uint32_t slot=0;slot<count;++slot) {
+    const auto& a=colors[slot];
+    if(!a.guest_object || (a.guest_object&3u) || !a.extent ||
+       a.extent!=colors[0].extent || a.guest_object==live.original_depth_guest_object)return false;
+    for(uint32_t prev=0;prev<slot;++prev)
+      if(colors[prev].guest_object==a.guest_object)return false;
+  }
+  return true;
+}
 inline std::optional<uint32_t> OriginalDrawColorAttachmentCount(
     const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
   const auto effective=EffectiveOriginalColorWriteMask(live,mask);
   if(!effective)return {};
   if(!live.original_color_attachments)return 1u;
+  uint32_t count=1u;
   for(uint32_t slot=1;slot<4;++slot)
-    if(*effective&(15u<<(4u*slot)))
-      return xdk::VerifiedContiguousColorAttachmentCount(live);
-  return 1u;
+    if(*effective&(15u<<(4u*slot)))count=slot+1u;
+  if(count>1u && !VerifiedOriginalColorAttachmentPrefix(live,count))return {};
+  return count;
 }
 inline bool MatchOriginalUpperColorSelections(const xdk::OriginalVsMatrices& live,
     std::array<std::optional<uint32_t>,3>& selected,uint32_t& bound) noexcept {
@@ -202,10 +222,10 @@ struct OriginalNativeMrtAttachments {
 inline std::optional<OriginalNativeMrtAttachments> PlanOriginalNativeMrtAttachments(
     const OriginalNativeTargetGraph& graph,const xdk::OriginalVsMatrices& live,
     uint32_t expected_count) noexcept {
-  const auto count=xdk::VerifiedContiguousColorAttachmentCount(live);
-  if(!graph.active() || !count || *count<2u || *count!=expected_count)return {};
+  if(!graph.active() || expected_count<2u ||
+     !VerifiedOriginalColorAttachmentPrefix(live,expected_count))return {};
   OriginalNativeMrtAttachments result{};
-  result.count=*count;
+  result.count=expected_count;
   for(uint32_t slot=0;slot<result.count;++slot) {
     const auto& a=(*live.original_color_attachments)[slot];
     const auto id=a.guest_object;
