@@ -6,6 +6,7 @@
 #include "Framebuffer.h"
 #include "RenderDevice.h"
 #include "DeviceContext.h"
+#include "PipelineState.h"
 #include "Texture.h"
 #include "TextureView.h"
 #include "RefCntAutoPtr.hpp"
@@ -54,6 +55,7 @@ struct DiligentSceneTargets::State {
   VerifiedSceneFormat formats{};
   uint32_t samples=0;
   bool prepared=false, bound=false, depth_bound=false, ready=false;
+  bool mrt_bound=false;
 };
 Diligent::IFramebuffer* DiligentSceneTargets::State::ClearFramebuffer(
     Diligent::ITextureView* rtv,Diligent::ITextureView* dsv) {
@@ -174,6 +176,7 @@ void DiligentSceneTargets::AbortScene() noexcept {
                Diligent::RESOURCE_STATE_TRANSITION_MODE_NONE);} catch (...) {}
     state_->bound=false;
   }
+  state_->mrt_bound=false;
   state_->ready=false;
   state_->prepared=false;
   state_->completed_intermediates.clear();
@@ -420,7 +423,7 @@ bool DiligentSceneTargets::DepthBound() const noexcept {
       state_->active_color,state_->active_depth);
 }
 bool DiligentSceneTargets::SetDepthBound(bool bind) {
-  if(!state_ || !state_->bound || !state_->color || (bind && !state_->depth))return false;
+  if(!state_ || !state_->bound || state_->mrt_bound || !state_->color || (bind && !state_->depth))return false;
   if(state_->depth_bound==bind)return true;
   auto* rtv=state_->color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET);
   auto* dsv=bind ? state_->depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
@@ -462,8 +465,60 @@ bool DiligentSceneTargets::BindOriginalAttachments() {
     return true;
   } catch (...) {AbortScene();return false;}
 }
+bool DiligentSceneTargets::BindOriginalDrawColorTargets(
+    const xdk::OriginalVsMatrices& live,const Diligent::GraphicsPipelineDesc& pipeline) {
+  using namespace Diligent;
+  if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound || !state_->color ||
+     !state_->formats.original_screen.exact_guest_to_native_targets_verified ||
+     live.original_guest_device!=state_->formats.original_screen.guest_device ||
+     live.original_rt0_guest_object!=state_->active_color ||
+     live.original_depth_guest_object!=state_->active_depth)return false;
+  const auto plan=PlanOriginalNativeMrtAttachments(state_->formats.original_graph,live,pipeline.NumRenderTargets);
+  if(!plan || plan->samples!=pipeline.SmplDesc.Count)return false;
+  std::array<ITextureView*,4> views{};
+  std::array<ITexture*,4> images{};
+  const auto& main=state_->color->GetDesc();
+  for(uint32_t slot=0;slot<plan->count;++slot) {
+    const auto found=state_->colors.find(plan->owners[slot]);
+    if(found==state_->colors.end() || !found->second)return false;
+    auto* image=found->second.RawPtr();
+    const auto& desc=image->GetDesc();
+    if(desc.Width!=main.Width || desc.Height!=main.Height ||
+       desc.SampleCount!=plan->samples || desc.Format!=Color(plan->formats[slot]) ||
+       desc.Format!=pipeline.RTVFormats[slot])return false;
+    if(slot==0 && image!=state_->color.RawPtr())return false;
+    for(uint32_t previous=0;previous<slot;++previous)if(images[previous]==image)return false;
+    images[slot]=image;
+    views[slot]=image->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+    if(!views[slot])return false;
+  }
+  const bool depth_bound=DepthBound();
+  auto* depth=depth_bound && state_->depth ?
+      state_->depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
+  if((depth_bound && !depth) ||
+     pipeline.DSVFormat!=(depth?depth->GetDesc().Format:TEX_FORMAT_UNKNOWN))return false;
+  if(depth) {
+    const auto& desc=state_->depth->GetDesc();
+    if(desc.Width!=main.Width || desc.Height!=main.Height || desc.SampleCount!=plan->samples)
+      return false;
+  }
+  try {
+    // Diligent emits one actual Vulkan attachment set, in original slot
+    // order. No duplicate surface, guessed format or one-RT fallback.
+    state_->mrt_bound=true;
+    state_->context->SetRenderTargets(plan->count,views.data(),depth,
+        RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    return true;
+  } catch (...) {AbortScene();return false;}
+}
+bool DiligentSceneTargets::RestoreOriginalDrawColorTargets() {
+  if(!state_ || !state_->bound || !state_->mrt_bound)return false;
+  if(!BindOriginalAttachments()) {AbortScene();return false;}
+  state_->mrt_bound=false;
+  return true;
+}
 bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
-  if(!state_ || !state_->bound || !state_->formats.original_graph.active())return false;
+  if(!state_ || !state_->bound || state_->mrt_bound || !state_->formats.original_graph.active())return false;
   if(state_->formats.original_graph.HasUnusedColor(guest)) {
     if(guest==state_->active_color && !state_->color)return true;
     try {
@@ -487,7 +542,7 @@ bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
   return true;
 }
 bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
-  if(!state_ || !state_->bound || !state_->formats.original_graph.active())return false;
+  if(!state_ || !state_->bound || state_->mrt_bound || !state_->formats.original_graph.active())return false;
   if(guest==state_->active_depth)return true;
   const auto& graph=state_->formats.original_graph;
   if(!graph.HasDepth(guest))return false;
@@ -510,7 +565,7 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     bool reuse_msaa_scratch,bool* msaa_scratch_ready) {
   if(msaa_scratch_ready)*msaa_scratch_ready=false;
   using namespace Diligent;
-  if(!state_ || !state_->bound || !state_->color ||
+  if(!state_ || !state_->bound || state_->mrt_bound || !state_->color ||
      !state_->formats.original_graph.active())return false;
   const auto it=state_->intermediates.find(guest);
   if(it==state_->intermediates.end() || !it->second)return false;
@@ -579,7 +634,7 @@ Diligent::ITextureView* DiligentSceneTargets::IntermediateColorSRV(uint32_t gues
 bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
     const xdk::OriginalXdkClearF& source,native::Size guest) {
   if(state_)guest=ActiveSourceExtent(guest);
-  if(!state_ || !state_->prepared || !state_->bound ||
+  if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound ||
      !state_->color || ((source.flags&0x30u) && !state_->depth_bound) ||
      !xdk::IsValidOriginalTargetClear(source,guest.width,guest.height))
     return false;
@@ -647,7 +702,7 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
   }
 }
 bool DiligentSceneTargets::ResolveScene() {
-  if(!state_ || !state_->prepared || !state_->bound || !state_->color || !state_->resolved)return false;
+  if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound || !state_->color || !state_->resolved)return false;
   const auto& graph=state_->formats.original_graph;
   if(graph.active() && state_->active_color!=graph.final_color)return false;
   try {

@@ -411,6 +411,59 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   std::cout<<"Native mixed RGBA16F 4x MSAA and RGBA8 1x sequential targets readback passed\n";
 }
 
+// Exercise the real Diligent/Vulkan simultaneous binding boundary.
+// The fixture owns separate RGBA8/FP16 images; it is not a game-frame proof.
+static void VerifyNativeMrtAttachmentBinding(IRenderDevice* device,IDeviceContext* context) {
+  namespace gpu=eor::gpu;
+  constexpr uint32_t w=64,h=32;
+  const eor::native::Size size{w,h};
+  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::None,
+      true,true,{1,0x100,0,0x900,true,true,false}};
+  auto& graph=format.original_graph;
+  graph.first_color=graph.final_color=0x100;graph.front_buffer=0x900;
+  eor::xdk::OriginalVsMatrices live{};
+  live.original_guest_device=1;live.original_rt0_guest_object=0x100;
+  live.original_color_extent=eor::xdk::OriginalSurfaceExtent{w,h};
+  live.original_color_attachments.emplace();
+  GraphicsPipelineDesc pipeline{};
+  pipeline.NumRenderTargets=4;pipeline.SmplDesc.Count=1;
+  pipeline.DSVFormat=TEX_FORMAT_UNKNOWN;
+  for(uint32_t slot=0;slot<4;++slot) {
+    const auto id=(slot+1)*0x100u;
+    graph.colors.push_back(id);graph.extents.emplace(id,*live.original_color_extent);
+    graph.sample_counts.emplace(id,1);
+    graph.color_formats.emplace(id,slot%2?gpu::NativeColorFormat::Rgba16Float:gpu::NativeColorFormat::Rgba8);
+    (*live.original_color_attachments)[slot]={id,live.original_color_extent};
+    pipeline.RTVFormats[slot]=slot%2?TEX_FORMAT_RGBA16_FLOAT:TEX_FORMAT_RGBA8_UNORM;
+  }
+  const auto plan=gpu::PlanOriginalNativeMrtAttachments(graph,live,4);
+  if(!plan || plan->owners[3]!=0x400u)
+    throw std::runtime_error("MRT ownership plan failed");
+  gpu::DiligentSceneTargets scene(device,context);
+  if(!scene.Prepare(frame,format) || !scene.BeginScene())
+    throw std::runtime_error("MRT physical image allocation failed");
+  auto wrong=pipeline;wrong.RTVFormats[1]=TEX_FORMAT_RGBA8_UNORM;
+  if(scene.BindOriginalDrawColorTargets(live,wrong) ||
+     !scene.BindOriginalDrawColorTargets(live,pipeline) ||
+     scene.SetOriginalColorTarget(0x200) ||
+     scene.ResolveScene() ||
+     !scene.RestoreOriginalDrawColorTargets() ||
+     !scene.SetOriginalColorTarget(0x200) ||
+     !scene.SetOriginalColorTarget(0x100))
+    throw std::runtime_error("MRT attachment binding or RT0 restoration failed");
+  eor::xdk::OriginalXdkClearF clear{};
+  clear.flags=1;clear.has_color=true;clear.color={0,1,0,1};
+  if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveScene())
+    throw std::runtime_error("MRT restoration failed actual RT0 clear/Resolve");
+  const auto pixels=ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture());
+  const std::array green{std::byte{0},std::byte{255},std::byte{0},std::byte{255}};
+  if(pixels.size()!=w*h*4u)throw std::runtime_error("MRT restored RT0 extent changed");
+  for(size_t i=0;i<pixels.size();i+=4)
+    if(!std::equal(green.begin(),green.end(),pixels.begin()+i))
+      throw std::runtime_error("MRT restoration changed RT0 output");
+}
+
 // Controlled XDK state for the original shader integration fixture only.
 // Production Draws read these words from the real USA device shadow.
 static eor::xdk::OriginalXdkFixedGraphicsState FixtureFixedState(
@@ -1271,6 +1324,7 @@ int main(int argc,char** argv) {
     std::cout<<device->GetAdapterInfo().Description<<'\n';
     if(argc==2 && std::strcmp(argv[1],"--mixed-targets")==0) {
       VerifyOriginalMrtPipelineState();
+      VerifyNativeMrtAttachmentBinding(device,context);
       VerifyNativeColorTransfer(device,context);
       VerifySequentialTargets(device,context);
       return 0;

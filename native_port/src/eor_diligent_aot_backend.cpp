@@ -2231,6 +2231,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
   if(!index || uint64_t(draw.first_index)+draw.index_count>
                    index->GetDesc().Size/sizeof(uint32_t))
     return false;
+  bool native_mrt_bound=false;
   try {
     // A live native EoR Draw must bind the source guest matrices as typed
     // verified values for this exact frame/call before touching GPU state.
@@ -2267,14 +2268,9 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
         int(clip.left),int(clip.top),int(clip.left+clip.width),int(clip.top+clip.height)};
     const auto extent=s.scene.ActiveHostExtent();
     if(!extent.width || !extent.height)return false;
-    s.context->SetViewports(1,&original_viewport,extent.width,extent.height);
-    s.context->SetScissorRects(1,&original_scissor,extent.width,extent.height);
-    // A variant was built and bound before BeginScene from this exact
-    // original frame/ordinal; never bind its SRB with the base PSO.
-    s.context->SetPipelineState(constants.variant_pipeline ?
-        constants.variant_pipeline.RawPtr() : s.active.pipeline.RawPtr());
-    if(constants.stencil_reference)
-      s.context->SetStencilRef(*constants.stencil_reference);
+    // A variant was built before BeginScene for this exact Draw.
+    auto* pipeline=constants.variant_pipeline ? constants.variant_pipeline.RawPtr() : s.active.pipeline.RawPtr();
+    const auto& graphics=pipeline->GetGraphicsPipelineDesc();
     // Dynamic resolved textures have no archive hash and no SRV before
     // their actual native Resolve. Bind only the graph-owned completed image.
     for(const auto& image:s.selected->original_textures) {
@@ -2288,6 +2284,22 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
       if(!srv || !variable)return false;
       variable->Set(srv,Diligent::SET_SHADER_RESOURCE_FLAG_ALLOW_OVERWRITE);
     }
+    std::optional<OriginalNativeMrtAttachments> mrt;
+    if(graphics.NumRenderTargets>1u) {
+      if(!draw.guest_vs_matrices)return false;
+      mrt=PlanOriginalNativeMrtAttachments(s.format.original_graph,*draw.guest_vs_matrices,
+                                            graphics.NumRenderTargets);
+      if(!mrt || !s.scene.BindOriginalDrawColorTargets(*draw.guest_vs_matrices,graphics))
+        return false;
+      native_mrt_bound=true;
+    }
+    // SetRenderTargets resets the viewport. Restore the captured original
+    // raster window only AFTER the complete native attachment set is bound.
+    s.context->SetViewports(1,&original_viewport,extent.width,extent.height);
+    s.context->SetScissorRects(1,&original_scissor,extent.width,extent.height);
+    s.context->SetPipelineState(pipeline);
+    if(constants.stencil_reference)
+      s.context->SetStencilRef(*constants.stencil_reference);
     s.context->CommitShaderResources(resources,
         Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     s.context->SetVertexBuffers(0,binding_count,
@@ -2303,12 +2315,21 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     s.context->DrawIndexed(command);
     // A failed draw did not submit a color write. Reuse bookkeeping must
     // describe the actual native command stream, not an attempted one.
-    // The actual native pipeline has exactly one color attachment.
-    // Writes masked off at RT0 cannot invalidate this image's resolve.
-    s.resolve_reuse.DrawColorWritten(s.scene.ActiveOriginalColor(),
-        color_mask?std::optional<uint32_t>{*color_mask&15u}:std::nullopt);
+    // Track every actual written color owner, not only RT0. Each image
+    // has an independent Resolve generation and scratch lifetime.
+    if(mrt) {
+      for(uint32_t slot=0;slot<mrt->count;++slot)
+        s.resolve_reuse.DrawColorWritten(mrt->owners[slot],
+            color_mask?std::optional<uint32_t>{(*color_mask>>(4u*slot))&15u}:std::nullopt);
+      if(!s.scene.RestoreOriginalDrawColorTargets())return false;
+      native_mrt_bound=false;
+    } else {
+      s.resolve_reuse.DrawColorWritten(s.scene.ActiveOriginalColor(),
+          color_mask?std::optional<uint32_t>{*color_mask&15u}:std::nullopt);
+    }
     return true;
   } catch (...) {
+    if(native_mrt_bound)s.scene.AbortScene();
     // A Diligent exception can occur after a partial resource/constant bind.
     // Do not carry that state into another draw without explicit revalidation.
     s.constants_ready=false;

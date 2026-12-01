@@ -5,6 +5,7 @@
 #include "eor_native_frame.h"
 #include "eor_original_target_storage.h"
 #include "eor_xdk_draw_capture.h"
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -17,6 +18,7 @@ namespace Diligent {
 struct IRenderDevice;
 struct IDeviceContext;
 struct ITextureView;
+struct GraphicsPipelineDesc;
 }
 namespace hulk::eor::gpu {
 // Explicit original EoR game color/depth format evidence must be converted
@@ -120,6 +122,37 @@ struct OriginalNativeTargetGraph {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
 };
+struct OriginalNativeMrtAttachments {
+  std::array<uint32_t,4> owners{};
+  std::array<NativeColorFormat,4> formats{};
+  uint32_t count=0,samples=0;
+};
+inline std::optional<OriginalNativeMrtAttachments> PlanOriginalNativeMrtAttachments(
+    const OriginalNativeTargetGraph& graph,const xdk::OriginalVsMatrices& live,
+    uint32_t expected_count) noexcept {
+  const auto count=xdk::VerifiedContiguousColorAttachmentCount(live);
+  if(!graph.active() || !count || *count<2u || *count!=expected_count)return {};
+  OriginalNativeMrtAttachments result{};
+  result.count=*count;
+  for(uint32_t slot=0;slot<result.count;++slot) {
+    const auto& a=(*live.original_color_attachments)[slot];
+    const auto id=a.guest_object;
+    if(!graph.HasColor(id) || graph.HasDepth(id) || graph.HasResolve(id) ||
+       id==graph.front_buffer)return {};
+    const auto extent=graph.extents.find(id);
+    const auto format=graph.color_formats.find(id);
+    const auto samples=graph.sample_counts.find(id);
+    if(extent==graph.extents.end() || extent->second!=*a.extent ||
+       format==graph.color_formats.end() ||
+       (format->second!=NativeColorFormat::Rgba8 && format->second!=NativeColorFormat::Rgba16Float) ||
+       samples==graph.sample_counts.end() ||
+       (samples->second!=1u && samples->second!=2u && samples->second!=4u))return {};
+    if(slot && result.samples!=samples->second)return {};
+    result.samples=samples->second;
+    result.owners[slot]=id;result.formats[slot]=format->second;
+  }
+  return result;
+}
 // The retail city post stack may require more than sixteen independent
 // Resolve destinations. Keep each resource distinct, with a physical
 // byte budget rather than lowering the scene to an incomplete subset.
@@ -669,6 +702,11 @@ class DiligentSceneTargets {
                VerifiedSceneFormat verified);
   bool SetDepthBound(bool bind);
   bool SetOriginalColorTarget(uint32_t guest);
+  // Draw-only MRT scope: all images must already belong to the verified
+  // target graph. Restore RT0 before executing subsequent XDK commands.
+  bool BindOriginalDrawColorTargets(const xdk::OriginalVsMatrices& live,
+      const Diligent::GraphicsPipelineDesc& pipeline);
+  bool RestoreOriginalDrawColorTargets();
   native::Size ActiveHostExtent() const noexcept;
   uint32_t ActiveOriginalColor() const noexcept;
   native::Size ActiveSourceExtent(native::Size fallback) const noexcept;
