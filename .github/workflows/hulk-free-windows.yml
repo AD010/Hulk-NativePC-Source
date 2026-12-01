@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['ci/hulk-qa-read-243.txt']
   workflow_dispatch:
     inputs:
       target:
@@ -30,8 +33,41 @@ concurrency:
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  read_cloud_243:
+    if: github.event_name == 'push' && github.repository == 'AD010/Hulk-NativePC-Source'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+    steps:
+      - name: Extract existing private report without rebuilding or exposing game data
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern Hulk-Cloud-Visual-aa7c03195d68-46747505264.zip --dir "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          echo '2665191b64bb6338d0f73fa31aa2f5af081930b7e78625c0c9b666b931e6d385  Hulk-Cloud-Visual-aa7c03195d68-46747505264.zip' | sha256sum -c -
+          python - <<'PY'
+          import zipfile,re,json,pathlib
+          z=zipfile.ZipFile('Hulk-Cloud-Visual-aa7c03195d68-46747505264.zip')
+          out=['Report: #243 aa7c03195d68', 'Inventory: '+str(z.namelist())]
+          for x in z.infolist():
+              if x.file_size>24*1024*1024: continue
+              name=x.filename
+              if name.endswith(('status.json','analysis.json','crash-metadata.json','crash-report.txt')):
+                  out.extend(['\n'+name,z.read(x).decode('utf-8-sig','replace')[:35000]])
+              elif name.endswith(('.log','.stdout.txt','.stderr.txt')):
+                  lines=z.read(x).decode('utf-8-sig','replace').splitlines()
+                  matches=[s for s in lines if re.search(r'EOR-WIN32|PRESENT-GATE|uninitialized|HULK/EOR|HULK/QA|fatal|exception|error|failed|unsupported|assert|XAudio',s,re.I)]
+                  unique=list(dict.fromkeys(matches))
+                  out.extend(['\n'+name, 'lines='+str(len(lines))+' matches='+str(len(matches)),*unique[:140],*lines[-25:]])
+          pathlib.Path('qa243.txt').write_text('\n'.join(out)[:600000],encoding='utf-8')
+          PY
+          path='repos/AD010/hulk-cloud/contents/private_qa/run-243-aa7c03195d68-diagnostics.txt'
+          python -c 'import json,base64; print(json.dumps({"message":"Preserve private run 243 target rejection diagnostics","content":base64.b64encode(open("qa243.txt","rb").read()).decode()}))' > qa243.json
+          gh api --method PUT "$path" --input qa243.json --silent
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
