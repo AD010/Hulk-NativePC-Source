@@ -2021,10 +2021,24 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       const auto* controls=item.original_pixel_sampling ? &*item.original_pixel_sampling : nullptr;
       const auto& captured=*item.draw.guest_shader_constants;
       auto& binding=prepared.draw_bindings;
-      // A scalar AOT image needs its own live sampler state for this Draw.
-      // Release any shared variant SRB before creating a per-Draw one.
-      binding.Release();
-      pipeline->CreateShaderResourceBinding(&binding,true);
+      // A runtime material is already owned exclusively by this immutable
+      // (frame, ordinal) and its source buffers. Its base/variant SRB is
+      // not shared with another Draw, so reuse that allocation instead of
+      // allocating a second Vulkan descriptor set for the same owner.
+      // Archived material bindings can be shared: keep their private
+      // per-Draw SRB for changing live sampler controls.
+      const auto* material=s.material_lookup.at(key);
+      if(item.original_runtime_draw) {
+        if(!material->pipeline.original_runtime_draw_verified ||
+           material->pipeline.original_runtime_frame!=item.draw.source_frame ||
+           material->original_surface_ordinal!=item.draw.source_ordinal ||
+           !s.runtime_uploads.contains({item.draw.source_frame,item.draw.source_ordinal}))
+          return false;
+        if(!prepared.variant)binding=s.material_bindings.at(key);
+      } else {
+        binding.Release();
+        pipeline->CreateShaderResourceBinding(&binding,true);
+      }
       if(!binding)return false;
       uint16_t bound=0;
       uint8_t bound_vertex=0;

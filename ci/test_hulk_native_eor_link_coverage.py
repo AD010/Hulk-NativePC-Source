@@ -359,6 +359,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         branch.index("draw.original_engine_shader_method.reset()"))
         self.assertIn("!OriginalGeometryWrapperHasValidParent(draw) || !HasRequiredReplaySnapshot(draw)",capture)
 
+    def test_runtime_scalar_draw_reuses_only_its_own_descriptor_binding(self):
+        host=(ROOT / "native_port/src/eor_diligent_aot_backend.cpp").read_text()
+        block=host.split("// A runtime material is already owned exclusively",1)[1].split("uint16_t bound=0;",1)[0]
+        self.assertIn("material->pipeline.original_runtime_frame!=item.draw.source_frame",block)
+        self.assertIn("material->original_surface_ordinal!=item.draw.source_ordinal",block)
+        self.assertIn("s.runtime_uploads.contains({item.draw.source_frame,item.draw.source_ordinal})",block)
+        self.assertIn("if(!prepared.variant)binding=s.material_bindings.at(key);",block)
+        self.assertIn("} else {\n        binding.Release();\n        pipeline->CreateShaderResourceBinding(&binding,true);",block)
+        self.assertIn("if(!binding)return false;",block)
+
     def test_mrt_retains_compatible_physical_binding_without_skipping_draws(self):
         host=(ROOT / "native_port/src/eor_diligent_scene_targets.cpp").read_text()
         backend=(ROOT / "native_port/src/eor_diligent_aot_backend.cpp").read_text()
