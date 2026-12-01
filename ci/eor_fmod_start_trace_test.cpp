@@ -36,5 +36,21 @@ int main(){
   registry.Retain([&](const auto& key,uint32_t){return key.child==other;});assert(!get(child)&&get(other));
   registry.Forget(other);assert(!get(other));
   put(child+20,0);assert(!ConfirmFmodChannelStart(*first,child,read));put(child+20,8);
+  // Root starts can reuse the same instance, channel and variant.
+  // The successful hook must issue a distinct serial on each start.
+  put(parent+20,8);put(parent+36,0xa000);put(parent+48,1);
+  auto root=CaptureFmodRootWaveStart(parent,0xa000,read);
+  assert(root&&root->key.parent==0&&root->key.event==event&&root->variant==1);
+  assert(!CaptureFmodRootWaveStart(parent,0xa004,read));
+  assert(!CaptureFmodRootWaveStart(child,child+0x4000,read));
+  assert(registry.Observe(*root,0xa000));
+  auto root_first=registry.Resolve(event,7,parent,0,0xa000,def);
+  assert(root_first&&root_first->variant==1);
+  assert(registry.Observe(*root,0xa000));
+  auto root_second=registry.Resolve(event,7,parent,0,0xa000,def);
+  assert(root_second&&root_second->serial>root_first->serial);
+  put(records+24,1);assert(!CaptureFmodRootWaveStart(parent,0xa000,read));put(records+24,0);
+  put(parent+48,2);assert(!CaptureFmodRootWaveStart(parent,0xa000,read));put(parent+48,1);
+  put(parent+20,0);assert(!CaptureFmodRootWaveStart(parent,0xa000,read));
   put(event+264,8);assert(!ConfirmFmodChannelStart(*first,child,read));
 }

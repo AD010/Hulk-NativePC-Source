@@ -549,8 +549,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         if(!full) {
           if(cmd.captured_resolve_color_owner!=active_color || !cmd.captured_resolve_raster)return {};
           const auto& raster=*cmd.captured_resolve_raster;
-          if(raster.scissor_enabled || raster.x!=0 || raster.y!=0 ||
-             raster.width!=float(extent.width) || raster.height!=float(extent.height))return {};
+          // An enabled full-target scissor is the same coverage as an
+          // unscissored full viewport. Keep rejecting partial clipping:
+          // it could change original XDK Resolve semantics.
+          if(!native::CoversOriginalFullRaster(raster,{extent.width,extent.height}))return {};
           if(dest==front || !completed_resolves.contains(dest) ||
              !graph.extents.contains(dest) || graph.extents.at(dest)!=extent ||
              graph.color_formats.at(dest)!=graph.color_formats.at(active_color))return {};

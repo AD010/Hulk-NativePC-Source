@@ -110,7 +110,14 @@ std::optional<std::vector<LiveFmodEvent>> CaptureLiveFmodEvents(uint32_t system,
           variant=chosen->variant;serial=chosen->serial;
         }else if(*count==1u)variant=0u;
         else {out.complete=false;out.unresolved.push_back({node,*channel});return true;}
-      }else variant=word(node,48);
+      }else {
+        // Prefer the successful root wave start's immutable identity.
+        // With no trace (e.g. pre-existing voice), retain the original
+        // root-local snapshot behavior; never borrow a parent ordinal.
+        if(const auto chosen=resolve(event,start_stamp,node,0u,*channel,*def)){
+          variant=chosen->variant;serial=chosen->serial;
+        }else variant=word(node,48);
+      }
       if(!variant||*variant>=*count||uint64_t(*records)+uint64_t(*variant)*24u>UINT32_MAX-7u)return false;
       const auto record=*records+*variant*24u;
       const auto type=word(record,0),weight=word(record,4);

@@ -1325,10 +1325,14 @@ void TraceFmodChannelStart(uint8_t* base,uint32_t child) noexcept {
     g_native_fmod_start_trace.Forget(child);
     if(channel)(void)g_native_fmod_start_trace.Observe(*selected,*channel);
     // The generated hook runs on the verified successful wave-start path.
-    // Even a root/single-variant wave without child selection evidence
-    // wakes capture; admission still independently validates its identity.
+    // A root's own wave ordinal is stable at this point; give its new
+    // start a serial even when no child-selection hook produced evidence.
     const auto flags=audio::FmodTraceWord(child,20,read),handle=audio::FmodTraceWord(child,36,read);
-    if(flags&&(*flags&8u)&&handle&&*handle)g_native_fmod_capture_schedule.WaveStarted();
+    if(flags&&(*flags&8u)&&handle&&*handle) {
+      if(!channel)if(const auto root=audio::CaptureFmodRootWaveStart(child,*handle,read))
+        (void)g_native_fmod_start_trace.Observe(*root,*handle);
+      g_native_fmod_capture_schedule.WaveStarted();
+    }
   }catch(...){ /* diagnostic failure cannot affect original playback */ }
 #else
   (void)base;(void)child;

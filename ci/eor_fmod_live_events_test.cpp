@@ -57,6 +57,17 @@ int main(){
   assert(e.parameters.size()==1&&e.parameters[0].name=="Intensity"&&e.parameters[0].physical==3.f);
   assert(e.start_stamp==123&&e.cues_complete&&e.cues.size()==1);
   assert(e.cues[0].definition=="sample"&&e.cues[0].variant==1&&e.cues[0].weight==75);
+  auto root_start=[](uint32_t event,uint32_t stamp,uint32_t node,uint32_t parent,uint32_t channel,uint32_t def)
+      ->std::optional<LiveFmodSelectedOrdinal>{
+    if(event==0x3000&&stamp==123&&node==0xa000&&!parent&&channel==0xb000&&def==0xd000)
+      return LiveFmodSelectedOrdinal{1,42};
+    return {};
+  };
+  s=CaptureLiveFmodEvents(0x1000,read,root_start);
+  assert(s&&s->front().cues.size()==1&&s->front().cues[0].start_serial==42);
+  put(0xa000+48,0);
+  s=CaptureLiveFmodEvents(0x1000,read,root_start);
+  assert(s&&s->front().cues[0].variant==1&&s->front().cues[0].start_serial==42);
   put(0xa000+48,2);s=CaptureLiveFmodEvents(0x1000,read);assert(s&&!s->front().cues_complete);put(0xa000+48,1);
   put(0xa000+76,0x1234);s=CaptureLiveFmodEvents(0x1000,read);assert(s&&!s->front().cues_complete);put(0xa000+76,0);
   // Two children share the same source definition but own different channels.

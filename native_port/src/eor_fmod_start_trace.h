@@ -74,6 +74,24 @@ std::optional<uint32_t> ConfirmFmodChannelStart(const FmodPendingSelection& sele
   if(!flags||!(*flags&8u)||!channel||!*channel)return {};
   return channel;
 }
+// A root sound instance owns its own current ordinal, unlike a child
+// whose parent selection can change. Read it only at the independently
+// verified successful wave-start hook and verify the real wave record.
+template<class Read>
+std::optional<FmodPendingSelection> CaptureFmodRootWaveStart(uint32_t node,
+    uint32_t channel,Read&& read) noexcept {
+  const auto word=[&](uint32_t p,uint32_t o){return FmodTraceWord(p,o,read);};
+  if(!node || !channel || word(node,76)!=0u || word(node,36)!=channel)return {};
+  const auto flags=word(node,20),layer=word(node,16),owner=word(node,12);
+  if(!flags||!(*flags&8u)||!layer||!owner)return {};
+  const auto def=word(*owner,4),event=word(*layer,12);
+  if(!def||!*def||!event||word(*event,0)!=0x82089270u)return {};
+  const auto stamp=word(*event,264),ordinal=word(node,48);
+  const auto count=word(*def,76),table=word(*def,84);
+  if(!stamp||!ordinal||!count||!*count||*count>4096u||
+     *ordinal>=*count||!table||!*table||word(*table,*ordinal*24u)!=0u)return {};
+  return FmodPendingSelection{{*event,*stamp,node,0u,*def},*ordinal};
+}
 // External lock protects this bounded registry. Serial distinguishes two
 // successful starts that reuse the same guest instance, channel and variant.
 class FmodStartTraceRegistry {

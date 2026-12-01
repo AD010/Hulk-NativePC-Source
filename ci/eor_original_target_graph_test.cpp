@@ -50,6 +50,22 @@ int main() {
   assert(ValidateOriginalCommandTimeline(frame));
   auto plan=gpu::PlanOriginalNativeTargets(frame,1280,720);
   assert(plan);
+  // Re-resolve a region into an already initialized intermediate.
+  // A full-cover scissor does not alter the source's pixel lattice.
+  auto partial=frame;
+  auto region=frame.commands[2];
+  region.gpr[2]=0x1000;region.gpr[4]=0x2000;
+  region.captured_resolve=OriginalResolveRegion{{8,8,32,32},{8,8}};
+  region.captured_resolve_color_owner=2;
+  region.captured_resolve_raster=OriginalRasterWindow{0,0,320,180,0,1,true,{0,0,320,180}};
+  partial.commands.insert(partial.commands.begin()+3,region);
+  assert(gpu::PlanOriginalNativeTargets(partial,1280,720));
+  partial.commands[3].captured_resolve_raster->scissor={0,0,319,180};
+  assert(!gpu::PlanOriginalNativeTargets(partial,1280,720));
+  partial.commands[3].captured_resolve_raster->scissor={-8,-8,328,184};
+  assert(gpu::PlanOriginalNativeTargets(partial,1280,720));
+  partial.commands[3].captured_resolve_color_owner=4;
+  assert(!gpu::PlanOriginalNativeTargets(partial,1280,720));
   const auto auto_plan=gpu::PlanOriginalNativeTargets(frame);
   assert(auto_plan && auto_plan->format.original_graph==plan->format.original_graph);
   // A retained viewport can extend beyond the current RT. Its transform
