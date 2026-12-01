@@ -3,6 +3,7 @@
 // No Xenos EDRAM aliasing; no guessed game render-state, sampler or PSO.
 // Must run on the render thread of an existing DiligentCore/Vulkan device.
 #include "eor_native_frame.h"
+#include "native_resolution.h"
 #include "eor_original_target_storage.h"
 #include "eor_original_clear_coverage.h"
 #include "eor_xdk_draw_capture.h"
@@ -593,7 +594,7 @@ struct OriginalTargetFailureWitness {
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
     const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr,
-    OriginalTargetFailureWitness* witness=nullptr) {
+    OriginalTargetFailureWitness* witness=nullptr,native::Size physical={}) {
   if(witness)*witness={};
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<OriginalSourceTargetFormat> {
@@ -604,7 +605,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // defines the logical screen. This does not determine physical pixels:
   // PlanFrame uses the native swapchain independently. Existing callers
   // may still enforce a known source extent explicitly.
-  if(bool(width)!=bool(height))return reject("invalid requested extent");
+  if(bool(width)!=bool(height) || bool(physical.width)!=bool(physical.height) ||
+     (physical.width && !display::IsSupportedHostSize(physical.width,physical.height)))
+    return reject("invalid requested extent");
   if(!xdk::ValidateOriginalCommandTimeline(source))return reject("invalid command timeline");
   OriginalSourceTargetFormat output{};
   if(overwrites && overwrites->frame==source.sequence)output.format.full_color_overwrites=*overwrites;
@@ -888,10 +891,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(!control || !color_mask || !color_control)return reject("Draw fixed registers");
       if(!MatchOriginalUpperColorSelections(gpu,upper_owners,bound_upper_slots))
         return reject("Draw upper color target chronology");
-      // Offscreen images whose extent differs from the terminal image
-      // retain their original physical size. Use the very same scissor
-      // mapping as the backend; never infer regional coverage of a
-      // screen-sized or differently letterboxed HUD pass.
+      // Offscreen surfaces retain their original size. For screen-sized
+      // surfaces prove coverage on the actual host pixel grid, for BOTH
+      // possible viewport mappings (world/postprocess and fitted HUD).
+      // No shader/view classification is inferred from the surface size.
       std::optional<OriginalClearCoverage::Rect> accessed;
       const auto extent=graph.extents.at(active_color);
       const bool no_fragments=gpu.raster && OriginalRasterHasNoCoverage(*gpu.raster,extent);
@@ -904,11 +907,37 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
               int32_t(r.left+r.width),int32_t(r.top+r.height)};
         }
       }
+      std::optional<OriginalClearCoverage::Rect> screen_access, hud_access;
+      if(terminal_extent && extent==*terminal_extent && gpu.raster && physical.width) {
+        const auto raster_rect=[&](native::Rect viewport)
+            ->std::optional<OriginalClearCoverage::Rect> {
+          const auto mapped=native::MapOriginalRasterWindow(*gpu.raster,
+              {extent.width,extent.height},viewport);
+          if(!mapped)return {};
+          const auto& rect=mapped->scissor;
+          return OriginalClearCoverage::Rect{int32_t(rect.left),int32_t(rect.top),
+              int32_t(rect.left+rect.width),int32_t(rect.top+rect.height)};
+        };
+        screen_access=raster_rect({0,0,physical.width,physical.height});
+        const auto fit=display::FitOriginalPicture(physical.width,physical.height,
+            extent.width,extent.height);
+        if(fit.valid)hud_access=raster_rect({fit.x,fit.y,fit.width,fit.height});
+      }
       const auto draw_ready=[&](const std::set<uint32_t>& initialized,
           uint32_t owner,uint32_t aspect) {
         if(initialized.contains(owner) || no_fragments)return true;
-        if(!accessed || !graph.extents.contains(owner) || graph.extents.at(owner)!=extent)
-          return false;
+        if(!graph.extents.contains(owner) || graph.extents.at(owner)!=extent)return false;
+        if(screen_access && hud_access) {
+          const auto found=partial_clears.find({owner,aspect});
+          const auto covered=[&](const OriginalClearCoverage::Rect& rect) {
+            return rect[0]==rect[2] || rect[1]==rect[3] ||
+                (found!=partial_clears.end() &&
+                 found->second.CoversMapped(rect,extent.width,extent.height,
+                                            physical.width,physical.height));
+          };
+          return covered(*screen_access) && covered(*hud_access);
+        }
+        if(!accessed)return false;
         if((*accessed)[0]==(*accessed)[2] || (*accessed)[1]==(*accessed)[3])return true;
         return region_ready(initialized,owner,aspect,*accessed);
       };
