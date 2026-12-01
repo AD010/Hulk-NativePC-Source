@@ -4055,7 +4055,7 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
          !aot::ScalarGuaranteedFullOutput(vertex->spirv,true) ||
          !aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true))continue;
       const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,gpu::live::InspectScalarInterface(*vertex));
-      if(!gpu::live::CoversOriginalClipQuad(geometry))continue;
+      if(!gpu::live::CoversOriginalFullscreenGeometry(geometry))continue;
       bool inside=true;
       for(const auto index:geometry.indices) {
         const auto& v=geometry.attributes.front()[index];
@@ -4768,7 +4768,7 @@ struct AutomaticEorOwner {
               if(resolved && (call.captured_vertex_bindings || call.inline_vertices)) {
                 try {
                   const auto decoded=gpu::live::DecodeOriginalRuntimeGeometry(call,scalar_analysis.Get(*pack.shaders,digest,aot::Stage::Vertex).interface);
-                  if(gpu::live::CoversOriginalClipQuad(decoded))
+                  if(gpu::live::CoversOriginalFullscreenGeometry(decoded))
                     pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::FullOutputPost;
                 } catch(const std::exception&) {}
               }
