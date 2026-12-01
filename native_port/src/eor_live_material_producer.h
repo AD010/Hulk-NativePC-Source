@@ -4,6 +4,7 @@
 // Draw, its ShaderContainer hashes, exact archive geometry and texture owner.
 #include "eor_diligent_aot_backend.h"
 #include "eor_native_draw_geometry.h"
+#include "eor_clip_coverage.h"
 #include "eor_runtime_vertex_compaction.h"
 #include "eor_spirv_point_size.h"
 #include "eor_original_shader_samplers.h"
@@ -725,6 +726,14 @@ inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
   }
   const auto shared=masks[0]&masks[1];
   return (masks[0]|masks[1])==15u && (shared==9u || shared==6u);
+}
+// Preserve the original two-triangle proof and recognize the canonical
+// single-triangle full-output pass only from decoded clip coordinates.
+inline bool CoversOriginalFullscreenGeometry(const DecodedRuntimeGeometry& g) noexcept {
+  if(CoversOriginalClipQuad(g))return true;
+  return !g.point_list && !g.attributes.empty() && !g.layout.empty() &&
+      g.layout.front().InputIndex==0 && g.attributes.front().size()==g.vertex_count &&
+      native::CoversOriginalFullscreenTriangle(g.attributes.front(),g.indices);
 }
 struct ProducedRuntimeMaterial {
   VerifiedNativeMaterialPass material;
