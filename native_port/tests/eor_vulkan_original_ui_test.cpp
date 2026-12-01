@@ -360,7 +360,8 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
     throw std::runtime_error("Partial FP16 MSAA Resolve failed");
   // An unused logical RT0 must detach actual attachments. Neither
   // Clear nor Resolve may accidentally write the preceding real image.
-  if(!scene.SetOriginalColorTarget(42) || scene.ActiveOriginalColor()!=42 ||
+  for(const uint32_t logical:{42u,0u}) {
+  if(!scene.SetOriginalColorTarget(logical) || scene.ActiveOriginalColor()!=logical ||
      scene.ActiveHostExtent().width || scene.DepthBound() ||
      scene.ClearVerifiedOriginalXdk(clear,{w/2,h/2}) ||
      scene.ResolveOriginalIntermediate(4) || scene.ResolveScene() ||
@@ -370,6 +371,7 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
      !scene.SetOriginalColorTarget(3) || scene.ActiveOriginalColor()!=3 ||
      scene.ActiveHostExtent().width!=w || scene.DepthBound()!=has_d24)
     throw std::runtime_error("Logical RT0 transition corrupted actual target ownership");
+  }
   clear.color={0,0,1,1};
   if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ClearVerifiedOriginalXdk(rect_clear,size))
     throw std::runtime_error("Partial RGBA8 clear failed");

@@ -75,8 +75,10 @@ struct OriginalNativeTargetGraph {
   bool HasColor(uint32_t id) const noexcept {
     return std::binary_search(colors.begin(),colors.end(),id);
   }
+  // Null RT0 is an explicit detached selection, not a guest resource.
+  // Reuse the logical-only binding path without adding a zero image owner.
   bool HasUnusedColor(uint32_t id) const noexcept {
-    return id && unused_color_bindings.contains(id);
+    return id ? unused_color_bindings.contains(id) : active();
   }
   bool HasDepthImage(uint32_t id) const noexcept {
     return id && std::binary_search(depths.begin(),depths.end(),id);
@@ -494,8 +496,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       case xdk::CommandKind::SetRenderTarget:
         if(final_resolved)return {};
         if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
-        if(cmd.gpr[1]!=0 || !color_owners.contains(cmd.gpr[2]))
-          return reject("unsupported color binding");
+        if(cmd.gpr[1]!=0)return reject("unsupported nonzero color slot binding");
+        // A temporary RT0 detach can precede a real rebind. Clear, Draw
+        // and Resolve still require a proven nonzero physical attachment.
+        if(cmd.gpr[2] && !color_owners.contains(cmd.gpr[2]))
+          return reject("unregistered RT0 binding");
         active_color=cmd.gpr[2];break;
       case xdk::CommandKind::SetDepthStencilSurface:
         if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};

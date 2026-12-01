@@ -135,6 +135,20 @@ int main() {
   assert(!transient_color_graph.extents.contains(42) &&
          !transient_color_graph.sample_counts.contains(42));
   assert(gpu::SameOriginalTargetStorage(plan->format.original_graph,transient_color_graph));
+  // A null RT0 selects no physical surface, even between two real passes.
+  auto detached=transient_color;
+  detached.commands[3].gpr[2]=0;
+  const auto detached_plan=gpu::PlanOriginalNativeTargets(detached,1280,720);
+  assert(detached_plan && detached_plan->format.original_graph==plan->format.original_graph);
+  assert(detached_plan->format.original_graph.HasUnusedColor(0));
+  assert(!detached_plan->format.original_graph.HasColor(0));
+  assert(!detached_plan->format.original_graph.unused_color_bindings.contains(0));
+  RawCommand detach=temporary_rt;detach.gpr[2]=0;
+  for(const size_t ordinal:{2u,4u,5u}) {
+    auto consumed_detach=frame;
+    consumed_detach.commands.insert(consumed_detach.commands.begin()+ordinal,detach);
+    assert(!gpu::PlanOriginalNativeTargets(consumed_detach,1280,720));
+  }
   // A sampled texture must not alias a logical RT0, including a selection
   // made later in the same source epoch.
   auto sampled_color=frame;
