@@ -618,65 +618,48 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
         ui::OriginalPcOwnerStillOwned(shortcut.row,read);
     if(!active) {shortcut={};g_original_pc_storage_menu.Leave();}
   }
-  // Check real focus BEFORE taking the queued short tap. A valid root
-  // and row identity are not proof that the retail selector is still
-  // on this page. In particular a keyboard/mouse transition can leave
-  // the old host navigation session active for one more input poll.
-  if(active && focused && (held || hulk::NativeInputHasQueuedPausePress())) {
-    try {
-      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-      if(scratch.stack && ui::VerifySettingsEventAbi(read)) {
-        auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
-        ui::OriginalWidgetApi api(read,invoke,true);
-        if(api.Verified()) {
-          const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
-          const auto entry=api.Find(root,ui::WidgetSymbol("StorageOption"));
-          if(entry && entry->object==row && entry->definition==ui::kMenuItemTemplate) {
-            const auto selector=api.Find(row,ui::kSelectorChild);
-            const bool lost=scratch.Hidden(row,read)==std::optional<bool>{true} ||
-                (selector && scratch.Hidden(selector->object,read)==std::optional<bool>{true});
-            if(lost) {
-              auto paint=[&](const ui::PcMenuVisual& frame) {
-                return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
-              };
-              const bool failed=g_original_pc_storage_menu.ReleaseFocus(root,row,paint);
-              // Preserve suppression for an Escape already used by the
-              // PC page; do not consume a NEW press on the retail page.
-              const auto previous=g_pc_settings_escape_edges.Poll(false,focused,held,false);
-              if(failed || previous.consume) {
-                (void)hulk::NativeInputTakeQueuedPausePress();
-                return true;
-              }
-              return false;
-            }
-          }
-        }
-      }
-    } catch(...) { /* Unknown focus retains the existing fail-closed path. */ }
-  }
-  const bool queued=active && focused && hulk::NativeInputTakeQueuedPausePress();
-  const auto decision=g_pc_settings_escape_edges.Poll(active,focused,held,queued);
-  if(!decision.back)return decision.consume;
+  // Only query the original VM when a press may require a PC action.
+  // A neutral sample still arms the edge detector.
+  if(!active || !focused || (!held && !hulk::NativeInputHasQueuedPausePress()))
+    return g_pc_settings_escape_edges.Poll(active,focused,held,false).consume;
+  const auto unowned_press=[&](bool restore_failed=false) {
+    // Preserve suppression of a previously consumed held key, but never
+    // steal a fresh retail Escape when ownership cannot be established.
+    const auto previous=g_pc_settings_escape_edges.Poll(false,focused,held,false);
+    if(restore_failed || previous.consume) {
+      (void)hulk::NativeInputTakeQueuedPausePress();return true;
+    }
+    return false;
+  };
   try {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-    if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return true;
+    if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return unowned_press();
     auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
     ui::OriginalWidgetApi api(read,invoke,true);
-    if(!api.Verified())return true;
+    if(!api.Verified())return unowned_press();
     const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
     const auto entry=api.Find(root,ui::WidgetSymbol("StorageOption"));
-    if(!entry || entry->object!=row || entry->definition!=ui::kMenuItemTemplate ||
-       scratch.Hidden(row,read)==std::optional<bool>{true})return true;
+    if(!entry || entry->object!=row || entry->definition!=ui::kMenuItemTemplate)
+      return unowned_press();
     const auto selector=api.Find(row,ui::kSelectorChild);
-    if(!selector || scratch.Hidden(selector->object,read)!=std::optional<bool>{false})return true;
+    const auto visibility=ui::ClassifyPcSettingsFocus(scratch.Hidden(row,read),
+        selector?scratch.Hidden(selector->object,read):std::nullopt);
     auto paint=[&](const ui::PcMenuVisual& frame) {
       return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
     };
-    (void)g_original_pc_storage_menu.Escape(root,row,paint,[] {return hulk::GameWindowRequestClose();});
-  } catch(...) {}
-  // The input is owned by the original PC page; don't emit Start/Pause
-  // even if the underlying native text update failed.
-  return true;
+    if(visibility==ui::PcSettingsFocus::Lost)
+      return unowned_press(g_original_pc_storage_menu.ReleaseFocus(root,row,paint));
+    if(visibility!=ui::PcSettingsFocus::Owned)return unowned_press();
+    // Focus and ownership were established in this same game-thread VM
+    // call. Do not query the selector twice or dequeue before the proof.
+    const bool queued=hulk::NativeInputTakeQueuedPausePress();
+    const auto decision=g_pc_settings_escape_edges.Poll(true,focused,held,queued);
+    if(decision.back)
+      (void)g_original_pc_storage_menu.Escape(root,row,paint,[] {return hulk::GameWindowRequestClose();});
+    return decision.consume;
+  } catch(...) {
+    return unowned_press();
+  }
 }
 template<class Read>
 void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {

@@ -67,6 +67,12 @@ static void CheckNativeTextUpdate(){
 int main(){
   CheckNativeOwnerWitness();
   CheckNativeTextUpdate();
+  Check(ClassifyPcSettingsFocus(false,false)==PcSettingsFocus::Owned);
+  Check(ClassifyPcSettingsFocus(true,false)==PcSettingsFocus::Lost);
+  Check(ClassifyPcSettingsFocus(std::nullopt,true)==PcSettingsFocus::Lost);
+  Check(ClassifyPcSettingsFocus(false,std::nullopt)==PcSettingsFocus::Unknown);
+  Check(ClassifyPcSettingsFocus(std::nullopt,false)==PcSettingsFocus::Unknown);
+  Check(ClassifyPcSettingsFocus(std::nullopt,std::nullopt)==PcSettingsFocus::Unknown);
   PcSettingsEscapeEdges escape;
   Check(!escape.Poll(true,true,false,false).consume);
   auto edge=escape.Poll(true,true,true,true);

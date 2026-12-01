@@ -238,6 +238,15 @@ inline std::string PcStorageDisplayValue(const options::PcMenuRow& row,std::stri
 // Arm on a neutral focused sample, retain a short Win32 key tap, and
 // suppress a held key even after Back closes the last expanded page.
 struct PcSettingsEscapeDecision {bool back=false,consume=false;};
+// A surviving row pointer is not proof that it owns the current press.
+// Unknown property reads must never promote a retail Escape to PC Back.
+enum class PcSettingsFocus { Unknown, Lost, Owned };
+inline PcSettingsFocus ClassifyPcSettingsFocus(std::optional<bool> row_hidden,
+    std::optional<bool> selector_hidden) noexcept {
+  if(row_hidden==true || selector_hidden==true)return PcSettingsFocus::Lost;
+  if(row_hidden==false && selector_hidden==false)return PcSettingsFocus::Owned;
+  return PcSettingsFocus::Unknown;
+}
 class PcSettingsEscapeEdges {
  public:
   void Reset() noexcept {armed_=down_=suppress_=false;}
