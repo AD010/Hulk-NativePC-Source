@@ -17,6 +17,19 @@ struct HostRasterWindow {
 };
 std::optional<HostRasterWindow> MapOriginalRasterWindow(
     const xdk::OriginalRasterWindow& source, Size guest, Rect destination) noexcept;
+// A scissor which contains the entire original viewport is equivalent
+// to disabled clipping for this full-output pass. Partial clipping is
+// never promoted to a fullscreen postprocess, even with a clip quad.
+inline bool CoversOriginalFullRaster(const xdk::OriginalRasterWindow& raster,
+    Size source) noexcept {
+  if(!source.width || !source.height || raster.x!=0 || raster.y!=0 ||
+     double(raster.width)!=double(source.width) ||
+     double(raster.height)!=double(source.height))return false;
+  return !raster.scissor_enabled ||
+      (raster.scissor[0]<=0 && raster.scissor[1]<=0 &&
+       int64_t(raster.scissor[2])>=source.width &&
+       int64_t(raster.scissor[3])>=source.height);
+}
 struct HostViewportLimits {
   uint32_t max_width=0,max_height=0;
   float lower=0,upper=0;

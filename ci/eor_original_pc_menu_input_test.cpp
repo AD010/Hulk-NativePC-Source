@@ -84,6 +84,17 @@ int main(){
   edge=escape.Poll(false,true,true,false); // closed last page, still held
   Check(!edge.back && edge.consume);
   Check(!escape.Poll(false,true,false,false).consume);
+  // A neutral focused retail entry must arm the next PC page: the
+  // user can press and release Escape before the first active poll.
+  Check(!escape.Poll(false,true,false,false).consume);
+  edge=escape.Poll(true,true,false,true);
+  Check(edge.back && edge.consume);
+  // Holding Escape before opening a page is not a new Back action.
+  Check(!escape.Poll(false,true,true,false).consume);
+  edge=escape.Poll(true,true,true,false);
+  Check(!edge.back && edge.consume);
+  Check(!escape.Poll(true,true,false,false).consume);
+  Check(escape.Poll(true,true,false,true).back);
   // A replaced row is no longer ours to mutate. A failed write to a
   // surviving row must still keep restoration pending.
   static_assert(OriginalPcNativePageView::RestoreSlotComplete(false,false));

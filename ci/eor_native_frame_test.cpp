@@ -86,6 +86,20 @@ int main() {
     }
     assert(!OriginalTargetGraphFitsBudget(graph,frame)); // 33 distinct resolves
   }
+  // The original game can enable a full-target scissor during its
+  // final resolved clip quad; that is not a HUD-sized postprocess.
+  hulk::eor::xdk::OriginalRasterWindow full{0,0,1280,720,0,1,false,{}};
+  assert(CoversOriginalFullRaster(full,{1280,720}));
+  full.scissor_enabled=true;full.scissor={0,0,1280,720};
+  assert(CoversOriginalFullRaster(full,{1280,720}));
+  full.scissor={-10,-10,1400,800};
+  assert(CoversOriginalFullRaster(full,{1280,720}));
+  full.scissor={0,0,1279,720};
+  assert(!CoversOriginalFullRaster(full,{1280,720}));
+  full.scissor={1,0,1280,720};
+  assert(!CoversOriginalFullRaster(full,{1280,720}));
+  full.scissor_enabled=false;full.x=1;
+  assert(!CoversOriginalFullRaster(full,{1280,720}));
   hulk::eor::xdk::OriginalRasterWindow v{64,32,800,400,0.25f,0.75f,true,{96,48,400,296}};
   const Rect hud{0,80,2560,1440};
   auto raster=MapOriginalRasterWindow(v,{1280,720},hud);

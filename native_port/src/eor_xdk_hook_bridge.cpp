@@ -4680,8 +4680,7 @@ struct AutomaticEorOwner {
             pipeline.original_hud_clip_coordinates_verified=true;
             const auto& live=*call.observed_vs_matrices;
             const auto& raster=live.raster;
-            if(raster && raster->x==0 && raster->y==0 &&
-               raster->width==float(source.width) && raster->height==float(source.height) && !raster->scissor_enabled &&
+            if(raster && native::CoversOriginalFullRaster(*raster,source) &&
                call.observed_live_pixel_shader_header &&
                call.observed_live_pixel_shader_header->pixel_sampling) {
               const auto sampled=call.observed_live_pixel_shader_header->pixel_sampling->sampled_slots;

@@ -245,8 +245,12 @@ class PcSettingsEscapeEdges {
     if(!focused){Reset();return {};}
     if(!active) {
       const bool consume=suppress_ && held;
-      if(!held)Reset();
-      else {armed_=false;down_=true;}
+      if(!held) {
+        // A neutral focused sample on the retail entry is also a valid
+        // baseline. Otherwise a quick first Escape tap immediately after
+        // selecting PC Settings was consumed without ever navigating back.
+        armed_=!queued;down_=false;suppress_=false;
+      } else {armed_=false;down_=true;}
       return {false,consume};
     }
     if(!armed_) {
