@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_original_archive_layout.h"
+#include "../native_port/src/eor_archive.h"
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -10,6 +11,24 @@ int main(){
   struct Cleanup {fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{root};
   const auto put=[&](const fs::path& p){fs::create_directories(p.parent_path());std::ofstream(p).put('x');};
   Check(OriginalArchiveLocations({}).empty());Check(OriginalArchiveLocations(root).empty());
+  // An authenticated index alone cannot make a truncated ARC usable.
+  {
+    using hulk::eor::ArchiveCoversIndexedGroup;
+    using hulk::eor::Resource;
+    const auto archive=root/"ranges"/"MODELS.ARC";
+    const std::array<Resource,2> records{{{1,4,8,0},{2,12,4,0}}};
+    Check(!ArchiveCoversIndexedGroup(records,archive));
+    put(archive);
+    Check(!ArchiveCoversIndexedGroup(records,archive));
+    fs::resize_file(archive,15);
+    Check(!ArchiveCoversIndexedGroup(records,archive));
+    fs::resize_file(archive,16);
+    Check(ArchiveCoversIndexedGroup(records,archive));
+    const std::array<Resource,1> overflow{{{3,UINT32_MAX,2,0}}};
+    Check(!ArchiveCoversIndexedGroup(overflow,archive));
+    Check(!ArchiveCoversIndexedGroup(std::span<const Resource>{},archive));
+  }
+
   const auto flat_root=root/"flat";
   const auto flat=flat_root/"Data";
   const auto approve=[](const fs::path&){return true;};
