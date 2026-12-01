@@ -876,6 +876,20 @@ int main() {
     masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=blend;
     assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
   }
+  // Alpha equations consume scalar A, including original COLOR aliases.
+  // Source-only alpha must not require an initialized color attachment;
+  // the aliases of destination alpha still do.
+  masked_regs->fixed_graphics_state->original_register_values[16+4]=8u;
+  for(uint32_t alias : {4u,5u}) {
+    masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=alias<<16u;
+    assert(!gpu::OriginalColorReadsPrior(*masked_regs->fixed_graphics_state,0u));
+    assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  }
+  for(uint32_t alias : {8u,9u}) {
+    masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=alias<<16u;
+    assert(gpu::OriginalColorReadsPrior(*masked_regs->fixed_graphics_state,0u));
+    assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  }
   masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
   masked_regs->fixed_graphics_state->original_register_values[16+4]=0u;
   masked_before_clear.commands.erase(masked_before_clear.commands.begin()+5);
