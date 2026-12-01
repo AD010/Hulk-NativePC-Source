@@ -746,7 +746,8 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
     const aot::OriginalXdkShaderSamplers& samplers,DiligentOriginalTextureResidency& residency) {
   if(!identities || !xdk::MatchesOriginalVertexOnlyFixedState(call) ||
      !call.observed_shader_constants || !call.observed_shader_constants->fixed_graphics_state ||
-     !call.captured_vertex_bindings || !call.vertex_declaration)
+     (!xdk::DecodeOriginalRuntimeInlineVertices(call) &&
+      (!call.captured_vertex_bindings || !call.vertex_declaration)))
     throw std::invalid_argument("Original vertex-only geometry or registers unavailable");
   const auto& live=*call.observed_vs_matrices;
   const auto& fixed=*call.observed_shader_constants->fixed_graphics_state;

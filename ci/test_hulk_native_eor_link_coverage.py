@@ -379,6 +379,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         replay=(ROOT / "native_port/src/eor_aot_draw_bridge.cpp").read_text()
         self.assertIn("ProduceOriginalVertexOnlyMaterial(call,frame.sequence,ordinal",bridge)
         self.assertIn("DecodeOriginalRuntimeGeometry(call,analysis.interface)",producer)
+        vertex_only=producer.split("ProduceOriginalVertexOnlyMaterial(",1)[1].split("ProduceOriginalRuntimeMaterial(",1)[0]
+        self.assertIn("!xdk::DecodeOriginalRuntimeInlineVertices(call) &&",vertex_only)
+        self.assertIn("DecodeOriginalRuntimeGeometry(call,analysis.interface)",vertex_only)
         self.assertIn("result.draw.original_vertex_only=bool(pass.original_vertex_only)",backend)
         self.assertIn("packed.ps_abi=d.original_vertex_only ? FloatRegisterAbi::Unused",backend)
         self.assertIn("target_.BindOriginalVertexOnlyProgram(",replay)
