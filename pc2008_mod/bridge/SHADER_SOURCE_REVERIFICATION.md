@@ -24,3 +24,17 @@ not available in this container. No native_port or workflow changes.
 ## Unified source mapping
 
 Both the original PC shader mapper and the pinned five-pair candidate builder now use the same bounded SM2/SM3 token parser. It skips comment and instruction payloads rather than treating an embedded END-like DWORD as a program terminator. The mapper emits absolute ARC offsets and exact SHA256 names for the current HulkPC.asi PS cache, retaining legacy FNV/CRC names for older tooling. No VS replacement is claimed. Reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/display/instruction-token . Added synthetic regressions; execution and original archive re-verification are pending while the compute container is unavailable.
+
+## Experimental same-profile runtime staging
+
+The batch builder accepts repeatable `--runtime-effect` selections from its
+five pinned source pairs. After translation and FXC compilation, only distinct
+normalized same-profile bytecode from this invocation may be staged. All
+selected effects must succeed or no cache directory is published. The output
+`runtime_candidate/HulkBridge/shaders/PS_<original_sha256>.bin` matches the
+unified ASI lookup; its manifest records candidate hashes and explicitly
+states that GPU/game validation has not taken place. SM3-only success is no
+longer a successful native cache build. No auto-install or INI changes.
+The world ARC validator also uses bounded D3D9 token scanning now instead
+of accepting merely the presence of a version and CTAB marker. New tests
+are pending execution; private sources are not redistributed.

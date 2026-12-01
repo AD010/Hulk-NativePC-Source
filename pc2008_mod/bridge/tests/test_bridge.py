@@ -14,6 +14,10 @@ def sample_model(name):
     raw=b'\x01\0\0\0\0\0'+name.encode()+b'\0'+b'\0'+struct.pack('<I',1)
     return raw+b'first_surface\0'+(b'\0'*64)
 
+def sample_shader(version):
+    return struct.pack('<14I',version,0x0008fffe,0x42415443,28,0,version,0,28,0,0,
+                       0x02000001,0x800f0000,0xa0e40000,0xffff)
+
 class BridgeTests(unittest.TestCase):
     def test_pc_index_group_roundtrip(self):
         entries=[(name,{}) for name in GROUPS]
@@ -77,7 +81,7 @@ class BridgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);data=root/'original';data.mkdir()
             model=sample_model('world_model');mkey=bridge.crc_hash('world_model')
-            shader=b'Ribbon\0'+struct.pack('<II',0xfffe0200,0x0044fffe)+b'CTAB'+b'\0'*32+b'\xff\xff\0\0'+struct.pack('<II',0xffff0200,0x0044fffe)+b'CTAB'+b'\0'*32+b'\xff\xff\0\0'+b'\0'*160
+            shader=b'Ribbon\0'+sample_shader(0xfffe0200)+sample_shader(0xffff0200)+b'\0'*160
             skey=bridge.crc_hash('Ribbon')
             tables={}
             for group,name,key,payload in [('Models','world_model',mkey,model),('ShaderEffects','Ribbon',skey,shader)]:
@@ -262,10 +266,11 @@ class BridgeTests(unittest.TestCase):
     def test_shader_format_refuses_xenos_without_d3d9_tokens(self):
         name=b'Ribbon\0'
         key=bridge.crc_hash('Ribbon')
-        vs=struct.pack('<II',0xfffe0200,0x0044fffe)+b'CTAB'+b'\0'*32+b'\xff\xff\0\0'
-        ps=struct.pack('<II',0xffff0200,0x0044fffe)+b'CTAB'+b'\0'*32+b'\xff\xff\0\0'
+        vs=sample_shader(0xfffe0200)
+        ps=sample_shader(0xffff0200)
         pc=name+vs+ps+b'\0'*160
         bridge.validate_effect(pc,key)
+        with self.assertRaises(ValueError):bridge.validate_effect(name+vs+ps[:-4]+b'\0'*160,key)
         with self.assertRaises(ValueError):bridge.validate_effect(b'Xbox'+b'\0'*180,key)
         with self.assertRaises(ValueError):bridge.validate_effect(pc.replace(struct.pack('<I',0xfffe0200),b'\x10\x2a\x11\0'),key)
         self.assertEqual(bridge.crc_hash('Ribbon'),0x01e1c422)

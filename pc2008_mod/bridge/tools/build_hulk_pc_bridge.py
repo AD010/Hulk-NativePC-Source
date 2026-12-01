@@ -98,18 +98,14 @@ def validate_effect(payload:bytes, resource_id:int):
     if end<1:raise ValueError('Original PC ShaderEffect has no name')
     name=payload[:end].decode('ascii')
     if resource_id!=crc_hash(name):raise ValueError('Effect ID does not match original PC name')
-    offsets=[i for i in range(len(payload)) if payload.startswith(b'CTAB',i)]
-    if len(offsets)<2 or len(offsets)%2 or len(offsets)>256:
-        raise ValueError('Original PC ShaderEffect lacks D3D9 VS/PS pairs')
-    vs=ps=0
-    for at in offsets:
-        if at<8:raise ValueError('D3D9 CTAB lacks shader version/comment')
-        version,comment=struct.unpack_from('<II',payload,at-8)
-        if (comment&0xffff)!=0xfffe or (comment>>16)<7:
-            raise ValueError('CTAB is not a D3D9 shader comment token')
-        if version in (0xfffe0200,0xfffe0300):vs+=1
-        elif version in (0xffff0200,0xffff0300):ps+=1
-        else:raise ValueError('CTAB is not preceded by a PC VS/PS shader')
+    # Inspect real version/comment/instruction boundaries rather than any
+    # occurrence of the ASCII marker, which may appear in immediate data.
+    from d3d9_programs import scan_programs,VERSIONS
+    programs=list(scan_programs(payload))
+    if not 2<=len(programs)<=256:
+        raise ValueError('Original PC ShaderEffect lacks bounded D3D9 VS/PS pairs')
+    vs=sum(VERSIONS[v]=='VS' for _,_,v in programs)
+    ps=len(programs)-vs
     if vs!=ps:raise ValueError('PC ShaderEffect has unpaired VS/PS binaries')
     if payload[:1] in (b'\0',b'\xff') or b'\x10\x2a\x11' in payload:
         raise ValueError('Xbox Xenos ShaderEffect data not accepted in PC index')

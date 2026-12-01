@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build isolated D3D9 candidates from the five exact original PC/Xenos pairs.
+Optional explicit staging of same-profile compiled runtime candidates.
 No automatic installation: matching CTAB does not prove live pass equivalence.
 """
 import argparse
@@ -43,19 +44,69 @@ def extract(arc,bank):
             if sha(raw)!=x or p not in pc:raise ValueError('original shader identity mismatch')
             yield name,p,x,pc[p],raw
 
+def stage_runtime_candidates(output, selected, compiled):
+    """Publish a private experimental ASI cache only after every selected
+    shader has compiled in its original profile and retained its ABI.
+
+    compiled maps effect names to (original bytes, normalized bytes).
+    Callers must independently authenticate the original source pair.
+    """
+    from port_xenos_ps import normalize
+    selected=list(selected)
+    if not selected or len(set(selected))!=len(selected):
+        raise ValueError('select distinct runtime candidate effects')
+    if output.exists():
+        raise ValueError('runtime candidate output already exists')
+    files={}
+    for name in selected:
+        if name not in compiled:
+            raise ValueError('missing original-profile compiled shader: '+name)
+        original,code=compiled[name]
+        if code==original or normalize(original,code)!=code:
+            raise ValueError('not a distinct normalized original-profile shader: '+name)
+        key='PS_'+sha(original)+'.bin'
+        if key in files:
+            if files[key][0]!=code:
+                raise ValueError('conflicting original shader identity: '+name)
+            files[key][1].append(name)
+        else:
+            files[key]=(code,[name])
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.shader-runtime-',dir=output.parent) as temp:
+        root=Path(temp)/'complete'
+        shader_dir=root/'HulkBridge'/'shaders'
+        shader_dir.mkdir(parents=True)
+        rows=[]
+        for name,(code,effects) in sorted(files.items()):
+            (shader_dir/name).write_bytes(code)
+            rows.append({'path':'HulkBridge/shaders/'+name,
+                'effects':effects,'sha256':sha(code),'bytes':len(code)})
+        (root/'runtime_candidate.json').write_text(json.dumps({
+            'format':'HulkPC-D3D9-experimental-v1','files':rows,
+            'same_profile_and_abi':True,'live_game_verified':False,
+            'installed':False},indent=2)+'\n',encoding='utf-8')
+        if output.exists():raise ValueError('runtime candidate output already exists')
+        root.rename(output)
+    return rows
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('pc-archive','bank','out'):p.add_argument('--'+n,type=Path,required=True)
     for n in ('xenosrecomp','common','fxc'):p.add_argument('--'+n,type=Path)
     p.add_argument('--extract-only',action='store_true')
     p.add_argument('--hlsl-only',action='store_true',help='export adapted candidates without FXC; not runtime-approved')
+    p.add_argument('--runtime-effect',action='append',choices=[r[0] for r in PAIRS],
+                   help='stage explicitly selected original-profile compiled shaders for experimental ASI use')
     a=p.parse_args();out=a.out.resolve();repo=Path(__file__).resolve().parents[3]
     if out==repo or repo in out.parents:p.error('private output outside repository')
     if a.extract_only and a.hlsl_only:p.error('choose one extraction mode')
+    if a.runtime_effect and (a.extract_only or a.hlsl_only):p.error('runtime staging requires FXC binaries')
+    if a.runtime_effect and len(set(a.runtime_effect))!=len(a.runtime_effect):p.error('duplicate runtime effect selection')
+    if a.runtime_effect and (out/'runtime_candidate').exists():p.error('runtime candidate output already exists')
     if not a.extract_only and not all((a.xenosrecomp,a.common)):p.error('translator and common header required')
     if not (a.extract_only or a.hlsl_only) and not a.fxc:p.error('FXC required for binary candidates')
     rows=list(extract(a.pc_archive.read_bytes(),a.bank));out.mkdir(parents=True,exist_ok=True)
-    report=[]
+    report=[]; runtime_compiled={}
     for name,p,x,pc,xb in rows:
         item={'effect':name,'pc_sha256':p,'xbox_sha256':x,'status':'extracted'};report.append(item)
         if a.extract_only:continue
@@ -85,14 +136,26 @@ def main():
                         dest=out/(name+'_'+p+'.'+profile+'.candidate')
                         tmp=w/(profile+'.tmp');tmp.write_bytes(code);tmp.replace(dest)
                         item[profile]={'status':'compiled','sha256':sha(code)}
+                        if not sm3 and a.runtime_effect and name in a.runtime_effect:
+                            runtime_compiled[name]=(pc,code)
                     except (ValueError,OSError,subprocess.SubprocessError) as exc:
                         item[profile]={'status':'rejected','reason':str(exc)[:240]}
                 item['status']='attempted'
         except (ValueError,OSError,subprocess.SubprocessError) as exc:
             item['status']='translation_failed';item['reason']=type(exc).__name__
-    (out/'candidate_report.json').write_text(json.dumps({'pairs':report,'runtime_verified':False,'installed':0},indent=2)+'\n',encoding='utf-8')
+    runtime={'status':'not_requested'}
+    if a.runtime_effect:
+        try:
+            files=stage_runtime_candidates(out/'runtime_candidate',a.runtime_effect,runtime_compiled)
+            runtime={'status':'staged','files':files}
+        except (ValueError,OSError) as exc:
+            runtime={'status':'rejected','reason':str(exc)[:240]}
+    (out/'candidate_report.json').write_text(json.dumps({'pairs':report,'runtime_candidate':runtime,
+        'runtime_verified':False,'installed':0},indent=2)+'\n',encoding='utf-8')
     print('Verified',len(rows),'private source pairs; no automatic installation')
+    if a.runtime_effect:return 0 if runtime['status']=='staged' else 1
     if a.hlsl_only:return 0 if all(i.get('hlsl')=='adapted_candidate' for i in report) else 1
-    return 0 if a.extract_only or all(any(i.get(k,{}).get('status')=='compiled' for k in ('original','sm3')) for i in report) else 1
+    # SM3 probes are research only and cannot satisfy the native SM2 cache.
+    return 0 if a.extract_only or all(i.get('original',{}).get('status')=='compiled' for i in report) else 1
 
 if __name__=='__main__':raise SystemExit(main())
