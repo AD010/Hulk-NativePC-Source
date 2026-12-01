@@ -4071,13 +4071,13 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
     const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
   if(rejection)*rejection="original target contract incomplete: projection or output";
   const char* target_rejection=nullptr;
-  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness);
+  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness,backbuffer);
   const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
   if(!target && (reason=="Resolve requires initialized color target" ||
                  reason=="Draw blends with uninitialized RT0")) {
     const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
     if(!overwrites.ordinals.empty())
-      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness);
+      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness,backbuffer);
   }
   if(!target) {
     if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
