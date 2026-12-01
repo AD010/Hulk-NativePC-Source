@@ -81,7 +81,8 @@ inline bool ReflectLeaf(const Contract& c,std::map<std::string,Binding>& out) {
     Binding b{u16(at+4),u16(at+6),u16(at+8),u16(ty),u16(ty+2),
               u16(ty+4),u16(ty+6),u16(ty+8)};
     if(b.count!=1 || b.elements!=1 || u16(ty+10) || u32(ty+12))return false;
-    if(b.set==2 && b.cls==1 && b.type==3 && b.rows==1 && (b.cols==3 || b.cols==4)) {
+    if(b.set==2 && b.type==3 && b.rows==1 &&
+       ((b.cls==0 && b.cols==1) || (b.cls==1 && b.cols>=2 && b.cols<=4))) {
       const unsigned limit=c.version==0xffff0200u?32u:224u;
       if(b.index>=limit || usedFloat[b.index] || (def && (def<28 || !in(def,16))))return false;
       usedFloat[b.index]=true;

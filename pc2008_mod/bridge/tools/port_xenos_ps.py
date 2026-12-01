@@ -60,14 +60,19 @@ def reflection(table, endian='<'):
         no, rs, reg, slots, reserved, ty, default = read('<I4H2I', offset+20*i)
         symbol = name(no)
         shape = read('<6HI', ty)
-        # Only float3/float4 vectors and 2D sampler. Preserve original PC defaults
-        # by restoring its complete CTAB after validated compilation.
+        # Leaf float scalars/vectors and 2D samplers only. The original PC
+        # CTAB and defaults are restored after validated compilation.
+        float_leaf=(shape==(0,3,1,1,1,0,0) or
+                    shape in ((1,3,1,2,1,0,0),(1,3,1,3,1,0,0),(1,3,1,4,1,0,0)))
         if default:
             require(rs == 2 and default >= 28 and default % 4 == 0,
                     'unsupported CTAB default')
-            read('<%df' % shape[3], default) if shape[3] in (3,4) else require(False, 'unsupported default vector width')
+            require(float_leaf,'unsupported default float layout')
+            # D3D9 CTAB default data occupies its full float register. Keep
+            # the existing packed-source allowance for Xenos CTAB only.
+            read('<%df' % (4 if endian=='<' else shape[3]),default)
         require(not reserved and slots == 1 and
-                (rs == 2 and shape in ((1,3,1,3,1,0,0),(1,3,1,4,1,0,0)) and reg < 224 or
+                (rs == 2 and float_leaf and reg < 224 or
                  rs == 3 and shape == (4,12,1,1,1,0,0) and reg < 16),
                 'unsupported CTAB constant layout: '+symbol)
         require(re.fullmatch(r'[A-Za-z_]\w*', symbol, re.ASCII) and
@@ -124,15 +129,28 @@ def lower(generated, original, xbox=None, *, target_profile=None):
         if rs == 2:
             require(constants.get(name) == str(source_reg), 'unmatched Xbox float register: '+name)
             require(reg < (32 if target == 'ps_2_0' else 224), 'PC float register limit')
-            if shape[3] == 3:
-                # XenosRecomp declares every register as float4 even where
-                # the original game CTAB defines a float3. Never invent .w.
-                # Every body use must be an explicit swizzle of xyz only.
-                for use in re.finditer(r'\b'+re.escape(name)+r'\b',body):
+            cols=shape[3]
+            if cols<4:
+                # XenosRecomp exposes a float4 register; the native PC
+                # CTAB may expose fewer components. Refuse any read of a
+                # component the original engine does not bind. Scalars
+                # need explicit splat lowering to avoid relying on FXC
+                # accepting a swizzle on a scalar expression.
+                uses=list(re.finditer(r'\b'+re.escape(name)+r'\b',body))
+                allowed='xyzw'[:cols]+'rgba'[:cols]
+                for use in uses:
                     swizzle=re.match(r'\.([xyzwrgba]{1,4})\b',body[use.end():])
-                    require(swizzle and len(swizzle[1])<=4 and not any(
-                        c in 'wa' for c in swizzle[1]), 'unbound fourth component: '+name)
-            declarations.append(f'float{shape[3]} {name} : register(c{reg});')
+                    require(swizzle and all(c in allowed for c in swizzle[1]),
+                            'unbound component: '+name)
+                    require(all(c in 'xyzw' for c in swizzle[1]) or
+                            all(c in 'rgba' for c in swizzle[1]),'mixed swizzle components')
+                if cols==1:
+                    def scalar_swizzle(m):
+                        count=len(m[1])
+                        return name if count==1 else 'float'+str(count)+'('+', '.join([name]*count)+')'
+                    body=re.sub(r'\b'+re.escape(name)+r'\.([xr]{1,4})\b',scalar_swizzle,body)
+            typename='float' if cols==1 else 'float'+str(cols)
+            declarations.append(f'{typename} {name} : register(c{reg});')
         else:
             require(descriptors.get((name,'Texture2D')) == source_reg and
                     descriptors.get((name,'Sampler')) == source_reg+48, 'unmatched Xbox sampler: '+name)
