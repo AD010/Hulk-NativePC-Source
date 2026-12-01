@@ -133,6 +133,31 @@ int main() {
   assert(gpu::PlanOriginalNativeTargets(region_only,1280,720));
   region_only.calls[0].observed_vs_matrices->raster->scissor[2]=33;
   assert(!gpu::PlanOriginalNativeTargets(region_only,1280,720));
+  // Screen-space regional dependencies must use the physical pixel grid
+  // and admit a frame only if both the full and fitted HUD raster are
+  // covered. A later full Clear is still required for the final Resolve.
+  {
+    auto screen_region_frame=frame;
+    auto& screen_region_clear=screen_region_frame.commands[4];
+    screen_region_clear.gpr[2]=0x1000u;
+    screen_region_clear.captured_clear->has_rect=true;
+    screen_region_clear.captured_clear->rect={64,32,320,96};
+    auto& screen_region_draw=screen_region_frame.calls[0];
+    screen_region_draw.observed_vs_matrices->raster->scissor_enabled=true;
+    screen_region_draw.observed_vs_matrices->raster->scissor={64,32,320,96};
+    auto screen_region_regs=std::make_shared<OriginalShaderRegisters>(*screen_region_draw.observed_shader_constants);
+    screen_region_regs->fixed_graphics_state->original_register_values[43]=0x00010106u;
+    screen_region_draw.observed_shader_constants=screen_region_regs;
+    screen_region_frame.commands.insert(screen_region_frame.commands.end()-2,Clear(4,1280,720));
+    assert(!gpu::PlanOriginalNativeTargets(screen_region_frame,1280,720));
+    assert(gpu::PlanOriginalNativeTargets(screen_region_frame,1280,720,nullptr,nullptr,nullptr,{1280,720}));
+    assert(gpu::PlanOriginalNativeTargets(screen_region_frame,1280,720,nullptr,nullptr,nullptr,{2560,1440}));
+    assert(!gpu::PlanOriginalNativeTargets(screen_region_frame,1280,720,nullptr,nullptr,nullptr,{2560,1600}));
+    screen_region_frame.commands[4].captured_clear->rect={64,0,320,140};
+    assert(gpu::PlanOriginalNativeTargets(screen_region_frame,1280,720,nullptr,nullptr,nullptr,{2560,1600}));
+    screen_region_frame.commands.erase(screen_region_frame.commands.end()-3);
+    assert(!gpu::PlanOriginalNativeTargets(screen_region_frame,1280,720,nullptr,nullptr,nullptr,{2560,1600}));
+  }
   const auto auto_plan=gpu::PlanOriginalNativeTargets(frame);
   assert(auto_plan && auto_plan->format.original_graph==plan->format.original_graph);
   // A retained viewport can extend beyond the current RT. Its transform
