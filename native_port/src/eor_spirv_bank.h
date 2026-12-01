@@ -60,6 +60,14 @@ struct Blob {
 // Four bits per original color location; nullopt is an unsupported interface.
 std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> words);
 bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words);
+// Scalar resource ABI is independent of the number of valid float color
+// outputs. The actual Draw's physical attachments and write mask are
+// checked separately by SupportsOriginalColorWriteMask before GPU replay.
+inline bool SupportsOriginalScalarFragmentInterface(const Blob& pixel) {
+  return pixel.stage==Stage::Pixel &&
+      (pixel.fragment_output_mask ? pixel.fragment_output_mask :
+       OriginalFragmentOutputMask(pixel.spirv)).has_value();
+}
 // A nonzero upper XDK write mask may refer to a retained attachment
 // outside this epoch. Only drop those component fields when the exact
 // program cannot address them. If the guest already masked them off,

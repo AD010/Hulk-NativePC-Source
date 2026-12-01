@@ -149,6 +149,7 @@ int main() {
       four.insert(four.end(),{(4u<<16)|71u,5u+slot,30u,slot,(4u<<16)|59u,4u,5u+slot,3u});
     assert(OriginalFragmentOutputMask(four)==0xffffu);
     Blob all{Stage::Pixel,four};
+    assert(SupportsOriginalScalarFragmentInterface(all));
     assert(SupportsOriginalColorWriteMask(0xffffu,all,4));
     assert(!SupportsOriginalColorWriteMask(0xffffu,all,3));
     assert(SupportsOriginalColorWriteMask(0x0fffu,all,3));
@@ -158,6 +159,9 @@ int main() {
     auto outside=rt0;outside[14]=4;
     assert(!OriginalFragmentOutputMask(outside));
     Blob original_pixel{Stage::Pixel,mrt};
+    assert(SupportsOriginalScalarFragmentInterface(original_pixel));
+    assert(!SupportsOriginalScalarFragmentInterface(Blob{Stage::Pixel,outside}));
+    assert(!SupportsOriginalScalarFragmentInterface(Blob{Stage::Vertex,rt0}));
     assert(SupportsOriginalRt0WriteMask(0x000fu,original_pixel));
     assert(SupportsOriginalRt0WriteMask(0u,original_pixel));
     assert(!SupportsOriginalRt0WriteMask(0x00ffu,original_pixel));

@@ -34,6 +34,8 @@ struct ScalarInterface {
 // this producer does not claim to know it until an XDK boolean ABI exists.
 inline ScalarInterface InspectScalarInterface(const aot::Blob& shader) {
   ScalarInterface out;
+  if(shader.stage==aot::Stage::Pixel &&
+     !aot::SupportsOriginalScalarFragmentInterface(shader))out.supported=false;
   struct Type {uint32_t op=0,a=0,b=0;};
   struct Variable {uint32_t type=0,storage=0;};
   std::map<uint32_t,Type> types;
@@ -79,8 +81,8 @@ inline ScalarInterface InspectScalarInterface(const aot::Blob& shader) {
       if(shared)throw std::invalid_argument("Duplicate scalar shared block");
       shared=id;
     }
-    if(shader.stage==aot::Stage::Pixel && var.storage==3u && loc.contains(id) &&
-       loc.at(id)!=0u)out.supported=false; // MRT is not a single-target pass.
+    // Fragment outputs were validated against the actual main entry
+    // interface above. RT1..RT3 are supported by the native MRT pipeline.
     if(shader.stage!=aot::Stage::Vertex || var.storage!=1u)continue;
     if(builtins.contains(id)){out.supported=false;continue;}
     const auto l=loc.find(id);
@@ -473,7 +475,7 @@ inline ProducedWorldMaterial ProduceOriginalWorldMaterial(
      (!call.observed_shader_constants || !xdk::PackOriginalScalarBooleans(*call.observed_shader_constants)))
     throw std::invalid_argument("Missing original boolean register file");
   if(!vertex_interface.supported || !pixel_interface.supported)
-    throw std::invalid_argument("Unsupported original shared constants or MRT shader");
+    throw std::invalid_argument("Unsupported original shared constants or fragment interface");
   const auto exact=mesh_lookup.Find(call);
   if(!exact)throw std::invalid_argument("Original indexed VB/IB has no unique archived mesh");
   const model::UploadedOriginalModel* owner=nullptr;
