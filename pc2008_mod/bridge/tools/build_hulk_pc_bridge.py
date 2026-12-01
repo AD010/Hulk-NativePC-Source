@@ -356,6 +356,9 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
                    for off,size,reserved in final[group].values()):
                 raise ValueError('Combined ARC/index extent mismatch')
         (data/'index.ind').write_bytes(packed)
+        # Explicit opt-in map for the multi-ARC ASI route; no original files overwritten.
+        (stage/'HulkBridge.map').write_bytes(b'HULKBRIDGE-PC-world-v1\nindex.ind\n'+
+            ''.join(CATEGORIES[group]+'\n' for group in sorted(normalized)).encode('ascii'))
         report={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9',
                 'groups':reports,'declared_dependency_edges':edge_count,
                 'index_sha256':hash256(packed),'declared_dependencies_resolved':True,

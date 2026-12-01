@@ -100,6 +100,8 @@ class BridgeTests(unittest.TestCase):
                 report=bridge.build_world_package(index,data,manifest,out)
                 self.assertEqual(report['declared_dependency_edges'],1)
                 self.assertFalse(report['installation_approved'])
+                self.assertEqual((out/'HulkBridge.map').read_bytes(),
+                    b'HULKBRIDGE-PC-world-v1\nindex.ind\nMODELS.ARC\nSHADEREF.ARC\n')
                 final=dict(bridge.parse_index((out/'Data'/'index.ind').read_bytes()))
                 for group in tables:
                     self.assertGreater(final[group][next(iter(tables[group]))][0],4)

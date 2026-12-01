@@ -1,0 +1,17 @@
+#include "../src/BridgeMap.h"
+#include <assert.h>
+#include <string.h>
+#define M(s,c) HbMapMask(s,(unsigned)strlen(s),c)
+int main(void){
+ assert(M("HULKBRIDGE-PC-v1\nindex.ind\nMODELS.ARC\n",2)==HB_MODELS);
+ assert(M("HULKBRIDGE-PC-v1\nindex.ind\nSHADEREF.ARC\n",1)==HB_SHADERS);
+ assert(M("HULKBRIDGE-PC-world-v1\nindex.ind\nMODELS.ARC\nSHADEREF.ARC\nTEXTURES.ARC\n",3)==7);
+ assert(M("HULKBRIDGE-PC-world-v1\nindex.ind\nTEXTURES.ARC\n",3)==HB_TEXTURES);
+ assert(!M("HULKBRIDGE-PC-world-v1\nindex.ind\nMODELS.ARC\nMODELS.ARC\n",3));
+ assert(!M("HULKBRIDGE-PC-world-v1\nindex.ind\nTEXTURES.ARC\nother.arc\n",3));
+ assert(!M("HULKBRIDGE-PC-world-v1\nindex.ind\n",3));
+ assert(!M("HULKBRIDGE-PC-world-v1\nindex.ind\nTEXTURES.ARC",3));
+ assert(!M("HULKBRIDGE-PC-world-v1\nindex.ind\nTEXTURES.ARC\n",2));
+ assert(!M("HULKBRIDGE-PC-v1\nindex.ind\nMODELS.ARC\nSHADEREF.ARC\n",2));
+ return 0;
+}

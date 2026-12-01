@@ -94,3 +94,19 @@ bank belongs to the separate recomp effort, not the PC D3D9 API.
 Do not replace original `index.ind`, install raw Xbox `.ARC` files, disable
 DXVK, or enable empty resource mappings. No game build of the ongoing x64
 EoR recomp was launched for this new PC mod code.
+
+## Experimental coherent multi-archive bridge
+
+Category=3 reads a generated world-v1 HulkBridge.map at the sidecar root and
+redirects Data/index.ind plus all explicitly selected Models, ShaderEffects
+and Textures archives together. Stage the entire generated candidate as
+HulkBridge; do not mix single-archive and world layouts or edit files while
+the game is running. EnableResourceBridge remains 0 by default. The map
+must have exact known entries, no duplicates and no extra paths. All mapped
+files must open before hook activation; a subsequent failure opening a mapped
+file is returned to the engine, not silently substituted with original data
+whose offsets may differ from the already-read virtual index. The map is a
+layout contract, not a cryptographic or visual certification of assets. The
+legacy single-archive modes remain supported with the same fail-closed policy.
+A portable map parser regression was compiled and run (10 assertions); the
+full Win32 bridge and actual game behavior are not certified by this test.
