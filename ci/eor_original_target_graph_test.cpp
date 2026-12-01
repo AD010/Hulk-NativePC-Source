@@ -148,11 +148,17 @@ int main() {
     assert(admitted && admitted->format.original_graph.HasUnusedUpperColor(1,71));
     assert(gpu::SameOriginalTargetStorage(plan->format.original_graph,admitted->format.original_graph));
   }
+  // Exhaust all 65,536 hardware color masks against all eight possible
+  // combinations of bound upper slots. The reference expands each slot
+  // into its four original channel bits.
+  for(uint32_t bound=0;bound<=14u;bound+=2u) {
+    uint32_t blocked=0;
+    for(uint32_t slot=1;slot<=3;++slot)
+      if(bound&(1u<<slot))blocked|=15u<<(4u*slot);
+    for(uint32_t mask=0;mask<=0xffffu;++mask)
+      assert(gpu::OriginalUpperColorWritesDisabled(bound,mask)==((mask&blocked)==0u));
+  }
   for(uint32_t slot=1;slot<=3;++slot) {
-    for(uint32_t mask=0;mask<=0xffffu;++mask) {
-      assert(gpu::OriginalUpperColorWritesDisabled(1u<<slot,mask)==
-             ((mask&(15u<<(4u*slot)))==0u));
-    }
     auto writing=frame;
     auto selection=upper1;selection.gpr[1]=slot;
     writing.commands.insert(writing.commands.begin()+5,selection);
@@ -162,7 +168,7 @@ int main() {
     assert(!gpu::PlanOriginalNativeTargets(writing,1280,720));
     // A later rebind cannot authorize a previously rejected write.
     auto disabled=selection;disabled.gpr[2]=0;
-    writing.commands.insert(writing.commands.begin()+5,disabled);
+    writing.commands.insert(writing.commands.begin()+7,disabled);
     assert(!gpu::PlanOriginalNativeTargets(writing,1280,720));
   }
   assert(!gpu::OriginalUpperColorWritesDisabled(1u,0u));
