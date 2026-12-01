@@ -1082,7 +1082,7 @@ void NativeXAudio2Mixer::StopAll() noexcept {
   state_->voices.clear();
   state_->ClearRoomBuses();
   state_->wave_cache.Clear();state_->wave_index=nullptr;
-  state_->prepared_wave.reset();state_->wave_owner.reset();
+  state_->prepared_wave.Clear();state_->wave_owner.reset();
 }
 bool NativeXAudio2Mixer::OwnsVoice(VoiceId id) const noexcept {
   if(!Ready()||!id)return false;
