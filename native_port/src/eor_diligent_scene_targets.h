@@ -908,7 +908,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         }
       }
       std::optional<OriginalClearCoverage::Rect> screen_access, hud_access;
-      if(terminal_extent && extent==*terminal_extent && gpu.raster && physical.width) {
+      bool screen_access_checked=false;
+      const auto map_screen_access=[&]() {
+        if(screen_access_checked)return;
+        screen_access_checked=true;
+        if(!terminal_extent || extent!=*terminal_extent || !gpu.raster || !physical.width)return;
         const auto raster_rect=[&](native::Rect viewport)
             ->std::optional<OriginalClearCoverage::Rect> {
           const auto mapped=native::MapOriginalRasterWindow(*gpu.raster,
@@ -922,11 +926,13 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         const auto fit=display::FitOriginalPicture(physical.width,physical.height,
             extent.width,extent.height);
         if(fit.valid)hud_access=raster_rect({fit.x,fit.y,fit.width,fit.height});
-      }
+      };
       const auto draw_ready=[&](const std::set<uint32_t>& initialized,
           uint32_t owner,uint32_t aspect) {
         if(initialized.contains(owner) || no_fragments)return true;
         if(!graph.extents.contains(owner) || graph.extents.at(owner)!=extent)return false;
+        // Normal fully initialized render passes avoid all extra mapping.
+        map_screen_access();
         if(screen_access && hud_access) {
           const auto found=partial_clears.find({owner,aspect});
           const auto covered=[&](const OriginalClearCoverage::Rect& rect) {
