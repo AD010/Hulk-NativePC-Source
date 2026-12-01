@@ -4190,7 +4190,12 @@ std::optional<AutomaticArchivePaths> FindAutomaticArchives(
        !hulk::eor::source::IsArchiveFile(textures))continue;
     const auto streams=hulk::eor::source::OriginalTextureStreamArchive(location);
     try {
-      (void)Index::LoadPinnedUsaGraphicsArchive(index);
+      const auto parsed=Index::LoadPinnedUsaGraphicsArchive(index);
+      const auto& groups=parsed.groups();
+      if(!ArchiveCoversIndexedGroup(groups.at("Models"),models) ||
+         !ArchiveCoversIndexedGroup(groups.at("Textures"),textures) ||
+         (!streams.empty() && !ArchiveCoversIndexedGroup(groups.at("TexStreams"),streams)))
+        continue;
       AutomaticArchivePaths candidate{index,models,textures,streams};
       // Prefer the complete indexed texture family rather than silently
       // choosing a resident-only directory before a later full pack.
