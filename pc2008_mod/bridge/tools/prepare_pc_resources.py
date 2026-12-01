@@ -85,8 +85,99 @@ def stage_remaining_dds(pc_arc,pc_rows,final_arc,final_rows,cache_dir,report,out
     return {'added':added,'reused':reused,'skipped':skipped}
 
 
+def stage_runtime_shaders(manifest,pc_data,original,sidecar):
+    """Join explicitly selected native FXC outputs to the same world preview.
+
+    D3D9 uses bytecode identity globally; a matching PS can be shared by
+    several effects. Validate all original and virtual owners, not just the
+    name on the converter report. Reject changed/ambiguous shader identities
+    rather than accidentally applying a second material translation.
+    """
+    from build_pc_shader_candidates import PC_SHA, PAIRS
+    from d3d9_programs import scan_programs, MAX_PROGRAM_BYTES
+    from port_xenos_ps import normalize
+
+    manifest=Path(manifest).resolve()
+    if manifest.stat().st_size>65536:
+        raise ValueError('oversized runtime shader manifest')
+    report=json.loads(manifest.read_text(encoding='utf-8'))
+    rows=report.get('files')
+    if (report.get('format')!='HulkPC-D3D9-experimental-v1' or
+        report.get('same_profile_and_abi') is not True or
+        not isinstance(rows,list) or not 1<=len(rows)<=len(PAIRS)):
+        raise ValueError('invalid original-profile shader candidate manifest')
+    original_arc=pc_data/'SHADEREF.ARC'
+    if (not 4<=original_arc.stat().st_size<=world.ARC_LIMIT or
+        world.hash256(original_arc.read_bytes())!=PC_SHA):
+        raise ValueError('wrong original PC shader archive')
+    original_rows=original['ShaderEffects']
+    virtual_arc=sidecar/'Data'/'SHADEREF.ARC'
+    final_rows=(dict(world.parse_index((sidecar/'Data'/'index.ind').read_bytes()))['ShaderEffects']
+                if virtual_arc.is_file() else original_rows)
+    allowed={name:(key,pc) for name,key,pc,_ in PAIRS}
+
+    def programs(arc,entries):
+        found={}
+        with x.ArchiveReader(arc,entries) as reader:
+            for key in reader.keys_in_file_order():
+                raw=reader.read(key)
+                for start,end,version in scan_programs(raw):
+                    if version!=0xffff0200:
+                        continue
+                    code=raw[start:end]
+                    digest=world.hash256(code)
+                    if digest not in found:
+                        found[digest]=(code,set())
+                    found[digest][1].add(key)
+        return found
+
+    before=programs(original_arc,original_rows)
+    after=programs(virtual_arc,final_rows) if virtual_arc.is_file() else before
+    pending={};seen=set()
+    for row in rows:
+        path=row.get('path')
+        match=re.fullmatch(r'HulkBridge/shaders/PS_([0-9a-f]{64})\.bin',path or '')
+        effects=row.get('effects')
+        if (not match or not isinstance(effects,list) or not effects or
+            not all(isinstance(n,str) and n in allowed for n in effects) or
+            len(set(effects))!=len(effects) or seen.intersection(effects)):
+            raise ValueError('invalid shader effect/path identity')
+        digest=match.group(1)
+        keys={allowed[n][0] for n in effects}
+        if any(allowed[n][1]!=digest for n in effects) or digest in pending:
+            raise ValueError('shader candidate does not match original effect')
+        seen.update(effects)
+        if (digest not in before or digest not in after or
+            before[digest][1]!=keys or after[digest][1]!=keys):
+            raise ValueError('shader ownership changed or ambiguous in world package')
+        source=(manifest.parent/path).resolve()
+        if manifest.parent not in source.parents:
+            raise ValueError('shader candidate outside private source directory')
+        size=source.stat().st_size
+        if (not 12<=size<=MAX_PROGRAM_BYTES or size%4 or
+            size!=row.get('bytes')):
+            raise ValueError('invalid shader candidate extent')
+        code=source.read_bytes()
+        expected=row.get('sha256')
+        if not isinstance(expected,str) or world.hash256(code)!=expected:
+            raise ValueError('shader candidate SHA-256 mismatch')
+        original_code=before[digest][0]
+        if code==original_code or normalize(original_code,code)!=code:
+            raise ValueError('shader candidate changes original profile or ABI')
+        pending[digest]=(code,sorted(effects),expected)
+    target=sidecar/'shaders'
+    target.mkdir(parents=True,exist_ok=False)
+    result=[]
+    for digest,(code,effects,sha) in sorted(pending.items()):
+        name='PS_'+digest+'.bin'
+        with (target/name).open('xb') as f:f.write(code)
+        result.append({'path':'HulkBridge/shaders/'+name,'effects':effects,
+                       'sha256':sha,'bytes':len(code)})
+    return result
+
+
 def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=None,
-            include_same_resolution=False,extra_manifests=()):
+            include_same_resolution=False,extra_manifests=(),shader_manifest=None):
     pc_index,pc_data,xb_index,xb_arc,out=map(lambda p:Path(p).resolve(),
                                              (pc_index,pc_data,xb_index,xb_arc,out))
     repo=Path(__file__).resolve().parents[3]
@@ -123,7 +214,9 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
             final_arc=pc_arc;final_rows=pc_rows
         loose=stage_remaining_dds(pc_arc,pc_rows,final_arc,final_rows,texture_cache,decoded,
                                   sidecar/'textures')
-        if not world_report and not loose['added']:
+        shaders=(stage_runtime_shaders(shader_manifest,pc_data,dict(original),sidecar)
+                 if shader_manifest is not None else [])
+        if not world_report and not loose['added'] and not shaders:
             raise ValueError('no compatible resource candidates')
         count=len(list((sidecar/'textures').glob('*.dds')))
         # The candidate is independent of original Xbox archives at runtime.
@@ -132,7 +225,10 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         settings={'EnableResourceBridge':int(world_report is not None),
                   'EnableXboxTextureCache':int(count>0),'EnableXboxArchiveTextures':0,
                   'EnableXboxPersistentTextureCache':0,
-                  'EnableXboxSameResolutionTextures':int(include_same_resolution)}
+                  'EnableXboxSameResolutionTextures':int(include_same_resolution),
+                  'EnableExperimentalPixelShaderCache':int(bool(shaders)),
+                  'EnableExperimentalHlslCompile':0,
+                  'CaptureOriginalPixelShaders':0}
         for key,value in settings.items():
             ini,n=re.subn(r'(?m)^'+re.escape(key)+r'=\d+$',f'{key}={value}',ini)
             if n!=1:raise ValueError('candidate INI setting drift: '+key)
@@ -141,6 +237,7 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
                 'decoded_texture_candidates':len(decoded['replacements']),
                 'converted_txfl_records':staged,'runtime_dds_files':count,
                 'loose_dds':loose,'world':world_report,
+                'runtime_shader_candidates':shaders,
                 'live_game_verified':False,'installed':False}
         (candidate/'resource_preview.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         if out.exists():raise ValueError('output already exists')
@@ -159,10 +256,13 @@ def main():
     p.add_argument('--include-same-resolution',action='store_true')
     p.add_argument('--manifest',type=Path,action='append',default=[],
                    help='already converted PC model/effect manifests only')
+    p.add_argument('--shader-manifest',type=Path,
+                   help='explicit original-profile runtime_candidate.json from the private FXC pipeline')
     a=p.parse_args()
     report=prepare(a.pc_index,a.pc_data,a.xb_index,a.xb_arc,a.region,a.out,
                    streams=a.streams,samples=a.samples,
-                   include_same_resolution=a.include_same_resolution,extra_manifests=a.manifest)
+                   include_same_resolution=a.include_same_resolution,extra_manifests=a.manifest,
+                   shader_manifest=a.shader_manifest)
     print(json.dumps({k:report[k] for k in ('decoded_texture_candidates','converted_txfl_records',
-                                           'runtime_dds_files','live_game_verified')},indent=2))
+                                           'runtime_dds_files','runtime_shader_candidates','live_game_verified')},indent=2))
 if __name__=='__main__':main()
