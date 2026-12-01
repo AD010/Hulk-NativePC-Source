@@ -62,6 +62,28 @@ class OriginalClearCoverage {
     }
     return true;
   }
+  // Map actual recorded Clear rectangles onto the same physical
+  // texel-centre lattice as the Vulkan Clear implementation. This is
+  // a query only; it never credits Draws or enlarges source coverage.
+  bool CoversMapped(Rect r,uint32_t source_width,uint32_t source_height,
+                    uint32_t host_width,uint32_t host_height) const {
+    if(!source_width || !source_height || source_width!=width_ ||
+       source_height!=height_ || !host_width || !host_height ||
+       host_width>16384u || host_height>16384u)return false;
+    OriginalClearCoverage mapped;
+    mapped.width_=host_width;mapped.height_=host_height;
+    mapped.complete_=complete_;
+    mapped.rectangles_.reserve(rectangles_.size());
+    for(const auto& source:rectangles_) {
+      Rect physical{};
+      for(size_t axis=0;axis<4;++axis)
+        physical[axis]=xdk::MapOriginalTexelEdge(source[axis],
+            axis%2?source_height:source_width,axis%2?host_height:host_width);
+      if(physical[0]<physical[2] && physical[1]<physical[3])
+        mapped.rectangles_.push_back(physical);
+    }
+    return mapped.Covers(r,host_width,host_height);
+  }
  private:
   uint32_t width_=0,height_=0;
   bool complete_=false;
