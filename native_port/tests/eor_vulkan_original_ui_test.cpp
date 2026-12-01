@@ -835,7 +835,7 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
   gpu::DiligentEorDirectBackend transient(device,context,scene,meshes,modules,bank,effects,
       frame,format,{},{},constants,output);
   xdk::FrameCapture sequence_capture;
-  auto stage=[&](bool masked) {
+  auto stage=[&](bool masked,bool immediate=false) {
     const auto epoch=sequence_capture.NextFrameSequence();
     auto source=indexed;
     source.original_engine_shader_method=parent;
@@ -853,7 +853,25 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
     registers->fixed_graphics_state=FixtureFixedState(screen.guest_device,masked?0u:15u);
     source.observed_shader_constants=registers;
     batch.original_pipeline.original_runtime_frame=epoch;
-    const auto item=transient.StageOriginalRuntimeDraw(source,epoch,0,batch,geometry,residency);
+    auto actual_geometry=geometry;
+    if(immediate) {
+      // Replay the SAME original glyph bytes and shader through the
+      // generic immediate stream producer, without a synthetic VB.
+      source.kind=xdk::Kind::EndVertices;source.function=0x8288d8f8;
+      source.lr=0x82676344;source.gpr={screen.guest_device};
+      xdk::UsaVertexDeclaration declaration{live.original_vertex_declaration_guest_object,1,true};
+      declaration.elements={{0,0,0x2a23b9u,0},{0,12,0x182886u,0xa0000u},
+                            {0,16,0x2c23a5u,0x50000u}};
+      source.inline_vertices=xdk::OriginalInlineVertexBatch{
+          std::move(declaration),13u,24u,vb->guest_size/24u,vb};
+      const auto* vertex=bank.Find(pass.original_vertex_shader_sha256,aot::Stage::Vertex);
+      if(!vertex)throw std::runtime_error("Immediate fixture vertex shader unavailable");
+      actual_geometry=gpu::live::DecodeOriginalRuntimeGeometry(source,gpu::live::InspectScalarInterface(*vertex));
+      if(actual_geometry.indices!=geometry.indices ||
+         actual_geometry.vertex_count!=geometry.vertex_count)
+        throw std::runtime_error("Immediate source geometry differs from the indexed reference");
+    }
+    const auto item=transient.StageOriginalRuntimeDraw(source,epoch,0,batch,actual_geometry,residency);
     sequence_capture.RecordCommand(clear);
     sequence_capture.Record(source);
     sequence_capture.RecordCommand({Kind::Resolve,0x828897f8,0,{screen.guest_device,0,0,screen.guest_front_buffer}});
@@ -868,6 +886,12 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
   aot::ReplayAotScene(frame,{&second_item,1},bank,effects,reflection,transient,&second);
   transient.RetireCompletedOriginalFontDraws(second.sequence);
   if(composites!=6)throw std::runtime_error("Repeated runtime Draw lost one material generation");
+  mask_all_color=false;
+  const auto [immediate_frame,immediate_draw]=stage(false,true);
+  aot::ReplayAotScene(frame,{&immediate_draw,1},bank,effects,reflection,transient,&immediate_frame);
+  transient.RetireCompletedOriginalFontDraws(immediate_frame.sequence);
+  if(composites!=7)throw std::runtime_error("Original immediate stream did not reproduce the reference image");
+  std::cout<<"Native immediate stream matched the captured glyph reference\n";
   std::cout<<"Native indexed XYZ/UV/color mesh matched the captured glyph reference\n";
   std::cout<<"Production Font_Main replay matched "<<size.width*size.height<<" pixels in one offscreen composite\n";
 }
