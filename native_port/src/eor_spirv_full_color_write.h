@@ -27,7 +27,7 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
   std::map<std::pair<uint32_t,uint32_t>,uint32_t> offsets;
   std::map<uint32_t,uint32_t> constants;
   std::map<uint32_t,std::string> names;
-  std::set<uint32_t> interface;
+  std::set<uint32_t> entry_ids;
   uint32_t main=0;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -35,7 +35,7 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
     const auto w=words.subspan(i,n);i+=n;
     if(op==15u && n>=5u && w[1]==(vertex?0u:4u) && w[3]==0x6e69616du && !w[4]) {
       if(main || !w[2])return false;
-      main=w[2];interface.insert(w.begin()+5,w.end());
+      main=w[2];entry_ids.insert(w.begin()+5,w.end());
     } else if(op==5u && n>=3u) {
       const auto name=DecodeTerminalSpirvString(w.subspan(2));if(!name)return false;
       names[w[1]]=*name;
@@ -43,7 +43,7 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
     else if((op==21u || op==23u || op==32u) && n==4u)types[w[1]]={op,w[2],w[3]};
     else if(op==22u && n==3u)types[w[1]]={op,w[2],0};
     else if(op==20u && n==2u)types[w[1]]={op,0,0};
-    else if(op==30u && n>=2u)structs[w[1]]={w.begin()+2,w.end()};
+    else if(op==30u && n>=2u)structs[w[1]].assign(w.begin()+2,w.end());
     else if(op==43u && n==4u && types.contains(w[1]) &&
             types.at(w[1]).op==21u && types.at(w[1]).a==32u)constants[w[2]]=w[3];
     else if((op==41u || op==42u) && n==3u)constants[w[2]]=op==41u?1u:0u;
@@ -66,7 +66,7 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
   if(!main)return false;
   uint32_t output=0,shared=0;
   for(const auto& [id,v]:vars) {
-    if(v.storage==3u && interface.contains(id)) {
+    if(v.storage==3u && entry_ids.contains(id)) {
       const auto d=deco.find(id);if(d==deco.end())return false;
       if(d->second.builtin!=UINT32_MAX) {
         if(!vertex || (d->second.builtin!=0u && d->second.builtin!=1u))return false;

@@ -73,6 +73,30 @@ int main() {
     sample_mask.insert(sample_mask.begin()+11,20u);
     sample_mask.insert(sample_mask.begin()+12,{(4u<<16)|71u,20,11,20,(4u<<16)|59u,4,20,3});
     assert(!ScalarGuaranteedFullOutput(sample_mask,false));
+    // A conditional alpha-kill is unreachable only under the exact
+    // host scalar UBO layout and the actual zero-flags Draw state.
+    auto flags=base;
+    const std::vector<uint32_t> uniform{
+      (7u<<16)|5u,30,0x6b6c7548u,0x72616853u,0x6f436465u,0x6174736eu,0x00007374u,
+      (4u<<16)|71u,30,34,2,(4u<<16)|71u,30,33,0,
+      (4u<<16)|21u,21,32,0,(2u<<16)|20u,22,
+      (7u<<16)|30u,23,21,21,21,2,21,
+      (5u<<16)|72u,23,4,35,20,
+      (4u<<16)|32u,24,2,23,(4u<<16)|32u,25,2,21,
+      (4u<<16)|59u,24,30,2,
+      (4u<<16)|43u,21,26,4,(4u<<16)|43u,21,27,2,(4u<<16)|43u,21,28,0};
+    flags.insert(flags.end()-7,uniform.begin(),uniform.end());
+    flags.insert(flags.end(),{(5u<<16)|65u,25,31,30,26,
+      (4u<<16)|61u,21,32,31,(5u<<16)|199u,21,33,32,27,
+      (5u<<16)|171u,22,34,33,28,(4u<<16)|250u,34,11,12,
+      (2u<<16)|248u,11,(1u<<16)|252u,
+      (2u<<16)|248u,12,(3u<<16)|62u,5,9,(1u<<16)|253u,(1u<<16)|56u});
+    assert(!ScalarGuaranteedFullOutput(flags,false));
+    assert(ScalarGuaranteedFullOutput(flags,false,true));
+    auto wrong_offset=flags;
+    for(size_t i=5;i<wrong_offset.size();i+=wrong_offset[i]>>16)
+      if((wrong_offset[i]&65535u)==72u)wrong_offset[i+4]=16u;
+    assert(!ScalarGuaranteedFullOutput(wrong_offset,false,true));
   }
   assert(DecodeTerminalSpirvString(std::array<uint32_t,2>{0x6e69616du,0})=="main");
   assert(DecodeTerminalSpirvString(std::array<uint32_t,1>{0x00636261u})=="abc");

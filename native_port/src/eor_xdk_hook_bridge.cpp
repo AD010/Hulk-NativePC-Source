@@ -14,6 +14,8 @@
 #include "native_pc_options_store.h"
 #include "native_pc_menu_actions.h"
 #include <string>
+#include <string_view>
+#include <cmath>
 #include "eor_original_havok_step.h"
 #include "eor_original_havok_catchup.h"
 #include "eor_guest_memory_range.h"
@@ -4023,7 +4025,9 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
   for(size_t i=0;i<frame.calls.size();++i) {
     const auto& call=frame.calls[i];
     if(i>=UINT32_MAX || !HasOriginalDrawProgram(call) ||
-       IsVerifiedVertexOnlyDepthDraw(call) || HasRuntimeFontGeometry(call) ||
+       IsVerifiedVertexOnlyDepthDraw(call) ||
+       (call.original_engine_shader_method &&
+        call.original_engine_shader_method->original_shader_method_guest==0x8266a0c0u) ||
        !call.observed_vs_matrices || !call.observed_shader_constants ||
        !call.observed_shader_constants->fixed_graphics_state ||
        !call.observed_live_eor_effect_pass || !call.observed_live_vertex_shader_header ||
@@ -4040,7 +4044,8 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
           *call.observed_live_pixel_shader_header,live.original_ps_guest_object,
           aot::Stage::Pixel,frame.sequence,ordinal);
       const auto effect=*call.observed_live_eor_effect_pass;
-      if(!vs || !ps || !pack.effects->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))continue;
+      if(!vs || !ps || !pack.effects->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps) ||
+         ui::MatchesOriginalUsaFontMainProgram(effect.effect_hash,effect.pass_index,*vs,*ps))continue;
       const auto* vertex=pack.shaders->Find(*vs,aot::Stage::Vertex);
       const auto* pixel=pack.shaders->Find(*ps,aot::Stage::Pixel);
       const auto alpha=gpu::ResolveOriginalScalarAlpha(*call.observed_shader_constants->fixed_graphics_state);
@@ -4066,8 +4071,10 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   if(rejection)*rejection="original target contract incomplete: projection or output";
   const char* target_rejection=nullptr;
   auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection);
-  if(!target && target_rejection &&
-     std::string_view(target_rejection)=="Resolve requires initialized color target") {
+  const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
+  if(!target && (reason=="Resolve requires initialized color target" ||
+                 reason=="Draw blends with uninitialized RT0" ||
+                 reason=="partial Clear reads uninitialized attachment")) {
     const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
     if(!overwrites.ordinals.empty())
       target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites);
@@ -4927,7 +4934,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         return;
       }
       if(!ValidateOriginalCommandTimeline(*frame)) {
-        ReportRejected(frame->sequence,"incomplete original XDK command timeline");
+        ReportRejected(frame->sequence,frame->calls.empty() ?
+            "no original XDK Draw calls or complete Clear-only timeline" :
+            "incomplete original XDK command timeline");
         return;
       }
       if(!host->Device() || !host->Context() || !host->SwapChain()) {

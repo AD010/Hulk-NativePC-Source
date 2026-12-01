@@ -503,7 +503,8 @@ inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
   if(!mask || !depth || !color || !raster || !clip || !surface)return false;
   const auto effective=EffectiveOriginalColorWriteMask(live,*mask);
   return effective && *effective==15u && !OriginalColorReadsPrior(fixed,0u) &&
-      !(*depth&3u) && !(*color&16u) && (!(*color&8u) || (*color&7u)==7u) &&
+      !(*depth&1u) && (!(*depth&2u) || ((*depth>>4u)&7u)==7u) &&
+      !(*color&16u) && (!(*color&8u) || (*color&7u)==7u) &&
       !(*raster&3u) && !(*raster&(3u<<3u)) && !(*raster&(7u<<11u)) &&
       !(*raster&(1u<<20u)) && !(*clip&0x3fu) && !((*surface>>16u)&3u);
 }
