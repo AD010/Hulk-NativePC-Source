@@ -77,6 +77,14 @@ class RuntimeShaderStage(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prepare.stage_runtime_shaders(manifest,data,{'ShaderEffects':rows},final)
                 self.assertFalse((final/'shaders').exists())
+                # Keeping the exact PS but changing the enclosing effect
+                # (e.g. its VS or pass flags) is not safe ABI evidence.
+                final_rows=archive(final/'Data'/'SHADEREF.ARC',[(key,old+b'changed-pass')])
+                groups[0]=('ShaderEffects',final_rows)
+                (final/'Data'/'index.ind').write_bytes(world.pack_index(groups))
+                with self.assertRaises(ValueError):
+                    prepare.stage_runtime_shaders(manifest,data,{'ShaderEffects':rows},final)
+                self.assertFalse((final/'shaders').exists())
                 # A same-profile shader shared by an unrelated effect is also
                 # ambiguous, even when the intended owner's bytes are intact.
                 final_rows=archive(final/'Data'/'SHADEREF.ARC',[(key,old),(456,old)])

@@ -118,9 +118,11 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
 
     def programs(arc,entries):
         found={}
+        record_hashes={}
         with x.ArchiveReader(arc,entries) as reader:
             for key in reader.keys_in_file_order():
                 raw=reader.read(key)
+                record_hashes[key]=world.hash256(raw)
                 for start,end,version in scan_programs(raw):
                     if version!=0xffff0200:
                         continue
@@ -129,10 +131,11 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
                     if digest not in found:
                         found[digest]=(code,set())
                     found[digest][1].add(key)
-        return found
+        return found,record_hashes
 
-    before=programs(original_arc,original_rows)
-    after=programs(virtual_arc,final_rows) if virtual_arc.is_file() else before
+    before,original_effects=programs(original_arc,original_rows)
+    after,final_effects=(programs(virtual_arc,final_rows) if virtual_arc.is_file()
+                         else (before,original_effects))
     pending={};seen=set()
     for row in rows:
         path=row.get('path')
@@ -150,6 +153,11 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
         if (digest not in before or digest not in after or
             before[digest][1]!=keys or after[digest][1]!=keys):
             raise ValueError('shader ownership changed or ambiguous in world package')
+        # Keeping a PS byte-for-byte does not prove that the paired VS,
+        # render states or other material metadata survived a world override.
+        # A translated PS was certified against the original effect only.
+        if any(original_effects.get(k)!=final_effects.get(k) for k in keys):
+            raise ValueError('selected PC shader effect changed in world archive')
         source=(manifest.parent/path).resolve()
         if manifest.parent not in source.parents:
             raise ValueError('shader candidate outside private source directory')

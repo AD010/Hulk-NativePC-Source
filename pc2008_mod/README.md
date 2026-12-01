@@ -168,7 +168,9 @@ joins explicitly selected original-profile FXC shader candidates to the same
 private resource preview. It rechecks the pinned original PC SHADEREF,
 exact source bytecode identity, effect ownership in both archive generations,
 candidate hash and normalized D3D9 ABI. It rejects changed or shared shader
-identities unless all their original and virtual effect owners are selected.
+identities unless all their original and virtual effect owners are selected
+and their complete PC effect records remain identical. This protects the
+paired vertex shader, pass configuration and other enclosing effect metadata.
 The preview INI enables only the staged binary cache; local HLSL compilation
 and shader capture remain disabled. This remains an experimental package,
 not live-game acceptance. No changes to installed game files.
