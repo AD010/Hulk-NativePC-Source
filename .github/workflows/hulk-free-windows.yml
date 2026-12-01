@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['ci/hulk-cloud-diagnostic-request.txt']
   workflow_dispatch:
     inputs:
       target:
@@ -29,67 +26,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-saved-cloud-report-229' || (inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows') }}
+  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
-  inspect_saved_cloud_report:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.event_name == 'push'
-    runs-on: windows-2022
-    timeout-minutes: 5
-    steps:
-      - name: Classify exact saved private run 229 report
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'hulk-saved-report'
-          New-Item -ItemType Directory -Force -Path $root | Out-Null
-          $name = 'Hulk-Cloud-Visual-d88ecbbbc405-46621055552.zip'
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $root
-          if ($LASTEXITCODE -ne 0) { throw 'Private report retrieval failed' }
-          $zip = Join-Path $root $name
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'C729A025572DB7AEEA0FFFF98B5307FCB9E4EE34C3E3922F8B8291C8E1494919') { throw 'Private report digest mismatch' }
-          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $root 'report')
-          # Emit only fixed public-source labels, counts, and numeric draw metadata.
-          # Do not echo original game logs, file paths, captured assets or raw data.
-          $labels=@(
-            'font shader owner absent','font shader owner mismatch','font instance declaration ownership',
-            'font packed vertex declaration','wrapper vertex count or layout','stack glyph count',
-            'original BL, stack or wrapper entry provenance','host-local wrapper font stage provenance',
-            'device inline allocation pointer','device inline dword count','inline payload read or snapshot budget',
-            'inline capture allocation failure','earlier replay admission rejected this epoch','missing live device state',
-            'missing Draw target or fixed state','missing Draw depth control','Draw surface format, extent, samples or raster',
-            'Clear surface format, extent or samples','Draw target chronology','Draw fixed registers','Draw depth attachment mismatch',
-            'Draw reads uninitialized attachment','Draw pixel texture target not ready','Draw vertex texture target not ready',
-            'unsupported color binding','Clear requires actual color target','Clear target chronology',
-            'Resolve requires initialized color target','unsupported Resolve flags or region','missing final Resolve or target limit',
-            'unused color aliases another target','unused color binding limit','original target graph rejected',
-            'original target contract incomplete: projection or output','original target contract incomplete',
-            'incomplete XDK Draw snapshot','incomplete original XDK command timeline','backend cannot replay complete original timeline',
-            'native host device unavailable','host swapchain resize unavailable','verified shader bank or metadata unavailable',
-            'no original XDK Draw calls','source frame not independently claimable','dropped original commands',
-            'existing target owner rejected source frame','native GPU submission failed','incomplete original GPU source',
-            'submitted first original frame to swapchain Present','HULK/EOR-FONT-GAP','HULK/EOR-FIRST-SHADER-GAP',
-            'HULK/EOR-WIN32','HULK/ORIGINAL-PC-MENU','HULK/XAUDIO2','HULK/FMOD'
-          )
-          foreach($id in @('source-aspect','source-aspect-2x','native-16x10','native-16x10-full')){
-            $dir=Join-Path (Join-Path $root 'report') $id
-            $files=@(Get-ChildItem -LiteralPath $dir -File -Recurse | Where-Object {$_.Extension -in @('.log','.txt')})
-            $lines=@(foreach($file in $files){Get-Content -LiteralPath $file.FullName})
-            Write-Host ("[HULK/SAVED229] case={0} log_files={1}" -f $id,$files.Count)
-            foreach($label in $labels){
-              $count=@($lines | Select-String -SimpleMatch -Pattern $label).Count
-              if($count){Write-Host ("[HULK/SAVED229] {0} count={1} label={2}" -f $id,$count,$label)}
-            }
-            $draws=@($lines | Select-String -Pattern 'incomplete XDK Draw snapshot at ordinal ([0-9]{1,6}) of ([0-9]{1,6}) kind=([0-9]{1,3})' | ForEach-Object {
-              $m=$_.Matches[0];'{0}/{1} kind={2}' -f $m.Groups[1].Value,$m.Groups[2].Value,$m.Groups[3].Value
-            } | Group-Object | Sort-Object Count -Descending | Select-Object -First 8)
-            foreach($draw in $draws){Write-Host ("[HULK/SAVED229] {0} draw={1} count={2}" -f $id,$draw.Name,$draw.Count)}
-          }
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1190,7 +1132,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
