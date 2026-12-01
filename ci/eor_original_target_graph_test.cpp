@@ -723,10 +723,19 @@ int main() {
                  masked_draw.lr,masked_draw.gpr,0});
   assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
   masked_regs->fixed_graphics_state->original_register_values[16+4]=1u;
-  assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
-  // An opaque independent draw is allowed before the later real clear.
+  // Destination contribution, MIN/MAX and a source factor that reads
+  // destination alpha must still reject the uninitialized image.
+  for(uint32_t blend:{0x00010106u,0x00010041u,0x00010061u,0x0001000au,0x00010010u}) {
+    masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=blend;
+    assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  }
+  // Opaque and source-only equations are independent of prior color.
+  // Neither establishes full coverage before the later authentic clear.
+  for(uint32_t blend:{0x00010001u,0x00060006u,0x00010004u,0x00010026u,0x00010086u}) {
+    masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=blend;
+    assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  }
   masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
-  assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
   masked_regs->fixed_graphics_state->original_register_values[16+4]=0u;
   masked_before_clear.commands.erase(masked_before_clear.commands.begin()+5);
   // Both masked draws still cannot establish initialized color.
