@@ -162,6 +162,34 @@ int main() {
   assert(glyph && glyph->scissor.left==4 && glyph->scissor.width==6);
   v.min_depth=std::numeric_limits<float>::quiet_NaN();
   assert(!MapOriginalRasterWindow(v,{10,10},{0,0,20,20}));
+  // A zero-pixel source raster is not necessarily empty at native scale.
+  // Only a geometrically empty intersection can waive destination reads.
+  {
+    using hulk::eor::gpu::OriginalRasterHasNoCoverage;
+    using hulk::eor::xdk::OriginalRasterWindow;
+    const hulk::eor::xdk::OriginalSurfaceExtent extent{1280,720};
+    OriginalRasterWindow clip{0,0,1280,720,0,1,true,{1280,0,1300,720}};
+    assert(OriginalRasterHasNoCoverage(clip,extent));
+    assert(!MapOriginalRasterWindow(clip,{1280,720},{0,80,2560,1440})->scissor.width);
+    clip.scissor={0,720,1280,740};
+    assert(OriginalRasterHasNoCoverage(clip,extent));
+    clip.scissor={20,10,20,30};
+    assert(OriginalRasterHasNoCoverage(clip,extent));
+    clip.scissor={20,10,19,30};
+    assert(OriginalRasterHasNoCoverage(clip,extent));
+    clip={-40,0,40,20,0,1,false,{}};
+    assert(OriginalRasterHasNoCoverage(clip,extent));
+    clip={0.1f,0,0.2f,20,0,1,false,{}};
+    assert(!OriginalRasterHasNoCoverage(clip,extent));
+    assert(!MapOriginalRasterWindow(clip,{1280,720},{0,0,1280,720})->scissor.width);
+    assert(MapOriginalRasterWindow(clip,{1280,720},{0,0,2560,1600})->scissor.width==1);
+    clip.width=0;
+    assert(OriginalRasterHasNoCoverage(clip,extent));
+    clip.width=-1;
+    assert(!OriginalRasterHasNoCoverage(clip,extent));
+    clip.width=std::numeric_limits<float>::infinity();
+    assert(!OriginalRasterHasNoCoverage(clip,extent));
+  }
   // Real-source target ownership is checked per Draw, not only at the
   // preceding original SetRenderTarget command. Test IDs are synthetic.
   hulk::eor::gpu::VerifiedOriginalXdkScreen target{};
