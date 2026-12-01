@@ -1031,7 +1031,7 @@ void LogHudMapping() {
   if(n==0)Log("[HUD] first fixed-function XYZRHW draw centered; shader HUD not covered\r\n");
 }
 // A scoped viewport is safe only for the single identified normalized
-// Font VS and a full, depth/scissor-disabled backbuffer pass. No generic
+// Font VS and a full, depth-disabled backbuffer pass with no partial scissor. No generic
 // postprocess/HUD classification and no mutation on multithreaded devices.
 struct ScopedFontViewport {
   IDirect3DDevice9* dev=nullptr;
@@ -1069,8 +1069,12 @@ struct ScopedFontViewport {
     if(!font)return;
     DWORD z=0,scissor=0;
     if(FAILED(device->GetRenderState(D3DRS_ZENABLE,&z)) || z!=D3DZB_FALSE ||
-       FAILED(device->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor)) || scissor ||
+       FAILED(device->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor)) ||
        FAILED(device->GetViewport(&original)) || original.X || original.Y)return;
+    RECT clip{};
+    if(scissor && FAILED(device->GetScissorRect(&clip)))return;
+    if(!hulkpc::AllowsFontViewport(scissor!=FALSE,clip.left,clip.top,clip.right,clip.bottom,
+                                  original.Width,original.Height))return;
     IDirect3DSurface9* rt=nullptr;
     IDirect3DSurface9* back=nullptr;
     const HRESULT r=device->GetRenderTarget(0,&rt);
