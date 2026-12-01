@@ -984,11 +984,13 @@ jobs:
           if (Test-Path -LiteralPath $zip -PathType Leaf) {
             Expand-Archive -LiteralPath $zip -DestinationPath $data -Force
             Remove-Item -LiteralPath $zip -Force
-            $xex = @(Get-ChildItem -LiteralPath $data -Filter default.xex -File -Recurse)
-            if ($xex.Count -ne 1 -or (Get-FileHash -LiteralPath $xex[0].FullName -Algorithm SHA256).Hash -ne $env:HULK_PINNED_XEX_SHA256) { throw 'Private QA ZIP original USA XEX mismatch' }
           } elseif (Test-Path -LiteralPath (Join-Path $root 'private-drive-source.json') -PathType Leaf) {
             & ./ci/prepare_hulk_cloud_drive_input.ps1 -Scratch $root
           } else { throw 'Private QA full original game input missing' }
+          $xex = @(Get-ChildItem -LiteralPath $data -Filter default.xex -File -Recurse)
+          if ($xex.Count -ne 1 -or (Get-FileHash -LiteralPath $xex[0].FullName -Algorithm SHA256).Hash -ne $env:HULK_PINNED_XEX_SHA256) { throw 'Private QA original USA XEX mismatch' }
+          python ci/verify_hulk_cloud_archive_ranges.py --game-root $xex[0].Directory.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Private QA original graphics ARC family invalid or incomplete' }
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
