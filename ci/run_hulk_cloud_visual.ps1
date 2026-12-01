@@ -7,6 +7,7 @@ $report = Join-Path $Scratch 'report'
 New-Item -ItemType Directory -Force -Path $report | Out-Null
 $status = [ordered]@{ source_sha=$env:GITHUB_SHA; software_vulkan='not_run'; game='not_run'; frames=0; visual_acceptance=$false; note='No hardware performance or HDR acceptance' }
 $game = $null
+$instrumentedStage = $false
 $oldCapture=$env:HULK_QA_CAPTURE_DIR
 $oldDriver = $env:VK_DRIVER_FILES
 $oldIcd = $env:VK_ICD_FILENAMES
@@ -117,13 +118,13 @@ function Invoke-CloudGfxCapture {
   }
   $file=@(Get-ChildItem -LiteralPath $TraceDir -Filter '*.gfxr' -File | Where-Object Length -gt 0)
   if($file.Count -ne 1){return @{capture=$capture;state='no_unique_trace'}}
-  $args=@(('"{0}"' -f $file[0].FullName))
-  $info=Invoke-CloudTraceProcess -Exe $Tools.info -Working $TraceDir -LogDir $TraceDir -Name 'info' -Arguments $args -Seconds 45
+  $traceArguments=@(('"{0}"' -f $file[0].FullName))
+  $info=Invoke-CloudTraceProcess -Exe $Tools.info -Working $TraceDir -LogDir $TraceDir -Name 'info' -Arguments $traceArguments -Seconds 45
   # A valid replay is evidence for captured Vulkan calls only, not the
   # original engine's missing draws. Never replay a force-killed trace.
   $replay=@{state='not_run'}
   if($capture.state -eq 'exited_ok' -and $info.state -eq 'exited_ok'){
-    $replay=Invoke-CloudTraceProcess -Exe $Tools.replay -Working $TraceDir -LogDir $TraceDir -Name 'replay' -Arguments $args -Seconds 120
+    $replay=Invoke-CloudTraceProcess -Exe $Tools.replay -Working $TraceDir -LogDir $TraceDir -Name 'replay' -Arguments $traceArguments -Seconds 120
   }
   return @{capture=$capture;info=$info;replay=$replay;state='trace_recorded'}
 }
@@ -473,7 +474,11 @@ public static class HulkCloudWindow {
       if($LASTEXITCODE -ne 0){throw 'Trace reproduction config rejected'}
       $traceDir=Join-Path $report 'gfxrecon-game-failure'
       New-Item -ItemType Directory -Force -Path $traceDir | Out-Null
-      # Original case logs have already been archived. Keep this separate.
+      # Preserve the final uninstrumented logs before the trace launch.
+      # The report root remains the baseline even if capture fails or hangs.
+      Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse |
+        Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force }
+      $instrumentedStage=$true
       Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse | Remove-Item -Force
       $status.gfxreconstruct['game_failure']=Invoke-CloudGfxCapture -Tools $gfxTools -Exe (Join-Path $stage 'incredible_hulk.exe') -Working $stage -TraceDir $traceDir -Seconds 90
       Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse | Select-Object -First 8 | Copy-Item -Destination $traceDir -Force
@@ -490,15 +495,19 @@ public static class HulkCloudWindow {
   }
   # Count actual files and preserve game logs even after early exit or
   # a desktop-capture error. Do not replace a crash status with success.
-  $sourceFrames=@(Get-ChildItem -LiteralPath $report -Filter 'eor-source-*.bmp' -File -Recurse)
+  # Only the uninstrumented case directories can contribute frame evidence.
+  $sourceFrames=@(foreach($case in $caseDefinitions){
+    $caseDir=Join-Path $report $case.id
+    if(Test-Path -LiteralPath $caseDir){Get-ChildItem -LiteralPath $caseDir -Filter 'eor-source-*.bmp' -File -Recurse}
+  })
   $status['resolved_eor_frames']=$sourceFrames.Count
-  if((Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
+  if(-not $instrumentedStage -and (Test-Path variable:stage) -and (Test-Path -LiteralPath $stage)) {
     Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse -ErrorAction SilentlyContinue |
       Select-Object -First 8 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $report -Force -ErrorAction SilentlyContinue }
   }
   $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
   if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
-  $status | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
+  $status | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
   Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; desktop_frames={2}; resolved_eor_frames={3}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames,$status.resolved_eor_frames)
   # A smoke test selected by the owner must never return a green check
   # when only a clear probe ran, original data was unavailable, or the
