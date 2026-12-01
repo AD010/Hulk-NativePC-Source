@@ -927,23 +927,24 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
           s.format.original_graph.HasDepth(cmd.gpr[1]) :
           (!cmd.gpr[1] || cmd.gpr[1]==original.guest_depth);
     case xdk::CommandKind::ClearF:
-      // This native render pass owns RT0 and one depth target only.
-      // Xbox ClearF can address RT1..RT3, which we must not silently
-      // ignore and then present as a fully reproduced source frame.
-      return cmd.captured_clear &&
-          (cmd.captured_clear->flags & 0x0eu)==0 &&
-          (s.format.original_graph.active() ?
-            std::any_of(s.format.original_graph.colors.begin(),s.format.original_graph.colors.end(),
-              [&](uint32_t id){const auto size=s.format.original_graph.SourceExtent(id,s.frame.original_guest);
-                return xdk::IsValidOriginalTargetClear(*cmd.captured_clear,size.width,size.height);}) :
-            xdk::IsOriginalFullTargetClear(*cmd.captured_clear,s.frame.original_guest.width,
-                                                          s.frame.original_guest.height)) &&
-          (!(cmd.captured_clear->flags&0x30u) || s.format.depth!=NativeDepthFormat::None) &&
-          ((cmd.captured_clear->flags & 0x20u)==0 ||
-           s.format.depth==NativeDepthFormat::D24S8);
+      if(!cmd.captured_clear ||
+         ((cmd.captured_clear->flags&0x30u) && s.format.depth==NativeDepthFormat::None) ||
+         ((cmd.captured_clear->flags&0x20u) && s.format.depth!=NativeDepthFormat::D24S8))return false;
+      if(s.format.original_graph.active()) {
+        if(cmd.captured_clear_targets)
+          return bool(PlanOriginalNativeClearOperations(s.format.original_graph,cmd,
+              cmd.captured_clear_targets->original_rt0_guest_object));
+        if(cmd.captured_clear->flags&0xeu)return false;
+        return std::any_of(s.format.original_graph.colors.begin(),s.format.original_graph.colors.end(),
+            [&](uint32_t id){return bool(PlanOriginalNativeClearOperations(s.format.original_graph,cmd,id));});
+      }
+      return !(cmd.captured_clear->flags&0xeu) &&
+          xdk::IsOriginalFullTargetClear(*cmd.captured_clear,s.frame.original_guest.width,
+                                        s.frame.original_guest.height);
     case xdk::CommandKind::Resolve:
       if(s.format.original_graph.active())
-        return !cmd.gpr[1] && !cmd.gpr[5] && !cmd.gpr[6] &&
+        return cmd.gpr[1]<=3u && !cmd.gpr[5] && !cmd.gpr[6] &&
+           (!cmd.gpr[1] || s.format.original_graph.HasColor(cmd.captured_resolve_color_owner)) &&
            ((!cmd.gpr[2] && !cmd.gpr[4]) || cmd.captured_resolve) &&
            (cmd.gpr[3]==original.guest_front_buffer || s.format.original_graph.HasResolve(cmd.gpr[3]));
       return original.final_resolve_to_front_buffer_verified &&
@@ -1030,19 +1031,14 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       // backbuffer and losing the compatible frame after GPU submission.
       if(!CanReplayOriginalXdkCommand(cmd))return false;
       if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0)active=cmd.gpr[2];
-      if(cmd.kind==xdk::CommandKind::ClearF) {
-        // The generic command validator allows any graph target size.
-        // This command must match the CURRENT source RT, not another
-        // similarly-shaped color attachment.
-        const auto extent=graph.SourceExtent(active,state_->frame.original_guest);
-        if(!cmd.captured_clear ||
-           !xdk::IsValidOriginalTargetClear(*cmd.captured_clear,extent.width,extent.height))
-          return false;
-      }
+      if(cmd.kind==xdk::CommandKind::ClearF &&
+         !PlanOriginalNativeClearOperations(graph,cmd,active))return false;
       if(cmd.kind!=xdk::CommandKind::Resolve)continue;
-      const auto a=graph.SourceExtent(active,state_->frame.original_guest);
+      const auto selected=xdk::OriginalColorResolveSource(cmd,active);
+      if(!selected || !graph.HasColor(*selected))return false;
+      const auto a=graph.SourceExtent(*selected,state_->frame.original_guest);
       const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
-      const auto ha=graph.HostExtent(active,state_->frame);
+      const auto ha=graph.HostExtent(*selected,state_->frame);
       const auto hd=graph.HostExtent(cmd.gpr[3],state_->frame);
       const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,a.width,a.height);
       if(!region || !xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
@@ -1167,12 +1163,24 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       // (when tiled) alias-free mapping were proved in frame preflight.
       return true;
     case xdk::CommandKind::ClearF:
+      if(s.format.original_graph.active()) {
+        const auto rt0=s.scene.ActiveOriginalColor();
+        const auto plan=PlanOriginalNativeClearOperations(s.format.original_graph,cmd,rt0);
+        if(!plan)return false;
+        for(uint32_t i=0;i<plan->count;++i) {
+          const auto& operation=plan->operations[i];
+          if(!s.scene.SetOriginalColorTarget(operation.owner) ||
+             !s.scene.ClearVerifiedOriginalXdk(operation.clear,s.frame.original_guest)) {
+            s.scene.AbortScene();return false;
+          }
+          if(operation.clear.flags&1u)s.resolve_reuse.ColorWritten(operation.owner);
+        }
+        if(!s.scene.SetOriginalColorTarget(rt0)) {s.scene.AbortScene();return false;}
+        return true;
+      }
       if(!cmd.captured_clear ||
-         !s.scene.ClearVerifiedOriginalXdk(*cmd.captured_clear,s.frame.original_guest))
-        return false;
-      // Only a completed native clear changes the source generation.
-      if(cmd.captured_clear->flags&1u)
-        s.resolve_reuse.ColorWritten(s.scene.ActiveOriginalColor());
+         !s.scene.ClearVerifiedOriginalXdk(*cmd.captured_clear,s.frame.original_guest))return false;
+      if(cmd.captured_clear->flags&1u)s.resolve_reuse.ColorWritten(s.scene.ActiveOriginalColor());
       return true;
     case xdk::CommandKind::Resolve:
       // The real native color+depth target remains resident through
@@ -1180,22 +1188,31 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       // immediately after the final source Draw, not against guest EDRAM.
       if(s.source_resolve_recorded)return false;
       if(s.format.original_graph.active()) {
-        const auto size=s.scene.ActiveSourceExtent(s.frame.original_guest);
+        const auto rt0=s.scene.ActiveOriginalColor();
+        const auto selected=xdk::OriginalColorResolveSource(cmd,rt0);
+        if(!selected || !s.format.original_graph.HasColor(*selected))return false;
+        const auto color=*selected,dest=cmd.gpr[3];
+        const auto size=s.format.original_graph.SourceExtent(color,s.frame.original_guest);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,size.width,size.height);
         if(!region)return false;
-        if(cmd.gpr[3]!=s.format.original_screen.guest_front_buffer) {
-          const auto color=s.scene.ActiveOriginalColor(),dest=cmd.gpr[3];
-          const bool full=region->IsFull(size.width,size.height);
+        const bool full=region->IsFull(size.width,size.height);
+        if(dest!=s.format.original_screen.guest_front_buffer) {
           if(s.resolve_reuse.CanReuse(color,dest,full) &&
              s.scene.IntermediateColorSRV(dest))return true;
           bool scratch_ready=false;
-          if(!s.scene.ResolveOriginalIntermediate(dest,region,
-              !full && s.resolve_reuse.CanReuseScratch(color),&scratch_ready))return false;
+          if(!s.scene.SetOriginalColorTarget(color) ||
+             !s.scene.ResolveOriginalIntermediate(dest,region,
+                !full && s.resolve_reuse.CanReuseScratch(color),&scratch_ready) ||
+             !s.scene.SetOriginalColorTarget(rt0)) {
+            s.scene.AbortScene();return false;
+          }
           if(scratch_ready)s.resolve_reuse.ScratchResolved(color);
           s.resolve_reuse.Resolved(color,dest,full);
           return true;
         }
-        if(!region->IsFull(size.width,size.height))return false;
+        // Terminal Resolve leaves the independently selected source
+        // bound for the existing sole physical ResolveScene/Present.
+        if(!full || !s.scene.SetOriginalColorTarget(color))return false;
       }
       s.source_resolve_recorded=true;
       return true;
@@ -1759,7 +1776,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
           attachments.RTVFormats[slot]=mrt->formats[slot]==NativeColorFormat::Rgba8 ?
               Diligent::TEX_FORMAT_RGBA8_UNORM : Diligent::TEX_FORMAT_RGBA16_FLOAT;
       }
-      for(uint32_t slot=*count;slot<Diligent::DILIGENT_MAX_RENDER_TARGETS;++slot)
+      for(uint32_t slot=*count;slot<std::size(attachments.RTVFormats);++slot)
         attachments.RTVFormats[slot]=Diligent::TEX_FORMAT_UNKNOWN;
       bool same_attachments=attachments.NumRenderTargets==pass.exact_render_state.NumRenderTargets;
       for(uint32_t slot=0;slot<*count;++slot)

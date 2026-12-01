@@ -148,6 +148,34 @@ inline bool MatchOriginalUpperColorSelections(const xdk::OriginalVsMatrices& liv
   selected=next;bound=next_bound;
   return true;
 }
+struct OriginalNativeClearOperation {uint32_t owner=0;xdk::OriginalXdkClearF clear;};
+struct OriginalNativeClearPlan {std::array<OriginalNativeClearOperation,4> operations{};uint32_t count=0;};
+inline std::optional<OriginalNativeClearPlan> PlanOriginalNativeClearOperations(
+    const OriginalNativeTargetGraph& graph,const xdk::RawCommand& cmd,uint32_t rt0) noexcept {
+  if(cmd.kind!=xdk::CommandKind::ClearF || !cmd.captured_clear || !graph.HasColor(rt0) ||
+     !cmd.captured_clear->flags || (cmd.captured_clear->flags&~0x3fu))return {};
+  const auto flags=cmd.captured_clear->flags;
+  uint32_t count=1;
+  if(flags&0xeu) {
+    if(!cmd.captured_clear_targets || cmd.captured_clear_targets->original_rt0_guest_object!=rt0)return {};
+    const auto verified=xdk::VerifiedContiguousColorAttachmentCount(*cmd.captured_clear_targets);
+    if(!verified || (flags&15u&~((1u<<*verified)-1u)))return {};
+    count=*verified;
+  }
+  OriginalNativeClearPlan result{};
+  for(uint32_t slot=0;slot<count;++slot) {
+    const auto selected=slot==0 ? flags&0x31u : ((flags&(1u<<slot))?1u:0u);
+    if(!selected)continue;
+    const auto id=slot==0 ? rt0 : (*cmd.captured_clear_targets->original_color_attachments)[slot].guest_object;
+    const auto extent=graph.extents.find(id);
+    if(!graph.HasColor(id) || extent==graph.extents.end())return {};
+    if(slot && (*cmd.captured_clear_targets->original_color_attachments)[slot].extent!=extent->second)return {};
+    auto single=*cmd.captured_clear;single.flags=selected;
+    if(!xdk::IsValidOriginalTargetClear(single,extent->second.width,extent->second.height))return {};
+    result.operations[result.count++]={id,single};
+  }
+  return result.count?std::optional<OriginalNativeClearPlan>{result}:std::nullopt;
+}
 struct OriginalNativeMrtAttachments {
   std::array<uint32_t,4> owners{};
   std::array<NativeColorFormat,4> formats{};
@@ -389,7 +417,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   };
   const char* surface_failure=nullptr;
   const auto register_targets=[&](const xdk::OriginalVsMatrices& state,
-      const xdk::OriginalXdkFixedGraphicsState& fixed,bool draw,bool depth_consumed) {
+      const xdk::OriginalXdkFixedGraphicsState& fixed,bool draw,bool depth_consumed,uint32_t clear_flags=0u) {
     const auto fail=[&](const char* why){surface_failure=why;return false;};
     surface_failure=nullptr;
     const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed);
@@ -421,10 +449,13 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        !register_color(state.original_rt0_guest_object,format->format.color))
       return fail("original color device/format/sample ownership changed");
     colors.insert(state.original_rt0_guest_object);
-    if(draw) {
-      const auto count=OriginalDrawColorAttachmentCount(state,*mask);
-      if(!count)return fail("unverified original MRT binding");
+    if(draw || (clear_flags&0xeu)) {
+      const auto count=draw ? OriginalDrawColorAttachmentCount(state,*mask) :
+          xdk::VerifiedContiguousColorAttachmentCount(state);
+      if(!count || (!draw && (clear_flags&15u&~((1u<<*count)-1u))))
+        return fail("unverified original MRT binding");
       for(uint32_t slot=1;slot<*count;++slot) {
+        if(!draw && !(clear_flags&(1u<<slot)))continue;
         const auto& a=(*state.original_color_attachments)[slot];
         const auto color=xdk::ReadOriginalColorSlotState(fixed,slot);
         if(!color || !a.extent)return fail("missing MRT format or extent");
@@ -481,7 +512,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
          cmd.captured_clear_targets->original_guest_device!=cmd.gpr[0] ||
          !cmd.captured_clear ||
          !register_targets(*cmd.captured_clear_targets,*cmd.captured_clear_fixed,false,
-                           (cmd.captured_clear->flags&0x30u)!=0))return reject("Clear surface format, extent or samples");
+                           (cmd.captured_clear->flags&0x30u)!=0,cmd.captured_clear->flags))
+        return reject(surface_failure?surface_failure:"Clear surface format, extent or samples");
     }
   }
   // Only actual Draw/Clear depth consumers establish physical storage.
@@ -522,6 +554,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
      !output.samples || colors.empty() ||
      colors.size()>kMaxOriginalColorTargets || depth_owners.size()>kMaxOriginalDepthTargets)return {};
   if(!front || colors.contains(front) || depth_owners.contains(front))return {};
+  // All physical Draw/Clear owners are now known; later chronology uses
+  // this immutable set to split original multi-color clears safely.
+  graph.colors.assign(colors.begin(),colors.end());
   uint32_t active_color=graph.first_color;
   std::optional<uint32_t> active_depth=graph.first_depth;
   // Do not infer a binding backwards across an explicit earlier rebind.
@@ -557,9 +592,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   std::array<std::optional<uint32_t>,3> upper_owners{};
   for(const auto& cmd:source.commands) {
     if(cmd.gpr[0]!=screen.guest_device)return {};
-    // ValidOriginalTargetClear below accepts only RT0/depth/stencil;
-    // DecodeOriginalColorResolveRegion accepts only RT0 color Resolve.
-    // These commands cannot consume the additional logical attachments.
+    // Draws and clears are validated against the captured slot identities.
+    // Simple color Resolves name their exact source through the same timeline.
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       const auto& gpu=*draw.observed_vs_matrices;
@@ -651,35 +685,44 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
             !active_depth ||
             cmd.captured_clear_targets->original_depth_guest_object!=*active_depth))return reject("Clear target chronology");
         const auto extent=graph.extents.at(active_color);
-        // Only a depth/stencil clear requires a compatible depth image.
-        // Color-only clears are valid between independent XDK rebinds.
-        if(!xdk::IsValidOriginalTargetClear(*cmd.captured_clear,extent.width,extent.height) ||
-           ((cmd.captured_clear->flags&0x30u) &&
-             (!active_depth || !*active_depth || !depths.contains(*active_depth) || !graph.extents.contains(*active_depth) ||
-              (graph.extents.at(*active_depth)!=extent || graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))))return {};
-        const bool full=xdk::IsOriginalFullTargetClear(*cmd.captured_clear,extent.width,extent.height);
         const auto flags=cmd.captured_clear->flags;
-        // A rectangular re-clear preserves the other pixels of each plane.
-        // Those contents must have an owner and a full initialization in this frame.
-        if(!full && (((flags&1u) && !initialized_color.contains(active_color)) ||
-                     ((flags&0x10u) && !initialized_depth.contains(*active_depth)) ||
-                     ((flags&0x20u) && !initialized_stencil.contains(*active_depth))))return {};
-        if(full) {
-          if(flags&1u)initialized_color.insert(active_color);
-          if(flags&0x10u)initialized_depth.insert(*active_depth);
-          if(flags&0x20u)initialized_stencil.insert(*active_depth);
+        const auto clear_plan=PlanOriginalNativeClearOperations(graph,cmd,active_color);
+        if(!clear_plan ||
+           ((flags&0x30u) &&
+             (!active_depth || !*active_depth || !depths.contains(*active_depth) || !graph.extents.contains(*active_depth) ||
+              (graph.extents.at(*active_depth)!=extent || graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))))
+          return reject("Clear attachment or region unsupported");
+        for(uint32_t i=0;i<clear_plan->count;++i) {
+          const auto& operation=clear_plan->operations[i];
+          const auto size=graph.extents.at(operation.owner);
+          const auto selected=operation.clear.flags;
+          const bool full=xdk::IsOriginalFullTargetClear(operation.clear,size.width,size.height);
+          if(!full && (((selected&1u) && !initialized_color.contains(operation.owner)) ||
+                       ((selected&0x10u) && !initialized_depth.contains(*active_depth)) ||
+                       ((selected&0x20u) && !initialized_stencil.contains(*active_depth))))
+            return reject("partial Clear reads uninitialized attachment");
+          if(full) {
+            if(selected&1u)initialized_color.insert(operation.owner);
+            if(selected&0x10u)initialized_depth.insert(*active_depth);
+            if(selected&0x20u)initialized_stencil.insert(*active_depth);
+          }
         }
         break;
       }
       case xdk::CommandKind::Resolve: {
         const auto dest=cmd.gpr[3];
+        const auto selected=xdk::OriginalColorResolveSource(cmd,active_color);
+        if(!selected || (cmd.gpr[1] && (!upper_owners[cmd.gpr[1]-1u] ||
+             *upper_owners[cmd.gpr[1]-1u]!=*selected)))
+          return reject("Resolve source slot chronology");
+        const auto source_color=*selected;
         // A full original color clear initializes the entire image even
         // when the pass contains no visible geometry. Such a Resolve is
         // real source content, not an invented or uninitialized texture.
-        if(final_resolved || !colors.contains(active_color) ||
-           !initialized_color.contains(active_color) || !dest ||
+        if(final_resolved || !colors.contains(source_color) ||
+           !initialized_color.contains(source_color) || !dest ||
            colors.contains(dest) || depth_owners.contains(dest))return reject("Resolve requires initialized color target");
-        const auto extent=graph.extents.at(active_color);
+        const auto extent=graph.extents.at(source_color);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,extent.width,extent.height);
         if(!region)return reject("unsupported Resolve flags or region");
         const bool full=region->IsFull(extent.width,extent.height);
@@ -687,7 +730,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         // Do not claim equivalence for unaligned/clipped copies. A partial
         // update needs a previously initialized destination in THIS frame.
         if(!full) {
-          if(cmd.captured_resolve_color_owner!=active_color || !cmd.captured_resolve_raster)return {};
+          if(cmd.captured_resolve_color_owner!=source_color || !cmd.captured_resolve_raster)return {};
           const auto& raster=*cmd.captured_resolve_raster;
           // An enabled full-target scissor is the same coverage as an
           // unscissored full viewport. Keep rejecting partial clipping:
@@ -695,20 +738,20 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           if(!native::CoversOriginalFullRaster(raster,{extent.width,extent.height}))return {};
           if(dest==front || !completed_resolves.contains(dest) ||
              !graph.extents.contains(dest) || graph.extents.at(dest)!=extent ||
-             graph.color_formats.at(dest)!=graph.color_formats.at(active_color))return {};
+             graph.color_formats.at(dest)!=graph.color_formats.at(source_color))return {};
           for(int32_t v:region->source)if(v&7)return {};
           for(int32_t v:region->destination)if(v&7)return {};
-          if(graph.sample_counts.at(active_color)>1u)graph.partial_msaa_sources.insert(active_color);
+          if(graph.sample_counts.at(source_color)>1u)graph.partial_msaa_sources.insert(source_color);
         }
         // Color-only Resolve reads the selected color image. The original
         // XDK may temporarily retain a different-sized depth binding
         // between SetRenderTarget and SetDepthStencilSurface. Unlike a
         // Draw or a combined Clear, no depth attachment is consumed here.
         if(!register_extent(dest,extent) || !register_samples(dest,1u) ||
-           !register_color(dest,graph.color_formats.at(active_color)))return {};
+           !register_color(dest,graph.color_formats.at(source_color)))return {};
         if(dest==front) {
           if(width && (extent.width!=width || extent.height!=height))return {};
-          graph.final_color=active_color;graph.front_buffer=dest;final_resolved=true;
+          graph.final_color=source_color;graph.front_buffer=dest;final_resolved=true;
         } else {resolve_destinations.insert(dest);completed_resolves.insert(dest);}
         break;
       }

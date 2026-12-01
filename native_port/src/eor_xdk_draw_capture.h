@@ -121,9 +121,21 @@ struct RawCommand {
 };
 std::optional<OriginalResolveRegion> CaptureOriginalColorResolveRegion(
     const std::array<uint32_t,8>& gpr,ReadGuestBytes read,void* state) noexcept;
+// Simple original XDK color Resolve selectors 0..3, with no sample
+// selection, depth copy or post-Resolve clear. Upper slots require the
+// original live device's captured source owner, never RT0 substitution.
+inline std::optional<uint32_t> OriginalColorResolveSource(const RawCommand& cmd,uint32_t rt0) noexcept {
+  if(cmd.kind!=CommandKind::Resolve || cmd.gpr[1]>3u)return {};
+  if(cmd.gpr[1]==0u) {
+    if(!rt0 || (cmd.captured_resolve_color_owner && cmd.captured_resolve_color_owner!=rt0))return {};
+    return rt0;
+  }
+  if(!cmd.captured_resolve_color_owner)return {};
+  return cmd.captured_resolve_color_owner;
+}
 inline std::optional<OriginalResolveRegion> DecodeOriginalColorResolveRegion(
     const RawCommand& cmd,uint32_t width,uint32_t height) noexcept {
-  if(cmd.kind!=CommandKind::Resolve || cmd.gpr[1] || !cmd.gpr[3] ||
+  if(cmd.kind!=CommandKind::Resolve || cmd.gpr[1]>3u || !cmd.gpr[3] ||
      cmd.gpr[5] || cmd.gpr[6] || !width || !height || width>8192 || height>8192)return {};
   if(!cmd.gpr[2] && !cmd.gpr[4] && !cmd.captured_resolve)
     return OriginalResolveRegion{{0,0,int32_t(width),int32_t(height)},{0,0}};

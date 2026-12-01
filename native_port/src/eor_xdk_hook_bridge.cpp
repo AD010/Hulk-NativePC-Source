@@ -3228,10 +3228,12 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
   }
   if(kind==CommandKind::Resolve) {
     event.captured_resolve=CaptureOriginalColorResolveRegion(event.gpr,ReadGuest,guest_base);
-    if(event.captured_resolve && (event.gpr[2] || event.gpr[4])) {
+    if(event.captured_resolve && (event.gpr[1] || event.gpr[2] || event.gpr[4])) {
       if(const auto state=CaptureUsaVsMatrices(event.gpr[0],ReadGuest,guest_base)) {
         event.captured_resolve_raster=state->raster;
-        event.captured_resolve_color_owner=state->original_rt0_guest_object;
+        const auto slot=event.gpr[1];
+        if(slot<4u && state->original_color_attachments)
+          event.captured_resolve_color_owner=(*state->original_color_attachments)[slot].guest_object;
       }
     }
   }
