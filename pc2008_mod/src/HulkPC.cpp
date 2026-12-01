@@ -39,6 +39,8 @@ using PresentFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const RECT*,con
 using ResetFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*);
 using CreateVSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
 using CreatePSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
+using CreateStateBlockFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DSTATEBLOCKTYPE,IDirect3DStateBlock9**);
+using StateBlockFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DStateBlock9*);
 using BeginStateBlockFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*);
 using EndStateBlockFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,IDirect3DStateBlock9**);
 using SamplerFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
@@ -55,6 +57,8 @@ ReleaseVSFn realReleaseVS{};
 ResetFn realReset{};
 CreateVSFn realCreateVS{};
 CreatePSFn realCreatePS{};
+CreateStateBlockFn realCreateStateBlock{};
+StateBlockFn realCaptureStateBlock{},realApplyStateBlock{};
 BeginStateBlockFn realBeginStateBlock{};
 EndStateBlockFn realEndStateBlock{};
 SamplerFn realSampler{};
@@ -476,6 +480,9 @@ HRESULT STDMETHODCALLTYPE OnPresent(IDirect3DDevice9*,const RECT*,const RECT*,HW
 HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*);
 HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
 HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
+HRESULT STDMETHODCALLTYPE OnCreateStateBlock(IDirect3DDevice9*,D3DSTATEBLOCKTYPE,IDirect3DStateBlock9**);
+HRESULT STDMETHODCALLTYPE OnCaptureStateBlock(IDirect3DStateBlock9*);
+HRESULT STDMETHODCALLTYPE OnApplyStateBlock(IDirect3DStateBlock9*);
 HRESULT STDMETHODCALLTYPE OnBeginStateBlock(IDirect3DDevice9*);
 HRESULT STDMETHODCALLTYPE OnEndStateBlock(IDirect3DDevice9*,IDirect3DStateBlock9**);
 HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
@@ -675,7 +682,11 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     const bool singleThreaded=(flags&D3DCREATE_MULTITHREADED)==0;
     const bool begin=singleThreaded && ReplaceVtable(*result,60,&OnBeginStateBlock,realBeginStateBlock);
     const bool end=begin && ReplaceVtable(*result,61,&OnEndStateBlock,realEndStateBlock);
-    const bool textureHooked=end && ReplaceVtable(*result,65,&OnSetTexture,realSetTexture);
+    // CreateStateBlock captures live sampler state immediately. Require its
+    // hook as well as Begin/End before enabling persistent sampler overrides.
+    const bool captureReady=end && !(flags&D3DCREATE_PUREDEVICE) &&
+        ReplaceVtable(*result,59,&OnCreateStateBlock,realCreateStateBlock);
+    const bool textureHooked=captureReady && ReplaceVtable(*result,65,&OnSetTexture,realSetTexture);
     const bool samplerHooked=textureHooked && ReplaceVtable(*result,69,&OnSampler,realSampler);
     {std::lock_guard lock(mipMutex);
      auto& state=samplerStates[*result];
@@ -937,8 +948,114 @@ HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9* dev,const DWORD* data,
   }
   return hr;
 }
+// State blocks bypass SetSamplerState hooks on some drivers. First remove
+// our own changes from live state, so Capture never serializes an ASI
+// override as an engine request. Single-threaded non-pure devices only.
+void RestoreSamplerRequestsForBlock(IDirect3DDevice9* dev) {
+  DeviceSamplerState snapshot{};
+  {
+    std::lock_guard lock(mipMutex);
+    const auto it=samplerStates.find(dev);
+    if(it==samplerStates.end() ||
+       !it->second.stateBlock.AllowsOverrides(it->second.filteringHooksReady))return;
+    snapshot=it->second;
+  }
+  bool ok=true;
+  for(DWORD stage=0;stage<16;++stage) {
+    const auto plan=hulkpc::PlanSamplerBlockBoundary(
+        anisotropy!=0 && snapshot.minLinearRequested[stage],
+        forceTrilinearMip && snapshot.mipPointRequested[stage],
+        snapshot.afMaximumOverridden[stage],snapshot.afOriginalMaximum[stage]);
+    if(plan.restoreMin && FAILED(realSampler(dev,stage,D3DSAMP_MINFILTER,D3DTEXF_LINEAR)))ok=false;
+    if(plan.restoreMip && FAILED(realSampler(dev,stage,D3DSAMP_MIPFILTER,D3DTEXF_POINT)))ok=false;
+    if(plan.restoreMaximum) {
+      if(SUCCEEDED(realSampler(dev,stage,D3DSAMP_MAXANISOTROPY,plan.maximum))) {
+        std::lock_guard lock(mipMutex);
+        const auto it=samplerStates.find(dev);
+        if(it!=samplerStates.end())it->second.afMaximumOverridden[stage]=false;
+      } else ok=false;
+    }
+  }
+  if(!ok) {
+    {std::lock_guard lock(mipMutex);
+     const auto it=samplerStates.find(dev);
+     if(it!=samplerStates.end())it->second.filteringHooksReady=false;}
+    OutputDebugStringA("[HulkPC] sampler state-block rollback failed; filtering disabled for device\n");
+  }
+}
+void InstallStateBlockHooks(IDirect3DDevice9* dev,IDirect3DStateBlock9* block) {
+  if(!block)return;
+  {
+    std::lock_guard lock(mipMutex);
+    const auto it=samplerStates.find(dev);
+    if(it==samplerStates.end() || !it->second.filteringHooksReady)return;
+  }
+  if(ReplaceVtable(block,4,&OnCaptureStateBlock,realCaptureStateBlock) &&
+     ReplaceVtable(block,5,&OnApplyStateBlock,realApplyStateBlock))return;
+  {std::lock_guard lock(mipMutex);
+   const auto it=samplerStates.find(dev);
+   if(it!=samplerStates.end())it->second.filteringHooksReady=false;}
+  OutputDebugStringA("[HulkPC] state-block capture/apply hook unavailable; filtering disabled for device\n");
+}
+HRESULT STDMETHODCALLTYPE OnCreateStateBlock(IDirect3DDevice9* dev,D3DSTATEBLOCKTYPE type,
+                                              IDirect3DStateBlock9** block) {
+  if(!realCreateStateBlock)return D3DERR_INVALIDCALL;
+  RestoreSamplerRequestsForBlock(dev);
+  const HRESULT hr=realCreateStateBlock(dev,type,block);
+  if(SUCCEEDED(hr)&&block&&*block)InstallStateBlockHooks(dev,*block);
+  return hr;
+}
+HRESULT STDMETHODCALLTYPE OnCaptureStateBlock(IDirect3DStateBlock9* block) {
+  if(!realCaptureStateBlock)return D3DERR_INVALIDCALL;
+  IDirect3DDevice9* dev=nullptr;
+  if(SUCCEEDED(block->GetDevice(&dev))&&dev)RestoreSamplerRequestsForBlock(dev);
+  const HRESULT hr=realCaptureStateBlock(block);
+  if(dev)dev->Release();
+  return hr;
+}
+HRESULT STDMETHODCALLTYPE OnApplyStateBlock(IDirect3DStateBlock9* block) {
+  if(!realApplyStateBlock)return D3DERR_INVALIDCALL;
+  IDirect3DDevice9* dev=nullptr;
+  if(FAILED(block->GetDevice(&dev))) {
+    if(dev)dev->Release();
+    return realApplyStateBlock(block);
+  }
+  if(dev)RestoreSamplerRequestsForBlock(dev);
+  const HRESULT hr=realApplyStateBlock(block);
+  if(dev&&SUCCEEDED(hr)) {
+    // A custom block may replace only some states. Query the final live
+    // MIN/MIP values rather than replaying requests from the previous pass.
+    bool refresh=false;
+    {std::lock_guard lock(mipMutex);
+     const auto it=samplerStates.find(dev);
+     if(it!=samplerStates.end())
+       refresh=it->second.stateBlock.AllowsOverrides(it->second.filteringHooksReady);}
+    if(refresh) {
+      bool minLinear[16]{},mipPoint[16]{};
+      for(DWORD stage=0;stage<16;++stage) {
+        DWORD v=0;
+        minLinear[stage]=anisotropy!=0 &&
+          SUCCEEDED(dev->GetSamplerState(stage,D3DSAMP_MINFILTER,&v)) && v==D3DTEXF_LINEAR;
+        mipPoint[stage]=forceTrilinearMip &&
+          SUCCEEDED(dev->GetSamplerState(stage,D3DSAMP_MIPFILTER,&v)) && v==D3DTEXF_POINT;
+      }
+      std::lock_guard lock(mipMutex);
+      const auto it=samplerStates.find(dev);
+      if(it!=samplerStates.end()) {
+        for(unsigned stage=0;stage<16;++stage) {
+          it->second.minLinearRequested[stage]=minLinear[stage];
+          it->second.mipPointRequested[stage]=mipPoint[stage];
+          it->second.afMaximumOverridden[stage]=false;
+        }
+      }
+    }
+  }
+  if(dev)dev->Release();
+  return hr;
+}
 HRESULT STDMETHODCALLTYPE OnBeginStateBlock(IDirect3DDevice9* dev) {
   if(!realBeginStateBlock)return D3DERR_INVALIDCALL;
+  RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realBeginStateBlock(dev);
   if(SUCCEEDED(hr)) {
     std::lock_guard lock(mipMutex);
@@ -951,9 +1068,10 @@ HRESULT STDMETHODCALLTYPE OnEndStateBlock(IDirect3DDevice9* dev,IDirect3DStateBl
   if(!realEndStateBlock)return D3DERR_INVALIDCALL;
   const HRESULT hr=realEndStateBlock(dev,block);
   if(SUCCEEDED(hr)) {
-    std::lock_guard lock(mipMutex);
-    const auto it=samplerStates.find(dev);
-    if(it!=samplerStates.end())it->second.stateBlock.End(true);
+    {std::lock_guard lock(mipMutex);
+     const auto it=samplerStates.find(dev);
+     if(it!=samplerStates.end())it->second.stateBlock.End(true);}
+    if(block&&*block)InstallStateBlockHooks(dev,*block);
   }
   return hr;
 }

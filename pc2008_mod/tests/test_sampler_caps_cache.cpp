@@ -16,6 +16,14 @@ static void TestStateBlockRecording() {
 }
 int main() {
   TestStateBlockRecording();
+  constexpr auto no=hulkpc::PlanSamplerBlockBoundary(false,false,false,0);
+  static_assert(!no.restoreMin && !no.restoreMip && !no.restoreMaximum);
+  constexpr auto maxOnly=hulkpc::PlanSamplerBlockBoundary(false,false,true,2);
+  static_assert(!maxOnly.restoreMin && !maxOnly.restoreMip && maxOnly.restoreMaximum && maxOnly.maximum==2);
+  constexpr auto both=hulkpc::PlanSamplerBlockBoundary(true,true,true,4);
+  static_assert(both.restoreMin && both.restoreMip && both.restoreMaximum && both.maximum==4);
+  constexpr auto mipOnly=hulkpc::PlanSamplerBlockBoundary(false,true,false,0);
+  static_assert(!mipOnly.restoreMin && mipOnly.restoreMip && !mipOnly.restoreMaximum);
   hulkpc::SamplerCapsCache<Caps> a,b;
   Caps out{};
   assert(!a.CopyTo(out));
