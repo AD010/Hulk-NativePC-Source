@@ -1,1 +1,2 @@
-Owner-requested full Windows Release and Vulkan QA after original immediate stream and viewport transform fixes. Source 8a21e18f7b6add19c31a9ebf7cebfc914163c801. Do not deliver unverified frame.
+Owner requested single NativePC Windows Release; validated private ZIP deliverable despite failed cloud visual smoke.
+Base: 4c3c63af5dd28fe4a9063062d0d5eefa64984b13
