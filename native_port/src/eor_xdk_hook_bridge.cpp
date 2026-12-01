@@ -1340,7 +1340,7 @@ std::optional<audio::FmodUpdateStamp> CaptureOriginalFmodUpdate(const PPCContext
   (void)ctx;(void)base;return {};
 #endif
 }
-void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const PPCContext& ctx,uint8_t* base) noexcept {
+void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const PPCContext& ctx,uint8_t* base) noexcept try {
 #ifdef _WIN32
   if(!stamp||!base||!g_native_fmod_enabled.load(std::memory_order_acquire))return;
   const auto read=[&](uint32_t address,std::byte* data,size_t size){return ReadGuest(base,address,data,size);};
@@ -1563,6 +1563,10 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
 #else
   (void)stamp;(void)ctx;(void)base;
 #endif
+} catch (...) {
+  // Lock acquisition, initial owner publication and host logging are
+  // also inside the original callback's exception boundary. Never let
+  // a host-side failure escape into the recompilation's audio update.
 }
 std::optional<vm::AudioMenuChange> CaptureOriginalAudioMenuOption(
     uint32_t method,const PPCContext& ctx,uint8_t* base) noexcept {
