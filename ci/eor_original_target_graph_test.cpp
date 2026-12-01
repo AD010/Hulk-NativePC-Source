@@ -777,9 +777,9 @@ int main() {
   illegal_depth_clear.commands[2].captured_clear->flags=0x11u;
   illegal_depth_clear.commands[2].gpr[1]=0x11u;
   assert(!gpu::PlanOriginalNativeTargets(illegal_depth_clear,1280,720));
-  auto alias=unused;
-  alias.commands[3].gpr[3]=8;
-  assert(!gpu::PlanOriginalNativeTargets(alias,1280,720));
+  auto aliased_resolve_frame=unused;
+  aliased_resolve_frame.commands[3].gpr[3]=8;
+  assert(!gpu::PlanOriginalNativeTargets(aliased_resolve_frame,1280,720));
   auto invalid_start=initial_graph;
   invalid_start.first_depth=UINT32_MAX;
   assert(!gpu::SameOriginalTargetStorage(initial_graph,invalid_start));
