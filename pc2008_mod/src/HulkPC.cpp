@@ -7,6 +7,7 @@
 #include <d3d9.h>
 #include "HudGeometry.h"
 #include "FontViewport.h"
+#include "CityLodPolicy.h"
 #include "SamplerCapsCache.h"
 #include "TextureCacheBridge.h"
 #include "PixelShaderCache.h"
@@ -109,6 +110,9 @@ double sourceAspect = 4.0 / 3.0;
 volatile float cameraFarPlaneScale = 1.0f;
 std::mutex cameraFarPlaneHookMutex;
 bool cameraFarPlaneHookInstalled = false;
+float cityLodDistanceScale=1.0f;
+std::mutex cityLodHookMutex;
+bool cityLodHookInstalled=false;
 
 bool OriginalHulk() noexcept {
   auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(GetModuleHandleW(nullptr));
@@ -202,6 +206,14 @@ void LoadConfig() {
     if(farScaleEnd!=farScaleText && *farScaleEnd==L'\0' &&
        std::isfinite(farScale) && farScale>=1.0 && farScale<=2.0)
       cameraFarPlaneScale=static_cast<float>(farScale);
+    wchar_t lodScaleText[48]{};
+    GetPrivateProfileStringW(L"Graphics",L"ExperimentalCityLodDistanceScale",
+                             L"1.0",lodScaleText,48,ini);
+    wchar_t* lodEnd=nullptr;
+    const double lodScale=wcstod(lodScaleText,&lodEnd);
+    if(lodEnd!=lodScaleText && *lodEnd==L'\0' &&
+       std::isfinite(lodScale) && lodScale>=1.0 && lodScale<=2.0)
+      cityLodDistanceScale=static_cast<float>(lodScale);
   });
 }
 void Log(const char* fmt,...) {
@@ -279,6 +291,73 @@ bool InstallCameraFarPlaneHook() {
 #else
 bool InstallCameraFarPlaneHook() { return false; }
 #endif
+
+// Verified original EICityBlock LODDistance reader. Only this call site
+// gets the modified value; the shared property getter and object records
+// stay intact. Caller initializes its stack float to 50.0 and ignores AL.
+#if defined(_MSC_VER) && defined(_M_IX86)
+using CityLodReadFn=bool (__thiscall*)(void*,uint32_t,float*);
+std::atomic<CityLodReadFn> cityLodReader{nullptr};
+bool __fastcall ReadCityLodDistance(void* self,void*,uint32_t key,float* distance) {
+  const auto read=cityLodReader.load(std::memory_order_acquire);
+  if(!read)return false; // published before the call operand is changed
+  const bool found=read(self,key,distance);
+  if(key==0xe499ed46u && distance)
+    *distance=hulkpc::ScaleCityLodDistance(*distance,cityLodDistanceScale);
+  return found;
+}
+bool InstallCityLodHook() {
+  if(!OriginalHulk() || cityLodDistanceScale<=1.0001f)return false;
+  auto* host=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+  if(!host)return false;
+  auto* context=host+0x00092ffbu;
+  auto* site=host+0x0009300bu;
+  auto* getter=host+0x001850e8u;
+  // Exact bytes were checked against the owner's pinned PC executable.
+  // Match the stack output, property key, initialized float and call.
+  static constexpr BYTE expected[]={0x8d,0x44,0x24,0x04,0x50,0x68,0x46,0xed,
+      0x99,0xe4,0xf3,0x0f,0x11,0x44,0x24,0x0c,0xe8,0xd8,0x20,0x0f,0x00};
+  static constexpr BYTE getterEntry[]={0x8b,0x49,0x74,0x85,0xc9,0x74,0x0b};
+  static constexpr BYTE getterReturn[]={0x8a,0xc1,0xc2,0x08,0x00};
+  if(memcmp(context,expected,sizeof(expected)) ||
+     memcmp(getter,getterEntry,sizeof(getterEntry)) ||
+     memcmp(getter+40,getterReturn,sizeof(getterReturn)) ||
+     (reinterpret_cast<uintptr_t>(site+1)&3u)) {
+    Log("[CityLOD] unexpected original PC call/getter bytes; disabled\r\n");
+    return false;
+  }
+  HMODULE pinned=nullptr;
+  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                         GET_MODULE_HANDLE_EX_FLAG_PIN,
+      reinterpret_cast<LPCWSTR>(&ReadCityLodDistance),&pinned))return false;
+  DWORD old=0;
+  if(!VirtualProtect(site+1,4,PAGE_EXECUTE_READWRITE,&old))return false;
+  // Keep the original E8 opcode. Publish only the aligned 32-bit operand
+  // during startup; CAS refuses an intervening foreign patch.
+  bool installed=false;
+  if(!memcmp(context,expected,sizeof(expected))) {
+    cityLodReader.store(reinterpret_cast<CityLodReadFn>(getter),
+                        std::memory_order_release);
+    const DWORD displacement=static_cast<DWORD>(reinterpret_cast<uintptr_t>(&ReadCityLodDistance))-
+                             static_cast<DWORD>(reinterpret_cast<uintptr_t>(site+5));
+    installed=InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(site+1),
+                     static_cast<LONG>(displacement),0x000f20d8L)==0x000f20d8L;
+    if(installed)FlushInstructionCache(GetCurrentProcess(),site,5);
+  }
+  DWORD unused=0;
+  const BOOL restored=VirtualProtect(site+1,4,old,&unused);
+  if(installed)Log("[CityLOD] original PC city-block margin scale %.3f (protection restored=%u)\r\n",
+      double(cityLodDistanceScale),unsigned(restored!=0));
+  return installed;
+}
+#else
+bool InstallCityLodHook(){return false;}
+#endif
+void TryInstallCityLodHook() {
+  std::lock_guard<std::mutex> lock(cityLodHookMutex);
+  if(!cityLodHookInstalled && cityLodDistanceScale>1.0001f)
+    cityLodHookInstalled=InstallCityLodHook();
+}
 
 // A hook already present in an unfamiliar vtable must never be accepted
 // merely because another vtable supplied a global original function.
@@ -426,6 +505,7 @@ IDirect3D9* WINAPI OnCreate9(UINT sdk) {
     EnsureResourceBridge();
     LoadConfig();
     if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
+    TryInstallCityLodHook();
     TryInstallTextureCache();
   } catch(...) {
     OutputDebugStringA("HulkPC: optional D3D9 initialization failed\n");
@@ -485,6 +565,7 @@ bool InitializePCOutsideLoaderLock() {
   EnsureResourceBridge();
   LoadConfig();
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
+  TryInstallCityLodHook();
   // HookIat is idempotent and independently serialized. Retry immediately
   // if Direct3D9 became available since DLL_PROCESS_ATTACH.
   if(!HookIat())return false;
