@@ -339,6 +339,8 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   // destination region and update only its 16x8 bottom-right corner.
   clear.color={0,0,1,1};
   const eor::xdk::OriginalResolveRegion region{{0,0,16,8},{16,8}};
+  const eor::xdk::OriginalResolveRegion second_region{{16,0,32,8},{0,8}};
+  bool scratch_ready=false;
   auto combined=clear;
   combined.flags=0x11;
   combined.color={0,1,0,1};
@@ -350,7 +352,10 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
      !scene.ClearVerifiedOriginalXdk(clear,{w/2,h/2}) ||
      scene.ClearVerifiedOriginalXdk(combined,{w/2,h/2}) ||
      !scene.ClearVerifiedOriginalXdk(rect_clear,{w/2,h/2}) ||
-     !scene.ResolveOriginalIntermediate(4,region) ||
+     !scene.ResolveOriginalIntermediate(4,region,false,&scratch_ready) ||
+     !scratch_ready ||
+     !scene.ResolveOriginalIntermediate(4,second_region,scratch_ready,&scratch_ready) ||
+     !scratch_ready ||
      !scene.SetOriginalColorTarget(3))
     throw std::runtime_error("Partial FP16 MSAA Resolve failed");
   clear.color={0,0,1,1};
@@ -374,7 +379,7 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
     const std::array green16{std::byte{0},std::byte{0},std::byte{0},std::byte{0x3c},
                              std::byte{0},std::byte{0},std::byte{0},std::byte{0x3c}};
     const auto& expected=x>=20 && x<28 && y>=10 && y<14 ? green16 :
-                         x>=16 && y>=8 ? blue16:red;
+                         y>=8 ? blue16:red;
     if(!std::equal(expected.begin(),expected.end(),first.begin()+(size_t(y)*(w/2)+x)*8))
       throw std::runtime_error("Partial MSAA Resolve changed pixels outside exact region");
   }
