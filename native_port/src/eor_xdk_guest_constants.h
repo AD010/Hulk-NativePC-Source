@@ -178,6 +178,25 @@ struct OriginalXdkFixedGraphicsState {
     return std::nullopt;
   }
 };
+// RB_COLOR_INFO and RB_BLENDCONTROL have non-contiguous register IDs.
+// Each slot has its own four-bit component mask and independent blending.
+// The XDK capture already includes every register in these arrays.
+struct OriginalColorSlotState {
+  uint32_t format=0,component_mask=0,blend=0;
+};
+inline std::optional<OriginalColorSlotState> ReadOriginalColorSlotState(
+    const OriginalXdkFixedGraphicsState& source,uint32_t slot) noexcept {
+  constexpr std::array<uint32_t,4> color_registers{0x2001u,0x2003u,0x2004u,0x2005u};
+  constexpr std::array<uint32_t,4> blend_registers{0x2201u,0x2209u,0x220au,0x220bu};
+  if(!source.original_guest_device || slot>=color_registers.size())return {};
+  const auto mask=source.ReadOriginalXenosRegister(0x2104u);
+  const auto format=source.ReadOriginalXenosRegister(color_registers[slot]);
+  const auto blend=source.ReadOriginalXenosRegister(blend_registers[slot]);
+  if(!mask || (*mask&~0xffffu) || !format || !blend)return {};
+  const auto components=(*mask>>(slot*4u))&15u;
+  return OriginalColorSlotState{(*format>>16u)&15u,components,
+      components?*blend:0x00010001u};
+}
 inline std::optional<OriginalXdkFixedGraphicsState>
 CaptureUsaFixedGraphicsState(uint32_t guest_device,ReadGuestBytes read,
                              void* state) noexcept {

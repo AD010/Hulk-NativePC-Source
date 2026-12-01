@@ -65,35 +65,35 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     const Diligent::GraphicsPipelineDesc& source_proven_attachments) noexcept {
   using namespace Diligent;
   if(!source.original_guest_device ||
-     source_proven_attachments.NumRenderTargets!=1 ||
-     source_proven_attachments.RTVFormats[0]==TEX_FORMAT_UNKNOWN ||
+     !source_proven_attachments.NumRenderTargets ||
+     source_proven_attachments.NumRenderTargets>4u ||
+     source_proven_attachments.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
      (source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
       source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_POINT_LIST))
     return {};
   const auto depth=source.ReadOriginalXenosRegister(0x2200u);
-  const auto blend=source.ReadOriginalXenosRegister(0x2201u);
   const auto color=source.ReadOriginalXenosRegister(0x2202u);
   const auto raster=source.ReadOriginalXenosRegister(0x2205u);
-  const auto color_mask=source.ReadOriginalXenosRegister(0x2104u);
   const auto surface=source.ReadOriginalXenosRegister(0x2000u);
-  const auto original_color_rt=source.ReadOriginalXenosRegister(0x2001u);
   const auto original_depth_rt=source.ReadOriginalXenosRegister(0x2002u);
   const auto clip=source.ReadOriginalXenosRegister(0x2204u);
-  if(!depth || !blend || !color || !raster || !color_mask ||
-     !surface || !original_color_rt || !original_depth_rt || !clip)
+  if(!depth || !color || !raster || !surface || !original_depth_rt || !clip)
     return {};
-  // The actual current Xbox GPU RT format is not supplied by a shader
-  // effect name or an archived texture. It is the ACTIVE XDK RB_COLOR_INFO
-  // register at the identical original Draw. Do not render a FP16 guest RT
-  // through an RGBA8 native PSO or vice versa. Xenos gamma (format 1),
-  // integer, FP10 and special 16-bit formats need distinct conversions.
-  const uint32_t source_color_format=(*original_color_rt>>16u)&15u;
-  const auto expected_color=source_color_format==0u ?
-      TEX_FORMAT_RGBA8_UNORM : source_color_format==7u ?
-      TEX_FORMAT_RGBA16_FLOAT : TEX_FORMAT_UNKNOWN;
-  if(expected_color==TEX_FORMAT_UNKNOWN ||
-     source_proven_attachments.RTVFormats[0]!=expected_color)
-    return {};
+  // A source-proven physical attachment is required for every active
+  // slot. Validate formats independently from the captured XDK words.
+  // No sparse MRT, gamma, FP10 or other unimplemented formats are inferred.
+  std::array<xdk::OriginalColorSlotState,4> slots{};
+  for(uint32_t slot=0;slot<source_proven_attachments.NumRenderTargets;++slot) {
+    const auto state=xdk::ReadOriginalColorSlotState(source,slot);
+    if(!state)return {};
+    const auto expected_color=state->format==0u ?
+        TEX_FORMAT_RGBA8_UNORM : state->format==7u ?
+        TEX_FORMAT_RGBA16_FLOAT : TEX_FORMAT_UNKNOWN;
+    if(expected_color==TEX_FORMAT_UNKNOWN ||
+       source_proven_attachments.RTVFormats[slot]!=expected_color)
+      return {};
+    slots[slot]=*state;
+  }
   // D24FS8 uses an original Xbox 20e4 depth encoding, not a Vulkan
   // D32 float attachment. The sampled original bound guest depth object
   // is independently required before the pass can be declared verified.
@@ -116,28 +116,8 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     return {};
   const uint32_t samples=(*surface>>16u)&3u;
   if(samples>2u)return {};
-  // With every color component masked off, blending has no observable
-  // effect on the attachment. Canonicalize the inactive blend state before
-  // decoding: stale blend factors must not reject real depth-only passes
-  // or generate distinct Vulkan PSOs for identical depth/stencil work.
-  // RB_COLOR_MASK contains four 4-bit component fields, not a bound
-  // attachment mask. In the single-RT0 renderer, the other fields have
-  // no observable effect after the actual pixel output interface and
-  // XDK target chronology have been independently validated.
-  if(*color_mask&~0xffffu)return {};
-  const uint32_t blend_word=(*color_mask&15u)?*blend:0x00010001u;
-  const uint32_t src_raw=blend_word&31u,dst_raw=(blend_word>>8u)&31u;
-  const uint32_t alpha_src_raw=(blend_word>>16u)&31u;
-  const uint32_t alpha_dst_raw=(blend_word>>24u)&31u;
-  const auto src=OriginalBlend(src_raw,false);
-  const auto dst=OriginalBlend(dst_raw,false);
-  const auto op=OriginalBlendOp((blend_word>>5u)&7u);
-  const auto asrc=OriginalBlend(alpha_src_raw,true);
-  const auto adst=OriginalBlend(alpha_dst_raw,true);
-  const auto aop=OriginalBlendOp((blend_word>>21u)&7u);
   const auto compare=OriginalCompare((*depth>>4u)&7u);
-  if(!src || !dst || !op || !asrc || !adst || !aop || !compare)
-    return {};
+  if(!compare)return {};
   auto result=source_proven_attachments;
   result.SmplDesc.Count=1u<<samples;
   // Attachments are source-owned by the caller. A depth-enabled original
@@ -168,17 +148,31 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
       (*raster&2u) ? CULL_MODE_BACK : CULL_MODE_NONE;
   result.RasterizerDesc.FrontCounterClockwise=(*raster&4u)==0u;
   result.BlendDesc.AlphaToCoverageEnable=false;
-  result.BlendDesc.IndependentBlendEnable=false;
-  auto& target=result.BlendDesc.RenderTargets[0];
-  const bool opaque=src_raw==1u && dst_raw==0u &&
-      ((blend_word>>5u)&7u)==0u && alpha_src_raw==1u &&
-      alpha_dst_raw==0u && ((blend_word>>21u)&7u)==0u;
-  target.BlendEnable=!opaque;
-  target.LogicOperationEnable=false;
-  target.RenderTargetWriteMask=static_cast<COLOR_MASK>(*color_mask&15u);
-  target.SrcBlend=*src;target.DestBlend=*dst;target.BlendOp=*op;
-  target.SrcBlendAlpha=*asrc;target.DestBlendAlpha=*adst;
-  target.BlendOpAlpha=*aop;
+  result.BlendDesc.IndependentBlendEnable=result.NumRenderTargets>1u;
+  for(uint32_t slot=0;slot<result.NumRenderTargets;++slot) {
+    const auto& state=slots[slot];
+    const uint32_t blend_word=state.blend;
+    const uint32_t src_raw=blend_word&31u,dst_raw=(blend_word>>8u)&31u;
+    const uint32_t alpha_src_raw=(blend_word>>16u)&31u;
+    const uint32_t alpha_dst_raw=(blend_word>>24u)&31u;
+    const auto src=OriginalBlend(src_raw,false);
+    const auto dst=OriginalBlend(dst_raw,false);
+    const auto op=OriginalBlendOp((blend_word>>5u)&7u);
+    const auto asrc=OriginalBlend(alpha_src_raw,true);
+    const auto adst=OriginalBlend(alpha_dst_raw,true);
+    const auto aop=OriginalBlendOp((blend_word>>21u)&7u);
+    if(!src || !dst || !op || !asrc || !adst || !aop)return {};
+    auto& target=result.BlendDesc.RenderTargets[slot];
+    const bool opaque=src_raw==1u && dst_raw==0u &&
+        ((blend_word>>5u)&7u)==0u && alpha_src_raw==1u &&
+        alpha_dst_raw==0u && ((blend_word>>21u)&7u)==0u;
+    target.BlendEnable=!opaque;
+    target.LogicOperationEnable=false;
+    target.RenderTargetWriteMask=static_cast<COLOR_MASK>(state.component_mask);
+    target.SrcBlend=*src;target.DestBlend=*dst;target.BlendOp=*op;
+    target.SrcBlendAlpha=*asrc;target.DestBlendAlpha=*adst;
+    target.BlendOpAlpha=*aop;
+  }
   return result;
 }
 bool MatchesOriginalXdkGraphicsState(
@@ -213,18 +207,23 @@ bool MatchesOriginalXdkGraphicsState(
      expected.RasterizerDesc.FillMode!=state.RasterizerDesc.FillMode ||
      expected.BlendDesc.AlphaToCoverageEnable)
     return false;
-  const auto& provided=expected.BlendDesc.RenderTargets[0];
-  const auto& checked=state.BlendDesc.RenderTargets[0];
-  if(provided.BlendEnable!=checked.BlendEnable ||
-     provided.RenderTargetWriteMask!=checked.RenderTargetWriteMask ||
-     provided.LogicOperationEnable)return false;
-  if(!checked.BlendEnable)return true;
-  return provided.SrcBlend==checked.SrcBlend &&
-         provided.DestBlend==checked.DestBlend &&
-         provided.BlendOp==checked.BlendOp &&
-         provided.SrcBlendAlpha==checked.SrcBlendAlpha &&
-         provided.DestBlendAlpha==checked.DestBlendAlpha &&
-         provided.BlendOpAlpha==checked.BlendOpAlpha;
+  if(expected.BlendDesc.IndependentBlendEnable!=state.BlendDesc.IndependentBlendEnable)
+    return false;
+  for(uint32_t slot=0;slot<state.NumRenderTargets;++slot) {
+    const auto& provided=expected.BlendDesc.RenderTargets[slot];
+    const auto& checked=state.BlendDesc.RenderTargets[slot];
+    if(provided.BlendEnable!=checked.BlendEnable ||
+       provided.RenderTargetWriteMask!=checked.RenderTargetWriteMask ||
+       provided.LogicOperationEnable)return false;
+    if(checked.BlendEnable &&
+       (provided.SrcBlend!=checked.SrcBlend ||
+        provided.DestBlend!=checked.DestBlend ||
+        provided.BlendOp!=checked.BlendOp ||
+        provided.SrcBlendAlpha!=checked.SrcBlendAlpha ||
+        provided.DestBlendAlpha!=checked.DestBlendAlpha ||
+        provided.BlendOpAlpha!=checked.BlendOpAlpha))return false;
+  }
+  return true;
 }
 OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     Diligent::IRenderDevice* device,

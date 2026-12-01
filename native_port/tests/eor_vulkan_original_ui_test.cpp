@@ -439,6 +439,68 @@ static eor::xdk::OriginalXdkFixedGraphicsState FixtureFixedState(
   return result;
 }
 
+// Independently owned MRT attachments require separate formats, masks and
+// blend state. This verifies the production PSO translator, not a
+// synthetic substitute for an original game Draw or target graph.
+static void VerifyOriginalMrtPipelineState() {
+  using namespace eor;
+  using State=xdk::OriginalXdkFixedGraphicsState;
+  auto fixed=FixtureFixedState(1,0x05afu);
+  const auto set=[&](uint32_t reg,uint32_t value) {
+    size_t base=0;
+    for(size_t g=0;g<State::kCounts.size();++g) {
+      const auto first=State::kRegisterBases[g];
+      if(reg>=first && reg-first<State::kCounts[g]) {
+        fixed.original_register_values[base+reg-first]=value;
+        return;
+      }
+      base+=State::kCounts[g];
+    }
+    throw std::runtime_error("MRT fixture register outside captured groups");
+  };
+  set(0x2003,7u<<16);set(0x2004,0);set(0x2005,7u<<16);
+  set(0x2209,6u|(7u<<8)|(1u<<16));
+  set(0x220a,0x00010001u);
+  set(0x220b,0xffffffffu); // masked-off slot: stale blend state has no effect
+  auto pass=FillRectPass();
+  auto& attachments=pass.exact_render_state;
+  attachments.NumRenderTargets=4;
+  attachments.RTVFormats[1]=TEX_FORMAT_RGBA16_FLOAT;
+  attachments.RTVFormats[2]=TEX_FORMAT_RGBA8_UNORM;
+  attachments.RTVFormats[3]=TEX_FORMAT_RGBA16_FLOAT;
+  attachments.DSVFormat=TEX_FORMAT_UNKNOWN;
+  pass.original_depth_unbound=true;
+  const auto derived=gpu::DeriveOriginalXdkGraphicsPipelineState(fixed,attachments);
+  if(!derived || !derived->BlendDesc.IndependentBlendEnable ||
+     derived->BlendDesc.RenderTargets[0].BlendEnable ||
+     !derived->BlendDesc.RenderTargets[1].BlendEnable ||
+     derived->BlendDesc.RenderTargets[1].SrcBlend!=BLEND_FACTOR_SRC_ALPHA ||
+     derived->BlendDesc.RenderTargets[1].DestBlend!=BLEND_FACTOR_INV_SRC_ALPHA ||
+     derived->BlendDesc.RenderTargets[2].BlendEnable ||
+     derived->BlendDesc.RenderTargets[3].BlendEnable)
+    throw std::runtime_error("Original independent MRT blending rejected or conflated");
+  constexpr uint32_t masks[]{15u,10u,5u,0u};
+  for(uint32_t i=0;i<4;++i)
+    if(static_cast<uint32_t>(derived->BlendDesc.RenderTargets[i].RenderTargetWriteMask)!=masks[i])
+      throw std::runtime_error("MRT component mask routed to wrong attachment");
+  pass.exact_render_state=*derived;
+  if(!gpu::MatchesOriginalXdkGraphicsState(pass,fixed))
+    throw std::runtime_error("Exact MRT state failed validation");
+  auto wrong=pass;
+  wrong.exact_render_state.BlendDesc.RenderTargets[2].RenderTargetWriteMask=static_cast<COLOR_MASK>(0u);
+  if(gpu::MatchesOriginalXdkGraphicsState(wrong,fixed))
+    throw std::runtime_error("RT2 mask mismatch escaped validation");
+  wrong=pass;wrong.exact_render_state.BlendDesc.IndependentBlendEnable=false;
+  if(gpu::MatchesOriginalXdkGraphicsState(wrong,fixed))
+    throw std::runtime_error("Shared blending accepted for independent MRT");
+  wrong=pass;wrong.exact_render_state.RTVFormats[1]=TEX_FORMAT_RGBA8_UNORM;
+  if(gpu::DeriveOriginalXdkGraphicsPipelineState(fixed,wrong.exact_render_state))
+    throw std::runtime_error("FP16 RT1 silently lowered to RGBA8");
+  set(0x2104,0x15afu); // activate unsupported blend encoding in RT3
+  if(gpu::DeriveOriginalXdkGraphicsPipelineState(fixed,pass.exact_render_state))
+    throw std::runtime_error("Unsupported active RT3 blend silently accepted");
+}
+
 // Original FillRect programs and reflection, controlled XDK commands and mesh.
 // Drive the production material lookup, scene preflight, DrawIndexed and Resolve.
 static void VerifyMaterialReplay(IRenderDevice* device,IDeviceContext* context,
@@ -1208,6 +1270,7 @@ int main(int argc,char** argv) {
     if (!device || !context) throw std::runtime_error("Vulkan device unavailable");
     std::cout<<device->GetAdapterInfo().Description<<'\n';
     if(argc==2 && std::strcmp(argv[1],"--mixed-targets")==0) {
+      VerifyOriginalMrtPipelineState();
       VerifyNativeColorTransfer(device,context);
       VerifySequentialTargets(device,context);
       return 0;
