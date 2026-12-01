@@ -703,6 +703,25 @@ int main() {
   // Both masked draws still cannot establish initialized color.
   masked_before_clear.calls[1].observed_shader_constants=masked_regs;
   assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  // Full-image writes require independent shader/geometry evidence; a
+  // later Resolve alone or an opaque partial draw cannot prove contents.
+  auto overwrite=frame;
+  overwrite.commands.erase(overwrite.commands.begin()+4);
+  auto overwrite_regs=std::make_shared<OriginalShaderRegisters>(*overwrite.calls[0].observed_shader_constants);
+  overwrite_regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
+  overwrite.calls[0].observed_shader_constants=overwrite_regs;
+  assert(!gpu::PlanOriginalNativeTargets(overwrite,1280,720));
+  gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
+  assert(gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof));
+  ++proof.frame;
+  assert(!gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof));
+  --proof.frame;
+  overwrite_regs->fixed_graphics_state->original_register_values[16+4]=7u;
+  assert(!gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof));
+  overwrite_regs->fixed_graphics_state->original_register_values[16+4]=15u;
+  overwrite.calls[0].observed_vs_matrices->raster->scissor_enabled=true;
+  overwrite.calls[0].observed_vs_matrices->raster->scissor={0,0,640,360};
+  assert(!gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof));
   auto uninitialized=frame;uninitialized.commands.erase(uninitialized.commands.begin()+1);
   assert(!gpu::PlanOriginalNativeTargets(uninitialized,1280,720));
   auto partial=frame;partial.commands[1].captured_clear->has_rect=true;

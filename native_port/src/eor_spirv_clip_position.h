@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 namespace hulk::eor::aot {
-inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words) {
+inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_inside_depth=false) {
   if(words.size()<5 || words[0]!=0x07230203u)return false;
   enum Lane : uint8_t { Unknown=0, X,Y,Z,W,Zero,One };
   using Value=std::vector<Lane>;
@@ -83,7 +83,7 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words) {
     else if(op==83 && n==4)put(w[2],w[1],get(w[3]));
     else if((op==129 || op==133 || op==142) && n==5){auto a=get(w[3]),b=get(w[4]);const auto width=widths[w[1]];if(a.empty())a=Value(width,Unknown);if(b.empty())b=Value(op==142?1:width,Unknown);if(op==142 && b.size()==1)b=Value(width,b[0]);if(a.size()!=width || b.size()!=width)continue;Value result(width,Unknown);for(size_t j=0;j<width;++j){if(op==129){if(a[j]==Zero)result[j]=b[j];else if(b[j]==Zero)result[j]=a[j];}else{if((a[j]==Zero && b[j]!=Unknown) || (b[j]==Zero && a[j]!=Unknown))result[j]=Zero;else if(a[j]==One)result[j]=b[j];else if(b[j]==One)result[j]=a[j];}}put(w[2],w[1],result);}
     else if(op==245 && n>=5 && (n&1u)){auto a=get(w[3]);if(a.empty())continue;for(size_t j=5;j<n;j+=2){auto b=get(w[j]);if(b.size()!=a.size()){a.clear();break;}for(size_t k=0;k<a.size();++k)if(a[k]!=b[k])a[k]=Unknown;}put(w[2],w[1],a);}
-    else if(op==62 && n>=3 && w[1]==position){auto a=get(w[2]);if(++position_stores!=1 || a.size()!=4 || a[0]!=X || a[1]!=Y || a[3]!=W)return false;}
+    else if(op==62 && n>=3 && w[1]==position){auto a=get(w[2]);if(++position_stores!=1 || a.size()!=4 || a[0]!=X || a[1]!=Y || a[3]!=W || (require_inside_depth && a[2]!=Z && a[2]!=Zero && a[2]!=One && a[2]!=W))return false;}
   }
   return position_stores==1;
 }

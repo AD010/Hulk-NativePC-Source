@@ -38,6 +38,7 @@
 #include "eor_live_projection.h"
 #include "eor_resource_generation.h"
 #include "eor_spirv_clip_position.h"
+#include "eor_spirv_full_color_write.h"
 #include "Buffer.h"
 #include "RenderDevice.h"
 #include "DeviceContext.h"
@@ -4013,12 +4014,64 @@ struct AutomaticSceneContract {
   native::FrameGeometry output;
   gpu::VerifiedSceneFormat format;
 };
+// Prove an authentic fullscreen draw can define every color pixel without
+// a preceding ClearF. No synthetic geometry, shader or texture is supplied.
+gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
+    const Frame& frame,const OfflineShaderPack& pack) {
+  gpu::OriginalFullColorOverwrites out;out.frame=frame.sequence;
+  if(!pack.shaders || !pack.effects || !pack.virtual_ids)return out;
+  for(size_t i=0;i<frame.calls.size();++i) {
+    const auto& call=frame.calls[i];
+    if(i>=UINT32_MAX || !HasOriginalDrawProgram(call) ||
+       IsVerifiedVertexOnlyDepthDraw(call) || HasRuntimeFontGeometry(call) ||
+       !call.observed_vs_matrices || !call.observed_shader_constants ||
+       !call.observed_shader_constants->fixed_graphics_state ||
+       !call.observed_live_eor_effect_pass || !call.observed_live_vertex_shader_header ||
+       !call.observed_live_pixel_shader_header ||
+       !gpu::OriginalFullColorOverwriteState(*call.observed_vs_matrices,
+          *call.observed_shader_constants->fixed_graphics_state))continue;
+    try {
+      const auto ordinal=static_cast<uint32_t>(i);
+      const auto& live=*call.observed_vs_matrices;
+      const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*pack.virtual_ids,
+          *call.observed_live_vertex_shader_header,live.original_vs_guest_object,
+          aot::Stage::Vertex,frame.sequence,ordinal);
+      const auto ps=aot::ResolveOriginalLiveXdkShaderSource(*pack.virtual_ids,
+          *call.observed_live_pixel_shader_header,live.original_ps_guest_object,
+          aot::Stage::Pixel,frame.sequence,ordinal);
+      const auto effect=*call.observed_live_eor_effect_pass;
+      if(!vs || !ps || !pack.effects->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))continue;
+      const auto* vertex=pack.shaders->Find(*vs,aot::Stage::Vertex);
+      const auto* pixel=pack.shaders->Find(*ps,aot::Stage::Pixel);
+      const auto alpha=gpu::ResolveOriginalScalarAlpha(*call.observed_shader_constants->fixed_graphics_state);
+      if(!vertex || !pixel || !alpha || alpha->flags ||
+         !aot::ScalarPreservesClipXYW(vertex->spirv,true) ||
+         !aot::ScalarGuaranteedFullOutput(vertex->spirv,true) ||
+         !aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true))continue;
+      const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,gpu::live::InspectScalarInterface(*vertex));
+      if(!gpu::live::CoversOriginalClipQuad(geometry))continue;
+      bool inside=true;
+      for(const auto index:geometry.indices) {
+        const auto& v=geometry.attributes.front()[index];
+        if(!std::isfinite(v[2]) || v[2]<0.f || v[2]>v[3] || v[3]<1.f){inside=false;break;}
+      }
+      if(inside)out.ordinals.insert(ordinal);
+    } catch(const std::exception&) {} // unsupported data cannot establish coverage
+  }
+  return out;
+}
 std::optional<AutomaticSceneContract> OriginalTargetContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
     const char** rejection=nullptr) {
   if(rejection)*rejection="original target contract incomplete: projection or output";
   const char* target_rejection=nullptr;
-  const auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection);
+  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection);
+  if(!target && target_rejection &&
+     std::string_view(target_rejection)=="Resolve requires initialized color target") {
+    const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
+    if(!overwrites.ordinals.empty())
+      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites);
+  }
   if(!target) {
     if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
     return {};
@@ -4514,6 +4567,9 @@ struct AutomaticEorOwner {
     for(size_t ordinal=0;ordinal<frame.calls.size();++ordinal) {
       const auto& call=frame.calls[ordinal];
       const auto& parent=call.original_engine_shader_method;
+      if(contract.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal))) {
+        runtime_required.insert(ordinal);continue;
+      }
       if(call.kind==Kind::EndVertices) {
         if(call.inline_vertices)runtime_required.insert(ordinal);
         continue;
@@ -4645,6 +4701,13 @@ struct AutomaticEorOwner {
           const double source_aspect=double(source.width)/source.height;
           if(extent && (extent->width!=source.width || extent->height!=source.height)) {
             pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::Offscreen;
+            pipeline.original_view_space_verified=true;
+            return;
+          }
+          if(contract.format.full_color_overwrites.Contains(frame.sequence,ordinal)) {
+            // This independently proven overwrite must cover the actual
+            // native target, not a fitted HUD subrectangle.
+            pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::FullOutputPost;
             pipeline.original_view_space_verified=true;
             return;
           }

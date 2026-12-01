@@ -338,6 +338,13 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   if(graph.Samples(graph.final_color,0)>1 && !charge(graph.final_color,false,true))return false;
   return true;
 }
+struct OriginalFullColorOverwrites {
+  uint64_t frame=0;
+  std::set<uint32_t> ordinals;
+  bool Contains(uint64_t sequence,uint32_t ordinal) const noexcept {
+    return frame && frame==sequence && ordinals.contains(ordinal);
+  }
+};
 struct VerifiedSceneFormat {
   NativeColorFormat color = NativeColorFormat::Unknown;
   NativeDepthFormat depth = NativeDepthFormat::Unknown;
@@ -345,6 +352,7 @@ struct VerifiedSceneFormat {
   bool original_depth_format_verified = false;
   VerifiedOriginalXdkScreen original_screen;
   OriginalNativeTargetGraph original_graph;
+  OriginalFullColorOverwrites full_color_overwrites;
 };
 // Read genuine RB_COLOR0_INFO (0x2001), RB_DEPTH_INFO (0x2002) and
 // RB_SURFACE_INFO (0x2000) from the SAME original game XDK Draw.
@@ -478,10 +486,31 @@ inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fi
   constexpr uint32_t relevant=0x1fff1fffu;
   return (state->blend&relevant)!=0x00010001u;
 }
+// Fixed-function half of a full-image overwrite proof. Shader writes and
+// exact clip-space geometry are independently verified by the live producer.
+inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
+    const xdk::OriginalXdkFixedGraphicsState& fixed) noexcept {
+  if(!live.original_color_extent || !live.raster ||
+     live.original_guest_device!=fixed.original_guest_device ||
+     !native::CoversOriginalFullRaster(*live.raster,
+         {live.original_color_extent->width,live.original_color_extent->height}))return false;
+  const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
+  const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
+  const auto color=fixed.ReadOriginalXenosRegister(0x2202u);
+  const auto raster=fixed.ReadOriginalXenosRegister(0x2205u);
+  const auto clip=fixed.ReadOriginalXenosRegister(0x2204u);
+  const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
+  if(!mask || !depth || !color || !raster || !clip || !surface)return false;
+  const auto effective=EffectiveOriginalColorWriteMask(live,*mask);
+  return effective && *effective==15u && !OriginalColorReadsPrior(fixed,0u) &&
+      !(*depth&3u) && !(*color&16u) && (!(*color&8u) || (*color&7u)==7u) &&
+      !(*raster&3u) && !(*raster&(3u<<3u)) && !(*raster&(7u<<11u)) &&
+      !(*raster&(1u<<20u)) && !(*clip&0x3fu) && !((*surface>>16u)&3u);
+}
 // A fixed rejection label never contains private resource addresses or data.
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
-    const char** rejection=nullptr) {
+    const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr) {
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<OriginalSourceTargetFormat> {
     if(rejection)*rejection=reason;
@@ -494,6 +523,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   if(bool(width)!=bool(height))return reject("invalid requested extent");
   if(!xdk::ValidateOriginalCommandTimeline(source))return reject("invalid command timeline");
   OriginalSourceTargetFormat output{};
+  if(overwrites && overwrites->frame==source.sequence)output.format.full_color_overwrites=*overwrites;
   auto& graph=output.format.original_graph;
   auto& screen=output.format.original_screen;
   std::set<uint32_t> colors,depths,resolve_destinations;
@@ -751,6 +781,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
              registers.valid_vertex_fetch,gpu.original_vertex_texture_guest_objects,
              registers.vertex_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents))
         return reject("Draw vertex texture target not ready");
+      if(output.format.full_color_overwrites.Contains(source.sequence,cmd.draw_ordinal)) {
+        if(!OriginalFullColorOverwriteState(gpu,fixed))return reject("full overwrite fixed state changed");
+        initialized_color.insert(active_color);
+      }
       continue;
     }
     // The guest can select its next attachments after the final copy.

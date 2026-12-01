@@ -1007,7 +1007,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
   if(!state_ || !xdk::ValidateOriginalCommandTimeline(source))return false;
   if(state_->format.original_graph.active()) {
     const auto plan=PlanOriginalNativeTargets(source,state_->frame.original_guest.width,
-        state_->frame.original_guest.height);
+        state_->frame.original_guest.height,nullptr,&state_->format.full_color_overwrites);
     if(!plan || plan->samples!=state_->frame.samples ||
        plan->format.color!=state_->format.color || plan->format.depth!=state_->format.depth ||
        plan->format.original_graph!=state_->format.original_graph ||
@@ -1726,6 +1726,10 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
                                     source_extent.height!=s.frame.original_guest.height;
       if(selected->pipeline.original_view_space==VerifiedOriginalViewSpace::Offscreen &&
          (!original_offscreen || source_extent.width!=host_extent.width || source_extent.height!=host_extent.height))
+        return false;
+      if(s.format.full_color_overwrites.Contains(d.source_frame,d.source_ordinal) &&
+         selected->pipeline.original_view_space!=(original_offscreen ?
+             VerifiedOriginalViewSpace::Offscreen : VerifiedOriginalViewSpace::FullOutputPost))
         return false;
       native::Rect viewport_area{0,0,host_extent.width,host_extent.height};
       if(s.frame.widescreen_camera &&

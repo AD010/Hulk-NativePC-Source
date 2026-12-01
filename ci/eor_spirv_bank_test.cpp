@@ -4,6 +4,7 @@
 #include "../native_port/src/eor_spirv_point_size.h"
 #include "../native_port/src/eor_spirv_static_registers.h"
 #include "../native_port/src/eor_spirv_clip_position.h"
+#include "../native_port/src/eor_spirv_full_color_write.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -38,6 +39,41 @@ void Write(const std::filesystem::path& p,const std::vector<uint8_t>& bytes){
 }
 void Bad(std::function<void()> f) {bool threw=false;try{f();}catch(const std::invalid_argument&){threw=true;} assert(threw);}
 int main() {
+  {
+    // Synthetic SPIR-V interface/control flow, no original shader bytes.
+    const std::vector<uint32_t> base{0x07230203u,0x10500u,0,64,0,
+      (6u<<16)|15u,4,1,0x6e69616du,0,5,
+      (4u<<16)|71u,5,30,0,
+      (3u<<16)|22u,2,32,
+      (4u<<16)|23u,3,2,4,
+      (4u<<16)|32u,4,3,3,
+      (4u<<16)|59u,4,5,3,
+      (5u<<16)|54u,6,1,0,7,
+      (2u<<16)|248u,8};
+    auto all=base;
+    all.insert(all.end(),{(3u<<16)|62u,5,9,(1u<<16)|253u,(1u<<16)|56u});
+    assert(ScalarGuaranteedFullOutput(all,false));
+    auto missing=base;
+    missing.insert(missing.end(),{(1u<<16)|253u,(1u<<16)|56u});
+    assert(!ScalarGuaranteedFullOutput(missing,false));
+    auto branch=base;
+    branch.insert(branch.end(),{(4u<<16)|250u,10,11,12,
+      (2u<<16)|248u,11,(3u<<16)|62u,5,9,(1u<<16)|253u,
+      (2u<<16)|248u,12,(1u<<16)|253u,(1u<<16)|56u});
+    assert(!ScalarGuaranteedFullOutput(branch,false));
+    branch.insert(branch.end()-2,{(3u<<16)|62u,5,9});
+    assert(ScalarGuaranteedFullOutput(branch,false));
+    auto killed=all;killed.insert(killed.end()-2,(1u<<16)|5380u);
+    assert(!ScalarGuaranteedFullOutput(killed,false));
+    auto loop=base;
+    loop.insert(loop.end(),{(2u<<16)|249u,8,(1u<<16)|56u});
+    assert(!ScalarGuaranteedFullOutput(loop,false));
+    auto sample_mask=all;
+    sample_mask[5]=(7u<<16)|15u;
+    sample_mask.insert(sample_mask.begin()+11,20u);
+    sample_mask.insert(sample_mask.begin()+12,{(4u<<16)|71u,20,11,20,(4u<<16)|59u,4,20,3});
+    assert(!ScalarGuaranteedFullOutput(sample_mask,false));
+  }
   assert(DecodeTerminalSpirvString(std::array<uint32_t,2>{0x6e69616du,0})=="main");
   assert(DecodeTerminalSpirvString(std::array<uint32_t,1>{0x00636261u})=="abc");
   assert(!DecodeTerminalSpirvString(std::array<uint32_t,1>{0x64636261u}));
