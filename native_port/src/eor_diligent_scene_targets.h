@@ -12,6 +12,7 @@
 #include <optional>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <map>
 #include <utility>
@@ -561,6 +562,26 @@ inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
       !(*raster&3u) && !(*raster&(3u<<3u)) && !(*raster&(7u<<11u)) &&
       !(*raster&(1u<<20u)) && !(*clip&0x3fu) && !((*surface>>16u)&3u);
 }
+// A continuous empty intersection remains empty at any positive native
+// scale, including the independently fitted HUD viewport. Unlike a
+// rounded zero-pixel rectangle at the original resolution, it cannot
+// acquire fragments at a higher output resolution.
+inline bool OriginalRasterHasNoCoverage(const xdk::OriginalRasterWindow& v,
+    xdk::OriginalSurfaceExtent extent) noexcept {
+  if(!extent.width || !extent.height || !std::isfinite(v.x) ||
+     !std::isfinite(v.y) || !std::isfinite(v.width) ||
+     !std::isfinite(v.height) || v.width<0.f || v.height<0.f)return false;
+  double left=std::max(0.0,double(v.x)),top=std::max(0.0,double(v.y));
+  double right=std::min(double(extent.width),double(v.x)+double(v.width));
+  double bottom=std::min(double(extent.height),double(v.y)+double(v.height));
+  if(v.scissor_enabled) {
+    left=std::max(left,double(v.scissor[0]));
+    top=std::max(top,double(v.scissor[1]));
+    right=std::min(right,double(v.scissor[2]));
+    bottom=std::min(bottom,double(v.scissor[3]));
+  }
+  return right<=left || bottom<=top;
+}
 // Optional private QA witness. Never participates in acceptance.
 struct OriginalTargetFailureWitness {
   const char* phase="validate";
@@ -873,6 +894,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // screen-sized or differently letterboxed HUD pass.
       std::optional<OriginalClearCoverage::Rect> accessed;
       const auto extent=graph.extents.at(active_color);
+      const bool no_fragments=gpu.raster && OriginalRasterHasNoCoverage(*gpu.raster,extent);
       if(terminal_extent && extent!=*terminal_extent && gpu.raster) {
         const auto raster=native::MapOriginalRasterWindow(*gpu.raster,
             {extent.width,extent.height},{0,0,extent.width,extent.height});
@@ -884,7 +906,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       }
       const auto draw_ready=[&](const std::set<uint32_t>& initialized,
           uint32_t owner,uint32_t aspect) {
-        if(initialized.contains(owner))return true;
+        if(initialized.contains(owner) || no_fragments)return true;
         if(!accessed || !graph.extents.contains(owner) || graph.extents.at(owner)!=extent)
           return false;
         if((*accessed)[0]==(*accessed)[2] || (*accessed)[1]==(*accessed)[3])return true;
