@@ -1061,6 +1061,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
   // guest device, RT0, depth and shader/declaration owners as this host
   // target. A pre-Draw rebinding must establish its own source identity
   // before any Clear; no retroactive proof from a later Draw is allowed.
+  if(source.calls.empty())return false; // only the verified graph supports Clear-only epochs
   const auto& first=source.calls.front();
   const bool inherited=first.observed_vs_matrices &&
       MatchesVerifiedOriginalXdkMainDrawTargets(

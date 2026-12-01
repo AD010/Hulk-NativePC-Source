@@ -732,17 +732,33 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // even a Draw preceding the temporary bind cannot claim that RT object
   // as an unrelated archive texture without independent ownership.
   auto color_owners=colors;
+  std::set<uint32_t> logical_color_owners;
+  const auto remember_color=[&](uint32_t id) {
+    if(!id)return true;
+    if(id==front || depth_owners.contains(id) || declared_resolves.contains(id))return false;
+    color_owners.insert(id);
+    if(!colors.contains(id))logical_color_owners.insert(id);
+    return logical_color_owners.size()<=kMaxOriginalUnusedColorBindings;
+  };
   for(const auto& cmd:source.commands) {
     if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]==front)break;
-    if(cmd.kind!=xdk::CommandKind::SetRenderTarget || cmd.gpr[1]!=0 ||
-       !cmd.gpr[2] || colors.contains(cmd.gpr[2]))continue;
-    const auto id=cmd.gpr[2];
-    if(id==front || depth_owners.contains(id) ||
-       declared_resolves.contains(id))return reject("unused color aliases another target");
-    graph.unused_color_bindings.insert(id);
-    color_owners.insert(id);
-    if(graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings)
-      return reject("unused color binding limit");
+    // All four original color bindings are resource owners, even
+    // when their masks are zero and no native allocation is needed.
+    // Include inherited bindings from authenticated device snapshots.
+    // Never reinterpret a masked render surface as an archive SRV.
+    const xdk::OriginalVsMatrices* live=nullptr;
+    if(cmd.draw_ordinal!=UINT32_MAX)
+      live=&*source.calls[cmd.draw_ordinal].observed_vs_matrices;
+    else if(cmd.kind==xdk::CommandKind::ClearF && cmd.captured_clear_targets)
+      live=cmd.captured_clear_targets.get();
+    if(live && live->original_color_attachments)
+      for(const auto& attachment:*live->original_color_attachments)
+        if(!remember_color(attachment.guest_object))
+          return reject("captured color owner aliases another target or exceeds binding limit");
+    if(cmd.kind!=xdk::CommandKind::SetRenderTarget || !cmd.gpr[2])continue;
+    if(!remember_color(cmd.gpr[2]))return reject("color selection aliases another target or exceeds binding limit");
+    if(cmd.gpr[1]==0u && !colors.contains(cmd.gpr[2]))
+      graph.unused_color_bindings.insert(cmd.gpr[2]);
   }
   bool final_resolved=false;
   uint32_t bound_upper_slots=0;

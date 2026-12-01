@@ -334,6 +334,33 @@ int main() {
   sampled_color.commands.insert(sampled_color.commands.begin()+6,
       {temporary_rt,frame.commands[3]});
   assert(!gpu::PlanOriginalNativeTargets(sampled_color,1280,720));
+  // A masked upper RT is still a render-surface owner. Its identical
+  // object must not be sampled as an unrelated archive texture.
+  auto upper_sample=frame;
+  auto& upper_draw=upper_sample.calls[0];
+  upper_draw.observed_live_pixel_shader_header.emplace();
+  upper_draw.observed_live_pixel_shader_header->pixel_sampling.emplace();
+  upper_draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots=1;
+  upper_draw.observed_vs_matrices->original_texture_guest_objects[0]=0x100u;
+  assert(gpu::PlanOriginalNativeTargets(upper_sample,1280,720));
+  auto select_masked=bind_upper;
+  upper_sample.commands.insert(upper_sample.commands.begin()+6,select_masked);
+  assert(!gpu::PlanOriginalNativeTargets(upper_sample,1280,720));
+  upper_sample.commands.erase(upper_sample.commands.begin()+6);
+  upper_draw.observed_vs_matrices->original_color_attachments.emplace();
+  auto& upper_colors=*upper_draw.observed_vs_matrices->original_color_attachments;
+  upper_colors[0]={4u,upper_draw.observed_vs_matrices->original_color_extent};
+  upper_colors[1]={0x100u,upper_draw.observed_vs_matrices->original_color_extent};
+  assert(!gpu::PlanOriginalNativeTargets(upper_sample,1280,720));
+  upper_draw.observed_vs_matrices->original_texture_guest_objects[0]=0x200u;
+  assert(gpu::PlanOriginalNativeTargets(upper_sample,1280,720));
+  // A next-frame bind after the terminal Resolve does not affect the
+  // current frame's source texture owner.
+  auto next_upper=frame;
+  next_upper.calls[0].observed_live_pixel_shader_header=upper_draw.observed_live_pixel_shader_header;
+  next_upper.calls[0].observed_vs_matrices->original_texture_guest_objects[0]=0x100u;
+  next_upper.commands.insert(next_upper.commands.end()-1,select_masked);
+  assert(gpu::PlanOriginalNativeTargets(next_upper,1280,720));
   auto invalid_unused=transient_color_graph;
   invalid_unused.unused_color_bindings.insert(2);
   native::FrameSetup unused_setup{};
