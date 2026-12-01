@@ -26,3 +26,6 @@ EXPORTS
  _ReadFile@20=ReadFile
  _GetFileSize@8=GetFileSize
  _SetFilePointer@16=SetFilePointer
+ _GetFullPathNameA@16=GetFullPathNameA
+ _GetLastError@0=GetLastError
+ _SetLastError@4=SetLastError

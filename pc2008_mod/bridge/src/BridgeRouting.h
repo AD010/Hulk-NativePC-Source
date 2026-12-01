@@ -1,0 +1,29 @@
+#ifndef HULK_BRIDGE_ROUTING_H
+#define HULK_BRIDGE_ROUTING_H
+/* One generation for the entire session. The caller atomically commits the
+   first observed resource access before any file is opened. */
+enum HbGeneration { HB_UNDECIDED=0, HB_ORIGINAL=1, HB_SIDECAR=2 };
+enum HbRoute { HB_PASS_ORIGINAL=0, HB_PASS_SIDECAR=1, HB_DENY=2 };
+static int HbReadOnly(unsigned long access,unsigned long creation,unsigned long flags){
+ /* GENERIC_READ/EXECUTE, READ_CONTROL, SYNCHRONIZE and file read/execute bits.
+    Reject MAXIMUM_ALLOWED, generic all, delete and metadata write access. */
+ const unsigned long allowed=0xa01200a9ul;
+ return creation==3ul && !(access&~allowed) && !(flags&0x04000000ul);
+}
+static enum HbGeneration HbFirstGeneration(int is_index,int read_only){
+ return is_index&&read_only?HB_SIDECAR:HB_ORIGINAL;
+}
+static enum HbRoute HbChooseRoute(enum HbGeneration generation,int read_only){
+ if(generation!=HB_SIDECAR)return HB_PASS_ORIGINAL;
+ return read_only?HB_PASS_SIDECAR:HB_DENY;
+}
+static char HbPathChar(char c){
+ if(c=='/')return '\\';
+ return c>='A'&&c<='Z'?(char)(c+32):c;
+}
+static int HbSamePath(const char* a,const char* b){
+ if(!a||!b)return 0;
+ while(*a&&*b){if(HbPathChar(*a)!=HbPathChar(*b))return 0;++a;++b;}
+ return !*a&&!*b;
+}
+#endif
