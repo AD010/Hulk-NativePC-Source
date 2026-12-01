@@ -6,6 +6,7 @@
 #include <memory>
 #include <utility>
 #include <algorithm>
+#include <optional>
 
 namespace hulk::eor::audio {
 // Immutable source PCM only: never cache event gain, DSP, pitch, pause,
@@ -51,5 +52,24 @@ class NativeWaveCache {
   std::map<Key,Entry> entries_;
   size_t limit_,entries_limit_,bytes_=0;
   uint64_t serial_=0;
+};
+
+// Keep the most recent completed asynchronous decode until the matching
+// cue consumes it. Unlike the LRU this also retains a failed (null) or
+// oversized decode. A different cache hit must not erase the handoff.
+class NativeWaveHandoff {
+ public:
+  using Key=NativeWaveCache::Key;
+  using Wave=NativeWaveCache::Wave;
+  void Store(Key key,Wave wave) noexcept {ready_.emplace(key,std::move(wave));}
+  bool Ready(Key key) const noexcept {return ready_ && ready_->first==key;}
+  std::optional<Wave> Take(Key key) noexcept {
+    if(!Ready(key))return {};
+    std::optional<Wave> result(std::in_place,std::move(ready_->second));
+    ready_.reset();return result;
+  }
+  void Clear() noexcept {ready_.reset();}
+ private:
+  std::optional<std::pair<Key,Wave>> ready_;
 };
 }

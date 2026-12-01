@@ -149,7 +149,7 @@ struct NativeXAudio2Mixer::State {
   using Wave=NativeWaveCache::Wave;
   std::shared_ptr<const WaveSource> wave_owner;
   NativeWaveDecodeJob<WaveSource,WaveKey,Wave> wave_job;
-  std::optional<std::pair<WaveKey,Wave>> prepared_wave;
+  NativeWaveHandoff prepared_wave;
   static Wave DecodeWave(const hulk::eor::Index& index,
       const std::filesystem::path& project,const std::filesystem::path& wave,
       uint32_t hash,size_t offset) {
@@ -165,20 +165,15 @@ struct NativeXAudio2Mixer::State {
   bool PrepareWave(WaveKey key) {
     std::lock_guard lock(mutex);
     if(!wave_owner)return false;
-    prepared_wave.reset();
+    if(prepared_wave.Ready(key))return true;
     if(auto result=wave_job.Poll();result && result->owner==wave_owner) {
       auto ready=wave_cache.Get(result->key,[&]{return result->wave;});
-      if(result->key==key) {
-        // Null result is also a completed decode: the normal admission
-        // path records one failed cue instead of retrying it every frame.
-        prepared_wave.emplace(key,std::move(ready));
-        return true;
-      }
+      // A different cue may be polled first. Keep even an oversized or
+      // failed completion for its own admission, instead of losing it.
+      prepared_wave.Store(result->key,std::move(ready));
+      if(prepared_wave.Ready(key))return true;
     }
-    if(auto ready=wave_cache.Get(key,[]()->Wave{return {};})) {
-      prepared_wave.emplace(key,std::move(ready));
-      return true;
-    }
+    if(wave_cache.Get(key,[]()->Wave{return {};}))return true;
     (void)wave_job.Request(wave_owner,key,[](const WaveSource& owner,WaveKey k){
       return DecodeWave(owner.index,owner.project,owner.wave,k.first,k.second);
     });
@@ -190,10 +185,7 @@ struct NativeXAudio2Mixer::State {
     std::lock_guard lock(mutex);
     const bool cached=wave_index==&index && wave_project==project && wave_archive==wave;
     const WaveKey key{hash,offset};
-    if(cached && prepared_wave && prepared_wave->first==key) {
-      auto ready=std::move(prepared_wave->second);prepared_wave.reset();
-      return ready;
-    }
+    if(cached)if(auto ready=prepared_wave.Take(key))return std::move(*ready);
     const auto decode=[&](){return DecodeWave(index,project,wave,hash,offset);};
     // Explicit standalone API remains synchronous. Live FMOD admission
     // always calls PrepareProjectWaveform before invoking this route.
@@ -642,7 +634,7 @@ void NativeXAudio2Mixer::BindProjectWaveCache(const hulk::eor::Index& index,
     // Bind only to a new, verified immutable archive generation. Clear
     // before publishing the new borrowed owner, even if paths match.
     state_->wave_cache.Clear();
-    state_->prepared_wave.reset();state_->wave_owner.reset();
+    state_->prepared_wave.Clear();state_->wave_owner.reset();
     state_->wave_index=nullptr;
     state_->wave_project=project;state_->wave_archive=wave;
     state_->wave_owner=std::make_shared<const State::WaveSource>(State::WaveSource{index,project,wave});
