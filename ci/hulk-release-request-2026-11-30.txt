@@ -1,1 +1,1 @@
-Owner-requested consolidated Windows Release and full game visual verification of dfed277a1750; require original nonflat Vulkan frames; include bounded private report rejection counts. No separate focused runs.
+Consolidated Release after observer regression correction, source-only early gate, guest vblank cadence and partial MSAA scratch reuse; require original frame visual verification.
