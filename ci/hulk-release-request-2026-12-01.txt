@@ -1,0 +1,3 @@
+Owner-requested single Xbox NativePC Windows Release validation, including private full-game Vulkan QA.
+Code baseline 85ecc120cc0dd421af05ef9a974a8a27cd9d840c
+Do not certify visual success from compilation alone.
