@@ -11,6 +11,31 @@ $oldCapture=$env:HULK_QA_CAPTURE_DIR
 $oldDriver = $env:VK_DRIVER_FILES
 $oldIcd = $env:VK_ICD_FILENAMES
 $oldPath = $env:PATH
+# Supplemental offscreen tests do not require or read any original assets.
+function Invoke-CloudPixelTest {
+  param([string]$Name,[string]$ExpectedAdapter)
+  $result=[ordered]@{state='not_run';exit_code=$null;validation_errors=$null}
+  $proc=$null
+  try {
+    $out=Join-Path $report "$Name.stdout.txt"
+    $err=Join-Path $report "$Name.stderr.txt"
+    $proc=Start-Process -FilePath (Join-Path $probe 'hulk_cloud_vulkan_pixel_test.exe') -ArgumentList '--mixed-targets' -WorkingDirectory $probe -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+    if(-not $proc.WaitForExit(120000)){$result.state='timeout';return $result}
+    $result.exit_code=$proc.ExitCode
+    $adapter=@(Select-String -LiteralPath $out -Pattern $ExpectedAdapter)
+    if($adapter.Count -eq 0){$result.state='adapter_not_verified'}
+    elseif($proc.ExitCode -eq 0){$result.state='pixel_readback_passed'}
+    else{$result.state='pixel_readback_failed'}
+    $result.validation_errors=@(Select-String -LiteralPath $out,$err -Pattern 'Validation Error','SYNC-HAZARD-' -ErrorAction SilentlyContinue).Count
+  } catch {$result.state='execution_error';$result['error']=$_.Exception.Message}
+  finally {
+    if($proc -and -not $proc.HasExited){
+      Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+      [void]$proc.WaitForExit(10000)
+    }
+  }
+  return $result
+}
 try {
   # Official Google test distribution, exact version; do not execute Chrome.
   $version = '131.0.6778.85'
@@ -39,6 +64,58 @@ try {
   $status['probe_exit_code']=$proc.ExitCode
   $status.software_vulkan=if($proc.ExitCode -eq 0){'clear_present_returned_success'}else{'failed'}
   if ($proc.ExitCode -ne 0) { throw 'Software Vulkan probe did not pass' }
+  # Exercise actual native targets, FP16 MSAA, partial Resolve and exact
+  # pixel readback on independent drivers, before the original game run.
+  # A supplemental tool failure is recorded without hiding gameplay QA.
+  $status['offscreen']=[ordered]@{}
+  try {
+    & cmake --build $build --target hulk_cloud_vulkan_pixel_test *> (Join-Path $report 'pixel-build.log')
+    if($LASTEXITCODE -ne 0){throw 'Cloud pixel regression compile failed'}
+    Copy-Item -LiteralPath (Join-Path $build 'hulk_cloud_vulkan_pixel_test.exe') -Destination $probe
+    $status.offscreen['swiftshader']=Invoke-CloudPixelTest -Name 'pixel-swiftshader' -ExpectedAdapter 'SwiftShader'
+    $swiftIcd=$env:VK_DRIVER_FILES
+    try {
+      $mesa=Join-Path $Scratch 'lavapipe'
+      $mesaArchive=Join-Path $Scratch 'mesa-lavapipe-x64-26.3.1.7z'
+      New-Item -ItemType Directory -Force -Path $mesa | Out-Null
+      Invoke-WebRequest -Uri 'https://github.com/mmozeiko/build-mesa/releases/download/26.3.1/mesa-lavapipe-x64-26.3.1.7z' -OutFile $mesaArchive -TimeoutSec 120
+      if((Get-FileHash -LiteralPath $mesaArchive -Algorithm SHA256).Hash -ne 'EDBF9DC491E346F725730A7CC264E16BABA1A7E8DF9789153BBD38FB26AB9D3D'){throw 'Pinned Lavapipe archive digest mismatch'}
+      $sevenZip=Get-Command 7z.exe -ErrorAction Stop
+      & $sevenZip.Source x -y "-o$mesa" $mesaArchive *> (Join-Path $report 'mesa-extract.log')
+      if($LASTEXITCODE -ne 0){throw 'Lavapipe extraction failed'}
+      $manifest=Join-Path $mesa 'lvp_icd.x86_64.json'
+      if(-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or
+         -not (Test-Path -LiteralPath (Join-Path $mesa 'vulkan_lvp.dll') -PathType Leaf)){throw 'Lavapipe ICD files missing'}
+      $env:VK_DRIVER_FILES=$manifest;$env:VK_ICD_FILENAMES=$manifest
+      $status.offscreen['lavapipe']=Invoke-CloudPixelTest -Name 'pixel-lavapipe' -ExpectedAdapter 'llvmpipe|lavapipe'
+    } catch {$status.offscreen['lavapipe']=[ordered]@{state='unavailable';error=$_.Exception.Message}}
+    finally {$env:VK_DRIVER_FILES=$swiftIcd;$env:VK_ICD_FILENAMES=$swiftIcd}
+    # Use an installed Vulkan SDK layer, if available. No system-wide
+    # driver registration, no release DLLs, and no assumed layer success.
+    $oldLayerPath=$env:VK_LAYER_PATH;$oldLayers=$env:VK_INSTANCE_LAYERS
+    $oldEnables=$env:VK_LAYER_ENABLES;$oldLoaderDebug=$env:VK_LOADER_DEBUG
+    try {
+      $layerDir=if($env:VULKAN_SDK){Join-Path $env:VULKAN_SDK 'Bin'}else{''}
+      if($layerDir -and (Test-Path -LiteralPath (Join-Path $layerDir 'VkLayer_khronos_validation.json') -PathType Leaf) -and
+          (Test-Path -LiteralPath (Join-Path $layerDir 'VkLayer_khronos_validation.dll') -PathType Leaf)) {
+        $env:VK_LAYER_PATH=$layerDir;$env:VK_INSTANCE_LAYERS='VK_LAYER_KHRONOS_validation'
+        $env:VK_LAYER_ENABLES='VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT'
+        $env:VK_LOADER_DEBUG='layer'
+        $validation=Invoke-CloudPixelTest -Name 'pixel-validation-sync' -ExpectedAdapter 'SwiftShader'
+        $loaded=@(Select-String -LiteralPath (Join-Path $report 'pixel-validation-sync.stderr.txt'),(Join-Path $report 'pixel-validation-sync.stdout.txt') -Pattern 'Insert instance layer.*VK_LAYER_KHRONOS_validation' -ErrorAction SilentlyContinue)
+        if($loaded.Count -eq 0){$validation.state='layer_activation_unconfirmed'}
+        elseif($validation.validation_errors -gt 0){$validation.state='validation_errors'}
+        $status.offscreen['validation_sync']=$validation
+      }else{$status.offscreen['validation_sync']=[ordered]@{state='sdk_layer_unavailable'}}
+    }catch{$status.offscreen['validation_sync']=[ordered]@{state='execution_error';error=$_.Exception.Message}}
+    finally {
+      $env:VK_LAYER_PATH=$oldLayerPath;$env:VK_INSTANCE_LAYERS=$oldLayers
+      $env:VK_LAYER_ENABLES=$oldEnables;$env:VK_LOADER_DEBUG=$oldLoaderDebug
+    }
+  }catch{$status.offscreen['setup']=[ordered]@{state='unavailable';error=$_.Exception.Message}}
+  foreach($key in $status.offscreen.Keys){
+    Write-Host ("[HULK/CLOUD-PIXELS] {0}: {1}; validation_errors={2}" -f $key,$status.offscreen[$key].state,$status.offscreen[$key].validation_errors)
+  }
   $dataZip = Join-Path $Scratch 'Hulk-USA-GameData.zip'
   $data=Join-Path $Scratch 'data'
   if (Test-Path -LiteralPath $data -PathType Container) {

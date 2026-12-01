@@ -428,6 +428,10 @@ if(HULK_WITH_NATIVE_X)
         add_executable(hulk_cloud_vulkan_probe EXCLUDE_FROM_ALL ../ci/hulk_cloud_vulkan_probe.cpp)
         target_link_libraries(hulk_cloud_vulkan_probe PRIVATE hulk_eor_native_gpu user32)
         target_compile_definitions(hulk_cloud_vulkan_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        # Cloud-only fixture uses the exact same linked production renderer.
+        add_executable(hulk_cloud_vulkan_pixel_test EXCLUDE_FROM_ALL tests/eor_vulkan_original_ui_test.cpp)
+        target_link_libraries(hulk_cloud_vulkan_pixel_test PRIVATE hulk_eor_native_gpu)
+        target_compile_definitions(hulk_cloud_vulkan_pixel_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
     if(NOT WIN32)
         # Legacy non-Windows compatibility output only. Production Windows
