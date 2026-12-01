@@ -13,7 +13,7 @@ import unittest
 import tempfile
 
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
-                                   patch_native_gpu_lifetime, patch_sync_only_optional_features,
+                                   patch_native_gpu_lifetime, patch_guest_vblank_clock, patch_sync_only_optional_features,
                                     patch_sync_only_shader_storage, patch_provider_free_eor_sync, remove_retired_developer_probes)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -830,6 +830,39 @@ class NativeEorLinkCoverage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 patch_sync_only_optional_features(sdk)
             self.assertEqual(device.read_text(), device_original)
+
+    def test_guest_vblank_clock_independent_of_host_vsync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            path = sdk / "src/graphics/graphics_system.cpp"
+            path.parent.mkdir(parents=True)
+            source = (
+                "        uint64_t no_vsync_interval_ticks = std::max(uint64_t(1), guest_tick_frequency / 1000);\n"
+                "          if (REXCVAR_GET(vsync) && REXCVAR_GET(vblank_follows_display)) {}\n"
+                "          uint64_t interval_ticks =\n"
+                "              REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;\n"
+                "          if (!REXCVAR_GET(vsync) || next <= current_time) {\n"
+                "            rex::thread::Sleep(std::chrono::milliseconds(REXCVAR_GET(vsync) ? 0 : 1));\n"
+                "          }\n"
+                "          rex::thread::PreciseSleep(std::chrono::microseconds(sleep_us));\n"
+            )
+            path.write_text(source, encoding="utf-8")
+            patch_guest_vblank_clock(sdk)
+            result = path.read_text(encoding="utf-8")
+            self.assertNotIn("no_vsync_interval_ticks", result)
+            self.assertIn("const uint64_t interval_ticks = vsync_interval_ticks;", result)
+            self.assertIn("if (next <= current_time)", result)
+            self.assertIn("REXCVAR_GET(vsync) && REXCVAR_GET(vblank_follows_display)", result)
+            self.assertIn("rex::thread::PreciseSleep", result)
+            patch_guest_vblank_clock(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), result)
+            for broken in (source.replace("guest_tick_frequency / 1000", "unknown"),
+                           source + source, result.replace("if (next <= current_time)",
+                                                            "if (unexpected)")):
+                path.write_text(broken, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    patch_guest_vblank_clock(sdk)
+                self.assertEqual(path.read_text(encoding="utf-8"), broken)
 
     def test_native_gpu_worker_lifetime(self):
         with tempfile.TemporaryDirectory() as directory:
