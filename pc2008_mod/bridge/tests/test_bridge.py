@@ -145,6 +145,63 @@ class BridgeTests(unittest.TestCase):
             for w,h,n in ((32,16,4),(12,6,4),(16,16,4),(4,2,3)):
                 with self.assertRaises(ValueError):
                     bridge.texture_override(prefix+old,key,x.make_dds(w,h,fmt,mips(w,h,n)))
+    def test_world_texture_runtime_alias_and_collision(self):
+        import xbox_texture_to_dds as x
+        for collision in (False,True):
+            with self.subTest(collision=collision), tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);data=root/'original';data.mkdir()
+                key=bridge.crc_hash('wall')
+                old=x.make_dds(4,4,18,[b'\xff'*8])
+                hd=x.make_dds(8,8,18,[b'\x01'*32,b'\x02'*8])
+                prefix=b'TXFLwall\0'+b'\x11'*40
+                payload=prefix+old
+                restored=bridge.texture_override(payload,key,hd)
+                _,embedded=__import__('build_texture_cache').pc_dds(restored,key)
+                rows={key:(4,len(payload),0)};names={key:(b'wall',b'\0'*8)}
+                arc=bytearray(b'\0'*4+payload)
+                if collision:
+                    other=bridge.crc_hash('other')
+                    alias=b'TXFLother\0'+b'\x11'*40+embedded
+                    rows[other]=(len(arc),len(alias),0);names[other]=(b'other',b'\0'*8)
+                    arc.extend(alias)
+                end=len(arc)
+                struct.pack_into('<I',arc,0,end)
+                arc.extend(bridge.pack_arc_footer(rows,names,end))
+                (data/'TEXTURES.ARC').write_bytes(arc)
+                idx=bridge.pack_index([(g,rows if g=='Textures' else {}) for g in GROUPS])
+                index=root/'index.ind';index.write_bytes(idx)
+                (root/'converted.txfl').write_bytes(restored)
+                (root/'source.dds').write_bytes(hd)
+                entry={'resource_hash':key,'pc_payload_path':'converted.txfl',
+                       'sha256':bridge.hash256(restored),'dependencies':[],
+                       'runtime_dds_path':'source.dds','runtime_dds_sha256':bridge.hash256(hd)}
+                manifest=root/'world.json'
+                config={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9',
+                        'groups':{'Textures':[entry]}}
+                manifest.write_text(json.dumps(config))
+                previous=bridge.SHA256_PC_INDEX
+                try:
+                    bridge.SHA256_PC_INDEX=bridge.hash256(idx)
+                    out=root/'package'
+                    report=bridge.build_world_package(index,data,manifest,out)
+                    alias=out/'textures'/(bridge.hash256(embedded)+'.dds')
+                    self.assertEqual(report['runtime_texture_aliases']['written'],0 if collision else 1)
+                    if collision:
+                        self.assertFalse(alias.exists())
+                        self.assertEqual(len(report['runtime_texture_aliases']['skipped']),1)
+                    else:
+                        self.assertEqual(alias.read_bytes(),hd)
+                        # A different full-resolution DDS may have compatible
+                        # dimensions but not the restored artwork. Reject it.
+                        wrong=x.make_dds(8,8,18,[b'\x01'*32,b'\x03'*8])
+                        (root/'source.dds').write_bytes(wrong)
+                        entry['runtime_dds_sha256']=bridge.hash256(wrong)
+                        manifest.write_text(json.dumps(config))
+                        with self.assertRaises(ValueError):
+                            bridge.build_world_package(index,data,manifest,root/'rejected')
+                        self.assertFalse((root/'rejected').exists())
+                finally:
+                    bridge.SHA256_PC_INDEX=previous
     def test_shader_format_refuses_xenos_without_d3d9_tokens(self):
         name=b'Ribbon\0'
         key=bridge.crc_hash('Ribbon')

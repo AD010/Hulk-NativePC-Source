@@ -37,8 +37,16 @@ def stage(index,arc,cache_dir,out):
                 path=f'{key:08x}.txfl'
                 (root/path).write_bytes(payload)
                 if cache.dds_info(old)!=cache.dds_info(new):mip_subsets+=1
-                records.append({'resource_hash':key,'pc_payload_path':path,
-                    'sha256':bridge.hash256(payload),'dependencies':[]})
+                record={'resource_hash':key,'pc_payload_path':path,
+                    'sha256':bridge.hash256(payload),'dependencies':[]}
+                w,h,_,_=cache.dds_info(old)
+                W,H,_,_=cache.dds_info(new)
+                if W>w or H>h:
+                    # World builder verifies the new embedded DDS identity and
+                    # exact BC subset before emitting a second runtime cache key.
+                    record['runtime_dds_path']=str((cache_dir/(digest+'.dds')).resolve())
+                    record['runtime_dds_sha256']=row['xbox_dds_sha256']
+                records.append(record)
             except (ValueError,OSError,KeyError) as exc:
                 skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
         manifest={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9','groups':{'Textures':records}}

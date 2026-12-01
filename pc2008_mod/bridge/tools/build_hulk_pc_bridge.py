@@ -280,6 +280,69 @@ def resource_key(value):
         raise ValueError('Invalid dependency resource hash')
     return key
 
+def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, final_entries,
+                                  records, output_dir):
+    """Preserve HD lookup after the native TXFL mip replacement changes its digest.
+
+    The D3DX hook looks up DDS byte identity, not the resource CRC. Refuse
+    aliases owned by another texture in either the original or final archive:
+    the disk cache can also be used with the resource bridge switched off.
+    No graphics/game verification is implied by these checks.
+    """
+    requests=[]
+    for row in records:
+        if 'runtime_dds_path' in row or 'runtime_dds_sha256' in row:
+            path=row.get('runtime_dds_path')
+            digest=row.get('runtime_dds_sha256')
+            if not isinstance(path,str) or not path or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
+                raise ValueError('Invalid runtime DDS alias source')
+            requests.append((resource_key(row['resource_hash']),Path(path),digest))
+    result={'written':0,'skipped':[]}
+    if not requests:
+        return result
+    from build_texture_cache import pc_dds, dds_info
+    from pc_texture_mips import select_pc_mip_blocks
+    import xbox_texture_to_dds as x
+
+    def owners(arc,entries):
+        found={}
+        for key in entries:
+            # The existing cache supports only complete PC BC1/BC3 TXFLs.
+            # An I/O failure is fatal; unsupported formats are not aliasable.
+            raw=x.read_record(arc,entries,key)
+            try:
+                _,dds=pc_dds(raw,key)
+            except (ValueError,struct.error,UnicodeError):
+                continue
+            found.setdefault(hash256(dds),set()).add(key)
+        return found
+
+    before=owners(original_arc,original_entries)
+    after=owners(final_arc,final_entries)
+    for key,path,expected in requests:
+        _,embedded=pc_dds(x.read_record(final_arc,final_entries,key),key)
+        digest=hash256(embedded)
+        if after.get(digest)!= {key} or before.get(digest,set())-{key}:
+            result['skipped'].append({'resource_hash':f'{key:08x}','reason':'ambiguous DDS ownership'})
+            continue
+        if not 128<=path.stat().st_size<=x.LIMIT:
+            raise ValueError('Unsafe runtime DDS source size')
+        source=path.read_bytes()
+        if hash256(source)!=expected:
+            raise ValueError('Runtime DDS source SHA-256 differs')
+        w,h,_,_=dds_info(embedded)
+        W,H,_,_=dds_info(source)
+        if W<=w and H<=h:
+            raise ValueError('Runtime DDS alias does not improve resolution')
+        if select_pc_mip_blocks(embedded,source,dds_info)!=embedded[128:]:
+            raise ValueError('Runtime DDS source does not contain exact restored PC mip blocks')
+        output_dir.mkdir(exist_ok=True)
+        with (output_dir/(digest+'.dds')).open('xb') as f:
+            f.write(source)
+        result['written']+=1
+    return result
+
+
 def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Path):
     """One coherent PC index + all converted ARC groups, never a partial mix.
     Declared links are a conversion contract, NOT inferred object/VM semantics.
@@ -314,7 +377,14 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
             deps=row.get('dependencies')
             if not isinstance(deps,list):
                 raise ValueError('Every changed resource needs explicit dependency declaration')
-            normalized[group].append(dict(row,pc_payload_path=str(local)))
+            item=dict(row,pc_payload_path=str(local))
+            if 'runtime_dds_path' in row or 'runtime_dds_sha256' in row:
+                source=row.get('runtime_dds_path')
+                digest=row.get('runtime_dds_sha256')
+                if group!='Textures' or not isinstance(source,str) or not source or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
+                    raise ValueError('Runtime DDS aliases require a texture and explicit source SHA-256')
+                item['runtime_dds_path']=str((manifest.parent/Path(source)).resolve())
+            normalized[group].append(item)
     edge_count=0
     for group,records in normalized.items():
         for row in records:
@@ -355,12 +425,18 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
             if any(off<4 or size<=0 or reserved or off+size>int.from_bytes(arc[:4],'little')
                    for off,size,reserved in final[group].values()):
                 raise ValueError('Combined ARC/index extent mismatch')
+        texture_aliases={'written':0,'skipped':[]}
+        if 'Textures' in normalized:
+            name=CATEGORIES['Textures']
+            texture_aliases=stage_runtime_texture_aliases(pc_data/name,original['Textures'],
+                data/name,final['Textures'],normalized['Textures'],stage/'textures')
         (data/'index.ind').write_bytes(packed)
         # Explicit opt-in map for the multi-ARC ASI route; no original files overwritten.
         (stage/'HulkBridge.map').write_bytes(b'HULKBRIDGE-PC-world-v1\nindex.ind\n'+
             ''.join(CATEGORIES[group]+'\n' for group in sorted(normalized)).encode('ascii'))
         report={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9',
                 'groups':reports,'declared_dependency_edges':edge_count,
+                'runtime_texture_aliases':texture_aliases,
                 'index_sha256':hash256(packed),'declared_dependencies_resolved':True,
                 'complete_engine_dependency_graph_verified':False,
                 'live_game_verified':False,
