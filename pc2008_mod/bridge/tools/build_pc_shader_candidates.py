@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from d3d9_programs import scan_programs
 
 PC_SHA='6ff289280581ac91ad4db3e702197afb7e78f38fb1869e3a7adc52d19e692396'
 XBOX_SHA='c335e0ad39be455e34dcf6e02dfbcac74d17184c6a39ceb38411cf9be42e89dd'
@@ -26,18 +27,10 @@ def sha(data):return hashlib.sha256(data).hexdigest()
 def extract(arc,bank):
     if sha(arc)!=PC_SHA:raise ValueError('unexpected original PC SHADEREF')
     pc={}
-    for pos in range(8,len(arc)-4):
-        if arc[pos:pos+4]!=b'CTAB':continue
-        start=pos-8;v,c=struct.unpack_from('<II',arc,start)
-        if v!=0xffff0200 or c&65535!=65534:continue
-        at=start+4
-        while at+4<=len(arc):
-            t=struct.unpack_from('<I',arc,at)[0];op=t&65535
-            at+=4*(1+((t>>16)&32767 if op==65534 else (t>>24)&15))
-            if at>len(arc):raise ValueError('invalid PC shader extent')
-            if t==65535:
-                raw=arc[start:at];pc[sha(raw)]=raw;break
-        else:raise ValueError('missing PC shader END')
+    for start,end,version in scan_programs(arc):
+        if version==0xffff0200:
+            raw=arc[start:end]
+            pc[sha(raw)]=raw
     with zipfile.ZipFile(bank) as z:
         m=json.loads(z.read('manifest.json'))
         if m['archive_sha256']!=XBOX_SHA:raise ValueError('wrong source bank')

@@ -20,3 +20,7 @@ No original shader data committed. Actual archive comparison performed;
 updated adapter itself has not been run against generated HLSL or FXC.
 No game shader compiled or installed. FXC and XenosRecomp executables
 not available in this container. No native_port or workflow changes.
+
+## Unified source mapping
+
+Both the original PC shader mapper and the pinned five-pair candidate builder now use the same bounded SM2/SM3 token parser. It skips comment and instruction payloads rather than treating an embedded END-like DWORD as a program terminator. The mapper emits absolute ARC offsets and exact SHA256 names for the current HulkPC.asi PS cache, retaining legacy FNV/CRC names for older tooling. No VS replacement is claimed. Reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/display/instruction-token . Added synthetic regressions; execution and original archive re-verification are pending while the compute container is unavailable.
