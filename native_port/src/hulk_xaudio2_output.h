@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <mutex>
 #include <cstring>
 #include <cstdint>
 #include <rex/audio/audio_driver.h>
@@ -31,6 +32,19 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
       : AudioDriver(memory),semaphore_(semaphore) {}
   ~XAudioOutput() override { Shutdown(); }
   bool Initialize() {
+    std::lock_guard lock(lifecycle_);
+    if(shutdown_)return false;
+    if(voice_ && !failed_.load(std::memory_order_acquire))return true;
+    CloseEndpoint();
+    failed_.store(false,std::memory_order_release);
+    if(OpenEndpoint())return true;
+    CloseEndpoint();
+    failed_.store(true,std::memory_order_release);
+    return false;
+  }
+ private:
+  // This runs only on the owner/producer thread, never an XAudio2 callback.
+  bool OpenEndpoint() {
     // Windows 10/11 system XAudio2 2.9. The output voice belongs to this
     // driver alone, not to the experimental shadow event mixer.
     // The caller may already use STA. Balance the temporary thread COM
@@ -86,13 +100,21 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     REXAPU_INFO("[HULK/XAUDIO2-OUTPUT] active: {} channels at 48000 Hz",channels_);
     return true;
   }
+ public:
   void SubmitFrame(uint32_t frame_ptr) override {
+    // Serialize producer submission and endpoint ownership. XAudio2
+    // callbacks never take this mutex; DestroyVoice can wait for them.
+    std::lock_guard lock(lifecycle_);
+    if(shutdown_)return;
     if(failed_.load(std::memory_order_acquire) || !voice_) {
-      // Preserve game callback pacing on a failed endpoint instead of
-      // hanging the audio worker or spinning on immediate credits.
-      std::this_thread::sleep_for(std::chrono::microseconds(5333));
-      semaphore_->Release(1,nullptr);
-      return;
+      // A device loss used to leave the driver permanently silent.
+      // Retry on the submitting thread, not from OnCriticalError.
+      // While unavailable, keep the original game's callback cadence.
+      if(!RecoverEndpoint()) {
+        std::this_thread::sleep_for(std::chrono::microseconds(5333));
+        semaphore_->Release(1,nullptr);
+        return;
+      }
     }
     Slot* slot=nullptr;
     for(auto& entry:slots_) {
@@ -132,6 +154,12 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     }
   }
   void Shutdown() noexcept {
+    std::lock_guard lock(lifecycle_);
+    shutdown_=true;
+    CloseEndpoint();
+  }
+ private:
+  void CloseEndpoint() noexcept {
     // DestroyVoice waits for processing callbacks before the queue
     // storage or parent semaphore can be released.
     if(voice_) {voice_->DestroyVoice();voice_=nullptr;}
@@ -143,7 +171,28 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     }
     if(mta_owned_){CoDecrementMTAUsage(mta_);mta_owned_=false;}
   }
- private:
+  bool RecoverEndpoint() {
+    using Clock=std::chrono::steady_clock;
+    const auto now=Clock::now();
+    if(now<next_reopen_)return false;
+    // No old callback may still refer to a reused PCM slot. Destroy
+    // the old source, unregister the old engine callback and release
+    // its COM ownership BEFORE resetting the failure latch.
+    next_reopen_=now+std::chrono::seconds(1);
+    CloseEndpoint();
+    // A stopped or failed voice may never deliver OnBufferEnd.
+    // Exchange-based Return releases each outstanding credit once.
+    for(auto& slot:slots_)Return(&slot);
+    failed_.store(false,std::memory_order_release);
+    if(OpenEndpoint()) {
+      next_reopen_={};
+      REXAPU_INFO("[HULK/XAUDIO2-OUTPUT] recovered default audio endpoint");
+      return true;
+    }
+    CloseEndpoint();
+    failed_.store(true,std::memory_order_release);
+    return false;
+  }
   static constexpr size_t kSamples=256;
   struct Slot {
     std::atomic<bool> busy{false};
@@ -154,8 +203,9 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
       semaphore_->Release(1,nullptr);
   }
   void Fail() noexcept {
-    // Once failed no slot is reused by this driver. Return the outstanding
-    // credits exactly once even if an OnBufferEnd arrives afterwards.
+    // No slot is reused until the failed endpoint has been destroyed
+    // on the submitting thread. Return credits exactly once even if an
+    // OnBufferEnd arrives before that teardown completes.
     failed_.store(true,std::memory_order_release);
     for(auto& slot:slots_)Return(&slot);
   }
@@ -179,6 +229,9 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
   IXAudio2SourceVoice* voice_=nullptr;
   std::array<Slot,64> slots_{};
   std::atomic<bool> failed_{false};
+  std::mutex lifecycle_;
+  std::chrono::steady_clock::time_point next_reopen_{};
+  bool shutdown_=false;
   uint32_t channels_=2;
   bool mono_=false;
 };
