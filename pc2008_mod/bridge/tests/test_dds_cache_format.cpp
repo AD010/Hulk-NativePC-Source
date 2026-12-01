@@ -18,4 +18,30 @@ int main(){
   auto cube=Dds(4,4,4,8);assert(!Parse(cube.data(),cube.size(),b));
   auto wrong=Dds(8,4,1,8);assert(Parse(wrong.data(),wrong.size(),b));assert(!Upgrade(a,b));
   auto fmt=Dds(8,8,1,16);assert(Parse(fmt.data(),fmt.size(),b));assert(!Upgrade(a,b));
+  // A failed loose cache lookup must not suppress a compatible archive DDS.
+  const auto high=Dds(8,8,2,8);
+  const auto truncated=std::vector<uint8_t>(high.begin(),high.end()-1);
+  std::vector<uint8_t> result;
+  unsigned archiveCalls=0;
+  auto source=[&](auto& bytes){++archiveCalls;bytes=high;return true;};
+  auto badLoose=[&](auto& bytes){bytes=truncated;return true;};
+  assert(SelectUpgrade(p.data(),p.size(),a,false,result,b,badLoose,source));
+  assert(result==high && archiveCalls==1 && b.width==8 && b.levels==2);
+  auto wrongLoose=[&](auto& bytes){bytes=fmt;return true;};
+  assert(SelectUpgrade(p.data(),p.size(),a,false,result,b,wrongLoose,source));
+  assert(archiveCalls==2 && result==high);
+  auto goodLoose=[&](auto& bytes){bytes=high;return true;};
+  assert(SelectUpgrade(p.data(),p.size(),a,false,result,b,goodLoose,source));
+  assert(archiveCalls==2);
+  auto sameHeaderOnly=p;sameHeaderOnly[8]=1;
+  auto noOp=[&](auto& bytes){bytes=sameHeaderOnly;return true;};
+  assert(SelectUpgrade(p.data(),p.size(),a,true,result,b,noOp,source));
+  assert(archiveCalls==3 && result==high);
+  auto wrongSource=[&](auto& bytes){bytes=wrong;return true;};
+  assert(!SelectUpgrade(p.data(),p.size(),a,false,result,b,badLoose,wrongSource));
+  assert(result.empty());
+  auto art=p;art[128]=1;
+  auto validArt=[&](auto& bytes){bytes=art;return true;};
+  assert(SelectUpgrade(p.data(),p.size(),a,true,result,b,validArt,source));
+  assert(result==art && archiveCalls==3);
 }

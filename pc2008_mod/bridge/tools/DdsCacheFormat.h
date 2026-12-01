@@ -1,6 +1,8 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 namespace hulkpc::dds {
 struct Info { uint32_t width{},height{},levels{},format{}; };
 inline uint32_t U32(const uint8_t* p) {
@@ -29,5 +31,30 @@ inline bool Upgrade(const Info& a,const Info& b,bool includeSameResolution=false
   return a.format==b.format && b.width>=a.width && b.height>=a.height &&
     (includeSameResolution || b.width>a.width || b.height>a.height) && b.levels>=a.levels &&
     uint64_t(b.width)*a.height==uint64_t(b.height)*a.width;
+}
+// The original byte span has already passed Parse. Reject identical BC
+// payloads even if the replacement DDS container header differs.
+template<class ReadLoose,class ConvertArchive>
+inline bool SelectUpgrade(const void* originalData,size_t originalSize,const Info& original,
+    bool includeSameResolution,std::vector<uint8_t>& replacement,Info& target,
+    ReadLoose readLoose,ConvertArchive convertArchive) {
+  if(!originalData || originalSize<128)return false;
+  auto valid=[&]{
+    Info candidate{};
+    if(!Parse(replacement.data(),replacement.size(),candidate) ||
+       !Upgrade(original,candidate,includeSameResolution))return false;
+    if(candidate.width==original.width && candidate.height==original.height &&
+       replacement.size()==originalSize &&
+       std::memcmp(static_cast<const uint8_t*>(originalData)+128,
+                   replacement.data()+128,originalSize-128)==0)return false;
+    target=candidate;
+    return true;
+  };
+  replacement.clear();
+  if(readLoose(replacement) && valid())return true;
+  replacement.clear();
+  if(convertArchive(replacement) && valid())return true;
+  replacement.clear();
+  return false;
 }
 }

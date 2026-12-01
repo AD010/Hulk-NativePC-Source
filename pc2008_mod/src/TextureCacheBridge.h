@@ -39,35 +39,37 @@ inline bool Digest(const void* data,UINT size,wchar_t (&hex)[65]) {
   for(unsigned i=0;i<32;++i){hex[2*i]=digits[bytes[i]>>4];hex[2*i+1]=digits[bytes[i]&15];}
   hex[64]=0;return true;
 }
+inline bool ReadCacheFile(const std::wstring& path,std::vector<uint8_t>& bytes) {
+  HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+                          OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE)return false;
+  LARGE_INTEGER length{};
+  bool ok=GetFileSizeEx(file,&length) && length.QuadPart>=128 && length.QuadPart<=(64ll<<20);
+  if(ok) {
+    try {bytes.resize(static_cast<size_t>(length.QuadPart));}
+    catch(...) {CloseHandle(file);return false;}
+    DWORD got=0;
+    ok=ReadFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&got,nullptr) &&
+       got==bytes.size();
+  }
+  CloseHandle(file);
+  return ok;
+}
 inline bool Load(const void* data,UINT size,std::vector<uint8_t>& replacement,dds::Info& target) {
   dds::Info original;
   if(!dds::Parse(data,size,original))return false;
   wchar_t hex[65]{};
   if(!Digest(data,size,hex))return false;
-  std::wstring path=root+hex+L".dds";
-  HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-  if(file==INVALID_HANDLE_VALUE) {
-    if(!xboxSource.Convert(hex,original,includeSameResolution,replacement) ||
-       !dds::Parse(replacement.data(),replacement.size(),target))return false;
-  } else {
-  LARGE_INTEGER length{};
-  bool ok=GetFileSizeEx(file,&length) && length.QuadPart>=128 && length.QuadPart<=(64ll<<20);
-  if(ok) {
-    try {replacement.resize(static_cast<size_t>(length.QuadPart));}
-    catch(...) {CloseHandle(file);return false;}
-    DWORD got=0;
-    ok=ReadFile(file,replacement.data(),static_cast<DWORD>(replacement.size()),&got,nullptr) &&
-       got==replacement.size();
-  }
-  CloseHandle(file);
-  if(!ok || !dds::Parse(replacement.data(),replacement.size(),target) ||
-     !dds::Upgrade(original,target,includeSameResolution))return false;
-  }
-  // Same-size DDS headers can differ even when the actual BC blocks are identical.
-  if(target.width==original.width && target.height==original.height &&
-     replacement.size()==size && memcmp(static_cast<const uint8_t*>(data)+128,
-                                      replacement.data()+128,size-128)==0)return false;
-  return true;
+  const std::wstring path=root+hex+L".dds";
+  // A stale, truncated or incompatible loose DDS must not shadow a valid
+  // conversion from the user's original archives. Both routes must satisfy
+  // the same shape/mip/artwork contract before D3DX sees the candidate.
+  return dds::SelectUpgrade(data,size,original,includeSameResolution,
+    replacement,target,
+    [&](std::vector<uint8_t>& bytes){return ReadCacheFile(path,bytes);},
+    [&](std::vector<uint8_t>& bytes){
+      return xboxSource.Convert(hex,original,includeSameResolution,bytes);
+    });
 }
 inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& target,IDirect3DTexture9** out) {
   D3DSURFACE_DESC d{};
