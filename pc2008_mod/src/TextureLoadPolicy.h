@@ -4,6 +4,15 @@ namespace hulkpc::texturecache {
 constexpr uint32_t Default=0xffffffffu, NonPow2=0xfffffffeu, FromFile=0xfffffffdu;
 struct LoadRequest { uint32_t width,height,levels,format; };
 struct ImageShape { uint32_t width,height,levels,format; };
+// Requests with a source-info output may be using it for resource bookkeeping.
+// A same-shape replacement preserves that contract. HD substitutions with
+// preserved original logical metadata require an explicit experiment.
+constexpr bool AllowsSourceInfoReplacement(bool hasInfo,bool allowHd,
+    const ImageShape& original,const ImageShape& target) noexcept {
+  return !hasInfo || allowHd ||
+    (original.width==target.width && original.height==target.height &&
+     original.levels==target.levels && original.format==target.format);
+}
 // D3DX_SKIP_DDS_MIP_LEVELS encodes a deliberate top-mip skip in bits 27-31.
 // D3DX_DEFAULT is a separate sentinel, not a request to skip 31 levels.
 inline bool HasExplicitMipSkip(uint32_t filter) noexcept {

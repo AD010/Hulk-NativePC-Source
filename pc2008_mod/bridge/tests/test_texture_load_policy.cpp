@@ -4,6 +4,14 @@ using namespace hulkpc::texturecache;
 int main(){
   ImageShape a{128,64,8,0x31545844}, b{512,256,10,0x31545844};
   LoadRequest out{};
+  assert(AllowsSourceInfoReplacement(false,false,a,b));
+  assert(AllowsSourceInfoReplacement(true,false,a,a));
+  assert(!AllowsSourceInfoReplacement(true,false,a,b));
+  assert(AllowsSourceInfoReplacement(true,true,a,b));
+  auto extraMips=a;extraMips.levels++;
+  assert(!AllowsSourceInfoReplacement(true,false,a,extraMips));
+  auto differentFormat=a;differentFormat.format=0x33545844u;
+  assert(!AllowsSourceInfoReplacement(true,false,a,differentFormat));
   assert(UpgradeRequest({128,64,8,a.format},a,b,out));
   assert(out.width==512 && out.height==256 && out.levels==10 && out.format==a.format);
   assert(UpgradeRequest({Default,NonPow2,FromFile,0},a,b,out));

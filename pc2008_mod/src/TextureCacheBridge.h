@@ -15,12 +15,24 @@
 namespace hulkpc::texturecache {
 using Basic=HRESULT (WINAPI*)(IDirect3DDevice9*,const void*,UINT,IDirect3DTexture9**);
 using Ex=HRESULT (WINAPI*)(IDirect3DDevice9*,const void*,UINT,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,DWORD,DWORD,D3DCOLOR,void*,PALETTEENTRY*,IDirect3DTexture9**);
+// D3DXIMAGE_INFO ABI from D3dx9tex.h. Resolve the exact game's D3DX35
+// export rather than adding a dependency on a newer legacy DX SDK.
+struct SourceImageInfo {
+  UINT width,height,depth,levels;
+  D3DFORMAT format;
+  D3DRESOURCETYPE resourceType;
+  UINT fileFormat;
+};
+static_assert(sizeof(SourceImageInfo)==28);
+using GetImageInfo=HRESULT (WINAPI*)(const void*,UINT,SourceImageInfo*);
+inline GetImageInfo originalGetImageInfo=nullptr;
 inline Basic originalBasic=nullptr;
 inline Ex originalEx=nullptr;
 inline std::wstring root;
 inline std::once_flag installOnce;
 inline unsigned installed=0;
 inline bool includeSameResolution=false;
+inline bool preserveHdSourceInfo=false;
 inline uint32_t maxReplacementDimension=0;
 inline arc::Source xboxSource;
 inline volatile LONG firstReplacement=0;
@@ -124,9 +136,10 @@ inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UI
     D3DFORMAT format,D3DPOOL pool,DWORD filter,DWORD mipFilter,D3DCOLOR color,void* info,PALETTEENTRY* palette,IDirect3DTexture9** out) {
   if(!originalEx)return D3DERR_INVALIDCALL;
   // Explicit top-mip skips, downscaling, format conversion, mip truncation
-  // and metadata outputs belong to the engine. Do not decode replacement
-  // archives for a request which already fails that policy on its source.
-  if(dev && out && usage==0 && !color && !info && !palette && !HasExplicitMipSkip(mipFilter))try {
+  // and palette outputs belong to the engine. For source-info requests,
+  // return metadata from the real original image (not invented DDS values).
+  if(dev && out && usage==0 && !color && !palette &&
+     (!info || originalGetImageInfo) && !HasExplicitMipSkip(mipFilter))try {
     dds::Info original;
     if(dds::Parse(bytes,len,original)) {
       const LoadRequest request{w,h,levels,static_cast<uint32_t>(format)};
@@ -134,16 +147,30 @@ inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UI
       LoadRequest unchanged{};
       if(UpgradeRequest(request,shape,shape,unchanged,true)) {
         HRESULT accepted=D3DERR_INVALIDCALL;
+        SourceImageInfo sourceInfo{};
+        bool infoRead=false;
         if(TryLoad(dev,bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
+          const ImageShape targetShape{target.width,target.height,target.levels,target.format};
           LoadRequest upgraded{};
-          if(!UpgradeRequest(request,shape,
-              {target.width,target.height,target.levels,target.format},upgraded,includeSameResolution))
+          if(!UpgradeRequest(request,shape,targetShape,upgraded,includeSameResolution) ||
+             !AllowsSourceInfoReplacement(info!=nullptr,preserveHdSourceInfo,shape,targetShape))
             return false;
+          if(info && !infoRead) {
+            // A failed candidate must not mutate caller metadata. Fetch once
+            // into a local object and publish only after native GPU acceptance.
+            if(FAILED(originalGetImageInfo(bytes,len,&sourceInfo)) ||
+               sourceInfo.width!=shape.width || sourceInfo.height!=shape.height ||
+               sourceInfo.depth!=1 || sourceInfo.levels!=shape.levels ||
+               static_cast<uint32_t>(sourceInfo.format)!=shape.format ||
+               sourceInfo.resourceType!=D3DRTYPE_TEXTURE)return false;
+            infoRead=true;
+          }
           IDirect3DTexture9* tex=nullptr;
           const HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),
               upgraded.width,upgraded.height,upgraded.levels,usage,
               static_cast<D3DFORMAT>(upgraded.format),pool,filter,mipFilter,color,nullptr,nullptr,&tex);
           if(!Accept(hr,tex,target,out))return false;
+          if(info)std::memcpy(info,&sourceInfo,sizeof(sourceInfo));
           accepted=hr;return true;
         }))return accepted;
       }
@@ -184,6 +211,9 @@ inline unsigned Install(const wchar_t* ini) {
     if(!hasCache && !xboxSource.Active())return;
     root+=L"\\";
     includeSameResolution=GetPrivateProfileIntW(L"Graphics",L"EnableXboxSameResolutionTextures",0,ini)==1;
+    preserveHdSourceInfo=GetPrivateProfileIntW(L"Graphics",L"ExperimentalHDTextureSourceInfo",0,ini)==1;
+    originalGetImageInfo=reinterpret_cast<GetImageInfo>(
+        GetProcAddress(dll,"D3DXGetImageInfoFromFileInMemory"));
     const UINT limit=GetPrivateProfileIntW(L"Graphics",L"MaxXboxTextureDimension",0,ini);
     maxReplacementDimension=limit<=8192 ? limit : 0;
     auto base=reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
