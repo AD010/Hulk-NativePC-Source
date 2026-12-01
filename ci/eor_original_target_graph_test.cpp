@@ -114,8 +114,12 @@ int main() {
   assert(ValidateOriginalCommandTimeline(unbind));
   const auto unbind_plan=gpu::PlanOriginalNativeTargets(unbind,1280,720);
   assert(unbind_plan && unbind_plan->format.original_graph==plan->format.original_graph);
-  // A real MRT bind or invalid slot still needs explicit native support.
+  // A bound additional target with actual writes, or an invalid slot,
+  // still needs explicit native support. The binding alone is not a write.
   auto mrt=unbind;mrt.commands[1].gpr[2]=6;
+  auto mrt_regs=std::make_shared<OriginalShaderRegisters>(*mrt.calls[0].observed_shader_constants);
+  mrt_regs->fixed_graphics_state->original_register_values[16+4]=0xffu;
+  mrt.calls[0].observed_shader_constants=mrt_regs;
   assert(!gpu::PlanOriginalNativeTargets(mrt,1280,720));
   mrt=unbind;mrt.commands[1].gpr[1]=4;
   assert(!gpu::PlanOriginalNativeTargets(mrt,1280,720));
@@ -134,13 +138,44 @@ int main() {
   assert(!upper_graph.HasUnusedUpperColor(3,71) && !upper_graph.HasColor(71));
   assert(!upper_graph.extents.contains(71) && !upper_graph.color_formats.contains(73));
   assert(gpu::SameOriginalTargetStorage(plan->format.original_graph,upper_graph));
-  // Do not silently drop an actual MRT operation, even if RT0 is valid.
+  // RT1 may stay selected through RT0-only Clear, Draw and Resolve.
+  // Do not allocate guessed storage or drop any actual color writes.
   for(const size_t ordinal:{1u,2u,5u,6u}) {
-    auto consuming=frame;
-    consuming.commands.insert(consuming.commands.begin()+ordinal,upper1);
-    consuming.commands.insert(consuming.commands.end()-1,off1);
-    assert(!gpu::PlanOriginalNativeTargets(consuming,1280,720));
+    auto no_upper_write=frame;
+    no_upper_write.commands.insert(no_upper_write.commands.begin()+ordinal,upper1);
+    no_upper_write.commands.insert(no_upper_write.commands.end()-1,off1);
+    const auto admitted=gpu::PlanOriginalNativeTargets(no_upper_write,1280,720);
+    assert(admitted && admitted->format.original_graph.HasUnusedUpperColor(1,71));
+    assert(gpu::SameOriginalTargetStorage(plan->format.original_graph,admitted->format.original_graph));
   }
+  for(uint32_t slot=1;slot<=3;++slot) {
+    for(uint32_t mask=0;mask<=0xffffu;++mask) {
+      assert(gpu::OriginalUpperColorWritesDisabled(1u<<slot,mask)==
+             ((mask&(15u<<(4u*slot)))==0u));
+    }
+    auto writing=frame;
+    auto selection=upper1;selection.gpr[1]=slot;
+    writing.commands.insert(writing.commands.begin()+5,selection);
+    auto regs=std::make_shared<OriginalShaderRegisters>(*writing.calls[0].observed_shader_constants);
+    regs->fixed_graphics_state->original_register_values[16+4]=15u|(1u<<(slot*4u));
+    writing.calls[0].observed_shader_constants=regs;
+    assert(!gpu::PlanOriginalNativeTargets(writing,1280,720));
+    // A later rebind cannot authorize a previously rejected write.
+    auto disabled=selection;disabled.gpr[2]=0;
+    writing.commands.insert(writing.commands.begin()+5,disabled);
+    assert(!gpu::PlanOriginalNativeTargets(writing,1280,720));
+  }
+  assert(!gpu::OriginalUpperColorWritesDisabled(1u,0u));
+  assert(!gpu::OriginalUpperColorWritesDisabled(2u,0x10000u));
+  auto upper_clear=frame;
+  upper_clear.commands.insert(upper_clear.commands.begin()+1,upper1);
+  upper_clear.commands[2].gpr[1]=3u;
+  upper_clear.commands[2].captured_clear->flags=3u;
+  assert(!gpu::PlanOriginalNativeTargets(upper_clear,1280,720));
+  auto upper_resolve=frame;
+  upper_resolve.commands.insert(upper_resolve.commands.begin()+2,upper1);
+  upper_resolve.commands[3].gpr[1]=1u;
+  assert(!gpu::PlanOriginalNativeTargets(upper_resolve,1280,720));
   // Inherited RT0 is not invalidated by disabling a higher slot.
   auto inherited=unbind;inherited.commands.erase(inherited.commands.begin());
   assert(gpu::PlanOriginalNativeTargets(inherited,1280,720));

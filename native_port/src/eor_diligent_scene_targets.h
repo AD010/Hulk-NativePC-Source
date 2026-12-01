@@ -71,8 +71,9 @@ struct OriginalNativeTargetGraph {
   // Such a logical selection owns no Vulkan image.
   std::set<uint32_t> unused_color_bindings;
   uint32_t first_color=0,first_depth=0,final_color=0,front_buffer=0;
-  // Exact additional-slot selections proved to be detached before any GPU
-  // consuming command. These are state changes, not Vulkan attachments.
+  // Exact additional-slot selections for which every Draw/Clear/Resolve
+  // is proven not to write or copy those surfaces. Logical state changes
+  // require no Vulkan attachment; active MRT writes remain unsupported.
   std::set<std::pair<uint32_t,uint32_t>> unused_upper_color_bindings;
   bool operator==(const OriginalNativeTargetGraph&) const=default;
   bool active() const noexcept {return !colors.empty();}
@@ -124,8 +125,9 @@ struct OriginalNativeTargetGraph {
 // byte budget rather than lowering the scene to an incomplete subset.
 inline constexpr size_t kMaxOriginalColorTargets=16;
 inline constexpr size_t kMaxOriginalUnusedColorBindings=64;
-// Track upper slots through the original command timeline; no operation
-// may consume an attachment while any of these logical bindings is active.
+// Track additional color slots independently of RT0. An active binding
+// alone does not prove a write: the Draw's four-component masks and the
+// exact ClearF/Resolve flags determine whether these images are consumed.
 inline bool RecordUnusedUpperColorSelection(OriginalNativeTargetGraph& graph,uint32_t& bound_upper_slots,
     uint32_t slot,uint32_t id) {
   if(slot<1u || slot>3u)return false;
@@ -134,6 +136,18 @@ inline bool RecordUnusedUpperColorSelection(OriginalNativeTargetGraph& graph,uin
   bound_upper_slots|=bit;
   graph.unused_upper_color_bindings.emplace(slot,id);
   return graph.unused_upper_color_bindings.size()<=kMaxOriginalUnusedColorBindings;
+}
+// Xenos RB_COLOR_MASK has four bits per color target. This is a negative
+// admission test only: a nonzero mask for any additional bound target
+// still needs the native MRT path. The pixel program's actual outputs
+// are checked independently at pipeline preflight.
+inline constexpr bool OriginalUpperColorWritesDisabled(
+    uint32_t bound_upper_slots,uint32_t color_mask) noexcept {
+  if((bound_upper_slots&~0xeu) || (color_mask&~0xffffu))return false;
+  for(uint32_t slot=1;slot<=3;++slot)
+    if((bound_upper_slots&(1u<<slot)) && (color_mask&(15u<<(4u*slot))))
+      return false;
+  return true;
 }
 inline constexpr size_t kMaxOriginalDepthTargets=16;
 inline constexpr size_t kMaxOriginalResolveTargets=32;
@@ -466,9 +480,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   uint32_t bound_upper_slots=0;
   for(const auto& cmd:source.commands) {
     if(cmd.gpr[0]!=screen.guest_device)return {};
-    if(bound_upper_slots && (cmd.draw_ordinal!=UINT32_MAX ||
-        cmd.kind==xdk::CommandKind::ClearF || cmd.kind==xdk::CommandKind::Resolve))
-      return reject("active additional color target requires native MRT");
+    // ValidOriginalTargetClear below accepts only RT0/depth/stencil;
+    // DecodeOriginalColorResolveRegion accepts only RT0 color Resolve.
+    // These commands cannot consume the additional logical attachments.
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       const auto& gpu=*draw.observed_vs_matrices;
@@ -481,6 +495,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto color_mask=fixed.ReadOriginalXenosRegister(0x2104u);
       const auto color_control=fixed.ReadOriginalXenosRegister(0x2202u);
       if(!control || !color_mask || !color_control)return reject("Draw fixed registers");
+      if(!OriginalUpperColorWritesDisabled(bound_upper_slots,*color_mask))
+        return reject("additional color target write requires native MRT");
       if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
           graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
           graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return reject("Draw depth attachment mismatch");
