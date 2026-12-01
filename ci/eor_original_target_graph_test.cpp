@@ -920,15 +920,17 @@ int main() {
   // Two authentic adjacent Clears can establish a full color image
   // even with no individual full-surface Clear. An overlap is not a
   // substitute for the missing final column.
-  auto tiled=frame;
-  tiled.commands[1].gpr[2]=0x1000;
-  tiled.commands[1].captured_clear->has_rect=true;
-  tiled.commands[1].captured_clear->rect={0,0,160,180};
-  auto right=tiled.commands[1];right.captured_clear->rect={160,0,320,180};
-  tiled.commands.insert(tiled.commands.begin()+2,right);
-  assert(gpu::PlanOriginalNativeTargets(tiled,1280,720));
-  tiled.commands[2].captured_clear->rect={159,0,319,180};
-  assert(!gpu::PlanOriginalNativeTargets(tiled,1280,720));
+  {
+    auto tiled=frame;
+    tiled.commands[1].gpr[2]=0x1000;
+    tiled.commands[1].captured_clear->has_rect=true;
+    tiled.commands[1].captured_clear->rect={0,0,160,180};
+    auto right=tiled.commands[1];right.captured_clear->rect={160,0,320,180};
+    tiled.commands.insert(tiled.commands.begin()+2,right);
+    assert(gpu::PlanOriginalNativeTargets(tiled,1280,720));
+    tiled.commands[2].captured_clear->rect={159,0,319,180};
+    assert(!gpu::PlanOriginalNativeTargets(tiled,1280,720));
+  }
   auto early_partial=frame;
   auto small=early_partial.commands[1];small.gpr[2]=0x1000;
   small.captured_clear->has_rect=true;small.captured_clear->rect={0,0,16,16};
