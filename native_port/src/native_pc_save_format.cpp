@@ -26,17 +26,20 @@ uint32_t Crc(std::span<const std::byte> b) {
 }
 }
 Summary Inspect(std::span<const std::byte> bytes,Kind kind) {
+  if(kind!=Kind::XboxBigEndian && kind!=Kind::RetailPcLittleEndian)
+    throw std::invalid_argument("Unknown Hulk source platform");
   if(bytes.size()<256 || bytes.size()>(16u<<20))
     throw std::invalid_argument("Invalid Hulk save length");
   const uint32_t crc=U32(bytes,0,kind);
   if(crc!=Crc(bytes.subspan(12)))
     throw std::invalid_argument("Hulk save CRC mismatch");
   const uint32_t length=U32(bytes,4,kind);
-  if(!length || length>bytes.size())
-    throw std::invalid_argument("Hulk save length header invalid");
   const size_t start=kind==Kind::XboxBigEndian?20:16;
+  if(length<start+16u*8u || length>bytes.size())
+    throw std::invalid_argument("Hulk save length header invalid");
   uint32_t count=0,zero=0,previous=0;
-  for(size_t pos=start;pos+8<=bytes.size()&&count<4096;pos+=8) {
+  // Padding after the declared payload is opaque, not another field.
+  for(size_t pos=start;pos+8<=length&&count<4096;pos+=8) {
     const uint32_t key=U32(bytes,pos,kind);
     if(key<=previous)break;
     previous=key;
@@ -104,7 +107,8 @@ Summary Read(const std::filesystem::path& path,Kind kind,size_t maximum) {
   std::vector<std::byte> bytes(static_cast<size_t>(length));
   file.seekg(0);
   file.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(length));
-  if(!file)throw std::runtime_error("Cannot read complete Hulk save");
+  if(!file || file.peek()!=std::char_traits<char>::eof() || file.bad())
+    throw std::runtime_error("Cannot read complete Hulk save");
   auto report=Inspect(bytes,kind);
   // Recognize the five independently compared tables without rejecting
   // other valid legacy files or claiming a semantic conversion.

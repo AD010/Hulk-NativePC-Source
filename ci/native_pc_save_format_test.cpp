@@ -157,6 +157,30 @@ int main(int argc,char** argv) {
     catch(const std::invalid_argument&){rejected=true;}
     assert(rejected);
   }
+  // Increasing words in file padding cannot extend the declared table.
+  for(bool big:{false,true}) {
+    const auto kind=big?Kind::XboxBigEndian:Kind::RetailPcLittleEndian;
+    const size_t start=big?20u:16u;
+    std::vector<std::byte> padded(512);
+    for(unsigned i=0;i<25;++i) {
+      Put(padded,start+8*i,100+i*100,big);
+      Put(padded,start+8*i+4,i+1,big);
+    }
+    Put(padded,4,static_cast<uint32_t>(start+16u*8u),big);
+    Put(padded,0,Crc(padded),big);
+    assert(Inspect(padded,kind).sorted_field_count==16u);
+    assert(EncodeEnvelope(DecodeEnvelope(padded,kind))==padded);
+    bool invalid_kind=false;
+    try{(void)Inspect(padded,static_cast<Kind>(9));}
+    catch(const std::invalid_argument&){invalid_kind=true;}
+    assert(invalid_kind);
+    Put(padded,4,static_cast<uint32_t>(start+15u*8u),big);
+    Put(padded,0,Crc(padded),big);
+    bool truncated=false;
+    try{(void)Inspect(padded,kind);}
+    catch(const std::invalid_argument&){truncated=true;}
+    assert(truncated);
+  }
   // Both observed formats share 242 leading IDs but not the value data.
   // The same-platform codec must preserve unknown headers and tail bytes.
   for(bool big:{false,true}) {
