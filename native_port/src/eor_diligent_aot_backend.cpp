@@ -1010,7 +1010,8 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
   if(!state_ || !xdk::ValidateOriginalCommandTimeline(source))return false;
   if(state_->format.original_graph.active()) {
     const auto plan=PlanOriginalNativeTargets(source,state_->frame.original_guest.width,
-        state_->frame.original_guest.height,nullptr,&state_->format.full_color_overwrites);
+        state_->frame.original_guest.height,nullptr,&state_->format.full_color_overwrites,
+        nullptr,state_->frame.world);
     if(!plan || plan->samples!=state_->frame.samples ||
        plan->format.color!=state_->format.color || plan->format.depth!=state_->format.depth ||
        plan->format.original_graph!=state_->format.original_graph ||
