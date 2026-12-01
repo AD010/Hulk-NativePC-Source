@@ -1051,6 +1051,7 @@ jobs:
           python ci/verify_hulk_release.py artifacts/Hulk-NativePC-Vulkan.zip
           if ($LASTEXITCODE -ne 0) { throw 'ZIP verification failed' }
       - name: Assemble versioned private game ZIP for cloud verification
+        id: package_private_release
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1070,6 +1071,7 @@ jobs:
           python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final private game ZIP inventory failed' }
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
+        id: cloud_visual
         if: inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
@@ -1091,7 +1093,7 @@ jobs:
           gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Private visual diagnostics upload failed' }
       - name: Deliver game ZIP to PRIVATE GitHub release, not public artifact
-        if: success()
+        if: ${{ !cancelled() && steps.package_private_release.outcome == 'success' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -1105,7 +1107,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Unable to verify final Release source tree' }
           python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final delivery archive changed or invalid' }
-          if ('${{ inputs.cloud_visual_test }}' -eq 'true') { Write-Host 'Native frame smoke gate passed; visual review still required.' } else { Write-Host 'Cloud verification explicitly disabled; compiled candidate only.' }
+          $cloudOutcome = '${{ steps.cloud_visual.outcome }}'
+          if ($cloudOutcome -eq 'success') { Write-Host 'Native frame smoke gate passed; visual review still required.' }
+          elseif ($cloudOutcome -eq 'failure') { Write-Warning 'Cloud visual smoke failed; compiled candidate only, NOT visual certification.' }
+          else { Write-Host "Cloud verification outcome: $cloudOutcome; compiled candidate only." }
           gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Unable to upload versioned ZIP to PRIVATE release; requires Contents read/write.' }
           $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash
