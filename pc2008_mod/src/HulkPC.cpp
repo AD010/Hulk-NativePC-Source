@@ -28,6 +28,7 @@
 
 static_assert(sizeof(void*) == 4, "The Incredible Hulk PC 2008 is PE32/x86");
 extern "C" int HulkBridgeInitialize(void);
+extern "C" int HulkBridgeOriginalTextureOwners(void);
 namespace {
 using Create9 = IDirect3D9* (WINAPI*)(UINT);
 using CreateDeviceFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3D9*,UINT,D3DDEVTYPE,HWND,DWORD,D3DPRESENT_PARAMETERS*,IDirect3DDevice9**);
@@ -499,7 +500,7 @@ void TryInstallCameraFarPlaneHook() {
 void TryInstallTextureCache() noexcept {
   try {
     if(GetPrivateProfileIntW(L"Graphics",L"EnableXboxTextureCache",0,ini)!=1)return;
-    const unsigned hooks=hulkpc::texturecache::Install(ini);
+    const unsigned hooks=hulkpc::texturecache::Install(ini,&HulkBridgeOriginalTextureOwners);
     Log("[TextureCache] matching D3DX9 texture imports hooked: %u\r\n",hooks);
   } catch(...) {
     OutputDebugStringA("HulkPC: optional DDS cache initialization failed\n");

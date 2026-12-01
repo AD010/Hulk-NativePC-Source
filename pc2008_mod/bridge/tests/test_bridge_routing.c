@@ -19,6 +19,11 @@ int main(void){
  assert(HbChooseRoute(HB_ORIGINAL,0)==HB_PASS_ORIGINAL);
  assert(HbChooseRoute(HB_SIDECAR,1)==HB_PASS_SIDECAR);
  assert(HbChooseRoute(HB_SIDECAR,0)==HB_DENY);
+ assert(HbOriginalTextureOwners(0,HB_UNDECIDED));
+ assert(HbOriginalTextureOwners(0,HB_SIDECAR));
+ assert(HbOriginalTextureOwners(1,HB_ORIGINAL));
+ assert(!HbOriginalTextureOwners(1,HB_UNDECIDED));
+ assert(!HbOriginalTextureOwners(1,HB_SIDECAR));
  assert(HbSamePath("C:\\Games\\Hulk\\Data\\index.ind","c:/games/hulk/data/INDEX.IND"));
  assert(!HbSamePath("C:\\Games\\Hulk\\Data\\index.ind","C:\\Games\\Hulk2\\Data\\index.ind"));
  assert(!HbSamePath("C:\\Games\\Hulk\\Data\\index.ind","C:\\Games\\Hulk\\backup\\index.ind"));

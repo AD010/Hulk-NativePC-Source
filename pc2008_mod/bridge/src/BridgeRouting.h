@@ -17,6 +17,12 @@ static enum HbRoute HbChooseRoute(enum HbGeneration generation,int read_only){
  if(generation!=HB_SIDECAR)return HB_PASS_ORIGINAL;
  return read_only?HB_PASS_SIDECAR:HB_DENY;
 }
+/* The on-demand texture decoder indexes original PC DDS ownership only.
+   Once a sidecar with modified TXFL records can be selected, never use that
+   original-only map until the session is irrevocably original. */
+static int HbOriginalTextureOwners(int texture_sidecar,enum HbGeneration generation){
+ return !texture_sidecar||generation==HB_ORIGINAL;
+}
 static char HbPathChar(char c){
  if(c=='/')return '\\';
  return c>='A'&&c<='Z'?(char)(c+32):c;

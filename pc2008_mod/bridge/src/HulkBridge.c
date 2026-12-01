@@ -16,6 +16,12 @@ static unsigned active_mask;
 static char virtual_map[MAX_PATH];
 static volatile long intercepted_count;
 static volatile long generation;
+static volatile long texture_sidecar;
+int HulkBridgeOriginalTextureOwners(void){
+ const long sidecar=InterlockedCompareExchange(&texture_sidecar,0,0);
+ const long selected=InterlockedCompareExchange(&generation,0,0);
+ return HbOriginalTextureOwners(sidecar!=0,(enum HbGeneration)selected);
+}
 static char original_paths[4][MAX_PATH];
 
 static int Join(char* out,unsigned cap,const char* root,const char* tail){
@@ -204,10 +210,12 @@ int HulkBridgeInitialize(void){
   DWORD ignored=0;VirtualProtect(slot,4,old,&ignored);return 0;
  }
  originalCreateFile=genuine;
+ // Publish the conservative ownership guard before the IAT hook is visible.
+ InterlockedExchange(&texture_sidecar,(active_mask&HB_TEXTURES)?1:0);
  void* observed=(void*)InterlockedCompareExchange((volatile long*)slot,
                          (long)HookCreateFileA,(long)genuine);
  {DWORD ignored=0;VirtualProtect(slot,4,old,&ignored);}
- if(observed!=(void*)genuine)return 0;
+ if(observed!=(void*)genuine){InterlockedExchange(&texture_sidecar,0);return 0;}
  OutputDebugStringA("[HulkBridge] original 2008 PC CreateFileA virtual ARC/index bridge ACTIVE\n");
  return 1;
 }

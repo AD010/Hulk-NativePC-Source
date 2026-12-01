@@ -141,3 +141,24 @@ and game archives, and refuses unknown loaders or conflicting legacy ASIs.
 It installs the candidate INI, retaining the old INI in the backup. Restore
 refuses to overwrite changes made after installation. No game or Windows
 runtime acceptance is implied by the installer source.
+
+## Unified private resource preparation
+
+The command below runs the existing Xbox texture decoder, native PC TXFL
+staging, coherent world builder and remaining unambiguous loose DDS
+staging in one transaction. Supply your verified original archives:
+
+```powershell
+python pc2008_mod/bridge/tools/prepare_pc_resources.py --pc-index "C:\Hulk\Data\index.ind" --pc-data "C:\Hulk\Data" --xb-index "D:\XboxHulk\INDEX.IND" --xb-arc "D:\XboxHulk\TEXTURES.ARC" --region usa --out "D:\HulkResourcePreview"
+```
+
+Optional `--streams` or `--samples` supplies original streamed mips;
+`--include-same-resolution` includes distinct Xbox artwork. Repeat
+`--manifest` for already-converted PC model or effect manifests. The
+output contains a private `HulkBridge` directory, separate
+`HulkPC.resource-preview.ini` and conversion report. No installed game
+file is modified. It uses offline DDS aliases across both original and
+virtual generations and intentionally disables on-demand original-only
+ownership lookup when virtual textures are selectable. The source-only
+pipeline does not imply completed world geometry, physics, or GPU
+acceptance. New tests have not been executed.

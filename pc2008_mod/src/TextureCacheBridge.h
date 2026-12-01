@@ -35,6 +35,8 @@ inline bool includeSameResolution=false;
 inline bool preserveHdSourceInfo=false;
 inline uint32_t maxReplacementDimension=0;
 inline arc::Source xboxSource;
+using OriginalOwnersGuard=int(*)();
+inline OriginalOwnersGuard originalOwnersAllowed=nullptr;
 inline volatile LONG firstReplacement=0;
 
 inline bool Digest(const void* data,UINT size,wchar_t (&hex)[65]) {
@@ -81,6 +83,11 @@ inline bool TryLoad(IDirect3DDevice9* dev,const void* data,UINT size,const dds::
   return dds::TryUpgrades(data,size,original,includeSameResolution,replacement,
     [&](std::vector<uint8_t>& bytes){return ReadCacheFile(path,bytes);},
     [&](std::vector<uint8_t>& bytes){
+      // A transformed DDS may have the same bytes as an unrelated original
+      // PC resource. The offline combined package provides verified aliases
+      // for both generations; never fall back to original-only ownership
+      // when the virtual texture archive is active or still selectable.
+      if(originalOwnersAllowed && !originalOwnersAllowed())return false;
       return xboxSource.Convert(hex,original,includeSameResolution,bytes);
     },[&](const std::vector<uint8_t>& bytes,const dds::Info& candidate){
       // Only query caps when a real, structurally compatible candidate exists.
@@ -188,7 +195,7 @@ template<class Fn> inline bool Patch(void** slot,FARPROC exportAddress,Fn hook,F
   DWORD ignored=0;VirtualProtect(slot,sizeof(void*),protect,&ignored);
   return observed==target;
 }
-inline unsigned Install(const wchar_t* ini) {
+inline unsigned Install(const wchar_t* ini,OriginalOwnersGuard guard=nullptr) {
   // Do not consume the one-time initialization before the D3DX import
   // module is available; a later Create9 may be the first usable attempt.
   HMODULE dll=GetModuleHandleW(L"d3dx9_35.dll");
@@ -210,6 +217,7 @@ inline unsigned Install(const wchar_t* ini) {
     }
     if(!hasCache && !xboxSource.Active())return;
     root+=L"\\";
+    originalOwnersAllowed=guard;
     includeSameResolution=GetPrivateProfileIntW(L"Graphics",L"EnableXboxSameResolutionTextures",0,ini)==1;
     preserveHdSourceInfo=GetPrivateProfileIntW(L"Graphics",L"ExperimentalHDTextureSourceInfo",0,ini)==1;
     originalGetImageInfo=reinterpret_cast<GetImageInfo>(
