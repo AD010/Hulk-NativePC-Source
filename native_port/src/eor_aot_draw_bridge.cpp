@@ -96,11 +96,19 @@ class ForwardingBackend final : public native::Backend {
                     bool* scene_begin_attempted)
       :draws_(draws),bank_(bank),reflection_(reflection),
        target_(target),source_(source),scene_begin_attempted_(scene_begin_attempted){}
+  bool HasVerifiedClearOnlyScene() const override {
+    return draws_.empty() && source_ && source_->calls.empty() &&
+           xdk::ValidateOriginalCommandTimeline(*source_) &&
+           target_.CanReplayOriginalXdkTimeline(*source_);
+  }
   bool BeginScene(native::Size size,uint32_t samples) override {
     // ReplayNativeScene has now validated the complete physical frame and
     // every native Draw. Do not leave a prepared PSO/constant epoch latched
     // if that validation rejects a frame before this entry point.
-    if(!target_.PreflightOriginalScene(draws_))
+    const bool prepared=draws_.empty() ?
+        (source_ && target_.PreflightOriginalClearOnlyScene(*source_)) :
+        target_.PreflightOriginalScene(draws_);
+    if(!prepared)
       throw std::runtime_error("Source-proven native Vulkan frame PSO/resource preflight failed");
     // Only NOW can the original source begin altering host color/depth.
     // A shader/owner/PSO rejection before this point must retain NativeX.
@@ -306,8 +314,8 @@ void ReplayAotScene(const native::FrameGeometry& frame,
   // Every actual Draw shader is checked below BEFORE any GPU BeginScene.
   if (!bank.size())
     throw std::logic_error("No compiled original EoR shader program available");
-  if (draws.empty())
-    throw std::logic_error("No original EoR material Draw submissions");
+  if (draws.empty() && (!exact_original_timeline || !exact_original_timeline->calls.empty()))
+    throw std::logic_error("No original EoR material Draw submissions or Clear-only timeline");
   // All program identities must resolve BEFORE beginning an irreversible GPU
   // render pass. No placeholder shaders or compatibility GPU fallback.
   std::vector<native::IndexedDraw> commands;
@@ -447,7 +455,7 @@ void ReplayAotScene(const native::FrameGeometry& frame,
   if(exact_original_timeline) {
     const auto& source=*exact_original_timeline;
     if(!xdk::ValidateOriginalCommandTimeline(source) ||
-       !captured_source || captured_frame!=source.sequence ||
+       (!draws.empty() && (!captured_source || captured_frame!=source.sequence)) ||
        source.calls.size()!=draws.size())
       throw std::invalid_argument(
           "Incomplete original Xbox XDK command timeline for native GPU");

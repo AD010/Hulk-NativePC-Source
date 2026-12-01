@@ -1652,6 +1652,20 @@ bool DiligentEorDirectBackend::SetHostPresentationOptions(int32_t anisotropy,
   state_->pc_bindings=std::move(bindings);
   return true;
 }
+bool DiligentEorDirectBackend::PreflightOriginalClearOnlyScene(const xdk::Frame& source) {
+  auto& s=*state_;
+  if(s.scene_open)return false;
+  s.frame_preflight_ready=false;
+  s.packed_constants.clear();
+  if(!source.calls.empty() || !source.sequence || source.sequence<=s.last_composited_frame ||
+     !s.format.original_graph.active() || !CanReplayOriginalXdkTimeline(source))return false;
+  // The graph's source-authenticated Clear/Resolve commands own every
+  // initialized color image. No dummy mesh or fake shader is needed.
+  s.first_draw_depth_bound=s.format.original_graph.first_depth!=0u;
+  s.prepared_frame=source.sequence;
+  s.frame_preflight_ready=true;
+  return true;
+}
 bool DiligentEorDirectBackend::PreflightOriginalScene(
     std::span<const aot::BoundIndexedDraw> draws) {
   auto& s=*state_;

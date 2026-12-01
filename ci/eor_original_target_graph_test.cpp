@@ -703,6 +703,20 @@ int main() {
   // Both masked draws still cannot establish initialized color.
   masked_before_clear.calls[1].observed_shader_constants=masked_regs;
   assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  // The actual source may issue a full color clear and Resolve without
+  // geometry during loading. A bare Present or uninitialized Resolve
+  // remains inadmissible, even if the native device was created.
+  auto clear_only=frame;
+  clear_only.calls.clear();
+  clear_only.commands.erase(clear_only.commands.begin()+5);
+  assert(ValidateOriginalCommandTimeline(clear_only));
+  const auto clear_only_plan=gpu::PlanOriginalNativeTargets(clear_only,1280,720);
+  assert(clear_only_plan && clear_only_plan->format.original_graph.final_color==4);
+  auto empty_resolve=clear_only;
+  empty_resolve.commands.erase(empty_resolve.commands.begin()+4);
+  assert(!gpu::PlanOriginalNativeTargets(empty_resolve,1280,720));
+  clear_only.commands.erase(clear_only.commands.end()-2);
+  assert(!ValidateOriginalCommandTimeline(clear_only));
   // Full-image writes require independent shader/geometry evidence; a
   // later Resolve alone or an opaque partial draw cannot prove contents.
   auto overwrite=frame;

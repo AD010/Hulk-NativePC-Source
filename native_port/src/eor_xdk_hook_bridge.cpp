@@ -4913,10 +4913,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         ReportRejected(frame->sequence,"verified shader bank or metadata unavailable");
         return;
       }
-      if(frame->calls.empty()) {
-        ReportRejected(frame->sequence,"no original XDK Draw calls");
-        return;
-      }
+      // A real Clear-only frame can define the loading/fade image. The
+      // target graph and the dedicated preflight must prove its Resolve.
       const auto missing=std::find_if_not(frame->calls.begin(),frame->calls.end(),HasRequiredReplaySnapshot);
       if(missing!=frame->calls.end()) {
         const auto ordinal=static_cast<size_t>(missing-frame->calls.begin());
@@ -5013,7 +5011,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         if(!retired)hulk::GameWindowPublishNativeViewport(physical.width,physical.height,
             owner->contract.output.original_guest.width,owner->contract.output.original_guest.height);
       }
-      if(result==gpu::NativeFrameSubmission::Submitted && !presented_) {
+      if(result==gpu::NativeFrameSubmission::Submitted && !presented_ && !draws.empty()) {
         presented_=true;
         REXLOG_INFO("[HULK/EOR-WIN32] submitted first original frame to swapchain Present: sequence={} draws={} pixels={}x{}",
                     frame->sequence,draws.size(),physical.width,physical.height);

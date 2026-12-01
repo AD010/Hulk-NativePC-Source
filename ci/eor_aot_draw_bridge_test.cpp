@@ -13,7 +13,7 @@ struct Backend final:ShaderBindingBackend {
   unsigned begin=0,bind=0,effect=0,constants=0,draw=0,resolve=0,composite=0,abort=0,samplers=0,surfaces=0;
   std::vector<std::pair<uint32_t,uint32_t>> surface_history;
   bool refuse_samplers=false,refuse_preflight=false;
-  bool accept_original_timeline=false;
+  bool accept_original_timeline=false,accept_clear_only=false;
   bool refuse_terminal_present=false;
   bool allow_terminal_selection=false;
   bool refuse_next_frame_target=false;
@@ -46,6 +46,11 @@ struct Backend final:ShaderBindingBackend {
   bool PreflightOriginalScene(std::span<const BoundIndexedDraw> draws) override {
     ++preflights;
     return !refuse_preflight && !draws.empty();
+  }
+  bool PreflightOriginalClearOnlyScene(const xdk::Frame& source) override {
+    ++preflights;
+    return accept_clear_only && !refuse_preflight && source.calls.empty() &&
+           CanReplayOriginalXdkTimeline(source);
   }
   Digest received_vs{},received_ps{};
   unsigned verified_program_pairs=0,verified_vertex_only_programs=0;
@@ -275,6 +280,32 @@ int main(){
                 xdk::CommandKind::ClearF,
                 xdk::CommandKind::Resolve,
                 xdk::CommandKind::Present}));
+  // Replay real Clear/Resolve/Present events with zero geometry only
+  // when the dedicated backend preflight accepts this immutable source.
+  auto clear_source=source_frame;
+  clear_source.calls.clear();
+  clear_source.commands.erase(clear_source.commands.begin()+2);
+  clear_source.commands[2].gpr[3]=present.gpr[1];
+  auto clear_state=std::make_shared<xdk::OriginalVsMatrices>();
+  clear_state->original_guest_device=clr.gpr[0];
+  auto clear_fixed=std::make_shared<xdk::OriginalXdkFixedGraphicsState>();
+  clear_fixed->original_guest_device=clr.gpr[0];
+  clear_source.commands[1].captured_clear_targets=clear_state;
+  clear_source.commands[1].captured_clear_fixed=clear_fixed;
+  assert(xdk::ValidateOriginalCommandTimeline(clear_source));
+  Backend clear_backend;
+  clear_backend.accept_original_timeline=true;
+  clear_backend.accept_clear_only=true;
+  ReplayAotScene(geometry,{},shaders,effects,reflection,clear_backend,&clear_source);
+  assert(clear_backend.begin==1 && clear_backend.draw==0 &&
+         clear_backend.resolve==1 && clear_backend.composite==1 &&
+         clear_backend.original_gpu_commands==chronological.original_gpu_commands);
+  Backend clear_refused;
+  clear_refused.accept_original_timeline=true;
+  bool clear_blocked=false;
+  try {ReplayAotScene(geometry,{},shaders,effects,reflection,clear_refused,&clear_source);}
+  catch(const std::runtime_error&) {clear_blocked=true;}
+  assert(clear_blocked && clear_refused.begin==0 && clear_refused.original_gpu_commands.empty());
   // The real whole-frame graph may admit a future attachment without
   // allocating it in the current native frame. The generic replay gate
   // must agree with that chronological capability, but not before Resolve.

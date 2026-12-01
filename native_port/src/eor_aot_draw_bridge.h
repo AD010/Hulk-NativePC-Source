@@ -176,6 +176,9 @@ class ShaderBindingBackend : public native::Backend {
   virtual bool PreflightOriginalScene(std::span<const BoundIndexedDraw>) {
     return true;
   }
+  // Explicit opt-in for real clear-only epochs. Generic/legacy
+  // backends cannot turn an empty batch into a successful frame.
+  virtual bool PreflightOriginalClearOnlyScene(const xdk::Frame&) {return false;}
   // Full independent presentation must honor the ORIGINAL PPC XDK GPU
   // chronology around Draws (RT/depth binding, ClearF, tiled Resolve,
   // Present). Reject an unhandled command BEFORE BeginScene rather than

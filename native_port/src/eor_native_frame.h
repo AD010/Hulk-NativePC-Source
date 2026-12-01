@@ -127,6 +127,9 @@ struct IndexedDraw {
 class Backend {
  public:
   virtual ~Backend() = default;
+  // A bare empty draw batch is never renderable. Only a forwarding
+  // backend owning a verified original Clear/Resolve timeline may opt in.
+  virtual bool HasVerifiedClearOnlyScene() const {return false;}
   virtual bool BeginScene(Size physical, uint32_t samples) = 0;
   // Revert pending GPU writes and transient attachments on any pass failure;
   // must be safe after a failed BeginScene and must never throw.
@@ -136,7 +139,8 @@ class Backend {
   virtual bool Composite(Rect destination, Size backbuffer) = 0;
 };
 
-// Does not fabricate EoR commands. An empty draw list is NOT a rendered frame.
+// Does not fabricate EoR commands. Empty draws need a verified real
+// Clear/Resolve timeline, not a synthetic frame or anonymous batch.
 // Throws on missing shader/geometry IDs or invalid pass states.
 void ReplayNativeScene(const FrameGeometry& frame,
                        std::span<const IndexedDraw> draws, Backend& backend);

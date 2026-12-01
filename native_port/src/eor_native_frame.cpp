@@ -123,8 +123,8 @@ void ReplayNativeScene(const FrameGeometry& frame,
     throw std::invalid_argument("Unsafe native EoR viewport pixel budget");
   if (!frame.direct_engine_path_ready)
     throw std::logic_error("Native EoR draw and shader path not verified");
-  if (draws.empty())
-    throw std::logic_error("No real EoR draw calls captured");
+  if (draws.empty() && !backend.HasVerifiedClearOnlyScene())
+    throw std::logic_error("No real EoR draw or verified Clear-only timeline captured");
   if (frame.samples != 1 && frame.samples != 2 &&
       frame.samples != 4 && frame.samples != 8)
     throw std::invalid_argument("Unsupported native MSAA sample count");

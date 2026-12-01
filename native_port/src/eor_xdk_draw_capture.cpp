@@ -704,13 +704,18 @@ void FrameCapture::RecordCommand(const RawCommand& command) {
 }
 bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
   if(!frame.sequence || frame.dropped || frame.dropped_commands ||
-     frame.commands.empty() || frame.calls.empty())
+     frame.commands.empty())
     return false;
   size_t next_draw=0;
-  bool presented=false;
+  bool presented=false,has_color_clear=false,has_front_resolve=false;
   for(size_t i=0;i<frame.commands.size();++i) {
     const auto& event=frame.commands[i];
     if(!event.function || presented)return false;
+    if(event.kind==CommandKind::ClearF && event.captured_clear &&
+       event.captured_clear_targets && event.captured_clear_fixed &&
+       (event.captured_clear->flags&15u))has_color_clear=true;
+    if(event.kind==CommandKind::Resolve && event.gpr[3] &&
+       event.gpr[3]==frame.commands.back().gpr[1])has_front_resolve=true;
     if(event.kind==CommandKind::Present) {
       if(event.function!=KnownUsaCommandAddress(event.kind) ||
          event.draw_ordinal!=UINT32_MAX ||
@@ -768,7 +773,11 @@ bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
       return false;
     }
   }
-  return presented && next_draw==frame.calls.size();
+  // Real loading/fade epochs can contain only captured ClearF and
+  // Resolve. Structural admission does not establish pixel contents:
+  // the independent graph must still prove every owner and full clear.
+  return presented && next_draw==frame.calls.size() &&
+      (!frame.calls.empty() || (has_color_clear && has_front_resolve));
 }
 Frame FrameCapture::Finish() {
   Frame out;

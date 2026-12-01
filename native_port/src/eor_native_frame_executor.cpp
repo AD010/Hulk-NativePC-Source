@@ -130,7 +130,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
                          state_->host->SwapChain()!=state_->swapchain)) ||
        !state_->backend->UsesNativeHostGpu(state_->device,state_->context) ||
        !state_->shaders || !state_->effects || !state_->reflection || !source.sequence ||
-       draws.empty() || draws.size()!=source.calls.size() ||
+       draws.size()!=source.calls.size() ||
        source.sequence<=state_->last_submitted_frame ||
        !xdk::ValidateOriginalCommandTimeline(source) ||
        !state_->backend->CanReplayOriginalXdkTimeline(source))
