@@ -2010,15 +2010,20 @@ void ObserveOriginalEorShaderPass(
   g_source_material_history.Invalidate(original_guest_base,original_ctx.r3.u32);
   if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
   g_applied_item_material={};
-  auto& scope=g_source_shader_method_stack[g_source_shader_method_depth-1u];
-  // A nested setter for an unrelated material must not erase this outer
-  // shader's last source pass. The actual Draw will validate its stages.
-  const auto live_context=ReadUsaLiveShaderMaterialContext(
-      scope.original_shader_instance_guest,scope.original_shader_vtable_guest,
-      ReadGuest,original_guest_base);
-  if(live_context && *live_context==original_ctx.r3.u32)
-    ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],
-      original_ctx.r3.u32,original_ctx.r4.u32,original_guest_base);
+  // The setter can execute inside a different nested shader method.
+  // Refresh every active scope whose live material context actually owns
+  // this setter, including EFont ancestors recovered at EndVertices.
+  // Leave unrelated scopes unchanged. ReadOriginalPassAtSource clears
+  // stale evidence first; the subsequent Draw still authenticates VS/PS.
+  for(size_t i=g_source_shader_method_depth;i>0;--i) {
+    auto& scope=g_source_shader_method_stack[i-1u];
+    const auto live_context=ReadUsaLiveShaderMaterialContext(
+        scope.original_shader_instance_guest,scope.original_shader_vtable_guest,
+        ReadGuest,original_guest_base);
+    if(live_context && *live_context==original_ctx.r3.u32)
+      ReadOriginalPassAtSource(scope,original_ctx.r3.u32,original_ctx.r4.u32,
+                               original_guest_base);
+  }
 }
 
 void ObserveOriginalEorMaterialDescriptor(
