@@ -1384,7 +1384,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_exclusive_target_plan_precedes_resource_generation(self):
         source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
         drain=source.split("class ExclusiveEorSession",1)[1].split("void Start",1)[0]
-        plan=drain.index("OriginalTargetContract(*frame,physical,*current)")
+        plan=drain.index("OriginalTargetContract(*frame,physical,*current,&target_rejection)")
+        self.assertIn('original target contract incomplete: ',drain)
+        self.assertIn("target_rejection?target_rejection:",drain)
         allocate=drain.index("std::make_shared<AutomaticEorResources>")
         update=drain.index("SelectNativeResourceUpdate")
         accept=drain.index("owner->Accepts(*frame,physical,&*contract)")
