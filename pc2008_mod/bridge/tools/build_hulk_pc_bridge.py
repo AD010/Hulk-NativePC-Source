@@ -368,6 +368,38 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
     return result
 
 
+def merge_world_manifests(manifests):
+    """Resolve every payload relative to its own converter output directory."""
+    batches={}
+    owners=set()
+    for manifest in manifests:
+        manifest=Path(manifest)
+        info=json.loads(manifest.read_text(encoding='utf-8'))
+        if info.get('format')!='HulkBridgePC-world-v1' or info.get('platform')!='PC_D3D9':
+            raise ValueError('Expected a PC-target world conversion manifest')
+        groups=info.get('groups')
+        if not isinstance(groups,dict) or not groups or any(k not in CATEGORIES for k in groups):
+            raise ValueError('Unsupported converted world archive group')
+        for group,records in groups.items():
+            if not isinstance(records,list) or not records:
+                raise ValueError('Invalid converted group')
+            for row in records:
+                key=resource_key(row['resource_hash'])
+                if (group,key) in owners:
+                    raise ValueError('Duplicate converted resource across world manifests')
+                owners.add((group,key))
+                item=dict(row)
+                for field in ('pc_payload_path','runtime_dds_path'):
+                    if field in item:
+                        if not isinstance(item[field],str) or not item[field]:
+                            raise ValueError('Invalid converted payload path')
+                        item[field]=str((manifest.parent/Path(item[field])).resolve())
+                batches.setdefault(group,[]).append(item)
+    if not batches:
+        raise ValueError('No world conversion manifests supplied')
+    return batches
+
+
 def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Path):
     """One coherent PC index + all converted ARC groups, never a partial mix.
     Declared links are a conversion contract, NOT inferred object/VM semantics.
@@ -377,12 +409,8 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
     if hash256(raw)!=SHA256_PC_INDEX:
         raise ValueError('Wrong original PC index')
     original=dict(parse_index(raw))
-    info=json.loads(manifest.read_text(encoding='utf-8'))
-    if info.get('format')!='HulkBridgePC-world-v1' or info.get('platform')!='PC_D3D9':
-        raise ValueError('Expected a PC-target world conversion manifest')
-    batches=info.get('groups')
-    if not isinstance(batches,dict) or not batches or any(k not in CATEGORIES for k in batches):
-        raise ValueError('Unsupported converted world archive group')
+    manifests=(manifest,) if isinstance(manifest,(str,Path)) else manifest
+    batches=merge_world_manifests(manifests)
     if output.exists():
         raise ValueError('Refusing to replace a previous package')
     # Check all explicitly declared graph edges against the FINAL namespace.
@@ -398,7 +426,7 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
             if key in seen:raise ValueError('Duplicate converted resource')
             seen.add(key);final_ids[group].add(key)
             local=Path(row['pc_payload_path'])
-            local=(manifest.parent/local).resolve()
+            local=local.resolve()
             deps=row.get('dependencies')
             if not isinstance(deps,list):
                 raise ValueError('Every changed resource needs explicit dependency declaration')
@@ -408,7 +436,7 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
                 digest=row.get('runtime_dds_sha256')
                 if group!='Textures' or not isinstance(source,str) or not source or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
                     raise ValueError('Runtime DDS aliases require a texture and explicit source SHA-256')
-                item['runtime_dds_path']=str((manifest.parent/Path(source)).resolve())
+                item['runtime_dds_path']=str(Path(source).resolve())
             normalized[group].append(item)
     edge_count=0
     for group,records in normalized.items():
@@ -473,13 +501,17 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for key in ('pc-index','manifest','output-dir'):
+    for key in ('pc-index','output-dir'):
         p.add_argument('--'+key,type=Path,required=True)
+    p.add_argument('--manifest',type=Path,action='append',required=True,
+                   help='repeat for each converted world manifest (with --pc-data)')
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--pc-archive',type=Path)
     mode.add_argument('--pc-data',type=Path,help='build a coherent multi-ARC PC candidate')
     a=p.parse_args()
+    if a.pc_archive and len(a.manifest)!=1:
+        p.error('multiple manifests require --pc-data')
     result=(build_world_package(a.pc_index,a.pc_data,a.manifest,a.output_dir)
-            if a.pc_data else build(a.pc_index,a.pc_archive,a.manifest,a.output_dir))
+            if a.pc_data else build(a.pc_index,a.pc_archive,a.manifest[0],a.output_dir))
     print(json.dumps(result,indent=2))
 if __name__=='__main__':main()
