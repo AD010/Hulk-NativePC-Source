@@ -119,6 +119,28 @@ int main() {
   assert(!gpu::PlanOriginalNativeTargets(mrt,1280,720));
   mrt=unbind;mrt.commands[1].gpr[1]=4;
   assert(!gpu::PlanOriginalNativeTargets(mrt,1280,720));
+  // A temporary additional-slot selection that is replaced before any
+  // Draw, Clear or Resolve must not invalidate the real RT0 chronology.
+  auto logical_upper=frame;
+  const RawCommand upper1{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,1,71}};
+  const RawCommand upper3{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,3,73}};
+  auto off1=upper1;off1.gpr[2]=0;
+  auto off3=upper3;off3.gpr[2]=0;
+  logical_upper.commands.insert(logical_upper.commands.begin()+1,{upper1,upper3,off1,off3});
+  const auto upper_plan=gpu::PlanOriginalNativeTargets(logical_upper,1280,720);
+  assert(upper_plan);
+  const auto& upper_graph=upper_plan->format.original_graph;
+  assert(upper_graph.HasUnusedUpperColor(1,71) && upper_graph.HasUnusedUpperColor(3,73));
+  assert(!upper_graph.HasUnusedUpperColor(3,71) && !upper_graph.HasColor(71));
+  assert(!upper_graph.extents.contains(71) && !upper_graph.color_formats.contains(73));
+  assert(gpu::SameOriginalTargetStorage(plan->format.original_graph,upper_graph));
+  // Do not silently drop an actual MRT operation, even if RT0 is valid.
+  for(const size_t ordinal:{1u,2u,5u,6u}) {
+    auto consuming=frame;
+    consuming.commands.insert(consuming.commands.begin()+ordinal,upper1);
+    consuming.commands.insert(consuming.commands.end()-1,off1);
+    assert(!gpu::PlanOriginalNativeTargets(consuming,1280,720));
+  }
   // Inherited RT0 is not invalidated by disabling a higher slot.
   auto inherited=unbind;inherited.commands.erase(inherited.commands.begin());
   assert(gpu::PlanOriginalNativeTargets(inherited,1280,720));

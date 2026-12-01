@@ -891,6 +891,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
   switch(cmd.kind) {
     case xdk::CommandKind::SetRenderTarget:
       if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))return true;
+      if(s.format.original_graph.HasUnusedUpperColor(cmd.gpr[1],cmd.gpr[2]))return true;
       return cmd.gpr[1]==0 && (s.format.original_graph.active() ?
           (s.format.original_graph.HasColor(cmd.gpr[2]) ||
            s.format.original_graph.HasUnusedColor(cmd.gpr[2])) : cmd.gpr[2]==original.guest_rt0);
@@ -1127,6 +1128,9 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
                                                 s.scene.SetDepthBound(cmd.gpr[1]!=0);
     case xdk::CommandKind::SetRenderTarget:
       if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))return true;
+      // The full source timeline proves these additional selections end
+      // before any consuming command. Never route them into physical RT0.
+      if(s.format.original_graph.HasUnusedUpperColor(cmd.gpr[1],cmd.gpr[2]))return true;
       if(s.format.original_graph.active())return s.scene.SetOriginalColorTarget(cmd.gpr[2]);
       return true;
     case xdk::CommandKind::BeginTiling:

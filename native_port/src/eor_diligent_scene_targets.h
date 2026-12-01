@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <set>
 #include <map>
+#include <utility>
 namespace Diligent {
 struct IRenderDevice;
 struct IDeviceContext;
@@ -70,6 +71,9 @@ struct OriginalNativeTargetGraph {
   // Such a logical selection owns no Vulkan image.
   std::set<uint32_t> unused_color_bindings;
   uint32_t first_color=0,first_depth=0,final_color=0,front_buffer=0;
+  // Exact additional-slot selections proved to be detached before any GPU
+  // consuming command. These are state changes, not Vulkan attachments.
+  std::set<std::pair<uint32_t,uint32_t>> unused_upper_color_bindings;
   bool operator==(const OriginalNativeTargetGraph&) const=default;
   bool active() const noexcept {return !colors.empty();}
   bool HasColor(uint32_t id) const noexcept {
@@ -79,6 +83,9 @@ struct OriginalNativeTargetGraph {
   // Reuse the logical-only binding path without adding a zero image owner.
   bool HasUnusedColor(uint32_t id) const noexcept {
     return id ? unused_color_bindings.contains(id) : active();
+  }
+  bool HasUnusedUpperColor(uint32_t slot,uint32_t id) const noexcept {
+    return slot>=1u && slot<=3u && id && unused_upper_color_bindings.contains({slot,id});
   }
   bool HasDepthImage(uint32_t id) const noexcept {
     return id && std::binary_search(depths.begin(),depths.end(),id);
@@ -117,6 +124,17 @@ struct OriginalNativeTargetGraph {
 // byte budget rather than lowering the scene to an incomplete subset.
 inline constexpr size_t kMaxOriginalColorTargets=16;
 inline constexpr size_t kMaxOriginalUnusedColorBindings=64;
+// Track upper slots through the original command timeline; no operation
+// may consume an attachment while any of these logical bindings is active.
+inline bool RecordUnusedUpperColorSelection(OriginalNativeTargetGraph& graph,uint32_t& bound_upper_slots,
+    uint32_t slot,uint32_t id) {
+  if(slot<1u || slot>3u)return false;
+  const auto bit=1u<<slot;
+  if(!id) {bound_upper_slots&=~bit;return true;}
+  bound_upper_slots|=bit;
+  graph.unused_upper_color_bindings.emplace(slot,id);
+  return graph.unused_upper_color_bindings.size()<=kMaxOriginalUnusedColorBindings;
+}
 inline constexpr size_t kMaxOriginalDepthTargets=16;
 inline constexpr size_t kMaxOriginalResolveTargets=32;
 inline constexpr uint64_t kMaxOriginalSceneImageBytes=uint64_t{2}<<30;
@@ -126,6 +144,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   if(!graph.active() || !graph.HasColor(graph.final_color) ||
      graph.colors.size()>kMaxOriginalColorTargets ||
      graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings ||
+     graph.unused_upper_color_bindings.size()>kMaxOriginalUnusedColorBindings ||
      graph.depths.size()+graph.unused_depth_bindings.size()>kMaxOriginalDepthTargets ||
      graph.resolves.size()>kMaxOriginalResolveTargets)return false;
   for(const auto id:graph.unused_color_bindings)
@@ -133,6 +152,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
        graph.HasDepth(id) || graph.HasResolve(id) ||
        graph.extents.contains(id) || graph.sample_counts.contains(id) ||
        graph.color_formats.contains(id))return false;
+  for(const auto& [slot,id]:graph.unused_upper_color_bindings)
+    if(slot<1u || slot>3u || !id)return false;
   uint64_t remaining=budget;
   const auto charge=[&](uint32_t id,bool depth,bool single_sample) {
     if(!id || !graph.extents.contains(id) || !graph.sample_counts.contains(id))return false;
@@ -442,8 +463,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       return reject("unused color binding limit");
   }
   bool final_resolved=false;
+  uint32_t bound_upper_slots=0;
   for(const auto& cmd:source.commands) {
     if(cmd.gpr[0]!=screen.guest_device)return {};
+    if(bound_upper_slots && (cmd.draw_ordinal!=UINT32_MAX ||
+        cmd.kind==xdk::CommandKind::ClearF || cmd.kind==xdk::CommandKind::Resolve))
+      return reject("active additional color target requires native MRT");
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       const auto& gpu=*draw.observed_vs_matrices;
@@ -495,8 +520,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     switch(cmd.kind) {
       case xdk::CommandKind::SetRenderTarget:
         if(final_resolved)return {};
-        if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
-        if(cmd.gpr[1]!=0)return reject("unsupported nonzero color slot binding");
+        if(cmd.gpr[1]!=0) {
+          if(!RecordUnusedUpperColorSelection(graph,bound_upper_slots,cmd.gpr[1],cmd.gpr[2]))
+            return reject("invalid additional color selection or logical binding limit");
+          break;
+        }
         // A temporary RT0 detach can precede a real rebind. Clear, Draw
         // and Resolve still require a proven nonzero physical attachment.
         if(cmd.gpr[2] && !color_owners.contains(cmd.gpr[2]))
