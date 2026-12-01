@@ -241,13 +241,21 @@ inline bool OriginalSampledTargetsReady(uint32_t mask,uint32_t valid,
   }
   return true;
 }
+// A fixed rejection label never contains private resource addresses or data.
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
-    const xdk::Frame& source,uint32_t width=0,uint32_t height=0) {
+    const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
+    const char** rejection=nullptr) {
+  if(rejection)*rejection=nullptr;
+  const auto reject=[&](const char* reason)->std::optional<OriginalSourceTargetFormat> {
+    if(rejection)*rejection=reason;
+    return {};
+  };
   // With no requested source extent, the terminal authenticated Resolve
   // defines the logical screen. This does not determine physical pixels:
   // PlanFrame uses the native swapchain independently. Existing callers
   // may still enforce a known source extent explicitly.
-  if(bool(width)!=bool(height) || !xdk::ValidateOriginalCommandTimeline(source))return {};
+  if(bool(width)!=bool(height))return reject("invalid requested extent");
+  if(!xdk::ValidateOriginalCommandTimeline(source))return reject("invalid command timeline");
   OriginalSourceTargetFormat output{};
   auto& graph=output.format.original_graph;
   auto& screen=output.format.original_screen;
@@ -320,24 +328,24 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       if(!draw.observed_vs_matrices || !draw.observed_shader_constants ||
-         !draw.observed_shader_constants->fixed_graphics_state)return {};
+         !draw.observed_shader_constants->fixed_graphics_state)return reject("missing Draw target or fixed state");
       const auto& live=*draw.observed_vs_matrices;
       const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
       const auto control=fixed.ReadOriginalXenosRegister(0x2200u);
-      if(!control)return {};
+      if(!control)return reject("missing Draw depth control");
       // A retained depth binding is not accessed by a draw with both
       // depth and stencil tests disabled. Matching extents do NOT prove
       // matching samples or a valid depth encoding. Only a genuine
       // consuming Draw or Clear can establish physical depth storage.
       const bool consumes_depth=(*control&3u)!=0u;
-      if(!register_targets(live,fixed,true,consumes_depth))return {};
+      if(!register_targets(live,fixed,true,consumes_depth))return reject("Draw surface format, extent, samples or raster");
     } else if(cmd.kind==xdk::CommandKind::ClearF &&
               (cmd.captured_clear_targets || cmd.captured_clear_fixed)) {
       if(!cmd.captured_clear_targets || !cmd.captured_clear_fixed ||
          cmd.captured_clear_targets->original_guest_device!=cmd.gpr[0] ||
          !cmd.captured_clear ||
          !register_targets(*cmd.captured_clear_targets,*cmd.captured_clear_fixed,false,
-                           (cmd.captured_clear->flags&0x30u)!=0))return {};
+                           (cmd.captured_clear->flags&0x30u)!=0))return reject("Clear surface format, extent or samples");
     }
   }
   // Only actual Draw/Clear depth consumers establish physical storage.
@@ -345,11 +353,19 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // Retained unconsumed depth identities must not force Vulkan allocation
   // or reject an otherwise complete original color pass.
   std::set<uint32_t> depth_owners=depths;
+  std::set<uint32_t> ambiguous_unused_extents;
   for(const auto& observed:deferred_depth) {
-    if(observed.extent && !register_extent(observed.object,*observed.extent))return {};
     depth_owners.insert(observed.object);
-    if(!depths.contains(observed.object))
-      graph.unused_depth_bindings.insert(observed.object);
+    // An inactive binding cannot establish or invalidate the physical
+    // size of an attachment. Its size is informational only. Real depth
+    // consumers above must still agree on extent and samples.
+    if(depths.contains(observed.object))continue;
+    graph.unused_depth_bindings.insert(observed.object);
+    if(observed.extent && !ambiguous_unused_extents.contains(observed.object) &&
+       !register_extent(observed.object,*observed.extent)) {
+      graph.extents.erase(observed.object);
+      ambiguous_unused_extents.insert(observed.object);
+    }
   }
   // The original XDK can select and replace a depth surface between
   // two color operations without ever consuming it. Keep the actual
@@ -393,15 +409,15 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(final_resolved || !active_color || !active_depth ||
          active_color!=gpu.original_rt0_guest_object ||
          *active_depth!=gpu.original_depth_guest_object ||
-         (*active_depth && !depth_owners.contains(*active_depth)))return {};
+         (*active_depth && !depth_owners.contains(*active_depth)))return reject("Draw target chronology");
       const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
       const auto control=fixed.ReadOriginalXenosRegister(0x2200u);
       const auto color_mask=fixed.ReadOriginalXenosRegister(0x2104u);
       const auto color_control=fixed.ReadOriginalXenosRegister(0x2202u);
-      if(!control || !color_mask || !color_control)return {};
+      if(!control || !color_mask || !color_control)return reject("Draw fixed registers");
       if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
           graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
-          graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return {};
+          graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return reject("Draw depth attachment mismatch");
       // An authenticated depth/stencil-only pass cannot consume or write
       // color. Its depth/stencil planes still require independent initialization.
       // Do not mark color initialized: later color draws and Resolve still
@@ -413,7 +429,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
                   xdk::OriginalPixelStageKind::VertexOnlyDepthStencil;
       if((!initialized_color.contains(active_color) && !depth_only) ||
          ((*control&2u) && !initialized_depth.contains(*active_depth)) ||
-         ((*control&1u) && !initialized_stencil.contains(*active_depth)))return {};
+         ((*control&1u) && !initialized_stencil.contains(*active_depth)))return reject("Draw reads uninitialized attachment");
       // Read-after-write is tied to the exact sampled XDK object. A stale
       // SRV from an earlier source frame may not authorize this Draw.
       const auto& registers=*draw.observed_shader_constants;
@@ -423,14 +439,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
              draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots,
              registers.valid_pixel_fetch,gpu.original_texture_guest_objects,
              registers.pixel_fetch,colors,depth_owners,declared_resolves,completed_resolves,graph.extents))
-        return {};
+        return reject("Draw pixel texture target not ready");
       if(draw.observed_live_vertex_shader_header &&
          draw.observed_live_vertex_shader_header->vertex_sampling &&
          !OriginalSampledTargetsReady(
              draw.observed_live_vertex_shader_header->vertex_sampling->sampled_slots,
              registers.valid_vertex_fetch,gpu.original_vertex_texture_guest_objects,
              registers.vertex_fetch,colors,depth_owners,declared_resolves,completed_resolves,graph.extents))
-        return {};
+        return reject("Draw vertex texture target not ready");
       continue;
     }
     // The guest can select its next attachments after the final copy.
@@ -441,7 +457,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       case xdk::CommandKind::SetRenderTarget:
         if(final_resolved)return {};
         if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
-        if(cmd.gpr[1]!=0 || !colors.contains(cmd.gpr[2]))return {};
+        if(cmd.gpr[1]!=0 || !colors.contains(cmd.gpr[2]))return reject("unsupported color binding");
         active_color=cmd.gpr[2];break;
       case xdk::CommandKind::SetDepthStencilSurface:
         if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};
@@ -452,7 +468,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         if(cmd.captured_clear_targets &&
            (cmd.captured_clear_targets->original_rt0_guest_object!=active_color ||
             !active_depth ||
-            cmd.captured_clear_targets->original_depth_guest_object!=*active_depth))return {};
+            cmd.captured_clear_targets->original_depth_guest_object!=*active_depth))return reject("Clear target chronology");
         const auto extent=graph.extents.at(active_color);
         // Only a depth/stencil clear requires a compatible depth image.
         // Color-only clears are valid between independent XDK rebinds.
@@ -483,7 +499,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
            colors.contains(dest) || depth_owners.contains(dest))return {};
         const auto extent=graph.extents.at(active_color);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,extent.width,extent.height);
-        if(!region)return {};
+        if(!region)return reject("unsupported Resolve flags or region");
         const bool full=region->IsFull(extent.width,extent.height);
         // The original XDK rounds Resolve edges to its eight-texel grid.
         // Do not claim equivalence for unaligned/clipped copies. A partial
@@ -518,7 +534,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       default:return {};
     }
   }
-  if(!final_resolved || resolve_destinations.size()>kMaxOriginalResolveTargets)return {};
+  if(!final_resolved || resolve_destinations.size()>kMaxOriginalResolveTargets)return reject("missing final Resolve or target limit");
   graph.colors.assign(colors.begin(),colors.end());
   graph.depths.assign(depths.begin(),depths.end());
   graph.resolves.assign(resolve_destinations.begin(),resolve_destinations.end());

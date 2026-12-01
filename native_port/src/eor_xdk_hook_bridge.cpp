@@ -3941,9 +3941,15 @@ struct AutomaticSceneContract {
   gpu::VerifiedSceneFormat format;
 };
 std::optional<AutomaticSceneContract> OriginalTargetContract(
-    const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack) {
-  const auto target=gpu::PlanOriginalNativeTargets(frame);
-  if(!target)return {};
+    const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
+    const char** rejection=nullptr) {
+  if(rejection)*rejection="original target contract incomplete: projection or output";
+  const char* target_rejection=nullptr;
+  const auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection);
+  if(!target) {
+    if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
+    return {};
+  }
   AutomaticSceneContract result{};
   result.format=target->format;
   const auto& graph=result.format.original_graph;
@@ -4779,9 +4785,12 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // Validate target ownership and live projection before loading any
       // archive catalogue or replacing the current GPU resource generation.
       // A rejected new frame must not retire an otherwise usable owner.
-      const auto contract=OriginalTargetContract(*frame,physical,*current);
+      const char* target_rejection=nullptr;
+      const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection);
       if(!contract) {
-        ReportRejected(frame->sequence,"original target contract incomplete");
+        const auto detail=std::string("original target contract incomplete: ")+
+            (target_rejection?target_rejection:"unknown");
+        ReportRejected(frame->sequence,detail.c_str());
         return;
       }
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),

@@ -171,6 +171,22 @@ int main() {
   const auto color_plan=gpu::PlanOriginalNativeTargets(color_only,1280,720);
   assert(color_plan && color_plan->format.original_graph.HasDepth(8));
   assert(color_plan->format.original_graph.extents.at(8).width==1280);
+  // An inactive depth snapshot can report a stale extent. Only the real
+  // depth-consuming pass establishes the physical native image.
+  auto stale_depth=color_only;
+  auto stale_state=*stale_depth.commands[3].captured_clear_targets;
+  stale_state.original_depth_extent=OriginalSurfaceExtent{320,180};
+  stale_depth.commands[3].captured_clear_targets=
+      std::make_shared<const OriginalVsMatrices>(stale_state);
+  const char* rejection=nullptr;
+  const auto stale_plan=gpu::PlanOriginalNativeTargets(stale_depth,1280,720,&rejection);
+  assert(stale_plan && !rejection &&
+         stale_plan->format.original_graph==color_plan->format.original_graph);
+  // If the same operation really consumes depth, the mismatch remains
+  // an error: the actual two physical allocations cannot be reconciled.
+  stale_depth.commands[3].captured_clear->flags=stale_depth.commands[3].gpr[1]=0x11u;
+  assert(!gpu::PlanOriginalNativeTargets(stale_depth,1280,720,&rejection));
+  assert(rejection);
   // The very first source pass can already retain the larger depth
   // attachment. BeginScene must defer the incompatible Vulkan pair,
   // rather than binding it before replay reaches the color-only clear.
