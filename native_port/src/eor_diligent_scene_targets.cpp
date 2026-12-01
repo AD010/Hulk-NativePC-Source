@@ -420,7 +420,7 @@ bool DiligentSceneTargets::DepthBound() const noexcept {
       state_->active_color,state_->active_depth);
 }
 bool DiligentSceneTargets::SetDepthBound(bool bind) {
-  if(!state_ || !state_->bound || (bind && !state_->depth))return false;
+  if(!state_ || !state_->bound || !state_->color || (bind && !state_->depth))return false;
   if(state_->depth_bound==bind)return true;
   auto* rtv=state_->color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET);
   auto* dsv=bind ? state_->depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;

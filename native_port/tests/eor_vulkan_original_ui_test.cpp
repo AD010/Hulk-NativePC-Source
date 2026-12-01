@@ -313,6 +313,7 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   graph.color_formats={{2,gpu::NativeColorFormat::Rgba16Float},{3,gpu::NativeColorFormat::Rgba8},{4,gpu::NativeColorFormat::Rgba16Float}};
   graph.sample_counts={{2,4},{3,1},{4,1},{6,1}};
   graph.partial_msaa_sources.insert(2);
+  graph.unused_color_bindings.insert(42);
   graph.first_color=2;graph.final_color=3;graph.front_buffer=5;
   gpu::DiligentSceneTargets scene(device,context);
   const auto& depth_caps=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
@@ -355,9 +356,20 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
      !scene.ResolveOriginalIntermediate(4,region,false,&scratch_ready) ||
      !scratch_ready ||
      !scene.ResolveOriginalIntermediate(4,second_region,scratch_ready,&scratch_ready) ||
-     !scratch_ready ||
-     !scene.SetOriginalColorTarget(3))
+     !scratch_ready)
     throw std::runtime_error("Partial FP16 MSAA Resolve failed");
+  // An unused logical RT0 must detach actual attachments. Neither
+  // Clear nor Resolve may accidentally write the preceding real image.
+  if(!scene.SetOriginalColorTarget(42) || scene.ActiveOriginalColor()!=42 ||
+     scene.ActiveHostExtent().width || scene.DepthBound() ||
+     scene.ClearVerifiedOriginalXdk(clear,{w/2,h/2}) ||
+     scene.ResolveOriginalIntermediate(4) || scene.ResolveScene() ||
+     scene.SetDepthBound(true) ||
+     !scene.SetOriginalDepthTarget(0) ||
+     !scene.SetOriginalDepthTarget(has_d24?6u:0u) ||
+     !scene.SetOriginalColorTarget(3) || scene.ActiveOriginalColor()!=3 ||
+     scene.ActiveHostExtent().width!=w || scene.DepthBound()!=has_d24)
+    throw std::runtime_error("Logical RT0 transition corrupted actual target ownership");
   clear.color={0,0,1,1};
   if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ClearVerifiedOriginalXdk(rect_clear,size))
     throw std::runtime_error("Partial RGBA8 clear failed");

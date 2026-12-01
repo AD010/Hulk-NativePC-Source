@@ -104,6 +104,24 @@ int main() {
   assert(!transient_color_graph.extents.contains(42) &&
          !transient_color_graph.sample_counts.contains(42));
   assert(gpu::SameOriginalTargetStorage(plan->format.original_graph,transient_color_graph));
+  // A sampled texture must not alias a logical RT0, including a selection
+  // made later in the same source epoch.
+  auto sampled_color=frame;
+  auto& sample_draw_alias=sampled_color.calls[0];
+  sample_draw_alias.observed_vs_matrices->original_texture_guest_objects[0]=42;
+  sample_draw_alias.observed_live_pixel_shader_header.emplace();
+  sample_draw_alias.observed_live_pixel_shader_header->pixel_sampling.emplace();
+  sample_draw_alias.observed_live_pixel_shader_header->pixel_sampling->sampled_slots=1;
+  assert(gpu::PlanOriginalNativeTargets(sampled_color,1280,720));
+  sampled_color.commands.insert(sampled_color.commands.begin()+6,
+      {temporary_rt,frame.commands[3]});
+  assert(!gpu::PlanOriginalNativeTargets(sampled_color,1280,720));
+  auto invalid_unused=transient_color_graph;
+  invalid_unused.unused_color_bindings.insert(2);
+  native::FrameSetup unused_setup{};
+  unused_setup.backbuffer={1280,720};unused_setup.original_guest={1280,720};
+  unused_setup.engine_draw_hook_verified=true;unused_setup.offline_shader_cache_verified=true;
+  assert(!gpu::OriginalTargetGraphFitsBudget(invalid_unused,native::PlanFrame(unused_setup)));
   // The same selection is NOT safe if a real Resolve, Clear or Draw
   // attempts to consume it. No previous physical RT may stand in for it.
   auto consumed_color=frame;

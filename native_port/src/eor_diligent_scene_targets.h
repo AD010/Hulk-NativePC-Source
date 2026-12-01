@@ -126,6 +126,11 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
      graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings ||
      graph.depths.size()+graph.unused_depth_bindings.size()>kMaxOriginalDepthTargets ||
      graph.resolves.size()>kMaxOriginalResolveTargets)return false;
+  for(const auto id:graph.unused_color_bindings)
+    if(!id || id==graph.front_buffer || graph.HasColor(id) ||
+       graph.HasDepth(id) || graph.HasResolve(id) ||
+       graph.extents.contains(id) || graph.sample_counts.contains(id) ||
+       graph.color_formats.contains(id))return false;
   uint64_t remaining=budget;
   const auto charge=[&](uint32_t id,bool depth,bool single_sample) {
     if(!id || !graph.extents.contains(id) || !graph.sample_counts.contains(id))return false;
@@ -408,6 +413,22 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   for(const auto& cmd:source.commands)
     if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]!=front)
       declared_resolves.insert(cmd.gpr[3]);
+  // Identify logical color selections before checking any shader reads:
+  // even a Draw preceding the temporary bind cannot claim that RT object
+  // as an unrelated archive texture without independent ownership.
+  auto color_owners=colors;
+  for(const auto& cmd:source.commands) {
+    if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]==front)break;
+    if(cmd.kind!=xdk::CommandKind::SetRenderTarget || cmd.gpr[1]!=0 ||
+       !cmd.gpr[2] || colors.contains(cmd.gpr[2]))continue;
+    const auto id=cmd.gpr[2];
+    if(id==front || depth_owners.contains(id) ||
+       declared_resolves.contains(id))return reject("unused color aliases another target");
+    graph.unused_color_bindings.insert(id);
+    color_owners.insert(id);
+    if(graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings)
+      return reject("unused color binding limit");
+  }
   bool final_resolved=false;
   for(const auto& cmd:source.commands) {
     if(cmd.gpr[0]!=screen.guest_device)return {};
@@ -446,14 +467,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
          !OriginalSampledTargetsReady(
              draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots,
              registers.valid_pixel_fetch,gpu.original_texture_guest_objects,
-             registers.pixel_fetch,colors,depth_owners,declared_resolves,completed_resolves,graph.extents))
+             registers.pixel_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents))
         return reject("Draw pixel texture target not ready");
       if(draw.observed_live_vertex_shader_header &&
          draw.observed_live_vertex_shader_header->vertex_sampling &&
          !OriginalSampledTargetsReady(
              draw.observed_live_vertex_shader_header->vertex_sampling->sampled_slots,
              registers.valid_vertex_fetch,gpu.original_vertex_texture_guest_objects,
-             registers.vertex_fetch,colors,depth_owners,declared_resolves,completed_resolves,graph.extents))
+             registers.vertex_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents))
         return reject("Draw vertex texture target not ready");
       continue;
     }
@@ -465,18 +486,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       case xdk::CommandKind::SetRenderTarget:
         if(final_resolved)return {};
         if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
-        if(cmd.gpr[1]!=0 || !cmd.gpr[2])return reject("unsupported color binding");
-        if(!colors.contains(cmd.gpr[2])) {
-          // The first pass has already found every Draw/Clear owner.
-          // A selected but never consumed RT0 need not own host storage.
-          // Its identity must not alias a depth or Resolve destination.
-          const auto id=cmd.gpr[2];
-          if(id==front || depth_owners.contains(id) ||
-             declared_resolves.contains(id))return reject("unused color aliases another target");
-          graph.unused_color_bindings.insert(id);
-          if(graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings)
-            return reject("unused color binding limit");
-        }
+        if(cmd.gpr[1]!=0 || !color_owners.contains(cmd.gpr[2]))
+          return reject("unsupported color binding");
         active_color=cmd.gpr[2];break;
       case xdk::CommandKind::SetDepthStencilSurface:
         if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};
