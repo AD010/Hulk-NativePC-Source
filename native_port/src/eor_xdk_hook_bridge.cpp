@@ -4064,7 +4064,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
       if(font_program) {
         const auto font=draw.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(draw) :
                                                       ui::ResolveUsaBufferedFontLayout(draw);
-        if(!font && !HasRuntimeInlineFontGeometry(draw))return {};
+        if(!font && !HasRuntimeFontGeometry(draw))return {};
       } else if(!state.original_color_extent ||
                 (state.original_color_extent->width==source.width && state.original_color_extent->height==source.height)) {
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
@@ -4516,7 +4516,12 @@ struct AutomaticEorOwner {
         if(call.inline_vertices)runtime_required.insert(ordinal);
         continue;
       }
-      if(parent && parent->original_shader_method_guest==0x8266a0c0u)continue;
+      if(parent && parent->original_shader_method_guest==0x8266a0c0u) {
+        // Font geometry is transient even when the specialized material
+        // route is unavailable; never search city archive models for it.
+        runtime_required.insert(ordinal);
+        continue;
+      }
       if(!parent || !call.observed_live_pixel_shader_header ||
          !call.observed_live_pixel_shader_header->pixel_sampling ||
          !parent->original_pass_sampler_slots_verified)
@@ -4558,11 +4563,15 @@ struct AutomaticEorOwner {
       const auto& call=frame.calls[i];
       const auto ordinal=static_cast<uint32_t>(i);
       const auto& parent=call.original_engine_shader_method;
-      if(parent && parent->original_shader_method_guest==0x8266a0c0u &&
-         !call.inline_vertices) {
-        auto layout=call.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(call) :
-                                                  ui::ResolveUsaBufferedFontLayout(call);
-        if(!layout || !layout->color || !call.observed_vs_matrices ||
+      const bool font_parent=parent && parent->original_shader_method_guest==0x8266a0c0u;
+      std::optional<ui::VerifiedFontVertexLayout> layout;
+      if(font_parent && !call.inline_vertices)
+        layout=call.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(call) :
+                                             ui::ResolveUsaBufferedFontLayout(call);
+      if(font_parent && !layout && !HasRuntimeFontGeometry(call))
+        throw std::invalid_argument("Live original font geometry unavailable");
+      if(layout) {
+        if(!layout->color || !call.observed_vs_matrices ||
            !call.observed_live_vertex_shader_header || !call.observed_live_pixel_shader_header ||
            !call.observed_shader_constants ||
            !call.observed_shader_constants->fixed_graphics_state)
@@ -4637,10 +4646,10 @@ struct AutomaticEorOwner {
             pipeline.original_view_space_verified=true;
             return;
           }
-          // Exact Font_Main pair and authentic inline declaration still
-          // establish screen-space geometry even if the engine method
-          // owner was not available. Keep the ordinary material proof.
-          if(HasRuntimeInlineFontGeometry(call) &&
+          // Exact Font_Main pair and authentic inline OR buffered geometry
+          // establish screen-space layout even if the specialized material
+          // route was unavailable. Keep the ordinary material proof.
+          if(HasRuntimeFontGeometry(call) &&
              ui::MatchesOriginalUsaFontMainProgram(pipeline.original_effect_hash,
                  pipeline.original_pass_index,digest,pipeline.original_pixel_shader_sha256)) {
             pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::OriginalAspectHud;

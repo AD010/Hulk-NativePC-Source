@@ -135,6 +135,22 @@ void CheckReplayVertexPayload() {
   draw.source_vb0=data;
   live.original_vertex_buffer_guest_objects[0]=data->guest_object;
   assert(HasRequiredReplayVertexPayload(draw)); // legacy slot-zero alias
+  // The exact Font_Main declaration and live stream may survive loss
+  // of the optional EFont owner. The generic producer checks its shader
+  // and atlas later; this gate is geometry-only.
+  draw.function=0x8288DF30u;draw.lr=0x8268BFE4u;
+  draw.gpr={1,6,0,4};live.original_guest_device=1;
+  assert(!HasRuntimeBufferedFontGeometry(draw));
+  draw.vertex_declaration->font_main_elements=true;
+  assert(HasRuntimeBufferedFontGeometry(draw));
+  assert(HasRuntimeFontGeometry(draw));
+  draw.gpr[2]=1;assert(!HasRuntimeBufferedFontGeometry(draw));
+  draw.gpr[2]=0;
+  draw.vertex_bindings[0]->stride=20;
+  assert(!HasRuntimeBufferedFontGeometry(draw));
+  draw.vertex_bindings[0]->stride=24;
+  live.original_guest_device=2;assert(!HasRuntimeBufferedFontGeometry(draw));
+  live.original_guest_device=1;
   draw.vertex_declaration->object+=4;
   assert(!HasRequiredReplayVertexPayload(draw));
 }

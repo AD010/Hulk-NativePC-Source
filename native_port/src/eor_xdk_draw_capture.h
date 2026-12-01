@@ -1163,6 +1163,32 @@ inline bool HasRequiredReplaySnapshot(const RawDraw& draw) noexcept {
      !HasRequiredReplayIndexPayload(draw))return false;
   return true;
 }
+// Buffered Font_Main also has an independently captured runtime path.
+// This checks the geometry only, NOT shader identity, atlas or PSO.
+// The generic producer must still decode every required vertex/index and
+// validate the live source shader pair, sampler and texture owner.
+inline bool HasRuntimeBufferedFontGeometry(const RawDraw& call) {
+  if(!call.observed_vs_matrices || !call.gpr[0] ||
+     call.observed_vs_matrices->original_guest_device!=call.gpr[0] ||
+     !call.vertex_declaration || !call.vertex_declaration->font_main_elements ||
+     call.vertex_declaration->streams!=1u ||
+     !call.vertex_bindings[0] || call.vertex_bindings[0]->stride<24u ||
+     call.vertex_bindings[0]->stride>192u || call.vertex_bindings[0]->stride%4u ||
+     !HasRequiredReplayVertexPayload(call))return false;
+  if(const auto indexed=DecodeOriginalIndexedXdkCall(call))
+    return indexed->primitive==4u && indexed->index_count>=3u &&
+        indexed->index_count%3u==0u && HasRequiredReplayIndexPayload(call);
+  if(const auto plain=DecodeOriginalVerticesXdkCall(call))
+    return plain->vertex_count>=3u && plain->vertex_count<=65535u &&
+        ((plain->primitive==4u && plain->vertex_count%3u==0u) ||
+         plain->primitive==6u) &&
+        (uint64_t(plain->start_vertex)+plain->vertex_count)*
+            call.vertex_bindings[0]->stride<=call.vertex_bindings[0]->length;
+  return false;
+}
+inline bool HasRuntimeFontGeometry(const RawDraw& call) {
+  return HasRuntimeInlineFontGeometry(call) || HasRuntimeBufferedFontGeometry(call);
+}
 // Original USA frontend DrawVertices prim=6 (D3DPT_TRIANGLEFAN) emits two
 // triangles for a four-vertex quad; Vulkan's native DrawIndexed uses lists.
 // Topology conversion is independent of archive/game resource ownership.
