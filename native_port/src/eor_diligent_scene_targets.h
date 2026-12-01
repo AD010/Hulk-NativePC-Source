@@ -122,6 +122,32 @@ struct OriginalNativeTargetGraph {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
 };
+inline std::optional<uint32_t> OriginalDrawColorAttachmentCount(
+    const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
+  if(mask&~0xffffu)return {};
+  if(!live.original_color_attachments)return 1u;
+  const auto& colors=*live.original_color_attachments;
+  if(colors[0].guest_object!=live.original_rt0_guest_object ||
+     colors[0].extent!=live.original_color_extent)return {};
+  for(uint32_t slot=1;slot<4;++slot)
+    if(colors[slot].guest_object && (mask&(15u<<(4u*slot))))
+      return xdk::VerifiedContiguousColorAttachmentCount(live);
+  return 1u;
+}
+inline bool MatchOriginalUpperColorSelections(const xdk::OriginalVsMatrices& live,
+    std::array<std::optional<uint32_t>,3>& selected,uint32_t& bound) noexcept {
+  if(!live.original_color_attachments)return true;
+  auto next=selected;
+  uint32_t next_bound=0;
+  for(uint32_t slot=1;slot<4;++slot) {
+    const auto id=(*live.original_color_attachments)[slot].guest_object;
+    if(next[slot-1] && *next[slot-1]!=id)return false;
+    next[slot-1]=id;
+    if(id)next_bound|=1u<<slot;
+  }
+  selected=next;bound=next_bound;
+  return true;
+}
 struct OriginalNativeMrtAttachments {
   std::array<uint32_t,4> owners{};
   std::array<NativeColorFormat,4> formats{};
@@ -395,6 +421,23 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        !register_color(state.original_rt0_guest_object,format->format.color))
       return fail("original color device/format/sample ownership changed");
     colors.insert(state.original_rt0_guest_object);
+    if(draw) {
+      const auto count=OriginalDrawColorAttachmentCount(state,*mask);
+      if(!count)return fail("unverified original MRT binding");
+      for(uint32_t slot=1;slot<*count;++slot) {
+        const auto& a=(*state.original_color_attachments)[slot];
+        const auto color=xdk::ReadOriginalColorSlotState(fixed,slot);
+        if(!color || !a.extent)return fail("missing MRT format or extent");
+        const auto native_format=color->format==0u ? NativeColorFormat::Rgba8 :
+            color->format==7u ? NativeColorFormat::Rgba16Float : NativeColorFormat::Unknown;
+        if(native_format==NativeColorFormat::Unknown ||
+           !register_extent(a.guest_object,*a.extent) ||
+           !register_samples(a.guest_object,format->samples) ||
+           !register_color(a.guest_object,native_format))
+          return fail("MRT image ownership or format changed");
+        colors.insert(a.guest_object);
+      }
+    }
     if(state.original_depth_guest_object) {
       // A color-only operation does not access the selected depth image.
       // The guest pointer is enough to preserve binding chronology. Its
@@ -511,6 +554,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   }
   bool final_resolved=false;
   uint32_t bound_upper_slots=0;
+  std::array<std::optional<uint32_t>,3> upper_owners{};
   for(const auto& cmd:source.commands) {
     if(cmd.gpr[0]!=screen.guest_device)return {};
     // ValidOriginalTargetClear below accepts only RT0/depth/stencil;
@@ -528,8 +572,20 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto color_mask=fixed.ReadOriginalXenosRegister(0x2104u);
       const auto color_control=fixed.ReadOriginalXenosRegister(0x2202u);
       if(!control || !color_mask || !color_control)return reject("Draw fixed registers");
-      if(!OriginalUpperColorWritesDisabled(bound_upper_slots,*color_mask))
-        return reject("additional color target write requires native MRT");
+      if(!MatchOriginalUpperColorSelections(gpu,upper_owners,bound_upper_slots))
+        return reject("Draw upper color target chronology");
+      if(!OriginalUpperColorWritesDisabled(bound_upper_slots,*color_mask)) {
+        const auto count=OriginalDrawColorAttachmentCount(gpu,*color_mask);
+        if(!count || *count<2u)return reject("missing actual MRT Draw attachments");
+        for(uint32_t slot=1;slot<*count;++slot) {
+          const auto id=(*gpu.original_color_attachments)[slot].guest_object;
+          if(!colors.contains(id) || !graph.extents.contains(id) ||
+             graph.extents.at(id)!=graph.extents.at(active_color) ||
+             graph.sample_counts.at(id)!=graph.sample_counts.at(active_color) ||
+             ((*color_mask&(15u<<(4u*slot))) && !initialized_color.contains(id)))
+            return reject("MRT attachment mismatch or missing initialization");
+        }
+      }
       if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
           graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
           graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return reject("Draw depth attachment mismatch");
@@ -572,6 +628,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         if(cmd.gpr[1]!=0) {
           if(!RecordUnusedUpperColorSelection(graph,bound_upper_slots,cmd.gpr[1],cmd.gpr[2]))
             return reject("invalid additional color selection or logical binding limit");
+          upper_owners[cmd.gpr[1]-1u]=cmd.gpr[2];
           break;
         }
         // A temporary RT0 detach can precede a real rebind. Clear, Draw
@@ -586,6 +643,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         if(final_resolved || !cmd.captured_clear || !active_color ||
            !colors.contains(active_color) || !graph.extents.contains(active_color))
           return reject("Clear requires actual color target");
+        if(cmd.captured_clear_targets &&
+           !MatchOriginalUpperColorSelections(*cmd.captured_clear_targets,upper_owners,bound_upper_slots))
+          return reject("Clear upper color target chronology");
         if(cmd.captured_clear_targets &&
            (cmd.captured_clear_targets->original_rt0_guest_object!=active_color ||
             !active_depth ||

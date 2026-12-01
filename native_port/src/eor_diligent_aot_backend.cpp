@@ -40,7 +40,7 @@ using MaterialKey=std::tuple<uint32_t,uint32_t,uint32_t,uint32_t,bool,bool,uint3
 // Keep all source register reads and validate the unmodified snapshot via
 // DeriveOriginalXdkGraphicsPipelineState/MatchesOriginalXdkGraphicsState
 // before using a key. Only discard state that cannot affect this Vulkan PSO.
-using PipelineVariantKey=std::pair<MaterialKey,std::array<uint32_t,11>>;
+using PipelineVariantKey=std::pair<MaterialKey,std::array<uint32_t,18>>;
 constexpr uint32_t EffectiveVariantDepth(uint32_t depth) noexcept {
   // XDK RB_DEPTHCONTROL: depth enable/write/compare, stencil enable,
   // front ops, and back ops only when two-sided stencil is enabled.
@@ -64,7 +64,8 @@ static_assert(EffectiveVariantStencilMask(1u,0x12abcd34u,true)==0u);
 static_assert(EffectiveVariantStencilMask(0x81u,0x12abcd34u,true)==0x00abcd00u);
 static_assert(EffectiveVariantStencilMask(0u,0xffffffffu,false)==0u);
 std::optional<PipelineVariantKey> OriginalPipelineVariantKey(
-    const MaterialKey& material,const xdk::OriginalXdkFixedGraphicsState& source) {
+    const MaterialKey& material,const xdk::OriginalXdkFixedGraphicsState& source,uint32_t count) {
+  if(!count || count>4u)return std::nullopt;
   constexpr std::array<uint32_t,11> registers{
       0x2000u,0x2001u,0x2002u,0x2104u,0x210cu,0x210du,0x2200u,0x2201u,0x2202u,0x2204u,0x2205u};
   PipelineVariantKey key{};
@@ -75,9 +76,17 @@ std::optional<PipelineVariantKey> OriginalPipelineVariantKey(
     key.second[i]=*value;
   }
   if(key.second[3]&~0xffffu)return std::nullopt;
-  // The native PSO is RT0-only and its original fragment outputs are
-  // independently validated. Do not compile variants for unused slots.
-  key.second[3]&=15u;
+  key.second[3]&=(1u<<(4u*count))-1u;
+  constexpr std::array<uint32_t,3> color_regs{0x2003u,0x2004u,0x2005u};
+  constexpr std::array<uint32_t,3> blend_regs{0x2209u,0x220au,0x220bu};
+  for(uint32_t slot=1;slot<count;++slot) {
+    const auto color=source.ReadOriginalXenosRegister(color_regs[slot-1]);
+    const auto blend=source.ReadOriginalXenosRegister(blend_regs[slot-1]);
+    if(!color || !blend)return std::nullopt;
+    key.second[11u+2u*(slot-1u)]=*color;
+    key.second[12u+2u*(slot-1u)]=*blend;
+  }
+  key.second[17]=count;
   const auto raw_depth=key.second[6]; // RB_DEPTHCONTROL (0x2200)
   key.second[4]=EffectiveVariantStencilMask(raw_depth,key.second[4],true);
   key.second[5]=EffectiveVariantStencilMask(raw_depth,key.second[5],false);
@@ -598,11 +607,29 @@ static void ValidateSourceOriginalMaterialPass(
     const auto& gpu=pass.exact_render_state;
     // The owned host scene has exactly one color RT and one depth RT.
     // Never bind a PSO expecting mismatched sample counts or formats.
-    if(gpu.NumRenderTargets!=1 || gpu.RTVFormats[0]!=color ||
+    if(!gpu.NumRenderTargets || gpu.NumRenderTargets>4u || gpu.RTVFormats[0]!=color ||
        gpu.DSVFormat!=(pass.original_depth_unbound ? Diligent::TEX_FORMAT_UNKNOWN : depth) ||
        (!pass.original_depth_unbound && formats.depth==NativeDepthFormat::None) ||
        gpu.SmplDesc.Count!=samples)
       throw std::invalid_argument("Native Vulkan PSO format/sample contract disagrees with scene");
+    if(gpu.NumRenderTargets>1u) {
+      const auto& graph=formats.original_graph;
+      const auto& ids=pass.original_mrt_color_owners;
+      if(!graph.active() || ids[0]!=target)
+        throw std::invalid_argument("MRT material lacks original attachment owners");
+      for(uint32_t slot=0;slot<gpu.NumRenderTargets;++slot) {
+        const auto id=ids[slot];
+        const auto extent=graph.extents.find(id);
+        const auto fmt=graph.ColorFormat(id,NativeColorFormat::Unknown);
+        const auto native_format=fmt==NativeColorFormat::Rgba8 ? Diligent::TEX_FORMAT_RGBA8_UNORM :
+            fmt==NativeColorFormat::Rgba16Float ? Diligent::TEX_FORMAT_RGBA16_FLOAT : Diligent::TEX_FORMAT_UNKNOWN;
+        if(!graph.HasColor(id) || extent==graph.extents.end() ||
+           extent->second!=graph.extents.at(target) || graph.Samples(id,0)!=samples ||
+           native_format==Diligent::TEX_FORMAT_UNKNOWN || gpu.RTVFormats[slot]!=native_format ||
+           std::find(ids.begin(),ids.begin()+slot,id)!=ids.begin()+slot)
+          throw std::invalid_argument("MRT material attachment ownership mismatch");
+      }
+    }
     if(pass.original_dynamic_font_vertex_layout_verified) {
       const auto& layout=pass.exact_host_input_layout;
       std::vector<uint64_t> symbolic(layout.size(),1u);
@@ -1350,7 +1377,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
   auto* font_pipeline=pipeline->second.pipeline.RawPtr();
   if(!MatchesOriginalXdkGraphicsState(pass,*fixed)) {
     const auto derived=DeriveOriginalXdkGraphicsPipelineState(*fixed,pass.exact_render_state);
-    const auto variant=OriginalPipelineVariantKey(material,*fixed);
+    const auto variant=OriginalPipelineVariantKey(material,*fixed,pass.exact_render_state.NumRenderTargets);
     if(!derived || !variant ||
        derived->SmplDesc.Count!=s.format.original_graph.Samples(live.original_rt0_guest_object,s.frame.samples))
       throw std::invalid_argument("Original EFont PSO variant changes target contract");
@@ -1716,15 +1743,30 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
              d.guest_vs_matrices->original_guest_device)
         return false;
       const auto& live_state=*registers.fixed_graphics_state;
-      // Check the immutable original program against THIS draw's write
-      // mask before reusing or building a native pipeline. The canonical
-      // RT0 PSO key alone cannot establish inactive higher source slots.
+      // The material owns the original shader and textures; the current
+      // Draw independently owns the actual attachment set and PSO state.
+      const auto mask=live_state.ReadOriginalXenosRegister(0x2104u);
+      const auto count=mask ? OriginalDrawColorAttachmentCount(*d.guest_vs_matrices,*mask) : std::nullopt;
+      if(!count)return false;
+      auto attachments=pass.exact_render_state;
+      attachments.NumRenderTargets=static_cast<Diligent::Uint8>(*count);
+      std::array<uint32_t,4> mrt_owners{};
+      if(*count>1u) {
+        const auto mrt=PlanOriginalNativeMrtAttachments(s.format.original_graph,*d.guest_vs_matrices,*count);
+        if(!mrt)return false;
+        mrt_owners=mrt->owners;
+        for(uint32_t slot=0;slot<*count;++slot)
+          attachments.RTVFormats[slot]=mrt->formats[slot]==NativeColorFormat::Rgba8 ?
+              Diligent::TEX_FORMAT_RGBA8_UNORM : Diligent::TEX_FORMAT_RGBA16_FLOAT;
+      }
+      for(uint32_t slot=*count;slot<Diligent::DILIGENT_MAX_RENDER_TARGETS;++slot)
+        attachments.RTVFormats[slot]=Diligent::TEX_FORMAT_UNKNOWN;
+      bool same_attachments=attachments.NumRenderTargets==pass.exact_render_state.NumRenderTargets;
+      for(uint32_t slot=0;slot<*count;++slot)
+        same_attachments=same_attachments && attachments.RTVFormats[slot]==pass.exact_render_state.RTVFormats[slot];
       if(!d.original_vertex_only) {
-        const auto mask=live_state.ReadOriginalXenosRegister(0x2104u);
         const auto* program=s.bank.Find(item.pixel_source_sha256,aot::Stage::Pixel);
-        if(!mask || !program || !aot::SupportsOriginalColorWriteMask(
-            *mask,*program,pass.exact_render_state.NumRenderTargets))
-          return false;
+        if(!program || !aot::SupportsOriginalColorWriteMask(*mask,*program,*count))return false;
       }
       // A missing dynamic stencil reference used to abort a live Draw after
       // Clear and PSO binding. Admit the reference with the immutable frame
@@ -1735,21 +1777,22 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         if(!reference)return false;
         packed.stencil_reference=*reference&255u;
       }
-      if(!MatchesOriginalXdkGraphicsState(pass,live_state)) {
+      if(!same_attachments || !MatchesOriginalXdkGraphicsState(pass,live_state)) {
         // A streamed material owns the shader pair, vertex layout and
         // images, but fixed-function state belongs to the actual Draw.
         // Derive an additional PSO only from that immutable XDK snapshot.
         // EFont stages its own SRB against the same exact variant key.
         if(!pass.original_render_state_verified || pass.original_vertex_only)return false;
         const auto derived=DeriveOriginalXdkGraphicsPipelineState(
-            live_state,pass.exact_render_state);
-        const auto variant=OriginalPipelineVariantKey(key,live_state);
+            live_state,attachments);
+        const auto variant=OriginalPipelineVariantKey(key,live_state,*count);
         // Render-pass attachments and sample count are owned by the
         // established scene; a PSO variant must not change that contract.
         if(!derived || !variant ||
            derived->SmplDesc.Count!=s.format.original_graph.Samples(target,s.frame.samples))return false;
         auto verified_variant=pass;
         verified_variant.exact_render_state=*derived;
+        verified_variant.original_mrt_color_owners=mrt_owners;
         if(!MatchesOriginalXdkGraphicsState(verified_variant,live_state))
           return false;
         packed.variant=*variant;

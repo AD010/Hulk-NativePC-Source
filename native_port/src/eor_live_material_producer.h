@@ -245,6 +245,18 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   state.RTVFormats[0]=color==NativeColorFormat::Rgba8 ?
       TEX_FORMAT_RGBA8_UNORM : color==NativeColorFormat::Rgba16Float ?
       TEX_FORMAT_RGBA16_FLOAT : TEX_FORMAT_UNKNOWN;
+  const auto mask=call.observed_shader_constants->fixed_graphics_state->ReadOriginalXenosRegister(0x2104u);
+  const auto count=mask ? OriginalDrawColorAttachmentCount(*call.observed_vs_matrices,*mask) : std::nullopt;
+  if(!count)throw std::invalid_argument("Original scalar MRT selection unavailable");
+  if(*count>1u) {
+    const auto mrt=PlanOriginalNativeMrtAttachments(format.original_graph,*call.observed_vs_matrices,*count);
+    if(!mrt)throw std::invalid_argument("Original scalar MRT attachment ownership unavailable");
+    state.NumRenderTargets=static_cast<Uint8>(mrt->count);
+    pass.original_mrt_color_owners=mrt->owners;
+    for(uint32_t slot=0;slot<mrt->count;++slot)
+      state.RTVFormats[slot]=mrt->formats[slot]==NativeColorFormat::Rgba8 ?
+          TEX_FORMAT_RGBA8_UNORM : TEX_FORMAT_RGBA16_FLOAT;
+  }
   state.DSVFormat=pass.original_depth_unbound ? TEX_FORMAT_UNKNOWN :
       format.depth==NativeDepthFormat::D24S8 ? TEX_FORMAT_D24_UNORM_S8_UINT : TEX_FORMAT_UNKNOWN;
   if(!pass.original_depth_unbound && state.DSVFormat==TEX_FORMAT_UNKNOWN)

@@ -171,6 +171,31 @@ int main() {
     writing.commands.insert(writing.commands.begin()+7,disabled);
     assert(!gpu::PlanOriginalNativeTargets(writing,1280,720));
   }
+  // Actual original MRT: RT1 was independently initialized as RT0
+  // before its real upper-slot bind. The live Draw proves all identities.
+  auto physical_mrt=frame;
+  const RawCommand init_upper{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,0x100}};
+  const RawCommand bind_upper{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,1,0x100}};
+  physical_mrt.commands.insert(physical_mrt.commands.begin()+3,
+      {init_upper,Clear(0x100,1280,720)});
+  physical_mrt.commands.insert(physical_mrt.commands.begin()+7,bind_upper);
+  auto& live=*physical_mrt.calls[0].observed_vs_matrices;
+  live.original_color_attachments.emplace();
+  (*live.original_color_attachments)[0]={4u,live.original_color_extent};
+  (*live.original_color_attachments)[1]={0x100u,live.original_color_extent};
+  auto physical_regs=std::make_shared<OriginalShaderRegisters>(*physical_mrt.calls[0].observed_shader_constants);
+  physical_regs->fixed_graphics_state->original_register_values[16+4]=0xffu;
+  physical_mrt.calls[0].observed_shader_constants=physical_regs;
+  const auto physical_targets=gpu::PlanOriginalNativeTargets(physical_mrt,1280,720);
+  assert(physical_targets);
+  const auto actual_mrt=gpu::PlanOriginalNativeMrtAttachments(physical_targets->format.original_graph,live,2);
+  assert(actual_mrt && actual_mrt->owners[1]==0x100u);
+  auto mismatched_mrt=physical_mrt;
+  (*mismatched_mrt.calls[0].observed_vs_matrices->original_color_attachments)[1].guest_object=0x200u;
+  assert(!gpu::PlanOriginalNativeTargets(mismatched_mrt,1280,720));
+  auto uninitialized_mrt=physical_mrt;
+  uninitialized_mrt.commands.erase(uninitialized_mrt.commands.begin()+3,uninitialized_mrt.commands.begin()+5);
+  assert(!gpu::PlanOriginalNativeTargets(uninitialized_mrt,1280,720));
   assert(!gpu::OriginalUpperColorWritesDisabled(1u,0u));
   assert(!gpu::OriginalUpperColorWritesDisabled(2u,0x10000u));
   auto upper_clear=frame;
