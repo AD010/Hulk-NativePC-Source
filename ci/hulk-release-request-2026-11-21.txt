@@ -1,3 +1,0 @@
-Owner-requested NativePC-only integration Release for current attachment and stencil fixes.
-Source baseline 29e4216fc494a5401e5ef2d8f88a876cc9bab32c
-Mandatory cloud Vulkan verification; retain separately named compiled test candidate.
