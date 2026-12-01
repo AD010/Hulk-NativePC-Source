@@ -36,6 +36,97 @@ function Invoke-CloudPixelTest {
   }
   return $result
 }
+# A bounded child process is used for capture/replay only, never the
+# uninstrumented acceptance run. Preserve partial traces from a hang.
+function Invoke-CloudTraceProcess {
+  param([string]$Exe,[string]$Working,[string]$LogDir,[string]$Name,
+        [string[]]$Arguments=@(),[int]$Seconds=90,[string]$CaptureDir='')
+  $result=[ordered]@{state='not_started';exit_code=$null;trace_bytes=0}
+  $proc=$null
+  try {
+    $params=@{FilePath=$Exe;WorkingDirectory=$Working;RedirectStandardOutput=(Join-Path $LogDir "$Name.stdout.txt");RedirectStandardError=(Join-Path $LogDir "$Name.stderr.txt");PassThru=$true}
+    if($Arguments.Count){$params.ArgumentList=$Arguments}
+    $proc=Start-Process @params
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    while(-not $proc.WaitForExit(500)) {
+      if($CaptureDir) {
+        $bytes=(@(Get-ChildItem -LiteralPath $CaptureDir -Filter '*.gfxr' -File) | Measure-Object Length -Sum).Sum
+        if($bytes -gt 256MB){$result.state='trace_budget_reached';break}
+      }
+      if($timer.Elapsed.TotalSeconds -ge $Seconds){$result.state='timeout';break}
+    }
+    if($proc.HasExited){
+      $proc.WaitForExit();$result.exit_code=$proc.ExitCode
+      if($result.state -eq 'not_started'){$result.state=if($proc.ExitCode -eq 0){'exited_ok'}else{'exited_error'}}
+    }
+  }catch{$result.state='execution_error';$result['error']=$_.Exception.Message}
+  finally{
+    if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue;[void]$proc.WaitForExit(10000)}
+    if($CaptureDir){
+      $result.trace_bytes=[long]((@(Get-ChildItem -LiteralPath $CaptureDir -Filter '*.gfxr' -File) | Measure-Object Length -Sum).Sum)
+      # The sampling interval is not a hard disk quota. Do not upload an
+      # oversized incomplete trace even when a single write crosses the cap.
+      if($result.trace_bytes -gt 256MB){
+        Get-ChildItem -LiteralPath $CaptureDir -Filter '*.gfxr' -File | Remove-Item -Force
+        $result.state='trace_budget_exceeded_discarded'
+      }
+    }
+  }
+  return $result
+}
+function Find-CloudGfxRecon {
+  param([string]$Root)
+  if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return}
+  $manifests=@(Get-ChildItem -LiteralPath $Root -Filter '*gfxreconstruct*.json' -File -Recurse -ErrorAction SilentlyContinue)
+  foreach($manifest in $manifests){
+    try {
+      $layer=(Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json).layer
+      if($layer.name -ne 'VK_LAYER_LUNARG_gfxreconstruct'){continue}
+      $dll=if([IO.Path]::IsPathRooted($layer.library_path)){$layer.library_path}else{Join-Path $manifest.DirectoryName $layer.library_path}
+      if(-not (Test-Path -LiteralPath $dll -PathType Leaf)){continue}
+      $replay=@(Get-ChildItem -LiteralPath $Root -Filter 'gfxrecon-replay.exe' -File -Recurse)
+      $info=@(Get-ChildItem -LiteralPath $Root -Filter 'gfxrecon-info.exe' -File -Recurse)
+      if($replay.Count -eq 1 -and $info.Count -eq 1){
+        return @{layer_dir=$manifest.DirectoryName;replay=$replay[0].FullName;info=$info[0].FullName}
+      }
+    }catch{continue}
+  }
+}
+function Invoke-CloudGfxCapture {
+  param($Tools,[string]$Exe,[string]$Working,[string]$TraceDir,[int]$Seconds)
+  New-Item -ItemType Directory -Force -Path $TraceDir | Out-Null
+  # No environment contents are serialized. Only this child inherits the
+  # capture layer; the genuine acceptance run keeps its original settings.
+  $settings=@{
+    VK_LAYER_PATH=$Tools.layer_dir;VK_INSTANCE_LAYERS='VK_LAYER_LUNARG_gfxreconstruct'
+    GFXRECON_CAPTURE_FILE=(Join-Path $TraceDir 'capture.gfxr')
+    GFXRECON_CAPTURE_FILE_TIMESTAMP='false';GFXRECON_CAPTURE_FILE_FLUSH='true'
+    GFXRECON_CAPTURE_FRAMES='';GFXRECON_CAPTURE_TRIGGER=''
+    GFXRECON_CAPTURE_ENVIRONMENT='';GFXRECON_CAPTURE_USE_ASSET_FILE='false'
+    HULK_QA_CAPTURE_DIR=''
+  }
+  $saved=@{}
+  try {
+    foreach($key in $settings.Keys){
+      $saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
+      [Environment]::SetEnvironmentVariable($key,[string]$settings[$key],'Process')
+    }
+    $capture=Invoke-CloudTraceProcess -Exe $Exe -Working $Working -LogDir $TraceDir -Name 'capture' -Seconds $Seconds -CaptureDir $TraceDir
+  }finally{
+    foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}
+  }
+  $file=@(Get-ChildItem -LiteralPath $TraceDir -Filter '*.gfxr' -File | Where-Object Length -gt 0)
+  if($file.Count -ne 1){return @{capture=$capture;state='no_unique_trace'}}
+  $args=@(('"{0}"' -f $file[0].FullName))
+  $info=Invoke-CloudTraceProcess -Exe $Tools.info -Working $TraceDir -LogDir $TraceDir -Name 'info' -Arguments $args -Seconds 45
+  # A valid replay is evidence for captured Vulkan calls only, not the
+  # original engine's missing draws. Never replay a force-killed trace.
+  $replay=@{state='not_run'}
+  if($capture.state -eq 'exited_ok' -and $info.state -eq 'exited_ok'){
+    $replay=Invoke-CloudTraceProcess -Exe $Tools.replay -Working $TraceDir -LogDir $TraceDir -Name 'replay' -Arguments $args -Seconds 120
+  }
+  return @{capture=$capture;info=$info;replay=$replay;state='trace_recorded'}
+}
 try {
   # Official Google test distribution, exact version; do not execute Chrome.
   $version = '131.0.6778.85'
@@ -116,6 +207,33 @@ try {
   foreach($key in $status.offscreen.Keys){
     Write-Host ("[HULK/CLOUD-PIXELS] {0}: {1}; validation_errors={2}" -f $key,$status.offscreen[$key].state,$status.offscreen[$key].validation_errors)
   }
+  # Prefer the runner's existing SDK. Fall back to an exact official
+  # LunarG desktop release, not an unreviewed third-party installer.
+  $gfxTools=$null
+  $status['gfxreconstruct']=[ordered]@{state='unavailable'}
+  try {
+    if($env:VULKAN_SDK){$gfxTools=Find-CloudGfxRecon -Root (Join-Path $env:VULKAN_SDK 'Bin')}
+    if(-not $gfxTools){
+      $gfxRoot=Join-Path $Scratch 'gfxreconstruct'
+      $gfxZip=Join-Path $Scratch 'gfxreconstruct-v1.0.4-windows-msvc.zip'
+      Invoke-WebRequest -Uri 'https://github.com/LunarG/gfxreconstruct/releases/download/v1.0.4/gfxreconstruct-v1.0.4-windows-msvc.zip' -OutFile $gfxZip -TimeoutSec 120
+      if((Get-Item -LiteralPath $gfxZip).Length -ne 12158497){throw 'Unexpected official GFXReconstruct archive size'}
+      # This older official release does not publish a SHA-256. Record the
+      # exact downloaded digest for reproducibility, not a verification claim.
+      $status.gfxreconstruct['download_sha256']=(Get-FileHash -LiteralPath $gfxZip -Algorithm SHA256).Hash
+      Expand-Archive -LiteralPath $gfxZip -DestinationPath $gfxRoot -Force
+      $gfxTools=Find-CloudGfxRecon -Root $gfxRoot
+    }
+    if($gfxTools){
+      $status.gfxreconstruct.state='available'
+      $status.gfxreconstruct['probe']=Invoke-CloudGfxCapture -Tools $gfxTools -Exe (Join-Path $probe 'hulk_cloud_vulkan_probe.exe') -Working $probe -TraceDir (Join-Path $report 'gfxrecon-probe') -Seconds 60
+    }
+    $vulkanInfo=if($env:VULKAN_SDK){Join-Path $env:VULKAN_SDK 'Bin/vulkaninfo.exe'}else{''}
+    if($vulkanInfo -and (Test-Path -LiteralPath $vulkanInfo -PathType Leaf)){
+      $status['vulkaninfo']=Invoke-CloudTraceProcess -Exe $vulkanInfo -Working $probe -LogDir $report -Name 'vulkaninfo' -Arguments @('--summary') -Seconds 30
+    }
+  }catch{$status.gfxreconstruct['error']=$_.Exception.Message}
+  Write-Host ("[HULK/GFXRECON] tool={0}; probe={1}" -f $status.gfxreconstruct.state,$status.gfxreconstruct.probe.state)
   $dataZip = Join-Path $Scratch 'Hulk-USA-GameData.zip'
   $data=Join-Path $Scratch 'data'
   if (Test-Path -LiteralPath $data -PathType Container) {
@@ -346,6 +464,22 @@ public static class HulkCloudWindow {
     }
   }
   $status.game='cases_finished_pending_review'
+  # On an actual failed source-frame test, capture one independent
+  # short reproduction at the original aspect ratio. Do not replace
+  # existing per-case evidence or mix instrumented frames with QA.
+  if($gfxTools -and @($status.cases.Values | Where-Object {$_.visible_eor_frames -lt 1}).Count -gt 0){
+    try {
+      & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root 1280 720
+      if($LASTEXITCODE -ne 0){throw 'Trace reproduction config rejected'}
+      $traceDir=Join-Path $report 'gfxrecon-game-failure'
+      New-Item -ItemType Directory -Force -Path $traceDir | Out-Null
+      # Original case logs have already been archived. Keep this separate.
+      Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse | Remove-Item -Force
+      $status.gfxreconstruct['game_failure']=Invoke-CloudGfxCapture -Tools $gfxTools -Exe (Join-Path $stage 'incredible_hulk.exe') -Working $stage -TraceDir $traceDir -Seconds 90
+      Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse | Select-Object -First 8 | Copy-Item -Destination $traceDir -Force
+      Write-Host ("[HULK/GFXRECON] failure_trace={0}" -f $status.gfxreconstruct.game_failure.state)
+    }catch{$status.gfxreconstruct['game_failure']=[ordered]@{state='execution_error';error=$_.Exception.Message}}
+  }
 } catch {
   $status['error']=$_.Exception.Message
   Write-Host '[HULK/CLOUD-QA] Test incomplete; see private report.'
