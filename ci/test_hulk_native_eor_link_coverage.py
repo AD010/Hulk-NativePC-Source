@@ -1001,7 +1001,19 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("$ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')",build)
         self.assertIn("$_.Name -cnotin $ExpectedFiles",build)
         self.assertNotIn("Get-ChildItem -LiteralPath $BuildDir -Filter '*.dll'",build)
-        self.assertNotIn("'ci/patch_sdk_hulk_thread_probe.py'), $Sdk",build)
+        # The production host affinity policy shares a source tool with the
+        # retired guest observer. Permit precisely the policy-only invocation;
+        # a bare call or an additional invocation must still fail this gate.
+        thread_patch_calls = [
+            line.strip() for line in build.splitlines()
+            if "patch_sdk_hulk_thread_probe.py" in line
+            and "test_patch_sdk_hulk_thread_probe.py" not in line
+            and not line.lstrip().startswith("#")
+        ]
+        self.assertEqual(thread_patch_calls, [
+            "Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) "
+            "'ci/patch_sdk_hulk_thread_probe.py'), $Sdk, '--affinity-policy') $Source"
+        ])
         self.assertNotIn("'ci/patch_sdk_hulk_world_stream_trace.py'), $Sdk",build)
         self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR",cmake)
         self.assertIn("prepare_diligent_vulkan.py",cmake)

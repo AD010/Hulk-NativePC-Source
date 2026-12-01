@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 import unittest
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from patch_sdk_hulk_thread_probe import (patch_text, INCLUDE, NAMESPACE, CREATE, AFFINITY,
                                         patch_host_affinity, HOST_AFFINITY, HOST_AFFINITY_NEW)
 
@@ -26,6 +30,22 @@ class TestCpuThreadProbe(unittest.TestCase):
         for invalid in ('wrong', HOST_AFFINITY, source + source):
             with self.assertRaises(ValueError):
                 patch_host_affinity(invalid)
+    def test_policy_cli_never_installs_guest_observer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            source = sdk / "src/system/xthread.cpp"
+            source.parent.mkdir(parents=True)
+            source.write_text('#include <atomic>\n' + HOST_AFFINITY, encoding="utf-8")
+            # The observer's source is deliberately absent. This succeeds
+            # only when the production CLI takes the policy-only branch.
+            command = [sys.executable, str(Path(__file__).with_name("patch_sdk_hulk_thread_probe.py")),
+                       str(sdk), "--affinity-policy"]
+            for _ in range(2):
+                subprocess.run(command, check=True, capture_output=True, text=True)
+                self.assertEqual(source.read_text(encoding="utf-8"),
+                                 '#include <atomic>\n' + HOST_AFFINITY_NEW)
+            self.assertFalse((sdk / "src/kernel/xboxkrnl/xboxkrnl_threading.cpp").exists())
+
     def test_wrong_sdk_fails_closed(self):
         for text in ('wrong version', INCLUDE + NAMESPACE + CREATE,
                      INCLUDE + NAMESPACE + CREATE + AFFINITY + 'HULK/CPU-THREAD-PROBE'):
