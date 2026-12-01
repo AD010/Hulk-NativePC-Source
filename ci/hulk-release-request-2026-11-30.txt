@@ -1,2 +1,2 @@
-Owner requested both NativePC Vulkan and PC2008 ASI Windows Release candidates after #234/#235 fixes.
-Base: 71c1bfa31cf43ae8cf0ca4a06063866639c12cf6
+Owner-requested private run 236 diagnostics extraction only; no rebuild.
+Base: a5d80636064d2ae045dd566ab951f28d2e922987
