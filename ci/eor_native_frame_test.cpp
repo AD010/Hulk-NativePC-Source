@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_frame.h"
+#include "../native_port/src/eor_clip_coverage.h"
 #include "../native_port/src/eor_diligent_scene_targets.h"
 #include "../native_port/src/native_camera_projection.h"
 #include "../native_port/src/native_resolution.h"
@@ -37,6 +38,36 @@ template<class F> void MustThrow(F f) {
   assert(found);
 }
 int main() {
+  // Clip-space postprocess triangles can cover the physical target
+  // without four in-bounds corners. Accept only proven full coverage.
+  {
+    using hulk::eor::native::CoversOriginalFullscreenTriangle;
+    for(float sx : {-1.f,1.f}) for(float sy : {-1.f,1.f}) {
+      for(float wx : {0.5f,1.f,2.f,16.f}) for(float wy : {0.5f,1.f,2.f,16.f}) {
+        std::array<std::array<float,4>,3> points{{
+            {sx,sy,0.5f,1.f},
+            {-sx*3.f*wx,sy*wx,0.5f*wx,wx},
+            {sx*wy,-sy*3.f*wy,0.5f*wy,wy}}};
+        std::array<uint32_t,3> indices{0,1,2};
+        do {
+          assert(CoversOriginalFullscreenTriangle(points,indices));
+        } while(std::next_permutation(indices.begin(),indices.end()));
+        auto invalid=points;
+        invalid[1][0]=-sx*2.99f*wx;
+        assert(!CoversOriginalFullscreenTriangle(invalid,indices));
+        invalid=points;invalid[1][1]=0.f;
+        assert(!CoversOriginalFullscreenTriangle(invalid,indices));
+        invalid=points;invalid[1][2]=2.f*wx;
+        assert(!CoversOriginalFullscreenTriangle(invalid,indices));
+        invalid=points;invalid[2][3]=0.f;
+        assert(!CoversOriginalFullscreenTriangle(invalid,indices));
+        invalid=points;invalid[2][0]=std::numeric_limits<float>::quiet_NaN();
+        assert(!CoversOriginalFullscreenTriangle(invalid,indices));
+        assert(!CoversOriginalFullscreenTriangle(points,std::array<uint32_t,3>{0,1,3}));
+        assert(!CoversOriginalFullscreenTriangle(points,std::array<uint32_t,3>{0,1,1}));
+      }
+    }
+  }
   {
     using hulk::display::MapPresentedNativeMenuPoint;
     constexpr uint64_t presented=(uint64_t{2560}<<48u)|(uint64_t{1600}<<32u)|
