@@ -7,6 +7,7 @@
 #include <utility>
 #include <algorithm>
 #include <optional>
+#include <array>
 
 namespace hulk::eor::audio {
 // Immutable source PCM only: never cache event gain, DSP, pitch, pause,
@@ -54,22 +55,48 @@ class NativeWaveCache {
   uint64_t serial_=0;
 };
 
-// Keep the most recent completed asynchronous decode until the matching
-// cue consumes it. Unlike the LRU this also retains a failed (null) or
-// oversized decode. A different cache hit must not erase the handoff.
+// A completion for a different cue must not immediately evict a long
+// uncached waveform or a completed failure. Keep a bounded FIFO of
+// distinct completions; the game can abandon cues, so old entries must
+// still be evictable. No allocation takes place in this handoff.
 class NativeWaveHandoff {
  public:
   using Key=NativeWaveCache::Key;
   using Wave=NativeWaveCache::Wave;
-  void Store(Key key,Wave wave) noexcept {ready_.emplace(key,std::move(wave));}
-  bool Ready(Key key) const noexcept {return ready_ && ready_->first==key;}
-  std::optional<Wave> Take(Key key) noexcept {
-    if(!Ready(key))return {};
-    std::optional<Wave> result(std::in_place,std::move(ready_->second));
-    ready_.reset();return result;
+  explicit NativeWaveHandoff(size_t sample_budget=48u<<20) noexcept
+      : sample_budget_(sample_budget) {}
+  void Store(Key key,Wave wave) noexcept {
+    if(const auto old=Find(key);old<count_)Erase(old);
+    const auto incoming=Samples(wave);
+    // Preserve the pre-existing ability to hand off a single oversized
+    // decode. It cannot coexist with other retained completions.
+    while(count_ && (count_==entries_.size() || incoming>sample_budget_ ||
+                     samples_>sample_budget_-incoming))Erase(0);
+    entries_[count_++]={key,std::move(wave)};
+    samples_+=incoming;
   }
-  void Clear() noexcept {ready_.reset();}
+  bool Ready(Key key) const noexcept {return Find(key)<count_;}
+  std::optional<Wave> Take(Key key) noexcept {
+    const auto at=Find(key);
+    if(at==count_)return {};
+    // Erase must account for the original PCM size before moving it.
+    std::optional<Wave> result(std::in_place,entries_[at].second);
+    Erase(at);
+    return result;
+  }
+  void Clear() noexcept {while(count_)Erase(count_-1u);}
  private:
-  std::optional<std::pair<Key,Wave>> ready_;
+  static size_t Samples(const Wave& wave) noexcept {return wave?wave->pcm.size():0u;}
+  size_t Find(Key key) const noexcept {
+    for(size_t i=0;i<count_;++i)if(entries_[i].first==key)return i;
+    return count_;
+  }
+  void Erase(size_t at) noexcept {
+    samples_-=Samples(entries_[at].second);
+    for(size_t i=at+1u;i<count_;++i)entries_[i-1u]=std::move(entries_[i]);
+    entries_[--count_]={};
+  }
+  std::array<std::pair<Key,Wave>,4> entries_{};
+  size_t sample_budget_,count_=0,samples_=0;
 };
 }

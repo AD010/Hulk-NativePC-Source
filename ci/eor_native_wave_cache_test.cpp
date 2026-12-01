@@ -35,6 +35,25 @@ int main() {
   assert(invalid&&!*invalid&&!handoff.Ready({7,8}));
   handoff.Store({9,1},long_wave);handoff.Clear();
   assert(!handoff.Take({9,1}));
+  // Two completed distinct cues can arrive before either is consumed.
+  handoff.Store({9,1},long_wave);
+  handoff.Store({7,8},{});
+  assert(handoff.Ready({9,1})&&handoff.Ready({7,8}));
+  assert(handoff.Take({9,1})==long_wave);
+  assert(handoff.Take({7,8}).has_value());
+  NativeWaveHandoff bounded(36);
+  bounded.Store({9,1},long_wave);
+  bounded.Store({1,1},a);
+  assert(bounded.Ready({9,1})&&bounded.Ready({1,1}));
+  bounded.Store({1,2},b);
+  assert(!bounded.Ready({9,1})&&bounded.Ready({1,1})&&bounded.Ready({1,2}));
+  bounded.Store({1,1},c);
+  assert(bounded.Take({1,1})==c);
+  bounded.Clear();
+  for(uint32_t key=1;key<=5;++key)bounded.Store({key,0},{});
+  assert(!bounded.Ready({1,0})&&bounded.Ready({2,0})&&bounded.Ready({5,0}));
+  bounded.Clear();
+  assert(!bounded.Ready({5,0}));
   cache.Clear();assert(!cache.Size()&&!cache.Bytes());
   assert(cache.Get({1,1},load)!=a&&decodes==5);
 }
