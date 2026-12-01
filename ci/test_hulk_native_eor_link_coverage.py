@@ -329,6 +329,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("!may_recover_inline_owner && !OriginalGeometryWrapperHasValidParent(draw)",capture)
         self.assertIn("ProvenUsaXdkDirectBlCaller(draw.function,draw.lr)==0x82676328u",capture)
         self.assertIn("!draw.inline_glyphs || !OriginalGeometryWrapperHasValidParent(draw)",branch)
+        self.assertIn("draw.original_font_fetch && ui::ResolveUsaInlineFontLayout(draw)",branch)
+        self.assertIn("!specialized_font_ready",branch)
         self.assertIn("draw.inline_glyphs.reset();",branch)
         self.assertLess(branch.index("CaptureUsaInlineRuntimeVertices("),
                         branch.index("draw.original_engine_shader_method.reset()"))

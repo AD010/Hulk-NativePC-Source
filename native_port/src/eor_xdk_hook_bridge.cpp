@@ -3084,8 +3084,14 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // The same original wrapper serves other shaders. If the
       // font-specific owner cannot be proven, capture the exact generic
       // immediate stream from the REAL wrapper entry, not old VB0.
-      if((!draw.inline_glyphs || !OriginalGeometryWrapperHasValidParent(draw)) &&
-         entry.base==guest_base) {
+      // A valid glyph allocation alone does not establish Font_Main
+      // material/atlas ownership. If that specialized route cannot bind
+      // the real atlas, try the same original bytes via the normal
+      // direct-XDK material path. Its live sampler checks stay mandatory.
+      const bool specialized_font_ready=!replay_geometry ||
+          (draw.original_font_fetch && ui::ResolveUsaInlineFontLayout(draw));
+      if((!draw.inline_glyphs || !OriginalGeometryWrapperHasValidParent(draw) ||
+          !specialized_font_ready) && entry.base==guest_base) {
         draw.inline_vertices=CaptureUsaInlineRuntimeVertices(draw,entry.owner,
             ReadGuest,guest_base,g_original_glyph_buffers);
         if(draw.inline_vertices) {
