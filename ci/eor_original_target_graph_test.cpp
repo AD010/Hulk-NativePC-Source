@@ -69,6 +69,45 @@ int main() {
   assert(gpu::PlanOriginalNativeTargets(partial_resolve,1280,720));
   partial_resolve.commands[3].captured_resolve_color_owner=4;
   assert(!gpu::PlanOriginalNativeTargets(partial_resolve,1280,720));
+  // Two real partial clears establish only their union. A partial
+  // Resolve from a different source may update an already complete SRV.
+  gpu::OriginalClearCoverage coverage;
+  assert(!coverage.Add({8,8,20,32},320,180));
+  assert(!coverage.Add({20,8,32,32},320,180));
+  assert(coverage.Covers({8,8,32,32},320,180));
+  assert(!coverage.Covers({8,8,33,32},320,180));
+  assert(!coverage.Covers({8,8,32,32},640,180));
+  auto region_only=frame;
+  auto bind=frame.commands[0];bind.gpr[2]=6u;
+  auto small_clear=Clear(6,320,180);
+  small_clear.gpr[2]=0x1000u;
+  small_clear.captured_clear->has_rect=true;
+  small_clear.captured_clear->rect={8,8,32,32};
+  auto partial_copy=region;partial_copy.captured_resolve_color_owner=6u;
+  region_only.commands.insert(region_only.commands.begin()+3,{bind,small_clear,partial_copy});
+  assert(gpu::PlanOriginalNativeTargets(region_only,1280,720));
+  region_only.commands[4].captured_clear->rect[2]=31;
+  assert(!gpu::PlanOriginalNativeTargets(region_only,1280,720));
+  region_only.commands[4].captured_clear->rect[2]=32;
+  // A dependent original offscreen Draw confined to that initialized
+  // scissor can blend before the partial copy. Expanding its viewport
+  // into an uncovered column must reject the whole frame.
+  auto offscreen_draw=region_only.calls[0];
+  offscreen_draw.observed_vs_matrices=State(6,320,180);
+  offscreen_draw.observed_vs_matrices->raster->scissor_enabled=true;
+  offscreen_draw.observed_vs_matrices->raster->scissor={8,8,32,32};
+  auto offscreen_regs=std::make_shared<OriginalShaderRegisters>();
+  offscreen_regs->fixed_graphics_state=Fixed(320);
+  offscreen_regs->fixed_graphics_state->original_register_values[43]=0x00010106u;
+  offscreen_draw.observed_shader_constants=offscreen_regs;
+  region_only.calls.insert(region_only.calls.begin(),offscreen_draw);
+  for(auto& cmd:region_only.commands)if(cmd.draw_ordinal!=UINT32_MAX)++cmd.draw_ordinal;
+  region_only.commands.insert(region_only.commands.begin()+5,
+      RawCommand{CommandKind::DrawIndexedVertices,offscreen_draw.function,
+                 offscreen_draw.lr,offscreen_draw.gpr,0});
+  assert(gpu::PlanOriginalNativeTargets(region_only,1280,720));
+  region_only.calls[0].observed_vs_matrices->raster->scissor[2]=33;
+  assert(!gpu::PlanOriginalNativeTargets(region_only,1280,720));
   const auto auto_plan=gpu::PlanOriginalNativeTargets(frame);
   assert(auto_plan && auto_plan->format.original_graph==plan->format.original_graph);
   // A retained viewport can extend beyond the current RT. Its transform

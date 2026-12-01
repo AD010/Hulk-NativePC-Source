@@ -764,6 +764,21 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0)active_color=0;
     if(cmd.kind==xdk::CommandKind::SetDepthStencilSurface)active_depth.reset();
   }
+  // Establish the expected terminal color extent from actual selections.
+  // The replay below independently validates every binding and Resolve.
+  // This hint only enables regional proofs for native-size offscreen
+  // surfaces; screen-sized passes may use a different HUD viewport.
+  std::optional<xdk::OriginalSurfaceExtent> terminal_extent;
+  uint32_t terminal_rt0=active_color;
+  for(const auto& cmd:source.commands) {
+    if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0u)
+      terminal_rt0=cmd.gpr[2];
+    if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]==front) {
+      const auto id=xdk::OriginalColorResolveSource(cmd,terminal_rt0);
+      if(id && graph.extents.contains(*id))terminal_extent=graph.extents.at(*id);
+      break;
+    }
+  }
   std::set<uint32_t> initialized_color,initialized_depth,initialized_stencil;
   std::map<std::pair<uint32_t,uint32_t>,OriginalClearCoverage> partial_clears;
   const auto record_clear=[&](std::set<uint32_t>& initialized,uint32_t owner,
@@ -774,6 +789,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        partial_clears[key].Add(clear.rect,size.width,size.height)) {
       initialized.insert(owner);partial_clears.erase(key);
     }
+  };
+  const auto region_ready=[&](const std::set<uint32_t>& initialized,uint32_t owner,
+      uint32_t aspect,const OriginalClearCoverage::Rect& rect) {
+    if(initialized.contains(owner))return true;
+    const auto it=partial_clears.find({owner,aspect});
+    if(it==partial_clears.end() || !graph.extents.contains(owner))return false;
+    const auto extent=graph.extents.at(owner);
+    return it->second.Covers(rect,extent.width,extent.height);
   };
   std::set<uint32_t> declared_resolves,completed_resolves;
   for(const auto& cmd:source.commands)
@@ -843,6 +866,29 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(!control || !color_mask || !color_control)return reject("Draw fixed registers");
       if(!MatchOriginalUpperColorSelections(gpu,upper_owners,bound_upper_slots))
         return reject("Draw upper color target chronology");
+      // Offscreen images whose extent differs from the terminal image
+      // retain their original physical size. Use the very same scissor
+      // mapping as the backend; never infer regional coverage of a
+      // screen-sized or differently letterboxed HUD pass.
+      std::optional<OriginalClearCoverage::Rect> accessed;
+      const auto extent=graph.extents.at(active_color);
+      if(terminal_extent && extent!=*terminal_extent && gpu.raster) {
+        const auto raster=native::MapOriginalRasterWindow(*gpu.raster,
+            {extent.width,extent.height},{0,0,extent.width,extent.height});
+        if(raster) {
+          const auto& r=raster->scissor;
+          accessed=OriginalClearCoverage::Rect{int32_t(r.left),int32_t(r.top),
+              int32_t(r.left+r.width),int32_t(r.top+r.height)};
+        }
+      }
+      const auto draw_ready=[&](const std::set<uint32_t>& initialized,
+          uint32_t owner,uint32_t aspect) {
+        if(initialized.contains(owner))return true;
+        if(!accessed || !graph.extents.contains(owner) || graph.extents.at(owner)!=extent)
+          return false;
+        if((*accessed)[0]==(*accessed)[2] || (*accessed)[1]==(*accessed)[3])return true;
+        return region_ready(initialized,owner,aspect,*accessed);
+      };
       // A fragment that cannot reach the color stage cannot blend with
       // the destination. Keep the actual Draw and attachment validation;
       // do not treat rejection of every fragment as an initialization.
@@ -858,7 +904,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
              graph.extents.at(id)!=graph.extents.at(active_color) ||
              graph.sample_counts.at(id)!=graph.sample_counts.at(active_color))
             return reject("MRT attachment mismatch");
-          if(color_may_write && !initialized_color.contains(id) && OriginalColorReadsPrior(fixed,slot))
+          if(color_may_write && !draw_ready(initialized_color,id,1u) && OriginalColorReadsPrior(fixed,slot))
             return reject("Draw blends with uninitialized upper color attachment");
         }
       }
@@ -870,11 +916,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // Neither an opaque Draw nor a constant depth/stencil comparison
       // establishes full-image initialization; Resolve and subsequent
       // genuinely dependent operations still require proven contents.
-      if(color_may_write && !initialized_color.contains(active_color) && OriginalColorReadsPrior(fixed,0u))
+      if(color_may_write && !draw_ready(initialized_color,active_color,1u) && OriginalColorReadsPrior(fixed,0u))
         return reject("Draw blends with uninitialized RT0");
-      if(stencil_may_pass && OriginalDepthReadsPrior(*control) && !initialized_depth.contains(*active_depth))
+      if(stencil_may_pass && OriginalDepthReadsPrior(*control) && !draw_ready(initialized_depth,*active_depth,0x10u))
         return reject("Draw compares uninitialized depth");
-      if(OriginalStencilReadsPrior(fixed,*control,stencil_faces) && !initialized_stencil.contains(*active_depth))
+      if(OriginalStencilReadsPrior(fixed,*control,stencil_faces) && !draw_ready(initialized_stencil,*active_depth,0x20u))
         return reject("Draw reads uninitialized stencil");
       // Read-after-write is tied to the exact sampled XDK object. A stale
       // SRV from an earlier source frame may not authorize this Draw.
@@ -964,13 +1010,19 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         // A full original color clear initializes the entire image even
         // when the pass contains no visible geometry. Such a Resolve is
         // real source content, not an invented or uninitialized texture.
-        if(final_resolved || !colors.contains(source_color) ||
-           !initialized_color.contains(source_color) || !dest ||
+        if(final_resolved || !colors.contains(source_color) || !dest ||
            colors.contains(dest) || depth_owners.contains(dest))return reject("Resolve requires initialized color target");
         const auto extent=graph.extents.at(source_color);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,extent.width,extent.height);
         if(!region)return reject("unsupported Resolve flags or region");
         const bool full=region->IsFull(extent.width,extent.height);
+        // A single-sample partial copy only consumes its exact source
+        // rectangle. The MSAA path resolves the entire image to scratch,
+        // so it must still prove full source initialization.
+        if(!initialized_color.contains(source_color) &&
+           (full || graph.sample_counts.at(source_color)>1u ||
+            !region_ready(initialized_color,source_color,1u,region->source)))
+          return reject("Resolve requires initialized color target");
         // The original XDK rounds Resolve edges to its eight-texel grid.
         // Do not claim equivalence for unaligned/clipped copies. A partial
         // update needs a previously initialized destination in THIS frame.
@@ -996,6 +1048,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
            !register_color(dest,graph.color_formats.at(source_color)))return {};
         if(dest==front) {
           if(width && (extent.width!=width || extent.height!=height))return {};
+          if(terminal_extent && extent!=*terminal_extent)return reject("terminal extent changed");
           graph.final_color=source_color;graph.front_buffer=dest;final_resolved=true;
         } else {resolve_destinations.insert(dest);completed_resolves.insert(dest);}
         break;

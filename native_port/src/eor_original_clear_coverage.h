@@ -27,8 +27,21 @@ class OriginalClearCoverage {
     // but a later original full clear still establishes initialization.
     if(rectangles_.size()>=64u)return false;
     rectangles_.push_back(r);
-    std::vector<int32_t> edges{0,int32_t(height)};
-    for(const auto& a:rectangles_){edges.push_back(a[1]);edges.push_back(a[3]);}
+    if(!Covers(Rect{0,0,int32_t(width),int32_t(height)},width,height))return false;
+    complete_=true;rectangles_.clear();return true;
+  }
+  // Prove coverage of the region actually consumed, not its bounding box
+  // or the entire allocation. Dimensions must match the original owner.
+  bool Covers(Rect r,uint32_t width,uint32_t height) const {
+    if(!width || !height || width!=width_ || height!=height_ ||
+       r[0]<0 || r[1]<0 || r[2]<r[0] || r[3]<r[1] ||
+       uint32_t(r[2])>width || uint32_t(r[3])>height)return false;
+    if(complete_ || r[0]==r[2] || r[1]==r[3])return true;
+    std::vector<int32_t> edges{r[1],r[3]};
+    for(const auto& a:rectangles_){
+      if(a[1]>r[1] && a[1]<r[3])edges.push_back(a[1]);
+      if(a[3]>r[1] && a[3]<r[3])edges.push_back(a[3]);
+    }
     std::sort(edges.begin(),edges.end());
     edges.erase(std::unique(edges.begin(),edges.end()),edges.end());
     std::vector<std::array<int32_t,2>> intervals;
@@ -38,15 +51,15 @@ class OriginalClearCoverage {
       for(const auto& a:rectangles_)
         if(a[1]<=edges[i-1] && a[3]>=edges[i])intervals.push_back({a[0],a[2]});
       std::sort(intervals.begin(),intervals.end());
-      int32_t end=0;
+      int32_t end=r[0];
       for(const auto& a:intervals) {
         if(a[0]>end)break;
         end=std::max(end,a[1]);
-        if(end==int32_t(width))break;
+        if(end>=r[2])break;
       }
-      if(end!=int32_t(width))return false;
+      if(end<r[2])return false;
     }
-    complete_=true;rectangles_.clear();return true;
+    return true;
   }
  private:
   uint32_t width_=0,height_=0;
