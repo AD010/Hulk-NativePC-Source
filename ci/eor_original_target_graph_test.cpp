@@ -52,6 +52,12 @@ int main() {
   assert(plan);
   const auto auto_plan=gpu::PlanOriginalNativeTargets(frame);
   assert(auto_plan && auto_plan->format.original_graph==plan->format.original_graph);
+  // A retained viewport can extend beyond the current RT. Its transform
+  // is not the physical allocation size; only its scissor is intersected.
+  auto retained_raster=frame;
+  retained_raster.calls[0].observed_vs_matrices->raster=
+      OriginalRasterWindow{-16,-8,1600,900,0,1,false,{}};
+  assert(gpu::PlanOriginalNativeTargets(retained_raster,1280,720));
   assert(!gpu::PlanOriginalNativeTargets(frame,1280,0));
   auto alternate=frame;
   alternate.commands[4]=Clear(4,1024,768);

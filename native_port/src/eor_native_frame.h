@@ -17,6 +17,20 @@ struct HostRasterWindow {
 };
 std::optional<HostRasterWindow> MapOriginalRasterWindow(
     const xdk::OriginalRasterWindow& source, Size guest, Rect destination) noexcept;
+struct HostViewportLimits {
+  uint32_t max_width=0,max_height=0;
+  float lower=0,upper=0;
+};
+// Diligent's Vulkan backend converts y to y+height and negates height.
+// Check that exact floating-point conversion against the physical limits.
+inline bool FitsHostViewportLimits(const HostRasterWindow& raster,
+    const HostViewportLimits& limits) noexcept {
+  const float right=raster.x+raster.width,bottom=raster.y+raster.height;
+  return raster.width>0.f && raster.height>0.f &&
+      double(raster.width)<=limits.max_width && double(raster.height)<=limits.max_height &&
+      limits.lower<=raster.x && limits.lower<=raster.y &&
+      right<=limits.upper && bottom<=limits.upper;
+}
 
 // A native EoR frame must reach the host swapchain at its REAL scene
 // pixel density. The original 1280x720 guest surface cannot silently

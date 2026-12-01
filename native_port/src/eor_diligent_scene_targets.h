@@ -291,21 +291,25 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const auto [it,inserted]=graph.color_formats.emplace(id,format);
     return inserted || it->second==format;
   };
+  const char* surface_failure=nullptr;
   const auto register_targets=[&](const xdk::OriginalVsMatrices& state,
       const xdk::OriginalXdkFixedGraphicsState& fixed,bool draw,bool depth_consumed) {
+    const auto fail=[&](const char* why){surface_failure=why;return false;};
+    surface_failure=nullptr;
     const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed);
     const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
     const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
-    if(!format || !surface || (draw && (!mask || (*mask&~15u))) ||
-       !state.original_color_extent ||
+    if(!format || !surface)return fail("original target color/depth format or samples unsupported");
+    if(draw && (!mask || (*mask&~15u)))return fail("original target color mask or MRT unsupported");
+    if(!state.original_color_extent ||
        !register_extent(state.original_rt0_guest_object,*state.original_color_extent))
-      return false;
+      return fail("original color attachment extent unavailable or inconsistent");
     const auto extent=*state.original_color_extent;
-    if((*surface&0x3fffu)<extent.width ||
-       (draw && (!state.raster ||
+    if((*surface&0x3fffu)<extent.width)return fail("original surface pitch smaller than attachment");
+    if(draw && (!state.raster ||
         !native::MapOriginalRasterWindow(*state.raster,{extent.width,extent.height},
-                                               {0,0,extent.width,extent.height}))))
-      return false;
+                                               {0,0,extent.width,extent.height})))
+      return fail("original viewport or depth range invalid");
     if(!output.samples) {
       output.samples=format->samples;output.format.color=format->format.color;
       output.format.depth=NativeDepthFormat::None;
@@ -315,7 +319,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     }
     if(screen.guest_device!=state.original_guest_device ||
        !register_samples(state.original_rt0_guest_object,format->samples) ||
-       !register_color(state.original_rt0_guest_object,format->format.color))return false;
+       !register_color(state.original_rt0_guest_object,format->format.color))
+      return fail("original color device/format/sample ownership changed");
     colors.insert(state.original_rt0_guest_object);
     if(state.original_depth_guest_object) {
       // A color-only operation does not access the selected depth image.
@@ -327,9 +332,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         return true;
       }
       if(!state.original_depth_extent || format->format.depth!=NativeDepthFormat::D24S8 ||
-         *state.original_depth_extent!=extent)return false;
+         *state.original_depth_extent!=extent)return fail("original consumed depth extent or format mismatch");
       if(!register_extent(state.original_depth_guest_object,*state.original_depth_extent) ||
-         !register_samples(state.original_depth_guest_object,format->samples))return false;
+         !register_samples(state.original_depth_guest_object,format->samples))
+        return fail("original consumed depth sample/extent ownership changed");
       depths.insert(state.original_depth_guest_object);
       output.format.depth=NativeDepthFormat::D24S8;
     }
@@ -351,7 +357,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // matching samples or a valid depth encoding. Only a genuine
       // consuming Draw or Clear can establish physical depth storage.
       const bool consumes_depth=(*control&3u)!=0u;
-      if(!register_targets(live,fixed,true,consumes_depth))return reject("Draw surface format, extent, samples or raster");
+      if(!register_targets(live,fixed,true,consumes_depth))
+        return reject(surface_failure?surface_failure:"Draw surface format, extent, samples or raster");
     } else if(cmd.kind==xdk::CommandKind::ClearF &&
               (cmd.captured_clear_targets || cmd.captured_clear_fixed)) {
       if(!cmd.captured_clear_targets || !cmd.captured_clear_fixed ||

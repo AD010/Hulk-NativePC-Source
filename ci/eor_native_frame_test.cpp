@@ -104,7 +104,31 @@ int main() {
   raster=MapOriginalRasterWindow(v,{1280,720},hud);
   assert(raster && raster->width>0 && !raster->scissor.width);
   v.width=2000;
-  assert(!MapOriginalRasterWindow(v,{1280,720},hud));
+  raster=MapOriginalRasterWindow(v,{1280,720},hud);
+  assert(raster && raster->width==4000 && raster->scissor.left==128 &&
+         raster->scissor.width==2432);
+  // Keep the original coordinate transform when a smaller intermediate
+  // RT retains the previous main-screen viewport; clip only fragments.
+  v={-20,-10,200,100,0,1,false,{}};
+  raster=MapOriginalRasterWindow(v,{100,50},{0,0,200,100});
+  assert(raster && raster->x==-40 && raster->y==-20 &&
+         raster->width==400 && raster->height==200 &&
+         raster->scissor.left==0 && raster->scissor.top==0 &&
+         raster->scissor.width==200 && raster->scissor.height==100);
+  assert(FitsHostViewportLimits(*raster,{4096,4096,-4096,4095}));
+  assert(!FitsHostViewportLimits(*raster,{399,4096,-4096,4095}));
+  assert(!FitsHostViewportLimits(*raster,{4096,4096,-39,4095}));
+  assert(!FitsHostViewportLimits(*raster,{4096,4096,-4096,359}));
+  v.scissor_enabled=true;v.scissor={10,5,30,20};
+  raster=MapOriginalRasterWindow(v,{100,50},{0,0,200,100});
+  assert(raster && raster->x==-40 && raster->width==400 &&
+         raster->scissor.left==20 && raster->scissor.top==10 &&
+         raster->scissor.width==40 && raster->scissor.height==30);
+  v={200,0,30,20,0,1,false,{}};
+  raster=MapOriginalRasterWindow(v,{100,50},{0,0,200,100});
+  assert(raster && raster->x==400 && raster->scissor.left==200 && !raster->scissor.width);
+  v.x=std::numeric_limits<float>::infinity();
+  assert(!MapOriginalRasterWindow(v,{100,50},{0,0,200,100}));
   v={0,0,4,4,0,1,true,{0,0,1,4}};
   assert(MapOriginalRasterWindow(v,{4,4},{0,0,6,6})->scissor.width==1);
   v.scissor={1,0,4,4};

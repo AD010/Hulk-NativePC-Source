@@ -1,4 +1,6 @@
 #include "eor_diligent_aot_backend.h"
+#include "volk.h"
+#include "RenderDeviceVk.h"
 #include "eor_resource_generation.h"
 #include "eor_live_projection.h"
 #include "eor_original_font_source.h"
@@ -302,6 +304,7 @@ struct DiligentEorDirectBackend::State {
   }
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> context;
+  std::optional<native::HostViewportLimits> viewport_limits;
   DiligentSceneTargets& scene;
   DiligentMeshUploadBackend& meshes;
   DiligentAotShaderModules& shaders;
@@ -652,6 +655,22 @@ DiligentEorDirectBackend::DiligentEorDirectBackend(
      !state_->composite || !bank.size() ||
      effects.ShaderCount()!=bank.expected())
     throw std::invalid_argument("Original EoR engine Draw/constant/output Vulkan ABI not verified");
+  {
+    using namespace Diligent;
+    RefCntAutoPtr<IRenderDeviceVk> vk_device(device,IID_RenderDeviceVk);
+    if(vk_device && vkGetInstanceProcAddr) {
+      const auto properties=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+          vkGetInstanceProcAddr(vk_device->GetVkInstance(),"vkGetPhysicalDeviceProperties"));
+      if(properties) {
+        VkPhysicalDeviceProperties physical{};
+        properties(vk_device->GetVkPhysicalDevice(),&physical);
+        const auto& limits=physical.limits;
+        state_->viewport_limits=native::HostViewportLimits{
+            limits.maxViewportDimensions[0],limits.maxViewportDimensions[1],
+            limits.viewportBoundsRange[0],limits.viewportBoundsRange[1]};
+      }
+    }
+  }
   if(!formats.original_color_format_verified ||
      !formats.original_depth_format_verified)
     throw std::invalid_argument("Native EoR scene color and depth format not source-proven");
@@ -1667,6 +1686,15 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       const auto raster=native::MapOriginalRasterWindow(
           *d.guest_vs_matrices->raster,source_extent,viewport_area);
       if(!raster)return false;
+      if(s.viewport_limits) {
+        if(!native::FitsHostViewportLimits(*raster,*s.viewport_limits))return false;
+      } else if(raster->x<0.f || raster->y<0.f ||
+                double(raster->x)+raster->width>host_extent.width ||
+                double(raster->y)+raster->height>host_extent.height) {
+        // Missing physical-device properties cannot authorize an
+        // expanded viewport beyond the known valid framebuffer.
+        return false;
+      }
       packed.raster=*raster;
       const auto& registers=*d.guest_shader_constants;
       const auto& pass=selected->pipeline;

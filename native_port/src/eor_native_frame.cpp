@@ -19,20 +19,35 @@ std::optional<HostRasterWindow> MapOriginalRasterWindow(
   if (!guest.width || !guest.height || guest.width>16384 || guest.height>16384 ||
       !dest.width || !dest.height || uint64_t(dest.left)+dest.width>16384 ||
       uint64_t(dest.top)+dest.height>16384) return std::nullopt;
-  // Ordered comparisons reject NaNs. An unsupported off-target viewport
-  // must not be clipped into a different projection.
-  if (!(v.x>=0 && v.y>=0 && v.width>=0 && v.height>=0 &&
-        double(v.x)+v.width<=guest.width && double(v.y)+v.height<=guest.height &&
-        v.min_depth>=0 && v.min_depth<=1 && v.max_depth>=0 && v.max_depth<=1))
-    return std::nullopt;
+  // A viewport is a coordinate transform, not a render-target allocation.
+  // Original XDK can retain a larger viewport after changing to a smaller
+  // RT. Keep that transform; only the fragment/scissor rectangle clips to
+  // the target. Clamping width/height would change projection and UVs.
+  if (!std::isfinite(v.x) || !std::isfinite(v.y) ||
+      !std::isfinite(v.width) || !std::isfinite(v.height) ||
+      !(v.width>=0 && v.height>=0 && v.min_depth>=0 && v.min_depth<=1 &&
+        v.max_depth>=0 && v.max_depth<=1))return std::nullopt;
   const double sx=double(dest.width)/guest.width, sy=double(dest.height)/guest.height;
-  HostRasterWindow out{float(dest.left+v.x*sx),float(dest.top+v.y*sy),
-                       float(v.width*sx),float(v.height*sy),v.min_depth,v.max_depth,{}};
+  const double x=dest.left+v.x*sx,y=dest.top+v.y*sy,w=v.width*sx,h=v.height*sy;
+  // Use bounded floating point transforms in the platform-independent
+  // planner; actual Vulkan dimensions/bounds are checked against the
+  // physical device before submitting ANY part of the original frame.
+  constexpr double max_coordinate=2147483647.0;
+  if(std::abs(x)>max_coordinate || std::abs(y)>max_coordinate ||
+     w>max_coordinate || h>max_coordinate ||
+     std::abs(x+w)>max_coordinate || std::abs(y+h)>max_coordinate)return {};
+  HostRasterWindow out{float(x),float(y),float(w),float(h),v.min_depth,v.max_depth,{}};
   // Source EoR viewports may have fractional edges (especially 2D text).
   // Truncating x/width separately can clip the left edge of a glyph or
   // lose the final column. Intersect the original signed XDK scissor in
   // guest space first, then round at the actual PHYSICAL host pixel centres.
-  double x0=v.x,y0=v.y,x1=double(v.x)+v.width,y1=double(v.y)+v.height;
+  // Intersect with the actual source attachment before applying the
+  // original signed scissor. A fully off-target viewport has zero coverage,
+  // even though its transform is preserved for the original vertex work.
+  double x0=std::clamp(double(v.x),0.0,double(guest.width));
+  double y0=std::clamp(double(v.y),0.0,double(guest.height));
+  double x1=std::clamp(double(v.x)+v.width,x0,double(guest.width));
+  double y1=std::clamp(double(v.y)+v.height,y0,double(guest.height));
   if (v.scissor_enabled) {
     x0=std::clamp(double(v.scissor[0]),x0,x1);
     y0=std::clamp(double(v.scissor[1]),y0,y1);
