@@ -36,7 +36,11 @@ class TestEorObserverOnly(unittest.TestCase):
         renderer=(ROOT/"native_port/src/native_x_renderer_hulk.cpp").read_text()
         hooks=(ROOT/"native_port/tools/gen_native_x_hooks.py").read_text()
         app=(ROOT/"native_port/src/incredible_hulk_app.h").read_text()
-        direct=renderer.split("namespace hulk {\n#if defined(HULK_EOR_ONLY)",1)[1].split("#else",1)[0]
+        # The namespace may contain shared Win32 declarations before the
+        # independent branch. Anchor the actual conditional, not adjacency.
+        namespace=renderer.split("namespace hulk {",1)[1]
+        self.assertIn("#if defined(HULK_EOR_ONLY)",namespace)
+        direct=namespace.split("#if defined(HULK_EOR_ONLY)",1)[1].split("#else",1)[0]
         self.assertIn("graphics->has_presentation() || graphics->presenter()",direct)
         self.assertIn("graphics->SetHostRendering(false)",direct)
         self.assertIn("StartExclusiveEorFrames(",direct)
