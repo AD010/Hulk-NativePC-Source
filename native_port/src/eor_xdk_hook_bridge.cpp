@@ -2547,6 +2547,18 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,
   const auto& live=*draw.observed_vs_matrices;
   if(!witness)return false;
   const auto instance=witness->instance;
+  // Even with a successful wrapper witness, the top of the TLS stack
+  // may be an unrelated nested shader. Recover the exact active EFont
+  // method before consulting its observed state index. Rejected nesting
+  // cannot supply any additional scope. The live pass is re-read below.
+  const auto active_scopes=g_source_shader_rejected_nesting?
+      std::span<const OriginalEorShaderMethodAtDraw>{}:
+      std::span<const OriginalEorShaderMethodAtDraw>{
+          g_source_shader_method_stack.data(),g_source_shader_method_depth};
+  if(const auto* scope=FindUsaInlineFontMethodScope(draw,instance,active_scopes);
+     scope && (!draw.original_engine_shader_method ||
+               scope!=&*draw.original_engine_shader_method))
+    draw.original_engine_shader_method=*scope;
   // USA shader instances keep the active material context at +48, the
   // same source field checked by ReadOriginalPassAtSource. Revalidate it
   // even if the currently bound VS/PS and font instance are unchanged.

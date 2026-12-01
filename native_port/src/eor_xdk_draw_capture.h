@@ -914,8 +914,8 @@ std::optional<std::array<uint32_t,6>> CaptureUsaFontFetch(
 // The entered original EFont method proves its instance independently of
 // its material state. Use this only to recover the geometry owner, never
 // to admit a Draw or to infer a sampler/shader pair.
-inline bool HasCurrentUsaInlineFontMethodScope(const RawDraw& draw) noexcept {
-  const auto& owner=draw.original_engine_shader_method;
+inline bool IsCurrentUsaInlineFontMethodScope(const RawDraw& draw,
+    const OriginalEorShaderMethodAtDraw* owner) noexcept {
   const auto& live=draw.observed_vs_matrices;
   return draw.kind==Kind::EndVertices && draw.function==0x8288D8F8u &&
       draw.lr==0x82676344u && owner && live && draw.gpr[0] &&
@@ -926,6 +926,29 @@ inline bool HasCurrentUsaInlineFontMethodScope(const RawDraw& draw) noexcept {
       owner->original_shader_instance_guest && owner->nesting_depth &&
       owner->nesting_depth<=16u &&
       live->original_vs_guest_object && live->original_ps_guest_object;
+}
+inline bool HasCurrentUsaInlineFontMethodScope(const RawDraw& draw) noexcept {
+  return IsCurrentUsaInlineFontMethodScope(draw,draw.original_engine_shader_method?
+      &*draw.original_engine_shader_method:nullptr);
+}
+// The wrapper or independent declaration/allocation witness has already
+// identified the actual instance. Its nearest active method can be below
+// an unrelated nested shader. Never substitute another instance merely
+// because its material happens to use the same VS/PS pair.
+inline const OriginalEorShaderMethodAtDraw* FindUsaInlineFontMethodScope(
+    const RawDraw& draw,uint32_t instance,
+    std::span<const OriginalEorShaderMethodAtDraw> active_scopes) noexcept {
+  if(!instance || active_scopes.size()>16u)return nullptr;
+  const auto matches=[&](const OriginalEorShaderMethodAtDraw* owner) {
+    return IsCurrentUsaInlineFontMethodScope(draw,owner) &&
+           owner->original_shader_instance_guest==instance;
+  };
+  if(draw.original_engine_shader_method &&
+     matches(&*draw.original_engine_shader_method))
+    return &*draw.original_engine_shader_method;
+  for(auto it=active_scopes.rbegin();it!=active_scopes.rend();++it)
+    if(matches(&*it))return &*it;
+  return nullptr;
 }
 inline bool HasCurrentUsaInlineFontScope(const RawDraw& draw) noexcept {
   if(!HasCurrentUsaInlineFontMethodScope(draw))return false;

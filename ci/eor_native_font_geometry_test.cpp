@@ -488,6 +488,30 @@ int main() {
   assert(xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance,0u));
   assert(!xdk::UsaInlineFontMaterialContextChanged(current_scope,font_instance+4u,font_context+4u));
   assert(xdk::SelectUsaInlineFontPassState(current_scope,font_instance,font_context,0u,false)==font_state);
+  // The authenticated wrapper can succeed even though the current Draw
+  // belongs to an unrelated nested shader. The nearest matching active
+  // font instance is the only permissible fallback for the pass state.
+  auto nested_pass=current_scope;
+  nested_pass.original_engine_shader_method->original_shader_method_guest=0x826432F0u;
+  std::array<xdk::OriginalEorShaderMethodAtDraw,2> pass_scopes{
+      font_scope,*nested_pass.original_engine_shader_method};
+  assert(!xdk::SelectUsaInlineFontPassState(nested_pass,font_instance,font_context,0u,false));
+  const auto* font_parent=xdk::FindUsaInlineFontMethodScope(nested_pass,font_instance,pass_scopes);
+  assert(font_parent==&pass_scopes[0]);
+  assert(!xdk::FindUsaInlineFontMethodScope(nested_pass,font_instance+4u,pass_scopes));
+  assert(!xdk::FindUsaInlineFontMethodScope(nested_pass,font_instance,{}));
+  nested_pass.original_engine_shader_method=*font_parent;
+  assert(xdk::SelectUsaInlineFontPassState(nested_pass,font_instance,font_context,0u,false)==font_state);
+  assert(!xdk::SelectUsaInlineFontPassState(nested_pass,font_instance,font_context+4u,0u,false));
+  // A matching active scope cannot be bypassed for an older state.
+  pass_scopes[1]=font_scope;
+  pass_scopes[1].original_pass_state_one_based=0;
+  nested_pass.original_engine_shader_method.reset();
+  const auto* nearest=xdk::FindUsaInlineFontMethodScope(nested_pass,font_instance,pass_scopes);
+  assert(nearest==&pass_scopes[1]);
+  nested_pass.original_engine_shader_method=*nearest;
+  assert(!xdk::SelectUsaInlineFontPassState(nested_pass,font_instance,font_context,0u,false));
+  assert(xdk::SelectUsaInlineFontPassState(nested_pass,font_instance,font_context,2u,true)==2u);
   auto incomplete_sampler=current_scope;
   incomplete_sampler.original_engine_shader_method->original_pass_sampler_slots_verified=false;
   assert(!xdk::HasCurrentUsaInlineFontScope(incomplete_sampler));
