@@ -4,6 +4,32 @@
 #include <limits>
 using namespace hulk::eor::audio;
 int main(){
+  // All valid Windows output layouts must admit the same source cue.
+  // For 5.1/7.1 the stereo leg addresses FL/FR only, while the separate
+  // X3DAudio leg still contributes the rest of the surround matrix.
+  std::array<float,2> mono_stereo{};
+  assert(RouteFevPanToHostSpeakers(-1.f,1,2,3,mono_stereo));
+  assert((mono_stereo==std::array<float,2>{1,0}));
+  std::array<float,4> stereo{};
+  assert(RouteFevPanToHostSpeakers(.25f,2,2,0,stereo));
+  assert((stereo==std::array<float,4>{.75f,0,0,1}));
+  std::array<float,12> surround{};
+  surround.fill(1.f);
+  assert(RouteFevPanToHostSpeakers(-.5f,2,6,0x3fu,surround));
+  assert((surround==std::array<float,12>{1,0,0,0,0,0,0,.5f,0,0,0,0}));
+  std::array<float,8> surround71{};
+  surround71.fill(1.f);
+  assert(RouteFevPanToHostSpeakers(1.f,1,8,0x63fu,surround71));
+  assert((surround71==std::array<float,8>{0,1,0,0,0,0,0,0}));
+  std::array<float,2> mono_output{.5f,.5f};
+  const auto mono_default=mono_output;
+  assert(RouteFevPanToHostSpeakers(1.f,2,1,4,mono_output)&&mono_output==mono_default);
+  std::array<float,3> unusual{.1f,.2f,.3f};
+  const auto unusual_default=unusual;
+  assert(RouteFevPanToHostSpeakers(-1.f,1,3,0x1cu,unusual)&&unusual==unusual_default);
+  assert(RouteFevPanToHostSpeakers(0.f,1,3,3,unusual)&&unusual==unusual_default);
+  assert(!RouteFevPanToHostSpeakers(std::numeric_limits<float>::quiet_NaN(),1,3,7,unusual));
+  assert(!RouteFevPanToHostSpeakers(0.f,2,3,7,unusual));
   SpatialVoiceState state;assert(ValidSpatialState(state));
   state.emitter.position={1,2,3};assert(ValidSpatialState(state));
   state.listener.up={0,0,1};assert(!ValidSpatialState(state));state.listener.up={0,1,0};

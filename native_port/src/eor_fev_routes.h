@@ -1,6 +1,9 @@
 #pragma once
 #include "eor_fev_event_table.h"
+#include <algorithm>
+#include <bit>
 #include <cmath>
+#include <span>
 namespace hulk::eor::audio {
 // USA 8283E380 loader: serialized envelope flags (+8) and controlling
 // parameter ordinal (+32). The linked envelope ordinal (+24) indexes
@@ -73,6 +76,32 @@ inline std::optional<std::array<float,4>> FevStereoMatrix(float pan,uint16_t cha
   if(channels==1)return std::array<float,4>{.5f-pan*.5f,.5f+pan*.5f,0.f,0.f};
   if(channels==2)return std::array<float,4>{1.f-(std::max)(pan,0.f),0.f,0.f,1.f+(std::min)(pan,0.f)};
   return {};
+}
+// WAVEFORMATEXTENSIBLE speaker masks enumerate output columns in
+// increasing bit order. Keep the existing verified native stereo pan
+// policy when the Windows endpoint has additional surround speakers.
+// A mono or nonstandard endpoint without FL/FR keeps its OS routing;
+// that endpoint cannot represent a left/right pan, but the cue must play.
+inline bool RouteFevPanToHostSpeakers(float pan,uint16_t channels,
+    uint32_t outputs,uint32_t speaker_mask,std::span<float> flat) noexcept {
+  const auto stereo=FevStereoMatrix(pan,channels);
+  if(!stereo || !outputs || outputs>64u ||
+     flat.size()!=size_t(channels)*outputs)return false;
+  if(outputs==1u)return true;
+  constexpr uint32_t front_left=0x1u,front_right=0x2u;
+  // A legacy stereo endpoint may not expose a speaker mask. This was
+  // the supported two-channel configuration before surround routing.
+  if(!speaker_mask && outputs==2u)speaker_mask=front_left|front_right;
+  if(static_cast<uint32_t>(std::popcount(speaker_mask))!=outputs ||
+     (speaker_mask&(front_left|front_right))!=(front_left|front_right))return true;
+  const auto left=static_cast<size_t>(std::popcount(speaker_mask&(front_left-1u)));
+  const auto right=static_cast<size_t>(std::popcount(speaker_mask&(front_right-1u)));
+  std::fill(flat.begin(),flat.end(),0.f);
+  for(size_t source=0;source<channels;++source) {
+    flat[source*outputs+left]=(*stereo)[source*2u];
+    flat[source*outputs+right]=(*stereo)[source*2u+1u];
+  }
+  return true;
 }
 // USA 8282F998..8282FA00 multiplies volume and exp2(8*v-4) pitch
 // contributions in layer order. VMX vexptefp is an estimate; exp2 on x64

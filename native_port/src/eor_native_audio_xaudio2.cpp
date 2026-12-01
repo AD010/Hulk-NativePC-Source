@@ -133,6 +133,7 @@ struct NativeXAudio2Mixer::State {
   CO_MTA_USAGE_COOKIE mta{};
   bool mta_owned=false;
   X3DAUDIO_HANDLE spatial_handle{};
+  uint32_t speaker_mask=0;
   bool spatial_ready=false;
   std::vector<std::unique_ptr<Voice>> voices;
   std::array<float,3> bus_volumes{1.f,1.f,1.f};
@@ -364,11 +365,8 @@ struct NativeXAudio2Mixer::State {
     if(!voice.source||!voice.output_channels||voice.output_channels>64u)return false;
     auto flat=voice.flat_matrix;
     const auto count=size_t(voice.channels)*voice.output_channels;
-    if(pan){
-      const auto stereo=FevStereoMatrix(*pan,voice.channels);
-      if(!stereo||voice.output_channels!=2u)return false;
-      std::copy_n(stereo->begin(),count,flat.begin());
-    }
+    if(pan && !RouteFevPanToHostSpeakers(*pan,voice.channels,
+        voice.output_channels,speaker_mask,std::span<float>(flat).first(count)))return false;
     auto matrix=flat;
     if(voice.spatial){
       if(!spatial_ready||!ValidSpatialState(*voice.spatial))return false;
@@ -451,8 +449,10 @@ NativeXAudio2Mixer::NativeXAudio2Mixer() {
      !next->master)
     return;
   DWORD channel_mask=0;
-  if(SUCCEEDED(next->master->GetChannelMask(&channel_mask))&&channel_mask)
+  if(SUCCEEDED(next->master->GetChannelMask(&channel_mask))&&channel_mask) {
+    next->speaker_mask=static_cast<uint32_t>(channel_mask);
     next->spatial_ready=SUCCEEDED(X3DAudioInitialize(channel_mask,X3DAUDIO_SPEED_OF_SOUND,next->spatial_handle));
+  }
   state_=std::move(next);
 }
 NativeXAudio2Mixer::~NativeXAudio2Mixer() noexcept =default;
