@@ -464,16 +464,22 @@ bool HookIat() {
   VirtualProtect(thunk,sizeof(void*),old,&unused);
   return observed==target;
 }
-DWORD WINAPI TryLateHook(void* context) {
-  // The game can parse its camera before its first Direct3DCreate9 call.
-  // Install the independent camera hook as soon as the loader lock is gone,
-  // rather than waiting for graphics-device initialization.
+// Explicit loader entry and compatibility worker share initialization.
+// A loader calling us synchronously must not return to the game's first
+// resource or camera request while only the archive half is installed.
+bool InitializePCOutsideLoaderLock() {
+  if(!OriginalHulk())return false;
   EnsureResourceBridge();
   LoadConfig();
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
-  // Only retry the D3D9 IAT when the immediate attach-time attempt failed.
-  // Never rewrite an import slot already owned by this ASI.
-  if(context) {
+  // HookIat is idempotent and independently serialized. Retry immediately
+  // if Direct3D9 became available since DLL_PROCESS_ATTACH.
+  return HookIat();
+}
+DWORD WINAPI TryLateHook(void*) {
+  if(!InitializePCOutsideLoaderLock()) {
+    // Do not wait inside a loader callback. Only the compatibility worker
+    // retries when D3D9 has not yet loaded or a foreign hook owns the slot.
     for(unsigned n=0;n<200;++n) {
       if(HookIat())return 0;
       Sleep(10);
@@ -1464,25 +1470,35 @@ HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9* dev,DWORD sampler,
 }
  } // namespace
 
-// The bundled dinput8 proxy calls this after LoadLibrary returns, outside
-// DllMain. The same once gate is used by the background worker and Create9.
+// Explicit initialization for the bundled dinput8 proxy. False on foreign
+// executables or when the D3D9 import cannot safely be hooked yet. The
+// compatibility worker may still retry. No wait for the worker is required.
 extern "C" __declspec(dllexport) BOOL WINAPI HulkPCInitialize() {
-  if(!OriginalHulk())return FALSE;
-  EnsureResourceBridge();
-  return TRUE;
+  try {return InitializePCOutsideLoaderLock()?TRUE:FALSE;}
+  catch(...) {return FALSE;}
+}
+// Standard Ultimate ASI Loader callback (cdecl, void). Use its default
+// deferred loading mode; do not call this under the loader lock.
+extern "C" void __cdecl InitializeASI() {
+  (void)HulkPCInitialize();
 }
 
-BOOL APIENTRY DllMain(HMODULE dll,DWORD reason,LPVOID) {
+BOOL APIENTRY DllMain(HMODULE,DWORD reason,LPVOID) {
   if(reason==DLL_PROCESS_ATTACH) {
-    DisableThreadLibraryCalls(dll);
+    // /MT uses the static CRT. Do not suppress its thread notifications.
     if(OriginalHulk()) {
-      const bool iatHooked=HookIat();
-      // Run camera initialization even if D3D9 IAT was hooked immediately.
-      // The worker does not load DLLs or perform file I/O under DllMain.
-      HANDLE worker=CreateThread(nullptr,0,TryLateHook,
-                                 iatHooked ? nullptr : reinterpret_cast<void*>(1),
-                                 0,nullptr);
-      if(worker)CloseHandle(worker);
+      // Keep the existing immediate D3D9 thunk hook for LoadLibrary-only
+      // loaders. All archive I/O, config and camera setup run outside DllMain.
+      HookIat();
+      // A loader may release its ASI reference before this worker runs.
+      // Acquire a module reference before publishing the entry point.
+      HMODULE self=nullptr;
+      if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           reinterpret_cast<LPCWSTR>(&TryLateHook),&self)) {
+        HANDLE worker=CreateThread(nullptr,0,TryLateHook,nullptr,0,nullptr);
+        if(worker)CloseHandle(worker);
+      }
     }
   }
   return TRUE;

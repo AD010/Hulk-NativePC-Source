@@ -26,7 +26,9 @@ static BOOL WINAPI InitializeHulk(HULK_INIT_ONCE* once,LPVOID unused,LPVOID* con
       typedef BOOL (WINAPI* InitFn)(void);
       InitFn init=(InitFn)GetProcAddress(asi,"HulkPCInitialize");
       if(!init)init=(InitFn)GetProcAddress(asi,"_HulkPCInitialize@0");
-      if(init)init();
+      if(init) {
+        if(!init())OutputDebugStringA("Hulk PC: immediate graphics initialization not confirmed\n");
+      }
       return TRUE;
     }
   }
@@ -52,7 +54,8 @@ static DWORD WINAPI LoadHulkAsi(LPVOID unused) {
 BOOL WINAPI DllMain(HMODULE module,DWORD reason,LPVOID reserved) {
   (void)reserved;
   if(reason==DLL_PROCESS_ATTACH) {
-    DisableThreadLibraryCalls(module);
+    // The production proxy links the static CRT (/MT); keep its thread notifications.
+    (void)module;
     HANDLE t=CreateThread((LPVOID)0,0,LoadHulkAsi,(LPVOID)0,0,(DWORD*)0);
     if(t)CloseHandle(t);
   }
