@@ -9,6 +9,7 @@ Xenos tile equation follows Xenia's BSD-licensed gpu/texture_address.h.
 import argparse
 import hashlib
 import math
+import os
 import struct
 import zlib
 from pathlib import Path
@@ -57,22 +58,62 @@ def read_index(path, region):
                         for j in range(count)}
     return groups
 
+class ArchiveReader:
+    """One read-only descriptor, validated against the complete source index.
+
+    All extent checks run once, not once per resource. The caller must close
+    the reader (prefer a context manager). A failed read is fatal to a batch,
+    never a reason to silently omit an owner from a DDS identity map.
+    """
+    def __init__(self,path,entries):
+        self.path=Path(path)
+        self.entries=dict(entries)
+        previous=4
+        for offset,size,reserved in sorted(self.entries.values()):
+            require(not reserved and size>0 and offset>=previous,
+                    "overlapping or invalid source ARC extent")
+            previous=offset+size
+        self.end=previous
+        self.file=None
+
+    def __enter__(self):
+        if self.file is not None:
+            raise RuntimeError("ARC reader already open")
+        f=self.path.open("rb")
+        try:
+            prefix=f.read(4)
+            require(len(prefix)==4 and int.from_bytes(prefix,"little")==self.end
+                    and self.end<=os.fstat(f.fileno()).st_size,
+                    "ARC and selected index do not match")
+        except BaseException:
+            f.close()
+            raise
+        self.file=f
+        return self
+
+    def __exit__(self,*exc):
+        if self.file is not None:
+            self.file.close()
+            self.file=None
+
+    def keys_in_file_order(self):
+        return sorted(self.entries,key=lambda key:self.entries[key][0])
+
+    def read(self,key):
+        if self.file is None:
+            raise RuntimeError("ARC reader is not open")
+        require(key in self.entries,"resource absent from selected index")
+        offset,size,_=self.entries[key]
+        require(0<size<=LIMIT,"source record exceeds decoder bound")
+        self.file.seek(offset)
+        raw=self.file.read(size)
+        if len(raw)!=size:
+            raise OSError("truncated source ARC record")
+        return raw
+
 def read_record(path, entries, key):
-    require(key in entries, "resource absent from selected index")
-    offset,size,reserved = entries[key]
-    require(offset >= 4 and 0 < size <= LIMIT and reserved == 0,
-            "invalid source record extent")
-    end = max((o+s for o,s,r in entries.values()), default=4)
-    with path.open("rb") as f:
-        # EoR ARC outer directory pointer is LE on both platforms.
-        prefix = f.read(4)
-        require(len(prefix)==4 and int.from_bytes(prefix,"little")==end
-                and offset+size<=end and end<=path.stat().st_size,
-                "ARC and selected index do not match")
-        f.seek(offset)
-        raw = f.read(size)
-    require(len(raw)==size, "truncated source record")
-    return raw
+    with ArchiveReader(path,entries) as archive:
+        return archive.read(key)
 
 def descriptor(raw):
     require(len(raw)>=52, "missing GPU descriptor")

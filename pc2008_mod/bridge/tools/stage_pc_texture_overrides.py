@@ -20,14 +20,14 @@ def stage(index,arc,cache_dir,out):
     report=json.loads((cache_dir/'report.json').read_text(encoding='utf-8'))
     records=[];skipped=[];seen=set();mip_subsets=0
     out.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.texture-overrides-',dir=out.parent) as temp:
+    with tempfile.TemporaryDirectory(prefix='.texture-overrides-',dir=out.parent) as temp, x.ArchiveReader(arc,entries) as reader:
         root=Path(temp)/'complete';root.mkdir()
         for row in report['replacements']:
             key=int(row['resource_hash'],16)
             if key in seen:raise ValueError('duplicate texture replacement identity')
             seen.add(key)
             try:
-                original=x.read_record(arc,entries,key)
+                original=reader.read(key)
                 name,old=cache.pc_dds(original,key)
                 if name.decode('ascii')!=row['name']:raise ValueError('resource name mismatch')
                 digest=bridge.hash256(old)
@@ -55,7 +55,7 @@ def stage(index,arc,cache_dir,out):
                     record['runtime_dds_path']=str((cache_dir/(digest+'.dds')).resolve())
                     record['runtime_dds_sha256']=row['xbox_dds_sha256']
                 records.append(record)
-            except (ValueError,OSError,KeyError) as exc:
+            except (ValueError,KeyError) as exc:
                 skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
         manifest={'format':'HulkBridgePC-world-v1','platform':'PC_D3D9','groups':{'Textures':records}}
         (root/'world.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')

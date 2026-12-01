@@ -353,12 +353,11 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
     from pc_texture_mips import select_pc_mip_blocks
     import xbox_texture_to_dds as x
 
-    def owners(arc,entries):
+    def owners(reader):
         found={}
-        for key in entries:
-            # The existing cache supports only complete PC BC1/BC2/BC3 TXFLs.
+        for key in reader.keys_in_file_order():
             # An I/O failure is fatal; unsupported formats are not aliasable.
-            raw=x.read_record(arc,entries,key)
+            raw=reader.read(key)
             try:
                 _,dds=pc_dds(raw,key)
             except (ValueError,struct.error,UnicodeError):
@@ -366,46 +365,48 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
             found.setdefault(hash256(dds),set()).add(key)
         return found
 
-    before=owners(original_arc,original_entries)
-    after=owners(final_arc,final_entries)
-    for key,path,expected in requests:
-        _,original=pc_dds(x.read_record(original_arc,original_entries,key),key)
-        _,embedded=pc_dds(x.read_record(final_arc,final_entries,key),key)
-        # World archives may be disabled or the loader may select the original
-        # generation. A standalone HD cache must work for either identity.
-        aliases=[]
-        for kind,dds in (('restored',embedded),('original',original)):
-            digest=hash256(dds)
-            if (before.get(digest,set()) | after.get(digest,set())) != {key}:
-                result['skipped'].append({'resource_hash':f'{key:08x}',
-                    'identity':kind,'reason':'ambiguous DDS ownership'})
+    with x.ArchiveReader(original_arc,original_entries) as original_reader, \
+         x.ArchiveReader(final_arc,final_entries) as final_reader:
+        before=owners(original_reader)
+        after=owners(final_reader)
+        for key,path,expected in requests:
+            _,original=pc_dds(original_reader.read(key),key)
+            _,embedded=pc_dds(final_reader.read(key),key)
+            # World archives may be disabled or the loader may select the original
+            # generation. A standalone HD cache must work for either identity.
+            aliases=[]
+            for kind,dds in (('restored',embedded),('original',original)):
+                digest=hash256(dds)
+                if (before.get(digest,set()) | after.get(digest,set())) != {key}:
+                    result['skipped'].append({'resource_hash':f'{key:08x}',
+                        'identity':kind,'reason':'ambiguous DDS ownership'})
+                    continue
+                aliases.append((kind,digest))
+            if not aliases:
                 continue
-            aliases.append((kind,digest))
-        if not aliases:
-            continue
-        if not 128<=path.stat().st_size<=x.LIMIT:
-            raise ValueError('Unsafe runtime DDS source size')
-        source=path.read_bytes()
-        if hash256(source)!=expected:
-            raise ValueError('Runtime DDS source SHA-256 differs')
-        w,h,_,_=dds_info(embedded)
-        W,H,_,_=dds_info(source)
-        if W<=w and H<=h:
-            raise ValueError('Runtime DDS alias does not improve resolution')
-        if select_pc_mip_blocks(embedded,source,dds_info)!=embedded[128:]:
-            raise ValueError('Runtime DDS source does not contain exact restored PC mip blocks')
-        output_dir.mkdir(exist_ok=True)
-        for kind,digest in aliases:
-            # Both identities are checked against both generations before
-            # writing. Do not duplicate a file if the digests happen to match.
-            target=output_dir/(digest+'.dds')
-            if target.exists():
-                if target.read_bytes()!=source:
-                    raise ValueError('Conflicting runtime DDS alias')
-            else:
-                with target.open('xb') as f:
-                    f.write(source)
-            result['written' if kind=='restored' else 'original_written']+=1
+            if not 128<=path.stat().st_size<=x.LIMIT:
+                raise ValueError('Unsafe runtime DDS source size')
+            source=path.read_bytes()
+            if hash256(source)!=expected:
+                raise ValueError('Runtime DDS source SHA-256 differs')
+            w,h,_,_=dds_info(embedded)
+            W,H,_,_=dds_info(source)
+            if W<=w and H<=h:
+                raise ValueError('Runtime DDS alias does not improve resolution')
+            if select_pc_mip_blocks(embedded,source,dds_info)!=embedded[128:]:
+                raise ValueError('Runtime DDS source does not contain exact restored PC mip blocks')
+            output_dir.mkdir(exist_ok=True)
+            for kind,digest in aliases:
+                # Both identities are checked against both generations before
+                # writing. Do not duplicate a file if the digests happen to match.
+                target=output_dir/(digest+'.dds')
+                if target.exists():
+                    if target.read_bytes()!=source:
+                        raise ValueError('Conflicting runtime DDS alias')
+                else:
+                    with target.open('xb') as f:
+                        f.write(source)
+                result['written' if kind=='restored' else 'original_written']+=1
     return result
 
 

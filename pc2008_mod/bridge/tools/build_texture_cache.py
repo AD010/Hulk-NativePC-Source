@@ -6,6 +6,8 @@ import json
 import struct
 import re
 import zipfile
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 import xbox_texture_to_dds as x
 
@@ -101,22 +103,41 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
     textures=xbox['Textures']; stream_entries=xbox.get('TexStreams',{})
     x.require(not (streams and samples),'choose full streams ARC or sample ZIP, not both')
     partial=sample_streams(samples,stream_entries)
-    out.mkdir(parents=True,exist_ok=False)
+    if out.exists():raise ValueError('Output already exists')
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.texture-cache-',dir=out.parent) as temp, ExitStack() as stack:
+        stage=Path(temp)/'complete';stage.mkdir()
+        p=stack.enter_context(x.ArchiveReader(pc_arc,pc))
+        b=stack.enter_context(x.ArchiveReader(xb_arc,textures))
+        st=stack.enter_context(x.ArchiveReader(streams,stream_entries)) if streams else None
+        report=_build_cache(pc,textures,stream_entries,p,b,st,region,stage,
+            partial=partial,has_samples=bool(samples),include_same_resolution=include_same_resolution,
+            include_platform_ui=include_platform_ui)
+        if out.exists():raise ValueError('Output already exists')
+        stage.rename(out)
+    return report
+
+def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,region,out,*,
+                 partial,has_samples,include_same_resolution,include_platform_ui):
     records=[]; skipped=[]; conflicts=set(); seen={}
     # A byte-identical PC DDS can be used by unrelated resources. Do not
     # substitute it globally unless its original ownership is unique.
     owners={}
-    for key in sorted(pc):
+    for key in pc_reader.keys_in_file_order():
+        # Read outside the codec rejection handler: an incomplete owner map
+        # could route a DDS shared by two unrelated original resources.
+        raw=pc_reader.read(key)
         try:
-            _,old=pc_dds(x.read_record(pc_arc,pc,key),key)
+            _,old=pc_dds(raw,key)
             digest=sha(old)
             if digest in owners: conflicts.add(digest)
             owners[digest]=key
-        except (ValueError, OSError, struct.error, UnicodeError):
+        except (ValueError, struct.error, UnicodeError):
             continue
-    for key in sorted(pc.keys() & textures.keys()):
+    for key in pc_reader.keys_in_file_order():
+        if key not in textures:continue
         try:
-            p=x.read_record(pc_arc,pc,key); b=x.read_record(xb_arc,textures,key)
+            p=pc_reader.read(key); b=xb_reader.read(key)
             end=b.find(b'\0',4,133)
             x.require(end>4,'missing Xbox name')
             x.require(include_platform_ui or not is_platform_ui(b[4:end]),
@@ -125,8 +146,8 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
             st=None
             resident_only=False
             if sk in stream_entries:
-                if streams is not None:
-                    st=x.read_record(streams,stream_entries,sk)
+                if stream_reader is not None:
+                    st=stream_reader.read(sk)
                 elif sk in partial:
                     st=partial[sk]
                 else:
@@ -141,13 +162,13 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
                 (out/(digest+'.dds')).write_bytes(data)
             seen[digest]=new_sha
             records.append(dict(meta,resource_hash=f'{key:08x}',pc_dds_sha256=digest,xbox_dds_sha256=new_sha))
-        except (ValueError, OSError, struct.error, UnicodeError) as exc:
+        except (ValueError, struct.error, UnicodeError) as exc:
             skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
     records=[r for r in records if r['pc_dds_sha256'] not in conflicts]
     report={'region':region,'pc_count':len(pc),'xbox_count':len(textures),'shared':len(pc.keys() & textures.keys()),
             'include_same_resolution':include_same_resolution,
             'include_platform_ui':include_platform_ui,
-            'stream_source':'full_arc' if streams else ('sample_zip' if samples else 'none'),
+            'stream_source':'full_arc' if stream_reader is not None else ('sample_zip' if has_samples else 'none'),
             'replacements':records,'skipped':skipped,'conflicting_pc_dds':sorted(conflicts)}
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     return report
