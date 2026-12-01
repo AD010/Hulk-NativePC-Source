@@ -508,10 +508,19 @@ inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
       !(*raster&3u) && !(*raster&(3u<<3u)) && !(*raster&(7u<<11u)) &&
       !(*raster&(1u<<20u)) && !(*clip&0x3fu) && !((*surface>>16u)&3u);
 }
+// Optional private QA witness. Never participates in acceptance.
+struct OriginalTargetFailureWitness {
+  const char* phase="validate";
+  size_t command=SIZE_MAX;
+  uint32_t draw=UINT32_MAX,rt0=0,depth=0;
+  bool depth_known=false,color_ready=false,depth_ready=false,stencil_ready=false;
+};
 // A fixed rejection label never contains private resource addresses or data.
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
-    const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr) {
+    const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr,
+    OriginalTargetFailureWitness* witness=nullptr) {
+  if(witness)*witness={};
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<OriginalSourceTargetFormat> {
     if(rejection)*rejection=reason;
@@ -620,7 +629,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   };
   // Chronological first binding can be a Clear-only pass rather than
   // the first Draw. Learn only independently captured target identities.
+  if(witness)witness->phase="collect_surfaces";
   for(const auto& cmd:source.commands) {
+    if(witness) {
+      witness->command=static_cast<size_t>(&cmd-source.commands.data());
+      witness->draw=cmd.draw_ordinal;
+    }
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       if(!draw.observed_vs_matrices || !draw.observed_shader_constants ||
@@ -650,6 +664,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // Equal extents alone do not establish format or sample count, either.
   // Retained unconsumed depth identities must not force Vulkan allocation
   // or reject an otherwise complete original color pass.
+  if(witness){*witness={};witness->phase="validate_owners";}
   std::set<uint32_t> depth_owners=depths;
   std::set<uint32_t> ambiguous_unused_extents;
   for(const auto& observed:deferred_depth) {
@@ -720,7 +735,18 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   bool final_resolved=false;
   uint32_t bound_upper_slots=0;
   std::array<std::optional<uint32_t>,3> upper_owners{};
+  if(witness)witness->phase="replay_timeline";
   for(const auto& cmd:source.commands) {
+    if(witness) {
+      witness->command=static_cast<size_t>(&cmd-source.commands.data());
+      witness->draw=cmd.draw_ordinal;
+      witness->rt0=active_color;
+      witness->depth=active_depth.value_or(0u);
+      witness->depth_known=active_depth.has_value();
+      witness->color_ready=initialized_color.contains(active_color);
+      witness->depth_ready=active_depth && initialized_depth.contains(*active_depth);
+      witness->stencil_ready=active_depth && initialized_stencil.contains(*active_depth);
+    }
     if(cmd.gpr[0]!=screen.guest_device)return {};
     // Draws and clears are validated against the captured slot identities.
     // Simple color Resolves name their exact source through the same timeline.
@@ -897,6 +923,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       default:return {};
     }
   }
+  if(witness){*witness={};witness->phase="finalize";}
   if(!final_resolved || resolve_destinations.size()>kMaxOriginalResolveTargets)return reject("missing final Resolve or target limit");
   graph.colors.assign(colors.begin(),colors.end());
   graph.depths.assign(depths.begin(),depths.end());
@@ -910,6 +937,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   screen.final_resolve_to_front_buffer_verified=true;
   output.format.original_color_format_verified=true;
   output.format.original_depth_format_verified=true;
+  if(witness){*witness={};witness->phase="accepted";}
   return output;
 }
 inline bool MatchesVerifiedOriginalXdkDrawTargets(

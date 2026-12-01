@@ -1,4 +1,6 @@
 #include "../native_port/src/eor_diligent_scene_targets.h"
+#include "../native_port/src/eor_qa_rejected_frame.h"
+#include <sstream>
 #undef NDEBUG
 #include <cassert>
 #include <memory>
@@ -724,7 +726,16 @@ int main() {
   auto overwrite_regs=std::make_shared<OriginalShaderRegisters>(*overwrite.calls[0].observed_shader_constants);
   overwrite_regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
   overwrite.calls[0].observed_shader_constants=overwrite_regs;
-  assert(!gpu::PlanOriginalNativeTargets(overwrite,1280,720));
+  gpu::OriginalTargetFailureWitness witness;
+  const char* witness_reason=nullptr;
+  assert(!gpu::PlanOriginalNativeTargets(overwrite,1280,720,&witness_reason,nullptr,&witness));
+  assert(witness_reason && std::string_view(witness_reason)=="Resolve requires initialized color target");
+  assert(std::string_view(witness.phase)=="replay_timeline" && witness.command==5u &&
+         witness.rt0==4u && !witness.color_ready);
+  std::ostringstream dump;
+  gpu::qa::WriteRejectedFrame(dump,overwrite,witness_reason,&witness);
+  assert(dump.str().find("\"command\":5")!=std::string::npos);
+  assert(dump.str().find("\"omitted_commands\":0")!=std::string::npos);
   gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
   assert(gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof));
   ++proof.frame;

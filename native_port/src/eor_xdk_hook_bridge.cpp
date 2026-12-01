@@ -41,6 +41,7 @@
 #include "eor_resource_generation.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
+#include "eor_qa_rejected_frame.h"
 #include "Buffer.h"
 #include "RenderDevice.h"
 #include "DeviceContext.h"
@@ -4067,22 +4068,23 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
 }
 std::optional<AutomaticSceneContract> OriginalTargetContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
-    const char** rejection=nullptr) {
+    const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
   if(rejection)*rejection="original target contract incomplete: projection or output";
   const char* target_rejection=nullptr;
-  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection);
+  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness);
   const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
   if(!target && (reason=="Resolve requires initialized color target" ||
                  reason=="Draw blends with uninitialized RT0" ||
                  reason=="partial Clear reads uninitialized attachment")) {
     const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
     if(!overwrites.ordinals.empty())
-      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites);
+      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness);
   }
   if(!target) {
     if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
     return {};
   }
+  if(witness){*witness={};witness->phase="projection";}
   AutomaticSceneContract result{};
   result.format=target->format;
   const auto& graph=result.format.original_graph;
@@ -4100,6 +4102,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   // Non-screen-sized targets retain their exact original extent and
   // projection; screen-sized targets still require a proven view ABI.
   for(size_t ordinal=0;ordinal<frame.calls.size();++ordinal) {
+    if(witness)witness->draw=static_cast<uint32_t>(ordinal);
     const auto& draw=frame.calls[ordinal];
     // The target planner can be reached from immutable frames whose first
     // missing shader prevented heavy register capture. A missing guest
@@ -4857,7 +4860,30 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     } catch (...) {queued=false;}
   }
  private:
-  void ReportRejected(uint64_t sequence,const char* reason) noexcept {
+  void SaveRejectedFrame(const Frame& frame,const char* reason,
+      const gpu::OriginalTargetFailureWitness* witness) noexcept {
+    try {
+      if(!qa_directory_checked_) {
+        qa_directory_checked_=true;
+        wchar_t value[32768]{};
+        const DWORD size=GetEnvironmentVariableW(L"HULK_QA_CAPTURE_DIR",value,32768);
+        if(size && size<32768 && std::filesystem::is_directory(value))qa_directory_=value;
+      }
+      if(qa_directory_.empty() || qa_count_>=12u)return;
+      // Sample each exact failure once, including the first late transition.
+      // A failed file write does not count as a successfully captured frame.
+      if(qa_reasons_.contains(reason))return;
+      const auto file=qa_directory_/("eor-rejected-"+std::to_string(frame.sequence)+".json");
+      std::ofstream out(file,std::ios::binary|std::ios::trunc);
+      if(!out)return;
+      gpu::qa::WriteRejectedFrame(out,frame,reason,witness);
+      out.close();
+      if(out) {qa_reasons_.insert(reason);++qa_count_;}
+    } catch(...) {}
+  }
+  void ReportRejected(uint64_t sequence,const char* reason,const Frame* source=nullptr,
+      const gpu::OriginalTargetFailureWitness* witness=nullptr) noexcept {
+    if(source)SaveRejectedFrame(*source,reason,witness);
     try {
       // Log transitions, including late first failures; never terminate
       // the noexcept window callback because logging allocated memory.
@@ -4930,13 +4956,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
             std::to_string(static_cast<unsigned>(missing->kind))+
             (missing->inline_capture_failure?
                 std::string(" inline=")+missing->inline_capture_failure:std::string{});
-        ReportRejected(frame->sequence,reason.c_str());
+        ReportRejected(frame->sequence,reason.c_str(),frame.get());
         return;
       }
       if(!ValidateOriginalCommandTimeline(*frame)) {
         ReportRejected(frame->sequence,frame->calls.empty() ?
             "no original XDK Draw calls or complete Clear-only timeline" :
-            "incomplete original XDK command timeline");
+            "incomplete original XDK command timeline",frame.get());
         return;
       }
       if(!host->Device() || !host->Context() || !host->SwapChain()) {
@@ -4953,11 +4979,12 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // archive catalogue or replacing the current GPU resource generation.
       // A rejected new frame must not retire an otherwise usable owner.
       const char* target_rejection=nullptr;
-      const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection);
+      gpu::OriginalTargetFailureWitness target_witness;
+      const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection,&target_witness);
       if(!contract) {
         const auto detail=std::string("original target contract incomplete: ")+
             (target_rejection?target_rejection:"unknown");
-        ReportRejected(frame->sequence,detail.c_str());
+        ReportRejected(frame->sequence,detail.c_str(),frame.get(),&target_witness);
         return;
       }
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
@@ -5010,7 +5037,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(result!=gpu::NativeFrameSubmission::Submitted) {
         const auto* detail=owner->native_executor->LastFailure();
         ReportRejected(frame->sequence,*detail?detail:
-            (staged?"incomplete original GPU source":"native GPU submission failed"));
+            (staged?"incomplete original GPU source":"native GPU submission failed"),frame.get());
       } else {
         last_rejection_.clear();
         // The exclusive executor owns the actual Present. Publish the
@@ -5028,12 +5055,16 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(result==gpu::NativeFrameSubmission::FailedAfterGpu)
         g_eor_gpu_failures.fetch_add(1,std::memory_order_relaxed);
     } catch(const std::exception& error) {
-      ReportRejected(frame->sequence,error.what());
-    } catch (...) {ReportRejected(frame->sequence,"unknown original frame preparation exception");}
+      ReportRejected(frame->sequence,error.what(),frame.get());
+    } catch (...) {ReportRejected(frame->sequence,"unknown original frame preparation exception",frame.get());}
     if(staged && owner && owner->backend)
       owner->backend->DiscardUnsubmittedOriginalFontDraws(frame->sequence);
   }
   bool presented_=false;
+  bool qa_directory_checked_=false;
+  uint32_t qa_count_=0;
+  std::filesystem::path qa_directory_;
+  std::set<std::string> qa_reasons_;
   std::string last_rejection_;
 };
 // Weak ownership survives deregistration until the last executing Drain
