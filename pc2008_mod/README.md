@@ -123,3 +123,21 @@ precedence when both plugins are present. The output ZIP is updated to
 24,912 bytes with 18 tested entries. The freestanding C source for the
 advanced x86 build is bundled in the package's source/HulkPC.c, separately
 from the Windows SDK C++ implementation in src/HulkPC.cpp.
+
+## Unified PC candidate installation
+
+The separate original-PC Windows build supplies `HulkPC.asi`, `dinput8.dll`,
+`HulkPC.ini` and `manifest.json`. Use the new `Install-PC-ASI.ps1` from this
+source directory, not the legacy three-module bridge installer:
+
+```powershell
+.\Install-PC-ASI.ps1 -CandidateDir 'C:\HulkCandidate' -GameDir 'C:\Games\Hulk'
+.\Install-PC-ASI.ps1 -RestoreFrom 'C:\Games\Hulk\HulkPC_backup_<id>'
+```
+
+The installer checks the exact original executable and candidate hashes,
+backs up the three affected files, preserves the existing D3D9/DXVK DLL
+and game archives, and refuses unknown loaders or conflicting legacy ASIs.
+It installs the candidate INI, retaining the old INI in the backup. Restore
+refuses to overwrite changes made after installation. No game or Windows
+runtime acceptance is implied by the installer source.
