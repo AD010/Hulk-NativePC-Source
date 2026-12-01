@@ -54,6 +54,15 @@ int main() {
   assert(auto_plan && auto_plan->format.original_graph==plan->format.original_graph);
   // A retained viewport can extend beyond the current RT. Its transform
   // is not the physical allocation size; only its scissor is intersected.
+  // RT1..3 component masks do not bind or write additional surfaces.
+  // Native PSO creation checks the exact fragment outputs separately.
+  auto retained_mask=frame;
+  auto mask_registers=std::make_shared<OriginalShaderRegisters>(*retained_mask.calls[0].observed_shader_constants);
+  mask_registers->fixed_graphics_state->original_register_values[16+4]=0xffffu;
+  retained_mask.calls[0].observed_shader_constants=mask_registers;
+  assert(gpu::PlanOriginalNativeTargets(retained_mask,1280,720));
+  mask_registers->fixed_graphics_state->original_register_values[16+4]=0x1000fu;
+  assert(!gpu::PlanOriginalNativeTargets(retained_mask,1280,720));
   auto retained_raster=frame;
   retained_raster.calls[0].observed_vs_matrices->raster=
       OriginalRasterWindow{-16,-8,1600,900,0,1,false,{}};

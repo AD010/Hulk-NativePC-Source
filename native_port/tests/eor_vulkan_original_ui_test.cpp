@@ -768,7 +768,9 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
   // color-mask state. The variant must retain a matching atlas SRB.
   auto masked=call;
   auto masked_regs=std::make_shared<xdk::OriginalShaderRegisters>(*regs);
-  masked_regs->fixed_graphics_state=FixtureFixedState(screen.guest_device,0);
+  // The original mask may leave unused RT1..3 enabled. The exact
+  // Font_Main fragment program only writes RT0, whose mask is zero.
+  masked_regs->fixed_graphics_state=FixtureFixedState(screen.guest_device,0xfff0u);
   masked.observed_shader_constants=masked_regs;
   const auto masked_draw=backend.StageVerifiedOriginalFontDraw(masked,*layout,sequence,ordinal,fixture_owner,0,identities);
   mask_all_color=true;

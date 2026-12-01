@@ -58,6 +58,27 @@ int main() {
     point[point.size()-2]=5;point[16]=1;assert(!HasOriginalPointSizeOutput(point));
     point[16]=3;point.pop_back();assert(!HasOriginalPointSizeOutput(point));
   }
+  {
+    // Flattened DXC fragment output: one float4 at location zero.
+    const std::vector<uint32_t> rt0{0x07230203u,0x10500u,0,16,0,
+        (6u<<16)|15u,4,1,0x6e69616du,0,5,
+        (4u<<16)|71u,5,30,0,
+        (3u<<16)|22u,2,32,
+        (4u<<16)|23u,3,2,4,
+        (4u<<16)|32u,4,3,3,
+        (4u<<16)|59u,4,5,3};
+    assert(HasOnlyRt0FragmentOutputs(rt0));
+    auto mrt=rt0;mrt[14]=1;
+    assert(!HasOnlyRt0FragmentOutputs(mrt));
+    auto dual=rt0;dual.insert(dual.end(),{(4u<<16)|71u,5,32,1});
+    assert(!HasOnlyRt0FragmentOutputs(dual));
+    auto depth=rt0;depth[13]=11;depth[14]=22;
+    assert(HasOnlyRt0FragmentOutputs(depth));
+    auto unknown=rt0;unknown[13]=0;
+    assert(!HasOnlyRt0FragmentOutputs(unknown));
+    auto malformed=rt0;malformed.pop_back();
+    assert(!HasOnlyRt0FragmentOutputs(malformed));
+  }
   const auto p=std::filesystem::temp_directory_path()/"hulk_eor_shaderbank_synthetic.bin";
   auto data=Bank(2,2);Write(p,data);
   ShaderBank bank;bank.Load(p);

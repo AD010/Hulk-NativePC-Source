@@ -120,7 +120,11 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   // effect on the attachment. Canonicalize the inactive blend state before
   // decoding: stale blend factors must not reject real depth-only passes
   // or generate distinct Vulkan PSOs for identical depth/stencil work.
-  if(*color_mask&~15u)return {};
+  // RB_COLOR_MASK contains four 4-bit component fields, not a bound
+  // attachment mask. In the single-RT0 renderer, the other fields have
+  // no observable effect after the actual pixel output interface and
+  // XDK target chronology have been independently validated.
+  if(*color_mask&~0xffffu)return {};
   const uint32_t blend_word=(*color_mask&15u)?*blend:0x00010001u;
   const uint32_t src_raw=blend_word&31u,dst_raw=(blend_word>>8u)&31u;
   const uint32_t alpha_src_raw=(blend_word>>16u)&31u;
@@ -285,6 +289,12 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     if(!pass.original_runtime_draw_verified || !program ||
        !aot::HasOriginalPointSizeOutput(program->spirv))
       throw std::invalid_argument("Point pipeline requires original scalar PointSize output");
+  }
+  if(state.NumRenderTargets==1u) {
+    const auto* program=bank.Find(pass.original_pixel_shader_sha256,aot::Stage::Pixel);
+    if(!program || !(program->scalar_rt0_only ? *program->scalar_rt0_only :
+                      aot::HasOnlyRt0FragmentOutputs(program->spirv)))
+      throw std::invalid_argument("Original fragment program addresses unsupported color outputs");
   }
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex);
   auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask);

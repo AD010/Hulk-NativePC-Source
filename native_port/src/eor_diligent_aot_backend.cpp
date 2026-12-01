@@ -74,6 +74,10 @@ std::optional<PipelineVariantKey> OriginalPipelineVariantKey(
     if(!value)return std::nullopt;
     key.second[i]=*value;
   }
+  if(key.second[3]&~0xffffu)return std::nullopt;
+  // The native PSO is RT0-only and its original fragment outputs are
+  // independently validated. Do not compile variants for unused slots.
+  key.second[3]&=15u;
   const auto raw_depth=key.second[6]; // RB_DEPTHCONTROL (0x2200)
   key.second[4]=EffectiveVariantStencilMask(raw_depth,key.second[4],true);
   key.second[5]=EffectiveVariantStencilMask(raw_depth,key.second[5],false);
@@ -2285,7 +2289,10 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     s.context->DrawIndexed(command);
     // A failed draw did not submit a color write. Reuse bookkeeping must
     // describe the actual native command stream, not an attempted one.
-    s.resolve_reuse.DrawColorWritten(s.scene.ActiveOriginalColor(),color_mask);
+    // The actual native pipeline has exactly one color attachment.
+    // Writes masked off at RT0 cannot invalidate this image's resolve.
+    s.resolve_reuse.DrawColorWritten(s.scene.ActiveOriginalColor(),
+        color_mask?std::optional<uint32_t>{*color_mask&15u}:std::nullopt);
     return true;
   } catch (...) {
     // A Diligent exception can occur after a partial resource/constant bind.

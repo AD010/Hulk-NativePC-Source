@@ -52,7 +52,11 @@ struct Blob {
   // Only ShaderBank::Images publishes this immutable static reflection.
   // It is never a live material, texture handle, sampler state or PSO.
   SpirvImageCache cached_images{};
+  // The immutable translated pixel shader may address only RT0 (plus
+  // fragment depth/sample-mask builtins), independent of RB_COLOR_MASK.
+  std::optional<bool> scalar_rt0_only{};
 };
+bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words);
 class ShaderBank {
  public:
   // HEORSPV1 + expected/compiled counts + [source SHA, stage, words, SPIR-V].
