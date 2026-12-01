@@ -1,3 +1,9 @@
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h> // Match production SDK macro environment before the HUD header.
+#endif
 #include "../src/HudGeometry.h"
 #include <cassert>
 #include <cmath>

@@ -15,9 +15,9 @@ inline bool HudIndicesInRange(const void* indices, std::size_t count,
   for (std::size_t i = 0; i < count; ++i) {
     std::uint32_t value;
     if (indexBytes == 2) {
-      std::uint16_t small;
-      std::memcpy(&small, p + i * 2, 2);
-      value = small;
+      std::uint16_t index16;
+      std::memcpy(&index16, p + i * 2, 2);
+      value = index16;
     } else {
       std::memcpy(&value, p + i * 4, 4);
     }
