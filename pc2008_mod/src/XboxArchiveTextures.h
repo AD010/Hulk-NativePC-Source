@@ -13,14 +13,20 @@
 namespace hulkpc::arc {
 namespace fs=std::filesystem;
 using DigestFn=bool(*)(const void*,UINT,wchar_t(&)[65]);
+// A sequential catalog scan keeps one read-only ARC handle open. Every
+// indexed extent still receives the same bounds check as an individual read.
+inline bool ReadFilePart(std::ifstream& f,uint64_t size,uint64_t off,size_t len,Bytes& out){
+  if(!len||len>Limit||off>size||len>size-off)return false;
+  Bytes data(len);
+  f.seekg(static_cast<std::streamoff>(off));
+  if(!f.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(len)))return false;
+  out=std::move(data);return true;
+}
 inline bool ReadFilePart(const fs::path& path,uint64_t off,size_t len,Bytes& out){
   if(!len||len>Limit)return false;
   std::ifstream f(path,std::ios::binary|std::ios::ate);
   if(!f)return false;auto n=f.tellg();
-  if(n<0||off>uint64_t(n)||len>uint64_t(n)-off)return false;
-  Bytes data(len);f.seekg(static_cast<std::streamoff>(off));
-  if(!f.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(len)))return false;
-  out=std::move(data);return true;
+  return n>=0 && ReadFilePart(f,uint64_t(n),off,len,out);
 }
 inline bool ReadIndex(const fs::path& path,bool pc,DigestFn digest,Groups& groups){
   std::error_code ec;auto n=fs::file_size(path,ec);Bytes b;
@@ -69,6 +75,33 @@ public:
   }
   bool Available(const std::string& category)const{return archives.count(category)!=0;}
   size_t Mounted()const{return archives.size();}
+  template<class Visit> bool Scan(const std::string& category,Visit visit)const{
+    auto rows=Find(category);auto source=archives.find(category);
+    if(!rows||source==archives.end())return false;
+    std::ifstream f(source->second,std::ios::binary|std::ios::ate);
+    if(!f)return false;
+    const auto n=f.tellg();if(n<0)return false;
+    // Index order is resource hash order. Read records in physical order
+    // instead to avoid thousands of backward seeks on slow storage.
+    std::vector<const Records::value_type*> ordered;
+    ordered.reserve(rows->size());
+    for(const auto& item:*rows)ordered.push_back(&item);
+    std::sort(ordered.begin(),ordered.end(),[](auto a,auto b){
+      return a->second.offset<b->second.offset;
+    });
+    for(const auto* item:ordered){
+      const auto& r=item->second;
+      if(!r.size||r.offset>uint64_t(n)||r.size>uint64_t(n)-r.offset)return false;
+      // These records cannot contain a DDS accepted by our bounded parser.
+      // Do not allocate an oversized archive record inside this x86 process.
+      // Refuse a partial owner index rather than guessing its ownership.
+      if(r.size>Limit)return false;
+      Bytes raw;
+      if(!ReadFilePart(f,uint64_t(n),r.offset,r.size,raw)||
+         !visit(item->first,raw))return false;
+    }
+    return true;
+  }
   bool Read(const std::string& category,uint32_t key,Bytes& out)const{
     auto rows=Find(category);auto source=archives.find(category);
     if(!rows||source==archives.end())return false;
@@ -158,21 +191,28 @@ public:
     // Scan one record at a time to map the actual original PC DDS digest.
     // No wholesale ARC read or memory mapping; unrelated identical DDS
     // payloads are excluded even when one is not present on Xbox.
-    for(const auto& item:*pc){
-      Bytes raw;std::string name;size_t base;
-      if(!pcCatalog.Read("Textures",item.first,raw)||!Name(raw,"TXFL",item.first,name,base))continue;
+    ready=false;
+    decltype(owners) scannedOwners;
+    decltype(conflicts) scannedConflicts;
+    if(!pcCatalog.Scan("Textures",[&](uint32_t key,const Bytes& raw){
+      std::string name;size_t base;
+      if(!Name(raw,"TXFL",key,name,base))return true;
       const size_t limit=std::min(raw.size(),size_t(512));
-      if(base>=limit)continue;
+      if(base>=limit)return true;
       const uint8_t magic[]={'D','D','S',' '};
       auto at=std::search(raw.begin()+base,raw.begin()+limit,magic,magic+4);
-      if(at==raw.begin()+limit)continue;
+      if(at==raw.begin()+limit)return true;
       const size_t pos=at-raw.begin(),len=raw.size()-pos;
       dds::Info info;
-      if(!dds::Parse(raw.data()+pos,len,info))continue;
-      wchar_t hash[65]{};if(!digest(raw.data()+pos,UINT(len),hash))continue;
+      if(!dds::Parse(raw.data()+pos,len,info))return true;
+      wchar_t hash[65]{};if(!digest(raw.data()+pos,UINT(len),hash))return false;
       for(auto& c:name)c=Upper(c);
-      if(!owners.emplace(hash,Owner{item.first,std::move(name)}).second)conflicts.emplace(hash);
-    }
+      if(!scannedOwners.emplace(hash,Owner{key,std::move(name)}).second)
+        scannedConflicts.emplace(hash);
+      return true;
+    }))return false;
+    owners.swap(scannedOwners);conflicts.swap(scannedConflicts);
+    failed.clear();cache.clear();cacheBytes=0;
     ready=!owners.empty();return ready;
   }
   bool Active()const{return ready;}
