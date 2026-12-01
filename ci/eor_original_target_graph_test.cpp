@@ -244,6 +244,34 @@ int main() {
   assert(resolved_upper && resolved_upper->format.original_graph.HasResolve(0x200u));
   direct_mrt.commands[direct_mrt.commands.size()-3].captured_resolve_color_owner=4u;
   assert(!gpu::PlanOriginalNativeTargets(direct_mrt,1280,720));
+  // ClearF independently addresses a sparse upper slot; its image is
+  // real even though no simultaneous Draw writes that slot.
+  auto sparse_clear=frame;
+  RawCommand bind_three=bind_upper;bind_three.gpr[1]=3u;bind_three.gpr[2]=0x300u;
+  sparse_clear.commands.insert(sparse_clear.commands.begin()+4,bind_three);
+  auto sparse_state=State(4,1280,720);
+  sparse_state.original_color_attachments.emplace();
+  (*sparse_state.original_color_attachments)[0]={4u,sparse_state.original_color_extent};
+  (*sparse_state.original_color_attachments)[3]={0x300u,sparse_state.original_color_extent};
+  sparse_clear.commands[5].captured_clear_targets=std::make_shared<OriginalVsMatrices>(sparse_state);
+  sparse_clear.commands[5].captured_clear->flags=9u;
+  sparse_clear.commands[5].gpr[1]=9u;
+  sparse_clear.calls[0].observed_vs_matrices=sparse_state;
+  auto resolve_three=resolve_upper;resolve_three.gpr[1]=3u;resolve_three.gpr[3]=0x400u;
+  resolve_three.captured_resolve_color_owner=0x300u;
+  sparse_clear.commands.insert(sparse_clear.commands.end()-2,resolve_three);
+  const auto sparse_plan=gpu::PlanOriginalNativeTargets(sparse_clear,1280,720);
+  assert(sparse_plan && sparse_plan->format.original_graph.HasColor(0x300u));
+  assert(sparse_plan->format.original_graph.HasResolve(0x400u));
+  const auto clear_three=gpu::PlanOriginalNativeClearOperations(sparse_plan->format.original_graph,
+      sparse_clear.commands[5],4u);
+  assert(clear_three && clear_three->count==2u && clear_three->operations[1].owner==0x300u);
+  auto wrong_sparse=sparse_state;
+  (*wrong_sparse.original_color_attachments)[3].extent=OriginalSurfaceExtent{320,180};
+  assert(!gpu::VerifiedOriginalClearColorSlots(wrong_sparse,9u));
+  (*wrong_sparse.original_color_attachments)[3]={4u,sparse_state.original_color_extent};
+  assert(!gpu::VerifiedOriginalClearColorSlots(wrong_sparse,9u));
+  assert(!gpu::VerifiedOriginalClearColorSlots(sparse_state,5u)); // absent RT2
   auto mismatched_mrt=physical_mrt;
   (*mismatched_mrt.calls[0].observed_vs_matrices->original_color_attachments)[1].guest_object=0x200u;
   assert(!gpu::PlanOriginalNativeTargets(mismatched_mrt,1280,720));

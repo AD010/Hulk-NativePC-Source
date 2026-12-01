@@ -186,6 +186,27 @@ inline bool MatchOriginalUpperColorSelections(const xdk::OriginalVsMatrices& liv
   selected=next;bound=next_bound;
   return true;
 }
+// ClearF is replayed as independent native image clears. Unlike a
+// simultaneous Draw it needs no contiguous attachment prefix. Verify
+// every selected original owner, including the RT0 rectangle basis;
+// do not demand storage or format evidence from unselected slots.
+inline bool VerifiedOriginalClearColorSlots(const xdk::OriginalVsMatrices& live,
+    uint32_t flags) noexcept {
+  if(!flags || (flags&~0x3fu))return false;
+  if(!(flags&0xeu))return true;
+  if(!VerifiedOriginalColorAttachmentPrefix(live,1u))return false;
+  const auto& colors=*live.original_color_attachments;
+  for(uint32_t slot=1;slot<4;++slot) {
+    if(!(flags&(1u<<slot)))continue;
+    const auto& a=colors[slot];
+    if(!a.guest_object || (a.guest_object&3u) || !a.extent ||
+       a.extent!=colors[0].extent || a.guest_object==live.original_depth_guest_object ||
+       a.guest_object==colors[0].guest_object)return false;
+    for(uint32_t prev=1;prev<slot;++prev)
+      if((flags&(1u<<prev)) && colors[prev].guest_object==a.guest_object)return false;
+  }
+  return true;
+}
 struct OriginalNativeClearOperation {uint32_t owner=0;xdk::OriginalXdkClearF clear;};
 struct OriginalNativeClearPlan {std::array<OriginalNativeClearOperation,4> operations{};uint32_t count=0;};
 inline std::optional<OriginalNativeClearPlan> PlanOriginalNativeClearOperations(
@@ -196,9 +217,8 @@ inline std::optional<OriginalNativeClearPlan> PlanOriginalNativeClearOperations(
   uint32_t count=1;
   if(flags&0xeu) {
     if(!cmd.captured_clear_targets || cmd.captured_clear_targets->original_rt0_guest_object!=rt0)return {};
-    const auto verified=xdk::VerifiedContiguousColorAttachmentCount(*cmd.captured_clear_targets);
-    if(!verified || (flags&15u&~((1u<<*verified)-1u)))return {};
-    count=*verified;
+    if(!VerifiedOriginalClearColorSlots(*cmd.captured_clear_targets,flags))return {};
+    count=4u;
   }
   OriginalNativeClearPlan result{};
   for(uint32_t slot=0;slot<count;++slot) {
@@ -489,9 +509,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     colors.insert(state.original_rt0_guest_object);
     if(draw || (clear_flags&0xeu)) {
       const auto count=draw ? OriginalDrawColorAttachmentCount(state,*mask) :
-          xdk::VerifiedContiguousColorAttachmentCount(state);
-      if(!count || (!draw && (clear_flags&15u&~((1u<<*count)-1u))))
-        return fail("unverified original MRT binding");
+          VerifiedOriginalClearColorSlots(state,clear_flags) ? std::optional<uint32_t>{4u} : std::nullopt;
+      if(!count)return fail("unverified original MRT binding");
       for(uint32_t slot=1;slot<*count;++slot) {
         if(!draw && !(clear_flags&(1u<<slot)))continue;
         const auto& a=(*state.original_color_attachments)[slot];
