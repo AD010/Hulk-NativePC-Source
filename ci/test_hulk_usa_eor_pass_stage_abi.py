@@ -150,8 +150,11 @@ class OriginalDualStagePassTests(unittest.TestCase):
         observer=bridge.split("void ObserveOriginalEorShaderPass(",1)[1].split("void ObserveOriginalEorMaterialDescriptor(",1)[0]
         # Both the original observer and recovered Font_Main scope use
         # the same pass-record reader. Verify the delegation and the reader.
-        self.assertIn("ReadOriginalPassAtSource(g_source_shader_method_stack[g_source_shader_method_depth-1u],",observer)
-        self.assertIn("original_ctx.r3.u32,original_ctx.r4.u32,original_guest_base);",observer)
+        # The original setter can run inside an unrelated nested shader.
+        # Require every active ancestor to be considered, and only a live
+        # context match to authorize reading the original pass into it.
+        self.assertRegex(observer,r"for\(size_t i=g_source_shader_method_depth;i>0;--i\)\s*\{\s*auto& scope=g_source_shader_method_stack\[i-1u\];")
+        self.assertRegex(observer,r"const auto live_context=ReadUsaLiveShaderMaterialContext\(\s*scope.original_shader_instance_guest,scope.original_shader_vtable_guest,\s*ReadGuest,original_guest_base\);\s*if\(live_context && \*live_context==original_ctx.r3.u32\)\s*ReadOriginalPassAtSource\(scope,original_ctx.r3.u32,original_ctx.r4.u32,\s*original_guest_base\);")
         reader=bridge.split("static void ReadOriginalPassAtSource(",1)[1].split("void ObserveOriginalEorShaderPass(",1)[0]
         self.assertIn("ClearOriginalShaderPassObservation(scope);",reader)
         self.assertIn("scope.original_pass_state_record_captured=false;",capture)
