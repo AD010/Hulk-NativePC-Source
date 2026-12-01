@@ -147,7 +147,7 @@ class BridgeTests(unittest.TestCase):
                     bridge.texture_override(prefix+old,key,x.make_dds(w,h,fmt,mips(w,h,n)))
     def test_world_texture_runtime_alias_and_collision(self):
         import xbox_texture_to_dds as x
-        for collision in (False,True):
+        for collision in (None,'original','restored'):
             with self.subTest(collision=collision), tempfile.TemporaryDirectory() as folder:
                 root=Path(folder);data=root/'original';data.mkdir()
                 key=bridge.crc_hash('wall')
@@ -161,7 +161,7 @@ class BridgeTests(unittest.TestCase):
                 arc=bytearray(b'\0'*4+payload)
                 if collision:
                     other=bridge.crc_hash('other')
-                    alias=b'TXFLother\0'+b'\x11'*40+embedded
+                    alias=b'TXFLother\0'+b'\x11'*40+(old if collision=='original' else embedded)
                     rows[other]=(len(arc),len(alias),0);names[other]=(b'other',b'\0'*8)
                     arc.extend(alias)
                 end=len(arc)
@@ -185,12 +185,18 @@ class BridgeTests(unittest.TestCase):
                     out=root/'package'
                     report=bridge.build_world_package(index,data,manifest,out)
                     alias=out/'textures'/(bridge.hash256(embedded)+'.dds')
-                    self.assertEqual(report['runtime_texture_aliases']['written'],0 if collision else 1)
+                    original_alias=out/'textures'/(bridge.hash256(old)+'.dds')
+                    self.assertEqual(report['runtime_texture_aliases']['written'],int(collision!='restored'))
+                    self.assertEqual(report['runtime_texture_aliases']['original_written'],int(collision!='original'))
+                    for kind,path in (('restored',alias),('original',original_alias)):
+                        if collision==kind:
+                            self.assertFalse(path.exists())
+                        else:
+                            self.assertEqual(path.read_bytes(),hd)
                     if collision:
-                        self.assertFalse(alias.exists())
                         self.assertEqual(len(report['runtime_texture_aliases']['skipped']),1)
+                        self.assertEqual(report['runtime_texture_aliases']['skipped'][0]['identity'],collision)
                     else:
-                        self.assertEqual(alias.read_bytes(),hd)
                         # A different full-resolution DDS may have compatible
                         # dimensions but not the restored artwork. Reject it.
                         wrong=x.make_dds(8,8,18,[b'\x01'*32,b'\x03'*8])

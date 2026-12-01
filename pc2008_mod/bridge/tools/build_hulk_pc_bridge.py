@@ -282,7 +282,7 @@ def resource_key(value):
 
 def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, final_entries,
                                   records, output_dir):
-    """Preserve HD lookup after the native TXFL mip replacement changes its digest.
+    """Preserve HD lookup for both original and restored PC TXFL identities.
 
     The D3DX hook looks up DDS byte identity, not the resource CRC. Refuse
     aliases owned by another texture in either the original or final archive:
@@ -297,7 +297,7 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
             if not isinstance(path,str) or not path or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
                 raise ValueError('Invalid runtime DDS alias source')
             requests.append((resource_key(row['resource_hash']),Path(path),digest))
-    result={'written':0,'skipped':[]}
+    result={'written':0,'original_written':0,'skipped':[]}
     if not requests:
         return result
     from build_texture_cache import pc_dds, dds_info
@@ -320,10 +320,19 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
     before=owners(original_arc,original_entries)
     after=owners(final_arc,final_entries)
     for key,path,expected in requests:
+        _,original=pc_dds(x.read_record(original_arc,original_entries,key),key)
         _,embedded=pc_dds(x.read_record(final_arc,final_entries,key),key)
-        digest=hash256(embedded)
-        if after.get(digest)!= {key} or before.get(digest,set())-{key}:
-            result['skipped'].append({'resource_hash':f'{key:08x}','reason':'ambiguous DDS ownership'})
+        # World archives may be disabled or the loader may select the original
+        # generation. A standalone HD cache must work for either identity.
+        aliases=[]
+        for kind,dds in (('restored',embedded),('original',original)):
+            digest=hash256(dds)
+            if (before.get(digest,set()) | after.get(digest,set())) != {key}:
+                result['skipped'].append({'resource_hash':f'{key:08x}',
+                    'identity':kind,'reason':'ambiguous DDS ownership'})
+                continue
+            aliases.append((kind,digest))
+        if not aliases:
             continue
         if not 128<=path.stat().st_size<=x.LIMIT:
             raise ValueError('Unsafe runtime DDS source size')
@@ -337,9 +346,17 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
         if select_pc_mip_blocks(embedded,source,dds_info)!=embedded[128:]:
             raise ValueError('Runtime DDS source does not contain exact restored PC mip blocks')
         output_dir.mkdir(exist_ok=True)
-        with (output_dir/(digest+'.dds')).open('xb') as f:
-            f.write(source)
-        result['written']+=1
+        for kind,digest in aliases:
+            # Both identities are checked against both generations before
+            # writing. Do not duplicate a file if the digests happen to match.
+            target=output_dir/(digest+'.dds')
+            if target.exists():
+                if target.read_bytes()!=source:
+                    raise ValueError('Conflicting runtime DDS alias')
+            else:
+                with target.open('xb') as f:
+                    f.write(source)
+            result['written' if kind=='restored' else 'original_written']+=1
     return result
 
 
@@ -425,7 +442,7 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
             if any(off<4 or size<=0 or reserved or off+size>int.from_bytes(arc[:4],'little')
                    for off,size,reserved in final[group].values()):
                 raise ValueError('Combined ARC/index extent mismatch')
-        texture_aliases={'written':0,'skipped':[]}
+        texture_aliases={'written':0,'original_written':0,'skipped':[]}
         if 'Textures' in normalized:
             name=CATEGORIES['Textures']
             texture_aliases=stage_runtime_texture_aliases(pc_data/name,original['Textures'],
