@@ -4,6 +4,7 @@
 // Must run on the render thread of an existing DiligentCore/Vulkan device.
 #include "eor_native_frame.h"
 #include "eor_original_target_storage.h"
+#include "eor_original_clear_coverage.h"
 #include "eor_xdk_draw_capture.h"
 #include <array>
 #include <cstdint>
@@ -713,6 +714,16 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     if(cmd.kind==xdk::CommandKind::SetDepthStencilSurface)active_depth.reset();
   }
   std::set<uint32_t> initialized_color,initialized_depth,initialized_stencil;
+  std::map<std::pair<uint32_t,uint32_t>,OriginalClearCoverage> partial_clears;
+  const auto record_clear=[&](std::set<uint32_t>& initialized,uint32_t owner,
+      uint32_t aspect,const xdk::OriginalXdkClearF& clear,xdk::OriginalSurfaceExtent size) {
+    if(initialized.contains(owner))return;
+    const auto key=std::pair{owner,aspect};
+    if(xdk::IsOriginalFullTargetClear(clear,size.width,size.height) ||
+       partial_clears[key].Add(clear.rect,size.width,size.height)) {
+      initialized.insert(owner);partial_clears.erase(key);
+    }
+  };
   std::set<uint32_t> declared_resolves,completed_resolves;
   for(const auto& cmd:source.commands)
     if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]!=front)
@@ -859,16 +870,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           const auto& operation=clear_plan->operations[i];
           const auto size=graph.extents.at(operation.owner);
           const auto selected=operation.clear.flags;
-          const bool full=xdk::IsOriginalFullTargetClear(operation.clear,size.width,size.height);
-          if(!full && (((selected&1u) && !initialized_color.contains(operation.owner)) ||
-                       ((selected&0x10u) && !initialized_depth.contains(*active_depth)) ||
-                       ((selected&0x20u) && !initialized_stencil.contains(*active_depth))))
-            return reject("partial Clear reads uninitialized attachment");
-          if(full) {
-            if(selected&1u)initialized_color.insert(operation.owner);
-            if(selected&0x10u)initialized_depth.insert(*active_depth);
-            if(selected&0x20u)initialized_stencil.insert(*active_depth);
-          }
+          // Clear writes its selected aspect; it does not depend on
+          // previous contents INSIDE the rectangle. Uncovered pixels
+          // remain undefined until another proven operation covers them.
+          // Resolve and dependent Draw gates below still require full
+          // initialization of the exact image/aspect they consume.
+          if(selected&1u)record_clear(initialized_color,operation.owner,1u,operation.clear,size);
+          if(selected&0x10u)record_clear(initialized_depth,*active_depth,0x10u,operation.clear,size);
+          if(selected&0x20u)record_clear(initialized_stencil,*active_depth,0x20u,operation.clear,size);
         }
         break;
       }

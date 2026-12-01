@@ -765,6 +765,23 @@ int main() {
   auto partial=frame;partial.commands[1].captured_clear->has_rect=true;
   partial.commands[1].captured_clear->rect={0,0,16,16};
   assert(!gpu::PlanOriginalNativeTargets(partial,1280,720));
+  // Two authentic adjacent Clears can establish a full color image
+  // even with no individual full-surface Clear. An overlap is not a
+  // substitute for the missing final column.
+  auto tiled=frame;
+  tiled.commands[1].gpr[2]=0x1000;
+  tiled.commands[1].captured_clear->has_rect=true;
+  tiled.commands[1].captured_clear->rect={0,0,160,180};
+  auto right=tiled.commands[1];right.captured_clear->rect={160,0,320,180};
+  tiled.commands.insert(tiled.commands.begin()+2,right);
+  assert(gpu::PlanOriginalNativeTargets(tiled,1280,720));
+  tiled.commands[2].captured_clear->rect={159,0,319,180};
+  assert(!gpu::PlanOriginalNativeTargets(tiled,1280,720));
+  auto early_partial=frame;
+  auto small=early_partial.commands[1];small.gpr[2]=0x1000;
+  small.captured_clear->has_rect=true;small.captured_clear->rect={0,0,16,16};
+  early_partial.commands.insert(early_partial.commands.begin()+1,small);
+  assert(gpu::PlanOriginalNativeTargets(early_partial,1280,720));
   auto again=partial.commands[1];
   again.gpr[2]=0x1000;
   auto updated=frame;
@@ -786,6 +803,15 @@ int main() {
     aspects.commands.insert(aspects.commands.begin()+6,bounded);
     assert(gpu::PlanOriginalNativeTargets(aspects,1280,720));
     aspects.commands[6].captured_clear->flags=aspects.commands[6].gpr[1]=plane^0x30u;
+    // A partial clear of the other aspect is legal when no later Draw
+    // reads it. Enable the missing aspect's actual comparison to prove
+    // that incomplete initialization is still rejected.
+    assert(gpu::PlanOriginalNativeTargets(aspects,1280,720));
+    auto aspect_regs=std::make_shared<OriginalShaderRegisters>(*aspects.calls[0].observed_shader_constants);
+    auto& fixed=*aspect_regs->fixed_graphics_state;
+    fixed.original_register_values[16+21+5]=plane==0x10u ? 0x201u : 0x12u;
+    fixed.original_register_values[16+13]=0x00ffff00u;
+    aspects.calls[0].observed_shader_constants=aspect_regs;
     assert(!gpu::PlanOriginalNativeTargets(aspects,1280,720));
   }
 }
