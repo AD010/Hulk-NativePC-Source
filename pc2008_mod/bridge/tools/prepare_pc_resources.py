@@ -186,7 +186,7 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
 
 def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=None,
             include_same_resolution=False,extra_manifests=(),shader_manifest=None,
-            xbox_sign_models=None):
+            xbox_sign_models=None,xbox_environment_cubes=False):
     pc_index,pc_data,xb_index,xb_arc,out=map(lambda p:Path(p).resolve(),
                                              (pc_index,pc_data,xb_index,xb_arc,out))
     repo=Path(__file__).resolve().parents[3]
@@ -210,6 +210,9 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         staged=txfl.stage(pc_index,pc_arc,texture_cache,converted)
         manifests=list(extra_manifests)
         if staged:manifests.append(converted/'world.json')
+        if xbox_environment_cubes:
+            import stage_pc_cube_maps as cubes
+            manifests.append(cubes.stage(pc_index,pc_arc,xb_index,xb_arc,region,root/'cubes'))
         if xbox_sign_models is not None:
             if not staged:
                 raise ValueError('paired sign TXFL conversion required')
@@ -275,11 +278,14 @@ def main():
                    help='explicit original-profile runtime_candidate.json from the private FXC pipeline')
     p.add_argument('--xbox-sign-models',type=Path,
                    help='opt-in matched USA Stark Tower mesh UV + paired source texture')
+    p.add_argument('--xbox-environment-cubes',action='store_true',
+                   help='import nine source-verified missing USA BC3 environment cube resources')
     a=p.parse_args()
     report=prepare(a.pc_index,a.pc_data,a.xb_index,a.xb_arc,a.region,a.out,
                    streams=a.streams,samples=a.samples,
                    include_same_resolution=a.include_same_resolution,extra_manifests=a.manifest,
-                   shader_manifest=a.shader_manifest,xbox_sign_models=a.xbox_sign_models)
+                   shader_manifest=a.shader_manifest,xbox_sign_models=a.xbox_sign_models,
+                   xbox_environment_cubes=a.xbox_environment_cubes)
     print(json.dumps({k:report[k] for k in ('decoded_texture_candidates','converted_txfl_records',
                                            'runtime_dds_files','runtime_shader_candidates','live_game_verified')},indent=2))
 if __name__=='__main__':main()

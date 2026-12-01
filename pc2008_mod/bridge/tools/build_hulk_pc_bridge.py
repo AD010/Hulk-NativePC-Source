@@ -237,22 +237,30 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         if selected=='Models':validate_model(src,key)
         elif selected=='ShaderEffects':validate_effect(src,key)
         else:
-            if key not in original:raise ValueError('No original PC TXFL envelope for extra texture')
-            off,size,_=original[key]
-            resident=arc[off:off+size]
-            if src==resident and r.get('runtime_dds_path') and r.get('runtime_dds_sha256'):
-                # No archive mutation is needed. The world builder validates
-                # the complete HD source, mip subset and ownership before
-                # publishing runtime aliases in the same transaction.
-                changes.append({'resource_hash':f'0x{key:08X}',
-                                'kind':'runtime_only','payload_bytes':len(src),'sha256':hash256(src)})
-                continue
-            validate_texture_override(resident,src,key)
+            if key not in original:
+                # Additional texture IDs are allowed only for the exact
+                # decoded native cube records, never raw Xbox textures.
+                from stage_pc_cube_maps import TEMPLATE_KEY,validate_extra_cube
+                if (TEMPLATE_KEY not in original or 'runtime_dds_path' in r or
+                    'runtime_dds_sha256' in r):
+                    raise ValueError('No original PC cube envelope or invalid extra texture alias')
+                off,size,_=original[TEMPLATE_KEY]
+                validate_extra_cube(src,key,arc[off:off+size])
+            else:
+                off,size,_=original[key]
+                resident=arc[off:off+size]
+                if src==resident and r.get('runtime_dds_path') and r.get('runtime_dds_sha256'):
+                    # The world builder validates the complete HD source,
+                    # mip subset and ownership before publishing aliases.
+                    changes.append({'resource_hash':f'0x{key:08X}',
+                                    'kind':'runtime_only','payload_bytes':len(src),'sha256':hash256(src)})
+                    continue
+                validate_texture_override(resident,src,key)
         # TXFL validation above proves identical envelope, header and size.
         # Modify only the independent virtual ARC copy, retaining original
         # offsets and avoiding hundreds of MB of unreachable texture data.
-        # Models/effects still append because their converted sizes can differ.
-        if selected=='Textures':
+        # Models/effects and authenticated extra cubes append new records.
+        if selected=='Textures' and key in original:
             pos,size,_=original[key]
             if len(src)!=size:raise ValueError('PC TXFL size changed')
             new_arc[pos:pos+size]=src
@@ -262,8 +270,9 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
             if pos+len(src)+4>ARC_LIMIT:raise ValueError('Virtual PC ARC exceeds runtime limit')
             new_arc.extend(src)
         if key not in names:
-            nend=src.find(b'\0',6 if selected=='Models' else 0)
-            name=src[(6 if selected=='Models' else 0):nend]
+            name_start=6 if selected=='Models' else (4 if selected=='Textures' else 0)
+            nend=src.find(b'\0',name_start)
+            name=src[name_start:nend]
             names[key]=(name,b'\0'*8)
         else:
             # Replacements must preserve original source resource name.
