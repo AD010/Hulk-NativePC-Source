@@ -408,14 +408,27 @@ void TryInstallCameraFarPlaneHook() {
   if(!cameraFarPlaneHookInstalled)
     Log("[Camera] far-plane hook not installed; a later D3D9 attempt may retry\r\n");
 }
-IDirect3D9* WINAPI OnCreate9(UINT sdk) {
-  if(!realCreate9)return nullptr;
-  EnsureResourceBridge();
-  LoadConfig();
-  if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
-  if(GetPrivateProfileIntW(L"Graphics",L"EnableXboxTextureCache",0,ini)==1) {
+// Run outside DllMain, before the first texture request when the loader
+// calls InitializeASI synchronously. OnCreate9 remains a fallback for
+// LoadLibrary-only loaders. Optional resource failures must not prevent D3D9.
+void TryInstallTextureCache() noexcept {
+  try {
+    if(GetPrivateProfileIntW(L"Graphics",L"EnableXboxTextureCache",0,ini)!=1)return;
     const unsigned hooks=hulkpc::texturecache::Install(ini);
     Log("[TextureCache] matching D3DX9 texture imports hooked: %u\r\n",hooks);
+  } catch(...) {
+    OutputDebugStringA("HulkPC: optional DDS cache initialization failed\n");
+  }
+}
+IDirect3D9* WINAPI OnCreate9(UINT sdk) {
+  if(!realCreate9)return nullptr;
+  try {
+    EnsureResourceBridge();
+    LoadConfig();
+    if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
+    TryInstallTextureCache();
+  } catch(...) {
+    OutputDebugStringA("HulkPC: optional D3D9 initialization failed\n");
   }
   auto* api=realCreate9(sdk);
   if(api && ReplaceVtable(api,16,&OnCreateDevice,realCreateDevice))
@@ -474,14 +487,23 @@ bool InitializePCOutsideLoaderLock() {
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
   // HookIat is idempotent and independently serialized. Retry immediately
   // if Direct3D9 became available since DLL_PROCESS_ATTACH.
-  return HookIat();
+  if(!HookIat())return false;
+  // HookIat pins the ASI before publication. Do not expose D3DX hooks
+  // from an unpinned module or while the loader lock is held.
+  TryInstallTextureCache();
+  return true;
 }
 DWORD WINAPI TryLateHook(void*) {
-  if(!InitializePCOutsideLoaderLock()) {
+  bool initialized=false;
+  try { initialized=InitializePCOutsideLoaderLock(); } catch(...) {}
+  if(!initialized) {
     // Do not wait inside a loader callback. Only the compatibility worker
     // retries when D3D9 has not yet loaded or a foreign hook owns the slot.
     for(unsigned n=0;n<200;++n) {
-      if(HookIat())return 0;
+      if(HookIat()) {
+        TryInstallTextureCache();
+        return 0;
+      }
       Sleep(10);
     }
     OutputDebugStringA("HulkPC: original D3D9 import not found, leaving game untouched\n");

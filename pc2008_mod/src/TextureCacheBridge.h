@@ -142,6 +142,10 @@ template<class Fn> inline bool Patch(void** slot,FARPROC exportAddress,Fn hook,F
   return observed==target;
 }
 inline unsigned Install(const wchar_t* ini) {
+  // Do not consume the one-time initialization before the D3DX import
+  // module is available; a later Create9 may be the first usable attempt.
+  HMODULE dll=GetModuleHandleW(L"d3dx9_35.dll");
+  if(!dll)return 0;
   std::call_once(installOnce,[&]{
     if(!ini || !*ini || GetPrivateProfileIntW(L"Graphics",L"EnableXboxTextureCache",0,ini)!=1)return;
     std::wstring path(ini);
@@ -177,8 +181,6 @@ inline unsigned Install(const wchar_t* ini) {
     };
     auto imports=nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if(!within(imports.VirtualAddress,imports.Size))return;
-    HMODULE dll=GetModuleHandleW(L"d3dx9_35.dll");
-    if(!dll)return;
     auto desc=reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base+imports.VirtualAddress);
     for(size_t i=0;i<imports.Size/sizeof(*desc) && desc[i].Name;++i) {
       const char* name=stringAt(desc[i].Name);
