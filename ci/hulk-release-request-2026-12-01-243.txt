@@ -1,0 +1,2 @@
+Owner requested continued Windows NativePC Release with private full-game cloud visual validation after MSVC C4456 fix.
+Code baseline 10500573c03269f68b1795e0f0bfd499244c4e58
