@@ -587,11 +587,13 @@ inline std::optional<model::VerifiedAttributeLayout> RuntimeAttribute(
 // Draw. No archive model is required for a transient or deformed stream.
 inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
     const xdk::RawDraw& call,const ScalarInterface& shader) {
-  if(!call.captured_vertex_bindings || !call.vertex_declaration ||
-     !shader.supported || shader.inputs.empty() || shader.inputs.front().location!=0u)
+  const auto immediate=xdk::DecodeOriginalRuntimeInlineVertices(call);
+  const auto* declaration=immediate ? &call.inline_vertices->declaration :
+      (call.captured_vertex_bindings && call.vertex_declaration ? &*call.vertex_declaration : nullptr);
+  if(!declaration || !shader.supported || shader.inputs.empty() || shader.inputs.front().location!=0u)
     throw std::invalid_argument("Missing transient vertex declaration");
   auto indexed=xdk::DecodeOriginalIndexedXdkCall(call);
-  auto vertices=xdk::DecodeOriginalVerticesXdkCall(call);
+  auto vertices=xdk::DecodeOriginalRuntimeVertices(call);
   if(!indexed && !vertices)throw std::invalid_argument("Unsupported transient Draw kind");
   const uint32_t primitive=indexed?indexed->primitive:vertices->primitive;
   const uint32_t count=indexed?indexed->index_count:vertices->vertex_count;
@@ -634,7 +636,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
   std::map<uint32_t,std::vector<std::byte>> streams;
   for(const auto& input:shader.inputs) {
     const xdk::UsaVertexElement* element=nullptr;
-    for(const auto& e:call.vertex_declaration->elements) {
+    for(const auto& e:declaration->elements) {
       const auto loc=SemanticLocation((e.original_packed_usage>>16)&255u,
                                      (e.original_packed_usage>>8)&255u);
       if(loc && *loc==input.location) {
@@ -645,25 +647,32 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
     if(!element || element->stream>=16u)
       throw std::invalid_argument("Transient shader input has no declaration");
     const auto slot=element->stream;
-    const auto& binding=call.vertex_bindings[slot];
-    auto bytes=call.source_vertex_streams[slot];
-    if(!bytes && slot==0u)bytes=call.source_vb0;
-    if(!binding || !bytes || !binding->Matches(*bytes) ||
-       !binding->stride || binding->stride>192u || binding->stride%4u ||
-       (uint64_t(owners.back())+1u)*binding->stride>binding->length)
+    // Inline data is not the stale VB0 binding. Use its own exact
+    // allocation and stride, without creating a fictitious guest VB.
+    std::shared_ptr<const xdk::OriginalGuestBufferBytes> bytes;
+    uint32_t offset=0,length=0,stride=0;
+    if(immediate) {
+      if(slot!=0u)throw std::invalid_argument("Unexpected immediate vertex stream");
+      bytes=call.inline_vertices->payload;length=bytes->guest_size;stride=call.inline_vertices->stride;
+    } else {
+      const auto& binding=call.vertex_bindings[slot];
+      bytes=call.source_vertex_streams[slot];
+      if(!bytes && slot==0u)bytes=call.source_vb0;
+      if(!binding || !bytes || !binding->Matches(*bytes))
+        throw std::invalid_argument("Unverified transient stream binding");
+      offset=binding->offset;length=binding->length;stride=binding->stride;
+    }
+    if(!stride || stride>192u || stride%4u || (uint64_t(owners.back())+1u)*stride>length)
       throw std::invalid_argument("Transient vertex window outside source allocation");
     auto [it,inserted]=streams.try_emplace(slot);
-    if(inserted) {
-      it->second=GatherRuntimeVertexBytes(bytes->bytes,
-          binding->offset,binding->length,binding->stride,owners);
-    }
+    if(inserted)it->second=GatherRuntimeVertexBytes(bytes->bytes,offset,length,stride,owners);
     const auto format=RuntimeAttribute(*element);
     if(!format || (input.uint_bits && input.location!=1u &&
         input.location!=2u && input.location!=9u) ||
        (input.location==9u && (!input.uint_bits ||
           format->encoding!=model::AttributeEncoding::UInt8)))
       throw std::invalid_argument("Unsupported transient scalar vertex format");
-    auto values=model::DecodeVerifiedAttributeBytes(it->second,binding->stride,out.vertex_count,*format);
+    auto values=model::DecodeVerifiedAttributeBytes(it->second,stride,out.vertex_count,*format);
     if(format->components<4u)for(auto& v:values)v[3]=1.f;
     out.attributes.emplace_back();out.integer_attributes.emplace_back();
     if(input.location==9u) {

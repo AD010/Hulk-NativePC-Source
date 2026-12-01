@@ -562,6 +562,14 @@ struct OriginalInlineGlyphBatch {
   uint32_t declaration=0, vertex_count=0;
   std::shared_ptr<const OriginalGuestBufferBytes> payload;
 };
+// BeginVertices/EndVertices is a general XDK immediate stream mechanism.
+// The actual observed EoR wrapper, live declaration, primitive, stride
+// and allocation define this geometry independently of shader class.
+struct OriginalInlineVertexBatch {
+  UsaVertexDeclaration declaration;
+  uint32_t primitive=0,stride=0,vertex_count=0;
+  std::shared_ptr<const OriginalGuestBufferBytes> payload;
+};
 // These are original engine geometry wrappers, not a guessed direct
 // BL caller: both wrappers tail-branch into the original XDK method.
 // The retained LR therefore identifies their own source call site.
@@ -620,6 +628,7 @@ struct RawDraw {
   // Non-owning static reason from the inline capture function. Never
   // retain an exception pointer, a guest address or a transient string.
   const char* inline_capture_failure=nullptr;
+  std::optional<OriginalInlineVertexBatch> inline_vertices;
 };
 // This classification is not itself a GPU submission authorization.
 inline bool IsVerifiedVertexOnlyDepthDraw(const RawDraw& draw) noexcept {
@@ -1083,6 +1092,19 @@ inline std::optional<std::array<uint32_t,6>> CaptureUsaFontFetchAtDraw(
   return CaptureUsaFontFetch(draw.gpr[0],read,state);
 }
 std::optional<VerticesXdkCall> DecodeOriginalFontVertices(const RawDraw& call);
+std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
+    const RawDraw& call,uint32_t observed_entry_wrapper,
+    ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers);
+std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw& call) noexcept;
+inline bool HasRuntimeInlineFontGeometry(const RawDraw& call) noexcept {
+  return DecodeOriginalRuntimeInlineVertices(call) &&
+      call.inline_vertices->declaration.font_main_elements &&
+      call.inline_vertices->stride==24u && call.inline_vertices->primitive==13u;
+}
+inline std::optional<VerticesXdkCall> DecodeOriginalRuntimeVertices(const RawDraw& call) {
+  return call.kind==Kind::EndVertices ? DecodeOriginalRuntimeInlineVertices(call) :
+                                      DecodeOriginalVerticesXdkCall(call);
+}
 // Mandatory data for the built-in Vulkan producer. This is only a negative
 // admission gate: it does not authorize a material, pipeline or Present.
 inline bool HasRequiredReplayRegisters(const RawDraw& draw) noexcept {
@@ -1133,7 +1155,8 @@ inline bool HasRequiredReplayVertexPayload(const RawDraw& draw) noexcept {
 }
 inline bool HasRequiredReplaySnapshot(const RawDraw& draw) noexcept {
   if(!HasOriginalDrawProgram(draw) || !HasRequiredReplayRegisters(draw))return false;
-  if(draw.kind==Kind::EndVertices)return bool(DecodeOriginalFontVertices(draw));
+  if(draw.kind==Kind::EndVertices)return bool(DecodeOriginalFontVertices(draw)) ||
+      bool(DecodeOriginalRuntimeInlineVertices(draw));
   if(draw.kind!=Kind::DrawVertices && draw.kind!=Kind::DrawIndexedVertices)return false;
   if(!HasRequiredReplayVertexPayload(draw))return false;
   if(draw.kind==Kind::DrawIndexedVertices &&

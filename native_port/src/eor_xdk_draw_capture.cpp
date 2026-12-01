@@ -520,6 +520,61 @@ std::optional<VerticesXdkCall> DecodeOriginalFontVertices(const RawDraw& call) {
   return VerticesXdkCall{call.function,call.lr,call.gpr[0],13u,0,batch->vertex_count};
 }
 
+std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
+    const RawDraw& call,uint32_t observed_entry_wrapper,
+    ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers) {
+  // Only the actual entry hook for 82676328 may supply this wrapper.
+  // The nested call must be its independently pinned EndVertices BL site.
+  if(!read || !observed_entry_wrapper || call.kind!=Kind::EndVertices ||
+     ProvenUsaXdkDirectBlCaller(call.function,call.lr)!=0x82676328u ||
+     !call.observed_vs_matrices || !call.gpr[0] ||
+     call.observed_vs_matrices->original_guest_device!=call.gpr[0])return {};
+  const auto word=[&](uint64_t address)->std::optional<uint32_t> {
+    std::array<std::byte,4> bytes{};
+    if(address>UINT32_MAX-3u || !read(state,static_cast<uint32_t>(address),bytes.data(),4))return {};
+    return SourceWord(bytes.data());
+  };
+  const uint64_t wrapper=observed_entry_wrapper,device=call.gpr[0];
+  const auto ref=word(wrapper+12u),primitive=word(wrapper+28u),
+      count=word(wrapper+32u),stride=word(wrapper+36u);
+  const auto dwords=word(device+13456u),payload=word(device+13448u);
+  const auto live_decl=call.observed_vs_matrices->original_vertex_declaration_guest_object;
+  if(word(wrapper)!=call.gpr[0] || !ref || !*ref || !live_decl ||
+     word(*ref)!=live_decl || !primitive || !count || !*count || *count>65535u ||
+     !stride || !*stride || *stride>192u || *stride%4u ||
+     !VerifiedRuntimeTriangleListCount(*primitive,*count) ||
+     !dwords || uint64_t(*count)* *stride!=uint64_t(*dwords)*4u ||
+     !payload || !*payload || (*payload&3u))return {};
+  auto decl=ReadUsaVertexDeclaration(live_decl,read,state);
+  if(!decl || decl->streams!=1u || decl->elements.empty() ||
+     std::any_of(decl->elements.begin(),decl->elements.end(),[&](const auto& e){
+       return e.stream!=0u || e.byte_offset>=*stride;
+     }))return {};
+  auto bytes=buffers.Capture(observed_entry_wrapper,*payload,*count* *stride,read,state);
+  if(!bytes)return {};
+  return OriginalInlineVertexBatch{std::move(*decl),*primitive,*stride,*count,std::move(bytes)};
+}
+std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw& call) noexcept {
+  const auto& batch=call.inline_vertices;
+  if(call.kind!=Kind::EndVertices ||
+     ProvenUsaXdkDirectBlCaller(call.function,call.lr)!=0x82676328u ||
+     !call.gpr[0] || !call.observed_vs_matrices ||
+     call.observed_vs_matrices->original_guest_device!=call.gpr[0] ||
+     !batch || call.inline_glyphs || !batch->declaration.object ||
+     batch->declaration.object!=call.observed_vs_matrices->original_vertex_declaration_guest_object ||
+     batch->declaration.streams!=1u || batch->declaration.elements.empty() ||
+     !batch->stride || batch->stride>192u || batch->stride%4u ||
+     !batch->vertex_count || batch->vertex_count>65535u ||
+     !VerifiedRuntimeTriangleListCount(batch->primitive,batch->vertex_count) ||
+     !batch->payload || !batch->payload->guest_object || !batch->payload->guest_address ||
+     (batch->payload->guest_address&3u) ||
+     batch->payload->guest_size!=batch->vertex_count*batch->stride ||
+     batch->payload->bytes.size()!=batch->payload->guest_size ||
+     std::any_of(batch->declaration.elements.begin(),batch->declaration.elements.end(),[&](const auto& e){
+       return e.stream!=0u || e.byte_offset>=batch->stride;
+     }))return {};
+  return VerticesXdkCall{call.function,call.lr,call.gpr[0],batch->primitive,0u,batch->vertex_count};
+}
 void CompletedFrameMailbox::Publish(Frame frame) {
   if(!frame.sequence)
     throw std::invalid_argument("Original XDK frame sequence missing at native handoff");
@@ -699,7 +754,8 @@ bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
           !DecodeOriginalIndexedXdkCall(original)) ||
          (original.kind==Kind::DrawVertices &&
           !DecodeOriginalVerticesXdkCall(original)) ||
-         (original.kind==Kind::EndVertices && !DecodeOriginalFontVertices(original)) ||
+         (original.kind==Kind::EndVertices && !DecodeOriginalFontVertices(original) &&
+          !DecodeOriginalRuntimeInlineVertices(original)) ||
          original.kind==Kind::DrawVerticesUP)
         return false;
     } else if(event.function!=KnownUsaCommandAddress(event.kind) ||

@@ -2692,7 +2692,8 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
         try {
           const auto& entry=g_font_end_entry;
           font_witness=ResolveUsaInlineFontWitness(draw,
-              entry.base==guest_base?entry.owner:0u,entry.stack,entry.lr,
+              entry.base==guest_base?entry.owner:0u,
+              entry.base==guest_base?entry.stack:0u,entry.base==guest_base?entry.lr:0u,
               ctx.r31.u32,ctx.r1.u32,ReadGuest,guest_base);
           if(!font_witness && !g_source_shader_rejected_nesting) {
             // ResolveUsaInlineFontWitness already tried the raw r31 route.
@@ -2701,7 +2702,8 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
             // vetoes fallback; the ancestor still proves the live declaration,
             // allocation, unique owner and exact call or glyph count.
             const auto ancestor=RecoverUsaInlineFontAncestorWithoutEntry(
-                draw,ctx.r1.u32,entry.base==guest_base?entry.owner:0u,entry.lr,
+                draw,ctx.r1.u32,entry.base==guest_base?entry.owner:0u,
+                entry.base==guest_base?entry.lr:0u,
                 std::span<const OriginalEorShaderMethodAtDraw>{
                     g_source_shader_method_stack.data(),g_source_shader_method_depth},
                 ReadGuest,guest_base);
@@ -2716,7 +2718,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       if(draw.original_engine_shader_method) {
         // Inline EFont has its own verified wrapper recovery above.
         // World and buffered UI Draws need the same live-context repair.
-        if(kind!=Kind::EndVertices)RefreshObservedOriginalPassAtDraw(draw,guest_base);
+        if(kind!=Kind::EndVertices || !font_witness)RefreshObservedOriginalPassAtDraw(draw,guest_base);
         auto& owner=*draw.original_engine_shader_method;
         const auto& actual=*draw.observed_vs_matrices;
         // The method stack may contain observations from an earlier pass.
@@ -3071,8 +3073,27 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       }
       draw.inline_glyphs=CaptureUsaInlineGlyphs(
           draw,wrapper,stack,ReadGuest,guest_base,g_original_glyph_buffers,&failure,entry_lr);
+      // The same original wrapper serves other shaders. If the
+      // font-specific owner cannot be proven, capture the exact generic
+      // immediate stream from the REAL wrapper entry, not old VB0.
+      if(!draw.inline_glyphs && entry.base==guest_base) {
+        draw.inline_vertices=CaptureUsaInlineRuntimeVertices(draw,entry.owner,
+            ReadGuest,guest_base,g_original_glyph_buffers);
+        if(draw.inline_vertices) {
+          failure=nullptr;
+          // Optional invalid attribution does not own a direct XDK draw.
+          // All bound shader/texture identities still require independent
+          // verification through the existing runtime material producer.
+          if(!ValidOriginalShaderPassStageBinding(draw) ||
+             !ValidOriginalShaderPassSamplerStateAtDraw(draw) ||
+             !ValidOriginalEorSourceRenderItem(draw) ||
+             !ValidOriginalDecalGeometryBinding(draw) ||
+             !ValidOriginalDecalItemMaterialBinding(draw))
+            draw.original_engine_shader_method.reset();
+        }
+      }
       draw.inline_capture_failure=failure;
-      if(replay_geometry && !draw.inline_glyphs && failure) {
+      if(replay_geometry && !draw.inline_glyphs && !draw.inline_vertices && failure) {
         const auto frame=g_collector.NextFrameSequence();
         if(frame<=5 || frame%120u==0u)
           REXLOG_WARN("[HULK/EOR-FONT-GAP] frame={} draw={} reason={}",
@@ -4005,7 +4026,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
       if(font_program) {
         const auto font=draw.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(draw) :
                                                       ui::ResolveUsaBufferedFontLayout(draw);
-        if(!font)return {};
+        if(!font && !HasRuntimeInlineFontGeometry(draw))return {};
       } else if(!state.original_color_extent ||
                 (state.original_color_extent->width==source.width && state.original_color_extent->height==source.height)) {
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
@@ -4453,6 +4474,10 @@ struct AutomaticEorOwner {
     for(size_t ordinal=0;ordinal<frame.calls.size();++ordinal) {
       const auto& call=frame.calls[ordinal];
       const auto& parent=call.original_engine_shader_method;
+      if(call.kind==Kind::EndVertices) {
+        if(call.inline_vertices)runtime_required.insert(ordinal);
+        continue;
+      }
       if(parent && parent->original_shader_method_guest==0x8266a0c0u)continue;
       if(!parent || !call.observed_live_pixel_shader_header ||
          !call.observed_live_pixel_shader_header->pixel_sampling ||
@@ -4495,7 +4520,8 @@ struct AutomaticEorOwner {
       const auto& call=frame.calls[i];
       const auto ordinal=static_cast<uint32_t>(i);
       const auto& parent=call.original_engine_shader_method;
-      if(parent && parent->original_shader_method_guest==0x8266a0c0u) {
+      if(parent && parent->original_shader_method_guest==0x8266a0c0u &&
+         !call.inline_vertices) {
         auto layout=call.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(call) :
                                                   ui::ResolveUsaBufferedFontLayout(call);
         if(!layout || !layout->color || !call.observed_vs_matrices ||
@@ -4573,6 +4599,17 @@ struct AutomaticEorOwner {
             pipeline.original_view_space_verified=true;
             return;
           }
+          // Exact Font_Main pair and authentic inline declaration still
+          // establish screen-space geometry even if the engine method
+          // owner was not available. Keep the ordinary material proof.
+          if(HasRuntimeInlineFontGeometry(call) &&
+             ui::MatchesOriginalUsaFontMainProgram(pipeline.original_effect_hash,
+                 pipeline.original_pass_index,digest,pipeline.original_pixel_shader_sha256)) {
+            pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::OriginalAspectHud;
+            pipeline.original_view_space_verified=true;
+            pipeline.original_hud_clip_coordinates_verified=true;
+            return;
+          }
           const auto* vertex=pack.shaders->Find(digest,aot::Stage::Vertex);
           const auto* reflected=pack.reflection->Find(digest,aot::Stage::Vertex);
           const auto projection=vertex && reflected && call.observed_shader_constants ?
@@ -4603,7 +4640,7 @@ struct AutomaticEorOwner {
                   resolved=true;
               // A fullscreen post pass must actually cover the entire
               // original viewport. Do not infer that from its effect name.
-              if(resolved && call.captured_vertex_bindings) {
+              if(resolved && (call.captured_vertex_bindings || call.inline_vertices)) {
                 try {
                   const auto decoded=gpu::live::DecodeOriginalRuntimeGeometry(call,scalar_analysis.Get(*pack.shaders,digest,aot::Stage::Vertex).interface);
                   if(gpu::live::CoversOriginalClipQuad(decoded))

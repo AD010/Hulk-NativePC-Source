@@ -105,10 +105,11 @@ inline bool ProvesDirectXdkRuntimeBindings(const xdk::RawDraw& source,
      !source.observed_live_vertex_shader_header || !source.observed_live_pixel_shader_header ||
      !source.observed_live_eor_effect_pass ||
      !source.observed_live_pixel_shader_header->pixel_sampling ||
-     !source.captured_vertex_bindings || !source.vertex_declaration ||
+     (!xdk::DecodeOriginalRuntimeInlineVertices(source) &&
+      (!source.captured_vertex_bindings || !source.vertex_declaration)) ||
      !owner || owner!=source.gpr[0] ||
      owner!=source.observed_vs_matrices->original_guest_device ||
-     (!xdk::DecodeOriginalVerticesXdkCall(source) && !xdk::DecodeOriginalIndexedXdkCall(source)))
+     (!xdk::DecodeOriginalRuntimeVertices(source) && !xdk::DecodeOriginalIndexedXdkCall(source)))
     return false;
   const auto& live=*source.observed_vs_matrices;
   // Known engine wrapper calls may take the direct runtime path only

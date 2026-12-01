@@ -1519,7 +1519,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
     result.original_mesh_header_offset=SIZE_MAX;result.original_runtime_draw=true;
     result.original_point_list=cpu.point_list;
     result.original_direct_xdk_runtime=pass.original_direct_xdk_runtime;
-    result.source_nonindexed_linearization_verified=bool(xdk::DecodeOriginalVerticesXdkCall(call));
+    result.source_nonindexed_linearization_verified=bool(xdk::DecodeOriginalRuntimeVertices(call));
     if(call.observed_live_vertex_shader_header)
       result.original_vertex_sampling=call.observed_live_vertex_shader_header->vertex_sampling;
     if(call.observed_live_pixel_shader_header)

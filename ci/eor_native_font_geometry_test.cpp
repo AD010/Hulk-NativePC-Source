@@ -211,6 +211,37 @@ int main() {
     if(uint64_t(addr)+n>data.size())return false;
     std::memcpy(dest,data.data()+addr,n);return true;
   };
+  // The immediate geometry mechanism does not require EFont ownership.
+  // Its verified real wrapper/declaration/byte count are authoritative.
+  {
+    auto generic=in;
+    generic.original_engine_shader_method.reset();
+    xdk::OriginalGuestBufferSnapshots immediate;
+    generic.inline_vertices=xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate);
+    assert(generic.inline_vertices && generic.inline_vertices->payload->bytes.size()==192u);
+    assert(xdk::DecodeOriginalRuntimeInlineVertices(generic)->vertex_count==8u);
+    assert(xdk::HasRuntimeInlineFontGeometry(generic));
+    assert(!generic.captured_vertex_bindings && !generic.source_vb0);
+    auto invalid=generic;invalid.inline_vertices->stride=20u;
+    assert(!xdk::DecodeOriginalRuntimeInlineVertices(invalid));
+    invalid=generic;invalid.observed_vs_matrices->original_vertex_declaration_guest_object^=4u;
+    assert(!xdk::DecodeOriginalRuntimeInlineVertices(invalid));
+    invalid=generic;invalid.lr+=4u;
+    assert(!xdk::DecodeOriginalRuntimeInlineVertices(invalid));
+    write(wrapper+28,5u);
+    auto strip=xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate);
+    assert(strip && strip->primitive==5u && strip->vertex_count==8u);
+    generic.inline_vertices=strip;
+    assert(!xdk::HasRuntimeInlineFontGeometry(generic));
+    write(wrapper+28,13u);
+    write(dev+13456,47u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate));
+    write(dev+13456,48u);
+    write(wrapper+36,20u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate));
+    write(wrapper+36,24u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,0u,read,&mem,immediate));
+  }
   // The source pass loop writes multiple sampler state records; the
   // observed slot set is not the number of original records.
   constexpr uint32_t sampler_table=0x3000u;
