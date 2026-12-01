@@ -57,6 +57,9 @@ struct DiligentSceneTargets::State {
   uint32_t samples=0;
   bool prepared=false, bound=false, depth_bound=false, ready=false;
   bool mrt_bound=false;
+  // Logical per-Draw scope is separate from the retained physical MRT.
+  uint32_t physical_mrt_count=0;
+  std::array<uint32_t,4> physical_mrt_owners{};
 };
 Diligent::IFramebuffer* DiligentSceneTargets::State::ClearFramebuffer(
     Diligent::ITextureView* rtv,Diligent::ITextureView* dsv) {
@@ -178,6 +181,7 @@ void DiligentSceneTargets::AbortScene() noexcept {
     state_->bound=false;
   }
   state_->mrt_bound=false;
+  state_->physical_mrt_count=0;
   state_->ready=false;
   state_->prepared=false;
   state_->completed_intermediates.clear();
@@ -200,6 +204,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   // Never allow BeginScene after Prepare fails or returns an old allocation.
   state_->prepared=false;
   state_->ready=false;
+  state_->physical_mrt_count=0;
   state_->completed_intermediates.clear();
   state_->intermediate_coverage.clear();
   const auto& graph=verified.original_graph;
@@ -427,13 +432,14 @@ bool DiligentSceneTargets::DepthBound() const noexcept {
 }
 bool DiligentSceneTargets::SetDepthBound(bool bind) {
   if(!state_ || !state_->bound || state_->mrt_bound || !state_->color || (bind && !state_->depth))return false;
-  if(state_->depth_bound==bind)return true;
+  if(state_->depth_bound==bind)return EnsureOriginalSingleDrawTarget();
   auto* rtv=state_->color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET);
   auto* dsv=bind ? state_->depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
   if(!rtv || (bind && !dsv))return false;
   try {
     state_->context->SetRenderTargets(1,&rtv,dsv,Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     state_->depth_bound=bind;
+    state_->physical_mrt_count=0;
     return true;
   } catch (...) {AbortScene();return false;}
 }
@@ -448,6 +454,7 @@ native::Size DiligentSceneTargets::ActiveSourceExtent(native::Size fallback) con
 }
 bool DiligentSceneTargets::BindOriginalAttachments() {
   using namespace Diligent;
+  state_->physical_mrt_count=0;
   if(!state_->color || (state_->depth_bound && !state_->depth))return false;
   auto* rtv=state_->color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
   auto* dsv=state_->depth_bound ? state_->depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
@@ -509,15 +516,30 @@ bool DiligentSceneTargets::BindOriginalDrawColorTargets(
     // Diligent emits one actual Vulkan attachment set, in original slot
     // order. No duplicate surface, guessed format or one-RT fallback.
     state_->mrt_bound=true;
-    state_->context->SetRenderTargets(plan->count,views.data(),depth,
-        RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    // Like the deferred attachment binding in other native ports, keep
+    // the actual physical set across consecutive compatible draws. The
+    // source owners, formats, samples and depth were validated above.
+    if(state_->physical_mrt_count!=plan->count ||
+       state_->physical_mrt_owners!=plan->owners) {
+      state_->context->SetRenderTargets(plan->count,views.data(),depth,
+          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      state_->physical_mrt_count=plan->count;
+      state_->physical_mrt_owners=plan->owners;
+    }
     return true;
   } catch (...) {AbortScene();return false;}
 }
 bool DiligentSceneTargets::RestoreOriginalDrawColorTargets() {
   if(!state_ || !state_->bound || !state_->mrt_bound)return false;
-  if(!BindOriginalAttachments()) {AbortScene();return false;}
+  // End logical scope only. Rebind RT0 lazily at the next single-target
+  // draw/clear, actual attachment change, or detach for Resolve.
   state_->mrt_bound=false;
+  return true;
+}
+bool DiligentSceneTargets::EnsureOriginalSingleDrawTarget() {
+  if(!state_ || !state_->bound || state_->mrt_bound)return false;
+  if(!state_->physical_mrt_count)return true;
+  if(!BindOriginalAttachments()) {AbortScene();return false;}
   return true;
 }
 bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
@@ -528,6 +550,7 @@ bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
       // Preserve the original logical RT0, but do not bind the previous
       // color image or allocate a guessed surface for a transient bind.
       state_->context->SetRenderTargets(0,nullptr,nullptr,Diligent::RESOURCE_STATE_TRANSITION_MODE_NONE);
+      state_->physical_mrt_count=0;
       state_->color.Release();state_->active_color=guest;
       return true;
     } catch(...) {AbortScene();return false;}
@@ -649,6 +672,7 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
      !xdk::IsValidOriginalTargetClear(source,guest.width,guest.height))
     return false;
   if(state_->depth_bound && !state_->depth)return false;
+  if(!EnsureOriginalSingleDrawTarget())return false;
   const bool mismatched_depth=state_->depth_bound &&
       (state_->depth->GetDesc().Width!=state_->color->GetDesc().Width ||
        state_->depth->GetDesc().Height!=state_->color->GetDesc().Height ||
@@ -718,6 +742,7 @@ bool DiligentSceneTargets::ResolveScene() {
   try {
     state_->context->SetRenderTargets(0,nullptr,nullptr,Diligent::RESOURCE_STATE_TRANSITION_MODE_NONE);
     state_->bound=false;
+    state_->physical_mrt_count=0;
     if(state_->samples>1) {
       Diligent::ResolveTextureSubresourceAttribs args;
       args.Format=Color(state_->formats.color);

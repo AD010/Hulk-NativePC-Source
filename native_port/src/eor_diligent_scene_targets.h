@@ -1172,10 +1172,12 @@ class DiligentSceneTargets {
   bool SetDepthBound(bool bind);
   bool SetOriginalColorTarget(uint32_t guest);
   // Draw-only MRT scope: all images must already belong to the verified
-  // target graph. Restore RT0 before executing subsequent XDK commands.
+  // target graph. End the logical scope; compatible MRT draws retain
+  // physical bindings, and single-target consumers restore RT0 on demand.
   bool BindOriginalDrawColorTargets(const xdk::OriginalVsMatrices& live,
       const Diligent::GraphicsPipelineDesc& pipeline);
   bool RestoreOriginalDrawColorTargets();
+  bool EnsureOriginalSingleDrawTarget();
   native::Size ActiveHostExtent() const noexcept;
   uint32_t ActiveOriginalColor() const noexcept;
   native::Size ActiveSourceExtent(native::Size fallback) const noexcept;

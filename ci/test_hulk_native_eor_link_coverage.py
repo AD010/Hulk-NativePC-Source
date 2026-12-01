@@ -359,6 +359,19 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         branch.index("draw.original_engine_shader_method.reset()"))
         self.assertIn("!OriginalGeometryWrapperHasValidParent(draw) || !HasRequiredReplaySnapshot(draw)",capture)
 
+    def test_mrt_retains_compatible_physical_binding_without_skipping_draws(self):
+        host=(ROOT / "native_port/src/eor_diligent_scene_targets.cpp").read_text()
+        backend=(ROOT / "native_port/src/eor_diligent_aot_backend.cpp").read_text()
+        bind=host.split("bool DiligentSceneTargets::BindOriginalDrawColorTargets(",1)[1].split("bool DiligentSceneTargets::RestoreOriginalDrawColorTargets(",1)[0]
+        self.assertIn("state_->physical_mrt_owners!=plan->owners",bind)
+        self.assertLess(bind.index("pipeline.DSVFormat"),bind.index("state_->physical_mrt_count!=plan->count"))
+        restore=host.split("bool DiligentSceneTargets::RestoreOriginalDrawColorTargets(",1)[1].split("bool DiligentSceneTargets::EnsureOriginalSingleDrawTarget(",1)[0]
+        self.assertNotIn("BindOriginalAttachments()",restore)
+        clear=host.split("bool DiligentSceneTargets::ClearVerifiedOriginalXdk(",1)[1]
+        self.assertIn("if(!EnsureOriginalSingleDrawTarget())return false;",clear)
+        self.assertIn("else if(!s.scene.EnsureOriginalSingleDrawTarget())return false;",backend)
+        self.assertIn("s.context->DrawIndexed(command);",backend)
+
     def test_original_vertex_only_pipeline_preserves_null_pixel_semantics(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         modules=(ROOT / "native_port/src/eor_diligent_spirv_shaders.cpp").read_text()
