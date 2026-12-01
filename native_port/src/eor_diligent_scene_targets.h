@@ -301,8 +301,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
     if(!format || !surface)return fail("original target color/depth format or samples unsupported");
     // Upper component masks are not MRT bindings. The actual SetRenderTarget
-    // commands still forbid unsupported MRT; the final native PSO separately
-    // checks that the exact compiled fragment interface addresses only RT0.
+    // commands still forbid unsupported MRT; frame preflight separately
+    // checks the exact compiled fragment interface for upper write masks.
     if(draw && (!mask || (*mask&~0xffffu)))return fail("original target color mask contains reserved bits");
     if(!state.original_color_extent ||
        !register_extent(state.original_rt0_guest_object,*state.original_color_extent))

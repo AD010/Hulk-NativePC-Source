@@ -290,12 +290,10 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
        !aot::HasOriginalPointSizeOutput(program->spirv))
       throw std::invalid_argument("Point pipeline requires original scalar PointSize output");
   }
-  if(state.NumRenderTargets==1u) {
-    const auto* program=bank.Find(pass.original_pixel_shader_sha256,aot::Stage::Pixel);
-    if(!program || !(program->scalar_rt0_only ? *program->scalar_rt0_only :
-                      aot::HasOnlyRt0FragmentOutputs(program->spirv)))
-      throw std::invalid_argument("Original fragment program addresses unsupported color outputs");
-  }
+  // The actual per-draw RB_COLOR_MASK and original shader interface
+  // are checked together in frame preflight, including reused PSOs.
+  // Shader outputs without a corresponding attachment are discarded
+  // by Vulkan; their mere presence is not an unsupported MRT bind.
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex);
   auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask);
   if(!vertex || !pixel)

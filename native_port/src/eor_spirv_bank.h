@@ -57,6 +57,16 @@ struct Blob {
   std::optional<bool> scalar_rt0_only{};
 };
 bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words);
+// A nonzero upper XDK write mask may refer to a retained attachment
+// outside this epoch. Only drop those component fields when the exact
+// program cannot address them. If the guest already masked them off,
+// Vulkan itself discards outputs with no matching color attachment.
+// https://docs.vulkan.org/spec/latest/chapters/interfaces.html
+inline bool SupportsOriginalRt0WriteMask(uint32_t mask,const Blob& pixel) {
+  if(pixel.stage!=Stage::Pixel || (mask&~0xffffu))return false;
+  return !(mask&0xfff0u) || (pixel.scalar_rt0_only ? *pixel.scalar_rt0_only :
+                           HasOnlyRt0FragmentOutputs(pixel.spirv));
+}
 class ShaderBank {
  public:
   // HEORSPV1 + expected/compiled counts + [source SHA, stage, words, SPIR-V].

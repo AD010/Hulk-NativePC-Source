@@ -1711,6 +1711,15 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
              d.guest_vs_matrices->original_guest_device)
         return false;
       const auto& live_state=*registers.fixed_graphics_state;
+      // Check the immutable original program against THIS draw's write
+      // mask before reusing or building a native pipeline. The canonical
+      // RT0 PSO key alone cannot establish inactive higher source slots.
+      if(!d.original_vertex_only) {
+        const auto mask=live_state.ReadOriginalXenosRegister(0x2104u);
+        const auto* program=s.bank.Find(item.pixel_source_sha256,aot::Stage::Pixel);
+        if(!mask || !program || !aot::SupportsOriginalRt0WriteMask(*mask,*program))
+          return false;
+      }
       // A missing dynamic stencil reference used to abort a live Draw after
       // Clear and PSO binding. Admit the reference with the immutable frame
       // before any Vulkan work, and keep zero distinct from absence.
