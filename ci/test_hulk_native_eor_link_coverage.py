@@ -14,7 +14,8 @@ import tempfile
 
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
                                    patch_native_gpu_lifetime, patch_guest_vblank_clock, patch_sync_only_optional_features,
-                                    patch_sync_only_shader_storage, patch_provider_free_eor_sync, remove_retired_developer_probes)
+                                    patch_sync_only_shader_storage, patch_provider_free_eor_sync, remove_retired_developer_probes,
+                                    patch_native_input_factory)
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
@@ -22,6 +23,28 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_input_factory_skips_unavailable_sdl_gamepad(self):
+        # Exact upstream anchors; keep XInput and MnK constructors intact.
+        old = "REXCVAR_DEFINE_STRING(input_backend, \"sdl\", \"Input\", \"Input backend: sdl, xinput\")\n    .allowed({\"sdl\", \"xinput\"});\n    if (REXCVAR_GET(input_backend) == \"sdl\") {\n      auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);\n      if (sdl_driver->Setup() == X_STATUS_SUCCESS) {\n        input->AddDriver(std::move(sdl_driver));\n      }\n    }\n    auto xinput_driver = std::make_unique<xinput::XinputInputDriver>(nullptr, 0);\n    auto mnk_driver = std::make_unique<mnk::MnkInputDriver>(nullptr, 0);\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "src" / "input" / "input_system.cpp"
+            path.parent.mkdir(parents=True)
+            path.write_text(old, encoding="utf-8")
+            patch_native_input_factory(root)
+            updated = path.read_text(encoding="utf-8")
+            self.assertIn('input_backend, "native"', updated)
+            self.assertNotIn("make_unique<sdl::SDLInputDriver>", updated)
+            self.assertIn("make_unique<xinput::XinputInputDriver>", updated)
+            self.assertIn("make_unique<mnk::MnkInputDriver>", updated)
+            patch_native_input_factory(root)
+            self.assertEqual(updated, path.read_text(encoding="utf-8"))
+            broken = old.replace("sdl_driver->Setup()", "sdl_driver->UnknownSetup()")
+            path.write_text(broken, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                patch_native_input_factory(root)
+            self.assertEqual(broken, path.read_text(encoding="utf-8"))
+
     def test_retired_exclusive_renderer_never_admits_another_frame(self):
         source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
         session=source.split("class ExclusiveEorSession",1)[1].split("g_exclusive_session;",1)[0]

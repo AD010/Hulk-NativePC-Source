@@ -42,6 +42,25 @@ def patch_sdk(path: Path) -> None:
             raise ValueError(f"unexpected upstream SDL config (missing/duplicated {before[:75]})")
     path.write_text(source, encoding="utf-8", newline="\n")
 
+def patch_native_input_factory(sdk: Path) -> None:
+    """Do not instantiate a driver for the SDL subsystems compiled out of this SDK."""
+    path = sdk / "src" / "input" / "input_system.cpp"
+    source = path.read_text(encoding="utf-8-sig")
+    changes = (
+        ("REXCVAR_DEFINE_STRING(input_backend, \"sdl\", \"Input\", \"Input backend: sdl, xinput\")\n    .allowed({\"sdl\", \"xinput\"});", "REXCVAR_DEFINE_STRING(input_backend, \"native\", \"Input\",\n                      \"Input backend: native, xinput (legacy sdl selects native)\")\n    .allowed({\"native\", \"xinput\", \"sdl\"});"),
+        ("    if (REXCVAR_GET(input_backend) == \"sdl\") {\n      auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);\n      if (sdl_driver->Setup() == X_STATUS_SUCCESS) {\n        input->AddDriver(std::move(sdl_driver));\n      }\n    }", "    // Hulk native-only SDK: SDL_JOYSTICK and SDL_GAMEPAD are disabled.\n    // Do not construct the SDL gamepad driver, even for an old \"sdl\" setting.\n    // Win32 XInput remains opt-in; the separate native keyboard/mouse path is unchanged."),
+    )
+    for before, after in changes:
+        if source.count(before) == 1 and after not in source:
+            source = source.replace(before, after)
+        elif source.count(after) == 1 and before not in source:
+            continue
+        else:
+            raise ValueError("unexpected upstream native input factory")
+    # Write only after both anchors are verified; a changed SDK must fail closed.
+    path.write_text(source, encoding="utf-8", newline="\n")
+
+
 def patch_presenter_ownership(sdk: Path) -> None:
     # Honor the same explicit renderer choice before either SDK presenter
     # is allocated. No hidden environment variable and no competing swapchain.
@@ -273,6 +292,7 @@ def main() -> int:
         patch_provider_free_eor_sync(sdk)
         patch_presenter_ownership(sdk)
         patch_sdk(path)
+        patch_native_input_factory(sdk)
     except (OSError, ValueError) as exc:
         print(f"Refusing to silently ignore SDK configuration: {exc}", file=sys.stderr)
         return 1
