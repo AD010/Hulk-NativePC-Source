@@ -27,6 +27,44 @@ void W(GuestMemory& m,uint32_t address,uint32_t v) {
   auto* p=m.bytes.data()+address;
   for(int i=0;i<4;++i)p[i]=std::byte(uint8_t(v>>(24-8*i)));
 }
+void CheckOriginalColorAttachmentCapture() {
+  GuestMemory m;
+  constexpr uint32_t device=0x100,first=0x4000,step=0x100;
+  constexpr uint32_t size=(1279u<<3)|(719u<<18);
+  for(uint32_t i=0;i<5;++i)W(m,first+i*step+36,size);
+  W(m,device+12456,first+4*step);
+  for(uint32_t count=1;count<=4;++count) {
+    for(uint32_t slot=0;slot<4;++slot)
+      W(m,device+12440+slot*4,slot<count?first+slot*step:0u);
+    const auto live=CaptureUsaVsMatrices(device,ReadFake,&m);
+    assert(live && live->original_color_attachments &&
+           VerifiedContiguousColorAttachmentCount(*live)==count &&
+           live->original_rt0_guest_object==first &&
+           live->original_depth_guest_object==first+4*step);
+    for(uint32_t slot=0;slot<4;++slot) {
+      const auto& a=(*live->original_color_attachments)[slot];
+      assert(a.guest_object==(slot<count?first+slot*step:0u));
+      assert(bool(a.extent)==(slot<count));
+      if(a.extent)assert(a.extent==live->original_color_extent);
+    }
+  }
+  const auto live=CaptureUsaVsMatrices(device,ReadFake,&m);
+  assert(live);
+  auto changed=*live;
+  (*changed.original_color_attachments)[1].guest_object=first;
+  assert(!VerifiedContiguousColorAttachmentCount(changed));
+  changed=*live;(*changed.original_color_attachments)[1]={};
+  assert(!VerifiedContiguousColorAttachmentCount(changed));
+  changed=*live;(*changed.original_color_attachments)[3].guest_object=changed.original_depth_guest_object;
+  assert(!VerifiedContiguousColorAttachmentCount(changed));
+  changed=*live;(*changed.original_color_attachments)[1].extent=OriginalSurfaceExtent{640,360};
+  assert(!VerifiedContiguousColorAttachmentCount(changed));
+  W(m,device+12444,0x80000000u);
+  const auto unreadable=CaptureUsaVsMatrices(device,ReadFake,&m);
+  assert(unreadable && (*unreadable->original_color_attachments)[1].guest_object==0x80000000u &&
+         !(*unreadable->original_color_attachments)[1].extent &&
+         !VerifiedContiguousColorAttachmentCount(*unreadable));
+}
 void CheckIndexDmaFormats() {
   GuestMemory m;
   constexpr uint32_t object=0x200;
@@ -287,6 +325,7 @@ void CheckBufferSnapshots() {
 }
 }
 int main() {
+  CheckOriginalColorAttachmentCapture();
   CheckReplayIndexPayloadBounds();
   CheckReplayVertexPayload();
   {

@@ -21,6 +21,11 @@ struct OriginalSurfaceExtent {
   uint32_t width=0,height=0;
   bool operator==(const OriginalSurfaceExtent&) const=default;
 };
+struct OriginalColorAttachment {
+  uint32_t guest_object=0;
+  std::optional<OriginalSurfaceExtent> extent;
+};
+using OriginalColorAttachments=std::array<OriginalColorAttachment,4>;
 struct OriginalVsMatrices {
   static constexpr uint32_t kFirstRegister=7;
   static constexpr uint32_t kLastRegister=25;
@@ -44,6 +49,9 @@ struct OriginalVsMatrices {
   std::optional<OriginalSurfaceExtent> original_color_extent,original_depth_extent;
   // Separate physical Xenos TFETCH slots 16..19 (VS logical s0..s3).
   std::array<uint32_t,4> original_vertex_texture_guest_objects{};
+  // Present only for a real full device-shadow capture. An unreadable
+  // extent is not an unbound slot and cannot authorize physical storage.
+  std::optional<OriginalColorAttachments> original_color_attachments;
 };
 // Read only the two source-proven shader object bindings for an epoch
 // that is already ineligible for native replay. This is not a matrix,
@@ -125,9 +133,17 @@ inline std::optional<OriginalVsMatrices> CaptureUsaVsMatrices(
   result.original_index_buffer_guest_object=at(12436);
   for(uint32_t i=0;i<result.original_vertex_buffer_guest_objects.size();++i)
     result.original_vertex_buffer_guest_objects[i]=at(12460+i*4);
-  result.original_rt0_guest_object=at(12440);
+  // USA profile [device]: render_targets=12440, depth_stencil=12456.
+  // Four consecutive BE object identities come from the SAME snapshot.
+  auto& colors=result.original_color_attachments.emplace();
+  for(uint32_t slot=0;slot<colors.size();++slot) {
+    auto& attachment=colors[slot];
+    attachment.guest_object=at(12440u+slot*4u);
+    attachment.extent=ReadUsaSurfaceExtent(attachment.guest_object,reader,reader_state);
+  }
+  result.original_rt0_guest_object=colors[0].guest_object;
   result.original_depth_guest_object=at(12456);
-  result.original_color_extent=ReadUsaSurfaceExtent(result.original_rt0_guest_object,reader,reader_state);
+  result.original_color_extent=colors[0].extent;
   result.original_depth_extent=ReadUsaSurfaceExtent(result.original_depth_guest_object,reader,reader_state);
   for(uint32_t i=0;i<result.original_texture_guest_objects.size();++i)
     result.original_texture_guest_objects[i]=at(12544+i*4);
@@ -151,6 +167,30 @@ inline std::optional<OriginalVsMatrices> CaptureUsaVsMatrices(
     if(finite)result.finite_register_mask|=1u<<reg;
   }
   return result;
+}
+// For an actual native attachment set, require independent, contiguous
+// identities and equal source extents. A missing/invalid slot is never
+// substituted by RT0 or another image. Sparse sets remain unsupported.
+inline std::optional<uint32_t> VerifiedContiguousColorAttachmentCount(
+    const OriginalVsMatrices& observed) noexcept {
+  if(!observed.original_color_attachments || !observed.original_rt0_guest_object ||
+     !observed.original_color_extent)return {};
+  const auto& colors=*observed.original_color_attachments;
+  if(colors[0].guest_object!=observed.original_rt0_guest_object ||
+     colors[0].extent!=observed.original_color_extent)return {};
+  uint32_t count=0;
+  for(uint32_t i=0;i<colors.size();++i) {
+    const auto& a=colors[i];
+    if(!a.guest_object) {
+      if(a.extent)return {};
+      continue;
+    }
+    if(i!=count || (a.guest_object&3u) || !a.extent ||
+       a.extent!=colors[0].extent || a.guest_object==observed.original_depth_guest_object)return {};
+    for(uint32_t j=0;j<i;++j)if(colors[j].guest_object==a.guest_object)return {};
+    ++count;
+  }
+  return count;
 }
 // Snapshot the original Xbox USA XDK device's seven live fixed graphics
 // register groups. They contain genuine per-Draw render state, not PM4
