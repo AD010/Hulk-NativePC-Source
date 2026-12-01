@@ -436,6 +436,48 @@ inline bool OriginalSampledTargetsReady(uint32_t mask,uint32_t valid,
   }
   return true;
 }
+// Attachment initialization is a dependency of the actual operation,
+// not simply of an enabled attachment. NEVER/ALWAYS depth comparisons
+// do not observe the previous depth value. Stencil with a constant
+// comparison and independent operations likewise needs no old value.
+// Keep the existing initialization state: these are NOT full clears.
+inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
+  const uint32_t compare=(control>>4u)&7u;
+  return (control&2u) && compare!=0u && compare!=7u;
+}
+inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
+                                      uint32_t control) noexcept {
+  if(!(control&1u))return false;
+  const auto front=fixed.ReadOriginalXenosRegister(0x210du);
+  const auto back=fixed.ReadOriginalXenosRegister(0x210cu);
+  if(!front || !back)return true;
+  const auto reads=[](uint32_t face,uint32_t masks) noexcept {
+    const auto compare=face&7u;
+    if(compare!=0u && compare!=7u && ((masks>>8u)&255u))return true;
+    const auto writes=(masks>>16u)&255u;
+    if(!writes)return false;
+    // KEEP has no output dependency; ZERO/REPLACE with full mask
+    // produce an independent value. Increment/decrement/invert need old
+    // stencil; partial replacement cannot establish a full prior value.
+    for(unsigned shift:{3u,6u,9u}) {
+      const auto op=(face>>shift)&7u;
+      if(op && (op>2u || writes!=255u))return true;
+    }
+    return false;
+  };
+  return reads(control>>8u,*front) || ((control&0x80u) && reads(control>>20u,*back));
+}
+inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
+                                    uint32_t slot) noexcept {
+  const auto state=xdk::ReadOriginalColorSlotState(fixed,slot);
+  if(!state)return true;
+  if(!state->component_mask)return false;
+  // Same exact opaque blend equation as the native PSO producer:
+  // source ONE, destination ZERO, ADD, independently for RGB and A.
+  // Do not grant initialization to a partial or non-covering draw.
+  constexpr uint32_t relevant=0x1fff1fffu;
+  return (state->blend&relevant)!=0x00010001u;
+}
 // A fixed rejection label never contains private resource addresses or data.
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
@@ -672,24 +714,26 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           const auto id=(*gpu.original_color_attachments)[slot].guest_object;
           if(!colors.contains(id) || !graph.extents.contains(id) ||
              graph.extents.at(id)!=graph.extents.at(active_color) ||
-             graph.sample_counts.at(id)!=graph.sample_counts.at(active_color) ||
-             ((*color_mask&(15u<<(4u*slot))) && !initialized_color.contains(id)))
-            return reject("MRT attachment mismatch or missing initialization");
+             graph.sample_counts.at(id)!=graph.sample_counts.at(active_color))
+            return reject("MRT attachment mismatch");
+          if(!initialized_color.contains(id) && OriginalColorReadsPrior(fixed,slot))
+            return reject("Draw blends with uninitialized upper color attachment");
         }
       }
       if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
           graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
           graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return reject("Draw depth attachment mismatch");
-      // A depth/stencil-only pass may still run a real fragment shader
-      // (e.g. alpha-tested geometry). A zero RT0 component mask means
-      // native Vulkan cannot read/modify color through blending or write it.
-      // The actual PSO independently verifies the fragment outputs/mask.
-      // Do not mark color initialized: later color writes and Resolve
-      // still require the original full color clear.
-      const bool color_inactive=(*color_mask&15u)==0u;
-      if((!initialized_color.contains(active_color) && !color_inactive) ||
-         ((*control&2u) && !initialized_depth.contains(*active_depth)) ||
-         ((*control&1u) && !initialized_stencil.contains(*active_depth)))return reject("Draw reads uninitialized attachment");
+      // Do not require prior contents for a destination-independent Draw.
+      // Geometry can write some samples before a later original full Clear.
+      // Neither an opaque Draw nor a constant depth/stencil comparison
+      // establishes full-image initialization; Resolve and subsequent
+      // genuinely dependent operations still require proven contents.
+      if(!initialized_color.contains(active_color) && OriginalColorReadsPrior(fixed,0u))
+        return reject("Draw blends with uninitialized RT0");
+      if(OriginalDepthReadsPrior(*control) && !initialized_depth.contains(*active_depth))
+        return reject("Draw compares uninitialized depth");
+      if(OriginalStencilReadsPrior(fixed,*control) && !initialized_stencil.contains(*active_depth))
+        return reject("Draw reads uninitialized stencil");
       // Read-after-write is tied to the exact sampled XDK object. A stale
       // SRV from an earlier source frame may not authorize this Draw.
       const auto& registers=*draw.observed_shader_constants;

@@ -2,6 +2,7 @@
 #undef NDEBUG
 #include <cassert>
 #include <memory>
+#include <string_view>
 using namespace hulk::eor;
 using namespace hulk::eor::xdk;
 namespace {
@@ -421,6 +422,35 @@ int main() {
       RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,8}});
   auto mixed_plan=gpu::PlanOriginalNativeTargets(mixed,1280,720);
   assert(mixed_plan && mixed_plan->format.original_graph.HasDepth(8));
+  // Original depth ALWAYS and stencil ALWAYS/KEEP do not observe the
+  // old attachment. Preserve the real original pass without inventing
+  // initialized depth/stencil; later LESS/EQUAL must still be rejected.
+  auto independent_ds=mixed;
+  independent_ds.commands[5].captured_clear->flags=1u;
+  independent_ds.commands[5].gpr[1]=1u;
+  auto ds_regs=std::make_shared<OriginalShaderRegisters>(*independent_ds.calls[0].observed_shader_constants);
+  auto& ds_fixed=*ds_regs->fixed_graphics_state;
+  constexpr size_t depth_index=16+21+5;
+  ds_fixed.original_register_values[depth_index]=0x72u;
+  independent_ds.calls[0].observed_shader_constants=ds_regs;
+  assert(gpu::PlanOriginalNativeTargets(independent_ds,1280,720));
+  ds_fixed.original_register_values[depth_index]=0x12u;
+  const char* ds_reason=nullptr;
+  assert(!gpu::PlanOriginalNativeTargets(independent_ds,1280,720,&ds_reason));
+  assert(ds_reason && std::string_view(ds_reason)=="Draw compares uninitialized depth");
+  ds_fixed.original_register_values[depth_index]=0x701u;
+  ds_fixed.original_register_values[16+13]=0x00ffff00u;
+  assert(gpu::PlanOriginalNativeTargets(independent_ds,1280,720));
+  ds_fixed.original_register_values[depth_index]=0x201u;
+  assert(!gpu::PlanOriginalNativeTargets(independent_ds,1280,720,&ds_reason));
+  assert(ds_reason && std::string_view(ds_reason)=="Draw reads uninitialized stencil");
+  ds_fixed.original_register_values[16+13]=0x00ff0000u;
+  assert(gpu::PlanOriginalNativeTargets(independent_ds,1280,720));
+  assert(gpu::OriginalStencilReadsPrior(ds_fixed,0x3701u)); // dependent stencil operation
+  for(uint32_t compare=0;compare<8;++compare) {
+    assert(gpu::OriginalDepthReadsPrior(2u|(compare<<4u))==(compare!=0u && compare!=7u));
+    assert(!gpu::OriginalDepthReadsPrior(compare<<4u));
+  }
   // An independently rebound depth target is unused by a color-only
   // clear. The later matching main pass proves its true size/sample count.
   auto color_only=mixed;
@@ -665,6 +695,9 @@ int main() {
   assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
   masked_regs->fixed_graphics_state->original_register_values[16+4]=1u;
   assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  // An opaque independent draw is allowed before the later real clear.
+  masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
+  assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
   masked_regs->fixed_graphics_state->original_register_values[16+4]=0u;
   masked_before_clear.commands.erase(masked_before_clear.commands.begin()+5);
   // Both masked draws still cannot establish initialized color.
