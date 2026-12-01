@@ -83,7 +83,8 @@ if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4 OR NOT MSVC)
     message(FATAL_ERROR "The complete plugin requires the MSVC-compatible Win32/x86 Windows SDK toolchain.")
 endif()
 
-add_library(HulkPC SHARED src/HulkPC.cpp)
+add_library(HulkPC SHARED src/HulkPC.cpp bridge/src/HulkBridge.c)
+target_compile_definitions(HulkPC PRIVATE HULK_BRIDGE_EMBEDDED=1)
 target_link_libraries(HulkPC PRIVATE dxguid user32 bcrypt)
 set_target_properties(HulkPC PROPERTIES PREFIX "" OUTPUT_NAME "HulkPC"
                       SUFFIX ".asi" CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES)

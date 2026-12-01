@@ -42,7 +42,7 @@ function Assert-X86Dll([string]$Path) {
 }
 $build = Join-Path ([IO.Path]::GetTempPath()) ('HulkPC-ASI-' + [guid]::NewGuid().ToString('N'))
 $sourceFiles = @('CMakeLists.txt','HulkPC.ini') + @(
-    foreach ($relative in @('src','smoke','tests','bridge/tests','bridge/tools')) {
+    foreach ($relative in @('src','smoke','tests','bridge/src','bridge/tests','bridge/tools')) {
         Get-ChildItem -LiteralPath (Join-Path $source $relative) -Recurse -File |
             Where-Object { $_.Extension -in @('.h','.hpp','.c','.cpp','.def') } |
             ForEach-Object { $_.FullName.Substring($source.Length + 1).Replace('\','/') }

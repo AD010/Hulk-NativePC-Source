@@ -110,3 +110,16 @@ layout contract, not a cryptographic or visual certification of assets. The
 legacy single-archive modes remain supported with the same fail-closed policy.
 A portable map parser regression was compiled and run (10 assertions); the
 full Win32 bridge and actual game behavior are not certified by this test.
+
+## Unified HulkPC.asi integration
+
+The MSVC Win32 HulkPC target now links the read-only resource bridge directly.
+Configure [ResourceBridge] in HulkPC.ini, not the legacy HulkBridge.ini.
+The bundled smoke proxy calls the optional HulkPCInitialize export after
+LoadLibrary; the worker and first D3D9 call share the same once gate. This
+keeps the modern D3D9 hooks and world archive redirection in one ASI, without
+loading the legacy HulkShader shader replacement owner. The embedded bridge
+pins its module and takes the original IAT slot with compare-exchange. It
+must still be tested whether the original executable opens its first index
+before any of these initialization entry points. Do not claim an actual
+Windows build or GPU/game verification based on these source changes.

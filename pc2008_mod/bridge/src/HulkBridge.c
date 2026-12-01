@@ -130,7 +130,11 @@ static int InitPaths(void){
  if(!Join(game_folder,MAX_PATH,path,""))return 0;
  if(!Join(virtual_map,MAX_PATH,path,"HulkBridge\\HulkBridge.map"))return 0;
  char ini[MAX_PATH];
+#ifdef HULK_BRIDGE_EMBEDDED
+ if(!Join(ini,MAX_PATH,path,"HulkPC.ini"))return 0;
+#else
  if(!Join(ini,MAX_PATH,path,"HulkBridge.ini"))return 0;
+#endif
  if(GetPrivateProfileIntA("ResourceBridge","EnableResourceBridge",0,ini)!=1)return 0;
  const int category=GetPrivateProfileIntA("ResourceBridge","Category",0,ini);
  if(category<1 || category>3)return 0;
@@ -143,8 +147,7 @@ static int InitPaths(void){
  }
  return PackageReady(category);
 }
-static DWORD WINAPI Worker(LPVOID unused){
- (void)unused;
+int HulkBridgeInitialize(void){
  if(!OriginalHulk())return 0;
  if(!InitPaths()){
   OutputDebugStringA("[HulkBridge] disabled: no PC-compatible opt-in package\n");
@@ -162,11 +165,22 @@ static DWORD WINAPI Worker(LPVOID unused){
  }
  DWORD old=0;
  if(!VirtualProtect(slot,4,PAGE_EXECUTE_READWRITE,&old))return 0;
+ // Pin the owning ASI before publishing a process-lifetime IAT hook.
+ HMODULE pinned=0;
+ if(!GetModuleHandleExA(5u,(LPCSTR)HookCreateFileA,&pinned)){
+  DWORD ignored=0;VirtualProtect(slot,4,old,&ignored);return 0;
+ }
  originalCreateFile=genuine;
- HulkSwap((LPVOID volatile*)slot,(LPVOID)HookCreateFileA);
+ void* observed=(void*)InterlockedCompareExchange((volatile long*)slot,
+                         (long)HookCreateFileA,(long)genuine);
  {DWORD ignored=0;VirtualProtect(slot,4,old,&ignored);}
+ if(observed!=(void*)genuine)return 0;
  OutputDebugStringA("[HulkBridge] original 2008 PC CreateFileA virtual ARC/index bridge ACTIVE\n");
- return 0;
+ return 1;
+}
+#ifndef HULK_BRIDGE_EMBEDDED
+static DWORD WINAPI Worker(LPVOID unused){
+ (void)unused;HulkBridgeInitialize();return 0;
 }
 BOOL WINAPI DllMain(HMODULE module,DWORD reason,LPVOID unused){
  (void)unused;
@@ -177,3 +191,4 @@ BOOL WINAPI DllMain(HMODULE module,DWORD reason,LPVOID unused){
  }
  return TRUE;
 }
+#endif

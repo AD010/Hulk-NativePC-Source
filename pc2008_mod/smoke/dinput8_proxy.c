@@ -20,7 +20,16 @@ static BOOL WINAPI InitializeHulk(HULK_INIT_ONCE* once,LPVOID unused,LPVOID* con
   if(!HulkEndsAt(path,MAX_PATH,&end))return TRUE;
   // Only one plugin may own the D3D9 hooks; diagnostic probe wins.
   if(HulkAppend(path,MAX_PATH,end,"HulkPCProbe.asi") && LoadLibraryA(path))return TRUE;
-  if(HulkAppend(path,MAX_PATH,end,"HulkPC.asi") && LoadLibraryA(path))return TRUE;
+  if(HulkAppend(path,MAX_PATH,end,"HulkPC.asi")) {
+    HMODULE asi=LoadLibraryA(path);
+    if(asi) {
+      typedef BOOL (WINAPI* InitFn)(void);
+      InitFn init=(InitFn)GetProcAddress(asi,"HulkPCInitialize");
+      if(!init)init=(InitFn)GetProcAddress(asi,"_HulkPCInitialize@0");
+      if(init)init();
+      return TRUE;
+    }
+  }
   OutputDebugStringA("Hulk PC dinput8 proxy loaded but no HulkPC.asi found\n");
   return TRUE;
 }

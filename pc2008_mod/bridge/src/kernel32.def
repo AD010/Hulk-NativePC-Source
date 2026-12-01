@@ -3,6 +3,7 @@ EXPORTS
  _OutputDebugStringA@4=OutputDebugStringA
  _GetModuleHandleW@4=GetModuleHandleW
  _GetModuleHandleA@4=GetModuleHandleA
+ _GetModuleHandleExA@12=GetModuleHandleExA
  _GetModuleFileNameA@12=GetModuleFileNameA
  _GetSystemDirectoryA@8=GetSystemDirectoryA
  _LoadLibraryA@4=LoadLibraryA
@@ -15,6 +16,7 @@ EXPORTS
  _WriteFile@20=WriteFile
  _VirtualProtect@16=VirtualProtect
  _InterlockedExchange@8=InterlockedExchange
+ _InterlockedCompareExchange@12=InterlockedCompareExchange
  _GetTickCount@0=GetTickCount
  _GetPrivateProfileIntA@16=GetPrivateProfileIntA
  _GetProcessHeap@0=GetProcessHeap

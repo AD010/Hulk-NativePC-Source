@@ -18,6 +18,7 @@ typedef const unsigned short* LPCWSTR;
 #define MAX_PATH 260
 extern DLLIMPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR);
 extern DLLIMPORT HMODULE WINAPI GetModuleHandleA(LPCSTR);
+extern DLLIMPORT BOOL WINAPI GetModuleHandleExA(DWORD,LPCSTR,HMODULE*);
 extern DLLIMPORT DWORD WINAPI GetModuleFileNameA(HMODULE,char*,DWORD);
 extern DLLIMPORT DWORD WINAPI GetSystemDirectoryA(char*,DWORD);
 extern DLLIMPORT HMODULE WINAPI LoadLibraryA(LPCSTR);
@@ -31,6 +32,7 @@ extern DLLIMPORT HANDLE WINAPI CreateFileA(LPCSTR,DWORD,DWORD,LPVOID,DWORD,DWORD
 extern DLLIMPORT BOOL WINAPI WriteFile(HANDLE,const void*,DWORD,DWORD*,LPVOID);
 extern DLLIMPORT BOOL WINAPI VirtualProtect(LPVOID,DWORD,DWORD,DWORD*);
 extern DLLIMPORT long WINAPI InterlockedExchange(volatile long*,long);
+extern DLLIMPORT long WINAPI InterlockedCompareExchange(volatile long*,long,long);
 static LPVOID HulkSwap(LPVOID volatile* slot,LPVOID value) {
  return (LPVOID)InterlockedExchange((volatile long*)slot,(long)value);
 }

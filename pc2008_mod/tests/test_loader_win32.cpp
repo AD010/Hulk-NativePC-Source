@@ -33,6 +33,11 @@ int wmain(int argc, wchar_t** argv) {
     if (!length || length >= 32768) return 5;
     std::error_code ec;
     if (!std::filesystem::equivalent(loaded, argv[1], ec) || ec) return 6;
+    using Init = BOOL (WINAPI*)();
+    auto initialize=reinterpret_cast<Init>(GetProcAddress(asi,"HulkPCInitialize"));
+    if(!initialize)initialize=reinterpret_cast<Init>(GetProcAddress(asi,"_HulkPCInitialize@0"));
+    // An ordinary non-game test must never install the original game hook.
+    if(!initialize || initialize()!=FALSE || initialize()!=FALSE)return 7;
     // Leave the proxy loaded until process exit, as in the actual game.
     std::puts("Native x86 ASI loaded by proxy; system DirectInput8Create succeeded.");
     return 0;

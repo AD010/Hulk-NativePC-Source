@@ -24,6 +24,7 @@
 #include <cstdint>
 
 static_assert(sizeof(void*) == 4, "The Incredible Hulk PC 2008 is PE32/x86");
+extern "C" int HulkBridgeInitialize(void);
 namespace {
 using Create9 = IDirect3D9* (WINAPI*)(UINT);
 using CreateDeviceFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3D9*,UINT,D3DDEVTYPE,HWND,DWORD,D3DPRESENT_PARAMETERS*,IDirect3DDevice9**);
@@ -75,7 +76,10 @@ struct ShaderInfo {
 std::mutex shaderMutex, logMutex;
 std::unordered_map<void*,ShaderInfo> shaderMap;
 std::atomic<uint32_t> vsCount{0}, psCount{0}, viewProjCount{0};
-std::once_flag configOnce;
+std::once_flag configOnce, resourceBridgeOnce;
+void EnsureResourceBridge() {
+  std::call_once(resourceBridgeOnce,[]{ (void)HulkBridgeInitialize(); });
+}
 wchar_t ini[MAX_PATH]{}, logFile[MAX_PATH]{};
 bool fixAspect = false;
 // Optional D3D9 presentation interval override; independent of HUD geometry.
@@ -392,6 +396,7 @@ void TryInstallCameraFarPlaneHook() {
 }
 IDirect3D9* WINAPI OnCreate9(UINT sdk) {
   if(!realCreate9)return nullptr;
+  EnsureResourceBridge();
   LoadConfig();
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
   if(GetPrivateProfileIntW(L"Graphics",L"EnableXboxTextureCache",0,ini)==1) {
@@ -449,6 +454,7 @@ DWORD WINAPI TryLateHook(void* context) {
   // The game can parse its camera before its first Direct3DCreate9 call.
   // Install the independent camera hook as soon as the loader lock is gone,
   // rather than waiting for graphics-device initialization.
+  EnsureResourceBridge();
   LoadConfig();
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
   // Only retry the D3D9 IAT when the immediate attach-time attempt failed.
@@ -1324,7 +1330,15 @@ HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9* dev,DWORD sampler,
   }
   return hr;
 }
-} // namespace
+ } // namespace
+
+// The bundled dinput8 proxy calls this after LoadLibrary returns, outside
+// DllMain. The same once gate is used by the background worker and Create9.
+extern "C" __declspec(dllexport) BOOL WINAPI HulkPCInitialize() {
+  if(!OriginalHulk())return FALSE;
+  EnsureResourceBridge();
+  return TRUE;
+}
 
 BOOL APIENTRY DllMain(HMODULE dll,DWORD reason,LPVOID) {
   if(reason==DLL_PROCESS_ATTACH) {
