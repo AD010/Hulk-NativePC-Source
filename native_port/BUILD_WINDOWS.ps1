@@ -189,6 +189,8 @@ try {
   # Read-only guest XThread creation/affinity evidence, OFF unless requested.
   # This neither schedules Havok jobs nor changes 30/60 Hz simulation.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_thread_probe.py')) $Source
+  # Apply the host scheduling policy only; keep the source observer excluded.
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_thread_probe.py'), $Sdk, '--affinity-policy') $Source
   # Observer patch is retained for source analysis, not compiled into retail DLLs.
   # Protect save package names before any host filesystem operation.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_save_names.py'), $Sdk) $Source

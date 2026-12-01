@@ -65,10 +65,47 @@ def patch_text(src: str) -> tuple[str, bool]:
     return src, True
 
 
+HOST_AFFINITY = '''  if (rex::thread::logical_processor_count() >= 6) {
+    if (!REXCVAR_GET(ignore_thread_affinities)) {
+      thread_->set_affinity_mask(uint64_t(1) << cpu_index);
+    }
+  } else {
+    REXSYS_WARN("Too few processor cores - scheduling will be wonky");
+  }'''
+HOST_AFFINITY_NEW = '''  // Guest CPU identity was already updated above. Honor the explicit
+  // host scheduling policy before inspecting physical processor count.
+  if (REXCVAR_GET(ignore_thread_affinities)) return;
+  if (rex::thread::logical_processor_count() >= 6) {
+    thread_->set_affinity_mask(uint64_t(1) << cpu_index);
+  } else {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true, std::memory_order_relaxed)) {
+      REXSYS_WARN("Too few processor cores for requested affinity; using host scheduler");
+    }
+  }'''
+
+
+def patch_host_affinity(src: str) -> tuple[str, bool]:
+    if src.count(HOST_AFFINITY_NEW) == 1 and HOST_AFFINITY not in src:
+        return src, False
+    if src.count(HOST_AFFINITY) != 1 or HOST_AFFINITY_NEW in src or '#include <atomic>' not in src:
+        raise ValueError('Unexpected pinned XThread host affinity policy')
+    return src.replace(HOST_AFFINITY, HOST_AFFINITY_NEW, 1), True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('sdk', type=Path)
+    p.add_argument('--affinity-policy', action='store_true',
+                   help='Apply production host-affinity policy only; no guest observer')
     a = p.parse_args()
+    if a.affinity_policy:
+        path = a.sdk / 'src/system/xthread.cpp'
+        result, changed = patch_host_affinity(path.read_text(encoding='utf-8-sig'))
+        if changed:
+            path.write_text(result, encoding='utf-8', newline='\n')
+        print('[HULK/CPU] host affinity policy:', 'installed' if changed else 'already installed')
+        return
     path = a.sdk / SOURCE
     result, changed = patch_text(path.read_text(encoding='utf-8-sig'))
     if changed:
