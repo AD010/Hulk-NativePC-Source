@@ -873,7 +873,7 @@ std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call
 // Material and stage provenance must still be established by the caller.
 std::optional<uint32_t> ReadUsaInlineFontOwner(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,uint32_t wrapper_entry_lr,
-    ReadGuestBytes read,void* state);
+    ReadGuestBytes read,void* state,bool observed_wrapper_entry=false);
 // Keep the owner and the actual wrapper/stack evidence together. A stale
 // entry-hook argument must not suppress a separately authenticated live
 // stack route or select different bytes later in the same Draw.
@@ -884,10 +884,13 @@ inline std::optional<UsaInlineFontWitness> ResolveUsaInlineFontWitness(
     const RawDraw& call,uint32_t entry_wrapper,uint32_t entry_stack,
     uint32_t entry_lr,uint32_t live_wrapper,uint32_t live_stack,
     ReadGuestBytes read,void* state) {
-  if(entry_wrapper && entry_lr==0x8266A0B8u) {
+  if(entry_wrapper) {
     const uint32_t stack=entry_stack>=96u && live_stack==entry_stack-96u?
         live_stack:0u;
-    if(auto instance=ReadUsaInlineFontOwner(call,entry_wrapper,stack,entry_lr,read,state))
+    // Only the observed wrapper hook argument can use the independently
+    // authenticated inner BL when the outer LR is host-local in AOT.
+    if(auto instance=ReadUsaInlineFontOwner(call,entry_wrapper,stack,entry_lr,
+                                           read,state,true))
       return UsaInlineFontWitness{*instance,entry_wrapper,stack,entry_lr};
   }
   if(auto instance=ReadUsaInlineFontOwner(call,live_wrapper,live_stack,0u,read,state))

@@ -278,7 +278,7 @@ std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call
 }
 std::optional<uint32_t> ReadUsaInlineFontOwner(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,uint32_t wrapper_entry_lr,
-    ReadGuestBytes read,void* state) {
+    ReadGuestBytes read,void* state,bool observed_wrapper_entry) {
   if(!read || !wrapper || call.kind!=Kind::EndVertices ||
      call.function!=0x8288D8F8u || call.lr!=0x82676344u ||
      !call.observed_vs_matrices || !call.gpr[0])return {};
@@ -307,9 +307,17 @@ std::optional<uint32_t> ReadUsaInlineFontOwner(
       word(sp,0u)==sp+96u && word(sp,88u)==0x8266A0B8u;
   const auto stack_count=stack_header?word(sp,176u):std::nullopt;
   if(stack_count && *stack_count!=*count/4u)return {};
-  // An actual nested wrapper hook OR materialized matching caller stack
-  // independently proves that this is the EFont source call.
-  if(wrapper_entry_lr!=0x8266A0B8u && (!stack_count || *stack_count!=*count/4u))return {};
+  // A real entry hook provides the wrapper argument even when AOT did
+  // not materialize the outer LR. In that case independently verify the
+  // original inner call instruction, in addition to the device, count,
+  // allocation, vtable and live declaration checked above. A raw r31
+  // candidate cannot use this route. A conflicting readable stack count
+  // has already been rejected.
+  constexpr uint32_t caller=0x82676340u,target=0x8288D8F8u;
+  constexpr uint32_t bl=0x48000001u|((target-caller)&0x03fffffcu);
+  const bool entry_with_exact_call=observed_wrapper_entry && word(caller,0u)==bl;
+  if(wrapper_entry_lr!=0x8266A0B8u &&
+     (!stack_count || *stack_count!=*count/4u) && !entry_with_exact_call)return {};
   return instance;
 }
 std::optional<UsaInlineFontWitness> RecoverUsaInlineFontScopeWitness(

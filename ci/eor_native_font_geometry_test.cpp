@@ -320,6 +320,19 @@ int main() {
       wrapper,0u,read,&mem));
   assert(!xdk::ResolveUsaInlineFontWitness(in,wrapper,0u,0x8266A0BCu,
       wrapper,0u,read,&mem));
+  // The actual entry hook retains r3 even when the outer LR is not
+  // materialized. Only its argument plus the exact original inner BL
+  // and all live layout/allocation checks may recover the owner.
+  constexpr uint32_t font_end_bl=0x48000001u|((0x8288D8F8u-0x82676340u)&0x03fffffcu);
+  write(0x7ff0u,font_end_bl);
+  witness=xdk::ResolveUsaInlineFontWitness(in,wrapper,0u,0u,0u,0u,read,&mem);
+  assert(witness && witness->instance==instance && witness->wrapper==wrapper &&
+         !witness->stack && !witness->entry_lr);
+  assert(!xdk::ResolveUsaInlineFontWitness(in,0u,0u,0u,wrapper,0u,read,&mem));
+  assert(!xdk::ResolveUsaInlineFontWitness(in,stale_wrapper,0u,0u,0u,0u,read,&mem));
+  write(sp+176,3);
+  assert(!xdk::ResolveUsaInlineFontWitness(in,wrapper,sp+96u,0u,0u,sp,read,&mem));
+  write(0x7ff0u,0u);
   write(sp+176,3);
   assert(!xdk::ReadUsaInlineFontOwner(in,wrapper,sp,0x8266A0B8u,read,&mem));
   write(sp+176,2);
