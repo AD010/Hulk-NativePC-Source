@@ -5,6 +5,10 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths:
+      - 'ci/hulk-release-request-2026-11-21.txt'
   workflow_dispatch:
     inputs:
       target:
@@ -952,7 +956,7 @@ jobs:
           python ci/patch_codegen_retry.py native_port/BUILD_WINDOWS.ps1
           if ($LASTEXITCODE -ne 0) { throw 'PPC codegen recovery patch failed' }
       - name: Prepare optional owner-only full game data for cloud visual test
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -974,7 +978,7 @@ jobs:
             } else { Write-Host '[HULK/CLOUD-QA] Full game data unavailable; host probe only.' }
           }
       - name: Verify original cloud game input before expensive compilation
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -992,7 +996,7 @@ jobs:
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
-          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}
+          HULK_RELEASE_CLOUD_QA: ${{ github.event_name == 'push' || inputs.cloud_visual_test }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
@@ -1072,9 +1076,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack validation/merge/manifest failed' }
           python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final private game ZIP inventory failed' }
+      - name: Preserve verified compiled ZIP as explicitly unvalidated private owner test candidate
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $versioned = "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to verify candidate source tree' }
+          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate package verification failed' }
+          $candidate = Join-Path $env:RUNNER_TEMP "Hulk-NativePC-TEST-UNVALIDATED-$shortSha.zip"
+          Copy-Item -LiteralPath $versioned -Destination $candidate
+          gh release upload hulk-ci-input-on-publish $candidate --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private test candidate upload failed' }
+          Write-Host "Private owner test candidate: Hulk-NativePC-TEST-UNVALIDATED-$shortSha.zip"
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         id: cloud_visual
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -1083,7 +1105,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cloud QA test configuration regression failed' }
           & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual')
       - name: Save cloud visual diagnostics privately
-        if: always() && inputs.cloud_visual_test
+        if: always() && (github.event_name == 'push' || inputs.cloud_visual_test)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -1139,7 +1161,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
