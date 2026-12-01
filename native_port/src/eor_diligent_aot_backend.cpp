@@ -1783,7 +1783,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         same_attachments=same_attachments && attachments.RTVFormats[slot]==pass.exact_render_state.RTVFormats[slot];
       if(!d.original_vertex_only) {
         const auto* program=s.bank.Find(item.pixel_source_sha256,aot::Stage::Pixel);
-        if(!program || !aot::SupportsOriginalColorWriteMask(*mask,*program,*count))return false;
+        const auto effective=EffectiveOriginalColorWriteMask(*d.guest_vs_matrices,*mask);
+        if(!program || !effective ||
+           !aot::SupportsOriginalColorWriteMask(*effective,*program,*count))return false;
       }
       // A missing dynamic stencil reference used to abort a live Draw after
       // Clear and PSO binding. Admit the reference with the immutable frame

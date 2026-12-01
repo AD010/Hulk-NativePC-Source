@@ -122,15 +122,33 @@ struct OriginalNativeTargetGraph {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
 };
-inline std::optional<uint32_t> OriginalDrawColorAttachmentCount(
+// RB_COLOR_MASK may retain write bits for an explicitly unbound slot.
+// Only the independently captured full XDK attachment shadow can prove
+// that those bits cannot write an image. Preserve the original mask when
+// that snapshot is absent; legacy callers must retain their shader proof.
+inline std::optional<uint32_t> EffectiveOriginalColorWriteMask(
     const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
   if(mask&~0xffffu)return {};
-  if(!live.original_color_attachments)return 1u;
+  if(!live.original_color_attachments)return mask;
   const auto& colors=*live.original_color_attachments;
-  if(colors[0].guest_object!=live.original_rt0_guest_object ||
+  if(!live.original_rt0_guest_object ||
+     colors[0].guest_object!=live.original_rt0_guest_object ||
      colors[0].extent!=live.original_color_extent)return {};
+  for(uint32_t slot=1;slot<4;++slot) {
+    if(!colors[slot].guest_object) {
+      if(colors[slot].extent)return {};
+      mask&=~(15u<<(4u*slot));
+    }
+  }
+  return mask;
+}
+inline std::optional<uint32_t> OriginalDrawColorAttachmentCount(
+    const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
+  const auto effective=EffectiveOriginalColorWriteMask(live,mask);
+  if(!effective)return {};
+  if(!live.original_color_attachments)return 1u;
   for(uint32_t slot=1;slot<4;++slot)
-    if(colors[slot].guest_object && (mask&(15u<<(4u*slot))))
+    if(*effective&(15u<<(4u*slot)))
       return xdk::VerifiedContiguousColorAttachmentCount(live);
   return 1u;
 }

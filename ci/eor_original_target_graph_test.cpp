@@ -79,6 +79,29 @@ int main() {
   assert(gpu::PlanOriginalNativeTargets(retained_mask,1280,720));
   mask_registers->fixed_graphics_state->original_register_values[16+4]=0x1000fu;
   assert(!gpu::PlanOriginalNativeTargets(retained_mask,1280,720));
+  // An actual complete attachment snapshot proves that stale upper
+  // channel bits address no image. Without it the same bits must survive
+  // until the independent fragment-program check.
+  auto complete=State(4,1280,720);
+  assert(gpu::EffectiveOriginalColorWriteMask(complete,0xffffu)==0xffffu);
+  complete.original_color_attachments.emplace();
+  (*complete.original_color_attachments)[0]={4u,complete.original_color_extent};
+  assert(gpu::EffectiveOriginalColorWriteMask(complete,0xffffu)==15u);
+  assert(gpu::OriginalDrawColorAttachmentCount(complete,0xffffu)==1u);
+  (*complete.original_color_attachments)[1]={9u,complete.original_color_extent};
+  assert(gpu::EffectiveOriginalColorWriteMask(complete,0xffffu)==255u);
+  assert(gpu::OriginalDrawColorAttachmentCount(complete,0xffffu)==2u);
+  assert(gpu::OriginalDrawColorAttachmentCount(complete,0xff0fu)==1u);
+  (*complete.original_color_attachments)[3]={11u,complete.original_color_extent};
+  assert(gpu::EffectiveOriginalColorWriteMask(complete,0xffffu)==0xf0ffu);
+  assert(!gpu::OriginalDrawColorAttachmentCount(complete,0xffffu));
+  (*complete.original_color_attachments)[3]={0u,complete.original_color_extent};
+  assert(!gpu::EffectiveOriginalColorWriteMask(complete,15u));
+  (*complete.original_color_attachments)[3]={};
+  (*complete.original_color_attachments)[0].guest_object=99;
+  assert(!gpu::EffectiveOriginalColorWriteMask(complete,15u));
+  (*complete.original_color_attachments)[0].guest_object=4;
+  assert(!gpu::EffectiveOriginalColorWriteMask(complete,0x10000u));
   auto retained_raster=frame;
   retained_raster.calls[0].observed_vs_matrices->raster=
       OriginalRasterWindow{-16,-8,1600,900,0,1,false,{}};
