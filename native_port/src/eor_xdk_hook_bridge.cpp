@@ -646,8 +646,11 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
     if(!entry || entry->object!=row || entry->definition!=ui::kMenuItemTemplate)
       return unowned_press();
     const auto selector=api.Find(row,ui::kSelectorChild);
+    // The root and exact StorageOption owner were independently verified
+    // above. Match the ordinary VM event path: the row's optional Hidden
+    // field is not required, but its actual Selector must be readable.
     const auto visibility=ui::ClassifyPcSettingsFocus(scratch.Hidden(row,read),
-        selector?scratch.Hidden(selector->object,read):std::nullopt);
+        selector?scratch.Hidden(selector->object,read):std::nullopt,true);
     auto paint=[&](const ui::PcMenuVisual& frame) {
       return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
     };
@@ -1048,7 +1051,8 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
         // Missing field is not hidden; exact Selector.Hidden gates activation.
         if(!row || row->definition!=ui::kMenuItemTemplate)
           return reject("original StorageOption row not found");
-        if(scratch.Hidden(row->object,read)==std::optional<bool>{true})
+        const auto row_hidden=scratch.Hidden(row->object,read);
+        if(row_hidden==std::optional<bool>{true})
           return reject("original StorageOption row hidden");
         auto paint_text=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
         auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
@@ -1089,7 +1093,8 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           RememberOriginalPcSettingsShortcut(base,event->root,*row,read);
         }
         const auto selector=api.Find(row->object,ui::kSelectorChild);
-        const bool focused=selector && scratch.Hidden(selector->object,read)==std::optional<bool>{false};
+        const bool focused=ui::ClassifyPcSettingsFocus(row_hidden,
+            selector?scratch.Hidden(selector->object,read):std::nullopt,true)==ui::PcSettingsFocus::Owned;
         return g_original_pc_storage_menu.Handle(event->root,row->object,event->event,focused,
           paint,[](std::string_view key){
             if(key=="window_size") {

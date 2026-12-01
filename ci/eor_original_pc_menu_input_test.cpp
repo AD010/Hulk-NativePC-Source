@@ -73,6 +73,18 @@ int main(){
   Check(ClassifyPcSettingsFocus(false,std::nullopt)==PcSettingsFocus::Unknown);
   Check(ClassifyPcSettingsFocus(std::nullopt,false)==PcSettingsFocus::Unknown);
   Check(ClassifyPcSettingsFocus(std::nullopt,std::nullopt)==PcSettingsFocus::Unknown);
+  // An authenticated StorageOption has an optional row Hidden property.
+  // Its exact Selector still has to be visible; never steal retail ESC
+  // from an explicitly hidden row or an unreadable selector.
+  Check(ClassifyPcSettingsFocus(std::nullopt,false,true)==PcSettingsFocus::Owned);
+  Check(ClassifyPcSettingsFocus(false,false,true)==PcSettingsFocus::Owned);
+  Check(ClassifyPcSettingsFocus(true,false,true)==PcSettingsFocus::Lost);
+  Check(ClassifyPcSettingsFocus(std::nullopt,true,true)==PcSettingsFocus::Lost);
+  Check(ClassifyPcSettingsFocus(false,true,true)==PcSettingsFocus::Lost);
+  Check(ClassifyPcSettingsFocus(true,true,true)==PcSettingsFocus::Lost);
+  Check(ClassifyPcSettingsFocus(false,std::nullopt,true)==PcSettingsFocus::Unknown);
+  Check(ClassifyPcSettingsFocus(std::nullopt,std::nullopt,true)==PcSettingsFocus::Unknown);
+  Check(ClassifyPcSettingsFocus(true,std::nullopt,true)==PcSettingsFocus::Lost);
   PcSettingsEscapeEdges escape;
   Check(!escape.Poll(true,true,false,false).consume);
   auto edge=escape.Poll(true,true,true,true);
