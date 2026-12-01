@@ -5,6 +5,7 @@
 #include <fstream>
 #include <bit>
 #include <stdexcept>
+#include <set>
 
 namespace hulk::eor::aot {
 namespace {
@@ -74,16 +75,20 @@ std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> wor
   std::map<uint32_t,Output> outputs;
   std::map<uint32_t,Type> types;
   std::map<uint32_t,Decoration> decorations;
+  std::set<uint32_t> variables,main_interface;
   bool fragment_main=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16,op=words[i]&65535u;
     if(!n || n>words.size()-i)return {};
     const auto* w=words.data()+i;
     if(op==15u && n>=5u && w[1]==4u && w[3]==0x6e69616du && w[4]==0u) {
-      if(fragment_main)return {};
+      if(fragment_main || !w[2] || w[2]>=words[3])return {};
       fragment_main=true;
-    } else if(op==59u && n>=4u && w[3]==3u) {
-      if(!outputs.emplace(w[2],Output{w[1]}).second)return {};
+      for(uint32_t j=5;j<n;++j)
+        if(!w[j] || w[j]>=words[3] || !main_interface.insert(w[j]).second)return {};
+    } else if(op==59u) {
+      if(n<4u || !w[2] || w[2]>=words[3] || !variables.insert(w[2]).second)return {};
+      if(w[3]==3u && !outputs.emplace(w[2],Output{w[1]}).second)return {};
     } else if((op==21u || op==23u || op==32u) && n==4u) {
       if(!types.emplace(w[1],Type{op,w[2],w[3]}).second)return {};
     } else if(op==22u && n==3u) {
@@ -98,8 +103,12 @@ std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> wor
     i+=n;
   }
   if(!fragment_main)return {};
+  for(const auto id:main_interface)if(!variables.contains(id))return {};
   uint32_t result=0;
   for(const auto& [id,out]:outputs) {
+    // An output belonging only to another entry point does not write
+    // any attachment in the actual pipeline created with EntryPoint=main.
+    if(!main_interface.contains(id))continue;
     const auto d=decorations.find(id);
     if(d==decorations.end())return {};
     const auto& dec=d->second;

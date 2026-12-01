@@ -68,6 +68,19 @@ int main() {
         (4u<<16)|32u,4,3,3,
         (4u<<16)|59u,4,5,3};
     assert(HasOnlyRt0FragmentOutputs(rt0));
+    auto unused=rt0;
+    unused.insert(unused.end(),{(4u<<16)|71u,6u,30u,1u,(4u<<16)|59u,4u,6u,3u});
+    assert(OriginalFragmentOutputMask(unused)==15u);
+    auto active=unused;active[5]=(7u<<16)|15u;active.insert(active.begin()+11,6u);
+    assert(OriginalFragmentOutputMask(active)==255u);
+    for(const uint32_t invalid:{0u,5u,15u,16u}) {
+      auto bad=active;bad[11]=invalid;
+      assert(!OriginalFragmentOutputMask(bad));
+    }
+    auto missing=active;missing[7]=16u;
+    assert(!OriginalFragmentOutputMask(missing));
+    auto no_color=rt0;no_color[5]=(5u<<16)|15u;no_color.erase(no_color.begin()+10);
+    assert(OriginalFragmentOutputMask(no_color)==0u);
     auto mrt=rt0;mrt[14]=1;
     assert(!HasOnlyRt0FragmentOutputs(mrt));
     assert(OriginalFragmentOutputMask(mrt)==0x00f0u);
