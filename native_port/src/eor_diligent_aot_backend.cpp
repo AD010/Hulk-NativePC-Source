@@ -990,7 +990,10 @@ bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneForm
   if(s.format.original_graph==verified.original_graph &&
      a.guest_front_buffer==b.guest_front_buffer &&
      a.original_tiling_has_no_host_aliases_verified==
-         b.original_tiling_has_no_host_aliases_verified)return true;
+         b.original_tiling_has_no_host_aliases_verified &&
+     s.format.full_color_overwrites==verified.full_color_overwrites)return true;
+  // Full-image overwrite witnesses belong to the current source sequence,
+  // even if every native image and the front buffer are unchanged.
   // The Present identity or initial attachment selection can change
   // without changing resident native allocations. Refresh the complete
   // per-frame graph before validating its exact command chronology.

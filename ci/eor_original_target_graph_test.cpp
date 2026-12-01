@@ -737,7 +737,20 @@ int main() {
   assert(dump.str().find("\"command\":5")!=std::string::npos);
   assert(dump.str().find("\"omitted_commands\":0")!=std::string::npos);
   gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
-  assert(gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof));
+  const auto overwrite_plan=gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof);
+  assert(overwrite_plan && overwrite_plan->format.full_color_overwrites==proof);
+  auto next_epoch=overwrite;
+  ++next_epoch.sequence;
+  auto next_proof=proof;
+  ++next_proof.frame;
+  assert(!gpu::PlanOriginalNativeTargets(next_epoch,1280,720,nullptr,&proof));
+  const auto next_plan=gpu::PlanOriginalNativeTargets(next_epoch,1280,720,nullptr,&next_proof);
+  assert(next_plan && gpu::SameOriginalTargetStorage(overwrite_plan->format.original_graph,
+                                                    next_plan->format.original_graph));
+  assert(next_plan->format.full_color_overwrites!=overwrite_plan->format.full_color_overwrites);
+  auto other_ordinals=next_proof;
+  other_ordinals.ordinals.insert(1u);
+  assert(other_ordinals!=next_proof);
   ++proof.frame;
   assert(!gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof));
   --proof.frame;

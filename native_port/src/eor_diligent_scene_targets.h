@@ -341,6 +341,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
 struct OriginalFullColorOverwrites {
   uint64_t frame=0;
   std::set<uint32_t> ordinals;
+  bool operator==(const OriginalFullColorOverwrites&) const=default;
   bool Contains(uint64_t sequence,uint32_t ordinal) const noexcept {
     return frame && frame==sequence && ordinals.contains(ordinal);
   }
