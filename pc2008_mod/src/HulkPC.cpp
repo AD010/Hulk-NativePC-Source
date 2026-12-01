@@ -10,6 +10,7 @@
 #include "SceneProjection.h"
 #include "CityLodPolicy.h"
 #include "SamplerCapsCache.h"
+#include "StateBlockRecording.h"
 #include "TextureCacheBridge.h"
 #include "PixelShaderCache.h"
 #include <algorithm>
@@ -78,7 +79,7 @@ struct DeviceSamplerState {
   bool hudHooksReady = false;
   bool fontHooksReady = false;
   bool sceneHooksReady = false;
-  bool recordingStateBlock = false;
+  hulkpc::StateBlockRecording stateBlock;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
 struct ShaderInfo {
@@ -667,7 +668,14 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     ReplaceVtable(*result,17,&OnPresent,realPresent);
     ReplaceVtable(*result,91,&OnCreateVS,realCreateVS);
     ReplaceVtable(*result,106,&OnCreatePS,realCreatePS);
-    const bool textureHooked=ReplaceVtable(*result,65,&OnSetTexture,realSetTexture);
+    // Track state-block recording even with all HUD/FOV options off.
+    // Never inject AF/MIP calls into a game-owned recording or mutate its live
+    // sampler rollback cache. Multithreaded devices cannot guarantee that
+    // checking the recording flag and issuing the driver call are atomic.
+    const bool singleThreaded=(flags&D3DCREATE_MULTITHREADED)==0;
+    const bool begin=singleThreaded && ReplaceVtable(*result,60,&OnBeginStateBlock,realBeginStateBlock);
+    const bool end=begin && ReplaceVtable(*result,61,&OnEndStateBlock,realEndStateBlock);
+    const bool textureHooked=end && ReplaceVtable(*result,65,&OnSetTexture,realSetTexture);
     const bool samplerHooked=textureHooked && ReplaceVtable(*result,69,&OnSampler,realSampler);
     {std::lock_guard lock(mipMutex);
      auto& state=samplerStates[*result];
@@ -686,8 +694,8 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
       if((fontAllowed || sceneAllowed) && up && indexed) {
         const bool draw=ReplaceVtable(*result,81,&OnDraw,realDraw);
         const bool drawIndexed=draw && ReplaceVtable(*result,82,&OnDrawIndexed,realDrawIndexed);
-        const bool begin=drawIndexed && ReplaceVtable(*result,60,&OnBeginStateBlock,realBeginStateBlock);
-        const bool end=begin && ReplaceVtable(*result,61,&OnEndStateBlock,realEndStateBlock);
+        // Begin/End hooks are installed independently of HUD/FOV.
+        // Reuse the already checked state-block hooks.
         scoped=draw && drawIndexed && begin && end;
       }
       {std::lock_guard lock(mipMutex);
@@ -700,7 +708,7 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
           unsigned(sceneAllowed && scoped));
     }
     if(!samplerHooked)
-      Log("[D3D9] Filtering disabled for device: incomplete texture/sampler hooks\r\n");
+      Log("[D3D9] Filtering disabled for device: incomplete state-block/texture/sampler hooks or multithreaded device\r\n");
     Log("[D3D9] trilinear mip: requested=%u caps 2D=%u cube=%u volume=%u\r\n",
         (unsigned)forceTrilinearMip,(unsigned)!!mipLinearCaps2D,
         (unsigned)!!mipLinearCapsCube,(unsigned)!!mipLinearCapsVolume);
@@ -935,7 +943,7 @@ HRESULT STDMETHODCALLTYPE OnBeginStateBlock(IDirect3DDevice9* dev) {
   if(SUCCEEDED(hr)) {
     std::lock_guard lock(mipMutex);
     const auto it=samplerStates.find(dev);
-    if(it!=samplerStates.end())it->second.recordingStateBlock=true;
+    if(it!=samplerStates.end())it->second.stateBlock.Begin(true);
   }
   return hr;
 }
@@ -945,7 +953,7 @@ HRESULT STDMETHODCALLTYPE OnEndStateBlock(IDirect3DDevice9* dev,IDirect3DStateBl
   if(SUCCEEDED(hr)) {
     std::lock_guard lock(mipMutex);
     const auto it=samplerStates.find(dev);
-    if(it!=samplerStates.end())it->second.recordingStateBlock=false;
+    if(it!=samplerStates.end())it->second.stateBlock.End(true);
   }
   return hr;
 }
@@ -1061,7 +1069,7 @@ struct ScopedSceneProjection {
     {std::lock_guard lock(mipMutex);
      const auto it=samplerStates.find(device);
      if(it==samplerStates.end() || !it->second.sceneHooksReady ||
-        it->second.recordingStateBlock)return;}
+        it->second.stateBlock.active)return;}
     IDirect3DVertexShader9* shader=nullptr;
     const HRESULT get=device->GetVertexShader(&shader);
     ShaderInfo reflected{};
@@ -1100,7 +1108,8 @@ struct ScopedSceneProjection {
 bool FilteringHooksReady(IDirect3DDevice9* dev) {
   std::lock_guard lock(mipMutex);
   const auto it=samplerStates.find(dev);
-  return it!=samplerStates.end() && it->second.filteringHooksReady;
+  return it!=samplerStates.end() &&
+         it->second.stateBlock.AllowsOverrides(it->second.filteringHooksReady);
 }
 // Narrow opt-in HUD path: only fixed-function pre-transformed screen geometry
 // submitted through UP calls, with no vertex/pixel shader, depth or scissor.
@@ -1176,7 +1185,7 @@ struct ScopedFontViewport {
     {std::lock_guard lock(mipMutex);
      const auto it=samplerStates.find(device);
      if(it==samplerStates.end() || !it->second.fontHooksReady ||
-        it->second.recordingStateBlock)return;}
+        it->second.stateBlock.active)return;}
     IDirect3DVertexShader9* shader=nullptr;
     const HRESULT get=device->GetVertexShader(&shader);
     bool font=false;

@@ -1,7 +1,21 @@
 #include "../src/SamplerCapsCache.h"
+#include "../src/StateBlockRecording.h"
 #include <cassert>
 struct Caps {unsigned texture=0,cube=0,volume=0,maxAF=0;};
+static void TestStateBlockRecording() {
+  hulkpc::StateBlockRecording a,b;
+  assert(!a.AllowsOverrides(false));
+  assert(a.AllowsOverrides(true));
+  a.Begin(false); assert(a.AllowsOverrides(true));
+  a.Begin(true); assert(!a.AllowsOverrides(true));
+  assert(b.AllowsOverrides(true));
+  a.Begin(false); assert(!a.AllowsOverrides(true));
+  a.End(false); assert(!a.AllowsOverrides(true));
+  a.End(true); assert(a.AllowsOverrides(true));
+  a.Begin(true); a={}; assert(a.AllowsOverrides(true));
+}
 int main() {
+  TestStateBlockRecording();
   hulkpc::SamplerCapsCache<Caps> a,b;
   Caps out{};
   assert(!a.CopyTo(out));
