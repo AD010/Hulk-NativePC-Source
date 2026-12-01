@@ -66,74 +66,72 @@ void CheckStructure(std::span<const uint32_t> words, Stage stage) {
 }
 } // namespace
 
-bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words) {
-  if(words.size()<5 || words[0]!=kSpirvMagic)return false;
-  // Reflect the flattened DXC output interface. Reject unknown output
-  // forms rather than treating a struct/array as a one-location value.
+std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> words) {
+  if(words.size()<5 || words[0]!=kSpirvMagic)return {};
   struct Output {uint32_t pointer=0;};
   struct Type {uint32_t op=0,a=0,b=0;};
-  struct Decoration {
-    std::optional<uint32_t> location,builtin,index,component;
-  };
+  struct Decoration {std::optional<uint32_t> location,builtin,index,component;};
   std::map<uint32_t,Output> outputs;
   std::map<uint32_t,Type> types;
   std::map<uint32_t,Decoration> decorations;
   bool fragment_main=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16,op=words[i]&65535u;
-    if(!n || n>words.size()-i)return false;
+    if(!n || n>words.size()-i)return {};
     const auto* w=words.data()+i;
-    if(op==15u && n>=5u && w[1]==4u &&
-       w[3]==0x6e69616du && w[4]==0u) {
-      if(fragment_main)return false;
+    if(op==15u && n>=5u && w[1]==4u && w[3]==0x6e69616du && w[4]==0u) {
+      if(fragment_main)return {};
       fragment_main=true;
     } else if(op==59u && n>=4u && w[3]==3u) {
-      if(!outputs.emplace(w[2],Output{w[1]}).second)return false;
+      if(!outputs.emplace(w[2],Output{w[1]}).second)return {};
     } else if((op==21u || op==23u || op==32u) && n==4u) {
-      types.emplace(w[1],Type{op,w[2],w[3]});
+      if(!types.emplace(w[1],Type{op,w[2],w[3]}).second)return {};
     } else if(op==22u && n==3u) {
-      types.emplace(w[1],Type{op,w[2],0u});
-    } else if(op==71u && n>=3u &&
-              (w[2]==30u || w[2]==11u || w[2]==32u || w[2]==31u)) {
-      if(n!=4u)return false;
+      if(!types.emplace(w[1],Type{op,w[2],0u}).second)return {};
+    } else if(op==71u && n>=3u && (w[2]==30u || w[2]==11u || w[2]==32u || w[2]==31u)) {
+      if(n!=4u)return {};
       auto& d=decorations[w[1]];
-      auto& value=w[2]==30u?d.location:w[2]==11u?d.builtin:
-                  w[2]==32u?d.index:d.component;
-      if(value && *value!=w[3])return false;
+      auto& value=w[2]==30u?d.location:w[2]==11u?d.builtin:w[2]==32u?d.index:d.component;
+      if(value && *value!=w[3])return {};
       value=w[3];
     }
     i+=n;
   }
-  if(!fragment_main)return false;
+  if(!fragment_main)return {};
+  uint32_t result=0;
   for(const auto& [id,out]:outputs) {
     const auto d=decorations.find(id);
-    if(d==decorations.end())return false;
+    if(d==decorations.end())return {};
     const auto& dec=d->second;
     if(dec.builtin) {
-      // These outputs do not address a color attachment. Reject mixed
-      // or unknown decoration rather than guessing a location.
       if(dec.location || dec.index || dec.component ||
-         (*dec.builtin!=20u && *dec.builtin!=22u && *dec.builtin!=5014u))
-        return false;
+         (*dec.builtin!=20u && *dec.builtin!=22u && *dec.builtin!=5014u))return {};
       continue;
     }
-    if(!dec.location || *dec.location!=0u ||
-       (dec.index && *dec.index!=0u))return false;
+    if(!dec.location || *dec.location>=4u || (dec.index && *dec.index!=0u))return {};
     const auto ptr=types.find(out.pointer);
-    if(ptr==types.end() || ptr->second.op!=32u || ptr->second.a!=3u)return false;
+    if(ptr==types.end() || ptr->second.op!=32u || ptr->second.a!=3u)return {};
     auto value=types.find(ptr->second.b);
-    if(value==types.end())return false;
+    if(value==types.end())return {};
     uint32_t components=1u;
     if(value->second.op==23u) {
       components=value->second.b;
       value=types.find(value->second.a);
-      if(value==types.end())return false;
+      if(value==types.end())return {};
     }
-    if((value->second.op!=21u && value->second.op!=22u) ||
-       value->second.a!=32u || !components || components>4u ||
-       dec.component.value_or(0u)>4u-components)return false;
+    // The implemented native targets are UNORM8 or FP16, both require
+    // floating-point fragment output. Integer targets need separate ABI.
+    if(value->second.op!=22u || value->second.a!=32u || !components || components>4u ||
+       dec.component.value_or(0u)>4u-components)return {};
+    const auto bits=((1u<<components)-1u)<<(4u*(*dec.location)+dec.component.value_or(0u));
+    if(result&bits)return {};
+    result|=bits;
   }
-  return true;
+  return result;
+}
+bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words) {
+  const auto mask=OriginalFragmentOutputMask(words);
+  return mask && !(*mask&0xfff0u);
 }
 
 void ShaderBank::Load(const std::filesystem::path& path) {
@@ -184,7 +182,8 @@ void ShaderBank::Load(const std::filesystem::path& path) {
       blob.scalar_register_reads=AnalyzeScalarRegisterReads(blob.spirv);
       blob.scalar_preserves_clip_xyw=ScalarPreservesClipXYW(blob.spirv);
     } else {
-      blob.scalar_rt0_only=HasOnlyRt0FragmentOutputs(blob.spirv);
+      blob.fragment_output_mask=OriginalFragmentOutputMask(blob.spirv);
+      blob.scalar_rt0_only=blob.fragment_output_mask && !(*blob.fragment_output_mask&0xfff0u);
     }
     if (!next.emplace(key, std::move(blob)).second)
       throw std::invalid_argument("Duplicate Xenos source SHA in private AOT bank");

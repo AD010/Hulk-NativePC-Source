@@ -70,6 +70,20 @@ int main() {
     assert(HasOnlyRt0FragmentOutputs(rt0));
     auto mrt=rt0;mrt[14]=1;
     assert(!HasOnlyRt0FragmentOutputs(mrt));
+    assert(OriginalFragmentOutputMask(mrt)==0x00f0u);
+    auto four=rt0;four[5]=(9u<<16)|15u;four.insert(four.begin()+11,{6,7,8});
+    for(uint32_t slot=1;slot<4;++slot)
+      four.insert(four.end(),{(4u<<16)|71u,5u+slot,30u,slot,(4u<<16)|59u,4u,5u+slot,3u});
+    assert(OriginalFragmentOutputMask(four)==0xffffu);
+    Blob all{Stage::Pixel,four};
+    assert(SupportsOriginalColorWriteMask(0xffffu,all,4));
+    assert(!SupportsOriginalColorWriteMask(0xffffu,all,3));
+    assert(SupportsOriginalColorWriteMask(0x0fffu,all,3));
+    assert(!SupportsOriginalColorWriteMask(0xffffu,all,5));
+    auto duplicate=four;duplicate[duplicate.size()-5]=0;
+    assert(!OriginalFragmentOutputMask(duplicate));
+    auto outside=rt0;outside[14]=4;
+    assert(!OriginalFragmentOutputMask(outside));
     Blob original_pixel{Stage::Pixel,mrt};
     assert(SupportsOriginalRt0WriteMask(0x000fu,original_pixel));
     assert(SupportsOriginalRt0WriteMask(0u,original_pixel));

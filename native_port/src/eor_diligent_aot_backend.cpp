@@ -1722,7 +1722,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       if(!d.original_vertex_only) {
         const auto mask=live_state.ReadOriginalXenosRegister(0x2104u);
         const auto* program=s.bank.Find(item.pixel_source_sha256,aot::Stage::Pixel);
-        if(!mask || !program || !aot::SupportsOriginalRt0WriteMask(*mask,*program))
+        if(!mask || !program || !aot::SupportsOriginalColorWriteMask(
+            *mask,*program,pass.exact_render_state.NumRenderTargets))
           return false;
       }
       // A missing dynamic stencil reference used to abort a live Draw after
