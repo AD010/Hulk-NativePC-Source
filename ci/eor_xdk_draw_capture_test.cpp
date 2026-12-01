@@ -325,6 +325,25 @@ void CheckBufferSnapshots() {
 }
 }
 int main() {
+  // A masked RGB or alpha equation cannot affect the written channels.
+  // Preserve every bit of an active equation for exact Vulkan PSO creation.
+  {
+    OriginalXdkFixedGraphicsState fixed{};
+    fixed.original_guest_device=1;
+    constexpr std::array<size_t,4> indices{43,51,52,53};
+    constexpr std::array<size_t,4> color_indices{1,3,4,5};
+    for(uint32_t slot=0;slot<4;++slot) {
+      fixed.original_register_values[color_indices[slot]]=7u<<16u;
+      for(uint32_t mask=0;mask<16;++mask) {
+        fixed.original_register_values[20]=mask<<(4u*slot);
+        constexpr uint32_t rgb=0x1f0au,alpha=0x1f1fu;
+        fixed.original_register_values[indices[slot]]=rgb|(alpha<<16u);
+        const auto actual=ReadOriginalColorSlotState(fixed,slot);
+        const uint32_t expected=((mask&7u)?rgb:1u)|(((mask&8u)?alpha:1u)<<16u);
+        assert(actual && actual->blend==expected && actual->component_mask==mask && actual->format==7u);
+      }
+    }
+  }
   CheckOriginalColorAttachmentCapture();
   CheckReplayIndexPayloadBounds();
   CheckReplayVertexPayload();

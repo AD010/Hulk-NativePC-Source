@@ -234,8 +234,11 @@ inline std::optional<OriginalColorSlotState> ReadOriginalColorSlotState(
   const auto blend=source.ReadOriginalXenosRegister(blend_registers[slot]);
   if(!mask || (*mask&~0xffffu) || !format || !blend)return {};
   const auto components=(*mask>>(slot*4u))&15u;
-  return OriginalColorSlotState{(*format>>16u)&15u,components,
-      components?*blend:0x00010001u};
+  // Inactive RGB/alpha equations have no effect on the attachment. Keep
+  // the active equation (including any destination-alpha factor) exact.
+  const uint32_t effective_blend=((components&7u)?(*blend&0xffffu):1u) |
+      ((components&8u)?(*blend&0xffff0000u):0x00010000u);
+  return OriginalColorSlotState{(*format>>16u)&15u,components,effective_blend};
 }
 inline std::optional<OriginalXdkFixedGraphicsState>
 CaptureUsaFixedGraphicsState(uint32_t guest_device,ReadGuestBytes read,
