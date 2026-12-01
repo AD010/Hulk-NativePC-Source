@@ -6,6 +6,9 @@ EXPORTS
  _GetModuleFileNameA@12=GetModuleFileNameA
  _GetSystemDirectoryA@8=GetSystemDirectoryA
  _LoadLibraryA@4=LoadLibraryA
+ _GetModuleFileNameW@12=GetModuleFileNameW
+ _GetSystemDirectoryW@8=GetSystemDirectoryW
+ _LoadLibraryW@4=LoadLibraryW
  _GetProcAddress@8=GetProcAddress
  _CreateThread@24=CreateThread
  _CloseHandle@4=CloseHandle

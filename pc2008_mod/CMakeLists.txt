@@ -122,6 +122,8 @@ set_target_properties(HulkPC PROPERTIES PREFIX "" OUTPUT_NAME "HulkPC"
 target_compile_options(HulkPC PRIVATE /W3 /EHsc)
 
 add_library(HulkPCInputProxy SHARED smoke/dinput8_proxy.c smoke/dinput8.def)
+# Production must not silently load a stale diagnostic ASI instead of the mod.
+target_compile_definitions(HulkPCInputProxy PRIVATE HULKPC_PRODUCTION_LOADER=1)
 set_target_properties(HulkPCInputProxy PROPERTIES PREFIX "" OUTPUT_NAME "dinput8")
 target_compile_options(HulkPCInputProxy PRIVATE /W3)
 foreach(target HulkPC HulkPCInputProxy)

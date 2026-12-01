@@ -4,24 +4,36 @@
 // still gives the ASI a chance to install before the first input call.
 static HMODULE real_dinput8;
 static HULK_INIT_ONCE init_once={0};
+// Use UTF-16 paths for the game and Windows directories. Never search the
+// current directory for the system DLL or the optional ASI.
+static int AppendWide(unsigned short* p,unsigned cap,unsigned pos,const unsigned short* suffix) {
+  unsigned i=0;
+  if(pos>=cap)return 0;
+  while(suffix[i] && pos+i+1<cap){p[pos+i]=suffix[i];++i;}
+  if(suffix[i])return 0;
+  p[pos+i]=0;return 1;
+}
 static HMODULE LoadSystemDInput(void) {
-  char p[MAX_PATH];DWORD n=GetSystemDirectoryA(p,MAX_PATH);
-  if(!n || n>=MAX_PATH || n+14u>=MAX_PATH)return (HMODULE)0;
-  p[n]=0;
+  unsigned short p[MAX_PATH];DWORD n=GetSystemDirectoryW(p,MAX_PATH);
+  if(!n || n>=MAX_PATH-1)return (HMODULE)0;
   if(p[n-1]!='\\')p[n++]='\\';
-  if(!HulkAppend(p,MAX_PATH,n,"dinput8.dll"))return (HMODULE)0;
-  return LoadLibraryA(p);
+  if(!AppendWide(p,MAX_PATH,n,L"dinput8.dll"))return (HMODULE)0;
+  return LoadLibraryW(p);
 }
 static BOOL WINAPI InitializeHulk(HULK_INIT_ONCE* once,LPVOID unused,LPVOID* context) {
   (void)once;(void)unused;(void)context;
   real_dinput8=LoadSystemDInput();
   if(!real_dinput8)return 0;
-  char path[MAX_PATH];unsigned end=0;
-  if(!HulkEndsAt(path,MAX_PATH,&end))return TRUE;
-  // Only one plugin may own the D3D9 hooks; diagnostic probe wins.
-  if(HulkAppend(path,MAX_PATH,end,"HulkPCProbe.asi") && LoadLibraryA(path))return TRUE;
-  if(HulkAppend(path,MAX_PATH,end,"HulkPC.asi")) {
-    HMODULE asi=LoadLibraryA(path);
+  unsigned short path[MAX_PATH];DWORD end=GetModuleFileNameW((HMODULE)0,path,MAX_PATH);
+  if(!end || end>=MAX_PATH)return TRUE;
+  while(end && path[end-1]!='\\' && path[end-1]!='/')--end;
+  if(!end)return TRUE;
+#ifndef HULKPC_PRODUCTION_LOADER
+  // The standalone smoke build deliberately loads the probe first.
+  if(AppendWide(path,MAX_PATH,end,L"HulkPCProbe.asi") && LoadLibraryW(path))return TRUE;
+#endif
+  if(AppendWide(path,MAX_PATH,end,L"HulkPC.asi")) {
+    HMODULE asi=LoadLibraryW(path);
     if(asi) {
       typedef BOOL (WINAPI* InitFn)(void);
       InitFn init=(InitFn)GetProcAddress(asi,"HulkPCInitialize");
