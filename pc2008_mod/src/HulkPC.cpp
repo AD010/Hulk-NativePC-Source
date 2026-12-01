@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include "HudGeometry.h"
+#include "FontViewport.h"
 #include "SamplerCapsCache.h"
 #include "TextureCacheBridge.h"
 #include "PixelShaderCache.h"
@@ -37,6 +38,8 @@ using CreatePSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,I
 using SetVSConstFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const float*,UINT);
 using SamplerFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 using SetTextureFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
+using DrawFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT);
+using DrawIndexedFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRIMITIVETYPE,INT,UINT,UINT,UINT,UINT);
 using DrawUPFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,const void*,UINT);
 using DrawIndexedUPFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT,UINT,const void*,D3DFORMAT,const void*,UINT);
 Create9 realCreate9{};
@@ -50,6 +53,8 @@ CreatePSFn realCreatePS{};
 SetVSConstFn realVSConst{};
 SamplerFn realSampler{};
 SetTextureFn realSetTexture{};
+DrawFn realDraw{};
+DrawIndexedFn realDrawIndexed{};
 DrawUPFn realDrawUP{};
 DrawIndexedUPFn realDrawIndexedUP{};
 // Sampler requests must be reapplied when a texture of another type is bound.
@@ -66,12 +71,14 @@ struct DeviceSamplerState {
   bool fixedHardwareProcessing = false;
   hulkpc::SamplerCapsCache<D3DCAPS9> samplerCaps;
   bool hudHooksReady = false;
+  bool fontHooksReady = false;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
 struct ShaderInfo {
   UINT view = 0, world = 0;
   WORD matrixClass = 0;
   bool hasView = false, hasWorld = false;
+  bool originalFont = false;
 };
 std::mutex shaderMutex, logMutex;
 std::unordered_map<void*,ShaderInfo> shaderMap;
@@ -87,6 +94,8 @@ bool forceImmediatePresent = false;
 // Optional experimental support for full-size offscreen 3D scene passes.
 bool allowOffscreenHorPlus = false;
 bool centerFixedFunctionHud = false;
+bool centerShaderFont = false;
+std::atomic<bool> firstMappedFont{false};
 std::atomic<unsigned> mappedHudDraws{0};
 // Optional texture-quality enhancement; disabled unless explicitly configured.
 bool forceTrilinearMip = false;
@@ -138,6 +147,8 @@ void LoadConfig() {
         L"Graphics",L"ExperimentalHorPlusSceneTargets",0,ini)==1;
     centerFixedFunctionHud=GetPrivateProfileIntW(
         L"Graphics",L"ExperimentalCenterFixedFunctionHUD",0,ini)==1;
+    centerShaderFont=GetPrivateProfileIntW(
+        L"Graphics",L"ExperimentalCenterShaderFont",0,ini)==1;
     anisotropy=GetPrivateProfileIntW(L"Graphics",L"ForceAnisotropy",0,ini);
     forceTrilinearMip=GetPrivateProfileIntW(L"Graphics",L"ForceTrilinearMipFilter",0,ini)==1;
     if(anisotropy!=2&&anisotropy!=4&&anisotropy!=8&&anisotropy!=16)anisotropy=0;
@@ -152,6 +163,7 @@ void LoadConfig() {
       fixAspect=false;
       allowOffscreenHorPlus=false;
       centerFixedFunctionHud=false;
+      centerShaderFont=false;
       width=height=0;
     }
     wchar_t value[64]{};
@@ -381,6 +393,8 @@ HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9*,const DWORD*,IDirect3DPix
 HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9*,UINT,const float*,UINT);
 HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 HRESULT STDMETHODCALLTYPE OnSetTexture(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
+HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT);
+HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9*,D3DPRIMITIVETYPE,INT,UINT,UINT,UINT,UINT);
 HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,const void*,UINT);
 HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT,UINT,const void*,D3DFORMAT,const void*,UINT);
 
@@ -545,12 +559,22 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
      state.filteringHooksReady=textureHooked && samplerHooked;
      state.fixedHardwareProcessing=fixedHardware;
      state.samplerCaps.Update(fixedHardware,capsKnown,caps); }
-    if(centerFixedFunctionHud) {
+    const bool fontAllowed=centerShaderFont && !(flags&D3DCREATE_MULTITHREADED);
+    if(centerFixedFunctionHud || fontAllowed) {
       const bool up=ReplaceVtable(*result,83,&OnDrawUP,realDrawUP);
       const bool indexed=up && ReplaceVtable(*result,84,&OnDrawIndexedUP,realDrawIndexedUP);
+      bool font=false;
+      if(fontAllowed && up && indexed) {
+        const bool draw=ReplaceVtable(*result,81,&OnDraw,realDraw);
+        const bool drawIndexed=draw && ReplaceVtable(*result,82,&OnDrawIndexed,realDrawIndexed);
+        font=draw && drawIndexed;
+      }
       {std::lock_guard lock(mipMutex);
-       samplerStates[*result].hudHooksReady=up && indexed;}
-      Log("[HUD] fixed-function UP mapper hooks ready=%u\r\n",(unsigned)(up && indexed));
+       auto& state=samplerStates[*result];
+       state.hudHooksReady=centerFixedFunctionHud && up && indexed;
+       state.fontHooksReady=font;}
+      Log("[HUD] fixed-function UP=%u; exact Font VS viewport=%u\r\n",
+          (unsigned)(centerFixedFunctionHud && up && indexed),(unsigned)font);
     }
     if(!samplerHooked)
       Log("[D3D9] Filtering disabled for device: incomplete texture/sampler hooks\r\n");
@@ -635,9 +659,11 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
      auto& state=samplerStates[dev];
      const bool filteringHooksReady=state.filteringHooksReady;
      const bool hudHooksReady=state.hudHooksReady;
+     const bool fontHooksReady=state.fontHooksReady;
      state=DeviceSamplerState{};
      state.filteringHooksReady=filteringHooksReady;
      state.hudHooksReady=hudHooksReady;
+     state.fontHooksReady=fontHooksReady;
      state.fixedHardwareProcessing=fixedHardware;
      state.samplerCaps.Update(fixedHardware,capsKnown,caps);
      state.presentationWindow=effectiveWindow;}
@@ -738,6 +764,18 @@ HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9* dev,const DWORD* data,
   if(SUCCEEDED(hr) && output && *output) {
     ShaderInfo reflection{};
     try {reflection=ReadCtab(*output);}catch(...){}
+    // Identity recovered from the original PC SHADEREF.ARC. Renderer and
+    // ScreenRect share a different VS; never change those full-screen passes.
+    if(centerShaderFont) {
+      UINT n=0;
+      if(SUCCEEDED((*output)->GetFunction(nullptr,&n)) && n==376) {
+        DWORD words[94]{};wchar_t hex[65]{};
+        if(SUCCEEDED((*output)->GetFunction(words,&n)) && n==sizeof(words) &&
+           hulkpc::texturecache::Digest(words,n,hex))
+          reflection.originalFont=wcscmp(hex,
+             L"9fbf5ecc75924160204d24fb0ebe9811f435af7a27131c9808c6da8a1240d655")==0;
+      }
+    }
     // Vertex shaders are COM objects. Remove their reflection when the last
     // reference goes away; otherwise an address reused for another object
     // can inherit stale camera metadata. Never overwrite a foreign hook.
@@ -964,9 +1002,98 @@ void LogHudMapping() {
   const auto n=mappedHudDraws.fetch_add(1,std::memory_order_relaxed);
   if(n==0)Log("[HUD] first fixed-function XYZRHW draw centered; shader HUD not covered\r\n");
 }
+// A scoped viewport is safe only for the single identified normalized
+// Font VS and a full, depth/scissor-disabled backbuffer pass. No generic
+// postprocess/HUD classification and no mutation on multithreaded devices.
+struct ScopedFontViewport {
+  IDirect3DDevice9* dev=nullptr;
+  D3DVIEWPORT9 original{};
+  float oldOffset[4]{};
+  bool viewportChanged=false,offsetChanged=false;
+  void Restore() noexcept {
+    if(!dev)return;
+    bool ok=true;
+    if(offsetChanged && FAILED(dev->SetVertexShaderConstantF(0,oldOffset,1)))ok=false;
+    if(viewportChanged && FAILED(dev->SetViewport(&original)))ok=false;
+    viewportChanged=offsetChanged=false;
+    if(!ok) {
+      {std::lock_guard lock(mipMutex);
+       const auto it=samplerStates.find(dev);
+       if(it!=samplerStates.end())it->second.fontHooksReady=false;}
+      Log("[HUD] Font state restore rejected; disabled for this device\r\n");
+    }
+    dev=nullptr;
+  }
+  explicit ScopedFontViewport(IDirect3DDevice9* device) {
+    if(!centerShaderFont)return;
+    {std::lock_guard lock(mipMutex);
+     const auto it=samplerStates.find(device);
+     if(it==samplerStates.end() || !it->second.fontHooksReady)return;}
+    IDirect3DVertexShader9* shader=nullptr;
+    const HRESULT get=device->GetVertexShader(&shader);
+    bool font=false;
+    if(SUCCEEDED(get)&&shader) {
+      std::lock_guard lock(shaderMutex);
+      const auto it=shaderMap.find(shader);
+      font=it!=shaderMap.end() && it->second.originalFont;
+    }
+    if(shader)shader->Release();
+    if(!font)return;
+    DWORD z=0,scissor=0;
+    if(FAILED(device->GetRenderState(D3DRS_ZENABLE,&z)) || z!=D3DZB_FALSE ||
+       FAILED(device->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor)) || scissor ||
+       FAILED(device->GetViewport(&original)) || original.X || original.Y)return;
+    IDirect3DSurface9* rt=nullptr;
+    IDirect3DSurface9* back=nullptr;
+    const HRESULT r=device->GetRenderTarget(0,&rt);
+    const HRESULT b=device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back);
+    D3DSURFACE_DESC desc{};
+    const bool full=SUCCEEDED(r)&&SUCCEEDED(b)&&rt&&rt==back&&
+        SUCCEEDED(rt->GetDesc(&desc))&&desc.Width==original.Width&&desc.Height==original.Height;
+    if(back)back->Release();
+    if(rt)rt->Release();
+    if(!full || FAILED(device->GetVertexShaderConstantF(0,oldOffset,1)))return;
+    for(float v:oldOffset)if(!std::isfinite(v))return;
+    hulkpc::FontViewportPlan plan;
+    if(!hulkpc::PlanFontViewport(original.Width,original.Height,oldOffset[0],plan))return;
+    D3DVIEWPORT9 centered=original;
+    centered.X=plan.x;centered.Width=plan.width;
+    dev=device;
+    if(FAILED(dev->SetViewport(&centered))){dev=nullptr;return;}
+    viewportChanged=true;
+    const float changed[4]={plan.pixelOffsetX,oldOffset[1],oldOffset[2],oldOffset[3]};
+    if(FAILED(dev->SetVertexShaderConstantF(0,changed,1))){Restore();return;}
+    offsetChanged=true;
+  }
+  ScopedFontViewport(const ScopedFontViewport&)=delete;
+  ScopedFontViewport& operator=(const ScopedFontViewport&)=delete;
+  ~ScopedFontViewport(){Restore();}
+  bool Active() const noexcept {return viewportChanged && offsetChanged;}
+  void Observe(HRESULT hr) const {
+    if(Active()&&SUCCEEDED(hr)&&!firstMappedFont.exchange(true))
+      Log("[HUD] exact original Font VS draw used centered 4:3 viewport\r\n");
+  }
+};
+HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
+                                  UINT start,UINT count) {
+  if(!realDraw)return D3DERR_INVALIDCALL;
+  ScopedFontViewport font(dev);
+  const HRESULT hr=realDraw(dev,type,start,count);font.Observe(hr);return hr;
+}
+HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
+          INT base,UINT min,UINT vertices,UINT start,UINT count) {
+  if(!realDrawIndexed)return D3DERR_INVALIDCALL;
+  ScopedFontViewport font(dev);
+  const HRESULT hr=realDrawIndexed(dev,type,base,min,vertices,start,count);font.Observe(hr);return hr;
+}
 HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
                                     UINT primitives,const void* vertices,UINT stride) {
   if(!realDrawUP)return D3DERR_INVALIDCALL;
+  ScopedFontViewport font(dev);
+  if(font.Active()) {
+    const HRESULT hr=realDrawUP(dev,type,primitives,vertices,stride);
+    font.Observe(hr);return hr;
+  }
   UINT count=0;
   if(primitives && primitives<=16384) {
     if(type==D3DPT_TRIANGLELIST && primitives<=16384/3)count=primitives*3;
@@ -985,6 +1112,11 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE
     UINT minVertex,UINT vertexCount,UINT primitives,const void* indices,
     D3DFORMAT format,const void* vertices,UINT stride) {
   if(!realDrawIndexedUP)return D3DERR_INVALIDCALL;
+  ScopedFontViewport font(dev);
+  if(font.Active()) {
+    const HRESULT hr=realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,indices,format,vertices,stride);
+    font.Observe(hr);return hr;
+  }
   std::vector<unsigned char> copy;
   // Restrict the pointer interpretation to the unambiguous zero-based case.
   if(centerFixedFunctionHud && minVertex==0 && primitives && primitives<=16384 &&
