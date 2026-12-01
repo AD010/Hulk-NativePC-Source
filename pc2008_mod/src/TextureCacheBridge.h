@@ -9,6 +9,7 @@
 #include <mutex>
 #include "../bridge/tools/DdsCacheFormat.h"
 #include "TextureLoadPolicy.h"
+#include "TextureDimensionPolicy.h"
 #include "XboxArchiveTextures.h"
 
 namespace hulkpc::texturecache {
@@ -20,6 +21,7 @@ inline std::wstring root;
 inline std::once_flag installOnce;
 inline unsigned installed=0;
 inline bool includeSameResolution=false;
+inline uint32_t maxReplacementDimension=0;
 inline arc::Source xboxSource;
 inline volatile LONG firstReplacement=0;
 
@@ -56,7 +58,7 @@ inline bool ReadCacheFile(const std::wstring& path,std::vector<uint8_t>& bytes) 
   return ok;
 }
 template<class AcceptCandidate>
-inline bool TryLoad(const void* data,UINT size,const dds::Info& original,AcceptCandidate accept) {
+inline bool TryLoad(IDirect3DDevice9* dev,const void* data,UINT size,const dds::Info& original,AcceptCandidate accept) {
   wchar_t hex[65]{};
   if(!Digest(data,size,hex))return false;
   const std::wstring path=root+hex+L".dds";
@@ -68,7 +70,16 @@ inline bool TryLoad(const void* data,UINT size,const dds::Info& original,AcceptC
     [&](std::vector<uint8_t>& bytes){return ReadCacheFile(path,bytes);},
     [&](std::vector<uint8_t>& bytes){
       return xboxSource.Convert(hex,original,includeSameResolution,bytes);
-    },accept);
+    },[&](const std::vector<uint8_t>& bytes,const dds::Info& candidate){
+      // Only query caps when a real, structurally compatible candidate exists.
+      // Failure leaves the original texture request completely untouched.
+      D3DCAPS9 caps{};
+      if(FAILED(dev->GetDeviceCaps(&caps)) ||
+         !FitsTextureDimensions(candidate.width,candidate.height,
+             caps.MaxTextureWidth,caps.MaxTextureHeight,maxReplacementDimension))
+        return false;
+      return accept(bytes,candidate);
+    });
 }
 inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& target,IDirect3DTexture9** out) {
   D3DSURFACE_DESC d{};
@@ -90,7 +101,7 @@ inline HRESULT WINAPI HookBasic(IDirect3DDevice9* dev,const void* bytes,UINT len
     dds::Info original;
     if(dds::Parse(bytes,len,original)) {
       HRESULT accepted=D3DERR_INVALIDCALL;
-      if(TryLoad(bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
+      if(TryLoad(dev,bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
         IDirect3DTexture9* tex=nullptr;
         const HRESULT hr=originalBasic(dev,cache.data(),static_cast<UINT>(cache.size()),&tex);
         if(!Accept(hr,tex,target,out))return false;
@@ -114,7 +125,7 @@ inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UI
       LoadRequest unchanged{};
       if(UpgradeRequest(request,shape,shape,unchanged,true)) {
         HRESULT accepted=D3DERR_INVALIDCALL;
-        if(TryLoad(bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
+        if(TryLoad(dev,bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
           LoadRequest upgraded{};
           if(!UpgradeRequest(request,shape,
               {target.width,target.height,target.levels,target.format},upgraded,includeSameResolution))
@@ -164,6 +175,8 @@ inline unsigned Install(const wchar_t* ini) {
     if(!hasCache && !xboxSource.Active())return;
     root+=L"\\";
     includeSameResolution=GetPrivateProfileIntW(L"Graphics",L"EnableXboxSameResolutionTextures",0,ini)==1;
+    const UINT limit=GetPrivateProfileIntW(L"Graphics",L"MaxXboxTextureDimension",0,ini);
+    maxReplacementDimension=limit<=8192 ? limit : 0;
     auto base=reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     if(!base)return;
     auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
