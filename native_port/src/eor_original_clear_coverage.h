@@ -1,4 +1,5 @@
 #pragma once
+#include "eor_original_resolve_region.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -66,4 +67,15 @@ class OriginalClearCoverage {
   bool complete_=false;
   std::vector<Rect> rectangles_;
 };
+// Track the exact destination texel union of original partial copies.
+// Both the planner and the physical GPU executor use this source lattice.
+inline bool RecordOriginalResolveCoverage(OriginalClearCoverage& coverage,
+    const xdk::OriginalResolveRegion& region,uint32_t width,uint32_t height) {
+  if(!xdk::ValidOriginalResolveRegion(region,width,height,width,height) ||
+     width>8192u || height>8192u)return false;
+  const auto& s=region.source;const auto& d=region.destination;
+  return coverage.Add({d[0],d[1],
+      int32_t(int64_t(d[0])+s[2]-s[0]),
+      int32_t(int64_t(d[1])+s[3]-s[1])},width,height);
+}
 } // namespace hulk::eor::gpu

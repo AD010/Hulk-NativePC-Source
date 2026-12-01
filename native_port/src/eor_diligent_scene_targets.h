@@ -799,6 +799,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     return it->second.Covers(rect,extent.width,extent.height);
   };
   std::set<uint32_t> declared_resolves,completed_resolves;
+  std::map<uint32_t,OriginalClearCoverage> resolve_coverage;
   for(const auto& cmd:source.commands)
     if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]!=front)
       declared_resolves.insert(cmd.gpr[3]);
@@ -1025,7 +1026,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           return reject("Resolve requires initialized color target");
         // The original XDK rounds Resolve edges to its eight-texel grid.
         // Do not claim equivalence for unaligned/clipped copies. A partial
-        // update needs a previously initialized destination in THIS frame.
+        // copy writes only its destination rectangle; untouched texels
+        // cannot be sampled until the union of authentic copies is full.
         if(!full) {
           if(cmd.captured_resolve_color_owner!=source_color || !cmd.captured_resolve_raster)return {};
           const auto& raster=*cmd.captured_resolve_raster;
@@ -1033,9 +1035,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           // unscissored full viewport. Keep rejecting partial clipping:
           // it could change original XDK Resolve semantics.
           if(!native::CoversOriginalFullRaster(raster,{extent.width,extent.height}))return {};
-          if(dest==front || !completed_resolves.contains(dest) ||
-             !graph.extents.contains(dest) || graph.extents.at(dest)!=extent ||
-             graph.color_formats.at(dest)!=graph.color_formats.at(source_color))return {};
+          if(dest==front ||
+             (graph.extents.contains(dest) && graph.extents.at(dest)!=extent) ||
+             (graph.color_formats.contains(dest) &&
+              graph.color_formats.at(dest)!=graph.color_formats.at(source_color)))return {};
           for(int32_t v:region->source)if(v&7)return {};
           for(int32_t v:region->destination)if(v&7)return {};
           if(graph.sample_counts.at(source_color)>1u)graph.partial_msaa_sources.insert(source_color);
@@ -1050,7 +1053,13 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           if(width && (extent.width!=width || extent.height!=height))return {};
           if(terminal_extent && extent!=*terminal_extent)return reject("terminal extent changed");
           graph.final_color=source_color;graph.front_buffer=dest;final_resolved=true;
-        } else {resolve_destinations.insert(dest);completed_resolves.insert(dest);}
+        } else {
+          resolve_destinations.insert(dest);
+          if(full || (!completed_resolves.contains(dest) &&
+             RecordOriginalResolveCoverage(resolve_coverage[dest],*region,extent.width,extent.height))) {
+            completed_resolves.insert(dest);resolve_coverage.erase(dest);
+          }
+        }
         break;
       }
       case xdk::CommandKind::Present:

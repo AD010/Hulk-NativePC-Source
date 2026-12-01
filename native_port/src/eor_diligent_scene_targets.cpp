@@ -41,6 +41,7 @@ struct DiligentSceneTargets::State {
   Diligent::RefCntAutoPtr<Diligent::ITexture> color,depth,resolved;
   std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITexture>> colors,depths,intermediates,partial_msaa_scratch;
   std::set<uint32_t> completed_intermediates;
+  std::map<uint32_t,OriginalClearCoverage> intermediate_coverage;
   uint32_t active_color=0,active_depth=0;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContextVk> vk_context;
   PFN_vkCmdClearAttachments clear_attachments=nullptr;
@@ -180,6 +181,7 @@ void DiligentSceneTargets::AbortScene() noexcept {
   state_->ready=false;
   state_->prepared=false;
   state_->completed_intermediates.clear();
+  state_->intermediate_coverage.clear();
 }
 void DiligentSceneTargets::Reset() noexcept {
   if(!state_)return;
@@ -199,6 +201,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->prepared=false;
   state_->ready=false;
   state_->completed_intermediates.clear();
+  state_->intermediate_coverage.clear();
   const auto& graph=verified.original_graph;
   if(graph.active() &&
      (!graph.HasColor(graph.first_color) || !graph.HasColor(graph.final_color) ||
@@ -581,8 +584,8 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     mapped=xdk::MapOriginalResolveRegion(*source_region,source.width,source.height,
         destination.width,destination.height,src.Width,src.Height,dst.Width,dst.Height);
     if(!mapped)return false;
-    if(!mapped->IsFull(src.Width,src.Height) &&
-       !state_->completed_intermediates.contains(guest))return false;
+    // A partial copy can initialize untouched destination texels.
+    // Do not expose the SRV until the union covers all original texels.
   }
   const bool partial=mapped && !mapped->IsFull(src.Width,src.Height);
   Diligent::ITexture* copy_source=state_->color.RawPtr();
@@ -618,7 +621,14 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
       state_->context->CopyTexture(args);
     }
     if(!BindOriginalAttachments()) {AbortScene();return false;}
-    state_->completed_intermediates.insert(guest);
+    const auto destination=state_->formats.original_graph.SourceExtent(guest,state_->original);
+    if(!source_region || source_region->IsFull(destination.width,destination.height) ||
+       (!state_->completed_intermediates.contains(guest) &&
+        RecordOriginalResolveCoverage(state_->intermediate_coverage[guest],
+            *source_region,destination.width,destination.height))) {
+      state_->completed_intermediates.insert(guest);
+      state_->intermediate_coverage.erase(guest);
+    }
     // Only an actual partial MSAA path populated (or reused) scratch.
     // A full mapped rectangle resolves directly to the destination.
     if(msaa_scratch_ready)*msaa_scratch_ready=partial && src.SampleCount>1;

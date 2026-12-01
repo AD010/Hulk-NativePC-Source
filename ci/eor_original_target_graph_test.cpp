@@ -69,6 +69,31 @@ int main() {
   assert(gpu::PlanOriginalNativeTargets(partial_resolve,1280,720));
   partial_resolve.commands[3].captured_resolve_color_owner=4;
   assert(!gpu::PlanOriginalNativeTargets(partial_resolve,1280,720));
+  // Multiple aligned partial copies can initialize a complete SRV.
+  auto tiled=frame;
+  tiled.commands[1]=Clear(2,320,184);
+  auto left=region;left.captured_resolve=OriginalResolveRegion{{0,0,160,184},{0,0}};
+  left.captured_resolve_raster=OriginalRasterWindow{0,0,320,184,0,1,false,{}};
+  auto right=left;right.captured_resolve=OriginalResolveRegion{{160,0,320,184},{160,0}};
+  tiled.commands[2]=left;
+  tiled.commands.insert(tiled.commands.begin()+3,right);
+  auto& tiled_draw=tiled.calls[0];
+  tiled_draw.observed_vs_matrices->original_texture_guest_objects[0]=3u;
+  tiled_draw.observed_live_pixel_shader_header.emplace();
+  tiled_draw.observed_live_pixel_shader_header->pixel_sampling.emplace();
+  tiled_draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots=1u;
+  auto tiled_regs=std::make_shared<OriginalShaderRegisters>(*tiled_draw.observed_shader_constants);
+  tiled_regs->valid_pixel_fetch=1u;
+  tiled_regs->pixel_fetch[0][2]=319u|(183u<<13);
+  tiled_regs->pixel_fetch[0][5]=1u<<9;
+  tiled_draw.observed_shader_constants=tiled_regs;
+  assert(gpu::PlanOriginalNativeTargets(tiled,1280,720));
+  auto incomplete_copy=tiled;incomplete_copy.commands.erase(incomplete_copy.commands.begin()+3);
+  assert(!gpu::PlanOriginalNativeTargets(incomplete_copy,1280,720));
+  auto overlapping=tiled;overlapping.commands[3].captured_resolve->destination={0,0};
+  assert(!gpu::PlanOriginalNativeTargets(overlapping,1280,720));
+  incomplete_copy.calls[0].observed_live_pixel_shader_header.reset();
+  assert(gpu::PlanOriginalNativeTargets(incomplete_copy,1280,720));
   // Two real partial clears establish only their union. A partial
   // Resolve from a different source may update an already complete SRV.
   gpu::OriginalClearCoverage coverage;
@@ -319,6 +344,19 @@ int main() {
   assert(!gpu::PlanOriginalNativeTargets(mismatched_mrt,1280,720));
   auto uninitialized_mrt=physical_mrt;
   uninitialized_mrt.commands.erase(uninitialized_mrt.commands.begin()+3,uninitialized_mrt.commands.begin()+5);
+  // Opaque RT1 writes need no previous contents, but do NOT prove
+  // full attachment initialization for a later blend or Resolve.
+  assert(gpu::PlanOriginalNativeTargets(uninitialized_mrt,1280,720));
+  auto dependent_mrt=uninitialized_mrt;
+  auto upper_blend=std::make_shared<OriginalShaderRegisters>(*physical_regs);
+  constexpr size_t rb_blendcontrol1=16u+21u+5u+9u; // 0x2209
+  upper_blend->fixed_graphics_state->original_register_values[rb_blendcontrol1]=0x00010106u;
+  dependent_mrt.calls[0].observed_shader_constants=upper_blend;
+  assert(gpu::OriginalColorReadsPrior(*upper_blend->fixed_graphics_state,1u));
+  const char* upper_reason=nullptr;
+  assert(!gpu::PlanOriginalNativeTargets(dependent_mrt,1280,720,&upper_reason));
+  assert(upper_reason && std::string_view(upper_reason)=="Draw blends with uninitialized upper color attachment");
+  uninitialized_mrt.commands.insert(uninitialized_mrt.commands.end()-2,resolve_upper);
   assert(!gpu::PlanOriginalNativeTargets(uninitialized_mrt,1280,720));
   assert(!gpu::OriginalUpperColorWritesDisabled(1u,0u));
   assert(!gpu::OriginalUpperColorWritesDisabled(2u,0x10000u));
