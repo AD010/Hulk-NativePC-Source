@@ -2936,8 +2936,16 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
   // The final timeline gate rejects invalid engine parents and unsupported
   // Draw ABIs even with complete VS/PS coverage. Apply the SAME gate before
   // copying megabytes of live guest memory for a frame that cannot replay.
-  // EndVertices requires its actual inline glyph payload, checked below.
-  if(replay && (!OriginalGeometryWrapperHasValidParent(draw) ||
+  // The optional engine-method attribution for EndVertices may be
+  // stale even when the real 82676328 entry owns a valid immediate
+  // stream. Do not poison this epoch before the independent geometry
+  // path can prove that allocation. All ordinary Draws keep the early
+  // parent gate. The final snapshot gate checks the retained parent.
+  const auto& inline_entry=g_font_end_entry;
+  const bool may_recover_inline_owner=kind==Kind::EndVertices &&
+      inline_entry.base==guest_base && inline_entry.owner &&
+      ProvenUsaXdkDirectBlCaller(draw.function,draw.lr)==0x82676328u;
+  if(replay && ((!may_recover_inline_owner && !OriginalGeometryWrapperHasValidParent(draw)) ||
       (kind==Kind::DrawIndexedVertices && !DecodeOriginalIndexedXdkCall(draw)) ||
       (kind==Kind::DrawVertices && !DecodeOriginalVerticesXdkCall(draw)) ||
       kind==Kind::DrawVerticesUP))
@@ -3076,19 +3084,18 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // The same original wrapper serves other shaders. If the
       // font-specific owner cannot be proven, capture the exact generic
       // immediate stream from the REAL wrapper entry, not old VB0.
-      if(!draw.inline_glyphs && entry.base==guest_base) {
+      if((!draw.inline_glyphs || !OriginalGeometryWrapperHasValidParent(draw)) &&
+         entry.base==guest_base) {
         draw.inline_vertices=CaptureUsaInlineRuntimeVertices(draw,entry.owner,
             ReadGuest,guest_base,g_original_glyph_buffers);
         if(draw.inline_vertices) {
+          draw.inline_glyphs.reset();
           failure=nullptr;
-          // Optional invalid attribution does not own a direct XDK draw.
-          // All bound shader/texture identities still require independent
-          // verification through the existing runtime material producer.
-          if(!ValidOriginalShaderPassStageBinding(draw) ||
-             !ValidOriginalShaderPassSamplerStateAtDraw(draw) ||
-             !ValidOriginalEorSourceRenderItem(draw) ||
-             !ValidOriginalDecalGeometryBinding(draw) ||
-             !ValidOriginalDecalItemMaterialBinding(draw))
+          // Only the independently captured original allocation permits
+          // dropping an invalid OPTIONAL engine attribution. Never drop
+          // the Draw, fabricate its owner or waive the direct runtime
+          // shader/texture proofs. Keep valid attribution for other passes.
+          if(!OriginalGeometryWrapperHasValidParent(draw))
             draw.original_engine_shader_method.reset();
         }
       }
@@ -3153,7 +3160,8 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       draw.source_vertex_streams={};
     }
   }
-  if(replay && capture_heavy && !HasRequiredReplaySnapshot(draw))
+  if(replay && capture_heavy &&
+     (!OriginalGeometryWrapperHasValidParent(draw) || !HasRequiredReplaySnapshot(draw)))
     g_frame_shader_complete.store(false,std::memory_order_relaxed);
   g_collector.Record(std::move(draw));
 }

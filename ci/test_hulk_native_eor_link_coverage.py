@@ -323,6 +323,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("CaptureUsaInlineGlyphs(",branch)
         self.assertEqual(capture.count("CaptureUsaInlineGlyphs("),1)
         self.assertLess(capture.index("CaptureUsaInlineGlyphs("),capture.index("HasRequiredReplaySnapshot(draw)"))
+        # The generic immediate stream recovery must be reachable even
+        # when the optional EFont parent is stale. A real wrapper entry
+        # only defers the parent gate; it never waives final admission.
+        self.assertIn("!may_recover_inline_owner && !OriginalGeometryWrapperHasValidParent(draw)",capture)
+        self.assertIn("ProvenUsaXdkDirectBlCaller(draw.function,draw.lr)==0x82676328u",capture)
+        self.assertIn("!draw.inline_glyphs || !OriginalGeometryWrapperHasValidParent(draw)",branch)
+        self.assertIn("draw.inline_glyphs.reset();",branch)
+        self.assertLess(branch.index("CaptureUsaInlineRuntimeVertices("),
+                        branch.index("draw.original_engine_shader_method.reset()"))
+        self.assertIn("!OriginalGeometryWrapperHasValidParent(draw) || !HasRequiredReplaySnapshot(draw)",capture)
 
     def test_original_vertex_only_pipeline_preserves_null_pixel_semantics(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
