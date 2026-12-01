@@ -282,6 +282,17 @@ class OriginalPcStorageMenu {
         [](std::string_view,std::string_view){return options::PcMenuCommitResult{};},
         request_exit);
   }
+  // A native shortcut poll can observe an actual selector losing focus
+  // before the retail VM sends its next navigation event. Restore the
+  // retail page without writing settings or invoking StorageOption.
+  // True means a failed repaint consumed the input, exactly as Handle.
+  template<class Paint>
+  bool ReleaseFocus(uint32_t owner,uint32_t row,Paint& paint) {
+    if(!HasOpenPage() || !Owns(owner,row))return false;
+    return Handle(owner,row,PcEvent::None,false,paint,
+        [](std::string_view){return std::string{};},
+        [](std::string_view,std::string_view){return options::PcMenuCommitResult{};});
+  }
   template<class Paint>
   bool Enter(uint32_t owner,uint32_t row,Paint&& paint) {
     Leave();if(!owner || !row || !PaintPcMenuEntry(paint,kPcEntryText))return false;

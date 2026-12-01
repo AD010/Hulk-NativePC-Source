@@ -119,6 +119,7 @@ void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,
     uint32_t source_width,uint32_t source_height) noexcept;
 #endif
 void NativeInputSetMenuPointerActive(bool active);
+bool NativeInputHasQueuedPausePress() noexcept;
 bool NativeInputTakeQueuedPausePress() noexcept;
 std::string GameWindowNextResolution(std::string_view current,bool forward);
 bool GameWindowQueueResolution(std::string_view value);
@@ -616,6 +617,42 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
         ui::OriginalPcOwnerStillOwned(shortcut.root,read) &&
         ui::OriginalPcOwnerStillOwned(shortcut.row,read);
     if(!active) {shortcut={};g_original_pc_storage_menu.Leave();}
+  }
+  // Check real focus BEFORE taking the queued short tap. A valid root
+  // and row identity are not proof that the retail selector is still
+  // on this page. In particular a keyboard/mouse transition can leave
+  // the old host navigation session active for one more input poll.
+  if(active && focused && (held || hulk::NativeInputHasQueuedPausePress())) {
+    try {
+      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+      if(scratch.stack && ui::VerifySettingsEventAbi(read)) {
+        auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+        ui::OriginalWidgetApi api(read,invoke,true);
+        if(api.Verified()) {
+          const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
+          const auto entry=api.Find(root,ui::WidgetSymbol("StorageOption"));
+          if(entry && entry->object==row && entry->definition==ui::kMenuItemTemplate) {
+            const auto selector=api.Find(row,ui::kSelectorChild);
+            const bool lost=scratch.Hidden(row,read)==std::optional<bool>{true} ||
+                (selector && scratch.Hidden(selector->object,read)==std::optional<bool>{true});
+            if(lost) {
+              auto paint=[&](const ui::PcMenuVisual& frame) {
+                return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
+              };
+              const bool failed=g_original_pc_storage_menu.ReleaseFocus(root,row,paint);
+              // Preserve suppression for an Escape already used by the
+              // PC page; do not consume a NEW press on the retail page.
+              const auto previous=g_pc_settings_escape_edges.Poll(false,focused,held,false);
+              if(failed || previous.consume) {
+                (void)hulk::NativeInputTakeQueuedPausePress();
+                return true;
+              }
+              return false;
+            }
+          }
+        }
+      }
+    } catch(...) { /* Unknown focus retains the existing fail-closed path. */ }
   }
   const bool queued=active && focused && hulk::NativeInputTakeQueuedPausePress();
   const auto decision=g_pc_settings_escape_edges.Poll(active,focused,held,queued);

@@ -241,6 +241,12 @@ void NativeInputQueuePausePress() {
 }
 // Called only by an authenticated original PC settings page before the
 // normal input poll. Gameplay/title input retain their ordinary path.
+// Observe without consuming a short Win32 Escape tap. The native page
+// must first prove it still owns selector focus; otherwise ordinary
+// gameplay/title input needs to retain this exact queued press.
+bool NativeInputHasQueuedPausePress() noexcept {
+  return g_pending_pause_press.load();
+}
 bool NativeInputTakeQueuedPausePress() noexcept {
   return g_pending_pause_press.exchange(false);
 }

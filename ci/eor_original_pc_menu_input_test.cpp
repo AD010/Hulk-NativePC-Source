@@ -230,6 +230,15 @@ int main(){
   Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_original_music_volume"),"-1")=="Game default");
   Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_bind_primary"),"MouseLeft, F")=="LMB / F");
 
+  // Actual selector loss during the shortcut poll restores the
+  // native entry but leaves a new Escape tap for retail input.
+  Check(menu.Enter(owner,row,capture));
+  Check(no_exit(PcEvent::Select)&&menu.HasOpenPage());
+  const auto writes_before_focus_loss=writes;
+  Check(!menu.ReleaseFocus(owner,row,capture));
+  Check(menu.Owns(owner,row)&&!menu.HasOpenPage()&&frame.count==0&&
+        frame.title=="PC Settings"&&writes==writes_before_focus_loss);
+  Check(!menu.ReleaseFocus(owner,row,capture));
   // Failed restoration on focus loss must not invoke a retail action.
   Check(menu.Enter(owner,row,capture));
   Check(no_exit(PcEvent::Select));
