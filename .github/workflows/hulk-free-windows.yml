@@ -71,138 +71,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release package regression failed before compilation' }
           python ci/test_configure_hulk_cloud_case.py
           if ($LASTEXITCODE -ne 0) { throw 'Cloud QA configuration regression failed before compilation' }
-      - name: Pin Release source revision and verify required private EoR banks
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $actual = (git rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Release checkout differs from requested source SHA' }
-          if (-not $env:GH_TOKEN) { throw 'Missing private release token' }
-          $packDir = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack'
-          New-Item -ItemType Directory -Path $packDir -Force | Out-Null
-          $packName = 'Hulk-EoR-Offline-USA.zip'
-          $pack = Join-Path $packDir $packName
-          $assetJson = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
-          if ($LASTEXITCODE -ne 0) { throw 'Private release asset listing failed' }
-          $assets = ($assetJson | ConvertFrom-Json).assets
-          if ($assets | Where-Object { $_.name -eq $packName }) {
-            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $packName --dir $packDir --clobber
-            if ($LASTEXITCODE -ne 0) { throw 'Existing private EoR pack download failed' }
-          } else {
-            # Look for separately uploaded owner packs (including browser
-            # filename suffixes) before older private game ZIPs. Never use
-            # public artifacts, trust an old EXE, or accept unpinned banks.
-            $releaseIds = @(gh api --paginate 'repos/AD010/hulk-cloud/releases?per_page=100' --jq '.[].id')
-            if ($LASTEXITCODE -ne 0) { throw 'Private release enumeration failed' }
-            $allAssets = @(
-              foreach ($releaseId in $releaseIds) {
-                $rows = gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | {id,name,created_at,size}'
-                if ($LASTEXITCODE -ne 0) { throw 'Private asset enumeration failed' }
-                foreach ($row in $rows) { $row | ConvertFrom-Json }
-              }
-            )
-            $packs = @($allAssets | Where-Object { $_.name -match '^Hulk-EoR-Offline-USA.*\.zip$' } | Sort-Object created_at -Descending)
-            $builds = @($allAssets | Where-Object { $_.name -match '^Hulk-NativePC-Vulkan(?:-PresentFix-[0-9a-f]{12})?\.zip$' } | Sort-Object created_at -Descending)
-            foreach ($candidate in @($packs + $builds)) {
-              $oldZip = Join-Path $packDir ("candidate-" + $candidate.id + ".zip")
-              try {
-                # Use the exact private asset ID, not a wildcard filename.
-                try {
-                  Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.id)" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' } -OutFile $oldZip -ErrorAction Stop
-                } catch { Write-Host '[HULK/PRIVATE-PACK] Private candidate download failed'; continue }
-                python ci/stage_hulk_private_eor_pack.py --recover-from-release $oldZip --output-pack $pack
-                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $pack)) { break }
-              } finally {
-                Remove-Item -LiteralPath $oldZip -Force -ErrorAction SilentlyContinue
-              }
-            }
-            if (-not (Test-Path -LiteralPath $pack)) { throw 'No authenticated EoR banks found in private release assets. Upload the original Hulk-EoR-Offline-USA.zip to AD010/hulk-cloud release hulk-ci-input-on-publish, then start a new Release run.' }
-            python ci/stage_hulk_private_eor_pack.py --check-pack $pack
-            if ($LASTEXITCODE -ne 0) { throw 'Recovered pack failed fingerprint validation' }
-            gh release upload hulk-ci-input-on-publish $pack --repo AD010/hulk-cloud
-            if ($LASTEXITCODE -ne 0) { throw 'Unable to persist recovered pack in private release without overwriting an asset' }
-          }
-          python ci/stage_hulk_private_eor_pack.py --check-pack $pack
-          if ($LASTEXITCODE -ne 0) { throw 'Required EoR pack failed fingerprint validation' }
-          # Fetch the owner-only PC artwork at an immutable private commit.
-          $encodedUi = Join-Path $packDir 'HEORPCU1.xz.b64'
-          $rawUi = Join-Path $packDir 'HEORPCU1.bin'
-          $uiResponse = gh api 'repos/AD010/hulk-cloud/contents/private_ui/HEORPCU1.xz.b64?ref=e757e92c5751917fdfec5d18417a454aabfc4c85' --jq '.content'
-          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank download failed' }
-          [IO.File]::WriteAllBytes($encodedUi, [Convert]::FromBase64String(($uiResponse -join '')))
-          python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $encodedUi --output-pc-ui $rawUi
-          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank validation failed' }
-          Write-Host "[HULK/RELEASE-SOURCE] $actual"
-      - name: Inspect public source for accidentally committed Xbox binaries
-        shell: pwsh
-        run: |
-          python ci/check_public_source.py
-          if ($LASTEXITCODE -ne 0) { throw 'PUBLIC SOURCE AUDIT FAILED: prohibited assets in Git' }
-      - name: Verify redacted compiler reporter before reading private diagnostics
-        shell: pwsh
-        run: |
-          python ci/test_report_hulk_compiler_failure.py
-          if ($LASTEXITCODE -ne 0) { throw 'Redacted diagnostic reporter tests failed' }
-      - name: Diagnose previous private NativeX failure (redacted classification only)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Continue'
-          if (-not $env:GH_TOKEN) { Write-Host '[HULK/LAST-FAIL] Unavailable'; exit 0 }
-          $dir = Join-Path $env:RUNNER_TEMP 'hulk-previous-failure'
-          New-Item -ItemType Directory -Path $dir -Force | Out-Null
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-PrivateRunner-Diagnostics.zip' --dir $dir --clobber *> $null
-          if ($LASTEXITCODE -ne 0) { Write-Host '[HULK/LAST-FAIL] No private diagnosis'; exit 0 }
-          try {
-            Expand-Archive -LiteralPath (Join-Path $dir 'Hulk-PrivateRunner-Diagnostics.zip') -DestinationPath (Join-Path $dir 'read') -Force -ErrorAction Stop
-            $file = Get-ChildItem (Join-Path $dir 'read') -Recurse -File | Where-Object { $_.Name -eq 'hulk-compiler-private.log' } | Select-Object -First 1
-            if (-not $file) { Write-Host '[HULK/LAST-FAIL] No compiler file'; exit 0 }
-            # Print only compiler error categories/codes and public source basenames.
-            # Never expose private PPC generated code or raw compiler messages.
-            python ci/report_hulk_compiler_failure.py $file.FullName
-            $lines = @(Get-Content -LiteralPath $file.FullName -Tail 550 -ErrorAction Stop)
-            $class = 'other'; $script = 'unknown'
-            foreach ($line in $lines) {
-              if ($line -match 'ci[\\/](test_patch_native_x_hulk_[a-z_]+\.py|patch_native_x_hulk_[a-z_]+\.py)') { $script = $Matches[1] }
-              if ($line -match '(AssertionError|unittest\.runner|FAILED \(failures)') { $class = 'source-test' }
-              if ($line -match '(Traceback|ValueError|anchor mismatch|source drift|Partial Hulk)') { $class = 'python-anchor-or-transform' }
-              if ($line -match '(error C[0-9]{4}|fatal error C[0-9]{4}|error:.*(member|identifier|undeclared|conversion))') { $class = 'cpp-compilation' }
-              if ($line -match '(LINK : fatal error|LNK[0-9]{4})') { $class = 'linker' }
-            }
-            Write-Host "[HULK/LAST-FAIL] Class=$class LastPatchScript=$script"
-          } catch { Write-Host '[HULK/LAST-FAIL] Unable to classify (private bytes withheld)' }
-      - name: Enable Windows long paths
-        shell: pwsh
-        run: |
-          git config --global core.longpaths true
-      - name: Configure MSVC and clang-cl
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
-      - name: Compile and run original EFont geometry regression before private codegen
-        shell: pwsh
-        run: |
-          # Same four public translation units as hulk_original_font_draw_test.
-          # Keep assertions enabled and use the actual Release clang toolchain.
-          $fontDraw = Join-Path $env:RUNNER_TEMP 'hulk-original-font-draw-preflight.exe'
-          clang++ -std=c++23 -UNDEBUG -march=x86-64-v2 -mno-avx -mno-avx2 -I native_port/src ci/eor_native_font_geometry_test.cpp native_port/src/eor_native_font_geometry.cpp native_port/src/eor_native_attributes.cpp native_port/src/eor_xdk_draw_capture.cpp -o $fontDraw
-          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight compile/link failed' }
-          & $fontDraw
-          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight regression failed' }
-      - name: Compile and test actual native core with Windows Release toolchain
-        shell: pwsh
-        run: |
-          $coreBuild = Join-Path $env:RUNNER_TEMP 'hulk-native-core-release'
-          cmake -S native_port -B $coreBuild -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS=-march=x86-64-v2 -mno-avx -mno-avx2' -DHULK_NATIVE_CORE_ONLY=ON
-          if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release configure failed' }
-          cmake --build $coreBuild --config Release --parallel
-          if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release compile or link failed' }
-          ctest --test-dir $coreBuild -C Release --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release regression failed' }
-      - name: Verify original EoR and independent Windows source regressions
+      - name: Verify all source-only EoR regressions before private downloads and C++ compilation
         shell: pwsh
         run: |
           $sourceFailures = [System.Collections.Generic.List[string]]::new()
@@ -339,6 +208,140 @@ jobs:
           python ci/test_hulk_eor_xdk_observer_only.py
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_hulk_eor_xdk_observer_only.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_hulk_eor_xdk_observer_only.py' }
           if ($sourceFailures.Count -gt 0) { throw ('Source preflight failed: ' + ($sourceFailures -join '; ')) }
+      - name: Pin Release source revision and verify required private EoR banks
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Release checkout differs from requested source SHA' }
+          if (-not $env:GH_TOKEN) { throw 'Missing private release token' }
+          $packDir = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack'
+          New-Item -ItemType Directory -Path $packDir -Force | Out-Null
+          $packName = 'Hulk-EoR-Offline-USA.zip'
+          $pack = Join-Path $packDir $packName
+          $assetJson = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
+          if ($LASTEXITCODE -ne 0) { throw 'Private release asset listing failed' }
+          $assets = ($assetJson | ConvertFrom-Json).assets
+          if ($assets | Where-Object { $_.name -eq $packName }) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $packName --dir $packDir --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Existing private EoR pack download failed' }
+          } else {
+            # Look for separately uploaded owner packs (including browser
+            # filename suffixes) before older private game ZIPs. Never use
+            # public artifacts, trust an old EXE, or accept unpinned banks.
+            $releaseIds = @(gh api --paginate 'repos/AD010/hulk-cloud/releases?per_page=100' --jq '.[].id')
+            if ($LASTEXITCODE -ne 0) { throw 'Private release enumeration failed' }
+            $allAssets = @(
+              foreach ($releaseId in $releaseIds) {
+                $rows = gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | {id,name,created_at,size}'
+                if ($LASTEXITCODE -ne 0) { throw 'Private asset enumeration failed' }
+                foreach ($row in $rows) { $row | ConvertFrom-Json }
+              }
+            )
+            $packs = @($allAssets | Where-Object { $_.name -match '^Hulk-EoR-Offline-USA.*\.zip$' } | Sort-Object created_at -Descending)
+            $builds = @($allAssets | Where-Object { $_.name -match '^Hulk-NativePC-Vulkan(?:-PresentFix-[0-9a-f]{12})?\.zip$' } | Sort-Object created_at -Descending)
+            foreach ($candidate in @($packs + $builds)) {
+              $oldZip = Join-Path $packDir ("candidate-" + $candidate.id + ".zip")
+              try {
+                # Use the exact private asset ID, not a wildcard filename.
+                try {
+                  Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.id)" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' } -OutFile $oldZip -ErrorAction Stop
+                } catch { Write-Host '[HULK/PRIVATE-PACK] Private candidate download failed'; continue }
+                python ci/stage_hulk_private_eor_pack.py --recover-from-release $oldZip --output-pack $pack
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $pack)) { break }
+              } finally {
+                Remove-Item -LiteralPath $oldZip -Force -ErrorAction SilentlyContinue
+              }
+            }
+            if (-not (Test-Path -LiteralPath $pack)) { throw 'No authenticated EoR banks found in private release assets. Upload the original Hulk-EoR-Offline-USA.zip to AD010/hulk-cloud release hulk-ci-input-on-publish, then start a new Release run.' }
+            python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+            if ($LASTEXITCODE -ne 0) { throw 'Recovered pack failed fingerprint validation' }
+            gh release upload hulk-ci-input-on-publish $pack --repo AD010/hulk-cloud
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to persist recovered pack in private release without overwriting an asset' }
+          }
+          python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+          if ($LASTEXITCODE -ne 0) { throw 'Required EoR pack failed fingerprint validation' }
+          # Fetch the owner-only PC artwork at an immutable private commit.
+          $encodedUi = Join-Path $packDir 'HEORPCU1.xz.b64'
+          $rawUi = Join-Path $packDir 'HEORPCU1.bin'
+          $uiResponse = gh api 'repos/AD010/hulk-cloud/contents/private_ui/HEORPCU1.xz.b64?ref=e757e92c5751917fdfec5d18417a454aabfc4c85' --jq '.content'
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank download failed' }
+          [IO.File]::WriteAllBytes($encodedUi, [Convert]::FromBase64String(($uiResponse -join '')))
+          python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $encodedUi --output-pc-ui $rawUi
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank validation failed' }
+          Write-Host "[HULK/RELEASE-SOURCE] $actual"
+      - name: Inspect public source for accidentally committed Xbox binaries
+        shell: pwsh
+        run: |
+          python ci/check_public_source.py
+          if ($LASTEXITCODE -ne 0) { throw 'PUBLIC SOURCE AUDIT FAILED: prohibited assets in Git' }
+      - name: Verify redacted compiler reporter before reading private diagnostics
+        shell: pwsh
+        run: |
+          python ci/test_report_hulk_compiler_failure.py
+          if ($LASTEXITCODE -ne 0) { throw 'Redacted diagnostic reporter tests failed' }
+      - name: Diagnose previous private NativeX failure (redacted classification only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          if (-not $env:GH_TOKEN) { Write-Host '[HULK/LAST-FAIL] Unavailable'; exit 0 }
+          $dir = Join-Path $env:RUNNER_TEMP 'hulk-previous-failure'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-PrivateRunner-Diagnostics.zip' --dir $dir --clobber *> $null
+          if ($LASTEXITCODE -ne 0) { Write-Host '[HULK/LAST-FAIL] No private diagnosis'; exit 0 }
+          try {
+            Expand-Archive -LiteralPath (Join-Path $dir 'Hulk-PrivateRunner-Diagnostics.zip') -DestinationPath (Join-Path $dir 'read') -Force -ErrorAction Stop
+            $file = Get-ChildItem (Join-Path $dir 'read') -Recurse -File | Where-Object { $_.Name -eq 'hulk-compiler-private.log' } | Select-Object -First 1
+            if (-not $file) { Write-Host '[HULK/LAST-FAIL] No compiler file'; exit 0 }
+            # Print only compiler error categories/codes and public source basenames.
+            # Never expose private PPC generated code or raw compiler messages.
+            python ci/report_hulk_compiler_failure.py $file.FullName
+            $lines = @(Get-Content -LiteralPath $file.FullName -Tail 550 -ErrorAction Stop)
+            $class = 'other'; $script = 'unknown'
+            foreach ($line in $lines) {
+              if ($line -match 'ci[\\/](test_patch_native_x_hulk_[a-z_]+\.py|patch_native_x_hulk_[a-z_]+\.py)') { $script = $Matches[1] }
+              if ($line -match '(AssertionError|unittest\.runner|FAILED \(failures)') { $class = 'source-test' }
+              if ($line -match '(Traceback|ValueError|anchor mismatch|source drift|Partial Hulk)') { $class = 'python-anchor-or-transform' }
+              if ($line -match '(error C[0-9]{4}|fatal error C[0-9]{4}|error:.*(member|identifier|undeclared|conversion))') { $class = 'cpp-compilation' }
+              if ($line -match '(LINK : fatal error|LNK[0-9]{4})') { $class = 'linker' }
+            }
+            Write-Host "[HULK/LAST-FAIL] Class=$class LastPatchScript=$script"
+          } catch { Write-Host '[HULK/LAST-FAIL] Unable to classify (private bytes withheld)' }
+      - name: Enable Windows long paths
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+      - name: Configure MSVC and clang-cl
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Compile and run original EFont geometry regression before private codegen
+        shell: pwsh
+        run: |
+          # Same four public translation units as hulk_original_font_draw_test.
+          # Keep assertions enabled and use the actual Release clang toolchain.
+          $fontDraw = Join-Path $env:RUNNER_TEMP 'hulk-original-font-draw-preflight.exe'
+          clang++ -std=c++23 -UNDEBUG -march=x86-64-v2 -mno-avx -mno-avx2 -I native_port/src ci/eor_native_font_geometry_test.cpp native_port/src/eor_native_font_geometry.cpp native_port/src/eor_native_attributes.cpp native_port/src/eor_xdk_draw_capture.cpp -o $fontDraw
+          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight compile/link failed' }
+          & $fontDraw
+          if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight regression failed' }
+      - name: Compile and test actual native core with Windows Release toolchain
+        shell: pwsh
+        run: |
+          $coreBuild = Join-Path $env:RUNNER_TEMP 'hulk-native-core-release'
+          cmake -S native_port -B $coreBuild -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS=-march=x86-64-v2 -mno-avx -mno-avx2' -DHULK_NATIVE_CORE_ONLY=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release configure failed' }
+          cmake --build $coreBuild --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release compile or link failed' }
+          ctest --test-dir $coreBuild -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows core Release regression failed' }
+      - name: Compile and run native EoR Windows C++ regressions
+        shell: pwsh
+        run: |
           $cppFailures = [System.Collections.Generic.List[string]]::new()
           # Compile the real native C++ asset backend against the Windows
           # toolchain independently of RexGlue, Xenia and guest codegen.
