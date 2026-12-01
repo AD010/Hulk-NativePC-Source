@@ -44,4 +44,20 @@ int main(){
   auto validArt=[&](auto& bytes){bytes=art;return true;};
   assert(SelectUpgrade(p.data(),p.size(),a,true,result,b,validArt,source));
   assert(result==art && archiveCalls==3);
+  // A valid DDS can still fail native texture creation. Visit the second
+  // source only when the first candidate fails the consumer's acceptance.
+  auto alternate=Dds(16,16,3,8);
+  unsigned tried=0, converted=0;
+  auto archive=[&](auto& bytes){++converted;bytes=alternate;return true;};
+  auto consumer=[&](const auto&,const Info& candidate){++tried;return candidate.width==16;};
+  assert(TryUpgrades(p.data(),p.size(),a,false,result,goodLoose,archive,consumer));
+  assert(tried==2 && converted==1 && result==alternate);
+  auto reject=[&](const auto&,const Info&){++tried;return false;};
+  assert(!TryUpgrades(p.data(),p.size(),a,false,result,goodLoose,archive,reject));
+  assert(tried==4 && converted==2 && result.empty());
+  auto accept=[&](const auto&,const Info&){++tried;return true;};
+  assert(TryUpgrades(p.data(),p.size(),a,false,result,goodLoose,archive,accept));
+  assert(tried==5 && converted==2 && result==high);
+  assert(TryUpgrades(p.data(),p.size(),a,false,result,badLoose,archive,accept));
+  assert(tried==6 && converted==3 && result==alternate);
 }

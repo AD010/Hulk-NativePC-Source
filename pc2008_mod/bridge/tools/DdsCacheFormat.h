@@ -34,12 +34,14 @@ inline bool Upgrade(const Info& a,const Info& b,bool includeSameResolution=false
 }
 // The original byte span has already passed Parse. Reject identical BC
 // payloads even if the replacement DDS container header differs.
-template<class ReadLoose,class ConvertArchive>
-inline bool SelectUpgrade(const void* originalData,size_t originalSize,const Info& original,
-    bool includeSameResolution,std::vector<uint8_t>& replacement,Info& target,
-    ReadLoose readLoose,ConvertArchive convertArchive) {
+// A compatible file is not necessarily accepted by D3D9: allow the consumer
+// to reject it and continue to the independent original-archive source.
+template<class ReadLoose,class ConvertArchive,class AcceptCandidate>
+inline bool TryUpgrades(const void* originalData,size_t originalSize,const Info& original,
+    bool includeSameResolution,std::vector<uint8_t>& replacement,
+    ReadLoose readLoose,ConvertArchive convertArchive,AcceptCandidate acceptCandidate) {
   if(!originalData || originalSize<128)return false;
-  auto valid=[&]{
+  auto accept=[&]{
     Info candidate{};
     if(!Parse(replacement.data(),replacement.size(),candidate) ||
        !Upgrade(original,candidate,includeSameResolution))return false;
@@ -47,14 +49,22 @@ inline bool SelectUpgrade(const void* originalData,size_t originalSize,const Inf
        replacement.size()==originalSize &&
        std::memcmp(static_cast<const uint8_t*>(originalData)+128,
                    replacement.data()+128,originalSize-128)==0)return false;
-    target=candidate;
-    return true;
+    return acceptCandidate(replacement,candidate);
   };
   replacement.clear();
-  if(readLoose(replacement) && valid())return true;
+  if(readLoose(replacement) && accept())return true;
   replacement.clear();
-  if(convertArchive(replacement) && valid())return true;
+  if(convertArchive(replacement) && accept())return true;
   replacement.clear();
   return false;
+}
+template<class ReadLoose,class ConvertArchive>
+inline bool SelectUpgrade(const void* originalData,size_t originalSize,const Info& original,
+    bool includeSameResolution,std::vector<uint8_t>& replacement,Info& target,
+    ReadLoose readLoose,ConvertArchive convertArchive) {
+  return TryUpgrades(originalData,originalSize,original,includeSameResolution,replacement,
+    readLoose,convertArchive,[&](const std::vector<uint8_t>&,const Info& candidate){
+      target=candidate;return true;
+    });
 }
 }

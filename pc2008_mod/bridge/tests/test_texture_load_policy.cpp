@@ -20,4 +20,15 @@ int main(){
   assert(!UpgradeRequest({128,64,1,a.format},{128,64,1,a.format},b,out));
   assert(!UpgradeRequest({128,64,NonPow2,a.format},a,b,out));
   assert(UpgradeRequest({128,64,1,a.format},{128,64,1,a.format},{512,256,1,a.format},out));
+  // D3DXCreateTextureFromFileInMemoryEx takes dimensions from the file
+  // for zero as well as D3DX_DEFAULT. Preserve the caller's sentinel.
+  assert(UpgradeRequest({0,0,0,0},a,b,out));
+  assert(out.width==0 && out.height==0 && out.levels==0 && out.format==0);
+  assert(UpgradeRequest({0,64,FromFile,a.format},a,b,out));
+  assert(out.width==0 && out.height==256 && out.levels==FromFile);
+  assert(!HasExplicitMipSkip(Default));
+  assert(!HasExplicitMipSkip(0));
+  assert(!HasExplicitMipSkip(0x00600004u));
+  assert(HasExplicitMipSkip(0x08000004u));
+  assert(HasExplicitMipSkip(0xf8000004u));
 }

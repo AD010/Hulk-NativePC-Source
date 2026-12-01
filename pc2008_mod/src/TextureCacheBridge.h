@@ -55,21 +55,20 @@ inline bool ReadCacheFile(const std::wstring& path,std::vector<uint8_t>& bytes) 
   CloseHandle(file);
   return ok;
 }
-inline bool Load(const void* data,UINT size,std::vector<uint8_t>& replacement,dds::Info& target) {
-  dds::Info original;
-  if(!dds::Parse(data,size,original))return false;
+template<class AcceptCandidate>
+inline bool TryLoad(const void* data,UINT size,const dds::Info& original,AcceptCandidate accept) {
   wchar_t hex[65]{};
   if(!Digest(data,size,hex))return false;
   const std::wstring path=root+hex+L".dds";
-  // A stale, truncated or incompatible loose DDS must not shadow a valid
-  // conversion from the user's original archives. Both routes must satisfy
-  // the same shape/mip/artwork contract before D3DX sees the candidate.
-  return dds::SelectUpgrade(data,size,original,includeSameResolution,
-    replacement,target,
+  std::vector<uint8_t> replacement;
+  // Do not stop at a structurally valid loose DDS if native D3DX9/DXVK
+  // rejects its actual resource creation. Try the independent archive
+  // source, then let the original game request run untouched.
+  return dds::TryUpgrades(data,size,original,includeSameResolution,replacement,
     [&](std::vector<uint8_t>& bytes){return ReadCacheFile(path,bytes);},
     [&](std::vector<uint8_t>& bytes){
       return xboxSource.Convert(hex,original,includeSameResolution,bytes);
-    });
+    },accept);
 }
 inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& target,IDirect3DTexture9** out) {
   D3DSURFACE_DESC d{};
@@ -86,35 +85,47 @@ inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& targ
   return false;
 }
 inline HRESULT WINAPI HookBasic(IDirect3DDevice9* dev,const void* bytes,UINT len,IDirect3DTexture9** out) {
+  if(!originalBasic)return D3DERR_INVALIDCALL;
   if(dev && out)try {
-    std::vector<uint8_t> cache;dds::Info target;
-    if(Load(bytes,len,cache,target)) {
-      IDirect3DTexture9* tex=nullptr;
-      HRESULT hr=originalBasic(dev,cache.data(),static_cast<UINT>(cache.size()),&tex);
-      if(Accept(hr,tex,target,out))return hr;
+    dds::Info original;
+    if(dds::Parse(bytes,len,original)) {
+      HRESULT accepted=D3DERR_INVALIDCALL;
+      if(TryLoad(bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
+        IDirect3DTexture9* tex=nullptr;
+        const HRESULT hr=originalBasic(dev,cache.data(),static_cast<UINT>(cache.size()),&tex);
+        if(!Accept(hr,tex,target,out))return false;
+        accepted=hr;return true;
+      }))return accepted;
     }
   } catch(...) {}
   return originalBasic(dev,bytes,len,out);
 }
 inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UINT w,UINT h,UINT levels,DWORD usage,
     D3DFORMAT format,D3DPOOL pool,DWORD filter,DWORD mipFilter,D3DCOLOR color,void* info,PALETTEENTRY* palette,IDirect3DTexture9** out) {
-  // Source-sized explicit dimensions are common in D3DX loaders. Upgrade
-  // only values proven equal to the original DDS; deliberate downscaling,
-  // format conversion, mip truncation and metadata outputs stay unchanged.
-  if(dev && out && usage==0 && !color && !info && !palette)try {
+  if(!originalEx)return D3DERR_INVALIDCALL;
+  // Explicit top-mip skips, downscaling, format conversion, mip truncation
+  // and metadata outputs belong to the engine. Do not decode replacement
+  // archives for a request which already fails that policy on its source.
+  if(dev && out && usage==0 && !color && !info && !palette && !HasExplicitMipSkip(mipFilter))try {
     dds::Info original;
     if(dds::Parse(bytes,len,original)) {
-      std::vector<uint8_t> cache;dds::Info target;
-      LoadRequest request{};
-      if(Load(bytes,len,cache,target) &&
-         UpgradeRequest({w,h,levels,static_cast<uint32_t>(format)},
-             {original.width,original.height,original.levels,original.format},
-             {target.width,target.height,target.levels,target.format},request,includeSameResolution)) {
-        IDirect3DTexture9* tex=nullptr;
-        HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),
-            request.width,request.height,request.levels,usage,
-            static_cast<D3DFORMAT>(request.format),pool,filter,mipFilter,color,nullptr,nullptr,&tex);
-        if(Accept(hr,tex,target,out))return hr;
+      const LoadRequest request{w,h,levels,static_cast<uint32_t>(format)};
+      const ImageShape shape{original.width,original.height,original.levels,original.format};
+      LoadRequest unchanged{};
+      if(UpgradeRequest(request,shape,shape,unchanged,true)) {
+        HRESULT accepted=D3DERR_INVALIDCALL;
+        if(TryLoad(bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
+          LoadRequest upgraded{};
+          if(!UpgradeRequest(request,shape,
+              {target.width,target.height,target.levels,target.format},upgraded,includeSameResolution))
+            return false;
+          IDirect3DTexture9* tex=nullptr;
+          const HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),
+              upgraded.width,upgraded.height,upgraded.levels,usage,
+              static_cast<D3DFORMAT>(upgraded.format),pool,filter,mipFilter,color,nullptr,nullptr,&tex);
+          if(!Accept(hr,tex,target,out))return false;
+          accepted=hr;return true;
+        }))return accepted;
       }
     }
   } catch(...) {}
