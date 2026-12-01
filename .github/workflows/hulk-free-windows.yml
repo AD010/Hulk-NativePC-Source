@@ -104,6 +104,8 @@ jobs:
           # model/geometry MSVC link command before downloading private XEX.
           python ci/test_hulk_native_eor_link_coverage.py
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_hulk_native_eor_link_coverage.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_hulk_native_eor_link_coverage.py' }
+          python ci/test_analyze_hulk_cloud_dump.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_analyze_hulk_cloud_dump.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_analyze_hulk_cloud_dump.py' }
           # Synthetic-only PM4/header/shader-family test: no private XEX
           # and no game shader bytes are loaded into the source workspace.
           python tools/audit_hulk_shader_pm4_overlap.py --test

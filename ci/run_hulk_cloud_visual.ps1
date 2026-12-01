@@ -41,7 +41,7 @@ function Invoke-CloudPixelTest {
 # uninstrumented acceptance run. Preserve partial traces from a hang.
 function Invoke-CloudTraceProcess {
   param([string]$Exe,[string]$Working,[string]$LogDir,[string]$Name,
-        [string[]]$Arguments=@(),[int]$Seconds=90,[string]$CaptureDir='')
+        [string[]]$Arguments=@(),[int]$Seconds=90,[string]$CaptureDir='', [string]$BudgetFile='')
   $result=[ordered]@{state='not_started';exit_code=$null;trace_bytes=0}
   $proc=$null
   try {
@@ -54,6 +54,8 @@ function Invoke-CloudTraceProcess {
         $bytes=(@(Get-ChildItem -LiteralPath $CaptureDir -Filter '*.gfxr' -File) | Measure-Object Length -Sum).Sum
         if($bytes -gt 256MB){$result.state='trace_budget_reached';break}
       }
+      if($BudgetFile -and (Test-Path -LiteralPath $BudgetFile -PathType Leaf) -and
+         (Get-Item -LiteralPath $BudgetFile).Length -gt 32MB){$result.state='output_budget_reached';break}
       if($timer.Elapsed.TotalSeconds -ge $Seconds){$result.state='timeout';break}
     }
     if($proc.HasExited){
@@ -63,6 +65,11 @@ function Invoke-CloudTraceProcess {
   }catch{$result.state='execution_error';$result['error']=$_.Exception.Message}
   finally{
     if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue;[void]$proc.WaitForExit(10000)}
+    if($BudgetFile -and (Test-Path -LiteralPath $BudgetFile -PathType Leaf) -and
+       (Get-Item -LiteralPath $BudgetFile).Length -gt 32MB){
+      Remove-Item -LiteralPath $BudgetFile -Force
+      $result.state='output_budget_exceeded_discarded'
+    }
     if($CaptureDir){
       $result.trace_bytes=[long]((@(Get-ChildItem -LiteralPath $CaptureDir -Filter '*.gfxr' -File) | Measure-Object Length -Sum).Sum)
       # The sampling interval is not a hard disk quota. Do not upload an
@@ -88,7 +95,9 @@ function Find-CloudGfxRecon {
       $replay=@(Get-ChildItem -LiteralPath $Root -Filter 'gfxrecon-replay.exe' -File -Recurse)
       $info=@(Get-ChildItem -LiteralPath $Root -Filter 'gfxrecon-info.exe' -File -Recurse)
       if($replay.Count -eq 1 -and $info.Count -eq 1){
-        return @{layer_dir=$manifest.DirectoryName;replay=$replay[0].FullName;info=$info[0].FullName}
+        $convert=@(Get-ChildItem -LiteralPath $Root -Filter 'gfxrecon-convert.exe' -File -Recurse)
+        return @{layer_dir=$manifest.DirectoryName;replay=$replay[0].FullName;info=$info[0].FullName;
+                 convert=if($convert.Count -eq 1){$convert[0].FullName}else{''}}
       }
     }catch{continue}
   }
@@ -126,7 +135,14 @@ function Invoke-CloudGfxCapture {
   if($capture.state -eq 'exited_ok' -and $info.state -eq 'exited_ok'){
     $replay=Invoke-CloudTraceProcess -Exe $Tools.replay -Working $TraceDir -LogDir $TraceDir -Name 'replay' -Arguments $traceArguments -Seconds 120
   }
-  return @{capture=$capture;info=$info;replay=$replay;state='trace_recorded'}
+  # Convert even a force-stopped capture for metadata when info was able
+  # to open it. Partial conversion is explicitly marked, never certified.
+  $conversion=@{state='not_run'}
+  if($Tools.convert -and $info.state -eq 'exited_ok' -and $file[0].Length -le 16MB){
+    $jsonl=Join-Path $TraceDir 'capture.jsonl'
+    $conversion=Invoke-CloudTraceProcess -Exe $Tools.convert -Working $TraceDir -LogDir $TraceDir -Name 'convert' -Arguments @('--format','jsonl','--output',('"{0}"' -f $jsonl),$traceArguments[0]) -Seconds 45 -BudgetFile $jsonl
+  }
+  return @{capture=$capture;info=$info;replay=$replay;conversion=$conversion;state='trace_recorded'}
 }
 try {
   # Official Google test distribution, exact version; do not execute Chrome.
@@ -428,6 +444,11 @@ public static class HulkCloudWindow {
         if(Test-Path -LiteralPath $crash -PathType Leaf) {
           Copy-Item -LiteralPath $crash -Destination $caseReport -Force
         }
+        $dump=Join-Path $stage 'crash-report.dmp'
+        if(Test-Path -LiteralPath $dump -PathType Leaf) {
+          & python (Join-Path $Workspace 'ci/analyze_hulk_cloud_dump.py') $dump (Join-Path $caseReport 'crash-metadata.json') --minidump
+          $caseResult['dump_metadata']=if($LASTEXITCODE -eq 0){'parsed'}else{'unavailable'}
+        }
       }
       if($game -and $caseResult.state -eq 'process_exited') {
         # Match the exact process and start time; emit only sanitized metadata.
@@ -508,6 +529,12 @@ public static class HulkCloudWindow {
   $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
   if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
   $status | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
+  # Aggregate the actual private evidence. This is not an acceptance gate.
+  # No raw logs, resource identities or crash details are printed publicly.
+  try {
+    & python (Join-Path $Workspace 'ci/analyze_hulk_cloud_dump.py') $report (Join-Path $report 'analysis.json')
+    if($LASTEXITCODE -ne 0){Write-Host '[HULK/QA-DUMP] Private analysis incomplete.'}
+  }catch{Write-Host '[HULK/QA-DUMP] Private analysis unavailable.'}
   Write-Host ("[HULK/CLOUD-QA] Vulkan={0}; game={1}; desktop_frames={2}; resolved_eor_frames={3}; no visual certification" -f $status.software_vulkan,$status.game,$status.frames,$status.resolved_eor_frames)
   # A smoke test selected by the owner must never return a green check
   # when only a clear probe ran, original data was unavailable, or the

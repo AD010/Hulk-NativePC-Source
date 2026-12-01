@@ -1,0 +1,65 @@
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import zipfile
+
+from analyze_hulk_cloud_dump import analyze, gfx_calls, minidump
+
+
+class DumpAnalysis(unittest.TestCase):
+    def test_private_zip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp) / 'report.zip'
+            with zipfile.ZipFile(p, 'w') as z:
+                z.writestr('status.json', '{"source_sha":"synthetic","resolved_eor_frames":0}')
+                z.writestr('case/incredible_hulk_001.log', 'frame=20 not presented: target\nframe=21 not presented: target\n')
+                z.writestr('case/eor-rejected-20.json', '{"failure":{"command":7},"commands":[]}')
+                z.writestr('gfxrecon-game-failure/info.stdout.txt', 'Total frames: 0\nTotal graphics pipelines: 0\n')
+                z.writestr('gfxrecon-probe/info.stdout.txt', 'Total frames: 1\n')
+                z.writestr('gfxrecon-game-failure/capture.jsonl', '{"index":8,"function":{"name":"vkCreateDevice","return":"VK_SUCCESS"}}\n')
+                z.writestr('never-extract.bin', b'\x00\x01')
+            report = analyze(p)
+            self.assertEqual(report['logs']['case/incredible_hulk_001.log']['first_frame'], {'target': 20})
+            self.assertEqual(report['rejected_frames']['case/eor-rejected-20.json']['failure']['command'], 7)
+            self.assertEqual(report['gfx_info']['gfxrecon-game-failure/info.stdout.txt']['frames'], 0)
+            self.assertEqual(report['gfx_info']['gfxrecon-probe/info.stdout.txt']['frames'], 1)
+            self.assertEqual(report['gfx_calls']['gfxrecon-game-failure/capture.jsonl']['draws'], 0)
+            self.assertFalse(report['skipped'])
+
+    def test_trace(self):
+        data = '\n'.join(json.dumps(row) for row in [
+            {'header': {}},
+            {'index': 1, 'function': {'name': 'vkCmdDrawIndexed'}},
+            {'index': 2, 'function': {'name': 'vkQueuePresentKHR', 'return': 'VK_ERROR_DEVICE_LOST'}},
+        ]) + '\n{partial'
+        r = gfx_calls(data)
+        self.assertEqual((r['draws'], r['presents'], r['malformed_lines']), (1, 1, 1))
+        self.assertEqual(r['errors'][0]['result'], 'VK_ERROR_DEVICE_LOST')
+
+    def test_minidump(self):
+        buf = bytearray(512)
+        struct.pack_into('<4sIII', buf, 0, b'MDMP', 0xa793, 2, 32)
+        struct.pack_into('<III', buf, 32, 6, 168, 64)
+        struct.pack_into('<III', buf, 44, 4, 112, 232)
+        struct.pack_into('<IIIIQQI', buf, 64, 7, 0, 0xc0000005, 0, 0, 0x1020, 2)
+        struct.pack_into('<I', buf, 232, 1)
+        struct.pack_into('<QIIII', buf, 236, 0x1000, 0x100, 0, 0, 344)
+        name = r'C:\private\incredible_hulk.exe'.encode('utf-16-le')
+        struct.pack_into('<I', buf, 344, len(name))
+        buf[348:348+len(name)] = name
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp) / 'crash.dmp'
+            p.write_bytes(buf)
+            r = minidump(p)
+            self.assertEqual((r['thread'], r['code'], r['module'], r['module_offset']),
+                             (7, '0xc0000005', 'incredible_hulk.exe', '0x20'))
+            struct.pack_into('<I', buf, 40, 0xfffffff0)
+            p.write_bytes(buf)
+            with self.assertRaises(ValueError):
+                minidump(p)
+
+
+if __name__ == '__main__':
+    unittest.main()

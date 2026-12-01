@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Private, bounded metadata analysis of Hulk QA ZIP/directory and minidumps."""
+import argparse
+import collections
+import json
+from pathlib import Path, PurePosixPath
+import re
+import struct
+import zipfile
+
+MAX_TEXT = 32 * 1024 * 1024
+MAX_LINE = 8 * 1024 * 1024
+REJECT = re.compile(r'frame=(\d+) not presented: (.*)')
+
+
+def log_summary(data):
+    reasons = collections.Counter()
+    first = {}
+    for line in data.splitlines():
+        match = REJECT.search(line)
+        if match:
+            frame, reason = match.groups()
+            reason = reason[:512]
+            reasons[reason] += 1
+            first.setdefault(reason, int(frame))
+    return {'rejections': dict(reasons), 'first_frame': first}
+
+
+def gfx_info(data):
+    result = {}
+    for label, key in [('Total frames', 'frames'), ('Total graphics pipelines', 'graphics_pipelines'),
+                       ('Total compute pipelines', 'compute_pipelines'), ('Total allocations', 'allocations')]:
+        found = re.search(r'^\s*' + label + r':\s*(\d+)\s*$', data, re.M)
+        if found:
+            result[key] = int(found[1])
+    return result
+
+
+def gfx_calls(data):
+    counts = collections.Counter()
+    errors = []
+    malformed = 0
+    for line in data.splitlines():
+        if not line.strip():
+            continue
+        if len(line) > MAX_LINE:
+            malformed += 1
+            continue
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError('not an object')
+        except (ValueError, RecursionError):
+            malformed += 1
+            continue
+        call = row.get('function')
+        if not isinstance(call, dict):
+            continue
+        name = call.get('name')
+        if not isinstance(name, str) or not re.fullmatch(r'vk[A-Za-z0-9_]{1,100}', name):
+            malformed += 1
+            continue
+        counts[name] += 1
+        value = call.get('return')
+        if isinstance(value, str) and value.startswith('VK_ERROR_') and len(errors) < 64:
+            errors.append({'index': row.get('index'), 'function': name, 'result': value[:128]})
+    return {'calls': dict(counts), 'draws': sum(n for k, n in counts.items() if k.startswith('vkCmdDraw')),
+            'presents': counts['vkQueuePresentKHR'], 'errors': errors, 'malformed_lines': malformed}
+
+
+def minidump(path):
+    """Read directory/exception/module metadata, never dump memory or context bytes."""
+    with Path(path).open('rb') as f:
+        size = f.seek(0, 2)
+        def read(offset, count):
+            if offset < 0 or count < 0 or count > MAX_TEXT or offset + count > size:
+                raise ValueError('out-of-range minidump record')
+            f.seek(offset)
+            data = f.read(count)
+            if len(data) != count:
+                raise ValueError('truncated minidump record')
+            return data
+        magic, version, count, directory = struct.unpack('<4sIII', read(0, 16))
+        if magic != b'MDMP' or version & 0xffff != 0xa793 or count > 4096:
+            raise ValueError('invalid minidump header')
+        streams = {}
+        for kind, length, rva in struct.iter_unpack('<III', read(directory, count * 12)):
+            if rva + length > size:
+                raise ValueError('invalid minidump stream bounds')
+            if kind in (4, 6):
+                if kind in streams:
+                    raise ValueError('duplicate minidump stream')
+                streams[kind] = (length, rva)
+        if 6 not in streams:
+            return {'state': 'no_exception_stream'}
+        length, rva = streams[6]
+        if length < 168:
+            raise ValueError('truncated exception stream')
+        thread, _, code, flags, _, address, params = struct.unpack_from('<IIIIQQI', read(rva, 40))
+        if params > 15:
+            raise ValueError('invalid exception parameter count')
+        result = {'state': 'exception_metadata', 'thread': thread, 'code': f'0x{code:08x}',
+                  'flags': flags, 'address': f'0x{address:x}'}
+        if 4 in streams:
+            length, rva = streams[4]
+            if length < 4:
+                raise ValueError('invalid module stream')
+            modules, = struct.unpack('<I', read(rva, 4))
+            if modules > 4096 or 4 + 108 * modules > length:
+                raise ValueError('invalid module count')
+            matches = []
+            for offset in range(rva + 4, rva + 4 + 108 * modules, 108):
+                base, image_size, _, _, name_rva = struct.unpack('<QIIII', read(offset, 24))
+                if base <= address < base + image_size:
+                    n, = struct.unpack('<I', read(name_rva, 4))
+                    if n > 32768 or n % 2:
+                        raise ValueError('invalid module name')
+                    name = read(name_rva + 4, n).decode('utf-16-le', errors='replace')
+                    matches.append({'module': name.replace('\\', '/').split('/')[-1],
+                                    'module_offset': f'0x{address-base:x}'})
+            if len(matches) == 1:
+                result.update(matches[0])
+        return result
+
+
+def analyze(source):
+    result = {'status': None, 'logs': {}, 'gfx_info': {}, 'gfx_calls': {}, 'rejected_frames': {},
+              'crash_metadata': {}, 'skipped': []}
+    def consume(name, length, read):
+        leaf = PurePosixPath(name).name
+        kind = ('status' if name == 'status.json' else 'logs' if re.fullmatch(r'incredible_hulk.*\.log', leaf)
+                else 'gfx_info' if leaf == 'info.stdout.txt' else 'gfx_calls' if leaf == 'capture.jsonl'
+                else 'rejected_frames' if re.fullmatch(r'eor-rejected-\d+\.json', leaf)
+                else 'crash_metadata' if leaf == 'crash-metadata.json' else None)
+        if kind is None:
+            return
+        if length > MAX_TEXT:
+            result['skipped'].append({'file': name, 'reason': 'size_limit'})
+            return
+        try:
+            data = read().decode('utf-8-sig', errors='replace')
+            if kind == 'status':
+                result[kind] = json.loads(data)
+            elif kind == 'logs':
+                result[kind][name] = log_summary(data)
+            elif kind == 'gfx_info':
+                result[kind][name] = gfx_info(data)
+            elif kind == 'gfx_calls':
+                result[kind][name] = gfx_calls(data)
+            else:
+                doc = json.loads(data)
+                if not isinstance(doc, dict):
+                    raise ValueError('not an object')
+                result[kind][name] = doc
+        except (ValueError, OSError, RecursionError, zipfile.BadZipFile) as error:
+            result['skipped'].append({'file': name, 'reason': type(error).__name__})
+    source = Path(source)
+    if source.is_dir():
+        for path in sorted(source.rglob('*')):
+            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(source.resolve()):
+                consume(path.relative_to(source).as_posix(), path.stat().st_size, path.read_bytes)
+    else:
+        with zipfile.ZipFile(source) as z:
+            for item in z.infolist():
+                if not item.is_dir():
+                    consume(item.filename.replace('\\', '/'), item.file_size, lambda: z.read(item))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--minidump', action='store_true')
+    args = parser.parse_args()
+    if args.source.resolve() == args.output.resolve():
+        parser.error('output cannot overwrite input')
+    try:
+        report = minidump(args.source) if args.minidump else analyze(args.source)
+        args.output.write_text(json.dumps(report, indent=2, ensure_ascii=True), encoding='utf-8')
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        parser.exit(1, f'Private diagnostic read failed: {type(error).__name__}\n')
+
+
+if __name__ == '__main__':
+    main()
