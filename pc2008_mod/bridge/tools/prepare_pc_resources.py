@@ -185,7 +185,8 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
 
 
 def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=None,
-            include_same_resolution=False,extra_manifests=(),shader_manifest=None):
+            include_same_resolution=False,extra_manifests=(),shader_manifest=None,
+            xbox_sign_models=None):
     pc_index,pc_data,xb_index,xb_arc,out=map(lambda p:Path(p).resolve(),
                                              (pc_index,pc_data,xb_index,xb_arc,out))
     repo=Path(__file__).resolve().parents[3]
@@ -209,6 +210,12 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         staged=txfl.stage(pc_index,pc_arc,texture_cache,converted)
         manifests=list(extra_manifests)
         if staged:manifests.append(converted/'world.json')
+        if xbox_sign_models is not None:
+            if not staged:
+                raise ValueError('paired sign TXFL conversion required')
+            import stage_pc_sign_uv as sign
+            manifests.append(sign.stage(pc_index,pc_data/'MODELS.ARC',xb_index,
+                Path(xbox_sign_models).resolve(),region,converted/'world.json',decoded,root/'sign'))
         sidecar=candidate/'HulkBridge'
         world_report=None
         if manifests:
@@ -266,11 +273,13 @@ def main():
                    help='already converted PC model/effect manifests only')
     p.add_argument('--shader-manifest',type=Path,
                    help='explicit original-profile runtime_candidate.json from the private FXC pipeline')
+    p.add_argument('--xbox-sign-models',type=Path,
+                   help='opt-in matched USA Stark Tower mesh UV + paired source texture')
     a=p.parse_args()
     report=prepare(a.pc_index,a.pc_data,a.xb_index,a.xb_arc,a.region,a.out,
                    streams=a.streams,samples=a.samples,
                    include_same_resolution=a.include_same_resolution,extra_manifests=a.manifest,
-                   shader_manifest=a.shader_manifest)
+                   shader_manifest=a.shader_manifest,xbox_sign_models=a.xbox_sign_models)
     print(json.dumps({k:report[k] for k in ('decoded_texture_candidates','converted_txfl_records',
                                            'runtime_dds_files','runtime_shader_candidates','live_game_verified')},indent=2))
 if __name__=='__main__':main()
