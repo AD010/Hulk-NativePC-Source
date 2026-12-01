@@ -128,6 +128,32 @@ def patch_native_gpu_lifetime(sdk: Path) -> None:
     if updated != source:
         path.write_text(updated, encoding="utf-8", newline="\n")
 
+def patch_guest_vblank_clock(sdk: Path) -> None:
+    """Keep guest video cadence independent of the host swapchain VSync."""
+    path = sdk / "src/graphics/graphics_system.cpp"
+    source = path.read_text(encoding="utf-8")
+    changes = (
+        ("        uint64_t no_vsync_interval_ticks = std::max(uint64_t(1), guest_tick_frequency / 1000);\n", "        // Guest video timing must not accelerate when host VSync is disabled.\n"),
+        ("          uint64_t interval_ticks =\n              REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;", "          const uint64_t interval_ticks = vsync_interval_ticks;"),
+        ("          if (!REXCVAR_GET(vsync) || next <= current_time) {\n            rex::thread::Sleep(std::chrono::milliseconds(REXCVAR_GET(vsync) ? 0 : 1));", "          if (next <= current_time) {\n            rex::thread::Sleep(std::chrono::milliseconds(0));"),
+    )
+    fresh = all(source.count(before) == 1 and after not in source
+                for before, after in changes)
+    patched = all(source.count(after) == 1 and before not in source
+                  for before, after in changes)
+    if not (fresh or patched):
+        raise ValueError("unexpected or partially patched guest vblank clock")
+    updated = source
+    if fresh:
+        for before, after in changes:
+            updated = updated.replace(before, after)
+    if ("no_vsync_interval_ticks" in updated or
+            updated.count("const uint64_t interval_ticks = vsync_interval_ticks;") != 1):
+        raise ValueError("unpaced guest vblank path remains")
+    if updated != source:
+        path.write_text(updated, encoding="utf-8", newline="\n")
+
+
 def patch_sync_only_optional_features(sdk: Path) -> None:
     """Do not require optional rasterization features in the sole EoR sync path.
 
@@ -241,6 +267,7 @@ def main() -> int:
         remove_retired_developer_probes(sdk)
         patch_headless_provider_guard(sdk)
         patch_native_gpu_lifetime(sdk)
+        patch_guest_vblank_clock(sdk)
         patch_sync_only_optional_features(sdk)
         patch_sync_only_shader_storage(sdk)
         patch_provider_free_eor_sync(sdk)
