@@ -157,6 +157,8 @@ inline void WriteRejectedFrame(std::ostream& out,const xdk::Frame& frame,
     if(c.kind==xdk::CommandKind::Resolve) {
       out << ",\"resolve_owner\":" << c.captured_resolve_color_owner << ",\"resolve_raster\":";
       Raster(out,c.captured_resolve_raster);
+      out << ",\"resolve_targets\":";Targets(out,c.captured_resolve_targets.get());
+      out << ",\"resolve_fixed\":";Fixed(out,c.captured_resolve_fixed.get());
       if(c.captured_resolve) {
         out << ",\"source_rect\":";Array(out,c.captured_resolve->source);
         out << ",\"destination_point\":";Array(out,c.captured_resolve->destination);

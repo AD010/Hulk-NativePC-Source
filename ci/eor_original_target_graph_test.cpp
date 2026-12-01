@@ -49,6 +49,43 @@ Frame Source() {
 }
 }
 int main() {
+  // Regression for the first real rejected cloud #243 frame: full
+  // original Clear then Resolve after selecting a different XDK handle.
+  {
+    FrameCapture capture;
+    auto shared_clear=Clear(2,1280,720);
+    auto shared_state=State(2,1280,720);
+    shared_state.original_color_attachments.emplace();
+    (*shared_state.original_color_attachments)[0]={2u,shared_state.original_color_extent};
+    auto shared_fixed=Fixed(1280);
+    shared_fixed.original_register_values[1]=1024u;
+    shared_clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(shared_state);
+    shared_clear.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(shared_fixed);
+    auto shared_resolve_state=shared_state;
+    shared_resolve_state.original_rt0_guest_object=4u;
+    (*shared_resolve_state.original_color_attachments)[0].guest_object=4u;
+    RawCommand shared_resolve{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,5}};
+    shared_resolve.captured_resolve_color_owner=4u;
+    shared_resolve.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(shared_resolve_state);
+    shared_resolve.captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(shared_fixed);
+    capture.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,2}});
+    capture.RecordCommand(shared_clear);
+    capture.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,4}});
+    capture.RecordCommand(shared_resolve);
+    capture.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,5}});
+    auto shared_backing_frame=capture.Finish();
+    const auto shared_backing_plan=gpu::PlanOriginalNativeTargets(shared_backing_frame,1280,720);
+    assert(shared_backing_plan);
+    assert(shared_backing_plan->format.original_graph.ColorBacking(4u)==2u);
+    assert(shared_backing_plan->format.original_graph.final_color==4u);
+    auto different_base=shared_fixed;different_base.original_register_values[1]=1025u;
+    shared_backing_frame.commands[3].captured_resolve_fixed=
+        std::make_shared<const OriginalXdkFixedGraphicsState>(different_base);
+    assert(!gpu::PlanOriginalNativeTargets(shared_backing_frame,1280,720));
+    shared_backing_frame.commands[3].captured_resolve_targets.reset();
+    shared_backing_frame.commands[3].captured_resolve_fixed.reset();
+    assert(!gpu::PlanOriginalNativeTargets(shared_backing_frame,1280,720));
+  }
   auto frame=Source();
   assert(ValidateOriginalCommandTimeline(frame));
   auto plan=gpu::PlanOriginalNativeTargets(frame,1280,720);

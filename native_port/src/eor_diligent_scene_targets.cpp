@@ -290,6 +290,12 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
       new_colors.emplace(graph.final_color,new_color);
       for(uint32_t guest:graph.colors) {
         if(guest==graph.final_color)continue;
+        // Independently proven same backing: distinct logical owners,
+        // one ordinary host texture with the original contents retained.
+        if(graph.ColorBacking(guest)==graph.ColorBacking(graph.final_color)) {
+          if(!new_colors.emplace(guest,new_color).second)return false;
+          continue;
+        }
         Diligent::RefCntAutoPtr<Diligent::ITexture> color;
         desc.Name="EoR independent sequential host color";
         set_extent(guest);

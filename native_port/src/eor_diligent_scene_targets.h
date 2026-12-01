@@ -68,6 +68,13 @@ struct OriginalNativeTargetGraph {
   std::map<uint32_t,NativeColorFormat> color_formats;
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
+  // Proven identical source color layout: distinct logical XDK owners,
+  // a single ordinary native Vulkan texture. No guest memory is allocated.
+  std::map<uint32_t,uint32_t> identical_color_backing;
+  uint32_t ColorBacking(uint32_t id) const noexcept {
+    const auto it=identical_color_backing.find(id);
+    return it==identical_color_backing.end()?id:it->second;
+  }
   // Retained depth identities can be observed in color-only clears,
   // resolves and draws with depth/stencil disabled. Only a proven
   // compatible attachment can be bound to a Vulkan graphics pipeline.
@@ -332,7 +339,20 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     remaining-=bytes;
     return true;
   };
-  for(auto id:graph.colors)if(!charge(id,false,false))return false;
+  for(auto id:graph.colors) {
+    const auto backing=graph.ColorBacking(id);
+    if(backing!=id) {
+      if(!graph.HasColor(backing) || graph.ColorBacking(backing)!=backing ||
+         graph.ColorBacking(graph.final_color)!=backing ||
+         !graph.extents.contains(id) || !graph.extents.contains(backing) ||
+         graph.extents.at(id)!=graph.extents.at(backing) ||
+         graph.Samples(id,0)!=1u || graph.Samples(backing,0)!=1u ||
+         graph.ColorFormat(id,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8 ||
+         graph.ColorFormat(backing,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8)return false;
+      continue;
+    }
+    if(!charge(id,false,false))return false;
+  }
   for(auto id:graph.depths)if(!charge(id,true,false))return false;
   for(auto id:graph.resolves)if(!charge(id,false,true))return false;
   for(auto id:graph.partial_msaa_sources)
@@ -619,6 +639,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     std::optional<xdk::OriginalSurfaceExtent> extent;
   };
   std::vector<DeferredDepth> deferred_depth;
+  std::map<uint32_t,std::array<uint32_t,4>> backing_witnesses;
+  std::vector<std::pair<uint32_t,uint32_t>> depth_tile_ranges;
+  bool backing_complete=true,resolve_backing_observed=false;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
     if(!id || !size.width || !size.height || size.width>8192u || size.height>8192u)return false;
     const auto [it,inserted]=graph.extents.emplace(id,size);
@@ -666,6 +689,31 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        !register_color(state.original_rt0_guest_object,format->format.color))
       return fail("original color device/format/sample ownership changed");
     colors.insert(state.original_rt0_guest_object);
+    // Exact single-sample RGBA8 source layout; reject partial overlap,
+    // incompatible formats, tiling wrap and simultaneous MRT aliases.
+    const auto color_info=fixed.ReadOriginalXenosRegister(0x2001u);
+    const auto depth_info=fixed.ReadOriginalXenosRegister(0x2002u);
+    const auto pitch=*surface&0x3fffu;
+    const auto tile_count=((pitch+79u)/80u)*((extent.height+15u)/16u);
+    if(format->samples!=1u || format->format.color!=NativeColorFormat::Rgba8 ||
+       !color_info || !tile_count || (*color_info&0x7ffu)+tile_count>2048u ||
+       !state.original_color_attachments || (clear_flags&0xeu))backing_complete=false;
+    else {
+      const auto& attachments=*state.original_color_attachments;
+      if(attachments[0].guest_object!=state.original_rt0_guest_object ||
+         attachments[0].extent!=state.original_color_extent)backing_complete=false;
+      for(uint32_t slot=1;slot<4u;++slot)
+        if(attachments[slot].guest_object)backing_complete=false;
+      const std::array<uint32_t,4> layout{*surface,*color_info,extent.width,extent.height};
+      const auto [it,inserted]=backing_witnesses.emplace(state.original_rt0_guest_object,layout);
+      if(!inserted && it->second!=layout)backing_complete=false;
+      if(depth_consumed) {
+        if(!depth_info || !state.original_depth_extent ||
+           *state.original_depth_extent!=extent || (*depth_info&0x7ffu)+tile_count>2048u)
+          backing_complete=false;
+        else depth_tile_ranges.emplace_back(*depth_info&0x7ffu,(*depth_info&0x7ffu)+tile_count);
+      }
+    }
     if(draw || (clear_flags&0xeu)) {
       const auto count=draw ? OriginalDrawColorAttachmentCount(state,*mask) :
           VerifiedOriginalClearColorSlots(state,clear_flags) ? std::optional<uint32_t>{4u} : std::nullopt;
@@ -735,7 +783,31 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
          !register_targets(*cmd.captured_clear_targets,*cmd.captured_clear_fixed,false,
                            (cmd.captured_clear->flags&0x30u)!=0,cmd.captured_clear->flags))
         return reject(surface_failure?surface_failure:"Clear surface format, extent or samples");
-    }
+    } else if(cmd.kind==xdk::CommandKind::Resolve) {
+      if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed || cmd.gpr[1]) {
+        backing_complete=false;
+        continue;
+      }
+      if(cmd.captured_resolve_targets->original_guest_device!=cmd.gpr[0] ||
+         cmd.captured_resolve_targets->original_rt0_guest_object!=cmd.captured_resolve_color_owner ||
+         !register_targets(*cmd.captured_resolve_targets,*cmd.captured_resolve_fixed,false,false))
+        return reject(surface_failure?surface_failure:"Resolve surface format, extent or samples");
+      resolve_backing_observed=true;
+    } else if(cmd.kind==xdk::CommandKind::ClearF)backing_complete=false;
+  }
+  // Only a complete single-layout sequence with independently captured
+  // Resolve storage can share its host image. Other layouts stay strict.
+  if(resolve_backing_observed && backing_complete && colors.size()>1u &&
+     backing_witnesses.size()==colors.size()) {
+    const auto& common=backing_witnesses.begin()->second;
+    const uint32_t base=common[1]&0x7ffu;
+    const uint32_t end=base+(((common[0]&0x3fffu)+79u)/80u)*((common[3]+15u)/16u);
+    bool exact=std::all_of(backing_witnesses.begin(),backing_witnesses.end(),
+        [&](const auto& entry){return entry.second==common;});
+    for(const auto& [lo,hi]:depth_tile_ranges)
+      if(lo<end && base<hi)exact=false;
+    if(exact)for(const auto id:colors)
+      if(id!=*colors.begin())graph.identical_color_backing.emplace(id,*colors.begin());
   }
   // Only actual Draw/Clear depth consumers establish physical storage.
   // Equal extents alone do not establish format or sample count, either.
@@ -807,6 +879,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   std::map<std::pair<uint32_t,uint32_t>,OriginalClearCoverage> partial_clears;
   const auto record_clear=[&](std::set<uint32_t>& initialized,uint32_t owner,
       uint32_t aspect,const xdk::OriginalXdkClearF& clear,xdk::OriginalSurfaceExtent size) {
+    if(aspect==1u)owner=graph.ColorBacking(owner);
     if(initialized.contains(owner))return;
     const auto key=std::pair{owner,aspect};
     if(xdk::IsOriginalFullTargetClear(clear,size.width,size.height) ||
@@ -816,6 +889,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   };
   const auto region_ready=[&](const std::set<uint32_t>& initialized,uint32_t owner,
       uint32_t aspect,const OriginalClearCoverage::Rect& rect) {
+    if(aspect==1u)owner=graph.ColorBacking(owner);
     if(initialized.contains(owner))return true;
     const auto it=partial_clears.find({owner,aspect});
     if(it==partial_clears.end() || !graph.extents.contains(owner))return false;
@@ -870,7 +944,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       witness->rt0=active_color;
       witness->depth=active_depth.value_or(0u);
       witness->depth_known=active_depth.has_value();
-      witness->color_ready=initialized_color.contains(active_color);
+      witness->color_ready=initialized_color.contains(graph.ColorBacking(active_color));
       witness->depth_ready=active_depth && initialized_depth.contains(*active_depth);
       witness->stencil_ready=active_depth && initialized_stencil.contains(*active_depth);
     }
@@ -929,6 +1003,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       };
       const auto draw_ready=[&](const std::set<uint32_t>& initialized,
           uint32_t owner,uint32_t aspect) {
+        if(aspect==1u)owner=graph.ColorBacking(owner);
         if(initialized.contains(owner) || no_fragments)return true;
         if(!graph.extents.contains(owner) || graph.extents.at(owner)!=extent)return false;
         // Normal fully initialized render passes avoid all extra mapping.
@@ -999,7 +1074,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         return reject("Draw vertex texture target not ready");
       if(output.format.full_color_overwrites.Contains(source.sequence,cmd.draw_ordinal)) {
         if(!OriginalFullColorOverwriteState(gpu,fixed))return reject("full overwrite fixed state changed");
-        initialized_color.insert(active_color);
+        initialized_color.insert(graph.ColorBacking(active_color));
       }
       continue;
     }
@@ -1077,7 +1152,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         // A single-sample partial copy only consumes its exact source
         // rectangle. The MSAA path resolves the entire image to scratch,
         // so it must still prove full source initialization.
-        if(!initialized_color.contains(source_color) &&
+        if(!initialized_color.contains(graph.ColorBacking(source_color)) &&
            (full || graph.sample_counts.at(source_color)>1u ||
             !region_ready(initialized_color,source_color,1u,region->source)))
           return reject("Resolve requires initialized color target");

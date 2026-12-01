@@ -118,6 +118,9 @@ struct RawCommand {
   // a kilobyte per command; immutable shared storage keeps copies cheap.
   std::shared_ptr<const OriginalVsMatrices> captured_clear_targets;
   std::shared_ptr<const OriginalXdkFixedGraphicsState> captured_clear_fixed;
+  // Resolve-only targets need independent source layout evidence too.
+  std::shared_ptr<const OriginalVsMatrices> captured_resolve_targets;
+  std::shared_ptr<const OriginalXdkFixedGraphicsState> captured_resolve_fixed;
 };
 std::optional<OriginalResolveRegion> CaptureOriginalColorResolveRegion(
     const std::array<uint32_t,8>& gpr,ReadGuestBytes read,void* state) noexcept;

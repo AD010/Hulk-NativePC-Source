@@ -1178,7 +1178,7 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
              !s.scene.ClearVerifiedOriginalXdk(operation.clear,s.frame.original_guest)) {
             s.scene.AbortScene();return false;
           }
-          if(operation.clear.flags&1u)s.resolve_reuse.ColorWritten(operation.owner);
+          if(operation.clear.flags&1u)s.resolve_reuse.ColorWritten(s.format.original_graph.ColorBacking(operation.owner));
         }
         if(!s.scene.SetOriginalColorTarget(rt0)) {s.scene.AbortScene();return false;}
         return true;
@@ -1197,22 +1197,23 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
         const auto selected=xdk::OriginalColorResolveSource(cmd,rt0);
         if(!selected || !s.format.original_graph.HasColor(*selected))return false;
         const auto color=*selected,dest=cmd.gpr[3];
+        const auto backing=s.format.original_graph.ColorBacking(color);
         const auto size=s.format.original_graph.SourceExtent(color,s.frame.original_guest);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,size.width,size.height);
         if(!region)return false;
         const bool full=region->IsFull(size.width,size.height);
         if(dest!=s.format.original_screen.guest_front_buffer) {
-          if(s.resolve_reuse.CanReuse(color,dest,full) &&
+          if(s.resolve_reuse.CanReuse(backing,dest,full) &&
              s.scene.IntermediateColorSRV(dest))return true;
           bool scratch_ready=false;
           if(!s.scene.SetOriginalColorTarget(color) ||
              !s.scene.ResolveOriginalIntermediate(dest,region,
-                !full && s.resolve_reuse.CanReuseScratch(color),&scratch_ready) ||
+                !full && s.resolve_reuse.CanReuseScratch(backing),&scratch_ready) ||
              !s.scene.SetOriginalColorTarget(rt0)) {
             s.scene.AbortScene();return false;
           }
-          if(scratch_ready)s.resolve_reuse.ScratchResolved(color);
-          s.resolve_reuse.Resolved(color,dest,full);
+          if(scratch_ready)s.resolve_reuse.ScratchResolved(backing);
+          s.resolve_reuse.Resolved(backing,dest,full);
           return true;
         }
         // Terminal Resolve leaves the independently selected source
@@ -2419,12 +2420,12 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     // has an independent Resolve generation and scratch lifetime.
     if(mrt) {
       for(uint32_t slot=0;slot<mrt->count;++slot)
-        s.resolve_reuse.DrawColorWritten(mrt->owners[slot],
+        s.resolve_reuse.DrawColorWritten(s.format.original_graph.ColorBacking(mrt->owners[slot]),
             color_mask?std::optional<uint32_t>{(*color_mask>>(4u*slot))&15u}:std::nullopt);
       if(!s.scene.RestoreOriginalDrawColorTargets())return false;
       native_mrt_bound=false;
     } else {
-      s.resolve_reuse.DrawColorWritten(s.scene.ActiveOriginalColor(),
+      s.resolve_reuse.DrawColorWritten(s.format.original_graph.ColorBacking(s.scene.ActiveOriginalColor()),
           color_mask?std::optional<uint32_t>{*color_mask&15u}:std::nullopt);
     }
     return true;

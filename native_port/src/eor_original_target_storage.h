@@ -37,6 +37,7 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   if(!valid(a) || !valid(b))return false;
   if(a.colors!=b.colors || a.depths!=b.depths || a.resolves!=b.resolves ||
      a.partial_msaa_sources!=b.partial_msaa_sources ||
+     a.identical_color_backing!=b.identical_color_backing ||
      a.final_color!=b.final_color)return false;
   // Initial bindings and unused depth IDs have no physical allocation.
   // Prepare adopts the new complete graph before replay. The final color
