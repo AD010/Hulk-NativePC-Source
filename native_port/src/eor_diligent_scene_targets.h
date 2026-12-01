@@ -461,19 +461,27 @@ inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& 
   const auto front=fixed.ReadOriginalXenosRegister(0x210du);
   const auto back=fixed.ReadOriginalXenosRegister(0x210cu);
   if(!front || !back)return true;
-  const auto reads=[](uint32_t face,uint32_t masks) noexcept {
+  const auto reads=[control](uint32_t face,uint32_t masks) noexcept {
     const auto compare=face&7u;
-    if(compare!=0u && compare!=7u && ((masks>>8u)&255u))return true;
+    const bool compare_constant=compare==0u || compare==7u || !((masks>>8u)&255u);
+    if(!compare_constant)return true;
     const auto writes=(masks>>16u)&255u;
     if(!writes)return false;
-    // KEEP has no output dependency; ZERO/REPLACE with full mask
-    // produce an independent value. Increment/decrement/invert need old
-    // stencil; partial replacement cannot establish a full prior value.
-    for(unsigned shift:{3u,6u,9u}) {
-      const auto op=(face>>shift)&7u;
-      if(op && (op>2u || writes!=255u))return true;
-    }
-    return false;
+    // Only a reachable stencil operation can consume old stencil.
+    // Preserve the conservative rule for partial replacement and
+    // never count an independent Draw as a full attachment clear.
+    const auto reads_op=[writes](uint32_t op) noexcept {
+      return op && (op>2u || writes!=255u);
+    };
+    // With a zero comparison mask both operands are zero.
+    const bool stencil_pass=compare==2u || compare==3u || compare==6u || compare==7u;
+    if(!stencil_pass)return reads_op((face>>3u)&7u);
+    const auto depth_compare=(control>>4u)&7u;
+    const bool depth_enabled=(control&2u)!=0u;
+    const bool can_zpass=!depth_enabled || depth_compare!=0u;
+    const bool can_zfail=depth_enabled && depth_compare!=7u;
+    return (can_zpass && reads_op((face>>6u)&7u)) ||
+           (can_zfail && reads_op((face>>9u)&7u));
   };
   return reads(control>>8u,*front) || ((control&0x80u) && reads(control>>20u,*back));
 }

@@ -475,7 +475,15 @@ int main() {
   assert(ds_reason && std::string_view(ds_reason)=="Draw reads uninitialized stencil");
   ds_fixed.original_register_values[16+13]=0x00ff0000u;
   assert(gpu::PlanOriginalNativeTargets(independent_ds,1280,720));
-  assert(gpu::OriginalStencilReadsPrior(ds_fixed,0x3701u)); // dependent stencil operation
+  // NEVER/ALWAYS and zero-mask stencil comparisons select only their
+  // reachable operation; disabled depth can never take the zfail branch.
+  assert(!gpu::OriginalStencilReadsPrior(ds_fixed,0x3701u)); // unreachable fail
+  assert(gpu::OriginalStencilReadsPrior(ds_fixed,0xc701u)); // reachable increment
+  assert(!gpu::OriginalStencilReadsPrior(ds_fixed,0x60701u)); // depth disabled
+  assert(gpu::OriginalStencilReadsPrior(ds_fixed,0x60703u)); // depth NEVER
+  assert(!gpu::OriginalStencilReadsPrior(ds_fixed,0x60773u)); // depth ALWAYS
+  assert(!gpu::OriginalStencilReadsPrior(ds_fixed,0x3201u)); // zero-mask EQUAL: fail unreachable
+  assert(gpu::OriginalStencilReadsPrior(ds_fixed,0x3101u)); // zero-mask LESS: fail reachable
   for(uint32_t compare=0;compare<8;++compare) {
     assert(gpu::OriginalDepthReadsPrior(2u|(compare<<4u))==(compare!=0u && compare!=7u));
     assert(!gpu::OriginalDepthReadsPrior(compare<<4u));
