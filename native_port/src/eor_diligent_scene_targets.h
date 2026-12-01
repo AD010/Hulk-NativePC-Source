@@ -455,25 +455,41 @@ inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
   const uint32_t compare=(control>>4u)&7u;
   return (control&2u) && compare!=0u && compare!=7u;
 }
-// Conservative reachability: retain both possible faces, regardless of
-// culling. A missing mask never proves that a nonconstant test rejects.
+// Match the native PSO's source-proven triangle-list culling. Do not
+// infer winding or culling for points, unverified topology or invalid state.
+inline uint32_t OriginalStencilRasterFaces(const xdk::RawDraw& draw,
+    const xdk::OriginalXdkFixedGraphicsState& fixed) noexcept {
+  bool triangles=false;
+  if(const auto indexed=xdk::DecodeOriginalIndexedXdkCall(draw))
+    triangles=indexed->primitive==4u && indexed->index_count>=3u &&
+              indexed->index_count%3u==0u;
+  else if(const auto plain=xdk::DecodeOriginalVerticesXdkCall(draw))
+    triangles=plain->primitive==4u && plain->vertex_count>=3u &&
+              plain->vertex_count%3u==0u;
+  const auto raster=fixed.ReadOriginalXenosRegister(0x2205u);
+  if(!triangles || !raster)return 3u;
+  const auto cull=*raster&3u;
+  return cull==1u?2u:cull==2u?1u:3u;
+}
+// A missing mask never proves that a nonconstant test rejects.
 inline bool OriginalStencilMayPass(const xdk::OriginalXdkFixedGraphicsState& fixed,
-                                   uint32_t control) noexcept {
+                                   uint32_t control,uint32_t faces=3u) noexcept {
   if(!(control&1u))return true;
   const auto may_pass=[](uint32_t compare,const std::optional<uint32_t>& masks) noexcept {
     if(compare==0u)return false;
     if(compare==7u || !masks || ((*masks>>8u)&255u))return true;
     return compare==2u || compare==3u || compare==6u;
   };
-  return may_pass((control>>8u)&7u,fixed.ReadOriginalXenosRegister(0x210du)) ||
-      ((control&0x80u) && may_pass((control>>20u)&7u,
-                                  fixed.ReadOriginalXenosRegister(0x210cu)));
+  if(!(control&0x80u))
+    return may_pass((control>>8u)&7u,fixed.ReadOriginalXenosRegister(0x210du));
+  return ((faces&1u) && may_pass((control>>8u)&7u,fixed.ReadOriginalXenosRegister(0x210du))) ||
+      ((faces&2u) && may_pass((control>>20u)&7u,fixed.ReadOriginalXenosRegister(0x210cu)));
 }
 inline constexpr bool OriginalDepthMayPass(uint32_t control) noexcept {
   return !(control&2u) || ((control>>4u)&7u)!=0u;
 }
 inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
-                                      uint32_t control) noexcept {
+                                      uint32_t control,uint32_t faces=3u) noexcept {
   if(!(control&1u))return false;
   const auto front=fixed.ReadOriginalXenosRegister(0x210du);
   const auto back=fixed.ReadOriginalXenosRegister(0x210cu);
@@ -500,7 +516,9 @@ inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& 
     return (can_zpass && reads_op((face>>6u)&7u)) ||
            (can_zfail && reads_op((face>>9u)&7u));
   };
-  return reads(control>>8u,*front) || ((control&0x80u) && reads(control>>20u,*back));
+  if(!(control&0x80u))return reads(control>>8u,*front);
+  return ((faces&1u) && reads(control>>8u,*front)) ||
+         ((faces&2u) && reads(control>>20u,*back));
 }
 inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
                                     uint32_t slot) noexcept {
@@ -828,7 +846,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // A fragment that cannot reach the color stage cannot blend with
       // the destination. Keep the actual Draw and attachment validation;
       // do not treat rejection of every fragment as an initialization.
-      const bool stencil_may_pass=OriginalStencilMayPass(fixed,*control);
+      const auto stencil_faces=OriginalStencilRasterFaces(draw,fixed);
+      const bool stencil_may_pass=OriginalStencilMayPass(fixed,*control,stencil_faces);
       const bool color_may_write=stencil_may_pass && OriginalDepthMayPass(*control);
       if(!OriginalUpperColorWritesDisabled(bound_upper_slots,*color_mask)) {
         const auto count=OriginalDrawColorAttachmentCount(gpu,*color_mask);
@@ -855,7 +874,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         return reject("Draw blends with uninitialized RT0");
       if(stencil_may_pass && OriginalDepthReadsPrior(*control) && !initialized_depth.contains(*active_depth))
         return reject("Draw compares uninitialized depth");
-      if(OriginalStencilReadsPrior(fixed,*control) && !initialized_stencil.contains(*active_depth))
+      if(OriginalStencilReadsPrior(fixed,*control,stencil_faces) && !initialized_stencil.contains(*active_depth))
         return reject("Draw reads uninitialized stencil");
       // Read-after-write is tied to the exact sampled XDK object. A stale
       // SRV from an earlier source frame may not authorize this Draw.

@@ -496,6 +496,25 @@ int main() {
   ds_fixed.original_register_values[depth_index]=0x00700193u;
   assert(!gpu::PlanOriginalNativeTargets(independent_ds,1280,720,&ds_reason));
   assert(ds_reason && std::string_view(ds_reason)=="Draw compares uninitialized depth");
+  // Back ALWAYS/front zero-mask LESS only needs prior depth if the
+  // back-facing triangles are reachable. The exact PSO culls them.
+  constexpr size_t raster_index=depth_index+5u;
+  ds_fixed.original_register_values[raster_index]=2u;
+  assert(gpu::OriginalStencilRasterFaces(independent_ds.calls[0],ds_fixed)==1u);
+  assert(gpu::PlanOriginalNativeTargets(independent_ds,1280,720));
+  ds_fixed.original_register_values[raster_index]=1u;
+  assert(gpu::OriginalStencilRasterFaces(independent_ds.calls[0],ds_fixed)==2u);
+  assert(!gpu::PlanOriginalNativeTargets(independent_ds,1280,720,&ds_reason));
+  ds_fixed.original_register_values[raster_index]=0u;
+  assert(gpu::OriginalStencilRasterFaces(independent_ds.calls[0],ds_fixed)==3u);
+  // Single-sided mode uses the front equation even with front culling.
+  assert(gpu::OriginalStencilMayPass(ds_fixed,0x701u,2u));
+  assert(gpu::OriginalStencilReadsPrior(ds_fixed,0xc701u,2u));
+  // A culled face's stencil comparison cannot read the attachment.
+  ds_fixed.original_register_values[16+12]=0x00ffff00u;
+  assert(gpu::OriginalStencilReadsPrior(ds_fixed,0x00200781u,3u));
+  assert(!gpu::OriginalStencilReadsPrior(ds_fixed,0x00200781u,1u));
+  ds_fixed.original_register_values[16+12]=0u;
   for(uint32_t compare=0;compare<8;++compare) {
     assert(gpu::OriginalDepthReadsPrior(2u|(compare<<4u))==(compare!=0u && compare!=7u));
     assert(!gpu::OriginalDepthReadsPrior(compare<<4u));
