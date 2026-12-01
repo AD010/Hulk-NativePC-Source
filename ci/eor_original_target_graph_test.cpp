@@ -91,6 +91,35 @@ int main() {
   // Inherited RT0 is not invalidated by disabling a higher slot.
   auto inherited=unbind;inherited.commands.erase(inherited.commands.begin());
   assert(gpu::PlanOriginalNativeTargets(inherited,1280,720));
+  // A temporary RT0 selection between actual passes has no allocation
+  // owner until consumed. It must not reject an otherwise complete frame.
+  auto transient_color=frame;
+  const RawCommand temporary_rt{CommandKind::SetRenderTarget,0x8287F2C0u,
+      0x8263A000u,{1,0,42}};
+  transient_color.commands.insert(transient_color.commands.begin()+3,temporary_rt);
+  const auto transient_color_plan=gpu::PlanOriginalNativeTargets(transient_color,1280,720);
+  assert(transient_color_plan);
+  const auto& transient_color_graph=transient_color_plan->format.original_graph;
+  assert(transient_color_graph.HasUnusedColor(42) && !transient_color_graph.HasColor(42));
+  assert(!transient_color_graph.extents.contains(42) &&
+         !transient_color_graph.sample_counts.contains(42));
+  assert(gpu::SameOriginalTargetStorage(plan->format.original_graph,transient_color_graph));
+  // The same selection is NOT safe if a real Resolve, Clear or Draw
+  // attempts to consume it. No previous physical RT may stand in for it.
+  auto consumed_color=frame;
+  consumed_color.commands.insert(consumed_color.commands.begin()+2,temporary_rt);
+  assert(!gpu::PlanOriginalNativeTargets(consumed_color,1280,720));
+  consumed_color=frame;
+  consumed_color.commands.insert(consumed_color.commands.begin()+4,temporary_rt);
+  assert(!gpu::PlanOriginalNativeTargets(consumed_color,1280,720));
+  consumed_color=frame;
+  consumed_color.commands.insert(consumed_color.commands.begin()+5,temporary_rt);
+  assert(!gpu::PlanOriginalNativeTargets(consumed_color,1280,720));
+  auto aliased_color=transient_color;
+  aliased_color.commands[3].gpr[2]=3; // intermediate Resolve destination
+  assert(!gpu::PlanOriginalNativeTargets(aliased_color,1280,720));
+  aliased_color.commands[3].gpr[2]=5; // final Present destination
+  assert(!gpu::PlanOriginalNativeTargets(aliased_color,1280,720));
   // Next-frame target setup after the terminal Resolve cannot redirect
   // the already determined output to a different physical attachment.
   auto terminal=frame;

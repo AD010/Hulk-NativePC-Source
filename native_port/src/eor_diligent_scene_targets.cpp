@@ -464,6 +464,16 @@ bool DiligentSceneTargets::BindOriginalAttachments() {
 }
 bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
   if(!state_ || !state_->bound || !state_->formats.original_graph.active())return false;
+  if(state_->formats.original_graph.HasUnusedColor(guest)) {
+    if(guest==state_->active_color && !state_->color)return true;
+    try {
+      // Preserve the original logical RT0, but do not bind the previous
+      // color image or allocate a guessed surface for a transient bind.
+      state_->context->SetRenderTargets(0,nullptr,nullptr,Diligent::RESOURCE_STATE_TRANSITION_MODE_NONE);
+      state_->color.Release();state_->active_color=guest;
+      return true;
+    } catch(...) {AbortScene();return false;}
+  }
   const auto it=state_->colors.find(guest);
   if(it==state_->colors.end())return false;
   if(guest==state_->active_color)return true;
@@ -486,6 +496,9 @@ bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
   if(physical && it==state_->depths.end())return false;
   if(physical)state_->depth=it->second;else state_->depth.Release();
   state_->active_depth=guest;state_->depth_bound=physical;
+  // A depth rebind while a non-consuming logical RT0 is selected must
+  // remain logical as well. The next real RT0 attaches the correct pair.
+  if(!state_->color && graph.HasUnusedColor(state_->active_color))return true;
   if(!BindOriginalAttachments()) {
     AbortScene();
     return false;

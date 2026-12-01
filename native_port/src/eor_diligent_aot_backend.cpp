@@ -869,7 +869,8 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
     case xdk::CommandKind::SetRenderTarget:
       if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))return true;
       return cmd.gpr[1]==0 && (s.format.original_graph.active() ?
-          s.format.original_graph.HasColor(cmd.gpr[2]) : cmd.gpr[2]==original.guest_rt0);
+          (s.format.original_graph.HasColor(cmd.gpr[2]) ||
+           s.format.original_graph.HasUnusedColor(cmd.gpr[2])) : cmd.gpr[2]==original.guest_rt0);
     case xdk::CommandKind::SetDepthStencilSurface:
       return s.format.original_graph.active() ?
           s.format.original_graph.HasDepth(cmd.gpr[1]) :

@@ -66,11 +66,17 @@ struct OriginalNativeTargetGraph {
   // resolves and draws with depth/stencil disabled. Only a proven
   // compatible attachment can be bound to a Vulkan graphics pipeline.
   std::set<uint32_t> unused_depth_bindings;
+  // RT0 can be selected and replaced without any consuming command.
+  // Such a logical selection owns no Vulkan image.
+  std::set<uint32_t> unused_color_bindings;
   uint32_t first_color=0,first_depth=0,final_color=0,front_buffer=0;
   bool operator==(const OriginalNativeTargetGraph&) const=default;
   bool active() const noexcept {return !colors.empty();}
   bool HasColor(uint32_t id) const noexcept {
     return std::binary_search(colors.begin(),colors.end(),id);
+  }
+  bool HasUnusedColor(uint32_t id) const noexcept {
+    return id && unused_color_bindings.contains(id);
   }
   bool HasDepthImage(uint32_t id) const noexcept {
     return id && std::binary_search(depths.begin(),depths.end(),id);
@@ -108,6 +114,7 @@ struct OriginalNativeTargetGraph {
 // Resolve destinations. Keep each resource distinct, with a physical
 // byte budget rather than lowering the scene to an incomplete subset.
 inline constexpr size_t kMaxOriginalColorTargets=16;
+inline constexpr size_t kMaxOriginalUnusedColorBindings=64;
 inline constexpr size_t kMaxOriginalDepthTargets=16;
 inline constexpr size_t kMaxOriginalResolveTargets=32;
 inline constexpr uint64_t kMaxOriginalSceneImageBytes=uint64_t{2}<<30;
@@ -116,6 +123,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     uint64_t budget=kMaxOriginalSceneImageBytes) noexcept {
   if(!graph.active() || !graph.HasColor(graph.final_color) ||
      graph.colors.size()>kMaxOriginalColorTargets ||
+     graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings ||
      graph.depths.size()+graph.unused_depth_bindings.size()>kMaxOriginalDepthTargets ||
      graph.resolves.size()>kMaxOriginalResolveTargets)return false;
   uint64_t remaining=budget;
@@ -457,14 +465,26 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       case xdk::CommandKind::SetRenderTarget:
         if(final_resolved)return {};
         if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
-        if(cmd.gpr[1]!=0 || !colors.contains(cmd.gpr[2]))return reject("unsupported color binding");
+        if(cmd.gpr[1]!=0 || !cmd.gpr[2])return reject("unsupported color binding");
+        if(!colors.contains(cmd.gpr[2])) {
+          // The first pass has already found every Draw/Clear owner.
+          // A selected but never consumed RT0 need not own host storage.
+          // Its identity must not alias a depth or Resolve destination.
+          const auto id=cmd.gpr[2];
+          if(id==front || depth_owners.contains(id) ||
+             declared_resolves.contains(id))return reject("unused color aliases another target");
+          graph.unused_color_bindings.insert(id);
+          if(graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings)
+            return reject("unused color binding limit");
+        }
         active_color=cmd.gpr[2];break;
       case xdk::CommandKind::SetDepthStencilSurface:
         if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};
         active_depth=cmd.gpr[1];break;
       case xdk::CommandKind::ClearF: {
         if(final_resolved || !cmd.captured_clear || !active_color ||
-           !graph.extents.contains(active_color))return {};
+           !colors.contains(active_color) || !graph.extents.contains(active_color))
+          return reject("Clear requires actual color target");
         if(cmd.captured_clear_targets &&
            (cmd.captured_clear_targets->original_rt0_guest_object!=active_color ||
             !active_depth ||
@@ -495,8 +515,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         // A full original color clear initializes the entire image even
         // when the pass contains no visible geometry. Such a Resolve is
         // real source content, not an invented or uninitialized texture.
-        if(final_resolved || !initialized_color.contains(active_color) || !dest ||
-           colors.contains(dest) || depth_owners.contains(dest))return {};
+        if(final_resolved || !colors.contains(active_color) ||
+           !initialized_color.contains(active_color) || !dest ||
+           colors.contains(dest) || depth_owners.contains(dest))return reject("Resolve requires initialized color target");
         const auto extent=graph.extents.at(active_color);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,extent.width,extent.height);
         if(!region)return reject("unsupported Resolve flags or region");

@@ -19,7 +19,7 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   if(!a.active() || !b.active())return a==b;
   const auto valid=[](const Graph& g) {
     const auto id=g.front_buffer;
-    if(!id || g.HasColor(id) || g.HasDepth(id) || g.HasResolve(id) ||
+    if(!id || g.HasColor(id) || g.HasUnusedColor(id) || g.HasDepth(id) || g.HasResolve(id) ||
        !g.HasColor(g.first_color) || !g.HasDepth(g.first_depth) ||
        !g.HasColor(g.final_color) || !g.extents.contains(id) ||
        !g.color_formats.contains(id) || !g.sample_counts.contains(id) ||
@@ -28,6 +28,10 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
       if(!depth || g.HasColor(depth) || g.HasDepthImage(depth) ||
          g.HasResolve(depth) || g.sample_counts.contains(depth) ||
          g.color_formats.contains(depth))return false;
+    for(const auto color:g.unused_color_bindings)
+      if(!color || g.HasColor(color) || g.HasDepth(color) ||
+         g.HasResolve(color) || g.extents.contains(color) ||
+         g.sample_counts.contains(color) || g.color_formats.contains(color))return false;
     return true;
   };
   if(!valid(a) || !valid(b))return false;
