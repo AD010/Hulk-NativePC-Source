@@ -1,2 +1,2 @@
-Owner requested single NativePC Windows Release; validated private ZIP deliverable despite failed cloud visual smoke.
-Base: 4c3c63af5dd28fe4a9063062d0d5eefa64984b13
+Owner requested both NativePC Vulkan and PC2008 ASI Windows Release candidates after #234/#235 fixes.
+Base: 71c1bfa31cf43ae8cf0ca4a06063866639c12cf6
