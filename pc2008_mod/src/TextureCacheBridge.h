@@ -9,7 +9,7 @@
 #include <mutex>
 #include "../bridge/tools/DdsCacheFormat.h"
 #include "TextureLoadPolicy.h"
-#include "TextureDimensionPolicy.h"
+#include "TextureMipLimit.h"
 #include "XboxArchiveTextures.h"
 
 namespace hulkpc::texturecache {
@@ -74,11 +74,20 @@ inline bool TryLoad(IDirect3DDevice9* dev,const void* data,UINT size,const dds::
       // Only query caps when a real, structurally compatible candidate exists.
       // Failure leaves the original texture request completely untouched.
       D3DCAPS9 caps{};
-      if(FAILED(dev->GetDeviceCaps(&caps)) ||
-         !FitsTextureDimensions(candidate.width,candidate.height,
+      if(FAILED(dev->GetDeviceCaps(&caps)))return false;
+      if(FitsTextureDimensions(candidate.width,candidate.height,
              caps.MaxTextureWidth,caps.MaxTextureHeight,maxReplacementDimension))
-        return false;
-      return accept(bytes,candidate);
+        return accept(bytes,candidate);
+      std::vector<uint8_t> trimmed;
+      dds::Info selected{};
+      if(!LimitReplacementMips(bytes,original,caps.MaxTextureWidth,
+           caps.MaxTextureHeight,maxReplacementDimension,includeSameResolution,
+           trimmed,selected) || trimmed.empty())return false;
+      // The trimmed candidate can coincide with the original PC artwork.
+      if(selected.width==original.width && selected.height==original.height &&
+         trimmed.size()==size && std::memcmp(trimmed.data()+128,
+           static_cast<const uint8_t*>(data)+128,size-128)==0)return false;
+      return accept(trimmed,selected);
     });
 }
 inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& target,IDirect3DTexture9** out) {
