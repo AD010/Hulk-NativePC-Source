@@ -380,6 +380,22 @@ std::optional<UsaInlineFontAncestorWitness> RecoverUsaInlineFontAncestorWitness(
   }
   return result;
 }
+std::optional<UsaInlineFontAncestorWitness> RecoverUsaInlineFontAncestorWithoutEntry(
+    const RawDraw& draw,uint32_t live_stack,uint32_t entry_wrapper,uint32_t entry_lr,
+    std::span<const OriginalEorShaderMethodAtDraw> active_scopes,
+    ReadGuestBytes read,void* state) {
+  if(!read || !draw.gpr[0])return {};
+  if(entry_wrapper && entry_lr==0x8266A0B8u) {
+    std::array<std::byte,4> bytes{};
+    // An observed real wrapper with unreadable or contradictory ownership
+    // must not be replaced by another scope. Only an independently
+    // authenticated current device can use the ancestor route below.
+    if(entry_wrapper>UINT32_MAX-3u ||
+       !read(state,entry_wrapper,bytes.data(),bytes.size()) ||
+       SourceWord(bytes.data())==draw.gpr[0])return {};
+  }
+  return RecoverUsaInlineFontAncestorWitness(draw,live_stack,active_scopes,read,state);
+}
 
 std::optional<OriginalInlineGlyphBatch> CaptureUsaInlineGlyphs(
     const RawDraw& call,uint32_t wrapper,uint32_t sp,ReadGuestBytes read,

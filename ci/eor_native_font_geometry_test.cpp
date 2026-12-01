@@ -377,6 +377,18 @@ int main() {
       nested_draw,sp,ancestry,read,&mem);
   assert(ancestor && ancestor->geometry.instance==instance &&
          ancestor->owner.original_shader_method_guest==0x8266A0C0u);
+  // An invalid raw r31 wrapper points to the same device but cannot
+  // establish ownership. With no actual wrapper entry, recover the
+  // independently authenticated ancestor, not the raw register.
+  assert(!xdk::ResolveUsaInlineFontWitness(nested_draw,0u,0u,0u,
+      stale_wrapper,sp,read,&mem));
+  assert(xdk::RecoverUsaInlineFontAncestorWithoutEntry(
+      nested_draw,sp,0u,0u,ancestry,read,&mem));
+  // A contradictory actual entry remains authoritative and must reject.
+  assert(!xdk::RecoverUsaInlineFontAncestorWithoutEntry(
+      nested_draw,sp,stale_wrapper,0x8266A0B8u,ancestry,read,&mem));
+  assert(!xdk::RecoverUsaInlineFontAncestorWithoutEntry(
+      nested_draw,sp,UINT32_MAX,0x8266A0B8u,ancestry,read,&mem));
   auto second_font=scope;
   constexpr uint32_t second_instance=0x6800u;
   second_font.original_shader_instance_guest=second_instance;

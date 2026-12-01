@@ -957,6 +957,12 @@ std::optional<UsaInlineFontAncestorWitness> RecoverUsaInlineFontAncestorWitness(
     const RawDraw& draw,uint32_t live_stack,
     std::span<const OriginalEorShaderMethodAtDraw> active_scopes,
     ReadGuestBytes read,void* state);
+// An actual wrapper-entry observation can contradict the ancestor route.
+// An unproved AOT nonvolatile register is not an entry observation.
+std::optional<UsaInlineFontAncestorWitness> RecoverUsaInlineFontAncestorWithoutEntry(
+    const RawDraw& draw,uint32_t live_stack,uint32_t entry_wrapper,uint32_t entry_lr,
+    std::span<const OriginalEorShaderMethodAtDraw> active_scopes,
+    ReadGuestBytes read,void* state);
 inline bool UsaInlineFontMaterialContextChanged(const RawDraw& draw,
     uint32_t recovered_instance,uint32_t live_context) noexcept {
   if(!HasCurrentUsaInlineFontScope(draw))return false;

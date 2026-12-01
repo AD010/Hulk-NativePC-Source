@@ -2682,28 +2682,20 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           font_witness=ResolveUsaInlineFontWitness(draw,
               entry.base==guest_base?entry.owner:0u,entry.stack,entry.lr,
               ctx.r31.u32,ctx.r1.u32,ReadGuest,guest_base);
-          if(!font_witness) {
-            const auto owns_device=[&](uint32_t wrapper) {
-              std::array<std::byte,4> bytes{};
-              if(!wrapper || !ReadGuest(guest_base,wrapper,bytes.data(),bytes.size()))return false;
-              uint32_t device=0;
-              for(auto value:bytes)device=(device<<8)|std::to_integer<uint8_t>(value);
-              return device==draw.gpr[0];
-            };
-            // Do not ignore a contradictory real wrapper. Only recover
-            // from the already authenticated live EFont method if neither
-            // entry nor materialized register points at this device.
-            if(!(entry.base==guest_base && owns_device(entry.owner)) &&
-               !owns_device(ctx.r31.u32) && !g_source_shader_rejected_nesting) {
-              const auto ancestor=RecoverUsaInlineFontAncestorWitness(
-                  draw,ctx.r1.u32,
-                  std::span<const OriginalEorShaderMethodAtDraw>{
-                      g_source_shader_method_stack.data(),g_source_shader_method_depth},
-                  ReadGuest,guest_base);
-              if(ancestor) {
-                font_witness=ancestor->geometry;
-                draw.original_engine_shader_method=ancestor->owner;
-              }
+          if(!font_witness && !g_source_shader_rejected_nesting) {
+            // ResolveUsaInlineFontWitness already tried the raw r31 route.
+            // A failed unproved AOT register must not veto an independently
+            // authenticated ancestor. A real entry for this device still
+            // vetoes fallback; the ancestor still proves the live declaration,
+            // allocation, unique owner and exact call or glyph count.
+            const auto ancestor=RecoverUsaInlineFontAncestorWithoutEntry(
+                draw,ctx.r1.u32,entry.base==guest_base?entry.owner:0u,entry.lr,
+                std::span<const OriginalEorShaderMethodAtDraw>{
+                    g_source_shader_method_stack.data(),g_source_shader_method_depth},
+                ReadGuest,guest_base);
+            if(ancestor) {
+              font_witness=ancestor->geometry;
+              draw.original_engine_shader_method=ancestor->owner;
             }
           }
           (void)RecoverOriginalFontWrapperScope(draw,font_witness,guest_base);
