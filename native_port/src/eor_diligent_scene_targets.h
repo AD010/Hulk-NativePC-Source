@@ -455,6 +455,23 @@ inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
   const uint32_t compare=(control>>4u)&7u;
   return (control&2u) && compare!=0u && compare!=7u;
 }
+// Conservative reachability: retain both possible faces, regardless of
+// culling. A missing mask never proves that a nonconstant test rejects.
+inline bool OriginalStencilMayPass(const xdk::OriginalXdkFixedGraphicsState& fixed,
+                                   uint32_t control) noexcept {
+  if(!(control&1u))return true;
+  const auto may_pass=[](uint32_t compare,const std::optional<uint32_t>& masks) noexcept {
+    if(compare==0u)return false;
+    if(compare==7u || !masks || ((*masks>>8u)&255u))return true;
+    return compare==2u || compare==3u || compare==6u;
+  };
+  return may_pass((control>>8u)&7u,fixed.ReadOriginalXenosRegister(0x210du)) ||
+      ((control&0x80u) && may_pass((control>>20u)&7u,
+                                  fixed.ReadOriginalXenosRegister(0x210cu)));
+}
+inline constexpr bool OriginalDepthMayPass(uint32_t control) noexcept {
+  return !(control&2u) || ((control>>4u)&7u)!=0u;
+}
 inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
                                       uint32_t control) noexcept {
   if(!(control&1u))return false;
@@ -808,6 +825,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(!control || !color_mask || !color_control)return reject("Draw fixed registers");
       if(!MatchOriginalUpperColorSelections(gpu,upper_owners,bound_upper_slots))
         return reject("Draw upper color target chronology");
+      // A fragment that cannot reach the color stage cannot blend with
+      // the destination. Keep the actual Draw and attachment validation;
+      // do not treat rejection of every fragment as an initialization.
+      const bool stencil_may_pass=OriginalStencilMayPass(fixed,*control);
+      const bool color_may_write=stencil_may_pass && OriginalDepthMayPass(*control);
       if(!OriginalUpperColorWritesDisabled(bound_upper_slots,*color_mask)) {
         const auto count=OriginalDrawColorAttachmentCount(gpu,*color_mask);
         if(!count || *count<2u)return reject("missing actual MRT Draw attachments");
@@ -817,7 +839,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
              graph.extents.at(id)!=graph.extents.at(active_color) ||
              graph.sample_counts.at(id)!=graph.sample_counts.at(active_color))
             return reject("MRT attachment mismatch");
-          if(!initialized_color.contains(id) && OriginalColorReadsPrior(fixed,slot))
+          if(color_may_write && !initialized_color.contains(id) && OriginalColorReadsPrior(fixed,slot))
             return reject("Draw blends with uninitialized upper color attachment");
         }
       }
@@ -829,9 +851,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // Neither an opaque Draw nor a constant depth/stencil comparison
       // establishes full-image initialization; Resolve and subsequent
       // genuinely dependent operations still require proven contents.
-      if(!initialized_color.contains(active_color) && OriginalColorReadsPrior(fixed,0u))
+      if(color_may_write && !initialized_color.contains(active_color) && OriginalColorReadsPrior(fixed,0u))
         return reject("Draw blends with uninitialized RT0");
-      if(OriginalDepthReadsPrior(*control) && !initialized_depth.contains(*active_depth))
+      if(stencil_may_pass && OriginalDepthReadsPrior(*control) && !initialized_depth.contains(*active_depth))
         return reject("Draw compares uninitialized depth");
       if(OriginalStencilReadsPrior(fixed,*control) && !initialized_stencil.contains(*active_depth))
         return reject("Draw reads uninitialized stencil");

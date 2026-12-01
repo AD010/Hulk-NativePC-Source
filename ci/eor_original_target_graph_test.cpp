@@ -484,6 +484,18 @@ int main() {
   assert(!gpu::OriginalStencilReadsPrior(ds_fixed,0x60773u)); // depth ALWAYS
   assert(!gpu::OriginalStencilReadsPrior(ds_fixed,0x3201u)); // zero-mask EQUAL: fail unreachable
   assert(gpu::OriginalStencilReadsPrior(ds_fixed,0x3101u)); // zero-mask LESS: fail reachable
+  // The real draw has a bound depth image, but only color was cleared.
+  // Stencil NEVER/zero-mask LESS prevents the uninitialized depth test.
+  ds_fixed.original_register_values[depth_index]=0x13u;
+  assert(gpu::PlanOriginalNativeTargets(independent_ds,1280,720));
+  ds_fixed.original_register_values[depth_index]=0x113u;
+  assert(gpu::PlanOriginalNativeTargets(independent_ds,1280,720));
+  // A possible passing face still requires initialized depth.
+  ds_fixed.original_register_values[depth_index]=0x713u;
+  assert(!gpu::PlanOriginalNativeTargets(independent_ds,1280,720,&ds_reason));
+  ds_fixed.original_register_values[depth_index]=0x00700193u;
+  assert(!gpu::PlanOriginalNativeTargets(independent_ds,1280,720,&ds_reason));
+  assert(ds_reason && std::string_view(ds_reason)=="Draw compares uninitialized depth");
   for(uint32_t compare=0;compare<8;++compare) {
     assert(gpu::OriginalDepthReadsPrior(2u|(compare<<4u))==(compare!=0u && compare!=7u));
     assert(!gpu::OriginalDepthReadsPrior(compare<<4u));
