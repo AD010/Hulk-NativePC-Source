@@ -17,8 +17,12 @@ EXPECTED = {
     "OnPresent": 17,
     "OnSampler": 69,
     "OnCreateVS": 91,
-    "OnSetVS": 92,
-    "OnVSConstants": 94,
+    "OnBeginStateBlock": 60,
+    "OnEndStateBlock": 61,
+    "OnDraw": 81,
+    "OnDrawIndexed": 82,
+    "OnDrawUP": 83,
+    "OnDrawIndexedUP": 84,
     "OnCreatePS": 106,
 }
 
@@ -30,6 +34,15 @@ class D3D9HookContracts(unittest.TestCase):
                 pattern = rf"ReplaceVtable\([^;]*?,\s*{index}\s*,\s*&{hook}\s*,"
                 self.assertRegex(SOURCE, pattern)
 
+    def test_scene_projection_is_draw_scoped(self):
+        self.assertNotIn("OnVSConstants", SOURCE)
+        body = SOURCE.split("struct ScopedSceneProjection {", 1)[1].split("bool FilteringHooksReady", 1)[0]
+        for required in ("GetVertexShaderConstantF(reg,original,4)",
+                         "SetVertexShaderConstantF(reg,changed,4)",
+                         "SetVertexShaderConstantF(reg,original,4)",
+                         "recordingStateBlock", "sceneHooksReady=false"):
+            self.assertIn(required, body)
+        self.assertIn("D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE", SOURCE)
     def test_original_game_gate_before_iat_patch(self):
         body = SOURCE.split("bool HookIat() {", 1)[1].split("\nDWORD WINAPI TryLateHook", 1)[0]
         self.assertLess(body.index("if(!OriginalHulk())return false;"),

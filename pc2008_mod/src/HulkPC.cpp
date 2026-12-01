@@ -7,6 +7,7 @@
 #include <d3d9.h>
 #include "HudGeometry.h"
 #include "FontViewport.h"
+#include "SceneProjection.h"
 #include "CityLodPolicy.h"
 #include "SamplerCapsCache.h"
 #include "TextureCacheBridge.h"
@@ -36,7 +37,8 @@ using PresentFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const RECT*,con
 using ResetFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*);
 using CreateVSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
 using CreatePSFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
-using SetVSConstFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const float*,UINT);
+using BeginStateBlockFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*);
+using EndStateBlockFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,IDirect3DStateBlock9**);
 using SamplerFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 using SetTextureFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
 using DrawFn = HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT);
@@ -51,7 +53,8 @@ ReleaseVSFn realReleaseVS{};
 ResetFn realReset{};
 CreateVSFn realCreateVS{};
 CreatePSFn realCreatePS{};
-SetVSConstFn realVSConst{};
+BeginStateBlockFn realBeginStateBlock{};
+EndStateBlockFn realEndStateBlock{};
 SamplerFn realSampler{};
 SetTextureFn realSetTexture{};
 DrawFn realDraw{};
@@ -73,6 +76,8 @@ struct DeviceSamplerState {
   hulkpc::SamplerCapsCache<D3DCAPS9> samplerCaps;
   bool hudHooksReady = false;
   bool fontHooksReady = false;
+  bool sceneHooksReady = false;
+  bool recordingStateBlock = false;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
 struct ShaderInfo {
@@ -96,7 +101,7 @@ bool forceImmediatePresent = false;
 bool allowOffscreenHorPlus = false;
 bool centerFixedFunctionHud = false;
 bool centerShaderFont = false;
-std::atomic<bool> firstMappedFont{false};
+std::atomic<bool> firstMappedFont{false},firstMappedScene{false};
 std::atomic<unsigned> mappedHudDraws{0};
 // Optional texture-quality enhancement; disabled unless explicitly configured.
 bool forceTrilinearMip = false;
@@ -469,7 +474,8 @@ HRESULT STDMETHODCALLTYPE OnPresent(IDirect3DDevice9*,const RECT*,const RECT*,HW
 HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*);
 HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
 HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
-HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9*,UINT,const float*,UINT);
+HRESULT STDMETHODCALLTYPE OnBeginStateBlock(IDirect3DDevice9*);
+HRESULT STDMETHODCALLTYPE OnEndStateBlock(IDirect3DDevice9*,IDirect3DStateBlock9**);
 HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 HRESULT STDMETHODCALLTYPE OnSetTexture(IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9*);
 HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT);
@@ -659,7 +665,6 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     ReplaceVtable(*result,16,&OnReset,realReset);
     ReplaceVtable(*result,17,&OnPresent,realPresent);
     ReplaceVtable(*result,91,&OnCreateVS,realCreateVS);
-    ReplaceVtable(*result,94,&OnVSConstants,realVSConst);
     ReplaceVtable(*result,106,&OnCreatePS,realCreatePS);
     const bool textureHooked=ReplaceVtable(*result,65,&OnSetTexture,realSetTexture);
     const bool samplerHooked=textureHooked && ReplaceVtable(*result,69,&OnSampler,realSampler);
@@ -668,22 +673,30 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
      state.filteringHooksReady=textureHooked && samplerHooked;
      state.fixedHardwareProcessing=fixedHardware;
      state.samplerCaps.Update(fixedHardware,capsKnown,caps); }
-    const bool fontAllowed=centerShaderFont && !(flags&D3DCREATE_MULTITHREADED);
-    if(centerFixedFunctionHud || fontAllowed) {
+    // Scoped state modifications must not interleave between threads or
+    // record temporary values in a game-owned D3D9 state block.
+    const bool scopedAllowed=(flags&(D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE))==0;
+    const bool fontAllowed=centerShaderFont && scopedAllowed;
+    const bool sceneAllowed=fixAspect && scopedAllowed;
+    if(centerFixedFunctionHud || fontAllowed || sceneAllowed) {
       const bool up=ReplaceVtable(*result,83,&OnDrawUP,realDrawUP);
       const bool indexed=up && ReplaceVtable(*result,84,&OnDrawIndexedUP,realDrawIndexedUP);
-      bool font=false;
-      if(fontAllowed && up && indexed) {
+      bool scoped=false;
+      if((fontAllowed || sceneAllowed) && up && indexed) {
         const bool draw=ReplaceVtable(*result,81,&OnDraw,realDraw);
         const bool drawIndexed=draw && ReplaceVtable(*result,82,&OnDrawIndexed,realDrawIndexed);
-        font=draw && drawIndexed;
+        const bool begin=drawIndexed && ReplaceVtable(*result,60,&OnBeginStateBlock,realBeginStateBlock);
+        const bool end=begin && ReplaceVtable(*result,61,&OnEndStateBlock,realEndStateBlock);
+        scoped=draw && drawIndexed && begin && end;
       }
       {std::lock_guard lock(mipMutex);
        auto& state=samplerStates[*result];
        state.hudHooksReady=centerFixedFunctionHud && up && indexed;
-       state.fontHooksReady=font;}
-      Log("[HUD] fixed-function UP=%u; exact Font VS viewport=%u\r\n",
-          (unsigned)(centerFixedFunctionHud && up && indexed),(unsigned)font);
+       state.fontHooksReady=fontAllowed && scoped;
+       state.sceneHooksReady=sceneAllowed && scoped;}
+      Log("[HUD] fixed-function UP=%u; exact Font VS viewport=%u; scoped scene projection=%u\r\n",
+          unsigned(centerFixedFunctionHud && up && indexed),unsigned(fontAllowed && scoped),
+          unsigned(sceneAllowed && scoped));
     }
     if(!samplerHooked)
       Log("[D3D9] Filtering disabled for device: incomplete texture/sampler hooks\r\n");
@@ -769,10 +782,12 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
      const bool filteringHooksReady=state.filteringHooksReady;
      const bool hudHooksReady=state.hudHooksReady;
      const bool fontHooksReady=state.fontHooksReady;
+     const bool sceneHooksReady=state.sceneHooksReady;
      state=DeviceSamplerState{};
      state.filteringHooksReady=filteringHooksReady;
      state.hudHooksReady=hudHooksReady;
      state.fontHooksReady=fontHooksReady;
+     state.sceneHooksReady=sceneHooksReady;
      state.fixedHardwareProcessing=fixedHardware;
      state.samplerCaps.Update(fixedHardware,capsKnown,caps);
      state.presentationWindow=effectiveWindow;}
@@ -913,41 +928,37 @@ HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9* dev,const DWORD* data,
   }
   return hr;
 }
-HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9* dev,UINT reg,
-                                        const float* data,UINT count) {
-  if(!realVSConst)return D3DERR_INVALIDCALL;
-  if(!fixAspect || !data || !count || reg>=256 || count>256-reg)
-    return realVSConst(dev,reg,data,count);
-  // Query the shader bound to THIS device, not the last shader set on
-  // any device. The latter is shared process-wide and can apply a camera
-  // matrix correction to a different device's UI or postprocessing pass.
-  // GetVertexShader returns an AddRef'd pointer; release it in all cases.
-  IDirect3DVertexShader9* boundShader=nullptr;
-  if(FAILED(dev->GetVertexShader(&boundShader)) || !boundShader)
-    return realVSConst(dev,reg,data,count);
-  ShaderInfo reflected{};
-  {std::lock_guard lock(shaderMutex);
-   const auto it=shaderMap.find(boundShader);
-   if(it!=shaderMap.end())reflected=it->second;}
-  boundShader->Release();
-  // D3D9 permits partial constant-register updates. Correct the intersection
-  // with the four ViewProj columns, not only a single four-register upload.
-  // Use widened arithmetic: a caller can supply a high register index.
-  const uint64_t writeBegin=reg, writeEnd=writeBegin+count;
-  const uint64_t matrixBegin=reflected.view, matrixEnd=matrixBegin+4;
-  if(!reflected.hasView || !reflected.hasWorld || reflected.matrixClass!=3 ||
-     writeEnd<=matrixBegin || writeBegin>=matrixEnd)
-    return realVSConst(dev,reg,data,count);
+HRESULT STDMETHODCALLTYPE OnBeginStateBlock(IDirect3DDevice9* dev) {
+  if(!realBeginStateBlock)return D3DERR_INVALIDCALL;
+  const HRESULT hr=realBeginStateBlock(dev);
+  if(SUCCEEDED(hr)) {
+    std::lock_guard lock(mipMutex);
+    const auto it=samplerStates.find(dev);
+    if(it!=samplerStates.end())it->second.recordingStateBlock=true;
+  }
+  return hr;
+}
+HRESULT STDMETHODCALLTYPE OnEndStateBlock(IDirect3DDevice9* dev,IDirect3DStateBlock9** block) {
+  if(!realEndStateBlock)return D3DERR_INVALIDCALL;
+  const HRESULT hr=realEndStateBlock(dev,block);
+  if(SUCCEEDED(hr)) {
+    std::lock_guard lock(mipMutex);
+    const auto it=samplerStates.find(dev);
+    if(it!=samplerStates.end())it->second.recordingStateBlock=false;
+  }
+  return hr;
+}
+bool SceneProjectionScale(IDirect3DDevice9* dev,double& scale) {
   D3DVIEWPORT9 vp{};
   if(FAILED(dev->GetViewport(&vp))||!vp.Width||!vp.Height)
-    return realVSConst(dev,reg,data,count);
+    return false;
   // Never infer a camera aspect from a HUD/minimap or partial viewport.
   // In particular, applying the 16:10 scale to a 4:3 UI viewport can
   // distort menu geometry even when its shader happens to expose ViewProj.
   // Only modify a full-target viewport; unknown targets fail closed.
   IDirect3DSurface9* renderTarget=nullptr;
   if(FAILED(dev->GetRenderTarget(0,&renderTarget)) || !renderTarget)
-    return realVSConst(dev,reg,data,count);
+    return false;
   D3DSURFACE_DESC targetDesc{};
   const HRESULT descHr=renderTarget->GetDesc(&targetDesc);
   // Prefer the swap-chain backbuffer. Some D3D9 engines instead render
@@ -1008,7 +1019,7 @@ HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9* dev,UINT reg,
   renderTarget->Release();
   if(FAILED(descHr) || !eligible || vp.X!=0 || vp.Y!=0 ||
      vp.Width!=targetDesc.Width || vp.Height!=targetDesc.Height)
-    return realVSConst(dev,reg,data,count);
+    return false;
   // A full-backbuffer HUD can share the same shader constant names as the
   // world and bypass viewport/scissor guards. Do not widen projection uploads
   // during depth-disabled 2D compositing. Depth-tested translucent 3D remains
@@ -1016,49 +1027,75 @@ HRESULT STDMETHODCALLTYPE OnVSConstants(IDirect3DDevice9* dev,UINT reg,
   DWORD depthTest=D3DZB_FALSE;
   if(FAILED(dev->GetRenderState(D3DRS_ZENABLE,&depthTest)) ||
      depthTest==D3DZB_FALSE)
-    return realVSConst(dev,reg,data,count);
+    return false;
   // A full viewport alone does not mean the entire scene is being drawn.
   // The PC renderer may use a scissor rectangle for HUD panels, maps and
   // other partial passes while leaving the viewport at backbuffer size.
   // Do not change their ViewProj constants; fail closed on state-query errors.
   DWORD scissorEnabled=FALSE;
   if(FAILED(dev->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissorEnabled)))
-    return realVSConst(dev,reg,data,count);
+    return false;
   if(scissorEnabled) {
     RECT scissor{};
     if(FAILED(dev->GetScissorRect(&scissor)) ||
        scissor.left!=0 || scissor.top!=0 ||
        scissor.right!=static_cast<LONG>(targetDesc.Width) ||
        scissor.bottom!=static_cast<LONG>(targetDesc.Height))
-      return realVSConst(dev,reg,data,count);
+      return false;
   }
-  const double scale=sourceAspect/(double(vp.Width)/vp.Height);
+  scale=sourceAspect/(double(vp.Width)/vp.Height);
   if(!std::isfinite(scale)||scale<0.6||scale>1.8||
-     std::abs(scale-1.0)<0.0001)return realVSConst(dev,reg,data,count);
-  // This is a per-draw hot path. The validated D3D9 upload is at most
-  // 256 float4 registers (4096 bytes), so avoid heap allocation, exception
-  // handling and allocator contention on every camera constant update.
-  float changed[256*4];
-  memcpy(changed,data,size_t(count)*4*sizeof(float));
-  // CTAB class 3 is D3DXPC_MATRIX_COLUMNS: four consecutive constant
-  // registers contain the four *columns* of ViewProj. Horizontal clip
-  // scaling modifies row X (component 0) of EACH column, not all four
-  // components of the first column. The latter corrupts Y/Z/W and can
-  // distort depth, clipping, and the apparent camera perspective.
-  const uint64_t overlapBegin=std::max(writeBegin,matrixBegin);
-  const uint64_t overlapEnd=std::min(writeEnd,matrixEnd);
-  for(uint64_t column=overlapBegin;column<overlapEnd;++column) {
-    const size_t xComponent=size_t(column-writeBegin)*4;
-    // Fail closed for the entire upload rather than introducing infinity
-    // or propagating a nonfinite candidate through the corrected matrix.
-    const double corrected=double(changed[xComponent])*scale;
-    if(!std::isfinite(corrected) ||
-       std::abs(corrected)>double(FLT_MAX))
-      return realVSConst(dev,reg,data,count);
-    changed[xComponent]=static_cast<float>(corrected);
-  }
-  return realVSConst(dev,reg,changed,count);
+     std::abs(scale-1.0)<0.0001)return false;
+  return true;
 }
+// Apply only to a verified full-target world draw, never to persistent
+// engine constant state. A later UI draw or state-block capture must see
+// the game's original ViewProj, regardless of shader binding/upload order.
+struct ScopedSceneProjection {
+  IDirect3DDevice9* dev=nullptr;
+  UINT reg=0;
+  float original[16]{};
+  explicit ScopedSceneProjection(IDirect3DDevice9* device) {
+    if(!fixAspect)return;
+    {std::lock_guard lock(mipMutex);
+     const auto it=samplerStates.find(device);
+     if(it==samplerStates.end() || !it->second.sceneHooksReady ||
+        it->second.recordingStateBlock)return;}
+    IDirect3DVertexShader9* shader=nullptr;
+    const HRESULT get=device->GetVertexShader(&shader);
+    ShaderInfo reflected{};
+    if(SUCCEEDED(get)&&shader) {
+      std::lock_guard lock(shaderMutex);
+      const auto it=shaderMap.find(shader);
+      if(it!=shaderMap.end())reflected=it->second;
+    }
+    if(shader)shader->Release();
+    if(!reflected.hasView || !reflected.hasWorld || reflected.matrixClass!=3 ||
+       reflected.originalFont || reflected.view>252)return;
+    double scale=1.0;
+    if(!SceneProjectionScale(device,scale))return;
+    reg=reflected.view;
+    if(FAILED(device->GetVertexShaderConstantF(reg,original,4)))return;
+    float changed[16]{};
+    if(!hulkpc::MakeHorPlusProjection(original,scale,changed))return;
+    if(FAILED(device->SetVertexShaderConstantF(reg,changed,4)))return;
+    dev=device;
+  }
+  ScopedSceneProjection(const ScopedSceneProjection&)=delete;
+  ScopedSceneProjection& operator=(const ScopedSceneProjection&)=delete;
+  ~ScopedSceneProjection() noexcept {
+    if(dev && FAILED(dev->SetVertexShaderConstantF(reg,original,4))) {
+      std::lock_guard lock(mipMutex);
+      const auto it=samplerStates.find(dev);
+      if(it!=samplerStates.end())it->second.sceneHooksReady=false;
+      OutputDebugStringA("[HulkPC] scene projection restore failed; disabled for device\n");
+    }
+  }
+  void Observe(HRESULT hr) const {
+    if(dev && SUCCEEDED(hr) && !firstMappedScene.exchange(true))
+      OutputDebugStringA("[HulkPC] original full-target 3D draw used scoped Hor+ projection\n");
+  }
+};
 bool FilteringHooksReady(IDirect3DDevice9* dev) {
   std::lock_guard lock(mipMutex);
   const auto it=samplerStates.find(dev);
@@ -1137,7 +1174,8 @@ struct ScopedFontViewport {
     if(!centerShaderFont)return;
     {std::lock_guard lock(mipMutex);
      const auto it=samplerStates.find(device);
-     if(it==samplerStates.end() || !it->second.fontHooksReady)return;}
+     if(it==samplerStates.end() || !it->second.fontHooksReady ||
+        it->second.recordingStateBlock)return;}
     IDirect3DVertexShader9* shader=nullptr;
     const HRESULT get=device->GetVertexShader(&shader);
     bool font=false;
@@ -1191,13 +1229,15 @@ HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
                                   UINT start,UINT count) {
   if(!realDraw)return D3DERR_INVALIDCALL;
   ScopedFontViewport font(dev);
-  const HRESULT hr=realDraw(dev,type,start,count);font.Observe(hr);return hr;
+  ScopedSceneProjection scene(dev);
+  const HRESULT hr=realDraw(dev,type,start,count);font.Observe(hr);scene.Observe(hr);return hr;
 }
 HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
           INT base,UINT min,UINT vertices,UINT start,UINT count) {
   if(!realDrawIndexed)return D3DERR_INVALIDCALL;
   ScopedFontViewport font(dev);
-  const HRESULT hr=realDrawIndexed(dev,type,base,min,vertices,start,count);font.Observe(hr);return hr;
+  ScopedSceneProjection scene(dev);
+  const HRESULT hr=realDrawIndexed(dev,type,base,min,vertices,start,count);font.Observe(hr);scene.Observe(hr);return hr;
 }
 HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
                                     UINT primitives,const void* vertices,UINT stride) {
@@ -1219,7 +1259,9 @@ HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
     if(SUCCEEDED(hr))LogHudMapping();
     return hr;
   }
-  return realDrawUP(dev,type,primitives,vertices,stride);
+  ScopedSceneProjection scene(dev);
+  const HRESULT hr=realDrawUP(dev,type,primitives,vertices,stride);
+  scene.Observe(hr);return hr;
 }
 HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
     UINT minVertex,UINT vertexCount,UINT primitives,const void* indices,
@@ -1244,8 +1286,10 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE
     if(SUCCEEDED(hr))LogHudMapping();
     return hr;
   }
-  return realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,
+  ScopedSceneProjection scene(dev);
+  const HRESULT hr=realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,
                            indices,format,vertices,stride);
+  scene.Observe(hr);return hr;
 }
 HRESULT STDMETHODCALLTYPE OnSetTexture(IDirect3DDevice9* dev,DWORD stage,
                                        IDirect3DBaseTexture9* texture) {
