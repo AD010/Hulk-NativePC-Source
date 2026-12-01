@@ -13,6 +13,13 @@ SHA256_PC_INDEX = '3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a
 # File basename to original PC index group, allow only formats we validate.
 CATEGORIES = {'ShaderEffects': 'SHADEREF.ARC', 'Models': 'MODELS.ARC', 'Textures': 'TEXTURES.ARC'}
 HEADER = b'HULKBRIDGE-PC-v1\n'
+# Limits match the runtime PC bridge's index and ARC readers. Resource counts
+# are bounded by the final byte layout, not an arbitrary 1000-record batch.
+ARC_LIMIT = 512 << 20
+INDEX_LIMIT = 8 << 20
+FOOTER_LIMIT = 8 << 20
+MAX_GROUP_RECORDS = 100000
+PAYLOAD_LIMITS = {'Models': 32 << 20, 'ShaderEffects': 1 << 20, 'Textures': 64 << 20}
 
 
 def hash256(data): return hashlib.sha256(data).hexdigest()
@@ -130,13 +137,22 @@ def validate_texture_override(original, incoming, key):
         raise ValueError('PC TXFL prefix/header modification forbidden')
 
 def parse_arc_footer(arc:bytes, entries:dict):
-    if len(arc)<8 or len(arc)>512*1024*1024:
+    if len(arc)<8 or len(arc)>ARC_LIMIT:
         raise ValueError('Invalid PC EoR ARC size')
     directory=struct.unpack_from('<I',arc,0)[0]
-    if directory<4 or directory+4>len(arc):
+    if directory<4 or directory+4>len(arc) or len(arc)-directory>FOOTER_LIMIT:
         raise ValueError('Original PC ARC directory offset is invalid')
     count=struct.unpack_from('<I',arc,directory)[0]
-    if count!=len(entries):raise ValueError('ARC footer and PC index entry counts disagree')
+    if count!=len(entries) or count>MAX_GROUP_RECORDS:raise ValueError('ARC footer and PC index entry counts disagree')
+    # Replacing one texture inside a private ARC copy is only safe when
+    # every original resource owns a distinct, bounded extent.
+    previous_end=4
+    for offset,size,reserved in sorted(entries.values()):
+        if reserved or not size or offset<previous_end or offset+size>directory:
+            raise ValueError('Overlapping or invalid PC ARC record extents')
+        previous_end=offset+size
+    if previous_end!=directory:
+        raise ValueError('PC ARC indexed end does not match directory')
     at=directory+4
     result={}
     previous=-1
@@ -200,12 +216,13 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
     if output_dir.exists() and any(output_dir.iterdir()):
         raise ValueError('Refusing to overwrite an existing virtual bridge package')
     substitutions=info.get('records')
-    if not isinstance(substitutions,list) or not 1<=len(substitutions)<=1000:
+    if not isinstance(substitutions,list) or not 1<=len(substitutions)<=MAX_GROUP_RECORDS:
         raise ValueError('No explicit converted PC records supplied')
     new=dict(original)
     new_arc=bytearray(arc[:directory])
     original_bytes=len(arc)
     changes=[]
+    replaced_ranges=[]
     seen=set()
     for r in substitutions:
         value=r.get('resource_hash')
@@ -215,8 +232,10 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         seen.add(key)
         path=Path(r['pc_payload_path'])
         if not path.is_absolute():path=(manifest.parent/path).resolve()
+        if not 0<path.stat().st_size<=PAYLOAD_LIMITS[selected]:
+            raise ValueError('Unsafe converted PC payload length')
         src=path.read_bytes()
-        if not 0<len(src)<16*1024*1024:raise ValueError('Unsafe converted PC payload length')
+        if not 0<len(src)<=PAYLOAD_LIMITS[selected]:raise ValueError('Unsafe converted PC payload length')
         if hash256(src)!=r.get('sha256'):
             raise ValueError('PC payload SHA-256 does not match supplied manifest')
         if selected=='Models':validate_model(src,key)
@@ -233,10 +252,19 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
                                 'kind':'runtime_only','payload_bytes':len(src),'sha256':hash256(src)})
                 continue
             validate_texture_override(resident,src,key)
-        # No in-place mutation of original bytes; every changed ID points to
-        # appended PC-compatible bytes in the virtual ARC.
-        pos=len(new_arc)
-        new_arc.extend(src)
+        # TXFL validation above proves identical envelope, header and size.
+        # Modify only the independent virtual ARC copy, retaining original
+        # offsets and avoiding hundreds of MB of unreachable texture data.
+        # Models/effects still append because their converted sizes can differ.
+        if selected=='Textures':
+            pos,size,_=original[key]
+            if len(src)!=size:raise ValueError('PC TXFL size changed')
+            new_arc[pos:pos+size]=src
+            replaced_ranges.append((pos,pos+size))
+        else:
+            pos=len(new_arc)
+            if pos+len(src)+4>ARC_LIMIT:raise ValueError('Virtual PC ARC exceeds runtime limit')
+            new_arc.extend(src)
         if key not in names:
             nend=src.find(b'\0',6 if selected=='Models' else 0)
             name=src[(6 if selected=='Models' else 0):nend]
@@ -252,18 +280,31 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         changes.append({'resource_hash':f'0x{key:08X}',
                         'kind':'override' if key in original else 'extra',
                         'payload_bytes':len(src),'sha256':hash256(src)})
+    if len(new)>MAX_GROUP_RECORDS:raise ValueError('Virtual PC group exceeds record limit')
     new_directory_at=len(new_arc)
-    new_arc.extend(pack_arc_footer(new,names,new_directory_at))
+    footer=pack_arc_footer(new,names,new_directory_at)
+    if len(footer)>FOOTER_LIMIT or new_directory_at+len(footer)>ARC_LIMIT:
+        raise ValueError('Virtual PC ARC exceeds runtime directory/size limit')
+    new_arc.extend(footer)
     struct.pack_into('<I',new_arc,0,new_directory_at)
     modified=[(name,new if name==selected else records) for name,records in groups]
     new_index=pack_index(modified)
     again=parse_index(new_index)
-    if [(x,len(y)) for x,y in again]!=[(x,len(y)) for x,y in modified]:
+    if again!=modified:
         raise ValueError('Virtual PC index roundtrip mismatch')
-    # Original records in other groups stay untouched. Keep original ARC's
-    # byte sequence intact except its required 4-byte total-length header.
-    if new_arc[4:directory]!=arc[4:directory]:
+    # Every byte outside the validated TXFL replacement ranges remains
+    # identical (apart from the directory pointer). Use views to avoid
+    # allocating two additional archive-sized buffers during verification.
+    cursor=4
+    old_view=memoryview(arc);new_view=memoryview(new_arc)
+    for begin,end in sorted(replaced_ranges):
+        if begin<cursor or old_view[cursor:begin]!=new_view[cursor:begin]:
+            raise ValueError('Source PC archive data unexpectedly modified')
+        cursor=end
+    if old_view[cursor:directory]!=new_view[cursor:directory]:
         raise ValueError('Source PC archive data unexpectedly modified')
+    del old_view,new_view
+    parse_arc_footer(new_arc,new)
     output_dir.mkdir(parents=True,exist_ok=False)
     (output_dir/'data').mkdir()
     (output_dir/'index.ind').write_bytes(new_index)
@@ -315,7 +356,7 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
     def owners(arc,entries):
         found={}
         for key in entries:
-            # The existing cache supports only complete PC BC1/BC3 TXFLs.
+            # The existing cache supports only complete PC BC1/BC2/BC3 TXFLs.
             # An I/O failure is fatal; unsupported formats are not aliasable.
             raw=x.read_record(arc,entries,key)
             try:
@@ -418,7 +459,7 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
     final_ids={name:set(rows) for name,rows in original.items()}
     normalized={}
     for group,records in batches.items():
-        if not isinstance(records,list) or not 1<=len(records)<=1000:
+        if not isinstance(records,list) or not 1<=len(records)<=MAX_GROUP_RECORDS:
             raise ValueError('Invalid converted group')
         seen=set();normalized[group]=[]
         for row in records:

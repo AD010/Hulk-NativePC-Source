@@ -85,3 +85,14 @@ Keep all changes in pc2008_mod/ on main; read native_port/ and private
 build provenance without modifying them. Maintain a single existing
 workflow. This section records the cross-chat engineering direction;
 no gameplay function transfer or x86/GPU verification is claimed by it.
+
+## Large virtual texture packages
+
+The world builder now replaces validated, equal-size PC TXFL records at
+their original offset inside a separate virtual ARC copy. Original game
+files are never opened for writing. Other records and the original index
+remain byte-identical when only these textures change. Model/effect
+replacements retain append semantics. The former 1000-entry batch limit
+is replaced by bounded record counts and the existing runtime 512 MiB
+ARC / 8 MiB index and directory limits. A regression with 1001 BC2 TXFL
+replacements exercises the full world builder; execution is pending.

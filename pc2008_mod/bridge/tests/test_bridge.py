@@ -111,6 +111,53 @@ class BridgeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):bridge.build_world_package(index,data,manifest,root/'rejected')
                 self.assertFalse((root/'rejected').exists())
             finally:bridge.SHA256_PC_INDEX=previous
+    def test_large_texture_world_preserves_offsets_and_archive_size(self):
+        import xbox_texture_to_dds as x
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data=root/'original';data.mkdir()
+            rows={};names={};records=[];arc=bytearray(b'\0'*4)
+            # Above the former artificial 1000-record limit.
+            for i in range(1002):
+                name=f'wall_{i:04d}';key=bridge.crc_hash(name)
+                prefix=b'TXFL'+name.encode()+b'\0'+b'\x11'*40
+                old=prefix+x.make_dds(4,4,19,[b'\x01'*16])
+                new=prefix+x.make_dds(4,4,19,[b'\x02'*16])
+                rows[key]=(len(arc),len(old),0)
+                names[key]=(name.encode(),b'\0'*8)
+                arc.extend(old)
+                if i<1001:
+                    path=root/f'{key:08x}.txfl';path.write_bytes(new)
+                    records.append({'resource_hash':key,'pc_payload_path':path.name,
+                                    'sha256':bridge.hash256(new),'dependencies':[]})
+            end=len(arc);struct.pack_into('<I',arc,0,end)
+            arc.extend(bridge.pack_arc_footer(rows,names,end))
+            src=data/'TEXTURES.ARC';src.write_bytes(arc)
+            idx=bridge.pack_index([(g,rows if g=='Textures' else {}) for g in GROUPS])
+            index=root/'index.ind';index.write_bytes(idx)
+            manifest=root/'world.json';manifest.write_text(json.dumps({
+                'format':'HulkBridgePC-world-v1','platform':'PC_D3D9',
+                'groups':{'Textures':records}}))
+            previous=bridge.SHA256_PC_INDEX
+            try:
+                bridge.SHA256_PC_INDEX=bridge.hash256(idx)
+                output=root/'package';report=bridge.build_world_package(index,data,manifest,output)
+                final=(output/'Data'/'TEXTURES.ARC').read_bytes()
+                self.assertEqual(len(final),len(arc))
+                self.assertEqual((output/'Data'/'index.ind').read_bytes(),idx)
+                self.assertEqual(src.read_bytes(),bytes(arc))
+                self.assertEqual(final[end:],arc[end:])
+                self.assertEqual(len(report['groups']['Textures']['records']),1001)
+                for row in records:
+                    off,size,_=rows[row['resource_hash']]
+                    self.assertEqual(final[off:off+size],(root/row['pc_payload_path']).read_bytes())
+                untouched=bridge.crc_hash('wall_1001')
+                off,size,_=rows[untouched]
+                self.assertEqual(final[off:off+size],arc[off:off+size])
+                # Aliased extents must not be overwritten.
+                bad=dict(rows);keys=list(bad)
+                bad[keys[1]]=bad[keys[0]]
+                with self.assertRaises(ValueError):bridge.parse_arc_footer(arc,bad)
+            finally:bridge.SHA256_PC_INDEX=previous
     def test_texture_override_preserves_pc_envelope(self):
         import xbox_texture_to_dds as x
         key=bridge.crc_hash('wall')
@@ -130,7 +177,7 @@ class BridgeTests(unittest.TestCase):
         import xbox_texture_to_dds as x
         key=bridge.crc_hash('wall')
         prefix=b'TXFLwall\0'+b'\x11'*40
-        for fmt,bpb in ((18,8),(20,16)):
+        for fmt,bpb in ((18,8),(19,16),(20,16)):
             def mips(w,h,n):
                 return [bytes([i+1])*(((max(1,w>>i)+3)//4)*((max(1,h>>i)+3)//4)*bpb)
                         for i in range(n)]
