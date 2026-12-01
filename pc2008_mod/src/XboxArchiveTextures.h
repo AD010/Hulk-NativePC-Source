@@ -231,9 +231,15 @@ public:
     if(name!=owner->second.name){failed.emplace(hash);return false;}
     uint32_t sk=Hash(name+"_STREAM");const Bytes* stream=nullptr;
     const auto* streams=xboxCatalog.Find("TexStreams");
+    bool residentOnly=false;
     if(streams&&streams->count(sk)){
-      if(!hasStreams||!xboxCatalog.Read("TexStreams",sk,st)){failed.emplace(hash);return false;}
-      stream=&st;
+      // A missing optional stream archive need not suppress a compatible
+      // resident mip chain. Never treat a present but unreadable stream as absent.
+      if(!hasStreams)residentOnly=true;
+      else{
+        if(!xboxCatalog.Read("TexStreams",sk,st)){failed.emplace(hash);return false;}
+        stream=&st;
+      }
     }
     std::wstring diskKey;
     bool loaded=false;
@@ -243,7 +249,7 @@ public:
     } catch(...) {}
     if(!loaded){
       dds::Info shape;
-      if(!Decode(raw,key,stream,result)||!dds::Parse(result.data(),result.size(),shape)||
+      if(!Decode(raw,key,stream,result,residentOnly)||!dds::Parse(result.data(),result.size(),shape)||
          !dds::Upgrade(original,shape,same)){failed.emplace(hash);return false;}
       if(diskCache)try {WriteDisk(diskKey,result);}catch(...) {}
     }

@@ -16,7 +16,7 @@ inline bool Parse(const void* data,size_t size,Info& out) {
   Info d{U32(p+16),U32(p+12),U32(p+28),U32(p+84)};
   if(!d.levels)d.levels=1;
   if(!d.width || !d.height || d.width>8192 || d.height>8192 ||
-     (d.format!=0x31545844u && d.format!=0x35545844u))return false;
+     (d.format!=0x31545844u && d.format!=0x33545844u && d.format!=0x35545844u))return false;
   const uint32_t bytes=d.format==0x31545844u?8:16;
   uint64_t expected=128; uint32_t w=d.width,h=d.height;
   for(uint32_t i=0;i<d.levels;++i) {

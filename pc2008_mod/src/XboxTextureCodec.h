@@ -1,5 +1,5 @@
 #pragma once
-// Bounded original EoR LFXT BC1/BC3 conversion, equivalent to the offline
+// Bounded original EoR LFXT BC1/BC2/BC3 conversion, equivalent to the offline
 // xbox_texture_to_dds.py subset. No guest GPU/runtime.
 #include <algorithm>
 #include <cmath>
@@ -36,7 +36,7 @@ inline bool Descriptor(const Bytes& b,Desc& d){
   const uint32_t fixed[]={3,1,0,0,0,0xffff0000,0xffff0000};
   for(unsigned i=0;i<7;++i)if(Be(p+4*i)!=fixed[i])return false;
   auto f=Be(p+32),wh=Be(p+36);
-  if((f!=18&&f!=20)||Be(p+40)!=0xd10||(wh>>26))return false;
+  if((f!=18&&f!=19&&f!=20)||Be(p+40)!=0xd10||(wh>>26))return false;
   d={f,(wh&8191)+1,((wh>>13)&8191)+1};return true;
 }
 inline bool Metric(const uint8_t* p,uint32_t w,uint32_t h){
@@ -55,7 +55,8 @@ inline size_t Tile(uint32_t x,uint32_t y,uint32_t pitch,unsigned bpb){
   return ((y&1)<<4)|(pipe<<6)|(bank<<11)|(v&15)|(((v>>4)&1)<<5)|(((v>>5)&7)<<8)|((v>>8)<<12);
 }
 struct Mip{uint32_t w,h;const uint8_t* data;size_t size;};
-inline bool Decode(const Bytes& b,uint32_t key,const Bytes* stream,Bytes& out){
+inline bool Decode(const Bytes& b,uint32_t key,const Bytes* stream,Bytes& out,bool residentOnly=false){
+  if(stream&&residentOnly)return false;
   std::string name;size_t base=0;Desc d;
   if(b.size()<60||b.size()>Limit||!Name(b,"LFXT",key,name,base)||!Descriptor(b,d)||base+22>b.size())return false;
   size_t outer=0;
@@ -67,24 +68,34 @@ inline bool Decode(const Bytes& b,uint32_t key,const Bytes* stream,Bytes& out){
   const unsigned bpb=d.fmt==18?8:16;
   std::vector<Mip> mips;
   size_t resident=outer+8,end=b.size()-52;
-  if(stream){
-    const auto& st=*stream;Desc hi;
-    if(st.size()<56||st.size()>Limit||Be(st.data())!=st.size()-4||!Descriptor(st,hi)||hi.fmt!=d.fmt)return false;
+  if(stream||residentOnly){
     size_t link=0;const uint32_t sk=Hash(name+"_STREAM");
     for(size_t off:{size_t(34),size_t(22)})
       if(base+off+4<=outer&&Be(b.data()+base+off)==sk){if(link)return false;link=base+off;}
     if(!link||link+8>=outer)return false;
     const unsigned count=b[link+8];
     if(!count||count>13||link+9+8*count!=outer||
-       uint64_t(d.w)*(1u<<count)!=hi.w||uint64_t(d.h)*(1u<<count)!=hi.h||!Metric(b.data()+base+9,d.w,d.h))return false;
+       !Metric(b.data()+base+9,d.w,d.h))return false;
+    const uint64_t highW=uint64_t(d.w)<<count,highH=uint64_t(d.h)<<count;
+    if(highW>8192||highH>8192)return false;
+    if(stream){
+      Desc hi;const auto& st=*stream;
+      if(st.size()<56||st.size()>Limit||Be(st.data())!=st.size()-4||
+         !Descriptor(st,hi)||hi.fmt!=d.fmt||hi.w!=highW||hi.h!=highH)return false;
+    }
     size_t cursor=4;
     for(unsigned i=0;i<count;++i){
-      uint32_t w=hi.w>>i,h=hi.h>>i;size_t n=Storage(w,h,bpb);
-      if(!w||!h||n%4096||cursor>st.size()-52||n>st.size()-52-cursor||
+      const uint32_t w=uint32_t(highW>>i),h=uint32_t(highH>>i);
+      const size_t n=Storage(w,h,bpb);
+      if(!w||!h||n%4096||n>Limit||cursor>Limit-n||
          Be(b.data()+link+9+8*i)!=n||!Metric(b.data()+link+13+8*i,w,h))return false;
-      mips.push_back({w,h,st.data()+cursor,n});cursor+=n;
+      if(stream){
+        if(cursor>stream->size()-52||n>stream->size()-52-cursor)return false;
+        mips.push_back({w,h,stream->data()+cursor,n});
+      }
+      cursor+=n;
     }
-    if(cursor!=st.size()-52)return false;
+    if(stream&&cursor!=stream->size()-52)return false;
   }else{
     const auto word=Be(b.data()+b.size()-24);
     if(outer!=base+22||b[base+21]||Be(b.data()+base+13)!=1||
@@ -113,7 +124,7 @@ inline bool Decode(const Bytes& b,uint32_t key,const Bytes* stream,Bytes& out){
   Bytes result(total);Put(result,0,0x20534444);Put(result,4,124);
   Put(result,8,0x81007|(mips.size()>1?0x20000:0));Put(result,12,h);Put(result,16,w);
   Put(result,20,((w+3)/4)*((h+3)/4)*bpb);Put(result,28,uint32_t(mips.size()));
-  Put(result,76,32);Put(result,80,4);Put(result,84,d.fmt==18?0x31545844:0x35545844);
+  Put(result,76,32);Put(result,80,4);Put(result,84,d.fmt==18?0x31545844u:(d.fmt==19?0x33545844u:0x35545844u));
   Put(result,108,0x1000|(mips.size()>1?0x400008:0));
   size_t pos=128;
   for(const auto& m:mips){

@@ -50,6 +50,16 @@ class CacheTest(unittest.TestCase):
         for name in (b'ui_xbox360_a_da',b'HUD_maptext',b'frontend_lightmap_dir',b'system_ribbon'):
             self.assertTrue(c.is_platform_ui(name))
         self.assertFalse(c.is_platform_ui(b'building_brick41c_grunge_ds'))
+    def test_bc2_exact_format(self):
+        name=b'test';key=x.resource_hash(name)
+        old=x.make_dds(4,4,19,[b'\x01'*16])
+        new=x.make_dds(8,8,19,[b'\x02'*64,b'\x03'*16])
+        raw=b'TXFL'+name+b'\0'+b'\0'*40+old
+        with patch.object(x,'decode',return_value=(name,new)):
+            self.assertEqual(c.match(raw,key,b'')[1],new)
+        different=x.make_dds(8,8,20,[b'\x02'*64,b'\x03'*16])
+        with patch.object(x,'decode',return_value=(name,different)):
+            with self.assertRaises(ValueError):c.match(raw,key,b'')
     def test_dds_cube_rejected(self):
         raw=bytearray(x.make_dds(4,4,18,[b'\0'*8]))
         struct.pack_into('<I',raw,112,0x200)

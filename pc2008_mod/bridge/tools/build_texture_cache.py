@@ -32,7 +32,7 @@ def dds_info(data):
     x.require(128<=len(data)<=x.LIMIT and data[:4]==b'DDS ','invalid DDS')
     v=struct.unpack_from('<31I',data,4)
     h,w=v[2:4]; count=v[6] or 1
-    x.require(v[0]==124 and v[18]==32 and v[19]&4 and v[20] in (0x31545844,0x35545844)
+    x.require(v[0]==124 and v[18]==32 and v[19]&4 and v[20] in (0x31545844,0x33545844,0x35545844)
               and v[27]==0 and 0<w<=8192 and 0<h<=8192 and count<=max(w,h).bit_length(),
               'unsupported DDS format')
     bpb=8 if v[20]==0x31545844 else 16
@@ -52,9 +52,9 @@ def pc_dds(raw,key):
     dds_info(data)
     return name,data
 
-def match(pc,key,xb,stream=None,stream_key=None,*,include_same_resolution=False):
+def match(pc,key,xb,stream=None,stream_key=None,*,include_same_resolution=False,resident_only=False):
     name,old=pc_dds(pc,key)
-    xn,new=x.decode(xb,key,stream,stream_key)
+    xn,new=x.decode(xb,key,stream,stream_key,resident_only=resident_only)
     x.require(name.upper()==xn.upper(),'texture names differ')
     w,h,m,fmt=dds_info(old); W,H,M,F=dds_info(new)
     x.require(fmt==F and W*h==H*w and W>=w and H>=h and M>=m,
@@ -123,14 +123,17 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
                       'platform-specific UI excluded')
             sk=x.resource_hash(b[4:end]+b'_STREAM')
             st=None
+            resident_only=False
             if sk in stream_entries:
                 if streams is not None:
                     st=x.read_record(streams,stream_entries,sk)
-                else:
-                    x.require(sk in partial,'original TexStreams record unavailable')
+                elif sk in partial:
                     st=partial[sk]
-            digest,data,meta=match(p,key,b,st,sk if st is not None else None,
-                                   include_same_resolution=include_same_resolution)
+                else:
+                    resident_only=True
+            digest,data,meta=match(p,key,b,st,sk if st is not None or resident_only else None,
+                                   include_same_resolution=include_same_resolution,resident_only=resident_only)
+            meta['source_mips']='resident_only' if resident_only else ('stream_and_resident' if st is not None else 'standalone')
             new_sha=sha(data)
             if digest in conflicts:
                 raise ValueError('ambiguous identical PC DDS')

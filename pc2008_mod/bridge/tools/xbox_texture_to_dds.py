@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert original Hulk Xbox LFXT/TexStreams BC1/BC3 to legacy D3D9 DDS.
+"""Convert original Hulk Xbox LFXT/TexStreams BC1/BC2/BC3 to legacy D3D9 DDS.
 Read-only input; no Xbox runtime, no game asset published. Cache offline.
 The DDS is a host texture, NOT an EoR PC ARC record or automatic material mapping.
 Layout adapted from this repository's original texture GPU layout/stream/mip
@@ -78,8 +78,8 @@ def descriptor(raw):
     require(len(raw)>=52, "missing GPU descriptor")
     d = struct.unpack(">13I",raw[-52:])
     require(d[:7]==(3,1,0,0,0,0xffff0000,0xffff0000)
-            and d[8] in (0x12,0x14) and d[10]==0xd10
-            and d[9]>>26==0, "unsupported GPU descriptor (only 2D BC1/BC3)")
+            and d[8] in (0x12,0x13,0x14) and d[10]==0xd10
+            and d[9]>>26==0, "unsupported GPU descriptor (only 2D BC1/BC2/BC3)")
     return d[8], (d[9]&8191)+1, ((d[9]>>13)&8191)+1
 
 def storage(w,h,bpb):
@@ -108,7 +108,8 @@ def untile(raw,w,h,bpb):
             out[dst:dst+bpb]=raw[src:src+bpb]
     return bytes(out)
 
-def decode(lfxt,key,stream=None,stream_key=None):
+def decode(lfxt,key,stream=None,stream_key=None,*,resident_only=False):
+    require(not (stream is not None and resident_only),'conflicting stream modes')
     require(60<=len(lfxt)<=LIMIT and lfxt[:4]==b"LFXT","not an LFXT record")
     end = lfxt.find(b"\0",4,133)
     name = lfxt[4:end] if end>4 else b""
@@ -127,7 +128,7 @@ def decode(lfxt,key,stream=None,stream_key=None):
     bpb=8 if fmt==0x12 else 16
     resident=memoryview(lfxt)[outer+8:-52]
     layouts=[]
-    if stream is not None:
+    if stream is not None or resident_only:
         require(stream_key==resource_hash(name+b"_STREAM"),"stream owner mismatch")
         hits=[base+i for i in (34,22) if base+i+4<=outer and u32(lfxt,base+i)==stream_key]
         require(len(hits)==1,"missing/ambiguous LFXT stream link")
@@ -135,21 +136,26 @@ def decode(lfxt,key,stream=None,stream_key=None):
         require(at<outer,"missing stream mip count")
         count=lfxt[at]
         require(1<=count<=13 and at+1+8*count==outer,"invalid stream table")
-        require(56<=len(stream)<=LIMIT and u32(stream,0)==len(stream)-4,"stream envelope")
-        fmt2,w,h=descriptor(stream)
-        require(fmt2==fmt and w==rw*(1<<count) and h==rh*(1<<count),"stream descriptor mismatch")
+        w,h=rw*(1<<count),rh*(1<<count)
+        require(w<=8192 and h<=8192,"stream dimensions exceed codec bounds")
+        if stream is not None:
+            require(56<=len(stream)<=LIMIT and u32(stream,0)==len(stream)-4,"stream envelope")
+            require(descriptor(stream)==(fmt,w,h),"stream descriptor mismatch")
         metric(lfxt,base+9,rw,rh)
         cursor=4
         for i in range(count):
             at2=at+1+8*i
             mw,mh=w>>i,h>>i
             size=storage(mw,mh,bpb)[3]
-            require(u32(lfxt,at2)==size and size%4096==0 and cursor+size<=len(stream)-52,
+            require(u32(lfxt,at2)==size and size%4096==0 and cursor+size<=LIMIT,
                     "stream mip size mismatch")
             metric(lfxt,at2+4,mw,mh)
-            layouts.append((mw,mh,memoryview(stream)[cursor:cursor+size]))
+            if stream is not None:
+                require(cursor+size<=len(stream)-52,"truncated stream mip")
+                layouts.append((mw,mh,memoryview(stream)[cursor:cursor+size]))
             cursor+=size
-        require(cursor==len(stream)-52,"unconsumed stream bytes")
+        if stream is not None:
+            require(cursor==len(stream)-52,"unconsumed stream bytes")
     else:
         require(outer==base+22 and lfxt[base+21]==0 and u32(lfxt,base+13)==1
                 and u32(lfxt,base+17)==len(resident),"unsupported standalone LFXT")
@@ -178,7 +184,8 @@ def decode(lfxt,key,stream=None,stream_key=None):
 
 def make_dds(w,h,fmt,mips):
     count=len(mips)
-    fourcc=int.from_bytes(b"DXT1" if fmt==0x12 else b"DXT5","little")
+    require(fmt in (0x12,0x13,0x14),"unsupported BC format")
+    fourcc=int.from_bytes({0x12:b"DXT1",0x13:b"DXT3",0x14:b"DXT5"}[fmt],"little")
     flags=0x81007 | (0x20000 if count>1 else 0)
     caps=0x1000 | (0x400008 if count>1 else 0)
     header=[124,flags,h,w,len(mips[0]),0,count]+[0]*11
@@ -191,6 +198,7 @@ def main():
     p.add_argument("--region",choices=INDEX_HASHES,required=True)
     p.add_argument("--textures",type=Path,required=True)
     p.add_argument("--texstreams",type=Path)
+    p.add_argument("--resident-only",action="store_true",help="allow verified resident mip chain when the stream ARC is unavailable")
     p.add_argument("--hash",type=lambda x:int(x,0),required=True)
     p.add_argument("--output",type=Path,required=True)
     a=p.parse_args()
@@ -200,10 +208,14 @@ def main():
     require(end>4,"missing resource name")
     sk=resource_hash(raw[4:end]+b"_STREAM")
     stream=None
+    resident_only=False
     if sk in groups.get("TexStreams",{}):
-        require(a.texstreams is not None,"matching TexStreams archive required")
-        stream=read_record(a.texstreams,groups["TexStreams"],sk)
-    name,dds=decode(raw,a.hash,stream,sk if stream is not None else None)
+        if a.texstreams is not None:
+            stream=read_record(a.texstreams,groups["TexStreams"],sk)
+        else:
+            require(a.resident_only,"matching TexStreams archive required")
+            resident_only=True
+    name,dds=decode(raw,a.hash,stream,sk if stream is not None or resident_only else None,resident_only=resident_only)
     require(a.output.suffix.lower()==".dds","output must be DDS")
     with a.output.open("xb") as f:
         f.write(dds)

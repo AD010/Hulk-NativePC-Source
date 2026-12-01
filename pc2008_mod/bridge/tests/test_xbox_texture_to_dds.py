@@ -57,6 +57,20 @@ class XboxTextureTest(unittest.TestCase):
         self.assertEqual(dds[128:],b"\x22"*256+b"\x11"*64)
         with self.assertRaises(ValueError):x.decode(raw,x.resource_hash(name),st,sk+1)
         with self.assertRaises(ValueError):x.decode(raw,x.resource_hash(name),st[:-1],sk)
+        _,resident_dds=x.decode(raw,x.resource_hash(name),None,sk,resident_only=True)
+        self.assertEqual(resident_dds[128:],b"\x11"*64)
+        self.assertEqual(struct.unpack_from("<II",resident_dds,12),(8,8))
+        with self.assertRaises(ValueError):x.decode(raw,x.resource_hash(name),None,sk+1,resident_only=True)
+        with self.assertRaises(ValueError):x.decode(raw,x.resource_hash(name),st,sk,resident_only=True)
+        with self.assertRaises(ValueError):x.decode(raw,x.resource_hash(name))
+        bad=bytearray(raw);struct.pack_into(">I",bad,4+len(name)+1+43,16385)
+        with self.assertRaises(ValueError):x.decode(bytes(bad),x.resource_hash(name),None,sk,resident_only=True)
+        # Same stream layout, but explicit-alpha BC2 must produce DXT3.
+        bc2=raw[:-52]+trailer(19,8,8)
+        bc2stream=st[:-52]+trailer(19,16,16)
+        _,bc2dds=x.decode(bc2,x.resource_hash(name),bc2stream,sk)
+        self.assertEqual(bc2dds[84:88],b"DXT3")
+        self.assertEqual(bc2dds[128:],dds[128:])
 
 if __name__=="__main__":
     unittest.main()
