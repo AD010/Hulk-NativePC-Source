@@ -465,6 +465,27 @@ int main() {
   wrong_fixed.original_guest_device=99;
   other_device.commands[1].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong_fixed);
   assert(!gpu::PlanOriginalNativeTargets(other_device,1280,720));
+  // A genuine fragment program can run before color initialization
+  // with all RT0 components masked. The later full clear still owns
+  // initialization; the masked draw must not authorize a Resolve.
+  auto masked_before_clear=frame;
+  auto masked_draw=masked_before_clear.calls.front();
+  auto masked_regs=std::make_shared<OriginalShaderRegisters>(*masked_draw.observed_shader_constants);
+  masked_regs->fixed_graphics_state->original_register_values[16+4]=0u;
+  masked_draw.observed_shader_constants=masked_regs;
+  masked_before_clear.calls.insert(masked_before_clear.calls.begin(),masked_draw);
+  for(auto& cmd:masked_before_clear.commands)if(cmd.draw_ordinal!=UINT32_MAX)++cmd.draw_ordinal;
+  masked_before_clear.commands.insert(masked_before_clear.commands.begin()+4,
+      RawCommand{CommandKind::DrawIndexedVertices,masked_draw.function,
+                 masked_draw.lr,masked_draw.gpr,0});
+  assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  masked_regs->fixed_graphics_state->original_register_values[16+4]=1u;
+  assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
+  masked_regs->fixed_graphics_state->original_register_values[16+4]=0u;
+  masked_before_clear.commands.erase(masked_before_clear.commands.begin()+5);
+  // Both masked draws still cannot establish initialized color.
+  masked_before_clear.calls[1].observed_shader_constants=masked_regs;
+  assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
   auto uninitialized=frame;uninitialized.commands.erase(uninitialized.commands.begin()+1);
   assert(!gpu::PlanOriginalNativeTargets(uninitialized,1280,720));
   auto partial=frame;partial.commands[1].captured_clear->has_rect=true;

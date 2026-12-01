@@ -457,16 +457,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
           graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
           graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return reject("Draw depth attachment mismatch");
-      // An authenticated depth/stencil-only pass cannot consume or write
-      // color. Its depth/stencil planes still require independent initialization.
-      // Do not mark color initialized: later color draws and Resolve still
-      // require a full original color clear.
-      const bool depth_only=xdk::IsVerifiedVertexOnlyDepthDraw(draw) &&
-          xdk::ClassifyOriginalPixelStage(gpu.original_vs_guest_object,
-              gpu.original_ps_guest_object,gpu.original_depth_guest_object,
-              *color_mask,*control,*color_control)==
-                  xdk::OriginalPixelStageKind::VertexOnlyDepthStencil;
-      if((!initialized_color.contains(active_color) && !depth_only) ||
+      // A depth/stencil-only pass may still run a real fragment shader
+      // (e.g. alpha-tested geometry). A zero RT0 component mask means
+      // native Vulkan cannot read/modify color through blending or write it.
+      // The actual PSO independently verifies the fragment outputs/mask.
+      // Do not mark color initialized: later color writes and Resolve
+      // still require the original full color clear.
+      const bool color_inactive=(*color_mask&15u)==0u;
+      if((!initialized_color.contains(active_color) && !color_inactive) ||
          ((*control&2u) && !initialized_depth.contains(*active_depth)) ||
          ((*control&1u) && !initialized_stencil.contains(*active_depth)))return reject("Draw reads uninitialized attachment");
       // Read-after-write is tied to the exact sampled XDK object. A stale
