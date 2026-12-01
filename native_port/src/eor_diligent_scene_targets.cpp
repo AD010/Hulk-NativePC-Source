@@ -493,7 +493,9 @@ bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
   return true;
 }
 bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
-    const std::optional<xdk::OriginalResolveRegion>& source_region) {
+    const std::optional<xdk::OriginalResolveRegion>& source_region,
+    bool reuse_msaa_scratch,bool* msaa_scratch_ready) {
+  if(msaa_scratch_ready)*msaa_scratch_ready=false;
   using namespace Diligent;
   if(!state_ || !state_->bound || !state_->color ||
      !state_->formats.original_graph.active())return false;
@@ -526,7 +528,7 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     // this exact chronology point. A separate texture remains readable
     // while the source RT is rebound for subsequent original draws.
     state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
-    if(src.SampleCount>1) {
+    if(src.SampleCount>1 && !(partial && reuse_msaa_scratch)) {
       ResolveTextureSubresourceAttribs args{};
       args.Format=src.Format;
       args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
@@ -549,6 +551,9 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     }
     if(!BindOriginalAttachments()) {AbortScene();return false;}
     state_->completed_intermediates.insert(guest);
+    // Only an actual partial MSAA path populated (or reused) scratch.
+    // A full mapped rectangle resolves directly to the destination.
+    if(msaa_scratch_ready)*msaa_scratch_ready=partial && src.SampleCount>1;
     return true;
   } catch (...) {AbortScene();return false;}
 }

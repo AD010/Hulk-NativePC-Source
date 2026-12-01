@@ -25,6 +25,19 @@ class OriginalResolveReuse {
   void DrawColorWritten(uint32_t source,std::optional<uint32_t> color_mask) noexcept {
     if(!color_mask || *color_mask!=0u)ColorWritten(source);
   }
+  // A partial MSAA resolve uses a full, single-sample scratch image of
+  // the original color owner. Later region copies may share that image
+  // only while the same source write epoch is still resident.
+  bool CanReuseScratch(uint32_t source) const noexcept {
+    if(source)for(const auto& color:colors_)
+      if(color.id==source)return color.generation &&
+          color.scratch_generation==color.generation;
+    return false;
+  }
+  void ScratchResolved(uint32_t source) noexcept {
+    if(source)for(auto& color:colors_)
+      if(color.id==source){color.scratch_generation=color.generation;return;}
+  }
   bool CanReuse(uint32_t source,uint32_t dest,bool full) const noexcept {
     if(!full || !source || !dest || source==dest)return false;
     const auto generation=Generation(source),dest_generation=Generation(dest);
@@ -50,7 +63,7 @@ class OriginalResolveReuse {
     *free={dest,source,generation,dest_generation};
   }
  private:
-  struct Color {uint32_t id=0;uint64_t generation=0;};
+  struct Color {uint32_t id=0;uint64_t generation=0,scratch_generation=0;};
   struct Resolve {uint32_t dest=0,source=0;uint64_t generation=0,dest_generation=0;};
   uint64_t Generation(uint32_t id) const noexcept {
     if(id)for(const auto& color:colors_)if(color.id==id)return color.generation;

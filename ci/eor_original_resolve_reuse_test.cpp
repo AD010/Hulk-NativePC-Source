@@ -28,6 +28,25 @@ int main(){
   cache.Resolved(1,2,true);Check(cache.CanReuse(1,2,true));
   cache.Resolved(1,2,false);Check(!cache.CanReuse(1,2,true));
   cache.Reset();
+  // Partial copies to different destinations share source scratch only
+  // across a verified unchanged color epoch, not a destination epoch.
+  Check(!cache.CanReuseScratch(1));
+  cache.ScratchResolved(1);Check(!cache.CanReuseScratch(1));
+  cache.ColorWritten(1);cache.ScratchResolved(1);Check(cache.CanReuseScratch(1));
+  cache.Resolved(1,2,false);Check(cache.CanReuseScratch(1));
+  cache.Resolved(1,3,false);Check(cache.CanReuseScratch(1));
+  cache.DrawColorWritten(1,0);Check(cache.CanReuseScratch(1));
+  cache.DrawColorWritten(1,{});Check(!cache.CanReuseScratch(1));
+  cache.ScratchResolved(1);cache.ColorWritten(1);Check(!cache.CanReuseScratch(1));
+  cache.ScratchResolved(1);Check(cache.CanReuseScratch(1));
+  cache.Reset();Check(!cache.CanReuseScratch(1));
+  cache.ColorWritten(1);cache.ScratchResolved(1);
+  for(uint32_t id=2;id<=65;++id)cache.ColorWritten(id);
+  Check(!cache.CanReuseScratch(1));
+  cache.ColorWritten(1);Check(!cache.CanReuseScratch(1));
+  cache.ScratchResolved(1);Check(cache.CanReuseScratch(1));
+  cache.Resolved(2,1,true);Check(!cache.CanReuseScratch(1));
+  cache.Reset();
   // Compare against an unbounded reference model. With <=64 active image
   // identities and <=64 resolve destinations all valid hits must survive.
   // Above capacity false negatives are allowed, false positives never are.

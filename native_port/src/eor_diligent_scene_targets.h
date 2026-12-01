@@ -567,7 +567,8 @@ class DiligentSceneTargets {
   native::Size ActiveSourceExtent(native::Size fallback) const noexcept;
   bool SetOriginalDepthTarget(uint32_t guest);
   bool ResolveOriginalIntermediate(uint32_t guest_destination,
-      const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt);
+      const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt,
+      bool reuse_msaa_scratch=false,bool* msaa_scratch_ready=nullptr);
   Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination) const noexcept;
   bool DepthBound() const noexcept;
   bool BeginScene(); // does not clear: the real EoR Clear/Depth ABI owns it

@@ -1132,7 +1132,10 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
           const bool full=region->IsFull(size.width,size.height);
           if(s.resolve_reuse.CanReuse(color,dest,full) &&
              s.scene.IntermediateColorSRV(dest))return true;
-          if(!s.scene.ResolveOriginalIntermediate(dest,region))return false;
+          bool scratch_ready=false;
+          if(!s.scene.ResolveOriginalIntermediate(dest,region,
+              !full && s.resolve_reuse.CanReuseScratch(color),&scratch_ready))return false;
+          if(scratch_ready)s.resolve_reuse.ScratchResolved(color);
           s.resolve_reuse.Resolved(color,dest,full);
           return true;
         }
