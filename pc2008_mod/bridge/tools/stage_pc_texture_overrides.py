@@ -10,6 +10,7 @@ from pathlib import Path
 import build_hulk_pc_bridge as bridge
 import build_texture_cache as cache
 import xbox_texture_to_dds as x
+from pc_texture_mips import select_pc_mip_blocks
 
 def stage(index,arc,cache_dir,out):
     index_raw=index.read_bytes()
@@ -33,15 +34,22 @@ def stage(index,arc,cache_dir,out):
                 if digest!=row['pc_dds_sha256']:raise ValueError('original DDS digest mismatch')
                 new=(cache_dir/(digest+'.dds')).read_bytes()
                 if bridge.hash256(new)!=row['xbox_dds_sha256']:raise ValueError('replacement DDS digest mismatch')
-                payload=bridge.texture_override(original,key,new)
+                w,h,_,_=cache.dds_info(old)
+                W,H,_,_=cache.dds_info(new)
+                hd=W>w or H>h
+                # An HD source may already contain the exact resident PC mips.
+                # Preserve the original TXFL but still stage its runtime DDS.
+                blocks=select_pc_mip_blocks(old,new,cache.dds_info)
+                if hd and blocks==old[128:]:
+                    payload=original
+                else:
+                    payload=bridge.texture_override(original,key,new)
                 path=f'{key:08x}.txfl'
                 (root/path).write_bytes(payload)
                 if cache.dds_info(old)!=cache.dds_info(new):mip_subsets+=1
                 record={'resource_hash':key,'pc_payload_path':path,
                     'sha256':bridge.hash256(payload),'dependencies':[]}
-                w,h,_,_=cache.dds_info(old)
-                W,H,_,_=cache.dds_info(new)
-                if W>w or H>h:
+                if hd:
                     # World builder verifies the new embedded DDS identity and
                     # exact BC subset before emitting a second runtime cache key.
                     record['runtime_dds_path']=str((cache_dir/(digest+'.dds')).resolve())

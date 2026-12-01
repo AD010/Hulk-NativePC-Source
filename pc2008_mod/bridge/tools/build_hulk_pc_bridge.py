@@ -224,7 +224,15 @@ def build(base_index:Path,base_arc:Path,manifest:Path,output_dir:Path):
         else:
             if key not in original:raise ValueError('No original PC TXFL envelope for extra texture')
             off,size,_=original[key]
-            validate_texture_override(arc[off:off+size],src,key)
+            resident=arc[off:off+size]
+            if src==resident and r.get('runtime_dds_path') and r.get('runtime_dds_sha256'):
+                # No archive mutation is needed. The world builder validates
+                # the complete HD source, mip subset and ownership before
+                # publishing runtime aliases in the same transaction.
+                changes.append({'resource_hash':f'0x{key:08X}',
+                                'kind':'runtime_only','payload_bytes':len(src),'sha256':hash256(src)})
+                continue
+            validate_texture_override(resident,src,key)
         # No in-place mutation of original bytes; every changed ID points to
         # appended PC-compatible bytes in the virtual ARC.
         pos=len(new_arc)

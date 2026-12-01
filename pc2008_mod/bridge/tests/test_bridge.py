@@ -147,19 +147,19 @@ class BridgeTests(unittest.TestCase):
                     bridge.texture_override(prefix+old,key,x.make_dds(w,h,fmt,mips(w,h,n)))
     def test_world_texture_runtime_alias_and_collision(self):
         import xbox_texture_to_dds as x
-        for collision in (None,'original','restored'):
+        for collision in (None,'original','restored','identical'):
             with self.subTest(collision=collision), tempfile.TemporaryDirectory() as folder:
                 root=Path(folder);data=root/'original';data.mkdir()
                 key=bridge.crc_hash('wall')
                 old=x.make_dds(4,4,18,[b'\xff'*8])
-                hd=x.make_dds(8,8,18,[b'\x01'*32,b'\x02'*8])
+                hd=x.make_dds(8,8,18,[b'\x01'*32,b'\xff'*8 if collision=='identical' else b'\x02'*8])
                 prefix=b'TXFLwall\0'+b'\x11'*40
                 payload=prefix+old
-                restored=bridge.texture_override(payload,key,hd)
+                restored=payload if collision=='identical' else bridge.texture_override(payload,key,hd)
                 _,embedded=__import__('build_texture_cache').pc_dds(restored,key)
                 rows={key:(4,len(payload),0)};names={key:(b'wall',b'\0'*8)}
                 arc=bytearray(b'\0'*4+payload)
-                if collision:
+                if collision in ('original','restored'):
                     other=bridge.crc_hash('other')
                     alias=b'TXFLother\0'+b'\x11'*40+(old if collision=='original' else embedded)
                     rows[other]=(len(arc),len(alias),0);names[other]=(b'other',b'\0'*8)
@@ -193,7 +193,11 @@ class BridgeTests(unittest.TestCase):
                             self.assertFalse(path.exists())
                         else:
                             self.assertEqual(path.read_bytes(),hd)
-                    if collision:
+                    if collision=='identical':
+                        self.assertEqual((out/'Data'/'TEXTURES.ARC').read_bytes(),bytes(arc))
+                        self.assertEqual((out/'Data'/'index.ind').read_bytes(),idx)
+                        self.assertEqual(report['groups']['Textures']['records'][0]['kind'],'runtime_only')
+                    if collision in ('original','restored'):
                         self.assertEqual(len(report['runtime_texture_aliases']['skipped']),1)
                         self.assertEqual(report['runtime_texture_aliases']['skipped'][0]['identity'],collision)
                     else:
