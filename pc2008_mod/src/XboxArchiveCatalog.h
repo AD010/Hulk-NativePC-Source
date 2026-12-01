@@ -9,6 +9,15 @@ namespace hulkpc::arc {
 struct Record {uint32_t offset,size,reserved;};
 using Records=std::unordered_map<uint32_t,Record>;
 using Groups=std::map<std::string,Records>;
+// Missing optional streaming data is not the same as a damaged archive.
+enum class ArchiveState { Missing, Rejected, Available };
+enum class TextureStreamMode { Standalone, ResidentOnly, Full, Reject };
+constexpr TextureStreamMode SelectTextureStream(bool indexed,ArchiveState state) noexcept {
+  if(!indexed)return TextureStreamMode::Standalone;
+  if(state==ArchiveState::Available)return TextureStreamMode::Full;
+  if(state==ArchiveState::Missing)return TextureStreamMode::ResidentOnly;
+  return TextureStreamMode::Reject;
+}
 inline bool DecodeIndex(const Bytes& b,bool pc,Groups& out){
   if(b.size()<24||b.size()>8u*1024*1024)return false;
   const auto u=[&](size_t at){return pc?Le(b.data()+at):Be(b.data()+at);};

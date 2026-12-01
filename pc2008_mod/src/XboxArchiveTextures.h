@@ -47,6 +47,7 @@ inline bool ArchiveMatches(const fs::path& path,const Records& records){
 class Catalog {
   Groups groups;
   std::map<std::string,fs::path> archives;
+  std::unordered_set<std::string> rejected;
 public:
   bool Open(const fs::path& index,const fs::path& directory,bool pc,DigestFn digest){
     Groups parsed;
@@ -55,25 +56,38 @@ public:
     std::map<std::string,unsigned> names;
     for(const auto& g:parsed){auto file=ArchiveFilename(g.first);if(!file.empty())++names[file];}
     std::map<std::string,fs::path> available;
+    std::unordered_set<std::string> invalid;
     for(const auto& g:parsed){
       auto file=ArchiveFilename(g.first);
-      if(file.empty()||names[file]!=1)continue;
-      auto path=directory/fs::path(file);
-      if(ArchiveMatches(path,g.second))available.emplace(g.first,std::move(path));
-      else if(g.first=="TexStreams"){
+      if(file.empty()||names[file]!=1){invalid.emplace(g.first);continue;}
+      auto mount=[&](const fs::path& path){
+        if(ArchiveMatches(path,g.second)){
+          available.emplace(g.first,path);invalid.erase(g.first);return true;
+        }
+        // Missing files are optional; directories, unreadable files and
+        // invalid extents are not. Permit a valid alternate filename.
+        std::error_code ec;
+        const bool exists=fs::exists(path,ec);
+        if(exists||ec)invalid.emplace(g.first);
+        return false;
+      };
+      if(!mount(directory/fs::path(file)) && g.first=="TexStreams"){
         for(const auto* alt:{L"TEXSTREAMS.ARC",L"TEXSTREAM.ARC"}){
-          auto candidate=directory/alt;
-          if(ArchiveMatches(candidate,g.second)){available.emplace(g.first,std::move(candidate));break;}
+          if(mount(directory/alt))break;
         }
       }
     }
-    groups=std::move(parsed);archives=std::move(available);return true;
+    groups=std::move(parsed);archives=std::move(available);rejected=std::move(invalid);return true;
   }
   const Groups& Index()const{return groups;}
   const Records* Find(const std::string& category)const{
     auto it=groups.find(category);return it==groups.end()?nullptr:&it->second;
   }
-  bool Available(const std::string& category)const{return archives.count(category)!=0;}
+  ArchiveState State(const std::string& category)const{
+    if(archives.count(category))return ArchiveState::Available;
+    return rejected.count(category)?ArchiveState::Rejected:ArchiveState::Missing;
+  }
+  bool Available(const std::string& category)const{return State(category)==ArchiveState::Available;}
   size_t Mounted()const{return archives.size();}
   template<class Visit> bool Scan(const std::string& category,Visit visit)const{
     auto rows=Find(category);auto source=archives.find(category);
@@ -121,16 +135,17 @@ class Source {
   size_t cacheBytes=0;
   static constexpr size_t CacheBudget=32u<<20;
   std::unordered_set<std::wstring> conflicts,failed;
-  bool ready=false,hasStreams=false;
+  bool ready=false;
+  ArchiveState streamState=ArchiveState::Missing;
   std::mutex mutex;
   // A cache entry is tied to the exact PC DDS, Xbox resident bytes,
   // original stream bytes and codec version. Never trust an old file merely
   // because a resource ID or timestamp matches.
-  std::wstring DiskKey(const wchar_t* pcHash,const Bytes& raw,const Bytes* stream){
+  std::wstring DiskKey(const wchar_t* pcHash,const Bytes& raw,const Bytes* stream,bool residentOnly){
     wchar_t a[65]{},b[65]{};
     if(!digestFn||!digestFn(raw.data(),UINT(raw.size()),a))return {};
     if(stream&&!digestFn(stream->data(),UINT(stream->size()),b))return {};
-    std::wstring key=std::wstring(L"v1-")+pcHash+L"-"+a+L"-"+(stream?b:L"none");
+    std::wstring key=std::wstring(L"v2-")+pcHash+L"-"+a+L"-"+(stream?b:(residentOnly?L"resident":L"standalone"));
     wchar_t result[65]{};
     if(!digestFn(key.data(),UINT(key.size()*sizeof(wchar_t)),result))return {};
     return result;
@@ -172,9 +187,14 @@ class Source {
   }
 public:
   bool Init(const fs::path& game,DigestFn digest,bool persist=true){
+    std::lock_guard<std::mutex> lock(mutex);
+    ready=false;
+    owners.clear();conflicts.clear();failed.clear();cache.clear();cacheBytes=0;
     digestFn=digest;
+    if(!digestFn)return false;
     diskCache=persist;
-    diskRoot=game/L"HulkBridge"/L"cache"/L"textures-v1";
+    // Codec v2 adds BC2 and a separately identified resident-only path.
+    diskRoot=game/L"HulkBridge"/L"cache"/L"textures-v2";
     const auto data=game/L"data",source=game/L"HulkBridge"/L"Xbox360";
     if(!pcCatalog.Open(data/L"index.ind",data,true,digest)||!pcCatalog.Available("Textures")){
       if(!pcCatalog.Open(game/L"index.ind",data,true,digest)||!pcCatalog.Available("Textures"))
@@ -185,7 +205,7 @@ public:
       const auto nested=source/L"Data";
       if(!xboxCatalog.Open(nested/L"INDEX.IND",nested,false,digest)||!xboxCatalog.Available("Textures"))return false;
     }
-    hasStreams=xboxCatalog.Available("TexStreams");
+    streamState=xboxCatalog.State("TexStreams");
     const auto* pc=pcCatalog.Find("Textures");
     if(!pc)return false;
     // Scan one record at a time to map the actual original PC DDS digest.
@@ -231,20 +251,17 @@ public:
     if(name!=owner->second.name){failed.emplace(hash);return false;}
     uint32_t sk=Hash(name+"_STREAM");const Bytes* stream=nullptr;
     const auto* streams=xboxCatalog.Find("TexStreams");
-    bool residentOnly=false;
-    if(streams&&streams->count(sk)){
-      // A missing optional stream archive need not suppress a compatible
-      // resident mip chain. Never treat a present but unreadable stream as absent.
-      if(!hasStreams)residentOnly=true;
-      else{
-        if(!xboxCatalog.Read("TexStreams",sk,st)){failed.emplace(hash);return false;}
-        stream=&st;
-      }
+    const auto mode=SelectTextureStream(streams&&streams->count(sk),streamState);
+    if(mode==TextureStreamMode::Reject){failed.emplace(hash);return false;}
+    const bool residentOnly=mode==TextureStreamMode::ResidentOnly;
+    if(mode==TextureStreamMode::Full){
+      if(!xboxCatalog.Read("TexStreams",sk,st)){failed.emplace(hash);return false;}
+      stream=&st;
     }
     std::wstring diskKey;
     bool loaded=false;
     if(diskCache)try {
-      diskKey=DiskKey(hash,raw,stream);
+      diskKey=DiskKey(hash,raw,stream,residentOnly);
       loaded=ReadDisk(diskKey,original,same,result);
     } catch(...) {}
     if(!loaded){

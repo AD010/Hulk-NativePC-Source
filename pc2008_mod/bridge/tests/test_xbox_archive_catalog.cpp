@@ -31,6 +31,11 @@ int main(){
   assert(ArchiveFilename("Objects")=="OBJECTS.ARC");
   assert(ArchiveFilename("WaveBanks")=="WAVEBANK.ARC");
   assert(ArchiveFilename("../Objects").empty());
+  for(auto state:{ArchiveState::Missing,ArchiveState::Rejected,ArchiveState::Available})
+    assert(SelectTextureStream(false,state)==TextureStreamMode::Standalone);
+  assert(SelectTextureStream(true,ArchiveState::Missing)==TextureStreamMode::ResidentOnly);
+  assert(SelectTextureStream(true,ArchiveState::Rejected)==TextureStreamMode::Reject);
+  assert(SelectTextureStream(true,ArchiveState::Available)==TextureStreamMode::Full);
   uint64_t end=0;
   assert(!IndexedEnd(Records{{1,{4,8,0}},{2,{8,8,0}}},end));
   assert(!IndexedEnd(Records{{1,{4,8,1}}},end));
