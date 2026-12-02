@@ -3,6 +3,7 @@
 #include "eor_archive.h"
 #include "eor_original_archive_layout.h"
 #include "native_game_data_root_store.h"
+#include "native_flat_asset_path.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -98,6 +99,15 @@ void AuditUsIndex(const std::filesystem::path& root) {
     REXLOG_WARN("[HULK/ASSETS] Native flat data routing unavailable");
   else if(!layout.empty())
     REXLOG_INFO("[HULK/ASSETS] Verified PC-style resource directory: {}",layout);
+  for(const auto* name:{"SEGA.USM","EOR.USM","MARVEL.USM","CRI.USM"}) {
+    const auto path=root/"DATA"/"XENON"/"MOVIES"/name;
+    const auto request=std::string("DATA/XENON/MOVIES/")+name;
+    if(IsOriginalCriMovie(path))continue;
+    if(FindOriginalIntroMovieAlias(root,request))
+      REXLOG_INFO("[HULK/ASSETS] original intro movie alternate layout: {}",name);
+    else
+      REXLOG_WARN("[HULK/ASSETS] original intro movie unavailable or ambiguous: {}",name);
+  }
   for (const auto& file : candidates) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec)) continue;
