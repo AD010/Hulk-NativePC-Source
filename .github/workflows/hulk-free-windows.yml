@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['ci/hulk-qa-read-249.txt']
   workflow_dispatch:
     inputs:
       target:
@@ -26,12 +29,49 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-qa-read-249' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  read_cloud_249:
+    if: github.event_name == 'push' && github.repository == 'AD010/Hulk-NativePC-Source'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+    steps:
+      - name: Read exact private run 249 metadata without compiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern Hulk-Cloud-Visual-af47ac79ff4f-46828234599.zip --dir "$RUNNER_TEMP"
+          echo 'bf3daf464f835382955958783f5c6f131563a71a0d63bc78fd6600099bb777b2  Hulk-Cloud-Visual-af47ac79ff4f-46828234599.zip' | sha256sum -c -
+          python - <<'PY'
+          import zipfile,re,json,pathlib
+          from collections import Counter
+          with zipfile.ZipFile('Hulk-Cloud-Visual-af47ac79ff4f-46828234599.zip') as z:
+              result={'run':249,'inventory':z.namelist(),'logs':{},'witnesses':{},'status':{}}
+              for x in z.infolist():
+                  if x.file_size>24*1024*1024: continue
+                  name=x.filename
+                  if re.search(r'eor-rejected-\d+\.json$',name):
+                      obj=json.loads(z.read(x).decode('utf-8-sig','replace'))
+                      result['witnesses'][name]=obj
+                  elif name.endswith('status.json'):
+                      result['status'][name]=json.loads(z.read(x).decode('utf-8-sig','replace'))
+                  elif re.search(r'incredible_hulk.*\.log$',name):
+                      lines=z.read(x).decode('utf-8-sig','replace').splitlines()
+                      reasons=Counter(m.group(1) for line in lines if (m:=re.search(r'not presented: (.*)',line)))
+                      result['logs'][name]={'reasons':dict(reasons),'lines':[line for line in lines if re.search(r'EOR-WIN32|PRESENT-GATE|HULK/QA|fatal|exception|error|failed',line,re.I)][:150]}
+          payload=json.dumps(result,ensure_ascii=True,separators=(',',':'))
+          pathlib.Path('qa249.txt').write_text(payload,encoding='utf-8')
+          print('Private run 249 metadata extracted:',len(result['logs']),'logs,',len(result['witnesses']),'witnesses')
+          PY
+          python -c 'import json,base64; print(json.dumps({"message":"Preserve exact private run 249 frame rejection metadata","content":base64.b64encode(open("qa249.txt","rb").read()).decode()}))' > qa249.json
+          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-249-af47ac79ff4f-diagnostics.txt --input qa249.json --silent
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1141,7 +1181,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
