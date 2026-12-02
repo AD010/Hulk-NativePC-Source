@@ -210,7 +210,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->intermediate_coverage.clear();
   const auto& graph=verified.original_graph;
   if(graph.active() &&
-     (!graph.HasColor(graph.first_color) || !graph.HasColor(graph.final_color) ||
+     ((!graph.HasColor(graph.first_color) && !graph.HasUnusedColor(graph.first_color)) ||
+      !graph.HasColor(graph.final_color) ||
       !graph.HasDepth(graph.first_depth) || graph.final_color!=verified.original_screen.guest_rt0 ||
       graph.front_buffer!=verified.original_screen.guest_front_buffer ||
       !OriginalTargetGraphFitsBudget(graph,frame)))
@@ -253,7 +254,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     state_->formats=verified;
     if(graph.active()) {
       state_->active_color=graph.first_color;state_->active_depth=graph.first_depth;
-      state_->color=state_->colors.at(graph.first_color);
+      if(graph.HasColor(graph.first_color))state_->color=state_->colors.at(graph.first_color);
+      else state_->color.Release();
       if(graph.HasDepthImage(graph.first_depth))state_->depth=state_->depths.at(graph.first_depth);
       else state_->depth.Release();
     }
@@ -400,7 +402,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->active_color=state_->active_depth=0;
   if(graph.active()) {
     state_->active_color=graph.first_color;state_->active_depth=graph.first_depth;
-    state_->color=state_->colors.at(graph.first_color);
+    if(graph.HasColor(graph.first_color))state_->color=state_->colors.at(graph.first_color);
+      else state_->color.Release();
     if(graph.HasDepthImage(graph.first_depth))state_->depth=state_->depths.at(graph.first_depth);
     else state_->depth.Release();
   }
@@ -411,15 +414,16 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   return true;
 }
 bool DiligentSceneTargets::BeginScene() {
-  if (!state_ || !state_->prepared || state_->bound || !state_->color || !state_->resolved) return false;
+  if (!state_ || !state_->prepared || state_->bound || !state_->resolved ||
+      (!state_->color && !state_->formats.original_graph.active())) return false;
   state_->ready=false;
   try {
-    auto* rtv=state_->color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET);
+    auto* rtv=state_->color ? state_->color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET) : nullptr;
     state_->depth_bound=state_->formats.original_graph.active() ?
         state_->formats.original_graph.HasDepthImage(state_->active_depth) :
         state_->formats.depth!=NativeDepthFormat::None;
     auto* dsv=state_->depth ? state_->depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
-    if(!rtv || (state_->depth_bound && !dsv))return false;
+    if((state_->color && !rtv) || (state_->depth_bound && !dsv))return false;
     // A driver may bind the target and then throw (device loss/resize).
     // Record ownership first so AbortScene always attempts to detach it.
     state_->bound=true;
@@ -467,21 +471,31 @@ bool DiligentSceneTargets::SetDepthBound(bool bind) {
 }
 uint32_t DiligentSceneTargets::ActiveOriginalColor() const noexcept {return state_?state_->active_color:0u;}
 native::Size DiligentSceneTargets::ActiveHostExtent() const noexcept {
-  if(!state_ || !state_->color)return {};
-  const auto& desc=state_->color->GetDesc();
+  if(!state_)return {};
+  const auto* texture=state_->color ? state_->color.RawPtr() :
+      (state_->depth_bound ? state_->depth.RawPtr() : nullptr);
+  if(!texture)return state_->formats.original_graph.active()?state_->physical:native::Size{};
+  const auto& desc=texture->GetDesc();
   return {desc.Width,desc.Height};
 }
 native::Size DiligentSceneTargets::ActiveSourceExtent(native::Size fallback) const noexcept {
-  return state_ ? state_->formats.original_graph.SourceExtent(state_->active_color,fallback) : fallback;
+  return state_ ? state_->formats.original_graph.SourceExtent(
+      state_->color?state_->active_color:state_->active_depth,fallback) : fallback;
 }
 bool DiligentSceneTargets::BindOriginalAttachments() {
   using namespace Diligent;
   state_->physical_mrt_count=0;
-  if(!state_->color || (state_->depth_bound && !state_->depth))return false;
-  auto* rtv=state_->color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  if(state_->depth_bound && !state_->depth)return false;
+  auto* rtv=state_->color ? state_->color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET) : nullptr;
   auto* dsv=state_->depth_bound ? state_->depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
-  if(!rtv || (state_->depth_bound && !dsv))return false;
+  if((state_->color && !rtv) || (state_->depth_bound && !dsv))return false;
   try {
+    if(!rtv) {
+      if(!state_->formats.original_graph.HasUnusedColor(state_->active_color))return false;
+      state_->context->SetRenderTargets(0,nullptr,dsv,
+          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      return true;
+    }
     // XDK changes RT and depth independently. Preserve the logical
     // depth selection but bind only color for an incompatible pair.
     // Source preflight still rejects any operation consuming that depth.
@@ -571,9 +585,8 @@ bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
     try {
       // Preserve the original logical RT0, but do not bind the previous
       // color image or allocate a guessed surface for a transient bind.
-      state_->context->SetRenderTargets(0,nullptr,nullptr,Diligent::RESOURCE_STATE_TRANSITION_MODE_NONE);
-      state_->physical_mrt_count=0;
       state_->color.Release();state_->active_color=guest;
+      if(!BindOriginalAttachments()){AbortScene();return false;}
       return true;
     } catch(...) {AbortScene();return false;}
   }
@@ -599,9 +612,7 @@ bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
   if(physical && it==state_->depths.end())return false;
   if(physical)state_->depth=it->second;else state_->depth.Release();
   state_->active_depth=guest;state_->depth_bound=physical;
-  // A depth rebind while a non-consuming logical RT0 is selected must
-  // remain logical as well. The next real RT0 attaches the correct pair.
-  if(!state_->color && graph.HasUnusedColor(state_->active_color))return true;
+  // A physical DSV may be cleared with RT0 detached; bind it alone.
   if(!BindOriginalAttachments()) {
     AbortScene();
     return false;
@@ -690,12 +701,14 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
     const xdk::OriginalXdkClearF& source,native::Size guest) {
   if(state_)guest=ActiveSourceExtent(guest);
   if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound ||
-     !state_->color || ((source.flags&0x30u) && !state_->depth_bound) ||
+     (!state_->color && (state_->active_color || !state_->formats.original_graph.active() ||
+         (source.flags&~0x30u))) ||
+     ((source.flags&0x30u) && !state_->depth_bound) ||
      !xdk::IsValidOriginalTargetClear(source,guest.width,guest.height))
     return false;
   if(state_->depth_bound && !state_->depth)return false;
   if(!EnsureOriginalSingleDrawTarget())return false;
-  const bool mismatched_depth=state_->depth_bound &&
+  const bool mismatched_depth=state_->color && state_->depth_bound &&
       (state_->depth->GetDesc().Width!=state_->color->GetDesc().Width ||
        state_->depth->GetDesc().Height!=state_->color->GetDesc().Height ||
        state_->depth->GetDesc().SampleCount!=state_->color->GetDesc().SampleCount);

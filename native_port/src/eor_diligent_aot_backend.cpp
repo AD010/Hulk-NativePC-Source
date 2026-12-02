@@ -1155,7 +1155,7 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
         if(!plan)return false;
         for(uint32_t i=0;i<plan->count;++i) {
           const auto& operation=plan->operations[i];
-          if(!s.scene.SetOriginalColorTarget(operation.owner) ||
+          if((rt0 && !s.scene.SetOriginalColorTarget(operation.owner)) ||
              !s.scene.ClearVerifiedOriginalXdk(operation.clear,s.frame.original_guest)) {
             s.scene.AbortScene();return false;
           }

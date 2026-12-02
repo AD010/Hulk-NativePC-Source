@@ -20,7 +20,7 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   const auto valid=[](const Graph& g) {
     const auto id=g.front_buffer;
     if(!id || g.HasColor(id) || g.HasUnusedColor(id) || g.HasDepth(id) || g.HasResolve(id) ||
-       !g.HasColor(g.first_color) || !g.HasDepth(g.first_depth) ||
+       (!g.HasColor(g.first_color) && !g.HasUnusedColor(g.first_color)) || !g.HasDepth(g.first_depth) ||
        !g.HasColor(g.final_color) || !g.extents.contains(id) ||
        !g.color_formats.contains(id) || !g.sample_counts.contains(id) ||
        g.sample_counts.at(id)!=1u ||

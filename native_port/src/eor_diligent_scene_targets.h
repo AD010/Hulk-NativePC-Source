@@ -221,9 +221,27 @@ struct OriginalNativeClearOperation {uint32_t owner=0;xdk::OriginalXdkClearF cle
 struct OriginalNativeClearPlan {std::array<OriginalNativeClearOperation,4> operations{};uint32_t count=0;};
 inline std::optional<OriginalNativeClearPlan> PlanOriginalNativeClearOperations(
     const OriginalNativeTargetGraph& graph,const xdk::RawCommand& cmd,uint32_t rt0) noexcept {
-  if(cmd.kind!=xdk::CommandKind::ClearF || !cmd.captured_clear || !graph.HasColor(rt0) ||
+  if(cmd.kind!=xdk::CommandKind::ClearF || !cmd.captured_clear ||
      !cmd.captured_clear->flags || (cmd.captured_clear->flags&~0x3fu))return {};
   const auto flags=cmd.captured_clear->flags;
+  // Actual USA menu frame 264 (489 draws): ClearF(0x30) with
+  // RT0 detached and a 1024x1024 depth/stencil attachment. No color
+  // allocation is consumed. The exact live DSV owns the clear.
+  if(!rt0) {
+    if((flags&~0x30u) || !cmd.captured_clear_targets ||
+       cmd.captured_clear_targets->original_rt0_guest_object ||
+       cmd.captured_clear_targets->original_color_extent)return {};
+    const auto& live=*cmd.captured_clear_targets;
+    const auto id=live.original_depth_guest_object;
+    const auto extent=graph.extents.find(id);
+    if(!graph.HasDepthImage(id) || extent==graph.extents.end() ||
+       live.original_depth_extent!=extent->second ||
+       !xdk::IsValidOriginalTargetClear(*cmd.captured_clear,extent->second.width,extent->second.height))return {};
+    OriginalNativeClearPlan result{};
+    result.operations[0]={id,*cmd.captured_clear};result.count=1;
+    return result;
+  }
+  if(!graph.HasColor(rt0))return {};
   uint32_t count=1;
   if(flags&0xeu) {
     if(!cmd.captured_clear_targets || cmd.captured_clear_targets->original_rt0_guest_object!=rt0)return {};
@@ -661,6 +679,35 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const xdk::OriginalXdkFixedGraphicsState& fixed,bool draw,bool depth_consumed,uint32_t clear_flags=0u) {
     const auto fail=[&](const char* why){surface_failure=why;return false;};
     surface_failure=nullptr;
+    if(!state.original_rt0_guest_object) {
+      if(draw || !depth_consumed || !clear_flags || (clear_flags&~0x30u) ||
+         !state.original_guest_device || fixed.original_guest_device!=state.original_guest_device ||
+         state.original_color_extent || !state.original_depth_guest_object ||
+         !state.original_depth_extent)
+        return fail("detached RT0 requires original depth-only ClearF");
+      const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
+      const auto depth=fixed.ReadOriginalXenosRegister(0x2002u);
+      const auto extent=*state.original_depth_extent;
+      if(!surface || !depth || ((*surface>>16u)&3u)>2u ||
+         ((*depth>>16u)&1u) || (*surface&0x3fffu)<extent.width)
+        return fail("detached depth surface format, pitch or samples unsupported");
+      const auto samples=1u<<((*surface>>16u)&3u);
+      if(!output.samples) {
+        output.samples=samples;
+        screen.guest_device=state.original_guest_device;
+        graph.first_color=0;
+        graph.first_depth=state.original_depth_guest_object;
+      }
+      if(screen.guest_device!=state.original_guest_device ||
+         !register_extent(state.original_depth_guest_object,extent) ||
+         !register_samples(state.original_depth_guest_object,samples))
+        return fail("detached depth owner, extent or samples changed");
+      depths.insert(state.original_depth_guest_object);
+      output.format.depth=NativeDepthFormat::D24S8;
+      // A depth-only pass cannot establish identical color backing.
+      backing_complete=false;
+      return true;
+    }
     const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed);
     const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
     const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
@@ -852,6 +899,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // All physical Draw/Clear owners are now known; later chronology uses
   // this immutable set to split original multi-color clears safely.
   graph.colors.assign(colors.begin(),colors.end());
+  graph.depths.assign(depths.begin(),depths.end());
   uint32_t active_color=graph.first_color;
   std::optional<uint32_t> active_depth=graph.first_depth;
   // Do not infer a binding backwards across an explicit earlier rebind.
@@ -1101,8 +1149,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};
         active_depth=cmd.gpr[1];break;
       case xdk::CommandKind::ClearF: {
-        if(final_resolved || !cmd.captured_clear || !active_color ||
-           !colors.contains(active_color) || !graph.extents.contains(active_color))
+        if(final_resolved || !cmd.captured_clear)
+          return reject("Clear missing or after final Resolve");
+        const bool detached_depth=!active_color &&
+            cmd.captured_clear->flags && !(cmd.captured_clear->flags&~0x30u);
+        if(!detached_depth &&
+           (!active_color || !colors.contains(active_color) || !graph.extents.contains(active_color)))
           return reject("Clear requires actual color target");
         if(cmd.captured_clear_targets &&
            !MatchOriginalUpperColorSelections(*cmd.captured_clear_targets,upper_owners,bound_upper_slots))
@@ -1111,13 +1163,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
            (cmd.captured_clear_targets->original_rt0_guest_object!=active_color ||
             !active_depth ||
             cmd.captured_clear_targets->original_depth_guest_object!=*active_depth))return reject("Clear target chronology");
-        const auto extent=graph.extents.at(active_color);
         const auto flags=cmd.captured_clear->flags;
         const auto clear_plan=PlanOriginalNativeClearOperations(graph,cmd,active_color);
         if(!clear_plan ||
            ((flags&0x30u) &&
              (!active_depth || !*active_depth || !depths.contains(*active_depth) || !graph.extents.contains(*active_depth) ||
-              (graph.extents.at(*active_depth)!=extent || graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))))
+              (!detached_depth &&
+               (graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
+                graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color))))))
           return reject("Clear attachment or region unsupported");
         for(uint32_t i=0;i<clear_plan->count;++i) {
           const auto& operation=clear_plan->operations[i];

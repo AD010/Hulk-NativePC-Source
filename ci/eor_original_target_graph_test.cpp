@@ -51,6 +51,49 @@ Frame Source() {
 }
 int main() {
   {
+    // #263 real menu frame 264: ClearF(0x30), RB_SURFACE_INFO
+    // 0x10000410, null RT0, 1024x1024 D24S8. Keep DSV independent.
+    FrameCapture f;
+    f.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,0}});
+    f.RecordCommand(RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,8}});
+    auto clear=Clear(0,1024,1024);
+    clear.gpr[1]=0x30u;
+    clear.captured_clear->flags=0x30u;clear.captured_clear->has_color=false;
+    auto live=State(0,1024,1024);
+    live.original_color_extent.reset();
+    live.original_depth_guest_object=8;
+    live.original_depth_extent=OriginalSurfaceExtent{1024,1024};
+    clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(live);
+    auto fixed=Fixed(1024);
+    fixed.original_register_values[0]=0x10000410u;
+    fixed.original_register_values[16u+4u]=0u;
+    clear.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(fixed);
+    f.RecordCommand(clear);
+    f.RecordCommand(RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}});
+    f.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,4}});
+    f.RecordCommand(Clear(4,1280,720));
+    f.RecordCommand(RawCommand{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,5}});
+    f.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,5}});
+    auto source=f.Finish();
+    const auto plan=gpu::PlanOriginalNativeTargets(source,1280,720);
+    assert(plan);
+    const auto& graph=plan->format.original_graph;
+    assert(graph.first_color==0 && graph.first_depth==8 && graph.final_color==4);
+    assert(graph.HasDepthImage(8) && !graph.HasColor(0));
+    assert(graph.extents.at(8)==(OriginalSurfaceExtent{1024,1024}));
+    const auto ops=gpu::PlanOriginalNativeClearOperations(graph,source.commands[2],0);
+    assert(ops && ops->count==1 && ops->operations[0].owner==8);
+    assert(gpu::SameOriginalTargetStorage(graph,graph));
+    auto invalid=source;
+    invalid.commands[2].gpr[1]=invalid.commands[2].captured_clear->flags=0x31u;
+    assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+    invalid=source;
+    auto bad_fixed=*invalid.commands[2].captured_clear_fixed;
+    bad_fixed.original_register_values[2]=1u<<16u;
+    invalid.commands[2].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(bad_fixed);
+    assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+  }
+  {
     auto state=Fixed(1280);
     constexpr size_t blend=16u+21u+5u+1u;
     state.original_register_values[blend]=1u|(1u<<16u);
