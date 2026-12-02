@@ -49,7 +49,9 @@ class TestWin32Menu(unittest.TestCase):
         self.assertIn("window()->RequestClose();",app)
     def test_independent_input_window_uses_actual_vulkan_hwnd(self):
         win=(R/"native_port/src/launcher/game_window.cpp").read_text()
-        host=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        independent=(R/"native_port/src/eor_win32_startup.cpp").read_text()
+        legacy=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        cmake=(R/"native_port/CMakeLists.txt").read_text()
         attach=win.split("void Attach() {",1)[1].split("}  // namespace",1)[0]
         self.assertIn("HWND hwnd=g_renderer_window.load",attach)
         self.assertIn("#if !defined(HULK_EOR_ONLY)\n  if(!hwnd)EnumWindows",attach)
@@ -57,12 +59,22 @@ class TestWin32Menu(unittest.TestCase):
         self.assertIn("g_renderer_window.store(hwnd,std::memory_order_release)",win)
         self.assertIn("if(msg==WM_NCDESTROY)",win)
         self.assertIn("g_renderer_window.compare_exchange_strong(expected,nullptr",win)
-        self.assertEqual(host.count("GameWindowRegisterNativeWindow(hwnd);"),2)
-        independent=host.split("bool NativeXInitialize(",1)[1].split("#else",1)[0]
-        self.assertLess(independent.index("window->GetNativeWindowHandle()"),
-                        independent.index("GameWindowRegisterNativeWindow(hwnd);"))
-        self.assertLess(independent.index("host->Create(hwnd)"),
-                        independent.index("GameWindowRegisterNativeWindow(hwnd);"))
+        # The independent startup is now a separate translation unit.
+        # Check both paths without requiring the retired shared implementation.
+        self.assertIn("target_sources(incredible_hulk PRIVATE src/eor_win32_startup.cpp)",cmake)
+        self.assertIn("#error Legacy compatibility startup",legacy)
+        self.assertIn("bool EorInitialize(",independent)
+        self.assertIn("bool NativeXInitialize(",legacy)
+        for startup in (independent, legacy):
+            self.assertEqual(startup.count("GameWindowRegisterNativeWindow(hwnd);"),1)
+            registration=startup.index("GameWindowRegisterNativeWindow(hwnd);")
+            hwnd=startup.index("window->GetNativeWindowHandle()")
+            create=startup.index("host->Create(hwnd)")
+            frames=startup.index("StartExclusiveEorFrames(",create)
+            self.assertLess(hwnd,create)
+            self.assertLess(create,frames)
+            self.assertLess(frames,registration)
+            self.assertIn("auto* hwnd=window->GetNativeWindowHandle();",startup)
 
     def test_short_pause_press_survives_until_game_poll(self):
         win=(R/"native_port/src/launcher/game_window.cpp").read_text()
