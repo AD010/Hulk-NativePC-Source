@@ -70,7 +70,9 @@ int main() {
     clear.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(fixed);
     f.RecordCommand(clear);
     f.RecordCommand(RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}});
-    f.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,4}});
+    // SetRenderTarget ABI: r3=device, r4=slot, r5=surface.
+    // Restore RT0, not the invalid slot 4 with a null surface.
+    f.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,4}});
     f.RecordCommand(Clear(4,1280,720));
     f.RecordCommand(RawCommand{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,5}});
     f.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,5}});
@@ -85,6 +87,9 @@ int main() {
     assert(ops && ops->count==1 && ops->operations[0].owner==8);
     assert(gpu::SameOriginalTargetStorage(graph,graph));
     auto invalid=source;
+    invalid.commands[4].gpr[1]=4u;invalid.commands[4].gpr[2]=0u;
+    assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+    invalid=source;
     invalid.commands[2].gpr[1]=invalid.commands[2].captured_clear->flags=0x31u;
     assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
     invalid=source;
