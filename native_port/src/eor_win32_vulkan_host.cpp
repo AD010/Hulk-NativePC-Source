@@ -53,13 +53,14 @@ struct PhysicalClientPixels {
 struct CloudFrameCapture {
   std::filesystem::path directory;
   unsigned count=0;
-  std::array<unsigned,5> phase_counts{};
+  std::array<unsigned,6> phase_counts{},flat_counts{};
   unsigned phase=0;
   uint64_t sequence=0;
   uint32_t perspective=0,archive_models=0;
   bool armed=false;
   std::chrono::steady_clock::time_point next{};
-  static constexpr const char* phases[]{"intro","menu","play","pause","resume"};
+  static constexpr const char* phases[]{"intro","menu","play","move","pause","resume"};
+  static constexpr unsigned limits[]{2u,4u,4u,4u,4u,6u};
   void Configure() noexcept {
     try {
       wchar_t value[32768]{};
@@ -81,14 +82,19 @@ struct CloudFrameCapture {
       for(unsigned i=0;i<phase_counts.size();++i)if(label==phases[i]) {
         // Reserve a separate budget for actual menu/gameplay/pause/resume.
         // Intro cannot exhaust the later readback budget.
-        if(phase_counts[i]>=(i==0u?4u:5u))return false;
+        if(phase_counts[i]>=limits[i])return false;
         phase=i;sequence=source_sequence;perspective=0;archive_models=0;
         armed=true;return true;
       }
     } catch(...) {}
     return false;
   }
-  bool Due() const noexcept {return armed;}
+  bool Due() const noexcept {
+    // Preserve late-stage capacity through prolonged loading/black
+    // frames. Pause is allowed to contain only authored 2D UI.
+    const bool needs_3d=phase==1u || phase==2u || phase==3u || phase==5u;
+    return armed && (!needs_3d || perspective || !flat_counts[phase]);
+  }
   std::vector<std::byte> Read(Diligent::IRenderDevice* device,
       Diligent::IDeviceContext* context,Diligent::ITexture* image) noexcept {
     using namespace Diligent;
@@ -144,7 +150,7 @@ struct CloudFrameCapture {
         if(!stream){std::filesystem::remove(temporary);return;}
       }
       std::filesystem::rename(temporary,path);
-      ++count;++phase_counts[phase];armed=false;
+      ++count;++phase_counts[phase];if(!perspective)++flat_counts[phase];armed=false;
     } catch(...) {}
   }
 };

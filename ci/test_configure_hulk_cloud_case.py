@@ -69,7 +69,8 @@ class CloudCaseTest(unittest.TestCase):
             for name,seed in (("intro-1-0-0",0),("menu-2-0-0",10),
                               ("menu-3-4-1",15),("menu-4-4-1",15),
                               ("play-5-5-2",20),("play-6-5-2",80),
-                              ("resume-7-2-4",10),("eor-source-9",20)):
+                              ("resume-7-2-4",10),("move-8-5-2",20),
+                              ("move-9-5-2",100),("eor-source-9",20)):
                 (root/("eor-source-"+name+".bmp")).write_bytes(bmp(seed))
             evidence=phase_evidence(root,w,h)
             self.assertEqual(evidence["intro"]["perspective"],0)
@@ -78,6 +79,8 @@ class CloudCaseTest(unittest.TestCase):
             self.assertEqual(evidence["menu"]["distinct_3d"],1)
             self.assertEqual(evidence["play"]["distinct_archive_3d"],2)
             self.assertEqual(evidence["resume"]["visible"],0)
+            self.assertEqual(evidence["move"]["distinct_archive_3d"],2)
+            self.assertEqual(evidence["move"]["new_archive_grids"],1)
 
 if __name__ == "__main__":
     unittest.main()

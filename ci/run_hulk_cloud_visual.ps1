@@ -345,6 +345,7 @@ public static class HulkCloudWindow {
     $phaseFile=Join-Path $caseReport 'qa-phase.txt'
     Set-Content -LiteralPath $phaseFile -Value 'intro' -Encoding ascii
     $phaseTick=0
+    $pauseBaseline=0
     $game=$null
     $logsIsolated=$false
     try {
@@ -399,7 +400,8 @@ public static class HulkCloudWindow {
             $caseResult.menu_observed=$true
             $nextPhase='menu'
           }elseif($i -ge 3 -and $i%3 -eq 0 -and $caseResult.start_attempts -lt 6){
-            if(Send-CloudKey $game 13){$caseResult.start_attempts++;$caseResult.input_events+=("intro_enter:"+$i)}
+            $key=if($caseResult.start_attempts%2 -eq 0){13}else{32}
+            if(Send-CloudKey $game $key){$caseResult.start_attempts++;$caseResult.input_events+=("intro_key_"+$key+":"+$i)}
           }
         }elseif($caseResult.phase -eq 'menu'){
           # Capture menu before accepting SinglePlayer; retain the existing
@@ -421,21 +423,25 @@ public static class HulkCloudWindow {
           if($elapsed -in @(2,4)){
             if(Send-CloudKey $game 32){$caseResult.input_events+=("game_accept:"+$i)}
           }
-          if($elapsed -ge 8){
+          if($elapsed -ge 5){
             $ev=Get-CloudPhaseEvidence $caseReport $case.width $case.height
-            if($ev.play.archive_3d -ge 1 -and -not $caseResult.movement_sent){
-              if(Send-CloudKey $game 87 1200){$caseResult.movement_sent=$true;$caseResult.input_events+=("move_w:"+$i)}
+            if($ev.play.archive_3d -ge 1 -or $elapsed -ge 18){
+              if(Send-CloudKey $game 87 1200){
+                $caseResult.movement_sent=$true;$caseResult.input_events+=("move_w:"+$i)
+                $nextPhase='move'
+              }
             }
-            if($caseResult.movement_sent -and $ev.play.distinct_archive_3d -ge 2){
+          }
+        }elseif($caseResult.phase -eq 'move'){
+          if($elapsed -ge 4){
+            $ev=Get-CloudPhaseEvidence $caseReport $case.width $case.height
+            if($ev.move.new_archive_grids -ge 1 -or $elapsed -ge 18){
+              $pauseBaseline=$pauseMarks.Count
               if(Send-CloudKey $game 13){$caseResult.input_events+=("pause_enter:"+$i);$nextPhase='pause'}
-            }elseif($elapsed -ge 24){
-              # Still attempt the authentic pause route for diagnostics;
-              # failure to reach it cannot become a gameplay pass.
-              if(Send-CloudKey $game 13){$caseResult.input_events+=("pause_attempt:"+$i);$nextPhase='pause'}
             }
           }
         }elseif($caseResult.phase -eq 'pause'){
-          if($pauseMarks.Count -gt 0){$caseResult.pause_observed=$true}
+          if($pauseMarks.Count -gt $pauseBaseline){$caseResult.pause_observed=$true}
           if($elapsed -eq 2 -and -not $caseResult.pause_observed){
             if(Send-CloudKey $game 27){$caseResult.input_events+=("pause_settings:"+$i)}
           }
@@ -458,7 +464,7 @@ public static class HulkCloudWindow {
         }
       } catch {$caseResult['input_probe_error']=$_.Exception.Message}
     }
-    if (-not $captureThisCase) { continue }
+    if (-not $captureThisCase -or $i%4 -ne 0) { continue }
     try {
     $hwnd=$game.MainWindowHandle
     if ($hwnd -eq [IntPtr]::Zero -or [HulkCloudWindow]::GetForegroundWindow() -ne $hwnd) { continue }
@@ -521,9 +527,10 @@ public static class HulkCloudWindow {
         $caseResult['menu_3d_candidate']=($caseResult.menu_observed -and $ev.menu.perspective -ge 2 -and $ev.menu.distinct_3d -ge 2)
         $caseResult['gameplay_3d_candidate']=($caseResult.menu_3d_candidate -and
           $caseResult.movement_sent -and $caseResult.pause_observed -and
-          $caseResult.resume_movement_sent -and $ev.play.distinct_archive_3d -ge 2 -and
-          $ev.pause.visible -ge 1 -and $ev.resume.distinct_archive_3d -ge 2)
-        Write-Host ("[HULK/CLOUD-STAGES] {0}: menu_3d={1}; play_3d={2}; pause_owner={3}; resume_3d={4}; gameplay_candidate={5}" -f $case.id,$ev.menu.perspective,$ev.play.archive_3d,$caseResult.pause_observed,$ev.resume.archive_3d,$caseResult.gameplay_3d_candidate)
+          $caseResult.resume_movement_sent -and $ev.play.archive_3d -ge 1 -and
+          $ev.move.new_archive_grids -ge 1 -and $ev.pause.visible -ge 1 -and
+          $ev.resume.distinct_archive_3d -ge 2 -and $ev.resume.new_archive_grids -ge 1)
+        Write-Host ("[HULK/CLOUD-STAGES] {0}: menu_3d={1}; play_3d={2}; post_move_3d={3}; pause_owner={4}; resume_3d={5}; gameplay_candidate={6}" -f $case.id,$ev.menu.perspective,$ev.play.archive_3d,$ev.move.archive_3d,$caseResult.pause_observed,$ev.resume.archive_3d,$caseResult.gameplay_3d_candidate)
       }
       $status.frames+=$caseResult.desktop_frames
       $caseResult['source_sha']=$env:GITHUB_SHA

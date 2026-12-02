@@ -58,8 +58,8 @@ def count_matching_frames(directory: Path, width: int, height: int, visible_only
     return sum(1 for _ in matching_frames(directory, width, height, visible_only))
 
 
-PHASES = ("intro", "menu", "play", "pause", "resume")
-FRAME_NAME = re.compile(r"eor-source-(intro|menu|play|pause|resume)-(\d+)-(\d+)-(\d+)\.bmp\Z")
+PHASES = ("intro", "menu", "play", "move", "pause", "resume")
+FRAME_NAME = re.compile(r"eor-source-(intro|menu|play|move|pause|resume)-(\d+)-(\d+)-(\d+)\.bmp\Z")
 
 
 def phase_evidence(directory: Path, width: int, height: int) -> dict:
@@ -76,7 +76,7 @@ def phase_evidence(directory: Path, width: int, height: int) -> dict:
     seen = set()
     grids = {phase: set() for phase in PHASES}
     archive_grids = {phase: set() for phase in PHASES}
-    for path in matching_frames(directory, width, height, True):
+    for path in sorted(matching_frames(directory, width, height, True)):
         match = FRAME_NAME.fullmatch(path.name)
         if not match:
             continue
@@ -99,6 +99,11 @@ def phase_evidence(directory: Path, width: int, height: int) -> dict:
         if models:
             record["archive_3d"] += 1
             archive_grids[phase].add(signature)
+    # Require independently captured post-movement pixels that differ
+    # from the pre-movement evidence; animated scenes may still qualify,
+    # so this is explicitly not proof of actual player displacement.
+    result["move"]["new_archive_grids"] = len(archive_grids["move"] - archive_grids["play"])
+    result["resume"]["new_archive_grids"] = len(archive_grids["resume"] - archive_grids["pause"])
     for phase in PHASES:
         result[phase]["distinct_3d"] = len(grids[phase])
         result[phase]["distinct_archive_3d"] = len(archive_grids[phase])
