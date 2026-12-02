@@ -101,7 +101,9 @@ int main() {
     FrameGeometry frame{};
     frame.world={2560,1600};frame.backbuffer=frame.world;
     frame.original_guest={1280,720};
-    const uint64_t exact=uint64_t(2560)*1600*(4*8+4*4+8)+uint64_t(19)*320*180*4;
+    // Conservatively account for the fallback D32FloatS8 physical format
+    // (8 bytes/sample), not only the original 4-byte D24S8.
+    const uint64_t exact=uint64_t(2560)*1600*(4*8+4*8+8)+uint64_t(19)*320*180*4;
     assert(OriginalTargetGraphFitsBudget(graph,frame,exact));
     assert(!OriginalTargetGraphFitsBudget(graph,frame,exact-1));
     graph.partial_msaa_sources.insert(1);
