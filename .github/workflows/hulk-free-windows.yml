@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['ci/.eor-prompt-focused-once']
   workflow_dispatch:
     inputs:
       target:
@@ -29,32 +26,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-pc-prompt-focused' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
-  pc_prompt_focused:
-    if: github.event_name == 'push' && github.repository == 'AD010/Hulk-NativePC-Source'
-    runs-on: windows-2022
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
-      - name: Compile and execute actual original EoR PC prompt regressions
-        shell: pwsh
-        run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'hulk-native-ui-prompts-test.exe'
-          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$exe" ci/eor_native_ui_prompts_test.cpp
-          if ($LASTEXITCODE -ne 0) { throw 'PC prompt compile failed' }
-          & $exe
-          if ($LASTEXITCODE -ne 0) { throw 'PC prompt regression failed' }
   build:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1164,7 +1141,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
