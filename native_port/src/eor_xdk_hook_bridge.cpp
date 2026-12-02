@@ -4137,9 +4137,24 @@ struct PreparedEorMixedFrame {
 // full original clears and one final full-surface Resolve -> Present.
 // Tiled, chained postprocess, MRT, partial resolve and unknown target formats
 // are NOT equivalent to this path and must keep the compatibility presenter.
+struct AutomaticDrawProjection {
+  aot::Digest vertex{};
+  bool pixel_ui=false,clip_preserved=false;
+  std::optional<aot::LivePerspectiveProjection> perspective;
+};
 struct AutomaticSceneContract {
   native::FrameGeometry output;
   gpu::VerifiedSceneFormat format;
+  // Per-Draw evidence belongs to this immutable original frame only.
+  // It is never carried forward with reusable physical RT storage.
+  uint64_t projection_sequence=0;
+  std::vector<std::optional<AutomaticDrawProjection>> projection_proofs;
+  const AutomaticDrawProjection* ProjectionAt(uint64_t sequence,size_t ordinal,
+      const aot::Digest& vertex) const noexcept {
+    if(!sequence || sequence!=projection_sequence || ordinal>=projection_proofs.size())return nullptr;
+    const auto& proof=projection_proofs[ordinal];
+    return proof && proof->vertex==vertex ? &*proof : nullptr;
+  }
 };
 // Prove an authentic fullscreen draw can define every color pixel without
 // a preceding ClearF. No synthetic geometry, shader or texture is supplied.
@@ -4284,6 +4299,10 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   std::map<aot::Digest,bool> clip_programs;
   if(aspect_change && (!pack.shaders || !pack.reflection || !pack.effects || !pack.virtual_ids))
     return reject("projection: shader metadata unavailable");
+  if(aspect_change) {
+    result.projection_sequence=frame.sequence;
+    result.projection_proofs.resize(frame.calls.size());
+  }
   // All known source images have a single output. A distinct source RT is
   // never aliased to the main scene just because it is the same extent.
   // Non-screen-sized targets retain their exact original extent and
@@ -4338,17 +4357,23 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
         if(inserted)clip->second=shader->scalar_preserves_clip_xyw ?
             *shader->scalar_preserves_clip_xyw :
             aot::ScalarPreservesClipXYW(shader->spirv);
-        const bool clip_xyw_preserved=clip->second || HasVerifiedUnitWClip(draw,*shader) ||
-            HasVerifiedPixelSpaceUi(draw,*shader,reflection,{source.width,source.height});
+        auto& proof=result.projection_proofs[ordinal].emplace();
+        proof.vertex=*vs;
+        // Material preparation also needs to distinguish pixel-space UI
+        // from a normalized full-screen pass, even for clip-preserving VS.
+        // Decode and classify the immutable source once, not again per PSO.
+        proof.pixel_ui=HasVerifiedPixelSpaceUi(draw,*shader,reflection,{source.width,source.height});
+        proof.clip_preserved=clip->second || proof.pixel_ui || HasVerifiedUnitWClip(draw,*shader);
         // A real Font_Main or already clip-space shader does not consume
         // camera matrices for 16:10 projection. Perspective world Draws do:
         // never dereference missing full registers or invent a FOV.
-        if(!clip_xyw_preserved) {
+        if(!proof.clip_preserved) {
           if(!reflection)return reject("projection: perspective shader reflection unavailable");
           if(!draw.observed_shader_constants)
             return reject("projection: original vertex constants missing");
-          if(!aot::IdentifyLiveScalarProjection(*shader,*reflection,
-                 *draw.observed_shader_constants,source_aspect))
+          proof.perspective=aot::IdentifyLiveScalarProjection(*shader,*reflection,
+                 *draw.observed_shader_constants,source_aspect);
+          if(!proof.perspective)
             return reject("projection: neither original clip-space nor perspective matrix proven");
         }
       }
@@ -4953,17 +4978,21 @@ struct AutomaticEorOwner {
             pipeline.original_view_space_verified=true;
             return;
           }
-          const auto* vertex=pack.shaders->Find(digest,aot::Stage::Vertex);
-          const auto* reflected=pack.reflection->Find(digest,aot::Stage::Vertex);
-          // Match the target admission gate: when actual clip XYW is
-          // preserved, a reflected matrix used for other shader outputs
-          // must not turn a screen draw into a perspective draw.
-          const bool pixel_ui=vertex && HasVerifiedPixelSpaceUi(call,*vertex,reflected,source);
-          const bool clip_preserved=vertex &&
+          // The target admission gate already classified this exact
+          // immutable Draw at non-original aspect. Reuse only a matching
+          // frame/ordinal/VS proof; source-aspect frames retain the existing
+          // live classification for PC prompts and world anisotropy.
+          const auto* proof=contract.ProjectionAt(frame.sequence,ordinal,digest);
+          const auto* vertex=proof ? nullptr : pack.shaders->Find(digest,aot::Stage::Vertex);
+          const auto* reflected=proof ? nullptr : pack.reflection->Find(digest,aot::Stage::Vertex);
+          const bool pixel_ui=proof ? proof->pixel_ui :
+              vertex && HasVerifiedPixelSpaceUi(call,*vertex,reflected,source);
+          const bool clip_preserved=proof ? proof->clip_preserved : vertex &&
               ((vertex->scalar_preserves_clip_xyw ? *vertex->scalar_preserves_clip_xyw :
                 aot::ScalarPreservesClipXYW(vertex->spirv)) ||
-               HasVerifiedUnitWClip(call,*vertex) || pixel_ui);
-          const auto projection=!clip_preserved && vertex && reflected && call.observed_shader_constants ?
+               pixel_ui || HasVerifiedUnitWClip(call,*vertex));
+          const auto projection=proof ? proof->perspective :
+              !clip_preserved && vertex && reflected && call.observed_shader_constants ?
               aot::IdentifyLiveScalarProjection(*vertex,*reflected,*call.observed_shader_constants,source_aspect) :
               std::nullopt;
           if(!projection) {
