@@ -32,6 +32,9 @@ int main(){
     Check(gather[i*16+j]==bytes[16+std::array<uint32_t,3>{0,7,19}[i]*16+j]);
   auto contiguous=GatherRuntimeVertexBytes(bytes,16,320,16,std::array<uint32_t,3>{3,4,5});
   Check(std::equal(contiguous.begin(),contiguous.end(),bytes.begin()+64));
+  const auto view=ContiguousRuntimeVertexBytes(bytes,16,320,16,std::array<uint32_t,3>{3,4,5});
+  Check(view && view->data()==bytes.data()+64 && view->size()==48);
+  Check(!ContiguousRuntimeVertexBytes(bytes,16,320,16,std::array<uint32_t,3>{0,7,19}));
   bool rejected=false;
   try{(void)GatherRuntimeVertexBytes(bytes,16,320,16,std::array<uint32_t,1>{20});}
   catch(const std::invalid_argument&){rejected=true;}

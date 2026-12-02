@@ -662,7 +662,12 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
                                          sequence[i],sequence[i+2],sequence[i+3]});
   }
   if(out.indices.size()!=*index_count)throw std::logic_error("Transient index count mismatch");
-  std::map<uint32_t,std::vector<std::byte>> streams;
+  struct DecodingStream {
+    std::shared_ptr<const xdk::OriginalGuestBufferBytes> source;
+    std::vector<std::byte> gathered;
+    std::span<const std::byte> view;
+  };
+  std::map<uint32_t,DecodingStream> streams;
   for(const auto& input:shader.inputs) {
     const xdk::UsaVertexElement* element=nullptr;
     for(const auto& e:declaration->elements) {
@@ -694,14 +699,23 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
     if(!stride || stride>192u || stride%4u || (uint64_t(owners.back())+1u)*stride>length)
       throw std::invalid_argument("Transient vertex window outside source allocation");
     auto [it,inserted]=streams.try_emplace(slot);
-    if(inserted)it->second=GatherRuntimeVertexBytes(bytes->bytes,offset,length,stride,owners);
+    if(inserted) {
+      auto& stream=it->second;
+      stream.source=bytes;
+      if(const auto dense=ContiguousRuntimeVertexBytes(bytes->bytes,offset,length,stride,owners))
+        stream.view=*dense;
+      else {
+        stream.gathered=GatherRuntimeVertexBytes(bytes->bytes,offset,length,stride,owners);
+        stream.view=stream.gathered;
+      }
+    }
     const auto format=RuntimeAttribute(*element);
     if(!format || (input.uint_bits && input.location!=1u &&
         input.location!=2u && input.location!=9u) ||
        (input.location==9u && (!input.uint_bits ||
           format->encoding!=model::AttributeEncoding::UInt8)))
       throw std::invalid_argument("Unsupported transient scalar vertex format");
-    auto values=model::DecodeVerifiedAttributeBytes(it->second,stride,out.vertex_count,*format);
+    auto values=model::DecodeVerifiedAttributeBytes(it->second.view,stride,out.vertex_count,*format);
     if(format->components<4u)for(auto& v:values)v[3]=1.f;
     out.attributes.emplace_back();out.integer_attributes.emplace_back();
     if(input.location==9u) {
