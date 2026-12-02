@@ -33,14 +33,22 @@ class TestEorObserverOnly(unittest.TestCase):
         self.assertIn('::hulk::eor::xdk::EndPpcHook(type); return;',hooks)
         self.assertIn('__imp__sub_##addr(ctx,base);',hooks)
     def test_independent_release_preserves_real_xdk_call_through(self):
-        renderer=(ROOT/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        direct=(ROOT/"native_port/src/eor_win32_startup.cpp").read_text()
+        legacy=(ROOT/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        cmake=(ROOT/"native_port/CMakeLists.txt").read_text()
         hooks=(ROOT/"native_port/tools/gen_native_x_hooks.py").read_text()
         app=(ROOT/"native_port/src/incredible_hulk_app.h").read_text()
-        # The namespace may contain shared Win32 declarations before the
-        # independent branch. Anchor the actual conditional, not adjacency.
-        namespace=renderer.split("namespace hulk {",1)[1]
-        self.assertIn("#if defined(HULK_EOR_ONLY)",namespace)
-        direct=namespace.split("#if defined(HULK_EOR_ONLY)",1)[1].split("#else",1)[0]
+        # The independent startup now has its own translation unit. Require
+        # both the build routing and compile-time exclusion of legacy code,
+        # instead of searching a retired conditional inside the legacy TU.
+        self.assertIn("#if !defined(_WIN32) || !defined(HULK_EOR_ONLY)",direct)
+        self.assertIn("bool EorInitialize(",direct)
+        self.assertIn("hulk::EorInitialize(",app)
+        self.assertIn("#error Legacy compatibility startup",legacy)
+        self.assertNotIn("bool EorInitialize(",legacy)
+        self.assertIn("target_sources(incredible_hulk PRIVATE src/eor_win32_startup.cpp)",cmake)
+        self.assertIn("target_sources(incredible_hulk PRIVATE src/native_x_hulk_profile.cpp src/native_x_renderer_hulk.cpp)",cmake)
+        self.assertIn("graphics->provider()",direct)
         self.assertIn("graphics->has_presentation() || graphics->presenter()",direct)
         self.assertIn("graphics->SetHostRendering(false)",direct)
         self.assertIn("StartExclusiveEorFrames(",direct)
