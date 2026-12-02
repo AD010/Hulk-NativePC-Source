@@ -4298,7 +4298,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
                 (state.original_color_extent->width==source.width && state.original_color_extent->height==source.height)) {
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
         const auto* reflection=pack.reflection->Find(*vs,aot::Stage::Vertex);
-        if(!shader || !reflection)return reject("projection: vertex shader reflection unavailable");
+        if(!shader)return reject("projection: original vertex shader unavailable");
         const auto [clip,inserted]=clip_programs.try_emplace(*vs,false);
         if(inserted)clip->second=shader->scalar_preserves_clip_xyw ?
             *shader->scalar_preserves_clip_xyw :
@@ -4308,6 +4308,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
         // camera matrices for 16:10 projection. Perspective world Draws do:
         // never dereference missing full registers or invent a FOV.
         if(!clip_xyw_preserved) {
+          if(!reflection)return reject("projection: perspective shader reflection unavailable");
           if(!draw.observed_shader_constants)
             return reject("projection: original vertex constants missing");
           if(!aot::IdentifyLiveScalarProjection(*shader,*reflection,

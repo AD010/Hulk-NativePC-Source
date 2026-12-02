@@ -246,6 +246,32 @@ int main() {
     for(size_t i=5;i<zero.size();i+=zero[i]>>16)
       if((zero[i]&65535u)==43u)zero[i+3]=0u;
     assert(!ScalarPreservesClipXYW(zero,false,true));
+    // Exact frontend float2/float3 input with explicit homogeneous W.
+    for(uint32_t width:{2u,3u}) {
+      auto compact=unit_w;
+      for(size_t i=5;i<compact.size();i+=compact[i]>>16) {
+        if((compact[i]&65535u)==32u && compact[i+1]==4u)compact[i+3]=13u;
+        if((compact[i]&65535u)==61u && compact[i+2]==11u)compact[i+1]=13u;
+      }
+      compact.insert(compact.begin()+5+6+4+4+3+4,{(4u<<16)|23u,13u,2u,width});
+      compact.erase(compact.end()-9,compact.end()-3);
+      if(width==2u)
+        compact.insert(compact.end()-3,{(6u<<16)|80u,3u,12u,11u,10u,10u});
+      else
+        compact.insert(compact.end()-3,{(5u<<16)|80u,3u,12u,11u,10u});
+      assert(!ScalarPreservesClipXYW(compact));
+      assert(ScalarPreservesClipXYW(compact,false,true));
+      auto wrong=compact;
+      wrong[wrong.size()-4]=11u; // invalid vector length, not homogeneous W
+      assert(!ScalarPreservesClipXYW(wrong,false,true));
+    }
+    // Subtracting zero and dividing by one preserve exact clip coordinates.
+    auto arithmetic=unit_w;
+    arithmetic.insert(arithmetic.end()-3,{(3u<<16)|46u,3u,14u});
+    arithmetic.insert(arithmetic.end()-3,{(7u<<16)|44u,3u,15u,10u,10u,10u,10u,
+        (5u<<16)|131u,3u,16u,12u,14u,(5u<<16)|136u,3u,17u,16u,15u});
+    arithmetic.back()=17u;
+    assert(ScalarPreservesClipXYW(arithmetic,false,true));
   }
   const auto p=std::filesystem::temp_directory_path()/"hulk_eor_shaderbank_synthetic.bin";
   auto data=Bank(2,2);Write(p,data);
