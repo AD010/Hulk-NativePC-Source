@@ -212,6 +212,10 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
   state_->device->CreateShader(desc,&shader);
   if(!shader)
     throw std::runtime_error("Vulkan rejected original EoR shader SPIR-V");
+  // A non-null object is not a readiness guarantee. Wait only on cache
+  // misses, before reflection or publishing the module to the Draw path.
+  if(shader->GetStatus(true)!=Diligent::SHADER_STATUS_READY)
+    throw std::runtime_error("Original EoR shader did not compile successfully");
   const auto abi=ReflectFloatAbi(*shader.RawPtr(),stage);
   auto& buffer=stage==aot::Stage::Vertex ? state_->vertex_floats : state_->pixel_floats;
   if(abi==FloatRegisterAbi::Direct256 && !buffer) {
@@ -278,7 +282,10 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
   ci.pPSOCache=state_->driver_cache.RawPtr();
   RefCntAutoPtr<IPipelineState> pipeline;
   state_->device->CreateGraphicsPipelineState(ci,&pipeline);
-  if(!pipeline)return;
+  // Only publish a fully compiled PSO. A failed asynchronous creation
+  // must not poison either cache or reach original Draw/SRB creation.
+  // Cache hits still return without status polling or additional waits.
+  if(!pipeline || pipeline->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return;
   if(state_->driver_cache)state_->driver_cache_dirty=true;
   // Bounded generation cache plus one hot overflow entry. Returned PSOs
   // keep their own reference; replacing the cache's reference does not
