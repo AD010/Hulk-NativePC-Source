@@ -392,17 +392,24 @@ struct DiligentEorDirectBackend::State {
          original.Width<16 || original.Height<16 || original.Width>256 ||
          original.Height>256)
         return nullptr;
-      // The original BC1/BC3 button textures are sampled as normalized
-      // RGBA, just like the uncompressed keycap. Upload replacement art
-      // as RGBA8 rather than treating raw RGBA bytes as compressed blocks.
+      // Preserve the original sampled color encoding, including BC2 and
+      // sRGB variants already accepted by the native texture loader.
       auto prompt_format=original.Format;
       switch(original.Format) {
         case TEX_FORMAT_RGBA8_UNORM:
-        case TEX_FORMAT_BGRA8_UNORM:break;
+        case TEX_FORMAT_BGRA8_UNORM:
+        case TEX_FORMAT_RGBA8_UNORM_SRGB:
+        case TEX_FORMAT_BGRA8_UNORM_SRGB:break;
         case TEX_FORMAT_BC1_UNORM:
+        case TEX_FORMAT_BC2_UNORM:
         case TEX_FORMAT_BC3_UNORM:prompt_format=TEX_FORMAT_RGBA8_UNORM;break;
+        case TEX_FORMAT_BC1_UNORM_SRGB:
+        case TEX_FORMAT_BC2_UNORM_SRGB:
+        case TEX_FORMAT_BC3_UNORM_SRGB:prompt_format=TEX_FORMAT_RGBA8_UNORM_SRGB;break;
         default:return nullptr;
       }
+      const bool srgb=prompt_format==TEX_FORMAT_RGBA8_UNORM_SRGB ||
+          prompt_format==TEX_FORMAT_BGRA8_UNORM_SRGB;
       const PromptKey key{source.original_texture_hash,std::move(prompt_identity),
           original.Width,original.Height,original.MipLevels,window->base,original.Format};
       if(const auto it=pc_prompt_images.find(key);it!=pc_prompt_images.end())
@@ -412,14 +419,14 @@ struct DiligentEorDirectBackend::State {
       if(pc_prompt_images.size()>=128u)pc_prompt_images.clear();
       std::vector<uint8_t> pixels;
       if(directional)
-        pixels=ui::RasterPcDirectionalKeycaps(directions,original.Width,original.Height);
+        pixels=ui::RasterPcDirectionalKeycaps(directions,original.Width,original.Height,srgb);
       const auto asset=directional?std::string_view{}:ui::KnownPcPromptAsset(token);
       if(!asset.empty()) {
         // Prefer the private offline-decoded PC bank beside the EXE.
         const auto& bank=ui::InstalledPcPromptBank();
         if(const auto it=bank.find(ResourceHash(asset));it!=bank.end())
           pixels=ui::FitPcPromptImage(it->second.rgba,it->second.width,it->second.height,
-                                      original.Width,original.Height);
+                                      original.Width,original.Height,srgb);
         if(pixels.empty())try {
           const char* root=std::getenv("HULK_PC2008_UI_DIR");
           const auto folder=root&&*root?std::filesystem::path(root):std::filesystem::current_path();
@@ -427,18 +434,18 @@ struct DiligentEorDirectBackend::State {
           if(!std::filesystem::is_regular_file(archive))archive=folder/"TEXTURES.ARC";
           const auto image=ui::LoadPcMenuArt(folder/"indexPC.ind",archive,asset);
           pixels=ui::FitPcPromptImage(image.rgba,image.width,image.height,
-                                      original.Width,original.Height);
+                                      original.Width,original.Height,srgb);
         } catch (...) {}
       }
       if(pixels.empty())pixels=ui::RasterPcKeycap(token,original.Width,original.Height);
       if(pixels.empty())return nullptr;
       auto mips=ui::BuildPcPromptMips(std::move(pixels),original.Width,
-                                        original.Height,original.MipLevels);
+                                        original.Height,original.MipLevels,srgb);
       if(mips.size()!=original.MipLevels)return nullptr;
       std::vector<TextureSubResData> data(window->count);
       for(size_t level=0;level<data.size();++level) {
         auto& mip=mips[window->base+level];
-        if(prompt_format==TEX_FORMAT_BGRA8_UNORM)
+        if(prompt_format==TEX_FORMAT_BGRA8_UNORM || prompt_format==TEX_FORMAT_BGRA8_UNORM_SRGB)
           for(size_t i=0;i<mip.rgba.size();i+=4)std::swap(mip.rgba[i],mip.rgba[i+2]);
         data[level].pData=mip.rgba.data();data[level].Stride=mip.width*4u;
       }

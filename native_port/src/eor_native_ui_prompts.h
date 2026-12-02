@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 #include <bit>
+#include <cmath>
 #include <utility>
 
 namespace hulk::eor::ui {
@@ -192,10 +193,32 @@ inline std::vector<uint8_t> RasterPcKeycap(std::string_view token,
   }
   return pixels;
 }
+// sRGB sampling converts RGB to linear light, never alpha.
+inline uint32_t PromptFilterChannel(uint8_t value,bool srgb) noexcept {
+  if(!srgb)return value;
+  static const auto table=[] {
+    std::array<uint32_t,256> values{};
+    for(size_t i=0;i<values.size();++i) {
+      const double v=double(i)/255.0;
+      const double linear=v<=0.04045?v/12.92:std::pow((v+0.055)/1.055,2.4);
+      values[i]=static_cast<uint32_t>(std::lround(linear*65535.0));
+    }
+    return values;
+  }();
+  return table[value];
+}
+inline uint8_t PromptEncodeChannel(uint64_t sum,uint64_t alpha,bool srgb) noexcept {
+  if(!alpha)return 0;
+  if(!srgb)return static_cast<uint8_t>((sum+alpha/2u)/alpha);
+  const double linear=double(sum)/(double(alpha)*65535.0);
+  const double encoded=linear<=0.0031308?12.92*linear:
+      1.055*std::pow(linear,1.0/2.4)-0.055;
+  return static_cast<uint8_t>(std::lround(std::clamp(encoded,0.0,1.0)*255.0));
+}
 // Use the retail PC image, aspect-preserving, in the exact original
 // live Xbox glyph extent. No non-uniform stretching of keyboard artwork.
 inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
-    uint32_t sw,uint32_t sh,uint32_t w,uint32_t h) {
+    uint32_t sw,uint32_t sh,uint32_t w,uint32_t h,bool srgb=false) {
   if(!sw || !sh || sw>4096 || sh>4096 || !w || !h || w>256 || h>256 ||
      src.size()!=size_t(sw)*sh*4u)return {};
   auto tw=w,th=h;
@@ -233,10 +256,10 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
       const auto from=(size_t(sy)*sw+size_t(sx))*4u;
       const uint64_t a=src[from+3u]*weight;
       coverage+=weight;alpha+=a;
-      for(size_t c=0;c<3;++c)rgb[c]+=uint64_t(src[from+c])*a;
+      for(size_t c=0;c<3;++c)rgb[c]+=uint64_t(PromptFilterChannel(src[from+c],srgb))*a;
     }
     if(alpha)for(size_t c=0;c<3;++c)
-      result[to+c]=static_cast<uint8_t>((rgb[c]+alpha/2u)/alpha);
+      result[to+c]=PromptEncodeChannel(rgb[c],alpha,srgb);
     result[to+3u]=static_cast<uint8_t>((alpha+coverage/2u)/coverage);
   }
   return result;
@@ -245,7 +268,7 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
 // Render at a legible intermediate size when the original glyph is small;
 // area filtering preserves strokes without changing the source mip lattice.
 inline std::vector<uint8_t> RasterPcDirectionalKeycaps(
-    const std::array<std::string_view,4>& tokens,uint32_t w,uint32_t h) {
+    const std::array<std::string_view,4>& tokens,uint32_t w,uint32_t h,bool srgb=false) {
   if(w<16u || h<16u || w>256u || h>256u ||
      DirectionalPromptCacheKey(tokens).empty())return {};
   const uint32_t tw=w/3u,th=h/2u;
@@ -255,7 +278,7 @@ inline std::vector<uint8_t> RasterPcDirectionalKeycaps(
     const uint32_t rw=std::max(tw,32u),rh=std::max(th,16u);
     auto tile=RasterPcKeycap(tokens[i],rw,rh);
     if(tile.empty())return {};
-    tile=FitPcPromptImage(tile,rw,rh,tw,th);
+    tile=FitPcPromptImage(tile,rw,rh,tw,th,srgb);
     if(tile.size()!=size_t(tw)*th*4u)return {};
     const uint32_t x=x0+(i==0u?tw:(i-1u)*tw),y=y0+(i==0u?0u:th);
     for(uint32_t row=0;row<th;++row)
@@ -268,7 +291,7 @@ inline std::vector<uint8_t> RasterPcDirectionalKeycaps(
 // alpha while filtering (transparent padding must not darken edge pixels).
 struct PcPromptMip {uint32_t width,height;std::vector<uint8_t> rgba;};
 inline std::vector<PcPromptMip> BuildPcPromptMips(std::vector<uint8_t> rgba,
-    uint32_t width,uint32_t height,uint32_t levels) {
+    uint32_t width,uint32_t height,uint32_t levels,bool srgb=false) {
   if(!width || !height || width>256u || height>256u || !levels ||
      levels>static_cast<uint32_t>(std::bit_width(std::max(width,height))) ||
      rgba.size()!=size_t(width)*height*4u)return {};
@@ -279,17 +302,23 @@ inline std::vector<PcPromptMip> BuildPcPromptMips(std::vector<uint8_t> rgba,
     const uint32_t w=std::max(1u,src.width/2u),h=std::max(1u,src.height/2u);
     PcPromptMip dst{w,h,std::vector<uint8_t>(size_t(w)*h*4u)};
     for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
-      const uint32_t x0=x*src.width/w,x1=(x+1u)*src.width/w;
-      const uint32_t y0=y*src.height/h,y1=(y+1u)*src.height/h;
-      uint32_t alpha=0,n=0;std::array<uint32_t,3> sum{};
-      for(uint32_t sy=y0;sy<y1;++sy)for(uint32_t sx=x0;sx<x1;++sx) {
-        const auto i=(size_t(sy)*src.width+sx)*4u;
-        const uint32_t a=src.rgba[i+3u];alpha+=a;++n;
-        for(size_t c=0;c<3u;++c)sum[c]+=uint32_t(src.rgba[i+c])*a;
-      }
+      // Integrate fractional edge coverage for odd mip extents.
+      const uint32_t x0=x*src.width,x1=(x+1u)*src.width;
+      const uint32_t y0=y*src.height,y1=(y+1u)*src.height;
+      uint64_t alpha=0,n=0;std::array<uint64_t,3> sum{};
+      for(uint32_t sy=y0/h;sy<(y1+h-1u)/h;++sy)
+        for(uint32_t sx=x0/w;sx<(x1+w-1u)/w;++sx) {
+          const uint32_t wx=std::min(x1,(sx+1u)*w)-std::max(x0,sx*w);
+          const uint32_t wy=std::min(y1,(sy+1u)*h)-std::max(y0,sy*h);
+          const uint64_t weight=uint64_t(wx)*wy;
+          const auto i=(size_t(sy)*src.width+sx)*4u;
+          const uint64_t a=src.rgba[i+3u]*weight;alpha+=a;n+=weight;
+          for(size_t c=0;c<3u;++c)
+            sum[c]+=uint64_t(PromptFilterChannel(src.rgba[i+c],srgb))*a;
+        }
       const auto i=(size_t(y)*w+x)*4u;
       if(alpha)for(size_t c=0;c<3u;++c)
-        dst.rgba[i+c]=static_cast<uint8_t>((sum[c]+alpha/2u)/alpha);
+        dst.rgba[i+c]=PromptEncodeChannel(sum[c],alpha,srgb);
       dst.rgba[i+3u]=static_cast<uint8_t>((alpha+n/2u)/n);
     }
     out.push_back(std::move(dst));

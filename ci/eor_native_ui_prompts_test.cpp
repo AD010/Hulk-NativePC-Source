@@ -76,6 +76,19 @@ int main(){
     }
   }
   Check(RasterPcDirectionalKeycaps(invalid_keys,64,64).empty());
+  const std::vector<uint8_t> black_white{0,0,0,255,255,255,255,255};
+  const auto gamma=BuildPcPromptMips(black_white,2,1,2,true);
+  const auto linear=BuildPcPromptMips(black_white,2,1,2);
+  Check(gamma.size()==2 && gamma[1].rgba==std::vector<uint8_t>({188,188,188,255}));
+  Check(linear.size()==2 && linear[1].rgba==std::vector<uint8_t>({128,128,128,255}));
+  const auto fit_gamma=FitPcPromptImage(black_white,2,1,1,1,true);
+  Check(fit_gamma==gamma[1].rgba);
+  const auto transparent=BuildPcPromptMips({255,0,0,0,0,255,0,255},2,1,2,true);
+  Check(transparent.size()==2 && transparent[1].rgba==std::vector<uint8_t>({0,255,0,128}));
+  std::vector<uint8_t> center(5u*4u,0);
+  center[8]=255;center[11]=255;
+  const auto odd_mips=BuildPcPromptMips(center,5,1,2);
+  Check(odd_mips.size()==2 && odd_mips[1].rgba==std::vector<uint8_t>({255,0,0,51,255,0,0,51}));
   Check(RasterPcDirectionalKeycaps(arrows,8,16).empty());
   Check(!PcPromptInputActive());
   for(unsigned i=0;i<1000;++i) {
