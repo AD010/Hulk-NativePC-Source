@@ -20,7 +20,7 @@ int main(){
   Check(PcPromptBinding(0x6E62BB29u)=="hulk_bind_menu_left");
   Check(PcPromptBinding(0xEBDDBBC2u)=="hulk_bind_menu_right");
   Check(PcPromptBinding(0).empty());
-  Check(PcPromptBinding(0x6592347Eu).empty()); // composite D-pad is not one key
+  Check(PcPromptBinding(kDirectionalPromptHash).empty()); // composite is not a single key
   // Resource ownership, not the viewport's camera classification, proves
   // replacement eligibility for both direct and offscreen original UI.
   hulk::eor::gpu::VerifiedEorSampler sampler{};
@@ -47,6 +47,36 @@ int main(){
   Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
   invalid=sampler;invalid.original_texture_hash=0x12345678u;
   Check(PcPromptBindingForVerifiedTexture(invalid,0x12345678u).empty());
+  auto directional=sampler;
+  directional.original_texture_hash=kDirectionalPromptHash;
+  Check(IsVerifiedPcDirectionalPrompt(directional,kDirectionalPromptHash));
+  Check(!IsVerifiedPcDirectionalPrompt(directional,0x044B1949u));
+  directional.original_shader_fetch_slot_verified=false;
+  Check(!IsVerifiedPcDirectionalPrompt(directional,kDirectionalPromptHash));
+  const std::array<std::string_view,4> arrows{"Up","Left","Down","Right"};
+  const std::array<std::string_view,4> wasd{"W","A","S","D"};
+  const std::array<std::string_view,4> invalid_keys{"Up","Left","","Right"};
+  Check(DirectionalPromptCacheKey(arrows)=="Up|Left|Down|Right");
+  Check(DirectionalPromptCacheKey(wasd)=="W|A|S|D");
+  Check(DirectionalPromptCacheKey(invalid_keys).empty());
+  for(const auto size:std::array<std::array<uint32_t,2>,5>{{{16,16},{32,32},{64,32},{64,64},{128,64}}}) {
+    const auto w=size[0],h=size[1];
+    const auto image=RasterPcDirectionalKeycaps(arrows,w,h);
+    const auto custom=RasterPcDirectionalKeycaps(wasd,w,h);
+    Check(image.size()==size_t(w)*h*4u && custom.size()==image.size());
+    Check(image!=custom && image[3]==0);
+    const auto tw=w/3u,th=h/2u;
+    const auto x0=(w-3u*tw)/2u,y0=(h-2u*th)/2u;
+    for(uint32_t i=0;i<4u;++i) {
+      bool ink=false;
+      const auto x=x0+(i==0u?tw:(i-1u)*tw),y=y0+(i==0u?0u:th);
+      for(uint32_t row=0;row<th;++row)for(uint32_t col=0;col<tw;++col)
+        ink=ink || image[(size_t(y+row)*w+x+col)*4u+3u]!=0;
+      Check(ink);
+    }
+  }
+  Check(RasterPcDirectionalKeycaps(invalid_keys,64,64).empty());
+  Check(RasterPcDirectionalKeycaps(arrows,8,16).empty());
   Check(!PcPromptInputActive());
   for(unsigned i=0;i<1000;++i) {
     PublishPcPromptInput(true);Check(PcPromptInputActive());

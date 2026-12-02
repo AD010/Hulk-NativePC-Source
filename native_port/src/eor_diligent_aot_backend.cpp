@@ -359,12 +359,26 @@ struct DiligentEorDirectBackend::State {
       if(pc_bindings.empty() ||
          source.view_kind!=OriginalTextureViewKind::Native2D ||
          !source.host_texture || !source.original_mip_levels)return nullptr;
-      const auto key_name=ui::PcPromptBindingForVerifiedTexture(sampler,source.original_texture_hash);
-      if(key_name.empty())return nullptr;
-      const auto binding=pc_bindings.find(key_name);
-      if(binding==pc_bindings.end())return nullptr;
-      const auto token=ui::FirstPromptToken(binding->second);
-      if(token.empty())return nullptr;
+      const bool directional=ui::IsVerifiedPcDirectionalPrompt(sampler,source.original_texture_hash);
+      std::array<std::string_view,4> directions{};
+      std::string_view token;
+      std::string prompt_identity;
+      if(directional) {
+        for(size_t i=0;i<directions.size();++i) {
+          const auto binding=pc_bindings.find(ui::kDirectionalPromptBindings[i]);
+          if(binding==pc_bindings.end())return nullptr;
+          directions[i]=ui::FirstPromptToken(binding->second);
+        }
+        prompt_identity=ui::DirectionalPromptCacheKey(directions);
+      } else {
+        const auto key_name=ui::PcPromptBindingForVerifiedTexture(sampler,source.original_texture_hash);
+        if(key_name.empty())return nullptr;
+        const auto binding=pc_bindings.find(key_name);
+        if(binding==pc_bindings.end())return nullptr;
+        token=ui::FirstPromptToken(binding->second);
+        prompt_identity=token;
+      }
+      if(prompt_identity.empty())return nullptr;
       const auto& original=source.host_texture->GetDesc();
       // Build from the authenticated full art, then expose exactly the
       // same mip suffix as the original material. Relative LOD zero must
@@ -389,7 +403,7 @@ struct DiligentEorDirectBackend::State {
         case TEX_FORMAT_BC3_UNORM:prompt_format=TEX_FORMAT_RGBA8_UNORM;break;
         default:return nullptr;
       }
-      const PromptKey key{source.original_texture_hash,std::string(token),
+      const PromptKey key{source.original_texture_hash,std::move(prompt_identity),
           original.Width,original.Height,original.MipLevels,window->base,original.Format};
       if(const auto it=pc_prompt_images.find(key);it!=pc_prompt_images.end())
         return it->second?it->second->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE):nullptr;
@@ -397,7 +411,9 @@ struct DiligentEorDirectBackend::State {
       // independently; dropping a cache entry does not destroy a live image.
       if(pc_prompt_images.size()>=128u)pc_prompt_images.clear();
       std::vector<uint8_t> pixels;
-      const auto asset=ui::KnownPcPromptAsset(token);
+      if(directional)
+        pixels=ui::RasterPcDirectionalKeycaps(directions,original.Width,original.Height);
+      const auto asset=directional?std::string_view{}:ui::KnownPcPromptAsset(token);
       if(!asset.empty()) {
         // Prefer the private offline-decoded PC bank beside the EXE.
         const auto& bank=ui::InstalledPcPromptBank();

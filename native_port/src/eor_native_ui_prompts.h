@@ -47,16 +47,39 @@ inline std::string_view PcPromptBinding(uint32_t source_hash) noexcept {
 // the original material and sampled pixel resource, identifies the prompt.
 // HUD projection classification is NOT a texture identity: original UI
 // can render into an offscreen pass before the full-screen composite.
+inline bool IsVerifiedPcPromptTexture(
+    const gpu::VerifiedEorSampler& sampler,uint32_t uploaded_hash) noexcept {
+  return uploaded_hash && sampler.original_texture_hash==uploaded_hash &&
+     sampler.stage==gpu::OriginalSamplerStage::Pixel &&
+     sampler.original_fetch_register<16u &&
+     !sampler.original_resolved_guest_object &&
+     sampler.original_material_ownership_verified &&
+     sampler.original_shader_fetch_slot_verified &&
+     sampler.original_texture_format_and_mips_verified;
+}
 inline std::string_view PcPromptBindingForVerifiedTexture(
     const gpu::VerifiedEorSampler& sampler,uint32_t uploaded_hash) noexcept {
-  if(!uploaded_hash || sampler.original_texture_hash!=uploaded_hash ||
-     sampler.stage!=gpu::OriginalSamplerStage::Pixel ||
-     sampler.original_fetch_register>=16u ||
-     sampler.original_resolved_guest_object ||
-     !sampler.original_material_ownership_verified ||
-     !sampler.original_shader_fetch_slot_verified ||
-     !sampler.original_texture_format_and_mips_verified)return {};
-  return PcPromptBinding(uploaded_hash);
+  return IsVerifiedPcPromptTexture(sampler,uploaded_hash)?
+      PcPromptBinding(uploaded_hash):std::string_view{};
+}
+// Original ui_xbox360_dpad_da is a FOUR-direction prompt, not one button.
+inline constexpr uint32_t kDirectionalPromptHash=0x6592347Eu;
+inline constexpr std::array<std::string_view,4> kDirectionalPromptBindings{
+    "hulk_bind_menu_up","hulk_bind_menu_left","hulk_bind_menu_down","hulk_bind_menu_right"};
+inline bool IsVerifiedPcDirectionalPrompt(
+    const gpu::VerifiedEorSampler& sampler,uint32_t uploaded_hash) noexcept {
+  return uploaded_hash==kDirectionalPromptHash &&
+      IsVerifiedPcPromptTexture(sampler,uploaded_hash);
+}
+inline std::string DirectionalPromptCacheKey(
+    const std::array<std::string_view,4>& tokens) {
+  std::string result;
+  for(auto token:tokens) {
+    if(!options::IsBindingToken(token))return {};
+    if(!result.empty())result+='|';
+    result+=token;
+  }
+  return result;
 }
 inline std::string_view FirstPromptToken(std::string_view bindings) noexcept {
   std::string_view token;
@@ -215,6 +238,29 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
     if(alpha)for(size_t c=0;c<3;++c)
       result[to+c]=static_cast<uint8_t>((rgb[c]+alpha/2u)/alpha);
     result[to+3u]=static_cast<uint8_t>((alpha+coverage/2u)/coverage);
+  }
+  return result;
+}
+// Four independently configured keycaps: top is Up, bottom is Left/Down/Right.
+// Render at a legible intermediate size when the original glyph is small;
+// area filtering preserves strokes without changing the source mip lattice.
+inline std::vector<uint8_t> RasterPcDirectionalKeycaps(
+    const std::array<std::string_view,4>& tokens,uint32_t w,uint32_t h) {
+  if(w<16u || h<16u || w>256u || h>256u ||
+     DirectionalPromptCacheKey(tokens).empty())return {};
+  const uint32_t tw=w/3u,th=h/2u;
+  const uint32_t x0=(w-3u*tw)/2u,y0=(h-2u*th)/2u;
+  std::vector<uint8_t> result(size_t(w)*h*4u);
+  for(uint32_t i=0;i<4u;++i) {
+    const uint32_t rw=std::max(tw,32u),rh=std::max(th,16u);
+    auto tile=RasterPcKeycap(tokens[i],rw,rh);
+    if(tile.empty())return {};
+    tile=FitPcPromptImage(tile,rw,rh,tw,th);
+    if(tile.size()!=size_t(tw)*th*4u)return {};
+    const uint32_t x=x0+(i==0u?tw:(i-1u)*tw),y=y0+(i==0u?0u:th);
+    for(uint32_t row=0;row<th;++row)
+      std::copy_n(tile.data()+size_t(row)*tw*4u,size_t(tw)*4u,
+                  result.data()+(size_t(y+row)*w+x)*4u);
   }
   return result;
 }
