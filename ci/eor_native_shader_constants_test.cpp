@@ -1,3 +1,4 @@
+#include <limits>
 #include "../native_port/src/eor_native_shader_constants.h"
 #include "../native_port/src/eor_live_projection.h"
 #include <cassert>
@@ -174,6 +175,37 @@ int main() {
   auto ortho=perspective;
   ortho[14]=0;ortho[15]=1;
   assert(!aot::IdentifyLivePerspectiveStorage(ortho,16.0/9.0));
+  // Exact AB492D2F shader admission uses the bank's audited fingerprint.
+  // The real proprietary bytecode is tested separately against the
+  // private bank; these synthetic matrices exercise the live path.
+  {
+    aot::Blob blob;blob.scalar_register_reads.emplace();
+    for(unsigned i=11;i<=14;++i)blob.scalar_register_reads->set(i);
+    xdk::OriginalShaderRegisters cap;cap.complete_float_banks=true;
+    for(unsigned i=11;i<=14;++i)cap.finite_vertex[i/64]|=uint64_t{1}<<(i%64);
+    aot::ReflectedShader ref;ref.view_projection={11u,4u};
+    const std::array<float,16> identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    for(auto matrix:{identity,perspective}) {
+      for(auto& v:matrix)v*=2.f;
+      std::copy(matrix.begin(),matrix.end(),cap.vertex.begin()+44);
+      blob.scalar_verified_emissive_position=false;
+      assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));
+      blob.scalar_verified_emissive_position=true;
+      const auto verified=aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.);
+      assert(verified && verified->proof.original_clip_output_matrix_verified &&
+             verified->proof.convention==hulk::camera::ClipMatrixConvention::ColumnVector);
+      const auto corrected=aot::AdaptLiveDirectScalarProjection(blob,ref,cap,16./9.,
+          2560,1600,11,hulk::camera::ClipMatrixConvention::ColumnVector);
+      for(unsigned i=0;i<16;++i) {
+        const auto expected=(i>=4 && i<8)?matrix[i]*0.9f:matrix[i];
+        assert(std::abs(corrected[44+i]-expected)<1e-5f);
+      }
+    }
+    cap.vertex[44]=std::numeric_limits<float>::quiet_NaN();
+    assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));
+    std::fill_n(cap.vertex.begin()+44,16,0.f);
+    assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));
+  }
   // Two reflected names at one register span are one camera owner.
   // Two genuinely distinct live spans must still fail closed.
   for(unsigned i=0;i<249;++i) {

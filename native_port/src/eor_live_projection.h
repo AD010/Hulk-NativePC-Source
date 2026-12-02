@@ -4,6 +4,7 @@
 // from the matrix-shape test. No guest memory writes, FOV guessing, or stretch.
 #include "native_camera_projection.h"
 #include "eor_spirv_static_registers.h"
+#include "eor_verified_position_matrix.h"
 #include "eor_shader_reflection.h"
 #include "eor_xdk_guest_constants.h"
 #include <vector>
@@ -90,7 +91,19 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
       std::copy(reg->begin(),reg->end(),matrix.begin()+i*4);
     }
     if(!complete)continue;
-    const auto convention=IdentifyLivePerspectiveStorage(matrix,guest_aspect);
+    const bool exact_position=vertex.scalar_verified_emissive_position &&
+        range.index==11u && reflection.view_projection.index==11u;
+    auto convention=IdentifyLivePerspectiveStorage(matrix,guest_aspect);
+    const bool perspective=convention.has_value() &&
+        (!exact_position || *convention==camera::ClipMatrixConvention::ColumnVector);
+    if(exact_position) {
+      // Real AB492D2F pass 1: each c11..c14 float4 is a row of
+      // clip Position, independent of the camera normalization. Apply
+      // the same aspect correction to these rows instead of rejecting
+      // a finite invertible world projection that is not P*rigid View.
+      if(!UsableVerifiedPositionMatrix(matrix))continue;
+      convention=camera::ClipMatrixConvention::ColumnVector;
+    }
     if(!convention)continue;
     if(unique) {
       // Two reflection names may alias exactly the same four source
@@ -100,7 +113,7 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
          unique->proof.convention==*convention)continue;
       return {}; // two distinct live perspective matrices remain ambiguous
     }
-    unique=LivePerspectiveProjection{range,{true,true,true,*convention}};
+    unique=LivePerspectiveProjection{range,{perspective,perspective,true,*convention,exact_position}};
   }
   return unique;
 }

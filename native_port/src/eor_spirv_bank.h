@@ -58,6 +58,9 @@ struct Blob {
   std::optional<uint32_t> fragment_output_mask{};
   // Immutable shader-only proof; actual referenced vertex W is checked per Draw.
   std::optional<bool> scalar_unit_w_clip_program{};
+  // Audited original source SHA + exact translated module fingerprint.
+  // Never infer this property from effect name or matrix shape alone.
+  bool scalar_verified_emissive_position=false;
 };
 bool SupportsOriginalUnitWClipProgram(const Blob& vertex);
 // Four bits per original color location; nullopt is an unsupported interface.

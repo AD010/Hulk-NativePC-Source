@@ -110,6 +110,10 @@ struct SourceCameraProof {
   bool original_horizontal_fov_verified=false;
   bool original_view_projection_abi_verified=false;
   ClipMatrixConvention convention=ClipMatrixConvention::Unknown;
+  // Exact source VS proves these rows feed clip Position only. This
+  // supports non-rigid or orthographic world projections without making
+  // a false claim that the live matrix is a conventional perspective.
+  bool original_clip_output_matrix_verified=false;
 };
 struct MainViewAspectScale {
   double clip_x = 1.0;
@@ -135,8 +139,8 @@ inline std::optional<std::array<float,16>> AdaptVerifiedMainViewProjection(
     double original_aspect,
     uint32_t output_width,uint32_t output_height,
     const SourceCameraProof& proof) noexcept {
-  if(!proof.original_main_perspective_view ||
-     !proof.original_horizontal_fov_verified ||
+  if(!(proof.original_clip_output_matrix_verified ||
+       (proof.original_main_perspective_view && proof.original_horizontal_fov_verified)) ||
      !proof.original_view_projection_abi_verified ||
      proof.convention==ClipMatrixConvention::Unknown ||
      !output_width || !output_height)
