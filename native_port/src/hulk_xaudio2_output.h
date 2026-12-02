@@ -107,6 +107,11 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     }
     if(!voice_ && !create_source(2))return false;
     if(failed_.load(std::memory_order_acquire))return false;
+    // Optional game-owned callback. In all other SDK applications the
+    // symbol is absent, so native output behaves exactly as before.
+    activity_=reinterpret_cast<ActivityCallback>(GetProcAddress(
+        GetModuleHandleW(nullptr),"HulkOriginalPcmActivity"));
+    InvalidateSilence();
     REXAPU_INFO("[HULK/XAUDIO2-OUTPUT] active: {} channels at 48000 Hz",channels_);
     return true;
   }
@@ -142,7 +147,8 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     }
     const auto* input=memory_->TranslateVirtual<float*>(frame_ptr);
     const auto gain=GetOutputGain();
-    if(REXCVAR_GET(audio_mute))
+    const bool muted=REXCVAR_GET(audio_mute) || !(gain>0.f);
+    if(muted)
       std::fill_n(slot->pcm.data(),channels_*kSamples,0.f);
     else if(channels_==2) {
       conversion::sequential_6_BE_to_interleaved_2_LE(
@@ -152,6 +158,19 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
       conversion::sequential_6_BE_to_interleaved_6_LE(
           slot->pcm.data(),input,kSamples,GetSurroundMix(),gain);
     }
+    bool silent=false;
+    if(activity_ && !original_nonzero_) {
+      if(muted)InvalidateSilence();
+      else {
+        silent=std::all_of(slot->pcm.begin(),slot->pcm.begin()+channels_*kSamples,
+                           [](float value){return value==0.f;});
+        if(!silent) {
+          // Any nonzero (including non-finite) sample is NOT silence.
+          // Give the original route priority before submitting this PCM.
+          original_nonzero_=true;activity_(1u);
+        }
+      }
+    }
     XAUDIO2_BUFFER buffer{};
     buffer.AudioBytes=static_cast<UINT32>(channels_*kSamples*sizeof(float));
     buffer.pAudioData=reinterpret_cast<const BYTE*>(slot->pcm.data());
@@ -160,7 +179,11 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     // copying of queued frames, or lock acquisition on the callback.
     if(failed_.load(std::memory_order_acquire) ||
        FAILED(voice_->SubmitSourceBuffer(&buffer))) {
-      Fail();
+      InvalidateSilence();Fail();
+    } else if(silent && activity_ && !original_nonzero_ && silent_frames_<188u) {
+      // 188 successfully queued 256-sample blocks are about one second
+      // at 48 kHz. No silence is inferred from device initialization.
+      if(++silent_frames_==188u)activity_(2u);
     }
   }
   void Shutdown() noexcept {
@@ -169,7 +192,13 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
     CloseEndpoint();
   }
  private:
+  using ActivityCallback=void(*)(uint32_t);
+  void InvalidateSilence() noexcept {
+    if(activity_ && silent_frames_)activity_(0u);
+    silent_frames_=0;
+  }
   void CloseEndpoint() noexcept {
+    InvalidateSilence();
     // DestroyVoice waits for processing callbacks before the queue
     // storage or parent semaphore can be released.
     if(voice_) {voice_->DestroyVoice();voice_=nullptr;}
@@ -244,5 +273,8 @@ class XAudioOutput final : public AudioDriver, private IXAudio2VoiceCallback,
   bool shutdown_=false,missing_default_endpoint_=false;
   uint32_t channels_=2;
   bool mono_=false;
+  ActivityCallback activity_=nullptr;
+  uint32_t silent_frames_=0;
+  bool original_nonzero_=false;
 };
 } // namespace rex::audio::hulk_output

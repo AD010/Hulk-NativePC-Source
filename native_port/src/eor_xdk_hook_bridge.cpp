@@ -25,6 +25,7 @@
 #ifdef _WIN32
 #include "eor_native_frame_executor.h"
 #include "eor_native_audio_xaudio2.h"
+#include "eor_native_audio_route.h"
 #include "eor_fmod_live_events.h"
 #include "eor_fmod_live_cues.h"
 #include "eor_fmod_capture_schedule.h"
@@ -138,6 +139,14 @@ std::mutex g_original_audio_menu_mutex;
 #ifdef _WIN32
 std::mutex g_native_fmod_mutex;
 std::unique_ptr<audio::NativeXAudio2Mixer> g_native_fmod_mixer;
+// Separate mutex: original PCM is reported by the audio output thread.
+// The route never acquires the guest event mutex. The mixer pointer is
+// published and cleared under this lock before its owning unique_ptr dies.
+std::mutex g_native_fmod_route_mutex;
+audio::NativeFmodOutputRoute g_native_fmod_route;
+audio::NativeXAudio2Mixer* g_native_fmod_route_mixer=nullptr;
+bool g_native_fmod_auto_output=false,g_native_fmod_route_audible=false;
+int32_t g_native_fmod_route_volume=-1;
 std::atomic<bool> g_native_fmod_enabled{false};
 uint8_t* g_native_fmod_base=nullptr;
 uint32_t g_native_fmod_owner=0;
@@ -1215,6 +1224,45 @@ void FinishOriginalCameraMenuOption(
   } catch (...) {}
 }
 
+#ifdef _WIN32
+// This narrow callback crosses the SDK/game module boundary without
+// sharing a C++ object, global variable, DLL ABI or additional file.
+// Legacy nonzero PCM wins BEFORE that buffer is submitted to XAudio2.
+extern "C" __declspec(dllexport) void HulkOriginalPcmActivity(uint32_t activity) noexcept {
+  try {
+    std::lock_guard lock(g_native_fmod_route_mutex);
+    g_native_fmod_route.Observe(static_cast<audio::OriginalPcmActivity>(activity));
+    if(g_native_fmod_route_audible && !g_native_fmod_route.CanPlayNative()) {
+      if(g_native_fmod_route_mixer)g_native_fmod_route_mixer->SetMuted(true);
+      g_native_fmod_route_audible=false;
+    }
+  } catch(...) {}
+}
+static void RefreshNativeFmodOutput() noexcept {
+  try {
+    std::lock_guard lock(g_native_fmod_route_mutex);
+    if(!g_native_fmod_auto_output || !g_native_fmod_route_mixer)return;
+    const auto volume=rex::cvar::Query<int32_t>("audio_volume");
+    const bool audible=g_native_fmod_route.CanPlayNative() &&
+        !rex::cvar::Query<bool>("audio_mute") && volume>0 && volume<=200;
+    if(audible && volume!=g_native_fmod_route_volume) {
+      const auto gain=static_cast<float>(volume)/100.f;
+      for(const auto bus:{audio::Bus::Music,audio::Bus::Sfx,audio::Bus::Dialog})
+        if(!g_native_fmod_route_mixer->SetBusVolume(bus,gain)) {
+          g_native_fmod_route_mixer->SetMuted(true);
+          g_native_fmod_route_audible=false;
+          return;
+        }
+      g_native_fmod_route_volume=volume;
+    }
+    if(audible!=g_native_fmod_route_audible) {
+      g_native_fmod_route_mixer->SetMuted(!audible);
+      g_native_fmod_route_audible=audible;
+      REXLOG_INFO("[HULK/FMOD-NATIVE] verified native fallback audible={}",audible);
+    }
+  } catch(...) {}
+}
+#endif
 bool StartNativeFmodUpdateService() noexcept {
 #ifdef _WIN32
   try {
@@ -1223,11 +1271,21 @@ bool StartNativeFmodUpdateService() noexcept {
     auto mixer=std::make_unique<audio::NativeXAudio2Mixer>();
     if(!mixer->Ready())return false;
     const char* shadow=std::getenv("HULK_EXPERIMENTAL_NATIVE_FMOD_SHADOW");
-    g_native_fmod_shadow_enabled=shadow&&shadow[0]=='1'&&shadow[1]=='\0';
-    // Never output a duplicate of the original FMOD channel. This explicit
-    // diagnostic mode admits native voices but keeps them inaudible.
+    const bool force_shadow=shadow&&shadow[0]=='1'&&shadow[1]=='\0';
+#if defined(HULK_EOR_ONLY)
+    const bool auto_output=!force_shadow;
+#else
+    const bool auto_output=false;
+#endif
+    g_native_fmod_shadow_enabled=force_shadow||auto_output;
     if(g_native_fmod_shadow_enabled)mixer->SetMuted(true);
     g_native_fmod_mixer=std::move(mixer);
+    {
+      std::lock_guard route_lock(g_native_fmod_route_mutex);
+      g_native_fmod_route_mixer=g_native_fmod_mixer.get();
+      g_native_fmod_auto_output=auto_output;
+      g_native_fmod_route_audible=false;g_native_fmod_route_volume=-1;
+    }
     g_native_fmod_enabled.store(true,std::memory_order_release);
     return true;
   } catch (...) {}
@@ -1276,6 +1334,11 @@ void StopNativeFmodUpdateService() noexcept {
 #ifdef _WIN32
   g_native_fmod_enabled.store(false,std::memory_order_release);
   std::lock_guard lock(g_native_fmod_mutex);
+  {
+    std::lock_guard route_lock(g_native_fmod_route_mutex);
+    g_native_fmod_route_mixer=nullptr;g_native_fmod_auto_output=false;
+    g_native_fmod_route_audible=false;g_native_fmod_route_volume=-1;
+  }
   g_native_fmod_mixer.reset();
   g_native_fmod_base=nullptr;g_native_fmod_owner=0;
   g_native_fmod_events.clear();g_native_fmod_bound_events.clear();g_native_fmod_catalog.reset();
@@ -1391,6 +1454,7 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
           *g_native_fmod_index,g_native_fmod_project_arc,g_native_fmod_wave_arc);
     } catch (...) {return;}
   }
+  RefreshNativeFmodOutput();
   if(!g_native_fmod_mixer->AdvanceScheduledVoices(*delta))
     REXLOG_WARN("[HULK/FMOD-NATIVE] native voice update rejected");
   // Capture only after the original update has returned successfully.
@@ -1511,7 +1575,7 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
                 g_native_fmod_project_arc,g_native_fmod_wave_arc,project->second.hash,project->second.table,
                 *binding,cue,&id,options);
           }
-          REXLOG_INFO("[HULK/FMOD-NATIVE] muted shadow cue {} / {} variant={} admitted={} id={} source_audibility={}",
+          REXLOG_INFO("[HULK/FMOD-NATIVE] verified source cue {} / {} variant={} admitted={} id={} source_audibility={}",
               event.project,cue.definition,cue.variant,accepted,id,cue.audibility?cue.audibility->combined:-1.f);
           if(accepted&&cue.spatial&&cue.spatial->acoustics){
             const auto& a=*cue.spatial->acoustics;

@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_audio_xaudio2.h"
+#include "../native_port/src/eor_native_audio_route.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -6,6 +7,23 @@
 #include <vector>
 using namespace hulk::eor::audio;
 int main() {
+  NativeFmodOutputRoute route;
+  assert(!route.CanPlayNative());
+  route.Observe(OriginalPcmActivity::Silent);
+  assert(route.CanPlayNative());
+  route.Observe(OriginalPcmActivity::Unavailable);
+  assert(!route.CanPlayNative());
+  route.Observe(OriginalPcmActivity::Silent);
+  assert(route.CanPlayNative());
+  route.Observe(OriginalPcmActivity::Nonzero);
+  assert(!route.CanPlayNative());
+  route.Observe(OriginalPcmActivity::Unavailable);
+  route.Observe(OriginalPcmActivity::Silent);
+  assert(!route.CanPlayNative()); // original PCM ownership is sticky
+  NativeFmodOutputRoute invalid;
+  invalid.Observe(OriginalPcmActivity::Silent);
+  invalid.Observe(static_cast<OriginalPcmActivity>(999));
+  assert(!invalid.CanPlayNative());
   constexpr std::array<int16_t,4> stereo{0,1000,-1000,0};
   constexpr std::array<int16_t,3> odd{0,1000,-1000};
   static_assert(ValidPcm16(stereo,48000,2));

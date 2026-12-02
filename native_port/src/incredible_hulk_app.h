@@ -223,13 +223,19 @@ class IncredibleHulkApp : public rex::ReXApp {
     hulk::InstallCrashReport();
     hulk::InstallAutomaticGpuDiagnostics();
 #if defined(_WIN32) && defined(HULK_NATIVE_X_LINKED)
-    // Opt-in until real event ownership and original-output suppression
-    // are proven. No change to default audio or existing builds.
+#if defined(HULK_EOR_ONLY)
+    // Native event voices are prepared by default. They remain muted
+    // unless the original output confirms sustained silence; its first
+    // real PCM buffer takes ownership back synchronously.
+    native_fmod_service_=hulk::eor::xdk::StartNativeFmodUpdateService();
+    REXLOG_INFO("[HULK/FMOD-NATIVE] verified event mixer ready={}",native_fmod_service_);
+#else
     if(const char* opt=std::getenv("HULK_EXPERIMENTAL_NATIVE_FMOD");
        opt&&opt[0]=='1'&&opt[1]=='\0'){
       native_fmod_service_=hulk::eor::xdk::StartNativeFmodUpdateService();
       REXLOG_INFO("[HULK/FMOD-NATIVE] experimental mixer ready={}",native_fmod_service_);
     }
+#endif
 #endif
     // Retail PC saves are reference inputs for offline format analysis only.
     // Do not open another game's save file during normal Windows startup.
