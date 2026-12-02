@@ -331,7 +331,7 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
     const aot::ShaderBank& bank,const aot::OriginalXdkShaderSamplers& samplers,
     uint32_t model,uint32_t surface,uint16_t source_mask,
     DiligentOriginalTextureResidency& residency,const VerifiedSceneFormat& scene,
-    ScalarAnalysisCache* cached=nullptr) {
+    ScalarAnalysisCache* cached=nullptr,bool allow_runtime_image=false) {
   const auto* v=bank.Find(vs,aot::Stage::Vertex);
   const auto* p=bank.Find(ps,aot::Stage::Pixel);
   if(!v || !p || !call.observed_vs_matrices || !call.observed_shader_constants ||
@@ -380,10 +380,23 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
       continue;
     }
     const auto hash=call.original_pixel_texture_keys[slot->slot];
-    if(!hash)throw std::invalid_argument("Original static sampled image has no archive identity");
     const auto view=slot->dimension==3u ? OriginalTextureViewKind::NativeCube :
                    slot->dimension==0u ? OriginalTextureViewKind::Native1D :
                                          OriginalTextureViewKind::Native2D;
+    if(!hash) {
+      if(!allow_runtime_image || view!=OriginalTextureViewKind::Native2D ||
+         !xdk::HasCapturedRuntimePixelImage(call,slot->slot))
+        throw std::invalid_argument("Original sampled image has neither archive identity nor verified runtime pixels");
+      VerifiedEorSampler binding{model,surface,call.observed_live_eor_effect_pass->effect_hash,
+        call.observed_live_eor_effect_pass->pass_index,0u,slot->slot,OriginalSamplerStage::Pixel,
+        image.exact_variable_name,true,true,true};
+      binding.original_runtime_material=true;
+      binding.original_runtime_texture_guest_object=guest;
+      out.push_back({std::move(binding),OriginalTextureColorSpace::Linear,view,
+                     call.original_runtime_pixel_images[slot->slot]});
+      used|=bit;
+      continue;
+    }
     auto uploaded=residency.Acquire(hash,OriginalTextureColorSpace::Linear,view);
     if(!uploaded || uploaded->original_texture_hash!=hash || !uploaded->SRV())
       throw std::invalid_argument("Original scalar mip chain not resident");
@@ -819,10 +832,11 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
       if((sampling->sampled_slots&(1u<<slot)) &&
          !format.original_graph.HasResolve(live.original_texture_guest_objects[slot])) {
         const auto& owner=call.original_pixel_texture_owners[slot];
-        if(!owner.asset || !owner.wrapper ||
-           owner.xdk!=live.original_texture_guest_objects[slot] ||
-           !owner.hash || owner.hash!=call.original_pixel_texture_keys[slot])
-          throw std::invalid_argument("Unowned direct XDK archive texture");
+        if(!xdk::HasCapturedRuntimePixelImage(call,slot) &&
+           (!owner.asset || !owner.wrapper ||
+            owner.xdk!=live.original_texture_guest_objects[slot] ||
+            !owner.hash || owner.hash!=call.original_pixel_texture_keys[slot]))
+          throw std::invalid_argument("Unowned direct XDK texture");
       }
   }
   const auto vs=aot::ResolveOriginalLiveXdkShaderSource(identities,
@@ -862,7 +876,7 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
   if(!alpha || (alpha->flags && !pass.original_scalar_alpha_test_verified))
     throw std::invalid_argument("Transient alpha-test shader unsupported");
   material.original_images=OriginalScalarImages(call,*vs,*ps,bank,samplers,
-    material.original_model_hash,ordinal,material_context?method->original_pass_sampler_slot_mask:sampling->sampled_slots,residency,format,&cache);
+    material.original_model_hash,ordinal,material_context?method->original_pass_sampler_slot_mask:sampling->sampled_slots,residency,format,&cache,true);
   for(auto& image:material.original_images) {
     image.original_binding.original_runtime_material=true;
     const auto slot=image.original_binding.original_fetch_register;

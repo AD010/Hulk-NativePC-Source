@@ -4,6 +4,7 @@
 #include <compare>
 #include "eor_xdk_guest_constants.h"
 #include "eor_usa_material_textures.h"
+#include "eor_runtime_pixel_image.h"
 #include "eor_original_resolve_region.h"
 #include "eor_original_virtual_shader_identity.h"
 #include "eor_original_font_source.h"
@@ -644,7 +645,17 @@ struct RawDraw {
   // retain an exception pointer, a guest address or a transient string.
   const char* inline_capture_failure=nullptr;
   std::optional<OriginalInlineVertexBatch> inline_vertices;
+  std::array<std::shared_ptr<const RuntimePixelImage>,16> original_runtime_pixel_images{};
 };
+inline bool HasCapturedRuntimePixelImage(const RawDraw& draw,uint32_t slot) noexcept {
+  if(slot>=16u || !draw.observed_vs_matrices || !draw.observed_shader_constants ||
+     !(draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot)) ||
+     draw.original_pixel_texture_keys[slot] || draw.original_pixel_texture_owners[slot].asset)return false;
+  const auto& image=draw.original_runtime_pixel_images[slot];
+  return image && MatchesRuntimePixelImage(*image,
+      draw.observed_vs_matrices->original_texture_guest_objects[slot],
+      draw.observed_shader_constants->pixel_fetch[slot]);
+}
 // This classification is not itself a GPU submission authorization.
 inline bool IsVerifiedVertexOnlyDraw(const RawDraw& draw) noexcept {
   return IsOriginalVertexOnlyStage(draw.original_pixel_stage) &&

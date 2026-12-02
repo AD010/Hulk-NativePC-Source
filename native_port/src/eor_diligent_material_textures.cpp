@@ -73,6 +73,9 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
     throw std::invalid_argument("Unsupported original vertex scalar sampler mode");
   const bool one_dimensional=texture.view_kind==OriginalTextureViewKind::Native1D;
   const bool cube=texture.view_kind==OriginalTextureViewKind::NativeCube;
+  if(texture.original_runtime_texture_guest_object &&
+     texture.original_runtime_fetch!=fetch)
+    throw std::invalid_argument("Runtime texture fetch changed since capture");
   const auto& image=texture.host_texture->GetDesc();
   const auto shape=fetch[2], sampling=fetch[3], format=fetch[1]&63u;
   const uint32_t guest_width=one_dimensional?(shape&0xffffffu)+1u:(shape&8191u)+1u;
@@ -255,6 +258,7 @@ void BindVerifiedOriginalEorTextures(
     if(!sampler.identity.original_resolved_guest_object &&
        (!sampler.uploaded ||
        sampler.uploaded->original_texture_hash!=sampler.identity.original_texture_hash ||
+       sampler.uploaded->original_runtime_texture_guest_object!=sampler.identity.original_runtime_texture_guest_object ||
        sampler.uploaded->view_kind!=sampler.required_view ||
        !sampler.uploaded->original_mip_levels || !sampler.uploaded->SRV()))
       throw std::invalid_argument("Original EoR sampler has no matching resident GPU texture");

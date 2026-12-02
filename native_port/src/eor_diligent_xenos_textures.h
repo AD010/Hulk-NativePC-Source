@@ -36,6 +36,8 @@ struct UploadedEorTexture {
     std::array<Diligent::RefCntAutoPtr<Diligent::ITextureView>,16> views{};
   };
   std::shared_ptr<MipViewCache> mip_views=std::make_shared<MipViewCache>();
+  uint32_t original_runtime_texture_guest_object=0;
+  std::array<uint32_t,6> original_runtime_fetch{};
   Diligent::ITextureView* MipSuffixSRV(uint32_t base,uint32_t count) const;
 };
 // Uses proven original texture record (via USA-pinned asset loader) and

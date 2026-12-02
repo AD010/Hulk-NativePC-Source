@@ -19,7 +19,10 @@ void ValidateOriginalEorSamplers(std::span<const VerifiedEorSampler> slots) {
        slot.original_surface_ordinal==UINT32_MAX ||
        (!slot.original_effect_hash && !IsOriginalVertexOnlySampler(slot)) ||
        slot.original_pass_index==UINT32_MAX ||
-       (bool(slot.original_texture_hash)==bool(slot.original_resolved_guest_object)) ||
+       (unsigned(bool(slot.original_texture_hash))+unsigned(bool(slot.original_resolved_guest_object))+
+        unsigned(bool(slot.original_runtime_texture_guest_object))!=1u) ||
+       (slot.original_runtime_texture_guest_object &&
+        (!slot.original_runtime_material || slot.stage!=OriginalSamplerStage::Pixel)) ||
        (slot.original_resolved_guest_object && slot.stage!=OriginalSamplerStage::Pixel &&
         !IsOriginalScalarVertexTexture(slot)) ||
        slot.original_fetch_register==UINT32_MAX ||

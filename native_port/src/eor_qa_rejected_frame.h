@@ -156,7 +156,8 @@ inline void WriteRejectedFrame(std::ostream& out,const xdk::Frame& frame,
           Array(out,words);
           out << ",\"archive_hash\":" << d.original_pixel_texture_keys[slot]
               << ",\"owner\":" << owner.asset << ",\"wrapper\":" << owner.wrapper
-              << ",\"xdk\":" << owner.xdk << '}';
+              << ",\"xdk\":" << owner.xdk
+              << ",\"runtime_image\":" << unsigned(bool(d.original_runtime_pixel_images[slot])) << '}';
         }
         out << ']';
       }

@@ -27,6 +27,9 @@ struct VerifiedEorSampler {
   // TEXTURES.ARC resource hash. Exactly one of these two identities is set.
   uint32_t original_resolved_guest_object=0;
   bool original_runtime_material=false;
+  // A CPU-produced texture captured at this exact Draw has no ARC hash
+  // and is not an intermediate Resolve. Its owner is a third disjoint ID.
+  uint32_t original_runtime_texture_guest_object=0;
   bool operator==(const VerifiedEorSampler&) const = default;
 };
 inline constexpr size_t kMaxOriginalEorSamplers=128;

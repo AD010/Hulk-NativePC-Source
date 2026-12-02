@@ -2108,7 +2108,11 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
               s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).height,
               s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float);
         } else {
-          if(!texture.uploaded)return false;
+          if(!texture.uploaded ||
+             texture.uploaded->original_runtime_texture_guest_object!=id.original_runtime_texture_guest_object ||
+             (id.original_runtime_texture_guest_object &&
+              item.draw.guest_vs_matrices->original_texture_guest_objects[image->slot]!=id.original_runtime_texture_guest_object))
+            return false;
           const auto& pass=s.material_lookup.at(key)->pipeline;
           const bool world=pass.original_view_space_verified &&
               pass.original_view_space==VerifiedOriginalViewSpace::MainPerspective &&

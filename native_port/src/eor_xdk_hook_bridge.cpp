@@ -304,6 +304,20 @@ bool ReadGuest(void* state,uint32_t address,std::byte* output,size_t length) noe
   return false;
 #endif
 }
+// Pinned SDK's xmemory.cpp maps physical RAM at virtual_membase + 4 GiB.
+// Use the same guarded reader as original PPC snapshots, without guessing
+// whether the CPU resource was allocated through the A/C/E virtual alias.
+bool ReadOriginalPhysical(void* base,uint32_t address,std::byte* out,size_t size) noexcept {
+#ifdef _WIN32
+  constexpr uint64_t offset=0x100000000ull;
+  const auto host=reinterpret_cast<uintptr_t>(base);
+  if(!base || !size || uint64_t(address)+size>0x20000000ull ||
+     uint64_t(host)>UINTPTR_MAX-offset)return false;
+  return ReadGuest(reinterpret_cast<void*>(host+static_cast<uintptr_t>(offset)),address,out,size);
+#else
+  (void)base;(void)address;(void)out;(void)size;return false;
+#endif
+}
 }
 
 // Real EoR method dispatcher. The original UI's StorageOption is an
@@ -3061,6 +3075,30 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                   witness=*owner;
                   draw.original_pixel_texture_keys[slot]=owner->hash;
                 }
+              // Real #249 first geometry uses EndVertices at 82676344,
+              // including images created by the game rather than an ARC.
+              // Keep this bounded to that observed frontend path. Native
+              // graph Resolve ownership still takes precedence at replay.
+              if(kind==Kind::EndVertices && !witness.asset &&
+                 !draw.original_pixel_texture_keys[slot] &&
+                 (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
+                static uint64_t epoch=0;
+                static size_t captured_bytes=0;
+                const auto sequence=g_collector.NextFrameSequence();
+                if(epoch!=sequence){epoch=sequence;captured_bytes=0;}
+                constexpr size_t frame_budget=32u<<20;
+                if(captured_bytes<frame_budget) {
+                  const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
+                  auto image=CaptureRuntimePixelImage(live.original_texture_guest_objects[slot],fetch,
+                      [&](uint32_t address,std::byte* data,size_t size){
+                        return ReadOriginalPhysical(guest_base,address,data,size);
+                      },frame_budget-captured_bytes);
+                  if(image) {
+                    captured_bytes+=image->pixels.size();
+                    draw.original_runtime_pixel_images[slot]=std::move(image);
+                  }
+                }
+              }
             }
           }
         }

@@ -134,9 +134,14 @@ inline bool ProvesDirectXdkRuntimeBindings(const xdk::RawDraw& source,
     if(image.stage!=gpu::OriginalSamplerStage::Pixel || image.original_fetch_register>=16u)return false;
     const auto slot=image.original_fetch_register;
     const auto bound=live.original_texture_guest_objects[slot];
-    if(!bound || bool(image.original_texture_hash)==bool(image.original_resolved_guest_object))return false;
+    if(!bound ||
+       unsigned(bool(image.original_texture_hash))+unsigned(bool(image.original_resolved_guest_object))+
+       unsigned(bool(image.original_runtime_texture_guest_object))!=1u)return false;
     if(image.original_resolved_guest_object) {
       if(bound!=image.original_resolved_guest_object)return false;
+    } else if(image.original_runtime_texture_guest_object) {
+      if(bound!=image.original_runtime_texture_guest_object ||
+         !xdk::HasCapturedRuntimePixelImage(source,slot))return false;
     } else {
       const auto& witness=source.original_pixel_texture_owners[slot];
       if(!witness.asset || !witness.wrapper || witness.xdk!=bound ||

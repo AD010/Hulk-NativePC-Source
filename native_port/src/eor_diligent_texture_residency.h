@@ -3,6 +3,7 @@
 // source-owned Vulkan SRV. No PM4, EDRAM, guest GPU texture alias or Xenia.
 #include "eor_diligent_material_textures.h"
 #include "eor_original_texture_assets.h"
+#include "eor_runtime_pixel_image.h"
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -18,6 +19,7 @@ struct VerifiedNativeMaterialImage {
       OriginalTextureColorSpace::Unknown;
   OriginalTextureViewKind shader_reflected_view=
       OriginalTextureViewKind::Native2D;
+  std::shared_ptr<const xdk::RuntimePixelImage> runtime_image;
 };
 // Render-thread-only host GPU cache; original archive asset provider must
 // outlive this object. Each material holds a strong reference to its host

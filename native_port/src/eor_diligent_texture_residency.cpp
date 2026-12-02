@@ -2,6 +2,7 @@
 #include "RenderDevice.h"
 #include "RefCntAutoPtr.hpp"
 #include <stdexcept>
+#include <algorithm>
 #include <mutex>
 #include <tuple>
 #include <utility>
@@ -60,6 +61,47 @@ std::shared_ptr<const UploadedEorTexture> DiligentOriginalTextureResidency::Acqu
   if(!inserted)throw std::logic_error("EoR source residency key collision");
   return it->second;
 }
+// Runtime images are immutable for this Draw and pinned by its SRB.
+// Never place them in the archive hash cache: an object may be updated
+// in place by the next frontend/video frame.
+static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
+    Diligent::IRenderDevice* device,const xdk::RuntimePixelImage& image) {
+  using namespace Diligent;
+  if(!device || !xdk::MatchesRuntimePixelImage(image,image.guest_object,image.fetch))
+    throw std::invalid_argument("Runtime pixel image capture inconsistent");
+  TEXTURE_FORMAT format=TEX_FORMAT_UNKNOWN;
+  switch(image.format) {
+    case 2:format=TEX_FORMAT_RGBA8_UNORM;break;
+    case 6:format=TEX_FORMAT_BGRA8_UNORM;break;
+    case 18:format=TEX_FORMAT_BC1_UNORM;break;
+    case 19:format=TEX_FORMAT_BC2_UNORM;break;
+    case 20:format=TEX_FORMAT_BC3_UNORM;break;
+    case 29:format=TEX_FORMAT_RGBA16_FLOAT;break;
+    default:throw std::invalid_argument("Runtime pixel format unsupported");
+  }
+  std::vector<std::byte> expanded;
+  TextureSubResData initial{};
+  initial.pData=image.pixels.data();initial.Stride=image.row_pitch;
+  if(image.format==2u) {
+    expanded.resize(image.pixels.size()*4u);
+    for(size_t i=0;i<image.pixels.size();++i)
+      std::fill_n(expanded.data()+i*4u,4,image.pixels[i]);
+    initial.pData=expanded.data();initial.Stride=image.width*4u;
+  }
+  TextureDesc desc{};
+  desc.Name="Original EoR captured runtime pixel image";
+  desc.Type=RESOURCE_DIM_TEX_2D;desc.Width=image.width;desc.Height=image.height;
+  desc.Format=format;desc.ArraySize=1;desc.MipLevels=1;desc.SampleCount=1;
+  desc.Usage=USAGE_IMMUTABLE;desc.BindFlags=BIND_SHADER_RESOURCE;
+  TextureData data{};data.pSubResources=&initial;data.NumSubresources=1;
+  UploadedEorTexture result;
+  result.original_runtime_texture_guest_object=image.guest_object;
+  result.original_runtime_fetch=image.fetch;result.original_mip_levels=1;
+  device->CreateTexture(desc,&data,&result.host_texture);
+  if(!result.host_texture || !result.SRV())
+    throw std::runtime_error("Cannot upload captured original runtime pixels");
+  return std::make_shared<const UploadedEorTexture>(std::move(result));
+}
 std::vector<OriginalDiligentSampler>
 DiligentOriginalTextureResidency::BindMaterial(
     std::span<const VerifiedNativeMaterialImage> declared) {
@@ -80,11 +122,19 @@ DiligentOriginalTextureResidency::BindMaterial(
     OriginalDiligentSampler sampler;
     sampler.identity=entry.original_binding;
     sampler.required_view=entry.shader_reflected_view;
-    if(entry.original_binding.original_resolved_guest_object) {
-      if(entry.shader_reflected_view!=OriginalTextureViewKind::Native2D ||
+    if(entry.original_binding.original_runtime_texture_guest_object) {
+      if(!entry.runtime_image ||
+         entry.runtime_image->guest_object!=entry.original_binding.original_runtime_texture_guest_object ||
+         entry.shader_reflected_view!=OriginalTextureViewKind::Native2D ||
+         entry.source_proven_color_space!=OriginalTextureColorSpace::Linear)
+        throw std::invalid_argument("Runtime pixel sampler ownership inconsistent");
+      sampler.uploaded=UploadRuntimePixelImage(state_->device,*entry.runtime_image);
+    } else if(entry.original_binding.original_resolved_guest_object) {
+      if(entry.runtime_image || entry.shader_reflected_view!=OriginalTextureViewKind::Native2D ||
          entry.source_proven_color_space!=OriginalTextureColorSpace::Linear)
         throw std::invalid_argument("Original full Resolve must use native linear 2D SRV");
     } else {
+      if(entry.runtime_image)throw std::invalid_argument("Archive sampler has unrelated runtime image");
       sampler.uploaded=Acquire(entry.original_binding.original_texture_hash,
                                entry.source_proven_color_space,
                                entry.shader_reflected_view);
