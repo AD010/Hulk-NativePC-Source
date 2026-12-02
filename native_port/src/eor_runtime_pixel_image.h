@@ -42,7 +42,7 @@ inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
   const auto sample=f[3]&0x7ffffu;
   switch(p.format) {
     case 2: if(sample!=0xd10u)return {};p.block=1;p.bpb=1;break;
-    case 6: if(sample!=0xc14u && sample!=0xd10u)return {};p.block=1;p.bpb=4;break;
+    case 6: if(sample!=0xc14u && sample!=0xd10u && sample!=0x1414u)return {};p.block=1;p.bpb=4;break;
     case 18: if(sample!=0xd10u)return {};p.block=4;p.bpb=8;break;
     case 19: case 20: if(sample!=0xd10u)return {};p.block=4;p.bpb=16;break;
     case 29: if(sample!=0xd11u || signs!=2u)return {};p.block=1;p.bpb=8;break;
@@ -75,6 +75,19 @@ inline bool MatchesRuntimePixelImage(const RuntimePixelImage& image,uint32_t own
   const uint64_t row=uint64_t((p->width+p->block-1u)/p->block)*p->bpb;
   return row==image.row_pitch &&
       row*((p->height+p->block-1u)/p->block)==image.pixels.size();
+}
+// The #256 movie/frontend descriptor uses B,G,R,ONE, not B,G,R,A.
+// A constant one is exact in UNORM and remains exact under linear filtering.
+// Keep the CPU capture immutable; materialize the swizzle in the host image.
+inline bool RuntimePixelOpaqueAlpha(const RuntimePixelImage& image) noexcept {
+  return image.format==6u && (image.fetch[3]&0x7ffffu)==0x1414u;
+}
+inline std::vector<std::byte> PrepareRuntimeOpaqueAlpha(const RuntimePixelImage& image) {
+  if(!RuntimePixelOpaqueAlpha(image) ||
+     !MatchesRuntimePixelImage(image,image.guest_object,image.fetch))return {};
+  auto host=image.pixels;
+  for(size_t i=3;i<host.size();i+=4)host[i]=std::byte{255};
+  return host;
 }
 template<class ReadPhysical>
 std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(

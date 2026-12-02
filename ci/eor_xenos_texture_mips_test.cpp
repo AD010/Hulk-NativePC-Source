@@ -262,4 +262,33 @@ int main() {
     for(uint32_t b=0;b<8u;++b)
       assert(frontend_image->pixels[(y*240u+x)*8u+b]==std::byte((x+3u*y+b)&255u));
 
+  // Exact #256 descriptor (physical base relocated for the fixture):
+  // 1280x720 linear BGRA with 8-in-32 endian and B,G,R,ONE swizzle.
+  const std::array<uint32_t,6> movie{0x0a004802u,0x1086u,
+      0x59e4ffu,0x281414u,3u,0x200u};
+  const auto movie_layout=DecodeRuntimePixelLayout(movie);
+  assert(movie_layout && movie_layout->width==1280u && movie_layout->height==720u &&
+         movie_layout->pitch==1280u && !movie_layout->tiled &&
+         movie_layout->endian_xor==3u);
+  std::vector<std::byte> movie_bytes(1280u*720u*4u);
+  for(size_t i=0;i<movie_bytes.size();i+=4) {
+    movie_bytes[i]=std::byte{0x12};movie_bytes[i+1]=std::byte{0x34};
+    movie_bytes[i+2]=std::byte{0x56};movie_bytes[i+3]=std::byte{0x78};
+  }
+  const auto movie_image=CaptureRuntimePixelImage(44u,movie,
+      [&](uint32_t address,std::byte* dst,size_t n) {
+        if(address!=4096u || n!=movie_bytes.size())return false;
+        std::copy_n(movie_bytes.data(),n,dst);return true;
+      },16u<<20);
+  assert(movie_image && RuntimePixelOpaqueAlpha(*movie_image));
+  const auto opaque=PrepareRuntimeOpaqueAlpha(*movie_image);
+  assert(opaque.size()==movie_bytes.size() && movie_image->pixels[3]==std::byte{0x12});
+  for(size_t i=0;i<opaque.size();i+=4) {
+    assert(opaque[i]==std::byte{0x78} && opaque[i+1]==std::byte{0x56} &&
+           opaque[i+2]==std::byte{0x34} && opaque[i+3]==std::byte{255});
+  }
+  auto incompatible=movie;
+  incompatible[3]=0x281014u; // B,G,R,ZERO is not the ONE contract
+  assert(!DecodeRuntimePixelLayout(incompatible));
+
 }

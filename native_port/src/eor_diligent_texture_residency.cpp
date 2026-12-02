@@ -92,6 +92,11 @@ static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
     for(size_t i=0;i<image.pixels.size();++i)
       std::fill_n(expanded.data()+i*4u,4,image.pixels[i]);
     initial.pData=expanded.data();initial.Stride=image.width*4u;
+  } else if(xdk::RuntimePixelOpaqueAlpha(image)) {
+    expanded=xdk::PrepareRuntimeOpaqueAlpha(image);
+    if(expanded.size()!=image.pixels.size())
+      throw std::invalid_argument("Invalid original opaque-alpha runtime image");
+    initial.pData=expanded.data();
   }
   TextureDesc desc{};
   desc.Name="Original EoR captured runtime pixel image";
