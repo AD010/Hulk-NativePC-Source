@@ -63,7 +63,28 @@ static HANDLE WINAPI HookCreateFileA(LPCSTR path,DWORD access,DWORD sharing,
  if(slot<0)return originalCreateFile(path,access,sharing,attrs,creation,flags,template_file);
  const int read_only=HbReadOnly(access,creation,flags);
  const long first=(long)HbFirstGeneration(slot==0,read_only);
- const long prior=InterlockedCompareExchange(&generation,first,HB_UNDECIDED);
+ long prior=InterlockedCompareExchange(&generation,first,HB_UNDECIDED);
+ // Only the winner may attempt the virtual index before committing the
+ // sidecar generation. Other threads must not observe a mixture of files.
+ if(prior==HB_UNDECIDED && first==HB_SELECTING){
+  HANDLE f=originalCreateFile(virtual_index,access,sharing,attrs,creation,flags,template_file);
+  const int opened=f!=(HANDLE)(-1);
+  DWORD error=GetLastError();
+  InterlockedExchange(&generation,(long)HbFinishIndexGeneration(opened));
+  if(opened){
+   if(InterlockedExchange(&intercepted_count,1)==0)
+    OutputDebugStringA("[HulkBridge] session selected virtual PC resource generation\n");
+   SetLastError(error);
+   return f;
+  }
+  OutputDebugStringA("[HulkBridge] initial virtual index open failed; using original resources for this session\n");
+  return originalCreateFile(resolved,access,sharing,attrs,creation,flags,template_file);
+ }
+ // Wait only for the first index open, never on subsequent resource I/O.
+ while(prior==HB_SELECTING){
+  Sleep(1);
+  prior=InterlockedCompareExchange(&generation,0,0);
+ }
  const enum HbGeneration selected=(enum HbGeneration)(prior?prior:first);
  const enum HbRoute route=HbChooseRoute(selected,read_only);
  if(route==HB_DENY){SetLastError(5);return (HANDLE)(-1);}
