@@ -5,6 +5,17 @@
 #include <initializer_list>
 #include <cstring>
 int main(){
+  for(unsigned i=0;i<16;++i) {
+    bool fontCorrection=i&1, font=i&2, sceneCorrection=i&4, binding=i&8;
+    assert(hulkpc::ProtectOriginalVertexShader(fontCorrection,font,sceneCorrection,binding)==
+        ((fontCorrection&&font)||(sceneCorrection&&binding)));
+  }
+  assert(hulkpc::HasSceneProjectionBinding(true,true,3,false,252));
+  assert(!hulkpc::HasSceneProjectionBinding(true,true,3,false,253));
+  assert(!hulkpc::HasSceneProjectionBinding(false,true,3,false,0));
+  assert(!hulkpc::HasSceneProjectionBinding(true,false,3,false,0));
+  assert(!hulkpc::HasSceneProjectionBinding(true,true,2,false,0));
+  assert(!hulkpc::HasSceneProjectionBinding(true,true,3,true,0));
   float input[16]={1,2,3,4,5,6,7,8,-9,10,11,12,13,14,15,16};
   float unchanged[16];std::memcpy(unchanged,input,sizeof(input));
   float result[16]{};

@@ -942,8 +942,17 @@ HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9* dev,const DWORD* data,
              L"9fbf5ecc75924160204d24fb0ebe9811f435af7a27131c9808c6da8a1240d655")==0;
       }
     }
+    // A matching CTAB describes register layout, not clip-space math.
+    // Keep the original camera shader whenever scoped Hor+ is requested;
+    // otherwise mixing replaced and original world draws can produce
+    // inconsistent geometry. Other shaders remain eligible for the cache.
+    const bool sceneBinding=hulkpc::HasSceneProjectionBinding(
+        reflection.hasView,reflection.hasWorld,reflection.matrixClass,
+        reflection.originalFont,reflection.view);
+    const bool protectOriginal=hulkpc::ProtectOriginalVertexShader(
+        centerShaderFont,reflection.originalFont,fixAspect,sceneBinding);
     try {
-      if(hulkpc::shadercache::ReplaceVertex(ini,dev,output,realCreateVS,reflection.originalFont))
+      if(hulkpc::shadercache::ReplaceVertex(ini,dev,output,realCreateVS,protectOriginal))
         Log("[ShaderCache] explicit PC vertex shader replacement accepted by D3D9\r\n");
     } catch(...) { /* retain original shader */ }
     // Vertex shaders are COM objects. Remove their reflection when the last
@@ -1263,8 +1272,8 @@ struct ScopedSceneProjection {
       if(it!=shaderMap.end())reflected=it->second;
     }
     if(shader)shader->Release();
-    if(!reflected.hasView || !reflected.hasWorld || reflected.matrixClass!=3 ||
-       reflected.originalFont || reflected.view>252)return;
+    if(!hulkpc::HasSceneProjectionBinding(reflected.hasView,reflected.hasWorld,
+        reflected.matrixClass,reflected.originalFont,reflected.view))return;
     double scale=1.0;
     if(!SceneProjectionScale(device,scale))return;
     reg=reflected.view;

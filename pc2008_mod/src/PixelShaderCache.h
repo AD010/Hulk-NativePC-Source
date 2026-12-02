@@ -144,7 +144,7 @@ inline bool Replace(const wchar_t* ini,IDirect3DDevice9* dev,IDirect3DPixelShade
 using CreateVS=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
 inline bool ReplaceVertex(const wchar_t* ini,IDirect3DDevice9* dev,
                           IDirect3DVertexShader9** output,CreateVS create,
-                          bool protectFont) {
+                          bool protectOriginal) {
   Configure(ini);
   if((!vertexEnabled && !vertexCapture) || !dev || !output || !*output || !create)return false;
   UINT size=0;
@@ -157,9 +157,10 @@ inline bool ReplaceVertex(const wchar_t* ini,IDirect3DDevice9* dev,
   if(!texturecache::Digest(original.data(),size,digest))return false;
   const std::wstring filename=std::wstring(L"VS_")+digest+L".bin";
   if(vertexCapture)Capture(dumpDir+filename,original);
-  // The existing Font viewport correction is keyed to original bytecode.
-  // Do not combine it with an unverified vertex replacement.
-  if(!vertexEnabled || protectFont)return false;
+  // Scoped Font and scene projection corrections rely on original shader
+  // behavior. Matching CTAB/register layout alone does not prove that
+  // replacement bytecode retains that behavior. Capture remains independent.
+  if(!vertexEnabled || protectOriginal)return false;
   std::vector<uint32_t> replacement;
   if(!Read(shaderDir+filename,replacement) || replacement==original ||
      !Compatible(original.data(),original.size(),replacement.data(),replacement.size()))return false;
