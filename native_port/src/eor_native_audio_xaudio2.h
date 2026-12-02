@@ -137,6 +137,7 @@ class NativeXAudio2Mixer {
   bool PauseVoice(VoiceId id,bool pause) noexcept;
   bool SetVoiceGain(VoiceId id,float gain) noexcept;
   bool SetBusVolume(Bus bus,float gain) noexcept;
+  bool SetMasterVolume(float gain) noexcept;
   void SetMuted(bool muted) noexcept;
   void Update() noexcept;
   void StopAll() noexcept;

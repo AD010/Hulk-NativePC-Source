@@ -7,6 +7,13 @@
 #include <vector>
 using namespace hulk::eor::audio;
 int main() {
+  static_assert(NativeHostOutputGain(-1)==0.f);
+  static_assert(NativeHostOutputGain(0)==0.f);
+  static_assert(NativeHostOutputGain(50)==0.5f);
+  static_assert(NativeHostOutputGain(100)==1.f);
+  static_assert(NativeHostOutputGain(150)==1.5f);
+  static_assert(NativeHostOutputGain(200)==2.f);
+  static_assert(NativeHostOutputGain(201)==0.f);
   NativeFmodOutputRoute route;
   assert(!route.CanPlayNative());
   route.Observe(OriginalPcmActivity::Silent);

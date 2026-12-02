@@ -1068,6 +1068,13 @@ bool NativeXAudio2Mixer::SetBusVolume(Bus bus,float gain) noexcept {
     if(!state_->UpdateVolume(*voice))ok=false;
   return ok;
 }
+bool NativeXAudio2Mixer::SetMasterVolume(float gain) noexcept {
+  if(!Ready() || !std::isfinite(gain) || gain<0.f || gain>2.f)return false;
+  std::lock_guard lock(state_->mutex);
+  // The mastering voice includes dry and wet output, without replacing
+  // original event gain, category controls, or room/reverb proportions.
+  return SUCCEEDED(state_->master->SetVolume(gain,XAUDIO2_COMMIT_NOW));
+}
 void NativeXAudio2Mixer::SetMuted(bool muted) noexcept {
   if(!Ready())return;
   std::lock_guard lock(state_->mutex);

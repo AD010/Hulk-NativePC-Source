@@ -1243,16 +1243,15 @@ static void RefreshNativeFmodOutput() noexcept {
     std::lock_guard lock(g_native_fmod_route_mutex);
     if(!g_native_fmod_auto_output || !g_native_fmod_route_mixer)return;
     const auto volume=rex::cvar::Query<int32_t>("audio_volume");
+    const auto gain=audio::NativeHostOutputGain(volume);
     const bool audible=g_native_fmod_route.CanPlayNative() &&
-        !rex::cvar::Query<bool>("audio_mute") && volume>0 && volume<=200;
+        !rex::cvar::Query<bool>("audio_mute") && gain>0.f;
     if(audible && volume!=g_native_fmod_route_volume) {
-      const auto gain=static_cast<float>(volume)/100.f;
-      for(const auto bus:{audio::Bus::Music,audio::Bus::Sfx,audio::Bus::Dialog})
-        if(!g_native_fmod_route_mixer->SetBusVolume(bus,gain)) {
-          g_native_fmod_route_mixer->SetMuted(true);
-          g_native_fmod_route_audible=false;
-          return;
-        }
+      if(!g_native_fmod_route_mixer->SetMasterVolume(gain)) {
+        g_native_fmod_route_mixer->SetMuted(true);
+        g_native_fmod_route_audible=false;
+        return;
+      }
       g_native_fmod_route_volume=volume;
     }
     if(audible!=g_native_fmod_route_audible) {
