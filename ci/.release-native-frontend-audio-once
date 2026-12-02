@@ -1,1 +1,1 @@
-One-time native Windows Release: original frontend clip geometry, alternate font declarations and verified native FMOD output; queue behind current visual QA.
+One-time native Windows Release: fix MSVC C4456 in texture regression; original float2/float3 clip-space and fullscreen target proof; native audio route retained.
