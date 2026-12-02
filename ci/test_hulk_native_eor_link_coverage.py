@@ -1029,6 +1029,38 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read)",tick)
         self.assertIn("PaintFrontendExit(scratch,read)",tick)
 
+    def test_optional_cloud_input_cannot_block_compiled_candidate_delivery(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        names = (
+            "Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)",
+            "Verify source-free output ZIP",
+            "Assemble versioned private game ZIP for cloud verification",
+            "Deliver game ZIP to PRIVATE GitHub release, not public artifact",
+            "Prepare optional owner-only full game data for cloud visual test",
+            "Verify original cloud game input before gameplay QA",
+            "Free cloud Vulkan visual smoke test (not a Release certification)",
+            "Save cloud visual diagnostics privately",
+        )
+        positions = [workflow.index("- name: " + name) for name in names]
+        self.assertEqual(positions, sorted(positions))
+        delivery = workflow[positions[3]:positions[4]]
+        self.assertIn("steps.package_private_release.outcome == 'success'", delivery)
+        self.assertIn("!inputs.embedded_guest_sync", delivery)
+        self.assertIn("Compiled candidate only", delivery)
+        self.assertNotIn("steps.cloud_visual.outcome", delivery)
+        prepare = workflow[positions[4]:positions[5]]
+        verify = workflow[positions[5]:positions[6]]
+        smoke = workflow[positions[6]:positions[7]]
+        self.assertIn("continue-on-error: true", prepare)
+        self.assertIn("continue-on-error: true", verify)
+        self.assertIn("steps.cloud_input_prepare.outcome == 'success'", verify)
+        self.assertIn("steps.cloud_input_verify.outcome }}' -ne 'success'", smoke)
+        self.assertIn("$qaArgs += '-HostOnly'", smoke)
+        script = (ROOT / "ci/run_hulk_cloud_visual.ps1").read_text(encoding="utf-8")
+        self.assertLess(script.index("if($HostOnly)"), script.index("$dataZip ="))
+        self.assertIn("blocked_unverified_full_game_data", script)
+        self.assertIn("if(-not $sourceGate){throw", script)
+
     def test_windows_eor_only_link_excludes_compatibility_renderer(self):
         cmake=TARGET.read_text()
         self.assertIn('option(HULK_EOR_ONLY',cmake)

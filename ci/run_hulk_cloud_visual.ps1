@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory=$true)][string]$Workspace,
-  [Parameter(Mandatory=$true)][string]$Scratch
+  [Parameter(Mandatory=$true)][string]$Scratch,
+  [switch]$HostOnly
 )
 $ErrorActionPreference = 'Stop'
 $report = Join-Path $Scratch 'report'
@@ -251,6 +252,13 @@ try {
     }
   }catch{$status.gfxreconstruct['error']=$_.Exception.Message}
   Write-Host ("[HULK/GFXRECON] tool={0}; probe={1}" -f $status.gfxreconstruct.state,$status.gfxreconstruct.probe.state)
+  # Workflow verification is authoritative. A failed or skipped input
+  # check cannot authorize an extracted directory, a partial download,
+  # or an automatic second multi-gigabyte transfer.
+  if($HostOnly) {
+    $status.game='blocked_unverified_full_game_data'
+    return
+  }
   $dataZip = Join-Path $Scratch 'Hulk-USA-GameData.zip'
   $data=Join-Path $Scratch 'data'
   if (Test-Path -LiteralPath $data -PathType Container) {
