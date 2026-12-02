@@ -76,9 +76,29 @@ bool CanResizeWindowed(HWND hwnd) noexcept {
   const auto style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
   return (style&WS_CAPTION)==WS_CAPTION && !(style&WS_CHILD);
 }
-bool ApplyWindowedPhysicalSize(HWND hwnd,display::HostSize requested) {
-  if(!CanResizeWindowed(hwnd) || !requested.width || !requested.height ||
-     !display::IsHostSizeSetting(requested.width,requested.height))return false;
+std::optional<display::HostSize> CurrentMonitorPhysicalSize(HWND hwnd) noexcept {
+  const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+  MONITORINFOEXW info{};
+  info.cbSize=sizeof(info);
+  if(!monitor || !GetMonitorInfoW(monitor,reinterpret_cast<MONITORINFO*>(&info)))return {};
+  DEVMODEW mode{};
+  mode.dmSize=sizeof(mode);
+  if(!EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode) ||
+     (mode.dmFields&(DM_PELSWIDTH|DM_PELSHEIGHT))!=(DM_PELSWIDTH|DM_PELSHEIGHT) ||
+     !mode.dmPelsWidth || !mode.dmPelsHeight ||
+     !display::IsHostSizeSetting(mode.dmPelsWidth,mode.dmPelsHeight))return {};
+  return display::HostSize{mode.dmPelsWidth,mode.dmPelsHeight};
+}
+bool ApplyNativePhysicalSize(HWND hwnd,display::HostSize configured) {
+  if(!hwnd || !IsWindow(hwnd) || IsIconic(hwnd) ||
+     !display::IsHostSizeSetting(configured.width,configured.height))return false;
+  // Automatic desktop size is a real selectable live setting, not an
+  // invalid zero-sized client. Keep 0x0 in the CVar and persisted TOML.
+  const auto desktop=(!configured.width && !configured.height)?
+      CurrentMonitorPhysicalSize(hwnd):std::optional<display::HostSize>{};
+  const auto target=display::ResolveHostSize(configured,desktop.value_or(display::HostSize{}));
+  if(!target)return false;
+  const auto requested=*target;
   struct PhysicalResizePixels {
     DPI_AWARENESS_CONTEXT previous=SetThreadDpiAwarenessContext(
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -89,13 +109,32 @@ bool ApplyWindowedPhysicalSize(HWND hwnd,display::HostSize requested) {
   if(!physical.previous)return false;
   RECT old{},client{};
   if(!GetWindowRect(hwnd,&old) || !GetClientRect(hwnd,&client))return false;
+  const auto old_w=rex::cvar::Query<int32_t>("window_width");
+  const auto old_h=rex::cvar::Query<int32_t>("window_height");
+  const auto commit=[&]() {
+    if(rex::cvar::SetFlagByName("window_width",std::to_string(configured.width)) &&
+       rex::cvar::SetFlagByName("window_height",std::to_string(configured.height))) {
+      REXLOG_INFO("[HULK/DISPLAY] live client {}x{}; setting {}x{}",
+                  requested.width,requested.height,configured.width,configured.height);
+      return true;
+    }
+    (void)rex::cvar::SetFlagByName("window_width",std::to_string(old_w));
+    (void)rex::cvar::SetFlagByName("window_height",std::to_string(old_h));
+    return false;
+  };
+  // No window mutation is necessary if the actual physical client already
+  // matches the chosen mode. This also covers desktop borderless fullscreen
+  // toggling between an explicit native size and the automatic desktop.
+  if(client.right-client.left==LONG(requested.width) &&
+     client.bottom-client.top==LONG(requested.height))return commit();
+  // Never steal SDL's exclusive/borderless mode ownership or resize a
+  // maximized window. Such differing modes still need a mode transition.
+  if(!CanResizeWindowed(hwnd))return false;
   RECT bounds{0,0,LONG(requested.width),LONG(requested.height)};
   const auto dpi=GetDpiForWindow(hwnd);
   if(!dpi || !AdjustWindowRectExForDpi(&bounds,
       static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,
       static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi))return false;
-  const auto old_w=rex::cvar::Query<int32_t>("window_width");
-  const auto old_h=rex::cvar::Query<int32_t>("window_height");
   // Keep the last presented pointer geometry invalid during WM_SIZE.
   g_presented_native_extent.store(0,std::memory_order_release);
   if(!SetWindowPos(hwnd,nullptr,0,0,bounds.right-bounds.left,bounds.bottom-bounds.top,
@@ -103,12 +142,7 @@ bool ApplyWindowedPhysicalSize(HWND hwnd,display::HostSize requested) {
   const bool exact=GetClientRect(hwnd,&client) &&
       client.right-client.left==LONG(requested.width) &&
       client.bottom-client.top==LONG(requested.height);
-  if(exact &&
-     rex::cvar::SetFlagByName("window_width",std::to_string(requested.width)) &&
-     rex::cvar::SetFlagByName("window_height",std::to_string(requested.height))) {
-    REXLOG_INFO("[HULK/DISPLAY] live window client {}x{}; Vulkan resize follows",requested.width,requested.height);
-    return true;
-  }
+  if(exact && commit())return true;
   // A constrained or rejected native resize must not report a fake
   // applied mode. Restore the previous physical client and runtime flags.
   (void)rex::cvar::SetFlagByName("window_width",std::to_string(old_w));
@@ -123,9 +157,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // Registered private message carries only bounded values; no pointers
     // or references to a destroyed guest menu are queued.
     if(hwnd==g_window.load(std::memory_order_acquire) &&
-       wp<=8192u && lp>0 && lp<=8192) {
+       wp<=8192u && lp>=0 && lp<=8192 &&
+       display::IsHostSizeSetting(uint32_t(wp),uint32_t(lp))) {
       try {
-        if(!ApplyWindowedPhysicalSize(hwnd,{uint32_t(wp),uint32_t(lp)}))
+        if(!ApplyNativePhysicalSize(hwnd,{uint32_t(wp),uint32_t(lp)}))
           REXLOG_WARN("[HULK/DISPLAY] live window resize unavailable; saved mode requires restart");
       } catch (...) {
         REXLOG_WARN("[HULK/DISPLAY] live window resize failed");
@@ -344,8 +379,7 @@ bool GameWindowQueueResolution(std::string_view value) {
   const auto requested=display::ParseHostSize(value);
   const HWND hwnd=g_window.load(std::memory_order_acquire);
   DWORD process=0;
-  if(!requested || !requested->width || !requested->height ||
-     !CanResizeWindowed(hwnd) ||
+  if(!requested || !hwnd || !IsWindow(hwnd) || IsIconic(hwnd) ||
      !GetWindowThreadProcessId(hwnd,&process) || process!=GetCurrentProcessId())return false;
   const auto message=NativeResizeMessage();
   return message && PostMessageW(hwnd,message,requested->width,requested->height)!=0;
