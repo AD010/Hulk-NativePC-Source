@@ -1,5 +1,5 @@
 import unittest
-from configure_hulk_cloud_case import CLOUD_CASES, configure, count_matching_frames
+from configure_hulk_cloud_case import CLOUD_CASES, configure, count_matching_frames, phase_evidence
 from pathlib import Path
 import struct
 import tempfile
@@ -54,6 +54,30 @@ class CloudCaseTest(unittest.TestCase):
             (root/"eor-source-5.bmp").write_bytes(varied)
             self.assertEqual(count_matching_frames(root,1280,720,True),1)
             self.assertEqual(count_matching_frames(root,1280,720),3)
+
+    def test_phase_evidence_cannot_pass_intro_or_duplicate_frames(self):
+        w,h=96,96
+        def bmp(seed):
+            pixels=w*h*4
+            header=bytearray(54)
+            struct.pack_into("<2sI",header,0,b"BM",54+pixels)
+            struct.pack_into("<IIiiHHII",header,10,54,40,w,-h,1,32,0,pixels)
+            return bytes(header)+bytes(v for y in range(h) for x in range(w)
+                for v in ((x*3+seed)%256,(y*5+seed)%256,90,255))
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            for name,seed in (("intro-1-0-0",0),("menu-2-0-0",10),
+                              ("menu-3-4-1",15),("menu-4-4-1",15),
+                              ("play-5-5-2",20),("play-6-5-2",80),
+                              ("resume-7-2-4",10),("eor-source-9",20)):
+                (root/("eor-source-"+name+".bmp")).write_bytes(bmp(seed))
+            evidence=phase_evidence(root,w,h)
+            self.assertEqual(evidence["intro"]["perspective"],0)
+            self.assertEqual(evidence["menu"]["visible"],3)
+            self.assertEqual(evidence["menu"]["perspective"],2)
+            self.assertEqual(evidence["menu"]["distinct_3d"],1)
+            self.assertEqual(evidence["play"]["distinct_archive_3d"],2)
+            self.assertEqual(evidence["resume"]["visible"],0)
 
 if __name__ == "__main__":
     unittest.main()

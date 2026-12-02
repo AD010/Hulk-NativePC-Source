@@ -3,22 +3,22 @@ import json
 import re
 import sys
 import struct
+import hashlib
 import tomllib
 from pathlib import Path
 
 # One ordered matrix shared by the launcher, acceptance gate and tests.
 # CPU Vulkan gets a longer observation window for the larger render targets.
 CLOUD_CASES = (
-    {"id": "source-aspect", "width": 1280, "height": 720, "samples": 18},
-    {"id": "source-aspect-2x", "width": 2560, "height": 1440, "samples": 24},
-    {"id": "native-16x10", "width": 1280, "height": 800, "samples": 18},
-    {"id": "native-16x10-full", "width": 2560, "height": 1600, "samples": 24},
+    {"id": "source-aspect", "width": 1280, "height": 720, "samples": 72},
+    {"id": "source-aspect-2x", "width": 2560, "height": 1440, "samples": 84},
+    {"id": "native-16x10", "width": 1280, "height": 800, "samples": 72},
+    {"id": "native-16x10-full", "width": 2560, "height": 1600, "samples": 84},
 )
 
 
-def count_matching_frames(directory: Path, width: int, height: int, visible_only: bool = False) -> int:
-    """Count only complete native QA BMPs at the requested physical size."""
-    count = 0
+def matching_frames(directory: Path, width: int, height: int, visible_only: bool = False):
+    """Yield only complete native QA BMPs at the requested physical size."""
     for path in directory.glob("eor-source-*.bmp"):
         with path.open("rb") as stream:
             header = stream.read(54)
@@ -51,8 +51,58 @@ def count_matching_frames(directory: Path, width: int, height: int, visible_only
             distinct = {tuple(v//8 for v in c) for c in colors}
             if bright < 16 or len(distinct) < 8:
                 continue
-        count += 1
-    return count
+        yield path
+
+
+def count_matching_frames(directory: Path, width: int, height: int, visible_only: bool = False) -> int:
+    return sum(1 for _ in matching_frames(directory, width, height, visible_only))
+
+
+PHASES = ("intro", "menu", "play", "pause", "resume")
+FRAME_NAME = re.compile(r"eor-source-(intro|menu|play|pause|resume)-(\d+)-(\d+)-(\d+)\.bmp\Z")
+
+
+def phase_evidence(directory: Path, width: int, height: int) -> dict:
+    """A movie, clear, or UI-only draw cannot satisfy a 3D evidence gate.
+
+    The phase is the input driver's requested phase, not game identity.
+    The renderer supplies the source epoch and actual 3D draw counts.
+    A distinct RGB grid in two epochs is a smoke condition, not a visual
+    quality certification or a guarantee of responsive player controls.
+    """
+    result = {phase: {"visible": 0, "perspective": 0, "archive_3d": 0,
+                      "distinct_3d": 0, "distinct_archive_3d": 0}
+              for phase in PHASES}
+    seen = set()
+    grids = {phase: set() for phase in PHASES}
+    archive_grids = {phase: set() for phase in PHASES}
+    for path in matching_frames(directory, width, height, True):
+        match = FRAME_NAME.fullmatch(path.name)
+        if not match:
+            continue
+        phase, seq, perspective, models = match.groups()
+        seq, perspective, models = map(int, (seq, perspective, models))
+        if not seq or models > perspective or seq in seen:
+            continue
+        seen.add(seq)
+        record = result[phase]
+        record["visible"] += 1
+        if not perspective:
+            continue
+        record["perspective"] += 1
+        raw = path.read_bytes()
+        # Ignore alpha and tolerate tiny changes; compare a fixed RGB grid.
+        signature = hashlib.sha256(bytes(
+            raw[54 + (min(height-1,y*height//33)*width+min(width-1,x*width//33))*4+c]//8
+            for y in range(1,33) for x in range(1,33) for c in range(3))).hexdigest()
+        grids[phase].add(signature)
+        if models:
+            record["archive_3d"] += 1
+            archive_grids[phase].add(signature)
+    for phase in PHASES:
+        result[phase]["distinct_3d"] = len(grids[phase])
+        result[phase]["distinct_archive_3d"] = len(archive_grids[phase])
+    return result
 
 
 def configure(source: str, root: str, width: int, height: int) -> str:
@@ -94,6 +144,9 @@ if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] in ("--count-frames", "--count-visible-frames"):
         print(count_matching_frames(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]),
                                     visible_only=sys.argv[1] == "--count-visible-frames"))
+        sys.exit(0)
+    if len(sys.argv) == 5 and sys.argv[1] == "--phase-evidence":
+        print(json.dumps(phase_evidence(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))))
         sys.exit(0)
     original, output, root, w, h = sys.argv[1:]
     text = Path(original).read_text(encoding="utf-8-sig")

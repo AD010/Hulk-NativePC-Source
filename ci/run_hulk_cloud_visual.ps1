@@ -289,12 +289,37 @@ public static class HulkCloudWindow {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
 }
 '@
     $desktopCapture=$true
   } catch {
     $status['desktop_capture_error']=$_.Exception.Message
+  }
+  # Only send real PC keyboard input to the disposable game's own
+  # foreground window. No save injection, memory writes, or fake state.
+  function Send-CloudKey {
+    param($Process,[byte]$Key,[int]$Milliseconds=350)
+    $Process.Refresh()
+    if($Process.HasExited){return $false}
+    $window=$Process.MainWindowHandle
+    if($window -eq [IntPtr]::Zero){return $false}
+    if([HulkCloudWindow]::GetForegroundWindow() -ne $window){
+      [void][HulkCloudWindow]::SetForegroundWindow($window)
+      Start-Sleep -Milliseconds 150
+    }
+    if([HulkCloudWindow]::GetForegroundWindow() -ne $window){return $false}
+    [HulkCloudWindow]::keybd_event($Key,0,0,[UIntPtr]::Zero)
+    try {Start-Sleep -Milliseconds $Milliseconds}
+    finally {[HulkCloudWindow]::keybd_event($Key,0,2,[UIntPtr]::Zero)}
+    return $true
+  }
+  function Get-CloudPhaseEvidence {
+    param([string]$Directory,[int]$Width,[int]$Height)
+    $json=& python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') --phase-evidence $Directory $Width $Height
+    if($LASTEXITCODE -ne 0){throw 'Phase evidence analysis failed'}
+    return ($json | ConvertFrom-Json)
   }
   $status['cases']=[ordered]@{}
   $status.game='cases_started_no_visual_acceptance'
@@ -309,6 +334,17 @@ public static class HulkCloudWindow {
     New-Item -ItemType Directory -Force -Path $caseReport | Out-Null
     $caseResult=[ordered]@{width=$case.width;height=$case.height;state='not_started';desktop_frames=0;resolved_eor_frames=0;matching_eor_frames=0;visible_eor_frames=0;exit_probe='not_started';native_menu_pages=@()}
     $status.cases[$case.id]=$caseResult
+    $caseResult['phase']='intro'
+    $caseResult['menu_observed']=$false
+    $caseResult['pause_observed']=$false
+    $caseResult['movement_sent']=$false
+    $caseResult['resume_movement_sent']=$false
+    $caseResult['start_attempts']=0
+    $caseResult['phase_evidence']=$null
+    $caseResult['input_events']=@()
+    $phaseFile=Join-Path $caseReport 'qa-phase.txt'
+    Set-Content -LiteralPath $phaseFile -Value 'intro' -Encoding ascii
+    $phaseTick=0
     $game=$null
     $logsIsolated=$false
     try {
@@ -334,7 +370,7 @@ public static class HulkCloudWindow {
       $env:HULK_QA_CAPTURE_DIR=$oldCapture
       $caseResult.state='started'
       for($i=0;$i -lt $case.samples;$i++) {
-    Start-Sleep -Seconds 10
+    Start-Sleep -Seconds 6
     $game.Refresh()
     if ($game.HasExited) {
       $game.WaitForExit()
@@ -342,34 +378,83 @@ public static class HulkCloudWindow {
       $caseResult['exit_code']=$game.ExitCode
       break
     }
-    # Only exercise the disposable game, never another foreground
-    # application or an unrecognized game state. Observe the real native
-    # title/confirmation widget mutations before choosing the next key.
-    if($case.id -eq 'source-aspect' -and $desktopCapture -and
-       $caseResult.exit_probe -ne 'cancelled') {
+    # State-aware navigation, not a fixed-duration splash recording.
+    # Bounded retries allow the original game's menus to continue even
+    # if a rendering regression prevents the expected 3D image.
+    if($desktopCapture) {
       try {
-        $hwnd=$game.MainWindowHandle
-        if($hwnd -ne [IntPtr]::Zero -and [HulkCloudWindow]::GetForegroundWindow() -eq $hwnd) {
-          $logs=@(Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse)
-          $marks=@(foreach($log in $logs) {
-            Select-String -LiteralPath $log.FullName -Pattern '\[HULK/QA-FRONTEND\] mode=(title|confirm)' |
-              ForEach-Object { $_.Matches[0].Groups[1].Value }
-          })
-          $mode=if($marks.Count){$marks[-1]}else{''}
-          if($caseResult.exit_probe -eq 'not_started' -and $mode -eq 'title') {
-            $visible=& python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') --count-visible-frames $caseReport $case.width $case.height
-            if($LASTEXITCODE -eq 0 -and [int]$visible -gt 0) {
-              [HulkCloudWindow]::keybd_event(27,0,0,[UIntPtr]::Zero)
-              try {Start-Sleep -Milliseconds 400} finally {[HulkCloudWindow]::keybd_event(27,0,2,[UIntPtr]::Zero)}
-              $caseResult.exit_probe='escape_sent'
-            }
-          } elseif($caseResult.exit_probe -eq 'escape_sent' -and $mode -eq 'confirm') {
-            [HulkCloudWindow]::keybd_event(78,0,0,[UIntPtr]::Zero)
-            try {Start-Sleep -Milliseconds 400} finally {[HulkCloudWindow]::keybd_event(78,0,2,[UIntPtr]::Zero)}
-            $caseResult.exit_probe='cancel_sent'
-          } elseif($caseResult.exit_probe -eq 'cancel_sent' -and $mode -eq 'title') {
+        $logs=@(Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse)
+        $marks=@(foreach($log in $logs) {
+          Select-String -LiteralPath $log.FullName -Pattern '\[HULK/QA-FRONTEND\] mode=(title|confirm)' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value }
+        })
+        $mode=if($marks.Count){$marks[-1]}else{''}
+        $pauseMarks=@(foreach($log in $logs) {
+          Select-String -LiteralPath $log.FullName -Pattern 'owner_page=UIPage_Pause_(Settings|GameSettings|AudioSettings|CameraSettings) '
+        })
+        $elapsed=$i-$phaseTick
+        $nextPhase=''
+        if($caseResult.phase -eq 'intro'){
+          if($mode -eq 'title'){
+            $caseResult.menu_observed=$true
+            $nextPhase='menu'
+          }elseif($i -ge 3 -and $i%3 -eq 0 -and $caseResult.start_attempts -lt 6){
+            if(Send-CloudKey $game 13){$caseResult.start_attempts++;$caseResult.input_events+=("intro_enter:"+$i)}
+          }
+        }elseif($caseResult.phase -eq 'menu'){
+          # Capture menu before accepting SinglePlayer; retain the existing
+          # Escape/cancel test on the baseline case.
+          if($elapsed -ge 2 -and $case.id -eq 'source-aspect' -and $caseResult.exit_probe -eq 'not_started' -and $mode -eq 'title'){
+            if(Send-CloudKey $game 27){$caseResult.exit_probe='escape_sent'}
+          }elseif($caseResult.exit_probe -eq 'escape_sent' -and $mode -eq 'confirm'){
+            if(Send-CloudKey $game 78){$caseResult.exit_probe='cancel_sent'}
+          }elseif($caseResult.exit_probe -eq 'cancel_sent' -and $mode -eq 'title'){
             $caseResult.exit_probe='cancelled'
           }
+          if($elapsed -ge 7 -and $mode -eq 'title' -and
+             ($case.id -ne 'source-aspect' -or $caseResult.exit_probe -eq 'cancelled' -or $elapsed -ge 12)){
+            if(Send-CloudKey $game 32){$caseResult.input_events+=("singleplayer_accept:"+$i);$nextPhase='play'}
+          }
+        }elseif($caseResult.phase -eq 'play'){
+          # Space is the game's original accept binding. A bounded pair
+          # of further accepts can traverse New Game/difficulty prompts.
+          if($elapsed -in @(2,4)){
+            if(Send-CloudKey $game 32){$caseResult.input_events+=("game_accept:"+$i)}
+          }
+          if($elapsed -ge 8){
+            $ev=Get-CloudPhaseEvidence $caseReport $case.width $case.height
+            if($ev.play.archive_3d -ge 1 -and -not $caseResult.movement_sent){
+              if(Send-CloudKey $game 87 1200){$caseResult.movement_sent=$true;$caseResult.input_events+=("move_w:"+$i)}
+            }
+            if($caseResult.movement_sent -and $ev.play.distinct_archive_3d -ge 2){
+              if(Send-CloudKey $game 13){$caseResult.input_events+=("pause_enter:"+$i);$nextPhase='pause'}
+            }elseif($elapsed -ge 24){
+              # Still attempt the authentic pause route for diagnostics;
+              # failure to reach it cannot become a gameplay pass.
+              if(Send-CloudKey $game 13){$caseResult.input_events+=("pause_attempt:"+$i);$nextPhase='pause'}
+            }
+          }
+        }elseif($caseResult.phase -eq 'pause'){
+          if($pauseMarks.Count -gt 0){$caseResult.pause_observed=$true}
+          if($elapsed -eq 2 -and -not $caseResult.pause_observed){
+            if(Send-CloudKey $game 27){$caseResult.input_events+=("pause_settings:"+$i)}
+          }
+          if($caseResult.pause_observed -and $elapsed -ge 4){
+            if(Send-CloudKey $game 27){$caseResult.input_events+=("pause_back:"+$i)}
+            if(Send-CloudKey $game 13){$caseResult.input_events+=("resume_enter:"+$i);$nextPhase='resume'}
+          }
+        }elseif($caseResult.phase -eq 'resume'){
+          if(-not $caseResult.resume_movement_sent -and $elapsed -ge 2){
+            if(Send-CloudKey $game 68 1200){$caseResult.resume_movement_sent=$true;$caseResult.input_events+=("move_d:"+$i)}
+          }
+          if($elapsed -ge 7){
+            $ev=Get-CloudPhaseEvidence $caseReport $case.width $case.height
+            if($ev.resume.distinct_archive_3d -ge 2){break}
+          }
+        }
+        if($nextPhase){
+          $caseResult.phase=$nextPhase;$phaseTick=$i
+          Set-Content -LiteralPath $phaseFile -Value $nextPhase -Encoding ascii
         }
       } catch {$caseResult['input_probe_error']=$_.Exception.Message}
     }
@@ -416,6 +501,7 @@ public static class HulkCloudWindow {
         $visible = & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') --count-visible-frames $caseReport $case.width $case.height
         if($LASTEXITCODE -ne 0){throw 'Native frame content check failed'}
         $caseResult.visible_eor_frames=[int]$visible
+        $caseResult.phase_evidence=Get-CloudPhaseEvidence $caseReport $case.width $case.height
       } catch {
         $caseResult.state='error'
         $caseResult['error']=$_.Exception.Message
@@ -429,6 +515,15 @@ public static class HulkCloudWindow {
             ForEach-Object { $_.Matches[0].Groups[1].Value }
         })
         $caseResult.native_menu_pages=@($pages | Sort-Object -Unique)
+      }
+      if($caseResult.phase_evidence){
+        $ev=$caseResult.phase_evidence
+        $caseResult['menu_3d_candidate']=($caseResult.menu_observed -and $ev.menu.perspective -ge 2 -and $ev.menu.distinct_3d -ge 2)
+        $caseResult['gameplay_3d_candidate']=($caseResult.menu_3d_candidate -and
+          $caseResult.movement_sent -and $caseResult.pause_observed -and
+          $caseResult.resume_movement_sent -and $ev.play.distinct_archive_3d -ge 2 -and
+          $ev.pause.visible -ge 1 -and $ev.resume.distinct_archive_3d -ge 2)
+        Write-Host ("[HULK/CLOUD-STAGES] {0}: menu_3d={1}; play_3d={2}; pause_owner={3}; resume_3d={4}; gameplay_candidate={5}" -f $case.id,$ev.menu.perspective,$ev.play.archive_3d,$caseResult.pause_observed,$ev.resume.archive_3d,$caseResult.gameplay_3d_candidate)
       }
       $status.frames+=$caseResult.desktop_frames
       $caseResult['source_sha']=$env:GITHUB_SHA
@@ -489,7 +584,7 @@ public static class HulkCloudWindow {
   # On an actual failed source-frame test, capture one independent
   # short reproduction at the original aspect ratio. Do not replace
   # existing per-case evidence or mix instrumented frames with QA.
-  if($gfxTools -and @($status.cases.Values | Where-Object {$_.visible_eor_frames -lt 1}).Count -gt 0){
+  if($gfxTools -and @($status.cases.Values | Where-Object {-not $_.gameplay_3d_candidate}).Count -gt 0){
     try {
       & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root 1280 720
       if($LASTEXITCODE -ne 0){throw 'Trace reproduction config rejected'}
@@ -548,12 +643,14 @@ public static class HulkCloudWindow {
       $id=$case.id
       if(-not $status.cases.Contains($id) -or
          $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
-         $status.cases[$id].visible_eor_frames -lt 1) {
+         $status.cases[$id].visible_eor_frames -lt 1 -or
+         -not $status.cases[$id].menu_3d_candidate -or
+         -not $status.cases[$id].gameplay_3d_candidate) {
         $sourceGate=$false;break
       }
     }
   }
-  if(-not $sourceGate){throw 'Cloud game smoke test did not capture a nonflat native EoR frame in every requested resolution; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
+  if(-not $sourceGate){throw 'Cloud game smoke test did not verify original 3D menu and post-pause gameplay frame evidence in every requested resolution; see private diagnostics. Compiled ZIP is a candidate, not a validated game.'}
   if($status.cases['source-aspect'].exit_probe -ne 'cancelled'){
     throw 'Native keyboard Escape and cancellation not verified on the original title UI. Candidate only.'
   }

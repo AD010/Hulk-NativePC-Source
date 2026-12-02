@@ -5233,6 +5233,31 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         owner->backend->DiscardUnsubmittedOriginalFontDraws(frame->sequence);
         return;
       }
+      // Only a sampled QA frame incurs this additional analysis. Tie
+      // the actual resolved pixels to the submitted original draw epoch;
+      // count archive meshes and live perspective matrices, not UI/movie
+      // texture variety. These are evidence, not automatic scene labels.
+      if(host->BeginCloudFrameEvidence(frame->sequence)) {
+        uint32_t perspective=0,archive_models=0;
+        const auto guest=owner->contract.output.original_guest;
+        if(guest.width && guest.height) {
+          const auto aspect=double(guest.width)/guest.height;
+          for(const auto& item:draws) {
+            if(item.original_dynamic_font_draw || !item.draw.index_count ||
+               item.original_point_list || item.draw.original_vertex_only ||
+               !item.draw.guest_shader_constants)continue;
+            const auto* vertex=current->shaders->Find(item.vertex_source_sha256,aot::Stage::Vertex);
+            const auto* reflected=current->reflection->Find(item.vertex_source_sha256,aot::Stage::Vertex);
+            if(!vertex || !reflected ||
+               !aot::IdentifyLiveScalarProjection(*vertex,*reflected,
+                   *item.draw.guest_shader_constants,aspect))continue;
+            ++perspective;
+            if(!item.original_runtime_draw && item.original_model_hash &&
+               item.original_mesh_header_offset!=SIZE_MAX)++archive_models;
+          }
+        }
+        host->SetCloudFrameEvidence(perspective,archive_models);
+      }
       std::vector<std::shared_ptr<const void>> retained(models.begin(),models.end());
       const auto result=owner->native_executor->Submit(
           owner->contract.output,draws,*frame,std::move(retained));

@@ -25,6 +25,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <array>
 #include <vector>
 #include <cstring>
 #include "eor_cloud_frame_pixels.h"
@@ -52,7 +53,13 @@ struct PhysicalClientPixels {
 struct CloudFrameCapture {
   std::filesystem::path directory;
   unsigned count=0;
+  std::array<unsigned,5> phase_counts{};
+  unsigned phase=0;
+  uint64_t sequence=0;
+  uint32_t perspective=0,archive_models=0;
+  bool armed=false;
   std::chrono::steady_clock::time_point next{};
+  static constexpr const char* phases[]{"intro","menu","play","pause","resume"};
   void Configure() noexcept {
     try {
       wchar_t value[32768]{};
@@ -61,13 +68,27 @@ struct CloudFrameCapture {
         directory=value;
     } catch(...) {}
   }
-  bool Due() noexcept {
-    if(directory.empty() || count>=24)return false;
+  bool Begin(uint64_t source_sequence) noexcept {
+    armed=false;
+    if(directory.empty() || count>=24 || !source_sequence)return false;
     const auto now=std::chrono::steady_clock::now();
     if(now<next)return false;
-    next=now+std::chrono::seconds(10);
-    return true;
+    next=now+std::chrono::seconds(5);
+    try {
+      std::ifstream in(directory/"qa-phase.txt");
+      std::string label;
+      if(!std::getline(in,label))return false;
+      for(unsigned i=0;i<phase_counts.size();++i)if(label==phases[i]) {
+        // Reserve a separate budget for actual menu/gameplay/pause/resume.
+        // Intro cannot exhaust the later readback budget.
+        if(phase_counts[i]>=(i==0u?4u:5u))return false;
+        phase=i;sequence=source_sequence;perspective=0;archive_models=0;
+        armed=true;return true;
+      }
+    } catch(...) {}
+    return false;
   }
+  bool Due() const noexcept {return armed;}
   std::vector<std::byte> Read(Diligent::IRenderDevice* device,
       Diligent::IDeviceContext* context,Diligent::ITexture* image) noexcept {
     using namespace Diligent;
@@ -110,7 +131,10 @@ struct CloudFrameCapture {
   void Save(const std::vector<std::byte>& bytes) noexcept {
     if(bytes.empty())return;
     try {
-      auto path=directory/("eor-source-"+std::to_string(count)+".bmp");
+      if(!armed)return;
+      auto path=directory/("eor-source-"+std::string(phases[phase])+"-"+
+          std::to_string(sequence)+"-"+std::to_string(perspective)+"-"+
+          std::to_string(archive_models)+".bmp");
       auto temporary=path; temporary+=L".tmp";
       {
         std::ofstream stream(temporary,std::ios::binary|std::ios::trunc);
@@ -120,7 +144,7 @@ struct CloudFrameCapture {
         if(!stream){std::filesystem::remove(temporary);return;}
       }
       std::filesystem::rename(temporary,path);
-      ++count;
+      ++count;++phase_counts[phase];armed=false;
     } catch(...) {}
   }
 };
@@ -258,6 +282,15 @@ bool EorWin32VulkanHost::Present(bool vsync) noexcept {
     return true;
 #endif
   } catch (...) {return false;}
+}
+bool EorWin32VulkanHost::BeginCloudFrameEvidence(uint64_t sequence) noexcept {
+  return state_ && state_->capture.Begin(sequence);
+}
+void EorWin32VulkanHost::SetCloudFrameEvidence(uint32_t perspective,uint32_t archive_models) noexcept {
+  if(state_ && state_->capture.armed) {
+    state_->capture.perspective=perspective;
+    state_->capture.archive_models=archive_models;
+  }
 }
 bool EorWin32VulkanHost::PresentOriginalColor(
     Diligent::ITextureView* source,bool vsync) noexcept {
