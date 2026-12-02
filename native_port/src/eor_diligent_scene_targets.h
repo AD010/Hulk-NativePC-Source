@@ -556,6 +556,7 @@ inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fi
     const auto source=equation&31u,dest=(equation>>8u)&31u,op=(equation>>5u)&7u;
     if(dest || (op!=0u && op!=1u && op!=4u))return true;
     return !(source==0u || source==1u || source==6u || source==7u ||
+             (source>=12u && source<=15u) ||
              (!alpha && (source==4u || source==5u)));
   };
   return ((state->component_mask&7u) && reads(state->blend,false)) ||

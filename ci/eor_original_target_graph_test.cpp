@@ -49,6 +49,36 @@ Frame Source() {
 }
 }
 int main() {
+  {
+    auto state=Fixed(1280);
+    constexpr size_t blend=16u+21u+5u+1u;
+    constexpr size_t blend1=16u+21u+5u+9u;
+    for(uint32_t i=0;i<4;++i)
+      state.original_register_values[16u+5u+i]=std::bit_cast<uint32_t>(0.25f*float(i+1u));
+    state.original_register_values[blend]=12u|(14u<<16u);
+    auto p=ResolveOriginalBlendConstants(state,1);
+    assert(p && p->used && p->values==(std::array<float,4>{.25f,.5f,.75f,1.f}));
+    assert(!gpu::OriginalColorReadsPrior(state,0));
+    state.original_register_values[blend]=14u|(15u<<16u);
+    p=ResolveOriginalBlendConstants(state,1);
+    assert(p && p->values==(std::array<float,4>{1.f,1.f,1.f,1.f}));
+    state.original_register_values[blend]=12u|(14u<<8u);
+    assert(!ResolveOriginalBlendConstants(state,1));
+    state.original_register_values[blend]=14u;
+    state.original_register_values[16u+4u]=255u;
+    state.original_register_values[blend1]=12u;
+    assert(!ResolveOriginalBlendConstants(state,2));
+    state.original_register_values[16u+4u]=15u;
+    assert(ResolveOriginalBlendConstants(state,2));
+    state.original_register_values[blend]=14u<<8u;
+    assert(gpu::OriginalColorReadsPrior(state,0));
+    state.original_register_values[blend]=1u|(1u<<16u);
+    state.original_register_values[16u+5u]=0x7fc00000u;
+    p=ResolveOriginalBlendConstants(state,1);
+    assert(p && !p->used);
+    state.original_register_values[blend]=12u;
+    assert(!ResolveOriginalBlendConstants(state,1));
+  }
   // Regression for the first real rejected cloud #243 frame: full
   // original Clear then Resolve after selecting a different XDK handle.
   {

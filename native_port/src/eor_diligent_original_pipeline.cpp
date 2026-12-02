@@ -43,8 +43,10 @@ std::optional<Diligent::BLEND_FACTOR> OriginalBlend(uint32_t encoded,
     case 9:if(!alpha)return BLEND_FACTOR_INV_DEST_COLOR;break;
     case 10:return BLEND_FACTOR_DEST_ALPHA;
     case 11:return BLEND_FACTOR_INV_DEST_ALPHA;
+    case 12:case 14:return BLEND_FACTOR_BLEND_FACTOR;
+    case 13:case 15:return BLEND_FACTOR_INV_BLEND_FACTOR;
     case 16:if(!alpha)return BLEND_FACTOR_SRC_ALPHA_SAT;break;
-    default:break; // Xenos blend constants require an independent source value
+    default:break;
   }
   return {};
 }
@@ -115,6 +117,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
      (polygon_mode==1u && (polygon_front!=2u || polygon_back!=2u)) ||
      (*raster&(7u<<11)) || (*raster&(1u<<20)))
     return {};
+  if(!xdk::ResolveOriginalBlendConstants(source,source_proven_attachments.NumRenderTargets))return {};
   const uint32_t samples=(*surface>>16u)&3u;
   if(samples>2u)return {};
   const auto compare=OriginalCompare((*depth>>4u)&7u);

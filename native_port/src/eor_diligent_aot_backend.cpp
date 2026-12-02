@@ -493,6 +493,7 @@ struct DiligentEorDirectBackend::State {
     FloatRegisterAbi vs_abi=FloatRegisterAbi::External,ps_abi=FloatRegisterAbi::External;
     native::HostRasterWindow raster{};
     std::optional<uint32_t> stencil_reference;
+    std::optional<std::array<float,4>> blend_constants;
     std::optional<PipelineVariantKey> variant;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> variant_pipeline;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> draw_bindings;
@@ -1845,6 +1846,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         if(!reference)return false;
         packed.stencil_reference=*reference&255u;
       }
+      const auto blend=xdk::ResolveOriginalBlendConstants(live_state,*count);
+      if(!blend)return false;
+      if(blend->used)packed.blend_constants=blend->values;
       if(!same_attachments || !MatchesOriginalXdkGraphicsState(pass,live_state)) {
         // A streamed material owns the shader pair, vertex layout and
         // images, but fixed-function state belongs to the actual Draw.
@@ -2430,6 +2434,8 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     s.context->SetPipelineState(pipeline);
     if(constants.stencil_reference)
       s.context->SetStencilRef(*constants.stencil_reference);
+    if(constants.blend_constants)
+      s.context->SetBlendFactors(constants.blend_constants->data());
     s.context->CommitShaderResources(resources,
         Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     s.context->SetVertexBuffers(0,binding_count,
