@@ -987,6 +987,24 @@ void RestoreSamplerRequestsForBlock(IDirect3DDevice9* dev) {
     OutputDebugStringA("[HulkPC] sampler state-block rollback failed; filtering disabled for device\n");
   }
 }
+// Replay only the engine requests, through the existing capability and
+// texture-kind checks. Never bind a texture or inject calls while recording.
+void ResumeSamplerEnhancements(IDirect3DDevice9* dev) {
+  DeviceSamplerState snapshot{};
+  {
+    std::lock_guard lock(mipMutex);
+    const auto it=samplerStates.find(dev);
+    if(it==samplerStates.end() ||
+       !it->second.stateBlock.AllowsOverrides(it->second.filteringHooksReady))return;
+    snapshot=it->second;
+  }
+  for(DWORD stage=0;stage<16;++stage) {
+    if(forceTrilinearMip && snapshot.mipPointRequested[stage])
+      OnSampler(dev,stage,D3DSAMP_MIPFILTER,D3DTEXF_POINT);
+    if(anisotropy && snapshot.minLinearRequested[stage])
+      OnSampler(dev,stage,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+  }
+}
 void InstallStateBlockHooks(IDirect3DDevice9* dev,IDirect3DStateBlock9* block) {
   if(!block)return;
   {
@@ -1007,6 +1025,7 @@ HRESULT STDMETHODCALLTYPE OnCreateStateBlock(IDirect3DDevice9* dev,D3DSTATEBLOCK
   RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realCreateStateBlock(dev,type,block);
   if(SUCCEEDED(hr)&&block&&*block)InstallStateBlockHooks(dev,*block);
+  ResumeSamplerEnhancements(dev);
   return hr;
 }
 HRESULT STDMETHODCALLTYPE OnCaptureStateBlock(IDirect3DStateBlock9* block) {
@@ -1014,7 +1033,7 @@ HRESULT STDMETHODCALLTYPE OnCaptureStateBlock(IDirect3DStateBlock9* block) {
   IDirect3DDevice9* dev=nullptr;
   if(SUCCEEDED(block->GetDevice(&dev))&&dev)RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realCaptureStateBlock(block);
-  if(dev)dev->Release();
+  if(dev) {ResumeSamplerEnhancements(dev);dev->Release();}
   return hr;
 }
 HRESULT STDMETHODCALLTYPE OnApplyStateBlock(IDirect3DStateBlock9* block) {
@@ -1054,7 +1073,7 @@ HRESULT STDMETHODCALLTYPE OnApplyStateBlock(IDirect3DStateBlock9* block) {
       }
     }
   }
-  if(dev)dev->Release();
+  if(dev) {ResumeSamplerEnhancements(dev);dev->Release();}
   return hr;
 }
 HRESULT STDMETHODCALLTYPE OnBeginStateBlock(IDirect3DDevice9* dev) {
@@ -1065,7 +1084,7 @@ HRESULT STDMETHODCALLTYPE OnBeginStateBlock(IDirect3DDevice9* dev) {
     std::lock_guard lock(mipMutex);
     const auto it=samplerStates.find(dev);
     if(it!=samplerStates.end())it->second.stateBlock.Begin(true);
-  }
+  } else ResumeSamplerEnhancements(dev);
   return hr;
 }
 HRESULT STDMETHODCALLTYPE OnEndStateBlock(IDirect3DDevice9* dev,IDirect3DStateBlock9** block) {
@@ -1076,6 +1095,7 @@ HRESULT STDMETHODCALLTYPE OnEndStateBlock(IDirect3DDevice9* dev,IDirect3DStateBl
      const auto it=samplerStates.find(dev);
      if(it!=samplerStates.end())it->second.stateBlock.End(true);}
     if(block&&*block)InstallStateBlockHooks(dev,*block);
+    ResumeSamplerEnhancements(dev);
   }
   return hr;
 }
