@@ -1144,12 +1144,11 @@ jobs:
           # No private repository credential is passed to the game or driver.
           python ci/test_configure_hulk_cloud_case.py
           if ($LASTEXITCODE -ne 0) { throw 'Cloud QA test configuration regression failed' }
-          $qaArgs = @()
-          if ('${{ steps.cloud_input_verify.outcome }}' -ne 'success') {
+          $hostOnly = '${{ steps.cloud_input_verify.outcome }}' -ne 'success'
+          if ($hostOnly) {
             Write-Warning 'Full game input not verified. Run host-only QA; do not retry or execute partial original data.'
-            $qaArgs += '-HostOnly'
           }
-          & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual') @qaArgs
+          & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual') -HostOnly:$hostOnly
       - name: Save cloud visual diagnostics privately
         if: always() && inputs.cloud_visual_test
         shell: pwsh

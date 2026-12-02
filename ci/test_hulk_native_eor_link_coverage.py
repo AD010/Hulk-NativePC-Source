@@ -9,6 +9,9 @@ This runs before private game data is downloaded, without a release build.
 """
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import textwrap
 import unittest
 import tempfile
 
@@ -1054,12 +1057,35 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("continue-on-error: true", prepare)
         self.assertIn("continue-on-error: true", verify)
         self.assertIn("steps.cloud_input_prepare.outcome == 'success'", verify)
-        self.assertIn("steps.cloud_input_verify.outcome }}' -ne 'success'", smoke)
-        self.assertIn("$qaArgs += '-HostOnly'", smoke)
+        self.assertIn("steps.cloud_input_verify.outcome", smoke)
         script = (ROOT / "ci/run_hulk_cloud_visual.ps1").read_text(encoding="utf-8")
         self.assertLess(script.index("if($HostOnly)"), script.index("$dataZip ="))
         self.assertIn("blocked_unverified_full_game_data", script)
         self.assertIn("if(-not $sourceGate){throw", script)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell required for switch binding")
+    def test_cloud_visual_invocation_binds_real_host_only_switch(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        smoke = workflow.split("- name: Free cloud Vulkan visual smoke test", 1)[1].split("- name:", 1)[0]
+        invocation = textwrap.dedent(smoke.split("throw 'Cloud QA test configuration regression failed' }", 1)[1])
+        script = (ROOT / "ci/run_hulk_cloud_visual.ps1").read_text(encoding="utf-8")
+        parameters, separator, _ = script.partition("$ErrorActionPreference")
+        self.assertTrue(separator)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ci").mkdir()
+            (root / "ci/run_hulk_cloud_visual.ps1").write_text(
+                parameters + "Write-Output ('host-only=' + $HostOnly.IsPresent)", encoding="utf-8")
+            for outcome in ("success", "failure", "skipped"):
+                with self.subTest(outcome=outcome):
+                    body = invocation.replace("${{ steps.cloud_input_verify.outcome }}", outcome)
+                    entry = root / "invoke.ps1"
+                    entry.write_text("$ErrorActionPreference='Stop'\n$env:GITHUB_WORKSPACE=$PWD.Path\n"
+                                     "$env:RUNNER_TEMP=$PWD.Path\n" + body, encoding="utf-8")
+                    result = subprocess.run(["pwsh", "-NoProfile", "-File", str(entry)], cwd=root,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("host-only=" + str(outcome != "success"), result.stdout)
 
     def test_windows_eor_only_link_excludes_compatibility_renderer(self):
         cmake=TARGET.read_text()
