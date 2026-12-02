@@ -1,6 +1,7 @@
 #include "win32_min.h"
 #include "BridgeMap.h"
 #include "BridgeIndex.h"
+#include "BridgeExtents.h"
 #include "BridgeRouting.h"
 // Original 2008 PC HULK.EXE, verified PE32 x86 only. Read-only resource
 // redirection: original files, Direct3D9 (including DXVK), saves untouched.
@@ -104,8 +105,20 @@ static int CheckArc(const char *path,const HbGroup *g){
   if(end>=4&&end<n&&n-end<=8u*1024u*1024u&&SetFilePointer(f,(long)end,0,0)==end){
    unsigned char *p=(unsigned char*)HeapAlloc(GetProcessHeap(),0,n-end);
    if(p){
-    if(ReadFile(f,p,n-end,&got,0)&&got==n-end)
-     ok=HbArcDirectory(g,end,n,p,got);
+    if(ReadFile(f,p,n-end,&got,0)&&got==n-end&&HbArcDirectory(g,end,n,p,got)){
+     // The index and footer may agree yet alias overlapping payloads.
+     // The offline writer forbids this; enforce the same rule at runtime.
+     uint64_t *ranges=(uint64_t*)HeapAlloc(GetProcessHeap(),0,(size_t)g->count*sizeof(*ranges));
+     if(ranges){
+      for(uint32_t i=0;i<g->count;++i){
+       const unsigned char *prop=HbProps(g,i);
+       uint32_t off=HbU32(prop),size=HbU32(prop+4);
+       ranges[i]=((uint64_t)off<<32)|(off+size);
+      }
+      ok=HbDistinctExtents(ranges,g->count,end);
+      HeapFree(GetProcessHeap(),0,ranges);
+     }
+    }
     HeapFree(GetProcessHeap(),0,p);
    }
   }
