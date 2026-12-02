@@ -27,6 +27,7 @@
 
 #include "pc_menu.h"
 #include "native_resolution.h"
+#include "../native_resize_request.h"
 #include "native_gpu_autodiag.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -64,9 +65,10 @@ std::atomic<bool> g_restore_after_focus{false};
 std::atomic<bool> g_restore_after_menu{false};
 
 POINT g_last_mouse{-100000, -100000};
+display::NativeResizeRequest g_pending_native_resize;
 
 UINT NativeResizeMessage() noexcept {
-  static const UINT message=RegisterWindowMessageW(L"Hulk.NativePC.PhysicalResize.v1");
+  static const UINT message=RegisterWindowMessageW(L"Hulk.NativePC.PhysicalResize.v2");
   return message;
 }
 // Only a regular windowed client can be resized in place. Borderless and
@@ -154,16 +156,21 @@ bool ApplyNativePhysicalSize(HWND hwnd,display::HostSize configured) {
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if(const auto resize=NativeResizeMessage();resize && msg==resize) {
-    // Registered private message carries only bounded values; no pointers
-    // or references to a destroyed guest menu are queued.
+    // The message owns no guest pointer. Skip superseded requests and
+    // acknowledge only the exact generation that actually reached Win32.
     if(hwnd==g_window.load(std::memory_order_acquire) &&
-       wp<=8192u && lp>=0 && lp<=8192 &&
-       display::IsHostSizeSetting(uint32_t(wp),uint32_t(lp))) {
-      try {
-        if(!ApplyNativePhysicalSize(hwnd,{uint32_t(wp),uint32_t(lp)}))
-          REXLOG_WARN("[HULK/DISPLAY] live window resize unavailable; saved mode requires restart");
-      } catch (...) {
-        REXLOG_WARN("[HULK/DISPLAY] live window resize failed");
+       wp>0 && uint64_t(wp)<=UINT32_MAX && lp>=0 && uint64_t(lp)<=UINT32_MAX) {
+      const display::NativeResizeRequest::Ticket request{uint32_t(wp),uint32_t(lp)};
+      const display::HostSize size{request.dimensions&0xffffu,request.dimensions>>16u};
+      if(g_pending_native_resize.Pending(request)) {
+        try {
+          if(!display::IsHostSizeSetting(size.width,size.height) ||
+             !ApplyNativePhysicalSize(hwnd,size))
+            REXLOG_WARN("[HULK/DISPLAY] live window resize unavailable; saved mode requires restart");
+        } catch (...) {
+          REXLOG_WARN("[HULK/DISPLAY] live window resize failed");
+        }
+        g_pending_native_resize.Finish(request);
       }
     }
     return 0;
@@ -310,8 +317,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // Do not carry a destroyed window or old subclass procedure into
     // the next game window. Clear only the identities this callback owns.
     HWND expected=hwnd;
-    if(g_window.compare_exchange_strong(expected,nullptr,std::memory_order_acq_rel))
+    if(g_window.compare_exchange_strong(expected,nullptr,std::memory_order_acq_rel)) {
+      g_pending_native_resize.Reset();
       g_old_proc.store(nullptr,std::memory_order_release);
+    }
     expected=hwnd;
     g_renderer_window.compare_exchange_strong(expected,nullptr,std::memory_order_acq_rel);
   }
@@ -382,7 +391,20 @@ bool GameWindowQueueResolution(std::string_view value) {
   if(!requested || !hwnd || !IsWindow(hwnd) || IsIconic(hwnd) ||
      !GetWindowThreadProcessId(hwnd,&process) || process!=GetCurrentProcessId())return false;
   const auto message=NativeResizeMessage();
-  return message && PostMessageW(hwnd,message,requested->width,requested->height)!=0;
+  if(!message)return false;
+  const auto request=g_pending_native_resize.Begin(requested->width,requested->height);
+  if(hwnd!=g_window.load(std::memory_order_acquire) ||
+     !PostMessageW(hwnd,message,WPARAM(request.generation),LPARAM(request.dimensions))) {
+    g_pending_native_resize.Finish(request);
+    return false;
+  }
+  return true;
+}
+bool GameWindowResolutionPending(std::string_view value) {
+  const auto size=display::ParseHostSize(value);
+  const HWND hwnd=g_window.load(std::memory_order_acquire);
+  return size && hwnd && IsWindow(hwnd) &&
+      g_pending_native_resize.PendingSize(size->width,size->height);
 }
 std::string GameWindowNextResolution(std::string_view current,bool forward) {
   const HWND hwnd=g_window.load(std::memory_order_acquire);
@@ -502,6 +524,7 @@ bool GameWindowRequestClose() {return false;}
 bool GameWindowNativeMenuPointer(float&,float&) {return false;}
 std::string GameWindowNextResolution(std::string_view,bool) {return {};}
 bool GameWindowQueueResolution(std::string_view) {return false;}
+bool GameWindowResolutionPending(std::string_view) {return false;}
 #endif
 
 // What the input hook passes: the state it saw last for slot `user`, and whether it changed.

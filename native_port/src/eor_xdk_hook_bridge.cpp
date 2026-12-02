@@ -130,6 +130,7 @@ bool NativeInputHasQueuedPausePress() noexcept;
 bool NativeInputTakeQueuedPausePress() noexcept;
 std::string GameWindowNextResolution(std::string_view current,bool forward);
 bool GameWindowQueueResolution(std::string_view value);
+bool GameWindowResolutionPending(std::string_view value);
 void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept;
 void RestoreOriginalCameraMenuOptions(uint8_t* base) noexcept;
 }
@@ -1140,6 +1141,8 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           },[] {return hulk::GameWindowRequestClose();},
           [](std::string_view current,bool forward) {
             return hulk::GameWindowNextResolution(current,forward);
+          },[](std::string_view value) {
+            return hulk::GameWindowResolutionPending(value);
           });
       };
       if(event->event==ui::PcEvent::Enter) {

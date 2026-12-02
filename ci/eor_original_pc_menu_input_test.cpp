@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_original_pc_menu.h"
+#include "../native_port/src/native_resize_request.h"
 #include <cstdlib>
 #include <map>
 using namespace hulk::eor::ui;
@@ -211,12 +212,21 @@ int main(){
   std::string applied_display="0x0";
   auto read_display=[&](std::string_view key){return key=="window_size"?applied_display:std::string("false");};
   std::string mode_written;unsigned mode_writes=0;
+  hulk::display::NativeResizeRequest resize;
+  hulk::display::NativeResizeRequest::Ticket ticket{};
   auto save_mode=[&](std::string_view key,std::string_view value){
     Check(key=="window_size");mode_written=value;++mode_writes;
+    const auto size=hulk::display::ParseHostSize(value);
+    Check(size.has_value());
+    ticket=resize.Begin(size->width,size->height);
     return PcMenuCommitResult{true,false};
   };
   auto display_event=[&](PcEvent e,const std::function<std::string(std::string_view,bool)>& modes){
-    return menu.Handle(owner,row,e,true,capture,read_display,save_mode,{},modes);
+    return menu.Handle(owner,row,e,true,capture,read_display,save_mode,{},modes,
+      [&](std::string_view value){
+        const auto size=hulk::display::ParseHostSize(value);
+        return size && resize.PendingSize(size->width,size->height);
+      });
   };
   auto unavailable=[](std::string_view,bool){return std::string{};};
   Check(display_event(PcEvent::Select,unavailable));
@@ -225,7 +235,20 @@ int main(){
   Check(display_event(PcEvent::Increase,unavailable)&&mode_writes==0);
   auto actual_mode=[](std::string_view,bool){return std::string("2560x1600");};
   Check(display_event(PcEvent::Increase,actual_mode)&&mode_writes==1&&mode_written=="2560x1600");
+  Check(frame.rows[1].find("2560x1600 (applying)")!=std::string::npos);
+  // A stale completion, including the same physical dimensions, cannot
+  // acknowledge a newer window request.
+  const auto old=ticket;
+  ticket=resize.Begin(2560,1600);
+  resize.Finish(old);
+  Check(resize.Pending(ticket));
+  resize.Finish(ticket);
+  Check(display_event(PcEvent::Increase,unavailable)&&mode_writes==1);
   Check(frame.rows[1].find("2560x1600 (restart)")!=std::string::npos);
+  const auto automatic=resize.Begin(0,0);
+  Check(resize.Pending(automatic)&&resize.PendingSize(0,0));
+  resize.Reset();
+  Check(!resize.Pending(automatic)&&!resize.PendingSize(0,0));
   applied_display="2560x1600";
   Check(display_event(PcEvent::Down,unavailable)&&mode_writes==1);
   Check(frame.rows[1].find("2560x1600")!=std::string::npos &&

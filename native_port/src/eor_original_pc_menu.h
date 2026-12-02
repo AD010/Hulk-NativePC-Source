@@ -307,7 +307,8 @@ class OriginalPcStorageMenu {
   bool Handle(uint32_t owner,uint32_t row,PcEvent event,bool focused,
       Paint&& paint,ReadValue&& read_value,Commit&& commit,
       const std::function<bool()>& request_exit={},
-      const std::function<std::string(std::string_view,bool)>& next_resolution={}) {
+      const std::function<std::string(std::string_view,bool)>& next_resolution={},
+      const std::function<bool(std::string_view)>& resolution_pending={}) {
     if(!Owns(owner,row))return false;
     // Once the focused PC row consumed an input, a repaint failure must
     // never dispatch that same input to the retail StorageOption action.
@@ -431,12 +432,16 @@ class OriginalPcStorageMenu {
         }
       }
     }
+    const auto pending_label=[&](std::string_view key,std::string_view value) {
+      return key=="window_size" && resolution_pending && resolution_pending(value)?
+          " (applying)" : " (restart)";
+    };
     const std::string title=std::string(PcCategoryName(section_))+" ";
     std::string text=title;
     text+=std::to_string(cursor_+1)+"/"+std::to_string(rows.size())+": ";
     text+=selected.label;text+=" = ";text+=PcStorageDisplayValue(selected,value);
     if(failed)text+=" (save failed)";
-    else if(pending_.contains(selected.key))text+=" (restart)";
+    else if(pending_.contains(selected.key))text+=pending_label(selected.key,value);
     PcMenuVisual frame;frame.compact=text;
     const size_t start=(cursor_/kNativePcPageRows)*kNativePcPageRows;
     frame.count=std::min(kNativePcPageRows,rows.size()-start);
@@ -452,7 +457,7 @@ class OriginalPcStorageMenu {
       const std::string row_value=active?value:(p==pending_.end()?read_value(r.key):p->second);
       frame.rows[i]+=PcStorageDisplayValue(r,row_value);
       if(active && failed)frame.rows[i]+=" (save failed)";
-      else if(p!=pending_.end())frame.rows[i]+=" (restart)";
+      else if(p!=pending_.end())frame.rows[i]+=pending_label(r.key,row_value);
     }
     if(PaintPcMenuVisual(paint,frame))return true;
     // The event belonged to the PC page even when no setting was saved.
