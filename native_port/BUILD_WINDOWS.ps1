@@ -643,7 +643,7 @@ try {
   if ($NativeXLink) {
     $nativeSources += @('eor_xdk_hook_bridge.cpp', 'eor_diligent_aot_backend.cpp',
       'eor_diligent_original_pipeline.cpp', 'eor_diligent_spirv_shaders.cpp',
-      'eor_native_frame_executor.cpp', 'native_x_renderer_hulk.cpp',
+      'eor_native_frame_executor.cpp', 'eor_win32_startup.cpp',
       'eor_win32_vulkan_host.cpp', 'eor_vulkan_color_transfer.cpp')
   }
   $targetLines = @(& ninja -C $BuildDir -t targets all)

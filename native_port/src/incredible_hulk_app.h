@@ -37,9 +37,15 @@ extern "C" rex::system::IGraphicsSystem* hulk_create_embedded_guest_sync();
 namespace hulk {
 void InstallCrashReport();  // crash_report.cpp
 #if defined(HULK_NATIVE_X_LINKED)
+#if defined(HULK_EOR_ONLY)
+bool EorInitialize(rex::system::IGraphicsSystem* graphics, rex::ui::Window* window,
+                       const std::filesystem::path& cache,
+                       const std::filesystem::path& source_root);
+#else
 bool NativeXInitialize(rex::system::IGraphicsSystem* graphics, rex::ui::Window* window,
                        const std::filesystem::path& cache,
                        const std::filesystem::path& source_root);
+#endif
 #endif
 }  // namespace hulk
 
@@ -475,7 +481,11 @@ class IncredibleHulkApp : public rex::ReXApp {
            eor_virtual_ids_))
       REXLOG_WARN("[HULK/EOR-AOT] coherent private source pack rejected "
                   "at Vulkan worker handoff");
+#if defined(HULK_EOR_ONLY)
+    const bool vulkan_active = hulk::EorInitialize(
+#else
     const bool vulkan_active = hulk::NativeXInitialize(
+#endif
         runtime() ? runtime()->graphics_system() : nullptr,
         window(), runtime() ? runtime()->cache_root() : std::filesystem::path{},
         eor_source_pack_root_);

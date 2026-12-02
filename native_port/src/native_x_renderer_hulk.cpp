@@ -1,3 +1,6 @@
+#if defined(HULK_EOR_ONLY)
+#error Legacy compatibility startup must never be compiled into independent EoR
+#endif
 
 #if !defined(HULK_EOR_ONLY)
 #include "native_x_hulk_profile.h"
@@ -53,60 +56,6 @@ namespace hulk {
 #ifdef _WIN32
 void GameWindowRegisterNativeWindow(void* handle) noexcept;
 #endif
-#if defined(HULK_EOR_ONLY)
-// The SDK still provides the original PPC/XDK synchronization ABI, but
-// the game never instantiates a NativeX profile, device, worker or callback.
-bool NativeXInitialize(rex::system::IGraphicsSystem* graphics,
-    rex::ui::Window* window,const std::filesystem::path& cache,
-    const std::filesystem::path& source_root) {
-  if(!graphics || !window || graphics->has_presentation() || graphics->presenter() ||
-     graphics->provider()) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] independent host requires provider-free guest sync and sole presentation ownership");
-    return false;
-  }
-  using namespace eor::xdk;
-  if(CompiledSourceCall(0x82880778u)!=OriginalSourceCall::Present ||
-     CompiledSourceCall(0x82888C40u)!=OriginalSourceCall::ClearF ||
-     CompiledSourceCall(0x8288E318u)!=OriginalSourceCall::DrawIndexedVertices) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] missing compiled original Draw roles");
-    return false;
-  }
-  const auto root=source_root.empty()?eor::source::ResolvePackRoot(cache,{}):source_root;
-  if(!HasVerifiedSourceShaderPack() &&
-     !InstallVerifiedSourceShaderPackFromDirectory(root) &&
-     !HasVerifiedOriginalShaderCaptureIndex()) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: original shader identity bank unavailable");
-    return false;
-  }
-  rex::cvar::SetFlagByName("hulk_eor_xdk_capture","true");
-  if(!CaptureEnabled()) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: original Draw capture disabled");
-    return false;
-  }
-  InstallOriginalEorMaterialCandidateIndexPath(root/"HEORCND1.bin");
-  auto* hwnd=window->GetNativeWindowHandle();
-  if(!hwnd) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: native HWND missing");
-    return false;
-  }
-  if(!graphics->SetHostRendering(false)) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: SDK synchronization-only mode rejected");
-    return false;
-  }
-  auto host=std::make_unique<eor::gpu::EorWin32VulkanHost>();
-  if(!host->Create(hwnd)) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] startup failed: independent Vulkan device or swapchain creation");
-    return false;
-  }
-  auto& ui=window->app_context();
-  if(!StartExclusiveEorFrames(std::move(host),[&ui](std::function<void()> task) {
-       return ui.CallInUIThreadDeferred(std::move(task));
-     }))return false;
-  GameWindowRegisterNativeWindow(hwnd);
-  REXLOG_INFO("[HULK/EOR-WIN32] independent Vulkan host initialized without NativeX renderer linkage; awaiting original frame");
-  return true;
-}
-#else
 namespace {
 
 std::unique_ptr<nx::GameProfile> g_profile;
@@ -548,5 +497,4 @@ bool NativeXInitialize(
   return true;
 }
 
-#endif // independent/legacy initialization
 } // namespace hulk

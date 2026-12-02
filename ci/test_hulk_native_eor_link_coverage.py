@@ -736,6 +736,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("recoveredOwner[0].original_model_hash==0xCAFE",cxx)
         self.assertIn("sourceFrame.calls[0].source_vb0.reset();",cxx)
 
+    def test_independent_eor_startup_has_no_legacy_translation_unit(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text()
+        app = (ROOT / "native_port/src/incredible_hulk_app.h").read_text()
+        build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
+        native = (ROOT / "native_port/src/eor_win32_startup.cpp").read_text()
+        legacy = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        self.assertIn("target_sources(incredible_hulk PRIVATE src/eor_win32_startup.cpp)", cmake)
+        self.assertIn("target_sources(incredible_hulk PRIVATE src/native_x_hulk_profile.cpp src/native_x_renderer_hulk.cpp)", cmake)
+        self.assertNotIn("src/eor_xdk_hook_bridge.cpp src/native_x_renderer_hulk.cpp", cmake)
+        self.assertIn("'eor_native_frame_executor.cpp', 'eor_win32_startup.cpp'", build)
+        self.assertIn("hulk::EorInitialize(", app)
+        self.assertIn("bool EorInitialize(", native)
+        self.assertIn("graphics->provider()", native)
+        self.assertIn("StartExclusiveEorFrames(", native)
+        self.assertNotIn("native_x_renderer::", native)
+        self.assertNotIn("native_x_renderer/", native)
+        self.assertIn("#error Legacy compatibility startup", legacy)
+        self.assertNotIn("independent Vulkan host initialized without NativeX renderer linkage", legacy)
+
     def test_direct_eor_request_never_forces_native_x(self):
         source=(ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
         self.assertIn('rex::cvar::Query<bool>("hulk_eor_vulkan_replay")',source)
