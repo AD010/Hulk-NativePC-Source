@@ -26,13 +26,20 @@ struct RuntimePixelLayout {
 inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
     const std::array<uint32_t,6>& f) noexcept {
   const auto signs=f[0]&1023u;
-  // No arrays, volumes, packed mip tails or multi-level textures here.
-  // A zero mip address means only the base exists, even if max LOD is set.
+  // No arrays, volumes, or sampled non-base mip levels. A zero mip
+  // address means only the base exists, even if max LOD is set.
   if((signs!=2u && signs!=254u) || (f[1]&(1u<<10)) ||
-     ((f[5]>>9)&3u)!=1u || (f[2]>>26) || (f[5]&(1u<<11)) ||
+     ((f[5]>>9)&3u)!=1u || (f[2]>>26) ||
      ((f[4]>>2)&15u) || (((f[5]>>12)&0x1ffffu) && ((f[4]>>6)&15u)))return {};
   RuntimePixelLayout p;
   p.format=f[1]&63u;p.width=(f[2]&8191u)+1u;p.height=((f[2]>>13)&8191u)+1u;
+  // The packed-levels flag does NOT mean level zero is packed.
+  // GetPackedMipLevel = max(ceil(log2(min(width,height)))-4,0).
+  // Real run #254 rejected a 960x720 tiled BC1 RGB-gamma image with
+  // word5=0xa00 and no mip address. Its tail would begin at level 6,
+  // so the source base has ordinary tiling. Reject only an actual
+  // packed base (<=16 on the shorter axis), whose origin needs decoding.
+  if((f[5]&(1u<<11)) && std::min(p.width,p.height)<=16u)return {};
   const auto sample=f[3]&0x7ffffu;
   switch(p.format) {
     case 2: if(sample!=0xd10u)return {};p.block=1;p.bpb=1;break;

@@ -202,6 +202,31 @@ int main() {
   assert(cache.ChargedBytes()==0 && cache.Adopt(image)==image);
   assert(cache.ChargedBytes()==16 && second->pixels[0]!=image->pixels[0]);
   fetch[5]|=1u<<11;
-  assert(!DecodeRuntimePixelLayout(fetch));
+  assert(!DecodeRuntimePixelLayout(fetch)); // 2x2 genuinely packed base
+  // Actual #254 descriptor shape, flags and sampling controls; the
+  // physical address is relocated to a synthetic fixture allocation.
+  const std::array<uint32_t,6> frontend{0x880048feu,0x1012u,
+      0x59e3bfu,0xa80d10u,3u,0xa00u};
+  const auto layout=DecodeRuntimePixelLayout(frontend);
+  assert(layout && layout->width==960u && layout->height==720u &&
+         layout->format==18u && layout->pitch==256u &&
+         layout->bpb==8u && layout->block==4u && layout->tiled);
+  std::vector<std::byte> frontend_storage(256u*192u*8u);
+  for(uint32_t y=0;y<180u;++y)for(uint32_t x=0;x<240u;++x) {
+    const auto address=OriginalTiled2DOffset(x,y,256u,8u);
+    for(uint32_t b=0;b<8u;++b)
+      frontend_storage[static_cast<size_t>(address)+b]=std::byte((x+3u*y+b)&255u);
+  }
+  const auto frontend_image=CaptureRuntimePixelImage(42u,frontend,
+      [&](uint32_t address,std::byte* data,size_t count) {
+        if(address!=4096u || count>frontend_storage.size())return false;
+        std::copy_n(frontend_storage.data(),count,data);return true;
+      },16u<<20);
+  assert(frontend_image && frontend_image->row_pitch==1920u &&
+         frontend_image->pixels.size()==345600u &&
+         MatchesRuntimePixelImage(*frontend_image,42u,frontend));
+  for(uint32_t y=0;y<180u;++y)for(uint32_t x=0;x<240u;++x)
+    for(uint32_t b=0;b<8u;++b)
+      assert(frontend_image->pixels[(y*240u+x)*8u+b]==std::byte((x+3u*y+b)&255u));
 
 }
