@@ -153,6 +153,45 @@ int main() {
     assert(!ResolveOriginalBlendConstants(state,1));
   }
   {
+    // Real XDK component masks select the constraints on the shared
+    // native dynamic blend vector. A red-only alpha factor and a
+    // green-only color factor can coexist without changing either MRT.
+    auto state=Fixed(1280);
+    constexpr size_t blend0=16u+21u+5u+1u;
+    constexpr size_t blend1=16u+21u+5u+9u;
+    for(uint32_t i=0;i<4;++i)
+      state.original_register_values[16u+5u+i]=std::bit_cast<uint32_t>(0.25f*float(i+1u));
+    state.original_register_values[blend0]=14u;
+    state.original_register_values[blend1]=12u;
+    state.original_register_values[16u+4u]=0x21u;
+    auto p=ResolveOriginalBlendConstants(state,2);
+    assert(p && p->used && p->values==(std::array<float,4>{1.f,.5f,0.f,0.f}));
+    state.original_register_values[16u+4u]=0x11u;
+    assert(!ResolveOriginalBlendConstants(state,2));
+    // Verify every pair of component masks; overlap is incompatible
+    // when the color and alpha values differ on that written channel.
+    for(uint32_t m0=0;m0<16u;++m0)for(uint32_t m1=0;m1<16u;++m1) {
+      state.original_register_values[16u+4u]=m0|(m1<<4u);
+      p=ResolveOriginalBlendConstants(state,2);
+      if(m0&m1&7u)assert(!p);
+      else {
+        assert(p && p->used==bool((m0|m1)&7u));
+        for(uint32_t channel=0;channel<3u;++channel) {
+          const auto bit=1u<<channel;
+          assert(p->values[channel]==((m0&bit)?1.f:(m1&bit)?0.25f*float(channel+1u):0.f));
+        }
+        assert(p->values[3]==0.f);
+      }
+    }
+    state.original_register_values[blend0]=12u;
+    state.original_register_values[16u+5u]=0x7fc00000u;
+    state.original_register_values[16u+4u]=2u;
+    p=ResolveOriginalBlendConstants(state,1);
+    assert(p && p->used && p->values==(std::array<float,4>{0.f,.5f,0.f,0.f}));
+    state.original_register_values[16u+4u]=1u;
+    assert(!ResolveOriginalBlendConstants(state,1));
+  }
+  {
     // Empty ORIGINAL raster intersection is stable under native scaling.
     // A subpixel region that might grow into a visible fragment is NOT.
     OriginalRasterWindow raster{0,0,1280,720,0,1,true,{10,0,10,720}};

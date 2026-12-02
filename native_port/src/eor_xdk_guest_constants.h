@@ -251,11 +251,12 @@ inline std::optional<OriginalColorSlotState> ReadOriginalColorSlotState(
 inline std::optional<OriginalBlendConstantPlan> ResolveOriginalBlendConstants(
     const OriginalXdkFixedGraphicsState& source,uint32_t count) noexcept {
   if(!count || count>4u)return {};
-  std::array<uint32_t,4> words{};
+  std::array<uint32_t,4> words{},masks{};
   for(uint32_t slot=0;slot<count;++slot) {
     const auto state=ReadOriginalColorSlotState(source,slot);
     if(!state)return {};
     words[slot]=state->blend;
+    masks[slot]=state->component_mask;
   }
   std::array<float,4> rgba{};
   for(uint32_t i=0;i<4u;++i) {
@@ -263,7 +264,8 @@ inline std::optional<OriginalBlendConstantPlan> ResolveOriginalBlendConstants(
     if(!value)return {};
     rgba[i]=std::bit_cast<float>(*value);
   }
-  return PlanOriginalBlendConstants(std::span<const uint32_t>{words.data(),count},rgba);
+  return PlanOriginalBlendConstants(std::span<const uint32_t>{words.data(),count},rgba,
+      std::span<const uint32_t>{masks.data(),count});
 }
 inline std::optional<OriginalXdkFixedGraphicsState>
 CaptureUsaFixedGraphicsState(uint32_t guest_device,ReadGuestBytes read,
