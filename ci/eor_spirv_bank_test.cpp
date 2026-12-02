@@ -63,6 +63,23 @@ int main() {
     assert(imported && boolean && constructed && lowered[3]>source[3]);
     Bad([&]{(void)LowerOriginalCubeGamma(source,2u);});
     assert(LowerOriginalCubeGamma(source,0u)==source);
+    auto query=source;
+    // Same authenticated sampled image, but the result is a LOD query.
+    for(size_t i=5;i<query.size();i+=query[i]>>16)
+      if((query[i]&65535u)==87u)query[i]=(5u<<16)|105u;
+    const auto lod=LowerOriginalCubeGamma(query,1u);
+    bool found_query=false;
+    for(size_t i=5;i<lod.size();i+=lod[i]>>16) {
+      const auto op=lod[i]&65535u;
+      if(op==105u)found_query=lod[i+2]==13u;
+      assert(op!=80u); // no color reconstruction for a LOD-only program
+    }
+    assert(found_query);
+    // A direct image fetch on the same gamma slot must not be accepted
+    // merely because a different instruction sampled that slot correctly.
+    auto unsupported=source;
+    unsupported.insert(unsupported.end()-2,{(5u<<16)|95u,3u,15u,9u,14u});
+    Bad([&]{(void)LowerOriginalCubeGamma(unsupported,1u);});
   }
   {
     // Synthetic SPIR-V interface/control flow, no original shader bytes.

@@ -16,8 +16,8 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
   if(!mask)return {src.begin(),src.end()};
   auto fail=[](){throw std::invalid_argument("Unsupported original RGB gamma SPIR-V ABI");};
   if(src.size()<5 || src[0]!=0x07230203u || !src[3] || src[3]>0x1000000u)fail();
-  std::map<uint32_t,uint32_t> cubes,loads,sampled,vector_types;
-  uint32_t fp=0,boolean=0,glsl=0;size_t function=0,memory_model=0;uint16_t declared=0,converted=0;
+  std::map<uint32_t,uint32_t> cubes,loads,sampled,extracted_images,vector_types;
+  uint32_t fp=0,boolean=0,glsl=0;size_t function=0,memory_model=0;uint16_t declared=0,handled=0;
   for(size_t i=5;i<src.size();) {
     const uint32_t n=src[i]>>16,op=src[i]&65535u;if(!n || n>src.size()-i)fail();
     auto w=src.subspan(i,n);
@@ -43,6 +43,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     else if(op==54 && !function)function=i;
     else if(op==61 && n>=4)loads[w[2]]=w[3];
     else if(op==86 && n==5)sampled[w[2]]=w[3];
+    else if(op==100 && n==4)extracted_images[w[2]]=w[3];
     i+=n;
   }
   if(!fp || !function || !memory_model || memory_model>=function || (mask&~declared))fail();
@@ -62,10 +63,28 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
   for(size_t i=function;i<src.size();) {
     const auto n=src[i]>>16,op=src[i]&65535u;auto w=src.subspan(i,n);i+=n;
     bool gamma=false;uint32_t slot=0;
-    if(op>=87 && op<=97 && n>=4){auto s=sampled.find(w[3]);if(s!=sampled.end()){auto l=loads.find(s->second);if(l!=loads.end()){auto c=cubes.find(l->second);if(c!=cubes.end()){slot=c->second;gamma=(mask&(1u<<slot))!=0;}}}}
+    // An OpImageQueryLod (105) returns LOD, not sampled colors. It is
+    // used by the original getCompTexLOD adapter and needs no RGB decode.
+    // Track direct image reads too: do not silently ignore an unsupported
+    // color fetch from a slot that also has a supported sample.
+    if(((op>=87 && op<=98) || op==105) && n>=4) {
+      uint32_t image=w[3];
+      if(const auto e=extracted_images.find(image);e!=extracted_images.end())image=e->second;
+      if(const auto s=sampled.find(image);s!=sampled.end())image=s->second;
+      if(const auto l=loads.find(image);l!=loads.end()) {
+        if(const auto c=cubes.find(l->second);c!=cubes.end()) {
+          slot=c->second;gamma=(mask&(1u<<slot))!=0;
+        }
+      }
+    }
     if(!gamma){out.insert(out.end(),w.begin(),w.end());continue;}
+    handled|=uint16_t(1u<<slot);
+    if(op==105) {
+      if(n!=5 || !sampled.contains(w[3]))fail();
+      out.insert(out.end(),w.begin(),w.end());continue;
+    }
     if((op!=87 && op!=88) || !vector_types.contains(w[1]) || vector_types.at(w[1])!=fp)fail();
-    converted|=uint16_t(1u<<slot);const uint32_t raw=next++,type=w[1],original=w[2];
+    const uint32_t raw=next++,type=w[1],original=w[2];
     auto start=out.size();out.insert(out.end(),w.begin(),w.end());out[start+2]=raw;
     uint32_t components[4]{};
     for(unsigned c=0;c<4;++c){const uint32_t val=next++;emit(81,{fp,val,raw,c});if(c==3){components[c]=val;continue;}
@@ -81,6 +100,6 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     }
     emit(80,{type,original,components[0],components[1],components[2],components[3]});
   }
-  if(converted!=mask)fail();out[3]=next;return out;
+  if(handled!=mask)fail();out[3]=next;return out;
 }
 }
