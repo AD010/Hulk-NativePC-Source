@@ -1,5 +1,7 @@
 #include "../native_port/src/eor_shader_reflection.h"
+#include "../native_port/src/native_camera_projection.h"
 #include <cassert>
+#include <limits>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -16,6 +18,24 @@ static void Entry(std::vector<uint8_t>& b,uint8_t key,int stage,bool projection)
   for(int i=0;i<2;++i){W(b,UINT32_MAX);W(b,0);}
 }
 int main(){
+  // Pixel-space UI projection in either original matrix convention.
+  using hulk::camera::IsOriginalPixelSpaceProjection;
+  std::array<float,16> ortho{2.f/1280,0,0,-1,0,-2.f/720,0,1,
+                              0,0,1,0,0,0,0,1};
+  assert(IsOriginalPixelSpaceProjection(ortho,1280,720));
+  auto transposed=ortho;
+  for(size_t row=0;row<4;++row)for(size_t col=0;col<4;++col)
+    transposed[row*4+col]=ortho[col*4+row];
+  assert(IsOriginalPixelSpaceProjection(transposed,1280,720));
+  assert(!IsOriginalPixelSpaceProjection(ortho,1280,800));
+  auto changed=ortho;changed[12]=0.1f;
+  assert(!IsOriginalPixelSpaceProjection(changed,1280,720));
+  changed=ortho;changed[3]=0.f;
+  assert(!IsOriginalPixelSpaceProjection(changed,1280,720));
+  changed=ortho;changed[1]=0.01f;
+  assert(!IsOriginalPixelSpaceProjection(changed,1280,720));
+  changed=ortho;changed[10]=std::numeric_limits<float>::quiet_NaN();
+  assert(!IsOriginalPixelSpaceProjection(changed,1280,720));
   auto path=std::filesystem::temp_directory_path()/"hulk_reflection_synthetic.bin";
   std::vector<uint8_t> b{'H','E','O','R','R','E','F','1'};
   W(b,2);W(b,1);Entry(b,0x11,1,true);Entry(b,0x22,2,false);

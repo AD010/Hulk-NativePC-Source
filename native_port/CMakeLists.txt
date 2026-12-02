@@ -477,6 +477,19 @@ if(HULK_GAME_INPUT_PROBE)
     target_sources(incredible_hulk PRIVATE src/game_input_probe.cpp)
 endif()
 
+# Record the exact checked-out revision in the executable itself. A stale
+# file copied over a new ZIP cannot masquerade as a newly compiled build.
+execute_process(COMMAND git rev-parse HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    RESULT_VARIABLE _hulk_revision_result
+    OUTPUT_VARIABLE _hulk_source_revision
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+string(LENGTH "${_hulk_source_revision}" _hulk_revision_length)
+if(NOT _hulk_revision_result EQUAL 0 OR NOT _hulk_revision_length EQUAL 40 OR
+   NOT _hulk_source_revision MATCHES "^[0-9a-f]+$")
+    set(_hulk_source_revision "unknown")
+endif()
+target_compile_definitions(incredible_hulk PRIVATE HULK_SOURCE_REVISION="${_hulk_source_revision}")
 string(REPLACE "." "," HULK_VERSION_COMMAS "${HULK_VERSION}")
 target_compile_definitions(incredible_hulk PRIVATE
     HULK_VERSION="${HULK_VERSION}" HULK_VERSION_COMMAS=${HULK_VERSION_COMMAS},0

@@ -68,6 +68,32 @@ inline std::optional<ProjectionAspect> AspectForView(
 enum class ClipMatrixConvention : uint8_t {
   Unknown=0, ColumnVector=1, RowVector=2
 };
+// Exact pixel-coordinate orthographic mapping of the original UI canvas.
+// This is NOT a perspective camera and must never get Hor+/Vert+ scaling.
+// Reject arbitrary orthographic world/shadow matrices and mixed axes.
+inline bool IsOriginalPixelSpaceProjection(const std::array<float,16>& matrix,
+    uint32_t width,uint32_t height) noexcept {
+  if(!width || !height || width>16384u || height>16384u)return false;
+  for(float v:matrix)if(!std::isfinite(v))return false;
+  const auto near=[](double a,double b,double tolerance) {
+    return std::abs(a-b)<=tolerance;
+  };
+  const auto matches=[&](bool transposed) {
+    const auto m=[&](size_t r,size_t c) {
+      return double(matrix[transposed ? c*4+r : r*4+c]);
+    };
+    const double sx=2.0/width,sy=2.0/height;
+    if(!near(std::abs(m(0,0)),sx,sx*0.0001) ||
+       !near(std::abs(m(1,1)),sy,sy*0.0001) ||
+       !near(m(0,3),m(0,0)>0?-1.0:1.0,0.0001) ||
+       !near(m(1,3),m(1,1)>0?-1.0:1.0,0.0001) ||
+       !near(m(3,3),1.0,0.000001))return false;
+    for(size_t r=0;r<4;++r)for(size_t c=0;c<3;++c)
+      if(r!=c && !near(m(r,c),0.0,0.0000001))return false;
+    return true;
+  };
+  return matches(false)!=matches(true);
+}
 struct SourceCameraProof {
   bool original_main_perspective_view=false;
   bool original_horizontal_fov_verified=false;

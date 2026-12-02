@@ -4223,6 +4223,34 @@ bool HasVerifiedUnitWClip(const RawDraw& draw,const aot::Blob& vertex) {
     return true;
   } catch(const std::exception&) {return false;}
 }
+// A proven pixel-space orthographic canvas can legitimately use a live
+// ViewProj matrix instead of supplying normalized clip XY at the vertex.
+// The original matrix is retained byte-for-byte. Fit only this screen UI,
+// never the perspective world. Check the actual referenced vertex range.
+bool HasVerifiedPixelSpaceUi(const RawDraw& draw,const aot::Blob& vertex,
+    const aot::ReflectedShader* reflection,native::Size source) {
+  if(!reflection || !draw.observed_shader_constants ||
+     !aot::HasOriginalPixelSpaceProjection(vertex,*reflection,
+        *draw.observed_shader_constants,source.width,source.height))return false;
+  try {
+    const auto g=gpu::live::DecodeOriginalRuntimeGeometry(
+        draw,gpu::live::InspectScalarInterface(vertex));
+    if(g.point_list || g.attributes.empty() || g.layout.empty() ||
+       g.layout.front().InputIndex!=0u || g.indices.empty() ||
+       g.attributes.front().size()!=g.vertex_count)return false;
+    bool intersects=false;
+    for(auto index:g.indices) {
+      if(index>=g.vertex_count)return false;
+      const auto& p=g.attributes.front()[index];
+      if(!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) ||
+         p[3]!=1.f || std::abs(p[0])>4.0*source.width ||
+         std::abs(p[1])>4.0*source.height)return false;
+      intersects|=p[0]>=0.f && double(p[0])<=source.width &&
+                  p[1]>=0.f && double(p[1])<=source.height;
+    }
+    return intersects;
+  } catch(const std::exception&) {return false;}
+}
 std::optional<AutomaticSceneContract> OriginalTargetContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
     const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
@@ -4306,7 +4334,8 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
         if(inserted)clip->second=shader->scalar_preserves_clip_xyw ?
             *shader->scalar_preserves_clip_xyw :
             aot::ScalarPreservesClipXYW(shader->spirv);
-        const bool clip_xyw_preserved=clip->second || HasVerifiedUnitWClip(draw,*shader);
+        const bool clip_xyw_preserved=clip->second || HasVerifiedUnitWClip(draw,*shader) ||
+            HasVerifiedPixelSpaceUi(draw,*shader,reflection,{source.width,source.height});
         // A real Font_Main or already clip-space shader does not consume
         // camera matrices for 16:10 projection. Perspective world Draws do:
         // never dereference missing full registers or invent a FOV.
@@ -4921,7 +4950,8 @@ struct AutomaticEorOwner {
           const bool clip_preserved=vertex &&
               ((vertex->scalar_preserves_clip_xyw ? *vertex->scalar_preserves_clip_xyw :
                 aot::ScalarPreservesClipXYW(vertex->spirv)) ||
-               HasVerifiedUnitWClip(call,*vertex));
+               HasVerifiedUnitWClip(call,*vertex) ||
+               HasVerifiedPixelSpaceUi(call,*vertex,reflected,source));
           const auto projection=!clip_preserved && vertex && reflected && call.observed_shader_constants ?
               aot::IdentifyLiveScalarProjection(*vertex,*reflected,*call.observed_shader_constants,source_aspect) :
               std::nullopt;
