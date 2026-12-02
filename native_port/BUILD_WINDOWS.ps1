@@ -288,6 +288,11 @@ try {
       '-DSDL_RENDER=ON', '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
   }
   Invoke-Checked 'cmake' $SdkConfigArgs $Sdk
+  if ($EmbeddedGuestSync) {
+    $SyncAudit = Join-Path (Split-Path $Source -Parent) 'ci/audit_hulk_embedded_sync_graph.py'
+    Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_audit_hulk_embedded_sync_graph.py')) $Source
+    Invoke-Checked 'python' @($SyncAudit, (Join-Path $Sdk 'out/build/win-amd64/compile_commands.json'), $Sdk) $Source
+  }
   Invoke-Checked 'python' @($CpuAudit, (Join-Path $Sdk 'out/build/win-amd64/compile_commands.json'), $Sdk) $Source
   Invoke-Checked 'cmake' @('--build', 'out/build/win-amd64', '--config', 'Release', '--target', 'install', '--parallel') $Sdk
   $SdkInstall = Join-Path $Sdk 'out\install\win-amd64'

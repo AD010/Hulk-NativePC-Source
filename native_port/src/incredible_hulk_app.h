@@ -79,6 +79,11 @@ class IncredibleHulkApp : public rex::ReXApp {
 #if defined(HULK_EOR_EMBEDDED_GUEST_SYNC)
     config.graphics.reset(hulk_create_embedded_guest_sync());
     config.gpu_plugin.clear();
+#elif defined(HULK_EOR_ONLY)
+    // A stale configuration must not select another GPU plugin while
+    // the EoR host is the sole renderer. The pinned xenos plugin is
+    // used only for provider-free guest synchronization.
+    config.gpu_plugin = "xenos";
 #else
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
 #endif

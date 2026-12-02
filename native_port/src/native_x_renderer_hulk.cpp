@@ -59,8 +59,9 @@ void GameWindowRegisterNativeWindow(void* handle) noexcept;
 bool NativeXInitialize(rex::system::IGraphicsSystem* graphics,
     rex::ui::Window* window,const std::filesystem::path& cache,
     const std::filesystem::path& source_root) {
-  if(!graphics || !window || graphics->has_presentation() || graphics->presenter()) {
-    REXLOG_ERROR("[HULK/EOR-WIN32] independent host requires sole presentation ownership");
+  if(!graphics || !window || graphics->has_presentation() || graphics->presenter() ||
+     graphics->provider()) {
+    REXLOG_ERROR("[HULK/EOR-WIN32] independent host requires provider-free guest sync and sole presentation ownership");
     return false;
   }
   using namespace eor::xdk;
