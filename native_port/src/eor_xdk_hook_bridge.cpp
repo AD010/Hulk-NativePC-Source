@@ -4123,7 +4123,11 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
 std::optional<AutomaticSceneContract> OriginalTargetContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
     const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
-  if(rejection)*rejection="original target contract incomplete: projection or output";
+  if(rejection)*rejection=nullptr;
+  const auto reject=[&](const char* reason)->std::optional<AutomaticSceneContract> {
+    if(rejection)*rejection=reason;
+    return {};
+  };
   const char* target_rejection=nullptr;
   auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness,backbuffer);
   const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
@@ -4149,7 +4153,8 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   // city frame. Cache only immutable SPIR-V clip semantics; live camera
   // register validation below remains per Draw.
   std::map<aot::Digest,bool> clip_programs;
-  if(aspect_change && (!pack.shaders || !pack.reflection || !pack.effects || !pack.virtual_ids))return {};
+  if(aspect_change && (!pack.shaders || !pack.reflection || !pack.effects || !pack.virtual_ids))
+    return reject("projection: shader metadata unavailable");
   // All known source images have a single output. A distinct source RT is
   // never aliased to the main scene just because it is the same extent.
   // Non-screen-sized targets retain their exact original extent and
@@ -4162,32 +4167,34 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
     // device snapshot or projection constants is not a valid 16:10 camera
     // contract; reject before dereferencing either optional owner.
     if(!draw.observed_vs_matrices)
-      return {};
+      return reject("projection: original Draw target snapshot missing");
     const auto& state=*draw.observed_vs_matrices;
+    if(witness){witness->rt0=state.original_rt0_guest_object;witness->depth=state.original_depth_guest_object;}
     if(aspect_change) {
-      if(!HasOriginalDrawProgram(draw))return {};
+      if(!HasOriginalDrawProgram(draw))return reject("projection: original Draw program unverified");
       const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*pack.virtual_ids,
           *draw.observed_live_vertex_shader_header,state.original_vs_guest_object,
           aot::Stage::Vertex,frame.sequence,static_cast<uint32_t>(ordinal));
-      if(!vs)return {};
+      if(!vs)return reject("projection: original vertex shader identity unresolved");
       bool font_program=false;
       if(!IsVerifiedVertexOnlyDraw(draw)) {
         const auto ps=aot::ResolveOriginalLiveXdkShaderSource(*pack.virtual_ids,
             *draw.observed_live_pixel_shader_header,state.original_ps_guest_object,
             aot::Stage::Pixel,frame.sequence,static_cast<uint32_t>(ordinal));
         const auto effect=*draw.observed_live_eor_effect_pass;
-        if(!ps || !pack.effects->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))return {};
+        if(!ps || !pack.effects->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))
+          return reject("projection: original effect pass identity unresolved");
         font_program=ui::MatchesOriginalUsaFontMainProgram(effect.effect_hash,effect.pass_index,*vs,*ps);
       }
       if(font_program) {
         const auto font=draw.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(draw) :
                                                       ui::ResolveUsaBufferedFontLayout(draw);
-        if(!font && !HasRuntimeFontGeometry(draw))return {};
+        if(!font && !HasRuntimeFontGeometry(draw))return reject("projection: original Font_Main geometry missing");
       } else if(!state.original_color_extent ||
                 (state.original_color_extent->width==source.width && state.original_color_extent->height==source.height)) {
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
         const auto* reflection=pack.reflection->Find(*vs,aot::Stage::Vertex);
-        if(!shader || !reflection)return {};
+        if(!shader || !reflection)return reject("projection: vertex shader reflection unavailable");
         const auto [clip,inserted]=clip_programs.try_emplace(*vs,false);
         if(inserted)clip->second=shader->scalar_preserves_clip_xyw ?
             *shader->scalar_preserves_clip_xyw :
@@ -4196,11 +4203,13 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
         // A real Font_Main or already clip-space shader does not consume
         // camera matrices for 16:10 projection. Perspective world Draws do:
         // never dereference missing full registers or invent a FOV.
-        if(!clip_xyw_preserved &&
-           (!draw.observed_shader_constants ||
-            !aot::IdentifyLiveScalarProjection(*shader,*reflection,
-                *draw.observed_shader_constants,source_aspect)))
-          return {};
+        if(!clip_xyw_preserved) {
+          if(!draw.observed_shader_constants)
+            return reject("projection: original vertex constants missing");
+          if(!aot::IdentifyLiveScalarProjection(*shader,*reflection,
+                 *draw.observed_shader_constants,source_aspect))
+            return reject("projection: neither original clip-space nor perspective matrix proven");
+        }
       }
     }
   }
@@ -4211,8 +4220,10 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   setup.samples=target->samples;
   setup.projection_hook_verified=aspect_change;
   result.output=native::PlanFrame(setup);
-  if(!result.output.direct_engine_path_ready ||
-     !gpu::OriginalTargetGraphFitsBudget(result.format.original_graph,result.output))return {};
+  if(witness){witness->phase="output";witness->draw=UINT32_MAX;witness->rt0=0;witness->depth=0;}
+  if(!result.output.direct_engine_path_ready)return reject("output: native frame setup incomplete");
+  if(!gpu::OriginalTargetGraphFitsBudget(result.format.original_graph,result.output))
+    return reject("output: original target graph exceeds host budget");
   return result;
 }
 bool SameAutomaticScene(const AutomaticSceneContract& a,
@@ -5044,6 +5055,22 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(!contract) {
         const auto detail=std::string("original target contract incomplete: ")+
             (target_rejection?target_rejection:"unknown");
+        // Retail logs must identify the failed original Draw even when
+        // private cloud witness capture is disabled. No source bytes.
+        if(target_witness.draw<frame->calls.size() &&
+           (last_rejection_!=detail || frame->sequence%120==0)) {
+          const auto& failed=frame->calls[target_witness.draw];
+          const auto& effect=failed.observed_live_eor_effect_pass;
+          const auto* live=failed.observed_vs_matrices?&*failed.observed_vs_matrices:nullptr;
+          REXLOG_WARN("[HULK/EOR-TARGET-DETAIL] frame={} draw={}/{} phase={} output={}x{} source={}x{} kind={} effect={:08X} pass={} vs={:08X} ps={:08X} rt0={:08X}",
+              frame->sequence,target_witness.draw,frame->calls.size(),target_witness.phase,
+              physical.width,physical.height,
+              live && live->original_color_extent?live->original_color_extent->width:0u,
+              live && live->original_color_extent?live->original_color_extent->height:0u,
+              static_cast<unsigned>(failed.kind),effect?effect->effect_hash:0u,
+              effect?effect->pass_index:0u,live?live->original_vs_guest_object:0u,
+              live?live->original_ps_guest_object:0u,target_witness.rt0);
+        }
         ReportRejected(frame->sequence,detail.c_str(),frame.get(),&target_witness);
         return;
       }
