@@ -11,6 +11,7 @@
 #pragma pop_macro("near")
 #include "../native_port/src/eor_shader_reflection.h"
 #include "../native_port/src/eor_clip_coverage.h"
+#include "../native_port/src/eor_original_affine_ui.h"
 #include <cassert>
 #include <limits>
 #include <filesystem>
@@ -38,6 +39,51 @@ int main(){
   for(size_t row=0;row<4;++row)for(size_t col=0;col<4;++col)
     transposed[row*4+col]=ortho[col*4+row];
   assert(IsOriginalPixelSpaceProjection(transposed,1280,720));
+  using hulk::camera::ClipMatrixConvention;
+  assert(IsOriginalPixelSpaceProjection(ortho,1280,720,ClipMatrixConvention::ColumnVector));
+  assert(!IsOriginalPixelSpaceProjection(ortho,1280,720,ClipMatrixConvention::RowVector));
+  assert(IsOriginalPixelSpaceProjection(transposed,1280,720,ClipMatrixConvention::RowVector));
+  assert(!IsOriginalPixelSpaceProjection(transposed,1280,720,ClipMatrixConvention::ColumnVector));
+  {
+    using hulk::eor::native::OriginalAffineUiPosition;
+    using hulk::eor::native::IntersectsOriginalPixelSpaceCanvas;
+    const std::array<float,16> identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    const std::array<float,4> position{100,200,.5f,1};
+    assert(OriginalAffineUiPosition(identity,position)==position);
+    for(int i=-32;i<=32;++i) {
+      auto world=identity;world[0]=2;world[5]=.5f;
+      world[3]=float(i*64);world[7]=float(i*16);
+      const auto p=OriginalAffineUiPosition(world,position);
+      assert(p && (*p)[0]==float(200+i*64) && (*p)[1]==float(100+i*16) &&
+             (*p)[2]==.5f && (*p)[3]==1.f);
+    }
+    for(unsigned i=0;i<16u;++i) {
+      auto world=identity;world[i]=std::numeric_limits<float>::quiet_NaN();
+      assert(!OriginalAffineUiPosition(world,position));
+    }
+    for(unsigned i=0;i<4u;++i) {
+      auto world=identity;world[12+i]+=1;
+      assert(!OriginalAffineUiPosition(world,position));
+      auto p=position;p[i]=std::numeric_limits<float>::infinity();
+      assert(!OriginalAffineUiPosition(identity,p));
+    }
+    auto nonunit=position;nonunit[3]=2;
+    assert(!OriginalAffineUiPosition(identity,nonunit));
+    auto overflow=identity;overflow[0]=(std::numeric_limits<float>::max)();
+    assert(!OriginalAffineUiPosition(overflow,position));
+    overflow[1]=-overflow[0];
+    assert(!OriginalAffineUiPosition(overflow,{2,2,0,1}));
+    const std::array<uint32_t,3> indices{0,1,2};
+    const std::array<std::array<float,4>,3> local{{{10,10,0,1},{40,10,0,1},{10,40,0,1}}};
+    auto translated=identity;translated[3]=-150.f;
+    auto moved=local;
+    for(size_t i=0;i<moved.size();++i)moved[i]=*OriginalAffineUiPosition(translated,local[i]);
+    assert(IntersectsOriginalPixelSpaceCanvas(local,indices,1280,720));
+    assert(!IntersectsOriginalPixelSpaceCanvas(moved,indices,1280,720));
+    translated[3]=200.f;
+    for(size_t i=0;i<moved.size();++i)moved[i]=*OriginalAffineUiPosition(translated,moved[i]);
+    assert(IntersectsOriginalPixelSpaceCanvas(moved,indices,1280,720));
+  }
   assert(!IsOriginalPixelSpaceProjection(ortho,1280,800));
   // D3D-era UI projection can contain the pixel-center translation.
   for(const auto dims:std::array<std::array<uint32_t,2>,5>{{{1280,720},{2560,1600},{640,480},{1920,1080},{1024,1024}}}) {

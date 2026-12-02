@@ -40,6 +40,7 @@
 #include "eor_live_material_producer.h"
 #include "eor_live_projection.h"
 #include "eor_clip_coverage.h"
+#include "eor_original_affine_ui.h"
 #include "eor_resource_generation.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
@@ -4260,6 +4261,28 @@ bool HasVerifiedPixelSpaceUi(const RawDraw& draw,const aot::Blob& vertex,
     if(g.point_list || g.attributes.empty() || g.layout.empty() ||
        g.layout.front().InputIndex!=0u || g.indices.empty() ||
        g.attributes.front().size()!=g.vertex_count)return false;
+    if(vertex.scalar_verified_emissive_position) {
+      // The exact audited module computes Position=ViewProj*(World*p).
+      // Raw local coordinates alone cannot prove pixel-space HUD ownership.
+      if(reflection->world.index!=7u || reflection->world.count!=4u ||
+         !aot::ScalarReadsOriginalMatrix(vertex,reflection->world))return false;
+      std::array<float,16> world{};
+      for(uint32_t i=0;i<4u;++i) {
+        const auto reg=ReadOriginalShaderFloat4(*draw.observed_shader_constants,
+            OriginalShaderStage::Vertex,7u+i);
+        if(!reg)return false;
+        std::copy(reg->begin(),reg->end(),world.begin()+i*4u);
+      }
+      auto transformed=g.attributes.front();
+      for(const auto index:g.indices) {
+        if(index>=transformed.size())return false;
+        const auto p=native::OriginalAffineUiPosition(world,g.attributes.front()[index]);
+        if(!p)return false;
+        transformed[index]=*p;
+      }
+      return native::IntersectsOriginalPixelSpaceCanvas(
+          transformed,g.indices,source.width,source.height);
+    }
     return native::IntersectsOriginalPixelSpaceCanvas(
         g.attributes.front(),g.indices,source.width,source.height);
   } catch(const std::exception&) {return false;}

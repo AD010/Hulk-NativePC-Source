@@ -72,7 +72,8 @@ enum class ClipMatrixConvention : uint8_t {
 // This is NOT a perspective camera and must never get Hor+/Vert+ scaling.
 // Reject arbitrary orthographic world/shadow matrices and mixed axes.
 inline bool IsOriginalPixelSpaceProjection(const std::array<float,16>& matrix,
-    uint32_t width,uint32_t height) noexcept {
+    uint32_t width,uint32_t height,
+    ClipMatrixConvention expected=ClipMatrixConvention::Unknown) noexcept {
   if(!width || !height || width>16384u || height>16384u)return false;
   for(float v:matrix)if(!std::isfinite(v))return false;
   // Windows SDK defines the legacy 'near' macro. Do not use that name.
@@ -103,7 +104,11 @@ inline bool IsOriginalPixelSpaceProjection(const std::array<float,16>& matrix,
       if(r!=c && !within_tolerance(m(r,c),0.0,0.0000001))return false;
     return true;
   };
-  return matches(false)!=matches(true);
+  const bool rows=matches(false),columns=matches(true);
+  if(rows==columns)return false;
+  return expected==ClipMatrixConvention::Unknown ||
+      (rows && expected==ClipMatrixConvention::ColumnVector) ||
+      (columns && expected==ClipMatrixConvention::RowVector);
 }
 struct SourceCameraProof {
   bool original_main_perspective_view=false;

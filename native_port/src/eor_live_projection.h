@@ -67,14 +67,17 @@ inline bool HasOriginalPixelSpaceProjection(const Blob& vertex,
     uint32_t width,uint32_t height) {
   if(!captured.complete_float_banks || reflection.stage!=Stage::Vertex)return false;
   const auto range=reflection.view_projection;
-  if(!range.Present() || !ScalarReadsOriginalMatrix(vertex,range))return false;
+  if(!range.Present() || !ScalarReadsOriginalMatrix(vertex,range) ||
+     (vertex.scalar_verified_emissive_position && range.index!=11u))return false;
   std::array<float,16> matrix{};
   for(uint32_t i=0;i<4;++i) {
     const auto reg=xdk::ReadOriginalShaderFloat4(captured,xdk::OriginalShaderStage::Vertex,range.index+i);
     if(!reg)return false;
     std::copy(reg->begin(),reg->end(),matrix.begin()+i*4);
   }
-  return camera::IsOriginalPixelSpaceProjection(matrix,width,height);
+  return camera::IsOriginalPixelSpaceProjection(matrix,width,height,
+      vertex.scalar_verified_emissive_position ? camera::ClipMatrixConvention::ColumnVector :
+                                               camera::ClipMatrixConvention::Unknown);
 }
 struct LivePerspectiveProjection {
   RegisterSpan registers;
