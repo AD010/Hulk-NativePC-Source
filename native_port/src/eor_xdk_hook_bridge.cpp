@@ -4283,7 +4283,11 @@ bool HasVerifiedPixelSpaceUi(const RawDraw& draw,const aot::Blob& vertex,
         if(!p)return false;
         transformed[index]=*p;
       }
-      return native::IntersectsOriginalPixelSpaceCanvas(
+      // Only this exact audited VS proves both affine World and the
+      // pixel-space ViewProj. Valid off-canvas triangles are still in
+      // that same UI coordinate system. Preserve the original fitted
+      // viewport instead of applying a world-camera aspect expansion.
+      return native::ValidOriginalPixelSpaceCanvasGeometry(
           transformed,g.indices,source.width,source.height);
     }
     return native::IntersectsOriginalPixelSpaceCanvas(

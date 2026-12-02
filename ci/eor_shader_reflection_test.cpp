@@ -105,6 +105,21 @@ int main(){
     for(size_t i=0;i<moved.size();++i)moved[i]=*OriginalAffineUiPosition(translated,local[i]);
     assert(IntersectsOriginalPixelSpaceCanvas(local,indices,1280,720));
     assert(!IntersectsOriginalPixelSpaceCanvas(moved,indices,1280,720));
+    // The exact affine pixel-space program must retain its UI projection
+    // when valid triangles are entirely outside the original canvas.
+    using hulk::eor::native::ValidOriginalPixelSpaceCanvasGeometry;
+    bool inside=true;
+    assert(ValidOriginalPixelSpaceCanvasGeometry(moved,indices,1280,720,&inside));
+    assert(!inside);
+    auto invalid=moved;
+    invalid[1][0]=std::numeric_limits<float>::infinity();
+    assert(!ValidOriginalPixelSpaceCanvasGeometry(invalid,indices,1280,720));
+    invalid=moved;invalid[1][3]=2.f;
+    assert(!ValidOriginalPixelSpaceCanvasGeometry(invalid,indices,1280,720));
+    invalid=moved;invalid[1][0]=6000.f;
+    assert(!ValidOriginalPixelSpaceCanvasGeometry(invalid,indices,1280,720));
+    assert(!ValidOriginalPixelSpaceCanvasGeometry(moved,std::array<uint32_t,3>{0,1,3},1280,720));
+    assert(!ValidOriginalPixelSpaceCanvasGeometry(moved,indices,0,720));
     translated[3]=200.f;
     for(size_t i=0;i<moved.size();++i)moved[i]=*OriginalAffineUiPosition(translated,moved[i]);
     assert(IntersectsOriginalPixelSpaceCanvas(moved,indices,1280,720));

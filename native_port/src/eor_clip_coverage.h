@@ -72,6 +72,29 @@ inline bool CoversOriginalFullscreenTriangle(
   }
   return true;
 }
+// Validation and visibility are different facts. A draw in an
+// authenticated pixel-space projection may be wholly outside its canvas
+// during menu animation. Do not reinterpret it as a 3D camera draw.
+// This helper alone does not establish shader or projection identity.
+inline bool ValidOriginalPixelSpaceCanvasGeometry(
+    std::span<const std::array<float,4>> vertices,
+    std::span<const uint32_t> indices,uint32_t width,uint32_t height,
+    bool* vertex_inside=nullptr) noexcept {
+  if(vertex_inside)*vertex_inside=false;
+  if(!width || !height || width>16384u || height>16384u ||
+     indices.empty() || indices.size()%3u)return false;
+  bool inside=false;
+  for(const auto index:indices) {
+    if(index>=vertices.size())return false;
+    const auto& p=vertices[index];
+    if(!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) ||
+       p[3]!=1.f || std::abs(p[0])>4.0*width || std::abs(p[1])>4.0*height)return false;
+    inside|=p[0]>=0.f && double(p[0])<=width &&
+            p[1]>=0.f && double(p[1])<=height;
+  }
+  if(vertex_inside)*vertex_inside=inside;
+  return true;
+}
 // A verified pixel-space orthographic UI pass may use triangles clipped
 // by the canvas even when no referenced vertex lies inside that canvas.
 // Validate every referenced position first, then test triangle/rectangle
@@ -79,17 +102,9 @@ inline bool CoversOriginalFullscreenTriangle(
 inline bool IntersectsOriginalPixelSpaceCanvas(
     std::span<const std::array<float,4>> vertices,
     std::span<const uint32_t> indices,uint32_t width,uint32_t height) noexcept {
-  if(!width || !height || width>16384u || height>16384u ||
-     indices.empty() || indices.size()%3u)return false;
   bool vertex_inside=false;
-  for(const auto index:indices) {
-    if(index>=vertices.size())return false;
-    const auto& p=vertices[index];
-    if(!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) ||
-       p[3]!=1.f || std::abs(p[0])>4.0*width || std::abs(p[1])>4.0*height)return false;
-    vertex_inside|=p[0]>=0.f && double(p[0])<=width &&
-                   p[1]>=0.f && double(p[1])<=height;
-  }
+  if(!ValidOriginalPixelSpaceCanvasGeometry(vertices,indices,width,height,&vertex_inside))
+    return false;
   if(vertex_inside)return true;
   for(std::size_t i=0;i<indices.size();i+=3u) {
     const auto& a=vertices[indices[i]];
