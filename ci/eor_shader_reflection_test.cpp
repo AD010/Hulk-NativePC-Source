@@ -30,6 +30,31 @@ static void Entry(std::vector<uint8_t>& b,uint8_t key,int stage,bool projection)
   for(int i=0;i<2;++i){W(b,UINT32_MAX);W(b,0);}
 }
 int main(){
+  // Original fullscreen triangles need not use the canonical right triangle.
+  // Accept strict coverage with either winding and independent positive W.
+  {
+    using hulk::eor::native::CoversOriginalFullscreenTriangle;
+    const std::array<uint32_t,3> indices{0,1,2};
+    std::array<std::array<float,4>,3> p{{{-4,-2,.5f,1},{4,-2,.5f,1},{0,5,.5f,1}}};
+    assert(CoversOriginalFullscreenTriangle(p,indices));
+    std::swap(p[0],p[2]);
+    assert(CoversOriginalFullscreenTriangle(p,indices));
+    for(unsigned i=0;i<3;++i)for(auto& v:p[i])v*=float(i+1);
+    assert(CoversOriginalFullscreenTriangle(p,indices));
+    p={{{-4,-2,.5f,1},{4,-2,.5f,1},{0,.9f,.5f,1}}};
+    assert(!CoversOriginalFullscreenTriangle(p,indices));
+    p={{{-4,-1,.5f,1},{4,-1,.5f,1},{0,5,.5f,1}}};
+    assert(!CoversOriginalFullscreenTriangle(p,indices));
+    p={{{-4,-2,.5f,1},{4,-2,.5f,1},{4,-2,.5f,1}}};
+    assert(!CoversOriginalFullscreenTriangle(p,indices));
+    p={{{-4,-2,.5f,1},{4,-2,.5f,1},{0,5,.5f,1}}};
+    for(auto& v:p[0])v*=.00001f;
+    assert(!CoversOriginalFullscreenTriangle(p,indices));
+    p={{{-4,-2,.5f,1},{4,-2,.5f,1},{0,5,2.f,1}}};
+    assert(!CoversOriginalFullscreenTriangle(p,indices));
+    p[2][2]=.5f;
+    assert(!CoversOriginalFullscreenTriangle(p,std::array<uint32_t,3>{0,1,3}));
+  }
   // Pixel-space UI projection in either original matrix convention.
   using hulk::camera::IsOriginalPixelSpaceProjection;
   std::array<float,16> ortho{2.f/1280,0,0,-1,0,-2.f/720,0,1,

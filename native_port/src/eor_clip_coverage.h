@@ -7,7 +7,7 @@
 #include <span>
 
 namespace hulk::eor::native {
-// Conservative proof for a single oversized right triangle covering the
+// Conservative proof for a single oversized triangle covering the
 // entire NDC square. Each vertex may have its own positive homogeneous W.
 // No approximate comparison or shader-name classification is permitted.
 inline bool CoversOriginalFullscreenTriangle(
@@ -41,7 +41,36 @@ inline bool CoversOriginalFullscreenTriangle(
     const auto& b=*positions[(i+2u)%3u];
     if((horizontal(a) && vertical(b)) || (vertical(a) && horizontal(b)))return true;
   }
-  return false;
+  // Noncanonical oversized triangles: after positive homogeneous divide,
+  // all four NDC corners must be strictly inside every oriented edge.
+  // Bound the input and insist on a margin to avoid authorizing coverage
+  // from rounding, degeneracy, or a corner that merely touches an edge.
+  std::array<std::array<double,2>,3> ndc{};
+  for(std::size_t i=0;i<3;++i) {
+    const auto& v=*positions[i];
+    if(v[3]<0.0001f || v[3]>10000.f)return false;
+    for(std::size_t axis=0;axis<2;++axis) {
+      ndc[i][axis]=double(v[axis])/v[3];
+      if(std::abs(ndc[i][axis])>16.0)return false;
+    }
+  }
+  for(std::size_t i=0;i<3;++i) {
+    const auto& a=ndc[i];const auto& b=ndc[(i+1u)%3u];
+    const auto& c=ndc[(i+2u)%3u];
+    const double dx=b[0]-a[0],dy=b[1]-a[1];
+    const double edge_size=std::abs(dx)+std::abs(dy);
+    const double margin=edge_size/1024.0;
+    const auto edge=[&](double x,double y) noexcept {
+      return dx*(y-a[1])-dy*(x-a[0]);
+    };
+    const double orientation=edge(c[0],c[1]);
+    if(edge_size==0.0 || std::abs(orientation)<=margin)return false;
+    for(double x:{-1.0,1.0})for(double y:{-1.0,1.0}) {
+      const double side=edge(x,y);
+      if((orientation>0.0 ? side : -side)<=margin)return false;
+    }
+  }
+  return true;
 }
 // A verified pixel-space orthographic UI pass may use triangles clipped
 // by the canvas even when no referenced vertex lies inside that canvas.
