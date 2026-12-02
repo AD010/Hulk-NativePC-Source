@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_xenos_texture_mips.h"
 #include "../native_port/src/eor_texture_format_info.h"
+#include "../native_port/src/eor_runtime_pixel_image.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -158,4 +159,27 @@ int main() {
   std::vector<std::byte> rgba_truncated(8u*8u*4u-1u, std::byte{0x11});
   Reject([&]{(void)PrepareExplicitOriginalMips(XenosTextureFormat::RGBA8,
       std::span(&rgba_level,1),rgba_truncated,{});});
+  // Runtime frontend texture without an ARC identity: preserve source pitch,
+  // endian lanes and the actual owner, without reading trailing row padding.
+  using namespace hulk::eor::xdk;
+  std::array<uint32_t,6> fetch{2u|(1u<<22),6u|(2u<<6)|(1u<<12),
+      1u|(1u<<13),0xc14u,0u,1u<<9};
+  std::vector<std::byte> pixels(136);
+  for(size_t k=0;k<pixels.size();++k)pixels[k]=std::byte(k&255u);
+  const auto read=[&](uint32_t address,std::byte* dst,size_t n) {
+    if(address!=4096u || n!=pixels.size())return false;
+    std::copy_n(pixels.data(),n,dst);return true;
+  };
+  auto image=CaptureRuntimePixelImage(42u,fetch,read,1024);
+  assert(image && image->width==2 && image->height==2 && image->row_pitch==8);
+  assert(MatchesRuntimePixelImage(*image,42u,fetch));
+  assert(!MatchesRuntimePixelImage(*image,43u,fetch));
+  for(size_t k=0;k<16;++k) {
+    const auto source=k<8?k:128+k-8;
+    assert(image->pixels[k]==pixels[source^3u]);
+  }
+  assert(!CaptureRuntimePixelImage(42u,fetch,read,100));
+  fetch[5]|=1u<<11;
+  assert(!DecodeRuntimePixelLayout(fetch));
+
 }
