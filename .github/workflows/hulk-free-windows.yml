@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['ci/.review-256-native-pixels-once']
   workflow_dispatch:
     inputs:
       target:
@@ -26,12 +29,60 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-pixel-review-256' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  review_native_pixels:
+    if: github.event_name == 'push' && github.repository == 'AD010/Hulk-NativePC-Source'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+    steps:
+      - name: Inspect original run 256 resolved native readbacks privately
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern Hulk-Cloud-Visual-9378181e81b1-46847885870.zip --dir "$RUNNER_TEMP"
+          echo 'ef7588195b9cf8929179653480648d19b8116c545e6ef2002c1484b903c56d93  Hulk-Cloud-Visual-9378181e81b1-46847885870.zip' | sha256sum -c -
+          python - <<'PY'
+          import base64, json, pathlib, struct, zipfile, zlib
+          from collections import Counter
+          def chunk(kind,data):
+              return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+          def png(w,h,rgb):
+              data=b''.join(b'\0'+rgb[y*w*3:(y+1)*w*3] for y in range(h))
+              return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(data,9))+chunk(b'IEND',b'')
+          result={}
+          with zipfile.ZipFile('Hulk-Cloud-Visual-9378181e81b1-46847885870.zip') as z:
+              for name in z.namelist():
+                  if '/eor-source-' not in name or not name.endswith('.bmp'): continue
+                  b=z.read(name)
+                  off,=struct.unpack_from('<I',b,10)
+                  w,h=struct.unpack_from('<ii',b,18)
+                  bits,=struct.unpack_from('<H',b,28)
+                  assert b[:2]==b'BM' and bits==32 and 0<w<=4096 and -4096<=h<0 and off+4*w*(-h)==len(b)
+                  h=-h
+                  # Full readback frequency and a scaled copy of the actual pixels,
+                  # no reconstruction from metadata or desktop screenshots.
+                  counts=Counter(b[i:i+3] for i in range(off,len(b),4))
+                  tw=min(w,320);th=max(1,h*tw//w)
+                  thumb=bytearray()
+                  for y in range(th):
+                      for x in range(tw):
+                          p=off+((y*h//th)*w+x*w//tw)*4
+                          thumb.extend((b[p+2],b[p+1],b[p]))
+                  result[name]={'size':[w,h],'colors':len(counts),'dominant':[(v.hex(),n) for v,n in counts.most_common(4)],'png':base64.b64encode(png(tw,th,bytes(thumb))).decode()}
+          payload=json.dumps(result,separators=(',',':'))
+          pathlib.Path('review256.txt').write_text(payload)
+          print('Verified private native readbacks:',len(result))
+          PY
+          python -c 'import json,base64; print(json.dumps({"message":"Private run 256 original native readback review","content":base64.b64encode(open("review256.txt","rb").read()).decode()}))' > review256.json
+          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-256-native-readback-review.txt --input review256.json --silent
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1141,7 +1192,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
