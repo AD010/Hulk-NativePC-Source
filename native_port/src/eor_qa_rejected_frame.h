@@ -142,6 +142,23 @@ inline void WriteRejectedFrame(std::ostream& out,const xdk::Frame& frame,
         const auto& s=*d.observed_shader_constants;
         out << ",\"pixel_fetch_valid\":" << +s.valid_pixel_fetch
             << ",\"vertex_fetch_valid\":" << +s.valid_vertex_fetch;
+        // Descriptor metadata only: no texture bytes or constant banks.
+        // Needed to distinguish unsupported sign/format from missing
+        // ownership and dynamic, non-archived source images.
+        out << ",\"pixel_fetch_descriptors\":[";
+        bool first_fetch=true;
+        for(uint32_t slot=0;slot<16u;++slot)if(s.valid_pixel_fetch&(1u<<slot)) {
+          if(!first_fetch)out << ',';
+          first_fetch=false;
+          const auto& words=s.pixel_fetch[slot];
+          const auto& owner=d.original_pixel_texture_owners[slot];
+          out << "{\"slot\":" << slot << ",\"words\":";
+          Array(out,words);
+          out << ",\"archive_hash\":" << d.original_pixel_texture_keys[slot]
+              << ",\"owner\":" << owner.asset << ",\"wrapper\":" << owner.wrapper
+              << ",\"xdk\":" << owner.xdk << '}';
+        }
+        out << ']';
       }
     }
     if(c.captured_clear) {

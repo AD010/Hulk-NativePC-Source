@@ -85,10 +85,11 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
       (format==2 && image.Format==TEX_FORMAT_RGBA8_UNORM && (sampling&0x7ffffu)==0xd10u) ||
       (format==6 && image.Format==TEX_FORMAT_BGRA8_UNORM && (sampling&0x7ffffu)==0xc14u) ||
       (format==18 && image.Format==TEX_FORMAT_BC1_UNORM && (sampling&0x7ffffu)==0xd10u) ||
+      (format==19 && image.Format==TEX_FORMAT_BC2_UNORM && (sampling&0x7ffffu)==0xd10u) ||
       (format==20 && image.Format==TEX_FORMAT_BC3_UNORM && (sampling&0x7ffffu)==0xd10u) ||
       (format==29 && image.Format==TEX_FORMAT_RGBA16_FLOAT && (sampling&0x7ffffu)==0xd11u);
   const bool compatible_signs=(fetch[0]&1023u)==(xbox_gamma_lowered?254u:2u);
-  if(!compatible || !compatible_signs || (xbox_gamma_lowered && !cube) ||
+  if(!compatible || !compatible_signs ||
      (fetch[1]&(1u<<10)) ||
      (one_dimensional ?
         ((fetch[5]>>9&3u)!=0u || (shape>>24) ||

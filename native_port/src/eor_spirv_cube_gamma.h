@@ -1,7 +1,7 @@
 #pragma once
 #include "eor_spirv_literal_string.h"
 #include <initializer_list>
-// Post-filter Xbox piecewise gamma conversion, specialized by authenticated live cube slots.
+// Post-filter original RGB piecewise gamma conversion, specialized by authenticated live image slots.
 // The original bank remains immutable. No texture re-encoding or sRGB approximation.
 #include <bit>
 #include <cstdint>
@@ -9,11 +9,12 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace hulk::eor::aot {
 inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> src,uint16_t mask) {
   if(!mask)return {src.begin(),src.end()};
-  auto fail=[](){throw std::invalid_argument("Unsupported original cube gamma SPIR-V ABI");};
+  auto fail=[](){throw std::invalid_argument("Unsupported original RGB gamma SPIR-V ABI");};
   if(src.size()<5 || src[0]!=0x07230203u || !src[3] || src[3]>0x1000000u)fail();
   std::map<uint32_t,uint32_t> cubes,loads,sampled,vector_types;
   uint32_t fp=0,boolean=0,glsl=0;size_t function=0;uint16_t declared=0,converted=0;
@@ -25,10 +26,16 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
       const auto literal=DecodeTerminalSpirvString(w.subspan(2));
       if(!literal)fail();
       if(op==11) {if(*literal=="GLSL.std.450")glsl=w[1];}
-      else {const auto& s=*literal;constexpr auto prefix="HulkTextureCube_s";if(s.starts_with(prefix)){
-      auto suffix=s.substr(17);if(suffix.empty() || suffix.size()>2 || suffix.find_first_not_of("0123456789")!=std::string::npos)fail();
-      unsigned slot=std::stoul(suffix);if(slot>=16)fail();cubes[w[1]]=slot;declared|=uint16_t(1u<<slot);
-    }}}
+      else {
+      const auto& s=*literal;
+      for(const std::string_view prefix:{"HulkTextureCube_s","HulkTexture2D_s","HulkTexture1D_s"}) {
+        if(!s.starts_with(prefix))continue;
+        const auto suffix=s.substr(prefix.size());
+        if(suffix.empty() || suffix.size()>2 || suffix.find_first_not_of("0123456789")!=std::string::npos)fail();
+        const unsigned slot=std::stoul(suffix);if(slot>=16)fail();
+        cubes[w[1]]=slot;declared|=uint16_t(1u<<slot);break;
+      }
+    }}
     else if(op==20 && n==2)boolean=w[1];
     else if(op==22 && n==3 && w[2]==32)fp=w[1];
     else if(op==23 && n==4 && w[3]==4)vector_types[w[1]]=w[2];
@@ -49,7 +56,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     bool gamma=false;uint32_t slot=0;
     if(op>=87 && op<=97 && n>=4){auto s=sampled.find(w[3]);if(s!=sampled.end()){auto l=loads.find(s->second);if(l!=loads.end()){auto c=cubes.find(l->second);if(c!=cubes.end()){slot=c->second;gamma=(mask&(1u<<slot))!=0;}}}}
     if(!gamma){out.insert(out.end(),w.begin(),w.end());continue;}
-    if(op!=87 || !vector_types.contains(w[1]) || vector_types.at(w[1])!=fp)fail();
+    if((op!=87 && op!=88) || !vector_types.contains(w[1]) || vector_types.at(w[1])!=fp)fail();
     converted|=uint16_t(1u<<slot);const uint32_t raw=next++,type=w[1],original=w[2];
     auto start=out.size();out.insert(out.end(),w.begin(),w.end());out[start+2]=raw;
     uint32_t components[4]{};

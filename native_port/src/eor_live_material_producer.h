@@ -363,14 +363,15 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
          return decl.original_sampler_register==slot->slot;
        })!=1)
       throw std::invalid_argument("Original scalar CTAB slot missing");
-    // The existing scalar sampler binder accepts unsigned linear
-    // formats only. Do not silently convert signed/gamma fetches.
+    // Exact unsigned or RGB-gamma/unsigned-alpha fetch. Keep the
+    // original unsigned normalized texture; the verified shader variant
+    // performs the source piecewise conversion (not hardware sRGB).
     const auto signs=captured.pixel_fetch[slot->slot][0]&1023u;
-    if(signs!=2u && !(signs==254u && slot->dimension==3u))
+    if(signs!=2u && signs!=254u)
       throw std::invalid_argument("Unsupported original scalar color space");
     const auto guest=call.observed_vs_matrices->original_texture_guest_objects[slot->slot];
     if(scene.original_graph.HasResolve(guest)) {
-      if(slot->dimension!=1u)throw std::invalid_argument("Original resolved image must be 2D");
+      if(slot->dimension!=1u || signs!=2u)throw std::invalid_argument("Original resolved image must be unsigned linear 2D");
       VerifiedEorSampler binding{model,surface,call.observed_live_eor_effect_pass->effect_hash,
         call.observed_live_eor_effect_pass->pass_index,0u,slot->slot,OriginalSamplerStage::Pixel,
         image.exact_variable_name,true,true,true,guest};
@@ -527,7 +528,7 @@ inline ProducedWorldMaterial ProduceOriginalWorldMaterial(
   for(const auto& image:out.material.original_images) {
     const auto slot=image.original_binding.original_fetch_register;
     if(image.original_binding.stage==OriginalSamplerStage::Pixel &&
-       image.shader_reflected_view==OriginalTextureViewKind::NativeCube &&
+       !image.original_binding.original_resolved_guest_object &&
        (call.observed_shader_constants->pixel_fetch[slot][0]&1023u)==254u)
       pass.original_xbox_cube_gamma_mask|=uint16_t(1u<<slot);
   }
@@ -866,7 +867,7 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
     image.original_binding.original_runtime_material=true;
     const auto slot=image.original_binding.original_fetch_register;
     if(image.original_binding.stage==OriginalSamplerStage::Pixel &&
-       image.shader_reflected_view==OriginalTextureViewKind::NativeCube &&
+       !image.original_binding.original_resolved_guest_object &&
        (call.observed_shader_constants->pixel_fetch[slot][0]&1023u)==254u)
       pass.original_xbox_cube_gamma_mask|=uint16_t(1u<<slot);
   }
