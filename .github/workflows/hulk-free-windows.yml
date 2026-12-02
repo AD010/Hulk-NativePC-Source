@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['ci/.review-263-native-frames-once']
   workflow_dispatch:
     inputs:
       target:
@@ -29,38 +26,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-qa-review-263' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
-  review_original_frame_263:
-    if: github.event_name == 'push' && github.repository == 'AD010/Hulk-NativePC-Source'
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Read existing private run 263 report without rebuilding
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          name=Hulk-Cloud-Visual-0495fa0c4b68-46875082854.zip
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern "$name"
-          echo "5fc5a57446691059b07093c4001a8e45f276cb0a0ecd889d6421af4fb2a09e7c  $name" | sha256sum -c -
-          python "$GITHUB_WORKSPACE/ci/analyze_hulk_cloud_dump.py" "$name" compact.json --compact
-          python - <<'PY'
-          import base64,json,pathlib
-          data=pathlib.Path('compact.json').read_bytes()
-          if len(data)>950000:raise ValueError('private review metadata exceeds limit')
-          pathlib.Path('request.json').write_text(json.dumps({'message':'Private source-matched run 263 review','content':base64.b64encode(data).decode()}))
-          PY
-          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-263-0495fa0c4b68-compact.json --input request.json --silent
   build:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1184,7 +1155,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
