@@ -1,1 +1,1 @@
-Replace not-yet-running Release 264 with verified owner missing-intro reproduction, buffered frontend texture capture, and complete-disc visual regression.
+Latest NativePC owner reproduction; exact RGBA blend constants, zero-coverage projection, and actual final RT rotation. Replace pending 266 only; preserve active Windows build.
