@@ -139,7 +139,16 @@ int main() {
     distinct.identical_color_backing.clear();
     auto distinct_final=distinct;
     distinct_final.final_color=2u;
-    assert(!gpu::SameOriginalTargetStorage(distinct,distinct_final));
+    // Independent textures retain their allocations, but Prepare must
+    // switch the 1x resolved SRV to the new actual final owner.
+    assert(gpu::SameOriginalTargetStorage(distinct,distinct_final));
+    assert(gpu::SameOriginalTargetStorage(distinct_final,distinct));
+    auto different_format=distinct_final;
+    different_format.color_formats.at(2u)=gpu::NativeColorFormat::Rgba16Float;
+    assert(!gpu::SameOriginalTargetStorage(distinct,different_format));
+    auto different_extent=distinct_final;
+    different_extent.extents.at(2u).width=640u;
+    assert(!gpu::SameOriginalTargetStorage(distinct,different_extent));
     rotated_final.sample_counts.at(2u)=2u;
     assert(!gpu::SameOriginalTargetStorage(original_graph,rotated_final));
     auto different_base=shared_fixed;different_base.original_register_values[1]=1025u;

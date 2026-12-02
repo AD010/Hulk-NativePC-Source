@@ -240,6 +240,16 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     // but the verified Xbox RT0/depth/front-buffer *owner* can change
     // after a menu transition, loading screen or resource recreation.
     // Never retain last Present's source identity with the new frame.
+    if(graph.active()) {
+      const auto final=state_->colors.find(graph.final_color);
+      if(final==state_->colors.end() || !final->second)return false;
+      if(frame.samples==1u) {
+        // Present must sample the actual final color of this frame,
+        // not the preceding frame's independent same-size texture.
+        if(!final->second->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE))return false;
+        state_->resolved=final->second;
+      }
+    }
     state_->formats=verified;
     if(graph.active()) {
       state_->active_color=graph.first_color;state_->active_depth=graph.first_depth;
