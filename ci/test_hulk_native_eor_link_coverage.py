@@ -58,6 +58,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         stop=source.split("void StopExclusiveEorFrames()",1)[1].split("#endif",1)[0]
         self.assertLess(stop.index("session->RetireLocked()"),stop.index("retired.swap(g_notify_exclusive_frame)"))
 
+    def test_fullscreen_overwrite_projection_reuses_exact_frame_proof(self):
+        source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        gate = source.split("std::optional<AutomaticSceneContract> OriginalTargetContract(", 1)[1].split("bool SameAutomaticScene(", 1)[0]
+        proof = "result.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal))"
+        self.assertEqual(gate.count(proof), 1)
+        self.assertLess(gate.index("pack.effects->HasPair("), gate.index(proof))
+        self.assertLess(gate.index(proof), gate.index("HasVerifiedPixelSpaceUi("))
+        self.assertLess(gate.index(proof), gate.index("IdentifyLiveScalarProjection("))
+        self.assertIn("contract.format.full_color_overwrites.Contains(frame.sequence,ordinal)", source)
+
     def test_every_eor_native_implementation_linked(self):
         cmake = TARGET.read_text(encoding="utf-8")
         sources = sorted((ROOT / "native_port" / "src").glob("eor_*.cpp"))

@@ -4372,6 +4372,13 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
           return reject("projection: original effect pass identity unresolved");
         font_program=ui::MatchesOriginalUsaFontMainProgram(effect.effect_hash,effect.pass_index,*vs,*ps);
       }
+      // The target planner admitted this exact immutable Draw only after
+      // authentic shader/geometry/fixed-state fullscreen coverage was
+      // proved. Material preparation already consumes this same proof.
+      // Do not demand another unrelated perspective or UI classification.
+      // Keep the live program/paired effect identity checks above.
+      if(result.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal)))
+        continue;
       if(font_program) {
         const auto font=draw.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(draw) :
                                                       ui::ResolveUsaBufferedFontLayout(draw);

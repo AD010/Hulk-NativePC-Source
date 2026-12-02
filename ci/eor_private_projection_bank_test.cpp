@@ -1,0 +1,110 @@
+// Execute the actual runtime bank readers and native constant adaptation
+// against the pinned private USA banks. Never print shader bytes, SHA keys,
+// register values or archive contents. Synthetic matrices test the contract;
+// this does not substitute for original live frame/Windows Vulkan QA.
+#include "../native_port/src/eor_effect_catalog.h"
+#include "../native_port/src/eor_live_projection.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <set>
+#include <stdexcept>
+
+using namespace hulk::eor;
+namespace {
+void Require(bool ok,const char* message) {
+  if(!ok)throw std::runtime_error(message);
+}
+struct OutputCase {uint32_t width,height;double x,y;};
+constexpr std::array<OutputCase,4> outputs{{
+  {1280,720,1.,1.},{2560,1600,1.,.9},
+  {3440,1440,32./43.,1.},{1920,1440,1.,.75}
+}};
+}
+int main(int argc,char** argv) {
+  try {
+    Require(argc==2,"Expected one authenticated private bank directory");
+    const std::filesystem::path root=argv[1];
+    aot::ShaderBank bank;
+    aot::ReflectionBank reflection;
+    aot::EffectCatalog effects;
+    bank.Load(root/"hulk_shader_bank.bin");
+    reflection.Load(root/"HEORREF1.bin");
+    effects.Load(root/"HEORMAT2.bin");
+    Require(bank.HasFullArchiveCoverage() && bank.size()==5194u &&
+        reflection.size()==5194u && effects.PairCount()==2597u,
+        "Original shader bank census changed");
+    std::set<aot::Digest> matched;
+    size_t checks=0;
+    bool rejected_effect_covered=false;
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest& ps) {
+      const auto* vertex=bank.Find(vs,aot::Stage::Vertex);
+      Require(vertex && bank.Find(ps,aot::Stage::Pixel),"Original paired programs missing");
+      const bool focus=effect==0xAB492D2Fu && pass==1u;
+      if(focus)Require(vertex->scalar_verified_emissive_position,
+          "Previously rejected shader did not match audited program");
+      if(!vertex->scalar_verified_emissive_position)return;
+      if(focus)rejected_effect_covered=true;
+      if(!matched.insert(vs).second)return;
+      const auto* reflected=reflection.Find(vs,aot::Stage::Vertex);
+      Require(reflected && reflected->world.index==7u && reflected->world.count==4u &&
+          reflected->view_projection.index==11u && reflected->view_projection.count==4u &&
+          aot::ScalarReadsOriginalMatrix(*vertex,reflected->world) &&
+          aot::ScalarReadsOriginalMatrix(*vertex,reflected->view_projection),
+          "Audited shader matrix ABI changed");
+      xdk::OriginalShaderRegisters captured{};
+      captured.complete_float_banks=true;
+      captured.finite_vertex.fill(UINT64_MAX);
+      for(size_t i=0;i<captured.vertex.size();++i)captured.vertex[i]=float(i+1)*.125f;
+      // Finite non-rigid and orthographic clip-output matrices are
+      // deliberately tested, rather than only conventional perspective.
+      const std::array<float,16> identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+      const std::array<float,16> off_axis{2,0,.4f,1, 0,3,0,2, 0,0,1.5f,-.1f, 0,0,1,0};
+      for(const auto& matrix:{identity,off_axis}) {
+        std::copy(matrix.begin(),matrix.end(),captured.vertex.begin()+44);
+        const auto original=captured.vertex;
+        const auto verified=aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.);
+        Require(verified && verified->registers.index==11u &&
+            verified->proof.original_clip_output_matrix_verified &&
+            verified->proof.convention==hulk::camera::ClipMatrixConvention::ColumnVector,
+            "Audited original clip-output matrix rejected");
+        for(const auto& output:outputs) {
+          const auto adapted=aot::AdaptLiveDirectScalarProjection(*vertex,*reflected,captured,
+              16./9.,output.width,output.height,11u,hulk::camera::ClipMatrixConvention::ColumnVector);
+          Require(adapted.size()==original.size(),"Native VS register count changed");
+          for(size_t i=0;i<original.size();++i) {
+            const double factor=i>=44u && i<48u ? output.x : i>=48u && i<52u ? output.y : 1.;
+            Require(std::abs(double(adapted[i])-double(original[i])*factor)<1e-5,
+                "Unexpected original VS register mutation");
+          }
+          Require(captured.vertex==original,"Native correction modified captured source registers");
+          ++checks;
+        }
+      }
+      for(uint32_t i=11u;i<15u;++i) {
+        captured.finite_vertex[i/64u]&=~(uint64_t{1}<<(i%64u));
+        Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
+            "Missing original matrix register accepted");
+        captured.finite_vertex[i/64u]|=uint64_t{1}<<(i%64u);
+      }
+      captured.vertex[44]=std::numeric_limits<float>::quiet_NaN();
+      Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
+          "Nonfinite original matrix accepted");
+      std::fill_n(captured.vertex.begin()+44,16,0.f);
+      Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
+          "Singular original matrix accepted");
+    });
+    Require(rejected_effect_covered && matched.size()==80u && checks==640u,
+        "Audited original shader family coverage changed");
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Verified 80 original VS, 640 native aspect cases\n";
+    return 0;
+  } catch(const std::exception&) {
+    // Private data stays on the ephemeral runner. Do not propagate
+    // loader error text that could include original resources or paths.
+    std::cerr<<"[HULK/PRIVATE-PROJECTION] Original shader bank or matrix integration failed\n";
+    return 1;
+  }
+}

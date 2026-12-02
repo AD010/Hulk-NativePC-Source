@@ -925,6 +925,24 @@ jobs:
           }
           if ($cppFailures.Count -gt 0) { throw ('Native C++ preflight failed: ' + ($cppFailures -join '; ')) }
           Write-Host '[HULK/D140] Full source adaptation, native EoR resources and persistent PC menu settings verified.'
+      - name: Verify actual private projection bank through native C++ runtime before game compilation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $privateRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-projection-test'
+          $pack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
+          $test = Join-Path $env:RUNNER_TEMP 'hulk-private-projection-test.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$test" native_port/src/eor_spirv_bank.cpp native_port/src/eor_spirv_texture_bindings.cpp ci/eor_private_projection_bank_test.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'Private native projection regression compile/link failed' }
+          try {
+            python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+            if ($LASTEXITCODE -ne 0) { throw 'Private projection test requires authenticated bank' }
+            Expand-Archive -LiteralPath $pack -DestinationPath $privateRoot -Force
+            & $test (Join-Path $privateRoot 'eor_offline')
+            if ($LASTEXITCODE -ne 0) { throw 'Private native projection regression failed' }
+          } finally {
+            Remove-Item -LiteralPath $privateRoot -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - name: Get original input ONLY from private Hulk release
         shell: pwsh
         env:
