@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['ci/.review-262-native-frames-once']
   workflow_dispatch:
     inputs:
       target:
@@ -26,12 +29,82 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-qa-review-262' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  review_original_frame_262:
+    if: github.event_name == 'push' && github.repository == 'AD010/Hulk-NativePC-Source'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read existing private run 262 report without rebuilding
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          name=Hulk-Cloud-Visual-f226d28ac8ef-46868915765.zip
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern "$name"
+          echo "55429c64269815323db3812edc6f1c200cf1e8159ff1075ce64dec32a7323fc9  $name" | sha256sum -c -
+          python "$GITHUB_WORKSPACE/ci/analyze_hulk_cloud_dump.py" "$name" compact.json --compact
+          python - <<'PY'
+          import base64, hashlib, json, pathlib, re, struct, zipfile, zlib
+          from collections import defaultdict
+          def chunk(kind,data):
+              return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+          def png(w,h,rgb):
+              data=b''.join(b'\0'+rgb[y*w*3:(y+1)*w*3] for y in range(h))
+              return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(data,9))+chunk(b'IEND',b'')
+          result={}
+          with zipfile.ZipFile('Hulk-Cloud-Visual-f226d28ac8ef-46868915765.zip') as z:
+              names=defaultdict(list)
+              for info in z.infolist():
+                  m=re.fullmatch(r'([^/]+)/eor-source-(\d+)\.bmp',info.filename)
+                  if m and info.file_size <= 67108918:
+                      names[m[1]].append((int(m[2]),info))
+              for case, entries in names.items():
+                  frames=[]; unique={}; last=None
+                  for index, info in sorted(entries,key=lambda a:a[0]):
+                      b=z.read(info)
+                      if len(b)<54 or b[:2]!=b'BM':continue
+                      off,=struct.unpack_from('<I',b,10)
+                      w,h=struct.unpack_from('<ii',b,18)
+                      bits,=struct.unpack_from('<H',b,28)
+                      if bits!=32 or not 0<w<=4096 or not -4096<=h<0 or off+4*w*(-h)!=len(b):continue
+                      h=-h; tw=160; th=max(1,h*tw//w)
+                      thumb=bytearray()
+                      for y in range(th):
+                          for x in range(tw):
+                              p=off+((y*h//th)*w+x*w//tw)*4
+                              thumb.extend((b[p+2],b[p+1],b[p]))
+                      digest=hashlib.sha256(thumb).hexdigest()
+                      bright=sum(max(thumb[i:i+3])>=16 for i in range(0,len(thumb),3))
+                      frames.append({'index':index,'size':[w,h],'sample_nonblack':bright,'sample_sha256':digest})
+                      if bright>16:
+                          last=(index,digest,tw,th,bytes(thumb))
+                          if digest not in unique and len(unique)<3:
+                              unique[digest]=last
+                  chosen=list(unique.values())
+                  if last and last[1] not in unique:chosen.append(last)
+                  result[case]={'frames':frames,'actual_readbacks':[{'index':i,'png':base64.b64encode(png(w,h,rgb)).decode()} for i,_,w,h,rgb in chosen]}
+          pathlib.Path('pixels.json').write_text(json.dumps(result,separators=(',',':')))
+          PY
+          python - <<'PY'
+          import base64,json,pathlib
+          for name in ('compact','pixels'):
+              data=pathlib.Path(name+'.json').read_bytes()
+              if len(data)>950000:raise ValueError('private review metadata exceeds limit')
+              pathlib.Path(name+'-request.json').write_text(json.dumps({'message':'Private source-matched run 262 '+name+' review','content':base64.b64encode(data).decode()}))
+          PY
+          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-262-f226d28ac8ef-compact.json --input compact-request.json --silent
+          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-262-f226d28ac8ef-pixels.json --input pixels-request.json --silent
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1155,7 +1228,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
