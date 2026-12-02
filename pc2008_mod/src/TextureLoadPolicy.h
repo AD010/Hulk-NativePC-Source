@@ -4,6 +4,36 @@ namespace hulkpc::texturecache {
 constexpr uint32_t Default=0xffffffffu, NonPow2=0xfffffffeu, FromFile=0xfffffffdu;
 struct LoadRequest { uint32_t width,height,levels,format; };
 struct ImageShape { uint32_t width,height,levels,format; };
+// D3DX_DEFAULT and zero request a complete chain, not just the DDS levels.
+// Never create synthetic levels or silently shorten that engine request.
+constexpr uint32_t FullMipCount(uint32_t width,uint32_t height) noexcept {
+  if(!width || !height)return 0;
+  uint32_t count=1;
+  while(width>1 || height>1) {
+    width=width>1?width/2:1;
+    height=height>1?height/2:1;
+    ++count;
+  }
+  return count;
+}
+constexpr bool CanLoadAuthoredMipChain(uint32_t requested,const ImageShape& shape) noexcept {
+  const uint32_t full=FullMipCount(shape.width,shape.height);
+  if(!shape.levels || shape.levels>full)return false;
+  if(requested==0 || requested==Default)return shape.levels==full;
+  return requested==FromFile || requested==shape.levels;
+}
+constexpr bool IsPowerOfTwo(uint32_t n) noexcept {return n && !(n&(n-1));}
+// The conditional NPOT exception in D3D9 does not permit BC/DXT textures.
+constexpr bool SupportsNativeBcShape(const ImageShape& shape,bool requirePow2,
+    bool squareOnly,bool mipmaps,uint32_t maxAspectRatio) noexcept {
+  if(!shape.width || !shape.height || !shape.levels)return false;
+  if(requirePow2 && (!IsPowerOfTwo(shape.width) || !IsPowerOfTwo(shape.height)))return false;
+  if(squareOnly && shape.width!=shape.height)return false;
+  if(!mipmaps && shape.levels>1)return false;
+  if(maxAspectRatio && (uint64_t(shape.width)>uint64_t(shape.height)*maxAspectRatio ||
+      uint64_t(shape.height)>uint64_t(shape.width)*maxAspectRatio))return false;
+  return true;
+}
 // Requests with a source-info output may be using it for resource bookkeeping.
 // A same-shape replacement preserves that contract. HD substitutions with
 // preserved original logical metadata require an explicit experiment.

@@ -96,7 +96,14 @@ inline bool TryLoad(IDirect3DDevice9* dev,const void* data,UINT size,const dds::
       if(FAILED(dev->GetDeviceCaps(&caps)))return false;
       return TryReplacementMipCandidates(bytes,data,size,original,
           caps.MaxTextureWidth,caps.MaxTextureHeight,maxReplacementDimension,
-          includeSameResolution,accept);
+          includeSameResolution,[&](const std::vector<uint8_t>& selected,const dds::Info& target){
+            const ImageShape shape{target.width,target.height,target.levels,target.format};
+            if(!SupportsNativeBcShape(shape,(caps.TextureCaps&D3DPTEXTURECAPS_POW2)!=0,
+                (caps.TextureCaps&D3DPTEXTURECAPS_SQUAREONLY)!=0,
+                (caps.TextureCaps&D3DPTEXTURECAPS_MIPMAP)!=0,caps.MaxTextureAspectRatio))
+              return CandidateLoadResult::Rejected;
+            return accept(selected,target);
+          });
     });
 }
 inline CandidateLoadResult RejectedLoad(HRESULT hr) noexcept {
@@ -108,7 +115,7 @@ inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& targ
   if(SUCCEEDED(hr) && candidate && SUCCEEDED(candidate->GetLevelDesc(0,&d)) &&
       d.Width==target.width && d.Height==target.height &&
       d.Format==static_cast<D3DFORMAT>(target.format) &&
-      candidate->GetLevelCount()>=target.levels) {
+      candidate->GetLevelCount()==target.levels) {
     *out=candidate;
     if(InterlockedExchange(&firstReplacement,1)==0)
       OutputDebugStringA("[HulkPC] Xbox DDS cache: compatible original texture accepted by D3D9\n");
@@ -124,6 +131,10 @@ inline HRESULT WINAPI HookBasic(IDirect3DDevice9* dev,const void* bytes,UINT len
     if(dds::Parse(bytes,len,original)) {
       HRESULT accepted=D3DERR_INVALIDCALL;
       if(TryLoad(dev,bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
+        // Basic D3DX loading requests the full chain. A partial DDS would
+        // generate new levels, contrary to an authentic source replacement.
+        if(!CanLoadAuthoredMipChain(Default,{target.width,target.height,target.levels,target.format}))
+          return CandidateLoadResult::Rejected;
         IDirect3DTexture9* tex=nullptr;
         const HRESULT hr=originalBasic(dev,cache.data(),static_cast<UINT>(cache.size()),&tex);
         if(!Accept(hr,tex,target,out))return RejectedLoad(hr);
@@ -154,6 +165,7 @@ inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UI
           const ImageShape targetShape{target.width,target.height,target.levels,target.format};
           LoadRequest upgraded{};
           if(!UpgradeRequest(request,shape,targetShape,upgraded,includeSameResolution) ||
+             !CanLoadAuthoredMipChain(upgraded.levels,targetShape) ||
              !AllowsSourceInfoReplacement(info!=nullptr,preserveHdSourceInfo,shape,targetShape))
             return CandidateLoadResult::Rejected;
           if(info && !infoRead) {
