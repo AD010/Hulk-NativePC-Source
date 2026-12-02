@@ -89,6 +89,22 @@ inline std::vector<std::byte> PrepareRuntimeOpaqueAlpha(const RuntimePixelImage&
   for(size_t i=3;i<host.size();i+=4)host[i]=std::byte{255};
   return host;
 }
+// Linear rows start at a complete endian word. Decode whole words so
+// the compiler can vectorize the dynamic frontend/video upload; the last
+// partial word may use padded source lanes, never padded destination bytes.
+template<uint32_t Lane> inline void CopyRuntimeLinearRow(const std::byte* src,
+    std::byte* dst,size_t bytes) noexcept {
+  if constexpr(Lane==0u) {
+    std::copy_n(src,bytes,dst);
+  } else {
+    size_t i=0;
+    for(;i+4u<=bytes;i+=4u) {
+      dst[i]=src[i+(0u^Lane)];dst[i+1u]=src[i+(1u^Lane)];
+      dst[i+2u]=src[i+(2u^Lane)];dst[i+3u]=src[i+(3u^Lane)];
+    }
+    for(;i<bytes;++i)dst[i]=src[i^Lane];
+  }
+}
 template<class ReadPhysical>
 std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
     uint32_t owner,const std::array<uint32_t,6>& fetch,ReadPhysical read,size_t budget) {
@@ -117,10 +133,21 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
   auto image=std::make_shared<RuntimePixelImage>();
   image->guest_object=owner;image->format=p->format;image->width=p->width;image->height=p->height;
   image->row_pitch=w*p->bpb;image->fetch=fetch;image->pixels.resize(static_cast<size_t>(size));
-  if(!p->tiled && !p->endian_xor) {
-    for(uint32_t y=0;y<h;++y)
-      std::copy_n(source.data()+static_cast<size_t>(offset(0,y)),image->row_pitch,
-                  image->pixels.data()+size_t(y)*image->row_pitch);
+  if(!p->tiled && (offset(0,0)&3u)==0u &&
+     (uint64_t(p->pitch)*p->bpb&3u)==0u) {
+    const auto rows=[&]<uint32_t Lane>() {
+      for(uint32_t y=0;y<h;++y)
+        CopyRuntimeLinearRow<Lane>(
+            source.data()+static_cast<size_t>(offset(0,y)),
+            image->pixels.data()+size_t(y)*image->row_pitch,image->row_pitch);
+    };
+    switch(p->endian_xor) {
+      case 0u:rows.template operator()<0u>();break;
+      case 1u:rows.template operator()<1u>();break;
+      case 2u:rows.template operator()<2u>();break;
+      case 3u:rows.template operator()<3u>();break;
+      default:return {};
+    }
     return image;
   }
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {

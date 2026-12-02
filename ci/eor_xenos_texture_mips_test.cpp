@@ -288,6 +288,32 @@ int main() {
     assert(opaque[i]==std::byte{0x78} && opaque[i+1]==std::byte{0x56} &&
            opaque[i+2]==std::byte{0x34} && opaque[i+3]==std::byte{255});
   }
+  // Check all four original endian modes on padded linear R8 rows,
+  // including partial words and packed base origins. The oracle is the
+  // original byte-by-byte guest address mapping, not the new fast path.
+  for(uint32_t mode=0;mode<4u;++mode)
+    for(uint32_t width: {1u,3u,5u,17u,33u})
+      for(bool packed: {false,true}) {
+        const std::array<uint32_t,6> odd{2u|(2u<<22),
+            2u|(mode<<6)|(1u<<12),(width-1u)|(2u<<13),
+            0xd10u,0u,(1u<<9)|(packed?(1u<<11):0u)};
+        const auto p=DecodeRuntimePixelLayout(odd);
+        assert(p && p->width==width && p->height==3u && p->bpb==1u && !p->tiled);
+        const auto start=size_t(p->origin_y)*p->pitch+p->origin_x;
+        size_t bytes=start+2u*p->pitch+width;
+        if(p->endian_xor)bytes=(bytes+3u)&~size_t(3u);
+        std::vector<std::byte> raw(bytes);
+        for(size_t i=0;i<raw.size();++i)
+          raw[i]=std::byte((i*37u+i/7u)&255u);
+        const auto actual=CaptureRuntimePixelImage(45u,odd,
+            [&](uint32_t address,std::byte* dst,size_t count) {
+              if(address!=4096u || count!=raw.size())return false;
+              std::copy_n(raw.data(),count,dst);return true;
+            },16u<<20);
+        assert(actual && actual->row_pitch==width && actual->pixels.size()==3u*width);
+        for(size_t y=0;y<3u;++y)for(size_t x=0;x<width;++x)
+          assert(actual->pixels[y*width+x]==raw[(start+y*p->pitch+x)^p->endian_xor]);
+      }
   auto incompatible=movie;
   incompatible[3]=0x281014u; // B,G,R,ZERO is not the ONE contract
   assert(!DecodeRuntimePixelLayout(incompatible));
