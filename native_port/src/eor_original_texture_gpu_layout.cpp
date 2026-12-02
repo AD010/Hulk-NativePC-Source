@@ -29,6 +29,7 @@ bool KnownDescriptor(std::span<const std::byte> full,
   const uint32_t id=BE32(data,32);
   switch(id) {
     case 0x12: fmt=XenosTextureFormat::BC1;break; // k_DXT1
+    case 0x13: fmt=XenosTextureFormat::BC2;break; // k_DXT2_3
     case 0x14: fmt=XenosTextureFormat::BC3;break; // k_DXT4_5
     case 0x1d: fmt=XenosTextureFormat::RGBA16F;break; // k_16_16_16_16_EXPAND
     case 0x06: fmt=XenosTextureFormat::RGBA8;break; // k_8_8_8_8

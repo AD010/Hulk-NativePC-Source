@@ -72,7 +72,7 @@ static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
   TEXTURE_FORMAT format=TEX_FORMAT_UNKNOWN;
   switch(image.format) {
     case 2:format=TEX_FORMAT_RGBA8_UNORM;break;
-    case 6:format=TEX_FORMAT_BGRA8_UNORM;break;
+    case 6:format=(image.fetch[3]&0x7ffffu)==0xd10u ? TEX_FORMAT_RGBA8_UNORM : TEX_FORMAT_BGRA8_UNORM;break;
     case 18:format=TEX_FORMAT_BC1_UNORM;break;
     case 19:format=TEX_FORMAT_BC2_UNORM;break;
     case 20:format=TEX_FORMAT_BC3_UNORM;break;

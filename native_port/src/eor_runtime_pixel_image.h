@@ -34,7 +34,7 @@ inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
   const auto sample=f[3]&0x7ffffu;
   switch(p.format) {
     case 2: if(sample!=0xd10u)return {};p.block=1;p.bpb=1;break;
-    case 6: if(sample!=0xc14u)return {};p.block=1;p.bpb=4;break;
+    case 6: if(sample!=0xc14u && sample!=0xd10u)return {};p.block=1;p.bpb=4;break;
     case 18: if(sample!=0xd10u)return {};p.block=4;p.bpb=8;break;
     case 19: case 20: if(sample!=0xd10u)return {};p.block=4;p.bpb=16;break;
     case 29: if(sample!=0xd11u || signs!=2u)return {};p.block=1;p.bpb=8;break;

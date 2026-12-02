@@ -27,7 +27,7 @@ template<typename F> void Reject(F&& f) {
 void Case(uint32_t fmt,uint32_t block,
           uint32_t rw,uint32_t rh,
           const std::vector<OriginalLfxtMipLevel>& levels) {
-  assert(block==(fmt==0x14?16u:fmt==0x06?4u:8u));
+  assert(block==((fmt==0x13 || fmt==0x14)?16u:fmt==0x06?4u:8u));
   uint64_t stream_bytes=0,inline_bytes=0;
   for(const auto& l:levels)(l.from_stream_archive?stream_bytes:inline_bytes)+=
       l.aligned_storage_bytes;
@@ -45,7 +45,7 @@ void Case(uint32_t fmt,uint32_t block,
       table.levels.push_back({l.aligned_storage_bytes,1.0f});
   OriginalLfxtMipPlan plan{};
   plan.family=fmt==0x12?OriginalLfxtStorageFamily::BC_8ByteBlock:
-              fmt==0x14?OriginalLfxtStorageFamily::BC_16ByteBlock:
+              (fmt==0x13 || fmt==0x14)?OriginalLfxtStorageFamily::BC_16ByteBlock:
               fmt==0x06?OriginalLfxtStorageFamily::Texel_4Byte:
                         OriginalLfxtStorageFamily::Texel_8Byte;
   plan.resident_width=rw;plan.resident_height=rh;plan.levels=levels;
@@ -70,7 +70,8 @@ void Case(uint32_t fmt,uint32_t block,
          verified->layouts[0].tiling==XenosTileMode::Tiled2D &&
          verified->layouts[0].endian==XenosDataEndian::NoSwap);
   assert(verified->layouts.back().source_offset>=offset);
-  auto bad=stream;Put32(bad,bad.size()-52+32,0x13);
+  if(fmt==0x13)assert(verified->format==XenosTextureFormat::BC2);
+  auto bad=stream;Put32(bad,bad.size()-52+32,fmt==0x13?0x14:0x13);
   assert(!DecodeOriginalXboxGpuMips(lfxt,bad,section,table,plan));
   bad=stream;Put32(bad,bad.size()-52+36,0);
   assert(!DecodeOriginalXboxGpuMips(lfxt,bad,section,table,plan));
@@ -114,6 +115,9 @@ int main() {
   // A synthetic format fixture is not evidence of a live Hulk Draw binding.
   Case(0x12,8,64,32,{{128,64,8192,true},{64,32,8192,false},
                        {32,16,8192,false}});
+  Case(0x13,16,32,32,{{256,256,65536,true},
+                         {128,128,16384,true},{64,64,16384,true},
+                         {32,32,16384,false},{16,16,16384,false}});
   Case(0x14,16,32,32,{{256,256,65536,true},
                          {128,128,16384,true},{64,64,16384,true},
                          {32,32,16384,false},{16,16,16384,false}});

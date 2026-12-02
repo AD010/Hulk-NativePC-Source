@@ -179,6 +179,11 @@ int main() {
     assert(image->pixels[k]==pixels[source^3u]);
   }
   assert(!CaptureRuntimePixelImage(42u,fetch,read,100));
+  fetch[3]=0xd10u; // identity RGBA swizzle, as used by native UI textures
+  const auto rgba=CaptureRuntimePixelImage(42u,fetch,read,1024);
+  assert(rgba && MatchesRuntimePixelImage(*rgba,42u,fetch) && rgba->pixels==image->pixels);
+  fetch[3]=0xc14u;
+  assert(!MatchesRuntimePixelImage(*rgba,42u,fetch));
   fetch[5]|=1u<<11;
   assert(!DecodeRuntimePixelLayout(fetch));
 
