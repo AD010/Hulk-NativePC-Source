@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 
-from analyze_hulk_cloud_dump import analyze, gfx_calls, minidump
+from analyze_hulk_cloud_dump import analyze, compact, gfx_calls, minidump
 
 
 class DumpAnalysis(unittest.TestCase):
@@ -27,6 +27,16 @@ class DumpAnalysis(unittest.TestCase):
             self.assertEqual(report['gfx_info']['gfxrecon-probe/info.stdout.txt']['frames'], 1)
             self.assertEqual(report['gfx_calls']['gfxrecon-game-failure/capture.jsonl']['draws'], 0)
             self.assertFalse(report['skipped'])
+
+    def test_compact_focus(self):
+        frame = {'sequence': 78, 'reason': 'projection', 'failure': {'draw': 7},
+                 'commands': [{'index': 1, 'draw': None},
+                              {'index': 2, 'draw': 0}, {'index': 3, 'draw': 7, 'effect': 123}]}
+        report = {'status': {}, 'logs': {}, 'crash_metadata': {}, 'rejected_frames': {'case': frame}}
+        result = compact(report)['rejected_frames']['case']
+        self.assertEqual(result['focus'], [frame['commands'][2]])
+        self.assertEqual(result['total_sampled_commands'], 3)
+        self.assertNotIn('commands', result)
 
     def test_trace(self):
         data = '\n'.join(json.dumps(row) for row in [

@@ -167,16 +167,45 @@ def analyze(source):
     return result
 
 
+def compact(report):
+    """Small private source-matched report readable without binary ZIP access."""
+    result = {'status': report['status'], 'logs': report['logs'],
+              'rejected_frames': {}, 'crash_metadata': report['crash_metadata']}
+    for name, frame in sorted(report['rejected_frames'].items()):
+        failure = frame.get('failure') or {}
+        commands = frame.get('commands') or []
+        record = {k: v for k, v in frame.items() if k != 'commands'}
+        candidates = [c for c in commands if c.get('draw') is not None]
+        focus = [c for c in commands if
+                 (failure.get('draw') is not None and c.get('draw') == failure['draw']) or
+                 (failure.get('command') is not None and c.get('index') == failure['command'])]
+        # Preserve the failed command with metadata, plus a small original
+        # draw sample even when failure happened in material preparation.
+        record['focus'] = focus[:2] or candidates[:1]
+        record['total_sampled_commands'] = len(commands)
+        result['rejected_frames'][name] = record
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--minidump', action='store_true')
+    parser.add_argument('--compact', action='store_true')
     args = parser.parse_args()
     if args.source.resolve() == args.output.resolve():
         parser.error('output cannot overwrite input')
     try:
         report = minidump(args.source) if args.minidump else analyze(args.source)
+        if args.compact:
+            if args.minidump:
+                raise ValueError('compact report requires game QA input')
+            report = compact(report)
+            # Binary artifacts stay in the existing private release ZIP.
+            # Avoid writing oversized connector metadata, preserve full ZIP.
+            if len(json.dumps(report, ensure_ascii=True)) > 700_000:
+                raise ValueError('compact private QA report exceeds limit')
         args.output.write_text(json.dumps(report, indent=2, ensure_ascii=True), encoding='utf-8')
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, f'Private diagnostic read failed: {type(error).__name__}\n')

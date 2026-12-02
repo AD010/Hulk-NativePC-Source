@@ -1096,6 +1096,20 @@ jobs:
           Compress-Archive -Path "$report/*" -DestinationPath $zip -Force
           gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Private visual diagnostics upload failed' }
+          # The private release ZIP is retained in full. Also publish a
+          # bounded text witness inside the SAME private repository so
+          # subsequent repairs can inspect exact failures without binary access.
+          $compact = Join-Path $env:RUNNER_TEMP 'hulk-compact-qa.json'
+          python ci/analyze_hulk_cloud_dump.py $report $compact --compact
+          if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $compact)) {
+            $privatePath = "private_qa/run-$env:GITHUB_RUN_NUMBER-$($env:GITHUB_SHA.Substring(0,12))-attempt-$env:GITHUB_RUN_ATTEMPT.json"
+            $payload = Join-Path $env:RUNNER_TEMP 'hulk-compact-qa-request.json'
+            @{message="Private original-frame QA run $env:GITHUB_RUN_NUMBER";content=[Convert]::ToBase64String([IO.File]::ReadAllBytes($compact))} |
+              ConvertTo-Json -Compress | Set-Content -LiteralPath $payload -Encoding utf8NoBOM
+            gh api --method PUT "repos/AD010/hulk-cloud/contents/$privatePath" --input $payload --silent
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Private compact QA metadata unavailable; full ZIP retained.' }
+            Remove-Item -LiteralPath $payload -Force
+          } else { Write-Warning 'Compact private QA analysis unavailable; full ZIP retained.' }
       - name: Deliver game ZIP to PRIVATE GitHub release, not public artifact
         if: ${{ !cancelled() && steps.package_private_release.outcome == 'success' }}
         shell: pwsh
