@@ -5,6 +5,7 @@
 #include "../native_port/src/eor_spirv_static_registers.h"
 #include "../native_port/src/eor_spirv_clip_position.h"
 #include "../native_port/src/eor_spirv_full_color_write.h"
+#include "../native_port/src/eor_spirv_cube_gamma.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -39,6 +40,30 @@ void Write(const std::filesystem::path& p,const std::vector<uint8_t>& bytes){
 }
 void Bad(std::function<void()> f) {bool threw=false;try{f();}catch(const std::invalid_argument&){threw=true;} assert(threw);}
 int main() {
+  {
+    // Minimal sampled-image instruction shape: a texture-only fragment
+    // program need not declare GLSL.std.450 or OpTypeBool itself.
+    const std::vector<uint32_t> source{0x07230203u,0x10500u,0,32,0,
+      (2u<<16)|17u,1,(3u<<16)|14u,0,1,
+      (7u<<16)|5u,5,0x6b6c7548u,0x74786554u,0x32657275u,0x30735f44u,0u,
+      (3u<<16)|22u,2,32,(4u<<16)|23u,3,2,4,
+      (5u<<16)|54u,6,1,0,7,(2u<<16)|248u,8,
+      (4u<<16)|61u,4,9,5,(5u<<16)|86u,10,11,9,12,
+      (5u<<16)|87u,3,13,11,14,(1u<<16)|253u,(1u<<16)|56u};
+    const auto lowered=LowerOriginalCubeGamma(source,1u);
+    bool imported=false,boolean=false,constructed=false;
+    for(size_t i=5;i<lowered.size();i+=lowered[i]>>16) {
+      const auto op=lowered[i]&65535u;
+      if(op==11)imported=true;
+      if(op==14)assert(imported);
+      if(op==20)boolean=true;
+      if(op==54)assert(boolean);
+      if(op==80 && lowered[i+2]==13u)constructed=true;
+    }
+    assert(imported && boolean && constructed && lowered[3]>source[3]);
+    Bad([&]{(void)LowerOriginalCubeGamma(source,2u);});
+    assert(LowerOriginalCubeGamma(source,0u)==source);
+  }
   {
     // Synthetic SPIR-V interface/control flow, no original shader bytes.
     const std::vector<uint32_t> base{0x07230203u,0x10500u,0,64,0,

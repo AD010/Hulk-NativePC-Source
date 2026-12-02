@@ -17,7 +17,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
   auto fail=[](){throw std::invalid_argument("Unsupported original RGB gamma SPIR-V ABI");};
   if(src.size()<5 || src[0]!=0x07230203u || !src[3] || src[3]>0x1000000u)fail();
   std::map<uint32_t,uint32_t> cubes,loads,sampled,vector_types;
-  uint32_t fp=0,boolean=0,glsl=0;size_t function=0;uint16_t declared=0,converted=0;
+  uint32_t fp=0,boolean=0,glsl=0;size_t function=0,memory_model=0;uint16_t declared=0,converted=0;
   for(size_t i=5;i<src.size();) {
     const uint32_t n=src[i]>>16,op=src[i]&65535u;if(!n || n>src.size()-i)fail();
     auto w=src.subspan(i,n);
@@ -36,6 +36,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
         cubes[w[1]]=slot;declared|=uint16_t(1u<<slot);break;
       }
     }}
+    else if(op==14 && n==3){if(memory_model)fail();memory_model=i;}
     else if(op==20 && n==2)boolean=w[1];
     else if(op==22 && n==3 && w[2]==32)fp=w[1];
     else if(op==23 && n==4 && w[3]==4)vector_types[w[1]]=w[2];
@@ -44,9 +45,16 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     else if(op==86 && n==5)sampled[w[2]]=w[3];
     i+=n;
   }
-  if(!fp || !boolean || !glsl || !function || (mask&~declared))fail();
-  std::vector<uint32_t> out(src.begin(),src.begin()+function);uint32_t next=src[3];
+  if(!fp || !function || !memory_model || memory_model>=function || (mask&~declared))fail();
+  // A simple texture-only fragment shader may not already contain a
+  // Boolean type or GLSL extended-instruction import. Gamma lowering
+  // owns these new declarations; do not reject otherwise valid UI/world
+  // shaders merely because DXC optimized away all prior comparisons.
+  std::vector<uint32_t> out(src.begin(),src.begin()+memory_model);uint32_t next=src[3];
   auto emit=[&](uint32_t op,std::initializer_list<uint32_t> args){out.push_back(uint32_t((args.size()+1)<<16)|op);out.insert(out.end(),args);};
+  if(!glsl){glsl=next++;emit(11,{glsl,0x4c534c47u,0x6474732eu,0x3035342eu,0u});}
+  out.insert(out.end(),src.begin()+memory_model,src.begin()+function);
+  if(!boolean){boolean=next++;emit(20,{boolean});}
   auto constant=[&](float v){uint32_t id=next++;emit(43,{fp,id,std::bit_cast<uint32_t>(v)});return id;};
   const auto zero=constant(0),one=constant(1),c255=constant(255),c64=constant(64),c96=constant(96),c192=constant(192),two=constant(2),four=constant(4),eight=constant(8),c256=constant(256),c1024=constant(1024),inv1024=constant(1.f/1024),inv1023=constant(1.f/1023);
   auto binary=[&](uint32_t op,uint32_t type,uint32_t a,uint32_t b){uint32_t id=next++;emit(op,{type,id,a,b});return id;};
