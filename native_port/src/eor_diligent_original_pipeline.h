@@ -24,7 +24,7 @@ namespace hulk::eor::gpu {
 // shadow/reflection/video targets are not equivalent to the main screen.
 enum class VerifiedOriginalViewSpace : uint8_t {
   Unknown=0, MainPerspective=1, OriginalAspectHud=2,
-  FullOutputPost=3, Offscreen=4
+  FullOutputPost=3, Offscreen=4, NoRasterCoverage=5
 };
 // This is a NATIVE shader-constant fix, not a mutation of game guest memory.
 // Source evidence must identify the original perspective main 3D view,

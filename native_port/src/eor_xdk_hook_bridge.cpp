@@ -4331,6 +4331,12 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
           if(!vertex || !CanDecodeOriginalRuntimeFont(draw,*vertex))
             return reject("projection: original Font_Main geometry missing");
         }
+      } else if(state.raster && state.original_color_extent &&
+                gpu::OriginalRasterHasNoCoverage(*state.raster,*state.original_color_extent)) {
+        // The actual viewport/scissor provably emits zero fragments at any
+        // positive scale. Keep original vertex work, but no camera rewrite
+        // is necessary. The backend independently checks this same Draw.
+        continue;
       } else if(!state.original_color_extent ||
                 (state.original_color_extent->width==source.width && state.original_color_extent->height==source.height)) {
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
@@ -4948,16 +4954,23 @@ struct AutomaticEorOwner {
             pipeline.original_hud_clip_coordinates_verified=true;
             return;
           }
+          const auto& observed=*call.observed_vs_matrices;
+          if(observed.raster && extent &&
+             gpu::OriginalRasterHasNoCoverage(*observed.raster,*extent)) {
+            pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::NoRasterCoverage;
+            pipeline.original_view_space_verified=true;
+            return;
+          }
           const auto* vertex=pack.shaders->Find(digest,aot::Stage::Vertex);
           const auto* reflected=pack.reflection->Find(digest,aot::Stage::Vertex);
           // Match the target admission gate: when actual clip XYW is
           // preserved, a reflected matrix used for other shader outputs
           // must not turn a screen draw into a perspective draw.
+          const bool pixel_ui=vertex && HasVerifiedPixelSpaceUi(call,*vertex,reflected,source);
           const bool clip_preserved=vertex &&
               ((vertex->scalar_preserves_clip_xyw ? *vertex->scalar_preserves_clip_xyw :
                 aot::ScalarPreservesClipXYW(vertex->spirv)) ||
-               HasVerifiedUnitWClip(call,*vertex) ||
-               HasVerifiedPixelSpaceUi(call,*vertex,reflected,source));
+               HasVerifiedUnitWClip(call,*vertex) || pixel_ui);
           const auto projection=!clip_preserved && vertex && reflected && call.observed_shader_constants ?
               aot::IdentifyLiveScalarProjection(*vertex,*reflected,*call.observed_shader_constants,source_aspect) :
               std::nullopt;
@@ -4974,7 +4987,7 @@ struct AutomaticEorOwner {
             pipeline.original_hud_clip_coordinates_verified=true;
             const auto& live=*call.observed_vs_matrices;
             const auto& raster=live.raster;
-            if(raster && native::CoversOriginalFullRaster(*raster,source) &&
+            if(!pixel_ui && raster && native::CoversOriginalFullRaster(*raster,source) &&
                call.observed_live_pixel_shader_header &&
                call.observed_live_pixel_shader_header->pixel_sampling) {
               const auto sampled=call.observed_live_pixel_shader_header->pixel_sampling->sampled_slots;

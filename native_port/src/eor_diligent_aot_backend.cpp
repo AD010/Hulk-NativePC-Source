@@ -1789,6 +1789,10 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       const auto raster=native::MapOriginalRasterWindow(
           *d.guest_vs_matrices->raster,source_extent,viewport_area);
       if(!raster)return false;
+      if(selected->pipeline.original_view_space==VerifiedOriginalViewSpace::NoRasterCoverage &&
+         (!OriginalRasterHasNoCoverage(*d.guest_vs_matrices->raster,
+             {source_extent.width,source_extent.height}) ||
+          (raster->scissor.width && raster->scissor.height)))return false;
       if(s.viewport_limits) {
         if(!native::FitsHostViewportLimits(*raster,*s.viewport_limits))return false;
       } else if(raster->x<0.f || raster->y<0.f ||
