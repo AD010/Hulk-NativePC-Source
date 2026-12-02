@@ -175,6 +175,23 @@ int main() {
   auto ortho=perspective;
   ortho[14]=0;ortho[15]=1;
   assert(!aot::IdentifyLivePerspectiveStorage(ortho,16.0/9.0));
+  // Positive homogeneous scaling preserves NDC and cannot establish a
+  // different aspect or convert an orthographic matrix into perspective.
+  for(float scale:{.00001f,.001f,.01f,.1f,.5f,1.f,2.f,10.f,100.f,1000.f,100000.f}) {
+    auto scaled=perspective;
+    for(auto& v:scaled)v*=scale;
+    assert(aot::IdentifyLivePerspectiveStorage(scaled,16./9.)==
+           hulk::camera::ClipMatrixConvention::ColumnVector);
+    assert(!aot::IdentifyLivePerspectiveStorage(scaled,4./3.));
+    auto columns=scaled;
+    for(size_t i=0;i<4;++i)for(size_t j=0;j<4;++j)columns[i*4+j]=scaled[j*4+i];
+    assert(aot::IdentifyLivePerspectiveStorage(columns,16./9.)==
+           hulk::camera::ClipMatrixConvention::RowVector);
+    auto flat=scaled;flat[14]=0;flat[15]=scale;
+    assert(!aot::IdentifyLivePerspectiveStorage(flat,16./9.));
+    auto skew=scaled;skew[2]=scale*.2f;
+    assert(!aot::IdentifyLivePerspectiveStorage(skew,16./9.));
+  }
   // Exact AB492D2F shader admission uses the bank's audited fingerprint.
   // The real proprietary bytecode is tested separately against the
   // private bank; these synthetic matrices exercise the live path.
@@ -185,7 +202,8 @@ int main() {
     for(unsigned i=11;i<=14;++i)cap.finite_vertex[i/64]|=uint64_t{1}<<(i%64);
     aot::ReflectedShader ref;ref.view_projection={11u,4u};
     const std::array<float,16> identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-    for(auto matrix:{identity,perspective}) {
+    auto off_axis=perspective;off_axis[2]=.2f;
+    for(auto matrix:{identity,off_axis}) {
       for(auto& v:matrix)v*=2.f;
       std::copy(matrix.begin(),matrix.end(),cap.vertex.begin()+44);
       blob.scalar_verified_emissive_position=false;

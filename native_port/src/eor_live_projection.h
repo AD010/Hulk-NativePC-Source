@@ -19,7 +19,7 @@
 namespace hulk::eor::aot {
 inline std::optional<camera::ClipMatrixConvention> IdentifyLivePerspectiveStorage(
     const std::array<float,16>& matrix,double aspect) noexcept {
-  if(!std::isfinite(aspect) || aspect<=0)return {};
+  if(!std::isfinite(aspect) || aspect<0.25 || aspect>8.0)return {};
   for(float v:matrix)if(!std::isfinite(v))return {};
   const auto matches=[&](bool transposed) {
     std::array<std::array<double,3>,4> axes{};
@@ -31,10 +31,14 @@ inline std::optional<camera::ClipMatrixConvention> IdentifyLivePerspectiveStorag
     };
     std::array<double,4> length{};
     for(size_t r=0;r<4;++r)length[r]=std::sqrt(dot(axes[r],axes[r]));
-    if(length[0]<0.05 || length[1]<0.05 || length[0]>100 ||
-       length[1]>100 || std::abs(length[3]-1.0)>0.005 ||
+    // Homogeneous positive scaling leaves clip/NDC geometry unchanged.
+    // Normalize the geometric checks by the W-axis norm, without writing
+    // to the source registers. Still reject orthographic/degenerate W.
+    const double w=length[3];
+    if(w<1e-6 || w>1e6 || length[0]/w<0.05 || length[1]/w<0.05 ||
+       length[0]/w>100 || length[1]/w>100 ||
        std::abs(length[1]/length[0]-aspect)>aspect*0.002 ||
-       length[2]<0.5 || length[2]>2.0)return false;
+       length[2]/w<0.5 || length[2]/w>2.0)return false;
     auto perpendicular=[&](size_t a,size_t b) {
       return std::abs(dot(axes[a],axes[b]))<=length[a]*length[b]*0.002;
     };
