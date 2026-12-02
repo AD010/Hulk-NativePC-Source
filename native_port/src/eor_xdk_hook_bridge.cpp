@@ -4120,6 +4120,28 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
   }
   return out;
 }
+// Some original screen-space programs explicitly output W=1 rather than
+// copying input W. That is exactly the same projection only when every
+// referenced original POSITION has W=1. Check actual decoded Draw data;
+// a constant-W shader alone is not sufficient evidence for a HUD pass.
+bool HasVerifiedUnitWClip(const RawDraw& draw,const aot::Blob& vertex) {
+  if(!aot::ScalarPreservesClipXYW(vertex.spirv,false,true) ||
+     !aot::ScalarGuaranteedFullOutput(vertex.spirv,true))return false;
+  try {
+    const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(
+        draw,gpu::live::InspectScalarInterface(vertex));
+    if(geometry.attributes.empty() || geometry.layout.empty() ||
+       geometry.layout.front().InputIndex!=0u || geometry.indices.empty() ||
+       geometry.attributes.front().size()!=geometry.vertex_count)return false;
+    for(const auto index:geometry.indices) {
+      if(index>=geometry.vertex_count)return false;
+      const auto& v=geometry.attributes.front()[index];
+      if(v[3]!=1.f || !std::isfinite(v[0]) || !std::isfinite(v[1]) ||
+         !std::isfinite(v[2]))return false;
+    }
+    return true;
+  } catch(const std::exception&) {return false;}
+}
 std::optional<AutomaticSceneContract> OriginalTargetContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
     const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
@@ -4199,7 +4221,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
         if(inserted)clip->second=shader->scalar_preserves_clip_xyw ?
             *shader->scalar_preserves_clip_xyw :
             aot::ScalarPreservesClipXYW(shader->spirv);
-        const bool clip_xyw_preserved=clip->second;
+        const bool clip_xyw_preserved=clip->second || HasVerifiedUnitWClip(draw,*shader);
         // A real Font_Main or already clip-space shader does not consume
         // camera matrices for 16:10 projection. Perspective world Draws do:
         // never dereference missing full registers or invent a FOV.
@@ -4809,8 +4831,9 @@ struct AutomaticEorOwner {
               aot::IdentifyLiveScalarProjection(*vertex,*reflected,*call.observed_shader_constants,source_aspect) :
               std::nullopt;
           if(!projection) {
-            if(!vertex || !(vertex->scalar_preserves_clip_xyw ? *vertex->scalar_preserves_clip_xyw :
-                aot::ScalarPreservesClipXYW(vertex->spirv))) {
+            if(!vertex || (!(vertex->scalar_preserves_clip_xyw ? *vertex->scalar_preserves_clip_xyw :
+                aot::ScalarPreservesClipXYW(vertex->spirv)) &&
+                !HasVerifiedUnitWClip(call,*vertex))) {
               if(contract.output.widescreen_camera)
                 throw std::invalid_argument("Live perspective or clip-space camera matrix not proven");
               return; // exact original aspect needs no projection change

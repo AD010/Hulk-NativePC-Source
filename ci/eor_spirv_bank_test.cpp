@@ -225,6 +225,28 @@ int main() {
     auto malformed=rt0;malformed.pop_back();
     assert(!HasOnlyRt0FragmentOutputs(malformed));
   }
+  {
+    // Exact scalar clip position: X,Y,Z copied, W replaced with 1.
+    // The permissive proof must never change the default fullscreen proof.
+    const std::vector<uint32_t> unit_w{0x07230203u,0x10500u,0,32,0,
+      (6u<<16)|5u,8,0x762e6e69u,0x412e7261u,0x49525454u,0x00003042u,
+      (4u<<16)|71u,8,30,0,(4u<<16)|71u,9,11,0,
+      (3u<<16)|22u,2,32,(4u<<16)|23u,3,2,4,
+      (4u<<16)|32u,4,1,3,(4u<<16)|32u,5,3,3,
+      (4u<<16)|59u,4,8,1,(4u<<16)|59u,5,9,3,
+      (4u<<16)|43u,2,10,0x3f800000u,
+      (4u<<16)|61u,3,11,8,
+      (6u<<16)|82u,3,12,10,11,3,
+      (3u<<16)|62u,9,12};
+    assert(!ScalarPreservesClipXYW(unit_w));
+    assert(ScalarPreservesClipXYW(unit_w,false,true));
+    auto changed=unit_w;changed[changed.size()-4]=0u;
+    assert(!ScalarPreservesClipXYW(changed,false,true)); // X overwritten
+    auto zero=unit_w;
+    for(size_t i=5;i<zero.size();i+=zero[i]>>16)
+      if((zero[i]&65535u)==43u)zero[i+3]=0u;
+    assert(!ScalarPreservesClipXYW(zero,false,true));
+  }
   const auto p=std::filesystem::temp_directory_path()/"hulk_eor_shaderbank_synthetic.bin";
   auto data=Bank(2,2);Write(p,data);
   ShaderBank bank;bank.Load(p);
