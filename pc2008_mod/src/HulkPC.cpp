@@ -679,7 +679,8 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     // Never inject AF/MIP calls into a game-owned recording or mutate its live
     // sampler rollback cache. Multithreaded devices cannot guarantee that
     // checking the recording flag and issuing the driver call are atomic.
-    const bool singleThreaded=(flags&D3DCREATE_MULTITHREADED)==0;
+    // GetSamplerState cannot retrieve values on a D3DCREATE_PUREDEVICE.
+    const bool singleThreaded=(flags&(D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE))==0;
     const bool begin=singleThreaded && ReplaceVtable(*result,60,&OnBeginStateBlock,realBeginStateBlock);
     const bool end=begin && ReplaceVtable(*result,61,&OnEndStateBlock,realEndStateBlock);
     // CreateStateBlock captures live sampler state immediately. Require its
@@ -1037,7 +1038,11 @@ HRESULT STDMETHODCALLTYPE OnCreateStateBlock(IDirect3DDevice9* dev,D3DSTATEBLOCK
 HRESULT STDMETHODCALLTYPE OnCaptureStateBlock(IDirect3DStateBlock9* block) {
   if(!realCaptureStateBlock)return D3DERR_INVALIDCALL;
   IDirect3DDevice9* dev=nullptr;
-  if(SUCCEEDED(block->GetDevice(&dev))&&dev)RestoreSamplerRequestsForBlock(dev);
+  if(FAILED(block->GetDevice(&dev))) {
+    if(dev)dev->Release();
+    return realCaptureStateBlock(block);
+  }
+  if(dev)RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realCaptureStateBlock(block);
   if(dev) {ResumeSamplerEnhancements(dev);dev->Release();}
   return hr;
@@ -1051,9 +1056,10 @@ HRESULT STDMETHODCALLTYPE OnApplyStateBlock(IDirect3DStateBlock9* block) {
   }
   if(dev)RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realApplyStateBlock(block);
-  if(dev&&SUCCEEDED(hr)) {
-    // A custom block may replace only some states. Query the final live
-    // MIN/MIP values rather than replaying requests from the previous pass.
+  if(dev) {
+    // Do not assume a failed driver Apply left all live states unchanged.
+    // Rebuild request flags from observed values on either HRESULT path.
+    // While recording, the existing guard prevents all queries/replays.
     bool refresh=false;
     {std::lock_guard lock(mipMutex);
      const auto it=samplerStates.find(dev);
@@ -1062,11 +1068,20 @@ HRESULT STDMETHODCALLTYPE OnApplyStateBlock(IDirect3DStateBlock9* block) {
     if(refresh) {
       bool minLinear[16]{},mipPoint[16]{};
       for(DWORD stage=0;stage<16;++stage) {
-        DWORD v=0;
-        minLinear[stage]=anisotropy!=0 &&
-          SUCCEEDED(dev->GetSamplerState(stage,D3DSAMP_MINFILTER,&v)) && v==D3DTEXF_LINEAR;
-        mipPoint[stage]=forceTrilinearMip &&
-          SUCCEEDED(dev->GetSamplerState(stage,D3DSAMP_MIPFILTER,&v)) && v==D3DTEXF_POINT;
+        // Failed reads must not resurrect old cache entries or consume an
+        // output value left behind by a failing translation layer.
+        if(anisotropy) {
+          DWORD v=0;
+          const HRESULT read=dev->GetSamplerState(stage,D3DSAMP_MINFILTER,&v);
+          minLinear[stage]=hulkpc::ObservedSamplerRequest(
+              true,SUCCEEDED(read),v,D3DTEXF_LINEAR);
+        }
+        if(forceTrilinearMip) {
+          DWORD v=0;
+          const HRESULT read=dev->GetSamplerState(stage,D3DSAMP_MIPFILTER,&v);
+          mipPoint[stage]=hulkpc::ObservedSamplerRequest(
+              true,SUCCEEDED(read),v,D3DTEXF_POINT);
+        }
       }
       std::lock_guard lock(mipMutex);
       const auto it=samplerStates.find(dev);

@@ -1,6 +1,10 @@
 #pragma once
 #include <cstdint>
 namespace hulkpc {
+constexpr bool ObservedSamplerRequest(bool enabled,bool readSucceeded,
+    std::uint32_t observed,std::uint32_t requested) noexcept {
+  return enabled && readSucceeded && observed==requested;
+}
 // Retire enhanced sampler values before the engine snapshots device state.
 // MAX is independent of MIN: an earlier driver rollback can have failed.
 struct SamplerBlockBoundaryPlan {

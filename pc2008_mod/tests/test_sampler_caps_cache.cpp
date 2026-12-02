@@ -16,6 +16,17 @@ static void TestStateBlockRecording() {
 }
 int main() {
   TestStateBlockRecording();
+  using hulkpc::ObservedSamplerRequest;
+  static_assert(ObservedSamplerRequest(true,true,2,2));
+  static_assert(!ObservedSamplerRequest(true,false,2,2));
+  static_assert(!ObservedSamplerRequest(true,true,1,2));
+  static_assert(!ObservedSamplerRequest(false,true,2,2));
+  for(unsigned enabled=0;enabled<2;++enabled)
+    for(unsigned success=0;success<2;++success)
+      for(unsigned observed=0;observed<4;++observed)
+        for(unsigned requested=0;requested<4;++requested)
+          assert(ObservedSamplerRequest(enabled,success,observed,requested)==
+                 (enabled&&success&&observed==requested));
   constexpr auto no=hulkpc::PlanSamplerBlockBoundary(false,false,false,0);
   static_assert(!no.restoreMin && !no.restoreMip && !no.restoreMaximum);
   constexpr auto maxOnly=hulkpc::PlanSamplerBlockBoundary(false,false,true,2);
