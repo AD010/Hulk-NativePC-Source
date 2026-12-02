@@ -1,4 +1,5 @@
 #include "eor_diligent_scene_targets.h"
+#include "eor_physical_depth_attachment.h"
 #include "volk.h"
 #include "RenderDeviceVk.h"
 #include "DeviceContextVk.h"
@@ -276,13 +277,15 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     // formats. Validate the advertised attachment and sample count before
     // allocating any target, even if the first draw disables depth testing.
     if(verified.depth!=NativeDepthFormat::None) {
-      const auto& caps=state_->device->GetTextureFormatInfoExt(Depth(verified.depth));
-      if(!(caps.BindFlags&Diligent::BIND_DEPTH_STENCIL))return false;
+      const auto supported=[&](uint32_t samples) {
+        return SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),samples)
+            !=Diligent::TEX_FORMAT_UNKNOWN;
+      };
       if(graph.active()) {
         if(graph.depths.empty())return false;
         for(auto id:graph.depths)
-          if(!(caps.SampleCounts&graph.Samples(id,0)))return false;
-      } else if(!(caps.SampleCounts&frame.samples))return false;
+          if(!supported(graph.Samples(id,0)))return false;
+      } else if(!supported(frame.samples))return false;
     }
     state_->device->CreateTexture(desc,nullptr,&new_color);
     if(!new_color || !new_color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
@@ -330,7 +333,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
         desc.SampleCount=graph.Samples(graph.depths.front(),frame.samples);
       }
       if(!graph.active())desc.SampleCount=frame.samples;
-      desc.Format=Depth(verified.depth);
+      desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),desc.SampleCount);
+      if(desc.Format==Diligent::TEX_FORMAT_UNKNOWN)return false;
       desc.BindFlags=Diligent::BIND_DEPTH_STENCIL;
       state_->device->CreateTexture(desc,nullptr,&new_depth);
       if(!new_depth || !new_depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL))return false;
@@ -342,6 +346,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
           desc.Name="EoR independent sequential host depth";
           set_extent(graph.depths[i]);
           desc.SampleCount=graph.Samples(graph.depths[i],frame.samples);
+          desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),desc.SampleCount);
+          if(desc.Format==Diligent::TEX_FORMAT_UNKNOWN)return false;
           state_->device->CreateTexture(desc,nullptr,&depth);
           if(!depth || !depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL))return false;
           if(!new_depths.emplace(graph.depths[i],std::move(depth)).second)return false;

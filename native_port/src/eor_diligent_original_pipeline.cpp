@@ -1,4 +1,5 @@
 #include "eor_diligent_original_pipeline.h"
+#include "eor_physical_depth_attachment.h"
 #include "eor_spirv_point_size.h"
 #include "RenderDevice.h"
 #include "ShaderResourceBinding.h"
@@ -298,6 +299,8 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");
   auto graphics=state;
+  if(!SelectPhysicalPipelineDepth(device,graphics))
+    throw std::runtime_error("Vulkan depth/stencil attachment format unsupported");
   // XDK always clips against the source viewport. MapOriginalRasterWindow
   // additionally intersects the source scissor only when the game enables it.
   graphics.RasterizerDesc.ScissorEnable=true;
@@ -354,6 +357,8 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     throw std::invalid_argument("Original vertex-only SPIR-V unavailable");
   auto* vertex=shaders.GetOrCreate(bank,*digest,aot::Stage::Vertex);
   if(!vertex)throw std::runtime_error("Original vertex-only module unavailable");
+  if(!SelectPhysicalPipelineDepth(device,*graphics))
+    throw std::runtime_error("Vulkan vertex-only depth/stencil attachment format unsupported");
   graphics->RasterizerDesc.ScissorEnable=true;
   OriginalVulkanPipeline out{};
   shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,nullptr,*graphics,&out.pipeline);

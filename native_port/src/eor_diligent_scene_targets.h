@@ -334,7 +334,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     if(!depth && format!=NativeColorFormat::Rgba8 &&
        format!=NativeColorFormat::Rgba16Float)return false;
     const uint64_t bytes=uint64_t(size.width)*size.height*samples*
-        (depth || format==NativeColorFormat::Rgba8?4u:8u);
+        (depth?8u:format==NativeColorFormat::Rgba8?4u:8u);
     if(bytes>remaining)return false;
     remaining-=bytes;
     return true;
