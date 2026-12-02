@@ -217,7 +217,8 @@ int main() {
     assert(small->pixels[k]==packed_linear[from^3u]);
   }
   // Wide compressed packed base starts at y=16 texels (four BC blocks).
-  const std::array<uint32_t,6> small_bc{0x82000002u,0x1012u,
+  // 128 texels of pitch = 32 BC blocks (fetch pitch field = 4).
+  const std::array<uint32_t,6> small_bc{0x81000002u,0x1012u,
       63u|(7u<<13),0xd10u,0u,0xa00u};
   const auto small_layout=DecodeRuntimePixelLayout(small_bc);
   assert(small_layout && small_layout->origin_x==0u && small_layout->origin_y==4u &&
