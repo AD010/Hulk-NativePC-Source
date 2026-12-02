@@ -3082,22 +3082,16 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
               if(kind==Kind::EndVertices && !witness.asset &&
                  !draw.original_pixel_texture_keys[slot] &&
                  (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
-                static uint64_t epoch=0;
-                static size_t captured_bytes=0;
-                const auto sequence=g_collector.NextFrameSequence();
-                if(epoch!=sequence){epoch=sequence;captured_bytes=0;}
-                constexpr size_t frame_budget=32u<<20;
-                if(captured_bytes<frame_budget) {
-                  const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
-                  auto image=CaptureRuntimePixelImage(live.original_texture_guest_objects[slot],fetch,
-                      [&](uint32_t address,std::byte* data,size_t size){
-                        return ReadOriginalPhysical(guest_base,address,data,size);
-                      },frame_budget-captured_bytes);
-                  if(image) {
-                    captured_bytes+=image->pixels.size();
-                    draw.original_runtime_pixel_images[slot]=std::move(image);
-                  }
-                }
+                static RuntimePixelFrameCache images;
+                images.Begin(g_collector.NextFrameSequence());
+                const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
+                // Even a full unique-image budget may reuse identical
+                // contents. Capture is separately bounded to 16 MiB.
+                auto image=CaptureRuntimePixelImage(live.original_texture_guest_objects[slot],fetch,
+                    [&](uint32_t address,std::byte* data,size_t size){
+                      return ReadOriginalPhysical(guest_base,address,data,size);
+                    },16u<<20);
+                draw.original_runtime_pixel_images[slot]=images.Adopt(std::move(image));
               }
             }
           }

@@ -22,6 +22,11 @@ struct DiligentOriginalTextureResidency::State {
   using Key=std::tuple<uint32_t,OriginalTextureColorSpace,OriginalTextureViewKind>;
   // Host images can remain bound in materials even after LOD cache eviction.
   std::map<Key,std::shared_ptr<const UploadedEorTexture>> textures;
+  using RuntimeSource=std::weak_ptr<const xdk::RuntimePixelImage>;
+  // Control-block identity, not a raw guest pointer, identifies a verified
+  // immutable generation. Neither side of this index pins retired images.
+  std::map<RuntimeSource,std::weak_ptr<const UploadedEorTexture>,
+           std::owner_less<RuntimeSource>> runtime_textures;
 };
 DiligentOriginalTextureResidency::DiligentOriginalTextureResidency(
     Diligent::IRenderDevice* device,
@@ -128,7 +133,23 @@ DiligentOriginalTextureResidency::BindMaterial(
          entry.shader_reflected_view!=OriginalTextureViewKind::Native2D ||
          entry.source_proven_color_space!=OriginalTextureColorSpace::Linear)
         throw std::invalid_argument("Runtime pixel sampler ownership inconsistent");
-      sampler.uploaded=UploadRuntimePixelImage(state_->device,*entry.runtime_image);
+      {
+        std::lock_guard lock(state_->residency_mutex);
+        const State::RuntimeSource source=entry.runtime_image;
+        auto& cache=state_->runtime_textures;
+        if(const auto found=cache.find(source);found!=cache.end())
+          sampler.uploaded=found->second.lock();
+        if(!sampler.uploaded) {
+          sampler.uploaded=UploadRuntimePixelImage(state_->device,*entry.runtime_image);
+          if(cache.size()>=1024u)
+            for(auto it=cache.begin();it!=cache.end();) {
+              if(it->first.expired() || it->second.expired())it=cache.erase(it);
+              else ++it;
+            }
+          if(cache.size()<1024u)
+            cache.insert_or_assign(source,sampler.uploaded);
+        }
+      }
     } else if(entry.original_binding.original_resolved_guest_object) {
       if(entry.runtime_image || entry.shader_reflected_view!=OriginalTextureViewKind::Native2D ||
          entry.source_proven_color_space!=OriginalTextureColorSpace::Linear)
@@ -152,5 +173,6 @@ void DiligentOriginalTextureResidency::Clear() noexcept {
   if(!state_)return;
   std::lock_guard lock(state_->residency_mutex);
   state_->textures.clear();
+  state_->runtime_textures.clear();
 }
 } // namespace hulk::eor::gpu

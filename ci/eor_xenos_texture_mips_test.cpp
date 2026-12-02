@@ -184,6 +184,23 @@ int main() {
   assert(rgba && MatchesRuntimePixelImage(*rgba,42u,fetch) && rgba->pixels==image->pixels);
   fetch[3]=0xc14u;
   assert(!MatchesRuntimePixelImage(*rgba,42u,fetch));
+  RuntimePixelFrameCache cache(32u);
+  cache.Begin(1);
+  auto first=cache.Adopt(image);
+  assert(first && cache.ChargedBytes()==16);
+  auto identical=CaptureRuntimePixelImage(42u,fetch,read,1024);
+  assert(identical && identical!=first);
+  assert(cache.Adopt(identical)==first && cache.ChargedBytes()==16);
+  auto changed=std::make_shared<RuntimePixelImage>(*image);
+  changed->pixels[0]^=std::byte{1};
+  auto second=cache.Adopt(changed);
+  assert(second && second!=first && cache.ChargedBytes()==32);
+  assert(first->pixels[0]!=second->pixels[0]);
+  assert(cache.Adopt(std::make_shared<RuntimePixelImage>(*changed))==second);
+  assert(!cache.Adopt(image)); // earlier version would consume a new generation
+  cache.Begin(2);
+  assert(cache.ChargedBytes()==0 && cache.Adopt(image)==image);
+  assert(cache.ChargedBytes()==16 && second->pixels[0]!=image->pixels[0]);
   fetch[5]|=1u<<11;
   assert(!DecodeRuntimePixelLayout(fetch));
 

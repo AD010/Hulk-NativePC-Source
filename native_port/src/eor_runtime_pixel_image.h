@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <map>
+#include <utility>
 #include <optional>
 #include <vector>
 namespace hulk::eor::xdk {
@@ -99,4 +101,35 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
   }
   return image;
 }
+// Repeated draws may sample the same runtime allocation. Keep only the
+// latest immutable snapshot per exact owner/fetch, while each accepted
+// Draw retains its own generation. Compare all pixels before sharing:
+// unchanged addresses and descriptors alone cannot prove unchanged art.
+class RuntimePixelFrameCache {
+ public:
+  explicit RuntimePixelFrameCache(size_t budget=32u<<20):budget_(budget){}
+  void Begin(uint64_t frame) noexcept {
+    if(frame==frame_)return;
+    latest_.clear();used_=0;frame_=frame;
+  }
+  std::shared_ptr<const RuntimePixelImage> Adopt(
+      std::shared_ptr<const RuntimePixelImage> image) {
+    if(!image || !MatchesRuntimePixelImage(*image,image->guest_object,image->fetch))
+      return {};
+    const Key key{image->guest_object,image->fetch};
+    const auto old=latest_.find(key);
+    if(old!=latest_.end() && old->second->pixels==image->pixels)return old->second;
+    if(image->pixels.size()>budget_-used_ ||
+       (old==latest_.end() && latest_.size()>=1024u))return {};
+    latest_.insert_or_assign(key,image);
+    used_+=image->pixels.size();
+    return image;
+  }
+  size_t ChargedBytes() const noexcept{return used_;}
+ private:
+  using Key=std::pair<uint32_t,std::array<uint32_t,6>>;
+  uint64_t frame_=0;
+  size_t budget_,used_=0;
+  std::map<Key,std::shared_ptr<const RuntimePixelImage>> latest_;
+};
 }
