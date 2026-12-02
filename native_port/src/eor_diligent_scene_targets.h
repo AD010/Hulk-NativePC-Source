@@ -623,11 +623,25 @@ inline bool OriginalRasterHasNoCoverage(const xdk::OriginalRasterWindow& v,
   return right<=left || bottom<=top;
 }
 // Optional private QA witness. Never participates in acceptance.
+// Only derived metadata and the source identity, never shader bytecode
+// or original constant values, are exported by the private recorder.
+struct OriginalProjectionFailureDetails {
+  struct MatrixCandidate {
+    uint32_t index=UINT32_MAX,count=0;
+    bool reads_all=false,complete=false,pixel_space=false;
+    uint32_t perspective_convention=0;
+  };
+  std::array<uint8_t,32> vertex_digest{};
+  bool static_clip=false,unit_w_program=false,unit_w_geometry=false;
+  bool pixel_ui=false,complete_float_banks=false;
+  std::array<MatrixCandidate,2> candidates{};
+};
 struct OriginalTargetFailureWitness {
   const char* phase="validate";
   size_t command=SIZE_MAX;
   uint32_t draw=UINT32_MAX,rt0=0,depth=0;
   bool depth_known=false,color_ready=false,depth_ready=false,stencil_ready=false;
+  std::optional<OriginalProjectionFailureDetails> projection;
 };
 // A fixed rejection label never contains private resource addresses or data.
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(

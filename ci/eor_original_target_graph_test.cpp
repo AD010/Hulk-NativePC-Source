@@ -1149,6 +1149,30 @@ int main() {
   gpu::qa::WriteRejectedFrame(dump,overwrite,witness_reason,&witness);
   assert(dump.str().find("\"command\":5")!=std::string::npos);
   assert(dump.str().find("\"omitted_commands\":0")!=std::string::npos);
+  // Projection failures identify a draw ordinal, not necessarily a
+  // command index. A long frame must retain that draw and its metadata.
+  {
+    Frame long_frame;
+    long_frame.commands.resize(600);
+    for(auto& command:long_frame.commands)command.draw_ordinal=UINT32_MAX;
+    long_frame.calls.resize(1);
+    long_frame.commands[300].draw_ordinal=0;
+    gpu::OriginalTargetFailureWitness rejected;
+    rejected.phase="projection";rejected.draw=0;
+    auto& projection=rejected.projection.emplace();
+    projection.vertex_digest.fill(0xab);
+    projection.unit_w_program=true;
+    projection.complete_float_banks=true;
+    projection.candidates[0]={17u,4u,true,true,false,0u};
+    std::ostringstream private_dump;
+    gpu::qa::WriteRejectedFrame(private_dump,long_frame,"projection rejected",&rejected);
+    const auto json=private_dump.str();
+    assert(json.find("\"index\":300,\"kind\"")!=std::string::npos);
+    assert(json.find("\"vertex_sha256\":\"abababab")!=std::string::npos);
+    assert(json.find("\"unit_w_program\":1,\"unit_w_geometry\":0")!=std::string::npos);
+    assert(json.find("\"index\":17,\"count\":4,\"reads_all\":1")!=std::string::npos);
+    assert(json.find("\"omitted_commands\":503")!=std::string::npos);
+  }
   gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
   const auto overwrite_plan=gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof);
   assert(overwrite_plan && overwrite_plan->format.full_color_overwrites==proof);

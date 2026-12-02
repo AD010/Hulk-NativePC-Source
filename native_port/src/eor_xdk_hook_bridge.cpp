@@ -4264,6 +4264,44 @@ bool HasVerifiedPixelSpaceUi(const RawDraw& draw,const aot::Blob& vertex,
         g.attributes.front(),g.indices,source.width,source.height);
   } catch(const std::exception&) {return false;}
 }
+// Capture the same reflection/read/shape tests used by admission. This
+// runs only on a rejected draw with a private QA witness; it cannot
+// authorize a render or mutate any original constants.
+gpu::OriginalProjectionFailureDetails DescribeOriginalProjectionFailure(
+    const aot::Digest& digest,const aot::Blob& vertex,
+    const aot::ReflectedShader* reflection,const RawDraw& draw,
+    native::Size source,bool static_clip,bool pixel_ui,bool unit_w_geometry) {
+  gpu::OriginalProjectionFailureDetails out;
+  std::copy(digest.begin(),digest.end(),out.vertex_digest.begin());
+  out.static_clip=static_clip;
+  out.unit_w_program=aot::SupportsOriginalUnitWClipProgram(vertex);
+  out.unit_w_geometry=unit_w_geometry;
+  out.pixel_ui=pixel_ui;
+  if(!reflection || !draw.observed_shader_constants)return out;
+  const auto& captured=*draw.observed_shader_constants;
+  out.complete_float_banks=captured.complete_float_banks;
+  const std::array ranges{reflection->view_projection,reflection->sky_view_projection};
+  for(size_t j=0;j<ranges.size();++j) {
+    const auto range=ranges[j];auto& candidate=out.candidates[j];
+    candidate.index=range.index;candidate.count=range.count;
+    if(!range.Present() || !aot::ScalarReadsOriginalMatrix(vertex,range))continue;
+    candidate.reads_all=true;
+    if(!out.complete_float_banks)continue;
+    std::array<float,16> matrix{};
+    bool complete=true;
+    for(uint32_t i=0;i<4;++i) {
+      const auto reg=ReadOriginalShaderFloat4(captured,OriginalShaderStage::Vertex,range.index+i);
+      if(!reg){complete=false;break;}
+      std::copy(reg->begin(),reg->end(),matrix.begin()+i*4);
+    }
+    candidate.complete=complete;
+    if(!complete)continue;
+    candidate.pixel_space=camera::IsOriginalPixelSpaceProjection(matrix,source.width,source.height);
+    const auto convention=aot::IdentifyLivePerspectiveStorage(matrix,double(source.width)/source.height);
+    if(convention)candidate.perspective_convention=static_cast<uint32_t>(*convention);
+  }
+  return out;
+}
 std::optional<AutomaticSceneContract> OriginalTargetContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
     const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
@@ -4363,7 +4401,8 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
         // from a normalized full-screen pass, even for clip-preserving VS.
         // Decode and classify the immutable source once, not again per PSO.
         proof.pixel_ui=HasVerifiedPixelSpaceUi(draw,*shader,reflection,{source.width,source.height});
-        proof.clip_preserved=clip->second || proof.pixel_ui || HasVerifiedUnitWClip(draw,*shader);
+        const bool unit_w_geometry=!clip->second && !proof.pixel_ui && HasVerifiedUnitWClip(draw,*shader);
+        proof.clip_preserved=clip->second || proof.pixel_ui || unit_w_geometry;
         // A real Font_Main or already clip-space shader does not consume
         // camera matrices for 16:10 projection. Perspective world Draws do:
         // never dereference missing full registers or invent a FOV.
@@ -4373,8 +4412,17 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
             return reject("projection: original vertex constants missing");
           proof.perspective=aot::IdentifyLiveScalarProjection(*shader,*reflection,
                  *draw.observed_shader_constants,source_aspect);
-          if(!proof.perspective)
+          if(!proof.perspective) {
+            if(witness) {
+              // A failed optional diagnostic must not replace the actual
+              // rejection or propagate through the game rendering hook.
+              try {
+                witness->projection=DescribeOriginalProjectionFailure(*vs,*shader,reflection,draw,
+                    {source.width,source.height},clip->second,proof.pixel_ui,unit_w_geometry);
+              } catch (...) {}
+            }
             return reject("projection: neither original clip-space nor perspective matrix proven");
+          }
         }
       }
     }

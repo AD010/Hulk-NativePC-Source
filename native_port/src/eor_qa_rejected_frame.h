@@ -103,17 +103,45 @@ inline void WriteRejectedFrame(std::ostream& out,const xdk::Frame& frame,
         << ",\"depth_known\":" << unsigned(failure->depth_known)
         << ",\"color_ready\":" << unsigned(failure->color_ready)
         << ",\"depth_ready\":" << unsigned(failure->depth_ready)
-        << ",\"stencil_ready\":" << unsigned(failure->stencil_ready) << '}';
+        << ",\"stencil_ready\":" << unsigned(failure->stencil_ready);
+    if(failure->projection) {
+      const auto& p=*failure->projection;
+      out << ",\"projection\":{\"vertex_sha256\":\"";
+      constexpr char hex[]="0123456789abcdef";
+      for(const auto byte:p.vertex_digest)out << hex[byte>>4] << hex[byte&15u];
+      out << "\",\"static_clip\":" << unsigned(p.static_clip)
+          << ",\"unit_w_program\":" << unsigned(p.unit_w_program)
+          << ",\"unit_w_geometry\":" << unsigned(p.unit_w_geometry)
+          << ",\"pixel_ui\":" << unsigned(p.pixel_ui)
+          << ",\"complete_float_banks\":" << unsigned(p.complete_float_banks)
+          << ",\"matrix_candidates\":[";
+      bool first_matrix=true;
+      for(const auto& m:p.candidates) {
+        if(!first_matrix)out << ',';
+        first_matrix=false;
+        out << "{\"index\":" << m.index << ",\"count\":" << m.count
+            << ",\"reads_all\":" << unsigned(m.reads_all)
+            << ",\"complete\":" << unsigned(m.complete)
+            << ",\"pixel_space\":" << unsigned(m.pixel_space)
+            << ",\"perspective_convention\":" << m.perspective_convention << '}';
+      }
+      out << "]}";
+    }
+    out << '}';
   }
   out << ",\"commands\":[";
   bool first=true;size_t written=0;
   for(size_t i=0;i<frame.commands.size();++i) {
     // Small frames are complete; huge frames retain head, tail and the
-    // actual failed-command neighborhood. Never imply omitted commands ran.
-    if(frame.commands.size()>512u && i>=64u && frame.commands.size()-i>32u &&
+    // actual failed-command neighborhood. Projection failures may only
+    // identify the Draw ordinal; retain that command even in a huge frame.
+    // Never imply omitted commands ran.
+    const auto& c=frame.commands[i];
+    const bool failed_draw=failure && failure->draw!=UINT32_MAX &&
+        c.draw_ordinal==failure->draw;
+    if(frame.commands.size()>512u && i>=64u && frame.commands.size()-i>32u && !failed_draw &&
        (!failure || failure->command==SIZE_MAX ||
         (i>failure->command ? i-failure->command : failure->command-i)>64u))continue;
-    const auto& c=frame.commands[i];
     if(!first)out << ',';
     first=false;++written;
     out << "{\"index\":" << i << ",\"kind\":" << unsigned(c.kind)
