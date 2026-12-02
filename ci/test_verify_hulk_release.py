@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from verify_hulk_release import CORE, verify
+from verify_hulk_release import CORE, verify, report_runtime_imports_in_zip
 from unittest.mock import patch
 import hashlib
 import json
@@ -106,6 +106,38 @@ class NativeReleaseTests(unittest.TestCase):
             self.check(CONFIG.replace(key + " = false\n", key + " = true\n"), valid=False)
         self.check(CONFIG.replace('hulk_bind_forward = "W"\n', ""), valid=False)
         self.check(CONFIG.replace("hulk_guest_swap_fps_cap = 0", "hulk_guest_swap_fps_cap = 30"), valid=False)
+
+class EmbeddedSyncImportTests(unittest.TestCase):
+    def test_embedded_imports_require_actual_audit_and_closed_inventory(self):
+        from hulk_release_inventory import runtime_files
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "release.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                for name in runtime_files(True):
+                    archive.writestr(name, CONFIG if name.endswith(".toml") else b"test")
+            self.assertEqual(set(verify(path, embedded_guest_sync=True)), runtime_files(True))
+            with patch("verify_hulk_release.shutil.which", return_value=None):
+                with self.assertRaisesRegex(ValueError, "requires PE import"):
+                    report_runtime_imports_in_zip(path, embedded_guest_sync=True)
+            report = {
+                "binaries": {"incredible_hulk.exe": {"rexruntime.dll": "app_local"},
+                             "rexruntime.dll": {"kernel32.dll": "windows_system"}},
+                "unresolved_external": [], "requires_system_vc_redist": [],
+            }
+            with patch("verify_hulk_release.shutil.which", return_value="dumpbin"):
+                with patch("verify_hulk_release.audit_directory", return_value=report):
+                    report_runtime_imports_in_zip(path, embedded_guest_sync=True)
+                    report["unresolved_external"] = ["missing.dll"]
+                    with self.assertRaisesRegex(ValueError, "unbundled non-system"):
+                        report_runtime_imports_in_zip(path, embedded_guest_sync=True)
+                    report["unresolved_external"] = []
+                    report["binaries"]["rexruntime.dll"]["rexgpu-xenos.dll"] = "app_local"
+                    with self.assertRaisesRegex(ValueError, "SDK GPU plugin"):
+                        report_runtime_imports_in_zip(path, embedded_guest_sync=True)
+                with patch("verify_hulk_release.audit_directory", side_effect=RuntimeError("dumpbin failed")):
+                    with self.assertRaises(RuntimeError):
+                        report_runtime_imports_in_zip(path, embedded_guest_sync=True)
+
 
 class FinalPrivateReleaseTests(unittest.TestCase):
     def test_final_inventory_provenance_and_banks(self):

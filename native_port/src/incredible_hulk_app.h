@@ -30,6 +30,7 @@
 #include <rex/logging.h>
 #include <rex/system/xmemory.h>
 #if defined(HULK_EOR_EMBEDDED_GUEST_SYNC)
+#include <windows.h>
 extern "C" rex::system::IGraphicsSystem* hulk_create_embedded_guest_sync();
 #endif
 
@@ -226,7 +227,20 @@ class IncredibleHulkApp : public rex::ReXApp {
   bool ConstructRuntime(const rex::PathConfig& paths) override {
     // The SDK calls OnPostSetup before LaunchModule. Return its normal setup
     // failure here so guest code cannot start on a different presenter.
-    return rex::ReXApp::ConstructRuntime(paths) && !exclusive_start_failed_;
+    if(!rex::ReXApp::ConstructRuntime(paths) || exclusive_start_failed_)return false;
+#if defined(HULK_EOR_EMBEDDED_GUEST_SYNC)
+    // Check the actual process after SDK setup, not just PE imports or
+    // archive filenames. A stale DLL on PATH must not silently rescue
+    // the experimental provider-free synchronization path.
+    if(GetModuleHandleW(L"rexgpu-xenos.dll") ||
+       GetModuleHandleW(L"rexgpu-xenosd.dll") ||
+       GetModuleHandleW(L"rexgpu-xenosrd.dll")) {
+      REXLOG_ERROR("[HULK/EMBEDDED-SYNC] unexpected legacy GPU module loaded");
+      return false;
+    }
+    REXLOG_INFO("[HULK/EMBEDDED-SYNC] runtime setup completed without legacy GPU DLL");
+#endif
+    return true;
   }
 #endif
   // After the runtime's own exception handlers are in place (crash_report.cpp).

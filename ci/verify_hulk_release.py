@@ -135,6 +135,9 @@ def report_runtime_imports_in_zip(path: Path, *, embedded_guest_sync=False) -> N
         if any(dll.casefold().startswith("rexgpu-")
                for deps in report["binaries"].values() for dll in deps):
             raise ValueError("Embedded sync still imports an SDK GPU plugin")
+        if report["unresolved_external"]:
+            raise ValueError("Embedded sync has unbundled non-system PE dependencies: " +
+                             ", ".join(report["unresolved_external"]))
     if retired:
         raise ValueError(f"Independent release still imports retired renderer modules: {retired}")
     print("[HULK/PE-IMPORTS] VC++ Redist dependencies:",
