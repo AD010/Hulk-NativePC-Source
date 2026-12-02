@@ -299,6 +299,8 @@ endif()
 # Temporary generated-code and host compatibility integration. Native core
 # above deliberately does not consume this package or its target settings.
 hulk_add_eor_native_resources_target()
+option(HULK_WITH_NATIVE_X "Compile original EoR XDK bridge and Vulkan host" ON)
+option(HULK_EOR_ONLY "Link Windows game only to independent EoR Vulkan, not the compatibility renderer" ${WIN32})
 include(generated/rexglue.cmake)
 
 if(WIN32)
@@ -312,14 +314,28 @@ else()
 endif()
 
 target_link_libraries(incredible_hulk PRIVATE hulk_native_core hulk_eor_native_resources)
-rexglue_setup_target(incredible_hulk GPU_PLUGINS xenos)
+# Optional, unvalidated Windows developer path: keep real guest sync,
+# but avoid loading the old rasterizer DLL into the process.
+option(HULK_EOR_EMBEDDED_GUEST_SYNC "Statically embed guest synchronization" OFF)
+if(HULK_EOR_EMBEDDED_GUEST_SYNC)
+    if(NOT WIN32 OR NOT HULK_EOR_ONLY OR NOT HULK_WITH_NATIVE_X OR NOT TARGET rexgpu-xenos)
+        message(FATAL_ERROR "Embedded guest sync requires the pinned source SDK and independent Windows EoR")
+    endif()
+    get_target_property(_hulk_sync_type rexgpu-xenos TYPE)
+    if(NOT _hulk_sync_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "Apply patch_sdk_hulk_embedded_sync.py to the pinned SDK before configure")
+    endif()
+    rexglue_setup_target(incredible_hulk)
+    target_link_libraries(incredible_hulk PRIVATE rexgpu-xenos)
+    target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_EMBEDDED_GUEST_SYNC=1)
+else()
+    rexglue_setup_target(incredible_hulk GPU_PLUGINS xenos)
+endif()
 
 # Native Vulkan renderer integration (NativeXRenderer + validated game-specific XDK profile).
 # The bridge is real, unlike the old v0.2 link-only stub: profile loading,
 # dynamic call binding and Initialize() are wired in. The GPU path cannot be
 # enabled until Hulk's actual XDK 6534 layouts and entrypoints are known.
-option(HULK_WITH_NATIVE_X "Compile original EoR XDK bridge and Vulkan host" ON)
-option(HULK_EOR_ONLY "Link Windows game only to independent EoR Vulkan, not the compatibility renderer" ${WIN32})
 if(HULK_EOR_ONLY AND NOT WIN32)
     message(FATAL_ERROR "Independent production EoR host currently requires Windows")
 endif()

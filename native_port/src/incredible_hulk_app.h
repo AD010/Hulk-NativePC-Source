@@ -29,6 +29,9 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/system/xmemory.h>
+#if defined(HULK_EOR_EMBEDDED_GUEST_SYNC)
+extern "C" rex::system::IGraphicsSystem* hulk_create_embedded_guest_sync();
+#endif
 
 namespace hulk {
 void InstallCrashReport();  // crash_report.cpp
@@ -72,7 +75,12 @@ class IncredibleHulkApp : public rex::ReXApp {
     rex::cvar::SetFlagByName("native_x_renderer","false");
 #endif
 #endif
+#if defined(HULK_EOR_EMBEDDED_GUEST_SYNC)
+    config.graphics.reset(hulk_create_embedded_guest_sync());
+    config.gpu_plugin.clear();
+#else
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
+#endif
   }
   // This is a directly launchable Windows game, not a PowerShell project.
   // The one TOML is loaded in SetupEnvironment before OnFinalizePaths runs.

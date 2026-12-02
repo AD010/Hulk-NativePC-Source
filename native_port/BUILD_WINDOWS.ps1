@@ -3,6 +3,7 @@
 param(
   [string]$GameRoot = "",
   [switch]$EorNative,
+  [switch]$EmbeddedGuestSync,
   [switch]$NativeXLink,
   [switch]$LegacyRendererQA,
   [switch]$Pm4Probe,
@@ -16,6 +17,10 @@ $ErrorActionPreference = 'Stop'
 # Backward-compatible spelling for existing local commands. The game target
 # is EoR-only regardless of which spelling invoked this build.
 $NativeXLink = $NativeXLink -or $EorNative
+if ($EmbeddedGuestSync -and (-not $NativeXLink -or $LegacyRendererQA -or $EuTu1Analysis)) {
+  throw 'Embedded guest sync is an experimental USA EoR-only local build mode'
+}
+$EmbeddedSync = if ($EmbeddedGuestSync) { 'ON' } else { 'OFF' }
 $Source = $PSScriptRoot
 $BuildLog = Join-Path $Source 'HULK_BUILD_LOG.txt'
 try { Start-Transcript -Path $BuildLog -Force | Out-Null } catch { Write-Warning 'Could not start build transcript' }
@@ -254,6 +259,11 @@ try {
     # Vendored SDL forces its cache variables, so CMake -D alone cannot change them.
     $SdkPolicy = Join-Path (Split-Path $Source -Parent) 'ci\patch_sdk_native_only.py'
     Invoke-Checked 'python' @($SdkPolicy, $Sdk) $Source
+    if ($EmbeddedGuestSync) {
+      $SyncPatch = Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_embedded_sync.py'
+      Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_embedded_sync.py')) $Source
+      Invoke-Checked 'python' @($SyncPatch, $Sdk) $Source
+    }
     # ReXGlue already knows these PPC function entries but sometimes omits
     # CallEdge records at individual b/beq sites. Repair emission rather than
     # re-running the same function-discovery pass indefinitely.
@@ -269,7 +279,7 @@ try {
   $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
   $CpuAudit = Join-Path (Split-Path $Source -Parent) 'ci/audit_hulk_cpu_baseline.py'
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_audit_hulk_cpu_baseline.py')) $Source
-  $SdkConfigArgs = @('--preset', 'win-amd64',
+  $SdkConfigArgs = @('--preset', 'win-amd64', "-DHULK_EOR_EMBEDDED_GUEST_SYNC=$EmbeddedSync",
     "-DCMAKE_C_FLAGS=$CpuBaseline", "-DCMAKE_CXX_FLAGS=$CpuBaseline",
     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
   if ($NativeXLink) {
@@ -606,7 +616,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $DiligentAtConfigure -ne $DiligentCommit) {
       throw 'Independent DiligentCore checkout changed; refusing CMake configure.'
     }
-    $cmakeArgs += @("-DREXSDK_DIR=$Sdk", '-DHULK_WITH_NATIVE_X=ON', '-DHULK_EOR_ONLY=ON',
+    $cmakeArgs += @("-DHULK_EOR_EMBEDDED_GUEST_SYNC=$EmbeddedSync", "-DREXSDK_DIR=$Sdk", '-DHULK_WITH_NATIVE_X=ON', '-DHULK_EOR_ONLY=ON',
       "-DHULK_NATIVE_DILIGENT_SOURCE_DIR=$DiligentRoot", '-DREXGLUE_USE_VULKAN=ON',
       '-DREXGLUE_USE_D3D12=OFF', '-DSDL_RENDER=ON',
       '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
@@ -682,7 +692,9 @@ try {
   if (Test-Path $Deliver) { Remove-Item -LiteralPath $Deliver -Recurse -Force }
   New-Item -ItemType Directory -Force -Path $Deliver | Out-Null
   Copy-Item $exe $Deliver -Force
-  foreach ($dll in @('rexruntime.dll','rexgpu-xenos.dll')) {
+  $RuntimeDlls = @('rexruntime.dll')
+  if (-not $EmbeddedGuestSync) { $RuntimeDlls += 'rexgpu-xenos.dll' }
+  foreach ($dll in $RuntimeDlls) {
     $candidates = @((Join-Path $BuildDir $dll), (Join-Path $SdkInstall "bin\$dll"))
     $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $found) { throw "Missing runtime DLL: $dll; check SDK installation" }
@@ -701,7 +713,7 @@ try {
   Copy-Item -LiteralPath $Config -Destination (Join-Path $Deliver 'incredible_hulk.toml') -Force
 
   $ReleaseFiles = @(Get-ChildItem -LiteralPath $Deliver -Force)
-  $ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')
+  $ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml') + $RuntimeDlls
   $InvalidFiles = @($ReleaseFiles | Where-Object {
     $_.PSIsContainer -or $_.Name -cnotin $ExpectedFiles -or $_.Length -eq 0
   })
