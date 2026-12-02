@@ -1061,7 +1061,18 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("Independent Windows Release unexpectedly contains NativeX compatibility renderer targets",build)
         # Release 209: the old blacklist text was removed when staging
         # switched to an exact allowlist. Check the stronger invariant.
-        self.assertIn("$ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')",build)
+        # Both runtime modes must use the same closed inventory for copying
+        # and validation. The default Release still requires both DLLs.
+        self.assertIn("$RuntimeDlls = @('rexruntime.dll')",build)
+        self.assertIn("if (-not $EmbeddedGuestSync) { $RuntimeDlls += 'rexgpu-xenos.dll' }",build)
+        self.assertIn("foreach ($dll in $RuntimeDlls)",build)
+        self.assertIn("$ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml') + $RuntimeDlls",build)
+        self.assertEqual(len(re.findall(r"(?m)^\\s*\\$RuntimeDlls\\s*=", build)),1)
+        self.assertEqual(len(re.findall(r"(?m)^\\s*\\$ExpectedFiles\\s*=", build)),1)
+        self.assertIn("$ReleaseFiles.Count -ne $ExpectedFiles.Count",build)
+        self.assertIn("$_.Length -eq 0",build)
+        self.assertLess(build.index("$RuntimeDlls ="),build.index("foreach ($dll in $RuntimeDlls)"))
+        self.assertLess(build.index("foreach ($dll in $RuntimeDlls)"),build.index("$ExpectedFiles ="))
         self.assertIn("$_.Name -cnotin $ExpectedFiles",build)
         self.assertNotIn("Get-ChildItem -LiteralPath $BuildDir -Filter '*.dll'",build)
         # The production host affinity policy shares a source tool with the
