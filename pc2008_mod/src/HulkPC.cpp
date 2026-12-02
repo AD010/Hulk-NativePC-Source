@@ -11,6 +11,7 @@
 #include "CityLodPolicy.h"
 #include "SamplerCapsCache.h"
 #include "StateBlockRecording.h"
+#include "GameImageIdentity.h"
 #include "TextureCacheBridge.h"
 #include "PixelShaderCache.h"
 #include <algorithm>
@@ -136,6 +137,39 @@ bool OriginalHulk() noexcept {
          nt->OptionalHeader.Magic==IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
          nt->OptionalHeader.AddressOfEntryPoint==0x24e129u &&
          nt->OptionalHeader.SizeOfImage==0x81b000u;
+}
+// The immediate D3D9 IAT bootstrap preserves early initialization timing.
+// No resource, camera, shader or device hook is enabled until the on-disk
+// original image passes the full SHA-256 check outside the loader lock.
+bool ExactOriginalHulk() {
+  if(!OriginalHulk())return false;
+  static const bool verified=[]() noexcept {
+    wchar_t path[MAX_PATH]{};
+    const DWORD length=GetModuleFileNameW(nullptr,path,MAX_PATH);
+    if(!length || length>=MAX_PATH)return false;
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                            FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return false;
+    BCRYPT_ALG_HANDLE algorithm=nullptr;
+    BCRYPT_HASH_HANDLE hash=nullptr;
+    bool ok=BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0;
+    if(ok)ok=BCryptCreateHash(algorithm,&hash,nullptr,0,nullptr,0,0)>=0;
+    unsigned char buffer[64*1024],digest[32]{};
+    while(ok) {
+      DWORD read=0;
+      if(!ReadFile(file,buffer,sizeof(buffer),&read,nullptr)){ok=false;break;}
+      if(!read)break;
+      ok=BCryptHashData(hash,buffer,read,0)>=0;
+    }
+    if(ok)ok=BCryptFinishHash(hash,digest,sizeof(digest),0)>=0 &&
+              hulkpc::MatchesOriginalGameDigest(digest,sizeof(digest));
+    if(hash)BCryptDestroyHash(hash);
+    if(algorithm)BCryptCloseAlgorithmProvider(algorithm,0);
+    CloseHandle(file);
+    if(!ok)OutputDebugStringA("[HulkPC] Original HULK.EXE SHA-256 verification failed; enhancements disabled\n");
+    return ok;
+  }();
+  return verified;
 }
 void LoadConfig() {
   std::call_once(configOnce, [] {
@@ -516,6 +550,7 @@ void TryInstallTextureCache() noexcept {
 }
 IDirect3D9* WINAPI OnCreate9(UINT sdk) {
   if(!realCreate9)return nullptr;
+  if(!ExactOriginalHulk())return realCreate9(sdk);
   try {
     EnsureResourceBridge();
     LoadConfig();
@@ -576,7 +611,7 @@ bool HookIat() {
 // A loader calling us synchronously must not return to the game's first
 // resource or camera request while only the archive half is installed.
 bool InitializePCOutsideLoaderLock() {
-  if(!OriginalHulk())return false;
+  if(!ExactOriginalHulk())return false;
   EnsureResourceBridge();
   LoadConfig();
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
@@ -590,6 +625,7 @@ bool InitializePCOutsideLoaderLock() {
   return true;
 }
 DWORD WINAPI TryLateHook(void*) {
+  if(!ExactOriginalHulk())return 0;
   bool initialized=false;
   try { initialized=InitializePCOutsideLoaderLock(); } catch(...) {}
   if(!initialized) {

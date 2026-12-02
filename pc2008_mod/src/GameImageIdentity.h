@@ -1,0 +1,15 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+namespace hulkpc {
+// SHA-256 of the supported original 2008 Windows PE32 executable.
+inline constexpr std::uint8_t OriginalGameSha256[32]={
+  0x6d,0x71,0xe4,0x79,0xde,0x73,0xa5,0xe3,0xee,0x5f,0x3a,0x92,0x4e,0xd2,0xdc,0x6f,
+  0x79,0xae,0xa9,0xf0,0xaa,0xc4,0x3b,0x59,0x84,0xb1,0xf7,0x71,0x93,0xd3,0xb2,0x33
+};
+constexpr bool MatchesOriginalGameDigest(const std::uint8_t* digest,std::size_t size) noexcept {
+  if(!digest || size!=sizeof(OriginalGameSha256))return false;
+  for(std::size_t i=0;i<size;++i)if(digest[i]!=OriginalGameSha256[i])return false;
+  return true;
+}
+}
