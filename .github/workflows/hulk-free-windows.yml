@@ -107,6 +107,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_patch_sdk_hulk_thread_probe.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_patch_sdk_hulk_thread_probe.py' }
           python ci/test_hulk_pc_menu.py
           if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_hulk_pc_menu.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_hulk_pc_menu.py' }
+          # HWND ownership and input startup are source-only; fail before private downloads.
+          python ci/test_hulk_pc_menu_win32.py
+          if ($LASTEXITCODE -ne 0) { $sourceFailures.Add('ci/test_hulk_pc_menu_win32.py'); Write-Host '[HULK/PREFLIGHT-FAIL] ci/test_hulk_pc_menu_win32.py' }
           # Check actual linked native EoR EXE units and the independent
           # model/geometry MSVC link command before downloading private XEX.
           python ci/test_hulk_native_eor_link_coverage.py
