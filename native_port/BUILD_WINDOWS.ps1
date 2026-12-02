@@ -621,7 +621,7 @@ try {
       '-DREXGLUE_USE_D3D12=OFF', '-DSDL_RENDER=ON',
       '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
   } else {
-    $cmakeArgs += @("-DCMAKE_PREFIX_PATH=$SdkInstall", '-DHULK_WITH_NATIVE_X=OFF', '-DHULK_EOR_ONLY=OFF')
+    $cmakeArgs += @("-DCMAKE_PREFIX_PATH=$SdkInstall", '-DHULK_WITH_NATIVE_X=OFF', '-DHULK_EOR_ONLY=OFF', '-DHULK_EOR_EMBEDDED_GUEST_SYNC=OFF')
   }
   Invoke-Checked 'cmake' $cmakeArgs $Source
   Invoke-Checked 'python' @($CpuAudit, (Join-Path $BuildDir 'compile_commands.json'), $Source) $Source

@@ -17,6 +17,7 @@ import tempfile
 import zipfile
 
 from verify_hulk_release import CORE, OPTIONAL, verify, verify_native_config
+from hulk_release_inventory import runtime_files, check_inventory
 
 BANKS = {
     'eor_offline/hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
@@ -102,7 +103,7 @@ def recover_private_pack(previous_release, output):
             tmp.unlink(missing_ok=True)
 
 
-def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_bank=None):
+def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_bank=None, *, embedded_guest_sync=False):
     if bool(source_sha) != bool(source_tree):
         raise ValueError('Source commit and tree must be recorded together')
     if source_sha and not all(re.fullmatch(r'[0-9a-f]{40}', value) for value in (source_sha, source_tree)):
@@ -111,7 +112,7 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
     if pc_ui_bank is not None:
         data[PC_UI_PATH] = verify_pc_ui_bank(Path(pc_ui_bank).read_bytes())
     release = Path(release)
-    verify(release)
+    verify(release, embedded_guest_sync=embedded_guest_sync)
     with zipfile.ZipFile(release) as z:
         names = z.namelist()
         if len(names) != len({n.casefold() for n in names}) or any('/' in n or '\\' in n for n in names):
@@ -127,6 +128,7 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
             'schema': 1, 'source_commit': source_sha, 'source_tree': source_tree,
             'files_sha256': fingerprints,
             'runtime_status': 'development_build_not_gameplay_certified',
+            'embedded_guest_sync': embedded_guest_sync,
         }, indent=2, sort_keys=True) + '\n').encode('utf-8')
     fd, name = tempfile.mkstemp(prefix='hulk-private-', suffix='.zip', dir=release.parent)
     os.close(fd)
@@ -149,20 +151,17 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
         tmp.unlink(missing_ok=True)
 
 
-def verify_final_release(path, source_sha, source_tree):
+def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=False):
     """Verify the actual delivered ZIP, not just the intermediate executable ZIP."""
     if not all(re.fullmatch(r'[0-9a-f]{40}', value)
                for value in (source_sha, source_tree)):
         raise ValueError('Invalid expected source commit/tree')
-    required = CORE | set(BANKS) | {PC_UI_PATH, 'build_manifest.json'}
+    required = runtime_files(embedded_guest_sync) | set(BANKS) | {PC_UI_PATH, 'build_manifest.json'}
     with zipfile.ZipFile(path) as z:
         entries = z.infolist()
         names = [entry.filename for entry in entries]
         expected = set(names)
-        if (len(names) != len({name.casefold() for name in names})
-                or not required.issubset(expected)
-                or expected - required - OPTIONAL):
-            raise ValueError('Unexpected, missing or duplicate final game files')
+        check_inventory(names, required, OPTIONAL)
         if any(entry.is_dir() or not entry.file_size for entry in entries):
             raise ValueError('Empty or non-file final game entry')
         if z.getinfo('incredible_hulk.toml').file_size > 2 * 1024 * 1024:
@@ -179,7 +178,8 @@ def verify_final_release(path, source_sha, source_tree):
         if (not isinstance(manifest, dict) or manifest.get('schema') != 1
                 or manifest.get('source_commit') != source_sha
                 or manifest.get('source_tree') != source_tree
-                or manifest.get('runtime_status') != 'development_build_not_gameplay_certified'):
+                or manifest.get('runtime_status') != 'development_build_not_gameplay_certified'
+                or manifest.get('embedded_guest_sync', False) is not embedded_guest_sync):
             raise ValueError('Final release provenance mismatch')
         fingerprints = manifest.get('files_sha256')
         if not isinstance(fingerprints, dict) or set(fingerprints) != expected - {'build_manifest.json'}:
@@ -212,11 +212,13 @@ def main():
     parser.add_argument('--output-pc-ui', type=Path)
     parser.add_argument('--pc-ui-bank', type=Path)
     parser.add_argument('--verify-final', type=Path)
+    parser.add_argument('--embedded-guest-sync', action='store_true')
     args = parser.parse_args()
     if args.verify_final:
         if not args.source_sha or not args.source_tree:
             parser.error('--verify-final requires --source-sha and --source-tree')
-        verify_final_release(args.verify_final, args.source_sha, args.source_tree)
+        verify_final_release(args.verify_final, args.source_sha, args.source_tree,
+                             embedded_guest_sync=args.embedded_guest_sync)
         print('[HULK/PRIVATE-PACK] Exact final game inventory and fingerprints verified')
         return
     if args.decode_pc_ui:
@@ -241,7 +243,8 @@ def main():
         return
     if not args.release or not args.pack:
         parser.error('release and pack are required')
-    append_private_pack(args.release, args.pack, args.source_sha, args.source_tree, args.pc_ui_bank)
+    append_private_pack(args.release, args.pack, args.source_sha, args.source_tree, args.pc_ui_bank,
+                        embedded_guest_sync=args.embedded_guest_sync)
     print('[HULK/PRIVATE-PACK] All six authenticated EoR banks included in private release')
 
 

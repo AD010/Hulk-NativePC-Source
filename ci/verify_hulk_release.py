@@ -9,7 +9,9 @@ from pathlib import Path
 
 from audit_hulk_runtime_imports import audit_directory, retired_renderer_imports
 
-CORE = {"incredible_hulk.exe", "incredible_hulk.toml", "rexruntime.dll", "rexgpu-xenos.dll"}
+from hulk_release_inventory import runtime_files, check_inventory
+
+CORE = runtime_files()
 # Native EoR has no compatibility renderer or old upscaler runtime.
 OPTIONAL = set()
 RETIRED_KEYS = {"render_target_path_vulkan", "resolution_scale",
@@ -83,18 +85,13 @@ def verify_retail_binary_markers(archive, name):
             tail = data[-overlap:]
 
 
-def verify(path: Path):
+def verify(path: Path, *, embedded_guest_sync=False):
     with zipfile.ZipFile(path) as z:
         entries = z.infolist()
         names = [info.filename for info in entries]
-        if len({name.casefold() for name in names}) != len(names):
-            raise ValueError("Duplicate archive entries (case-insensitive)")
+        check_inventory(names, runtime_files(embedded_guest_sync), OPTIONAL)
         if any(info.is_dir() or "/" in info.filename or "\\" in info.filename for info in entries):
             raise ValueError("Unexpected subfolder in release ZIP")
-        missing = CORE - set(names)
-        extra = set(names) - CORE - OPTIONAL
-        if missing or extra:
-            raise ValueError(f"Missing: {sorted(missing)}; unexpected: {sorted(extra)}")
         if any(info.file_size == 0 for info in entries):
             raise ValueError("Release contains empty files")
         if z.getinfo("incredible_hulk.toml").file_size > 2 * 1024 * 1024:
@@ -105,7 +102,7 @@ def verify(path: Path):
     return names
 
 
-def report_runtime_imports_in_zip(path: Path) -> None:
+def report_runtime_imports_in_zip(path: Path, *, embedded_guest_sync=False) -> None:
     """Read imported DLL names only; never place source/game bytes in logs.
 
     The Windows Actions job has MSVC dumpbin on PATH. Known retired imports
@@ -114,6 +111,8 @@ def report_runtime_imports_in_zip(path: Path) -> None:
     and a missing DLL is NOT fixed by injecting a random wrapper.
     """
     if not shutil.which("dumpbin"):
+        if embedded_guest_sync:
+            raise ValueError("Embedded sync requires PE import verification")
         print("[HULK/PE-IMPORTS] dumpbin unavailable; import audit skipped")
         return
     with tempfile.TemporaryDirectory(prefix="hulk-pe-imports-") as tmp:
@@ -127,9 +126,15 @@ def report_runtime_imports_in_zip(path: Path) -> None:
         except (ValueError, RuntimeError, OSError) as exc:
             # Never break a previously valid package due solely to a
             # missing diagnostic tool; ZIP validation above remains strict.
+            if embedded_guest_sync:
+                raise
             print(f"[HULK/PE-IMPORTS] audit inconclusive: {exc}")
             return
     retired = retired_renderer_imports(report)
+    if embedded_guest_sync:
+        if any(dll.casefold().startswith("rexgpu-")
+               for deps in report["binaries"].values() for dll in deps):
+            raise ValueError("Embedded sync still imports an SDK GPU plugin")
     if retired:
         raise ValueError(f"Independent release still imports retired renderer modules: {retired}")
     print("[HULK/PE-IMPORTS] VC++ Redist dependencies:",
@@ -145,6 +150,7 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("--config-only", action="store_true",
                         help="Validate the actual Release TOML before compilation")
+    parser.add_argument("--embedded-guest-sync", action="store_true")
     args = parser.parse_args()
     if args.config_only:
         if args.archive.stat().st_size > 2 * 1024 * 1024:
@@ -152,9 +158,9 @@ def main():
         verify_native_config(args.archive.read_bytes())
         print("Hulk Release TOML verified before compilation")
         return
-    verified_names = verify(args.archive)
+    verified_names = verify(args.archive, embedded_guest_sync=args.embedded_guest_sync)
     print("Hulk release ZIP verified:", ", ".join(verified_names))
-    report_runtime_imports_in_zip(args.archive)
+    report_runtime_imports_in_zip(args.archive, embedded_guest_sync=args.embedded_guest_sync)
 
 
 if __name__ == "__main__":

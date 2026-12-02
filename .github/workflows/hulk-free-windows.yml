@@ -19,6 +19,10 @@ on:
         description: 'PC only: also build pinned XenosRecomp and XenonRecomp forks and test FXC'
         type: boolean
         default: false
+      embedded_guest_sync:
+        description: 'Experimental Xbox NativePC QA: no legacy GPU DLL (not a published release)'
+        type: boolean
+        default: false
       cloud_visual_test:
         description: 'Free CPU Vulkan smoke test (SwiftShader; no hardware FPS/HDR claims)'
         type: boolean
@@ -36,6 +40,7 @@ jobs:
     timeout-minutes: 330
     env:
       HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
+      HULK_EMBEDDED_SYNC_QA: ${{ inputs.embedded_guest_sync }}
     steps:
       - name: Checkout public source only
         uses: actions/checkout@v4
@@ -69,6 +74,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Actual Release TOML validation failed before private download' }
           python ci/test_verify_hulk_release.py
           if ($LASTEXITCODE -ne 0) { throw 'Release package regression failed before compilation' }
+          python ci/test_hulk_release_inventory.py
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime inventory regression failed before compilation' }
           python ci/test_configure_hulk_cloud_case.py
           if ($LASTEXITCODE -ne 0) { throw 'Cloud QA configuration regression failed before compilation' }
       - name: Verify all source-only EoR regressions before private downloads and C++ compilation
@@ -1001,7 +1008,9 @@ jobs:
           Write-Host 'Building Hulk on free Windows runner; compiler output kept off PUBLIC Actions logs.'
           # Do not echo compiler / PPC codegen messages into a public job log.
           $log = Join-Path $env:RUNNER_TEMP 'hulk-compiler-private.log'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot "$env:GITHUB_WORKSPACE/native_port/game" -EorNative *> $log
+          $syncArgs = @()
+          if ($env:HULK_EMBEDDED_SYNC_QA -eq 'true') { $syncArgs += '-EmbeddedGuestSync' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot "$env:GITHUB_WORKSPACE/native_port/game" -EorNative @syncArgs *> $log
           $rc = $LASTEXITCODE
           New-Item -ItemType Directory -Force -Path native_port/out | Out-Null
           Copy-Item -LiteralPath $log -Destination native_port/out/hulk-compiler-private.log -Force
@@ -1052,7 +1061,9 @@ jobs:
           Compress-Archive -Path native_port/out/HULK_NATIVE_PC_TEST/* -DestinationPath artifacts/Hulk-NativePC-Vulkan.zip -Force
           python ci/test_verify_hulk_release.py
           if ($LASTEXITCODE -ne 0) { throw 'Native-only release package regression failed' }
-          python ci/verify_hulk_release.py artifacts/Hulk-NativePC-Vulkan.zip
+          $syncArgs = @()
+          if ($env:HULK_EMBEDDED_SYNC_QA -eq 'true') { $syncArgs += '--embedded-guest-sync' }
+          python ci/verify_hulk_release.py artifacts/Hulk-NativePC-Vulkan.zip @syncArgs
           if ($LASTEXITCODE -ne 0) { throw 'ZIP verification failed' }
       - name: Assemble versioned private game ZIP for cloud verification
         id: package_private_release
@@ -1070,9 +1081,11 @@ jobs:
           $tree = (git rev-parse 'HEAD^{tree}').Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Unable to record Release source tree' }
           $rawUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
-          python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi
+          $syncArgs = @()
+          if ($env:HULK_EMBEDDED_SYNC_QA -eq 'true') { $syncArgs += '--embedded-guest-sync' }
+          python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi @syncArgs
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack validation/merge/manifest failed' }
-          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
+          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree @syncArgs
           if ($LASTEXITCODE -ne 0) { throw 'Final private game ZIP inventory failed' }
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         id: cloud_visual
@@ -1111,7 +1124,7 @@ jobs:
             Remove-Item -LiteralPath $payload -Force
           } else { Write-Warning 'Compact private QA analysis unavailable; full ZIP retained.' }
       - name: Deliver game ZIP to PRIVATE GitHub release, not public artifact
-        if: ${{ !cancelled() && steps.package_private_release.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.embedded_guest_sync && steps.package_private_release.outcome == 'success' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
