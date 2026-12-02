@@ -6,6 +6,7 @@
 #include "eor_xenos_texture_mips.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,6 +22,7 @@ struct RuntimePixelImage {
 };
 struct RuntimePixelLayout {
   uint32_t format=0,width=0,height=0,block=0,bpb=0,pitch=0,address=0,endian_xor=0;
+  uint32_t origin_x=0,origin_y=0; // storage blocks
   bool tiled=false;
 };
 inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
@@ -33,13 +35,10 @@ inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
      ((f[4]>>2)&15u) || (((f[5]>>12)&0x1ffffu) && ((f[4]>>6)&15u)))return {};
   RuntimePixelLayout p;
   p.format=f[1]&63u;p.width=(f[2]&8191u)+1u;p.height=((f[2]>>13)&8191u)+1u;
-  // The packed-levels flag does NOT mean level zero is packed.
-  // GetPackedMipLevel = max(ceil(log2(min(width,height)))-4,0).
-  // Real run #254 rejected a 960x720 tiled BC1 RGB-gamma image with
-  // word5=0xa00 and no mip address. Its tail would begin at level 6,
-  // so the source base has ordinary tiling. Reject only an actual
-  // packed base (<=16 on the shorter axis), whose origin needs decoding.
-  if((f[5]&(1u<<11)) && std::min(p.width,p.height)<=16u)return {};
+  // A packed-level flag changes the base origin only if the shortest
+  // axis is <=16. Real run #254 has a 960x720 nonpacked base despite
+  // this flag. For a packed base, the source hardware layout's first
+  // mip starts 16 texels along the shorter rounded-power-of-two axis.
   const auto sample=f[3]&0x7ffffu;
   switch(p.format) {
     case 2: if(sample!=0xd10u)return {};p.block=1;p.bpb=1;break;
@@ -48,6 +47,11 @@ inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
     case 19: case 20: if(sample!=0xd10u)return {};p.block=4;p.bpb=16;break;
     case 29: if(sample!=0xd11u || signs!=2u)return {};p.block=1;p.bpb=8;break;
     default:return {};
+  }
+  if((f[5]&(1u<<11)) && std::min(p.width,p.height)<=16u) {
+    const auto log_w=std::bit_width(p.width-1u),log_h=std::bit_width(p.height-1u);
+    if(log_w>log_h)p.origin_y=16u/p.block;
+    else p.origin_x=16u/p.block;
   }
   const uint32_t texel_pitch=((f[0]>>22)&511u)*32u;
   const uint32_t blocks=(texel_pitch+p.block-1u)/p.block;
@@ -59,7 +63,8 @@ inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
   constexpr uint32_t lanes[]{0,1,3,2};
   p.endian_xor=lanes[(f[1]>>6)&3u];
   if(!p.address || !texel_pitch || p.width>4096u || p.height>4096u ||
-     p.pitch>8192u || (p.width+p.block-1u)/p.block>p.pitch)return {};
+     p.pitch>8192u || uint64_t(p.origin_x)+(p.width+p.block-1u)/p.block>p.pitch ||
+     uint64_t(p.origin_y)+(p.height+p.block-1u)/p.block>8192u)return {};
   return p;
 }
 inline bool MatchesRuntimePixelImage(const RuntimePixelImage& image,uint32_t owner,
@@ -81,8 +86,9 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
   constexpr uint64_t max_image=16u<<20;
   if(!size || size>max_image || size>budget)return {};
   const auto offset=[&](uint32_t x,uint32_t y) {
-    return p->tiled?textures::OriginalTiled2DOffset(x,y,p->pitch,p->bpb):
-        (uint64_t(y)*p->pitch+x)*p->bpb;
+    const uint32_t sx=x+p->origin_x,sy=y+p->origin_y;
+    return p->tiled?textures::OriginalTiled2DOffset(sx,sy,p->pitch,p->bpb):
+        (uint64_t(sy)*p->pitch+sx)*p->bpb;
   };
   uint64_t end=0;
   if(p->tiled) {
@@ -98,8 +104,20 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
   auto image=std::make_shared<RuntimePixelImage>();
   image->guest_object=owner;image->format=p->format;image->width=p->width;image->height=p->height;
   image->row_pitch=w*p->bpb;image->fetch=fetch;image->pixels.resize(static_cast<size_t>(size));
+  if(!p->tiled && !p->endian_xor) {
+    for(uint32_t y=0;y<h;++y)
+      std::copy_n(source.data()+static_cast<size_t>(offset(0,y)),image->row_pitch,
+                  image->pixels.data()+size_t(y)*image->row_pitch);
+    return image;
+  }
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
     const auto from=offset(x,y),to=(uint64_t(y)*w+x)*p->bpb;
+    if(!p->endian_xor) {
+      if(from+p->bpb>source.size())return {};
+      std::copy_n(source.data()+static_cast<size_t>(from),p->bpb,
+                  image->pixels.data()+static_cast<size_t>(to));
+      continue;
+    }
     for(uint32_t b=0;b<p->bpb;++b) {
       const auto lane=(from+b)^p->endian_xor;
       if(lane>=source.size())return {};

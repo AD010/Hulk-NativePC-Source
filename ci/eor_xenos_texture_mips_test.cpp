@@ -202,7 +202,40 @@ int main() {
   assert(cache.ChargedBytes()==0 && cache.Adopt(image)==image);
   assert(cache.ChargedBytes()==16 && second->pixels[0]!=image->pixels[0]);
   fetch[5]|=1u<<11;
-  assert(!DecodeRuntimePixelLayout(fetch)); // 2x2 genuinely packed base
+  const auto packed_base=DecodeRuntimePixelLayout(fetch);
+  assert(packed_base && packed_base->origin_x==16u && packed_base->origin_y==0u);
+  std::vector<std::byte> packed_linear(200);
+  for(size_t k=0;k<packed_linear.size();++k)packed_linear[k]=std::byte(k&255u);
+  const auto small=CaptureRuntimePixelImage(42u,fetch,
+      [&](uint32_t address,std::byte* dst,size_t n) {
+        if(address!=4096u || n!=packed_linear.size())return false;
+        std::copy_n(packed_linear.data(),n,dst);return true;
+      },1024);
+  assert(small && small->pixels.size()==16);
+  for(size_t k=0;k<16;++k) {
+    const size_t from=k<8?64+k:192+k-8;
+    assert(small->pixels[k]==packed_linear[from^3u]);
+  }
+  // Wide compressed packed base starts at y=16 texels (four BC blocks).
+  const std::array<uint32_t,6> small_bc{0x82000002u,0x1012u,
+      63u|(7u<<13),0xd10u,0u,0xa00u};
+  const auto small_layout=DecodeRuntimePixelLayout(small_bc);
+  assert(small_layout && small_layout->origin_x==0u && small_layout->origin_y==4u &&
+         small_layout->pitch==32u);
+  std::vector<std::byte> small_tiles(32u*32u*8u);
+  for(uint32_t y=0;y<2u;++y)for(uint32_t x=0;x<16u;++x) {
+    const auto from=OriginalTiled2DOffset(x,y+4u,32u,8u);
+    for(uint32_t b=0;b<8u;++b)small_tiles[static_cast<size_t>(from)+b]=std::byte(x+y*16u+b);
+  }
+  const auto small_bc_image=CaptureRuntimePixelImage(43u,small_bc,
+      [&](uint32_t address,std::byte* dst,size_t n) {
+        if(address!=4096u || n>small_tiles.size())return false;
+        std::copy_n(small_tiles.data(),n,dst);return true;
+      },16u<<20);
+  assert(small_bc_image && small_bc_image->pixels.size()==256u);
+  for(uint32_t y=0;y<2u;++y)for(uint32_t x=0;x<16u;++x)
+    for(uint32_t b=0;b<8u;++b)
+      assert(small_bc_image->pixels[(y*16u+x)*8u+b]==std::byte(x+y*16u+b));
   // Actual #254 descriptor shape, flags and sampling controls; the
   // physical address is relocated to a synthetic fixture allocation.
   const std::array<uint32_t,6> frontend{0x880048feu,0x1012u,
