@@ -11,6 +11,7 @@
 #include "CityLodPolicy.h"
 #include "SamplerCapsCache.h"
 #include "StateBlockRecording.h"
+#include "VtableOwnership.h"
 #include "GameImageIdentity.h"
 #include "TextureCacheBridge.h"
 #include "PixelShaderCache.h"
@@ -414,36 +415,19 @@ template<typename Fn> bool ReplaceVtable(void* object,size_t index,Fn hook,Fn& o
   if(!table)return false;
   auto* slot=&table[index];
   std::lock_guard<std::mutex> lock(vtableHookMutex);
-  const auto current=*slot;
-  const auto owned=ownedVtableSlots.find(slot);
-  if(current==reinterpret_cast<void*>(hook)) {
-    // Only our recorded installation on THIS exact slot is safe to reuse.
-    return owned!=ownedVtableSlots.end() && original &&
-           owned->second==reinterpret_cast<void*>(original);
-  }
-  // Never overwrite a foreign implementation with a different original.
-  // In particular, DXVK and native D3D9 may use distinct COM vtables.
-  if(owned!=ownedVtableSlots.end() ||
-     (original && current!=reinterpret_cast<void*>(original)))
-    return false;
-  DWORD protect=0;
-  if(!VirtualProtect(slot,sizeof(void*),PAGE_EXECUTE_READWRITE,&protect))return false;
-  const auto observed=*slot;
-  bool success=false;
-  if(observed==current && current) {
-    // Publish the original before exposing the hook to another render thread.
-    // Compare-exchange also avoids overwriting a concurrent foreign hook.
-    if(!original)original=reinterpret_cast<Fn>(current);
-    const auto previous=InterlockedCompareExchangePointer(
-        reinterpret_cast<PVOID volatile*>(slot),
-        reinterpret_cast<PVOID>(hook),current);
-    success=(previous==current);
-    if(success)
-      ownedVtableSlots.emplace(slot,reinterpret_cast<void*>(original));
-  }
-  DWORD unused=0;
-  VirtualProtect(slot,sizeof(void*),protect,&unused);
-  return success;
+  DWORD previousProtect=0;
+  return hulkpc::InstallOwnedVtableSlot(slot,hook,original,ownedVtableSlots,
+      [&]() noexcept {
+        return VirtualProtect(slot,sizeof(void*),PAGE_EXECUTE_READWRITE,&previousProtect)!=FALSE;
+      },
+      [&](void* replacement,void* expected) noexcept {
+        return InterlockedCompareExchangePointer(
+            reinterpret_cast<PVOID volatile*>(slot),replacement,expected);
+      },
+      [&]() noexcept {
+        DWORD unused=0;
+        VirtualProtect(slot,sizeof(void*),previousProtect,&unused);
+      });
 }
 uint32_t U32(const uint8_t* p) {
   return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);
@@ -733,9 +717,10 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     // Scoped state modifications must not interleave between threads or
     // record temporary values in a game-owned D3D9 state block.
     const bool scopedAllowed=(flags&(D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE))==0;
+    const bool hudAllowed=centerFixedFunctionHud && scopedAllowed && begin && end;
     const bool fontAllowed=centerShaderFont && scopedAllowed;
     const bool sceneAllowed=fixAspect && scopedAllowed;
-    if(centerFixedFunctionHud || fontAllowed || sceneAllowed) {
+    if(hudAllowed || fontAllowed || sceneAllowed) {
       const bool up=ReplaceVtable(*result,83,&OnDrawUP,realDrawUP);
       const bool indexed=up && ReplaceVtable(*result,84,&OnDrawIndexedUP,realDrawIndexedUP);
       bool scoped=false;
@@ -748,11 +733,11 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
       }
       {std::lock_guard lock(mipMutex);
        auto& state=samplerStates[*result];
-       state.hudHooksReady=centerFixedFunctionHud && up && indexed;
+       state.hudHooksReady=hudAllowed && up && indexed;
        state.fontHooksReady=fontAllowed && scoped;
        state.sceneHooksReady=sceneAllowed && scoped;}
       Log("[HUD] fixed-function UP=%u; exact Font VS viewport=%u; scoped scene projection=%u\r\n",
-          unsigned(centerFixedFunctionHud && up && indexed),unsigned(fontAllowed && scoped),
+          unsigned(hudAllowed && up && indexed),unsigned(fontAllowed && scoped),
           unsigned(sceneAllowed && scoped));
     }
     if(!samplerHooked)
@@ -1319,7 +1304,8 @@ bool PrepareHudVertices(IDirect3DDevice9* dev,const void* vertices,UINT count,
      stride<16 || stride>256)return false;
   {std::lock_guard lock(mipMutex);
    const auto it=samplerStates.find(dev);
-   if(it==samplerStates.end() || !it->second.hudHooksReady)return false;}
+   if(it==samplerStates.end() ||
+      !it->second.stateBlock.AllowsOverrides(it->second.hudHooksReady))return false;}
   DWORD fvf=0,z=0,scissor=0;
   if(FAILED(dev->GetFVF(&fvf)) || (fvf&D3DFVF_POSITION_MASK)!=D3DFVF_XYZRHW ||
      FAILED(dev->GetRenderState(D3DRS_ZENABLE,&z)) || z!=D3DZB_FALSE ||
