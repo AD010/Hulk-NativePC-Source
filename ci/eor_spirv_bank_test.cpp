@@ -265,6 +265,20 @@ int main() {
       wrong[wrong.size()-4]=11u; // invalid vector length, not homogeneous W
       assert(!ScalarPreservesClipXYW(wrong,false,true));
     }
+    // An unrelated float2 may be unknown, while all selected lanes come
+    // from the second, known float4. Its size must not be guessed.
+    auto shuffle=unit_w;
+    shuffle.insert(shuffle.begin()+5+6+4+4+3+4,{(4u<<16)|23u,13u,2u,2u});
+    shuffle.insert(shuffle.end()-3,{(3u<<16)|1u,13u,14u,
+        (9u<<16)|79u,3u,15u,14u,12u,2u,3u,4u,5u});
+    shuffle.back()=15u;
+    assert(ScalarPreservesClipXYW(shuffle,false,true));
+    auto unknown_lane=shuffle;
+    unknown_lane[unknown_lane.size()-7]=0u;
+    assert(!ScalarPreservesClipXYW(unknown_lane,false,true));
+    auto invalid_lane=shuffle;
+    invalid_lane[invalid_lane.size()-4]=6u;
+    assert(!ScalarPreservesClipXYW(invalid_lane,false,true));
     // Subtracting zero and dividing by one preserve exact clip coordinates.
     auto arithmetic=unit_w;
     arithmetic.insert(arithmetic.end()-3,{(3u<<16)|46u,3u,14u});

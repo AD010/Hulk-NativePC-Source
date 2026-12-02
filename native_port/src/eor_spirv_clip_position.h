@@ -48,12 +48,30 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_
   const auto input_width=widths[types[types[input]]];
   if(input_width!=4u && (!input_w_is_one || input_width<2u || input_width>3u))return false;
   std::map<uint32_t,Value> values;
-  std::map<uint32_t,uint32_t> shared_member;
-  auto get=[&](uint32_t id)->Value {auto it=values.find(id);return it==values.end()?Value{}:it->second;};
-  auto put=[&](uint32_t id,uint32_t type,Value v){const auto n=widths[type];if(n && n==v.size())values[id]=std::move(v);};
+  std::map<uint32_t,uint32_t> shared_member,result_widths;
+  auto get=[&](uint32_t id)->Value {
+    if(const auto it=values.find(id);it!=values.end())return it->second;
+    if(const auto it=result_widths.find(id);it!=result_widths.end())
+      return Value(it->second,Unknown);
+    return {};
+  };
+  auto put=[&](uint32_t id,uint32_t type,Value v){
+    const auto n=widths[type];if(n && n==v.size())values[id]=std::move(v);
+  };
   unsigned position_stores=0;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16,op=words[i]&65535u;auto w=words.subspan(i,n);i+=n;
+    // Track result widths only for instructions with a verified typed
+    // result operand. Unknown values still occupy their REAL lane count;
+    // a float2 and float4 cannot be treated as equal-width shuffle inputs.
+    const bool typed_result=op==1u || op==12u || op==43u || op==44u ||
+        op==46u || op==61u || (op>=77u && op<=83u) ||
+        (op>=109u && op<=124u) || (op>=126u && op<=148u) ||
+        op==169u || op==245u;
+    if(typed_result && n>=3u) {
+      const auto width=widths.find(w[1]);
+      if(width!=widths.end() && width->second)result_widths[w[2]]=width->second;
+    }
     if(op==43 && n==4 && w[1]==fp)put(w[2],w[1],{w[3]==0u || w[3]==0x80000000u?Zero:w[3]==0x3f800000u?One:Unknown});
     else if(op==44 && n>=4) {Value v;for(size_t j=3;j<n;++j){auto a=get(w[j]);if(a.size()!=1){v.clear();break;}v.push_back(a[0]);}put(w[2],w[1],v);}
     // SPIR-V permits constructing a vector from scalars and smaller
@@ -88,7 +106,15 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_
       }
       else if(shared_member.contains(w[3]) && shared_member[w[3]]==2 && widths[w[1]]==2)put(w[2],w[1],{Zero,Zero});
     } else if(op==12 && n==7 && w[3]==glsl && (w[4]==37 || w[4]==40 || w[4]==79 || w[4]==80) && w[5]==w[6])put(w[2],w[1],get(w[5]));
-    else if(op==79 && n>=6){auto a=get(w[3]),b=get(w[4]);if(a.empty())continue;auto width=widths[w[1]];if(b.empty())b=Value(a.size(),Unknown);a.insert(a.end(),b.begin(),b.end());Value out;for(size_t j=5;j<n;++j)out.push_back(w[j]<a.size()?a[w[j]]:Unknown);if(out.size()==width)put(w[2],w[1],out);}
+    else if(op==79 && n>=6) {
+      auto a=get(w[3]);const auto b=get(w[4]);
+      const auto width=widths[w[1]];
+      if(a.empty() || b.empty() || n-5u!=width)continue;
+      a.insert(a.end(),b.begin(),b.end());
+      Value out;
+      for(size_t j=5;j<n;++j)out.push_back(w[j]<a.size()?a[w[j]]:Unknown);
+      put(w[2],w[1],std::move(out));
+    }
     else if(op==81 && n==5){auto a=get(w[3]);if(w[4]<a.size())put(w[2],w[1],{a[w[4]]});}
     else if(op==82 && n==6){auto a=get(w[3]),b=get(w[4]);if(a.size()==1 && w[5]<b.size()){b[w[5]]=a[0];put(w[2],w[1],b);}}
     else if(op==83 && n==4)put(w[2],w[1],get(w[3]));
