@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['ci/.release-258-pitch-once']
   workflow_dispatch:
     inputs:
       target:
@@ -952,7 +955,7 @@ jobs:
           python ci/patch_codegen_retry.py native_port/BUILD_WINDOWS.ps1
           if ($LASTEXITCODE -ne 0) { throw 'PPC codegen recovery patch failed' }
       - name: Prepare optional owner-only full game data for cloud visual test
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -974,7 +977,7 @@ jobs:
             } else { Write-Host '[HULK/CLOUD-QA] Full game data unavailable; host probe only.' }
           }
       - name: Verify original cloud game input before expensive compilation
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -994,7 +997,7 @@ jobs:
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
-          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}
+          HULK_RELEASE_CLOUD_QA: ${{ github.event_name == 'push' || inputs.cloud_visual_test }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
@@ -1076,7 +1079,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Final private game ZIP inventory failed' }
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         id: cloud_visual
-        if: inputs.cloud_visual_test
+        if: github.event_name == 'push' || inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -1085,7 +1088,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cloud QA test configuration regression failed' }
           & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual')
       - name: Save cloud visual diagnostics privately
-        if: always() && inputs.cloud_visual_test
+        if: always() && (github.event_name == 'push' || inputs.cloud_visual_test)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
