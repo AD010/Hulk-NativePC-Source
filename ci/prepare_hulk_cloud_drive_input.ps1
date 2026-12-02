@@ -4,6 +4,7 @@ $report=Join-Path $Scratch 'report'
 New-Item -ItemType Directory -Force -Path $report | Out-Null
 $log=Join-Path $report 'drive-input.log'
 $stage='descriptor'
+$inputStatus=[ordered]@{state='not_verified';stage=$stage;attempts=@();expected_bytes=5814940958}
 try {
 $cfg=Get-Content -LiteralPath (Join-Path $Scratch 'private-drive-source.json') -Raw | ConvertFrom-Json
 if($cfg.schema -ne 1 -or $cfg.drive_file_id -notmatch '^[A-Za-z0-9_-]{10,128}$' -or
@@ -49,7 +50,10 @@ $stage='downloader_setup'
       Remove-Item -LiteralPath $archive -Force
     }
     & $gdown $cfg.drive_file_id -O $archive --quiet --continue --retries 2 *>> $log
-    if($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf) -and
+    $downloadExit=$LASTEXITCODE
+    $finalBytes=if(Test-Path -LiteralPath $archive -PathType Leaf){[long](Get-Item -LiteralPath $archive).Length}else{0L}
+    $inputStatus.attempts+=@{attempt=$attempt;exit_code=$downloadExit;final_bytes=$finalBytes}
+    if($downloadExit -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf) -and
        (Get-Item -LiteralPath $archive).Length -eq [long]$cfg.archive_bytes) {
       $downloaded=$true;break
     }
@@ -148,13 +152,20 @@ $stage='downloader_setup'
   # resource lies within the same selected physical archive. No fake mips.
   & python (Join-Path $PSScriptRoot 'verify_hulk_cloud_archive_ranges.py') $family.index $family.models $family.textures $(if($family.streams){$family.streams}else{'-'})
   if($LASTEXITCODE -ne 0){throw 'Original graphics archive indexed ranges invalid'}
+  $inputStatus.state='verified'
   Write-Host '[HULK/CLOUD-INPUT] Original USA XEX, supported index and graphics archive ranges verified.'
 } catch {
+  $inputStatus.state='failed'
   # Publish only a fixed stage identifier, not private paths, Drive IDs,
   # archive contents or raw transport errors. The detailed report remains private.
   Write-Host "[HULK/CLOUD-INPUT] Failed stage=$stage"
   throw
-} finally {
+ } finally {
+  # Fixed fields only: never serialize Drive identifiers, transport text,
+  # private paths or original resource contents. Preserve the real stage
+  # even if no game executable could be launched.
+  $inputStatus.stage=$stage
+  $inputStatus | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $report 'input-status.json') -Encoding utf8
   foreach($leaf in @('source.7z','disc','xdvdfs','xdvdfs.zip')) {
     Remove-Item -LiteralPath (Join-Path $Scratch $leaf) -Recurse -Force -ErrorAction SilentlyContinue
   }

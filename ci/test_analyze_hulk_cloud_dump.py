@@ -28,6 +28,19 @@ class DumpAnalysis(unittest.TestCase):
             self.assertEqual(report['gfx_calls']['gfxrecon-game-failure/capture.jsonl']['draws'], 0)
             self.assertFalse(report['skipped'])
 
+    def test_input_failure_survives_without_game_logs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp)
+            status = {"state": "failed", "stage": "drive_download",
+                      "attempts": [{"attempt": 1, "exit_code": 1, "final_bytes": 0}],
+                      "expected_bytes": 5814940958}
+            (p / "input-status.json").write_text(json.dumps(status), encoding="utf-8")
+            report = compact(analyze(p))
+            self.assertIsNone(report["status"])
+            self.assertEqual(report["input_status"], status)
+            self.assertEqual(report["logs"], {})
+            self.assertEqual(report["rejected_frames"], {})
+
     def test_compact_focus(self):
         frame = {'sequence': 78, 'reason': 'projection', 'failure': {'draw': 7},
                  'commands': [{'index': 1, 'draw': None},

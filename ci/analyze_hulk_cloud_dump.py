@@ -124,11 +124,11 @@ def minidump(path):
 
 
 def analyze(source):
-    result = {'status': None, 'logs': {}, 'gfx_info': {}, 'gfx_calls': {}, 'rejected_frames': {},
+    result = {'status': None, 'input_status': None, 'logs': {}, 'gfx_info': {}, 'gfx_calls': {}, 'rejected_frames': {},
               'crash_metadata': {}, 'skipped': []}
     def consume(name, length, read):
         leaf = PurePosixPath(name).name
-        kind = ('status' if name == 'status.json' else 'logs' if re.fullmatch(r'incredible_hulk.*\.log', leaf)
+        kind = ('status' if name == 'status.json' else 'input_status' if name == 'input-status.json' else 'logs' if re.fullmatch(r'incredible_hulk.*\.log', leaf)
                 else 'gfx_info' if leaf == 'info.stdout.txt' else 'gfx_calls' if leaf == 'capture.jsonl'
                 else 'rejected_frames' if re.fullmatch(r'eor-rejected-\d+\.json', leaf)
                 else 'crash_metadata' if leaf == 'crash-metadata.json' else None)
@@ -139,8 +139,11 @@ def analyze(source):
             return
         try:
             data = read().decode('utf-8-sig', errors='replace')
-            if kind == 'status':
-                result[kind] = json.loads(data)
+            if kind in ('status', 'input_status'):
+                doc = json.loads(data)
+                if not isinstance(doc, dict):
+                    raise ValueError('not an object')
+                result[kind] = doc
             elif kind == 'logs':
                 result[kind][name] = log_summary(data)
             elif kind == 'gfx_info':
@@ -169,7 +172,7 @@ def analyze(source):
 
 def compact(report):
     """Small private source-matched report readable without binary ZIP access."""
-    result = {'status': report['status'], 'logs': report['logs'],
+    result = {'status': report['status'], 'input_status': report.get('input_status'), 'logs': report['logs'],
               'rejected_frames': {}, 'crash_metadata': report['crash_metadata']}
     for name, frame in sorted(report['rejected_frames'].items()):
         failure = frame.get('failure') or {}
