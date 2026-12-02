@@ -239,8 +239,11 @@ class BridgeTests(unittest.TestCase):
                 bridge.build_world_package(index,data,manifest,out)
                 verify.assert_called_once()
                 record=verify.call_args.args[2][0]
-                self.assertEqual(record['source_xbox_index_path'],str(root/'source.ind'))
-                self.assertEqual(record['source_xbox_arc_path'],str(root/'source.arc'))
+                # Manifest merging resolves source paths. On Windows TEMP can
+                # contain an 8.3 alias (RUNNER~1), while resolve() expands it.
+                # Compare canonical paths, not the temporary directory spelling.
+                self.assertEqual(record['source_xbox_index_path'],str((root/'source.ind').resolve()))
+                self.assertEqual(record['source_xbox_arc_path'],str((root/'source.arc').resolve()))
                 final=dict(bridge.parse_index((out/'Data'/'index.ind').read_bytes()))['Textures']
                 arc=(out/'Data'/'TEXTURES.ARC').read_bytes()
                 self.assertEqual(final[key],rows[key])
