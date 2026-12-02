@@ -3157,8 +3157,9 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                 const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
                 auto image=CaptureRuntimePixelImage(live.original_texture_guest_objects[slot],fetch,
                     [&](uint32_t address,std::byte* data,size_t size){
-                      return reads.Charge(size) && ReadOriginalPhysical(guest_base,address,data,size);
-                    },std::min<size_t>(16u<<20,reads.Remaining()));
+                      return (!frontend_quad || reads.Charge(size)) &&
+                          ReadOriginalPhysical(guest_base,address,data,size);
+                    },frontend_quad ? std::min<size_t>(16u<<20,reads.Remaining()) : size_t{16u<<20});
                 draw.original_runtime_pixel_images[slot]=images.Adopt(std::move(image));
               }
             }

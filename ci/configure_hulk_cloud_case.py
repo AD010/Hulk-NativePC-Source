@@ -10,10 +10,10 @@ from pathlib import Path
 # One ordered matrix shared by the launcher, acceptance gate and tests.
 # CPU Vulkan gets a longer observation window for the larger render targets.
 CLOUD_CASES = (
-    {"id": "source-aspect", "width": 1280, "height": 720, "samples": 72},
-    {"id": "source-aspect-2x", "width": 2560, "height": 1440, "samples": 84},
-    {"id": "native-16x10", "width": 1280, "height": 800, "samples": 72},
-    {"id": "native-16x10-full", "width": 2560, "height": 1600, "samples": 84},
+    {"id": "source-aspect", "width": 1280, "height": 720, "samples": 104, "missing_intro": False},
+    {"id": "source-aspect-2x", "width": 2560, "height": 1440, "samples": 56, "missing_intro": True},
+    {"id": "native-16x10", "width": 1280, "height": 800, "samples": 56, "missing_intro": True},
+    {"id": "native-16x10-full", "width": 2560, "height": 1600, "samples": 72, "missing_intro": True},
 )
 
 

@@ -321,6 +321,42 @@ public static class HulkCloudWindow {
     if($LASTEXITCODE -ne 0){throw 'Phase evidence analysis failed'}
     return ($json | ConvertFrom-Json)
   }
+  # Reproduce the owner's exact missing-USM startup in the temporary
+  # extracted disc, not by faking engine state or a successful frame.
+  # Keep a normal complete-disc case and restore each original file.
+  function Restore-CloudIntroFiles {
+    param($Moved)
+    foreach($entry in $Moved) {
+      if(Test-Path -LiteralPath $entry.original){throw 'Original intro path unexpectedly occupied'}
+      if(-not (Test-Path -LiteralPath $entry.hold -PathType Leaf)){throw 'Original intro backup missing'}
+      Move-Item -LiteralPath $entry.hold -Destination $entry.original -ErrorAction Stop
+    }
+    $Moved.Clear()
+  }
+  function Hide-CloudIntroFiles {
+    param([string]$GameRoot,[string]$DataRoot,$Moved)
+    $basePath=[IO.Path]::GetFullPath($DataRoot).TrimEnd([char[]]@('\','/'))+'\'
+    $actualRoot=[IO.Path]::GetFullPath($GameRoot).TrimEnd([char[]]@('\','/'))+'\'
+    if(-not $actualRoot.StartsWith($basePath,[StringComparison]::OrdinalIgnoreCase)){
+      throw 'Intro reproduction must use private disposable disc extraction'
+    }
+    # Match the original lookup plus every explicitly supported alternate
+    # intro path. Never touch levels, saves, or arbitrary USM cutscenes.
+    $dirs=@('DATA/XENON/MOVIES','MOVIES','DATA/MOVIES','XENON/MOVIES',
+            'ASSETS/MOVIES','DATA/XENON/USENGLISH/MOVIES')
+    foreach($dir in $dirs){
+      foreach($name in @('SEGA.USM','EOR.USM','MARVEL.USM','CRI.USM')){
+        $file=Join-Path (Join-Path $GameRoot $dir) $name
+        if(-not (Test-Path -LiteralPath $file -PathType Leaf)){continue}
+        $item=Get-Item -LiteralPath $file
+        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected linked intro input'}
+        $hold=$item.FullName+'.hulk-qa-hold'
+        if(Test-Path -LiteralPath $hold){throw 'Unexpected existing intro backup'}
+        Move-Item -LiteralPath $item.FullName -Destination $hold -ErrorAction Stop
+        $Moved.Add(@{original=$item.FullName;hold=$hold})
+      }
+    }
+  }
   $status['cases']=[ordered]@{}
   $status.game='cases_started_no_visual_acceptance'
   # Resolve the same ordered matrix used by the configuration validator.
@@ -328,7 +364,10 @@ public static class HulkCloudWindow {
   if($LASTEXITCODE -ne 0){throw 'Cloud QA matrix retrieval failed'}
   $caseDefinitions = @($caseJson | ConvertFrom-Json)
   if($caseDefinitions.Count -ne 4){throw 'Expected four native QA viewports'}
-  foreach($case in $caseDefinitions) {
+  # The owner's 2560x1600 failure takes priority over long CPU-decoded
+  # logo videos. Keep the declared matrix for final acceptance.
+  $executionOrder=@($caseDefinitions | Sort-Object @{Expression={if($_.id -eq 'native-16x10-full'){0}else{1}}})
+  foreach($case in $executionOrder) {
     $captureThisCase=$desktopCapture
     $caseReport=Join-Path $report $case.id
     New-Item -ItemType Directory -Force -Path $caseReport | Out-Null
@@ -342,6 +381,10 @@ public static class HulkCloudWindow {
     $caseResult['start_attempts']=0
     $caseResult['phase_evidence']=$null
     $caseResult['input_events']=@()
+    $caseResult['intro_layout']=if($case.missing_intro){'owner_missing_usm_reproduction'}else{'complete_original_disc'}
+    $caseResult['hidden_intro_files']=0
+    $caseResult['missing_intro_verified']=$false
+    $hiddenIntro=[System.Collections.Generic.List[object]]::new()
     $phaseFile=Join-Path $caseReport 'qa-phase.txt'
     Set-Content -LiteralPath $phaseFile -Value 'intro' -Encoding ascii
     $phaseTick=0
@@ -360,6 +403,10 @@ public static class HulkCloudWindow {
         if(Test-Path -LiteralPath $oldReport) {Remove-Item -LiteralPath $oldReport -Force}
       }
       $logsIsolated=$true
+      if($case.missing_intro){
+        Hide-CloudIntroFiles -GameRoot $root -DataRoot $data -Moved $hiddenIntro
+        $caseResult.hidden_intro_files=$hiddenIntro.Count
+      }
       # Generate from the pristine shipped TOML each time. Validate the
       # actual parsed values, including CRLF checkout and arbitrary paths.
       & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root $case.width $case.height
@@ -497,6 +544,9 @@ public static class HulkCloudWindow {
         Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
         if(-not $game.WaitForExit(10000)){throw 'Previous cloud game process did not stop'}
       }
+      # Restoration always follows process termination, including a failed
+      # launch or a partially completed hide operation.
+      Restore-CloudIntroFiles -Moved $hiddenIntro
       $caseResult.resolved_eor_frames=@(Get-ChildItem -LiteralPath $caseReport -Filter 'eor-source-*.bmp' -File).Count
       # Do not let a clamped desktop/window mode silently pass a different
       # native physical-resolution test. The complete source BMP is evidence.
@@ -521,6 +571,14 @@ public static class HulkCloudWindow {
             ForEach-Object { $_.Matches[0].Groups[1].Value }
         })
         $caseResult.native_menu_pages=@($pages | Sort-Object -Unique)
+        if($case.missing_intro){
+          $failedMovies=@(foreach($log in @(Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse)){
+            Select-String -LiteralPath $log.FullName -Pattern '\[NtCreateFile\] FAILED:.*[\\/](SEGA|EOR|MARVEL|CRI)\.USM.*0xc000000f' |
+              ForEach-Object { $_.Matches[0].Groups[1].Value.ToUpperInvariant() }
+          })
+          $caseResult.missing_intro_verified=@($failedMovies | Sort-Object -Unique).Count -eq 4
+          Write-Host ("[HULK/CLOUD-OWNER-REPRO] {0}: missing_four_usm={1}; hidden_files={2}" -f $case.id,$caseResult.missing_intro_verified,$caseResult.hidden_intro_files)
+        }
       }
       if($caseResult.phase_evidence){
         $ev=$caseResult.phase_evidence
@@ -652,7 +710,8 @@ public static class HulkCloudWindow {
          $status.cases[$id].state -ne 'resolved_eor_pixels_pending_review' -or
          $status.cases[$id].visible_eor_frames -lt 1 -or
          -not $status.cases[$id].menu_3d_candidate -or
-         -not $status.cases[$id].gameplay_3d_candidate) {
+         -not $status.cases[$id].gameplay_3d_candidate -or
+         ($case.missing_intro -and -not $status.cases[$id].missing_intro_verified)) {
         $sourceGate=$false;break
       }
     }

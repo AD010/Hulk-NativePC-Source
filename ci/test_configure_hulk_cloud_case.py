@@ -13,6 +13,9 @@ class CloudCaseTest(unittest.TestCase):
                          [(1280,720),(2560,1440),(1280,800),(2560,1600)])
         self.assertEqual(len({c["id"] for c in CLOUD_CASES}),4)
         self.assertTrue(all(c["samples"] >= 12 for c in CLOUD_CASES))
+        self.assertFalse(CLOUD_CASES[0]["missing_intro"])
+        self.assertTrue(all(c["missing_intro"] for c in CLOUD_CASES[1:]))
+        self.assertEqual(CLOUD_CASES[-1]["id"],"native-16x10-full")
     def test_two_aspects_and_newlines(self):
         for sep in ("\n", "\r\n"):
             for case in CLOUD_CASES:
