@@ -19,6 +19,18 @@ def fake_spv(stage):
 
 
 class OfflineShaderTests(unittest.TestCase):
+    def test_zero_texel_offset_keeps_exact_nonzero_arithmetic(self):
+        from hulk_eor_vulkan_hlsl import specialize_zero_texel_offset
+        source = ('return texture.Sample(sampler, texCoord + offset / '
+                  'getTexture2DDimensions(texture));')
+        result = specialize_zero_texel_offset(source)
+        self.assertIn('any(offset != 0.0)', result)
+        self.assertIn('offset / getTexture2DDimensions(texture)', result)
+        self.assertIn('float2(0.0, 0.0)', result)
+        self.assertEqual(specialize_zero_texel_offset(result), result)
+        weights = 'frac(texCoord * getTexture2DDimensions(texture) + offset - 0.5)'
+        self.assertEqual(specialize_zero_texel_offset(weights), weights)
+
     def test_structural_stage(self):
         self.assertEqual(spirv_info(fake_spv('VS'), 'VS'), 15)
         self.assertEqual(spirv_info(fake_spv('PS'), 'PS'), 15)

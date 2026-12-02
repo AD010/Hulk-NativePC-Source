@@ -7,6 +7,20 @@ to the same helpers. No original shader source is stored in this module.
 import re
 
 
+def specialize_zero_texel_offset(prefix: str) -> str:
+    """Avoid per-fetch image-size queries when source offset is literally zero.
+
+    Adapt the zero-offset optimization from XenosRecomp PR #28 to the
+    existing scalar HLSL path. Keep nonzero offsets and registered gradients
+    unchanged. A conditional expression also preserves the single-block
+    helper grammar consumed by the resource-lowering regex below.
+    """
+    return prefix.replace(
+        'texCoord + offset / getTexture2DDimensions(texture)',
+        'texCoord + (any(offset != 0.0) ? '
+        'offset / getTexture2DDimensions(texture) : float2(0.0, 0.0))')
+
+
 def native_resources(hlsl: str, stage: str) -> str:
     prefix, entry, body = hlsl.partition('void main(')
     if not entry or stage not in ('VS', 'PS'):
@@ -77,7 +91,7 @@ def native_resources(hlsl: str, stage: str) -> str:
         code = code.replace('g_' + kind + 'DescriptorHeap[resourceDescriptorIndex]', 'nativeImage')
         code = code.replace('g_SamplerDescriptorHeap[samplerDescriptorIndex]', 'nativeSampler')
         return start + kind + '<float4> nativeImage' + params + '{' + code + '}'
-    prefix = helper.sub(typed, prefix)
+    prefix = helper.sub(typed, specialize_zero_texel_offset(prefix))
     if 'DescriptorHeap[' in prefix:
         raise ValueError('Unsupported HLSL descriptor heap access')
 
@@ -109,8 +123,10 @@ def native_resources(hlsl: str, stage: str) -> str:
                             f'{{ float4 {bank}[256]; }};')
     if 'tfetch2DLevelZero(' in body:
         declarations.append('float4 tfetch2DLevelZero(Texture2D<float4> image, SamplerState state, '
-                            'float2 uv, float2 offset) { uint w,h; image.GetDimensions(w,h); '
-                            'return image.SampleLevel(state, uv + offset / float2(w,h), 0.0); }')
+                            'float2 uv, float2 offset) { '
+                            'if (any(offset != 0.0)) { uint w,h; image.GetDimensions(w,h); '
+                            'uv += offset / float2(w,h); } '
+                            'return image.SampleLevel(state, uv, 0.0); }')
     if any(kind == 'Texture1D' for kind, slot in used):
         declarations.append('float4 tfetch1D(Texture1D<float4> image, SamplerState state, float u) '
                             '{ return image.Sample(state, u); }')
