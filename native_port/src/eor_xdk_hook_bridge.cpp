@@ -4169,15 +4169,20 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       const auto* pixel=pack.shaders->Find(*ps,aot::Stage::Pixel);
       const auto alpha=gpu::ResolveOriginalScalarAlpha(*call.observed_shader_constants->fixed_graphics_state);
       if(!vertex || !pixel || !alpha || alpha->flags ||
-         !aot::ScalarPreservesClipXYW(vertex->spirv,true) ||
          !aot::ScalarGuaranteedFullOutput(vertex->spirv,true) ||
          !aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true))continue;
+      // The fullscreen overwrite proof must use the same real unit-W
+      // screen programs as the projection gate. A shader replacing W
+      // with one is admissible only after validating every input W.
+      const bool strict_clip=aot::ScalarPreservesClipXYW(vertex->spirv,true);
+      if(!strict_clip && !aot::ScalarPreservesClipXYW(vertex->spirv,true,true))continue;
       const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,gpu::live::InspectScalarInterface(*vertex));
       if(!gpu::live::CoversOriginalFullscreenGeometry(geometry))continue;
       bool inside=true;
       for(const auto index:geometry.indices) {
         const auto& v=geometry.attributes.front()[index];
-        if(!std::isfinite(v[2]) || v[2]<0.f || v[2]>v[3] || v[3]<1.f){inside=false;break;}
+        if(!std::isfinite(v[2]) || v[2]<0.f || v[2]>v[3] || v[3]<1.f ||
+           (!strict_clip && v[3]!=1.f)){inside=false;break;}
       }
       if(inside)out.ordinals.insert(ordinal);
     } catch(const std::exception&) {} // unsupported data cannot establish coverage
