@@ -89,25 +89,19 @@ inline bool TryLoad(IDirect3DDevice9* dev,const void* data,UINT size,const dds::
       // when the virtual texture archive is active or still selectable.
       if(originalOwnersAllowed && !originalOwnersAllowed())return false;
       return xboxSource.Convert(hex,original,includeSameResolution,bytes);
-    },[&](const std::vector<uint8_t>& bytes,const dds::Info& candidate){
+    },[&](const std::vector<uint8_t>& bytes,const dds::Info&){
       // Only query caps when a real, structurally compatible candidate exists.
       // Failure leaves the original texture request completely untouched.
       D3DCAPS9 caps{};
       if(FAILED(dev->GetDeviceCaps(&caps)))return false;
-      if(FitsTextureDimensions(candidate.width,candidate.height,
-             caps.MaxTextureWidth,caps.MaxTextureHeight,maxReplacementDimension))
-        return accept(bytes,candidate);
-      std::vector<uint8_t> trimmed;
-      dds::Info selected{};
-      if(!LimitReplacementMips(bytes,original,caps.MaxTextureWidth,
-           caps.MaxTextureHeight,maxReplacementDimension,includeSameResolution,
-           trimmed,selected) || trimmed.empty())return false;
-      // The trimmed candidate can coincide with the original PC artwork.
-      if(selected.width==original.width && selected.height==original.height &&
-         trimmed.size()==size && std::memcmp(trimmed.data()+128,
-           static_cast<const uint8_t*>(data)+128,size-128)==0)return false;
-      return accept(trimmed,selected);
+      return TryReplacementMipCandidates(bytes,data,size,original,
+          caps.MaxTextureWidth,caps.MaxTextureHeight,maxReplacementDimension,
+          includeSameResolution,accept);
     });
+}
+inline CandidateLoadResult RejectedLoad(HRESULT hr) noexcept {
+  return (hr==E_OUTOFMEMORY || hr==D3DERR_OUTOFVIDEOMEMORY)
+      ? CandidateLoadResult::RetrySmaller : CandidateLoadResult::Rejected;
 }
 inline bool Accept(HRESULT hr,IDirect3DTexture9* candidate,const dds::Info& target,IDirect3DTexture9** out) {
   D3DSURFACE_DESC d{};
@@ -132,8 +126,8 @@ inline HRESULT WINAPI HookBasic(IDirect3DDevice9* dev,const void* bytes,UINT len
       if(TryLoad(dev,bytes,len,original,[&](const std::vector<uint8_t>& cache,const dds::Info& target){
         IDirect3DTexture9* tex=nullptr;
         const HRESULT hr=originalBasic(dev,cache.data(),static_cast<UINT>(cache.size()),&tex);
-        if(!Accept(hr,tex,target,out))return false;
-        accepted=hr;return true;
+        if(!Accept(hr,tex,target,out))return RejectedLoad(hr);
+        accepted=hr;return CandidateLoadResult::Accepted;
       }))return accepted;
     }
   } catch(...) {}
@@ -161,7 +155,7 @@ inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UI
           LoadRequest upgraded{};
           if(!UpgradeRequest(request,shape,targetShape,upgraded,includeSameResolution) ||
              !AllowsSourceInfoReplacement(info!=nullptr,preserveHdSourceInfo,shape,targetShape))
-            return false;
+            return CandidateLoadResult::Rejected;
           if(info && !infoRead) {
             // A failed candidate must not mutate caller metadata. Fetch once
             // into a local object and publish only after native GPU acceptance.
@@ -169,16 +163,16 @@ inline HRESULT WINAPI HookEx(IDirect3DDevice9* dev,const void* bytes,UINT len,UI
                sourceInfo.width!=shape.width || sourceInfo.height!=shape.height ||
                sourceInfo.depth!=1 || sourceInfo.levels!=shape.levels ||
                static_cast<uint32_t>(sourceInfo.format)!=shape.format ||
-               sourceInfo.resourceType!=D3DRTYPE_TEXTURE)return false;
+               sourceInfo.resourceType!=D3DRTYPE_TEXTURE)return CandidateLoadResult::Rejected;
             infoRead=true;
           }
           IDirect3DTexture9* tex=nullptr;
           const HRESULT hr=originalEx(dev,cache.data(),static_cast<UINT>(cache.size()),
               upgraded.width,upgraded.height,upgraded.levels,usage,
               static_cast<D3DFORMAT>(upgraded.format),pool,filter,mipFilter,color,nullptr,nullptr,&tex);
-          if(!Accept(hr,tex,target,out))return false;
+          if(!Accept(hr,tex,target,out))return RejectedLoad(hr);
           if(info)std::memcpy(info,&sourceInfo,sizeof(sourceInfo));
-          accepted=hr;return true;
+          accepted=hr;return CandidateLoadResult::Accepted;
         }))return accepted;
       }
     }

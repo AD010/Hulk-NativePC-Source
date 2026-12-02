@@ -14,7 +14,44 @@ static std::vector<uint8_t> MakeDDS(unsigned w,unsigned h,unsigned levels,unsign
   }
   return bytes;
 }
+static void TestAllocationFallback(unsigned block,uint32_t format) {
+  auto source=MakeDDS(64,32,7,block);
+  auto pc=MakeDDS(8,4,3,block);
+  for(unsigned i=0;i<4;++i)source[84+i]=pc[84+i]=uint8_t(format>>(8*i));
+  dds::Info original{};
+  assert(dds::Parse(pc.data(),pc.size(),original));
+  std::vector<uint32_t> attempts;
+  auto retry=[&](const std::vector<uint8_t>& bytes,const dds::Info& shape){
+    attempts.push_back(shape.width);
+    assert(bytes[128]==(shape.width==64?1:shape.width==32?2:3));
+    return CandidateLoadResult::RetrySmaller;
+  };
+  auto run=[&](uint32_t limit,bool same,auto load){
+    return TryReplacementMipCandidates(source,pc.data(),pc.size(),original,64,64,limit,same,load);
+  };
+  assert(run(0,false,[&](const auto& bytes,const auto& shape){
+    retry(bytes,shape);
+    return attempts.size()==1?CandidateLoadResult::RetrySmaller:CandidateLoadResult::Accepted;
+  }));
+  assert((attempts==std::vector<uint32_t>{64,32})); attempts.clear();
+  assert(!run(0,false,retry));
+  assert((attempts==std::vector<uint32_t>{64,32})); attempts.clear();
+  assert(!run(32,false,retry));
+  assert((attempts==std::vector<uint32_t>{32,16})); attempts.clear();
+  assert(!run(16,false,retry));
+  assert((attempts==std::vector<uint32_t>{16})); attempts.clear();
+  assert(!run(4,true,retry)); assert(attempts.empty());
+  assert(!run(0,false,[&](const auto&,const auto& shape){
+    attempts.push_back(shape.width);return CandidateLoadResult::Rejected;
+  }));
+  assert((attempts==std::vector<uint32_t>{64})); attempts.clear();
+  assert(!TryReplacementMipCandidates(pc,pc.data(),pc.size(),original,64,64,0,true,retry));
+  assert(attempts.empty());
+}
 int main(){
+  TestAllocationFallback(8,0x31545844u);
+  TestAllocationFallback(16,0x33545844u);
+  TestAllocationFallback(16,0x35545844u);
   for(unsigned block:{8u,16u}){
     const auto source=MakeDDS(32,16,6,block);
     const auto pc=MakeDDS(8,4,3,block);

@@ -44,4 +44,32 @@ inline bool LimitReplacementMips(const std::vector<uint8_t>& source,
   if(!dds::Parse(result.data(),result.size(),verified))return false;
   trimmed.swap(result);selected=verified;return true;
 }
+// Retry only after a driver allocation failure, and at most once per source.
+// The fallback is an existing source mip chain, not a generated downscale.
+enum class CandidateLoadResult { Accepted, Rejected, RetrySmaller };
+template<class LoadCandidate>
+inline bool TryReplacementMipCandidates(const std::vector<uint8_t>& source,
+    const void* originalData,size_t originalSize,const dds::Info& original,
+    uint32_t deviceWidth,uint32_t deviceHeight,uint32_t userLimit,bool same,
+    LoadCandidate load) {
+  if(!originalData || originalSize<128)return false;
+  std::vector<uint8_t> trimmed;
+  dds::Info selected{};
+  if(!LimitReplacementMips(source,original,deviceWidth,deviceHeight,userLimit,
+                           same,trimmed,selected))return false;
+  for(unsigned attempt=0;attempt<2;++attempt) {
+    const auto& bytes=trimmed.empty()?source:trimmed;
+    if(selected.width==original.width && selected.height==original.height &&
+       bytes.size()==originalSize && std::memcmp(bytes.data()+128,
+         static_cast<const uint8_t*>(originalData)+128,originalSize-128)==0)return false;
+    const auto status=load(bytes,selected);
+    if(status==CandidateLoadResult::Accepted)return true;
+    if(status!=CandidateLoadResult::RetrySmaller || attempt==1 || selected.levels<=1)return false;
+    const uint32_t nextWidth=selected.width>1?selected.width/2:1;
+    const uint32_t nextHeight=selected.height>1?selected.height/2:1;
+    if(!LimitReplacementMips(source,original,nextWidth,nextHeight,0,same,
+                             trimmed,selected) || trimmed.empty())return false;
+  }
+  return false;
+}
 }
