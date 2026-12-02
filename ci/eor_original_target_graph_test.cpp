@@ -83,6 +83,21 @@ int main() {
     assert(shared_backing_plan);
     assert(shared_backing_plan->format.original_graph.ColorBacking(4u)==2u);
     assert(shared_backing_plan->format.original_graph.final_color==4u);
+    // The cloud witness uses different handles for one physical surface.
+    // Rotating the final handle must not force all native GPU resources
+    // to be recreated when the canonical single-sample backing is unchanged.
+    const auto& original_graph=shared_backing_plan->format.original_graph;
+    auto rotated_final=original_graph;
+    rotated_final.final_color=2u;
+    assert(gpu::SameOriginalTargetStorage(original_graph,rotated_final));
+    assert(gpu::SameOriginalTargetStorage(rotated_final,original_graph));
+    auto distinct=original_graph;
+    distinct.identical_color_backing.clear();
+    auto distinct_final=distinct;
+    distinct_final.final_color=2u;
+    assert(!gpu::SameOriginalTargetStorage(distinct,distinct_final));
+    rotated_final.sample_counts.at(2u)=2u;
+    assert(!gpu::SameOriginalTargetStorage(original_graph,rotated_final));
     auto different_base=shared_fixed;different_base.original_register_values[1]=1025u;
     shared_backing_frame.commands[3].captured_resolve_fixed=
         std::make_shared<const OriginalXdkFixedGraphicsState>(different_base);

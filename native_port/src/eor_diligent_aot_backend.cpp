@@ -1007,7 +1007,9 @@ bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneForm
      !verified.original_color_format_verified || !verified.original_depth_format_verified ||
      !b.exact_guest_to_native_targets_verified || !b.final_resolve_to_front_buffer_verified ||
      b.guest_front_buffer!=verified.original_graph.front_buffer ||
-     a.guest_device!=b.guest_device || a.guest_rt0!=b.guest_rt0 ||
+     a.guest_device!=b.guest_device ||
+     a.guest_rt0!=s.format.original_graph.final_color ||
+     b.guest_rt0!=verified.original_graph.final_color ||
      a.guest_depth!=b.guest_depth ||
      !SameOriginalTargetStorage(s.format.original_graph,verified.original_graph))return false;
   if(s.format.original_graph==verified.original_graph &&

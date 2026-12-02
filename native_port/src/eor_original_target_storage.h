@@ -37,11 +37,19 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   if(!valid(a) || !valid(b))return false;
   if(a.colors!=b.colors || a.depths!=b.depths || a.resolves!=b.resolves ||
      a.partial_msaa_sources!=b.partial_msaa_sources ||
-     a.identical_color_backing!=b.identical_color_backing ||
-     a.final_color!=b.final_color)return false;
+     a.identical_color_backing!=b.identical_color_backing)return false;
+  // A different logical final RT can reuse the already allocated resolved
+  // image only if both graph owners identify the same proven native backing.
+  // Never reuse an independent RT or an MSAA resolve with a different owner.
+  if(a.final_color!=b.final_color &&
+     (a.ColorBacking(a.final_color)!=b.ColorBacking(b.final_color) ||
+      !a.sample_counts.contains(a.final_color) ||
+      !b.sample_counts.contains(b.final_color) ||
+      a.sample_counts.at(a.final_color)!=1u ||
+      b.sample_counts.at(b.final_color)!=1u))return false;
   // Initial bindings and unused depth IDs have no physical allocation.
-  // Prepare adopts the new complete graph before replay. The final color
-  // identity remains fixed because the resolved image may alias it.
+  // Prepare adopts the new complete graph before replay. Only a proven
+  // single-sample backing may retain the resolved image across final-owner changes.
   const auto same=[&](const auto& x,const auto& y,bool ignore_unused) {
     if(x.at(a.front_buffer)!=y.at(b.front_buffer))return false;
     const auto matches=[&](const auto& from,const auto& to,
