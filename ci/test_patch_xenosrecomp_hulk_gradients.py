@@ -29,6 +29,20 @@ class GradientTests(unittest.TestCase):
         self.assertIn(MARK,c)
         self.assertIn(EMIT_GRAD,c)
 
+    def test_full_temporary_register_file(self):
+        from patch_xenosrecomp_hulk_programs import (
+            _REGISTER_EDITS, patch_temporary_registers)
+        original = "\n".join(old for old, _ in _REGISTER_EDITS)
+        patched = patch_temporary_registers(original)
+        self.assertIn("hulkTemporaryRegisterCount = 64", patched)
+        self.assertIn("i < hulkTemporaryRegisterCount", patched)
+        self.assertEqual(patch_temporary_registers(patched), patched)
+        for old, new in _REGISTER_EDITS:
+            with self.assertRaises(ValueError):
+                patch_temporary_registers(original.replace(old, new))
+            with self.assertRaises(ValueError):
+                patch_temporary_registers(original.replace(old, ""))
+
     def test_partially_patched_or_unknown_upstream_fail_closed(self):
         cpp,hpp,common=self.fixture()
         for triple in ((cpp.replace(LODGATE,''),hpp,common),

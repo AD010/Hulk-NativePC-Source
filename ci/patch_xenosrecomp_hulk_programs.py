@@ -58,6 +58,30 @@ def patch_ieee_scalar(source: str) -> str:
     return source
 
 
+# XenosRecomp upstream PR #28 documents real shaders referencing r32-r63.
+# Keep the original register names and initialized values, and avoid changing
+# the interface or discarding memory/point-size exports as that PR also does.
+_REGISTER_EDITS = (
+    ("    bool printedRegisters[32]{};",
+     "    constexpr size_t hulkTemporaryRegisterCount = 64;\n"
+     "    bool printedRegisters[hulkTemporaryRegisterCount]{};"),
+    ("    for (size_t i = 0; i < 32; i++)\n    {\n        if (!printedRegisters[i])",
+     "    for (size_t i = 0; i < hulkTemporaryRegisterCount; i++)\n"
+     "    {\n        if (!printedRegisters[i])"),
+)
+
+
+def patch_temporary_registers(source: str) -> str:
+    states = [(source.count(old), source.count(new)) for old, new in _REGISTER_EDITS]
+    if all(state == (0, 1) for state in states):
+        return source
+    if not all(state == (1, 0) for state in states):
+        raise ValueError("Unexpected or partially patched Xenos temporary register ABI")
+    for old, new in _REGISTER_EDITS:
+        source = source.replace(old, new, 1)
+    return source
+
+
 def patch_programs(source: str) -> str:
     # Keep the variable spelling used by XenosRecomp's ALU and fetch emitters.
     # Link stages through the container's interpolator register. Pixel inputs
@@ -162,10 +186,10 @@ def patch_programs(source: str) -> str:
     if MARK in source:
         if not all(new in source for _, new in edits):
             raise ValueError("Incomplete Hulk program patch")
-        return patch_ieee_scalar(source)
+        return patch_temporary_registers(patch_ieee_scalar(source))
     for old, new in edits:
         expected = 3 if old.startswith("for (auto&") else 2 if old.startswith(("usageIndex,", "assert(!instr.const0Relative")) else 1
         if source.count(old) != expected:
             raise ValueError("Unexpected XenosRecomp program source around " + old[:70])
         source = source.replace(old, new)
-    return patch_ieee_scalar(source)
+    return patch_temporary_registers(patch_ieee_scalar(source))
