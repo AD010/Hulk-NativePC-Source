@@ -104,7 +104,8 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
       // Real AB492D2F pass 1: each c11..c14 float4 is a row of
       // clip Position, independent of the camera normalization. Apply
       // the same aspect correction to these rows instead of rejecting
-      // a finite invertible world projection that is not P*rigid View.
+      // an authentic planar/non-rigid projection with independent X/Y/W.
+      // Keep the exact original depth row, even when it is constant.
       if(!UsableVerifiedPositionMatrix(matrix))continue;
       convention=camera::ClipMatrixConvention::ColumnVector;
     }

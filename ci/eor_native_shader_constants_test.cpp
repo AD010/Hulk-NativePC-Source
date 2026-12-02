@@ -203,7 +203,9 @@ int main() {
     aot::ReflectedShader ref;ref.view_projection={11u,4u};
     const std::array<float,16> identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
     auto off_axis=perspective;off_axis[2]=.2f;
-    for(auto matrix:{identity,off_axis}) {
+    auto flat=identity;std::fill_n(flat.begin()+8,4,0.f);
+    auto fixed_depth=identity;std::copy_n(fixed_depth.begin()+12,4,fixed_depth.begin()+8);
+    for(auto matrix:{identity,off_axis,flat,fixed_depth}) {
       for(auto& v:matrix)v*=2.f;
       std::copy(matrix.begin(),matrix.end(),cap.vertex.begin()+44);
       blob.scalar_verified_emissive_position=false;
@@ -220,6 +222,12 @@ int main() {
       }
     }
     cap.vertex[44]=std::numeric_limits<float>::quiet_NaN();
+    assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));
+    std::copy(identity.begin(),identity.end(),cap.vertex.begin()+44);
+    std::fill_n(cap.vertex.begin()+56,4,0.f);
+    assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));
+    std::copy(identity.begin(),identity.end(),cap.vertex.begin()+44);
+    std::copy_n(cap.vertex.begin()+44,4,cap.vertex.begin()+56);
     assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));
     std::fill_n(cap.vertex.begin()+44,16,0.f);
     assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));

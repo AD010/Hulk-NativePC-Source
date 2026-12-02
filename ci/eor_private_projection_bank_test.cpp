@@ -63,7 +63,9 @@ int main(int argc,char** argv) {
       // deliberately tested, rather than only conventional perspective.
       const std::array<float,16> identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
       const std::array<float,16> off_axis{2,0,.4f,1, 0,3,0,2, 0,0,1.5f,-.1f, 0,0,1,0};
-      for(const auto& matrix:{identity,off_axis}) {
+      auto flat=identity;std::fill_n(flat.begin()+8,4,0.f);
+      auto fixed_depth=identity;std::copy_n(fixed_depth.begin()+12,4,fixed_depth.begin()+8);
+      for(const auto& matrix:{identity,off_axis,flat,fixed_depth}) {
         std::copy(matrix.begin(),matrix.end(),captured.vertex.begin()+44);
         const auto original=captured.vertex;
         const auto verified=aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.);
@@ -93,13 +95,21 @@ int main(int argc,char** argv) {
       captured.vertex[44]=std::numeric_limits<float>::quiet_NaN();
       Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
           "Nonfinite original matrix accepted");
+      std::copy(identity.begin(),identity.end(),captured.vertex.begin()+44);
+      std::fill_n(captured.vertex.begin()+56,4,0.f);
+      Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
+          "Collapsed homogeneous W accepted");
+      std::copy(identity.begin(),identity.end(),captured.vertex.begin()+44);
+      std::copy_n(captured.vertex.begin()+44,4,captured.vertex.begin()+56);
+      Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
+          "Dependent X/W rows accepted");
       std::fill_n(captured.vertex.begin()+44,16,0.f);
       Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
-          "Singular original matrix accepted");
+          "Empty original matrix accepted");
     });
-    Require(rejected_effect_covered && matched.size()==80u && checks==640u,
+    Require(rejected_effect_covered && matched.size()==80u && checks==1280u,
         "Audited original shader family coverage changed");
-    std::cout<<"[HULK/PRIVATE-PROJECTION] Verified 80 original VS, 640 native aspect cases\n";
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Verified 80 original VS, 1280 native aspect cases\n";
     return 0;
   } catch(const std::exception&) {
     // Private data stays on the ephemeral runner. Do not propagate

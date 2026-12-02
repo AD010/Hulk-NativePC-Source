@@ -113,34 +113,37 @@ inline bool VerifiedEmissivePositionProgram(const std::array<uint8_t,32>& source
     fingerprint=(fingerprint^((word>>shift)&255u))*1099511628211ull;
   return fingerprint==0xd42ca9bf71a1d61full;
 }
-// A clip-space output matrix need not have rigid-camera normalization:
-// orthographic, off-axis and homogeneously scaled projections are valid.
-// Require four finite independent rows; never accept an uninitialized,
-// singular or numerically degenerate captured matrix. Row normalization
-// keeps this validation independent of uniform homogeneous scale.
+// Only X/Y/W need to define independent homogeneous coordinates for the
+// audited position-only rewrite. A planar pass can legitimately have a
+// constant depth row (even zero); correcting X/Y leaves its exact Z/W
+// and clipping intact. Reject nonfinite values and collapsed X/Y/W, not
+// every rank-three 4x4 matrix. No other shader family uses this proof.
 inline bool UsableVerifiedPositionMatrix(const std::array<float,16>& matrix) noexcept {
-  std::array<std::array<double,4>,4> a{};
-  for(unsigned r=0;r<4;++r) {
+  for(const auto v:matrix)if(!std::isfinite(v))return false;
+  std::array<std::array<double,4>,3> a{};
+  constexpr std::array<unsigned,3> rows{0,1,3};
+  for(unsigned r=0;r<3;++r) {
     double scale=0;
     for(unsigned c=0;c<4;++c) {
-      const double v=matrix[4*r+c];
-      if(!std::isfinite(v))return false;
+      const double v=matrix[4*rows[r]+c];
       a[r][c]=v;scale=(std::max)(scale,std::abs(v));
     }
     if(!(scale>0))return false;
     for(auto& v:a[r])v/=scale;
   }
-  for(unsigned c=0;c<4;++c) {
-    unsigned pivot=c;
-    for(unsigned r=c+1;r<4;++r)
+  unsigned rank=0;
+  for(unsigned c=0;c<4 && rank<3;++c) {
+    unsigned pivot=rank;
+    for(unsigned r=rank+1;r<3;++r)
       if(std::abs(a[r][c])>std::abs(a[pivot][c]))pivot=r;
-    if(std::abs(a[pivot][c])<1e-10)return false;
-    std::swap(a[c],a[pivot]);
-    for(unsigned r=c+1;r<4;++r) {
-      const double factor=a[r][c]/a[c][c];
-      for(unsigned k=c;k<4;++k)a[r][k]-=factor*a[c][k];
+    if(std::abs(a[pivot][c])<1e-10)continue;
+    std::swap(a[rank],a[pivot]);
+    for(unsigned r=rank+1;r<3;++r) {
+      const double factor=a[r][c]/a[rank][c];
+      for(unsigned k=c;k<4;++k)a[r][k]-=factor*a[rank][k];
     }
+    ++rank;
   }
-  return true;
+  return rank==3;
 }
 } // namespace hulk::eor::aot
