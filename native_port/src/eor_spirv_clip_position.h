@@ -105,7 +105,22 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_
         put(w[2],w[1],std::move(lanes));
       }
       else if(shared_member.contains(w[3]) && shared_member[w[3]]==2 && widths[w[1]]==2)put(w[2],w[1],{Zero,Zero});
-    } else if(op==12 && n==7 && w[3]==glsl && (w[4]==37 || w[4]==40 || w[4]==79 || w[4]==80) && w[5]==w[6])put(w[2],w[1],get(w[5]));
+    } else if(op==12 && n==8 && glsl && w[3]==glsl && w[4]==50u) {
+      // GLSL.std.450 Fma: DXC may fuse the neutral half-pixel or
+      // coordinate scale/add expressions. Prove each lane independently;
+      // never assume an unknown multiplier or addend is neutral.
+      const auto a=get(w[5]),b=get(w[6]),c=get(w[7]);
+      const auto width=widths[w[1]];
+      if(!width || a.size()!=width || b.size()!=width || c.size()!=width)continue;
+      Value result(width,Unknown);
+      for(size_t j=0;j<width;++j) {
+        if(c[j]==Zero && a[j]==One)result[j]=b[j];
+        else if(c[j]==Zero && b[j]==One)result[j]=a[j];
+        else if((a[j]==Zero && b[j]!=Unknown) ||
+                (b[j]==Zero && a[j]!=Unknown))result[j]=c[j];
+      }
+      put(w[2],w[1],std::move(result));
+    } else if(op==12 && n==7 && glsl && w[3]==glsl && (w[4]==37 || w[4]==40 || w[4]==79 || w[4]==80) && w[5]==w[6])put(w[2],w[1],get(w[5]));
     else if(op==79 && n>=6) {
       auto a=get(w[3]);const auto b=get(w[4]);
       const auto width=widths[w[1]];

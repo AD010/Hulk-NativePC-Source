@@ -286,6 +286,24 @@ int main() {
         (5u<<16)|131u,3u,16u,12u,14u,(5u<<16)|136u,3u,17u,16u,15u});
     arithmetic.back()=17u;
     assert(ScalarPreservesClipXYW(arithmetic,false,true));
+    // A fused identity scale/add in translated frontend VS code must
+    // not force a perspective matrix for an already-clip-space draw.
+    auto fused=arithmetic;
+    fused.insert(fused.begin()+5,{(6u<<16)|11u,20u,
+        0x4c534c47u,0x6474732eu,0x3035342eu,0u}); // GLSL.std.450
+    fused.insert(fused.end()-3,{(8u<<16)|12u,3u,21u,20u,50u,17u,15u,14u});
+    fused.back()=21u;
+    assert(ScalarPreservesClipXYW(fused,false,true));
+    assert(!ScalarPreservesClipXYW(fused)); // unit W still needs live proof
+    auto non_neutral=fused;
+    non_neutral[non_neutral.size()-4]=15u; // add one
+    assert(!ScalarPreservesClipXYW(non_neutral,false,true));
+    auto no_import=fused;
+    no_import[no_import.size()-8]=19u; // not the declared GLSL import
+    assert(!ScalarPreservesClipXYW(no_import,false,true));
+    auto reversed=fused;
+    std::swap(reversed[reversed.size()-6],reversed[reversed.size()-5]);
+    assert(ScalarPreservesClipXYW(reversed,false,true));
   }
   const auto p=std::filesystem::temp_directory_path()/"hulk_eor_shaderbank_synthetic.bin";
   auto data=Bank(2,2);Write(p,data);
