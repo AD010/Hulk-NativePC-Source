@@ -166,6 +166,26 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
   }
   return image;
 }
+// Bound physical reads as well as retained images. A repeated texture
+// with an unchanged descriptor still needs a fresh byte comparison;
+// a failed read must also consume the attempted transfer budget.
+class RuntimePixelReadBudget {
+ public:
+  explicit RuntimePixelReadBudget(size_t bytes=64u<<20,size_t calls=256u)
+      :max_bytes_(bytes),max_calls_(calls){}
+  void Begin(uint64_t frame) noexcept {
+    if(frame==frame_)return;
+    frame_=frame;used_bytes_=0;used_calls_=0;
+  }
+  bool Charge(size_t bytes) noexcept {
+    if(!bytes || used_calls_>=max_calls_ || bytes>max_bytes_-used_bytes_)return false;
+    used_bytes_+=bytes;++used_calls_;return true;
+  }
+  size_t Remaining() const noexcept{return max_bytes_-used_bytes_;}
+ private:
+  uint64_t frame_=0;
+  size_t max_bytes_,max_calls_,used_bytes_=0,used_calls_=0;
+};
 // Repeated draws may sample the same runtime allocation. Keep only the
 // latest immutable snapshot per exact owner/fetch, while each accepted
 // Draw retains its own generation. Compare all pixels before sharing:

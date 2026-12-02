@@ -14,6 +14,23 @@ template<typename F> void Reject(F f) {
 }
 }
 int main() {
+  {
+    hulk::eor::xdk::RuntimePixelReadBudget reads(16,3);
+    reads.Begin(1);
+    assert(!reads.Charge(0));
+    assert(reads.Charge(4));
+    assert(reads.Charge(4));
+    assert(!reads.Charge(9));
+    assert(reads.Remaining()==8);
+    assert(reads.Charge(4));
+    assert(!reads.Charge(1));
+    reads.Begin(1);
+    assert(!reads.Charge(1));
+    reads.Begin(2);
+    assert(reads.Charge(16));
+    assert(!reads.Charge(1));
+    assert(reads.Remaining()==0);
+  }
   using F=XenosTextureFormat;
   using S=OriginalLfxtStorageFamily;
   static_assert(GetTextureBlockInfo(F::BC1).bytes_per_block==8);

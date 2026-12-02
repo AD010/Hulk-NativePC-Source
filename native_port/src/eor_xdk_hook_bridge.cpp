@@ -3138,22 +3138,27 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                   witness=*owner;
                   draw.original_pixel_texture_keys[slot]=owner->hash;
                 }
-              // Real #249 first geometry uses EndVertices at 82676344,
-              // including images created by the game rather than an ARC.
-              // Keep this bounded to that observed frontend path. Native
-              // graph Resolve ownership still takes precedence at replay.
-              if(kind==Kind::EndVertices && !witness.asset &&
-                 !draw.original_pixel_texture_keys[slot] &&
+              // CPU-produced images can be bound to either immediate
+              // geometry or the original buffered frontend quad. Resource
+              // identity is determined by the live fetch, not Draw kind.
+              // In particular, USA 8268BFE4 uses a four-vertex triangle
+              // fan. It may sample the very same movie image as EndVertices.
+              // Native graph Resolve ownership still takes precedence.
+              const bool frontend_quad=kind==Kind::DrawVertices &&
+                  draw.function==0x8288DF30u && draw.lr==0x8268BFE4u &&
+                  draw.gpr[1]==6u && draw.gpr[2]==0u && draw.gpr[3]==4u;
+              if((kind==Kind::EndVertices || frontend_quad) &&
+                 !witness.asset && !draw.original_pixel_texture_keys[slot] &&
                  (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
                 static RuntimePixelFrameCache images;
-                images.Begin(g_collector.NextFrameSequence());
+                static RuntimePixelReadBudget reads;
+                const auto epoch=g_collector.NextFrameSequence();
+                images.Begin(epoch);reads.Begin(epoch);
                 const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
-                // Even a full unique-image budget may reuse identical
-                // contents. Capture is separately bounded to 16 MiB.
                 auto image=CaptureRuntimePixelImage(live.original_texture_guest_objects[slot],fetch,
                     [&](uint32_t address,std::byte* data,size_t size){
-                      return ReadOriginalPhysical(guest_base,address,data,size);
-                    },16u<<20);
+                      return reads.Charge(size) && ReadOriginalPhysical(guest_base,address,data,size);
+                    },std::min<size_t>(16u<<20,reads.Remaining()));
                 draw.original_runtime_pixel_images[slot]=images.Adopt(std::move(image));
               }
             }
