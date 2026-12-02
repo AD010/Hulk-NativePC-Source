@@ -293,10 +293,10 @@ int main() {
   // original byte-by-byte guest address mapping, not the new fast path.
   for(uint32_t mode=0;mode<4u;++mode)
     for(uint32_t width: {1u,3u,5u,17u,33u})
-      for(bool packed: {false,true}) {
+      for(bool packed_origin: {false,true}) {
         const std::array<uint32_t,6> odd{2u|(2u<<22),
             2u|(mode<<6)|(1u<<12),(width-1u)|(2u<<13),
-            0xd10u,0u,(1u<<9)|(packed?(1u<<11):0u)};
+            0xd10u,0u,(1u<<9)|(packed_origin?(1u<<11):0u)};
         const auto p=DecodeRuntimePixelLayout(odd);
         assert(p && p->width==width && p->height==3u && p->bpb==1u && !p->tiled);
         const auto start=size_t(p->origin_y)*p->pitch+p->origin_x;
