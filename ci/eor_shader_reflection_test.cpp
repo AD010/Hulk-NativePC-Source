@@ -1,5 +1,15 @@
-#include "../native_port/src/eor_shader_reflection.h"
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+// Reproduce the legacy Win32 minwindef.h macro even on Linux source CI.
+// Include the camera header FIRST, so its pragma once cannot hide a collision.
+#pragma push_macro("near")
+#undef near
+#define near
 #include "../native_port/src/native_camera_projection.h"
+#pragma pop_macro("near")
+#include "../native_port/src/eor_shader_reflection.h"
 #include "../native_port/src/eor_clip_coverage.h"
 #include <cassert>
 #include <limits>

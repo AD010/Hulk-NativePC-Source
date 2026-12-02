@@ -75,7 +75,8 @@ inline bool IsOriginalPixelSpaceProjection(const std::array<float,16>& matrix,
     uint32_t width,uint32_t height) noexcept {
   if(!width || !height || width>16384u || height>16384u)return false;
   for(float v:matrix)if(!std::isfinite(v))return false;
-  const auto near=[](double a,double b,double tolerance) {
+  // Windows SDK defines the legacy 'near' macro. Do not use that name.
+  const auto within_tolerance=[](double a,double b,double tolerance) {
     return std::abs(a-b)<=tolerance;
   };
   const auto matches=[&](bool transposed) {
@@ -83,13 +84,13 @@ inline bool IsOriginalPixelSpaceProjection(const std::array<float,16>& matrix,
       return double(matrix[transposed ? c*4+r : r*4+c]);
     };
     const double sx=2.0/width,sy=2.0/height;
-    if(!near(std::abs(m(0,0)),sx,sx*0.0001) ||
-       !near(std::abs(m(1,1)),sy,sy*0.0001) ||
-       !near(m(0,3),m(0,0)>0?-1.0:1.0,0.0001) ||
-       !near(m(1,3),m(1,1)>0?-1.0:1.0,0.0001) ||
-       !near(m(3,3),1.0,0.000001))return false;
+    if(!within_tolerance(std::abs(m(0,0)),sx,sx*0.0001) ||
+       !within_tolerance(std::abs(m(1,1)),sy,sy*0.0001) ||
+       !within_tolerance(m(0,3),m(0,0)>0?-1.0:1.0,0.0001) ||
+       !within_tolerance(m(1,3),m(1,1)>0?-1.0:1.0,0.0001) ||
+       !within_tolerance(m(3,3),1.0,0.000001))return false;
     for(size_t r=0;r<4;++r)for(size_t c=0;c<3;++c)
-      if(r!=c && !near(m(r,c),0.0,0.0000001))return false;
+      if(r!=c && !within_tolerance(m(r,c),0.0,0.0000001))return false;
     return true;
   };
   return matches(false)!=matches(true);
