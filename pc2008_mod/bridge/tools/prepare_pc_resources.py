@@ -260,6 +260,8 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
                 'loose_dds':loose,'world':world_report,
                 'runtime_shader_candidates':shaders,
                 'live_game_verified':False,'installed':False}
+        from install_pc_resources import preview_files
+        report['files']=preview_files(candidate)
         (candidate/'resource_preview.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         if out.exists():raise ValueError('output already exists')
         candidate.rename(out)

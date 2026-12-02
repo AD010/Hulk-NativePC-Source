@@ -191,3 +191,24 @@ Additional original-USA resource import switches for the private preparation com
 Neither switch replaces unrelated PC resources or automatically binds the
 new resources to original PC materials. Both are private experimental
 asset staging, not completed Xbox rendering or gameplay integration.
+
+### Install the unified private candidate
+
+After a successful Win32 Release build and private resource preparation,
+the existing installer can now install the ASI, input proxy, preview INI
+and complete sidecar together (Python 3 is required for this path).
+
+```powershell
+.\Install-PC-ASI.ps1 -CandidateDir 'D:\HulkPC-Candidate' -GameDir 'C:\Games\Hulk' -ResourcePreviewDir 'D:\HulkResourcePreview'
+.\Install-PC-ASI.ps1 -RestoreFrom 'C:\Games\Hulk\HulkPC_backup_<id>'
+```
+
+The resource preview must have the new per-file SHA-256 manifest; regenerate
+older previews rather than bypassing it. The installer stages and checks all
+new bytes before moving the old sidecar and modules into the backup. It
+refuses unknown existing loaders and does not alter original Data, saves,
+or d3d9.dll. Failed publication rolls back completed renames; a hard power
+loss or rollback conflict may leave a pending ledger and staging directory,
+which must be preserved for recovery. The portable regression uses synthetic
+PE headers and resource data, not a live Windows game. This is still a
+candidate installation, not a certified remaster or GPU acceptance.

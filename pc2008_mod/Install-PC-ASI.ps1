@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory=$true,ParameterSetName='Install')][string]$CandidateDir,
     [Parameter(Mandatory=$true,ParameterSetName='Install')][string]$GameDir,
+    [Parameter(ParameterSetName='Install')][string]$ResourcePreviewDir,
     [Parameter(Mandatory=$true,ParameterSetName='Restore')][string]$RestoreFrom
 )
 $ErrorActionPreference='Stop'
@@ -29,11 +30,20 @@ function Assert-FileDigest([string]$Path,[string]$Digest) {
         throw "SHA256 mismatch: $Path"
     }
 }
+function Invoke-ResourceInstaller([string[]]$Arguments) {
+    $python=Get-Command python.exe -CommandType Application -ErrorAction Stop
+    & $python.Source (Join-Path $PSScriptRoot 'bridge\tools\install_pc_resources.py') @Arguments
+    if($LASTEXITCODE -ne 0) { throw 'Resource candidate transaction failed; inspect staging and backup directories.' }
+}
 if($PSCmdlet.ParameterSetName -eq 'Restore') {
     $backup=[IO.Path]::GetFullPath($RestoreFrom)
     $ledger=Get-Content -LiteralPath (Join-Path $backup 'restore.json') -Raw | ConvertFrom-Json
     $folder=[IO.Path]::GetFullPath([string]$ledger.game_dir)
     Check-Game $folder
+    if($ledger.format -eq 'HulkPC-resource-install-v1') {
+        Invoke-ResourceInstaller @('restore','--backup',$backup)
+        return
+    }
     if($ledger.format -ne 'HulkPC-ASI-backup-v1' -or $ledger.exe_sha256 -ne $expectedExe) {
         throw 'Invalid backup manifest.'
     }
@@ -59,6 +69,11 @@ if($PSCmdlet.ParameterSetName -eq 'Restore') {
 $folder=[IO.Path]::GetFullPath($GameDir)
 $candidate=[IO.Path]::GetFullPath($CandidateDir)
 Check-Game $folder
+if($ResourcePreviewDir) {
+    $preview=[IO.Path]::GetFullPath($ResourcePreviewDir)
+    Invoke-ResourceInstaller @('install','--candidate',$candidate,'--preview',$preview,'--game',$folder)
+    return
+}
 $manifest=Get-Content -LiteralPath (Join-Path $candidate 'manifest.json') -Raw | ConvertFrom-Json
 if($manifest.architecture -ne 'PE32/i386') {throw 'Expected original PC x86 ASI candidate.'}
 Assert-Names $manifest.files
