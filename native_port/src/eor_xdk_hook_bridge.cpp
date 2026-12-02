@@ -39,6 +39,7 @@
 #endif
 #include "eor_live_material_producer.h"
 #include "eor_live_projection.h"
+#include "eor_clip_coverage.h"
 #include "eor_resource_generation.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
@@ -4244,17 +4245,8 @@ bool HasVerifiedPixelSpaceUi(const RawDraw& draw,const aot::Blob& vertex,
     if(g.point_list || g.attributes.empty() || g.layout.empty() ||
        g.layout.front().InputIndex!=0u || g.indices.empty() ||
        g.attributes.front().size()!=g.vertex_count)return false;
-    bool intersects=false;
-    for(auto index:g.indices) {
-      if(index>=g.vertex_count)return false;
-      const auto& p=g.attributes.front()[index];
-      if(!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) ||
-         p[3]!=1.f || std::abs(p[0])>4.0*source.width ||
-         std::abs(p[1])>4.0*source.height)return false;
-      intersects|=p[0]>=0.f && double(p[0])<=source.width &&
-                  p[1]>=0.f && double(p[1])<=source.height;
-    }
-    return intersects;
+    return native::IntersectsOriginalPixelSpaceCanvas(
+        g.attributes.front(),g.indices,source.width,source.height);
   } catch(const std::exception&) {return false;}
 }
 std::optional<AutomaticSceneContract> OriginalTargetContract(

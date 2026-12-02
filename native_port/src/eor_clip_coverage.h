@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -39,6 +40,43 @@ inline bool CoversOriginalFullscreenTriangle(
     const auto& a=*positions[(i+1u)%3u];
     const auto& b=*positions[(i+2u)%3u];
     if((horizontal(a) && vertical(b)) || (vertical(a) && horizontal(b)))return true;
+  }
+  return false;
+}
+// A verified pixel-space orthographic UI pass may use triangles clipped
+// by the canvas even when no referenced vertex lies inside that canvas.
+// Validate every referenced position first, then test triangle/rectangle
+// overlap. This is not a full-coverage or shader-identity proof.
+inline bool IntersectsOriginalPixelSpaceCanvas(
+    std::span<const std::array<float,4>> vertices,
+    std::span<const uint32_t> indices,uint32_t width,uint32_t height) noexcept {
+  if(!width || !height || width>16384u || height>16384u ||
+     indices.empty() || indices.size()%3u)return false;
+  bool vertex_inside=false;
+  for(const auto index:indices) {
+    if(index>=vertices.size())return false;
+    const auto& p=vertices[index];
+    if(!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) ||
+       p[3]!=1.f || std::abs(p[0])>4.0*width || std::abs(p[1])>4.0*height)return false;
+    vertex_inside|=p[0]>=0.f && double(p[0])<=width &&
+                   p[1]>=0.f && double(p[1])<=height;
+  }
+  if(vertex_inside)return true;
+  for(std::size_t i=0;i<indices.size();i+=3u) {
+    const auto& a=vertices[indices[i]];
+    const auto& b=vertices[indices[i+1u]];
+    const auto& c=vertices[indices[i+2u]];
+    if(std::max({a[0],b[0],c[0]})<0.f || std::min({a[0],b[0],c[0]})>double(width) ||
+       std::max({a[1],b[1],c[1]})<0.f || std::min({a[1],b[1],c[1]})>double(height))continue;
+    const auto separated=[&](const auto& p,const auto& q) noexcept {
+      const double nx=double(p[1])-q[1],ny=double(q[0])-p[0];
+      const auto dot=[&](const auto& v) noexcept {return nx*v[0]+ny*v[1];};
+      const double pa=dot(a),pb=dot(b),pc=dot(c);
+      const double x=nx*width,y=ny*height;
+      return std::max({pa,pb,pc})<std::min(0.0,x)+std::min(0.0,y) ||
+             std::min({pa,pb,pc})>std::max(0.0,x)+std::max(0.0,y);
+    };
+    if(!separated(a,b) && !separated(b,c) && !separated(c,a))return true;
   }
   return false;
 }

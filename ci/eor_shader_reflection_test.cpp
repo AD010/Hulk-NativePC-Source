@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_shader_reflection.h"
 #include "../native_port/src/native_camera_projection.h"
+#include "../native_port/src/eor_clip_coverage.h"
 #include <cassert>
 #include <limits>
 #include <filesystem>
@@ -36,6 +37,28 @@ int main(){
   assert(!IsOriginalPixelSpaceProjection(changed,1280,720));
   changed=ortho;changed[10]=std::numeric_limits<float>::quiet_NaN();
   assert(!IsOriginalPixelSpaceProjection(changed,1280,720));
+  // Screen triangles may cover or cross the canvas with every vertex
+  // outside it. Keep the proven orthographic matrix and reject disjoint
+  // triangles, invalid indices, non-unit W and malformed coordinates.
+  {
+    using hulk::eor::native::IntersectsOriginalPixelSpaceCanvas;
+    const std::array<uint32_t,3> tri{0,1,2};
+    std::array<std::array<float,4>,3> p{{{-100,-100,0,1},{2700,-100,0,1},{-100,1600,0,1}}};
+    assert(IntersectsOriginalPixelSpaceCanvas(p,tri,1280,720));
+    p={{{-100,20,0,1},{20,-100,0,1},{-100,-100,0,1}}};
+    assert(!IntersectsOriginalPixelSpaceCanvas(p,tri,1280,720));
+    p={{{-100,100,0,1},{1400,100,0,1},{-100,200,0,1}}};
+    assert(IntersectsOriginalPixelSpaceCanvas(p,tri,1280,720));
+    p={{{100,100,0,1},{1400,100,0,1},{-100,200,0,1}}};
+    assert(IntersectsOriginalPixelSpaceCanvas(p,tri,1280,720));
+    assert(!IntersectsOriginalPixelSpaceCanvas(p,std::array<uint32_t,3>{0,1,3},1280,720));
+    assert(!IntersectsOriginalPixelSpaceCanvas(p,std::array<uint32_t,2>{0,1},1280,720));
+    assert(!IntersectsOriginalPixelSpaceCanvas(p,tri,0,720));
+    p[2][3]=2.f;assert(!IntersectsOriginalPixelSpaceCanvas(p,tri,1280,720));
+    p[2][3]=1.f;p[2][0]=std::numeric_limits<float>::quiet_NaN();
+    assert(!IntersectsOriginalPixelSpaceCanvas(p,tri,1280,720));
+    p[2][0]=6000.f;assert(!IntersectsOriginalPixelSpaceCanvas(p,tri,1280,720));
+  }
   auto path=std::filesystem::temp_directory_path()/"hulk_reflection_synthetic.bin";
   std::vector<uint8_t> b{'H','E','O','R','R','E','F','1'};
   W(b,2);W(b,1);Entry(b,0x11,1,true);Entry(b,0x22,2,false);
