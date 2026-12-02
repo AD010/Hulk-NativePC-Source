@@ -86,9 +86,19 @@ inline bool IsOriginalPixelSpaceProjection(const std::array<float,16>& matrix,
     const double sx=2.0/width,sy=2.0/height;
     if(!within_tolerance(std::abs(m(0,0)),sx,sx*0.0001) ||
        !within_tolerance(std::abs(m(1,1)),sy,sy*0.0001) ||
-       !within_tolerance(m(0,3),m(0,0)>0?-1.0:1.0,0.0001) ||
-       !within_tolerance(m(1,3),m(1,1)>0?-1.0:1.0,0.0001) ||
        !within_tolerance(m(3,3),1.0,0.000001))return false;
+    const double tx=m(0,0)>0?-1.0:1.0,ty=m(1,1)>0?-1.0:1.0;
+    // Legacy pixel-center conventions can bake a half-pixel translation
+    // into the original UI matrix. Recognize only zero or an exact common
+    // half-pixel shift in source coordinates, not a free translation.
+    // The caller retains the original matrix; this is classification only.
+    const bool origin=within_tolerance(m(0,3),tx,0.0001) &&
+                      within_tolerance(m(1,3),ty,0.0001);
+    const auto half_pixel=[&](double shift) {
+      return within_tolerance(m(0,3),tx+shift*m(0,0),0.0000005) &&
+             within_tolerance(m(1,3),ty+shift*m(1,1),0.0000005);
+    };
+    if(!origin && !half_pixel(-0.5) && !half_pixel(0.5))return false;
     for(size_t r=0;r<4;++r)for(size_t c=0;c<3;++c)
       if(r!=c && !within_tolerance(m(r,c),0.0,0.0000001))return false;
     return true;

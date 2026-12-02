@@ -39,6 +39,31 @@ int main(){
     transposed[row*4+col]=ortho[col*4+row];
   assert(IsOriginalPixelSpaceProjection(transposed,1280,720));
   assert(!IsOriginalPixelSpaceProjection(ortho,1280,800));
+  // D3D-era UI projection can contain the pixel-center translation.
+  for(const auto dims:std::array<std::array<uint32_t,2>,5>{{{1280,720},{2560,1600},{640,480},{1920,1080},{1024,1024}}}) {
+    const auto [width,height]=dims;
+    for(float xs:{-1.f,1.f})for(float ys:{-1.f,1.f}) {
+      const std::array<float,16> base{xs*2.f/width,0,0,-xs,0,ys*2.f/height,0,-ys,0,0,1,0,0,0,0,1};
+      for(float shift:{0.f,-.5f,.5f}) {
+        auto shifted=base;
+        shifted[3]+=shift*shifted[0];shifted[7]+=shift*shifted[5];
+        assert(IsOriginalPixelSpaceProjection(shifted,width,height));
+        auto row_matrix=shifted;
+        for(size_t row=0;row<4;++row)for(size_t col=0;col<4;++col)
+          row_matrix[row*4+col]=shifted[col*4+row];
+        assert(IsOriginalPixelSpaceProjection(row_matrix,width,height));
+      }
+      auto shifted=base;
+      shifted[3]-=.5f*shifted[0];shifted[7]+=.5f*shifted[5];
+      assert(!IsOriginalPixelSpaceProjection(shifted,width,height));
+      shifted=base;shifted[3]+=.25f*shifted[0];shifted[7]+=.25f*shifted[5];
+      assert(!IsOriginalPixelSpaceProjection(shifted,width,height));
+      shifted=base;shifted[3]+=shifted[0];shifted[7]+=shifted[5];
+      assert(!IsOriginalPixelSpaceProjection(shifted,width,height));
+      shifted=base;shifted[3]-=.5f*shifted[0];
+      assert(!IsOriginalPixelSpaceProjection(shifted,width,height));
+    }
+  }
   auto changed=ortho;changed[12]=0.1f;
   assert(!IsOriginalPixelSpaceProjection(changed,1280,720));
   changed=ortho;changed[3]=0.f;
