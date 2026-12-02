@@ -53,11 +53,16 @@ int main() {
   // original Clear then Resolve after selecting a different XDK handle.
   {
     FrameCapture capture;
-    auto shared_clear=Clear(2,1280,720);
-    auto shared_state=State(2,1280,720);
+    // Reconstruct packed dimensions from #245's independent viewport and
+    // pitch. Exercise the real decoder rather than injecting a correct extent.
+    const auto extent=DecodeUsaSurfaceExtent(0x13fc1678u);
+    assert(extent && extent->width==1280u && extent->height==720u);
+    auto shared_clear=Clear(2,extent->width,extent->height);
+    auto shared_state=State(2,extent->width,extent->height);
     shared_state.original_color_attachments.emplace();
     (*shared_state.original_color_attachments)[0]={2u,shared_state.original_color_extent};
     auto shared_fixed=Fixed(1280);
+    shared_fixed.original_register_values[0]=0x14000500u; // #245 RB_SURFACE_INFO
     shared_fixed.original_register_values[1]=1024u;
     shared_clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(shared_state);
     shared_clear.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(shared_fixed);

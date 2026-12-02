@@ -84,7 +84,15 @@ inline std::optional<OriginalShaderObjects> CaptureUsaShaderObjects(
 // Source AOT ClearF (USA guest 0x82888C40, host 0x141FEC5A0)
 // reads the currently bound color or depth object at device+12440/+12456.
 // At host 0x141FEC6DD..0x141FEC736 it reads BE object+36, extracts
-// bits 3..17 and 18..31 and increments both extents.
+// bits 3..17 (height) and 18..31 (width), both minus one.
+// Cloud #245: the 1280x720 viewport and 1280-pixel pitch independently
+// identify the reversed surface extent; the prior order falsely exceeded
+// the 2048-tile backing limit. Preserve portrait surfaces as encoded.
+inline constexpr std::optional<OriginalSurfaceExtent> DecodeUsaSurfaceExtent(uint32_t word) noexcept {
+  const OriginalSurfaceExtent result{(word>>18)+1u,((word>>3)&0x7fffu)+1u};
+  if(result.width>8192u || result.height>8192u)return {};
+  return result;
+}
 inline std::optional<OriginalSurfaceExtent> ReadUsaSurfaceExtent(
     uint32_t object,ReadGuestBytes read,void* state) noexcept {
   if(!object || (object&3u) || !read || uint64_t(object)+40u>(uint64_t{1}<<32))return {};
@@ -94,9 +102,7 @@ inline std::optional<OriginalSurfaceExtent> ReadUsaSurfaceExtent(
                   uint32_t(std::to_integer<uint8_t>(b[1]))<<16 |
                   uint32_t(std::to_integer<uint8_t>(b[2]))<<8 |
                   uint32_t(std::to_integer<uint8_t>(b[3]));
-  const OriginalSurfaceExtent result{((word>>3)&0x7fffu)+1u,(word>>18)+1u};
-  if(result.width>8192u || result.height>8192u)return {};
-  return result;
+  return DecodeUsaSurfaceExtent(word);
 }
 inline std::optional<OriginalVsMatrices> CaptureUsaVsMatrices(
     uint32_t guest_device,ReadGuestBytes reader,void* reader_state) noexcept {

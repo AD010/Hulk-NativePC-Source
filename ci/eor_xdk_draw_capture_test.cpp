@@ -30,7 +30,17 @@ void W(GuestMemory& m,uint32_t address,uint32_t v) {
 void CheckOriginalColorAttachmentCapture() {
   GuestMemory m;
   constexpr uint32_t device=0x100,first=0x4000,step=0x100;
-  constexpr uint32_t size=(1279u<<3)|(719u<<18);
+  constexpr uint32_t size=0x13fc1678u; // 1280x720, reconstructed from #245 dimensions
+  for(uint32_t flags=0;flags<8;++flags) {
+    const auto landscape=DecodeUsaSurfaceExtent(size|flags);
+    assert(landscape && landscape->width==1280u && landscape->height==720u);
+    const auto portrait=DecodeUsaSurfaceExtent((719u<<18)|(1279u<<3)|flags);
+    assert(portrait && portrait->width==720u && portrait->height==1280u);
+  }
+  const auto unit=DecodeUsaSurfaceExtent(0u);
+  assert(unit && unit->width==1u && unit->height==1u);
+  assert(!DecodeUsaSurfaceExtent(8192u<<18));
+  assert(!DecodeUsaSurfaceExtent(8192u<<3));
   for(uint32_t i=0;i<5;++i)W(m,first+i*step+36,size);
   W(m,device+12456,first+4*step);
   for(uint32_t count=1;count<=4;++count) {
@@ -41,6 +51,8 @@ void CheckOriginalColorAttachmentCapture() {
            VerifiedContiguousColorAttachmentCount(*live)==count &&
            live->original_rt0_guest_object==first &&
            live->original_depth_guest_object==first+4*step);
+    assert(live->original_color_extent && live->original_color_extent->width==1280u && live->original_color_extent->height==720u);
+    assert(live->original_depth_extent && live->original_depth_extent->width==1280u && live->original_depth_extent->height==720u);
     for(uint32_t slot=0;slot<4;++slot) {
       const auto& a=(*live->original_color_attachments)[slot];
       assert(a.guest_object==(slot<count?first+slot*step:0u));
