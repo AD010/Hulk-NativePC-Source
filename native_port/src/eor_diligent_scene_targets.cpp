@@ -439,6 +439,9 @@ bool DiligentSceneTargets::BeginScene() {
     // Passing just physical width/height must never be interpreted as a
     // top-left coordinate and lose the real screen-sized Vulkan viewport.
     const auto extent=ActiveHostExtent();
+    // A logical RT selection may precede the first real attachment.
+    // The draw binds its own viewport before it emits geometry.
+    if(!extent.width || !extent.height)return true;
     const Diligent::Viewport viewport{
         0.f,0.f,
         static_cast<float>(extent.width),
@@ -453,6 +456,7 @@ bool DiligentSceneTargets::BeginScene() {
 bool DiligentSceneTargets::DepthBound() const noexcept {
   if(!state_ || !state_->bound || !state_->depth_bound)return false;
   if(!state_->formats.original_graph.active())return true;
+  if(!state_->color)return !state_->active_color && state_->depth;
   return state_->formats.original_graph.HasCompatibleDepthImage(
       state_->active_color,state_->active_depth);
 }
@@ -473,8 +477,8 @@ uint32_t DiligentSceneTargets::ActiveOriginalColor() const noexcept {return stat
 native::Size DiligentSceneTargets::ActiveHostExtent() const noexcept {
   if(!state_)return {};
   const auto* texture=state_->color ? state_->color.RawPtr() :
-      (state_->depth_bound ? state_->depth.RawPtr() : nullptr);
-  if(!texture)return state_->formats.original_graph.active()?state_->physical:native::Size{};
+      (DepthBound() ? state_->depth.RawPtr() : nullptr);
+  if(!texture)return {};
   const auto& desc=texture->GetDesc();
   return {desc.Width,desc.Height};
 }
@@ -492,7 +496,9 @@ bool DiligentSceneTargets::BindOriginalAttachments() {
   try {
     if(!rtv) {
       if(!state_->formats.original_graph.HasUnusedColor(state_->active_color))return false;
-      state_->context->SetRenderTargets(0,nullptr,dsv,
+      // Only a null RT0 can own a depth-only ClearF. A nonzero
+      // logical-only RT0 retains the selection without binding an image.
+      state_->context->SetRenderTargets(0,nullptr,state_->active_color ? nullptr : dsv,
           RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
       return true;
     }

@@ -317,15 +317,17 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   graph.first_color=2;graph.final_color=3;graph.front_buffer=5;
   gpu::DiligentSceneTargets scene(device,context);
   const auto& depth_caps=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
-  const bool has_d24=(depth_caps.BindFlags&BIND_DEPTH_STENCIL) && (depth_caps.SampleCounts&1u);
-  if(!has_d24) {
+  const auto& float_depth_caps=device->GetTextureFormatInfoExt(TEX_FORMAT_D32_FLOAT_S8X24_UINT);
+  const bool has_depth=((depth_caps.BindFlags&BIND_DEPTH_STENCIL) && (depth_caps.SampleCounts&1u)) ||
+      ((float_depth_caps.BindFlags&BIND_DEPTH_STENCIL) && (float_depth_caps.SampleCounts&1u));
+  if(!has_depth) {
     if(scene.Prepare(frame,format) || scene.BeginScene())
-      throw std::runtime_error("Unsupported D24S8 was accepted as original depth");
+      throw std::runtime_error("Accepted depth without a supported physical depth/stencil format");
     // The FP16 MSAA and RGBA8 color-only sequence is valid on this device.
     format.depth=gpu::NativeDepthFormat::None;
     format.original_screen.guest_depth=0;
     graph.depths.clear();graph.extents.erase(6);graph.sample_counts.erase(6);
-    std::cout<<"Verified rejection of unavailable D24S8 before replay\n";
+    std::cout<<"Verified rejection of unavailable depth/stencil storage before replay\n";
   }
   eor::xdk::OriginalXdkClearF clear{};
   clear.flags=1;clear.has_color=true;clear.color={1,0,0,1};
@@ -349,7 +351,7 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   rect_clear.has_rect=true;
   rect_clear.rect={4,2,12,6};
   rect_clear.color={0,1,0,1};
-  if(!scene.SetOriginalDepthTarget(has_d24?6u:0u) ||
+  if(!scene.SetOriginalDepthTarget(has_depth?6u:0u) ||
      !scene.ClearVerifiedOriginalXdk(clear,{w/2,h/2}) ||
      scene.ClearVerifiedOriginalXdk(combined,{w/2,h/2}) ||
      !scene.ClearVerifiedOriginalXdk(rect_clear,{w/2,h/2}) ||
@@ -358,19 +360,31 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
      !scene.ResolveOriginalIntermediate(4,second_region,scratch_ready,&scratch_ready) ||
      !scratch_ready)
     throw std::runtime_error("Partial FP16 MSAA Resolve failed");
-  // An unused logical RT0 must detach actual attachments. Neither
-  // Clear nor Resolve may accidentally write the preceding real image.
+  // A nonzero logical-only RT0 has no image. Only an explicit null RT0
+  // can consume the separately authenticated depth surface for a ClearF.
+  eor::xdk::OriginalXdkClearF depth_clear{};
+  depth_clear.flags=0x30u;depth_clear.depth=.75f;depth_clear.stencil=7;
   for(const uint32_t logical:{42u,0u}) {
-  if(!scene.SetOriginalColorTarget(logical) || scene.ActiveOriginalColor()!=logical ||
-     scene.ActiveHostExtent().width || scene.DepthBound() ||
-     scene.ClearVerifiedOriginalXdk(clear,{w/2,h/2}) ||
-     scene.ResolveOriginalIntermediate(4) || scene.ResolveScene() ||
-     scene.SetDepthBound(true) ||
-     !scene.SetOriginalDepthTarget(0) ||
-     !scene.SetOriginalDepthTarget(has_d24?6u:0u) ||
-     !scene.SetOriginalColorTarget(3) || scene.ActiveOriginalColor()!=3 ||
-     scene.ActiveHostExtent().width!=w || scene.DepthBound()!=has_d24)
-    throw std::runtime_error("Logical RT0 transition corrupted actual target ownership");
+    const bool dsv_only=logical==0u && has_depth;
+    if(!scene.SetOriginalColorTarget(logical) || scene.ActiveOriginalColor()!=logical ||
+       scene.ActiveHostExtent().width!=(dsv_only?w:0u) || scene.DepthBound()!=dsv_only ||
+       scene.ClearVerifiedOriginalXdk(clear,size) ||
+       scene.ClearVerifiedOriginalXdk(depth_clear,size)!=dsv_only ||
+       scene.ResolveOriginalIntermediate(4) || scene.ResolveScene() ||
+       scene.SetDepthBound(true))
+      throw std::runtime_error("Detached RT0 used an unowned attachment");
+    if(dsv_only) {
+      auto rect_depth=depth_clear;
+      rect_depth.has_rect=true;rect_depth.rect={2,2,8,6};
+      if(!scene.ClearVerifiedOriginalXdk(rect_depth,size))
+        throw std::runtime_error("Rectangular depth-only ClearF failed");
+    }
+    if(!scene.SetOriginalDepthTarget(0) || scene.ActiveHostExtent().width || scene.DepthBound() ||
+       scene.ClearVerifiedOriginalXdk(depth_clear,size) ||
+       !scene.SetOriginalDepthTarget(has_depth?6u:0u) ||
+       !scene.SetOriginalColorTarget(3) || scene.ActiveOriginalColor()!=3 ||
+       scene.ActiveHostExtent().width!=w || scene.DepthBound()!=has_depth)
+      throw std::runtime_error("Reattaching RT0 lost its original depth selection");
   }
   clear.color={0,0,1,1};
   if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ClearVerifiedOriginalXdk(rect_clear,size))
@@ -1305,10 +1319,10 @@ static void VerifyFullOriginalShaderBank(IRenderDevice* device,const char* bank_
     }
     clip_programs+=aot::ScalarPreservesClipXYW(vertex->spirv)?1:0;
   });
-  if(pipelines!=2597 || cube_variants<248 || clip_programs!=37)
-    throw std::runtime_error("Original shader bank regression coverage mismatch");
   std::cout<<"Original Vulkan pairs: "<<pipelines<<"; cube gamma variants: "<<cube_variants
            <<"; proven clip-space programs: "<<clip_programs<<"\n";
+  if(pipelines!=2597 || cube_variants!=248 || clip_programs!=38)
+    throw std::runtime_error("Original shader bank regression coverage mismatch");
 }
 
 int main(int argc,char** argv) {
