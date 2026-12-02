@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_diligent_scene_targets.h"
 #include "../native_port/src/eor_qa_rejected_frame.h"
+#include "../native_port/src/eor_original_pipeline_state_key.h"
 #include <sstream>
 #undef NDEBUG
 #include <cassert>
@@ -49,6 +50,35 @@ Frame Source() {
 }
 }
 int main() {
+  {
+    auto state=Fixed(1280);
+    constexpr size_t blend=16u+21u+5u+1u;
+    state.original_register_values[blend]=1u|(1u<<16u);
+    const auto key=OriginalFixedPipelineStateKey(state,1);
+    assert(key);
+    auto moved=state;
+    moved.original_register_values[0]=1920u|0x14000000u;
+    moved.original_register_values[1]=1024u;
+    moved.original_register_values[2]=512u;
+    assert(OriginalFixedPipelineStateKey(moved,1)==key);
+    moved.original_register_values[0]|=1u<<16u;
+    assert(OriginalFixedPipelineStateKey(moved,1)!=key);
+    moved=state;moved.original_register_values[1]|=7u<<16u;
+    assert(OriginalFixedPipelineStateKey(moved,1)!=key);
+    moved=state;moved.original_register_values[16u+4u]=7u;
+    assert(OriginalFixedPipelineStateKey(moved,1)!=key);
+    moved.original_register_values[blend]|=0xffff0000u;
+    auto rgb=state;rgb.original_register_values[16u+4u]=7u;
+    assert(OriginalFixedPipelineStateKey(moved,1)==OriginalFixedPipelineStateKey(rgb,1));
+    moved=state;moved.original_register_values[blend]=6u|(1u<<16u);
+    assert(OriginalFixedPipelineStateKey(moved,1)!=key);
+    moved=state;moved.original_register_values[16u+5u]=0x3f800000u;
+    assert(OriginalFixedPipelineStateKey(moved,1)==key);
+    moved=state;moved.original_register_values[16u+4u]=0x10000u;
+    assert(!OriginalFixedPipelineStateKey(moved,1));
+    assert(!OriginalFixedPipelineStateKey(state,0));
+    assert(!OriginalFixedPipelineStateKey(state,5));
+  }
   {
     auto state=Fixed(1280);
     constexpr size_t blend=16u+21u+5u+1u;
