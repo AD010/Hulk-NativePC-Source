@@ -10,6 +10,7 @@
 #include "SceneProjection.h"
 #include "CityLodPolicy.h"
 #include "SamplerCapsCache.h"
+#include "PresentTelemetry.h"
 #include "StateBlockRecording.h"
 #include "VtableOwnership.h"
 #include "GameImageIdentity.h"
@@ -79,6 +80,7 @@ struct DeviceSamplerState {
   DWORD afOriginalMaximum[16]{};
   // Presentation HWND belongs to the device, never to the last CreateDevice.
   HWND presentationWindow = nullptr;
+  uint64_t presentationEpoch = 0;
   bool filteringHooksReady = false;
   bool fixedHardwareProcessing = false;
   hulkpc::SamplerCapsCache<D3DCAPS9> samplerCaps;
@@ -88,6 +90,12 @@ struct DeviceSamplerState {
   hulkpc::StateBlockRecording stateBlock;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
+// Access only under mipMutex. Distinguish recreation/reset even at reused addresses.
+uint64_t nextPresentationEpoch=0;
+bool IsTrackedDevice(IDirect3DDevice9* dev) {
+  std::lock_guard lock(mipMutex);
+  return samplerStates.find(dev)!=samplerStates.end();
+}
 struct ShaderInfo {
   UINT view = 0, world = 0;
   WORD matrixClass = 0;
@@ -676,6 +684,7 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     {std::lock_guard lock(mipMutex);
      auto& state=samplerStates[*result];
      state=DeviceSamplerState{};
+     state.presentationEpoch=++nextPresentationEpoch;
      state.presentationWindow=pp->hDeviceWindow ? pp->hDeviceWindow : window;}
     // Do not erase shader reflections belonging to other live D3D9 devices.
     // CreateVertexShader replaces a reflection entry when an address is reused,
@@ -765,6 +774,9 @@ ULONG STDMETHODCALLTYPE OnReleaseDevice(IDirect3DDevice9* dev) {
 }
 HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* pp) {
   if(!realReset)return D3DERR_INVALIDCALL;
+  // D3D9 implementations can share vtables across device instances. Do not
+  // impose the game mode on devices that were never registered by CreateDevice.
+  if(!IsTrackedDevice(dev))return realReset(dev,pp);
   // Apply the same opt-in fullscreen dimensions on Reset as CreateDevice.
   // A lost device may be reset repeatedly (including when DXVK is in use).
   // If the requested mode fails, retry the game's untouched parameters.
@@ -820,7 +832,9 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
     D3DCAPS9 caps{};
     const bool capsKnown=fixedHardware && SUCCEEDED(dev->GetDeviceCaps(&caps));
     {std::lock_guard lock(mipMutex);
-     auto& state=samplerStates[dev];
+     const auto it=samplerStates.find(dev);
+     if(it==samplerStates.end())return hr;
+     auto& state=it->second;
      const bool filteringHooksReady=state.filteringHooksReady;
      const bool hudHooksReady=state.hudHooksReady;
      const bool fontHooksReady=state.fontHooksReady;
@@ -832,7 +846,8 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
      state.sceneHooksReady=sceneHooksReady;
      state.fixedHardwareProcessing=fixedHardware;
      state.samplerCaps.Update(fixedHardware,capsKnown,caps);
-     state.presentationWindow=effectiveWindow;}
+     state.presentationWindow=effectiveWindow;
+     state.presentationEpoch=++nextPresentationEpoch;}
   }
   if(pp)Log("[D3D9] Reset %ux%u windowed=%u hr=0x%08lX\r\n",
             pp->BackBufferWidth,pp->BackBufferHeight,
@@ -841,76 +856,70 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
 }
 HRESULT STDMETHODCALLTYPE OnPresent(IDirect3DDevice9* dev,const RECT* a,
                                     const RECT* b,HWND c,const RGNDATA* d) {
-  // Present may be called from more than one thread. Keep the diagnostic
-  // frame clock local to the calling thread, and restart it on device changes.
-  // This avoids races in the old shared counters without changing game timing.
-  thread_local LARGE_INTEGER frequency{},then{};
-  thread_local unsigned frames=0;
-  thread_local IDirect3DDevice9* countedDevice=nullptr;
+  if(!realPresent)return D3DERR_INVALIDCALL;
+  // Preserve the exact driver result. Failed/lost-device retries are not frames.
+  const HRESULT hr=realPresent(dev,a,b,c,d);
+  thread_local hulkpc::PresentTelemetry clock;
+  thread_local LARGE_INTEGER frequency{};
+  uint64_t epoch=0;
+  HWND regularWindow=nullptr;
+  {
+    std::lock_guard lock(mipMutex);
+    const auto it=samplerStates.find(dev);
+    if(it==samplerStates.end())return hr;
+    epoch=it->second.presentationEpoch;
+    regularWindow=it->second.presentationWindow;
+  }
+  if(FAILED(hr)) {
+    clock.Record(epoch,false,0,0);
+    return hr;
+  }
   LARGE_INTEGER now{};
-  if(!QueryPerformanceCounter(&now))return realPresent(dev,a,b,c,d);
-  if(countedDevice!=dev || !frequency.QuadPart) {
-    countedDevice=dev;
-    frames=0;
-    then=now;
-    if(!QueryPerformanceFrequency(&frequency) || frequency.QuadPart<=0) {
-      frequency.QuadPart=0;
-      return realPresent(dev,a,b,c,d);
+  if((!frequency.QuadPart && !QueryPerformanceFrequency(&frequency)) ||
+     !QueryPerformanceCounter(&now)) {
+    frequency.QuadPart=0;
+    clock.Record(epoch,false,0,0);
+    return hr;
+  }
+  const auto sample=clock.Record(epoch,true,now.QuadPart,frequency.QuadPart);
+  if(!sample.report)return hr;
+  D3DVIEWPORT9 vp{};
+  if(FAILED(dev->GetViewport(&vp)))vp={};
+  UINT backWidth=0,backHeight=0,clientWidth=0,clientHeight=0;
+  IDirect3DSurface9* back=nullptr;
+  if(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) && back) {
+    D3DSURFACE_DESC desc{};
+    if(SUCCEEDED(back->GetDesc(&desc))) {
+      backWidth=desc.Width;
+      backHeight=desc.Height;
     }
   }
-  if(++frames>=300) {
-    const double seconds=double(now.QuadPart-then.QuadPart)/frequency.QuadPart;
-    D3DVIEWPORT9 vp{};
-    if(seconds>0.01 && SUCCEEDED(dev->GetViewport(&vp))) {
-      // Report actual dimensions rather than assuming the requested fullscreen
-      // mode was accepted. Read-only D3D9 queries also work through DXVK.
-      UINT backWidth=0,backHeight=0,clientWidth=0,clientHeight=0;
-      IDirect3DSurface9* back=nullptr;
-      if(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) && back) {
-        D3DSURFACE_DESC desc{};
-        if(SUCCEEDED(back->GetDesc(&desc))) {
-          backWidth=desc.Width;
-          backHeight=desc.Height;
-        }
-        back->Release();
-      }
-      // Prefer the actual presentation HWND; the focus window can be a
-      // separate hidden/owner window and report misleading 4:3 dimensions.
-      // Present's hDestWindowOverride is the actual output window for this
-      // call, even when it differs from both CreateDevice's hDeviceWindow and
-      // the focus HWND (common in window wrappers and DXVK setups).
-      // An invalid override must not replace the last known good window.
-      HWND regularWindow=nullptr;
-      {
-        std::lock_guard lock(mipMutex);
-        const auto it=samplerStates.find(dev);
-        if(it!=samplerStates.end())regularWindow=it->second.presentationWindow;
-      }
-      HWND clientWindow=(c && IsWindow(c)) ? c : regularWindow;
-      if(!clientWindow || !IsWindow(clientWindow)) {
-        D3DDEVICE_CREATION_PARAMETERS creation{};
-        clientWindow=nullptr;
-        if(SUCCEEDED(dev->GetCreationParameters(&creation)) &&
-           creation.hFocusWindow && IsWindow(creation.hFocusWindow))
-          clientWindow=creation.hFocusWindow;
-      }
-      if(clientWindow) {
-        RECT client{};
-        if(GetClientRect(clientWindow,&client)) {
-          clientWidth=UINT(client.right-client.left);
-          clientHeight=UINT(client.bottom-client.top);
-        }
-      }
-      Log("[D3D9] fps=%.1f viewport=%ux%u backbuffer=%ux%u client=%ux%u VS=%u PS=%u ViewProjVS=%u\r\n",
-          frames/seconds,vp.Width,vp.Height,backWidth,backHeight,
-          clientWidth,clientHeight,vsCount.load(),psCount.load(),
-          viewProjCount.load());
-    }
-    then=now;frames=0;
+  if(back)back->Release();
+  // A Present override is temporary; never store it as the device HWND.
+  HWND clientWindow=(c && IsWindow(c)) ? c : regularWindow;
+  if(!clientWindow || !IsWindow(clientWindow)) {
+    D3DDEVICE_CREATION_PARAMETERS creation{};
+    clientWindow=nullptr;
+    if(SUCCEEDED(dev->GetCreationParameters(&creation)) &&
+       creation.hFocusWindow && IsWindow(creation.hFocusWindow))
+      clientWindow=creation.hFocusWindow;
   }
-  // Do not persist a one-frame destination override: D3D9 permits the
-  // caller to switch back to the device's regular presentation window.
-  return realPresent(dev,a,b,c,d);
+  if(clientWindow) {
+    RECT client{};
+    if(GetClientRect(clientWindow,&client) &&
+       client.right>=client.left && client.bottom>=client.top) {
+      clientWidth=UINT(client.right-client.left);
+      clientHeight=UINT(client.bottom-client.top);
+    }
+  }
+  // Report dimensions on the first successful frame and after Reset, not
+  // only after a 300-frame wait. No fictitious initial FPS value.
+  char fps[32]="n/a";
+  if(sample.fps>0.0)sprintf_s(fps,sizeof(fps),"%.1f",sample.fps);
+  Log("[D3D9] fps=%s viewport=%ux%u backbuffer=%ux%u client=%ux%u VS=%u PS=%u ViewProjVS=%u\r\n",
+      fps,vp.Width,vp.Height,backWidth,backHeight,
+      clientWidth,clientHeight,vsCount.load(),psCount.load(),viewProjCount.load());
+  return hr;
 }
 ULONG STDMETHODCALLTYPE OnReleaseVS(IDirect3DVertexShader9* shader) {
   if(!realReleaseVS)return 1;
@@ -927,7 +936,7 @@ HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9* dev,const DWORD* data,
                                      IDirect3DVertexShader9** output) {
   if(!realCreateVS)return D3DERR_INVALIDCALL;
   const HRESULT hr=realCreateVS(dev,data,output);
-  if(SUCCEEDED(hr) && output && *output) {
+  if(SUCCEEDED(hr) && output && *output && IsTrackedDevice(dev)) {
     ShaderInfo reflection{};
     try {reflection=ReadCtab(*output);}catch(...){}
     // Identity recovered from the original PC SHADEREF.ARC. Renderer and
@@ -974,7 +983,7 @@ HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9* dev,const DWORD* data,
                                      IDirect3DPixelShader9** output) {
   if(!realCreatePS)return D3DERR_INVALIDCALL;
   const HRESULT hr=realCreatePS(dev,data,output);
-  if(SUCCEEDED(hr)) {
+  if(SUCCEEDED(hr) && IsTrackedDevice(dev)) {
     ++psCount;
     try {
       if(hulkpc::shadercache::Replace(ini,dev,output,realCreatePS))
