@@ -999,10 +999,16 @@ void ResumeSamplerEnhancements(IDirect3DDevice9* dev) {
     snapshot=it->second;
   }
   for(DWORD stage=0;stage<16;++stage) {
-    if(forceTrilinearMip && snapshot.mipPointRequested[stage])
-      OnSampler(dev,stage,D3DSAMP_MIPFILTER,D3DTEXF_POINT);
-    if(anisotropy && snapshot.minLinearRequested[stage])
-      OnSampler(dev,stage,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+    if(forceTrilinearMip && snapshot.mipPointRequested[stage] &&
+       FAILED(OnSampler(dev,stage,D3DSAMP_MIPFILTER,D3DTEXF_POINT))) {
+      RestoreSamplerRequestsForBlock(dev);
+      return;
+    }
+    if(anisotropy && snapshot.minLinearRequested[stage] &&
+       FAILED(OnSampler(dev,stage,D3DSAMP_MINFILTER,D3DTEXF_LINEAR))) {
+      RestoreSamplerRequestsForBlock(dev);
+      return;
+    }
   }
 }
 void InstallStateBlockHooks(IDirect3DDevice9* dev,IDirect3DStateBlock9* block) {
