@@ -1,6 +1,7 @@
 #include "eor_spirv_bank.h"
 #include "eor_spirv_static_registers.h"
 #include "eor_spirv_clip_position.h"
+#include "eor_spirv_full_color_write.h"
 #include <cstring>
 #include <fstream>
 #include <bit>
@@ -143,6 +144,13 @@ bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words) {
   return mask && !(*mask&0xfff0u);
 }
 
+bool SupportsOriginalUnitWClipProgram(const Blob& vertex) {
+  if(vertex.stage!=Stage::Vertex)return false;
+  if(vertex.scalar_unit_w_clip_program)return *vertex.scalar_unit_w_clip_program;
+  return ScalarPreservesClipXYW(vertex.spirv,false,true) &&
+         ScalarGuaranteedFullOutput(vertex.spirv,true);
+}
+
 void ShaderBank::Load(const std::filesystem::path& path) {
   std::ifstream f(path, std::ios::binary | std::ios::ate);
   if (!f) throw std::invalid_argument("Private AOT shader bank missing");
@@ -190,6 +198,7 @@ void ShaderBank::Load(const std::filesystem::path& path) {
     if(blob.stage==Stage::Vertex) {
       blob.scalar_register_reads=AnalyzeScalarRegisterReads(blob.spirv);
       blob.scalar_preserves_clip_xyw=ScalarPreservesClipXYW(blob.spirv);
+      blob.scalar_unit_w_clip_program=SupportsOriginalUnitWClipProgram(blob);
     } else {
       blob.fragment_output_mask=OriginalFragmentOutputMask(blob.spirv);
       blob.scalar_rt0_only=blob.fragment_output_mask && !(*blob.fragment_output_mask&0xfff0u);

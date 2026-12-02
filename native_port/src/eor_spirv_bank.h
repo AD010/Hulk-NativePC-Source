@@ -56,7 +56,10 @@ struct Blob {
   // fragment depth/sample-mask builtins), independent of RB_COLOR_MASK.
   std::optional<bool> scalar_rt0_only{};
   std::optional<uint32_t> fragment_output_mask{};
+  // Immutable shader-only proof; actual referenced vertex W is checked per Draw.
+  std::optional<bool> scalar_unit_w_clip_program{};
 };
+bool SupportsOriginalUnitWClipProgram(const Blob& vertex);
 // Four bits per original color location; nullopt is an unsupported interface.
 std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> words);
 bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words);

@@ -283,10 +283,14 @@ int main() {
   assert(*vertex->scalar_register_reads==AnalyzeScalarRegisterReads(vertex->spirv));
   assert(vertex->scalar_preserves_clip_xyw.has_value());
   assert(*vertex->scalar_preserves_clip_xyw==ScalarPreservesClipXYW(vertex->spirv));
+  assert(vertex->scalar_unit_w_clip_program.has_value());
+  assert(*vertex->scalar_unit_w_clip_program==SupportsOriginalUnitWClipProgram(Blob{Stage::Vertex,vertex->spirv}));
   assert(!bank.Find(one,Stage::Pixel));
   Digest two{};two.fill(2);
   assert(bank.Find(two,Stage::Pixel) && bank.Find(two,Stage::Pixel)->spirv.size()==15);
   assert(!bank.Find(two,Stage::Pixel)->scalar_register_reads.has_value());
+  assert(!bank.Find(two,Stage::Pixel)->scalar_unit_w_clip_program.has_value());
+  assert(!SupportsOriginalUnitWClipProgram(*bank.Find(two,Stage::Pixel)));
   const auto images=bank.Images(one,Stage::Vertex);
   assert(images && images->empty());
   assert(bank.Images(one,Stage::Vertex)==images);

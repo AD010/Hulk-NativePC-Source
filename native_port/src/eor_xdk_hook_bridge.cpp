@@ -4208,8 +4208,7 @@ bool CanDecodeOriginalRuntimeFont(const RawDraw& draw,const aot::Blob& vertex) {
   } catch(const std::exception&) {return false;}
 }
 bool HasVerifiedUnitWClip(const RawDraw& draw,const aot::Blob& vertex) {
-  if(!aot::ScalarPreservesClipXYW(vertex.spirv,false,true) ||
-     !aot::ScalarGuaranteedFullOutput(vertex.spirv,true))return false;
+  if(!aot::SupportsOriginalUnitWClipProgram(vertex))return false;
   try {
     const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(
         draw,gpu::live::InspectScalarInterface(vertex));
@@ -4917,13 +4916,18 @@ struct AutomaticEorOwner {
           }
           const auto* vertex=pack.shaders->Find(digest,aot::Stage::Vertex);
           const auto* reflected=pack.reflection->Find(digest,aot::Stage::Vertex);
-          const auto projection=vertex && reflected && call.observed_shader_constants ?
+          // Match the target admission gate: when actual clip XYW is
+          // preserved, a reflected matrix used for other shader outputs
+          // must not turn a screen draw into a perspective draw.
+          const bool clip_preserved=vertex &&
+              ((vertex->scalar_preserves_clip_xyw ? *vertex->scalar_preserves_clip_xyw :
+                aot::ScalarPreservesClipXYW(vertex->spirv)) ||
+               HasVerifiedUnitWClip(call,*vertex));
+          const auto projection=!clip_preserved && vertex && reflected && call.observed_shader_constants ?
               aot::IdentifyLiveScalarProjection(*vertex,*reflected,*call.observed_shader_constants,source_aspect) :
               std::nullopt;
           if(!projection) {
-            if(!vertex || (!(vertex->scalar_preserves_clip_xyw ? *vertex->scalar_preserves_clip_xyw :
-                aot::ScalarPreservesClipXYW(vertex->spirv)) &&
-                !HasVerifiedUnitWClip(call,*vertex))) {
+            if(!clip_preserved) {
               if(contract.output.widescreen_camera)
                 throw std::invalid_argument("Live perspective or clip-space camera matrix not proven");
               return; // exact original aspect needs no projection change
