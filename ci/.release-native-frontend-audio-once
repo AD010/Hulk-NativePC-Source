@@ -1,1 +1,1 @@
-One-time native Windows Release: fix MSVC C4456 in texture regression; original float2/float3 clip-space and fullscreen target proof; native audio route retained.
+One-time owner requested native Windows Release: phase-aware original 3D menu, before/after gameplay movement, pause and resume visual QA in all four viewports. Preserve active run 262.
