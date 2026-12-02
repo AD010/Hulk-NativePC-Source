@@ -4124,6 +4124,20 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
 // copying input W. That is exactly the same projection only when every
 // referenced original POSITION has W=1. Check actual decoded Draw data;
 // a constant-W shader alone is not sufficient evidence for a HUD pass.
+bool CanDecodeOriginalRuntimeFont(const RawDraw& draw,const aot::Blob& vertex) {
+  try {
+    // The exact original Font_Main effect pair is established by the
+    // caller. General transient layouts need not match the old 24-byte
+    // special-case font declaration, but must decode every live input.
+    const auto interface=gpu::live::InspectScalarInterface(vertex);
+    const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(draw,interface);
+    return !geometry.point_list && geometry.vertex_count!=0 &&
+        !geometry.indices.empty() && !geometry.layout.empty() &&
+        geometry.layout.front().InputIndex==0u &&
+        !geometry.attributes.empty() &&
+        geometry.attributes.front().size()==geometry.vertex_count;
+  } catch(const std::exception&) {return false;}
+}
 bool HasVerifiedUnitWClip(const RawDraw& draw,const aot::Blob& vertex) {
   if(!aot::ScalarPreservesClipXYW(vertex.spirv,false,true) ||
      !aot::ScalarGuaranteedFullOutput(vertex.spirv,true))return false;
@@ -4211,7 +4225,11 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
       if(font_program) {
         const auto font=draw.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(draw) :
                                                       ui::ResolveUsaBufferedFontLayout(draw);
-        if(!font && !HasRuntimeFontGeometry(draw))return reject("projection: original Font_Main geometry missing");
+        if(!font && !HasRuntimeFontGeometry(draw)) {
+          const auto* vertex=pack.shaders->Find(*vs,aot::Stage::Vertex);
+          if(!vertex || !CanDecodeOriginalRuntimeFont(draw,*vertex))
+            return reject("projection: original Font_Main geometry missing");
+        }
       } else if(!state.original_color_extent ||
                 (state.original_color_extent->width==source.width && state.original_color_extent->height==source.height)) {
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
@@ -4729,8 +4747,10 @@ struct AutomaticEorOwner {
       if(font_parent && !call.inline_vertices)
         layout=call.kind==Kind::EndVertices ? ui::ResolveUsaInlineFontLayout(call) :
                                              ui::ResolveUsaBufferedFontLayout(call);
-      if(font_parent && !layout && !HasRuntimeFontGeometry(call))
-        throw std::invalid_argument("Live original font geometry unavailable");
+      // If the specialized Font_Main layout is absent, the ordinary
+      // original runtime producer must decode and validate all real
+      // vertex inputs, effect identity and atlas ownership below.
+      // Do not reject a valid alternate font declaration here.
       if(layout) {
         if(!layout->color || !call.observed_vs_matrices ||
            !call.observed_live_vertex_shader_header || !call.observed_live_pixel_shader_header ||
@@ -4817,7 +4837,7 @@ struct AutomaticEorOwner {
           // Exact Font_Main pair and authentic inline OR buffered geometry
           // establish screen-space layout even if the specialized material
           // route was unavailable. Keep the ordinary material proof.
-          if(HasRuntimeFontGeometry(call) &&
+          if((HasRuntimeFontGeometry(call) || pipeline.original_runtime_draw_verified) &&
              ui::MatchesOriginalUsaFontMainProgram(pipeline.original_effect_hash,
                  pipeline.original_pass_index,digest,pipeline.original_pixel_shader_sha256)) {
             pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::OriginalAspectHud;
