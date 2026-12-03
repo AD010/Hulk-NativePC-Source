@@ -45,7 +45,9 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
      // A new atlas source needs the allocation path's physical-format
      // compatibility validation before it is admitted to cached storage.
      a.additional_depth_resolve_sources!=b.additional_depth_resolve_sources ||
-     a.identical_color_backing!=b.identical_color_backing)return false;
+     a.identical_color_backing!=b.identical_color_backing ||
+     a.color_sample_relayouts!=b.color_sample_relayouts ||
+     a.depth_sample_relayouts!=b.depth_sample_relayouts)return false;
   // Keep physical image ownership independent of which compatible image
   // the guest selects for final presentation (surface-store principle).
   // Prepare explicitly rebinds resolved for single-sample rotation;
