@@ -52,19 +52,20 @@ WORLD_ORIGINAL = {
     'QUICKDAT.ARC':'03a6f92ae18dbe27e84f5eccac4304489c42754fd5f44271e1306372a73c65aa',
     'ANIMATIO.ARC':'ff2b0c3423e99602d9301f07657d25ea7064ae6f65d713afd2cd9d347ee06bd4',
     'SKELETON.ARC':'4b2c6d1c4989744cce4eff39f63343f982a38718e71b7d2dec9b4e4136e24a02',
+    'TONEMAPC.ARC':'be233080f34cbd305758f6f0dbace07436b695ba952a1dc9534668f14029e511',
 }
 
 
 def world_generation(candidate, pc_data, base):
     # Import lazily so existing assembly and merge_indexes callers remain
     # independent of the optional experimental world generation.
-    from merge_pc_world_candidates import QUICK, SKY, MERGED, SKELETON, MERGED_SKELETON, read
+    from merge_pc_world_candidates import QUICK, SKY, MERGED, SKELETON, MERGED_SKELETON, TONEMAP, MERGED_SKELETON_TONEMAP, read
     data=Path(candidate)/'Data'
     raw=(data/'index.ind').read_bytes()
     digest=world.hash256(raw)
-    variants=[(v,False) for v,h in MERGED.items() if h==digest]+[(v,True) for v,h in MERGED_SKELETON.items() if h==digest]
+    variants=[(v,False,False) for v,h in MERGED.items() if h==digest]+[(v,True,False) for v,h in MERGED_SKELETON.items() if h==digest]+[(v,True,True) for v,h in MERGED_SKELETON_TONEMAP.items() if h==digest]
     require(len(variants)==1,'unknown world generation')
-    variant,has_skeleton=variants[0]
+    variant,has_skeleton,has_tonemap=variants[0]
     require(read(data/'index.ind',digest,world.INDEX_LIMIT)==raw,'world index changed')
     pins={'QUICKDAT.ARC':QUICK[variant]['QUICKDAT.ARC'],'ANIMATIO.ARC':SKY['ANIMATIO.ARC']}
     groups=world.parse_index(raw)
@@ -72,6 +73,9 @@ def world_generation(candidate, pc_data, base):
     if has_skeleton:
         selected['Skeletons']='SKELETON.ARC'
         pins['SKELETON.ARC']=SKELETON['SKELETON.ARC']
+    if has_tonemap:
+        selected['ToneMapCurves']='TONEMAPC.ARC'
+        pins['TONEMAPC.ARC']=TONEMAP['TONEMAPC.ARC']
     merge_indexes(base,[(groups,set(selected))])
     for group,name in selected.items():
         original=read(pc_data/name,WORLD_ORIGINAL[name],world.ARC_LIMIT)
@@ -163,6 +167,7 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
                 require(installer.digest(pc_data/name)==WORLD_ORIGINAL[name],'original world archive changed during assembly')
         result = {'format':'HulkPC-direct-data-candidate-v1', 'files':inventory,
                   'experimental_world_variant':world_variant,'xbox_skeleton_verified':has_skeleton,
+                  'xbox_tonemap_verified':'ToneMapCurves' in extra,
                   'original_index_sha256':world.SHA256_PC_INDEX,
                   'runtime_only_files_excluded':[p for p in file_hash if p.startswith(('HulkBridge/textures/', 'HulkBridge/shaders/'))],
                   'original_files_modified':False, 'complete_engine_dependency_graph_verified':False,
