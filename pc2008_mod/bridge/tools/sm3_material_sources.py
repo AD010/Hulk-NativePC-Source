@@ -58,7 +58,7 @@ def build(bank,index,arc):
     cat=catalog(bank,index,arc);src=audit(bank)
     records={r['hash']:r for r in json.loads(bank.read('manifest.json'))['records']}
     pcrows=dict(parse_index(index))['ShaderEffects']
-    result={};totals={}
+    result={};totals={};global_group=None;global_effects=0
     for platform in ('pc','xbox'):
         counts=Counter();passes=[]
         for key,e in cat[platform].items():
@@ -66,6 +66,10 @@ def build(bank,index,arc):
                 off,size,_=pcrows[key];raw=arc[off:off+size]
             else:raw=bank.read(records[key]['private_file'])
             tail=decode_tail(raw[e['tail_offset']:],bytes.fromhex(e['header_raw']),'<' if platform=='pc' else '>')
+            group=tail['parameter_groups'][0]
+            if global_group is None:global_group=group
+            need(group==global_group and group[0][1:3]==(42,1328),'global parameter block layout drift')
+            global_effects+=1
             need(len(tail['groups7'])==len(tail['groups8'])==3*len(e['techniques']),'per-pass group count')
             for t in e['techniques']:
                 stages={}
@@ -80,7 +84,9 @@ def build(bank,index,arc):
         counts['passes']=len(passes);result[platform]=passes;totals[platform]=dict(counts)
     need(totals=={'pc':{'ordinary':419,'special':98,'boolean':0,'passes':98},
                   'xbox':{'ordinary':26700,'special':432,'boolean':6,'passes':2597}},'original binding coverage drift')
+    need(global_effects==269,'global parameter block coverage')
     return {'format':'HulkPC-original-material-sources-v1','platforms':result,'totals':totals,
+            'shared_global_block':{'effects':global_effects,'parameter_count':42,'bytes':1328,'slots':83},
             'live_parameter_addresses_verified':False,'runtime_verified':False}
 
 
