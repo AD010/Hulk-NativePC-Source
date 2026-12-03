@@ -291,6 +291,19 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
                         'physics append-only policy failed')
             (data/name).write_bytes(payload)
             inventory.append({'path':'Data/'+name, 'sha256':expected, 'records':len(final_rows[group])})
+        dataset_refresh=None
+        if world_variant == 'seven-special-textures':
+            from refresh_merged_datasets import synchronize
+            source_pins={r['path']:r['sha256'] for r in report['source_files']}
+            final_pins={r['path'].rsplit('/',1)[-1]:r['sha256'] for r in inventory}
+            final,dataset_refresh=synchronize(data,pc_data,groups,final,selected,
+                                              source_pins,final_pins)
+            packed=world.pack_index(final)
+            require(world.parse_index(packed)==final and len(packed)<=world.INDEX_LIMIT,
+                    'refreshed dataset index roundtrip')
+            for row in inventory:
+                if row['path']=='Data/DATASETS.ARC':
+                    row['sha256']=dataset_refresh['sha256']
         (data/'index.ind').write_bytes(packed)
         inventory.append({'path':'Data/index.ind', 'sha256':world.hash256(packed)})
         identity.verify(pc_index, pc_data, required, report['source_files'])
@@ -305,6 +318,7 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
                   'native_bc_texture_candidate':'Textures' in extra,
                   'native_surface_candidate':'SurfaceDatas' in extra,
                   'native_dataset_candidate':'Datasets' in extra,
+                  'merged_dataset_refresh':dataset_refresh,
                   'graphics_texture_preview_covered':texture_preview_covered,
                   'original_loader_large_arc_verified':False,
                   'original_index_sha256':world.SHA256_PC_INDEX,
