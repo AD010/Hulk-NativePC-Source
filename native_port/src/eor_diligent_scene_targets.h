@@ -85,7 +85,12 @@ struct OriginalNativeTargetGraph {
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
   // Depth copies are independent single-sample snapshots, not color images.
-  std::map<uint32_t,uint32_t> depth_resolves; // destination -> exact source epoch
+  std::map<uint32_t,uint32_t> depth_resolves; // destination -> first verified source epoch
+  std::set<std::pair<uint32_t,uint32_t>> additional_depth_resolve_sources;
+  bool HasDepthResolveSource(uint32_t dest,uint32_t src) const noexcept {
+    const auto it=depth_resolves.find(dest);
+    return it!=depth_resolves.end() && (it->second==src || additional_depth_resolve_sources.contains({dest,src}));
+  }
   bool HasDepthResolve(uint32_t id) const noexcept {return depth_resolves.contains(id);}
   // Proven identical source color layout: distinct logical XDK owners,
   // a single ordinary native Vulkan texture. No guest memory is allocated.
@@ -422,6 +427,9 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   // Source/destination dimensions and mapped copy phase are verified
   // independently by the command planner and executor. Charge each
   // actual destination allocation, not the source DSV's extent.
+  for(const auto& [dest,src]:graph.additional_depth_resolve_sources)
+    if(!graph.HasDepthResolve(dest) || !graph.HasDepthImage(src) ||
+       graph.Samples(src,0)!=1u || !graph.extents.contains(src))return false;
   for(auto id:graph.resolves)if(!charge(id,graph.HasDepthResolve(id),true))return false;
   for(auto id:graph.partial_msaa_sources)
     if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
@@ -1530,7 +1538,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           if(!register_extent(dest,dst) || !register_samples(dest,1u))
             return reject("original depth Resolve destination extent or samples changed");
           const auto [it,inserted]=graph.depth_resolves.emplace(dest,*id);
-          if(!inserted && it->second!=*id)return reject("depth Resolve destination owner changed");
+          // #287 command 136: another initialized depth surface writes
+          // the next region of the same sampled atlas. Preserve both
+          // source identities; coverage remains destination-relative.
+          if(!inserted && it->second!=*id)
+            graph.additional_depth_resolve_sources.emplace(dest,*id);
           resolve_destinations.insert(dest);
           if(full || (!completed_resolves.contains(dest) &&
              RecordOriginalResolveCoverage(resolve_coverage[dest],*region,

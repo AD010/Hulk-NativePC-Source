@@ -932,8 +932,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
     case xdk::CommandKind::Resolve:
       if(s.format.original_graph.active() && cmd.gpr[1]==4u) {
         const auto id=OriginalDepthResolveSource(cmd);
-        if(!id || !s.format.original_graph.HasDepthResolve(cmd.gpr[3]) ||
-           s.format.original_graph.depth_resolves.at(cmd.gpr[3])!=*id)return false;
+        if(!id || !s.format.original_graph.HasDepthResolveSource(cmd.gpr[3],*id))return false;
         const auto src=s.format.original_graph.SourceExtent(*id,s.frame.original_guest);
         const auto dst=s.format.original_graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);
         return bool(xdk::DecodeOriginalDepthResolveRegion(cmd,src.width,src.height,dst.width,dst.height));
@@ -1041,8 +1040,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
         // graph. Prove the physical copy as well before BeginScene:
         // differently scaled images cannot always map the same texels.
         const auto depth=OriginalDepthResolveSource(cmd);
-        if(!depth || !graph.HasDepthResolve(cmd.gpr[3]) ||
-           graph.depth_resolves.at(cmd.gpr[3])!=*depth)return false;
+        if(!depth || !graph.HasDepthResolveSource(cmd.gpr[3],*depth))return false;
         const auto a=graph.SourceExtent(*depth,state_->frame.original_guest);
         const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
         const auto ha=graph.HostExtent(*depth,state_->frame);

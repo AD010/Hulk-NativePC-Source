@@ -770,7 +770,7 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
   if(!state_ || !state_->bound || state_->active_depth!=source || !state_->depth ||
      !EnsureOriginalSingleDrawTarget())return false;
   const auto& graph=state_->formats.original_graph;
-  if(!graph.HasDepthResolve(guest) || graph.depth_resolves.at(guest)!=source ||
+  if(!graph.HasDepthResolveSource(guest,source) ||
      !state_->depth_resolve_views.contains(guest))return false;
   const auto it=state_->intermediates.find(guest);
   if(it==state_->intermediates.end() || !it->second ||
