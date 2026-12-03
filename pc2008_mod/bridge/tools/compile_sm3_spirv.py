@@ -120,6 +120,15 @@ def compile_one(key, row, cross, fxc, out, variant=None, legacy_inputs=False):
                 ('fxc', [str(fxc),'/nologo','/T',profile,'/E','main','/Fo',str(dst),str(hlsl)], dst),
             ):
                 p = subprocess.run(command, capture_output=True, timeout=60)
+                if phase=='fxc' and legacy_inputs and stage==2 and p.returncode and b'X4579' in p.stdout+p.stderr:
+                    from sm3_legacy_inputs import lower_pixel_queries
+                    contract=info['host_contract']
+                    adapted=lower_pixel_queries(hlsl.read_text(encoding='utf-8'),contract,True)
+                    if contract['float_max_bits']:
+                        hlsl.write_text(adapted,encoding='utf-8')
+                        dst.unlink(missing_ok=True)
+                        p=subprocess.run(command,capture_output=True,timeout=60)
+                        info['finite_bound_retry']=True
                 if p.returncode or not target.is_file():
                     # Diagnostics may contain shader source; keep them private.
                     (out/(stem+'.'+phase+'.log')).write_bytes((p.stdout+p.stderr)[:65536])
@@ -189,6 +198,11 @@ def main():
                 linkage_failures.append({'effect':effect,'ordinal':ordinal,'checks':checks})
         except (ValueError,KeyError) as exc:
             linkage_failures.append({'effect':effect,'ordinal':ordinal,'reason':str(exc)})
+    reflection_rejections={}
+    for r in rows:
+        if 'reflection_rejected' in r:
+            reason=r['reflection_rejected']
+            reflection_rejections[reason]=reflection_rejections.get(reason,0)+1
     by_profile={}
     for r in rows:
         k=r['profile']+':'+r['status']
@@ -196,7 +210,7 @@ def main():
     summary={'source_modules':len(modules),'source_pairs':len(pairs),'selected_pairs':len(selected),
              'attempted':len(rows),'compiled_candidates':len(good),
              'complete_compiled_pairs':complete,'reflected_candidates':len(reflections),
-             'declaration_linked_pairs':linked,'linkage_failures':linkage_failures,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
+             'declaration_linked_pairs':linked,'reflection_rejections':reflection_rejections,'linkage_failures':linkage_failures,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
              'tools':tools,'legacy_inputs':a.legacy_inputs,'runtime_verified':False,'installation_approved':False,'results':rows}
     (out/'report.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in summary.items() if k not in ('results','linkage_failures')}))
