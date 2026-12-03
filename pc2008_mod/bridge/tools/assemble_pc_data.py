@@ -4,6 +4,8 @@ Does not install, convert new payloads, or certify live engine dependencies.
 """
 import argparse
 import json
+import mmap
+import shutil
 from pathlib import Path
 import tempfile
 
@@ -55,7 +57,69 @@ WORLD_ORIGINAL = {
     'TONEMAPC.ARC':'be233080f34cbd305758f6f0dbace07436b695ba952a1dc9534668f14029e511',
     'SURFACED.ARC':'ccd309a717a543b90c4f3a92eb22017dd8ae92cf21b9fd79c28bbacf5d016aa3',
     'TEXTURES.ARC':'a0b1e95022564e91bc4548386cdb8f56ca5d3dacde1be683007018c42687007c',
+    'DATASETS.ARC':'c7bd0931931d9a7fa947607e59727624b00f6aadef5e09c45fe395a171771fd3',
 }
+
+
+def archive_footer(group, archive, rows, extended=False):
+    if group == 'Textures' and extended:
+        from stage_pc_cube_textures import footer
+        return footer(archive, rows)
+    return world.parse_arc_footer(archive, rows)
+
+
+def equal_extent(a, a_offset, b, b_offset, size):
+    require(a_offset >= 4 and b_offset >= 4 and size > 0 and
+            a_offset + size <= len(a) and b_offset + size <= len(b),
+            'invalid compared resource extent')
+    block = 8 << 20
+    return all(a[a_offset+i:a_offset+min(size, i+block)] ==
+               b[b_offset+i:b_offset+min(size, i+block)]
+               for i in range(0, size, block))
+
+
+def verify_texture_superset(preview, preview_rows, candidate, candidate_rows):
+    # Never discard a graphics override merely because its ID is present.
+    _, old_names = archive_footer('Textures', preview, preview_rows)
+    _, new_names = archive_footer('Textures', candidate, candidate_rows, True)
+    for key, (offset, size, reserved) in preview_rows.items():
+        other = candidate_rows.get(key)
+        require(other is not None and not reserved and not other[2] and
+                size == other[1] and old_names[key] == new_names[key] and
+                equal_extent(preview, offset, candidate, other[0], size),
+                'conflicting graphics texture: %08x' % key)
+
+
+def latest_world_generation(data, pc_data, base, groups):
+    from merge_special_texture_data import DATASET_ARC
+    from stage_pc_special_textures import FINAL_ARC
+    from merge_extended_texture_data import FILES
+    pins = {name: pin for name, pin in FILES.values()}
+    pins.update({'TEXTURES.ARC': FINAL_ARC, 'DATASETS.ARC': DATASET_ARC})
+    selected = {group: name for group, (name, _) in FILES.items()}
+    rows, originals = dict(groups), dict(base)
+    require(len(rows['Textures']) == 7209 and len(rows['Datasets']) == 1003,
+            'latest resource inventory mismatch')
+    merge_indexes(base, [(groups, set(selected))])
+    for group, name in selected.items():
+        old, new = pc_data/name, data/name
+        installer.plain(old)
+        installer.plain(new)
+        with old.open('rb') as of, new.open('rb') as nf, \
+                mmap.mmap(of.fileno(), 0, access=mmap.ACCESS_READ) as src, \
+                mmap.mmap(nf.fileno(), 0, access=mmap.ACCESS_READ) as dst:
+            require(world.hash256(src) == WORLD_ORIGINAL[name] and
+                    world.hash256(dst) == pins[name], 'archive generation mismatch: '+name)
+            end, _ = archive_footer(group, src, originals[group])
+            archive_footer(group, dst, rows[group], True)
+            if group != 'Datasets':
+                require(all(rows[group].get(k) == v for k, v in originals[group].items()),
+                        'original world offsets changed: '+name)
+                require(end == 4 or equal_extent(src, 4, dst, 4, end-4),
+                        'original world payload changed: '+name)
+            # DATASETS is a separately pinned generation with intentional
+            # embedded-resource replacements, not an append-only original ARC.
+    return groups, pins, 'seven-special-textures', selected, True
 
 
 def world_generation(candidate, pc_data, base):
@@ -65,6 +129,9 @@ def world_generation(candidate, pc_data, base):
     data=Path(candidate)/'Data'
     raw=(data/'index.ind').read_bytes()
     digest=world.hash256(raw)
+    from merge_special_texture_data import MERGED_INDEX
+    if digest == MERGED_INDEX:
+        return latest_world_generation(data, pc_data, base, world.parse_index(raw))
     variants=[(v,False,False,False) for v,h in MERGED.items() if h==digest]+[(v,True,False,False) for v,h in MERGED_SKELETON.items() if h==digest]+[(v,True,True,False) for v,h in MERGED_SKELETON_TONEMAP.items() if h==digest]+[(v,True,True,True) for v,h in MERGED_SIX.items() if h==digest]
     require(len(variants)==1,'unknown world generation')
     variant,has_skeleton,has_tonemap,has_six=variants[0]
@@ -124,11 +191,30 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
     raw = (pdata/'index.ind').read_bytes()
     require(world.hash256(raw) == PHYSICS_SHA['index.ind'], 'unverified physics index generation')
     phys = world.parse_index(raw)
-    generations=[(gfx,set(selected)),(phys,set(PHYSICS))]
+    generations=[(phys,set(PHYSICS))]
     extra={};world_pins={};world_variant=None;has_skeleton=False
+    texture_preview_covered=False
     if world_candidate is not None:
         groups,world_pins,world_variant,extra,has_skeleton=world_generation(world_candidate,pc_data,base)
+        if world_variant == 'seven-special-textures' and 'Textures' in selected:
+            # Both generations must independently validate before comparing.
+            merge_indexes(base, [(gfx,set(selected))])
+            preview_texture=graphics/selected['Textures']
+            candidate_texture=world_candidate/'Data'/extra['Textures']
+            installer.plain(preview_texture)
+            installer.plain(candidate_texture)
+            with preview_texture.open('rb') as pf, candidate_texture.open('rb') as cf, \
+                    mmap.mmap(pf.fileno(),0,access=mmap.ACCESS_READ) as pm, \
+                    mmap.mmap(cf.fileno(),0,access=mmap.ACCESS_READ) as cm:
+                require(world.hash256(pm)==file_hash['HulkBridge/Data/TEXTURES.ARC'] and
+                        world.hash256(cm)==world_pins['TEXTURES.ARC'], 'texture generation changed')
+                verify_texture_superset(pm,dict(gfx)['Textures'],cm,dict(groups)['Textures'])
+            del selected['Textures']
+            gfx=[(g,dict(base)[g] if g=='Textures' else rr) for g,rr in gfx]
+            texture_preview_covered=True
         generations.append((groups,set(extra)))
+    if selected:
+        generations.append((gfx,set(selected)))
     final = merge_indexes(base, generations)
     packed = world.pack_index(final)
     require(world.parse_index(packed) == final and len(packed) <= world.INDEX_LIMIT, 'merged index roundtrip')
@@ -147,6 +233,19 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
                 source = pdata/name if group in PHYSICS else graphics/name
                 expected = PHYSICS_SHA[name] if group in PHYSICS else file_hash['HulkBridge/Data/'+name]
             installer.plain(source)
+            if world_variant == 'seven-special-textures' and group in extra:
+                # The 1.4 GB pinned texture candidate is direct Data only.
+                # Do not change the ASI sidecar limit or read it into RAM.
+                from pack_native_texture_archive import LIMIT
+                limit = LIMIT if group == 'Textures' else world.ARC_LIMIT
+                require(0 < source.stat().st_size <= limit, 'archive size limit')
+                dest=data/name
+                shutil.copyfile(source,dest)
+                with dest.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+                    require(world.hash256(m)==expected, 'archive fingerprint mismatch: '+name)
+                    archive_footer(group,m,final_rows[group],True)
+                inventory.append({'path':'Data/'+name, 'sha256':expected, 'records':len(final_rows[group])})
+                continue
             require(source.stat().st_size <= world.ARC_LIMIT, 'archive size limit')
             payload = source.read_bytes()
             require(world.hash256(payload) == expected, 'archive fingerprint mismatch: '+name)
@@ -175,6 +274,9 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
                   'xbox_tonemap_verified':'ToneMapCurves' in extra,
                   'native_bc_texture_candidate':'Textures' in extra,
                   'native_surface_candidate':'SurfaceDatas' in extra,
+                  'native_dataset_candidate':'Datasets' in extra,
+                  'graphics_texture_preview_covered':texture_preview_covered,
+                  'original_loader_large_arc_verified':False,
                   'original_index_sha256':world.SHA256_PC_INDEX,
                   'runtime_only_files_excluded':[p for p in file_hash if p.startswith(('HulkBridge/textures/', 'HulkBridge/shaders/'))],
                   'original_files_modified':False, 'complete_engine_dependency_graph_verified':False,
@@ -189,7 +291,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('pc-data', 'preview', 'physics', 'out'):
         parser.add_argument('--'+name, type=Path, required=True)
-    parser.add_argument('--world-candidate',type=Path,help='private pinned QuickData and animation candidate, not installation approval')
+    parser.add_argument('--world-candidate',type=Path,help='private pinned world archive candidate, not installation approval')
     a = parser.parse_args()
     print(json.dumps(assemble(a.pc_data, a.preview, a.physics, a.out,a.world_candidate), indent=2))
 
