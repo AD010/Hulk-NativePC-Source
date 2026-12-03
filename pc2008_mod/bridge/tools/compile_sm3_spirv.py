@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Private SM3 compiler experiment from the existing authenticated Vulkan bank.
+Neither compiler success nor a complete VS/PS pair establishes the PC EoR ABI.
+Never installs or publishes game resources. Output is private research only.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+BANK = 'eor_offline/hulk_shader_bank.bin'
+LEDGER = 'eor_offline/HEORMAT2.bin'
+PINS = {
+    BANK: (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
+    LEDGER: (187000, 'a0ca20fce21a1eb9a5159a40205e0d7f92c970fdf7506a0834432e2d4e20b03d'),
+}
+PROFILES = {1: ('vs_3_0', 0xfffe0300), 2: ('ps_3_0', 0xffff0300)}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def spirv_stage(code, stage):
+    require(len(code) >= 20 and len(code) % 4 == 0, 'SPIR-V length')
+    words = struct.unpack('<%dI' % (len(code)//4), code)
+    require(words[0] == 0x07230203 and words[4] == 0 and 0 < words[3] <= 1000000,
+            'SPIR-V header')
+    entries = []
+    at = 5
+    while at < len(words):
+        n, op = words[at] >> 16, words[at] & 65535
+        require(n and at+n <= len(words), 'SPIR-V instruction extent')
+        if op == 15:
+            require(n >= 5 and words[at+3:at+5] == (0x6e69616d, 0), 'SPIR-V entry name')
+            entries.append(words[at+1])
+        at += n
+    require(entries == [0 if stage == 1 else 4], 'SPIR-V stage mismatch')
+
+
+def load(pack):
+    with zipfile.ZipFile(pack) as z:
+        require(len(z.namelist()) == len(set(z.namelist())), 'duplicate ZIP member')
+        values = {}
+        for name, (size, digest) in PINS.items():
+            require(z.getinfo(name).file_size == size, 'bank size')
+            value = z.read(name)
+            require(sha(value) == digest, 'bank SHA mismatch')
+            values[name] = value
+    d, ledger = values[BANK], values[LEDGER]
+    require(d[:8] == b'HEORSPV1' and struct.unpack_from('<II', d, 8) == (5194, 5194), 'bank count')
+    at, modules = 16, {}
+    for _ in range(5194):
+        require(at+40 <= len(d), 'truncated bank record')
+        key = d[at:at+32].hex()
+        stage, words = struct.unpack_from('<II', d, at+32)
+        at += 40
+        require(key not in modules and stage in PROFILES and 5 <= words <= (8<<20)//4 and
+                at+4*words <= len(d), 'bank record bounds')
+        code = d[at:at+4*words]
+        spirv_stage(code, stage)
+        modules[key] = (stage, code)
+        at += 4*words
+    require(at == len(d), 'bank tail')
+    require(ledger[:8] == b'HEORMAT2' and struct.unpack_from('<II', ledger, 8) == (2597, 2) and
+            len(ledger) == 16+72*2597, 'pair ledger header')
+    pairs, seen, used = [], set(), set()
+    for at in range(16, len(ledger), 72):
+        effect, ordinal = struct.unpack_from('<II', ledger, at)
+        vs, ps = ledger[at+8:at+40].hex(), ledger[at+40:at+72].hex()
+        require((effect, ordinal) not in seen and vs in modules and ps in modules and
+                modules[vs][0] == 1 and modules[ps][0] == 2, 'pair identity/stage')
+        seen.add((effect, ordinal)); used.update((vs, ps))
+        pairs.append((effect, ordinal, vs, ps))
+    require(used == set(modules), 'incomplete source pair coverage')
+    return modules, pairs
+
+
+def check_native(code, stage):
+    require(12 <= len(code) <= 524288 and len(code)%4 == 0, 'native program extent')
+    w = struct.unpack('<%dI' % (len(code)//4), code)
+    require(w[0] == PROFILES[stage][1], 'wrong native shader profile')
+    at = 1
+    while at < len(w):
+        token = w[at]; op = token & 65535
+        if op == 65535:
+            require(token == 65535 and at == len(w)-1, 'invalid native END')
+            return
+        n = (token >> 16)&32767 if op == 65534 else (token >> 24)&15
+        require(not token&0x80000000 and (op != 65534 or n) and at+1+n <= len(w), 'native token extent')
+        at += 1+n
+    raise ValueError('missing native END')
+
+
+def compile_one(key, row, cross, fxc, out):
+    stage, code = row
+    profile = PROFILES[stage][0]
+    info = {'source':key, 'profile':profile, 'spirv_sha256':sha(code)}
+    try:
+        with tempfile.TemporaryDirectory(prefix='.sm3-', dir=out) as temp:
+            t = Path(temp); src=t/'source.spv'; hlsl=t/'source.hlsl'; dst=t/'native.bin'
+            src.write_bytes(code)
+            for phase, command, target in (
+                ('cross', [str(cross),str(src),'--hlsl','--shader-model','30','--entry','main','--output',str(hlsl)], hlsl),
+                ('fxc', [str(fxc),'/nologo','/T',profile,'/E','main','/Fo',str(dst),str(hlsl)], dst),
+            ):
+                p = subprocess.run(command, capture_output=True, timeout=60)
+                if p.returncode or not target.is_file():
+                    # Diagnostics may contain shader source; keep them private.
+                    (out/(key+'.'+phase+'.log')).write_bytes((p.stdout+p.stderr)[:65536])
+                    return dict(info,status=phase+'_rejected',returncode=p.returncode)
+            native = dst.read_bytes()
+            check_native(native, stage)
+            dst.replace(out/(key+'.'+profile+'.bin'))
+            return dict(info,status='compiled_candidate',bytecode_sha256=sha(native),bytes=len(native))
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return dict(info,status='rejected',reason=type(exc).__name__)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ('pack','out'):
+        p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--cross',type=Path);p.add_argument('--fxc',type=Path)
+    p.add_argument('--pairs',type=int,default=0,help='0 means all original pairs')
+    p.add_argument('--workers',type=int,default=4)
+    p.add_argument('--inventory-only',action='store_true')
+    a=p.parse_args(); out=a.out.resolve(); repo=Path(__file__).resolve().parents[3]
+    require(out!=repo and repo not in out.parents and not out.exists() and 0<=a.pairs<=2597 and
+            1<=a.workers<=8,'private new output and valid selection required')
+    modules,pairs=load(a.pack)
+    selected=pairs[:a.pairs or None]
+    keys=sorted({key for _,_,vs,ps in selected for key in (vs,ps)})
+    if not a.inventory_only:
+        require(a.cross and a.fxc and a.cross.is_file() and a.fxc.is_file(),'compiler executables required')
+    out.mkdir(parents=True,exist_ok=False)
+    rows=[]; tools={}
+    if not a.inventory_only:
+        cross,fxc=a.cross.resolve(),a.fxc.resolve()
+        tools={'cross_sha256':sha(cross.read_bytes()),'fxc_sha256':sha(fxc.read_bytes())}
+        with ThreadPoolExecutor(max_workers=a.workers) as pool:
+            rows=list(pool.map(lambda key:compile_one(key,modules[key],cross,fxc,out),keys))
+    good={r['source'] for r in rows if r['status']=='compiled_candidate'}
+    summary={'source_modules':len(modules),'source_pairs':len(pairs),'selected_pairs':len(selected),
+             'attempted':len(rows),'compiled_candidates':len(good),
+             'complete_compiled_pairs':sum(v in good and s in good for _,_,v,s in selected),
+             'tools':tools,'runtime_verified':False,'installation_approved':False,'results':rows}
+    (out/'report.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
+    print(json.dumps({k:v for k,v in summary.items() if k!='results'}))
+    return 0 if a.inventory_only or len(good)==len(keys) else 1
+
+
+if __name__=='__main__':raise SystemExit(main())
