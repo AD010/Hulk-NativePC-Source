@@ -1172,7 +1172,15 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       // receive no color writes, clears or resolves. Never route them
       // into physical RT0.
       if(s.format.original_graph.HasUnusedUpperColor(cmd.gpr[1],cmd.gpr[2]))return true;
-      if(s.format.original_graph.active())return s.scene.SetOriginalColorTarget(cmd.gpr[2]);
+      if(s.format.original_graph.active()) {
+        const auto id=cmd.gpr[2];
+        if(!s.scene.SetOriginalColorTarget(id))return false;
+        // Relayout changes the destination image outside original Draws.
+        // Conservatively invalidate its Resolve/scratch generation on bind.
+        if(s.format.original_graph.color_sample_relayouts.contains(id))
+          s.resolve_reuse.ColorWritten(s.format.original_graph.ColorBacking(id));
+        return true;
+      }
       return true;
     case xdk::CommandKind::BeginTiling:
     case xdk::CommandKind::EndTiling:
