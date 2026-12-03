@@ -1438,10 +1438,15 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
          draw.observed_live_pixel_shader_header->pixel_sampling &&
          draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots==3u &&
          (registers.valid_pixel_fetch&3u)==3u) {
+        const auto scene_depth=gpu.original_texture_guest_objects[0];
         const auto atlas=gpu.original_texture_guest_objects[1];
         const auto tiles=shadow_atlas_tiles.find(atlas);
         const auto& fetch=registers.pixel_fetch[1];
-        if(tiles!=shadow_atlas_tiles.end() && tiles->second==7u &&
+        const auto& scene_fetch=registers.pixel_fetch[0];
+        if(scene_depth!=atlas && completed_resolves.contains(scene_depth) &&
+           graph.HasDepthResolve(scene_depth) &&
+           ClassifyOriginalResolvedView(scene_fetch[1]&63u,scene_fetch[3],false,true)==OriginalResolvedView::DepthRR11 &&
+           tiles!=shadow_atlas_tiles.end() && tiles->second==7u &&
            !completed_resolves.contains(atlas) && graph.HasDepthResolve(atlas) &&
            ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],false,true)==OriginalResolvedView::DepthRR11 &&
            (fetch[5]>>9&3u)==1u && fetch[2]==(2047u|(2047u<<13))) {
