@@ -2,6 +2,7 @@
 #include "eor_vulkan_color_transfer.h"
 #include "eor_diligent_texture_residency.h"
 #include "eor_diligent_original_pipeline.h"
+#include "eor_original_model_upload.h"
 #include "eor_diligent_aot_backend.h"
 #include "eor_diligent_material_textures.h"
 #include "eor_effect_catalog.h"
@@ -1571,6 +1572,36 @@ static void VerifyFullOriginalShaderBank(IRenderDevice* device,const char* bank_
     throw std::runtime_error("Original shader bank regression coverage mismatch");
 }
 
+static void VerifyUsaFrontendMeshes(IRenderDevice* device,const char* index,const char* models) {
+  namespace model=eor::model;
+  const auto assets=model::OriginalModelAssets::Open(eor::Index::LoadPinnedUsa(index),models);
+  auto decoded=assets.LoadNativeGeometryName("hulk_front-end_model");
+  if(!decoded || decoded->model.original_resource_hash!=0x21e3a96cu ||
+     decoded->original_surfaces.size()!=3 || decoded->decoded_meshes.size()!=7)
+    throw std::runtime_error("USA frontend mesh group did not decode");
+  auto changed=decoded->model.bytes;
+  changed.back()^=std::byte{1};
+  if(!model::DecodeNativeXboxIndexedMeshes(changed).empty())
+    throw std::runtime_error("Unverified model used the audited USA frontend directory");
+  eor::gpu::DiligentMeshUploadBackend buffers(device);
+  const auto resident=model::UploadOriginalModel(std::move(*decoded),buffers);
+  constexpr std::array<uint32_t,7> vertices{1420,668,877,700,335,982,1045};
+  constexpr std::array<uint32_t,7> indices{6504,3006,4152,3228,1392,4557,4239};
+  const auto meshes=resident.meshes.meshes();
+  if(meshes.size()!=vertices.size())throw std::runtime_error("Incomplete USA frontend GPU mesh group");
+  for(size_t i=0;i<meshes.size();++i) {
+    const auto& mesh=meshes[i];
+    if(mesh.vertex_count!=vertices[i] || mesh.index_count!=indices[i] ||
+       !buffers.IndexWindowInRange(mesh.index_buffer,0,indices[i],0,vertices[i]) ||
+       !buffers.FindBuffer(mesh.position_buffer) || !buffers.FindBuffer(mesh.original_vertex_stream_buffer) ||
+       mesh.decoded_attribute_buffers.size()!=(i==6?7u:5u))
+      throw std::runtime_error("USA frontend geometry upload failed");
+    for(auto handle:mesh.decoded_attribute_buffers)
+      if(!buffers.FindBuffer(handle))throw std::runtime_error("USA frontend GPU attribute missing");
+  }
+  std::cout<<"Original USA frontend Hulk: seven Vulkan meshes with verified indices and attributes\n";
+}
+
 int main(int argc,char** argv) {
   try {
     if (argc!=2 && argc!=3 && argc!=4 && argc!=5 && argc!=6 && argc!=7 && argc!=10) throw std::invalid_argument("Expected USA INDEX.IND and TEXTURES.ARC paths");
@@ -1587,6 +1618,10 @@ int main(int argc,char** argv) {
       VerifyNativeMrtAttachmentBinding(device,context);
       VerifyNativeColorTransfer(device,context);
       VerifySequentialTargets(device,context);
+      return 0;
+    }
+    if(argc==4 && std::strcmp(argv[1],"--frontend-meshes")==0) {
+      VerifyUsaFrontendMeshes(device,argv[2],argv[3]);
       return 0;
     }
     if(argc==4 && std::strcmp(argv[1],"--shader-bank")==0) {

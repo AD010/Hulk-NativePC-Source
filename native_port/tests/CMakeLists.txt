@@ -58,6 +58,9 @@ if(HULK_DILIGENT_CORE)
         ../src/eor_diligent_original_pipeline.cpp ../src/eor_diligent_material_textures.cpp
         ../src/eor_diligent_scene_targets.cpp ../src/eor_diligent_aot_backend.cpp
         ../src/eor_diligent_mesh_buffers.cpp ../src/eor_native_mesh_upload.cpp
+        ../src/eor_model_resource.cpp ../src/eor_model_material_refs.cpp ../src/eor_model_surfaces.cpp
+        ../src/eor_model_surface_materials.cpp ../src/eor_native_mesh_geometry.cpp
+        ../src/eor_original_model_assets.cpp ../src/eor_original_model_upload.cpp
         ../src/eor_native_shader_constants.cpp ../src/eor_spirv_texture_bindings.cpp
         ../src/eor_native_frame.cpp ../src/eor_aot_draw_bridge.cpp ../src/eor_spirv_bank.cpp ../src/eor_native_font_geometry.cpp
         ../src/eor_native_attributes.cpp ../src/eor_xdk_draw_capture.cpp)
@@ -89,6 +92,10 @@ if(HULK_DILIGENT_CORE)
     if(HULK_USA_SPIRV AND HULK_USA_EFFECTS AND HULK_USA_REFLECTION)
         add_test(NAME original_material_replay_vulkan COMMAND hulk_original_ui_vulkan_test
             --material-replay "${HULK_USA_SPIRV}" "${HULK_USA_EFFECTS}" "${HULK_USA_REFLECTION}")
+    endif()
+    if(HULK_USA_INDEX AND HULK_USA_MODELS)
+        add_test(NAME original_frontend_mesh_vulkan COMMAND hulk_original_ui_vulkan_test
+            --frontend-meshes "${HULK_USA_INDEX}" "${HULK_USA_MODELS}")
     endif()
     if(HULK_USA_INDEX AND HULK_USA_TEXTURES)
         add_test(NAME original_ui_vulkan COMMAND hulk_original_ui_vulkan_test
