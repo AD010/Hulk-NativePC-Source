@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,7 +38,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-pc2008-sm3-shared-material' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1360,3 +1363,52 @@ jobs:
           gh api --method PUT ("repos/AD010/hulk-cloud/contents/private_sm3/run-" + $env:GITHUB_RUN_ID + "-diagnostics.json") --input $input | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Private diagnostic sample upload failed' }
           if ($result -ne 0) { throw 'Some SM3 compiler candidates rejected; private report retained' }
+  pc2008_sm3_shared_material:
+    name: Original PC - verify shared material and exact shader identities
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested exact shared material Win32 validation'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compile Win32 native D3D9 probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_sm3_binding_recipes.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'Binding recipe regression failed' }
+          cmake -S pc2008_mod -B (Join-Path $env:RUNNER_TEMP 'sm3-device-build') -G 'Visual Studio 17 2022' -A Win32 -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 configure failed' }
+          cmake --build (Join-Path $env:RUNNER_TEMP 'sm3-device-build') --config Release --target hulkpc_sm3_device_probe --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Native D3D9 probe compile failed' }
+      - name: Validate original binding corpus and create native shaders
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private token unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private repository not verified' }
+          $work = Join-Path $env:RUNNER_TEMP 'sm3-native-bindings'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $name = 'Hulk-PC-SM3-CONSOLIDATED-PRIVATE-47139505376.zip'
+          $abiName = 'Hulk-PC-SM3-ABI-PRIVATE-47142664403.zip'
+          foreach ($file in @($name,$abiName)) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $file --dir $work
+            if ($LASTEXITCODE -ne 0) { throw 'Private input download failed' }
+          }
+          $bank = Join-Path $work $name
+          $abiZip = Join-Path $work $abiName
+          if ((Get-FileHash -LiteralPath $bank -Algorithm SHA256).Hash -ne 'f8a10f718f899fc730a0f8f2b524f6d6089b21a80fb3ab1eca0713996f2887ce') { throw 'Original bank mismatch' }
+          if ((Get-FileHash -LiteralPath $abiZip -Algorithm SHA256).Hash -ne '2a18e72714da40a5b123e771b10ab7fa42df956d633de846f47ecf863f7cbb62') { throw 'ABI archive mismatch' }
+          $expanded = Join-Path $work 'bank'
+          Expand-Archive -LiteralPath $bank -DestinationPath $expanded
+          Expand-Archive -LiteralPath $abiZip -DestinationPath $work
+          $probe = Join-Path $env:RUNNER_TEMP 'sm3-device-build\Release\hulkpc_sm3_device_probe.exe'
+          $result = & $probe (Join-Path $expanded 'programs') (Join-Path $work 'HSM3ABI1.bin')
+          $status = $LASTEXITCODE
+          $result | Write-Host
+          if ($status -ne 0 -or -not ($result -match 'SM3_AUTH_BANK verified_programs=7791') -or -not ($result -match 'SM3_ORIGINAL_GLOBAL foreign_executable_rejected=1 no_draw=1') -or -not ($result -match 'SM3_TEXTURE_WITNESS actual_texture=1 sampler_state=1') -or -not ($result -match 'SM3_SHARED_MATERIAL foreign_executable_rejected=1 no_draw=1') -or -not ($result -match 'SM3_GETFUNCTION exact_bytecode=1 wrong_digest_rejected=1')) { throw 'Authenticated bank test failed or device unavailable' }
