@@ -362,6 +362,30 @@ int main() {
     assert(!gpu::SameOriginalTargetStorage(distinct,different_extent));
     rotated_final.sample_counts.at(2u)=2u;
     assert(!gpu::SameOriginalTargetStorage(original_graph,rotated_final));
+    {
+      auto mixed=shared_backing_frame;
+      auto small=Clear(10,320,180);
+      mixed.commands.insert(mixed.commands.begin(),{
+          RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,10}},
+          small});
+      auto depth_clear=shared_clear;
+      auto depth_state=shared_state;
+      depth_state.original_depth_guest_object=8;
+      depth_state.original_depth_extent=OriginalSurfaceExtent{1280,720};
+      depth_clear.gpr[1]=depth_clear.captured_clear->flags=0x30u;
+      depth_clear.captured_clear->has_color=false;
+      depth_clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(depth_state);
+      mixed.commands.insert(mixed.commands.end()-3,{
+          RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,8}},
+          depth_clear,
+          RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}}});
+      const auto mixed_plan=gpu::PlanOriginalNativeTargets(mixed,1280,720);
+      assert(mixed_plan && mixed_plan->format.original_graph.ColorBacking(4u)==2u);
+      auto conflict=shared_fixed;conflict.original_register_values[2]=1024u;
+      mixed.commands[5].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(conflict);
+      // Index 5 is the inserted depth Clear, not a color write.
+      assert(!gpu::PlanOriginalNativeTargets(mixed,1280,720));
+    }
     auto different_base=shared_fixed;different_base.original_register_values[1]=1025u;
     shared_backing_frame.commands[3].captured_resolve_fixed=
         std::make_shared<const OriginalXdkFixedGraphicsState>(different_base);
