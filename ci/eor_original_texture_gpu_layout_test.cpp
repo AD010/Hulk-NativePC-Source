@@ -1,5 +1,7 @@
 #include "../native_port/src/eor_original_texture_gpu_layout.h"
 #include <cassert>
+#include <bit>
+#include "../native_port/src/eor_original_texture_mip_ranges.h"
 #include <cstring>
 #include <cstddef>
 #include <cstdint>
@@ -107,9 +109,57 @@ void CheckStandalone() {
   bytes[base+21]=std::byte{1};assert(!decode());bytes[base+21]=std::byte{};
   Put32(bytes,base+17,extent-4);assert(!decode());
 }
+void CheckPackedStandaloneBC() {
+  constexpr char name[]="PackedAtlas";
+  constexpr uint32_t width=16,height=16,extent=8192,levels=3;
+  constexpr size_t base=4+sizeof(name),outer=base+18+4*levels,begin=outer+8;
+  std::vector<std::byte> bytes(begin+extent+52);
+  std::memcpy(bytes.data(),"LFXT",4);
+  std::memcpy(bytes.data()+4,name,sizeof(name));
+  Put32(bytes,base+1,width);Put32(bytes,base+5,height);
+  Put32(bytes,base+9,std::bit_cast<uint32_t>(16.0f));
+  Put32(bytes,base+13,levels);
+  Put32(bytes,outer,extent+56);Put32(bytes,outer+4,extent+52);
+  Trailer(bytes,0x12,width,height);
+  const auto footer=begin+extent;
+  Put32(bytes,footer+28,0x81000002u);
+  Put32(bytes,footer+44,2u<<6);Put32(bytes,footer+48,0xa00u);
+  // Independently mark each expected packed block so the CPU untile
+  // path must return the correct mip data, not duplicate the base.
+  constexpr uint32_t starts[]{4u,2u,1u};
+  for(uint32_t i=0;i<levels;++i) {
+    const auto side=4u>>i;
+    for(uint32_t y=0;y<side;++y)for(uint32_t x=0;x<side;++x) {
+      const auto offset=OriginalTiled2DOffset(starts[i]+x,y,32u,8u);
+      for(uint32_t byte=0;byte<8u;++byte)
+        bytes[begin+offset+byte]=std::byte(1u+i*32u+y*side+x);
+    }
+  }
+  const auto hash=hulk::eor::ResourceHash(name);
+  const auto section=FindOriginalLfxtInlineSection(bytes,hash);assert(section);
+  auto decode=[&]{return DecodeOriginalStandaloneMip(bytes,hash,*section);};
+  const auto packed=decode();assert(packed && packed->second.layouts.size()==levels);
+  assert(packed->first.absolute_source_offsets_proven);
+  auto image=PrepareExplicitOriginalMips(packed->second.format,packed->second.layouts,bytes,{});
+  assert(image.mips.size()==levels);
+  for(uint32_t i=0;i<levels;++i) {
+    const auto& mip=image.mips[i];const auto side=4u>>i;
+    assert(mip.width==(width>>i) && mip.height==(height>>i));
+    assert(mip.blocks.size()==size_t(side)*side*8u);
+    for(size_t j=0;j<mip.blocks.size();++j)
+      assert(mip.blocks[j]==std::byte(1u+i*32u+uint32_t(j/8u)));
+  }
+  auto overlap=packed->second.layouts;
+  overlap[1].source_x_blocks=4u;
+  Reject([&]{ValidateOriginalMipPayloadRanges(bytes,{},*section,packed->first,packed->second.format,overlap);});
+  Put32(bytes,footer+48,0x1a00u);assert(!decode());
+  Put32(bytes,footer+48,0xa00u);
+  Put32(bytes,base+13,4u);assert(!decode());
+}
 } // namespace
 int main() {
   CheckStandalone();
+  CheckPackedStandaloneBC();
   // GPU descriptor fixture coverage: DXT1 (0x12), DXT4_5 (0x14),
   // RGBA8 (0x06; synthetic regression), RGBA16_EXPAND (0x1d).
   // A synthetic format fixture is not evidence of a live Hulk Draw binding.
