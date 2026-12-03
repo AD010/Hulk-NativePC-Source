@@ -53,7 +53,7 @@ def recipe(row, reflection):
             op.update(kind='literal_f32_bits',bits=0x7f7fffff)
         elif name=='HulkSharedConstants_g_AlphaThreshold' and stage==2 and float_scalar:
             op.update(kind='alpha_threshold',source='original_material_alpha_threshold')
-        elif name in ('HulkSharedConstants_g_HalfPixelOffset','gl_HalfPixel') and stage==1 and rs==2 and count==1:
+        elif name in ('HulkSharedConstants_g_HalfPixelOffset','gl_HalfPixel') and stage==1 and rs==2 and count==1 and b['class']==1 and b['type']==3 and b['rows']==b['elements']==1 and b['columns'] in (2,4):
             # These are distinct translator parameters. Do not assume they
             # cancel or have the same sign; resolve their source separately.
             op.update(kind='half_pixel',source=name,components=b['columns'])
@@ -92,6 +92,9 @@ def build(pack,bank,out):
             for op in r['operations']:stats[op['kind']]+=1
             for op in r['unresolved']:unknown[(row['profile'],op['symbol'],str(op['shape']))]+=1
         require(seen==expected,'incomplete bank')
+        expected_passes={(e,o,v+'.vs_3_0.bin',p+'.alpha0.ps_3_0.bin',p+'.alpha1.ps_3_0.bin') for e,o,v,p in pairs}
+        actual_passes={(p['effect'],p['ordinal'],p['vs'],p['alpha0'],p['alpha1']) for p in m['passes']}
+        require(actual_passes==expected_passes,'pass ownership drift')
         for _,_,v,p in pairs:
             require(all(pair_linkage(refs[v,None],refs[p,a])['declaration_linkage'] for a in ('alpha0','alpha1')),'DCL linkage drift')
         report={'format':'HulkPC-SM3-binding-recipes-v1','programs':rows,'passes':m['passes'],
