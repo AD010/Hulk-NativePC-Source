@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -38,7 +35,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-pc2008-sm3-consolidation' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1363,38 +1360,3 @@ jobs:
           gh api --method PUT ("repos/AD010/hulk-cloud/contents/private_sm3/run-" + $env:GITHUB_RUN_ID + "-diagnostics.json") --input $input | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Private diagnostic sample upload failed' }
           if ($result -ne 0) { throw 'Some SM3 compiler candidates rejected; private report retained' }
-
-  pc2008_sm3_consolidate:
-    name: Original PC - consolidate authenticated SM3 bank
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested private SM3 consolidation and native contract inventory'
-    runs-on: windows-2022
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Validate and consolidate all original passes
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:GH_TOKEN) { throw 'Private token unavailable' }
-          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
-          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private repository not verified' }
-          $work = Join-Path $env:RUNNER_TEMP 'hulk-sm3-consolidate'
-          New-Item -ItemType Directory -Path $work | Out-Null
-          foreach ($name in @('Hulk-EoR-Offline-USA.zip','Hulk-PC-SM3-PRIVATE-47134839897.zip','Hulk-PC-SM3-PRIVATE-47137215028.zip')) {
-            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $work
-            if ($LASTEXITCODE -ne 0) { throw 'Private source download failed' }
-          }
-          $out = Join-Path $work 'bank'
-          $pack = Join-Path $work 'Hulk-EoR-Offline-USA.zip'
-          if ((Get-FileHash -LiteralPath $pack -Algorithm SHA256).Hash -ne '95dc6cf2b27443e765e71943d282b9cf31f7b106d2ce0d7648735b29dd8e51c7') { throw 'Original pack mismatch' }
-          python pc2008_mod/bridge/tools/consolidate_sm3_bank.py --pack $pack --base (Join-Path $work 'Hulk-PC-SM3-PRIVATE-47134839897.zip') --retry (Join-Path $work 'Hulk-PC-SM3-PRIVATE-47137215028.zip') --out $out
-          if ($LASTEXITCODE -ne 0) { throw 'Consolidated bank validation failed' }
-          $zip = Join-Path $work ("Hulk-PC-SM3-CONSOLIDATED-PRIVATE-" + $env:GITHUB_RUN_ID + ".zip")
-          Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip
-          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
-          if ($LASTEXITCODE -ne 0) { throw 'Private consolidated bank upload failed' }
