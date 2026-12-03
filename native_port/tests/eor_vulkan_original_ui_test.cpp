@@ -423,6 +423,16 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   if(!scene.Prepare(frame,format) || !scene.BeginScene() || scene.IntermediateColorSRV(4))
     throw std::runtime_error("Stale intermediate target survived into the next frame");
   scene.AbortScene();
+  // The intermediate FP16 4x half-size image cannot become the final
+  // 1x RGBA8 Present attachment even when its allocation is cached.
+  auto wrong_final=format;
+  wrong_final.original_graph.final_color=2;
+  wrong_final.original_screen.guest_rt0=2;
+  if(scene.Prepare(frame,wrong_final) || scene.BeginScene())
+    throw std::runtime_error("Cached intermediate accepted as incompatible final target");
+  if(!scene.Prepare(frame,format) || !scene.BeginScene())
+    throw std::runtime_error("Valid final target failed after incompatible cached target rejection");
+  scene.AbortScene();
   std::cout<<"Native mixed RGBA16F 4x MSAA and RGBA8 1x sequential targets readback passed\n";
 }
 
