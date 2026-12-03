@@ -120,6 +120,7 @@ int wmain(int argc,wchar_t** argv){
              <<" vertex_bank_test=0x"<<static_cast<unsigned>(bank)<<std::dec
              <<" game_verified=0\n";
     HRESULT pass=argc==3?sm3probe::Draw(dev):S_OK;
+    if(argc==3&&SUCCEEDED(pass)&&!sm3probe::NativeBank(dev,root,argv[2]))pass=E_FAIL;
     if(FAILED(pass))std::cout<<"SM3_PASS_DRAW failed hr=0x"<<std::hex<<static_cast<unsigned>(pass)<<std::dec<<"\n";
     dev->Release();DestroyWindow(window);api->Release();
     return bad?5:(SUCCEEDED(caps)&&FAILED(bank)?6:FAILED(pass)?8:0);
