@@ -11,8 +11,13 @@ from pathlib import Path
 
 BASELINE = "-march=x86-64-v2 -mno-avx -mno-avx2"
 ALLOWED_ARCH = {"x86-64", "x86-64-v2", "x86-64-v1"}
-UNSAFE = re.compile(r"(?<![\w-])(?:-m(?:avx[\w.]*|fma4?|f16c|xop|bmi2?|amx[\w-]*)|[/\-]arch:AVX[\w.-]*)(?=[\s\"']|$)", re.I)
-MARCH = re.compile(r"(?:^|[\s\"'])-march=([^\s\"']+)")
+# clang-cl may forward GNU flags through /clang:, and -Xclang may
+# bypass the driver architecture switches. Match actual feature enables,
+# not -mno-avx or the disabled -target-feature -avx form.
+UNSAFE = re.compile(r"(?<![\w-])(?:-m(?:avx[\w.-]*|fma4?|f16c|xop|bmi2?|amx[\w.-]*)|[/\-]arch:AVX[\w.-]*)(?=[\s\"']|$)", re.I)
+MARCH = re.compile(r"(?<![\w-])-(?:march|mcpu)(?:=|\s+)[\"']?([^\s\"']+)", re.I)
+CC1_CPU = re.compile(r"(?<![\w-])-target-cpu(?:=|\s+)(?:[\"']?-Xclang[\"']?\s+)?[\"']?([^\s\"']+)", re.I)
+CC1_FEATURE = re.compile(r"(?<![\w-])-target-feature(?:=|\s+)(?:[\"']?-Xclang[\"']?\s+)?[\"']?\+(?:avx[\w.-]*|fma4?|f16c|xop|bmi2?|amx[\w.-]*)(?=[\s\"']|$)", re.I)
 THIRD_PARTY = re.compile(r"/(?:thirdparty|third_party|extern|external|_deps|deps|vendor)/", re.I)
 
 def audit(entries, root):
@@ -31,8 +36,9 @@ def audit(entries, root):
             continue
         command = " ".join(entry.get("arguments", [])) or entry.get("command", "")
         audited += 1
-        bad = UNSAFE.search(command)
-        arch = [x for x in MARCH.findall(command) if x not in ALLOWED_ARCH]
+        bad = UNSAFE.search(command) or CC1_FEATURE.search(command)
+        arch = [x for x in MARCH.findall(command) + CC1_CPU.findall(command)
+                if x.lower() not in ALLOWED_ARCH]
         if bad or arch:
             # Do not print paths, generated guest code or full command lines.
             failures.append(bad.group(0) if bad else "-march=" + arch[0])
