@@ -47,11 +47,44 @@ def merge_indexes(original, generations):
     return [(name, final[name]) for name in names]
 
 
-def assemble(pc_data, preview, physics, out):
+WORLD_GROUPS = {'QuickDatas':'QUICKDAT.ARC','Animations':'ANIMATIO.ARC'}
+WORLD_ORIGINAL = {
+    'QUICKDAT.ARC':'03a6f92ae18dbe27e84f5eccac4304489c42754fd5f44271e1306372a73c65aa',
+    'ANIMATIO.ARC':'ff2b0c3423e99602d9301f07657d25ea7064ae6f65d713afd2cd9d347ee06bd4',
+}
+
+
+def world_generation(candidate, pc_data, base):
+    # Import lazily so existing assembly and merge_indexes callers remain
+    # independent of the optional experimental world generation.
+    from merge_pc_world_candidates import QUICK, SKY, MERGED, read
+    data=Path(candidate)/'Data'
+    raw=(data/'index.ind').read_bytes()
+    digest=world.hash256(raw)
+    variants=[v for v,h in MERGED.items() if h==digest]
+    require(len(variants)==1,'unknown world generation')
+    variant=variants[0]
+    require(read(data/'index.ind',digest,world.INDEX_LIMIT)==raw,'world index changed')
+    pins={'QUICKDAT.ARC':QUICK[variant]['QUICKDAT.ARC'],'ANIMATIO.ARC':SKY['ANIMATIO.ARC']}
+    groups=world.parse_index(raw)
+    merge_indexes(base,[(groups,set(WORLD_GROUPS))])
+    for group,name in WORLD_GROUPS.items():
+        original=read(pc_data/name,WORLD_ORIGINAL[name],world.ARC_LIMIT)
+        world.parse_arc_footer(original,dict(base)[group])
+        payload=read(data/name,pins[name],world.ARC_LIMIT)
+        world.parse_arc_footer(payload,dict(groups)[group])
+        end=int.from_bytes(original[:4],'little')
+        require(payload[4:end]==original[4:end],'original world payload region changed')
+    return groups,pins,variant
+
+
+def assemble(pc_data, preview, physics, out, world_candidate=None):
     pc_data, preview, physics, out = map(lambda p: Path(p).resolve(), (pc_data, preview, physics, out))
     repo = Path(__file__).resolve().parents[3]
+    world_candidate=Path(world_candidate).resolve() if world_candidate is not None else None
+    sources=(repo,pc_data,preview,physics)+((world_candidate,) if world_candidate is not None else ())
     require(not out.exists() and all(out != p and p not in out.parents and out not in p.parents
-                for p in (repo, pc_data, preview, physics)), 'choose a new private output directory')
+                for p in sources), 'choose a new private output directory')
     pc_index = pc_data/'index.ind'
     original = pc_index.read_bytes()
     require(world.hash256(original) == world.SHA256_PC_INDEX, 'wrong original PC index')
@@ -77,7 +110,13 @@ def assemble(pc_data, preview, physics, out):
     raw = (pdata/'index.ind').read_bytes()
     require(world.hash256(raw) == PHYSICS_SHA['index.ind'], 'unverified physics index generation')
     phys = world.parse_index(raw)
-    final = merge_indexes(base, [(gfx, set(selected)), (phys, set(PHYSICS))])
+    generations=[(gfx,set(selected)),(phys,set(PHYSICS))]
+    extra={};world_pins={};world_variant=None
+    if world_candidate is not None:
+        groups,world_pins,world_variant=world_generation(world_candidate,pc_data,base)
+        extra=WORLD_GROUPS
+        generations.append((groups,set(extra)))
+    final = merge_indexes(base, generations)
     packed = world.pack_index(final)
     require(world.parse_index(packed) == final and len(packed) <= world.INDEX_LIMIT, 'merged index roundtrip')
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -87,9 +126,13 @@ def assemble(pc_data, preview, physics, out):
         data = stage/'Data'
         data.mkdir(parents=True)
         inventory = []
-        for group, name in sorted((selected | PHYSICS).items()):
-            source = pdata/name if group in PHYSICS else graphics/name
-            expected = PHYSICS_SHA[name] if group in PHYSICS else file_hash['HulkBridge/Data/'+name]
+        for group, name in sorted((selected | PHYSICS | extra).items()):
+            if group in extra:
+                source=world_candidate/'Data'/name
+                expected=world_pins[name]
+            else:
+                source = pdata/name if group in PHYSICS else graphics/name
+                expected = PHYSICS_SHA[name] if group in PHYSICS else file_hash['HulkBridge/Data/'+name]
             installer.plain(source)
             require(source.stat().st_size <= world.ARC_LIMIT, 'archive size limit')
             payload = source.read_bytes()
@@ -111,7 +154,11 @@ def assemble(pc_data, preview, physics, out):
         identity.verify(pc_index, pc_data, required, report['source_files'])
         for name, expected in ORIGINAL_PHYSICS_SHA.items():
             require(installer.digest(pc_data/name) == expected, 'original physics changed during assembly')
+        if world_candidate is not None:
+            for name,pin in WORLD_ORIGINAL.items():
+                require(installer.digest(pc_data/name)==pin,'original world archive changed during assembly')
         result = {'format':'HulkPC-direct-data-candidate-v1', 'files':inventory,
+                  'experimental_world_variant':world_variant,'xbox_skeleton_verified':False,
                   'original_index_sha256':world.SHA256_PC_INDEX,
                   'runtime_only_files_excluded':[p for p in file_hash if p.startswith(('HulkBridge/textures/', 'HulkBridge/shaders/'))],
                   'original_files_modified':False, 'complete_engine_dependency_graph_verified':False,
@@ -126,8 +173,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('pc-data', 'preview', 'physics', 'out'):
         parser.add_argument('--'+name, type=Path, required=True)
+    parser.add_argument('--world-candidate',type=Path,help='private pinned QuickData and animation candidate, not installation approval')
     a = parser.parse_args()
-    print(json.dumps(assemble(a.pc_data, a.preview, a.physics, a.out), indent=2))
+    print(json.dumps(assemble(a.pc_data, a.preview, a.physics, a.out,a.world_candidate), indent=2))
 
 
 if __name__ == '__main__':
