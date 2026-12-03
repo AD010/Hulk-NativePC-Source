@@ -234,6 +234,12 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
      uint64_t(frame.composite.left)+frame.world.width>frame.backbuffer.width ||
      uint64_t(frame.composite.top)+frame.world.height>frame.backbuffer.height)
     return false;
+  // The final attachment contract applies equally to cached and newly
+  // allocated targets. A changed final owner must not bypass validation
+  // merely because the other image allocations are reusable.
+  if(graph.active() && (!Same(graph.HostExtent(graph.final_color,frame),frame.world) ||
+       graph.Samples(graph.final_color,frame.samples)!=frame.samples ||
+       graph.ColorFormat(graph.final_color,verified.color)!=verified.color))return false;
   if(Same(state_->physical,frame.world) && Same(state_->original,frame.original_guest) && state_->samples==frame.samples &&
      state_->formats.color==verified.color && state_->formats.depth==verified.depth &&
      // A rejected original depth-only frame can leave the logical RT0
@@ -289,9 +295,6 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     desc.Width=size.width;desc.Height=size.height;
   };
   try {
-    if(graph.active() && (!Same(graph.HostExtent(graph.final_color,frame),frame.world) ||
-         graph.Samples(graph.final_color,frame.samples)!=frame.samples ||
-         graph.ColorFormat(graph.final_color,verified.color)!=verified.color))return false;
     // Some Vulkan implementations create handles for unsupported depth
     // formats. Validate the advertised attachment and sample count before
     // allocating any target, even if the first draw disables depth testing.
