@@ -59,4 +59,23 @@ gl_FrontFacing = stage_input.gl_FrontFacing;
             with self.assertRaises(ValueError): signed_normal(value)
 
 
+    def test_shifted_bit(self):
+        src='void vert_main() { if (((HulkSharedConstants_g_SwappedTexcoords >> 2u) & 1u) != 0u) {} }'
+        text, contract=lower(src,1)
+        self.assertIn('HulkSM3_SwapBit2 != 0.0f',text)
+        self.assertEqual(contract['host_scalar_flags'][0]['bit'],2)
+        self.assertEqual(lower(src.replace('2u','32u'),1)[0],src.replace('2u','32u'))
+
+    def test_numeric_blend_indices(self):
+        src=('static uint4 in_var_ATTRIB9;\nstruct Input { float4 in_var_ATTRIB9 : TEXCOORD9; };\n'
+             'void vert_main() { float4 b = float4(in_var_ATTRIB9) * 4.0f; }\n'
+             'void main(Input stage_input) { in_var_ATTRIB9 = stage_input.in_var_ATTRIB9; }')
+        text,contract=lower(src,1)
+        self.assertIn('static float4 in_var_ATTRIB9;',text)
+        self.assertIn('float4 b = in_var_ATTRIB9 * 4.0f;',text)
+        self.assertEqual(contract['numeric_vertex_inputs'][0]['source_semantic'],'BLENDINDICES0')
+        bad=src+' void other(){ uint x=in_var_ATTRIB9.x; }'
+        self.assertEqual(lower(bad,1)[0],bad)
+
+
 if __name__=='__main__': unittest.main()
