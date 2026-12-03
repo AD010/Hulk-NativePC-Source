@@ -1,0 +1,107 @@
+#pragma once
+#include "Sm3BindingTable.h"
+#include <d3dcompiler.h>
+#include <fstream>
+#include <filesystem>
+#include <iostream>
+#include <vector>
+
+namespace sm3probe {
+using namespace hulkpc::sm3;
+template<class T> struct Ref{
+    T* p{};~Ref(){if(p)p->Release();}
+    Ref()=default;Ref(const Ref&)=delete;Ref& operator=(const Ref&)=delete;
+};
+inline bool Table(const std::filesystem::path& path){
+    const auto n=std::filesystem::file_size(path);
+    if(n<24||n>64u*1024u*1024u)return false;
+    std::vector<uint8_t> data(static_cast<size_t>(n));
+    std::ifstream file(path,std::ios::binary);
+    if(!file.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(n)))return false;
+    BindingTable t;
+    if(!t.Parse(data)||t.ProgramCount()!=7791||t.PassCount()!=2597)return false;
+    const auto operations=t.OperationCount();
+    size_t np=t.ProgramCount();
+    auto check=[&](size_t at){
+        data[at]^=0xff;bool rejected=!t.Parse(data);data[at]^=0xff;
+        return rejected&&t.ProgramCount()==np&&t.OperationCount()==operations;
+    };
+    const size_t passStart=24+7791*80;
+    const size_t opStart=passStart+2597*20;
+    if(!check(0)||!check(12)||!check(24+64)||!check(passStart+8)||!check(opStart))return false;
+    std::cout<<"SM3_ABI_TABLE programs="<<np<<" passes="<<t.PassCount()<<" operations="<<operations<<" corruptions_rejected=5\n";
+    return true;
+}
+inline HRESULT Compile(const char* text,const char* profile,Ref<ID3DBlob>& result){
+    Ref<ID3DBlob> errors;
+    return D3DCompile(text,std::strlen(text),nullptr,nullptr,nullptr,"main",profile,0,0,&result.p,&errors.p);
+}
+inline HRESULT Draw(IDirect3DDevice9* dev){
+    Ref<ID3DBlob> vsCode,psCode;
+    HRESULT hr=Compile("float4 Shift:register(c0); float4 main(float4 p:POSITION0):POSITION0{return p+Shift;}","vs_3_0",vsCode);
+    if(FAILED(hr))return hr;
+    hr=Compile("float4 Tint:register(c1); float4 main():COLOR0{return Tint;}","ps_3_0",psCode);
+    if(FAILED(hr))return hr;
+    Ref<IDirect3DVertexShader9> vs;Ref<IDirect3DPixelShader9> ps;
+    hr=dev->CreateVertexShader(static_cast<const DWORD*>(vsCode.p->GetBufferPointer()),&vs.p);if(FAILED(hr))return hr;
+    hr=dev->CreatePixelShader(static_cast<const DWORD*>(psCode.p->GetBufferPointer()),&ps.p);if(FAILED(hr))return hr;
+    Ref<IDirect3DSurface9> target,readback,oldTarget;
+    hr=dev->GetRenderTarget(0,&oldTarget.p);if(FAILED(hr))return hr;
+    hr=dev->CreateRenderTarget(4,4,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&target.p,nullptr);
+    if(FAILED(hr))return hr;
+    hr=dev->CreateOffscreenPlainSurface(4,4,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&readback.p,nullptr);
+    if(FAILED(hr))return hr;
+    // This runs on a dedicated device, never the game. Explicitly configure
+    // a small render target and restore the old target before returning.
+    hr=dev->SetRenderTarget(0,target.p);if(FAILED(hr))return hr;
+    auto run=[&]()->HRESULT{
+        D3DVIEWPORT9 vp{0,0,4,4,0,1};
+        HRESULT r=dev->SetViewport(&vp);if(FAILED(r))return r;
+        for(auto s:std::array<std::pair<D3DRENDERSTATETYPE,DWORD>,7>{{
+            {D3DRS_ZENABLE,FALSE},{D3DRS_ZWRITEENABLE,FALSE},
+            {D3DRS_ALPHABLENDENABLE,FALSE},{D3DRS_ALPHATESTENABLE,FALSE},
+            {D3DRS_CULLMODE,D3DCULL_NONE},{D3DRS_SRGBWRITEENABLE,FALSE},
+            {D3DRS_COLORWRITEENABLE,15}}}){
+            r=dev->SetRenderState(s.first,s.second);if(FAILED(r))return r;
+        }
+        r=dev->SetFVF(D3DFVF_XYZ);if(FAILED(r))return r;
+        r=dev->SetVertexShader(nullptr);if(FAILED(r))return r;
+        r=dev->SetPixelShader(nullptr);if(FAILED(r))return r;
+        const Float4 originalVS{0.125f,0.25f,0.5f,1},originalPS{0.5f,0.25f,0.125f,1};
+        r=dev->SetVertexShaderConstantF(0,originalVS.data(),1);if(FAILED(r))return r;
+        r=dev->SetPixelShaderConstantF(1,originalPS.data(),1);if(FAILED(r))return r;
+        PassInputs in;in.vs[0]={0,0,0,0};in.ps[0]={1,0,0,1};in.vsValid.set(0);in.psValid.set(0);
+        const std::array<BindingOp,2> ops{{
+            {BindingKind::FloatBank,1,0,1,0},{BindingKind::FloatBank,2,1,1,0}}};
+        bool attempted=false,restored=false;
+        PassInputs missing=in;missing.psValid.reset(0);
+        r=ExecuteBoundPass(dev,vs.p,ps.p,ops,missing,[](){return E_FAIL;},attempted,restored);
+        if(SUCCEEDED(r)||attempted||!restored)return E_FAIL;
+        r=dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff000000,1,0);if(FAILED(r))return r;
+        r=dev->BeginScene();if(FAILED(r))return r;
+        const float vertices[]{-1,-1,0.5f,-1,3,0.5f,3,-1,0.5f};
+        r=ExecuteBoundPass(dev,vs.p,ps.p,ops,in,[&](){
+            return dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,vertices,3*sizeof(float));
+        },attempted,restored);
+        const HRESULT end=dev->EndScene();
+        if(FAILED(r)||FAILED(end)||!attempted||!restored)return FAILED(r)?r:FAILED(end)?end:E_FAIL;
+        Float4 checkVS{},checkPS{};
+        r=dev->GetVertexShaderConstantF(0,checkVS.data(),1);if(FAILED(r))return r;
+        r=dev->GetPixelShaderConstantF(1,checkPS.data(),1);if(FAILED(r))return r;
+        Ref<IDirect3DVertexShader9> afterVS;Ref<IDirect3DPixelShader9> afterPS;
+        r=dev->GetVertexShader(&afterVS.p);if(FAILED(r))return r;
+        r=dev->GetPixelShader(&afterPS.p);if(FAILED(r))return r;
+        if(checkVS!=originalVS||checkPS!=originalPS||afterVS.p||afterPS.p)return E_FAIL;
+        r=dev->GetRenderTargetData(target.p,readback.p);if(FAILED(r))return r;
+        D3DLOCKED_RECT lock{};r=readback.p->LockRect(&lock,nullptr,D3DLOCK_READONLY);if(FAILED(r))return r;
+        DWORD pixel=0;
+        if(lock.pBits&&lock.Pitch>=16)std::memcpy(&pixel,static_cast<const char*>(lock.pBits)+2*lock.Pitch+8,4);
+        const HRESULT unlock=readback.p->UnlockRect();
+        if(FAILED(unlock)||pixel!=0xffff0000u)return FAILED(unlock)?unlock:E_FAIL;
+        std::cout<<"SM3_PASS_DRAW pixel=0xffff0000 constants_restored=1 shaders_restored=1 missing_input_rejected=1 game_verified=0\n";
+        return S_OK;
+    };
+    hr=run();const HRESULT restore=dev->SetRenderTarget(0,oldTarget.p);
+    return FAILED(restore)?restore:hr;
+}
+}
