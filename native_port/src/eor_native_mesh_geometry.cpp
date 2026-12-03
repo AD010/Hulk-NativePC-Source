@@ -106,8 +106,13 @@ std::vector<NativeIndexedMesh> DecodeNativeXboxIndexedMeshes(std::span<const std
   const auto id=Inspect(data);
   if(id.platform!=Platform::Xbox360)
     throw std::invalid_argument("PC D3D9 model uses a different geometry format");
-  if(id.model_name=="hulk_front-end_model" && data.size()==313229u)
+  // This frontend record uses a different mesh directory. A truncated
+  // or expanded copy must not fall through to the static-model scanner
+  // and accidentally admit a partial seven-mesh character.
+  if(id.model_name=="hulk_front-end_model") {
+    if(data.size()!=313229u)return {};
     return DecodeUsaFrontend(data);
+  }
   std::vector<NativeIndexedMesh> result;
   for(size_t at=0;at+15<data.size();) {
     if(B(data,at)==1 && BE32(data,at+1)==0) {
