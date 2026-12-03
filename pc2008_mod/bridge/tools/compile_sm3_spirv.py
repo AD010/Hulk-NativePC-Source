@@ -131,8 +131,10 @@ def compile_one(key, row, cross, fxc, out, variant=None, legacy_inputs=False):
                         info['finite_bound_retry']=True
                 if phase=='fxc' and legacy_inputs and stage==2 and p.returncode:
                     from sm3_pixel_control_flow import lower_cube_index, lower_dispatch_switch
+                    from sm3_acyclic_dispatch import lower_acyclic_dispatch
                     for diagnostic, transform, key in (
                         (b'X3548',lower_cube_index,'cube_index_rewrites'),
+                        (b'X3708',lower_acyclic_dispatch,'acyclic_dispatch_edges'),
                         (b'X3708',lower_dispatch_switch,'dispatch_rewrites')):
                         if p.returncode and diagnostic in p.stdout+p.stderr:
                             adapted,count=transform(hlsl.read_text(encoding='utf-8'))
@@ -155,6 +157,30 @@ def compile_one(key, row, cross, fxc, out, variant=None, legacy_inputs=False):
             native = dst.read_bytes()
             check_native(native, stage)
             from sm3_native_reflection import reflect
+            if legacy_inputs and stage==1:
+                try:
+                    reflect(native,stage)
+                except ValueError as exc:
+                    if str(exc).startswith('CTAB register extent: stage=1 set=2'):
+                        from sm3_vertex_bank_texture import lower_bank_texture
+                        adapted,count=lower_bank_texture(hlsl.read_text(encoding='utf-8'))
+                        if count:
+                            hlsl.write_text(adapted,encoding='utf-8')
+                            alternative=t/'texture-bank.bin'
+                            p=subprocess.run([str(fxc),'/nologo','/T',profile,'/E','main','/Fo',str(alternative),str(hlsl)],capture_output=True,timeout=60)
+                            if p.returncode==0 and alternative.is_file():
+                                other=alternative.read_bytes()
+                                try:
+                                    reflect(other,stage)
+                                except (ValueError,struct.error,UnicodeError):
+                                    info['vertex_texture_retry']='reflection_rejected'
+                                else:
+                                    native=other
+                                    alternative.replace(dst)
+                                    info['host_contract']['vertex_constant_texture']={'sampler':3,'format':'A32B32G32R32F','width':256,'height':1,'mip':0,'filter':'point','logical_registers':256,'reads':count}
+                            else:
+                                info['vertex_texture_retry']='fxc_rejected'
+                                (out/(stem+'.vertex-bank.log')).write_bytes((p.stdout+p.stderr)[:65536])
             try:
                 info['native_reflection'] = reflect(native, stage)
             except (ValueError, struct.error, UnicodeError) as exc:
@@ -179,11 +205,27 @@ def main():
     p.add_argument('--inventory-only',action='store_true')
     p.add_argument('--alpha-variants',action='store_true',help='compile both explicit native host alpha states for each PS')
     p.add_argument('--legacy-inputs',action='store_true',help='explicit experimental D3D9 input and host-flag ABI')
+    p.add_argument('--retry-report',type=Path,help='owner-only previous full-bank report; recompile pairs with a failed shader or CTAB')
+
     a=p.parse_args(); out=a.out.resolve(); repo=Path(__file__).resolve().parents[3]
     require(out!=repo and repo not in out.parents and not out.exists() and 0<=a.pairs<=2597 and
             1<=a.workers<=8,'private new output and valid selection required')
     modules,pairs=load(a.pack)
     selected=pairs[:a.pairs or None]
+    if a.retry_report:
+        require(not a.pairs and a.alpha_variants and a.legacy_inputs,'retry requires full bank and same variant selection')
+        previous=json.loads(a.retry_report.read_text(encoding='utf-8-sig'))
+        require(previous['source_modules']==len(modules) and previous['source_pairs']==len(pairs) and previous['selected_pairs']==len(pairs) and previous['alpha_variants'] is True and previous['legacy_inputs'] is True,'prior report coverage')
+        expected={(key,variant) for key,(stage,_) in modules.items() for variant in (('alpha0','alpha1') if stage==2 else (None,))}
+        seen=set();retry=set()
+        for row in previous['results']:
+            key,variant=row['source'],row['variant'];ident=(key,variant)
+            require(ident in expected and ident not in seen and row['spirv_sha256']==sha(modules[key][1]) and row['profile']==PROFILES[modules[key][0]][0],'prior report source identity')
+            seen.add(ident)
+            if row['status']!='compiled_candidate' or 'reflection_rejected' in row:retry.add(key)
+        require(seen==expected and retry,'prior full report incomplete or no failed candidates')
+        selected=[row for row in pairs if row[2] in retry or row[3] in retry]
+        require(selected,'empty retry selection')
     keys=sorted({key for _,_,vs,ps in selected for key in (vs,ps)})
     if not a.inventory_only:
         require(a.cross and a.fxc and a.cross.is_file() and a.fxc.is_file(),'compiler executables required')
@@ -236,7 +278,7 @@ def main():
              'attempted':len(rows),'compiled_candidates':len(good),
              'complete_compiled_pairs':complete,'reflected_candidates':len(reflections),
              'declaration_linked_pairs':linked,'dcl_only_linked_pairs':dcl_only_linked,'reflection_rejections':reflection_rejections,'linkage_failures':linkage_failures,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
-             'tools':tools,'legacy_inputs':a.legacy_inputs,'runtime_verified':False,'installation_approved':False,'results':rows}
+             'tools':tools,'legacy_inputs':a.legacy_inputs,'prior_retry_report_sha256':sha(a.retry_report.read_bytes()) if a.retry_report else None,'runtime_verified':False,'installation_approved':False,'results':rows}
     (out/'report.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in summary.items() if k not in ('results','linkage_failures')}))
     return 0 if a.inventory_only or len(good)==len(jobs) else 1
