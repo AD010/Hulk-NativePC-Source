@@ -102,7 +102,7 @@ def check_native(code, stage):
     raise ValueError('missing native END')
 
 
-def compile_one(key, row, cross, fxc, out, variant=None):
+def compile_one(key, row, cross, fxc, out, variant=None, legacy_inputs=False):
     stage, code = row
     profile = PROFILES[stage][0]
     info = {'source':key, 'profile':profile, 'spirv_sha256':sha(code), 'variant':variant}
@@ -126,6 +126,11 @@ def compile_one(key, row, cross, fxc, out, variant=None):
                     if phase=='fxc' and hlsl.is_file():
                         (out/(stem+'.rejected.hlsl')).write_bytes(hlsl.read_bytes())
                     return dict(info,status=phase+'_rejected',returncode=p.returncode)
+                if phase=='cross' and legacy_inputs:
+                    from sm3_legacy_inputs import lower
+                    adapted, contract = lower(hlsl.read_text(encoding='utf-8'), stage)
+                    info['host_contract'] = contract
+                    hlsl.write_text(adapted, encoding='utf-8')
             native = dst.read_bytes()
             check_native(native, stage)
             dst.replace(out/(stem+'.'+profile+'.bin'))
@@ -143,6 +148,7 @@ def main():
     p.add_argument('--workers',type=int,default=4)
     p.add_argument('--inventory-only',action='store_true')
     p.add_argument('--alpha-variants',action='store_true',help='compile both explicit native host alpha states for each PS')
+    p.add_argument('--legacy-inputs',action='store_true',help='explicit experimental D3D9 input and host-flag ABI')
     a=p.parse_args(); out=a.out.resolve(); repo=Path(__file__).resolve().parents[3]
     require(out!=repo and repo not in out.parents and not out.exists() and 0<=a.pairs<=2597 and
             1<=a.workers<=8,'private new output and valid selection required')
@@ -158,7 +164,7 @@ def main():
         cross,fxc=a.cross.resolve(),a.fxc.resolve()
         tools={'cross_sha256':sha(cross.read_bytes()),'fxc_sha256':sha(fxc.read_bytes())}
         with ThreadPoolExecutor(max_workers=a.workers) as pool:
-            rows=list(pool.map(lambda job:compile_one(job[0],modules[job[0]],cross,fxc,out,job[1]),jobs))
+            rows=list(pool.map(lambda job:compile_one(job[0],modules[job[0]],cross,fxc,out,job[1],a.legacy_inputs),jobs))
     good={(r['source'],r['variant']) for r in rows if r['status']=='compiled_candidate'}
     variants=('alpha0','alpha1') if a.alpha_variants else (None,)
     complete=sum((v,None) in good and all((s,k) in good for k in variants) for _,_,v,s in selected)
@@ -169,7 +175,7 @@ def main():
     summary={'source_modules':len(modules),'source_pairs':len(pairs),'selected_pairs':len(selected),
              'attempted':len(rows),'compiled_candidates':len(good),
              'complete_compiled_pairs':complete,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
-             'tools':tools,'runtime_verified':False,'installation_approved':False,'results':rows}
+             'tools':tools,'legacy_inputs':a.legacy_inputs,'runtime_verified':False,'installation_approved':False,'results':rows}
     (out/'report.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in summary.items() if k!='results'}))
     return 0 if a.inventory_only or len(good)==len(jobs) else 1
