@@ -1169,9 +1169,10 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
   gpu::VerifiedSceneFormat fmt{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
       true,true,{1,4,8,12,true,true,false}};
   auto& graph=fmt.original_graph;
-  graph.colors={4};graph.depths={8};graph.resolves={16,20};graph.depth_resolves={{16,8}};
+  graph.colors={4};graph.depths={8};graph.resolves={16,20,24};graph.depth_resolves={{16,8},{24,8}};
   graph.first_color=graph.final_color=4;graph.first_depth=8;graph.front_buffer=12;
-  for(const auto id:{4u,8u,16u,20u}){graph.extents[id]={w,h};graph.sample_counts[id]=1;}
+  for(const auto id:{4u,8u,16u,20u,24u}){graph.extents[id]={w,h};graph.sample_counts[id]=1;}
+  graph.extents[24]={w/2,h};
   graph.color_formats={{4,gpu::NativeColorFormat::Rgba8},{20,gpu::NativeColorFormat::Rgba8}};
   gpu::DiligentSceneTargets scene(device,context);
   eor::xdk::OriginalXdkClearF clear{};
@@ -1190,6 +1191,7 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
   if(!scene.ResolveOriginalDepthIntermediate(16,8,left) ||
      scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11) ||
      !scene.ResolveOriginalDepthIntermediate(16,8,right) ||
+     !scene.ResolveOriginalDepthIntermediate(24,8,eor::xdk::OriginalResolveRegion{{4,0,8,4},{0,0}}) ||
      !scene.ResolveOriginalIntermediate(20))
     throw std::runtime_error("Original regional depth or color snapshot copy failed");
   clear.has_rect=false;clear.depth=.5f;clear.color={0,0,1,1};
@@ -1200,6 +1202,8 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
   sample(scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11),{one,z,z,one},{one,one,one,one});
   sample(scene.IntermediateColorSRV(20,gpu::OriginalResolvedView::BlueFirst),{one,z,z,one},{z,one,z,one});
   sample(scene.IntermediateColorSRV(20),{z,z,one,one},{z,one,z,one});
+  sample(scene.IntermediateColorSRV(24,gpu::OriginalResolvedView::DepthRR11),
+      {one,one,one,one},{one,one,one,one});
 }
 
 // This fixture exercises the original font shaders on a controlled quad.

@@ -416,7 +416,12 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
        graph.Samples(dest,0)!=1u || graph.HasColor(dest) || graph.HasDepth(dest) ||
        graph.color_formats.contains(dest) ||
        !graph.extents.contains(dest) || !graph.extents.contains(src) ||
-       graph.extents.at(dest)!=graph.extents.at(src))return false;
+       !graph.extents.at(dest).width || !graph.extents.at(dest).height ||
+       graph.extents.at(dest).width>8192u || graph.extents.at(dest).height>8192u)return false;
+  // Regional depth Resolve may copy into a separately sized atlas.
+  // Source/destination dimensions and mapped copy phase are verified
+  // independently by the command planner and executor. Charge each
+  // actual destination allocation, not the source DSV's extent.
   for(auto id:graph.resolves)if(!charge(id,graph.HasDepthResolve(id),true))return false;
   for(auto id:graph.partial_msaa_sources)
     if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
