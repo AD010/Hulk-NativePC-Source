@@ -1267,6 +1267,45 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
   sample(scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11),
       {one,z,z,one},{one,one,one,one});
   std::cout<<"Three-cascade atlas actual tiles and initialized padding matched all sampled pixels\n";
+
+  // The real #312 transition: change the sample layout without replacing
+  // any original color or depth data. Read back both aspects after the
+  // inverse transfer. This exercises actual driver PSOs, not a CPU mock.
+  gpu::VerifiedSceneFormat relayout_format{gpu::NativeColorFormat::Rgba8,
+      gpu::NativeDepthFormat::D24S8,true,true,{1,6,10,12,true,true,false}};
+  auto& rg=relayout_format.original_graph;
+  rg.colors={4,5,6};rg.depths={8,9,10};rg.resolves={16,20};
+  rg.first_color=4;rg.first_depth=8;rg.final_color=6;rg.front_buffer=12;
+  rg.color_sample_relayouts={{5,4},{6,5}};
+  rg.depth_sample_relayouts={{9,8},{10,9}};
+  rg.depth_resolves={{16,10}};
+  for(const auto id:{4u,6u,8u,10u,12u,16u,20u}) {
+    rg.extents[id]={w,h};rg.sample_counts[id]=1;
+  }
+  for(const auto id:{5u,9u}) {
+    rg.extents[id]={w/2u,h/2u};rg.sample_counts[id]=4;
+  }
+  for(const auto id:{4u,5u,6u,12u,20u})rg.color_formats[id]=gpu::NativeColorFormat::Rgba8;
+  eor::xdk::OriginalXdkClearF relayout_clear{};
+  relayout_clear.flags=0x31;relayout_clear.has_color=true;
+  relayout_clear.color={1,0,0,1};relayout_clear.depth=0.f;
+  if(!scene.Prepare(frame,relayout_format) || !scene.BeginScene() ||
+     !scene.ClearVerifiedOriginalXdk(relayout_clear,size))
+    throw std::runtime_error("Native sample relayout source setup failed");
+  relayout_clear.has_rect=true;relayout_clear.rect={4,0,8,4};
+  relayout_clear.color={0,1,0,1};relayout_clear.depth=1.f;
+  if(!scene.ClearVerifiedOriginalXdk(relayout_clear,size) ||
+     !scene.SetOriginalColorTarget(0) || !scene.SetOriginalColorTarget(5) ||
+     !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(9) ||
+     !scene.SetOriginalColorTarget(0) || !scene.SetOriginalColorTarget(6) ||
+     !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(10) ||
+     !scene.ResolveOriginalDepthIntermediate(16,10) ||
+     !scene.ResolveOriginalIntermediate(20) || !scene.ResolveScene())
+    throw std::runtime_error("Native sample relayout GPU roundtrip failed");
+  sample(scene.IntermediateColorSRV(20),{one,z,z,one},{z,one,z,one});
+  sample(scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11),
+      {one,z,z,one},{one,one,one,one});
+  std::cout<<"Native 1x/4x/1x color and depth sample roundtrip matched pixels\n";
 }
 
 // This fixture exercises the original font shaders on a controlled quad.
