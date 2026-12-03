@@ -133,6 +133,11 @@ def compile_one(key, row, cross, fxc, out, variant=None, legacy_inputs=False):
                     hlsl.write_text(adapted, encoding='utf-8')
             native = dst.read_bytes()
             check_native(native, stage)
+            from sm3_native_reflection import reflect
+            try:
+                info['native_reflection'] = reflect(native, stage)
+            except (ValueError, struct.error, UnicodeError) as exc:
+                info['reflection_rejected'] = str(exc)
             dst.replace(out/(stem+'.'+profile+'.bin'))
             return dict(info,status='compiled_candidate',bytecode_sha256=sha(native),bytes=len(native))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -168,16 +173,33 @@ def main():
     good={(r['source'],r['variant']) for r in rows if r['status']=='compiled_candidate'}
     variants=('alpha0','alpha1') if a.alpha_variants else (None,)
     complete=sum((v,None) in good and all((s,k) in good for k in variants) for _,_,v,s in selected)
+    from sm3_native_reflection import pair_linkage
+    reflections={(r['source'],r['variant']):r['native_reflection'] for r in rows
+                 if r['status']=='compiled_candidate' and 'native_reflection' in r}
+    linked=0
+    linkage_failures=[]
+    for effect,ordinal,v,s in selected:
+        if (v,None) not in good or not all((s,k) in good for k in variants):
+            continue
+        try:
+            checks=[pair_linkage(reflections[v,None],reflections[s,k]) for k in variants]
+            if all(c['declaration_linkage'] for c in checks):
+                linked+=1
+            else:
+                linkage_failures.append({'effect':effect,'ordinal':ordinal,'checks':checks})
+        except (ValueError,KeyError) as exc:
+            linkage_failures.append({'effect':effect,'ordinal':ordinal,'reason':str(exc)})
     by_profile={}
     for r in rows:
         k=r['profile']+':'+r['status']
         by_profile[k]=by_profile.get(k,0)+1
     summary={'source_modules':len(modules),'source_pairs':len(pairs),'selected_pairs':len(selected),
              'attempted':len(rows),'compiled_candidates':len(good),
-             'complete_compiled_pairs':complete,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
+             'complete_compiled_pairs':complete,'reflected_candidates':len(reflections),
+             'declaration_linked_pairs':linked,'linkage_failures':linkage_failures,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
              'tools':tools,'legacy_inputs':a.legacy_inputs,'runtime_verified':False,'installation_approved':False,'results':rows}
     (out/'report.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
-    print(json.dumps({k:v for k,v in summary.items() if k!='results'}))
+    print(json.dumps({k:v for k,v in summary.items() if k not in ('results','linkage_failures')}))
     return 0 if a.inventory_only or len(good)==len(jobs) else 1
 
 
