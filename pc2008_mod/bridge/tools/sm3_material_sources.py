@@ -29,13 +29,14 @@ def recover(tail,ordinal,stage,bindings,platform):
     for group,(start,gid,nf,ns,nb,reserved) in enumerate(rows[ordinal*3:ordinal*3+3]):
         need(gid==group and not reserved and start+nf+ns+nb<=len(runs),'binding run extent')
         desc,hashes,values=groups[group]
+        need(desc[2]%16==0 and desc[2]//16==desc[-1],'parameter block slot extent')
         names={h[0]:v[0] for h,v in zip(hashes,values)}
         need(len(names)==len(hashes)==len(values)==desc[1],'parameter hash collision')
         for rs,first,count in ((2,start,nf),(3,start+nf,ns),(0,start+nf+ns,nb)):
             for slot,encoded in runs[first:first+count]:
                 reg,n=encoded&511,encoded>>9
                 key=(rs,reg,n)
-                need(n>0 and key not in mapped and (rs,reg) not in source,'duplicate/empty binding run')
+                need(n>0 and slot+n<=desc[2]//16 and key not in mapped and (rs,reg) not in source,'duplicate/empty binding run')
                 source[rs,reg]=True
                 mapped[key]=(group,slot,names)
     out=[];special=[]
@@ -80,7 +81,7 @@ def build(bank,index,arc):
                     stages[stage]=dict(r,source_sha256=p['sha256'])
                     counts['ordinary']+=len(r['bindings']);counts['special']+=len(r['special'])
                     counts['boolean']+=sum(x['register_set']==0 for x in r['bindings'])
-                passes.append(dict(effect=key,ordinal=t['ordinal'],stages=stages))
+                passes.append(dict(effect=key,ordinal=t['ordinal'],group_slots=[g[0][2]//16 for g in tail['parameter_groups']],stages=stages))
         counts['passes']=len(passes);result[platform]=passes;totals[platform]=dict(counts)
     need(totals=={'pc':{'ordinary':419,'special':98,'boolean':0,'passes':98},
                   'xbox':{'ordinary':26700,'special':432,'boolean':6,'passes':2597}},'original binding coverage drift')
