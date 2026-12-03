@@ -796,6 +796,21 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
     state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
     CopyTextureAttribs args{};
     args.pSrcTexture=state_->depth;args.pDstTexture=it->second;
+    const bool padded_atlas=graph.three_cascade_atlas_padding.contains(guest);
+    if(padded_atlas && !state_->completed_intermediates.contains(guest) &&
+       !state_->intermediate_coverage.contains(guest)) {
+      auto* dsv=it->second->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+      if(!dsv){AbortScene();return false;}
+      // Initialize only the native destination, BEFORE its first original
+      // copy. All three real tiles overwrite this clear; no original
+      // shadow depth is replaced. Force a state transition between clear
+      // and copy so their overlapping transfer writes are synchronized.
+      state_->context->ClearDepthStencil(dsv,CLEAR_DEPTH_FLAG,1.0f,0,
+          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      const StateTransitionDesc barrier{it->second.RawPtr(),RESOURCE_STATE_UNKNOWN,
+          RESOURCE_STATE_DEPTH_WRITE,STATE_TRANSITION_FLAG_UPDATE_STATE};
+      state_->context->TransitionResourceStates(1,&barrier);
+    }
     Box box{};
     if(src.Width!=dst.Width || src.Height!=dst.Height || !mapped->IsFull(src.Width,src.Height)) {
       const auto& r=mapped->source;
@@ -807,11 +822,18 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
     args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     state_->context->CopyTexture(args);
     if(!BindOriginalAttachments()){AbortScene();return false;}
-    if(!state_->completed_intermediates.contains(guest) &&
-       RecordOriginalResolveCoverage(state_->intermediate_coverage[guest],region,
-           original_src.width,original_src.height,original_dst.width,original_dst.height)) {
-      state_->completed_intermediates.insert(guest);
-      state_->intermediate_coverage.erase(guest);
+    if(!state_->completed_intermediates.contains(guest)) {
+      auto& coverage=state_->intermediate_coverage[guest];
+      const bool full=RecordOriginalResolveCoverage(coverage,region,
+          original_src.width,original_src.height,original_dst.width,original_dst.height);
+      // Do not expose the padded atlas until all three actual source
+      // regions have been copied, even though its padding is defined.
+      if(full || (padded_atlas &&
+          coverage.Covers({0,0,2048,1024},2048,2048) &&
+          coverage.Covers({0,1024,1024,2048},2048,2048))) {
+        state_->completed_intermediates.insert(guest);
+        state_->intermediate_coverage.erase(guest);
+      }
     }
     return true;
   } catch(...) {AbortScene();return false;}
