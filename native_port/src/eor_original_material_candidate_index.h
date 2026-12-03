@@ -148,7 +148,8 @@ class OriginalMaterialCandidateIndex {
   std::vector<OriginalSurfaceCandidate> FindLiveSurfaceCandidates(
       const std::array<uint32_t,16>& original_pixel_texture_keys,
       uint16_t verified_mask,uint32_t exact_model_hash=0,
-      size_t max_matches=64) const {
+      size_t max_matches=64,bool* exceeds_limit=nullptr) const {
+    if(exceeds_limit)*exceeds_limit=false;
     if(!verified_mask || !max_matches || entries_.empty())return {};
     std::set<uint32_t> hashes;
     for(size_t slot=0;slot<16;++slot) {
@@ -195,7 +196,10 @@ class OriginalMaterialCandidateIndex {
       if(!complete)continue;
       // Only reject after finding an actual extra FULL intersection.
       // Never truncate and falsely authorize a unique archive owner.
-      if(intersection.size()==max_matches)return {};
+      if(intersection.size()==max_matches) {
+        if(exceeds_limit)*exceeds_limit=true;
+        return {};
+      }
       intersection.push_back(owner);
     }
     return intersection;
