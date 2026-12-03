@@ -12,6 +12,25 @@ class Baseline(unittest.TestCase):
             n, bad = audit([{"file":"/hulk/src/a.cpp","command":"clang++ "+flag}],"/hulk")
             self.assertEqual(n,1)
             self.assertEqual(len(bad),1,flag)
+    def test_forwarded_architecture(self):
+        root = "/hulk"
+        for flag in [
+            "-mavx10.1-256", "/clang:-march=haswell",
+            "-march znver4", "-Xclang -target-cpu -Xclang haswell",
+            "-Xclang -target-feature -Xclang +avx2",
+            '-Xclang "-target-feature" -Xclang "+avx512f"',
+            "/clang:-mavx10.1-512", "-mcpu=skylake"
+        ]:
+            self.assertEqual(len(audit([{"file":root+"/src/a.cpp",
+                "command":"clang++ "+flag}],root)[1]),1,flag)
+        for flag in [
+            BASELINE, "/clang:-march=x86-64-v2",
+            "-Xclang -target-cpu -Xclang x86-64",
+            "-Xclang -target-feature -Xclang -avx",
+            "-mtune=haswell"
+        ]:
+            self.assertEqual(audit([{"file":root+"/src/a.cpp",
+                "command":"clang++ "+flag}],root),(1,[]),flag)
     def test_vendored(self):
         entries = [{"file":"/hulk/thirdparty/ffmpeg/a.c","command":"clang -mavx2"},
                    {"file":"/hulk/thirdparty/diligent-core/a.cpp","command":"clang++ -mavx2"}]
