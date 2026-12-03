@@ -81,15 +81,33 @@ int main() {
     const auto indexed=front.LoadName("hulk_front_end_model");
     assert(indexed && indexed->original_resource_hash==menu->original_resource_hash &&
            indexed->bytes==menu->bytes && indexed->source.model_name==menu->source.model_name);
+    const auto indexed_upper=front.LoadName("HULK_FRONT_END_MODEL");
+    const auto direct=front.LoadHash(0x21e3a96cu);
+    assert(indexed_upper && direct && indexed_upper->bytes==menu->bytes &&
+           direct->bytes==menu->bytes && !direct->name_hash_matches);
     assert(!front.LoadName("hulk_frontend_model"));
+    assert(!front.LoadHash(0xd35ffcc9u));
+    // The alias must not bypass the platform guard.
+    const auto foreign=MakeModel(!be,"hulk_front-end_model");
+    Save(idx,MakeIndex(be,0x21e3a96cu,uint32_t(foreign.size())));
+    data.assign(4,std::byte(0));data.insert(data.end(),foreign.begin(),foreign.end());Save(arc,data);
+    const auto wrong_platform=model::OriginalModelAssets::Open(idx,arc);
+    for(const auto name:{"hulk_front-end_model","hulk_front_end_model"}) {
+      rejected=false;
+      try{(void)wrong_platform.LoadName(name);}
+      catch(const std::invalid_argument&){rejected=true;}
+      assert(rejected);
+    }
     // The exceptional ID is not a bypass for a different model identity.
     Save(idx,MakeIndex(be,0x21e3a96cu,uint32_t(original.size())));
     data.assign(4,std::byte(0));data.insert(data.end(),original.begin(),original.end());Save(arc,data);
     front=model::OriginalModelAssets::Open(idx,arc);
-    rejected=false;
-    try{(void)front.LoadName("hulk_front-end_model");}
-    catch(const std::invalid_argument&){rejected=true;}
-    assert(rejected);
+    for(const auto name:{"hulk_front-end_model","hulk_front_end_model"}) {
+      rejected=false;
+      try{(void)front.LoadName(name);}
+      catch(const std::invalid_argument&){rejected=true;}
+      assert(rejected);
+    }
     std::filesystem::remove(idx);std::filesystem::remove(arc);
   }
 }

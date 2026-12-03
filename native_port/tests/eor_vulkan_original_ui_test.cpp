@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <array>
 #include "Buffer.h"
 #include "PipelineState.h"
@@ -1448,15 +1449,34 @@ static void VerifyFontDraw(IRenderDevice* device, IDeviceContext* context,
   CheckPixels(device,context,target,texels.mips.front());
   VerifyResolvedSampling(device,context,[&](ITextureView* view,const auto& left,const auto& right) {
     if(!view)throw std::runtime_error("Missing original sampled Resolve image view");
-    binding->GetVariableByName(SHADER_TYPE_PIXEL,"HulkTexture2D_s0")->Set(view,SET_SHADER_RESOURCE_FLAG_ALLOW_OVERWRITE);
-    render(binding);
+    // Do not let the previously verified font atlas SRB hide a stale
+    // Resolve descriptor. Each image gets its own actual shader bindings.
+    RefCntAutoPtr<IShaderResourceBinding> sampled;
+    pipeline->CreateShaderResourceBinding(&sampled,true);
+    if(!sampled)throw std::runtime_error("Resolve sampling SRB unavailable");
+    auto bind=[&](SHADER_TYPE stage,const char* name,IDeviceObject* object) {
+      auto* var=sampled->GetVariableByName(stage,name);
+      if(!var || !object)throw std::runtime_error("Resolve sampling descriptor unavailable");
+      var->Set(object);
+    };
+    bind(SHADER_TYPE_PIXEL,"HulkTexture2D_s0",view);
+    bind(SHADER_TYPE_PIXEL,"HulkSampler_s0",sampler);
+    bind(SHADER_TYPE_PIXEL,"HulkSharedConstants",shared);
+    bind(SHADER_TYPE_VERTEX,"HulkSharedConstants",shared);
+    render(sampled);
     const auto pixels=ReadPixels(device,context,target);
+    if(pixels.size()!=size_t(desc.Width)*desc.Height*4u || pixels.empty())
+      throw std::runtime_error("Incomplete original sampled Resolve readback");
     for(size_t i=0;i<pixels.size();i+=4) {
       const auto& expected=(i/4)%desc.Width<desc.Width/2 ? left : right;
       if(!std::equal(expected.begin(),expected.end(),pixels.begin()+i))
         throw std::runtime_error("Original sampled Resolve view returned incorrect components");
     }
   });
+  // Return to the initial source atlas after all three different native
+  // Resolve descriptors to catch descriptor lifetime/state regressions.
+  render(binding);
+  CheckPixels(device,context,target,texels.mips.front());
   std::cout<<"USA font shader DrawIndexed matched 131072 rendered pixels\n";
 }
 
