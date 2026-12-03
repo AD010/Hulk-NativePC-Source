@@ -205,6 +205,15 @@ inline HRESULT Draw(IDirect3DDevice9* dev){
         if(SUCCEEDED(geometry.Upload(dev,record,wrong,code,false))){dev->EndScene();return E_FAIL;}
         r=geometry.Upload(dev,record,id,code,false);
         if(FAILED(r)){dev->EndScene();return r;}
+        // Use a distinct, non-null baseline. Offsets/stride queried on
+        // a null stream are not a useful witness of stream restoration.
+        Ref<IDirect3DVertexBuffer9> baselineVB;Ref<IDirect3DIndexBuffer9> baselineIB;
+        r=dev->CreateVertexBuffer(128,D3DUSAGE_WRITEONLY,0,D3DPOOL_MANAGED,&baselineVB.p,nullptr);
+        if(SUCCEEDED(r))r=dev->CreateIndexBuffer(16,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_MANAGED,&baselineIB.p,nullptr);
+        if(SUCCEEDED(r))r=dev->SetStreamSource(0,baselineVB.p,0,12);
+        if(SUCCEEDED(r))r=dev->SetIndices(baselineIB.p);
+        if(SUCCEEDED(r))r=dev->SetStreamSourceFreq(0,1);
+        if(FAILED(r)){std::cout<<"SM3_GEOMETRY_BASELINE hr="<<std::hex<<r<<std::dec<<"\n";dev->EndScene();return r;}
         Ref<IDirect3DVertexDeclaration9> oldDeclaration;
         Ref<IDirect3DVertexBuffer9> oldVB;Ref<IDirect3DIndexBuffer9> oldIB;
         UINT oldOffset=0,oldStride=0,oldFreq=0;
@@ -213,7 +222,10 @@ inline HRESULT Draw(IDirect3DDevice9* dev){
         if(SUCCEEDED(r))r=dev->GetStreamSourceFreq(0,&oldFreq);
         if(SUCCEEDED(r))r=dev->GetIndices(&oldIB.p);
         if(FAILED(r)){dev->EndScene();return r;}
-        r=ExecuteBoundPass(dev,vs.p,ps.p,ops,in,[&](){return geometry.Draw(dev,id);},attempted,restored);
+        HRESULT drawHr=E_PENDING;
+        r=ExecuteBoundPass(dev,vs.p,ps.p,ops,in,[&](){drawHr=geometry.Draw(dev,id);return drawHr;},attempted,restored);
+        std::cout<<"SM3_GEOMETRY_EXEC hr="<<std::hex<<r<<" draw_hr="<<drawHr<<std::dec
+                 <<" attempted="<<attempted<<" restored="<<restored<<"\n";
         if(SUCCEEDED(r)){
             Ref<IDirect3DVertexDeclaration9> afterDecl;Ref<IDirect3DVertexBuffer9> afterVB;
             Ref<IDirect3DIndexBuffer9> afterIB;UINT offset=0,stride=0,freq=0;
@@ -222,7 +234,12 @@ inline HRESULT Draw(IDirect3DDevice9* dev){
             if(SUCCEEDED(r))r=dev->GetStreamSourceFreq(0,&freq);
             if(SUCCEEDED(r))r=dev->GetIndices(&afterIB.p);
             if(SUCCEEDED(r)&&(afterDecl.p!=oldDeclaration.p||afterVB.p!=oldVB.p||
-               afterIB.p!=oldIB.p||offset!=oldOffset||stride!=oldStride||freq!=oldFreq))r=E_FAIL;
+               afterIB.p!=oldIB.p||offset!=oldOffset||stride!=oldStride||freq!=oldFreq)){
+                std::cout<<"SM3_GEOMETRY_RESTORE_MISMATCH decl="<<(afterDecl.p==oldDeclaration.p)
+                         <<" vb="<<(afterVB.p==oldVB.p)<<" ib="<<(afterIB.p==oldIB.p)
+                         <<" offset="<<oldOffset<<"/"<<offset<<" stride="<<oldStride<<"/"<<stride
+                         <<" freq="<<oldFreq<<"/"<<freq<<"\n";r=E_FAIL;
+            }
         }
         const HRESULT end=dev->EndScene();
         if(FAILED(r)||FAILED(end)||!attempted||!restored)return FAILED(r)?r:FAILED(end)?end:E_FAIL;
@@ -232,13 +249,19 @@ inline HRESULT Draw(IDirect3DDevice9* dev){
         Ref<IDirect3DVertexShader9> afterVS;Ref<IDirect3DPixelShader9> afterPS;
         r=dev->GetVertexShader(&afterVS.p);if(FAILED(r))return r;
         r=dev->GetPixelShader(&afterPS.p);if(FAILED(r))return r;
-        if(checkVS!=originalVS||checkPS!=originalPS||afterVS.p||afterPS.p)return E_FAIL;
+        if(checkVS!=originalVS||checkPS!=originalPS||afterVS.p||afterPS.p){
+            std::cout<<"SM3_GEOMETRY_SHADER_RESTORE_MISMATCH vs="<<(checkVS==originalVS)<<" ps="<<(checkPS==originalPS)
+                     <<" vs_unbound="<<(!afterVS.p)<<" ps_unbound="<<(!afterPS.p)<<"\n";return E_FAIL;
+        }
         r=dev->GetRenderTargetData(target.p,readback.p);if(FAILED(r))return r;
         D3DLOCKED_RECT lock{};r=readback.p->LockRect(&lock,nullptr,D3DLOCK_READONLY);if(FAILED(r))return r;
         DWORD pixel=0;
         if(lock.pBits&&lock.Pitch>=16)std::memcpy(&pixel,static_cast<const char*>(lock.pBits)+2*lock.Pitch+8,4);
         const HRESULT unlock=readback.p->UnlockRect();
-        if(FAILED(unlock)||pixel!=0xffff0000u)return FAILED(unlock)?unlock:E_FAIL;
+        if(FAILED(unlock)||pixel!=0xffff0000u){
+            std::cout<<"SM3_GEOMETRY_PIXEL_MISMATCH pixel="<<std::hex<<pixel<<" unlock="<<unlock<<std::dec<<"\n";
+            return FAILED(unlock)?unlock:E_FAIL;
+        }
         std::cout<<"SM3_GEOMETRY_DRAW pixel=0xffff0000 indexed=1 stream_state_restored=1 wrong_digest_rejected=1\n";
         std::cout<<"SM3_PASS_DRAW pixel=0xffff0000 constants_restored=1 shaders_restored=1 missing_input_rejected=1 game_verified=0\n";
         return S_OK;
