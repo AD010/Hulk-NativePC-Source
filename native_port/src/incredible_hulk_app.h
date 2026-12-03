@@ -185,8 +185,19 @@ class IncredibleHulkApp : public rex::ReXApp {
                 std::filesystem::is_regular_file(native_pc_config_, config_error));
     // The SDK has loaded incredible_hulk.toml by this point. If its asset
     // path is absent or stale, Windows opens the native file picker once.
+    const auto configured_root=rex::cvar::Query<std::string>("game_data_root");
+    const std::filesystem::path configured_path(
+        std::u8string(configured_root.begin(),configured_root.end()));
+    const hulk::assets::AssetDiscoveryServices asset_services{
+      [](std::string_view name,std::string_view value) {
+        return rex::cvar::SetFlagByName(name,value);
+      },
+      [](bool warning,std::string_view message) {
+        if(warning) { REXLOG_WARN("{}",message); }
+        else { REXLOG_INFO("{}",message); }
+      }};
     const auto game = hulk::assets::LocateOrSelectGameData(
-        paths.game_data_root, paths.config_path);
+        configured_path,paths.game_data_root,paths.config_path,asset_services);
     if (!game) {
       // Canceling the system file picker exits normally, rather than showing
       // the misleading "--game_data_root was not provided" ReXGlue error.

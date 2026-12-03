@@ -1,6 +1,8 @@
 #pragma once
 #include <filesystem>
 #include <optional>
+#include <functional>
+#include <string_view>
 
 namespace hulk::assets {
 // True only when the INDEX.IND bytes match the separately audited USA
@@ -9,11 +11,18 @@ namespace hulk::assets {
 bool IsPinnedUsaIndex(const std::filesystem::path& original_index) noexcept;
 
 
-// Called from ReXApp::OnFinalizePaths after the single TOML is loaded.
-// An existing valid game directory is used directly. If none is found, on
-// Windows a native file picker asks for the user's own default.xex once and
-// writes its containing directory into the same TOML; no launcher required.
+// The actual native locator owns path discovery, hashing, picker and atomic
+// TOML write. The current executable loader supplies these two callbacks
+// until its live settings and logging owner are replaced. No SDK types.
+struct AssetDiscoveryServices {
+  std::function<bool(std::string_view,std::string_view)> set_option;
+  std::function<void(bool,std::string_view)> report; // true = warning
+};
+// This launch path still validates the original module while the native
+// graphics resource loader can select an authenticated data-only directory.
 std::optional<std::filesystem::path> LocateOrSelectGameData(
     const std::filesystem::path& configured_dir,
-    const std::filesystem::path& config_toml);
+    const std::filesystem::path& preferred,
+    const std::filesystem::path& config_toml,
+    const AssetDiscoveryServices& services);
 }  // namespace hulk::assets

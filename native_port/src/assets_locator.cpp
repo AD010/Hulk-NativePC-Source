@@ -5,16 +5,13 @@
 #include "native_game_data_root_store.h"
 #include "native_flat_asset_path.h"
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/logging.h>
-
 #include <array>
 #include <fstream>
 #include <iterator>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <system_error>
 
 #if defined(_WIN32)
@@ -31,6 +28,24 @@
 
 namespace hulk::assets {
 namespace {
+std::string Utf8Generic(const std::filesystem::path& path) {
+  const auto u8=path.generic_u8string();
+  return std::string(reinterpret_cast<const char*>(u8.data()),u8.size());
+}
+std::filesystem::path ExecutableFolder() {
+#ifdef _WIN32
+  std::array<wchar_t,32768> path{};
+  const auto count=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));
+  if(!count || count>=path.size())return {};
+  return std::filesystem::path(std::wstring(path.data(),count)).parent_path();
+#elif defined(__linux__)
+  std::error_code ec;
+  const auto executable=std::filesystem::read_symlink("/proc/self/exe",ec);
+  return ec?std::filesystem::path{}:executable.parent_path();
+#else
+  return {};
+#endif
+}
 
 #if defined(_WIN32)
 // Never select PAL game data for this SHA-pinned USA recomp.
@@ -81,7 +96,7 @@ bool IsUsXex(const std::filesystem::path& file) {
 // The user's USA global index differs from the older Xbox index by
 // 4250 resource entries. Localized indexes may legitimately differ.
 constexpr auto kPinnedUsaIndexSha256 = hulk::eor::kUsaGlobalIndexSha256;
-void AuditUsIndex(const std::filesystem::path& root) {
+void AuditUsIndex(const std::filesystem::path& root,const AssetDiscoveryServices& services) {
   constexpr auto known_us = kPinnedUsaIndexSha256;
   constexpr std::string_view prior =
       "46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820";
@@ -94,30 +109,30 @@ void AuditUsIndex(const std::filesystem::path& root) {
   // every launch, never trust a stale or manually set configuration flag.
   const auto flat=hulk::eor::source::VerifiedFlatDataDirectory(root,
       [&](const auto& index){return MatchesSha256(index,known_us);});
-  const auto layout=flat.empty()?std::string{}:flat.filename().string();
-  if(!rex::cvar::SetFlagByName("hulk_verified_flat_asset_directory",layout))
-    REXLOG_WARN("[HULK/ASSETS] Native flat data routing unavailable");
+  const auto layout=flat.empty()?std::string{}:Utf8Generic(flat.filename());
+  if(!services.set_option("hulk_verified_flat_asset_directory",layout))
+    services.report(true,"[HULK/ASSETS] Native flat data routing unavailable");
   else if(!layout.empty())
-    REXLOG_INFO("[HULK/ASSETS] Verified PC-style resource directory: {}",layout);
+    services.report(false,"[HULK/ASSETS] Verified PC-style resource directory: "+layout);
   for(const auto* name:{"SEGA.USM","EOR.USM","MARVEL.USM","CRI.USM"}) {
     const auto path=root/"DATA"/"XENON"/"MOVIES"/name;
     const auto request=std::string("DATA/XENON/MOVIES/")+name;
     if(IsOriginalCriMovie(path))continue;
     if(FindOriginalIntroMovieAlias(root,request))
-      REXLOG_INFO("[HULK/ASSETS] original intro movie alternate layout: {}",name);
+      services.report(false,std::string("[HULK/ASSETS] original intro movie alternate layout: ")+name);
     else
-      REXLOG_WARN("[HULK/ASSETS] original intro movie unavailable or ambiguous: {}",name);
+      services.report(true,std::string("[HULK/ASSETS] original intro movie unavailable or ambiguous: ")+name);
   }
   for (const auto& file : candidates) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec)) continue;
     if (MatchesSha256(file, known_us)) {
-      REXLOG_INFO("[HULK/US] User USA INDEX.IND verified: {}", file.string());
+      services.report(false,"[HULK/US] User USA INDEX.IND verified: "+Utf8Generic(file));
     } else if (MatchesSha256(file, prior)) {
-      REXLOG_WARN("[HULK/US] Older Xbox INDEX.IND detected, 4250 data "
-                  "differences versus user's USA index: {}", file.string());
+      services.report(true,"[HULK/US] Older Xbox INDEX.IND detected, 4250 data "
+                  "differences versus user's USA index: "+Utf8Generic(file));
     } else {
-      REXLOG_INFO("[HULK/US] Additional regional INDEX.IND: {}", file.string());
+      services.report(false,"[HULK/US] Additional regional INDEX.IND: "+Utf8Generic(file));
     }
   }
 }
@@ -138,11 +153,6 @@ bool ContainsXex(const std::filesystem::path& folder) {
 std::filesystem::path ToFolder(std::filesystem::path path) {
   if (path.filename() == "default.xex") path = path.parent_path();
   return path;
-}
-
-std::string Utf8Generic(const std::filesystem::path& path) {
-  const auto u8 = path.generic_u8string();
-  return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
 // TOML basic string with forward slashes instead of Windows '\\' escapes.
@@ -196,37 +206,38 @@ bool IsPinnedUsaIndex(const std::filesystem::path& original_index) noexcept {
 }
 
 std::optional<std::filesystem::path> LocateOrSelectGameData(
+    const std::filesystem::path& configured,
     const std::filesystem::path& preferred,
-    const std::filesystem::path& config_toml) {
-  // The ReXGlue default paths were computed before loading its TOML. Read
-  // the current cvar to honor the user-configured value from that TOML.
-  const auto from_toml = rex::cvar::Query<std::string>("game_data_root");
-  if (!from_toml.empty()) {
-    const auto candidate = ToFolder(rex::to_path(from_toml));
+    const std::filesystem::path& config_toml,
+    const AssetDiscoveryServices& services) {
+  if(!services.set_option || !services.report)return std::nullopt;
+  // Honor the already loaded user configuration before portable discovery.
+  if (!configured.empty()) {
+    const auto candidate = ToFolder(configured);
     if (ContainsXex(candidate)) {
 #if defined(_WIN32)
-      AuditUsIndex(candidate);
+      AuditUsIndex(candidate,services);
 #endif
       return candidate;
     }
-    REXLOG_WARN("[HULK/US] Data root absent or XEX does not match pinned USA SHA256: {}",
-                candidate.string());
+    services.report(true,"[HULK/US] Data root absent or XEX does not match pinned USA SHA256: "+
+                    Utf8Generic(candidate));
   }
   const auto preferred_dir = ToFolder(preferred);
   if (ContainsXex(preferred_dir)) {
 #if defined(_WIN32)
-    AuditUsIndex(preferred_dir);
+    AuditUsIndex(preferred_dir,services);
 #endif
     return preferred_dir;
   }
 
-  const auto exe = rex::filesystem::GetExecutableFolder();
+  const auto exe=ExecutableFolder();
   const std::array<std::filesystem::path, 4> candidates = {
       exe / "game", exe, exe.parent_path() / "game", exe.parent_path()};
-  for (const auto& candidate : candidates) {
+  if(!exe.empty())for (const auto& candidate : candidates) {
     if (ContainsXex(candidate)) {
 #if defined(_WIN32)
-      AuditUsIndex(candidate);
+      AuditUsIndex(candidate,services);
 #endif
       return candidate;
     }
@@ -236,23 +247,23 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
   const auto selected = SelectDefaultXex();
   if (!selected) return std::nullopt;
   const auto folder = std::filesystem::absolute(*selected);
-  AuditUsIndex(folder);
+  AuditUsIndex(folder,services);
 
   // Save into the existing and ONLY TOML, never a sidecar or new script.
   // Sync the live cvar too, so ReXGlue's F4 "Save" doesn't lose the path.
-  (void)rex::cvar::SetFlagByName("game_data_root", Utf8Generic(folder));
+  (void)services.set_option("game_data_root",Utf8Generic(folder));
   if (!config::SaveGameDataRoot(config_toml, folder)) {
-    REXLOG_WARN("[HULK/ASSETS] Could not save directory to {}",
-                config_toml.string());
+    services.report(true,"[HULK/ASSETS] Could not save directory to "+Utf8Generic(config_toml));
     MessageBoxW(nullptr,
         L"The game will launch, but Windows could not save the asset path."
         L" Please check write permissions for incredible_hulk.toml.",
         L"Hulk NativePC", MB_OK | MB_ICONWARNING);
   } else {
-    REXLOG_INFO("[HULK/ASSETS] Saved game data root in incredible_hulk.toml");
+    services.report(false,"[HULK/ASSETS] Saved game data root in incredible_hulk.toml");
   }
   return folder;
 #else
+  (void)config_toml;
   return std::nullopt;
 #endif
 }

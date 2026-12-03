@@ -483,6 +483,21 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(mixed.index("owner->gpu->CanReplayOriginalXdkTimeline(*snapshot)"),
                         mixed.index("aot::ReplayAotScene("))
 
+    def test_asset_locator_is_a_native_host_service(self):
+        locator=(ROOT / "native_port/src/assets_locator.cpp").read_text()
+        header=(ROOT / "native_port/src/assets_locator.h").read_text()
+        cmake=(ROOT / "native_port/CMakeLists.txt").read_text()
+        core=cmake.split("add_library(hulk_native_core STATIC",1)[1].split(")",1)[0]
+        for code in (locator,header):
+            self.assertNotIn("#include <rex/",code)
+            self.assertNotIn("rex::",code)
+        self.assertIn("src/assets_locator.cpp",core)
+        self.assertIn("GetModuleFileNameW",locator)
+        self.assertIn("GetOpenFileNameW",locator)
+        self.assertIn("BCryptFinishHash",locator)
+        self.assertIn("config::SaveGameDataRoot",locator)
+        self.assertIn("if (ContainsXex(candidate))",locator)
+
     def test_exclusive_startup_guard_precedes_runtime_and_preserves_config(self):
         app=(ROOT / "native_port/src/incredible_hulk_app.h").read_text()
         finalize=app.split("OnFinalizePaths(",1)[1].split("void OnPostLoadXexImage()",1)[0]
