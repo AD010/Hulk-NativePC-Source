@@ -1170,6 +1170,55 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
 
 // Sample real graph-owned Resolve views with the original Font_Main shader.
 // Overwrite the source attachments after the copy to expose stale bindings.
+// This test is also run by --mixed-targets, with no private game inputs.
+// Per-pixel distinct bytes distinguish a true sample roundtrip from
+// averaging, quadrant copying or a constant fill.
+static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context) {
+  namespace gpu=eor::gpu;
+  constexpr uint32_t w=8,h=4;
+  const eor::native::Size size{w,h};
+  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
+      true,true,{1,6,10,12,true,true,false}};
+  auto& g=format.original_graph;
+  g.colors={4,5,6};g.depths={8,9,10};
+  g.first_color=4;g.first_depth=8;g.final_color=6;g.front_buffer=12;
+  g.color_sample_relayouts={{5,4},{6,5}};
+  g.depth_sample_relayouts={{9,8},{10,9}};
+  for(const auto id:{4u,6u,8u,10u,12u}) {
+    g.extents[id]={w,h};g.sample_counts[id]=1;
+  }
+  for(const auto id:{5u,9u}) {
+    g.extents[id]={w/2u,h/2u};g.sample_counts[id]=4;
+  }
+  for(const auto id:{4u,5u,6u,12u})g.color_formats[id]=gpu::NativeColorFormat::Rgba8;
+  gpu::DiligentSceneTargets scene(device,context);
+  if(!scene.Prepare(frame,format) || !scene.BeginScene())
+    throw std::runtime_error("Native sample relayout mixed-target allocation failed");
+  eor::xdk::OriginalXdkClearF clear{};
+  clear.flags=0x31;clear.has_color=true;clear.has_rect=true;
+  std::vector<std::byte> expected;
+  for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
+    const auto value=x+y*w;
+    const std::array<uint32_t,4> bytes{value*7u,255u-value*3u,value*5u,255u};
+    for(size_t j=0;j<bytes.size();++j) {
+      clear.color[j]=float(bytes[j])/255.f;
+      expected.push_back(std::byte(bytes[j]));
+    }
+    clear.rect={int32_t(x),int32_t(y),int32_t(x+1u),int32_t(y+1u)};
+    clear.depth=float(value)/31.f;
+    if(!scene.ClearVerifiedOriginalXdk(clear,size))
+      throw std::runtime_error("Native sample relayout distinct source pixel setup failed");
+  }
+  if(!scene.SetOriginalColorTarget(0) || !scene.SetOriginalColorTarget(5) ||
+     !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(9) ||
+     !scene.SetOriginalColorTarget(0) || !scene.SetOriginalColorTarget(6) ||
+     !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(10) ||
+     !scene.ResolveScene() || !scene.ResolvedColorSRV() ||
+     ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture())!=expected)
+    throw std::runtime_error("Native sample relayout distinct pixel roundtrip mismatch");
+  std::cout<<"Native sample relayout distinct color pixels matched; depth transfers executed\n";
+}
 static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context,
     const std::function<void(ITextureView*,const std::array<std::byte,4>&,
                              const std::array<std::byte,4>&)>& sample) {
@@ -1728,6 +1777,7 @@ int main(int argc,char** argv) {
       VerifyNativeMrtAttachmentBinding(device,context);
       VerifyNativeColorTransfer(device,context);
       VerifySequentialTargets(device,context);
+      VerifyNativeSampleRelayout(device,context);
       return 0;
     }
     if(argc==4 && std::strcmp(argv[1],"--frontend-meshes")==0) {
