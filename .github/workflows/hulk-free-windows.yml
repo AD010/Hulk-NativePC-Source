@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,7 +38,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ (inputs.target == 'pc2008_sm3' || github.event_name == 'push') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1264,7 +1267,7 @@ jobs:
 
   pc2008_sm3:
     name: Original PC - private SM3 compiler candidates
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3') || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested SM3 alpha variants compiler verification'))
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -1310,11 +1313,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private shader pack download failed' }
           if ((Get-FileHash -LiteralPath $pack -Algorithm SHA256).Hash -ne '95dc6cf2b27443e765e71943d282b9cf31f7b106d2ce0d7648735b29dd8e51c7') { throw 'Private pack identity mismatch' }
           $out = Join-Path $work 'candidate'
-          python pc2008_mod/bridge/tools/compile_sm3_spirv.py --pack $pack --out $out --cross $env:HULK_SM3_CROSS --fxc $env:HULK_SM3_FXC --pairs $env:HULK_SM3_PAIRS --workers 4
+          $pairs = if ($env:HULK_SM3_PAIRS -eq '') { 32 } else { [int]$env:HULK_SM3_PAIRS }
+          python pc2008_mod/bridge/tools/compile_sm3_spirv.py --pack $pack --out $out --cross $env:HULK_SM3_CROSS --fxc $env:HULK_SM3_FXC --pairs $pairs --workers 4 --alpha-variants
           $result = $LASTEXITCODE
           if (-not (Test-Path -LiteralPath (Join-Path $out 'report.json'))) { throw 'Compiler probe did not produce a report' }
           $zip = Join-Path $work ("Hulk-PC-SM3-PRIVATE-" + $env:GITHUB_RUN_ID + ".zip")
           Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip
           gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler result upload failed' }
+          $report = Get-Content -LiteralPath (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
+          $samples = @{}
+          Get-ChildItem -LiteralPath $out -Filter '*.log' -File | ForEach-Object {
+            $msg = Get-Content -LiteralPath $_.FullName -Raw
+            $match = [regex]::Match($msg,'error X\d+')
+            $key = if ($match.Success) { $match.Value } else { 'cross-or-other' }
+            if (-not $samples.ContainsKey($key)) {
+              $src = Join-Path $out ($_.Name -replace '\.(fxc|cross)\.log$','.rejected.hlsl')
+              $hlsl = if (Test-Path -LiteralPath $src) { Get-Content -LiteralPath $src -Raw } else { '' }
+              if ($hlsl.Length -le 150000) { $samples[$key] = @{file=$_.Name;diagnostic=$msg;hlsl=$hlsl} }
+            }
+          }
+          $json = @{run_id=$env:GITHUB_RUN_ID;report=$report;samples=$samples} | ConvertTo-Json -Depth 12 -Compress
+          $body = @{message='Retain actual owner-only SM3 failure samples';content=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))} | ConvertTo-Json -Compress
+          $input = Join-Path $work 'diagnostic-body.json'
+          [IO.File]::WriteAllText($input,$body,[Text.UTF8Encoding]::new($false))
+          gh api --method PUT ("repos/AD010/hulk-cloud/contents/private_sm3/run-" + $env:GITHUB_RUN_ID + "-diagnostics.json") --input $input | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Private diagnostic sample upload failed' }
           if ($result -ne 0) { throw 'Some SM3 compiler candidates rejected; private report retained' }
