@@ -47,6 +47,14 @@ inline bool NativeBank(IDirect3DDevice9* dev,const std::filesystem::path& progra
     const HRESULT absent=bank.ExecuteFromOriginalGlobal(dev,0,0,false,true,blocks,input,
         [](){return E_FAIL;},attempted,restored);
     if(absent!=D3DERR_INVALIDCALL||attempted||!restored)return false;
+    SharedMaterialSnapshot shared;
+    const auto& known=SharedPasses[0];
+    if(bank.CaptureOriginalSharedMaterial(dev,known.effect,known.ordinal,0,0,shared))return false;
+    attempted=true;restored=false;
+    const HRESULT missingShared=bank.ExecuteFromSharedOriginalMaterial(dev,known.effect,known.ordinal,0,0,false,true,
+        MaterialBlock{},input,[](){return E_FAIL;},attempted,restored);
+    if(missingShared!=D3DERR_INVALIDCALL||attempted||!restored)return false;
+    std::cout<<"SM3_SHARED_MATERIAL foreign_executable_rejected=1 no_draw=1\n";
     std::cout<<"SM3_ORIGINAL_GLOBAL foreign_executable_rejected=1 no_draw=1\n";
     std::vector<DWORD> code;
     if(bank.ReadProgram(7791,code)||!bank.ReadProgram(0,code))return false;
@@ -124,6 +132,18 @@ inline HRESULT Draw(IDirect3DDevice9* dev){
     Ref<IDirect3DVertexShader9> vs;Ref<IDirect3DPixelShader9> ps;
     hr=dev->CreateVertexShader(static_cast<const DWORD*>(vsCode.p->GetBufferPointer()),&vs.p);if(FAILED(hr))return hr;
     hr=dev->CreatePixelShader(static_cast<const DWORD*>(psCode.p->GetBufferPointer()),&ps.p);if(FAILED(hr))return hr;
+    // Validate that GetFunction returns the exact original D3D9 bytecode,
+    // including CTAB, on the native device. No assumed digest equivalence.
+    auto matches=[&](auto* shader,ID3DBlob* source){
+        std::array<uint8_t,32> digest{};
+        if(!Digest(std::span<const uint8_t>(static_cast<const uint8_t*>(source->GetBufferPointer()),source->GetBufferSize()),digest))return false;
+        const auto wide=Hex(digest);std::string expected(wide.begin(),wide.end());
+        if(!MatchesOriginalShader(shader,expected))return false;
+        expected[0]=expected[0]=='0'?'1':'0';
+        return !MatchesOriginalShader(shader,expected);
+    };
+    if(!matches(vs.p,vsCode.p)||!matches(ps.p,psCode.p))return E_FAIL;
+    std::cout<<"SM3_GETFUNCTION exact_bytecode=1 wrong_digest_rejected=1\n";
     Ref<IDirect3DSurface9> target,readback,oldTarget;
     hr=dev->GetRenderTarget(0,&oldTarget.p);if(FAILED(hr))return hr;
     hr=dev->CreateRenderTarget(4,4,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&target.p,nullptr);
