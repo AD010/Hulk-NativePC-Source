@@ -1,5 +1,5 @@
 #pragma once
-#include "Sm3BindingTable.h"
+#include "Sm3NativeBank.h"
 #include <d3dcompiler.h>
 #include <fstream>
 #include <filesystem>
@@ -30,6 +30,45 @@ inline bool Table(const std::filesystem::path& path){
     const size_t opStart=passStart+2597*20;
     if(!check(0)||!check(12)||!check(24+64)||!check(passStart+8)||!check(opStart))return false;
     std::cout<<"SM3_ABI_TABLE programs="<<np<<" passes="<<t.PassCount()<<" operations="<<operations<<" corruptions_rejected=5\n";
+    return true;
+}
+
+inline bool NativeBank(IDirect3DDevice9* dev,const std::filesystem::path& programs,const std::filesystem::path& abi){
+    NativeShaderBank bank;
+    if(!bank.Open(programs,abi))return false;
+    std::vector<DWORD> code;
+    if(bank.ReadProgram(7791,code)||!bank.ReadProgram(0,code))return false;
+    for(uint32_t i=0;i<7791;++i){
+        if(FAILED(bank.Warm(dev,i))||bank.CacheSize()>128)return false;
+    }
+    // Reopen a deliberately damaged copy of the authenticated ABI. The
+    // failed Open must not destroy the already authenticated generation.
+    const auto damaged=abi.parent_path()/L"HSM3ABI1.corruption-test.bin";
+    if(std::filesystem::exists(damaged))return false;
+    std::vector<uint8_t> bytes;
+    if(!ReadPrivate(abi,1162204,bytes))return false;
+    bytes.back()^=1;
+    {std::ofstream f(damaged,std::ios::binary);if(!f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size()))return false;}
+    const bool rejected=!bank.Open(programs,damaged);
+    std::filesystem::remove(damaged);
+    if(!rejected||bank.Table().ProgramCount()!=7791||FAILED(bank.Warm(dev,0)))return false;
+    // Exercise the actual bytecode hash gate on an isolated copy of one
+    // program. Source files and original consolidated bank stay untouched.
+    const auto dir=abi.parent_path()/L"SM3-corruption-test";
+    if(!std::filesystem::create_directory(dir))return false;
+    const auto* p=bank.Table().Program(0);
+    auto name=Hex(p->source)+(p->stage==1?L".vs_3_0.bin":p->variant==1?L".alpha0.ps_3_0.bin":L".alpha1.ps_3_0.bin");
+    const auto file=dir/name;
+    if(!ReadPrivate(programs/name,524288,bytes)){std::filesystem::remove_all(dir);return false;}
+    bytes[4]^=1;
+    {std::ofstream f(file,std::ios::binary);if(!f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size())){std::filesystem::remove_all(dir);return false;}}
+    NativeShaderBank invalid;
+    const bool bad=invalid.Open(dir,abi)&&!invalid.ReadProgram(0,code)&&FAILED(invalid.Warm(dev,0));
+    std::filesystem::remove_all(dir);
+    if(!bad)return false;
+    bank.Clear();
+    if(bank.CacheSize()!=0)return false;
+    std::cout<<"SM3_AUTH_BANK verified_programs=7791 cache_limit=128 corrupt_abi_rejected=1 corrupt_shader_rejected=1\n";
     return true;
 }
 inline HRESULT Compile(const char* text,const char* profile,Ref<ID3DBlob>& result){
