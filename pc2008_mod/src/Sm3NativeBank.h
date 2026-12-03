@@ -2,7 +2,7 @@
 // Authenticated, device-local native shader bank. A pass is selected only
 // by original effect ID + ordinal and an explicit material alpha witness.
 #include "Sm3BindingTable.h"
-#include "Sm3MaterialRuns.h"
+#include "Sm3OriginalGlobal.h"
 #include <bcrypt.h>
 #include <filesystem>
 #include <fstream>
@@ -49,6 +49,7 @@ class NativeShaderBank{
     // releasing the game device. Never cache globally across device lifetime.
     BindingTable table_;
     MaterialRuns material_;
+    bool originalExeVerified_{};
     std::filesystem::path root_;
     IDirect3DDevice9* device_{};
     struct Slot{
@@ -84,6 +85,33 @@ public:
            !candidate.Parse(data)||!candidate.Matches([&](uint32_t e,uint32_t o){return table_.Find(e,o)!=nullptr;}))
             return false;
         material_=std::move(candidate);return true;
+    }
+    // This authenticates the original executable only. Actual renderer
+    // pointer chain and schema must still be verified at every capture.
+    bool OpenOriginalGlobalReader(){
+        originalExeVerified_=false;
+        if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
+        std::wstring name(32768,L'\0');
+        DWORD n=GetModuleFileNameW(nullptr,name.data(),static_cast<DWORD>(name.size()));
+        if(!n||n>=name.size())return false;
+        name.resize(n);
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> digest{};
+        originalExeVerified_=ReadPrivate(std::filesystem::path(name),4709888,bytes)&&bytes.size()==4709888&&
+            Digest(bytes,digest)&&Hex(digest)==L"6d71e479de73a5e3ee5f3a924ed2dc6f79aea9f0aac43b5984b1f77193d3b233";
+        return originalExeVerified_;
+    }
+    bool CaptureOriginalGlobal(OriginalGlobalSnapshot& output)const{
+        if(!originalExeVerified_||reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
+        auto read=[](uint32_t address,void* data,size_t size){
+            SIZE_T count=0;
+            return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(static_cast<uintptr_t>(address)),
+                                     data,size,&count)!=FALSE&&count==size;
+        };
+        auto schema=[](const std::array<uint8_t,364>& bytes){
+            std::array<uint8_t,32> digest{};
+            return Digest(bytes,digest)&&Hex(digest)==L"c338f01348e89dbceb569f47382e3442d98579043c730e3234455e185dc06b2d";
+        };
+        return ReadOriginalGlobal(read,schema,output);
     }
     const MaterialRuns& Materials()const noexcept{return material_;}
     const BindingTable& Table()const noexcept{return table_;}
@@ -150,6 +178,19 @@ public:
         PassInputs inputs=additional;
         if(!ApplyMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
         return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored);
+    }
+    // Only the common original global block is acquired here. The caller
+    // must still prove per-material and per-object ownership and pass state.
+    template<class Draw>
+    HRESULT ExecuteFromOriginalGlobal(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
+                bool alpha,bool alphaKnown,std::array<MaterialBlock,4> blocks,
+                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored){
+        attempted=false;restored=true;
+        OriginalGlobalSnapshot global;
+        if(!CaptureOriginalGlobal(global))return D3DERR_INVALIDCALL;
+        blocks[0]=global.Block();
+        return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
+                                         std::forward<Draw>(draw),attempted,restored);
     }
 };
 }
