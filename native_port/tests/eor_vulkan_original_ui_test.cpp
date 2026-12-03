@@ -1226,6 +1226,47 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
   sample(scene.IntermediateColorSRV(20),{z,z,one,one},{z,one,z,one});
   sample(scene.IntermediateColorSRV(24,gpu::OriginalResolvedView::DepthRR11),
       {one,one,one,one},{one,one,one,one});
+
+  // #306: three real 1024-square copies in a 2048-square depth atlas.
+  // The untouched lower-right region is defined to the far depth before
+  // the copies. Sample the entire atlas: both left tiles must retain
+  // their actual zero depth; both right tiles must return far depth.
+  gpu::VerifiedSceneFormat padded_format{gpu::NativeColorFormat::Rgba8,
+      gpu::NativeDepthFormat::D24S8,true,true,{1,4,8,12,true,true,false}};
+  auto& padded_graph=padded_format.original_graph;
+  padded_graph.colors={4};padded_graph.depths={8,9,10};padded_graph.resolves={16};
+  padded_graph.depth_resolves={{16,8}};
+  padded_graph.additional_depth_resolve_sources={{16,9},{16,10}};
+  padded_graph.three_cascade_atlas_padding.insert(16);
+  padded_graph.first_color=0;padded_graph.first_depth=8;
+  padded_graph.final_color=4;padded_graph.front_buffer=12;
+  padded_graph.extents[4]={w,h};padded_graph.sample_counts[4]=1;
+  padded_graph.color_formats[4]=gpu::NativeColorFormat::Rgba8;
+  for(const auto owner:{8u,9u,10u}) {
+    padded_graph.extents[owner]={1024,1024};padded_graph.sample_counts[owner]=1;
+  }
+  padded_graph.extents[16]={2048,2048};padded_graph.sample_counts[16]=1;
+  if(!scene.Prepare(frame,padded_format) || !scene.BeginScene())
+    throw std::runtime_error("Three-cascade depth atlas allocation failed");
+  for(uint32_t tile=0;tile<3u;++tile) {
+    eor::xdk::OriginalXdkClearF tile_clear{};
+    tile_clear.flags=0x10u;tile_clear.depth=tile==1u?1.0f:0.0f;
+    const eor::xdk::OriginalResolveRegion tile_region{{0,0,1024,1024},
+        {int32_t((tile%2u)*1024u),int32_t((tile/2u)*1024u)}};
+    if(!scene.SetOriginalDepthTarget(8u+tile) ||
+       !scene.ClearVerifiedOriginalXdk(tile_clear,{1024,1024}) ||
+       !scene.ResolveOriginalDepthIntermediate(16,8u+tile,tile_region) ||
+       bool(scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11))!=(tile==2u))
+      throw std::runtime_error("Three-cascade depth copy or readiness failed");
+  }
+  eor::xdk::OriginalXdkClearF finish_color{};
+  finish_color.flags=1u;finish_color.has_color=true;finish_color.color={0,0,0,1};
+  if(!scene.SetOriginalDepthTarget(0) || !scene.SetOriginalColorTarget(4) ||
+     !scene.ClearVerifiedOriginalXdk(finish_color,size) || !scene.ResolveScene())
+    throw std::runtime_error("Three-cascade atlas final target failed");
+  sample(scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11),
+      {one,z,z,one},{one,one,one,one});
+  std::cout<<"Three-cascade atlas actual tiles and initialized padding matched all sampled pixels\n";
 }
 
 // This fixture exercises the original font shaders on a controlled quad.
