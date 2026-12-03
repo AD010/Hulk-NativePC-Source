@@ -569,6 +569,74 @@ int main() {
     overlap.commands[6].captured_resolve->destination={0,0};
     assert(!gpu::PlanOriginalNativeTargets(overlap,1280,720));
   }
+  // Actual #287/#306 topology: three complete source depth tiles,
+  // one deliberately defined native padding quadrant. Do not admit
+  // missing or duplicate source writes or another shader's partial image.
+  {
+    auto cascade_frame=Source();
+    std::vector<RawCommand> cascade_commands;
+    cascade_commands.push_back({CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,0}});
+    for(uint32_t tile=0;tile<4u;++tile) {
+      const bool scene_depth=tile==3u;
+      const uint32_t owner=8u+tile;
+      const uint32_t w=scene_depth?1280u:1024u,h=scene_depth?720u:1024u;
+      cascade_commands.push_back({CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,owner}});
+      auto cascade_clear=Clear(0,w,h);
+      auto live=*cascade_clear.captured_clear_targets;
+      live.original_color_extent.reset();
+      live.original_depth_guest_object=owner;
+      live.original_depth_extent=OriginalSurfaceExtent{w,h};
+      cascade_clear.gpr[1]=cascade_clear.captured_clear->flags=0x30u;
+      cascade_clear.gpr[3]=0;
+      cascade_clear.captured_clear->has_color=false;
+      cascade_clear.captured_clear->depth=1.0f;
+      cascade_clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(live);
+      cascade_commands.push_back(cascade_clear);
+      RawCommand copy{CommandKind::Resolve,0x828897F8u,
+          scene_depth?0x8263bc84u:0x8263ba08u,{1,4,0,scene_depth?17u:16u,0}};
+      copy.captured_resolve_targets=cascade_clear.captured_clear_targets;
+      copy.captured_resolve_fixed=cascade_clear.captured_clear_fixed;
+      copy.captured_resolve_raster=live.raster;
+      if(!scene_depth) {
+        copy.gpr[2]=0x1000u;copy.gpr[4]=0x2000u;
+        copy.captured_resolve=OriginalResolveRegion{{0,0,1024,1024},
+            {int32_t((tile%2u)*1024u),int32_t((tile/2u)*1024u)}};
+      }
+      cascade_commands.push_back(copy);
+    }
+    cascade_commands.push_back({CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}});
+    cascade_frame.commands.insert(cascade_frame.commands.begin(),cascade_commands.begin(),cascade_commands.end());
+    auto& consumer=cascade_frame.calls[0];
+    consumer.observed_vs_matrices->original_texture_guest_objects[0]=17u;
+    consumer.observed_vs_matrices->original_texture_guest_objects[1]=16u;
+    consumer.observed_live_eor_effect_pass=aot::OriginalEffectPass{0xd6f16287u,0u};
+    consumer.observed_live_pixel_shader_header.emplace();
+    consumer.observed_live_pixel_shader_header->pixel_sampling.emplace();
+    consumer.observed_live_pixel_shader_header->pixel_sampling->sampled_slots=3u;
+    auto cascade_regs=std::make_shared<OriginalShaderRegisters>(*consumer.observed_shader_constants);
+    cascade_regs->valid_pixel_fetch=3u;
+    for(uint32_t slot=0;slot<2u;++slot) {
+      auto& fetch=cascade_regs->pixel_fetch[slot];
+      fetch[1]=22u;fetch[3]=0x1690u;fetch[5]=1u<<9;
+      fetch[2]=slot?2047u|(2047u<<13):1279u|(719u<<13);
+    }
+    consumer.observed_shader_constants=cascade_regs;
+    const auto cascade_plan=gpu::PlanOriginalNativeTargets(cascade_frame,1280,720);
+    assert(cascade_plan && cascade_plan->format.original_graph.three_cascade_atlas_padding==
+        std::set<uint32_t>{16u});
+    auto wrong_pass=cascade_frame;
+    wrong_pass.calls[0].observed_live_eor_effect_pass->pass_index=1u;
+    assert(!gpu::PlanOriginalNativeTargets(wrong_pass,1280,720));
+    auto wrong_caller=cascade_frame;
+    wrong_caller.commands[3].lr=0x8263A014u;
+    assert(!gpu::PlanOriginalNativeTargets(wrong_caller,1280,720));
+    auto duplicated_tile=cascade_frame;
+    duplicated_tile.commands[9].captured_resolve->destination={0,0};
+    assert(!gpu::PlanOriginalNativeTargets(duplicated_tile,1280,720));
+    auto wrong_clear_value=cascade_frame;
+    wrong_clear_value.commands[2].captured_clear->depth=0.5f;
+    assert(!gpu::PlanOriginalNativeTargets(wrong_clear_value,1280,720));
+  }
   auto frame=Source();
   assert(ValidateOriginalCommandTimeline(frame));
   auto plan=gpu::PlanOriginalNativeTargets(frame,1280,720);
