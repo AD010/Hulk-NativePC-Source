@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,10 +38,35 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-native-relayout-modules' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  build_relayout_modules:
+    name: Verify exact native attachment sample relayout
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-command compile and verify native sample relayout modules'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile sample-domain proof and all native transfer modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror ci/eor_native_sample_relayout_test.cpp -o /tmp/relayout-test
+          /tmp/relayout-test
+          echo '[HULK/RELAYOUT] exact sample-domain roundtrip passed'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq glslang-tools spirv-tools
+          glslangValidator --version
+          python3 native_port/tools/build_sample_relayout_shaders.py /tmp/relayout.h
+          echo '[HULK/RELAYOUT] 11 modules compiled and SPIR-V validated'
+          echo 'RELAYOUT_HEADER_BEGIN'
+          base64 -w 0 /tmp/relayout.h
+          echo
+          echo 'RELAYOUT_HEADER_END'
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
