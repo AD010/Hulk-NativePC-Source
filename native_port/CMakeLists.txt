@@ -158,6 +158,22 @@ endfunction()
 
 # This is a host library build, not a second game executable or a release.
 # It can be compiled and exercised without fetching any SDK or game bytes.
+option(HULK_NATIVE_RESOURCE_EXPORT_ONLY
+    "Build private offline native texture converter without SDK or Vulkan" OFF)
+if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)
+    hulk_add_eor_native_resources_target()
+    add_executable(hulk_export_native_textures ../ci/eor_export_native_textures.cpp)
+    target_link_libraries(hulk_export_native_textures PRIVATE hulk_eor_native_resources)
+    target_compile_definitions(hulk_export_native_textures PRIVATE
+        HULK_EXPORT_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    if(MINGW)
+        target_link_options(hulk_export_native_textures PRIVATE -municode)
+    endif()
+    enable_testing()
+    add_executable(eor_native_dds_export_test ../ci/eor_native_dds_export_test.cpp)
+    add_test(NAME eor_native_dds_export_test COMMAND eor_native_dds_export_test)
+    return()
+endif()
 option(HULK_NATIVE_CORE_ONLY "Build native host services without the transitional runtime" OFF)
 option(HULK_NATIVE_EOR_VULKAN_ONLY
     "Build the existing Win32 EoR/Vulkan device and swapchain without ReXGlue or NativeX" OFF)
@@ -266,6 +282,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_original_pc_menu_input_test
         eor_native_startup_test
         eor_archive_texture_retention_test
+        eor_native_dds_export_test
         eor_resource_generation_test
         eor_havok_packfile_test
         eor_native_havok_scheduler_test
