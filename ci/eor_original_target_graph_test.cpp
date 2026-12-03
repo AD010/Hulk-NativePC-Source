@@ -495,6 +495,59 @@ int main() {
     shared_backing_frame.commands[3].captured_resolve_fixed.reset();
     assert(!gpu::PlanOriginalNativeTargets(shared_backing_frame,1280,720));
   }
+  // #287 command 136: two different 1024x1024 DSVs write adjacent
+  // regions of a single 2048x1024 sampled shadow atlas. The second
+  // source is not an alias of the first; both must be initialized.
+  {
+    auto frame=Source();
+    std::vector<RawCommand> shadow;
+    shadow.push_back({CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,0}});
+    for(uint32_t i=0;i<2;++i) {
+      const uint32_t owner=8u+i;
+      shadow.push_back({CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,owner}});
+      auto clear=Clear(0,1024,1024);
+      auto live=*clear.captured_clear_targets;
+      live.original_color_extent.reset();
+      live.original_depth_guest_object=owner;
+      live.original_depth_extent=OriginalSurfaceExtent{1024,1024};
+      clear.gpr[1]=clear.captured_clear->flags=0x30u;
+      clear.captured_clear->has_color=false;
+      clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(live);
+      shadow.push_back(clear);
+      RawCommand copy{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,4,0x1000,16,0x2000}};
+      copy.captured_resolve_targets=clear.captured_clear_targets;
+      copy.captured_resolve_fixed=clear.captured_clear_fixed;
+      copy.captured_resolve_raster=live.raster;
+      copy.captured_resolve=OriginalResolveRegion{{0,0,1024,1024},{int32_t(i*1024),0}};
+      shadow.push_back(copy);
+    }
+    shadow.push_back({CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}});
+    frame.commands.insert(frame.commands.begin(),shadow.begin(),shadow.end());
+    auto& draw=frame.calls[0];
+    draw.observed_vs_matrices->original_texture_guest_objects[0]=16u;
+    draw.observed_live_pixel_shader_header.emplace();
+    draw.observed_live_pixel_shader_header->pixel_sampling.emplace();
+    draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots=1u;
+    auto regs=std::make_shared<OriginalShaderRegisters>(*draw.observed_shader_constants);
+    regs->valid_pixel_fetch=1u;
+    regs->pixel_fetch[0][1]=22u;
+    regs->pixel_fetch[0][2]=2047u|(1023u<<13);
+    regs->pixel_fetch[0][3]=0x1690u;
+    regs->pixel_fetch[0][5]=1u<<9;
+    draw.observed_shader_constants=regs;
+    const auto atlas=gpu::PlanOriginalNativeTargets(frame,1280,720);
+    assert(atlas);
+    const auto& graph=atlas->format.original_graph;
+    assert(graph.HasDepthResolveSource(16,8) && graph.HasDepthResolveSource(16,9));
+    assert(!graph.HasDepthResolveSource(16,10));
+    assert(graph.extents.at(16)==(OriginalSurfaceExtent{2048,1024}));
+    auto missing=frame;
+    missing.commands.erase(missing.commands.begin()+5); // second depth Clear
+    assert(!gpu::PlanOriginalNativeTargets(missing,1280,720));
+    auto overlap=frame;
+    overlap.commands[6].captured_resolve->destination={0,0};
+    assert(!gpu::PlanOriginalNativeTargets(overlap,1280,720));
+  }
   auto frame=Source();
   assert(ValidateOriginalCommandTimeline(frame));
   auto plan=gpu::PlanOriginalNativeTargets(frame,1280,720);

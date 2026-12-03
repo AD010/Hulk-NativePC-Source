@@ -393,6 +393,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
         const bool depth=graph.HasDepthResolve(guest);
         desc.Format=depth?new_depths.at(graph.depth_resolves.at(guest))->GetDesc().Format:
             Color(graph.ColorFormat(guest,verified.color));
+        if(depth)for(const auto& [dest,src]:graph.additional_depth_resolve_sources)
+          if(dest==guest && new_depths.at(src)->GetDesc().Format!=desc.Format)return false;
         desc.BindFlags=depth?Diligent::BIND_FLAGS(Diligent::BIND_DEPTH_STENCIL|Diligent::BIND_SHADER_RESOURCE):
             Diligent::BIND_SHADER_RESOURCE;
         Diligent::RefCntAutoPtr<Diligent::ITexture> target;
