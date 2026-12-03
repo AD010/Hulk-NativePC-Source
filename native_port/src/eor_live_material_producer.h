@@ -251,6 +251,12 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   const auto mask=call.observed_shader_constants->fixed_graphics_state->ReadOriginalXenosRegister(0x2104u);
   const auto count=mask ? OriginalDrawColorAttachmentCount(*call.observed_vs_matrices,*mask) : std::nullopt;
   if(!count)throw std::invalid_argument("Original scalar MRT selection unavailable");
+  if(!*count) {
+    if(!xdk::MatchesOriginalVertexOnlyFixedState(call) || pass.original_depth_unbound)
+      throw std::invalid_argument("Original detached depth draw lacks its DSV or vertex-only state");
+    state.NumRenderTargets=0;
+    state.RTVFormats[0]=TEX_FORMAT_UNKNOWN;
+  }
   if(*count>1u) {
     const auto mrt=PlanOriginalNativeMrtAttachments(format.original_graph,*call.observed_vs_matrices,*count);
     if(!mrt)throw std::invalid_argument("Original scalar MRT attachment ownership unavailable");

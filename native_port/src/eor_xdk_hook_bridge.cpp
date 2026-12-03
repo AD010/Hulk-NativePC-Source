@@ -4385,6 +4385,7 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
     if(!draw.observed_vs_matrices)
       return reject("projection: original Draw target snapshot missing");
     const auto& state=*draw.observed_vs_matrices;
+    const auto& extent=OriginalDrawRasterExtent(state);
     if(witness){witness->rt0=state.original_rt0_guest_object;witness->depth=state.original_depth_guest_object;}
     if(aspect_change) {
       if(!HasOriginalDrawProgram(draw))return reject("projection: original Draw program unverified");
@@ -4417,14 +4418,14 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
           if(!vertex || !CanDecodeOriginalRuntimeFont(draw,*vertex))
             return reject("projection: original Font_Main geometry missing");
         }
-      } else if(state.raster && state.original_color_extent &&
-                gpu::OriginalRasterHasNoCoverage(*state.raster,*state.original_color_extent)) {
+      } else if(state.raster && extent &&
+                gpu::OriginalRasterHasNoCoverage(*state.raster,*extent)) {
         // The actual viewport/scissor provably emits zero fragments at any
         // positive scale. Keep original vertex work, but no camera rewrite
         // is necessary. The backend independently checks this same Draw.
         continue;
-      } else if(!state.original_color_extent ||
-                (state.original_color_extent->width==source.width && state.original_color_extent->height==source.height)) {
+      } else if(!extent ||
+                (extent->width==source.width && extent->height==source.height)) {
         const auto* shader=pack.shaders->Find(*vs,aot::Stage::Vertex);
         const auto* reflection=pack.reflection->Find(*vs,aot::Stage::Vertex);
         if(!shader)return reject("projection: original vertex shader unavailable");
@@ -5030,7 +5031,7 @@ struct AutomaticEorOwner {
           // View classification also controls PC key art and world AF in
           // 16:9. Only the requirement for projection expansion depends
           // on whether the physical output changes the original aspect.
-          const auto& extent=call.observed_vs_matrices->original_color_extent;
+          const auto& extent=OriginalDrawRasterExtent(*call.observed_vs_matrices);
           const auto source=contract.output.original_guest;
           const double source_aspect=double(source.width)/source.height;
           if(extent && (extent->width!=source.width || extent->height!=source.height)) {

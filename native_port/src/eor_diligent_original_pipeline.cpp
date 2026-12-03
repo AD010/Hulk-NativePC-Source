@@ -68,7 +68,6 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     const Diligent::GraphicsPipelineDesc& source_proven_attachments) noexcept {
   using namespace Diligent;
   if(!source.original_guest_device ||
-     !source_proven_attachments.NumRenderTargets ||
      source_proven_attachments.NumRenderTargets>4u ||
      source_proven_attachments.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
      (source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
@@ -117,7 +116,13 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
      (polygon_mode==1u && (polygon_front!=2u || polygon_back!=2u)) ||
      (*raster&(7u<<11)) || (*raster&(1u<<20)))
     return {};
-  if(!xdk::ResolveOriginalBlendConstants(source,source_proven_attachments.NumRenderTargets))return {};
+  if(!source_proven_attachments.NumRenderTargets) {
+    const auto mask=source.ReadOriginalXenosRegister(0x2104u);
+    if(!mask || *mask || !(*depth&3u) || (*color&0x18u) ||
+       source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT)return {};
+    for(const auto format:source_proven_attachments.RTVFormats)
+      if(format!=TEX_FORMAT_UNKNOWN)return {};
+  } else if(!xdk::ResolveOriginalBlendConstants(source,source_proven_attachments.NumRenderTargets))return {};
   const uint32_t samples=(*surface>>16u)&3u;
   if(samples>2u)return {};
   const auto compare=OriginalCompare((*depth>>4u)&7u);
@@ -343,7 +348,8 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
   const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
   const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
   const auto color=fixed.ReadOriginalXenosRegister(0x2202u);
-  if(!mask || !depth || !color ||
+  if((!attachments.NumRenderTargets)!=xdk::HasOriginalDepthOnlyAttachments(live) ||
+     !mask || !depth || !color ||
      !xdk::IsOriginalVertexOnlyStage(xdk::ClassifyOriginalPixelStage(
        live.original_vs_guest_object,live.original_ps_guest_object,
        live.original_depth_guest_object,*mask,*depth,*color)))

@@ -173,6 +173,7 @@ inline bool VerifiedOriginalColorAttachmentPrefix(
 }
 inline std::optional<uint32_t> OriginalDrawColorAttachmentCount(
     const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
+  if(!mask && xdk::HasOriginalDepthOnlyAttachments(live))return 0u;
   const auto effective=EffectiveOriginalColorWriteMask(live,mask);
   if(!effective)return {};
   if(!live.original_color_attachments)return 1u;
@@ -404,6 +405,12 @@ struct VerifiedSceneFormat {
 // promote this format decoder alone to a permitted Vulkan Present.
 inline bool OriginalDrawDepthAttachment(const OriginalNativeTargetGraph& graph,
     const xdk::OriginalVsMatrices& live) noexcept {
+  if(graph.active() && xdk::HasOriginalDepthOnlyAttachments(live)) {
+    const auto id=live.original_depth_guest_object;
+    const auto size=graph.extents.find(id);
+    return graph.HasDepthImage(id) && size!=graph.extents.end() &&
+           size->second==*live.original_depth_extent && graph.Samples(id,0)!=0;
+  }
   return graph.active() ? graph.HasCompatibleDepthImage(live.original_rt0_guest_object,
       live.original_depth_guest_object) : live.original_depth_guest_object!=0;
 }
@@ -690,21 +697,27 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   };
   const char* surface_failure=nullptr;
   const auto register_targets=[&](const xdk::OriginalVsMatrices& state,
-      const xdk::OriginalXdkFixedGraphicsState& fixed,bool draw,bool depth_consumed,uint32_t clear_flags=0u) {
+      const xdk::OriginalXdkFixedGraphicsState& fixed,const xdk::RawDraw* draw,bool depth_consumed,uint32_t clear_flags=0u) {
     const auto fail=[&](const char* why){surface_failure=why;return false;};
     surface_failure=nullptr;
     if(!state.original_rt0_guest_object) {
-      if(draw || !depth_consumed || !clear_flags || (clear_flags&~0x30u) ||
+      const bool operation=draw ?
+          (xdk::HasOriginalDepthOnlyAttachments(state) && xdk::MatchesOriginalVertexOnlyFixedState(*draw)) :
+          (clear_flags && !(clear_flags&~0x30u));
+      if(!operation || !depth_consumed ||
          !state.original_guest_device || fixed.original_guest_device!=state.original_guest_device ||
          state.original_color_extent || !state.original_depth_guest_object ||
          !state.original_depth_extent)
-        return fail("detached RT0 requires original depth-only ClearF");
+        return fail("detached RT0 lacks verified depth-only Draw or ClearF");
       const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
       const auto depth=fixed.ReadOriginalXenosRegister(0x2002u);
       const auto extent=*state.original_depth_extent;
       if(!surface || !depth || ((*surface>>16u)&3u)>2u ||
          ((*depth>>16u)&1u) || (*surface&0x3fffu)<extent.width)
         return fail("detached depth surface format, pitch or samples unsupported");
+      if(draw && (!state.raster || !native::MapOriginalRasterWindow(*state.raster,
+          {extent.width,extent.height},{0,0,extent.width,extent.height})))
+        return fail("original depth-only viewport or depth range invalid");
       const auto samples=1u<<((*surface>>16u)&3u);
       if(!output.samples) {
         output.samples=samples;
@@ -835,14 +848,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // matching samples or a valid depth encoding. Only a genuine
       // consuming Draw or Clear can establish physical depth storage.
       const bool consumes_depth=(*control&3u)!=0u;
-      if(!register_targets(live,fixed,true,consumes_depth))
+      if(!register_targets(live,fixed,&draw,consumes_depth))
         return reject(surface_failure?surface_failure:"Draw surface format, extent, samples or raster");
     } else if(cmd.kind==xdk::CommandKind::ClearF &&
               (cmd.captured_clear_targets || cmd.captured_clear_fixed)) {
       if(!cmd.captured_clear_targets || !cmd.captured_clear_fixed ||
          cmd.captured_clear_targets->original_guest_device!=cmd.gpr[0] ||
          !cmd.captured_clear ||
-         !register_targets(*cmd.captured_clear_targets,*cmd.captured_clear_fixed,false,
+         !register_targets(*cmd.captured_clear_targets,*cmd.captured_clear_fixed,nullptr,
                            (cmd.captured_clear->flags&0x30u)!=0,cmd.captured_clear->flags))
         return reject(surface_failure?surface_failure:"Clear surface format, extent or samples");
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
@@ -852,7 +865,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       }
       if(cmd.captured_resolve_targets->original_guest_device!=cmd.gpr[0] ||
          cmd.captured_resolve_targets->original_rt0_guest_object!=cmd.captured_resolve_color_owner ||
-         !register_targets(*cmd.captured_resolve_targets,*cmd.captured_resolve_fixed,false,false))
+         !register_targets(*cmd.captured_resolve_targets,*cmd.captured_resolve_fixed,nullptr,false))
         return reject(surface_failure?surface_failure:"Resolve surface format, extent or samples");
       resolve_backing_observed=true;
     } else if(cmd.kind==xdk::CommandKind::ClearF)backing_complete=false;
@@ -1017,7 +1030,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       const auto& gpu=*draw.observed_vs_matrices;
-      if(final_resolved || !active_color || !active_depth ||
+      if(final_resolved || (!active_color && !xdk::HasOriginalDepthOnlyAttachments(gpu)) || !active_depth ||
          active_color!=gpu.original_rt0_guest_object ||
          *active_depth!=gpu.original_depth_guest_object ||
          (*active_depth && !depth_owners.contains(*active_depth)))return reject("Draw target chronology");
@@ -1033,7 +1046,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // possible viewport mappings (world/postprocess and fitted HUD).
       // No shader/view classification is inferred from the surface size.
       std::optional<OriginalClearCoverage::Rect> accessed;
-      const auto extent=graph.extents.at(active_color);
+      const auto raster_owner=active_color ? active_color : *active_depth;
+      const auto extent=graph.extents.at(raster_owner);
       const bool no_fragments=gpu.raster && OriginalRasterHasNoCoverage(*gpu.raster,extent);
       if(terminal_extent && extent!=*terminal_extent && gpu.raster) {
         const auto raster=native::MapOriginalRasterWindow(*gpu.raster,
@@ -1105,14 +1119,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         }
       }
       if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
-          graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
-          graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color)))return reject("Draw depth attachment mismatch");
+          graph.extents.at(*active_depth)!=extent ||
+          graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(raster_owner)))return reject("Draw depth attachment mismatch");
       // Do not require prior contents for a destination-independent Draw.
       // Geometry can write some samples before a later original full Clear.
       // Neither an opaque Draw nor a constant depth/stencil comparison
       // establishes full-image initialization; Resolve and subsequent
       // genuinely dependent operations still require proven contents.
-      if(color_may_write && !draw_ready(initialized_color,active_color,1u) && OriginalColorReadsPrior(fixed,0u))
+      if(active_color && color_may_write && !draw_ready(initialized_color,active_color,1u) && OriginalColorReadsPrior(fixed,0u))
         return reject("Draw blends with uninitialized RT0");
       if(stencil_may_pass && OriginalDepthReadsPrior(*control) && !draw_ready(initialized_depth,*active_depth,0x10u))
         return reject("Draw compares uninitialized depth");
@@ -1293,7 +1307,8 @@ inline bool MatchesVerifiedOriginalXdkDrawTargets(
       observed,format.original_screen,depth_bound,vertex_only);
   return format.original_screen.exact_guest_to_native_targets_verified &&
          observed.original_guest_device==format.original_screen.guest_device &&
-         graph.HasColor(observed.original_rt0_guest_object) &&
+         (graph.HasColor(observed.original_rt0_guest_object) ||
+          (vertex_only && depth_bound && xdk::HasOriginalDepthOnlyAttachments(observed))) &&
          graph.HasDepth(observed.original_depth_guest_object) &&
          OriginalDrawDepthAttachment(graph,observed)==depth_bound &&
          observed.original_vertex_declaration_guest_object &&

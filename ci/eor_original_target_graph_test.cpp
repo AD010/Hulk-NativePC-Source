@@ -86,6 +86,49 @@ int main() {
     const auto ops=gpu::PlanOriginalNativeClearOperations(graph,source.commands[2],0);
     assert(ops && ops->count==1 && ops->operations[0].owner==8);
     assert(gpu::SameOriginalTargetStorage(graph,graph));
+    // #278 command 12 follows the detached DSV ClearF with six indices,
+    // a verified vertex shader and no fragment program or color attachment.
+    auto with_draw=source;
+    auto draw=Source().calls.front();
+    draw.gpr[4]=6;
+    live.original_color_attachments.emplace();
+    live.original_vs_guest_object=16;
+    live.original_vertex_declaration_guest_object=20;
+    draw.observed_vs_matrices=live;
+    draw.observed_live_vertex_shader_header.emplace();
+    draw.original_pixel_stage=OriginalPixelStageKind::VertexOnlyDepthStencil;
+    fixed.original_register_values[16+21+5]=7341878u;
+    auto regs=std::make_shared<OriginalShaderRegisters>();
+    regs->fixed_graphics_state=fixed;
+    draw.observed_shader_constants=regs;
+    with_draw.calls.push_back(draw);
+    auto command=Source().commands[5];
+    command.gpr=draw.gpr;
+    with_draw.commands.insert(with_draw.commands.begin()+3,command);
+    assert(gpu::PlanOriginalNativeTargets(with_draw,1280,720));
+    assert(gpu::OriginalDrawColorAttachmentCount(live,0)==0u);
+    assert(gpu::MatchesVerifiedOriginalXdkDrawTargets(live,plan->format,true,true));
+    assert(!gpu::MatchesVerifiedOriginalXdkDrawTargets(live,plan->format,true,false));
+    assert(!gpu::MatchesVerifiedOriginalXdkDrawTargets(live,plan->format,false,true));
+    const auto reject_draw=[&](auto change) {
+      auto bad=with_draw;
+      change(bad.calls.front());
+      assert(!gpu::PlanOriginalNativeTargets(bad,1280,720));
+    };
+    reject_draw([](auto& d){d.observed_live_vertex_shader_header.reset();});
+    reject_draw([](auto& d){d.observed_vs_matrices->original_ps_guest_object=24;});
+    reject_draw([](auto& d){d.observed_vs_matrices->original_color_attachments.reset();});
+    reject_draw([](auto& d){(*d.observed_vs_matrices->original_color_attachments)[3].guest_object=28;});
+    reject_draw([](auto& d){d.observed_vs_matrices->original_depth_guest_object=32;});
+    reject_draw([](auto& d){d.observed_vs_matrices->raster.reset();});
+    reject_draw([](auto& d){
+      auto r=std::make_shared<OriginalShaderRegisters>(*d.observed_shader_constants);
+      r->fixed_graphics_state->original_register_values[16+4]=1;
+      d.observed_shader_constants=r;
+    });
+    auto uninitialized=with_draw;
+    uninitialized.commands.erase(uninitialized.commands.begin()+2);
+    assert(!gpu::PlanOriginalNativeTargets(uninitialized,1280,720));
     auto invalid=source;
     invalid.commands[4].gpr[1]=4u;invalid.commands[4].gpr[2]=0u;
     assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));

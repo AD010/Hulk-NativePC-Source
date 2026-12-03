@@ -766,6 +766,87 @@ static void VerifyMaterialReplay(IRenderDevice* device,IDeviceContext* context,
              "64000 pixels matched in one offscreen composite\n";
 }
 
+// Write depth with an authenticated USA vertex program, no fragment program
+// and zero RTVs. A later EQUAL color draw exposes the written half by readback.
+static void VerifyDetachedDepthDraw(IRenderDevice* device,IDeviceContext* context,
+    eor::gpu::DiligentAotShaderModules& modules,const eor::aot::ShaderBank& bank,
+    const eor::aot::EffectCatalog& effects,const eor::aot::OriginalVirtualShaderIdentity& ids,
+    const eor::aot::OriginalLiveXdkShaderHeaderWitness& witness,uint64_t epoch,
+    uint32_t ordinal,IBuffer* shared) {
+  namespace gpu=eor::gpu;
+  namespace xdk=eor::xdk;
+  constexpr uint32_t w=64,h=32;
+  auto pass=FillRectPass();
+  auto state=pass.exact_render_state;
+  state.NumRenderTargets=0;state.RTVFormats[0]=TEX_FORMAT_UNKNOWN;
+  state.DSVFormat=TEX_FORMAT_D24_UNORM_S8_UINT;
+  state.InputLayout={pass.exact_host_input_layout.data(),1};
+  xdk::OriginalVsMatrices live;
+  live.original_guest_device=1;live.original_vs_guest_object=0x100;
+  live.original_depth_guest_object=8;live.original_depth_extent=xdk::OriginalSurfaceExtent{w,h};
+  live.original_color_attachments.emplace();
+  auto fixed=FixtureFixedState(1,0,0,w,6u|(7u<<4));
+  auto writer=gpu::CreateOriginalVertexOnlyVulkanPipeline(device,modules,bank,ids,witness,
+      live,fixed,epoch,ordinal,state);
+  const auto& physical=writer.pipeline->GetGraphicsPipelineDesc();
+  if(physical.NumRenderTargets || !physical.DepthStencilDesc.DepthWriteEnable)
+    throw std::runtime_error("Detached depth PSO lost original write state");
+  writer.bindings->GetVariableByName(SHADER_TYPE_VERTEX,"HulkSharedConstants")->Set(shared);
+  pass.exact_render_state.DSVFormat=TEX_FORMAT_D24_UNORM_S8_UINT;
+  pass.exact_render_state.DepthStencilDesc.DepthEnable=true;
+  pass.exact_render_state.DepthStencilDesc.DepthWriteEnable=false;
+  pass.exact_render_state.DepthStencilDesc.DepthFunc=COMPARISON_FUNC_EQUAL;
+  auto reader=gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,pass);
+  for(auto stage:{SHADER_TYPE_VERTEX,SHADER_TYPE_PIXEL})
+    reader.bindings->GetVariableByName(stage,"HulkSharedConstants")->Set(shared);
+  std::array<float,1024> registers{};
+  registers[21*4]=registers[21*4+3]=1;
+  modules.BindDirectFloatRegisters(context,reader.bindings,eor::aot::Stage::Pixel,registers);
+  gpu::DiligentSceneTargets scene(device,context);
+  eor::native::Size size{w,h};
+  eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
+      true,true,{1,4,8,12,true,true,false}};
+  auto& graph=format.original_graph;
+  graph.colors={4};graph.depths={8};graph.first_depth=8;graph.final_color=4;graph.front_buffer=12;
+  graph.extents={{4,{w,h}},{8,{w,h}}};graph.sample_counts={{4,1},{8,1}};
+  graph.color_formats={{4,gpu::NativeColorFormat::Rgba8}};
+  xdk::OriginalXdkClearF clear{};
+  clear.flags=0x10u;clear.depth=1;
+  if(!scene.Prepare(frame,format) || !scene.BeginScene() || !scene.DepthBound() ||
+     !scene.ClearVerifiedOriginalXdk(clear,size))
+    throw std::runtime_error("Depth-only render pass could not initialize its DSV");
+  const std::array<float,12> triangle{-1,-1,0,1,3,-1,0,1,-1,3,0,1};
+  auto vertex=BufferOf(device,BIND_VERTEX_BUFFER,triangle);
+  auto index=BufferOf(device,BIND_INDEX_BUFFER,std::array<uint32_t,3>{0,1,2});
+  IBuffer* stream=vertex;Uint64 offset=0;
+  context->SetVertexBuffers(0,1,&stream,&offset,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->SetIndexBuffer(index,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const auto draw=[&](const gpu::OriginalVulkanPipeline& pso,int right) {
+    context->SetPipelineState(pso.pipeline);
+    const Viewport viewport{0.f,0.f,float(w),float(h),0.f,1.f};
+    const Rect scissor{0,0,right,int(h)};
+    context->SetViewports(1,&viewport,w,h);context->SetScissorRects(1,&scissor,w,h);
+    context->CommitShaderResources(pso.bindings,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->DrawIndexed({3,VT_UINT32,DRAW_FLAG_VERIFY_ALL});
+  };
+  draw(writer,w/2);
+  clear.flags=1;clear.has_color=true;clear.color={0,0,1,1};
+  if(!scene.SetOriginalColorTarget(4) || !scene.DepthBound() ||
+     !scene.ClearVerifiedOriginalXdk(clear,size))
+    throw std::runtime_error("Reattaching color lost the preceding DSV-only draw");
+  draw(reader,w);
+  if(!scene.ResolveScene())throw std::runtime_error("Depth comparison resolve failed");
+  const auto pixels=ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture());
+  for(uint32_t i=0;i<w*h;++i) {
+    const bool hit=(i%w)<w/2;
+    const std::array expected{std::byte(hit?255:0),std::byte{0},std::byte(hit?0:255),std::byte{255}};
+    if(!std::equal(expected.begin(),expected.end(),pixels.begin()+4*i))
+      throw std::runtime_error("Depth-only indexed draw failed physical depth comparison");
+  }
+  std::cout<<"Vertex-only DSV write preserved depth for 2048 verified color pixels\n";
+}
+
 // Shader objects and the command timeline below belong to the test. The glyph
 // stream, shader containers, atlas and texture fetch are supplied privately.
 static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* context,
@@ -806,6 +887,10 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
     };
     return aot::ObserveOriginalBoundXdkShader(identities,object,stage,read,&memory,epoch,ordinal);
   };
+  const auto depth_shader=shader_object(FillRectPass().original_vertex_shader_sha256,
+      aot::Stage::Vertex,0x100,sequence);
+  if(!depth_shader)throw std::runtime_error("Original vertex-only fixture shader identity unavailable");
+  VerifyDetachedDepthDraw(device,context,modules,bank,effects,identities,*depth_shader,sequence,ordinal,shared);
   gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
       true,true,{1,2,3,4,true,true,false}};
   const auto& screen=format.original_screen;

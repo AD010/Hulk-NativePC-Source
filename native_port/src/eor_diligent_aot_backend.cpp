@@ -478,10 +478,14 @@ static void ValidateSourceOriginalMaterialPass(
   if(owner.pipeline.original_runtime_draw_verified!=bool(owner.pipeline.original_runtime_frame))
     throw std::invalid_argument("Original runtime material has no matching source frame");
   const auto target=owner.pipeline.original_color_owner;
-  if(formats.original_graph.active() && !formats.original_graph.HasColor(target))
+  const auto& vertex_only=owner.pipeline.original_vertex_only;
+  const bool depth_only=!target && vertex_only && formats.original_graph.active() &&
+      xdk::HasOriginalDepthOnlyAttachments(vertex_only->live) &&
+      OriginalDrawDepthAttachment(formats.original_graph,vertex_only->live);
+  if(formats.original_graph.active() && !formats.original_graph.HasColor(target) && !depth_only)
     throw std::invalid_argument("Original material target owner absent from graph");
   const auto native_color=formats.original_graph.ColorFormat(target,formats.color);
-  const auto samples=formats.original_graph.Samples(target,frame.samples);
+  const auto samples=formats.original_graph.Samples(depth_only ? vertex_only->live.original_depth_guest_object : target,frame.samples);
   const Diligent::TEXTURE_FORMAT color =
       native_color==NativeColorFormat::Rgba8 ?
           Diligent::TEX_FORMAT_RGBA8_UNORM :
@@ -586,7 +590,9 @@ static void ValidateSourceOriginalMaterialPass(
     const auto& gpu=pass.exact_render_state;
     // The owned host scene has exactly one color RT and one depth RT.
     // Never bind a PSO expecting mismatched sample counts or formats.
-    if(!gpu.NumRenderTargets || gpu.NumRenderTargets>4u || gpu.RTVFormats[0]!=color ||
+    if((gpu.NumRenderTargets==0)!=depth_only || gpu.NumRenderTargets>4u ||
+       gpu.RTVFormats[0]!=(depth_only ? Diligent::TEX_FORMAT_UNKNOWN : color) ||
+       (depth_only && pass.original_depth_unbound) ||
        gpu.DSVFormat!=(pass.original_depth_unbound ? Diligent::TEX_FORMAT_UNKNOWN : depth) ||
        (!pass.original_depth_unbound && formats.depth==NativeDepthFormat::None) ||
        gpu.SmplDesc.Count!=samples)
@@ -1480,6 +1486,9 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
     if(!xdk::MatchesOriginalVertexOnlyFixedState(call) || proof.frame!=frame || proof.ordinal!=ordinal ||
        material.original_model_hash!=live.original_guest_device ||
        proof.live.original_vs_guest_object!=live.original_vs_guest_object ||
+       proof.live.original_rt0_guest_object!=live.original_rt0_guest_object ||
+       proof.live.original_depth_guest_object!=live.original_depth_guest_object ||
+       xdk::HasOriginalDepthOnlyAttachments(proof.live)!=xdk::HasOriginalDepthOnlyAttachments(live) ||
        !call.observed_shader_constants->fixed_graphics_state ||
        proof.fixed.original_register_values!=call.observed_shader_constants->fixed_graphics_state->original_register_values)
       throw std::invalid_argument("Vertex-only transient draw proof mismatch");
@@ -1719,7 +1728,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     // or the source translator's verified packed layout for each stage.
     try {
       State::PackedConstants packed;
-      const auto target=d.guest_vs_matrices->original_rt0_guest_object;
+      const auto& live=*d.guest_vs_matrices;
+      const auto target=xdk::HasOriginalDepthOnlyAttachments(live) ?
+          live.original_depth_guest_object : live.original_rt0_guest_object;
       const auto source_extent=s.format.original_graph.SourceExtent(target,s.frame.original_guest);
       const auto host_extent=s.format.original_graph.active() ?
           s.format.original_graph.HostExtent(target,s.frame) : s.frame.world;
@@ -1773,7 +1784,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       // Draw independently owns the actual attachment set and PSO state.
       const auto mask=live_state.ReadOriginalXenosRegister(0x2104u);
       const auto count=mask ? OriginalDrawColorAttachmentCount(*d.guest_vs_matrices,*mask) : std::nullopt;
-      if(!count)return false;
+      if(!count || (!*count && (!d.original_vertex_only || pass.original_depth_unbound)))return false;
       auto attachments=pass.exact_render_state;
       attachments.NumRenderTargets=static_cast<Diligent::Uint8>(*count);
       std::array<uint32_t,4> mrt_owners{};
@@ -1805,9 +1816,11 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         if(!reference)return false;
         packed.stencil_reference=*reference&255u;
       }
-      const auto blend=xdk::ResolveOriginalBlendConstants(live_state,*count);
-      if(!blend)return false;
-      if(blend->used)packed.blend_constants=blend->values;
+      if(*count) {
+        const auto blend=xdk::ResolveOriginalBlendConstants(live_state,*count);
+        if(!blend)return false;
+        if(blend->used)packed.blend_constants=blend->values;
+      }
       if(!same_attachments || !MatchesOriginalXdkGraphicsState(pass,live_state)) {
         // A streamed material owns the shader pair, vertex layout and
         // images, but fixed-function state belongs to the actual Draw.
@@ -2418,7 +2431,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
             color_mask?std::optional<uint32_t>{(*color_mask>>(4u*slot))&15u}:std::nullopt);
       if(!s.scene.RestoreOriginalDrawColorTargets())return false;
       native_mrt_bound=false;
-    } else {
+    } else if(graphics.NumRenderTargets) {
       s.resolve_reuse.DrawColorWritten(s.format.original_graph.ColorBacking(s.scene.ActiveOriginalColor()),
           color_mask?std::optional<uint32_t>{*color_mask&15u}:std::nullopt);
     }
