@@ -277,6 +277,15 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
             import stage_pc_sign_uv as sign
             manifests.append(sign.stage(pc_index,pc_data/'MODELS.ARC',xb_index,
                 Path(xbox_sign_models).resolve(),region,converted/'world.json',decoded,root/'sign'))
+            # Match the Extras policy: never expose Xbox artwork under the
+            # original PC texture identity while the old UVs may be active.
+            texture_path=converted/'world.json'
+            texture_manifest=json.loads(texture_path.read_text(encoding='utf-8'))
+            sign_row=sign.paired_texture_row(texture_manifest,decoded)
+            if 'runtime_dds_path' in sign_row:
+                sign_row['runtime_dds_restored_only']=True
+            texture_path.write_text(json.dumps(texture_manifest,indent=2)+'\n',encoding='utf-8')
+            paired_keys.add(sign.TEXTURE)
         sidecar=candidate/'HulkBridge'
         world_report=None
         if manifests:

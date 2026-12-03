@@ -42,4 +42,28 @@ class UnifiedResources(unittest.TestCase):
             (d/(digest+'.dds')).write_bytes(a)
             with self.assertRaises(ValueError):
                 p.stage_remaining_dds(old,rows,old,rows,d,report,root/'bad')
+    def test_sign_uv_requires_changed_paired_resident_and_exact_hd_source(self):
+        import stage_pc_sign_uv as sign
+        row={'resource_hash':sign.TEXTURE,'resident_changed':True,
+             'runtime_dds_path':'sign.dds','runtime_dds_sha256':'a'*64}
+        manifest={'groups':{'Textures':[row]}}
+        report={'replacements':[{'resource_hash':f'{sign.TEXTURE:08x}',
+                 'source_mips':'stream_and_resident','xbox_dds_sha256':'a'*64}]}
+        self.assertIs(sign.paired_texture_row(manifest,report),row)
+        row['resident_changed']=False
+        with self.assertRaisesRegex(ValueError,'changed paired TXFL'):
+            sign.paired_texture_row(manifest,report)
+        row['resident_changed']=True
+        row['runtime_dds_sha256']='b'*64
+        with self.assertRaisesRegex(ValueError,'source identity mismatch'):
+            sign.paired_texture_row(manifest,report)
+        row['runtime_dds_sha256']='a'*64
+        report['replacements'][0]['source_mips']='resident_only'
+        with self.assertRaises(ValueError):
+            sign.paired_texture_row(manifest,report)
+        report['replacements'][0]['source_mips']='stream_and_resident'
+        manifest['groups']['Textures'].append(dict(row))
+        with self.assertRaises(ValueError):
+            sign.paired_texture_row(manifest,report)
+
 if __name__=='__main__':unittest.main()

@@ -47,6 +47,22 @@ def convert(pc, xbox):
     return bytes(result)
 
 
+def paired_texture_row(report, decoded_report):
+    """Require a changed native resident texture for the restored sign UVs."""
+    import build_hulk_pc_bridge as world
+    rows=[r for r in report['groups']['Textures'] if world.resource_key(r['resource_hash'])==TEXTURE]
+    source=[r for r in decoded_report['replacements'] if int(r['resource_hash'],16)==TEXTURE]
+    if (len(rows)!=1 or len(source)!=1 or
+            rows[0].get('resident_changed') is not True or
+            source[0]['source_mips']!='stream_and_resident'):
+        raise ValueError('full original sign texture stream and changed paired TXFL required')
+    if ('runtime_dds_path' in rows[0] or 'runtime_dds_sha256' in rows[0]) and (
+            'runtime_dds_path' not in rows[0] or
+            rows[0].get('runtime_dds_sha256')!=source[0]['xbox_dds_sha256']):
+        raise ValueError('sign texture source identity mismatch')
+    return rows[0]
+
+
 def stage(pc_index, pc_models, xb_index, xb_models, region, texture_manifest, decoded_report, out):
     import build_hulk_pc_bridge as world
     import xbox_texture_to_dds as codec
@@ -60,12 +76,7 @@ def stage(pc_index, pc_models, xb_index, xb_models, region, texture_manifest, de
     # The unified converter generates this manifest from the actual source
     # texture. Do not move UVs unless that same texture has an exact PC TXFL
     # override, not just a loose DDS which a driver may reject.
-    rows=[r for r in report['groups']['Textures'] if world.resource_key(r['resource_hash'])==TEXTURE]
-    source=[r for r in decoded_report['replacements'] if int(r['resource_hash'],16)==TEXTURE]
-    if len(rows)!=1 or len(source)!=1 or source[0]['source_mips']!='stream_and_resident':
-        raise ValueError('full original sign texture stream and paired TXFL required')
-    if rows[0].get('runtime_dds_sha256',source[0]['xbox_dds_sha256'])!=source[0]['xbox_dds_sha256']:
-        raise ValueError('sign texture source identity mismatch')
+    paired_texture_row(report, decoded_report)
     with codec.ArchiveReader(pc_models,p['Models']) as reader:
         original=reader.read(MODEL)
         needle=struct.pack('<I',TEXTURE)
