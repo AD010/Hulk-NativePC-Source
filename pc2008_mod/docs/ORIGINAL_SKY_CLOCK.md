@@ -96,3 +96,29 @@ slot) checked against the actual original PC file after the hook was
 written. The portable policy file and test file published in the
 commit have identical Git blob identities to the locally compiled
 and executed sources.
+
+## Authored-time latch and optional cycle continuation
+
+The original hours setter writes +CA and +CB at 0x4974ed and 0x4974f3.
+The constructor clears +CB at 0x4976ac. The native update tests +CB and
++CA at 0x497910: when +CB is set and +CA clear, it takes a separate
+FX-only path instead of sampling the complete time-of-day animation.
+The successful complete refresh clears +CA at 0x498799 when +C9 is
+clear. In the inspected EISkyManager functions no other reset of +CB
+was found. This is an authored-time latch, not evidence of a temporary
+script hold with a known expiration. The original policy could therefore
+stop free-running time permanently after a mission establishes its time.
+
+ExperimentalDayNightCycleAfterAuthoredTime=1 explicitly permits the
+existing optional continuous cycle to resume after the original refresh.
+The original seconds setter re-arms +CA, and the hook sets dirty before
+calling the original update. It never writes +CB or clears the native
+refresh/MapFX/transition state. With the option disabled, authored time
+remains frozen by the previous policy. The new option requires a valid
+nonzero cycle interval; it does not enable the clock by itself. This is
+an opt-in mod behavior, not recovered Xbox mission timing semantics.
+All three new installer instruction witnesses were read from the pinned
+original EXE at the addresses above (0x498790 for the conditional clear).
+Portable policy and 30 assertions compiled and executed locally with
+GCC C++17 -Wall -Wextra -Werror and ASan/UBSan. Windows compile, real
+mission time transitions and visual sky acceptance remain unverified.

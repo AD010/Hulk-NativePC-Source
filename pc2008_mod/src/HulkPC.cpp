@@ -140,6 +140,7 @@ float cityLodDistanceScale=1.0f;
 std::mutex cityLodHookMutex;
 bool cityLodHookInstalled=false;
 bool repairTimeOfDayBlend=false;
+bool resumeAuthoredSkyTime=false;
 float dayNightCycleMinutes=0.0f;
 std::mutex skyClockHookMutex;
 bool skyClockHookInstalled=false;
@@ -281,6 +282,7 @@ void LoadConfig() {
        std::isfinite(lodScale) && lodScale>=1.0 && lodScale<=2.0)
       cityLodDistanceScale=static_cast<float>(lodScale);
     repairTimeOfDayBlend=GetPrivateProfileIntW(L"Graphics",L"ExperimentalRepairTimeOfDayBlend",0,ini)==1;
+    resumeAuthoredSkyTime=GetPrivateProfileIntW(L"Graphics",L"ExperimentalDayNightCycleAfterAuthoredTime",0,ini)==1;
     const UINT cycle=GetPrivateProfileIntW(L"Graphics",L"ExperimentalDayNightCycleMinutes",0,ini);
     if(cycle>=5 && cycle<=180)dayNightCycleMinutes=static_cast<float>(cycle);
   });
@@ -462,9 +464,9 @@ __declspec(noinline) void __fastcall OnSkyClockUpdate(void* self,void*) {
           SkyField<float>(manager,0x190),SkyField<float>(host,0x45abf4u),
           ready,*dirty!=0,SkyField<BYTE>(manager,0xc9)!=0,
           SkyField<BYTE>(manager,0xca)!=0,SkyField<BYTE>(manager,0xcb)!=0};
-      const auto decision=hulkpc::sky::Decide(state,repairTimeOfDayBlend,dayNightCycleMinutes);
+      const auto decision=hulkpc::sky::Decide(state,repairTimeOfDayBlend,dayNightCycleMinutes,resumeAuthoredSkyTime);
       if(decision.action==hulkpc::sky::Action::Advance) {
-        // Native seconds setter preserves the mission hold byte, unlike
+        // Native seconds setter preserves the authored-time latch, unlike
         // the separate original hours setter. The original update owns FX.
         reinterpret_cast<SkySetSecondsFn>(host+0x97530u)(self,decision.seconds);
         *dirty=1;
@@ -488,6 +490,10 @@ bool InstallSkyClockHook() {
   static constexpr BYTE dispatch[]={0x8b,0x06,0x8b,0xce,0xff,0x90,0x84,0,0,0};
   static constexpr BYTE tail[]={0x8b,0x06,0x5e,0xff,0xa0,0x84,0,0,0};
   static constexpr BYTE frameCall[]={0x8b,0xce,0xe8,0x40,0xaf,0xfe,0xff};
+  static constexpr BYTE authoredLatch[]={0x88,0x81,0xca,0,0,0,0x88,0x81,0xcb,0,0,0};
+  static constexpr BYTE authoredBranch[]={0x80,0xbe,0xcb,0,0,0,0,0x74,0x55,
+      0x80,0xbe,0xca,0,0,0,0,0x75,0x4c};
+  static constexpr BYTE refreshComplete[]={0x80,0xbe,0xc9,0,0,0,0,0x75,0x07,0xc6,0x86,0xca,0,0,0,0};
   static constexpr BYTE blendWrites[]={0xd9,0x99,0x8c,0x01,0,0,0x76,0x1d,0xd9,0x81,0xa8,0,0,0,
       0xf3,0x0f,0x11,0x89,0x84,0x01,0,0,0xd9,0x99,0x90,0x01,0,0,
       0xf3,0x0f,0x11,0x89,0x88,0x01,0,0,0xc3};
@@ -497,7 +503,10 @@ bool InstallSkyClockHook() {
       std::memcmp(host+0x184b98u,dispatch,sizeof(dispatch))||
       std::memcmp(host+0x184bb6u,tail,sizeof(tail))||
       std::memcmp(host+0x199c39u,frameCall,sizeof(frameCall))||
-      std::memcmp(host+0x98877u,blendWrites,sizeof(blendWrites))) {
+      std::memcmp(host+0x98877u,blendWrites,sizeof(blendWrites))||
+      std::memcmp(host+0x974edu,authoredLatch,sizeof(authoredLatch))||
+      std::memcmp(host+0x97910u,authoredBranch,sizeof(authoredBranch))||
+      std::memcmp(host+0x98790u,refreshComplete,sizeof(refreshComplete))) {
     Log("[SkyClock] original update/dispatch signature differs; disabled\r\n");return false;
   }
   auto** slot=reinterpret_cast<void**>(host+0x3dc638u);
@@ -515,8 +524,8 @@ bool InstallSkyClockHook() {
       reinterpret_cast<PVOID volatile*>(slot),reinterpret_cast<PVOID>(&OnSkyClockUpdate),expected)==expected;
   DWORD unused=0;
   const BOOL restored=VirtualProtect(slot,sizeof(void*),old,&unused);
-  if(installed)Log("[SkyClock] native scheduled update hooked; blend=%u cycleMinutes=%.0f protection=%u\r\n",
-      unsigned(repairTimeOfDayBlend),double(dayNightCycleMinutes),unsigned(restored!=0));
+  if(installed)Log("[SkyClock] native scheduled update hooked; blend=%u cycleMinutes=%.0f resumeAuthored=%u protection=%u\r\n",
+      unsigned(repairTimeOfDayBlend),double(dayNightCycleMinutes),unsigned(resumeAuthoredSkyTime),unsigned(restored!=0));
   return installed;
 }
 #else
