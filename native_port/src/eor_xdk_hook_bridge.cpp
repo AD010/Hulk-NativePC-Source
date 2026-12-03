@@ -780,6 +780,11 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
     }
     {PcDispatchScope scope;(*original)(ctx,base);}
     if(!ui::OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32))return true;
+    // The original frontend entry and the added PC Exit widget are two
+    // independent milestones. Keep the real owner visible to private QA
+    // even if the additional widget cannot be installed.
+    if(std::getenv("HULK_QA_CAPTURE_DIR"))
+      REXLOG_INFO("[HULK/QA-FRONTEND-OWNER] state=entered");
     try {
       PcDispatchScope scope;
       (void)InstallOriginalFrontendExit(ctx,base,root,read,false);
@@ -788,6 +793,8 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
     }
     return true;
   }
+  if(event==ui::FrontendEvent::Leave && std::getenv("HULK_QA_CAPTURE_DIR"))
+    REXLOG_INFO("[HULK/QA-FRONTEND-OWNER] state=left");
   if(g_frontend_exit_base!=base || g_frontend_exit_view.Owner()!=root)return false;
   if(event==ui::FrontendEvent::Leave) {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);

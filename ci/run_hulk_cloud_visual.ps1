@@ -383,6 +383,8 @@ public static class HulkCloudWindow {
     $status.cases[$case.id]=$caseResult
     $caseResult['phase']='intro'
     $caseResult['menu_observed']=$false
+    $caseResult['frontend_owner_active']=$false
+    $caseResult['frontend_mode']=''
     $caseResult['pause_observed']=$false
     $caseResult['movement_sent']=$false
     $caseResult['resume_movement_sent']=$false
@@ -440,18 +442,31 @@ public static class HulkCloudWindow {
     if($desktopCapture) {
       try {
         $logs=@(Get-ChildItem -LiteralPath $stage -Filter 'incredible_hulk*.log' -File -Recurse)
+        # Preserve the original UI lifecycle independently of the extra
+        # Exit widget. A verified entry is not proof of correct pixels.
         $marks=@(foreach($log in $logs) {
-          Select-String -LiteralPath $log.FullName -Pattern '\[HULK/QA-FRONTEND\] mode=(title|confirm)' |
+          Select-String -LiteralPath $log.FullName -Pattern '\[HULK/QA-FRONTEND(?:-OWNER)?\] (?:mode|state)=(title|confirm|entered|left)' |
             ForEach-Object { $_.Matches[0].Groups[1].Value }
         })
-        $mode=if($marks.Count){$marks[-1]}else{''}
+        $mode=''
+        $ownerActive=$false
+        foreach($mark in $marks){
+          switch($mark){
+            'entered' {$ownerActive=$true;$mode=''}
+            'left' {$ownerActive=$false;$mode=''}
+            'title' {$ownerActive=$true;$mode='title'}
+            'confirm' {$ownerActive=$true;$mode='confirm'}
+          }
+        }
+        $caseResult.frontend_owner_active=$ownerActive
+        $caseResult.frontend_mode=$mode
         $pauseMarks=@(foreach($log in $logs) {
           Select-String -LiteralPath $log.FullName -Pattern 'owner_page=UIPage_Pause_(Settings|GameSettings|AudioSettings|CameraSettings) '
         })
         $elapsed=$i-$phaseTick
         $nextPhase=''
         if($caseResult.phase -eq 'intro'){
-          if($mode -eq 'title'){
+          if($ownerActive -and $mode -ne 'confirm'){
             $caseResult.menu_observed=$true
             $nextPhase='menu'
           }elseif($i -ge 3 -and $i%3 -eq 0 -and $caseResult.start_attempts -lt 6){
@@ -468,7 +483,7 @@ public static class HulkCloudWindow {
           }elseif($caseResult.exit_probe -eq 'cancel_sent' -and $mode -eq 'title'){
             $caseResult.exit_probe='cancelled'
           }
-          if($elapsed -ge 7 -and $mode -eq 'title' -and
+          if($elapsed -ge 7 -and $ownerActive -and $mode -ne 'confirm' -and
              ($case.id -ne 'source-aspect' -or $caseResult.exit_probe -eq 'cancelled' -or $elapsed -ge 12)){
             if(Send-CloudKey $game 32){$caseResult.input_events+=("singleplayer_accept:"+$i);$nextPhase='play'}
           }
@@ -605,6 +620,7 @@ public static class HulkCloudWindow {
       $exitCode=if($caseResult.Contains('exit_code')){[string]$caseResult.exit_code}else{'not_exited'}
       Write-Host ("[HULK/CLOUD-CASE] {0}: requested={1}x{2}; state={3}; exit={4}; native_frames={5}; matching_native_frames={6}; desktop_frames={7}" -f $case.id,$case.width,$case.height,$caseResult.state,$exitCode,$caseResult.resolved_eor_frames,$caseResult.matching_eor_frames,$caseResult.desktop_frames)
       Write-Host ("[HULK/CLOUD-CONTENT] {0}: nonflat_native_frames={1}; exit_probe={2}; native_pages={3}" -f $case.id,$caseResult.visible_eor_frames,$caseResult.exit_probe,($caseResult.native_menu_pages -join ','))
+      Write-Host ("[HULK/CLOUD-NAV] {0}: phase={1}; original_menu={2}; owner_active={3}; widget_mode={4}; intro_key_attempts={5}; input_error={6}" -f $case.id,$caseResult.phase,$caseResult.menu_observed,$caseResult.frontend_owner_active,$caseResult.frontend_mode,$caseResult.start_attempts,$caseResult.Contains('input_probe_error'))
       # Preserve the text crash report privately before the next launch
       # overwrites it. Never copy the minidump into the release archive.
       if($logsIsolated) {
