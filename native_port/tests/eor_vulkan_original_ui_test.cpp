@@ -809,8 +809,8 @@ static void VerifyDetachedDepthDraw(IRenderDevice* device,IDeviceContext* contex
       true,true,{1,4,8,12,true,true,false}};
   auto& graph=format.original_graph;
   graph.colors={4};graph.depths={8};graph.first_depth=8;graph.final_color=4;graph.front_buffer=12;
-  graph.extents={{4,{w,h}},{8,{w,h}}};graph.sample_counts={{4,1},{8,1}};
-  graph.color_formats={{4,gpu::NativeColorFormat::Rgba8}};
+  graph.extents={{4,{w,h}},{8,{w,h}},{12,{w,h}}};graph.sample_counts={{4,1},{8,1},{12,1}};
+  graph.color_formats={{4,gpu::NativeColorFormat::Rgba8},{12,gpu::NativeColorFormat::Rgba8}};
   xdk::OriginalXdkClearF clear{};
   clear.flags=0x10u;clear.depth=1;
   if(!scene.Prepare(frame,format) || !scene.BeginScene() || !scene.DepthBound() ||
@@ -863,6 +863,28 @@ static void VerifyDetachedDepthDraw(IRenderDevice* device,IDeviceContext* contex
     const std::array expected{std::byte(hit?255:0),std::byte{0},std::byte(hit?0:255),std::byte{255}};
     if(!std::equal(expected.begin(),expected.end(),pixels.begin()+4*i))
       throw std::runtime_error("Depth-only indexed draw failed physical depth comparison");
+  }
+  // A later source frame can fail while only its DSV is bound. The
+  // image store remains valid, even though the current color pointer is
+  // null. Hold a strong reference so pointer reuse cannot fake this test.
+  RefCntAutoPtr<ITexture> prior_color{scene.ResolvedColorSRV()->GetTexture()};
+  if(!scene.Prepare(frame,format) || !scene.BeginScene() ||
+     !scene.BindOriginalDepthOnlyDrawTarget(live,physical))
+    throw std::runtime_error("Repeated detached depth scene failed");
+  scene.AbortScene();
+  if(scene.ResolvedColorSRV())
+    throw std::runtime_error("Aborted depth-only scene exposed stale pixels");
+  if(!scene.Prepare(frame,format) || !scene.BeginScene() ||
+     !scene.SetOriginalColorTarget(4) ||
+     !scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveScene() ||
+     !scene.ResolvedColorSRV() ||
+     scene.ResolvedColorSRV()->GetTexture()!=prior_color.RawPtr())
+    throw std::runtime_error("Detached depth rollback recreated the native image store");
+  const auto restored=ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture());
+  for(size_t i=0;i<restored.size();i+=4) {
+    const std::array blue{std::byte{0},std::byte{0},std::byte{255},std::byte{255}};
+    if(!std::equal(blue.begin(),blue.end(),restored.begin()+i))
+      throw std::runtime_error("Reused depth rollback color retained stale pixels");
   }
   std::cout<<"Vertex-only DSV write preserved depth for 2048 verified color pixels\n";
 }

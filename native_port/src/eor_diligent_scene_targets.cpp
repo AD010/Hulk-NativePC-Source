@@ -234,7 +234,11 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     return false;
   if(Same(state_->physical,frame.world) && Same(state_->original,frame.original_guest) && state_->samples==frame.samples &&
      state_->formats.color==verified.color && state_->formats.depth==verified.depth &&
-     state_->color && (state_->depth || verified.depth==NativeDepthFormat::None ||
+     // A rejected original depth-only frame can leave the logical RT0
+     // detached while the complete owned color/depth image store survives.
+     // Reuse that store rather than allocating the whole scene again.
+     (graph.active() ? !state_->colors.empty() : state_->color.RawPtr()!=nullptr) &&
+     (state_->depth || verified.depth==NativeDepthFormat::None ||
                       graph.active()) && state_->resolved &&
      SameOriginalTargetStorage(state_->formats.original_graph,graph)) {
     // Native attachment storage is reusable at the same extent/format,
