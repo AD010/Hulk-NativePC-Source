@@ -1532,8 +1532,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
                int64_t(rect[3])>int64_t(sc.top)+sc.height)
               return reject("original depth Resolve rectangle is clipped");
           }
-          if(!region_ready(initialized_depth,*id,0x10u,region->source) ||
-             !region_ready(initialized_stencil,*id,0x20u,region->source))
+          // Selector 4 snapshots are sampled ONLY through DepthRR11:
+          // R24_UNORM_X8_TYPELESS (or its R32 depth equivalent), R,R,1,1.
+          // They cannot be rebound as depth/stencil attachments. #301
+          // command 335 clears depth but not stencil; the unused stencil
+          // bits of the packed copy need not have defined contents.
+          // Retain exact depth-region coverage and all original stencil
+          // read checks for real depth/stencil attachments.
+          if(!region_ready(initialized_depth,*id,0x10u,region->source))
             return reject("original depth Resolve reads uninitialized source region");
           if(!register_extent(dest,dst) || !register_samples(dest,1u))
             return reject("original depth Resolve destination extent or samples changed");
