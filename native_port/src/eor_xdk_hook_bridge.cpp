@@ -4563,17 +4563,33 @@ struct AutomaticEorResources {
   // never mutated afterwards. Keep bounded PREFETCH hints across frames
   // and render-target rebuilds, not any live Draw or GPU residency proof.
   using TextureSetKey=std::pair<uint16_t,std::array<uint32_t,16>>;
-  std::map<TextureSetKey,std::vector<world::OriginalSurfaceCandidate>> candidate_hints;
-  const std::vector<world::OriginalSurfaceCandidate>& PrefetchCandidates(
-      const std::array<uint32_t,16>& keys,uint16_t mask) {
+  struct CandidateHint {
+    std::vector<world::OriginalSurfaceCandidate> surfaces;
+    bool exceeds_limit=false;
+    size_t page=SIZE_MAX;
+  };
+  std::map<TextureSetKey,CandidateHint> candidate_hints;
+  const CandidateHint& PrefetchCandidates(
+      const std::array<uint32_t,16>& keys,uint16_t mask,uint64_t sequence) {
     const TextureSetKey key{mask,keys};
-    if(auto found=candidate_hints.find(key);found!=candidate_hints.end())
-      return found->second;
-    auto matches=candidates->FindLiveSurfaceCandidates(keys,mask,0,96);
-    // Bound cache ownership to <= 4096 sets of <= 96 source surfaces.
-    // Eviction changes lookup cost only, never the original owner selection.
-    if(candidate_hints.size()>=4096u)candidate_hints.erase(candidate_hints.begin());
-    return candidate_hints.emplace(key,std::move(matches)).first->second;
+    auto found=candidate_hints.find(key);
+    if(found==candidate_hints.end()) {
+      CandidateHint hint;
+      hint.surfaces=candidates->FindLiveSurfaceCandidates(keys,mask,0,96,&hint.exceeds_limit);
+      // Bound ownership to 4096 texture sets of <=96 source surfaces.
+      if(candidate_hints.size()>=4096u)candidate_hints.erase(candidate_hints.begin());
+      found=candidate_hints.emplace(key,std::move(hint)).first;
+    }
+    auto& hint=found->second;
+    const auto page=static_cast<size_t>(sequence/60u);
+    if(hint.exceeds_limit && hint.page!=page) {
+      // The legacy worker already uses rotating pages of authentic
+      // archive owners. These are I/O hints ONLY, never a complete
+      // candidate set for selecting a live model from its VB/IB.
+      hint.surfaces=candidates->PrefetchLiveSurfaceCandidatesPage(keys,mask,page,12);
+      hint.page=page;
+    }
+    return hint;
   }
 
   AutomaticEorResources(Diligent::IRenderDevice* render_device,OfflineShaderPack source,
@@ -4953,9 +4969,21 @@ struct AutomaticEorOwner {
       auto keys=call.original_pixel_texture_keys;
       for(uint32_t slot=0;slot<16;++slot)
         if(!(mask&(1u<<slot)))keys[slot]=0;
-      const auto& surfaces=resources->PrefetchCandidates(keys,mask);
-      if(surfaces.empty()){runtime_required.insert(ordinal);continue;}
-      for(const auto& surface:surfaces) {
+      const auto& hint=resources->PrefetchCandidates(keys,mask,frame.sequence);
+      if(hint.exceeds_limit) {
+        // Never authorize an archive draw from a truncated set. Continue
+        // to use exact live geometry while staging a bounded rotating
+        // page for later, independently verified source material passes.
+        runtime_required.insert(ordinal);
+        for(const auto& surface:hint.surfaces) {
+          if(requested.size()>=96u)break;
+          if(!source_models->ResidentShared(surface.original_model_hash))
+            requested.insert(surface.original_model_hash);
+        }
+        continue;
+      }
+      if(hint.surfaces.empty()){runtime_required.insert(ordinal);continue;}
+      for(const auto& surface:hint.surfaces) {
         const auto hash=surface.original_model_hash;
         if(models.contains(hash))continue;
         // A missing resident cannot become visible until the next worker
