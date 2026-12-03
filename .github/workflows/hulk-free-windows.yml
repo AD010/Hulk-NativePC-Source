@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -38,36 +35,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-native-packed-mip-preflight' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
-  verify_native_packed_mips:
-    name: Verify NativePC packed mip decoder and existing texture regressions
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-command verify transferred packed mip implementation under strict MSVC'
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Compile and run strict MSVC source texture regressions
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $common = @('/nologo','/std:c++20','/EHsc','/W4','/WX','/utf-8','native_port/src/eor_archive.cpp','native_port/src/eor_original_texture_streams.cpp','native_port/src/eor_original_texture_mip_ranges.cpp','native_port/src/eor_xenos_texture_mips.cpp')
-          foreach ($test in @('eor_original_texture_gpu_layout_test','eor_original_texture_mip_ranges_test','eor_original_texture_assets_test')) {
-            $args2 = $common + @('native_port/src/eor_original_texture_gpu_layout.cpp',"ci/$test.cpp","/Fe:$env:RUNNER_TEMP/$test.exe")
-            if ($test -eq 'eor_original_texture_assets_test') { $args2 += 'native_port/src/eor_original_texture_assets.cpp' }
-            & cl.exe @args2
-            if ($LASTEXITCODE -ne 0) { throw "MSVC failed: $test" }
-            & "$env:RUNNER_TEMP/$test.exe"
-            if ($LASTEXITCODE -ne 0) { throw "Regression failed: $test" }
-            Write-Host "[HULK/TEXTURE] $test passed"
-          }
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
