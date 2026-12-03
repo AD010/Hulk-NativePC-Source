@@ -212,3 +212,15 @@ loss or rollback conflict may leave a pending ledger and staging directory,
 which must be preserved for recovery. The portable regression uses synthetic
 PE headers and resource data, not a live Windows game. This is still a
 candidate installation, not a certified remaster or GPU acceptance.
+
+### Combined resource and graphics candidate
+
+The existing private preparation command accepts `--graphics-profile safe`
+(default), `--graphics-profile horplus` or `--graphics-profile no-fov`.
+The experimental 2560x1600 profiles merge into the complete default INI,
+including recent HUD/FOV/LOD settings, instead of replacing it with a
+partial configuration. The actual staged archive, texture and shader
+inventory always controls resource activation. The package does not enable
+raw Xbox archive loading, persistent Xbox decoding or runtime HLSL
+compilation. Existing installed settings still receive the normal backup.
+HorPlus and NoFov remain explicit experimental choices, not GPU acceptance.

@@ -41,10 +41,10 @@ function Assert-X86Dll([string]$Path) {
     } finally { $stream.Dispose() }
 }
 $build = Join-Path ([IO.Path]::GetTempPath()) ('HulkPC-ASI-' + [guid]::NewGuid().ToString('N'))
-$sourceFiles = @('CMakeLists.txt','HulkPC.ini') + @(
-    foreach ($relative in @('src','smoke','tests','bridge/src','bridge/tests','bridge/tools')) {
+$sourceFiles = @('CMakeLists.txt','HulkPC.ini','Build-PC-ASI.ps1','Install-PC-ASI.ps1') + @(
+    foreach ($relative in @('src','smoke','tests','bridge/src','bridge/tests','bridge/tools','profiles','tools')) {
         Get-ChildItem -LiteralPath (Join-Path $source $relative) -Recurse -File |
-            Where-Object { $_.Extension -in @('.h','.hpp','.c','.cpp','.def') } |
+            Where-Object { $_.Extension -in @('.h','.hpp','.c','.cpp','.def','.py','.ini','.ps1','.cmd') } |
             ForEach-Object { $_.FullName.Substring($source.Length + 1).Replace('\','/') }
     }
 )
@@ -59,7 +59,7 @@ $before = @(Get-SourceHashes)
 Invoke-Checked $cmake @('-S',$source,'-B',$build,'-G',$generator,'-A','Win32',
     "-DCMAKE_GENERATOR_INSTANCE=$($vs.installationPath)",'-DBUILD_TESTING=ON')
 Invoke-Checked $cmake @('--build',$build,'--config','Release','--parallel')
-Invoke-Checked $ctest @('--test-dir',$build,'-C','Release','--output-on-failure')
+Invoke-Checked $ctest @('--test-dir',$build,'-C','Release','--output-on-failure','--no-tests=error')
 $after = @(Get-SourceHashes)
 if (($before | ConvertTo-Json -Compress) -ne ($after | ConvertTo-Json -Compress)) { throw 'Source changed during build.' }
 $names = @('HulkPC.asi','dinput8.dll')

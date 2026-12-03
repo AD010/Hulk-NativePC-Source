@@ -17,6 +17,7 @@ import build_texture_cache as cache
 import stage_pc_texture_overrides as txfl
 import xbox_texture_to_dds as x
 import pc_source_identity as source_identity
+import preview_graphics
 
 
 def owner_map(reader):
@@ -187,10 +188,20 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
 
 def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=None,
             include_same_resolution=False,extra_manifests=(),shader_manifest=None,
-            xbox_sign_models=None,xbox_environment_cubes=False,xbox_standalone_textures=False):
+            xbox_sign_models=None,xbox_environment_cubes=False,xbox_standalone_textures=False,
+            graphics_profile='safe'):
     pc_index,pc_data,xb_index,xb_arc,out=map(lambda p:Path(p).resolve(),
                                              (pc_index,pc_data,xb_index,xb_arc,out))
     repo=Path(__file__).resolve().parents[3]
+    if graphics_profile not in preview_graphics.PROFILES:
+        raise ValueError('unknown original PC graphics profile')
+    mod=Path(__file__).resolve().parents[2]
+    default_ini=(mod/'HulkPC.ini').read_text(encoding='utf-8')
+    preset=preview_graphics.PROFILES[graphics_profile]
+    profile_ini=(mod/'profiles'/preset).read_text(encoding='utf-8') if preset else None
+    # Validate profile and default compatibility before converting large archives.
+    preview_graphics.compose(default_ini,profile_ini,has_world=False,texture_count=0,
+                             include_same_resolution=False,has_shaders=False)
     if out.exists() or out==repo or repo in out.parents or out==pc_data or pc_data in out.parents:
         raise ValueError('choose a new private output outside repository and original Data')
     groups={}
@@ -250,21 +261,14 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         if not world_report and not loose['added'] and not shaders:
             raise ValueError('no compatible resource candidates')
         count=len(list((sidecar/'textures').glob('*.dds')))
-        # The candidate is independent of original Xbox archives at runtime.
-        # Keep the HUD-safe default; no changes to the user's installed INI.
-        ini=(Path(__file__).resolve().parents[2]/'HulkPC.ini').read_text(encoding='utf-8')
-        settings={'EnableResourceBridge':int(world_report is not None),
-                  'EnableXboxTextureCache':int(count>0),'EnableXboxArchiveTextures':0,
-                  'EnableXboxPersistentTextureCache':0,
-                  'EnableXboxSameResolutionTextures':int(include_same_resolution),
-                  'EnableExperimentalPixelShaderCache':int(bool(shaders)),
-                  'EnableExperimentalHlslCompile':0,
-                  'CaptureOriginalPixelShaders':0}
-        for key,value in settings.items():
-            ini,n=re.subn(r'(?m)^'+re.escape(key)+r'=\d+$',f'{key}={value}',ini)
-            if n!=1:raise ValueError('candidate INI setting drift: '+key)
+        # Keep the safe default unless the caller chose an experimental
+        # graphics preset. Actual staged resources determine all bridge flags.
+        ini=preview_graphics.compose(default_ini,profile_ini,has_world=world_report is not None,
+            texture_count=count,include_same_resolution=include_same_resolution,
+            has_shaders=bool(shaders))
         (candidate/'HulkPC.resource-preview.ini').write_text(ini,encoding='utf-8')
         report={'format':'HulkPC-resource-preview-v1','region':region,
+                'graphics_profile':graphics_profile,
                 'decoded_texture_candidates':len(decoded['replacements']),
                 'converted_txfl_records':staged,'runtime_dds_files':count,
                 'loose_dds':loose,'world':world_report,
@@ -293,6 +297,8 @@ def main():
     streams.add_argument('--streams',type=Path)
     streams.add_argument('--samples',type=Path)
     p.add_argument('--include-same-resolution',action='store_true')
+    p.add_argument('--graphics-profile',choices=preview_graphics.PROFILES,default='safe',
+                   help='explicit experimental 2560x1600 preset or default HUD-safe mode')
     p.add_argument('--manifest',type=Path,action='append',default=[],
                    help='already converted PC model/effect manifests only')
     p.add_argument('--shader-manifest',type=Path,
@@ -309,7 +315,8 @@ def main():
                    include_same_resolution=a.include_same_resolution,extra_manifests=a.manifest,
                    shader_manifest=a.shader_manifest,xbox_sign_models=a.xbox_sign_models,
                    xbox_environment_cubes=a.xbox_environment_cubes,
-                   xbox_standalone_textures=a.xbox_standalone_textures)
+                   xbox_standalone_textures=a.xbox_standalone_textures,
+                   graphics_profile=a.graphics_profile)
     print(json.dumps({k:report[k] for k in ('decoded_texture_candidates','converted_txfl_records',
                                            'runtime_dds_files','runtime_shader_candidates','live_game_verified')},indent=2))
 if __name__=='__main__':main()
