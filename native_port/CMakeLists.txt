@@ -264,6 +264,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_guest_memory_range_test
         eor_exit_confirmation_test
         eor_original_pc_menu_input_test
+        eor_native_startup_test
         eor_resource_generation_test
         eor_havok_packfile_test
         eor_native_havok_scheduler_test
@@ -278,6 +279,10 @@ if(HULK_NATIVE_CORE_ONLY)
             target_compile_options(${_test} PRIVATE /UNDEBUG)
         else()
             target_compile_options(${_test} PRIVATE -UNDEBUG)
+        endif()
+        if(_test STREQUAL "eor_native_startup_test")
+            target_sources(${_test} PRIVATE src/eor_win32_startup.cpp)
+            target_compile_definitions(${_test} PRIVATE HULK_EOR_ONLY=1)
         endif()
         if(_test STREQUAL "eor_live_dsp_stream_test")
             find_package(Threads REQUIRED)
