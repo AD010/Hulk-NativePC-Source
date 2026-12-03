@@ -68,7 +68,7 @@ DecodePackedStandaloneBC(std::span<const std::byte> lfxt,
   const auto fetch=lfxt.last(kDescriptorBytes);
   const auto word0=BE32(fetch,28),word4=BE32(fetch,44),word5=BE32(fetch,48);
   const uint32_t maxlevel=(word4>>6)&15u,n=BE32(lfxt,base+13);
-  if(!maxlevel || maxlevel>=std::bit_width(std::max(w,h)) ||
+  if(!maxlevel || maxlevel>=static_cast<uint32_t>(std::bit_width(std::max(w,h))) ||
      n!=maxlevel+1u || n>14u || word4!=(maxlevel<<6) ||
      (word5&4095u)!=0xa00u || (word0&3u)!=2u || !(word0>>31) ||
      BE32(lfxt,base+1)!=w || BE32(lfxt,base+5)!=h ||
