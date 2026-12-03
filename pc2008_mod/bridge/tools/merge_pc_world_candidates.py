@@ -23,6 +23,12 @@ MERGED={'additions':'af51ca446ac6aff73511439a1f29b222279d351b7bcd6c324bc5b188a2a
         'shared':'24e39702237187fbc7c4687ee9832093b23de6a5d909e0ba1af97645260f4401'}
 
 
+SKELETON={'SKELETON.ARC':'c695abff162e68141c9dce95c5a53b18049c953a29f2b6112982572b48b6f7f5',
+          'index.ind':'76f788fe60b4cb87d55a3ca478b9e4d39d88adf83c9b0b805ac490c580311bf2'}
+MERGED_SKELETON={'additions':'2628d6cd92188bc56d879df9151196cdf7a2e0b384c85cbd5ecc298f83585440',
+                 'shared':'9edd19cb0ea409fdc66760b35a0291a786f62258b9aabe69896e5c17025aa2a3'}
+
+
 def need(ok,msg):
     if not ok:raise ValueError(msg)
 
@@ -33,21 +39,29 @@ def read(path,pin,limit):
     return data
 
 
-def merge(original,quick,sky,out,variant):
+def merge(original,quick,sky,out,variant,skeleton=None):
     original,quick,sky,out=map(lambda p:Path(p).resolve(),(original,quick,sky,out))
     root=Path(__file__).resolve().parents[3]
+    skeleton=Path(skeleton).resolve() if skeleton is not None else None
+    sources=(root,original,quick,sky)+((skeleton,) if skeleton is not None else ())
     need(not out.exists() and all(out!=p and p not in out.parents and out not in p.parents
-        for p in (root,original,quick,sky)),'private new output required')
+        for p in sources),'private new output required')
     base=world.parse_index(read(original,world.SHA256_PC_INDEX,world.INDEX_LIMIT))
     q=QUICK[variant]
-    groups=merge_indexes(base,[
+    sources=[
         (world.parse_index(read(quick/'Data'/'index.ind',q['index.ind'],world.INDEX_LIMIT)),{'QuickDatas'}),
-        (world.parse_index(read(sky/'Data'/'index.ind',SKY['index.ind'],world.INDEX_LIMIT)),{'Animations'})])
-    index=world.pack_index(groups);need(world.hash256(index)==MERGED[variant] and world.parse_index(index)==groups,'combined index identity')
+        (world.parse_index(read(sky/'Data'/'index.ind',SKY['index.ind'],world.INDEX_LIMIT)),{'Animations'})]
+    archives=[('QuickDatas','QUICKDAT.ARC',quick,q['QUICKDAT.ARC']),
+              ('Animations','ANIMATIO.ARC',sky,SKY['ANIMATIO.ARC'])]
+    if skeleton is not None:
+        sources.append((world.parse_index(read(skeleton/'Data'/'index.ind',SKELETON['index.ind'],world.INDEX_LIMIT)),{'Skeletons'}))
+        archives.append(('Skeletons','SKELETON.ARC',skeleton,SKELETON['SKELETON.ARC']))
+    groups=merge_indexes(base,sources)
+    index=world.pack_index(groups)
+    expected=(MERGED_SKELETON if skeleton is not None else MERGED)[variant]
+    need(world.hash256(index)==expected and world.parse_index(index)==groups,'combined index identity')
     files={}
-    for group,name,rootdir,pin in (
-         ('QuickDatas','QUICKDAT.ARC',quick,q['QUICKDAT.ARC']),
-         ('Animations','ANIMATIO.ARC',sky,SKY['ANIMATIO.ARC'])):
+    for group,name,rootdir,pin in archives:
         data=read(rootdir/'Data'/name,pin,world.ARC_LIMIT)
         world.parse_arc_footer(data,dict(groups)[group]);files[name]=data
     files['index.ind']=index
@@ -55,7 +69,7 @@ def merge(original,quick,sky,out,variant):
     report={'format':'HulkPC-world-data-candidate-v1','variant':variant,
             'files':{n:world.hash256(b) for n,b in files.items()},
             'original_index_sha256':world.SHA256_PC_INDEX,'runtime_verified':False,
-            'installation_approved':False,'xbox_skeleton_verified':False,
+            'installation_approved':False,'xbox_skeleton_verified':skeleton is not None,
             'transitive_dependencies_verified':False}
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';data=stage/'Data';data.mkdir(parents=True)
@@ -69,4 +83,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('original','quick','sky','out'):p.add_argument('--'+n,type=Path,required=True)
     p.add_argument('--variant',choices=tuple(QUICK),default='additions')
-    a=p.parse_args();print(json.dumps(merge(a.original,a.quick,a.sky,a.out,a.variant),indent=2))
+    p.add_argument('--skeleton',type=Path,help='private verified skeleton additions generation')
+    a=p.parse_args();print(json.dumps(merge(a.original,a.quick,a.sky,a.out,a.variant,a.skeleton),indent=2))
