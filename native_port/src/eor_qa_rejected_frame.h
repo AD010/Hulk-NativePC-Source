@@ -132,14 +132,18 @@ inline void WriteRejectedFrame(std::ostream& out,const xdk::Frame& frame,
   out << ",\"commands\":[";
   bool first=true;size_t written=0;
   for(size_t i=0;i<frame.commands.size();++i) {
-    // Small frames are complete; huge frames retain head, tail and the
-    // actual failed-command neighborhood. Projection failures may only
-    // identify the Draw ordinal; retain that command even in a huge frame.
-    // Never imply omitted commands ran.
+    // Keep the entire attachment/Clear/Resolve/Present chronology even
+    // when thousands of Draws must be sampled. In #306 the shadow atlas
+    // writers were outside the failed Draw neighborhood; omitting them
+    // made the sampled texture's coverage impossible to reconstruct.
     const auto& c=frame.commands[i];
     const bool failed_draw=failure && failure->draw!=UINT32_MAX &&
         c.draw_ordinal==failure->draw;
-    if(frame.commands.size()>512u && i>=64u && frame.commands.size()-i>32u && !failed_draw &&
+    const bool target_operation=c.kind==xdk::CommandKind::SetRenderTarget ||
+        c.kind==xdk::CommandKind::SetDepthStencilSurface ||
+        c.kind==xdk::CommandKind::ClearF || c.kind==xdk::CommandKind::Resolve ||
+        c.kind==xdk::CommandKind::Present;
+    if(frame.commands.size()>512u && i>=64u && frame.commands.size()-i>32u && !failed_draw && !target_operation &&
        (!failure || failure->command==SIZE_MAX ||
         (i>failure->command ? i-failure->command : failure->command-i)>64u))continue;
     if(!first)out << ',';
