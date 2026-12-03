@@ -31,19 +31,55 @@ def xindex(raw):
 def record(raw,rows,key):
     o,n,r=rows[key];need(o>=4 and n>0 and not r and o+n<=len(raw),'resource extent');return raw[o:o+n]
 
-def build(pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target,out):
+def late_texture_payload(raw,key,x,streams):
+    """Re-use the original format-specific converters, not a resource ID guess."""
+    import xbox_texture_to_dds as codec
+    import packed_bc_mips as packed
+    import special_texture_mips as special
+    from stage_pc_full_bc_textures import envelope
+    need(len(raw)>=100 and raw[:4]==b'LFXT','late texture envelope')
+    z=raw.find(b'\0',4,133);need(z>4,'late texture name')
+    name=raw[4:z];need(codec.resource_hash(name)==key,'late texture owner')
+    d=struct.unpack('>13I',raw[-52:])
+    sk=codec.resource_hash(name+b'_STREAM')
+    if d[9]>>26==5:
+        need(sk not in x['TexStreams'],'unexpected cube stream')
+        return convert(raw,key),'cube'
+    if d[8] in (18,19,20) and d[9]>>26==0 and d[11] and sk not in x['TexStreams']:
+        decoded,dds=packed.decode(raw,key)
+        need(decoded==name,'packed texture owner')
+        return envelope(name,raw[z+1],dds),'packed_bc'
+    if d[8] in special.FORMATS:
+        stream=record(streams,x['TexStreams'],sk) if sk in x['TexStreams'] else None
+        decoded,_,payload=special.decode(raw,key,stream,sk if stream is not None else None)
+        need(decoded==name,'special texture owner')
+        return payload,'special'
+    raise ValueError('unsupported late texture format: %08x' % key)
+
+
+def build(pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target,out,
+          *,latest=False,xb_streams=None):
     target,out=Path(target).resolve(),Path(out).resolve();root=Path(__file__).resolve().parents[3]
+    need(latest == (xb_streams is not None),'latest generation requires original TEXSTREA.ARC')
     inputs=[Path(p).resolve() for p in (pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target)]
+    if latest:inputs.append(Path(xb_streams).resolve())
     need(not out.exists() and all(out!=p and p not in out.parents and out not in p.parents for p in (root,*inputs)),'private new output required')
     pi=Path(pc_index).read_bytes();ci=(target/'Data/index.ind').read_bytes();br=Path(bc_report).read_bytes()
-    need(sha(pi)==PC_INDEX and sha(ci)==TARGET_INDEX and sha(br)==BC_REPORT,'source generation')
+    target_index=TARGET_INDEX;files=dict(FILES)
+    if latest:
+        from merge_special_texture_data import MERGED_INDEX, DATASET_ARC
+        from stage_pc_special_textures import FINAL_ARC, STREAMS
+        target_index=MERGED_INDEX
+        files.update(Textures=('TEXTURES.ARC',FINAL_ARC),Datasets=('DATASETS.ARC',DATASET_ARC))
+    need(sha(pi)==PC_INDEX and sha(ci)==target_index and sha(br)==BC_REPORT,'source generation')
     base=dict(world.parse_index(pi));cg=world.parse_index(ci);final=dict(cg);x=xindex(Path(xb_index).read_bytes())
     out.parent.mkdir(parents=True,exist_ok=True)
     with ExitStack() as stack,tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         def mapped(path,pin):
             f=stack.enter_context(Path(path).open('rb'));m=stack.enter_context(mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ));need(sha(m)==pin,'archive digest mismatch: '+str(path));return m
         pc=mapped(pc_datasets,PC_DATASETS);xb=mapped(xb_datasets,XB_DATASETS);xt=mapped(xb_textures,XB_TEXTURES)
-        native={g:mapped(target/'Data'/name,pin) for g,(name,pin) in FILES.items()}
+        streams=mapped(xb_streams,STREAMS) if latest else None
+        native={g:mapped(target/'Data'/name,pin) for g,(name,pin) in files.items()}
         for g,m in native.items():
             if g=='Textures':footer(m,final[g])
             else:world.parse_arc_footer(m,final[g])
@@ -71,9 +107,15 @@ def build(pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target
         for row in json.loads(br)['records']:
             k=row['id'];need(k in final['Textures'],'converted texture absent')
             translated[k]=(row['source_sha256'],row['native_sha256'])
-        for k in final['Textures'].keys()-base['Textures'].keys()-translated.keys():
+        late_counts=collections.Counter()
+        for k in sorted(final['Textures'].keys()-base['Textures'].keys()-translated.keys()):
             raw=record(xt,x['Textures'],k);dst=record(native['Textures'],final['Textures'],k)
-            need(convert(raw,k)==dst,'new cube source identity');translated[k]=(sha(raw),sha(dst))
+            payload,kind=late_texture_payload(raw,k,x,streams) if latest else (convert(raw,k),'cube')
+            need(payload==dst,'late native texture source identity: %08x' % k)
+            translated[k]=(sha(raw),sha(dst));late_counts[kind]+=1
+        if latest:
+            need(late_counts=={'cube':9,'packed_bc':200,'special':25},'late texture witness coverage')
+            need(len(final['Textures'])==7209 and len(final['Datasets'])==1003,'latest generation inventory')
         def resolve(g,k,raw):
             if k not in final[g]:return None,'missing_id'
             h=sha(raw)
@@ -86,6 +128,11 @@ def build(pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target
             return None,'no_native_payload_witness'
         reasons=collections.Counter();counts=collections.Counter();accepted={};audit=[]
         for k in sorted(x['Datasets'].keys()-base['Datasets'].keys()):
+            counts['examined']+=1
+            if latest and k in final['Datasets']:
+                counts['already_staged']+=1
+                decode(record(native['Datasets'],final['Datasets'],k),'<',final,k)
+                continue
             name,gs=decode(record(xb,x['Datasets'],k),'>',x,k);issues=collections.Counter();converted=[];resolved=collections.Counter()
             for label,g,rr in gs:
                 dest=[]
@@ -94,12 +141,13 @@ def build(pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target
                     if dst is None:issues[g+':'+why]+=1
                     else:dest.append((rid,dst));resolved[why]+=1
                 converted.append((labels.get(g,label),g,dest))
-            counts['examined']+=1;counts['all_ids_present']+=not any(k.endswith(':missing_id') for k in issues)
+            counts['all_ids_present']+=not any(k.endswith(':missing_id') for k in issues)
             if issues:reasons.update(issues)
             else:
                 payload=encode_pc(name,converted);need(decode(payload,'<',final,k)==(name,converted),'native dataset roundtrip');accepted[k]=(name,payload);counts['accepted']+=1;counts['accepted_nonempty']+=any(rr for _,_,rr in converted)
             audit.append({'id':k,'name':name.decode('ascii'),'accepted':not issues,'unresolved':dict(issues),'resolved':dict(resolved)})
         need(counts['examined']==191,'new dataset corpus coverage')
+        if latest:need(counts['already_staged']==80,'previous dataset additions coverage')
         current=native['Datasets'];rows=dict(final['Datasets']);end,names=world.parse_arc_footer(current,rows)
         with (data/'DATASETS.ARC').open('w+b') as w:
             for at in range(0,end,8<<20):w.write(current[at:min(end,at+(8<<20))])
@@ -111,10 +159,16 @@ def build(pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target
             digest=sha(m)
         groups=[(g,rows if g=='Datasets' else rr) for g,rr in cg];idx=world.pack_index(groups);need(world.parse_index(idx)==groups,'new dataset index roundtrip');(data/'index.ind').write_bytes(idx)
         report={'format':'HulkPC-dataset-additions-candidate-v1','counts':dict(counts),'unresolved':dict(reasons),'pc_particle_records_recovered':len(particles),'files':{'DATASETS.ARC':digest,'index.ind':sha(idx)},'transitive_dependencies_verified':False,'runtime_verified':False,'installation_approved':False,'datasets':audit}
+        if latest:
+            report.update(format='HulkPC-late-dataset-additions-candidate-v1',
+                          source_index_sha256=target_index,late_texture_witnesses=dict(late_counts),
+                          total_datasets=len(rows))
         (stage/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8');stage.rename(out)
     return {k:v for k,v in report.items() if k!='datasets'}
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for k in ('pc-index','pc-datasets','xb-index','xb-datasets','xb-textures','bc-report','target','out'):p.add_argument('--'+k,type=Path,required=True)
-    a=p.parse_args();print(json.dumps(build(a.pc_index,a.pc_datasets,a.xb_index,a.xb_datasets,a.xb_textures,a.bc_report,a.target,a.out),indent=2))
+    p.add_argument('--latest',action='store_true',help='extend pinned seven-archive generation')
+    p.add_argument('--xb-streams',type=Path,help='authenticated original Xbox texture streams')
+    a=p.parse_args();print(json.dumps(build(a.pc_index,a.pc_datasets,a.xb_index,a.xb_datasets,a.xb_textures,a.bc_report,a.target,a.out,latest=a.latest,xb_streams=a.xb_streams),indent=2))
