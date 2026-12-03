@@ -112,6 +112,14 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
     rec.original_source_vertex_bytes=m.original_vertex_stream;
     rec.decoded_attribute_buffers.resize(decoded[mesh_id].size());
     rec.original_attribute_declarations=m.original_attribute_declarations;
+    if(!layouts.empty() && !layouts[mesh_id].empty() &&
+       layouts[mesh_id].size()+1u==m.original_attribute_declarations.size()) {
+      const auto& last=layouts[mesh_id].back();
+      if(last.encoding==AttributeEncoding::BigFloat32 && last.components==1u &&
+         last.original_byte_offset==m.original_vertex_stride-4u)
+        rec.original_vertex_ordinal_verified=
+            layouts[mesh_id]==DecodeOriginalXboxAttributeLayouts(m);
+    }
     batch.meshes_.push_back(std::move(rec)); // bookkeeping first, then GPU ownership
     auto& o=batch.meshes_.back();
     const auto receive=[&](uint64_t h, uint64_t& slot) {

@@ -1645,8 +1645,28 @@ static void VerifyUsaFrontendMeshes(IRenderDevice* device,const char* index,cons
     if(mesh.vertex_count!=vertices[i] || mesh.index_count!=indices[i] ||
        !buffers.IndexWindowInRange(mesh.index_buffer,0,indices[i],0,vertices[i]) ||
        !buffers.FindBuffer(mesh.position_buffer) || !buffers.FindBuffer(mesh.original_vertex_stream_buffer) ||
-       mesh.decoded_attribute_buffers.size()!=(i==6?7u:5u))
+       !mesh.original_vertex_ordinal_verified || mesh.decoded_attribute_buffers.size()!=(i==6?8u:6u))
       throw std::runtime_error("USA frontend geometry upload failed");
+    const auto usage_index=std::to_integer<uint32_t>(mesh.original_attribute_declarations.back()[2]);
+    eor::xdk::RawDraw probe{};
+    auto& declaration=probe.vertex_declaration.emplace();
+    declaration.streams=1u;
+    declaration.elements={{0,0,0x2a23b9u,0},
+        {0,static_cast<uint16_t>(mesh.original_vertex_stride-4u),0x2c83a4u,
+         (5u<<16u)|(usage_index<<8u)}};
+    eor::gpu::live::ScalarInterface shader;
+    const auto location=eor::gpu::live::SemanticLocation(5u,usage_index);
+    if(!location)throw std::runtime_error("Unhandled frontend ordinal usage index");
+    shader.inputs={{0u,4u,false},{*location,4u,false}};
+    const auto layout=eor::gpu::live::OriginalScalarMeshLayout(probe,mesh,shader);
+    if(layout.size()!=2u || layout[1].BufferSlot!=mesh.decoded_attribute_buffers.size() ||
+       layout[1].NumComponents!=1u || layout[1].ValueType!=VT_FLOAT32 || layout[1].Stride!=16u)
+      throw std::runtime_error("Original frontend ordinal Vulkan input mismatch");
+    declaration.elements.back().original_packed_type=0x1a2360u;
+    bool refused=false;
+    try {(void)eor::gpu::live::OriginalScalarMeshLayout(probe,mesh,shader);}
+    catch(const std::invalid_argument&) {refused=true;}
+    if(!refused)throw std::runtime_error("FLOAT1 ordinal accepted an incompatible XDK fetch");
     for(auto handle:mesh.decoded_attribute_buffers)
       if(!buffers.FindBuffer(handle))throw std::runtime_error("USA frontend GPU attribute missing");
   }

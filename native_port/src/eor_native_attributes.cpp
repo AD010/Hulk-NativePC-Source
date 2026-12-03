@@ -83,7 +83,7 @@ std::vector<VerifiedAttributeLayout> DecodeOriginalXboxAttributeLayouts(
     return std::to_integer<uint8_t>(item);
   };
   // Original EoR source header's first entry is a 12-byte float XYZ,
-  // followed by zero or more packed XDK data attributes and one sentinel.
+  // followed by packed attributes and the final compact declaration.
   if(byte(first[0])!=2 || byte(first[1])!=0 ||
      byte(first[2])!=0 || byte(first[3])!=12)
     throw std::invalid_argument("Original Xbox mesh position layout changed");
@@ -97,11 +97,23 @@ std::vector<VerifiedAttributeLayout> DecodeOriginalXboxAttributeLayouts(
     const uint8_t type=byte(entry[0]),usage=byte(entry[1]),
                   usage_index=byte(entry[2]),end=byte(entry[3]);
     if(i+1u==declarations.size()) {
-      // The final original XDK terminator stores its semantic
-      // (texcoord, next usage index) but no source vertex bytes.
-      if(type!=0 || usage!=5 || end!=0 ||
-         end>mesh.original_vertex_stride)
+      if(type!=0 || usage!=5 || end!=0)
         throw std::invalid_argument("Original Xbox vertex terminator changed");
+      // In the USA archive a zero end can describe one final BE FLOAT1.
+      // Distinguish its modulo-16384 vertex ordinal from unrelated padding.
+      if(!used_texcoords[usage_index] && offset+4u==mesh.original_vertex_stride &&
+         !mesh.positions.empty() && mesh.positions.size()<=UINT16_MAX &&
+         mesh.original_vertex_stream.size()==mesh.positions.size()*mesh.original_vertex_stride) {
+        bool ordinal=true;
+        for(size_t v=0;v<mesh.positions.size();++v) {
+          const auto* lane=mesh.original_vertex_stream.data()+v*mesh.original_vertex_stride+offset;
+          if(Read32(lane)!=std::bit_cast<uint32_t>(static_cast<float>(v%16384u))) {
+            ordinal=false;
+            break;
+          }
+        }
+        if(ordinal)result.push_back({offset,1u,AttributeEncoding::BigFloat32});
+      }
       break;
     }
     VerifiedAttributeLayout layout{};

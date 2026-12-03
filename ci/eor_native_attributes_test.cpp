@@ -28,6 +28,26 @@ NativeIndexedMesh Mesh() {
 }
 }
 int main(){
+ {
+   NativeIndexedMesh source;
+   source.original_vertex_stride=16;
+   source.original_attribute_count=2;
+   source.original_attribute_declarations={
+       {std::byte{2},std::byte{0},std::byte{0},std::byte{12}},
+       {std::byte{0},std::byte{5},std::byte{0},std::byte{0}}};
+   source.positions.resize(16385);
+   for(size_t i=0;i<source.positions.size();++i) {
+     source.original_vertex_stream.resize(source.original_vertex_stream.size()+12);
+     F32(source.original_vertex_stream,static_cast<float>(i%16384u));
+   }
+   const auto slots=DecodeOriginalXboxAttributeLayouts(source);
+   assert(slots.size()==1 && slots[0].original_byte_offset==12 && slots[0].components==1);
+   const auto values=DecodeVerifiedAttribute(source,slots[0]);
+   assert(values[16383][0]==16383.f && values[16384][0]==0.f);
+   source.original_vertex_stream.back()=std::byte{1};
+   assert(DecodeOriginalXboxAttributeLayouts(source).empty());
+ }
+
   {
     NativeIndexedMesh mesh;
     mesh.positions.resize(1);mesh.original_vertex_stride=4;

@@ -165,16 +165,20 @@ inline std::vector<Diligent::LayoutElement> OriginalScalarMeshLayout(
   using namespace Diligent;
   if(!shader.supported || !call.vertex_declaration ||
      call.vertex_declaration->streams!=1u ||
-     mesh.original_attribute_declarations.size()!=mesh.decoded_attribute_buffers.size()+2u)
+     mesh.original_attribute_declarations.size()!=mesh.decoded_attribute_buffers.size()+
+         (mesh.original_vertex_ordinal_verified ? 1u : 2u))
     throw std::invalid_argument("Missing exact single-stream scalar mesh declaration");
   std::vector<LayoutElement> output;
   auto byte=[](std::byte b){return std::to_integer<uint32_t>(b);};
   for(const auto& input:shader.inputs) {
     uint32_t offset=0;
     size_t count=0;
-    for(size_t slot=0;slot+1<mesh.original_attribute_declarations.size();++slot) {
+    for(size_t slot=0;slot<=mesh.decoded_attribute_buffers.size();++slot) {
+      const bool ordinal=mesh.original_vertex_ordinal_verified &&
+                         slot+1u==mesh.original_attribute_declarations.size();
       const auto& source=mesh.original_attribute_declarations[slot];
-      const auto type=byte(source[0]),usage=byte(source[1]),index=byte(source[2]),end=byte(source[3]);
+      const auto type=byte(source[0]),usage=byte(source[1]),index=byte(source[2]);
+      const auto end=ordinal ? mesh.original_vertex_stride : byte(source[3]);
       const auto location=SemanticLocation(usage,index);
       if(location && *location==input.location) {
         const auto guest=std::find_if(call.vertex_declaration->elements.begin(),
@@ -194,6 +198,10 @@ inline std::vector<Diligent::LayoutElement> OriginalScalarMeshLayout(
           if(input.uint_bits || input.components!=4u || type!=2u ||
              guest->original_packed_type!=0x2a23b9u)
             throw std::invalid_argument("Unsupported original position ABI");
+        } else if(ordinal) {
+          if(input.uint_bits || type!=0u || usage!=5u || byte(source[3]) || end-offset!=4u ||
+             format!=0x2c83a4u)
+            throw std::invalid_argument("Original vertex ordinal FLOAT1 declaration mismatch");
         } else if(input.uint_bits) {
           const bool blend_indices=usage==2u && index==0u && type==0x11u &&
               format==0x1a2286u && end-offset==4u;
@@ -207,7 +215,8 @@ inline std::vector<Diligent::LayoutElement> OriginalScalarMeshLayout(
           throw std::invalid_argument("Unsupported original float attribute ABI");
         }
         LayoutElement element{input.location,static_cast<uint32_t>(slot),
-            slot==0u ? 3u : input.components,input.uint_bits ? VT_UINT32 : VT_FLOAT32,False};
+            slot==0u ? 3u : (ordinal ? 1u : input.components),
+            input.uint_bits ? VT_UINT32 : VT_FLOAT32,False};
         element.RelativeOffset=0;
         element.Stride=slot==0u ? 12u : 16u;
         output.push_back(element);

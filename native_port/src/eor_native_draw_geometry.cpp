@@ -38,6 +38,10 @@ bool MatchesOriginalGuestDeclaration(
     declared[byte_offset]=(source_byte(entry[1])<<8)|source_byte(entry[2]);
     byte_offset=next;
   }
+  if(mesh.original_vertex_ordinal_verified && byte_offset+4u==mesh.original_vertex_stride) {
+    const auto& last=mesh.original_attribute_declarations.back();
+    declared[byte_offset]=(source_byte(last[1])<<8)|source_byte(last[2]);
+  }
   // Extra independent streams are checked by the already captured XDK
   // allocation provenance. Only stream-zero has these packed archive bytes.
   size_t stream_zero=0;
@@ -46,6 +50,8 @@ bool MatchesOriginalGuestDeclaration(
     ++stream_zero;
     const uint32_t usage=(element.original_packed_usage>>16)&255u;
     const uint32_t index=(element.original_packed_usage>>8)&255u;
+    if(mesh.original_vertex_ordinal_verified && element.byte_offset==byte_offset &&
+       element.original_packed_type!=0x2c83a4u)return false;
     if(element.byte_offset>=declared.size() ||
        declared[element.byte_offset]!=((usage<<8)|index))return false;
   }

@@ -24,6 +24,7 @@ struct UploadedNativeMesh {
   // Native float4 slots decoded from verified Xbox attribute layouts.
   std::vector<uint64_t> decoded_attribute_buffers;
   std::vector<std::array<std::byte,4>> original_attribute_declarations;
+  bool original_vertex_ordinal_verified=false;
 };
 class NativeMeshUploadBackend {
  public:
