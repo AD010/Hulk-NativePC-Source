@@ -51,6 +51,27 @@ Frame Source() {
 }
 }
 int main() {
+  {
+    // A stale retained TFETCH descriptor in an unused slot must not
+    // reject the actual shader's independently witnessed shadow atlas.
+    std::array<uint32_t,4> objects{16,16,32,16};
+    std::array<std::array<uint32_t,6>,4> fetches{};
+    fetches[0][1]=22u;fetches[0][2]=1023u|(511u<<13);fetches[0][5]=1u<<9;
+    fetches[1][1]=6u;fetches[1][2]=255u|(255u<<13);fetches[1][5]=1u<<9;
+    fetches[3]=fetches[0];fetches[3][2]=511u|(511u<<13);
+    std::optional<OriginalSurfaceExtent> extent;
+    bool conflict=false;
+    gpu::ObserveOriginalDepthResolveExtent(16u,1u,15u,objects,fetches,extent,conflict);
+    assert(!conflict && extent==(OriginalSurfaceExtent{1024,512}));
+    gpu::ObserveOriginalDepthResolveExtent(16u,2u,15u,objects,fetches,extent,conflict);
+    assert(conflict);
+    conflict=false;
+    gpu::ObserveOriginalDepthResolveExtent(16u,8u,15u,objects,fetches,extent,conflict);
+    assert(conflict);
+    conflict=false;
+    gpu::ObserveOriginalDepthResolveExtent(16u,1u,14u,objects,fetches,extent,conflict);
+    assert(conflict);
+  }
   // Live #279 post-process fetch (draw 483, s1): one native RGBA8
   // Resolve, blue-first swizzle, linear filtering. Depth s4 is distinct.
   static_assert(gpu::ClassifyOriginalResolvedView(6u,2624532u,false,false)==

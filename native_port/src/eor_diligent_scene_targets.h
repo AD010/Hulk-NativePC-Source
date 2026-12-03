@@ -542,6 +542,28 @@ inline bool OriginalSampledTargetsReady(uint32_t mask,uint32_t valid,
   }
   return true;
 }
+// Only a texture slot consumed by the authentic shader can establish
+// the sampled depth destination layout. Unused retained TFETCH slots
+// are not current shader inputs and must not veto an independent copy.
+template<size_t N>
+inline void ObserveOriginalDepthResolveExtent(uint32_t destination,uint32_t sampled,
+    uint32_t valid,const std::array<uint32_t,N>& objects,
+    const std::array<std::array<uint32_t,6>,N>& fetches,
+    std::optional<xdk::OriginalSurfaceExtent>& found,bool& conflict) noexcept {
+  static_assert(N>0 && N<32);
+  for(size_t slot=0;slot<N;++slot) {
+    if(!(sampled&(1u<<slot)) || objects[slot]!=destination)continue;
+    const auto& fetch=fetches[slot];
+    if(!(valid&(1u<<slot)) || (fetch[5]>>9&3u)!=1u ||
+       (fetch[2]>>26) || (fetch[1]&63u)!=22u) {
+      conflict=true;continue;
+    }
+    const xdk::OriginalSurfaceExtent extent{(fetch[2]&8191u)+1u,
+        ((fetch[2]>>13)&8191u)+1u};
+    if(found && *found!=extent)conflict=true;
+    else found=extent;
+  }
+}
 // Attachment initialization is a dependency of the actual operation,
 // not simply of an enabled attachment. NEVER/ALWAYS depth comparisons
 // do not observe the previous depth value. Stencil with a constant
@@ -874,19 +896,6 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   const auto observed_depth_destination=[&](const xdk::RawCommand& resolve,bool& conflict)
       ->std::optional<xdk::OriginalSurfaceExtent> {
     std::optional<xdk::OriginalSurfaceExtent> found;
-    const auto inspect=[&](uint32_t valid,const auto& objects,const auto& fetches) {
-      for(size_t slot=0;slot<objects.size();++slot) {
-        if(objects[slot]!=resolve.gpr[3] || !(valid&(1u<<slot)))continue;
-        const auto& fetch=fetches[slot];
-        if((fetch[5]>>9&3u)!=1u || (fetch[2]>>26) || (fetch[1]&63u)!=22u) {
-          conflict=true;continue;
-        }
-        const xdk::OriginalSurfaceExtent extent{(fetch[2]&8191u)+1u,
-            ((fetch[2]>>13)&8191u)+1u};
-        if(found && *found!=extent)conflict=true;
-        else found=extent;
-      }
-    };
     const auto first=static_cast<size_t>(&resolve-source.commands.data())+1u;
     for(size_t i=first;i<source.commands.size();++i) {
       const auto& cmd=source.commands[i];
@@ -895,8 +904,16 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(!draw.observed_vs_matrices || !draw.observed_shader_constants)continue;
       const auto& live=*draw.observed_vs_matrices;
       const auto& regs=*draw.observed_shader_constants;
-      inspect(regs.valid_pixel_fetch,live.original_texture_guest_objects,regs.pixel_fetch);
-      inspect(regs.valid_vertex_fetch,live.original_vertex_texture_guest_objects,regs.vertex_fetch);
+      if(draw.observed_live_pixel_shader_header &&
+         draw.observed_live_pixel_shader_header->pixel_sampling)
+        ObserveOriginalDepthResolveExtent(resolve.gpr[3],
+            draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots,
+            regs.valid_pixel_fetch,live.original_texture_guest_objects,regs.pixel_fetch,found,conflict);
+      if(draw.observed_live_vertex_shader_header &&
+         draw.observed_live_vertex_shader_header->vertex_sampling)
+        ObserveOriginalDepthResolveExtent(resolve.gpr[3],
+            draw.observed_live_vertex_shader_header->vertex_sampling->sampled_slots,
+            regs.valid_vertex_fetch,live.original_vertex_texture_guest_objects,regs.vertex_fetch,found,conflict);
     }
     return found;
   };

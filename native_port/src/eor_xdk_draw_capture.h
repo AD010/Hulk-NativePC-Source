@@ -1348,6 +1348,17 @@ class FrameCapture {
   uint32_t NextDrawOrdinal() const noexcept {
     return static_cast<uint32_t>(calls_.size());
   }
+  // Producer-side I/O admission only: a prior native Resolve means
+  // guest backing bytes are not the authoritative image. Graph validation
+  // still proves ownership, initialization, format and timeline separately.
+  bool HasPriorResolveDestination(uint32_t device,uint32_t destination) const noexcept {
+    if(!device || !destination)return false;
+    for(auto it=commands_.rbegin();it!=commands_.rend();++it)
+      if(it->kind==CommandKind::Resolve && it->gpr[0]==device &&
+         it->gpr[3]==destination && it->gpr[1]<=4u &&
+         !it->gpr[5] && !it->gpr[6])return true;
+    return false;
+  }
   void Record(RawDraw call);
   void RecordCommand(const RawCommand& command);
   Frame Finish();

@@ -3190,6 +3190,8 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                   draw.gpr[1]==6u && draw.gpr[2]==0u && draw.gpr[3]==4u;
               if((kind==Kind::EndVertices || frontend_quad) &&
                  !witness.asset && !draw.original_pixel_texture_keys[slot] &&
+                 !g_collector.HasPriorResolveDestination(live.original_guest_device,
+                     live.original_texture_guest_objects[slot]) &&
                  (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
                 static RuntimePixelFrameCache images;
                 static RuntimePixelReadBudget reads;
