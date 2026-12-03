@@ -31,8 +31,13 @@ def reflect_ctab(data, stage):
     for i in range(count):
         n,rs,reg,slots,reserved,ty,default=struct.unpack_from('<I4H2I',data,offset+20*i)
         symbol=name(n)
-        require(symbol not in names and rs<4 and slots>0 and reg+slots<=LIMITS[stage][rs] and
-                28<=ty<=len(data)-16 and (not default or 28<=default<len(data)), 'CTAB binding extent')
+        require(symbol not in names,'CTAB duplicate symbol')
+        require(rs<4,'CTAB register set')
+        require(slots>0,'CTAB zero register count')
+        require(reg+slots<=LIMITS[stage][rs],
+                f'CTAB register extent: stage={stage} set={rs} start={reg} count={slots}')
+        require(28<=ty<=len(data)-16,'CTAB type offset')
+        require(not default or 28<=default<len(data),'CTAB default offset')
         cls,typ,r,c,e,m,mo=struct.unpack_from('<6HI',data,ty)
         require(0<=cls<=5 and 1<=r<=4 and 1<=c<=4 and e>0 and
                 (not m and not mo or m>0 and 28<=mo and mo+8*m<=len(data)), 'CTAB type extent')
@@ -45,18 +50,23 @@ def reflect_ctab(data, stage):
     return {'compiler':compiler,'profile':profile,'bindings':rows}
 
 
-def reflect(code, stage):
+def reflect(code, stage, strict_ctab=True):
     check_native(code, stage)
     words=struct.unpack('<%dI'%(len(code)//4),code)
-    at=1;ctab=None;declarations=[]
+    at=1;ctab=None;ctab_seen=False;ctab_error=None;declarations=[]
     while at<len(words):
         token=words[at];op=token&65535
         if op==65535:break
         if op==65534:
             count=(token>>16)&32767
             if words[at+1]==0x42415443:
-                require(ctab is None,'duplicate CTAB')
-                ctab=reflect_ctab(code[(at+2)*4:(at+1+count)*4],stage)
+                require(not ctab_seen,'duplicate CTAB')
+                ctab_seen=True
+                try:
+                    ctab=reflect_ctab(code[(at+2)*4:(at+1+count)*4],stage)
+                except (ValueError,struct.error,UnicodeError) as exc:
+                    if strict_ctab:raise
+                    ctab_error=str(exc)
         else:
             count=(token>>24)&15
             if op==31:
@@ -82,7 +92,7 @@ def reflect(code, stage):
                 else:
                     raise ValueError('unrecognized SM3 DCL register type')
         at+=1+count
-    return {'stage':stage,'ctab':ctab,'declarations':declarations}
+    return {'stage':stage,'ctab':ctab,'declarations':declarations,'ctab_error':ctab_error}
 
 
 def semantic_map(report,kind):
