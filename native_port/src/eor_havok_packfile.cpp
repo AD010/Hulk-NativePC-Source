@@ -218,9 +218,10 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
       "Original MOPP relocation ownership");
   const auto base=m+ds.absolute_start;
   const auto count=U32(bytes,base+0x264,plat);
-  const auto capacity=U32(bytes,base+0x268,plat)&0x3fffffffu;
+  // Both reflected array encodings put the element count at +4.
+  // Capacity is not needed for this independent instruction span reader.
   const uint64_t end=uint64_t(0x270)+count;
-  RequireOriginal(count && count<=capacity && end<=ds.local_fixups &&
+  RequireOriginal(count && end<=ds.local_fixups &&
       ((end+15u)&~uint64_t{15})==mesh,"Original MOPP instruction array extent");
   const auto code=bytes.subspan(base+0x270,count);
   out.instructions.assign(code.begin(),code.end());

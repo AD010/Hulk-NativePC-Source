@@ -59,6 +59,62 @@ std::vector<std::byte> Fixture(bool xbox,uint32_t hash=0xAABBAA11u) {
   Put32(b,section+56,0,xbox);Put32(b,section+60,0xffffffffu,xbox);
   return b;
 }
+// Synthetic bytes exercising the exact source-proven five-object graph.
+// This is not a substitute for a full authenticated original corpus run.
+std::vector<std::byte> MoppFixture(bool be,uint32_t hash) {
+  constexpr std::string_view name="MOPP_FIXTURE";
+  constexpr size_t m=name.size()+1+4;
+  constexpr uint32_t data=1344, mesh=0x280, sub=mesh+304, loc=sub+80+64;
+  constexpr uint32_t glob=loc+64,virt=glob+48,end=virt+64;
+  std::vector<std::byte> b(m+data+end);
+  const auto put=[&](size_t at,uint32_t value){Put32(b,at,value,be);};
+  for(size_t i=0;i<name.size();++i)b[i]=std::byte(name[i]);
+  put(m-4,data+end);
+  const unsigned char magic[]{0x57,0xe0,0xe0,0x57,0x10,0xc0,0xc0,0x10};
+  for(size_t i=0;i<8;++i)b[m+i]=std::byte(magic[i]);
+  put(m+8,hash);put(m+12,5);b[m+16]=std::byte{4};
+  b[m+17]=std::byte(be?0:1);b[m+19]=std::byte{1};
+  put(m+20,3);put(m+24,1);put(m+36,446);
+  constexpr std::string_view version="Havok-5.1.0-r1";
+  for(size_t i=0;i<version.size();++i)b[m+40+i]=std::byte(version[i]);
+  const auto section=[&](size_t j,std::string_view tag,std::array<uint32_t,7> words) {
+    const size_t pos=m+64+48*j;
+    for(size_t i=0;i<tag.size();++i)b[pos+i]=std::byte(tag[i]);
+    b[pos+19]=std::byte{0xff};
+    for(size_t i=0;i<words.size();++i)put(pos+20+i*4,words[i]);
+  };
+  section(0,"__classnames__",{208,1136,1136,1136,1136,1136,1136});
+  section(1,"__data__",{data,loc,glob,virt,end,end,end});
+  section(2,"__types__",{data+end,0,0,0,0,0,0});
+  constexpr std::array<std::string_view,5> types{"hkpRigidBody","hkpMoppBvTreeShape",
+      "hkpMoppCode","hkpStorageExtendedMeshShape",
+      "hkpStorageExtendedMeshShapeMeshSubpartStorage"};
+  constexpr std::array<uint32_t,5> names{446,470,500,520,560};
+  constexpr std::array<uint32_t,5> roots{0,512,576,mesh,sub};
+  for(size_t i=0;i<types.size();++i)
+    for(size_t j=0;j<types[i].size();++j)b[m+208+names[i]+j]=std::byte(types[i][j]);
+  const size_t base=m+data;
+  const std::array<std::pair<uint32_t,uint32_t>,7> locals{{
+    {0x260,0x270},{mesh+0x50,mesh+224},{mesh+0xc0,mesh+288},
+    {sub+4,sub+80},{sub+8,sub+84},{sub+12,sub+88},{sub+16,sub+92}}};
+  const std::array<std::pair<uint32_t,uint32_t>,4> globals{{
+    {0x10,0x200},{0x210,0x240},{0x234,mesh},{mesh+288,sub}}};
+  for(size_t i=0;i<locals.size();++i){
+    put(base+loc+8*i,locals[i].first);put(base+loc+8*i+4,locals[i].second);
+  }
+  put(base+loc+56,0xffffffffu);put(base+loc+60,0xffffffffu);
+  for(size_t i=0;i<globals.size();++i){
+    put(base+glob+12*i,globals[i].first);put(base+glob+12*i+4,1);
+    put(base+glob+12*i+8,globals[i].second);
+  }
+  for(size_t i=0;i<roots.size();++i){
+    put(base+virt+12*i,roots[i]);put(base+virt+12*i+8,names[i]);
+  }
+  put(base+virt+60,0xffffffffu);
+  put(base+0x264,13);put(base+0x268,13);
+  for(size_t i=0;i<13;++i)b[base+0x270+i]=std::byte(0x90+i);
+  return b;
+}
 template<class Fn> void MustThrow(Fn fn) {
   bool rejected=false;
   try{fn();}catch(const std::invalid_argument&){rejected=true;}
@@ -88,6 +144,22 @@ int main() {
     MustThrow([&]{(void)Inspect(b,0xAABBAA11u,xbox?Platform::PC:Platform::Xbox360);});
     b[(xbox?29u:34u)+44]=std::byte{0};
     MustThrow([&]{(void)Inspect(b,0xAABBAA11u,plat);});
+  }
+  for(bool xbox:{false,true}) {
+    const auto platform=xbox?Platform::Xbox360:Platform::PC;
+    const auto hash=hulk::eor::ResourceHash("MOPP_FIXTURE");
+    const auto fixture=MoppFixture(xbox,hash);
+    const auto result=DecodeOriginalMopp(fixture,hash,platform);
+    assert(result.roots[2]==(ObjectRef{1,576}) && result.instructions.size()==13);
+    for(size_t i=0;i<13;++i)assert(result.instructions[i]==std::byte(0x90+i));
+    const auto pack=Inspect(fixture,hash,platform);
+    const auto base=pack.header_offset+pack.section_table[1].absolute_start;
+    auto bad=fixture;Put32(bad,base+0x264,17,xbox);
+    MustThrow([&]{(void)DecodeOriginalMopp(bad,hash,platform);});
+    bad=fixture;Put32(bad,base+0x260,1,xbox);
+    MustThrow([&]{(void)DecodeOriginalMopp(bad,hash,platform);});
+    bad=fixture;bad[0]=std::byte{'X'};
+    MustThrow([&]{(void)DecodeOriginalMopp(bad,hash,platform);});
   }
   auto truncated=Fixture(true);truncated.resize(80);
   MustThrow([&]{(void)Inspect(truncated,0xAABBAA11u,Platform::Xbox360);});
