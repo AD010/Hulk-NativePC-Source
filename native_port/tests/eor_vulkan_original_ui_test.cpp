@@ -1583,6 +1583,14 @@ static void VerifyUsaFrontendMeshes(IRenderDevice* device,const char* index,cons
   changed.back()^=std::byte{1};
   if(!model::DecodeNativeXboxIndexedMeshes(changed).empty())
     throw std::runtime_error("Unverified model used the audited USA frontend directory");
+  changed=decoded->model.bytes;
+  changed.pop_back();
+  if(!model::DecodeNativeXboxIndexedMeshes(changed).empty())
+    throw std::runtime_error("Truncated frontend model fell back to generic geometry scanner");
+  changed=decoded->model.bytes;
+  changed.push_back(std::byte{0});
+  if(!model::DecodeNativeXboxIndexedMeshes(changed).empty())
+    throw std::runtime_error("Expanded frontend model fell back to generic geometry scanner");
   eor::gpu::DiligentMeshUploadBackend buffers(device);
   const auto resident=model::UploadOriginalModel(std::move(*decoded),buffers);
   constexpr std::array<uint32_t,7> vertices{1420,668,877,700,335,982,1045};
