@@ -4,6 +4,7 @@
 #include "Sm3BindingTable.h"
 #include "Sm3OriginalGlobal.h"
 #include "Sm3OriginalTexture.h"
+#include "Sm3SharedMaterial.h"
 #include <bcrypt.h>
 #include <filesystem>
 #include <fstream>
@@ -64,6 +65,27 @@ inline bool CaptureMatchingBoundTexture(IDirect3DDevice9* dev,unsigned stage,uns
     retained=std::move(texture);
     output=candidate;
     return true;
+}
+template<class Shader>
+bool MatchesOriginalShader(Shader* shader,std::string_view expected){
+    if(!shader||expected.size()!=64)return false;
+    UINT bytes=0;
+    if(FAILED(shader->GetFunction(nullptr,&bytes))||bytes<12||bytes>524288||bytes%4)return false;
+    std::vector<uint8_t> code(bytes);
+    UINT actual=bytes;
+    std::array<uint8_t,32> digest{};
+    return SUCCEEDED(shader->GetFunction(code.data(),&actual))&&actual==bytes&&Digest(code,digest)&&
+           Hex(digest)==std::wstring(expected.begin(),expected.end());
+}
+inline bool MatchesOriginalPair(IDirect3DDevice9* dev,const SharedPass& pass){
+    if(!dev)return false;
+    IDirect3DVertexShader9* v=nullptr;IDirect3DPixelShader9* p=nullptr;
+    const HRESULT vh=dev->GetVertexShader(&v);
+    ComPtr<IDirect3DVertexShader9> vs(v);
+    if(FAILED(vh)||!vs)return false;
+    const HRESULT ph=dev->GetPixelShader(&p);
+    ComPtr<IDirect3DPixelShader9> ps(p);
+    return SUCCEEDED(ph)&&ps&&MatchesOriginalShader(vs.get(),pass.vs)&&MatchesOriginalShader(ps.get(),pass.ps);
 }
 class NativeShaderBank{
     // This object is explicitly owned by a render context; destroy before
@@ -150,6 +172,27 @@ public:
         return ReadOriginalTexture(read,stage,slot,witness)&&
             CaptureMatchingBoundTexture(dev,stage,originalSampler,witness,out,retained);
     }
+    bool CaptureOriginalSharedMaterial(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
+                      uint32_t effectObject,uint32_t wrapper,SharedMaterialSnapshot& out)const{
+        if(!originalExeVerified_||reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
+        const auto* shared=FindSharedPass(effect,ordinal);
+        const auto* source=material_.Find(effect,ordinal);
+        if(!shared||!source||source->slots[1]!=shared->slots||!table_.Find(effect,ordinal))return false;
+        for(const auto& run:material_.Runs(*source))if(run.group==2)return false;
+        if(!MatchesOriginalPair(dev,*shared))return false;
+        auto read=[](uint32_t address,void* data,size_t size){
+            SIZE_T count=0;
+            return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(static_cast<uintptr_t>(address)),
+                                     data,size,&count)!=FALSE&&count==size;
+        };
+        auto schema=[](std::span<const uint8_t> bytes,std::string_view expected){
+            std::array<uint8_t,32> digest{};
+            return Digest(bytes,digest)&&Hex(digest)==std::wstring(expected.begin(),expected.end());
+        };
+        SharedMaterialSnapshot candidate;
+        if(!ReadSharedMaterial(read,schema,*shared,effectObject,wrapper,candidate)||!MatchesOriginalPair(dev,*shared))return false;
+        out=candidate;return true;
+    }
     const MaterialRuns& Materials()const noexcept{return material_;}
     const BindingTable& Table()const noexcept{return table_;}
     size_t CacheSize()const noexcept{return cache_.size();}
@@ -227,6 +270,23 @@ public:
         if(!CaptureOriginalGlobal(global))return D3DERR_INVALIDCALL;
         blocks[0]=global.Block();
         return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
+                                         std::forward<Draw>(draw),attempted,restored);
+    }
+    // First bounded original-PC integration route. Only the eight proven
+    // common passes qualify; no lighting block is synthesized. The caller
+    // must capture exact live effect/material pointers, alpha and sampler
+    // witnesses, geometry, special constants and remaining register values.
+    template<class Draw>
+    HRESULT ExecuteFromSharedOriginalMaterial(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
+                uint32_t effectObject,uint32_t wrapper,bool alpha,bool alphaKnown,
+                const MaterialBlock& pixelOffset,const PassInputs& additional,Draw&& draw,
+                bool& attempted,bool& restored){
+        attempted=false;restored=true;
+        SharedMaterialSnapshot material;
+        if(!CaptureOriginalSharedMaterial(dev,effect,ordinal,effectObject,wrapper,material))return D3DERR_INVALIDCALL;
+        std::array<MaterialBlock,4> blocks{};
+        blocks[1]=material.Floats();blocks[3]=pixelOffset;
+        return ExecuteFromOriginalGlobal(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
                                          std::forward<Draw>(draw),attempted,restored);
     }
 };
