@@ -12,8 +12,10 @@ struct GeometryIdentity {
 };
 inline bool GeometryDeclaration(const GeometryView& mesh,std::span<const DWORD> vs,
                    bool ordinalWitness,std::vector<D3DVERTEXELEMENT9>& out){
+    if(vs.size()<3||vs.size()>131072||mesh.attributeCount<2||mesh.attributeCount>16)return false;
+    std::vector<uint32_t> words(vs.begin(),vs.end());
     hulkpc::shadercache::Contract c;
-    if(!hulkpc::shadercache::Parse(reinterpret_cast<const uint32_t*>(vs.data()),vs.size(),c)||
+    if(!hulkpc::shadercache::Parse(words.data(),words.size(),c)||
        c.version!=0xfffe0300u||c.declarations.size()%3)return false;
     std::array<std::array<bool,16>,14> required{};
     unsigned count=0;
@@ -29,6 +31,8 @@ inline bool GeometryDeclaration(const GeometryView& mesh,std::span<const DWORD> 
     std::vector<D3DVERTEXELEMENT9> decl;
     for(unsigned i=0;i<mesh.attributeCount;++i){
         const auto& a=mesh.attributes[i];
+        if(a.usage>=required.size()||a.index>=required[a.usage].size()||
+           (a.components!=1&&a.components!=3&&a.components!=4)||a.offset+4u*a.components>mesh.stride)return false;
         if(!required[a.usage][a.index])continue;
         if(a.ordinal&&!ordinalWitness)return false;
         // D3D9 FLOAT3 supplies implicit w=1, FLOAT1 supplies y/z=0,w=1.
