@@ -326,6 +326,11 @@ try {
       Remove-Item Env:HULK_PRIVATE_INITIAL_DATA_SOURCE_SHA256 -ErrorAction SilentlyContinue
     }
   }
+  if ($PrivateInitialDataExport) {
+    $InitialDataValidator = Join-Path (Split-Path $Source -Parent) 'ci/validate_hulk_initial_data.py'
+    Invoke-Checked 'python' @($InitialDataValidator, '--self-test') $Source
+    Invoke-Checked 'python' @($InitialDataValidator, $PrivateInitialDataExport) $Source
+  }
   # ReXGlue codegen refreshes generated/rexglue.cmake. Its upstream
   # name sanitizer historically stripped underscores from project names,
   # resulting in an invalid incrediblehulk_manifest.toml during the Ninja
