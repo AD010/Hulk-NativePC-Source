@@ -13,10 +13,10 @@ from pathlib import Path
 import re
 import struct
 import tempfile
-import zlib
 
 import numpy as np
 import audit_pc_world_witnesses as evidence
+from audit_model_material_layout import surfaces as material_surfaces, material_candidate
 
 INDEX_SHA='ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d'
 ARC_SHA='dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c'
@@ -79,9 +79,9 @@ def decode(raw,at):
     return finish,decl,nv,ni,native_stride,vertices.tobytes(),indices.astype('<u2').tobytes()
 
 
-def windows(raw):
-    finish=0
-    for m in MARKER.finditer(raw):
+def windows(raw,start=0):
+    finish=start
+    for m in MARKER.finditer(raw,start+5):
         at=m.start()-5
         if at<finish:continue
         try:result=decode(raw,at)
@@ -99,35 +99,45 @@ def prepare(index,arc,out):
     root=Path(__file__).resolve().parents[2]
     need(not out.exists() and (root==Path('/') or (out!=root and root not in out.parents)),'private new output required')
     out.parent.mkdir(parents=True,exist_ok=True)
-    stats=Counter();records=[];models=[];layouts=Counter();digest=hashlib.sha256()
+    stats=Counter();records=[];models=[];layouts=Counter();digest=hashlib.sha256();owners=set()
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';stage.mkdir()
         with (stage/'geometry.bin').open('xb') as f:
             for key,(off,size,reserved) in sorted(entries.items()):
-                raw=source[off:off+size];z=raw.find(b'\0',6,256)
-                need(z>6 and z+6<=len(raw) and raw[:6]==b'\0\x01\0\0\0\0','model envelope')
-                name=raw[6:z];need(zlib.crc32(name.upper())==key or (key==0x21e3a96c and name==b'hulk_front-end_model'),'model identity')
-                surfaces=struct.unpack_from('>I',raw,z+2)[0]
+                raw=source[off:off+size]
+                name,material_end,materials=material_surfaces(raw,key,'>',groups['Textures'])
+                surfaces=len(materials)
                 first=len(records);source_sha=sha(raw)
-                for at,(_,decl,nv,ni,stride,v,i) in windows(raw):
+                for at,(_,decl,nv,ni,stride,v,i) in windows(raw,material_end):
+                    material=material_candidate(raw,at,material_end,materials)
+                    owners.add((key,material['ordinal']))
+                    stats['material_index_candidates']+=1
                     # Per-window header followed by original compact declaration,
                     # interleaved native FLOAT3/FLOAT4/ordinal and LE UINT16 indices.
                     header=b'HSM3GEO1'+bytes.fromhex(source_sha)+struct.pack('<6I',key,at,nv,ni,stride,len(decl)//4)
                     payload=header+decl+v+i;position=f.tell();f.write(payload);digest.update(payload)
                     records.append({'model':key,'source_offset':at,'offset':position,'bytes':len(payload),
-                        'sha256':sha(payload),'vertices':nv,'indices':ni,'stride':stride,'declaration':decl.hex()})
+                        'sha256':sha(payload),'vertices':nv,'indices':ni,'stride':stride,'declaration':decl.hex(),
+                        'source_material_index':material['ordinal'],'source_material_class_crc32':material['class_crc32'],
+                        'source_material_texture_ids':material['texture_ids'],
+                        'source_material_header_offset':material['header_offset']})
                     stats['meshes']+=1;stats['vertices']+=nv;stats['indices']+=ni;layouts[decl.hex()]+=1
                 count=len(records)-first
-                models.append({'id':key,'name':name.decode('ascii'),'source_sha256':source_sha,'surfaces':surfaces,'first':first,'count':count})
+                models.append({'id':key,'name':name,'source_sha256':source_sha,'surfaces':surfaces,
+                               'material_end':material_end,'first':first,'count':count})
                 stats['models']+=1;stats['models_with_windows']+=bool(count)
                 stats['zero_surface_without_windows']+=not count and not surfaces
         # The original corpus counts are pinned; this does not assert that
         # every material surface has exactly one mesh or that all are decoded.
         need(stats['meshes']==17140 and stats['models_with_windows']==3806 and
              stats['vertices']==2522989 and stats['indices']==5815287 and len(layouts)==21,'decoded corpus drift')
+        stats['distinct_material_candidates']=len(owners)
+        need(stats['material_index_candidates']==17140 and len(owners)==9391,
+             'source material index coverage drift')
         report={'format':'HulkPC-native-geometry-candidate-v1','source_index_sha256':INDEX_SHA,
             'source_archive_sha256':ARC_SHA,'bank_sha256':digest.hexdigest(),'counts':dict(stats),
             'layouts':dict(layouts),'models':models,'meshes':records,'surface_ownership_verified':False,
+            'source_material_index_bounds_verified':True,
             'complete_model_serialization_verified':False,'runtime_verified':False,'installation_approved':False}
         (stage/'catalog.json').write_text(json.dumps(report,separators=(',',':'))+'\n',encoding='utf-8')
         stage.rename(out)

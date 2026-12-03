@@ -83,6 +83,16 @@ def surfaces(raw,key,endian,textures):
     return name.decode('ascii'),at,result
 
 
+def material_candidate(raw,at,material_end,materials):
+    # Authenticated source field preceding the vertex declaration, not an
+    # inferred mesh ordinal. The runtime interpretation remains unverified.
+    need(material_end<=at and at+5<=len(raw),'mesh material field extent')
+    ordinal,=struct.unpack_from('>I',raw,at+1)
+    need(ordinal<len(materials) and materials[ordinal]['ordinal']==ordinal,
+         'mesh material index outside source table')
+    return materials[ordinal]
+
+
 def pc_classes(exe):
     names=defaultdict(set)
     for m in CLASS.finditer(exe):

@@ -4,7 +4,7 @@ import sys
 import unittest
 import zlib
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
-from audit_model_material_layout import surfaces, pc_classes, xbox_effect_candidates
+from audit_model_material_layout import surfaces, pc_classes, xbox_effect_candidates, material_candidate
 
 
 def fixture(order, name=b'fixture', nt=1):
@@ -37,6 +37,14 @@ class MaterialLayout(unittest.TestCase):
         for order,nt in (('<',3),('>',8)):
             key,raw,tex=fixture(order,nt=nt)
             with self.assertRaises(ValueError):surfaces(raw,key,order,tex)
+
+    def test_source_material_index_bounds(self):
+        rows=[{'ordinal':0},{'ordinal':1}]
+        raw=b'head'+b'\x01'+struct.pack('>I',1)
+        self.assertIs(material_candidate(raw,4,4,rows),rows[1])
+        for offset,start,data in ((4,5,raw),(4,4,raw[:-1]),
+                                  (4,4,b'head'+b'\x00'+struct.pack('>I',2))):
+            with self.assertRaises(ValueError):material_candidate(data,offset,start,rows)
 
     def test_exact_case_class_crc(self):
         name=b'ELastGenRigidShader';key=zlib.crc32(name)
