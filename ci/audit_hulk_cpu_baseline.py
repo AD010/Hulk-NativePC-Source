@@ -15,9 +15,9 @@ ALLOWED_ARCH = {"x86-64", "x86-64-v2", "x86-64-v1"}
 # bypass the driver architecture switches. Match actual feature enables,
 # not -mno-avx or the disabled -target-feature -avx form.
 UNSAFE = re.compile(r"(?<![\w-])(?:-m(?:avx[\w.-]*|fma4?|f16c|xop|bmi2?|amx[\w.-]*)|[/\-]arch:AVX[\w.-]*)(?=[\s\"']|$)", re.I)
-MARCH = re.compile(r"(?<![\w-])-(?:march|mcpu)(?:=|\s+)[\"']?([^\s\"']+)", re.I)
-CC1_CPU = re.compile(r"(?<![\w-])-target-cpu(?:=|\s+)(?:[\"']?-Xclang[\"']?\s+)?[\"']?([^\s\"']+)", re.I)
-CC1_FEATURE = re.compile(r"(?<![\w-])-target-feature(?:=|\s+)(?:[\"']?-Xclang[\"']?\s+)?[\"']?\+(?:avx[\w.-]*|fma4?|f16c|xop|bmi2?|amx[\w.-]*)(?=[\s\"']|$)", re.I)
+MARCH = re.compile(r"(?<![\w-])-(?:march|mcpu)(?:=|[\"']?\s+)[\"']?([^\s\"']+)", re.I)
+CC1_CPU = re.compile(r"(?<![\w-])-target-cpu(?:=|[\"']?\s+)(?:[\"']?-Xclang[\"']?\s+)?[\"']?([^\s\"']+)", re.I)
+CC1_FEATURE = re.compile(r"(?<![\w-])-target-feature(?:=|[\"']?\s+)(?:[\"']?-Xclang[\"']?\s+)?[\"']?\+(?:avx[\w.-]*|fma4?|f16c|xop|bmi2?|amx[\w.-]*)(?=[\s\"']|$)", re.I)
 THIRD_PARTY = re.compile(r"/(?:thirdparty|third_party|extern|external|_deps|deps|vendor)/", re.I)
 
 def audit(entries, root):
