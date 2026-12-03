@@ -35,6 +35,14 @@ MERGED_SKELETON_TONEMAP={'additions':'204ba81bed2ca0f667341075165bd7b2810743ee09
                          'shared':'b934ac04419982a97e541450e3b61a5bb852a19a375f9c210327cd1ee1968037'}
 
 
+SURFACE={'SURFACED.ARC':'843b6c96eeafb1fdc9939f1dcb4ba8017ccc3eea32dbc1c567e16da131c90c95',
+         'index.ind':'3683aded39a8b128e7d45cce4939207610cc71f722ad85e50ea0348b29638bff'}
+BC_TEXTURES={'TEXTURES.ARC':'aba41942064bd82b1fa50d9d2f881ebb4fa2ee7763ec1e77c4040aff773708e9',
+             'index.ind':'2c521a03d85828f761f66d1ac2692e33f7c569d96f508a754af78c07382d9a29'}
+MERGED_SIX={'additions':'21c6a300f145592f40315feee9f5d43abb580c8cbd12490e465ecc7b3b1104a1',
+            'shared':'8eb8aa6caea3ab3b2351f00bc35b2aa0aa98603005bf2c5420504a2a25e5582d'}
+
+
 def need(ok,msg):
     if not ok:raise ValueError(msg)
 
@@ -45,13 +53,17 @@ def read(path,pin,limit):
     return data
 
 
-def merge(original,quick,sky,out,variant,skeleton=None,tonemap=None):
+def merge(original,quick,sky,out,variant,skeleton=None,tonemap=None,surface=None,bc_textures=None):
     original,quick,sky,out=map(lambda p:Path(p).resolve(),(original,quick,sky,out))
     root=Path(__file__).resolve().parents[3]
     skeleton=Path(skeleton).resolve() if skeleton is not None else None
     tonemap=Path(tonemap).resolve() if tonemap is not None else None
     need(tonemap is None or skeleton is not None,'tone-map generation requires verified skeleton generation')
-    sources=(root,original,quick,sky)+((skeleton,) if skeleton is not None else ())+((tonemap,) if tonemap is not None else ())
+    surface=Path(surface).resolve() if surface is not None else None
+    bc_textures=Path(bc_textures).resolve() if bc_textures is not None else None
+    need((surface is None)==(bc_textures is None),'surface and BC archive must be selected together')
+    need(surface is None or tonemap is not None,'six-archive generation requires skeleton and tone-map')
+    sources=(root,original,quick,sky)+tuple(p for p in (skeleton,tonemap,surface,bc_textures) if p is not None)
     need(not out.exists() and all(out!=p and p not in out.parents and out not in p.parents
         for p in sources),'private new output required')
     base=world.parse_index(read(original,world.SHA256_PC_INDEX,world.INDEX_LIMIT))
@@ -67,9 +79,14 @@ def merge(original,quick,sky,out,variant,skeleton=None,tonemap=None):
     if tonemap is not None:
         sources.append((world.parse_index(read(tonemap/'Data'/'index.ind',TONEMAP['index.ind'],world.INDEX_LIMIT)),{'ToneMapCurves'}))
         archives.append(('ToneMapCurves','TONEMAPC.ARC',tonemap,TONEMAP['TONEMAPC.ARC']))
+    if surface is not None:
+        for group,name,folder,pins in (('SurfaceDatas','SURFACED.ARC',surface,SURFACE),
+                                      ('Textures','TEXTURES.ARC',bc_textures,BC_TEXTURES)):
+            sources.append((world.parse_index(read(folder/'Data'/'index.ind',pins['index.ind'],world.INDEX_LIMIT)),{group}))
+            archives.append((group,name,folder,pins[name]))
     groups=merge_indexes(base,sources)
     index=world.pack_index(groups)
-    expected=(MERGED_SKELETON_TONEMAP if tonemap is not None else MERGED_SKELETON if skeleton is not None else MERGED)[variant]
+    expected=(MERGED_SIX if surface is not None else MERGED_SKELETON_TONEMAP if tonemap is not None else MERGED_SKELETON if skeleton is not None else MERGED)[variant]
     need(world.hash256(index)==expected and world.parse_index(index)==groups,'combined index identity')
     files={}
     for group,name,rootdir,pin in archives:
@@ -81,7 +98,8 @@ def merge(original,quick,sky,out,variant,skeleton=None,tonemap=None):
             'files':{n:world.hash256(b) for n,b in files.items()},
             'original_index_sha256':world.SHA256_PC_INDEX,'runtime_verified':False,
             'installation_approved':False,'xbox_skeleton_verified':skeleton is not None,
-            'xbox_tonemap_verified':tonemap is not None,'transitive_dependencies_verified':False}
+            'xbox_tonemap_verified':tonemap is not None,'surface_and_bc_generation':surface is not None,
+            'transitive_dependencies_verified':False}
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';data=stage/'Data';data.mkdir(parents=True)
         for n,b in files.items():(data/n).write_bytes(b)
@@ -96,4 +114,6 @@ if __name__=='__main__':
     p.add_argument('--variant',choices=tuple(QUICK),default='additions')
     p.add_argument('--skeleton',type=Path,help='private verified skeleton additions generation')
     p.add_argument('--tonemap',type=Path,help='private verified tone-map additions generation')
-    a=p.parse_args();print(json.dumps(merge(a.original,a.quick,a.sky,a.out,a.variant,a.skeleton,a.tonemap),indent=2))
+    p.add_argument('--surface',type=Path)
+    p.add_argument('--bc-textures',type=Path)
+    a=p.parse_args();print(json.dumps(merge(a.original,a.quick,a.sky,a.out,a.variant,a.skeleton,a.tonemap,a.surface,a.bc_textures),indent=2))
