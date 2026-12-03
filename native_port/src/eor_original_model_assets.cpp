@@ -25,8 +25,8 @@ std::optional<LoadedModel> OriginalModelAssets::LoadHash(uint32_t hash) const {
       (index_.byte_order()==ByteOrder::Little && id.platform!=Platform::PcD3d9))
     throw std::invalid_argument("Original model platform/index mismatch");
   const bool exact=ResourceHash(id.model_name)==hash;
-  // Verified one exceptional alias exists in BOTH original platform IND:
-  // hulk_front-end_model has a non-name CRC32 resource hash.
+  // The IND uses the CRC of hulk_front_end_model. The payload header
+  // identifies the same retail model as hulk_front-end_model.
   if (!exact && !(hash==0x21e3a96cu && id.model_name=="hulk_front-end_model"))
     throw std::invalid_argument("Original EoR model resource hash/name mismatch");
   return LoadedModel{hash,std::move(id),std::move(bytes),exact};

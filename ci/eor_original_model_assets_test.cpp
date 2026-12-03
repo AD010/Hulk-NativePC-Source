@@ -74,7 +74,14 @@ int main() {
     assert(menu && menu->original_resource_hash==0x21e3a96cu &&
            !menu->name_hash_matches && menu->source.model_name=="hulk_front-end_model");
     assert(front.LoadName("HULK_FRONT-END_MODEL"));
-    assert(!front.LoadName("hulk_front_end_model"));
+    // USA IND stores the CRC of the underscore spelling while the ARC
+    // header uses a hyphen. Both select the same authenticated payload.
+    assert(ResourceHash("hulk_front_end_model")==0x21e3a96cu);
+    assert(ResourceHash("hulk_front-end_model")==0xd35ffcc9u);
+    const auto indexed=front.LoadName("hulk_front_end_model");
+    assert(indexed && indexed->original_resource_hash==menu->original_resource_hash &&
+           indexed->bytes==menu->bytes && indexed->source.model_name==menu->source.model_name);
+    assert(!front.LoadName("hulk_frontend_model"));
     // The exceptional ID is not a bypass for a different model identity.
     Save(idx,MakeIndex(be,0x21e3a96cu,uint32_t(original.size())));
     data.assign(4,std::byte(0));data.insert(data.end(),original.begin(),original.end());Save(arc,data);
