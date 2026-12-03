@@ -4589,6 +4589,14 @@ struct AutomaticEorResources {
     source_models=std::make_shared<world::NativeWorldStream>(
         std::make_unique<world::ArchiveModelSource>(paths.index,paths.models),
         meshes,std::vector<world::LodTier>{});
+    // The pinned USA archive has the exact frontend Hulk model under
+    // 0x21e3a96c (hulk_front_end_model). Start its real archive read while
+    // loading the material catalogue, not after rejecting the first
+    // frontend Draw for missing resident geometry. This is I/O only:
+    // the live VB/IB, surface, shader and material proof still selects
+    // the actual Draw; never use this hint to authorize a frame.
+    constexpr std::array<uint32_t,1> frontend_model{0x21e3a96cu};
+    source_models->RequestSourceVerifiedModels(frontend_model,true);
     candidates=std::make_shared<world::OriginalMaterialCandidateIndex>();
     bool cached=false;
     if(!candidate_path.empty() && std::filesystem::is_regular_file(candidate_path)) {
