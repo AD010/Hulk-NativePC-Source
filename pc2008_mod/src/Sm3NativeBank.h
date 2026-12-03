@@ -3,6 +3,7 @@
 // by original effect ID + ordinal and an explicit material alpha witness.
 #include "Sm3BindingTable.h"
 #include "Sm3OriginalGlobal.h"
+#include "Sm3OriginalTexture.h"
 #include <bcrypt.h>
 #include <filesystem>
 #include <fstream>
@@ -44,6 +45,26 @@ inline bool ReadPrivate(const std::filesystem::path& path,size_t max,std::vector
 }
 template<class T> struct ComRelease{void operator()(T* p)const noexcept{if(p)p->Release();}};
 template<class T> using ComPtr=std::unique_ptr<T,ComRelease<T>>;
+// Only an actual device-owned GetTexture reference may become a source
+// texture. The descriptor value is never cast and dereferenced as COM.
+inline bool CaptureMatchingBoundTexture(IDirect3DDevice9* dev,unsigned stage,unsigned originalSampler,
+                  const OriginalTextureWitness& witness,TextureInput& output,
+                  ComPtr<IDirect3DBaseTexture9>& retained)noexcept{
+    if(!dev||(stage!=1&&stage!=2)||originalSampler>=(stage==1?4u:16u)||!witness.native)return false;
+    const DWORD sampler=originalSampler+(stage==1?D3DVERTEXTEXTURESAMPLER0:0);
+    IDirect3DBaseTexture9* raw=nullptr;
+    const HRESULT hr=dev->GetTexture(sampler,&raw);
+    ComPtr<IDirect3DBaseTexture9> texture(raw);
+    if(FAILED(hr)||!texture||reinterpret_cast<uintptr_t>(raw)!=uintptr_t(witness.native))return false;
+    TextureInput candidate;
+    candidate.texture=raw;
+    for(unsigned i=0;i<candidate.sampler.size();++i)
+        if(FAILED(dev->GetSamplerState(sampler,static_cast<D3DSAMPLERSTATETYPE>(i+1),&candidate.sampler[i])))return false;
+    candidate.valid=true;
+    retained=std::move(texture);
+    output=candidate;
+    return true;
+}
 class NativeShaderBank{
     // This object is explicitly owned by a render context; destroy before
     // releasing the game device. Never cache globally across device lifetime.
@@ -112,6 +133,22 @@ public:
             return Digest(bytes,digest)&&Hex(digest)==L"c338f01348e89dbceb569f47382e3442d98579043c730e3234455e185dc06b2d";
         };
         return ReadOriginalGlobal(read,schema,output);
+    }
+    // The caller supplies a verified PC texture-slot identity and the
+    // original stage-local sampler that has just consumed this slot.
+    // Keeps the actual COM object alive through the replacement draw.
+    bool CaptureOriginalBoundTexture(IDirect3DDevice9* dev,unsigned stage,unsigned originalSampler,
+                   const RawMaterialSlot& slot,TextureInput& out,
+                   ComPtr<IDirect3DBaseTexture9>& retained)const{
+        if(!originalExeVerified_||reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
+        auto read=[](uint32_t address,void* data,size_t size){
+            SIZE_T count=0;
+            return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(static_cast<uintptr_t>(address)),
+                                     data,size,&count)!=FALSE&&count==size;
+        };
+        OriginalTextureWitness witness;
+        return ReadOriginalTexture(read,stage,slot,witness)&&
+            CaptureMatchingBoundTexture(dev,stage,originalSampler,witness,out,retained);
     }
     const MaterialRuns& Materials()const noexcept{return material_;}
     const BindingTable& Table()const noexcept{return table_;}
