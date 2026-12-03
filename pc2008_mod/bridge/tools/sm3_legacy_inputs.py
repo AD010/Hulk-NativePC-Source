@@ -2,7 +2,6 @@
 No guessing of packed uints as floats, implicit zero flags or runtime approval.
 """
 import re
-import struct
 
 FLAGS = {
     'HulkSharedConstants_g_SwappedTexcoords': 'Swap',
@@ -35,7 +34,7 @@ def lower(hlsl, stage):
         raise ValueError('invalid stage')
     hlsl = hlsl.replace('\r\n', '\n')
     contract = {'front_face': False, 'vpos_xy_only': False,
-                'host_scalar_flags': [], 'predecoded_vertex_inputs': []}
+                'host_scalar_flags': [], 'predecoded_vertex_inputs': [], 'numeric_vertex_inputs': []}
     # D3D9 VFACE is a signed scalar, not a D3D10 bool. Keep both sides.
     decl = 'bool gl_FrontFacing : SV_IsFrontFace;'
     use = 'gl_FrontFacing = stage_input.gl_FrontFacing;'
@@ -75,20 +74,42 @@ def lower(hlsl, stage):
                 'attribute': int(name.removeprefix('in_var_ATTRIB')),
                 'source_packed': 'signed_11_11_10', 'source_unpacked': 'float4_bit_pattern',
                 'native_type': 'FLOAT4', 'selection': 'original SpecFlags bit 0'})
+        # Pinned translator maps ATTRIB9 to BLENDINDICES0. Convert only
+        # when its sole use is unsigned-to-float numeric conversion. The
+        # host must provide the numerically converted lanes, NOT bitcasts.
+        name = 'in_var_ATTRIB9'
+        decl = 'static uint4 '+name+';'
+        entry = name+' = stage_input.'+name+';'
+        param = 'float4 '+name+' : TEXCOORD9;'
+        cast = 'float4('+name+')'
+        if (hlsl.count(decl)==hlsl.count(entry)==hlsl.count(param)==1 and hlsl.count(cast)>0):
+            residue = hlsl.replace(decl,'').replace(entry,'').replace(param,'').replace(cast,'')
+            if not re.search(r'\b'+name+r'\b',residue):
+                hlsl=hlsl.replace(decl,'static float4 '+name+';').replace(cast,name)
+                contract['numeric_vertex_inputs'].append({
+                    'attribute':9,'source_semantic':'BLENDINDICES0',
+                    'conversion':'uint32_lanes_to_float32_numeric','native_type':'FLOAT4'})
     # Replace only exact single-bit tests. Host supplies a separate numeric
     # 0/1 per bit; arbitrary masks or bit arithmetic remain compiler failures.
-    tests = re.compile(r'\(('+'|'.join(FLAGS)+r') & (\d+)u\) (==|!=) 0u')
+    symbols='|'.join(FLAGS)
+    tests = re.compile(r'\(('+symbols+r') & (\d+)u\) (==|!=) 0u')
+    shifted = re.compile(r'\(\(('+symbols+r') >> (\d+)u\) & 1u\) (==|!=) 0u')
     uniforms = {}
+    def flag_name(original, bit, op):
+        name = 'HulkSM3_'+FLAGS[original]+'Bit'+str(bit)
+        uniforms[name] = {'uniform':name, 'source':original, 'bit':bit, 'values':[0,1]}
+        return '('+name+' '+op+' 0.0f)'
     def flag(match):
         original, bits, op = match.groups()
         mask = int(bits)
         if mask <= 0 or mask >= 2**32 or mask & (mask-1):
             return match[0]
-        bit = mask.bit_length()-1
-        name = 'HulkSM3_'+FLAGS[original]+'Bit'+str(bit)
-        uniforms[name] = {'uniform':name, 'source':original, 'bit':bit, 'values':[0,1]}
-        return '('+name+' '+op+' 0.0f)'
-    hlsl = tests.sub(flag, hlsl)
+        return flag_name(original,mask.bit_length()-1,op)
+    def shift_flag(match):
+        original, value, op = match.groups()
+        bit=int(value)
+        return flag_name(original,bit,op) if 0<=bit<32 else match[0]
+    hlsl = shifted.sub(shift_flag,tests.sub(flag,hlsl))
     if uniforms:
         if any(re.search(r'\b'+re.escape(n)+r'\b', hlsl.split('void vert_main()',1)[0].split('void frag_main()',1)[0]) for n in uniforms):
             raise ValueError('host uniform name collision')
