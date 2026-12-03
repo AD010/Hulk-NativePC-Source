@@ -1,0 +1,131 @@
+#pragma once
+// Authenticated, device-local native shader bank. A pass is selected only
+// by original effect ID + ordinal and an explicit material alpha witness.
+#include "Sm3BindingTable.h"
+#include <bcrypt.h>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+
+namespace hulkpc::sm3 {
+inline std::wstring Hex(const std::array<uint8_t,32>& bytes){
+    static constexpr wchar_t hex[]=L"0123456789abcdef";
+    std::wstring out;out.reserve(64);
+    for(auto b:bytes){out+=hex[b>>4];out+=hex[b&15];}
+    return out;
+}
+inline bool Digest(std::span<const uint8_t> bytes,std::array<uint8_t,32>& result)noexcept{
+    if(bytes.size()>0xffffffffu)return false;
+    BCRYPT_ALG_HANDLE a=nullptr;BCRYPT_HASH_HANDLE h=nullptr;
+    if(BCryptOpenAlgorithmProvider(&a,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return false;
+    bool ok=BCryptCreateHash(a,&h,nullptr,0,nullptr,0,0)>=0;
+    if(ok)ok=BCryptHashData(h,const_cast<PUCHAR>(bytes.data()),static_cast<ULONG>(bytes.size()),0)>=0;
+    if(ok)ok=BCryptFinishHash(h,result.data(),static_cast<ULONG>(result.size()),0)>=0;
+    if(h)BCryptDestroyHash(h);
+    BCryptCloseAlgorithmProvider(a,0);
+    return ok;
+}
+inline bool ReadPrivate(const std::filesystem::path& path,size_t max,std::vector<uint8_t>& bytes){
+    // Reject links and directories, and bound the read before allocation.
+    const DWORD attr=GetFileAttributesW(path.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+    HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                        FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(f==INVALID_HANDLE_VALUE)return false;
+    struct Close{HANDLE h;~Close(){CloseHandle(h);}} close{f};
+    BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
+    if(!GetFileInformationByHandle(f,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))||
+       !GetFileSizeEx(f,&size)||size.QuadPart<=0||uint64_t(size.QuadPart)>max)return false;
+    std::vector<uint8_t> tmp(static_cast<size_t>(size.QuadPart));DWORD got=0;
+    if(!ReadFile(f,tmp.data(),static_cast<DWORD>(tmp.size()),&got,nullptr)||got!=tmp.size())return false;
+    bytes=std::move(tmp);return true;
+}
+template<class T> struct ComRelease{void operator()(T* p)const noexcept{if(p)p->Release();}};
+template<class T> using ComPtr=std::unique_ptr<T,ComRelease<T>>;
+class NativeShaderBank{
+    // This object is explicitly owned by a render context; destroy before
+    // releasing the game device. Never cache globally across device lifetime.
+    BindingTable table_;
+    std::filesystem::path root_;
+    IDirect3DDevice9* device_{};
+    struct Slot{
+        uint32_t index{};
+        uint64_t touched{};
+        ComPtr<IDirect3DVertexShader9> vs;
+        ComPtr<IDirect3DPixelShader9> ps;
+    };
+    std::vector<Slot> cache_;
+    uint64_t tick_{};
+    static constexpr size_t MaxCache=128;
+    static constexpr wchar_t TableDigest[]=L"dcd5d974624752545b3bde7f2f77cc86e45470bb8ecb2c27365ac63d1bccb540";
+public:
+    NativeShaderBank()=default;
+    NativeShaderBank(const NativeShaderBank&)=delete;
+    NativeShaderBank& operator=(const NativeShaderBank&)=delete;
+    void Clear()noexcept{cache_.clear();device_=nullptr;tick_=0;}
+    bool Open(const std::filesystem::path& programs,const std::filesystem::path& abi){
+        std::vector<uint8_t> data;std::array<uint8_t,32> sha{};
+        BindingTable candidate;
+        if(!ReadPrivate(abi,1162204,data)||data.size()!=1162204||
+           !Digest(data,sha)||Hex(sha)!=TableDigest||!candidate.Parse(data))return false;
+        const DWORD attr=GetFileAttributesW(programs.c_str());
+        if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return false;
+        auto full=std::filesystem::absolute(programs);
+        Clear();table_=std::move(candidate);root_=std::move(full);return true;
+    }
+    const BindingTable& Table()const noexcept{return table_;}
+    size_t CacheSize()const noexcept{return cache_.size();}
+    bool ReadProgram(uint32_t index,std::vector<DWORD>& code)const{
+        const auto* p=table_.Program(index);if(!p)return false;
+        std::wstring name=Hex(p->source);
+        name+=p->stage==1?L".vs_3_0.bin":p->variant==1?L".alpha0.ps_3_0.bin":L".alpha1.ps_3_0.bin";
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> digest{};
+        if(!ReadPrivate(root_/name,524288,bytes)||bytes.size()<12||bytes.size()%4||
+           !Digest(bytes,digest)||digest!=p->bytecode)return false;
+        std::vector<DWORD> candidate(bytes.size()/4);
+        std::memcpy(candidate.data(),bytes.data(),bytes.size());
+        if(candidate.front()!=(p->stage==1?0xfffe0300u:0xffff0300u)||candidate.back()!=0xffffu)return false;
+        code=std::move(candidate);return true;
+    }
+    // Borrow a cache entry only until the next bank operation. Public pass
+    // dispatch retains both shaders before invoking the caller.
+    HRESULT Ensure(IDirect3DDevice9* dev,uint32_t index,Slot*& out){
+        out=nullptr;
+        if(!dev)return E_POINTER;
+        if(device_&&dev!=device_)return D3DERR_INVALIDCALL;
+        const auto* p=table_.Program(index);if(!p)return D3DERR_INVALIDCALL;
+        for(auto& s:cache_)if(s.index==index){s.touched=++tick_;out=&s;return S_OK;}
+        std::vector<DWORD> code;if(!ReadProgram(index,code))return E_FAIL;
+        Slot s;s.index=index;s.touched=++tick_;
+        HRESULT hr;
+        if(p->stage==1){IDirect3DVertexShader9* v=nullptr;hr=dev->CreateVertexShader(code.data(),&v);s.vs.reset(v);}
+        else{IDirect3DPixelShader9* v=nullptr;hr=dev->CreatePixelShader(code.data(),&v);s.ps.reset(v);}
+        if(FAILED(hr)||(!s.vs&&!s.ps))return FAILED(hr)?hr:E_FAIL;
+        if(cache_.size()==MaxCache){
+            auto it=std::min_element(cache_.begin(),cache_.end(),[](auto& a,auto& b){return a.touched<b.touched;});
+            *it=std::move(s);out=&*it;
+        }else{cache_.push_back(std::move(s));out=&cache_.back();}
+        device_=dev;return S_OK;
+    }
+    HRESULT Warm(IDirect3DDevice9* dev,uint32_t index){Slot* s=nullptr;return Ensure(dev,index,s);}
+    template<class Draw>
+    HRESULT Execute(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,bool alpha,bool alphaKnown,
+                    const PassInputs& inputs,Draw&& draw,bool& attempted,bool& restored){
+        attempted=false;restored=true;
+        if(!alphaKnown)return D3DERR_INVALIDCALL;
+        const auto* p=table_.Find(effect,ordinal);if(!p)return D3DERR_INVALIDCALL;
+        std::vector<BindingOp> ops;
+        if(!table_.PairOperations(effect,ordinal,alpha,ops))return E_FAIL;
+        HRESULT hr=ValidateBindings(ops,inputs);if(FAILED(hr))return hr;
+        Slot* v=nullptr;Slot* s=nullptr;
+        hr=Ensure(dev,p->vs,v);if(FAILED(hr))return hr;
+        if(!v->vs)return E_FAIL;
+        v->vs->AddRef();ComPtr<IDirect3DVertexShader9> vs(v->vs.get());
+        hr=Ensure(dev,alpha?p->alpha1:p->alpha0,s);if(FAILED(hr))return hr;
+        if(!s->ps)return E_FAIL;
+        s->ps->AddRef();ComPtr<IDirect3DPixelShader9> ps(s->ps.get());
+        return ExecuteBoundPass(dev,vs.get(),ps.get(),ops,inputs,std::forward<Draw>(draw),attempted,restored);
+    }
+};
+}
