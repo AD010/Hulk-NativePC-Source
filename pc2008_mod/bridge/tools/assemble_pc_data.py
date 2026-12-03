@@ -53,19 +53,21 @@ WORLD_ORIGINAL = {
     'ANIMATIO.ARC':'ff2b0c3423e99602d9301f07657d25ea7064ae6f65d713afd2cd9d347ee06bd4',
     'SKELETON.ARC':'4b2c6d1c4989744cce4eff39f63343f982a38718e71b7d2dec9b4e4136e24a02',
     'TONEMAPC.ARC':'be233080f34cbd305758f6f0dbace07436b695ba952a1dc9534668f14029e511',
+    'SURFACED.ARC':'ccd309a717a543b90c4f3a92eb22017dd8ae92cf21b9fd79c28bbacf5d016aa3',
+    'TEXTURES.ARC':'a0b1e95022564e91bc4548386cdb8f56ca5d3dacde1be683007018c42687007c',
 }
 
 
 def world_generation(candidate, pc_data, base):
     # Import lazily so existing assembly and merge_indexes callers remain
     # independent of the optional experimental world generation.
-    from merge_pc_world_candidates import QUICK, SKY, MERGED, SKELETON, MERGED_SKELETON, TONEMAP, MERGED_SKELETON_TONEMAP, read
+    from merge_pc_world_candidates import QUICK, SKY, MERGED, SKELETON, MERGED_SKELETON, TONEMAP, MERGED_SKELETON_TONEMAP, SURFACE, BC_TEXTURES, MERGED_SIX, read
     data=Path(candidate)/'Data'
     raw=(data/'index.ind').read_bytes()
     digest=world.hash256(raw)
-    variants=[(v,False,False) for v,h in MERGED.items() if h==digest]+[(v,True,False) for v,h in MERGED_SKELETON.items() if h==digest]+[(v,True,True) for v,h in MERGED_SKELETON_TONEMAP.items() if h==digest]
+    variants=[(v,False,False,False) for v,h in MERGED.items() if h==digest]+[(v,True,False,False) for v,h in MERGED_SKELETON.items() if h==digest]+[(v,True,True,False) for v,h in MERGED_SKELETON_TONEMAP.items() if h==digest]+[(v,True,True,True) for v,h in MERGED_SIX.items() if h==digest]
     require(len(variants)==1,'unknown world generation')
-    variant,has_skeleton,has_tonemap=variants[0]
+    variant,has_skeleton,has_tonemap,has_six=variants[0]
     require(read(data/'index.ind',digest,world.INDEX_LIMIT)==raw,'world index changed')
     pins={'QUICKDAT.ARC':QUICK[variant]['QUICKDAT.ARC'],'ANIMATIO.ARC':SKY['ANIMATIO.ARC']}
     groups=world.parse_index(raw)
@@ -76,6 +78,9 @@ def world_generation(candidate, pc_data, base):
     if has_tonemap:
         selected['ToneMapCurves']='TONEMAPC.ARC'
         pins['TONEMAPC.ARC']=TONEMAP['TONEMAPC.ARC']
+    if has_six:
+        selected.update(SurfaceDatas='SURFACED.ARC',Textures='TEXTURES.ARC')
+        pins.update({'SURFACED.ARC':SURFACE['SURFACED.ARC'],'TEXTURES.ARC':BC_TEXTURES['TEXTURES.ARC']})
     merge_indexes(base,[(groups,set(selected))])
     for group,name in selected.items():
         original=read(pc_data/name,WORLD_ORIGINAL[name],world.ARC_LIMIT)
@@ -168,6 +173,8 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
         result = {'format':'HulkPC-direct-data-candidate-v1', 'files':inventory,
                   'experimental_world_variant':world_variant,'xbox_skeleton_verified':has_skeleton,
                   'xbox_tonemap_verified':'ToneMapCurves' in extra,
+                  'native_bc_texture_candidate':'Textures' in extra,
+                  'native_surface_candidate':'SurfaceDatas' in extra,
                   'original_index_sha256':world.SHA256_PC_INDEX,
                   'runtime_only_files_excluded':[p for p in file_hash if p.startswith(('HulkBridge/textures/', 'HulkBridge/shaders/'))],
                   'original_files_modified':False, 'complete_engine_dependency_graph_verified':False,
