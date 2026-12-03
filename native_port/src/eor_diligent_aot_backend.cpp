@@ -2438,7 +2438,14 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     for(const auto& image:s.selected->original_textures) {
       const auto guest=image.identity.original_resolved_guest_object;
       if(!guest)continue;
-      auto* srv=s.scene.IntermediateColorSRV(guest);
+      const bool vertex=image.identity.stage==OriginalSamplerStage::Vertex;
+      const auto slot=image.identity.original_fetch_register;
+      if((vertex && slot>=regs.vertex_fetch.size()) || (!vertex && slot>=regs.pixel_fetch.size()))return false;
+      const auto& fetch=vertex?regs.vertex_fetch[slot]:regs.pixel_fetch[slot];
+      const auto view=ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],
+          s.format.original_graph.ColorFormat(guest,s.format.color)==NativeColorFormat::Rgba16Float,
+          s.format.original_graph.HasDepthResolve(guest));
+      auto* srv=s.scene.IntermediateColorSRV(guest,view);
       const auto stage=image.identity.stage==OriginalSamplerStage::Vertex ?
           Diligent::SHADER_TYPE_VERTEX : Diligent::SHADER_TYPE_PIXEL;
       auto* variable=resources->GetVariableByName(stage,

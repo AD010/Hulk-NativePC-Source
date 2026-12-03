@@ -28,6 +28,22 @@ namespace hulk::eor::gpu {
 // to these host formats by the caller; never select one from surface size.
 enum class NativeColorFormat : uint8_t { Unknown, Rgba8, Rgba16Float };
 enum class NativeDepthFormat : uint8_t { Unknown, D24S8, D32Float, None };
+// A scalar AOT sampler consumes the logical components returned by its
+// source TFETCH. For a native RGBA Resolve, the original format-6 B,G,R,A
+// mapping is a view, not a second copy or a guest-memory texture.
+enum class OriginalResolvedView : uint8_t { Invalid, Identity, BlueFirst, DepthRR11 };
+inline constexpr OriginalResolvedView ClassifyOriginalResolvedView(
+    uint32_t format,uint32_t sampling,bool fp16,bool depth24) noexcept {
+  const auto layout=sampling&0x7ffffu;
+  if(depth24)return format==22u && layout==0x1690u ?
+      OriginalResolvedView::DepthRR11:OriginalResolvedView::Invalid;
+  if(fp16)return format==29u && layout==0xd11u ?
+      OriginalResolvedView::Identity:OriginalResolvedView::Invalid;
+  if(format!=6u)return OriginalResolvedView::Invalid;
+  if(layout==0xd10u)return OriginalResolvedView::Identity;
+  if(layout==0xc14u)return OriginalResolvedView::BlueFirst;
+  return OriginalResolvedView::Invalid;
+}
 // Original XDK device/screen identities must come from an independent
 // USA executable memory proof. Renderer must NEVER derive them from a
 // shader name, material hash or nearest active PM4 target.
@@ -1525,7 +1541,8 @@ class DiligentSceneTargets {
       const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt,
       bool reuse_msaa_scratch=false,bool* msaa_scratch_ready=nullptr);
   bool ResolveOriginalDepthIntermediate(uint32_t destination,uint32_t source);
-  Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination) const noexcept;
+  Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination,
+      OriginalResolvedView view=OriginalResolvedView::Identity) const noexcept;
   bool DepthBound() const noexcept;
   bool BeginScene(); // does not clear: the real EoR Clear/Depth ABI owns it
   // Execute original XDK ClearF on independently OWNED native RT0/depth.

@@ -1,4 +1,5 @@
 #include "eor_diligent_material_textures.h"
+#include "eor_diligent_scene_targets.h"
 #include "eor_original_sampler_mips.h"
 #include "eor_spirv_texture_bindings.h"
 #include "eor_world_anisotropy.h"
@@ -207,10 +208,9 @@ static void PrepareOriginalResolvedSampler(OriginalSamplerStage stage,Diligent::
   if(!device || !bindings || slot>=16 || !width || !height ||
      (stage==OriginalSamplerStage::Vertex && (slot>=4u || force_point)) ||
      (fetch[0]&1023u)!=2u || (fetch[1]&(1u<<10)) ||
-     (fetch[1]&63u)!=(depth24?22u:fp16?29u:6u) ||
+     ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],fp16,depth24)==OriginalResolvedView::Invalid ||
      (fetch[5]>>9&3u)!=1u || (fetch[2]>>26) ||
      (fetch[2]&8191u)+1u!=width || ((fetch[2]>>13)&8191u)+1u!=height ||
-     (fetch[3]&0x7ffffu)!=(depth24?0x1690u:fp16?0xd11u:0xd10u) ||
      (fetch[4]>>2&255u) || (fetch[3]>>28) ||
      !(fetch[1]>>12&0xfffffu))
     throw std::invalid_argument("Original full Resolve texture fetch contract differs from native image");

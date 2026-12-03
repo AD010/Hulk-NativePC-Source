@@ -51,6 +51,20 @@ Frame Source() {
 }
 }
 int main() {
+  // Live #279 post-process fetch (draw 483, s1): one native RGBA8
+  // Resolve, blue-first swizzle, linear filtering. Depth s4 is distinct.
+  static_assert(gpu::ClassifyOriginalResolvedView(6u,2624532u,false,false)==
+                gpu::OriginalResolvedView::BlueFirst);
+  static_assert(gpu::ClassifyOriginalResolvedView(6u,0xd10u,false,false)==
+                gpu::OriginalResolvedView::Identity);
+  static_assert(gpu::ClassifyOriginalResolvedView(22u,5776u,false,true)==
+                gpu::OriginalResolvedView::DepthRR11);
+  static_assert(gpu::ClassifyOriginalResolvedView(6u,5776u,false,false)==
+                gpu::OriginalResolvedView::Invalid);
+  static_assert(gpu::ClassifyOriginalResolvedView(22u,5776u,false,false)==
+                gpu::OriginalResolvedView::Invalid);
+  static_assert(gpu::ClassifyOriginalResolvedView(29u,0xd11u,true,false)==
+                gpu::OriginalResolvedView::Identity);
   {
     // #279: one retail depth wrapper changes 1024x1024 -> 1280x720
     // and RT0 is reused 1280x720 -> 320x180 -> 1280x720.
