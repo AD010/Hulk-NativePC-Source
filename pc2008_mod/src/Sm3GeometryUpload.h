@@ -1,0 +1,122 @@
+#pragma once
+// Native D3D9 upload for a SHA-authenticated original mesh window.
+// Geometry identity does not establish material/surface ownership.
+#include "Sm3NativeBank.h"
+#include "Sm3GeometryView.h"
+#include "ShaderContract.h"
+
+namespace hulkpc::sm3 {
+struct GeometryIdentity {
+    uint32_t model{},sourceOffset{};
+    std::array<uint8_t,32> source{},payload{};
+};
+inline bool GeometryDeclaration(const GeometryView& mesh,std::span<const DWORD> vs,
+                   bool ordinalWitness,std::vector<D3DVERTEXELEMENT9>& out){
+    hulkpc::shadercache::Contract c;
+    if(!hulkpc::shadercache::Parse(reinterpret_cast<const uint32_t*>(vs.data()),vs.size(),c)||
+       c.version!=0xfffe0300u||c.declarations.size()%3)return false;
+    std::array<std::array<bool,16>,14> required{};
+    unsigned count=0;
+    for(size_t at=0;at<c.declarations.size();at+=3){
+        const uint32_t s=c.declarations[at+1],d=c.declarations[at+2];
+        if(!(s&0x80000000u)||!(d&0x80000000u))return false;
+        const unsigned kind=((d>>28)&7)|((d>>8)&24);
+        if(kind!=1)continue;
+        const unsigned u=s&15,j=(s>>16)&15,mask=(d>>16)&15;
+        if(u>=required.size()||!mask||required[u][j])return false;
+        required[u][j]=true;++count;
+    }
+    std::vector<D3DVERTEXELEMENT9> decl;
+    for(unsigned i=0;i<mesh.attributeCount;++i){
+        const auto& a=mesh.attributes[i];
+        if(!required[a.usage][a.index])continue;
+        if(a.ordinal&&!ordinalWitness)return false;
+        // D3D9 FLOAT3 supplies implicit w=1, FLOAT1 supplies y/z=0,w=1.
+        const BYTE type=a.components==3?D3DDECLTYPE_FLOAT3:
+                        a.components==4?D3DDECLTYPE_FLOAT4:D3DDECLTYPE_FLOAT1;
+        decl.push_back({0,a.offset,type,D3DDECLMETHOD_DEFAULT,a.usage,a.index});
+        --count;
+    }
+    if(count||decl.empty())return false;
+    const D3DVERTEXELEMENT9 end=D3DDECL_END();
+    decl.push_back(end);out=std::move(decl);return true;
+}
+class NativeGeometry {
+    ComPtr<IDirect3DVertexBuffer9> vb_;
+    ComPtr<IDirect3DIndexBuffer9> ib_;
+    ComPtr<IDirect3DVertexDeclaration9> declaration_;
+    IDirect3DDevice9* device_{};
+    GeometryIdentity identity_{};
+    uint32_t vertices_{},indices_{},stride_{};
+    std::array<uint8_t,32> vertexShader_{};
+public:
+    NativeGeometry()=default;
+    NativeGeometry(const NativeGeometry&)=delete;
+    NativeGeometry& operator=(const NativeGeometry&)=delete;
+    void Clear()noexcept{
+        declaration_.reset();ib_.reset();vb_.reset();device_=nullptr;
+        identity_={};vertices_=indices_=stride_=0;vertexShader_={};
+    }
+    HRESULT Upload(IDirect3DDevice9* dev,std::span<const uint8_t> bytes,
+                   const GeometryIdentity& expected,std::span<const DWORD> vs,bool ordinalWitness){
+        if(!dev)return E_POINTER;
+        GeometryView g;std::array<uint8_t,32> digest{},shader{};
+        if(!Digest(bytes,digest)||digest!=expected.payload||!ParseGeometry(bytes,g)||
+           g.model!=expected.model||g.sourceOffset!=expected.sourceOffset||g.source!=expected.source||
+           !Digest(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(vs.data()),vs.size_bytes()),shader))
+            return D3DERR_INVALIDCALL;
+        std::vector<D3DVERTEXELEMENT9> decl;
+        if(!GeometryDeclaration(g,vs,ordinalWitness,decl))return D3DERR_INVALIDCALL;
+        D3DCAPS9 caps{};HRESULT hr=dev->GetDeviceCaps(&caps);
+        if(FAILED(hr))return hr;
+        if(caps.VertexShaderVersion<D3DVS_VERSION(3,0)||caps.MaxStreamStride<g.stride||
+           caps.MaxVertexIndex<g.vertexCount-1||caps.MaxPrimitiveCount<g.indexCount/3)
+            return D3DERR_NOTAVAILABLE;
+        IDirect3DVertexDeclaration9* rawDecl=nullptr;
+        hr=dev->CreateVertexDeclaration(decl.data(),&rawDecl);
+        ComPtr<IDirect3DVertexDeclaration9> declaration(rawDecl);
+        if(FAILED(hr)||!declaration)return FAILED(hr)?hr:E_FAIL;
+        IDirect3DVertexBuffer9* rawVB=nullptr;
+        hr=dev->CreateVertexBuffer(static_cast<UINT>(g.vertices.size()),D3DUSAGE_WRITEONLY,0,
+                                   D3DPOOL_MANAGED,&rawVB,nullptr);
+        ComPtr<IDirect3DVertexBuffer9> vb(rawVB);
+        if(FAILED(hr)||!vb)return FAILED(hr)?hr:E_FAIL;
+        IDirect3DIndexBuffer9* rawIB=nullptr;
+        hr=dev->CreateIndexBuffer(static_cast<UINT>(g.indices.size()),D3DUSAGE_WRITEONLY,
+                                  D3DFMT_INDEX16,D3DPOOL_MANAGED,&rawIB,nullptr);
+        ComPtr<IDirect3DIndexBuffer9> ib(rawIB);
+        if(FAILED(hr)||!ib)return FAILED(hr)?hr:E_FAIL;
+        auto fill=[](auto* buffer,std::span<const uint8_t> source){
+            void* dst=nullptr;HRESULT h=buffer->Lock(0,static_cast<UINT>(source.size()),&dst,0);
+            if(FAILED(h))return h;
+            if(!dst){buffer->Unlock();return E_FAIL;}
+            std::memcpy(dst,source.data(),source.size());return buffer->Unlock();
+        };
+        hr=fill(vb.get(),g.vertices);if(FAILED(hr))return hr;
+        hr=fill(ib.get(),g.indices);if(FAILED(hr))return hr;
+        Clear();vb_=std::move(vb);ib_=std::move(ib);declaration_=std::move(declaration);
+        device_=dev;identity_=expected;vertices_=g.vertexCount;indices_=g.indexCount;stride_=g.stride;
+        vertexShader_=shader;return S_OK;
+    }
+    // Caller must be inside the pass executor's D3DSBT_ALL transaction,
+    // with a separately proven effect/material/surface identity. No hook.
+    HRESULT Draw(IDirect3DDevice9* dev,const GeometryIdentity& owner){
+        if(!dev||dev!=device_||!declaration_||!vb_||!ib_||
+           owner.model!=identity_.model||owner.sourceOffset!=identity_.sourceOffset||
+           owner.source!=identity_.source||owner.payload!=identity_.payload)return D3DERR_INVALIDCALL;
+        IDirect3DVertexShader9* raw=nullptr;HRESULT hr=dev->GetVertexShader(&raw);
+        ComPtr<IDirect3DVertexShader9> vs(raw);
+        if(FAILED(hr)||!vs)return FAILED(hr)?hr:D3DERR_INVALIDCALL;
+        UINT size=0;hr=vs->GetFunction(nullptr,&size);
+        if(FAILED(hr)||size<12||size>524288||size%4)return FAILED(hr)?hr:D3DERR_INVALIDCALL;
+        std::vector<uint8_t> code(size);UINT got=size;std::array<uint8_t,32> digest{};
+        hr=vs->GetFunction(code.data(),&got);
+        if(FAILED(hr)||got!=size||!Digest(code,digest)||digest!=vertexShader_)return D3DERR_INVALIDCALL;
+        hr=dev->SetVertexDeclaration(declaration_.get());if(FAILED(hr))return hr;
+        hr=dev->SetStreamSourceFreq(0,1);if(FAILED(hr))return hr;
+        hr=dev->SetStreamSource(0,vb_.get(),0,stride_);if(FAILED(hr))return hr;
+        hr=dev->SetIndices(ib_.get());if(FAILED(hr))return hr;
+        return dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,vertices_,0,indices_/3);
+    }
+};
+}
