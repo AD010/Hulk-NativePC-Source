@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from sm3_legacy_inputs import lower, signed_normal, packed_expression
+from sm3_legacy_inputs import lower, signed_normal, packed_expression, native_vertex_semantics
 
 
 class LegacyInputs(unittest.TestCase):
@@ -76,6 +76,22 @@ gl_FrontFacing = stage_input.gl_FrontFacing;
         self.assertEqual(contract['numeric_vertex_inputs'][0]['source_semantic'],'BLENDINDICES0')
         bad=src+' void other(){ uint x=in_var_ATTRIB9.x; }'
         self.assertEqual(lower(bad,1)[0],bad)
+
+
+    def test_native_vertex_semantics(self):
+        src=('struct SPIRV_Cross_Input { float4 in_var_ATTRIB0 : TEXCOORD0; '
+             'float4 in_var_ATTRIB4 : TEXCOORD4; float4 in_var_ATTRIB9 : TEXCOORD9; '
+             'float4 in_var_ATTRIB15 : TEXCOORD15; }; '
+             'struct SPIRV_Cross_Output { float4 out_var_TEXCOORD0 : TEXCOORD0; };')
+        text,rows=native_vertex_semantics(src)
+        self.assertIn('in_var_ATTRIB0 : POSITION0;',text)
+        self.assertIn('in_var_ATTRIB4 : TEXCOORD0;',text)
+        self.assertIn('in_var_ATTRIB9 : BLENDINDICES0;',text)
+        self.assertIn('in_var_ATTRIB15 : TEXCOORD15;',text)
+        self.assertIn('out_var_TEXCOORD0 : TEXCOORD0;',text)
+        self.assertTrue(rows[-1]['requires_original_declaration_witness'])
+        with self.assertRaises(ValueError):
+            native_vertex_semantics(src.replace('in_var_ATTRIB4 : TEXCOORD4','in_var_ATTRIB4 : TEXCOORD5'))
 
 
 if __name__=='__main__': unittest.main()
