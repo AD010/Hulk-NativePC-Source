@@ -265,6 +265,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_exit_confirmation_test
         eor_original_pc_menu_input_test
         eor_native_startup_test
+        eor_archive_texture_retention_test
         eor_resource_generation_test
         eor_havok_packfile_test
         eor_native_havok_scheduler_test

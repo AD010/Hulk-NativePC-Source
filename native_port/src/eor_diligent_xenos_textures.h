@@ -7,6 +7,7 @@
 #include "Texture.h"
 #include "RefCntAutoPtr.hpp"
 #include <cstdint>
+#include <cstddef>
 #include <array>
 #include <memory>
 #include <mutex>
@@ -39,6 +40,9 @@ struct UploadedEorTexture {
   uint32_t original_runtime_texture_guest_object=0;
   std::array<uint32_t,6> original_runtime_fetch{};
   Diligent::ITextureView* MipSuffixSRV(uint32_t base,uint32_t count) const;
+  // Exact decoded bytes submitted to the host for this archive image,
+  // including expanded channels and all mip/cube faces. Not driver VRAM.
+  size_t archive_upload_payload_bytes=0;
 };
 // Uses proven original texture record (via USA-pinned asset loader) and
 // EXPLICIT per-mip fetch layout supplied by separately validated EoR state.

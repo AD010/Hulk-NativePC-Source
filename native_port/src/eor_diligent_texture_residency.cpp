@@ -1,4 +1,5 @@
 #include "eor_diligent_texture_residency.h"
+#include "eor_archive_texture_retention.h"
 #include "RenderDevice.h"
 #include "RefCntAutoPtr.hpp"
 #include <stdexcept>
@@ -21,7 +22,9 @@ struct DiligentOriginalTextureResidency::State {
   mutable std::mutex residency_mutex;
   using Key=std::tuple<uint32_t,OriginalTextureColorSpace,OriginalTextureViewKind>;
   // Host images can remain bound in materials even after LOD cache eviction.
-  std::map<Key,std::shared_ptr<const UploadedEorTexture>> textures;
+  // Retain a bounded recent working set. Weak entries still deduplicate
+  // images kept alive by actual materials. No active SRB is invalidated.
+  ArchiveTextureRetention<Key,UploadedEorTexture> textures{512u<<20,2048u};
   using RuntimeSource=std::weak_ptr<const xdk::RuntimePixelImage>;
   // Control-block identity, not a raw guest pointer, identifies a verified
   // immutable generation. Neither side of this index pins retired images.
@@ -46,8 +49,7 @@ std::shared_ptr<const UploadedEorTexture> DiligentOriginalTextureResidency::Acqu
     throw std::invalid_argument("Original EoR material color space/image dimension not proven");
   const State::Key key{hash,space,view};
   std::lock_guard lock(state_->residency_mutex);
-  const auto old=state_->textures.find(key);
-  if(old!=state_->textures.end())return old->second;
+  if(auto old=state_->textures.Find(key))return old;
   // Direct original resource loader verifies the pinned USA IND, LFXT
   // inline extent, real TexStreams mip sizes and source/format layout.
   auto original=state_->assets.LoadHash(hash);
@@ -62,9 +64,8 @@ std::shared_ptr<const UploadedEorTexture> DiligentOriginalTextureResidency::Acqu
      !image.original_mip_levels || image.view_kind!=view)
     throw std::runtime_error("Original EoR texture upload produced incompatible host SRV");
   auto holder=std::make_shared<const UploadedEorTexture>(std::move(image));
-  auto [it,inserted]=state_->textures.emplace(key,std::move(holder));
-  if(!inserted)throw std::logic_error("EoR source residency key collision");
-  return it->second;
+  state_->textures.Remember(key,holder,holder->archive_upload_payload_bytes);
+  return holder;
 }
 // Runtime images are immutable for this Draw and pinned by its SRB.
 // Never place them in the archive hash cache: an object may be updated
@@ -172,12 +173,12 @@ DiligentOriginalTextureResidency::BindMaterial(
 std::size_t DiligentOriginalTextureResidency::ResidentCount() const noexcept {
   if(!state_)return 0;
   std::lock_guard lock(state_->residency_mutex);
-  return state_->textures.size();
+  return state_->textures.RetainedCount();
 }
 void DiligentOriginalTextureResidency::Clear() noexcept {
   if(!state_)return;
   std::lock_guard lock(state_->residency_mutex);
-  state_->textures.clear();
+  state_->textures.Clear();
   state_->runtime_textures.clear();
 }
 } // namespace hulk::eor::gpu
