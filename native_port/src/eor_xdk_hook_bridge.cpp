@@ -4494,37 +4494,9 @@ bool SameAutomaticScene(const AutomaticSceneContract& a,
          x.guest_depth==y.guest_depth &&
          gpu::SameOriginalTargetStorage(a.format.original_graph,b.format.original_graph);
 }
-struct AutomaticArchivePaths {
-  std::filesystem::path index,models,textures,streams;
-};
-std::optional<AutomaticArchivePaths> FindAutomaticArchives(
-    const std::filesystem::path& root) {
-  std::optional<AutomaticArchivePaths> resident_only;
-  for(const auto& location:hulk::eor::source::OriginalArchiveLocations(root)) {
-    const auto& index=location.index;
-    const auto& dir=location.directory;
-    const auto models=dir/"MODELS.ARC";
-    const auto textures=dir/"TEXTURES.ARC";
-    if(!hulk::eor::source::IsArchiveFile(models) ||
-       !hulk::eor::source::IsArchiveFile(textures))continue;
-    const auto streams=hulk::eor::source::OriginalTextureStreamArchive(location);
-    try {
-      const auto parsed=Index::LoadPinnedUsaGraphicsArchive(index);
-      const auto& groups=parsed.groups();
-      if(!ArchiveCoversIndexedGroup(groups.at("Models"),models) ||
-         !ArchiveCoversIndexedGroup(groups.at("Textures"),textures) ||
-         (!streams.empty() && !ArchiveCoversIndexedGroup(groups.at("TexStreams"),streams)))
-        continue;
-      AutomaticArchivePaths candidate{index,models,textures,streams};
-      // Prefer the complete indexed texture family rather than silently
-      // choosing a resident-only directory before a later full pack.
-      // Never borrow the streaming archive from a different family.
-      if(!streams.empty())return candidate;
-      if(!resident_only)resident_only=std::move(candidate);
-    } catch(const std::exception&) {}
-  }
-  return resident_only;
-}
+using AutomaticArchivePaths=hulk::eor::source::GraphicsArchivePaths;
+using hulk::eor::source::FindGraphicsArchives;
+
 // Archive identity, immutable GPU mesh allocations, texture residency and
 // compiled source shader modules are independent of the current screen RT
 // graph. Share them across menu/gameplay transitions and native resizes.
@@ -5485,7 +5457,7 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
   const auto contract=OriginalTargetContract(*source,backbuffer,pack);
   if(!contract)return {};
   if(!resources || !resources->Matches(host.device(),pack,root,candidate)) {
-    const auto paths=FindAutomaticArchives(root);
+    const auto paths=FindGraphicsArchives(root);
     if(!paths)return {};
     resources=std::make_shared<AutomaticEorResources>(host.device(),pack,*paths,root,candidate);
   }
@@ -6058,7 +6030,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
       root=g_original_game_asset_root;
       candidate=g_original_material_candidate_index;
     }
-    const auto paths=FindAutomaticArchives(root);
+    const auto paths=FindGraphicsArchives(root);
     if(!paths)return false;
     auto session=std::make_shared<ExclusiveEorSession>();
     session->host=std::move(host);

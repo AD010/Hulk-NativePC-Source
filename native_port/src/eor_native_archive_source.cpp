@@ -1,4 +1,10 @@
 #include "eor_native_archive_source.h"
+namespace hulk::eor::source {
+std::optional<GraphicsArchivePaths> FindGraphicsArchives(
+    const std::filesystem::path& root) {
+  return FindGraphicsArchivesWithIndex(root,Index::LoadPinnedUsaGraphicsArchive);
+}
+} // namespace hulk::eor::source
 namespace hulk::eor::world {
 ArchiveModelSource::ArchiveModelSource(const std::filesystem::path& index,
   const std::filesystem::path& archive)
