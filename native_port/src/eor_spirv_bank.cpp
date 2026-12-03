@@ -200,7 +200,7 @@ void ShaderBank::Load(const std::filesystem::path& path) {
       blob.scalar_register_reads=AnalyzeScalarRegisterReads(blob.spirv);
       blob.scalar_preserves_clip_xyw=ScalarPreservesClipXYW(blob.spirv);
       blob.scalar_unit_w_clip_program=SupportsOriginalUnitWClipProgram(blob);
-      blob.scalar_verified_emissive_position=VerifiedEmissivePositionProgram(key,blob.spirv);
+      blob.scalar_verified_world_view_position=VerifiedWorldViewPositionProgram(key,blob.spirv);
     } else {
       blob.fragment_output_mask=OriginalFragmentOutputMask(blob.spirv);
       blob.scalar_rt0_only=blob.fragment_output_mask && !(*blob.fragment_output_mask&0xfff0u);

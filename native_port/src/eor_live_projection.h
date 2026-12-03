@@ -68,7 +68,7 @@ inline bool HasOriginalPixelSpaceProjection(const Blob& vertex,
   if(!captured.complete_float_banks || reflection.stage!=Stage::Vertex)return false;
   const auto range=reflection.view_projection;
   if(!range.Present() || !ScalarReadsOriginalMatrix(vertex,range) ||
-     (vertex.scalar_verified_emissive_position && range.index!=11u))return false;
+     (vertex.scalar_verified_world_view_position && range.index!=11u))return false;
   std::array<float,16> matrix{};
   for(uint32_t i=0;i<4;++i) {
     const auto reg=xdk::ReadOriginalShaderFloat4(captured,xdk::OriginalShaderStage::Vertex,range.index+i);
@@ -76,7 +76,7 @@ inline bool HasOriginalPixelSpaceProjection(const Blob& vertex,
     std::copy(reg->begin(),reg->end(),matrix.begin()+i*4);
   }
   return camera::IsOriginalPixelSpaceProjection(matrix,width,height,
-      vertex.scalar_verified_emissive_position ? camera::ClipMatrixConvention::ColumnVector :
+      vertex.scalar_verified_world_view_position ? camera::ClipMatrixConvention::ColumnVector :
                                                camera::ClipMatrixConvention::Unknown);
 }
 struct LivePerspectiveProjection {
@@ -98,7 +98,7 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
       std::copy(reg->begin(),reg->end(),matrix.begin()+i*4);
     }
     if(!complete)continue;
-    const bool exact_position=vertex.scalar_verified_emissive_position &&
+    const bool exact_position=vertex.scalar_verified_world_view_position &&
         range.index==11u && reflection.view_projection.index==11u;
     auto convention=IdentifyLivePerspectiveStorage(matrix,guest_aspect);
     const bool perspective=convention.has_value() &&

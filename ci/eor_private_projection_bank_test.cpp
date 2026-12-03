@@ -39,15 +39,18 @@ int main(int argc,char** argv) {
         "Original shader bank census changed");
     std::set<aot::Digest> matched;
     size_t checks=0;
-    bool rejected_effect_covered=false;
+    bool emissive_covered=false, menu_covered=false;
+    aot::Digest emissive_source{}, menu_source{};
     effects.ForEachPair([&](uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest& ps) {
       const auto* vertex=bank.Find(vs,aot::Stage::Vertex);
       Require(vertex && bank.Find(ps,aot::Stage::Pixel),"Original paired programs missing");
-      const bool focus=effect==0xAB492D2Fu && pass==1u;
-      if(focus)Require(vertex->scalar_verified_emissive_position,
+      const bool emissive=effect==0xAB492D2Fu && pass==1u;
+      const bool menu=effect==0x3AC3B028u && pass==11u;
+      if(emissive || menu)Require(vertex->scalar_verified_world_view_position,
           "Previously rejected shader did not match audited program");
-      if(!vertex->scalar_verified_emissive_position)return;
-      if(focus)rejected_effect_covered=true;
+      if(!vertex->scalar_verified_world_view_position)return;
+      if(emissive){emissive_covered=true;emissive_source=vs;}
+      if(menu){menu_covered=true;menu_source=vs;}
       if(!matched.insert(vs).second)return;
       const auto* reflected=reflection.Find(vs,aot::Stage::Vertex);
       Require(reflected && reflected->world.index==7u && reflected->world.count==4u &&
@@ -107,9 +110,19 @@ int main(int argc,char** argv) {
       Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
           "Empty original matrix accepted");
     });
-    Require(rejected_effect_covered && matched.size()==80u && checks==1280u,
+    Require(emissive_covered && menu_covered && matched.size()==200u && checks==3200u,
         "Audited original shader family coverage changed");
-    std::cout<<"[HULK/PRIVATE-PROJECTION] Verified 80 original VS, 1280 native aspect cases\n";
+    const auto& emissive_words=bank.Find(emissive_source,aot::Stage::Vertex)->spirv;
+    const auto& menu_words=bank.Find(menu_source,aot::Stage::Vertex)->spirv;
+    Require(!aot::VerifiedWorldViewPositionProgram(menu_source,emissive_words) &&
+            !aot::VerifiedWorldViewPositionProgram(emissive_source,menu_words),
+            "Source identity was accepted for a different position program");
+    auto changed=menu_words;
+    changed.back()^=1u;
+    Require(!aot::VerifiedWorldViewPositionProgram(menu_source,changed),
+            "Changed menu program used original position proof");
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Verified "<<matched.size()<<" original VS, "
+             <<checks<<" native aspect cases\n";
     return 0;
   } catch(const std::exception&) {
     // Private data stays on the ephemeral runner. Do not propagate

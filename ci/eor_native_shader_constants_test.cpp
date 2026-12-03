@@ -208,9 +208,9 @@ int main() {
     for(auto matrix:{identity,off_axis,flat,fixed_depth}) {
       for(auto& v:matrix)v*=2.f;
       std::copy(matrix.begin(),matrix.end(),cap.vertex.begin()+44);
-      blob.scalar_verified_emissive_position=false;
+      blob.scalar_verified_world_view_position=false;
       assert(!aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.));
-      blob.scalar_verified_emissive_position=true;
+      blob.scalar_verified_world_view_position=true;
       const auto verified=aot::IdentifyLiveScalarProjection(blob,ref,cap,16./9.);
       assert(verified && verified->proof.original_clip_output_matrix_verified &&
              verified->proof.convention==hulk::camera::ClipMatrixConvention::ColumnVector);

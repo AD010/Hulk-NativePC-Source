@@ -4264,7 +4264,7 @@ bool HasVerifiedPixelSpaceUi(const RawDraw& draw,const aot::Blob& vertex,
     if(g.point_list || g.attributes.empty() || g.layout.empty() ||
        g.layout.front().InputIndex!=0u || g.indices.empty() ||
        g.attributes.front().size()!=g.vertex_count)return false;
-    if(vertex.scalar_verified_emissive_position) {
+    if(vertex.scalar_verified_world_view_position) {
       // The exact audited module computes Position=ViewProj*(World*p).
       // Raw local coordinates alone cannot prove pixel-space HUD ownership.
       if(reflection->world.index!=7u || reflection->world.count!=4u ||

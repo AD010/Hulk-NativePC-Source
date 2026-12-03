@@ -60,7 +60,7 @@ struct Blob {
   std::optional<bool> scalar_unit_w_clip_program{};
   // Audited original source SHA + exact translated module fingerprint.
   // Never infer this property from effect name or matrix shape alone.
-  bool scalar_verified_emissive_position=false;
+  bool scalar_verified_world_view_position=false;
 };
 bool SupportsOriginalUnitWClipProgram(const Blob& vertex);
 // Four bits per original color location; nullopt is an unsupported interface.
