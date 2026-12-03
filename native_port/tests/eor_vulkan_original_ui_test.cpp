@@ -1,5 +1,6 @@
 // Offscreen Vulkan integration. Supply the original USA INDEX.IND and TEXTURES.ARC.
 #include "eor_vulkan_color_transfer.h"
+#include "eor_native_sample_relayout_spirv.h"
 #include "eor_diligent_texture_residency.h"
 #include "eor_diligent_original_pipeline.h"
 #include "eor_original_model_upload.h"
@@ -1181,11 +1182,12 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
       true,true,{1,6,10,12,true,true,false}};
   auto& g=format.original_graph;
-  g.colors={4,5,6};g.depths={8,9,10};
+  g.colors={4,5,6};g.depths={8,9,10};g.resolves={16};g.depth_resolves={{16,10}};
   g.first_color=4;g.first_depth=8;g.final_color=6;g.front_buffer=12;
   g.color_sample_relayouts={{5,4},{6,5}};
   g.depth_sample_relayouts={{9,8},{10,9}};
-  for(const auto id:{4u,6u,8u,10u,12u}) {
+  g.stencil_sample_relayouts={9,10};
+  for(const auto id:{4u,6u,8u,10u,12u,16u}) {
     g.extents[id]={w,h};g.sample_counts[id]=1;
   }
   for(const auto id:{5u,9u}) {
@@ -1197,7 +1199,7 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
     throw std::runtime_error("Native sample relayout mixed-target allocation failed");
   eor::xdk::OriginalXdkClearF clear{};
   clear.flags=0x31;clear.has_color=true;clear.has_rect=true;
-  std::vector<std::byte> expected;
+  std::vector<std::byte> expected,expected_stencil;
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
     const auto value=x+y*w;
     const std::array<uint32_t,4> bytes{value*7u,255u-value*3u,value*5u,255u};
@@ -1207,6 +1209,8 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
     }
     clear.rect={int32_t(x),int32_t(y),int32_t(x+1u),int32_t(y+1u)};
     clear.depth=float(value)/31.f;
+    clear.stencil=static_cast<uint8_t>((value*37u)&255u);
+    expected_stencil.insert(expected_stencil.end(),{std::byte(clear.stencil),std::byte{0},std::byte{0},std::byte{255}});
     if(!scene.ClearVerifiedOriginalXdk(clear,size))
       throw std::runtime_error("Native sample relayout distinct source pixel setup failed");
   }
@@ -1214,10 +1218,72 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
      !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(9) ||
      !scene.SetOriginalColorTarget(0) || !scene.SetOriginalColorTarget(6) ||
      !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(10) ||
+     !scene.ResolveOriginalDepthIntermediate(16,10) ||
      !scene.ResolveScene() || !scene.ResolvedColorSRV() ||
      ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture())!=expected)
     throw std::runtime_error("Native sample relayout distinct pixel roundtrip mismatch");
-  std::cout<<"Native sample relayout distinct color pixels matched; depth transfers executed\n";
+  // Read the transferred stencil plane using an independent uint shader
+  // on the real resolved depth/stencil image; compare every output byte.
+  auto* depth_view=scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11);
+  if(!depth_view)throw std::runtime_error("Stencil readback depth snapshot missing");
+  auto* image=depth_view->GetTexture();
+  TextureViewDesc stencil_desc{};
+  stencil_desc.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
+  if(image->GetDesc().Format==TEX_FORMAT_D24_UNORM_S8_UINT)
+    stencil_desc.Format=TEX_FORMAT_X24_TYPELESS_G8_UINT;
+  else if(image->GetDesc().Format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)
+    stencil_desc.Format=TEX_FORMAT_X32_TYPELESS_G8X24_UINT;
+  else throw std::runtime_error("Unexpected stencil format");
+  RefCntAutoPtr<ITextureView> stencil;
+  image->CreateView(stencil_desc,&stencil);
+  TextureDesc out{};
+  out.Name="Native stencil byte readback";out.Type=RESOURCE_DIM_TEX_2D;
+  out.Width=w;out.Height=h;out.Format=TEX_FORMAT_RGBA8_UNORM;
+  out.MipLevels=1;out.BindFlags=BIND_RENDER_TARGET;
+  RefCntAutoPtr<ITexture> target;
+  device->CreateTexture(out,nullptr,&target);
+  if(!stencil || !target)throw std::runtime_error("Stencil readback image allocation failed");
+  const auto shader=[&](const uint32_t* code,size_t bytes,SHADER_TYPE stage) {
+    ShaderCreateInfo ci{};ci.Desc.Name="Native stencil readback";
+    ci.Desc.ShaderType=stage;ci.Desc.UseCombinedTextureSamplers=false;
+    ci.EntryPoint="main";ci.ByteCode=code;ci.ByteCodeSize=bytes;
+    RefCntAutoPtr<IShader> result;device->CreateShader(ci,&result);return result;
+  };
+  auto vs=shader(gpu::relayout::kRelayoutVS,sizeof(gpu::relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
+  auto ps=shader(gpu::relayout::kStencilReadback,sizeof(gpu::relayout::kStencilReadback),SHADER_TYPE_PIXEL);
+  if(!vs || !ps)throw std::runtime_error("Stencil readback shader creation failed");
+  GraphicsPipelineStateCreateInfo ci{};
+  ci.PSODesc.Name="Native stencil readback";
+  ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
+  ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+  ci.pVS=vs;ci.pPS=ps;
+  auto& pipeline=ci.GraphicsPipeline;
+  pipeline.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  pipeline.RasterizerDesc.CullMode=CULL_MODE_NONE;
+  pipeline.DepthStencilDesc.DepthEnable=false;
+  pipeline.DepthStencilDesc.DepthWriteEnable=false;
+  pipeline.NumRenderTargets=1;pipeline.RTVFormats[0]=out.Format;
+  RefCntAutoPtr<IPipelineState> pso;
+  device->CreateGraphicsPipelineState(ci,&pso);
+  if(!pso)throw std::runtime_error("Stencil readback PSO creation failed");
+  RefCntAutoPtr<IShaderResourceBinding> binding;
+  pso->CreateShaderResourceBinding(&binding,true);
+  if(!binding || !binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source"))
+    throw std::runtime_error("Stencil readback binding missing");
+  binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source")->Set(stencil);
+  auto* rtv=target->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  if(!rtv)throw std::runtime_error("Stencil readback RTV missing");
+  context->SetRenderTargets(1,&rtv,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const Viewport vp{0.f,0.f,float(w),float(h),0.f,1.f};
+  const Rect clip{0,0,int(w),int(h)};
+  context->SetViewports(1,&vp,w,h);context->SetScissorRects(1,&clip,w,h);
+  context->SetPipelineState(pso);
+  context->CommitShaderResources(binding,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  if(ReadPixels(device,context,target)!=expected_stencil)
+    throw std::runtime_error("Native stencil relayout byte roundtrip mismatch");
+  std::cout<<"Native sample relayout distinct color and stencil pixels matched; depth transfers executed\n";
 }
 static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context,
     const std::function<void(ITextureView*,const std::array<std::byte,4>&,
