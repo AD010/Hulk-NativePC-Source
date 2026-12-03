@@ -10,6 +10,40 @@ FLAGS = {
 }
 
 
+# Exact USAGE_LOCATIONS from pinned AD010/XenosRecomp ad4c2f99db86.
+# Location 15 is deliberately absent: POSITION1 and TEXCOORD7 alias there.
+INPUT_SEMANTICS = {
+    0:'POSITION0',1:'NORMAL0',2:'TANGENT0',3:'BINORMAL0',
+    4:'TEXCOORD0',5:'TEXCOORD1',6:'TEXCOORD2',7:'TEXCOORD3',
+    8:'COLOR0',9:'BLENDINDICES0',10:'BLENDWEIGHT0',11:'COLOR1',
+    12:'TEXCOORD4',13:'TEXCOORD5',14:'TEXCOORD6',
+}
+
+
+def native_vertex_semantics(hlsl):
+    """Only the generated VS input struct, never varying output semantics."""
+    pattern=re.compile(r'(struct SPIRV_Cross_Input\s*\{)([^{}]*)(\};)')
+    found=list(pattern.finditer(hlsl))
+    if not found:
+        return hlsl, []
+    if len(found)!=1:
+        raise ValueError('ambiguous generated vertex input structure')
+    original=found[0]
+    fields=re.compile(r'\b(float[234]?|uint[234]?|int[234]?) (in_var_ATTRIB(\d+)) : TEXCOORD(\d+);')
+    rows=[]
+    def replace(match):
+        ty,name,location,semantic_index=match.groups()
+        slot=int(location)
+        if slot!=int(semantic_index) or slot>15 or any(r['location']==slot for r in rows):
+            raise ValueError('unexpected generated vertex input identity')
+        target=INPUT_SEMANTICS.get(slot)
+        rows.append({'location':slot,'semantic':target,
+                     'requires_original_declaration_witness':target is None,'type':ty})
+        return ty+' '+name+' : '+target+';' if target else match[0]
+    body=fields.sub(replace,original[2])
+    return hlsl[:original.start(2)]+body+hlsl[original.end(2):],rows
+
+
 def signed_normal(word):
     """XenosRecomp tfetchR11G11B10 signed 11/11/10, before later math."""
     if type(word) is not int or not 0 <= word <= 0xffffffff:
@@ -34,7 +68,7 @@ def lower(hlsl, stage):
         raise ValueError('invalid stage')
     hlsl = hlsl.replace('\r\n', '\n')
     contract = {'front_face': False, 'vpos_xy_only': False,
-                'host_scalar_flags': [], 'predecoded_vertex_inputs': [], 'numeric_vertex_inputs': []}
+                'host_scalar_flags': [], 'predecoded_vertex_inputs': [], 'numeric_vertex_inputs': [], 'native_vertex_semantics': []}
     # D3D9 VFACE is a signed scalar, not a D3D10 bool. Keep both sides.
     decl = 'bool gl_FrontFacing : SV_IsFrontFace;'
     use = 'gl_FrontFacing = stage_input.gl_FrontFacing;'
@@ -115,4 +149,6 @@ def lower(hlsl, stage):
             raise ValueError('host uniform name collision')
         hlsl = ''.join('uniform float '+n+';\n' for n in sorted(uniforms))+hlsl
     contract['host_scalar_flags'] = [uniforms[n] for n in sorted(uniforms)]
+    if stage==1:
+        hlsl,contract['native_vertex_semantics']=native_vertex_semantics(hlsl)
     return hlsl, contract
