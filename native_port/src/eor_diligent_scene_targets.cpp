@@ -759,7 +759,8 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
   if(!graph.HasDepthResolve(guest) || graph.depth_resolves.at(guest)!=source ||
      !state_->depth_resolve_views.contains(guest))return false;
   const auto it=state_->intermediates.find(guest);
-  if(it==state_->intermediates.end() || !it->second || it->second==state_->depth)return false;
+  if(it==state_->intermediates.end() || !it->second ||
+     it->second.RawPtr()==state_->depth.RawPtr())return false;
   const auto& src=state_->depth->GetDesc();const auto& dst=it->second->GetDesc();
   if(src.SampleCount!=1 || dst.SampleCount!=1 || src.Format!=dst.Format ||
      src.Width!=dst.Width || src.Height!=dst.Height)return false;

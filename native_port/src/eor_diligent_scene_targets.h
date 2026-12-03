@@ -141,7 +141,8 @@ inline std::optional<uint32_t> OriginalFullDepthResolveSource(const xdk::RawComm
      cmd.gpr[2] || cmd.gpr[4] || cmd.gpr[5] || cmd.gpr[6] ||
      !cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)return {};
   const auto& live=*cmd.captured_resolve_targets;
-  if(live.original_guest_device!=cmd.gpr[0] || !live.original_depth_guest_object ||
+  if(live.original_guest_device!=cmd.gpr[0] ||
+     cmd.captured_resolve_fixed->original_guest_device!=cmd.gpr[0] || !live.original_depth_guest_object ||
      !live.original_depth_extent)return {};
   const auto size=*live.original_depth_extent;
   const auto surface=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2000u);
@@ -394,6 +395,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   for(auto id:graph.depths)if(!charge(id,true,false))return false;
   for(const auto& [dest,src]:graph.depth_resolves)
     if(!graph.HasResolve(dest) || !graph.HasDepthImage(src) || graph.Samples(src,0)!=1u ||
+       graph.Samples(dest,0)!=1u || graph.HasColor(dest) || graph.HasDepth(dest) ||
+       graph.color_formats.contains(dest) ||
        !graph.extents.contains(dest) || !graph.extents.contains(src) ||
        graph.extents.at(dest)!=graph.extents.at(src))return false;
   for(auto id:graph.resolves)if(!charge(id,graph.HasDepthResolve(id),true))return false;

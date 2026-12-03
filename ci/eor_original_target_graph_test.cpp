@@ -128,6 +128,36 @@ int main() {
     f.RecordCommand(RawCommand{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,5}});
     f.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,5}});
     auto source=f.Finish();
+    {
+      // Original selector 4 copies the already initialized shadow depth
+      // into a separate sampled image before the main color pass.
+      auto shadow=source;
+      RawCommand copy{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,4,0,16}};
+      copy.captured_resolve_targets=clear.captured_clear_targets;
+      copy.captured_resolve_fixed=clear.captured_clear_fixed;
+      shadow.commands.insert(shadow.commands.begin()+3,copy);
+      const auto plan_shadow=gpu::PlanOriginalNativeTargets(shadow,1280,720);
+      assert(plan_shadow);
+      const auto& graph=plan_shadow->format.original_graph;
+      assert(graph.HasDepthResolve(16u) && graph.HasResolve(16u) &&
+             graph.depth_resolves.at(16u)==8u && !graph.color_formats.contains(16u));
+      assert(graph.extents.at(16u)==(OriginalSurfaceExtent{1024,1024}));
+      auto missing=shadow;
+      missing.commands.erase(missing.commands.begin()+2);
+      assert(!gpu::PlanOriginalNativeTargets(missing,1280,720));
+      auto invalid=shadow;
+      auto wrong=*copy.captured_resolve_fixed;wrong.original_guest_device=2u;
+      invalid.commands[3].captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong);
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+      invalid=shadow;invalid.commands[3].gpr[3]=5u;
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+      invalid=shadow;invalid.commands[3].gpr[2]=0x1000u;
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+      invalid=shadow;wrong=*copy.captured_resolve_fixed;
+      wrong.original_register_values[0]|=1u<<16u;
+      invalid.commands[3].captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong);
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+    }
     const auto plan=gpu::PlanOriginalNativeTargets(source,1280,720);
     assert(plan);
     const auto& graph=plan->format.original_graph;
