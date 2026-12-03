@@ -67,26 +67,28 @@ inline bool ReadHlsl(const std::wstring& path,std::vector<char>& data) {
   return ok && !memchr(data.data(),0,data.size());
 }
 inline bool CompileLocalHlsl(const std::wstring& key,const std::vector<uint32_t>& original,
-                            std::vector<uint32_t>& replacement) {
+                            std::vector<uint32_t>& replacement,const char** reason=nullptr) {
+  if(reason)*reason=nullptr;
+  const auto fail=[&](const char* why){if(reason)*reason=why;return false;};
   std::lock_guard<std::mutex> lock(hlslMutex);
   auto found=hlslResults.find(key);
   if(found!=hlslResults.end()) {
-    if(found->second.empty())return false;
+    if(found->second.empty())return fail("cached rejection");
     replacement=found->second;return true;
   }
   auto& cached=hlslResults[key];
   Contract contract;
   if(!Parse(original.data(),original.size(),contract) ||
-     (contract.version!=0xffff0200u && contract.version!=0xffff0300u))return false;
+     (contract.version!=0xffff0200u && contract.version!=0xffff0300u))return fail("original pixel shader token stream");
   std::map<std::string,Binding> bindings;
-  if(!ReflectLeaf(contract,bindings))return false;
+  if(!ReflectLeaf(contract,bindings))return fail("original CTAB leaf reflection");
   std::vector<char> source;
-  if(!ReadHlsl(shaderDir+key+L".hlsl",source))return false;
+  if(!ReadHlsl(shaderDir+key+L".hlsl",source))return fail("local HLSL file read");
   // Use Windows' own compiler, never search the game directory for a DLL.
   static HMODULE module=LoadLibraryExW(L"d3dcompiler_47.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
   static auto compiler=module?reinterpret_cast<decltype(&D3DCompile)>(
                               GetProcAddress(module,"D3DCompile")):nullptr;
-  if(!compiler)return false;
+  if(!compiler)return fail("system D3DCompiler_47 unavailable");
   ID3DBlob* code=nullptr; ID3DBlob* errors=nullptr;
   const char* profile=contract.version==0xffff0200u?"ps_2_0":"ps_3_0";
   HRESULT hr=compiler(source.data(),source.size(),nullptr,nullptr,nullptr,"main",profile,
@@ -94,17 +96,17 @@ inline bool CompileLocalHlsl(const std::wstring& key,const std::vector<uint32_t>
   if(errors)errors->Release();
   if(FAILED(hr) || !code) {
     if(code)code->Release();
-    return false;
+    return fail("D3DCompile rejected source/profile");
   }
   std::vector<uint32_t> words;
   const size_t size=code->GetBufferSize();
   if(size>=12 && size<=524288 && size%4==0) {
     try {words.resize(size/4);}
-    catch(...) {code->Release();return false;}
+    catch(...) {code->Release();return fail("compiled bytecode allocation");}
     memcpy(words.data(),code->GetBufferPointer(),size);
   }
   code->Release();
-  if(!NormalizeCompiled(original,words,cached))return false;
+  if(!NormalizeCompiled(original,words,cached,reason))return false;
   replacement=cached;return true;
 }
 

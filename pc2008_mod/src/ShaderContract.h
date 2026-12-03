@@ -75,7 +75,10 @@ inline bool ReflectLeaf(const Contract& c,std::map<std::string,Binding>& out) {
   for(size_t i=0;i<count;++i) {
     const size_t at=table+i*20;
     const uint32_t name=u32(at), ty=u32(at+12), def=u32(at+16);
-    if(name<28 || !in(name,1) || ty<28 || !in(ty,16) || u16(at+10))return false;
+    // D3DXSHADER_CONSTANTINFO::Reserved is not part of the register ABI.
+    // Original PC ShaderEffects contain nonzero values here. Preserve the
+    // original CTAB verbatim, but do not reject a compiler's reserved flags.
+    if(name<28 || !in(name,1) || ty<28 || !in(ty,16))return false;
     size_t end=name;
     while(end<n && p[end] && end-name<128)++end;
     if(end==name || end==n || p[end])return false;
@@ -99,18 +102,23 @@ inline bool ReflectLeaf(const Contract& c,std::map<std::string,Binding>& out) {
 }
 inline bool NormalizeCompiled(const std::vector<uint32_t>& original,
                               const std::vector<uint32_t>& compiled,
-                              std::vector<uint32_t>& output) {
+                              std::vector<uint32_t>& output,const char** reason=nullptr) {
+  if(reason)*reason=nullptr;
+  const auto fail=[&](const char* why){if(reason)*reason=why;return false;};
   Contract a,b;
-  if(!Parse(original.data(),original.size(),a) ||
-     !Parse(compiled.data(),compiled.size(),b) ||
-     a.version!=b.version || a.declarations!=b.declarations)return false;
+  if(!Parse(original.data(),original.size(),a))return fail("original token stream");
+  if(!Parse(compiled.data(),compiled.size(),b))return fail("compiled token stream");
+  if(a.version!=b.version)return fail("shader model mismatch");
+  if(a.declarations!=b.declarations)return fail("DCL mismatch");
   std::map<std::string,Binding> ar,br;
-  if(!ReflectLeaf(a,ar) || !ReflectLeaf(b,br) || ar!=br)return false;
+  if(!ReflectLeaf(a,ar))return fail("original CTAB leaf reflection");
+  if(!ReflectLeaf(b,br))return fail("compiled CTAB leaf reflection");
+  if(ar!=br)return fail("constant register/type/name mismatch");
   std::vector<uint32_t> normalized;
   normalized.insert(normalized.end(),compiled.begin(),compiled.begin()+b.commentBegin);
   normalized.insert(normalized.end(),original.begin()+a.commentBegin,original.begin()+a.commentEnd);
   normalized.insert(normalized.end(),compiled.begin()+b.commentEnd,compiled.end());
-  if(!Compatible(original.data(),original.size(),normalized.data(),normalized.size()))return false;
+  if(!Compatible(original.data(),original.size(),normalized.data(),normalized.size()))return fail("normalized bytecode ABI mismatch");
   output=std::move(normalized);return true;
 }
 }

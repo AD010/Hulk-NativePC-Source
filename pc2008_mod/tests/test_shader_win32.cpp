@@ -47,8 +47,10 @@ int main() {
             file<<"float4 Tint : register(c3); float4 main(float4 v : COLOR0) : COLOR0 { return v * Tint * 0.5; }";
             if(!file)return 6;
         }
-        if(!sc::CompileLocalHlsl(key,original,replacement)) {
-            std::cerr<<"Runtime compiler/ABI normalization failed: "<<profile<<"\n";return 7;
+        const char* reason=nullptr;
+        if(!sc::CompileLocalHlsl(key,original,replacement,&reason)) {
+            std::cerr<<"Runtime compiler/ABI normalization failed: "<<profile
+                     <<" stage="<<(reason?reason:"unknown")<<"\n";return 7;
         }
         if(original==replacement||!sc::Compatible(original.data(),original.size(),replacement.data(),replacement.size()))return 8;
         if(!fs::remove(cleanup.path/(key+L".hlsl")))return 9;

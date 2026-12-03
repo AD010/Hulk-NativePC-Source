@@ -3,9 +3,12 @@
 #include <new>
 #include <unordered_map>
 using Fn=void(*)();
-void Game(){}
-void Hook(){}
-void Foreign(){}
+// Distinct observable bodies prevent Release /OPT:ICF from merging the
+// synthetic game, hook and foreign functions into the same address.
+static volatile unsigned witness=0;
+void Game(){witness=1;}
+void Hook(){witness=2;}
+void Foreign(){witness=3;}
 using Slots=std::unordered_map<void**,void*>;
 struct FailingSlots:Slots {
   std::pair<iterator,bool> emplace(void**,void*) {throw std::bad_alloc();}
@@ -13,6 +16,7 @@ struct FailingSlots:Slots {
 int main(){
   auto game=reinterpret_cast<void*>(&Game),hook=reinterpret_cast<void*>(&Hook);
   auto foreign=reinterpret_cast<void*>(&Foreign);
+  assert(game!=hook && game!=foreign && hook!=foreign);
   void* slot=game;
   Fn original=nullptr;
   Slots owners;

@@ -21,6 +21,18 @@ int main(){
   assert(NormalizeCompiled(old,fresh,normalized));
   assert(Compatible(old.data(),old.size(),normalized.data(),normalized.size()));
   assert(normalized==old);
+  // The original compiler's reserved flags can differ from FXC's. The
+  // register count remains the lower WORD; original CTAB must be retained.
+  auto legacy=old;legacy[3+36/4]|=0x002e0000u;
+  auto modern=fresh;modern[3+36/4]|=0x00020000u;
+  const char* why=nullptr;
+  assert(NormalizeCompiled(legacy,modern,normalized,&why) && !why);
+  assert(normalized==legacy);
+  auto wrongRegister=Leaf(0x0077656e,4);
+  wrongRegister[3+36/4]|=0x00020000u;
+  assert(!NormalizeCompiled(legacy,wrongRegister,normalized,&why));
+  assert(std::string(why)=="constant register/type/name mismatch");
+  assert(normalized==legacy);
   assert(!NormalizeCompiled(old,Leaf(0x0077656e,4),normalized));
   for(uint16_t cols:{uint16_t(1),uint16_t(2),uint16_t(3)}) {
     auto a=Leaf(0x00646c6f,3,cols),b=Leaf(0x0077656e,3,cols);
