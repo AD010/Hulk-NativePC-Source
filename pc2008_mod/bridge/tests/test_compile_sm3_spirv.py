@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
 from compile_sm3_spirv import check_native, load, spirv_stage
+from sm3_alpha_variants import instructions, specialize_alpha
 
 
 def words(*w):
@@ -38,6 +39,27 @@ class Sm3Boundaries(unittest.TestCase):
         self.assertEqual(len(pairs), 2597)
         self.assertEqual(sum(stage==1 for stage, _ in modules.values()), 2597)
         self.assertEqual(sum(stage==2 for stage, _ in modules.values()), 2597)
+
+    @unittest.skipUnless(os.environ.get('HULK_PRIVATE_OFFLINE_PACK'), 'private original pack required')
+    def test_real_alpha_variants(self):
+        modules, _ = load(Path(os.environ['HULK_PRIVATE_OFFLINE_PACK']))
+        count = 0
+        for stage, code in modules.values():
+            if stage != 2:
+                continue
+            source = [(op,a) for _,op,a in instructions(code)]
+            variants = [specialize_alpha(code, enabled) for enabled in (False, True)]
+            self.assertNotEqual(*variants)
+            for variant in variants:
+                spirv_stage(variant, 2)
+                changed = [(old,new) for old,new in zip(source,[(op,a) for _,op,a in instructions(variant)]) if old != new]
+                self.assertEqual(len(changed), 1)
+                self.assertEqual((changed[0][0][0],changed[0][1][0]),(199,83))
+                self.assertEqual(changed[0][0][1][:2],changed[0][1][1][:2])
+                with self.assertRaises(ValueError):
+                    specialize_alpha(variant, False)
+            count += 1
+        self.assertEqual(count, 2597)
 
 
 if __name__=='__main__':unittest.main()
