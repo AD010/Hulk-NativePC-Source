@@ -1,4 +1,4 @@
-"""Synchronize embedded PC Dataset records with authenticated graphics changes.
+"""Synchronize embedded PC Dataset records with authenticated resource changes.
 
 Private direct-Data candidate only. Never edit the original game or imply
 that the complete engine dependency graph or D3D9 runtime has been verified.
@@ -62,8 +62,8 @@ def synchronize(data, original_data, before_groups, final_groups, selected, orig
     before, after = dict(before_groups), dict(final_groups)
     data, original_data = Path(data), Path(original_data)
     need(before['Datasets']==after['Datasets'], 'unexpected dataset generation change')
-    need(set(selected) <= {'Models','ShaderEffects'}, 'unsupported dataset refresh source')
-    need(set(selected) <= before.keys() and set(selected) <= after.keys(), 'graphics group missing')
+    need(set(selected) <= {'Models','ShaderEffects','WaveBanks','FmodProjects'}, 'unsupported dataset refresh source')
+    need(set(selected) <= before.keys() and set(selected) <= after.keys(), 'resource group missing')
     current = data/'DATASETS.ARC'
     temporary = data/'.DATASETS.refresh'
     need(not temporary.exists(), 'dataset staging path exists')

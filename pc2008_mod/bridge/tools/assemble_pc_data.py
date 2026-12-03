@@ -195,6 +195,13 @@ AUDIO_COMPLETE_SHA = {
     'FMODPROJ.ARC':'ec21896fe53d4b69645aa5c41faccdcd57d7753ab76eafc3eb35b7318a662398',
     'SOUNDS.ARC':'1c3ad1a988dcffe35510946058dfe52ae9888adefcad14a79527ed180ea14a98',
 }
+AUDIO_SCUTTLE_SHA = {
+    'index.ind':'1725ad0385faa012e68cf813907f28a4842cdc174b2ada017fe27ee636dfd025',
+    'WAVEBANK.ARC':'9ace74b9fa9f7f34bcd6f3826b2fdea88ecff449b659c54290752c76a0f7bde1',
+    'FMODPROJ.ARC':'d9edea9962f3a1284b02f76509664fb0e6a503e73644973b435491c9756a8514',
+    'SOUNDS.ARC':'2f0938e098c05b3ebce2b91b25b77313e422b85de9bffb3e9b17e7a19302d921',
+}
+AUDIO_SCUTTLE_REDIRECTS = {'WaveBanks':{0xd03e19cb}, 'FmodProjects':{0x775fb2c0}}
 AUDIO_ORIGINAL = {
     'WAVEBANK.ARC':'11ab3f9598fbba98f5bc5bb97ccfef7f4d5140ea4d4e2768f4aa928970a019d8',
     'FMODPROJ.ARC':'808024cd0a6953dae8f9ec797a3cd18d7f13b570cef0dc2b9d16a8ceecbb0901',
@@ -207,8 +214,9 @@ def audio_generation(candidate, pc_data, base):
     installer.plain(data/'index.ind')
     raw=(data/'index.ind').read_bytes()
     digest=world.hash256(raw)
-    complete=digest==AUDIO_COMPLETE_SHA['index.ind']
-    pins=AUDIO_COMPLETE_SHA if complete else AUDIO_SHA
+    scuttle=digest==AUDIO_SCUTTLE_SHA['index.ind']
+    complete=scuttle or digest==AUDIO_COMPLETE_SHA['index.ind']
+    pins=AUDIO_SCUTTLE_SHA if scuttle else AUDIO_COMPLETE_SHA if complete else AUDIO_SHA
     selected=dict(AUDIO)
     if complete:selected['Sounds']='SOUNDS.ARC'
     require(digest==pins['index.ind'],'unknown audio generation')
@@ -216,7 +224,7 @@ def audio_generation(candidate, pc_data, base):
     merge_indexes(base,[(groups,set(selected))])
     old_rows,new_rows=dict(base),dict(groups)
     require(len(new_rows['WaveBanks'])==439 and len(new_rows['FmodProjects'])==(375 if complete else 374)
-            and (not complete or len(new_rows['Sounds'])==1454),'audio inventory mismatch')
+            and (not complete or len(new_rows['Sounds'])==(1455 if scuttle else 1454)),'audio inventory mismatch')
     for group,name in selected.items():
         old,new=Path(pc_data)/name,data/name
         installer.plain(old);installer.plain(new)
@@ -227,9 +235,11 @@ def audio_generation(candidate, pc_data, base):
                     world.hash256(dst)==pins[name],'audio archive identity: '+name)
             end,_=world.parse_arc_footer(src,old_rows[group])
             new_end,_=world.parse_arc_footer(dst,new_rows[group])
-            require(new_end>end and all(new_rows[group][k]==v for k,v in old_rows[group].items())
-                    and all(v[0]>=end for k,v in new_rows[group].items() if k not in old_rows[group]),
-                    'audio append-only extents: '+name)
+            redirects=AUDIO_SCUTTLE_REDIRECTS.get(group,set()) if scuttle else set()
+            require({k for k,v in old_rows[group].items() if new_rows[group][k]!=v}==redirects
+                    and new_end>end and all(v[0]>=end for k,v in new_rows[group].items()
+                                           if k not in old_rows[group] or k in redirects),
+                    'audio append-only extents/redirects: '+name)
             require(equal_extent(src,4,dst,4,end-4),'original audio bytes changed: '+name)
     return groups,selected,pins
 
@@ -300,6 +310,9 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
     audio_selected={};audio_pins={}
     if audio_candidate is not None:
         audio_groups,audio_selected,audio_pins=audio_generation(audio_candidate,pc_data,base)
+        if audio_pins==AUDIO_SCUTTLE_SHA:
+            require(world_variant=='seven-special-textures',
+                    'Scuttle audio redirects require synchronized world DATASETS')
         generations.append((audio_groups,set(audio_selected)))
     final = merge_indexes(base, generations)
     packed = world.pack_index(final)
@@ -355,7 +368,12 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
             from refresh_merged_datasets import synchronize
             source_pins={r['path']:r['sha256'] for r in report['source_files']}
             final_pins={r['path'].rsplit('/',1)[-1]:r['sha256'] for r in inventory}
-            final,dataset_refresh=synchronize(data,pc_data,groups,final,selected,
+            refresh_selected=dict(selected)
+            if audio_pins==AUDIO_SCUTTLE_SHA:
+                refresh_selected.update({g:audio_selected[g] for g in AUDIO_SCUTTLE_REDIRECTS})
+                source_pins.update({audio_selected[g]:AUDIO_ORIGINAL[audio_selected[g]]
+                                    for g in AUDIO_SCUTTLE_REDIRECTS})
+            final,dataset_refresh=synchronize(data,pc_data,groups,final,refresh_selected,
                                               source_pins,final_pins)
             packed=world.pack_index(final)
             require(world.parse_index(packed)==final and len(packed)<=world.INDEX_LIMIT,
