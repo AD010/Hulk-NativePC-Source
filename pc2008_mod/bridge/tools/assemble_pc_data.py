@@ -51,31 +51,36 @@ WORLD_GROUPS = {'QuickDatas':'QUICKDAT.ARC','Animations':'ANIMATIO.ARC'}
 WORLD_ORIGINAL = {
     'QUICKDAT.ARC':'03a6f92ae18dbe27e84f5eccac4304489c42754fd5f44271e1306372a73c65aa',
     'ANIMATIO.ARC':'ff2b0c3423e99602d9301f07657d25ea7064ae6f65d713afd2cd9d347ee06bd4',
+    'SKELETON.ARC':'4b2c6d1c4989744cce4eff39f63343f982a38718e71b7d2dec9b4e4136e24a02',
 }
 
 
 def world_generation(candidate, pc_data, base):
     # Import lazily so existing assembly and merge_indexes callers remain
     # independent of the optional experimental world generation.
-    from merge_pc_world_candidates import QUICK, SKY, MERGED, read
+    from merge_pc_world_candidates import QUICK, SKY, MERGED, SKELETON, MERGED_SKELETON, read
     data=Path(candidate)/'Data'
     raw=(data/'index.ind').read_bytes()
     digest=world.hash256(raw)
-    variants=[v for v,h in MERGED.items() if h==digest]
+    variants=[(v,False) for v,h in MERGED.items() if h==digest]+[(v,True) for v,h in MERGED_SKELETON.items() if h==digest]
     require(len(variants)==1,'unknown world generation')
-    variant=variants[0]
+    variant,has_skeleton=variants[0]
     require(read(data/'index.ind',digest,world.INDEX_LIMIT)==raw,'world index changed')
     pins={'QUICKDAT.ARC':QUICK[variant]['QUICKDAT.ARC'],'ANIMATIO.ARC':SKY['ANIMATIO.ARC']}
     groups=world.parse_index(raw)
-    merge_indexes(base,[(groups,set(WORLD_GROUPS))])
-    for group,name in WORLD_GROUPS.items():
+    selected=dict(WORLD_GROUPS)
+    if has_skeleton:
+        selected['Skeletons']='SKELETON.ARC'
+        pins['SKELETON.ARC']=SKELETON['SKELETON.ARC']
+    merge_indexes(base,[(groups,set(selected))])
+    for group,name in selected.items():
         original=read(pc_data/name,WORLD_ORIGINAL[name],world.ARC_LIMIT)
         world.parse_arc_footer(original,dict(base)[group])
         payload=read(data/name,pins[name],world.ARC_LIMIT)
         world.parse_arc_footer(payload,dict(groups)[group])
         end=int.from_bytes(original[:4],'little')
         require(payload[4:end]==original[4:end],'original world payload region changed')
-    return groups,pins,variant
+    return groups,pins,variant,selected,has_skeleton
 
 
 def assemble(pc_data, preview, physics, out, world_candidate=None):
@@ -111,10 +116,9 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
     require(world.hash256(raw) == PHYSICS_SHA['index.ind'], 'unverified physics index generation')
     phys = world.parse_index(raw)
     generations=[(gfx,set(selected)),(phys,set(PHYSICS))]
-    extra={};world_pins={};world_variant=None
+    extra={};world_pins={};world_variant=None;has_skeleton=False
     if world_candidate is not None:
-        groups,world_pins,world_variant=world_generation(world_candidate,pc_data,base)
-        extra=WORLD_GROUPS
+        groups,world_pins,world_variant,extra,has_skeleton=world_generation(world_candidate,pc_data,base)
         generations.append((groups,set(extra)))
     final = merge_indexes(base, generations)
     packed = world.pack_index(final)
@@ -155,10 +159,10 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
         for name, expected in ORIGINAL_PHYSICS_SHA.items():
             require(installer.digest(pc_data/name) == expected, 'original physics changed during assembly')
         if world_candidate is not None:
-            for name,pin in WORLD_ORIGINAL.items():
-                require(installer.digest(pc_data/name)==pin,'original world archive changed during assembly')
+            for name in extra.values():
+                require(installer.digest(pc_data/name)==WORLD_ORIGINAL[name],'original world archive changed during assembly')
         result = {'format':'HulkPC-direct-data-candidate-v1', 'files':inventory,
-                  'experimental_world_variant':world_variant,'xbox_skeleton_verified':False,
+                  'experimental_world_variant':world_variant,'xbox_skeleton_verified':has_skeleton,
                   'original_index_sha256':world.SHA256_PC_INDEX,
                   'runtime_only_files_excluded':[p for p in file_hash if p.startswith(('HulkBridge/textures/', 'HulkBridge/shaders/'))],
                   'original_files_modified':False, 'complete_engine_dependency_graph_verified':False,
