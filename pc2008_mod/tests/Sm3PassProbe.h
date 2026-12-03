@@ -1,5 +1,6 @@
 #pragma once
 #include "Sm3NativeBank.h"
+#include "Sm3GeometryUpload.h"
 #include <d3dcompiler.h>
 #include <fstream>
 #include <filesystem>
@@ -178,10 +179,51 @@ inline HRESULT Draw(IDirect3DDevice9* dev){
         if(SUCCEEDED(r)||attempted||!restored)return E_FAIL;
         r=dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff000000,1,0);if(FAILED(r))return r;
         r=dev->BeginScene();if(FAILED(r))return r;
-        const float vertices[]{-1,-1,0.5f,-1,3,0.5f,3,-1,0.5f};
-        r=ExecuteBoundPass(dev,vs.p,ps.p,ops,in,[&](){
-            return dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,vertices,3*sizeof(float));
-        },attempted,restored);
+        // Synthetic fixture with the same native geometry record ABI.
+        // The 17,140 original-derived records are validated separately
+        // offline, without distributing owner assets to a public runner.
+        const std::array<float,24> vertices{
+            -1,-1,0.5f,1,0,0,1,0,
+            -1, 3,0.5f,1,0,0,1,1,
+             3,-1,0.5f,1,0,0,1,2};
+        const std::array<uint16_t,3> index{0,1,2};
+        GeometryIdentity id;id.model=1;id.sourceOffset=100;id.source[0]=1;
+        std::vector<uint8_t> record(64+12+sizeof(vertices)+sizeof(index));
+        std::memcpy(record.data(),"HSM3GEO1",8);
+        std::memcpy(record.data()+8,id.source.data(),32);
+        const uint32_t fields[]{id.model,id.sourceOffset,3,3,32,3};
+        const uint8_t sourceDecl[]{2,0,0,12,16,10,0,16,0,5,0,0};
+        std::memcpy(record.data()+40,fields,sizeof(fields));
+        std::memcpy(record.data()+64,sourceDecl,sizeof(sourceDecl));
+        std::memcpy(record.data()+76,vertices.data(),sizeof(vertices));
+        std::memcpy(record.data()+76+sizeof(vertices),index.data(),sizeof(index));
+        NativeGeometry geometry;
+        if(!Digest(record,id.payload)){dev->EndScene();return E_FAIL;}
+        const std::span<const DWORD> code(static_cast<const DWORD*>(vsCode.p->GetBufferPointer()),
+                                         vsCode.p->GetBufferSize()/4);
+        auto wrong=id;wrong.payload[0]^=1;
+        if(SUCCEEDED(geometry.Upload(dev,record,wrong,code,false))){dev->EndScene();return E_FAIL;}
+        r=geometry.Upload(dev,record,id,code,false);
+        if(FAILED(r)){dev->EndScene();return r;}
+        Ref<IDirect3DVertexDeclaration9> oldDeclaration;
+        Ref<IDirect3DVertexBuffer9> oldVB;Ref<IDirect3DIndexBuffer9> oldIB;
+        UINT oldOffset=0,oldStride=0,oldFreq=0;
+        r=dev->GetVertexDeclaration(&oldDeclaration.p);
+        if(SUCCEEDED(r))r=dev->GetStreamSource(0,&oldVB.p,&oldOffset,&oldStride);
+        if(SUCCEEDED(r))r=dev->GetStreamSourceFreq(0,&oldFreq);
+        if(SUCCEEDED(r))r=dev->GetIndices(&oldIB.p);
+        if(FAILED(r)){dev->EndScene();return r;}
+        r=ExecuteBoundPass(dev,vs.p,ps.p,ops,in,[&](){return geometry.Draw(dev,id);},attempted,restored);
+        if(SUCCEEDED(r)){
+            Ref<IDirect3DVertexDeclaration9> afterDecl;Ref<IDirect3DVertexBuffer9> afterVB;
+            Ref<IDirect3DIndexBuffer9> afterIB;UINT offset=0,stride=0,freq=0;
+            r=dev->GetVertexDeclaration(&afterDecl.p);
+            if(SUCCEEDED(r))r=dev->GetStreamSource(0,&afterVB.p,&offset,&stride);
+            if(SUCCEEDED(r))r=dev->GetStreamSourceFreq(0,&freq);
+            if(SUCCEEDED(r))r=dev->GetIndices(&afterIB.p);
+            if(SUCCEEDED(r)&&(afterDecl.p!=oldDeclaration.p||afterVB.p!=oldVB.p||
+               afterIB.p!=oldIB.p||offset!=oldOffset||stride!=oldStride||freq!=oldFreq))r=E_FAIL;
+        }
         const HRESULT end=dev->EndScene();
         if(FAILED(r)||FAILED(end)||!attempted||!restored)return FAILED(r)?r:FAILED(end)?end:E_FAIL;
         Float4 checkVS{},checkPS{};
@@ -197,6 +239,7 @@ inline HRESULT Draw(IDirect3DDevice9* dev){
         if(lock.pBits&&lock.Pitch>=16)std::memcpy(&pixel,static_cast<const char*>(lock.pBits)+2*lock.Pitch+8,4);
         const HRESULT unlock=readback.p->UnlockRect();
         if(FAILED(unlock)||pixel!=0xffff0000u)return FAILED(unlock)?unlock:E_FAIL;
+        std::cout<<"SM3_GEOMETRY_DRAW pixel=0xffff0000 indexed=1 stream_state_restored=1 wrong_digest_rejected=1\n";
         std::cout<<"SM3_PASS_DRAW pixel=0xffff0000 constants_restored=1 shaders_restored=1 missing_input_rejected=1 game_verified=0\n";
         return S_OK;
     };
