@@ -171,25 +171,36 @@ inline std::string_view PcStorageNextValue(const options::PcMenuRow& row,
   }
   for(size_t i=0;i<values.size();++i)if(PcStorageSameValue(current,values[i]))
     return values[(i+(forward?1u:values.size()-1u))%values.size()];
-  // A valid custom numeric value can lie between two menu presets.
-  // Step in the requested direction rather than jumping to the opposite end.
-  if(row.kind==options::PcMenuRowKind::Number && !current.empty()) {
+  // The retail volume setters and host audio options may already hold
+  // valid values between two listed presets (e.g. 55 percent). Numeric
+  // choice rows can step to their nearest preset just like number rows.
+  // Leave booleans, text choices and key bindings on their original path.
+  if((row.kind==options::PcMenuRowKind::Number ||
+      row.kind==options::PcMenuRowKind::Choice) && !current.empty()) {
     double number=0;
     const auto parsed=std::from_chars(current.data(),current.data()+current.size(),number);
     if(parsed.ec==std::errc{} && parsed.ptr==current.data()+current.size() && std::isfinite(number)) {
       std::string_view nearest;
-      double nearest_value=0;
+      double nearest_value=0,minimum=0,maximum=0;
+      std::string_view lowest,highest;
+      bool all_numeric=true;
       for(const auto value:values) {
         double candidate=0;
         const auto p=std::from_chars(value.data(),value.data()+value.size(),candidate);
-        if(p.ec!=std::errc{} || p.ptr!=value.data()+value.size() || !std::isfinite(candidate))continue;
+        if(p.ec!=std::errc{} || p.ptr!=value.data()+value.size() || !std::isfinite(candidate)) {
+          all_numeric=false;break;
+        }
+        if(lowest.empty() || candidate<minimum){lowest=value;minimum=candidate;}
+        if(highest.empty() || candidate>maximum){highest=value;maximum=candidate;}
         if(forward ? candidate<=number : candidate>=number)continue;
         if(nearest.empty() || (forward ? candidate<nearest_value : candidate>nearest_value)) {
           nearest=value;nearest_value=candidate;
         }
       }
-      if(!nearest.empty())return nearest;
-      return forward?values.back():values.front();
+      if(all_numeric) {
+        if(!nearest.empty())return nearest;
+        return forward?highest:lowest;
+      }
     }
   }
   return forward?values.front():values.back();

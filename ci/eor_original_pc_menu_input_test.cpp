@@ -290,6 +290,25 @@ int main(){
   Check(PcStorageNextValue(*sensitivity,"4.0",true)=="5.0");
   Check(PcStorageNextValue(*sensitivity,"4.5",false)=="4.0");
   Check(PcStorageNextValue(*sensitivity,"15.0",true)=="20.0");
+  // Original audio settings can be changed to an arbitrary valid percent
+  // by the retail menu, rather than only the NativePC 10-percent presets.
+  for(auto key:{"hulk_original_music_volume","hulk_original_sfx_volume",
+                "hulk_original_dialog_volume"}) {
+    const auto* volume=FindPcMenuRow(key);
+    Check(volume && PcStorageNextValue(*volume,"55",true)=="60");
+    Check(PcStorageNextValue(*volume,"55",false)=="50");
+    Check(PcStorageNextValue(*volume,"99",true)=="100");
+    Check(PcStorageNextValue(*volume,"1",false)=="0");
+    Check(PcStorageNextValue(*volume,"-1",true)=="0");
+  }
+  const auto* queue=FindPcMenuRow("audio_maxqframes");
+  Check(queue && PcStorageNextValue(*queue,"20",true)=="32");
+  Check(PcStorageNextValue(*queue,"20",false)=="16");
+  const auto* fps=FindPcMenuRow("hulk_guest_swap_fps_cap");
+  Check(fps && PcStorageNextValue(*fps,"50",true)=="60");
+  Check(PcStorageNextValue(*fps,"50",false)=="30");
+  Check(PcStorageNextValue(*fps,"240",true)=="0");
+  Check(PcStorageNextValue(*FindPcMenuRow("fullscreen"),"1",true)=="false");
   const auto* subtitles=FindPcMenuRow("hulk_original_subtitles");
   Check(subtitles && PcStorageRowOption(*subtitles,PcSettingsSection::Display));
   Check(PcStorageDisplayValue(*subtitles,"-1")=="Game default");
