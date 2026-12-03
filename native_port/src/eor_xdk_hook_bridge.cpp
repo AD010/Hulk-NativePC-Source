@@ -517,6 +517,22 @@ struct PendingFrontendExit {
   uint64_t expires=0,next=0;
 };
 thread_local PendingFrontendExit g_pending_frontend_exit;
+// An original StateEnter can finish before its authored title widgets
+// exist. Retain only a verified live owner, not a guest context pointer
+// or a fabricated menu event. Retry on the real input/VM thread.
+template<class Read>
+void QueueOriginalFrontendExit(uint8_t* base,uint32_t root,Read& read) {
+  if(!base || !ui::IsOriginalFrontendMenu(root,read,false))return;
+  const auto id=ui::ReadOriginalWidget(root,read);
+  if(!id)return;
+  const auto owner=ui::CaptureOriginalPcOwner(*id,read);
+  if(!owner)return;
+  const auto now=GetTickCount64();
+  const auto& pending=g_pending_frontend_exit;
+  if(pending.base==base && pending.owner.id.object==root &&
+     ui::OriginalPcOwnerStillOwned(pending.owner,read))return;
+  g_pending_frontend_exit={base,*owner,now+5000u,now+50u};
+}
 thread_local uint64_t g_frontend_title_retry_until=0,g_frontend_title_retry_next=0;
 thread_local bool g_frontend_exit_release=false;
 thread_local ui::FrontendPointerNavigation g_frontend_pointer;
@@ -789,14 +805,21 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
       REXLOG_INFO("[HULK/QA-FRONTEND-OWNER] state=entered");
     try {
       PcDispatchScope scope;
-      (void)InstallOriginalFrontendExit(ctx,base,root,read,false);
+      if(!InstallOriginalFrontendExit(ctx,base,root,read,false))
+        QueueOriginalFrontendExit(base,root,read);
     } catch(...) {
       PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);
+      // Re-acquire the original live object, not the failed widget view.
+      try {QueueOriginalFrontendExit(base,root,read);}catch(...){}
     }
     return true;
   }
-  if(event==ui::FrontendEvent::Leave && std::getenv("HULK_QA_CAPTURE_DIR"))
-    REXLOG_INFO("[HULK/QA-FRONTEND-OWNER] state=left");
+  if(event==ui::FrontendEvent::Leave) {
+    if(g_pending_frontend_exit.base==base && g_pending_frontend_exit.owner.id.object==root)
+      g_pending_frontend_exit={};
+    if(std::getenv("HULK_QA_CAPTURE_DIR"))
+      REXLOG_INFO("[HULK/QA-FRONTEND-OWNER] state=left");
+  }
   if(g_frontend_exit_base!=base || g_frontend_exit_view.Owner()!=root)return false;
   if(event==ui::FrontendEvent::Leave) {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);
@@ -855,12 +878,20 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
        !ui::OriginalPcOwnerStillOwned(candidate.owner,read))candidate={};
     else if(now>=candidate.next) {
       candidate.next=now+50u;
+      const auto retry=candidate;
       try {
         PcDispatchScope scope;
-        (void)InstallOriginalFrontendExit(ctx,base,candidate.owner.id.object,read,true);
+        if(!InstallOriginalFrontendExit(ctx,base,retry.owner.id.object,read,true) &&
+           !g_frontend_exit_view.Owner() &&
+           ui::OriginalPcOwnerStillOwned(retry.owner,read))
+          g_pending_frontend_exit=retry;
       } catch(...) {
         PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
         RestoreFrontendExit(scratch,read);
+        // Restore may clear the queue. Keep the original deadline, and
+        // never requeue an owner that has actually been destroyed.
+        if(ui::OriginalPcOwnerStillOwned(retry.owner,read))
+          g_pending_frontend_exit=retry;
       }
     }
   }
@@ -2015,11 +2046,7 @@ void ObserveOriginalEorVmState_r(
       const auto read=[&](uint32_t a,uint8_t* bytes,size_t n) {
         return ReadGuest(original_guest_base,a,reinterpret_cast<std::byte*>(bytes),n);
       };
-      if(ui::IsOriginalFrontendMenu(page.object,read,false)) {
-        const auto id=ui::ReadOriginalWidget(page.object,read);
-        if(id)if(const auto owner=ui::CaptureOriginalPcOwner(*id,read))
-          g_pending_frontend_exit={original_guest_base,*owner,GetTickCount64()+5000u,0u};
-      }
+      QueueOriginalFrontendExit(original_guest_base,page.object,read);
     } else if(g_pending_frontend_exit.owner.id.object==page.object &&
               *requested!=0x1697A118u)g_pending_frontend_exit={};
   }
