@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Merge independently verified PC QuickData and animation archive candidates.
+
+Never installs files. The combined index retains every original ID.
+The fixed pins identify the exact private original-corpus outputs.
+"""
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import build_hulk_pc_bridge as world
+from assemble_pc_data import merge_indexes
+
+SKY={'ANIMATIO.ARC':'99f3c0759e2778f0edd0ab6831deb913ec0d97e7b6e273052810b1bce742a1bd',
+     'index.ind':'75daca28e972d4961364393d75abcc825f248944c79cc0da3552d66798ebf874'}
+QUICK={
+ 'additions':{'QUICKDAT.ARC':'3af47f88e266c17b75634bedade6401b709dba8d498d3fb8ab06853cb54b7f81',
+              'index.ind':'25917dc63b170efe35765d86de27b02978bfbd10db4de1ed937e1623cc18e1a0'},
+ 'shared':{'QUICKDAT.ARC':'cc68488b91ba1f494561843160f5c16c17cc3389113a6491134bf98cee21ac6b',
+           'index.ind':'3f1acd9c3a54fdb1cb059d759ff40c8ed8dfceb43984b23c297215a4c19a95d1'},
+}
+MERGED={'additions':'af51ca446ac6aff73511439a1f29b222279d351b7bcd6c324bc5b188a2a07124',
+        'shared':'24e39702237187fbc7c4687ee9832093b23de6a5d909e0ba1af97645260f4401'}
+
+
+def need(ok,msg):
+    if not ok:raise ValueError(msg)
+
+
+def read(path,pin,limit):
+    need(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=limit,'candidate extent')
+    data=path.read_bytes();need(world.hash256(data)==pin,'candidate SHA mismatch: '+path.name)
+    return data
+
+
+def merge(original,quick,sky,out,variant):
+    original,quick,sky,out=map(lambda p:Path(p).resolve(),(original,quick,sky,out))
+    root=Path(__file__).resolve().parents[3]
+    need(not out.exists() and all(out!=p and p not in out.parents and out not in p.parents
+        for p in (root,original,quick,sky)),'private new output required')
+    base=world.parse_index(read(original,world.SHA256_PC_INDEX,world.INDEX_LIMIT))
+    q=QUICK[variant]
+    groups=merge_indexes(base,[
+        (world.parse_index(read(quick/'Data'/'index.ind',q['index.ind'],world.INDEX_LIMIT)),{'QuickDatas'}),
+        (world.parse_index(read(sky/'Data'/'index.ind',SKY['index.ind'],world.INDEX_LIMIT)),{'Animations'})])
+    index=world.pack_index(groups);need(world.hash256(index)==MERGED[variant] and world.parse_index(index)==groups,'combined index identity')
+    files={}
+    for group,name,rootdir,pin in (
+         ('QuickDatas','QUICKDAT.ARC',quick,q['QUICKDAT.ARC']),
+         ('Animations','ANIMATIO.ARC',sky,SKY['ANIMATIO.ARC'])):
+        data=read(rootdir/'Data'/name,pin,world.ARC_LIMIT)
+        world.parse_arc_footer(data,dict(groups)[group]);files[name]=data
+    files['index.ind']=index
+    out.parent.mkdir(parents=True,exist_ok=True)
+    report={'format':'HulkPC-world-data-candidate-v1','variant':variant,
+            'files':{n:world.hash256(b) for n,b in files.items()},
+            'original_index_sha256':world.SHA256_PC_INDEX,'runtime_verified':False,
+            'installation_approved':False,'xbox_skeleton_verified':False,
+            'transitive_dependencies_verified':False}
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        stage=Path(tmp)/'candidate';data=stage/'Data';data.mkdir(parents=True)
+        for n,b in files.items():(data/n).write_bytes(b)
+        (stage/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+        stage.rename(out)
+    return report
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for n in ('original','quick','sky','out'):p.add_argument('--'+n,type=Path,required=True)
+    p.add_argument('--variant',choices=tuple(QUICK),default='additions')
+    a=p.parse_args();print(json.dumps(merge(a.original,a.quick,a.sky,a.out,a.variant),indent=2))
