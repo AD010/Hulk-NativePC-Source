@@ -1333,7 +1333,27 @@ static void VerifyFontDraw(IRenderDevice* device, IDeviceContext* context,
         return out;
       };
       auto captured=glyph_binding();
+      // A transient runtime material must not prefill the scalar image
+      // variable. The exact live sampler path owns its first assignment.
+      eor::gpu::VerifiedEorSampler runtime_slot{1u,0u,
+          pass.original_effect_hash,pass.original_pass_index,0xdad1dd22u,0u,
+          eor::gpu::OriginalSamplerStage::Pixel,"HulkTexture2D_s0",true,true,true};
+      runtime_slot.original_runtime_material=true;
+      const std::array<eor::gpu::OriginalDiligentSampler,1> runtime_images{{
+          {runtime_slot,atlas,eor::gpu::OriginalTextureViewKind::Native2D}}};
+      auto* variable=captured->GetVariableByName(SHADER_TYPE_PIXEL,"HulkTexture2D_s0");
+      if(!variable || variable->Get(0))
+        throw std::runtime_error("Fresh scalar image variable unexpectedly bound");
+      eor::gpu::BindVerifiedOriginalEorTextures(captured,runtime_images,true);
+      if(variable->Get(0))
+        throw std::runtime_error("Runtime scalar image prebound before live fetch");
+      auto legacy=glyph_binding();
+      eor::gpu::BindVerifiedOriginalEorTextures(legacy,runtime_images);
+      if(legacy->GetVariableByName(SHADER_TYPE_PIXEL,"HulkTexture2D_s0")->Get(0)!=atlas->SRV())
+        throw std::runtime_error("Existing eager material binding regressed");
       eor::gpu::BindUsaFontMainAtlas(device,captured,*atlas,words);
+      if(!variable->Get(0))
+        throw std::runtime_error("Live scalar image binding missing");
       render(captured);
       const auto sampled=ReadPixels(device,context,target);
       auto oracle=glyph_binding();

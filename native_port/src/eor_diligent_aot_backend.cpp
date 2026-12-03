@@ -1264,7 +1264,8 @@ std::size_t DiligentEorDirectBackend::PrewarmResidentOriginalPipelines(
         // space. Prebind all source-verified texture/mip SRVs at asset load.
         auto binding=it->second.bindings;
         BindVerifiedOriginalEorTextures(binding.RawPtr(),
-                                         owner.original_textures);
+                                         owner.original_textures,
+                                         owner.pipeline.original_runtime_draw_verified);
         s.material_bindings.emplace(key,std::move(binding));
         ++warmed;
       }
@@ -1979,7 +1980,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       if(!pipeline->second.bindings)return false;
       auto binding=pipeline->second.bindings;
       BindVerifiedOriginalEorTextures(binding.RawPtr(),
-                                       original->original_textures);
+                                       original->original_textures,
+                                       original->pipeline.original_runtime_draw_verified);
       s.material_bindings.emplace(key,std::move(binding));
     }
     // Only now, after all original Draws pass source validation, compile
@@ -1992,7 +1994,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       auto pipeline=CreateOriginalVulkanPipeline(
           s.device.RawPtr(),s.shaders,s.bank,s.effects,pass);
       BindVerifiedOriginalEorTextures(pipeline.bindings.RawPtr(),
-                                     owner->second->original_textures);
+                                     owner->second->original_textures,
+                                     owner->second->pipeline.original_runtime_draw_verified);
       s.pipeline_variants.emplace(key,std::move(pipeline));
     }
     for(const auto& item:draws) {

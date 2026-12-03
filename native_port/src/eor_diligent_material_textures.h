@@ -49,5 +49,6 @@ void PrepareOriginalResolvedPixelSampler(Diligent::IRenderDevice* device,
 // verifying that is the caller's responsibility.
 void BindVerifiedOriginalEorTextures(
     Diligent::IShaderResourceBinding* shader_resources,
-    std::span<const OriginalDiligentSampler> samplers);
+    std::span<const OriginalDiligentSampler> samplers,
+    bool defer_runtime_scalar_images=false);
 } // namespace hulk::eor::gpu

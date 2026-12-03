@@ -1,5 +1,6 @@
 #include "eor_diligent_material_textures.h"
 #include "eor_original_sampler_mips.h"
+#include "eor_spirv_texture_bindings.h"
 #include "eor_world_anisotropy.h"
 #include "ShaderResourceBinding.h"
 #include "ShaderResourceVariable.h"
@@ -249,7 +250,7 @@ void PrepareOriginalResolvedVertexSampler(Diligent::IRenderDevice* device,
 }
 void BindVerifiedOriginalEorTextures(
     Diligent::IShaderResourceBinding* srb,
-    std::span<const OriginalDiligentSampler> samplers) {
+    std::span<const OriginalDiligentSampler> samplers,bool defer_runtime_scalar_images) {
   if(!srb) throw std::invalid_argument("Vulkan EoR SRB is missing");
   std::vector<VerifiedEorSampler> identities;
   identities.reserve(samplers.size());
@@ -273,8 +274,17 @@ void BindVerifiedOriginalEorTextures(
         "Original shader resource variable missing from the exact current Vulkan PSO");
     variables.push_back(var);
   }
-  for(size_t i=0;i<samplers.size();++i)
-    if(!samplers[i].identity.original_resolved_guest_object)
-      variables[i]->Set(samplers[i].uploaded->SRV());
+  for(size_t i=0;i<samplers.size();++i) {
+    const auto& identity=samplers[i].identity;
+    if(identity.original_resolved_guest_object)continue;
+    // A transient runtime scalar SRB belongs to one source frame/ordinal.
+    // Its actual mip suffix or PC art is selected by the live TFETCH.
+    // Do not initialize a mutable image variable with the full archive
+    // SRV and then illegally overwrite it. Legacy/static and shared
+    // archived material bindings retain their original prebind behavior.
+    if(defer_runtime_scalar_images && identity.original_runtime_material &&
+       aot::DecodeFixedAotImageSlot(identity.exact_shader_variable_name))continue;
+    variables[i]->Set(samplers[i].uploaded->SRV());
+  }
 }
 } // namespace hulk::eor::gpu
