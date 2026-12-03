@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -38,56 +35,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-private-witness-306' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
-  recover_306_depth:
-    name: Recover existing private 306 Resolve dependencies
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-command recover existing 306 depth dependency witness without rebuilding'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-    steps:
-      - name: Extract only source-matched original target commands from saved private QA
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-Cloud-Visual-93d702828af9-47163393864.zip'
-          python3 - <<'PY'
-          import json, zipfile, pathlib
-          z=zipfile.ZipFile('Hulk-Cloud-Visual-93d702828af9-47163393864.zip')
-          matches=[]
-          for name in z.namelist():
-              if not name.endswith('.json') or 'eor-rejected-' not in name:
-                  continue
-              with z.open(name) as fp:
-                  frame=json.load(fp)
-              if frame.get('reason')!='original target contract incomplete: Draw pixel texture target not ready':
-                  continue
-              commands=frame.get('commands',[])
-              focus=[c for c in commands if c.get('index')==420 and c.get('draw')==382]
-              if not focus:
-                  continue
-              # Keep non-Draw operations and exact dependent Draw. No binary assets.
-              chronology=[c for c in commands if c.get('draw') is None or c.get('index')==420]
-              matches.append({'name':name,'sequence':frame.get('sequence'),'failure':frame.get('failure'),'command_count':frame.get('command_count'),'omitted_commands':frame.get('omitted_commands'),'sampled_commands':len(commands),'chronology':chronology})
-          if not matches:
-              raise RuntimeError('No matching original frame')
-          match=next((m for m in matches if 'native-16x10-full' in m['name']),matches[0])
-          out={'source_sha':'93d702828af99b98ad2eebb5303b6a47d91e3f3e','case':match}
-          pathlib.Path('witness.json').write_text(json.dumps(out,indent=2))
-          if pathlib.Path('witness.json').stat().st_size>800000:
-              raise RuntimeError('Witness too large')
-          import base64
-          pathlib.Path('request.json').write_text(json.dumps({'message':'Recover original run 306 depth dependency chronology','content':base64.b64encode(pathlib.Path('witness.json').read_bytes()).decode()}))
-          PY
-          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-306-resolve-chronology.json --input request.json --silent
-          echo 'Private source-matched Resolve witness recovered.'
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
