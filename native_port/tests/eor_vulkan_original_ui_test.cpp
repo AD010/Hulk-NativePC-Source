@@ -1176,7 +1176,7 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
 // averaging, quadrant copying or a constant fill.
 static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context) {
   namespace gpu=eor::gpu;
-  constexpr uint32_t w=8,h=4;
+  constexpr uint32_t w=16,h=16;
   const eor::native::Size size{w,h};
   const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
   gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
@@ -1202,13 +1202,13 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   std::vector<std::byte> expected,expected_stencil;
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
     const auto value=x+y*w;
-    const std::array<uint32_t,4> bytes{value*7u,255u-value*3u,value*5u,255u};
+    const std::array<uint32_t,4> bytes{(value*7u)&255u,255u-((value*3u)&255u),(value*5u)&255u,255u};
     for(size_t j=0;j<bytes.size();++j) {
       clear.color[j]=float(bytes[j])/255.f;
       expected.push_back(std::byte(bytes[j]));
     }
     clear.rect={int32_t(x),int32_t(y),int32_t(x+1u),int32_t(y+1u)};
-    clear.depth=float(value)/31.f;
+    clear.depth=float(value)/255.f;
     clear.stencil=static_cast<uint8_t>((value*37u)&255u);
     expected_stencil.insert(expected_stencil.end(),{std::byte(clear.stencil),std::byte{0},std::byte{0},std::byte{255}});
     if(!scene.ClearVerifiedOriginalXdk(clear,size))
