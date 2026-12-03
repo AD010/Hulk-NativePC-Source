@@ -1334,6 +1334,9 @@ class DiligentSceneTargets {
   // physical bindings, and single-target consumers restore RT0 on demand.
   bool BindOriginalDrawColorTargets(const xdk::OriginalVsMatrices& live,
       const Diligent::GraphicsPipelineDesc& pipeline);
+  // Validate the physical DSV against a zero-color vertex-only PSO.
+  bool BindOriginalDepthOnlyDrawTarget(const xdk::OriginalVsMatrices& live,
+      const Diligent::GraphicsPipelineDesc& pipeline);
   bool RestoreOriginalDrawColorTargets();
   bool EnsureOriginalSingleDrawTarget();
   native::Size ActiveHostExtent() const noexcept;

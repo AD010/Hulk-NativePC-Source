@@ -2398,6 +2398,10 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
       if(!mrt || !s.scene.BindOriginalDrawColorTargets(*draw.guest_vs_matrices,graphics))
         return false;
       native_mrt_bound=true;
+    } else if(!graphics.NumRenderTargets) {
+      if(!draw.original_vertex_only || !draw.guest_vs_matrices ||
+         !s.scene.BindOriginalDepthOnlyDrawTarget(*draw.guest_vs_matrices,graphics))
+        return false;
     } else if(!s.scene.EnsureOriginalSingleDrawTarget())return false;
     // SetRenderTargets resets the viewport. Restore the captured original
     // raster window only AFTER the complete native attachment set is bound.

@@ -830,11 +830,31 @@ static void VerifyDetachedDepthDraw(IRenderDevice* device,IDeviceContext* contex
     context->CommitShaderResources(pso.bindings,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context->DrawIndexed({3,VT_UINT32,DRAW_FLAG_VERIFY_ALL});
   };
+  // Exercise the production attachment gate, not only a manually bound
+  // DSV. Reject bad ownership/format/sample count before any actual Draw.
+  if(!scene.BindOriginalDepthOnlyDrawTarget(live,physical))
+    throw std::runtime_error("Production DSV-only draw gate rejected its exact target");
+  auto wrong_live=live;
+  wrong_live.original_depth_guest_object=9;
+  auto wrong_samples=physical;
+  wrong_samples.SmplDesc.Count=2;
+  auto wrong_format=physical;
+  wrong_format.DSVFormat=TEX_FORMAT_UNKNOWN;
+  auto wrong_color=physical;
+  wrong_color.NumRenderTargets=1;
+  wrong_color.RTVFormats[0]=TEX_FORMAT_RGBA8_UNORM;
+  if(scene.BindOriginalDepthOnlyDrawTarget(wrong_live,physical) ||
+     scene.BindOriginalDepthOnlyDrawTarget(live,wrong_samples) ||
+     scene.BindOriginalDepthOnlyDrawTarget(live,wrong_format) ||
+     scene.BindOriginalDepthOnlyDrawTarget(live,wrong_color))
+    throw std::runtime_error("Production DSV-only gate accepted a mismatched attachment");
   draw(writer,w/2);
   clear.flags=1;clear.has_color=true;clear.color={0,0,1,1};
   if(!scene.SetOriginalColorTarget(4) || !scene.DepthBound() ||
      !scene.ClearVerifiedOriginalXdk(clear,size))
     throw std::runtime_error("Reattaching color lost the preceding DSV-only draw");
+  if(scene.BindOriginalDepthOnlyDrawTarget(live,physical))
+    throw std::runtime_error("DSV-only draw gate accepted a reattached color target");
   draw(reader,w);
   if(!scene.ResolveScene())throw std::runtime_error("Depth comparison resolve failed");
   const auto pixels=ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture());

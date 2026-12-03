@@ -571,6 +571,34 @@ bool DiligentSceneTargets::BindOriginalDrawColorTargets(
     return true;
   } catch (...) {AbortScene();return false;}
 }
+bool DiligentSceneTargets::BindOriginalDepthOnlyDrawTarget(
+    const xdk::OriginalVsMatrices& live,const Diligent::GraphicsPipelineDesc& pipeline) {
+  using namespace Diligent;
+  if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound ||
+     !state_->formats.original_screen.exact_guest_to_native_targets_verified ||
+     !state_->formats.original_graph.active() ||
+     !xdk::HasOriginalDepthOnlyAttachments(live) ||
+     live.original_guest_device!=state_->formats.original_screen.guest_device ||
+     state_->active_color || state_->color ||
+     live.original_depth_guest_object!=state_->active_depth ||
+     !DepthBound() || !state_->depth ||
+     pipeline.NumRenderTargets || pipeline.DSVFormat==TEX_FORMAT_UNKNOWN ||
+     (!pipeline.DepthStencilDesc.DepthEnable && !pipeline.DepthStencilDesc.StencilEnable))
+    return false;
+  for(const auto format:pipeline.RTVFormats)
+    if(format!=TEX_FORMAT_UNKNOWN)return false;
+  const auto& graph=state_->formats.original_graph;
+  if(!OriginalDrawDepthAttachment(graph,live))return false;
+  const auto* dsv=state_->depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+  const auto& desc=state_->depth->GetDesc();
+  if(!dsv || dsv->GetDesc().Format!=pipeline.DSVFormat ||
+     desc.SampleCount!=pipeline.SmplDesc.Count ||
+     desc.SampleCount!=graph.Samples(state_->active_depth,0) ||
+     !desc.Width || !desc.Height)return false;
+  // The timeline binds the DSV on SetRenderTarget/SetDepthStencilSurface.
+  // Reuse it unless a deferred MRT scope needs restoration.
+  return EnsureOriginalSingleDrawTarget();
+}
 bool DiligentSceneTargets::RestoreOriginalDrawColorTargets() {
   if(!state_ || !state_->bound || !state_->mrt_bound)return false;
   // End logical scope only. Rebind RT0 lazily at the next single-target
