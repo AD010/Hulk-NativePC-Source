@@ -7,6 +7,7 @@
 #include <d3d9.h>
 #include "HudGeometry.h"
 #include "FontViewport.h"
+#include "ShaderHudRects.h"
 #include "SceneProjection.h"
 #include "CityLodPolicy.h"
 #include "SamplerCapsCache.h"
@@ -118,7 +119,8 @@ bool forceImmediatePresent = false;
 bool allowOffscreenHorPlus = false;
 bool centerFixedFunctionHud = false;
 bool centerShaderFont = false;
-std::atomic<bool> firstMappedFont{false},firstMappedScene{false};
+bool centerShaderRects = false;
+std::atomic<bool> firstMappedFont{false},firstMappedScene{false},firstMappedRect{false};
 std::atomic<unsigned> mappedHudDraws{0};
 // Optional texture-quality enhancement; disabled unless explicitly configured.
 bool forceTrilinearMip = false;
@@ -208,6 +210,8 @@ void LoadConfig() {
         L"Graphics",L"ExperimentalCenterFixedFunctionHUD",0,ini)==1;
     centerShaderFont=GetPrivateProfileIntW(
         L"Graphics",L"ExperimentalCenterShaderFont",0,ini)==1;
+    centerShaderRects=GetPrivateProfileIntW(
+        L"Graphics",L"ExperimentalCenterShaderRects",0,ini)==1;
     anisotropy=GetPrivateProfileIntW(L"Graphics",L"ForceAnisotropy",0,ini);
     forceTrilinearMip=GetPrivateProfileIntW(L"Graphics",L"ForceTrilinearMipFilter",0,ini)==1;
     if(anisotropy!=2&&anisotropy!=4&&anisotropy!=8&&anisotropy!=16)anisotropy=0;
@@ -223,6 +227,7 @@ void LoadConfig() {
       allowOffscreenHorPlus=false;
       centerFixedFunctionHud=false;
       centerShaderFont=false;
+      centerShaderRects=false;
       width=height=0;
     }
     wchar_t value[64]{};
@@ -742,7 +747,7 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
     // record temporary values in a game-owned D3D9 state block.
     const bool scopedAllowed=(flags&(D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE))==0;
     const bool hudAllowed=centerFixedFunctionHud && scopedAllowed && begin && end;
-    const bool fontAllowed=centerShaderFont && scopedAllowed;
+    const bool fontAllowed=(centerShaderFont || centerShaderRects) && scopedAllowed;
     const bool sceneAllowed=fixAspect && scopedAllowed;
     if(hudAllowed || fontAllowed || sceneAllowed) {
       const bool up=ReplaceVtable(*result,83,&OnDrawUP,realDrawUP);
@@ -760,16 +765,16 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
        state.hudHooksReady=hudAllowed && up && indexed;
        state.fontHooksReady=fontAllowed && scoped;
        state.sceneHooksReady=sceneAllowed && scoped;}
-      Log("[HUD] fixed-function UP=%u; exact Font VS viewport=%u; scoped scene projection=%u\r\n",
-          unsigned(hudAllowed && up && indexed),unsigned(fontAllowed && scoped),
-          unsigned(sceneAllowed && scoped));
+      Log("[HUD] fixed-function UP=%u; exact Font VS viewport=%u; exact shader rect UP=%u; scoped scene projection=%u\r\n",
+          unsigned(hudAllowed && up && indexed),unsigned(centerShaderFont && fontAllowed && scoped),
+          unsigned(centerShaderRects && fontAllowed && scoped),unsigned(sceneAllowed && scoped));
     }
     if(!samplerHooked)
       Log("[D3D9] Filtering disabled for device: incomplete state-block/texture/sampler hooks or multithreaded device\r\n");
     Log("[D3D9] trilinear mip: requested=%u caps 2D=%u cube=%u volume=%u\r\n",
         (unsigned)forceTrilinearMip,(unsigned)!!mipLinearCaps2D,
         (unsigned)!!mipLinearCapsCube,(unsigned)!!mipLinearCapsVolume);
-    Log("[HulkPC] DXVK-compatible D3D9 x86 Hor+ experimental; only ViewProj/World VS constants\r\n");
+    Log("[HulkPC] DXVK-compatible D3D9 x86 Hor+ experimental; audited ViewProj/Proj VS constants\r\n");
     Log("[D3D9] Device %ux%u fullscreen=%u, FOV experimental=%u, AF=%u\r\n",
         pp->BackBufferWidth,pp->BackBufferHeight,(unsigned)!pp->Windowed,
         (unsigned)fixAspect,anisotropy);
@@ -1377,14 +1382,75 @@ void LogHudMapping() {
   const auto n=mappedHudDraws.fetch_add(1,std::memory_order_relaxed);
   if(n==0)Log("[HUD] first fixed-function XYZRHW draw centered; shader HUD not covered\r\n");
 }
-// A scoped viewport is safe only for the single identified normalized
-// Font VS and a full, depth-disabled backbuffer pass with no partial scissor. No generic
-// postprocess/HUD classification and no mutation on multithreaded devices.
+// Audit exact shader pairs at use, not just VS metadata: ScreenRect shares
+// its VS with Renderer, and TexturedRect shares its VS with the movie decoder.
+template<class Shader> bool RectShaderDigest(Shader* shader,UINT a,UINT b,wchar_t (&hex)[65]) {
+  UINT n=0;
+  DWORD words[177]{};
+  if(!shader || FAILED(shader->GetFunction(nullptr,&n)) ||
+     (n!=a && n!=b) || n>sizeof(words))return false;
+  const UINT expected=n;
+  if(FAILED(shader->GetFunction(words,&n)) || n!=expected)return false;
+  try {return hulkpc::texturecache::Digest(words,n,hex);}catch(...){return false;}
+}
+bool ShaderRectEligible(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,UINT primitives,
+    const void* vertices,UINT stride,UINT count=0,const void* indices=nullptr,UINT indexBytes=0) {
+  if(!centerShaderRects || primitives!=2 || !vertices || stride>256)return false;
+  hulkpc::HudRectTopology topology;
+  if(type==D3DPT_TRIANGLELIST)topology=hulkpc::HudRectTopology::List;
+  else if(type==D3DPT_TRIANGLESTRIP)topology=hulkpc::HudRectTopology::Strip;
+  else if(type==D3DPT_TRIANGLEFAN)topology=hulkpc::HudRectTopology::Fan;
+  else return false;
+  if(!indices)count=type==D3DPT_TRIANGLELIST?6:4;
+  if(count<4 || count>6)return false;
+  {std::lock_guard lock(mipMutex);
+   const auto it=samplerStates.find(dev);
+   if(it==samplerStates.end() || !it->second.fontHooksReady ||
+      it->second.stateBlock.active)return false;}
+  IDirect3DVertexShader9* vs=nullptr;
+  wchar_t hex[65]{};
+  const HRESULT vh=dev->GetVertexShader(&vs);
+  const auto kind=SUCCEEDED(vh) && RectShaderDigest(vs,240,300,hex)
+      ? hulkpc::OriginalHudRectVS(hex) : hulkpc::HudRectKind::None;
+  if(vs)vs->Release();
+  if(kind==hulkpc::HudRectKind::None)return false;
+  // D3D9 supplies a concrete POSITION0 declaration for the actual UP data.
+  // Do not guess the vertex stride or read GPU-only vertex buffers.
+  IDirect3DVertexDeclaration9* decl=nullptr;
+  const HRESULT dh=dev->GetVertexDeclaration(&decl);
+  D3DVERTEXELEMENT9 elems[65]{};
+  UINT num=65;
+  const bool got=SUCCEEDED(dh) && decl && SUCCEEDED(decl->GetDeclaration(elems,&num));
+  if(decl)decl->Release();
+  if(!got || num<2 || num>65 || elems[num-1].Stream!=0xff ||
+     elems[num-1].Type!=D3DDECLTYPE_UNUSED)return false;
+  UINT offset=0,components=0;
+  for(UINT i=0;i+1<num;++i) {
+    const auto& el=elems[i];
+    if(el.Stream!=0 || el.Method!=D3DDECLMETHOD_DEFAULT)return false;
+    if(el.Usage==D3DDECLUSAGE_POSITION && el.UsageIndex==0) {
+      if(components || (el.Type!=D3DDECLTYPE_FLOAT3 && el.Type!=D3DDECLTYPE_FLOAT4))return false;
+      offset=el.Offset;components=el.Type==D3DDECLTYPE_FLOAT3?3:4;
+    }
+  }
+  if(!hulkpc::IsPartialHudRect(kind,topology,vertices,count,stride,offset,components,indices,indexBytes))
+    return false;
+  IDirect3DPixelShader9* ps=nullptr;
+  const HRESULT ph=dev->GetPixelShader(&ps);
+  const UINT bytes=kind==hulkpc::HudRectKind::Normalized?620:708;
+  const bool match=SUCCEEDED(ph) && RectShaderDigest(ps,bytes,bytes,hex) &&
+      hulkpc::MatchesOriginalHudRectPS(kind,hex);
+  if(ps)ps->Release();
+  return match;
+}
+// Scoped original Font or source-verified partial shader rectangle. Both
+// require a full, depth-disabled backbuffer with no partial scissor, and
+// both restore viewport and pixel correction before returning to the game.
 struct ScopedFontViewport {
   IDirect3DDevice9* dev=nullptr;
   D3DVIEWPORT9 original{};
   float oldOffset[4]{};
-  bool viewportChanged=false,offsetChanged=false;
+  bool viewportChanged=false,offsetChanged=false,rectangle=false;
   void Restore() noexcept {
     if(!dev)return;
     bool ok=true;
@@ -1395,26 +1461,29 @@ struct ScopedFontViewport {
       {std::lock_guard lock(mipMutex);
        const auto it=samplerStates.find(dev);
        if(it!=samplerStates.end())it->second.fontHooksReady=false;}
-      Log("[HUD] Font state restore rejected; disabled for this device\r\n");
+      Log("[HUD] Shader UI state restore rejected; disabled for this device\r\n");
     }
     dev=nullptr;
   }
-  explicit ScopedFontViewport(IDirect3DDevice9* device) {
-    if(!centerShaderFont)return;
+  explicit ScopedFontViewport(IDirect3DDevice9* device,bool rectEligible=false) {
+    if(!centerShaderFont && !rectEligible)return;
     {std::lock_guard lock(mipMutex);
      const auto it=samplerStates.find(device);
      if(it==samplerStates.end() || !it->second.fontHooksReady ||
         it->second.stateBlock.active)return;}
-    IDirect3DVertexShader9* shader=nullptr;
-    const HRESULT get=device->GetVertexShader(&shader);
-    bool font=false;
-    if(SUCCEEDED(get)&&shader) {
-      std::lock_guard lock(shaderMutex);
-      const auto it=shaderMap.find(shader);
-      font=it!=shaderMap.end() && it->second.originalFont;
+    if(!rectEligible) {
+      IDirect3DVertexShader9* shader=nullptr;
+      const HRESULT get=device->GetVertexShader(&shader);
+      bool font=false;
+      if(SUCCEEDED(get)&&shader) {
+        std::lock_guard lock(shaderMutex);
+        const auto it=shaderMap.find(shader);
+        font=it!=shaderMap.end() && it->second.originalFont;
+      }
+      if(shader)shader->Release();
+      if(!font)return;
     }
-    if(shader)shader->Release();
-    if(!font)return;
+    rectangle=rectEligible;
     DWORD z=0,scissor=0;
     if(FAILED(device->GetRenderState(D3DRS_ZENABLE,&z)) || z!=D3DZB_FALSE ||
        FAILED(device->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor)) ||
@@ -1450,8 +1519,13 @@ struct ScopedFontViewport {
   ~ScopedFontViewport(){Restore();}
   bool Active() const noexcept {return viewportChanged && offsetChanged;}
   void Observe(HRESULT hr) const {
-    if(Active()&&SUCCEEDED(hr)&&!firstMappedFont.exchange(true))
+    if(!Active() || FAILED(hr))return;
+    if(rectangle) {
+      if(!firstMappedRect.exchange(true))
+        Log("[HUD] exact original partial shader rectangle centered in 4:3 viewport\r\n");
+    } else if(!firstMappedFont.exchange(true)) {
       Log("[HUD] exact original Font VS draw used centered 4:3 viewport\r\n");
+    }
   }
 };
 HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
@@ -1471,7 +1545,7 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9* dev,D3DPRIMITIVETYPE t
 HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
                                     UINT primitives,const void* vertices,UINT stride) {
   if(!realDrawUP)return D3DERR_INVALIDCALL;
-  ScopedFontViewport font(dev);
+  ScopedFontViewport font(dev,ShaderRectEligible(dev,type,primitives,vertices,stride));
   if(font.Active()) {
     const HRESULT hr=realDrawUP(dev,type,primitives,vertices,stride);
     font.Observe(hr);return hr;
@@ -1496,7 +1570,11 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE
     UINT minVertex,UINT vertexCount,UINT primitives,const void* indices,
     D3DFORMAT format,const void* vertices,UINT stride) {
   if(!realDrawIndexedUP)return D3DERR_INVALIDCALL;
-  ScopedFontViewport font(dev);
+  const bool rect=minVertex==0 && indices &&
+      (format==D3DFMT_INDEX16 || format==D3DFMT_INDEX32) &&
+      ShaderRectEligible(dev,type,primitives,vertices,stride,vertexCount,indices,
+                         format==D3DFMT_INDEX16?2:4);
+  ScopedFontViewport font(dev,rect);
   if(font.Active()) {
     const HRESULT hr=realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,indices,format,vertices,stride);
     font.Observe(hr);return hr;

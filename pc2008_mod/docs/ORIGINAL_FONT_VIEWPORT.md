@@ -20,3 +20,24 @@ pixel-offset math passed (9 assertions); full Win32 build and GPU
 acceptance are still required. The source contains no game bytecode.
 
 Reference: https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-setviewport
+
+## Partial original shader rectangles (2026-12-03)
+
+Reopened the exact private original PC ShaderEffects archive. ScreenRect
+and Renderer share a 300-byte VS, but their PS programs differ (620 and
+176 bytes respectively). TexturedRect and crimoviedecode share a 240-byte
+VS, but their PS programs differ (708 and 200 bytes). Only the exact
+ScreenRect and TexturedRect shader pairs are eligible. Source ScreenRect
+maps normalized XY to clip space; TexturedRect consumes clip XY directly.
+Both use the independent c0 pixel offset. The shader pair hashes contain
+no redistributed game bytecode.
+
+The existing scoped viewport path is reused for the separately opt-in
+ExperimentalCenterShaderRects setting. Requires original POSITION0
+FLOAT3/FLOAT4 declaration, two UP triangles forming a planar axis-aligned
+partial quad, no full-width/height bars, full depth-disabled backbuffer,
+no partial scissor and safe single-threaded state-block ownership. The
+index range and shared diagonal must be valid. Non-UP draws and unknown
+pairs remain untouched. Synthetic geometry/pair test executed with ASan
+and UBSan; actual game draw-path coverage and menu hit testing remain
+unverified. Default is off; the explicit experimental HorPlus preset opts in.
