@@ -193,6 +193,7 @@ aot::OriginalPixelSamplerCache g_pixel_sampling;
 aot::OriginalVertexSamplerCache g_vertex_sampling;
 XdkCallsiteEvidence g_callsite_evidence;
 CompletedFrameMailbox g_frames_for_native;
+void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept;
 #ifdef _WIN32
 // Protected by g_mutex. Posts at most one deferred UI task; GPU operations
 // run after releasing the PPC capture lock.
@@ -3580,6 +3581,13 @@ void FinishOriginalPresent() {
                   r[4], r[5], r[6], r[7]);
     }
   }
+  // A slow Vulkan worker can replace several real original frames in the
+  // mailbox. Discover missing original shader pairs from the producer's
+  // immutable snapshot BEFORE publication; otherwise transient menu,
+  // loading or world material passes can disappear without ever reaching
+  // the incremental compiler. This never admits an incomplete GPU frame.
+  if(REXCVAR_GET(hulk_eor_vulkan_replay))
+    RecordObservedOriginalAotPairDemand(frame);
   // The actual guest Present boundary is the only source of completed
   // original frames. The native Vulkan consumer receives this real,
   // immutable PPC Draw/matrix/object snapshot through TakeCompletedPpcFrame.
@@ -5842,7 +5850,10 @@ native_x_renderer::HulkEorPresentResult ReplayVerifiedMixedOriginalFrame(
 // owner catalogue, so the first real city draw can feed the original
 // XenosRecomp/DXC build without scanning/compiling all 5194 programs.
 void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
-  if(!snapshot.sequence || snapshot.dropped || snapshot.dropped_commands)return;
+  // This is compilation demand, NOT permission to present a frame.
+  // Recorded Draws keep their exact ordinals even if the bounded capture
+  // dropped later commands. Each pair is authenticated independently.
+  if(!snapshot.sequence || snapshot.calls.empty())return;
   try {
   std::shared_ptr<const aot::OriginalVirtualShaderIdentity> identities;
   std::shared_ptr<const aot::EffectCatalog> catalog;
@@ -5850,14 +5861,15 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
   {
     std::lock_guard lock(g_mutex);
     // A complete authenticated bank needs no more disk-backed AOT hints.
-    if(g_offline_shader_pack && g_offline_shader_pack->shaders &&
-       g_offline_shader_pack->shaders->expected() &&
-       g_offline_shader_pack->shaders->size()==g_offline_shader_pack->shaders->expected())
+    if(g_original_shader_aot_demand_path.empty() ||
+       (g_offline_shader_pack && g_offline_shader_pack->shaders &&
+        g_offline_shader_pack->shaders->HasFullArchiveCoverage()))
       return;
     identities=g_original_shader_capture_index;
     catalog=g_original_effect_capture_catalog;
     if(g_offline_shader_pack)shaders=g_offline_shader_pack->shaders;
   }
+  if(!identities || !catalog)return;
   std::set<std::pair<uint32_t,uint32_t>> observed;
   for(size_t ordinal=0;ordinal<snapshot.calls.size();++ordinal) {
     const auto& draw=snapshot.calls[ordinal];
@@ -5882,7 +5894,18 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
     // headers and their effect at this exact Draw ordinal. Its AOT request
     // must survive even without a full matrix/geometry snapshot.
     const auto& effect=*draw.observed_live_eor_effect_pass;
-    if(effect.effect_hash && effect.pass_index!=UINT32_MAX)
+    if(!effect.effect_hash || effect.pass_index==UINT32_MAX || ordinal>UINT32_MAX)continue;
+    const auto& v=*draw.observed_live_vertex_shader_header;
+    const auto& p=*draw.observed_live_pixel_shader_header;
+    const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*identities,v,
+        v.original_xdk_shader_guest_object,aot::Stage::Vertex,
+        snapshot.sequence,static_cast<uint32_t>(ordinal));
+    const auto ps=aot::ResolveOriginalLiveXdkShaderSource(*identities,p,
+        p.original_xdk_shader_guest_object,aot::Stage::Pixel,
+        snapshot.sequence,static_cast<uint32_t>(ordinal));
+    if(!vs || !ps || !catalog->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))continue;
+    if(!shaders || !shaders->Find(*vs,aot::Stage::Vertex) ||
+                   !shaders->Find(*ps,aot::Stage::Pixel))
       observed.emplace(effect.effect_hash,effect.pass_index);
   }
   if(observed.empty())return;

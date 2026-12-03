@@ -513,6 +513,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
                        "original target contract incomplete", "incomplete original GPU source"):
             self.assertIn(reason,drain)
 
+    def test_source_shader_demand_survives_mailbox_overwrite(self):
+        hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        producer=hook.split("void FinishOriginalPresent() {",1)[1].split("bool InstallOriginalShaderCaptureIndex(",1)[0]
+        self.assertLess(producer.index("RecordObservedOriginalAotPairDemand(frame)"),
+                        producer.index("g_frames_for_native.Publish(std::move(frame))"))
+        demand=hook.split("void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {",1)[1].split("bool AdoptNewPrivateOriginalSpirvIfSafe",1)[0]
+        self.assertNotIn("snapshot.dropped || snapshot.dropped_commands",demand)
+        self.assertIn("catalog->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps)",demand)
+        self.assertIn("!shaders->Find(*vs,aot::Stage::Vertex)",demand)
+        self.assertIn("!shaders->Find(*ps,aot::Stage::Pixel)",demand)
+        drain=hook.split("void Drain() noexcept",1)[1].split("bool presented_",1)[0]
+        self.assertIn("if(latest->dropped || latest->dropped_commands)",drain)
+        self.assertIn("!ValidateOriginalCommandTimeline(*frame)",drain)
+
     def test_exclusive_window_feeds_incremental_shaders_before_replay(self):
         hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         drain=hook.split("void Drain() noexcept",1)[1].split("bool presented_",1)[0]
