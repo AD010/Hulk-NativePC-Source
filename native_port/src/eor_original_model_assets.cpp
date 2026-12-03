@@ -31,9 +31,26 @@ std::optional<LoadedModel> OriginalModelAssets::LoadHash(uint32_t hash) const {
     throw std::invalid_argument("Original EoR model resource hash/name mismatch");
   return LoadedModel{hash,std::move(id),std::move(bytes),exact};
 }
+uint32_t OriginalModelAssets::LookupNameHash(std::string_view name) const {
+  const auto hash=ResourceHash(name);
+  // Prefer the ordinary indexed key. The original front-end model has one
+  // verified non-CRC alias in BOTH retail resource families. Do not require
+  // callers to know its console resource ID when they request its actual name.
+  if(index_.FindHash("Models",hash))return hash;
+  constexpr std::string_view frontend="hulk_front-end_model";
+  if(name.size()==frontend.size()) {
+    bool same=true;
+    for(size_t i=0;i<name.size();++i) {
+      char ch=name[i];
+      if(ch>='A' && ch<='Z')ch=static_cast<char>(ch-'A'+'a');
+      if(ch!=frontend[i]){same=false;break;}
+    }
+    if(same && index_.FindHash("Models",0x21e3a96cu))return 0x21e3a96cu;
+  }
+  return hash;
+}
 std::optional<LoadedModel> OriginalModelAssets::LoadName(std::string_view name) const {
-  // Special non-CRC frontend alias remains accessible through LoadHash.
-  return LoadHash(ResourceHash(name));
+  return LoadHash(LookupNameHash(name));
 }
 std::optional<LoadedModelWithMaterials>
 OriginalModelAssets::LoadWithMaterialsHash(uint32_t hash) const {
@@ -46,7 +63,7 @@ OriginalModelAssets::LoadWithMaterialsHash(uint32_t hash) const {
 }
 std::optional<LoadedModelWithMaterials>
 OriginalModelAssets::LoadWithMaterialsName(std::string_view name) const {
-  return LoadWithMaterialsHash(ResourceHash(name));
+  return LoadWithMaterialsHash(LookupNameHash(name));
 }
 std::optional<LoadedNativeGeometry>
 OriginalModelAssets::LoadNativeGeometryHash(uint32_t hash) const {
@@ -60,7 +77,7 @@ OriginalModelAssets::LoadNativeGeometryHash(uint32_t hash) const {
 }
 std::optional<LoadedNativeGeometry>
 OriginalModelAssets::LoadNativeGeometryName(std::string_view name) const {
-  return LoadNativeGeometryHash(ResourceHash(name));
+  return LoadNativeGeometryHash(LookupNameHash(name));
 }
 size_t OriginalModelAssets::IndexedModelCount() const noexcept {
   const auto it=index_.groups().find("Models");
