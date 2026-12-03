@@ -33,6 +33,7 @@ inline bool Table(const std::filesystem::path& path){
     return true;
 }
 
+inline bool TextureWitness(IDirect3DDevice9* dev);
 inline bool NativeBank(IDirect3DDevice9* dev,const std::filesystem::path& programs,const std::filesystem::path& abi){
     NativeShaderBank bank;
     if(!bank.Open(programs,abi))return false;
@@ -79,8 +80,36 @@ inline bool NativeBank(IDirect3DDevice9* dev,const std::filesystem::path& progra
     if(!bad)return false;
     bank.Clear();
     if(bank.CacheSize()!=0)return false;
+    if(!TextureWitness(dev))return false;
     std::cout<<"SM3_AUTH_BANK verified_programs=7791 cache_limit=128 corrupt_abi_rejected=1 corrupt_shader_rejected=1\n";
     return true;
+}
+inline bool TextureWitness(IDirect3DDevice9* dev){
+    if(sizeof(void*)!=4)return false;
+    Ref<IDirect3DStateBlock9> saved;
+    if(FAILED(dev->CreateStateBlock(D3DSBT_ALL,&saved.p))||!saved.p)return false;
+    const auto run=[&](){
+        Ref<IDirect3DTexture9> a,b;
+        if(FAILED(dev->CreateTexture(4,4,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&a.p,nullptr))||
+           FAILED(dev->CreateTexture(4,4,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&b.p,nullptr)))return false;
+        if(FAILED(dev->SetTexture(2,a.p))||
+           FAILED(dev->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP)))return false;
+        OriginalTextureWitness w;
+        w.native=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(static_cast<IDirect3DBaseTexture9*>(a.p)));
+        TextureInput input;ComPtr<IDirect3DBaseTexture9> retained;
+        if(!CaptureMatchingBoundTexture(dev,2,2,w,input,retained)||!input.valid||
+           input.texture!=a.p||retained.get()!=a.p||input.sampler[0]!=D3DTADDRESS_CLAMP)return false;
+        auto wrong=w;wrong.native=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(static_cast<IDirect3DBaseTexture9*>(b.p)));
+        if(CaptureMatchingBoundTexture(dev,2,2,wrong,input,retained)||
+           CaptureMatchingBoundTexture(dev,2,16,w,input,retained)||retained.get()!=a.p||input.texture!=a.p)return false;
+        if(FAILED(dev->SetTexture(2,b.p)))return false;
+        if(CaptureMatchingBoundTexture(dev,2,2,w,input,retained)||retained.get()!=a.p)return false;
+        return true;
+    };
+    const bool ok=run();
+    const HRESULT hr=saved.p->Apply();
+    if(ok&&SUCCEEDED(hr))std::cout<<"SM3_TEXTURE_WITNESS actual_texture=1 sampler_state=1 wrong_pointer_rejected=1 stale_binding_rejected=1\n";
+    return ok&&SUCCEEDED(hr);
 }
 inline HRESULT Compile(const char* text,const char* profile,Ref<ID3DBlob>& result){
     Ref<ID3DBlob> errors;
