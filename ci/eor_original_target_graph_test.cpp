@@ -1361,9 +1361,9 @@ int main() {
   wrong_state.original_rt0_guest_object=6;
   wrong.commands[1].captured_clear_targets=std::make_shared<const OriginalVsMatrices>(wrong_state);
   assert(!gpu::PlanOriginalNativeTargets(wrong,1280,720));
-  auto other_device=frame;auto wrong_fixed=*other_device.commands[1].captured_clear_fixed;
-  wrong_fixed.original_guest_device=99;
-  other_device.commands[1].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong_fixed);
+  auto other_device=frame;auto wrong_clear_device_fixed=*other_device.commands[1].captured_clear_fixed;
+  wrong_clear_device_fixed.original_guest_device=99;
+  other_device.commands[1].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong_clear_device_fixed);
   assert(!gpu::PlanOriginalNativeTargets(other_device,1280,720));
   // A genuine fragment program can run before color initialization
   // with all RT0 components masked. The later full clear still owns
