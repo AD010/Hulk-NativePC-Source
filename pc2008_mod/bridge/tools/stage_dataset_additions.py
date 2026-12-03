@@ -147,7 +147,8 @@ def build(pc_index,pc_datasets,xb_index,xb_datasets,xb_textures,bc_report,target
                 payload=encode_pc(name,converted);need(decode(payload,'<',final,k)==(name,converted),'native dataset roundtrip');accepted[k]=(name,payload);counts['accepted']+=1;counts['accepted_nonempty']+=any(rr for _,_,rr in converted)
             audit.append({'id':k,'name':name.decode('ascii'),'accepted':not issues,'unresolved':dict(issues),'resolved':dict(resolved)})
         need(counts['examined']==191,'new dataset corpus coverage')
-        if latest:need(counts['already_staged']==80,'previous dataset additions coverage')
+        if latest:need(len(base['Datasets'])==995 and counts['already_staged']==8,
+                       'previous dataset additions coverage')
         current=native['Datasets'];rows=dict(final['Datasets']);end,names=world.parse_arc_footer(current,rows)
         with (data/'DATASETS.ARC').open('w+b') as w:
             for at in range(0,end,8<<20):w.write(current[at:min(end,at+(8<<20))])
