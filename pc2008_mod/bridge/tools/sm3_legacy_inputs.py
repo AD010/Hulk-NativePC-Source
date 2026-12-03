@@ -74,7 +74,7 @@ SIZE_HELPER = '''uint2 spvTextureSize(Texture2D<float4> Tex, uint Level, out uin
 }'''
 
 
-def lower_pixel_queries(hlsl, contract):
+def lower_pixel_queries(hlsl, contract, finite_limit=False):
     # Only known mip-zero queries with an unused mip-count out parameter.
     # D3D9 must get these dimensions from the bound texture's level 0.
     query = re.compile(r'float2\(spvTextureSize\(HulkTexture2D_s(\d+), uint\(0\), (_\d+_dummy_parameter)\)\)')
@@ -98,7 +98,7 @@ def lower_pixel_queries(hlsl, contract):
             hlsl=''.join('uniform float2 HulkSM3_TextureSize'+str(s)+';\n' for s in slots)+hlsl
             contract['texture_dimensions']=[{'uniform':'HulkSM3_TextureSize'+str(s),
                 'source_texture_slot':s,'mip':0,'components':['width','height']} for s in slots]
-    if F32_MAX_LITERAL in hlsl and not re.search(r'\bHulkSM3_FloatMax\b',hlsl):
+    if finite_limit and F32_MAX_LITERAL in hlsl and not re.search(r'\bHulkSM3_FloatMax\b',hlsl):
         # Preserve the mathematical bound, including negative occurrences.
         # This also prevents FXC from constant-folding intermediate overflow.
         hlsl=hlsl.replace(F32_MAX_LITERAL,'HulkSM3_FloatMax')
@@ -107,7 +107,7 @@ def lower_pixel_queries(hlsl, contract):
     return hlsl
 
 
-def lower(hlsl, stage):
+def lower(hlsl, stage, finite_limit=False):
     if stage not in (1, 2):
         raise ValueError('invalid stage')
     hlsl = hlsl.replace('\r\n', '\n')
@@ -209,5 +209,5 @@ def lower(hlsl, stage):
     if stage==1:
         hlsl,contract['native_vertex_semantics']=native_vertex_semantics(hlsl)
     if stage==2:
-        hlsl=lower_pixel_queries(hlsl,contract)
+        hlsl=lower_pixel_queries(hlsl,contract,finite_limit)
     return hlsl, contract
