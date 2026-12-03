@@ -184,6 +184,8 @@ class ShaderBindingBackend : public native::Backend {
   // Explicit opt-in for real clear-only epochs. Generic/legacy
   // backends cannot turn an empty batch into a successful frame.
   virtual bool PreflightOriginalClearOnlyScene(const xdk::Frame&) {return false;}
+  // Optional bounded, source-only detail for the last rejected preflight.
+  virtual const char* LastOriginalPreflightFailure() const noexcept {return nullptr;}
   // Full independent presentation must honor the ORIGINAL PPC XDK GPU
   // chronology around Draws (RT/depth binding, ClearF, tiled Resolve,
   // Present). Reject an unhandled command BEFORE BeginScene rather than

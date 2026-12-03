@@ -13,6 +13,7 @@
 #include "eor_pc_prompt_bank.h"
 #include "eor_archive.h"
 #include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include "RenderDevice.h"
 #include "DeviceContext.h"
@@ -373,9 +374,8 @@ struct DiligentEorDirectBackend::State {
       // independently; dropping a cache entry does not destroy a live image.
       if(pc_prompt_images.size()>=128u)pc_prompt_images.clear();
       std::vector<uint8_t> pixels;
-      if(directional)
-        pixels=ui::RasterPcDirectionalKeycaps(directions,original.Width,original.Height,srgb);
-      const auto asset=directional?std::string_view{}:ui::KnownPcPromptAsset(token);
+      const auto asset=directional?ui::KnownPcDirectionalPromptAsset(directions):
+          ui::KnownPcPromptAsset(token);
       if(!asset.empty()) {
         // Prefer the private offline-decoded PC bank beside the EXE.
         const auto& bank=ui::InstalledPcPromptBank();
@@ -392,7 +392,9 @@ struct DiligentEorDirectBackend::State {
                                       original.Width,original.Height,srgb);
         } catch (...) {}
       }
-      if(pixels.empty())pixels=ui::RasterPcKeycap(token,original.Width,original.Height);
+      if(pixels.empty())pixels=directional?
+          ui::RasterPcDirectionalKeycaps(directions,original.Width,original.Height,srgb):
+          ui::RasterPcKeycap(token,original.Width,original.Height);
       if(pixels.empty())return nullptr;
       auto mips=ui::BuildPcPromptMips(std::move(pixels),original.Width,
                                         original.Height,original.MipLevels,srgb);
@@ -458,6 +460,7 @@ struct DiligentEorDirectBackend::State {
   // and searching a tree node for every Draw. The source frame is still
   // checked independently at consumption.
   std::vector<PackedConstants> packed_constants;
+  std::array<char,512> preflight_failure{};
   bool frame_preflight_ready=false;
   bool first_draw_depth_bound=false;
   uint64_t prepared_frame=0,last_composited_frame=0;
@@ -1663,9 +1666,27 @@ bool DiligentEorDirectBackend::PreflightOriginalClearOnlyScene(const xdk::Frame&
   s.frame_preflight_ready=true;
   return true;
 }
+const char* DiligentEorDirectBackend::LastOriginalPreflightFailure() const noexcept {
+  return state_?state_->preflight_failure.data():nullptr;
+}
 bool DiligentEorDirectBackend::PreflightOriginalScene(
     std::span<const aot::BoundIndexedDraw> draws) {
   auto& s=*state_;
+  // Keep exact phase and source ordinal on *every* early return, without
+  // allocating memory or weakening any admission check on failed frames.
+  s.preflight_failure[0]=0;
+  struct FailureWitness {
+    std::array<char,512>& output;
+    const char* phase="scene admission";
+    uint32_t ordinal=UINT32_MAX,owner=0,effect=0,slot=UINT32_MAX;
+    bool complete=false;
+    void Record(const char* detail=nullptr) noexcept {
+      std::snprintf(output.data(),output.size(),
+          "Native Vulkan preflight: %s; draw=%u owner=%08x effect=%08x slot=%u%s%s",
+          phase,ordinal,owner,effect,slot,detail?"; ":"",detail?detail:"");
+    }
+    ~FailureWitness() noexcept {if(!complete && !output[0])Record();}
+  } witness{s.preflight_failure};
   // A rejected nested preflight must not erase the constant snapshots
   // being consumed by the CURRENT Vulkan scene.
   if(s.scene_open)return false;
@@ -1685,6 +1706,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
   // ownership. Do not create a PSO before a later invalid draw is rejected.
   for(const auto& item:draws) {
     const auto& d=item.draw;
+    witness.ordinal=d.source_ordinal;witness.owner=item.original_model_hash;
+    witness.effect=item.effect_hash;witness.slot=UINT32_MAX;
+    witness.phase="draw chronology and geometry identity";
     if(d.source_frame) {
       // Guest Draws must reach native preflight in the complete captured
       // original order; skipping/reordering one may corrupt resolves/HUD.
@@ -1705,6 +1729,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
        !d.index_count || !item.original_model_hash || item.original_surface_ordinal==UINT32_MAX)
       return false;
     if(!d.guest_vs_matrices)return false;
+    witness.phase="material and target identity";
     const auto key=DrawPassKey(item,s.format.original_graph);
     const auto owner=s.material_lookup.find(key);
     const NativeEorPassResources* selected=
@@ -1728,6 +1753,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     // The native shader's reflected block selects direct c0..255 addressing
     // or the source translator's verified packed layout for each stage.
     try {
+      witness.phase="raster window and fixed graphics state";
       State::PackedConstants packed;
       const auto& live=*d.guest_vs_matrices;
       const auto target=xdk::HasOriginalDepthOnlyAttachments(live) ?
@@ -1844,6 +1870,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         if(!s.pipeline_variants.contains(*variant))
           needed_variants.try_emplace(*variant,std::move(verified_variant));
       }
+      witness.phase="shader register ABI and projection";
       auto prepare=[&](aot::Stage stage,const aot::Digest& source,
                        const std::optional<aot::VerifiedOriginalFloatLayout>& layout,
                        std::vector<float>& values) {
@@ -1953,7 +1980,10 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
   // frame will execute. A PSO failure occurs before BeginScene and never
   // leaves earlier 3D objects partially submitted (red/yellow flashes).
   try {
+    witness.phase="base PSO creation";
+    witness.ordinal=UINT32_MAX;witness.slot=UINT32_MAX;
     for(const auto& key:needed_materials) {
+      witness.owner=std::get<0>(key);witness.effect=std::get<2>(key);
       if(s.pipeline_cache.contains(key))continue;
       const auto owner=s.material_lookup.find(key);
       if(owner==s.material_lookup.end())return false;
@@ -1966,7 +1996,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     // original material, before any GPU draw. An SRB is mutable and
     // must not leak albedo/normal samplers across two models that happen
     // to use the same compiled VS/PS technique.
+    witness.phase="base material binding";
     for(const auto& key:needed_materials) {
+      witness.owner=std::get<0>(key);witness.effect=std::get<2>(key);
       if(s.material_bindings.contains(key))continue;
       const auto pipeline=s.pipeline_cache.find(key);
       if(pipeline==s.pipeline_cache.end() || !pipeline->second.pipeline)
@@ -1987,7 +2019,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     // Only now, after all original Draws pass source validation, compile
     // additional state variants. Their own SRB is required even when
     // the shader bytecode and original image ownership are identical.
+    witness.phase="variant PSO and material binding";
     for(const auto& [key,pass]:needed_variants) {
+      witness.owner=std::get<0>(key.first);witness.effect=std::get<2>(key.first);
       if(s.pipeline_variants.contains(key))continue;
       const auto owner=s.material_lookup.find(key.first);
       if(owner==s.material_lookup.end())return false;
@@ -1999,6 +2033,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       s.pipeline_variants.emplace(key,std::move(pipeline));
     }
     for(const auto& item:draws) {
+      witness.phase="live scalar resource binding";
+      witness.ordinal=item.draw.source_ordinal;witness.owner=item.original_model_hash;
+      witness.effect=item.effect_hash;witness.slot=UINT32_MAX;
       if(!item.draw.source_frame)continue;
       const auto key=DrawPassKey(item,s.format.original_graph);
       const auto& textures=s.material_lookup.at(key)->original_textures;
@@ -2049,6 +2086,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       uint8_t bound_vertex=0;
       for(const auto& texture:textures) {
         const auto& id=texture.identity;
+        witness.slot=id.original_fetch_register;
+        witness.phase=id.stage==OriginalSamplerStage::Vertex?"vertex TFETCH binding":"pixel TFETCH binding";
         const auto image=aot::DecodeFixedAotImageSlot(id.exact_shader_variable_name);
         if(id.stage==OriginalSamplerStage::Vertex) {
           if(!IsOriginalScalarVertexTexture(id) || !image || !item.original_vertex_sampling ||
@@ -2107,11 +2146,13 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       if(bound!=(controls?controls->sampled_slots:0u) ||
          bound_vertex!=(item.original_vertex_sampling?item.original_vertex_sampling->sampled_slots:0u))return false;
     }
-  } catch (...) {return false;}
+  } catch (const std::exception& error) {witness.Record(error.what());return false;}
+    catch (...) {witness.Record("unknown exception");return false;}
   s.packed_constants=std::move(prepared_constants);
   s.first_draw_depth_bound=draws.front().draw.guest_vs_matrices->original_depth_guest_object!=0;
   s.prepared_frame=captured_frame;
   s.frame_preflight_ready=true;
+  witness.complete=true;
   return true;
 }
 bool DiligentEorDirectBackend::BeginScene(native::Size world,uint32_t samples) {

@@ -108,8 +108,11 @@ class ForwardingBackend final : public native::Backend {
     const bool prepared=draws_.empty() ?
         (source_ && target_.PreflightOriginalClearOnlyScene(*source_)) :
         target_.PreflightOriginalScene(draws_);
-    if(!prepared)
-      throw std::runtime_error("Source-proven native Vulkan frame PSO/resource preflight failed");
+    if(!prepared) {
+      const auto* detail=draws_.empty()?nullptr:target_.LastOriginalPreflightFailure();
+      throw std::runtime_error(detail && *detail?detail:
+          "Source-proven native Vulkan frame PSO/resource preflight failed");
+    }
     // Only NOW can the original source begin altering host color/depth.
     // A shader/owner/PSO rejection before this point must retain NativeX.
     // Mark before delegating: a failing driver bind may already touch RTs.

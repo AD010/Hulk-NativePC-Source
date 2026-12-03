@@ -59,6 +59,10 @@ int main(){
   Check(DirectionalPromptCacheKey(arrows)=="Up|Left|Down|Right");
   Check(DirectionalPromptCacheKey(wasd)=="W|A|S|D");
   Check(DirectionalPromptCacheKey(invalid_keys).empty());
+  Check(KnownPcDirectionalPromptAsset(wasd)=="ui_key_wasd_da");
+  Check(KnownPcDirectionalPromptAsset(arrows).empty());
+  Check(KnownPcDirectionalPromptAsset(invalid_keys).empty());
+  Check(KnownPcDirectionalPromptAsset({"W","D","S","A"}).empty());
   for(const auto size:std::array<std::array<uint32_t,2>,5>{{{16,16},{32,32},{64,32},{64,64},{128,64}}}) {
     const auto w=size[0],h=size[1];
     const auto image=RasterPcDirectionalKeycaps(arrows,w,h);
