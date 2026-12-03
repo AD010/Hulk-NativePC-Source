@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,7 +38,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ (inputs.target == 'pc2008_sm3' || github.event_name == 'push') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1264,7 +1267,7 @@ jobs:
 
   pc2008_sm3:
     name: Original PC - private SM3 compiler candidates
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3') || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested full private SM3 bank compilation and linkage audit'))
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -1278,6 +1281,8 @@ jobs:
         run: |
           python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_sm3_legacy_inputs.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'Legacy input adapter test failed' }
+          python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_sm3_native_reflection.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'Native reflection test failed' }
       - name: Build pinned SPIRV-Cross and locate legacy FXC
         shell: pwsh
         run: |
@@ -1318,7 +1323,7 @@ jobs:
           $env:HULK_PRIVATE_OFFLINE_PACK = $pack
           python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_compile_sm3_spirv.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'Private bank regression failed' }
-          $pairs = if ($env:HULK_SM3_PAIRS -eq '') { 128 } else { [int]$env:HULK_SM3_PAIRS }
+          $pairs = if ($env:HULK_SM3_PAIRS -eq '') { 0 } else { [int]$env:HULK_SM3_PAIRS }
           python pc2008_mod/bridge/tools/compile_sm3_spirv.py --pack $pack --out $out --cross $env:HULK_SM3_CROSS --fxc $env:HULK_SM3_FXC --pairs $pairs --workers 4 --alpha-variants --legacy-inputs
           $result = $LASTEXITCODE
           if (-not (Test-Path -LiteralPath (Join-Path $out 'report.json'))) { throw 'Compiler probe did not produce a report' }
@@ -1338,7 +1343,16 @@ jobs:
               if ($hlsl.Length -le 150000) { $samples[$key] = @{file=$_.Name;diagnostic=$msg;hlsl=$hlsl} }
             }
           }
-          $json = @{run_id=$env:GITHUB_RUN_ID;report=$report;samples=$samples} | ConvertTo-Json -Depth 12 -Compress
+          # Full report stays in the private ZIP. Bound the text mirror
+          # so a full 7791-program run cannot exceed the contents API limit.
+          $summary = $report | Select-Object * -ExcludeProperty results,linkage_failures
+          $linkageSample = @($report.linkage_failures | Select-Object -First 20)
+          $resultSample = @($report.results | Select-Object -First 32 -Property source,profile,variant,status,reason,reflection_rejected)
+          $json = @{run_id=$env:GITHUB_RUN_ID;report=$summary;linkage_samples=$linkageSample;result_samples=$resultSample;samples=$samples} | ConvertTo-Json -Depth 12 -Compress
+          if ([Text.Encoding]::UTF8.GetByteCount($json) -gt 700000) {
+            $samples.Clear()
+            $json = @{run_id=$env:GITHUB_RUN_ID;report=$summary;linkage_samples=$linkageSample;result_samples=$resultSample;samples=$samples;full_diagnostics_in_private_zip=$true} | ConvertTo-Json -Depth 12 -Compress
+          }
           $body = @{message='Retain actual owner-only SM3 failure samples';content=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))} | ConvertTo-Json -Compress
           $input = Join-Path $work 'diagnostic-body.json'
           [IO.File]::WriteAllText($input,$body,[Text.UTF8Encoding]::new($false))
