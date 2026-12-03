@@ -29,6 +29,12 @@ MERGED_SKELETON={'additions':'2628d6cd92188bc56d879df9151196cdf7a2e0b384c85cbd5e
                  'shared':'9edd19cb0ea409fdc66760b35a0291a786f62258b9aabe69896e5c17025aa2a3'}
 
 
+TONEMAP={'TONEMAPC.ARC':'cc2928cea76ac7df98e7a2f5ffc87b094a3f5f4ef0c8bfec816935ebeb198bc0',
+         'index.ind':'260d58957536f93858e35c28501fe4f7306510209edb3ac695d9ee7335d6ac83'}
+MERGED_SKELETON_TONEMAP={'additions':'204ba81bed2ca0f667341075165bd7b2810743ee09b7cc17f8df297f30429531',
+                         'shared':'b934ac04419982a97e541450e3b61a5bb852a19a375f9c210327cd1ee1968037'}
+
+
 def need(ok,msg):
     if not ok:raise ValueError(msg)
 
@@ -39,11 +45,13 @@ def read(path,pin,limit):
     return data
 
 
-def merge(original,quick,sky,out,variant,skeleton=None):
+def merge(original,quick,sky,out,variant,skeleton=None,tonemap=None):
     original,quick,sky,out=map(lambda p:Path(p).resolve(),(original,quick,sky,out))
     root=Path(__file__).resolve().parents[3]
     skeleton=Path(skeleton).resolve() if skeleton is not None else None
-    sources=(root,original,quick,sky)+((skeleton,) if skeleton is not None else ())
+    tonemap=Path(tonemap).resolve() if tonemap is not None else None
+    need(tonemap is None or skeleton is not None,'tone-map generation requires verified skeleton generation')
+    sources=(root,original,quick,sky)+((skeleton,) if skeleton is not None else ())+((tonemap,) if tonemap is not None else ())
     need(not out.exists() and all(out!=p and p not in out.parents and out not in p.parents
         for p in sources),'private new output required')
     base=world.parse_index(read(original,world.SHA256_PC_INDEX,world.INDEX_LIMIT))
@@ -56,9 +64,12 @@ def merge(original,quick,sky,out,variant,skeleton=None):
     if skeleton is not None:
         sources.append((world.parse_index(read(skeleton/'Data'/'index.ind',SKELETON['index.ind'],world.INDEX_LIMIT)),{'Skeletons'}))
         archives.append(('Skeletons','SKELETON.ARC',skeleton,SKELETON['SKELETON.ARC']))
+    if tonemap is not None:
+        sources.append((world.parse_index(read(tonemap/'Data'/'index.ind',TONEMAP['index.ind'],world.INDEX_LIMIT)),{'ToneMapCurves'}))
+        archives.append(('ToneMapCurves','TONEMAPC.ARC',tonemap,TONEMAP['TONEMAPC.ARC']))
     groups=merge_indexes(base,sources)
     index=world.pack_index(groups)
-    expected=(MERGED_SKELETON if skeleton is not None else MERGED)[variant]
+    expected=(MERGED_SKELETON_TONEMAP if tonemap is not None else MERGED_SKELETON if skeleton is not None else MERGED)[variant]
     need(world.hash256(index)==expected and world.parse_index(index)==groups,'combined index identity')
     files={}
     for group,name,rootdir,pin in archives:
@@ -70,7 +81,7 @@ def merge(original,quick,sky,out,variant,skeleton=None):
             'files':{n:world.hash256(b) for n,b in files.items()},
             'original_index_sha256':world.SHA256_PC_INDEX,'runtime_verified':False,
             'installation_approved':False,'xbox_skeleton_verified':skeleton is not None,
-            'transitive_dependencies_verified':False}
+            'xbox_tonemap_verified':tonemap is not None,'transitive_dependencies_verified':False}
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';data=stage/'Data';data.mkdir(parents=True)
         for n,b in files.items():(data/n).write_bytes(b)
@@ -84,4 +95,5 @@ if __name__=='__main__':
     for n in ('original','quick','sky','out'):p.add_argument('--'+n,type=Path,required=True)
     p.add_argument('--variant',choices=tuple(QUICK),default='additions')
     p.add_argument('--skeleton',type=Path,help='private verified skeleton additions generation')
-    a=p.parse_args();print(json.dumps(merge(a.original,a.quick,a.sky,a.out,a.variant,a.skeleton),indent=2))
+    p.add_argument('--tonemap',type=Path,help='private verified tone-map additions generation')
+    a=p.parse_args();print(json.dumps(merge(a.original,a.quick,a.sky,a.out,a.variant,a.skeleton,a.tonemap),indent=2))
