@@ -17,8 +17,8 @@ from stage_pc_mpeg_wavebanks import world, evidence, PINS, need
 
 BASE_INDEX='a9b9dfd850f9b5ea3b74a4e834bdd38042bab6d9649fee3ccea2df39bd928e5f'
 BASE_ARC='67992fbc281198116467b52e0a34f8b519b827f7d62f22a19aac8fc447386067'
-TARGETS={0x07638516:20,0x69ef9e57:3,0x977ef1d3:1}
-FORMATS={(0x100220,22050,1),(0x102220,22050,1),(0x2240,44100,2)}
+TARGETS={0x07638516:20,0x69ef9e57:3,0x977ef1d3:1,0xd954b52a:7}
+FORMATS={(0x100220,22050,1),(0x102220,22050,1),(0x2240,44100,2),(0x2240,22050,2)}
 
 
 def inspect(raw,key,order):
@@ -43,17 +43,24 @@ def inspect(raw,key,order):
 
 def frames(data,samples,rate,channels):
     need(0<samples<=rate*600 and samples%1152==0,'MPEG sample count')
-    need((rate,channels) in ((22050,1),(44100,2)),'MPEG family')
+    need((rate,channels) in ((22050,1),(44100,2),(22050,2)),'MPEG family')
     sync,header,length=(0xf5,0x80,417) if rate==22050 else (0xfd,0x70,365)
-    pos=0
+    pos=0;packets=[]
     for _ in range(samples//1152):
         need(pos+4<=len(data),'MPEG truncated header')
         a,b,c,d=data[pos:pos+4]
         need(a==255 and b==sync and c in (header,header|2) and (d>>6==3)==(channels==1),'MPEG frame format')
-        pos+=length+bool(c&2)
-        need(pos<=len(data),'MPEG truncated frame')
+        stop=pos+length+bool(c&2)
+        need(stop<=len(data),'MPEG truncated frame')
+        packets.append(data[pos:stop]);pos=stop
     need(len(data)-pos<16 and not any(data[pos:]),'MPEG nonzero or excessive alignment')
-    return data[:pos]
+    return packets
+
+
+def packet_stream(packets):
+    # Explicit MPEG-2 PES boundaries prevent raw MPEG demux probing from
+    # skipping valid initial frames. This wrapper is for verification only.
+    return b''.join(b'\0\0\x01\xc0'+struct.pack('>H',len(frame)+3)+b'\x80\0\0'+frame for frame in packets)
 
 
 def convert(raw,key,ffmpeg):
@@ -62,8 +69,8 @@ def convert(raw,key,ffmpeg):
     for mode,samples,ls,le,data in entries:
         need(mode in FORMATS and (ls,le)==(0,samples-1),'sample mode/loop bounds')
         _,rate,channels=mode
-        payload=frames(data,samples,rate,channels)
-        proc=subprocess.run([ffmpeg,'-v','error','-xerror','-f','mp3','-i','pipe:0','-f','s16le','-acodec','pcm_s16le','pipe:1'],input=payload,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60)
+        payload=packet_stream(frames(data,samples,rate,channels))
+        proc=subprocess.run([ffmpeg,'-v','error','-xerror','-f','mpeg','-i','pipe:0','-f','s16le','-acodec','pcm_s16le','pipe:1'],input=payload,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60)
         need(proc.returncode==0 and not proc.stderr and len(proc.stdout)==samples*channels*2,'MPEG PCM validation: %08x'%key)
     native=raw[:z+1]+struct.pack('<II',key,kind)+raw[z+9:]
     need(inspect(native,key,'<')==(name,z,kind,entries),'native bank roundtrip')
@@ -89,7 +96,7 @@ def prepare(pc_index,pc_arc,xb_index,xb_arc,base,out):
             if mode in FORMATS:witnesses[mode]+=1
     # The original PC uses the same 22.05 kHz modes and 44.1 kHz stereo
     # family is separately verified by decoding, not a live FMOD test.
-    need(witnesses[(0x100220,22050,1)]==306 and witnesses[(0x102220,22050,1)]==34,'original PC MPEG witness count')
+    need(witnesses[(0x100220,22050,1)]==306 and witnesses[(0x102220,22050,1)]==34 and witnesses[(0x2240,22050,2)]==180,'original PC MPEG witness count')
     result=bytearray(arc[:end]);old_rows=dict(rows);records=[]
     for key in sorted(TARGETS):
         raw=evidence.record(xb,source,key);name,payload,count=convert(raw,key,ffmpeg)
