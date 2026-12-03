@@ -20,12 +20,27 @@ from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_pro
                                     patch_sync_only_shader_storage, patch_provider_free_eor_sync, remove_retired_developer_probes,
                                     patch_native_input_factory)
 
+from patch_sdk_hulk_xaudio2_output import (patch_xma_loop, XMA_LOOP_LAYOUT,
+                                           XMA_LOOP_OLD, XMA_LOOP_NEW)
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "native_port" / "CMakeLists.txt"
 WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_xma_loop_request_uses_original_twelve_byte_layout(self):
+        source = XMA_LOOP_LAYOUT + "\n" + XMA_LOOP_OLD
+        result = patch_xma_loop(source)
+        self.assertEqual(result, XMA_LOOP_LAYOUT + "\n" + XMA_LOOP_NEW)
+        self.assertEqual(patch_xma_loop(result), result)
+        for bad in (source.replace("12);", "64);"),
+                    source + "\n" + XMA_LOOP_OLD,
+                    source.replace("context.loop_count = ", "unexpected = "),
+                    result + "\n" + XMA_LOOP_OLD):
+            with self.assertRaises(ValueError):
+                patch_xma_loop(bad)
+
     def test_native_input_factory_skips_unavailable_sdl_gamepad(self):
         # Exact upstream anchors; keep XInput and MnK constructors intact.
         old = "REXCVAR_DEFINE_STRING(input_backend, \"sdl\", \"Input\", \"Input backend: sdl, xinput\")\n    .allowed({\"sdl\", \"xinput\"});\n    if (REXCVAR_GET(input_backend) == \"sdl\") {\n      auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);\n      if (sdl_driver->Setup() == X_STATUS_SUCCESS) {\n        input->AddDriver(std::move(sdl_driver));\n      }\n    }\n    auto xinput_driver = std::make_unique<xinput::XinputInputDriver>(nullptr, 0);\n    auto mnk_driver = std::make_unique<mnk::MnkInputDriver>(nullptr, 0);\n"
