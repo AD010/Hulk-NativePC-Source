@@ -206,6 +206,18 @@ int main(){
   Check(event(PcEvent::Down)&&event(PcEvent::Select)&&exits==1);
   Check(!menu.Owns(owner,row));
 
+  // A deferred setting can be applied by the retail engine while the
+  // page is closed. Reconcile actual values on reopening, without
+  // writing again or losing pending values on other pages.
+  Check(menu.Enter(owner,row,capture));
+  auto observed_fullscreen=[&](PcEvent e) {
+    return menu.Handle(owner,row,e,true,capture,[](std::string_view key){
+      return std::string(key=="fullscreen"?"true":"false");
+    },save);
+  };
+  Check(observed_fullscreen(PcEvent::Select)&&observed_fullscreen(PcEvent::Select));
+  Check(frame.rows[0].find("Fullscreen = On")!=std::string::npos &&
+        frame.rows[0].find("(restart)")==std::string::npos && writes==1);
   // Edit a mixed mouse/keyboard action through the original Controls
   // page. Both alternates must survive forward/backward navigation.
   Check(menu.Enter(owner,row,capture));

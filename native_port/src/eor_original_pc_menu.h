@@ -412,11 +412,17 @@ class OriginalPcStorageMenu {
     std::vector<const options::PcMenuRow*> rows;
     for(const auto& r:options::kPcMenuRows)if(PcStorageRowOption(r,section_))rows.push_back(&r);
     if(rows.empty())return failed_pc_paint();
-    // An asynchronous native resize is confirmed only by the runtime
-    // value, which the Win32 owner publishes after an exact client query.
-    if(const auto applied=pending_.find("window_size");applied!=pending_.end() &&
-       PcStorageSameValue(applied->second,read_value("window_size")))
-      pending_.erase(applied);
+    // A deferred option is pending only while the actual runtime value
+    // differs. The retail audio/settings callbacks may apply a persisted
+    // preference independently; reopening the page must not keep showing
+    // a stale restart label. Window size still uses the verified Win32
+    // publication, never the mere existence of a queued resize.
+    for(const auto* option:rows) {
+      const auto applied=pending_.find(option->key);
+      if(applied!=pending_.end() &&
+         PcStorageSameValue(applied->second,read_value(option->key)))
+        pending_.erase(applied);
+    }
     cursor_%=rows.size();
     if(event==PcEvent::Up)cursor_=(cursor_+rows.size()-1)%rows.size();
     if(event==PcEvent::Down)cursor_=(cursor_+1)%rows.size();
