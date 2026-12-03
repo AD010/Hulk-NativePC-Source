@@ -10,6 +10,7 @@
 #include "PipelineState.h"
 #include "Shader.h"
 #include "ShaderResourceBinding.h"
+#include "Buffer.h"
 #include "eor_native_sample_relayout_spirv.h"
 #include "Texture.h"
 #include "TextureView.h"
@@ -56,6 +57,10 @@ struct DiligentSceneTargets::State {
   Diligent::RefCntAutoPtr<Diligent::IShader> relayout_vs;
   std::map<RelayoutKey,RelayoutPipeline> relayout_pipelines;
   bool Relayout(Diligent::ITexture* source,Diligent::ITexture* destination,bool depth);
+  using StencilRelayoutKey=std::tuple<Diligent::TEXTURE_FORMAT,uint32_t,uint32_t,uint32_t>;
+  std::map<StencilRelayoutKey,RelayoutPipeline> stencil_relayout_pipelines;
+  std::array<Diligent::RefCntAutoPtr<Diligent::IBuffer>,8> stencil_masks;
+  bool RelayoutStencil(Diligent::ITexture* source,Diligent::ITexture* destination);
   Diligent::RefCntAutoPtr<Diligent::IDeviceContextVk> vk_context;
   PFN_vkCmdClearAttachments clear_attachments=nullptr;
   using PassKey=std::tuple<Diligent::TEXTURE_FORMAT,Diligent::TEXTURE_FORMAT,Diligent::Uint8>;
@@ -285,6 +290,132 @@ bool DiligentSceneTargets::State::Relayout(Diligent::ITexture* source,
   for(uint32_t i=0;i<count;++i) {
     context->SetPipelineState(pipelines[i]);
     context->CommitShaderResources(bindings[i],RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
+  }
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  return true;
+}
+// Stencil is an integer aspect, not a float depth channel. Vulkan core
+// permits separate stencil-aspect SRVs; each bit is reconstructed with
+// fixed stencil replace/write masks after a fragment discard test.
+// No shader-stencil-export extension or sample-rate shading is required.
+bool DiligentSceneTargets::State::RelayoutStencil(Diligent::ITexture* source,
+    Diligent::ITexture* destination) {
+  using namespace Diligent;
+  if(!source || !destination || source==destination || !relayout_vs)return false;
+  const auto& a=source->GetDesc();const auto& b=destination->GetDesc();
+  const bool to_four=a.SampleCount==1u && b.SampleCount==4u &&
+      uint64_t(b.Width)*2u==a.Width && uint64_t(b.Height)*2u==a.Height;
+  const bool to_single=a.SampleCount==4u && b.SampleCount==1u &&
+      uint64_t(a.Width)*2u==b.Width && uint64_t(a.Height)*2u==b.Height;
+  if((!to_four && !to_single) || a.Format!=b.Format ||
+     a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u)return false;
+  TextureViewDesc view{};
+  view.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
+  if(a.Format==TEX_FORMAT_D24_UNORM_S8_UINT)view.Format=TEX_FORMAT_X24_TYPELESS_G8_UINT;
+  else if(a.Format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)view.Format=TEX_FORMAT_X32_TYPELESS_G8X24_UINT;
+  else return false;
+  RefCntAutoPtr<ITextureView> srv;
+  source->CreateView(view,&srv);
+  auto* target=destination->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+  if(!srv || !target)return false;
+  const std::pair<const uint32_t*,size_t> modules[]={
+    {relayout::kStencilToFour0,sizeof(relayout::kStencilToFour0)},
+    {relayout::kStencilToFour1,sizeof(relayout::kStencilToFour1)},
+    {relayout::kStencilToFour2,sizeof(relayout::kStencilToFour2)},
+    {relayout::kStencilToFour3,sizeof(relayout::kStencilToFour3)},
+    {relayout::kStencilToSingle,sizeof(relayout::kStencilToSingle)}};
+  const uint32_t count=to_four?4u:1u;
+  std::array<IPipelineState*,32> pipelines{};
+  std::array<RefCntAutoPtr<IShaderResourceBinding>,32> bindings{};
+  // Prepare all immutable bit masks and PSOs before clearing destination.
+  // Separate buffers prevent updates from racing in-flight GPU draws.
+  for(uint32_t bit=0;bit<8u;++bit) {
+    if(!stencil_masks[bit]) {
+      const std::array<uint32_t,4> mask{1u<<bit,0,0,0};
+      BufferDesc desc{};
+      desc.Name="EoR immutable stencil bit";
+      desc.Size=sizeof(mask);
+      desc.Usage=USAGE_IMMUTABLE;
+      desc.BindFlags=BIND_UNIFORM_BUFFER;
+      BufferData data{};
+      data.pData=mask.data();data.DataSize=sizeof(mask);
+      device->CreateBuffer(desc,&data,&stencil_masks[bit]);
+      if(!stencil_masks[bit])return false;
+    }
+  }
+  for(uint32_t i=0;i<count;++i) {
+    const uint32_t module=to_four?i:4u;
+    RefCntAutoPtr<IShader> ps;
+    for(uint32_t bit=0;bit<8u;++bit) {
+      const auto index=i*8u+bit;
+      const StencilRelayoutKey key{b.Format,b.SampleCount,module,bit};
+      auto it=stencil_relayout_pipelines.find(key);
+      if(it==stencil_relayout_pipelines.end()) {
+        if(!ps) {
+          const auto& code=modules[module];
+          ShaderCreateInfo ci{};
+          ci.Desc.Name="EoR stencil aspect relayout";
+          ci.Desc.ShaderType=SHADER_TYPE_PIXEL;
+          ci.Desc.UseCombinedTextureSamplers=false;
+          ci.EntryPoint="main";ci.ByteCode=code.first;ci.ByteCodeSize=code.second;
+          device->CreateShader(ci,&ps);
+          if(!ps || ps->GetStatus(true)!=SHADER_STATUS_READY)return false;
+        }
+        GraphicsPipelineStateCreateInfo ci{};
+        ci.PSODesc.Name="EoR stencil bit relayout";
+        ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
+        ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+        ci.pVS=relayout_vs;ci.pPS=ps;
+        auto& g=ci.GraphicsPipeline;
+        g.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        g.RasterizerDesc.CullMode=CULL_MODE_NONE;
+        g.NumRenderTargets=0;
+        g.DSVFormat=b.Format;
+        g.SmplDesc.Count=static_cast<Uint8>(b.SampleCount);
+        g.SampleMask=to_four?(1u<<i):0xffffffffu;
+        auto& ds=g.DepthStencilDesc;
+        ds.DepthEnable=false;ds.DepthWriteEnable=false;
+        ds.StencilEnable=true;ds.StencilReadMask=0xffu;
+        ds.StencilWriteMask=static_cast<Uint8>(1u<<bit);
+        ds.FrontFace.StencilFunc=COMPARISON_FUNC_ALWAYS;
+        ds.FrontFace.StencilFailOp=STENCIL_OP_KEEP;
+        ds.FrontFace.StencilDepthFailOp=STENCIL_OP_KEEP;
+        ds.FrontFace.StencilPassOp=STENCIL_OP_REPLACE;
+        ds.BackFace=ds.FrontFace;
+        RefCntAutoPtr<IPipelineState> pso;
+        device->CreateGraphicsPipelineState(ci,&pso);
+        if(!pso || pso->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return false;
+        it=stencil_relayout_pipelines.emplace(key,RelayoutPipeline{std::move(pso)}).first;
+      }
+      pipelines[index]=it->second.pipeline.RawPtr();
+      pipelines[index]->CreateShaderResourceBinding(&bindings[index],true);
+      if(!bindings[index])return false;
+      auto* src=bindings[index]->GetVariableByName(SHADER_TYPE_PIXEL,"Source");
+      auto* mask=bindings[index]->GetVariableByName(SHADER_TYPE_PIXEL,"StencilBit");
+      if(!src || !mask)return false;
+      src->Set(srv);mask->Set(stencil_masks[bit]);
+    }
+  }
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  // Clear only stencil; preserve all depth values transferred earlier.
+  context->ClearDepthStencil(target,CLEAR_STENCIL_FLAG,1.f,0,
+      RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  // ClearDepthStencil may use a transfer operation. Force the tracked
+  // attachment state before drawing so the clear precedes stencil RMW.
+  const StateTransitionDesc barrier{destination,RESOURCE_STATE_UNKNOWN,
+      RESOURCE_STATE_DEPTH_WRITE,STATE_TRANSITION_FLAG_UPDATE_STATE};
+  context->TransitionResourceStates(1,&barrier);
+  context->SetRenderTargets(0,nullptr,target,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const Viewport viewport{0.f,0.f,float(b.Width),float(b.Height),0.f,1.f};
+  const Rect clip{0,0,int(b.Width),int(b.Height)};
+  context->SetViewports(1,&viewport,b.Width,b.Height);
+  context->SetScissorRects(1,&clip,b.Width,b.Height);
+  for(uint32_t i=0;i<count;++i)for(uint32_t bit=0;bit<8u;++bit) {
+    const auto index=i*8u+bit;
+    context->SetPipelineState(pipelines[index]);
+    context->SetStencilRef(1u<<bit);
+    context->CommitShaderResources(bindings[index],RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
   }
   context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
@@ -830,7 +961,9 @@ bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
       transfer!=graph.depth_sample_relayouts.end() && !state_->completed_depth_relayouts.contains(guest)) {
     const auto source=state_->depths.find(transfer->second);
     try {
-      if(!physical || source==state_->depths.end() || !state_->Relayout(source->second,it->second,true)) {
+      if(!physical || source==state_->depths.end() || !state_->Relayout(source->second,it->second,true) ||
+         (graph.stencil_sample_relayouts.contains(guest) &&
+          !state_->RelayoutStencil(source->second,it->second))) {
         AbortScene();return false;
       }
       state_->completed_depth_relayouts.insert(guest);
