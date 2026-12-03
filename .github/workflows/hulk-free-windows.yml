@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -38,62 +35,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-private-shader-witness-306' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
-  inspect_306_atlas:
-    name: Inspect authenticated shadow consumer shader from run 306
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-command inspect exact draw 382 shader atlas access from verified private bank'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Extract exact VS and PS for original effect 0xd6f16287 pass 0
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir "$work"
-          export HULK_INSPECT_DIR="$work"
-          python3 - <<'PY'
-          import sys,os,pathlib,json
-          sys.path.insert(0,'pc2008_mod/bridge/tools')
-          from compile_sm3_spirv import load
-          root=pathlib.Path(os.environ['HULK_INSPECT_DIR'])
-          modules,pairs=load(root/'Hulk-EoR-Offline-USA.zip')
-          matched=[p for p in pairs if p[0]==0xd6f16287 and p[1]==0]
-          if len(matched)!=1: raise RuntimeError('Exact shader pair not found')
-          effect,ordinal,vs,ps=matched[0]
-          for stage,key in [('vs',vs),('ps',ps)]:
-              (root/(stage+'.spv')).write_bytes(modules[key][1])
-          (root/'identity.json').write_text(json.dumps({'effect':effect,'pass':ordinal,'vs':vs,'ps':ps}))
-          PY
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq spirv-tools spirv-cross
-          for stage in vs ps; do
-            spirv-dis "$work/$stage.spv" -o "$work/$stage.spvasm"
-            spirv-cross "$work/$stage.spv" --version 450 --output "$work/$stage.glsl"
-          done
-          cd "$work"
-          python3 - <<'PY'
-          import json, pathlib, base64
-          obj=json.loads(pathlib.Path('identity.json').read_text())
-          for stage in ('vs','ps'):
-              obj[stage+'_glsl']=pathlib.Path(stage+'.glsl').read_text()
-              obj[stage+'_spvasm']=pathlib.Path(stage+'.spvasm').read_text()
-          raw=json.dumps(obj,indent=2).encode()
-          if len(raw)>800000: raise RuntimeError('Shader witness exceeds limit')
-          pathlib.Path('request.json').write_text(json.dumps({'message':'Private exact 306 Draw 382 shader analysis','content':base64.b64encode(raw).decode()}))
-          PY
-          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-306-draw382-shader.json --input request.json --silent
-          echo 'Exact shader pair decoded into private witness.'
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
