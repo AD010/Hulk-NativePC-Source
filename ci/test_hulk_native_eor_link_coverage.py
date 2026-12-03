@@ -18,7 +18,7 @@ import tempfile
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
                                    patch_native_gpu_lifetime, patch_guest_vblank_clock, patch_sync_only_optional_features,
                                     patch_sync_only_shader_storage, patch_provider_free_eor_sync, remove_retired_developer_probes,
-                                    patch_native_input_factory)
+                                    patch_native_input_factory, patch_guest_memory_protection)
 
 from patch_sdk_hulk_xaudio2_output import (patch_xma_loop, XMA_LOOP_LAYOUT,
                                            XMA_LOOP_OLD, XMA_LOOP_NEW)
@@ -40,6 +40,38 @@ class NativeEorLinkCoverage(unittest.TestCase):
                     result + "\n" + XMA_LOOP_OLD):
             with self.assertRaises(ValueError):
                 patch_xma_loop(bad)
+
+    def test_guest_memory_protection_returns_xdk_flags_and_checks_heap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            path = sdk / "src/kernel/xboxkrnl/xboxkrnl_memory.cpp"
+            path.parent.mkdir(parents=True)
+            source = (
+                "uint32_t ToXdkProtectFlags(uint32_t protect) { return protect; }\n"
+                "u32 NtProtectVirtualMemory_entry(mapped_u32 base_addr_ptr) {\n"
+                "  if (heap->heap_type() != memory::HeapType::kGuestVirtual) {\n"
+                "    return X_STATUS_INVALID_PARAMETER;\n  }\n"
+                "    *old_protect = tmp_old_protect;\n}\n"
+                "u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr) {\n"
+                "  if (heap->heap_type() != memory::HeapType::kGuestVirtual) {\n"
+                "    return X_STATUS_INVALID_PARAMETER;\n  }\n}\n"
+            )
+            path.write_text(source, encoding="utf-8")
+            patch_guest_memory_protection(sdk)
+            fixed = path.read_text(encoding="utf-8")
+            self.assertEqual(fixed, source.replace(
+                "  if (heap->heap_type()", "  if (!heap || heap->heap_type()", 1
+            ).replace("*old_protect = tmp_old_protect;",
+                      "*old_protect = ToXdkProtectFlags(tmp_old_protect);", 1))
+            patch_guest_memory_protection(sdk)
+            self.assertEqual(path.read_text(encoding="utf-8"), fixed)
+            for bad in (source.replace("ToXdkProtectFlags", "OtherFlags"),
+                        source.replace("*old_protect = tmp_old_protect;", "*old_protect = 0;"),
+                        source.replace("  if (heap->heap_type()", "  if (!heap || heap->heap_type()", 1)):
+                path.write_text(bad, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    patch_guest_memory_protection(sdk)
+                self.assertEqual(path.read_text(encoding="utf-8"), bad)
 
     def test_native_input_factory_skips_unavailable_sdl_gamepad(self):
         # Exact upstream anchors; keep XInput and MnK constructors intact.

@@ -273,6 +273,33 @@ def remove_retired_developer_probes(sdk: Path) -> None:
     for path, updated in pending:
         path.write_text(updated, encoding="utf-8", newline="\n")
 
+def patch_guest_memory_protection(sdk: Path) -> None:
+    """Return original XDK protection bits rather than internal heap flags."""
+    path = sdk / "src/kernel/xboxkrnl/xboxkrnl_memory.cpp"
+    source = path.read_text(encoding="utf-8")
+    begin = "u32 NtProtectVirtualMemory_entry("
+    end = "\nu32 NtFreeVirtualMemory_entry("
+    if (source.count(begin) != 1 or source.count(end) != 1 or
+            source.count("uint32_t ToXdkProtectFlags(uint32_t protect) {") != 1):
+        raise ValueError("unexpected guest memory protection ABI")
+    prefix, rest = source.split(begin, 1)
+    if end not in rest:
+        raise ValueError("unexpected guest memory protection order")
+    body, suffix = rest.split(end, 1)
+    changes = (
+        ("    *old_protect = tmp_old_protect;", "    *old_protect = ToXdkProtectFlags(tmp_old_protect);"),
+        ("  if (heap->heap_type() != memory::HeapType::kGuestVirtual) {", "  if (!heap || heap->heap_type() != memory::HeapType::kGuestVirtual) {"),
+    )
+    fresh = all(body.count(old) == 1 and new not in body for old, new in changes)
+    patched = all(body.count(new) == 1 and old not in body for old, new in changes)
+    if not (fresh or patched):
+        raise ValueError("unexpected or partially patched guest memory protection")
+    if fresh:
+        for old, new in changes:
+            body = body.replace(old, new, 1)
+        path.write_text(prefix + begin + body + end + suffix, encoding="utf-8", newline="\n")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: patch_sdk_native_only.py PATH_TO_REXGLUE_SDK", file=sys.stderr)
@@ -293,6 +320,7 @@ def main() -> int:
         patch_presenter_ownership(sdk)
         patch_sdk(path)
         patch_native_input_factory(sdk)
+        patch_guest_memory_protection(sdk)
     except (OSError, ValueError) as exc:
         print(f"Refusing to silently ignore SDK configuration: {exc}", file=sys.stderr)
         return 1
