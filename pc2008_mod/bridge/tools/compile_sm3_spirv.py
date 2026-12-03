@@ -129,6 +129,18 @@ def compile_one(key, row, cross, fxc, out, variant=None, legacy_inputs=False):
                         dst.unlink(missing_ok=True)
                         p=subprocess.run(command,capture_output=True,timeout=60)
                         info['finite_bound_retry']=True
+                if phase=='fxc' and legacy_inputs and stage==2 and p.returncode:
+                    from sm3_pixel_control_flow import lower_cube_index, lower_dispatch_switch
+                    for diagnostic, transform, key in (
+                        (b'X3548',lower_cube_index,'cube_index_rewrites'),
+                        (b'X3708',lower_dispatch_switch,'dispatch_rewrites')):
+                        if p.returncode and diagnostic in p.stdout+p.stderr:
+                            adapted,count=transform(hlsl.read_text(encoding='utf-8'))
+                            if count:
+                                hlsl.write_text(adapted,encoding='utf-8')
+                                dst.unlink(missing_ok=True)
+                                p=subprocess.run(command,capture_output=True,timeout=60)
+                                info[key]=count
                 if p.returncode or not target.is_file():
                     # Diagnostics may contain shader source; keep them private.
                     (out/(stem+'.'+phase+'.log')).write_bytes((p.stdout+p.stderr)[:65536])
@@ -147,6 +159,10 @@ def compile_one(key, row, cross, fxc, out, variant=None, legacy_inputs=False):
                 info['native_reflection'] = reflect(native, stage)
             except (ValueError, struct.error, UnicodeError) as exc:
                 info['reflection_rejected'] = str(exc)
+                try:
+                    info['declaration_only'] = reflect(native,stage,strict_ctab=False)
+                except (ValueError,struct.error,UnicodeError):
+                    pass
             dst.replace(out/(stem+'.'+profile+'.bin'))
             return dict(info,status='compiled_candidate',bytecode_sha256=sha(native),bytes=len(native))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -186,10 +202,19 @@ def main():
     reflections={(r['source'],r['variant']):r['native_reflection'] for r in rows
                  if r['status']=='compiled_candidate' and 'native_reflection' in r}
     linked=0
+    dcl_only_linked=0
+    declaration_reports=dict(reflections)
+    declaration_reports.update({(r['source'],r['variant']):r['declaration_only'] for r in rows if 'declaration_only' in r})
     linkage_failures=[]
     for effect,ordinal,v,s in selected:
         if (v,None) not in good or not all((s,k) in good for k in variants):
             continue
+        try:
+            declaration_checks=[pair_linkage(declaration_reports[v,None],declaration_reports[s,k]) for k in variants]
+            if all(c['declaration_linkage'] for c in declaration_checks):
+                dcl_only_linked+=1
+        except (ValueError,KeyError):
+            pass
         try:
             checks=[pair_linkage(reflections[v,None],reflections[s,k]) for k in variants]
             if all(c['declaration_linkage'] for c in checks):
@@ -210,7 +235,7 @@ def main():
     summary={'source_modules':len(modules),'source_pairs':len(pairs),'selected_pairs':len(selected),
              'attempted':len(rows),'compiled_candidates':len(good),
              'complete_compiled_pairs':complete,'reflected_candidates':len(reflections),
-             'declaration_linked_pairs':linked,'reflection_rejections':reflection_rejections,'linkage_failures':linkage_failures,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
+             'declaration_linked_pairs':linked,'dcl_only_linked_pairs':dcl_only_linked,'reflection_rejections':reflection_rejections,'linkage_failures':linkage_failures,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
              'tools':tools,'legacy_inputs':a.legacy_inputs,'runtime_verified':False,'installation_approved':False,'results':rows}
     (out/'report.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in summary.items() if k not in ('results','linkage_failures')}))
