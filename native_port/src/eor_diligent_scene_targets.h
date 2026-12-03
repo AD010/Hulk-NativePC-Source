@@ -6,6 +6,7 @@
 #include "native_resolution.h"
 #include "eor_original_target_storage.h"
 #include "eor_original_clear_coverage.h"
+#include "eor_native_sample_relayout.h"
 #include "eor_xdk_draw_capture.h"
 #include <array>
 #include <cstdint>
@@ -98,6 +99,14 @@ struct OriginalNativeTargetGraph {
   // Proven identical source color layout: distinct logical XDK owners,
   // a single ordinary native Vulkan texture. No guest memory is allocated.
   std::map<uint32_t,uint32_t> identical_color_backing;
+  // A verified first bind may consume the complete preceding attachment
+  // through a different sample layout. These are copies, not aliases.
+  std::map<uint32_t,uint32_t> color_sample_relayouts,depth_sample_relayouts;
+  bool RelayoutParticipant(uint32_t id) const noexcept {
+    const auto contains=[id](const auto& m){return m.contains(id) ||
+        std::any_of(m.begin(),m.end(),[id](const auto& e){return e.second==id;});};
+    return contains(color_sample_relayouts) || contains(depth_sample_relayouts);
+  }
   uint32_t ColorBacking(uint32_t id) const noexcept {
     const auto it=identical_color_backing.find(id);
     return it==identical_color_backing.end()?id:it->second;
@@ -139,6 +148,12 @@ struct OriginalNativeTargetGraph {
   }
   native::Size HostExtent(uint32_t id,const native::FrameGeometry& frame) const noexcept {
     const auto source=SourceExtent(id,frame.original_guest);
+    if(RelayoutParticipant(id) && Samples(id,0)==4u &&
+       uint64_t(source.width)*2u==frame.original_guest.width &&
+       uint64_t(source.height)*2u==frame.original_guest.height) {
+      if((frame.world.width&1u) || (frame.world.height&1u))return {};
+      return {frame.world.width/2u,frame.world.height/2u};
+    }
     return source.width==frame.original_guest.width && source.height==frame.original_guest.height ?
         frame.world : source;
   }
@@ -404,6 +419,22 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     remaining-=bytes;
     return true;
   };
+  const auto check_relayouts=[&](const auto& transfers,bool depth) {
+    for(const auto& [dest,src]:transfers) {
+      if(dest==src || !(depth ? graph.HasDepthImage(dest) && graph.HasDepthImage(src) :
+          graph.HasColor(dest) && graph.HasColor(src)) ||
+          (!depth && (graph.ColorFormat(dest,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8 ||
+                      graph.ColorFormat(src,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8)))return false;
+      const auto a=graph.HostExtent(src,frame),b=graph.HostExtent(dest,frame);
+      const auto sa=graph.Samples(src,0),sb=graph.Samples(dest,0);
+      if(!a.width || !a.height || !b.width || !b.height ||
+         !((sa==1u && sb==4u && uint64_t(b.width)*2u==a.width && uint64_t(b.height)*2u==a.height) ||
+           (sa==4u && sb==1u && uint64_t(a.width)*2u==b.width && uint64_t(a.height)*2u==b.height)))return false;
+    }
+    return true;
+  };
+  if(!check_relayouts(graph.color_sample_relayouts,false) ||
+     !check_relayouts(graph.depth_sample_relayouts,true))return false;
   for(auto id:graph.colors) {
     const auto backing=graph.ColorBacking(id);
     if(backing!=id) {
@@ -1212,6 +1243,97 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // this immutable set to split original multi-color clears safely.
   graph.colors.assign(colors.begin(),colors.end());
   graph.depths.assign(depths.begin(),depths.end());
+  // #312: the source switches both single RT0 and DSV together, with
+  // explicit detach/bind pairs and no intermediate consuming command.
+  // Authorize native sample relayout ONLY for a never-before-bound owner,
+  // an exact source layout and two disjoint complete 32-bit sample ranges.
+  // The chronology below still proves the prior contents are initialized.
+  const auto observe_relayouts=[&]() {
+    std::set<uint32_t> seen_color,seen_depth;
+    const auto capture=[&](const xdk::RawCommand& event) {
+      using Snapshot=std::pair<const xdk::OriginalVsMatrices*,const xdk::OriginalXdkFixedGraphicsState*>;
+      if(event.draw_ordinal<source.calls.size()) {
+        const auto& d=source.calls[event.draw_ordinal];
+        return Snapshot{d.observed_vs_matrices?&*d.observed_vs_matrices:nullptr,
+            d.observed_shader_constants && d.observed_shader_constants->fixed_graphics_state?
+            &*d.observed_shader_constants->fixed_graphics_state:nullptr};
+      }
+      if(event.kind==xdk::CommandKind::ClearF)
+        return Snapshot{event.captured_clear_targets.get(),event.captured_clear_fixed.get()};
+      if(event.kind==xdk::CommandKind::Resolve && event.gpr[1]==0u)
+        return Snapshot{event.captured_resolve_targets.get(),event.captured_resolve_fixed.get()};
+      return Snapshot{};
+    };
+    using Layouts=std::pair<OriginalSampleLayout,OriginalSampleLayout>;
+    const auto layouts=[](const xdk::OriginalVsMatrices* v,const xdk::OriginalXdkFixedGraphicsState* f)
+        ->std::optional<Layouts> {
+      if(!v || !f || !v->original_guest_device || v->original_guest_device!=f->original_guest_device ||
+         !v->original_rt0_guest_object || !v->original_depth_guest_object ||
+         !v->original_color_extent || !v->original_depth_extent ||
+         v->original_color_extent!=v->original_depth_extent || !v->original_color_attachments)return {};
+      const auto& a=*v->original_color_attachments;
+      if(a[0].guest_object!=v->original_rt0_guest_object || a[0].extent!=v->original_color_extent)return {};
+      for(uint32_t j=1;j<4u;++j)if(a[j].guest_object)return {};
+      const auto surface=f->ReadOriginalXenosRegister(0x2000u);
+      const auto color=f->ReadOriginalXenosRegister(0x2001u);
+      const auto depth=f->ReadOriginalXenosRegister(0x2002u);
+      if(!surface || !color || !depth || ((*surface>>16u)&3u)>2u ||
+         ((*color>>16u)&15u) || ((*depth>>16u)&1u))return {};
+      const auto size=*v->original_color_extent;
+      const auto samples=1u<<((*surface>>16u)&3u);
+      if(samples!=1u && samples!=4u)return {};
+      const auto pitch=*surface&0x3fffu;
+      const auto scale=samples==4u?2u:1u;
+      const auto tiles=((uint64_t(pitch)*scale+79u)/80u)*((uint64_t(size.height)*scale+15u)/16u);
+      const auto c=*color&0x7ffu,d=*depth&0x7ffu;
+      if(!tiles || uint64_t(c)+tiles>2048u || uint64_t(d)+tiles>2048u ||
+         !(uint64_t(c)+tiles<=d || uint64_t(d)+tiles<=c))return {};
+      return Layouts{{size.width,size.height,pitch,samples,c},{size.width,size.height,pitch,samples,d}};
+    };
+    for(size_t i=0;i<source.commands.size();++i) {
+      const auto& event=source.commands[i];
+      if(i && i+4u<source.commands.size() && event.kind==xdk::CommandKind::SetRenderTarget &&
+         event.gpr[1]==0u && event.gpr[2]==0u) {
+        const auto& cb=source.commands[i+1u];
+        const auto& du=source.commands[i+2u];
+        const auto& db=source.commands[i+3u];
+        if(cb.kind==xdk::CommandKind::SetRenderTarget && cb.gpr[1]==0u && cb.gpr[2] &&
+           du.kind==xdk::CommandKind::SetDepthStencilSurface && !du.gpr[1] &&
+           db.kind==xdk::CommandKind::SetDepthStencilSurface && db.gpr[1] &&
+           cb.gpr[0]==screen.guest_device && du.gpr[0]==screen.guest_device && db.gpr[0]==screen.guest_device &&
+           !seen_color.contains(cb.gpr[2]) && !seen_depth.contains(db.gpr[1])) {
+          const auto [old_v,old_f]=capture(source.commands[i-1u]);
+          const auto [new_v,new_f]=capture(source.commands[i+4u]);
+          const auto a=layouts(old_v,old_f),b=layouts(new_v,new_f);
+          if(a && b && old_v->original_guest_device==screen.guest_device &&
+             new_v->original_guest_device==screen.guest_device &&
+             new_v->original_rt0_guest_object==cb.gpr[2] &&
+             new_v->original_depth_guest_object==db.gpr[1] &&
+             old_v->original_rt0_guest_object!=cb.gpr[2] && old_v->original_depth_guest_object!=db.gpr[1] &&
+             colors.contains(old_v->original_rt0_guest_object) && colors.contains(cb.gpr[2]) &&
+             depths.contains(old_v->original_depth_guest_object) && depths.contains(db.gpr[1]) &&
+             graph.ColorFormat(old_v->original_rt0_guest_object,NativeColorFormat::Unknown)==NativeColorFormat::Rgba8 &&
+             graph.ColorFormat(cb.gpr[2],NativeColorFormat::Unknown)==NativeColorFormat::Rgba8 &&
+             old_f->ReadOriginalXenosRegister(0x2001u)==new_f->ReadOriginalXenosRegister(0x2001u) &&
+             old_f->ReadOriginalXenosRegister(0x2002u)==new_f->ReadOriginalXenosRegister(0x2002u) &&
+             SameOriginalFourSampleRectangle(a->first,b->first) &&
+             SameOriginalFourSampleRectangle(a->second,b->second)) {
+            graph.color_sample_relayouts.emplace(cb.gpr[2],old_v->original_rt0_guest_object);
+            graph.depth_sample_relayouts.emplace(db.gpr[1],old_v->original_depth_guest_object);
+          }
+        }
+      }
+      if(event.kind==xdk::CommandKind::SetRenderTarget && event.gpr[1]==0u && event.gpr[2])
+        seen_color.insert(event.gpr[2]);
+      if(event.kind==xdk::CommandKind::SetDepthStencilSurface && event.gpr[1])
+        seen_depth.insert(event.gpr[1]);
+      if(const auto [v,f]=capture(event);v && f) {
+        if(v->original_rt0_guest_object)seen_color.insert(v->original_rt0_guest_object);
+        if(v->original_depth_guest_object)seen_depth.insert(v->original_depth_guest_object);
+      }
+    }
+  };
+  observe_relayouts();
   uint32_t active_color=graph.first_color;
   std::optional<uint32_t> active_depth=graph.first_depth;
   // Do not infer a binding backwards across an explicit earlier rebind.
@@ -1237,6 +1359,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     }
   }
   std::set<uint32_t> initialized_color,initialized_depth,initialized_stencil;
+  std::set<uint32_t> completed_color_relayouts,completed_depth_relayouts;
   std::map<std::pair<uint32_t,uint32_t>,OriginalClearCoverage> partial_clears;
   const auto record_clear=[&](std::set<uint32_t>& initialized,uint32_t owner,
       uint32_t aspect,const xdk::OriginalXdkClearF& clear,xdk::OriginalSurfaceExtent size) {
@@ -1492,9 +1615,28 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         // and Resolve still require a proven nonzero physical attachment.
         if(cmd.gpr[2] && !color_owners.contains(cmd.gpr[2]))
           return reject("unregistered RT0 binding");
+        if(const auto transfer=graph.color_sample_relayouts.find(cmd.gpr[2]);
+           transfer!=graph.color_sample_relayouts.end() && !completed_color_relayouts.contains(cmd.gpr[2])) {
+          const auto from=graph.ColorBacking(transfer->second),to=graph.ColorBacking(transfer->first);
+          if(from==to || !initialized_color.contains(from))return reject("sample relayout source color uninitialized");
+          initialized_color.erase(from);partial_clears.erase({from,1u});
+          initialized_color.insert(to);completed_color_relayouts.insert(cmd.gpr[2]);
+        }
         active_color=cmd.gpr[2];break;
       case xdk::CommandKind::SetDepthStencilSurface:
         if(final_resolved || (cmd.gpr[1] && !depth_owners.contains(cmd.gpr[1])))return {};
+        if(const auto transfer=graph.depth_sample_relayouts.find(cmd.gpr[1]);
+           transfer!=graph.depth_sample_relayouts.end() && !completed_depth_relayouts.contains(cmd.gpr[1])) {
+          const auto from=transfer->second,to=transfer->first;
+          if(!initialized_depth.contains(from))return reject("sample relayout source depth uninitialized");
+          initialized_depth.erase(from);initialized_stencil.erase(from);
+          partial_clears.erase({from,0x10u});partial_clears.erase({from,0x20u});
+          initialized_depth.insert(to);
+          // Native depth transfer does not copy stencil. A real later
+          // stencil read still needs an independent source Clear.
+          initialized_stencil.erase(to);partial_clears.erase({to,0x20u});
+          completed_depth_relayouts.insert(to);
+        }
         active_depth=cmd.gpr[1];break;
       case xdk::CommandKind::ClearF: {
         if(final_resolved || !cmd.captured_clear)
