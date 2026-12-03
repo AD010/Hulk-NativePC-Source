@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -38,7 +35,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ (inputs.target == 'pc2008_sm3' || github.event_name == 'push') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1267,7 +1264,7 @@ jobs:
 
   pc2008_sm3:
     name: Original PC - private SM3 compiler candidates
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3') || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested full private SM3 bank compilation and linkage audit'))
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
