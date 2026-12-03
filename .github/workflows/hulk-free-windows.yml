@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,7 +38,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-pc2008-sm3-diagnostic' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1318,3 +1321,42 @@ jobs:
           gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler result upload failed' }
           if ($result -ne 0) { throw 'Some SM3 compiler candidates rejected; private report retained' }
+
+  pc2008_sm3_diagnostics:
+    name: Original PC - retrieve private compiler diagnostics
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK one-time retrieve private SM3 compiler diagnostics from run 289'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Save actual compiler report and errors to owner-only diagnostic JSON
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private token unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private repository not verified' }
+          $work = Join-Path $env:RUNNER_TEMP 'sm3-diagnostics'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $name = 'Hulk-PC-SM3-PRIVATE-47125378839.zip'
+          $zip = Join-Path $work $name
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $work
+          if ($LASTEXITCODE -ne 0) { throw 'Private diagnostic download failed' }
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '23d42f77e105fc0a1a0d9efd0eb34d1fb119f2edda17d80638010a773113bbea') { throw 'Diagnostic ZIP mismatch' }
+          $data = Join-Path $work 'data'
+          Expand-Archive -LiteralPath $zip -DestinationPath $data
+          $report = Get-Content -LiteralPath (Join-Path $data 'report.json') -Raw | ConvertFrom-Json
+          if ($report.attempted -ne 64 -or $report.compiled_candidates -ne 12) { throw 'Unexpected compiler report' }
+          $logs = @{}
+          Get-ChildItem -LiteralPath $data -Filter '*.log' -File | ForEach-Object {
+            if ($_.Length -gt 65536 -or $_.Name -notmatch '^[0-9a-f]{64}\.(fxc|cross)\.log$') { throw 'Unexpected diagnostic file' }
+            $logs[$_.Name] = Get-Content -LiteralPath $_.FullName -Raw
+          }
+          $json = @{run_id=47125378839;report=$report;logs=$logs} | ConvertTo-Json -Depth 12 -Compress
+          $body = @{message='Retain owner-only SM3 compiler diagnostics for actual run 289';content=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))} | ConvertTo-Json -Compress
+          $input = Join-Path $work 'body.json'
+          [IO.File]::WriteAllText($input,$body,[Text.UTF8Encoding]::new($false))
+          gh api --method PUT repos/AD010/hulk-cloud/contents/private_sm3/run-289-diagnostics.json --input $input | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Private diagnostic JSON upload failed' }
+          Write-Host 'Private diagnostic report retained; no shader contents printed.'
