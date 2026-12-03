@@ -1,6 +1,7 @@
 #include "win32_min.h"
 #include "BridgeMap.h"
 #include "BridgeIndex.h"
+#include "BridgePhysicsAdditions.h"
 #include "BridgeExtents.h"
 #include "BridgeRouting.h"
 // Original 2008 PC HULK.EXE, verified PE32 x86 only. Read-only resource
@@ -12,7 +13,7 @@ typedef HANDLE (WINAPI *OpenFn)(LPCSTR,DWORD,DWORD,LPVOID,DWORD,DWORD,HANDLE);
 static OpenFn originalCreateFile;
 static char game_folder[MAX_PATH];
 static char virtual_index[MAX_PATH];
-static char virtual_arcs[3][MAX_PATH];
+static char virtual_arcs[HB_ARCHIVE_COUNT][MAX_PATH];
 static unsigned active_mask;
 static char virtual_map[MAX_PATH];
 static volatile long intercepted_count;
@@ -23,7 +24,7 @@ int HulkBridgeOriginalTextureOwners(void){
  const long selected=InterlockedCompareExchange(&generation,0,0);
  return HbOriginalTextureOwners(sidecar!=0,(enum HbGeneration)selected);
 }
-static char original_paths[4][MAX_PATH];
+static char original_paths[HB_ARCHIVE_COUNT+1][MAX_PATH];
 
 static int Join(char* out,unsigned cap,const char* root,const char* tail){
  unsigned i=0,j=0;
@@ -46,7 +47,7 @@ static int ResourcePath(const char* path,char* resolved){
  if(!base)return -1;
  int slot=-1;
  if(HbSamePath(base,"index.ind"))slot=0;
- else for(unsigned i=0;i<3;++i){
+ else for(unsigned i=0;i<HB_ARCHIVE_COUNT;++i){
   if((active_mask&(1u<<i))&&HbSamePath(base,hb_archive_names[i])){
    slot=(int)i+1;break;
   }
@@ -146,6 +147,28 @@ static int CheckArc(const char *path,const HbGroup *g){
  }
  CloseHandle(f);return ok;
 }
+/* Both archives already passed their index/footer checks. Compare all
+   original indexed bytes, except the necessarily changed footer pointer. */
+static int CheckPhysicsPrefix(const char *source,const char *candidate){
+ HANDLE a=CreateFileA(source,0x80000000u,1u,0,HB_OPEN_EXISTING,0,0);
+ if(a==(HANDLE)(-1))return 0;
+ HANDLE b=CreateFileA(candidate,0x80000000u,1u,0,HB_OPEN_EXISTING,0,0);
+ if(b==(HANDLE)(-1)){CloseHandle(a);return 0;}
+ unsigned char p[4096],q[4096];DWORD x=0,y=0,left=0;int ok=0;
+ if(ReadFile(a,p,4,&x,0)&&x==4&&ReadFile(b,q,4,&y,0)&&y==4){
+  const uint32_t oldEnd=HbU32(p),newEnd=HbU32(q);
+  if(oldEnd>=4&&oldEnd<=512u*1024u*1024u&&newEnd>oldEnd){
+   left=oldEnd-4;ok=1;
+   while(left&&ok){
+    const DWORD count=left>sizeof(p)?(DWORD)sizeof(p):left;
+    ok=ReadFile(a,p,count,&x,0)&&x==count&&
+       ReadFile(b,q,count,&y,0)&&y==count&&HbEqual(p,q,count);
+    left-=count;
+   }
+  }
+ }
+ CloseHandle(b);CloseHandle(a);return ok;
+}
 static int CheckPackageIndex(unsigned mask){
  char source[MAX_PATH];
  if(!Join(source,MAX_PATH,game_folder,"Data\\index.ind"))return 0;
@@ -157,7 +180,15 @@ static int CheckPackageIndex(unsigned mask){
   ok=1;
   for(unsigned i=0;i<26&&ok;++i){
    unsigned bit=HbGroupMask(b+i)&mask;
-   if(bit)ok=CheckArc(virtual_arcs[bit==1?0:bit==2?1:2],b+i);
+   if(bit){
+    unsigned slot=0;
+    while(slot<HB_ARCHIVE_COUNT && (1u<<slot)!=bit)++slot;
+    ok=slot<HB_ARCHIVE_COUNT&&CheckArc(virtual_arcs[slot],b+i);
+    if(ok&&(bit&HB_PHYSICS)){
+     ok=HbPhysicsAppendOnly(a+i,b+i)&&CheckArc(original_paths[slot+1],a+i)&&
+        CheckPhysicsPrefix(original_paths[slot+1],virtual_arcs[slot]);
+    }
+   }
   }
  }
  if(old)HeapFree(GetProcessHeap(),0,old);
@@ -204,16 +235,16 @@ static int InitPaths(void){
 #endif
  if(GetPrivateProfileIntA("ResourceBridge","EnableResourceBridge",0,ini)!=1)return 0;
  const int category=GetPrivateProfileIntA("ResourceBridge","Category",0,ini);
- if(category<1 || category>3)return 0;
- if(!Join(virtual_index,MAX_PATH,path,category==3 ?
+ if(category<1 || category>4)return 0;
+ if(!Join(virtual_index,MAX_PATH,path,category>=3 ?
           "HulkBridge\\Data\\index.ind":"HulkBridge\\index.ind"))return 0;
- for(unsigned i=0;i<3;++i){
+ for(unsigned i=0;i<HB_ARCHIVE_COUNT;++i){
   char relative[80]="HulkBridge\\data\\";
   if(!HulkAppend(relative,sizeof(relative),HulkLen(relative),hb_archive_names[i]) ||
      !Join(virtual_arcs[i],MAX_PATH,path,relative))return 0;
  }
  if(!Join(original_paths[0],MAX_PATH,game_folder,"Data\\index.ind"))return 0;
- for(unsigned i=0;i<3;++i){
+ for(unsigned i=0;i<HB_ARCHIVE_COUNT;++i){
   char relative[80]="Data\\";
   if(!HulkAppend(relative,sizeof(relative),HulkLen(relative),hb_archive_names[i]) ||
      !Join(original_paths[i+1],MAX_PATH,game_folder,relative))return 0;
