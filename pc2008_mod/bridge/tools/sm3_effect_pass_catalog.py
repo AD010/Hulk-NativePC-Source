@@ -40,14 +40,14 @@ def header(b,key,endian):
     h=b[at:at+14];at+=14
     count=h[0]
     require(count==h[1]==h[2]==h[5] and h[3]==3,'effect count/schema')
-    tech=[];seen=set()
+    tech=[]
     for i in range(count):
         label,at=name_at(b,at)
         require(at+13<=len(b),'technique extent')
         crc,field0,field1,a,c,d,field2,field3=struct.unpack_from(endian+'IHH5B',b,at)
-        require(crc==zlib.crc32(label.encode('ascii')) and label not in seen and a==c==d==i,
+        require(crc==zlib.crc32(label.encode('ascii')) and a==c==d==i,
                 'technique name or triple index mismatch')
-        seen.add(label);at+=13
+        at+=13
         tech.append({'name':label,'crc32':crc,'ordinal':i,'index_fields':[a,c,d],
                      'unresolved_fields':[field0,field1,field2,field3]})
     return name,h.hex(),tech,at
@@ -108,6 +108,14 @@ def catalog(bank,index,arc):
     for key,(off,n,reserved) in pc_rows.items():
         require(not reserved and off>=4 and n>0 and off+n<=len(arc),'PC effect extent')
         pc[key]=pc_effect(arc[off:off+n],key)
+    duplicates=[]
+    for key,v in xbox.items():
+        names={}
+        for t in v['techniques']:
+            names.setdefault(t['name'],[]).append(t['ordinal'])
+        duplicates.extend({'effect':key,'name':name,'ordinals':ids} for name,ids in names.items() if len(ids)>1)
+    require(len(duplicates)==1 and xbox[duplicates[0]['effect']]['name']=='Rope' and
+            duplicates[0]['name']=='Deferred' and duplicates[0]['ordinals']==[0,3], 'unexpected duplicate technique identities')
     shared=[]
     for key in sorted(pc.keys()&xbox.keys()):
         p,x=pc[key],xbox[key]
@@ -120,7 +128,7 @@ def catalog(bank,index,arc):
                                'xbox_ordinal':candidates[0]['ordinal'],'runtime_verified':False})
     require(len(pc)==36 and len(xbox)==233 and sum(len(v['techniques']) for v in pc.values())==98 and
             len(pc.keys()&xbox.keys())==7 and len(shared)==8,'unexpected original corpus coverage')
-    return {'format':'HulkPC-named-effect-catalog-v1','pc':pc,'xbox':xbox,'same_name_techniques':shared,
+    return {'format':'HulkPC-named-effect-catalog-v1','pc':pc,'xbox':xbox,'same_name_techniques':shared,'duplicate_source_technique_names':duplicates,
             'unknown_effect_fields_preserved':True,'material_abi_verified':False,'runtime_verified':False}
 
 
