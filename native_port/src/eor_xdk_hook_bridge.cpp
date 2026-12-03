@@ -1903,11 +1903,14 @@ void ApplyOriginalFogRenderDistance(uint32_t owner,uint32_t stack,uint32_t lr,ui
 }
 void ApplyOriginalHavokCatchup(const PPCContext& ctx,uint8_t* base) noexcept {
 #ifdef _WIN32
-  // Only the platform transport remains here. The native scheduler owns
-  // all source-clock validation, catch-up admission and debt accounting.
+  // The retail floor helper has many callers unrelated to Havok.
+  // Reject them before accessing TLS debt or the runtime configuration.
+  // The native scheduler retains its own independent ABI guard.
+  const auto lr=static_cast<uint32_t>(ctx.lr);
+  if(lr!=havok::kOriginalSchedulerFloorReturn)return;
   static thread_local havok::OriginalCatchupDebt debt;
   havok::ApplyOriginalCatchup(debt,reinterpret_cast<uintptr_t>(base),
-      REXCVAR_GET(hulk_original_havok_catchup),static_cast<uint32_t>(ctx.lr),
+      REXCVAR_GET(hulk_original_havok_catchup),lr,
       ctx.r31.u32,ctx.f1.f64,
       [&](uint32_t address,uint8_t* data,size_t size) {
         return ReadGuest(base,address,reinterpret_cast<std::byte*>(data),size);
