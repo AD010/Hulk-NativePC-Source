@@ -60,6 +60,38 @@ class CacheTest(unittest.TestCase):
         different=x.make_dds(8,8,20,[b'\x02'*64,b'\x03'*16])
         with patch.object(x,'decode',return_value=(name,different)):
             with self.assertRaises(ValueError):c.match(raw,key,b'')
+    def test_ambiguous_content_can_restore_only_distinct_archive_records(self):
+        names=(b'wall',b'roof')
+        keys=[x.resource_hash(n) for n in names]
+        old=x.make_dds(4,4,18,[b'\x01'*8])
+        replacements=[x.make_dds(8,8,18,[bytes([i])*32,bytes([i])*8]) for i in (2,3)]
+        pc={k:b'TXFL'+n+b'\0'+b'\0'*40+old for k,n in zip(keys,names)}
+        xb={k:b'LFXT'+n+b'\0' for k,n in zip(keys,names)}
+        class Reader:
+            def __init__(self, rows):self.rows=rows
+            def keys_in_file_order(self):return iter(self.rows)
+            def read(self,k):return self.rows[k]
+        with tempfile.TemporaryDirectory() as td, patch.object(
+                x,'decode',side_effect=lambda raw,key,*args,**kw:
+                    (names[keys.index(key)],replacements[keys.index(key)])):
+            root=Path(td)
+            strict=root/'strict';strict.mkdir()
+            private=root/'private';private.mkdir()
+            kwargs=dict(partial={},has_samples=False,include_same_resolution=False,
+                        include_platform_ui=False)
+            result=c._build_cache(pc,xb,{},Reader(pc),Reader(xb),None,'usa',strict,**kwargs)
+            self.assertEqual(result['replacements'],[])
+            result=c._build_cache(pc,xb,{},Reader(pc),Reader(xb),None,'usa',private,
+                                  allow_archive_only=True,**kwargs)
+            rows=result['replacements']
+            self.assertEqual(len(rows),2)
+            self.assertTrue(all(r['archive_only'] for r in rows))
+            self.assertFalse((private/(c.sha(old)+'.dds')).exists())
+            for row,replacement in zip(rows,replacements):
+                self.assertEqual(c.cache_payload_path(private,row).read_bytes(),replacement)
+            self.assertNotEqual(c.cache_payload_path(private,rows[0]),
+                                c.cache_payload_path(private,rows[1]))
+
     def test_dds_cube_rejected(self):
         raw=bytearray(x.make_dds(4,4,18,[b'\0'*8]))
         struct.pack_into('<I',raw,112,0x200)

@@ -52,6 +52,9 @@ def stage_remaining_dds(pc_arc,pc_rows,final_arc,final_rows,cache_dir,report,out
         paired_keys=frozenset(paired_keys)
         for row in report['replacements']:
             key=int(row['resource_hash'],16)
+            if row.get('archive_only',False):
+                skipped.append({'resource_hash':f'{key:08x}','reason':'archive-only DDS ownership'})
+                continue
             if key in paired_keys:
                 # Original-hash loose aliases could change artwork while
                 # the original model generation is still selected.
@@ -241,7 +244,7 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         texture_cache=root/'decoded'
         decoded=cache.build(pc_index,pc_arc,xb_index,xb_arc,streams,region,texture_cache,
             include_same_resolution=include_same_resolution,samples=samples,
-            paired_ui_keys=paired_ui_keys)
+            paired_ui_keys=paired_ui_keys,allow_archive_only=True)
         converted=root/'converted'
         staged=txfl.stage(pc_index,pc_arc,texture_cache,converted)
         manifests=list(extra_manifests)

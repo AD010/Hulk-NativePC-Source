@@ -16,6 +16,19 @@ PC_INDEX = '3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a'
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+def cache_payload_path(root, row):
+    """Private per-resource DDS for ambiguous original content identities."""
+    digest=row['pc_dds_sha256']
+    x.require(isinstance(digest,str) and re.fullmatch(r'[0-9a-f]{64}',digest),
+              'invalid original DDS digest')
+    if row.get('archive_only',False):
+        key=row['resource_hash']
+        x.require(isinstance(key,str) and re.fullmatch(r'[0-9a-f]{8}',key),
+                  'invalid archive-only resource hash')
+        return root/(key+'-'+digest+'.dds')
+    return root/(digest+'.dds')
+
+
 def pc_textures(path):
     raw=path.read_bytes()
     x.require(sha(raw)==PC_INDEX,'wrong PC index')
@@ -98,7 +111,7 @@ def is_platform_ui(name):
 
 
 def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_resolution=False,
-          samples=None,include_platform_ui=False,paired_ui_keys=()):
+          samples=None,include_platform_ui=False,paired_ui_keys=(),allow_archive_only=False):
     pc=pc_textures(pc_index); xbox=x.read_index(xb_index,region)
     textures=xbox['Textures']; stream_entries=xbox.get('TexStreams',{})
     x.require(not (streams and samples),'choose full streams ARC or sample ZIP, not both')
@@ -112,13 +125,15 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
         st=stack.enter_context(x.ArchiveReader(streams,stream_entries)) if streams else None
         report=_build_cache(pc,textures,stream_entries,p,b,st,region,stage,
             partial=partial,has_samples=bool(samples),include_same_resolution=include_same_resolution,
-            include_platform_ui=include_platform_ui,paired_ui_keys=paired_ui_keys)
+            include_platform_ui=include_platform_ui,paired_ui_keys=paired_ui_keys,
+            allow_archive_only=allow_archive_only)
         if out.exists():raise ValueError('Output already exists')
         stage.rename(out)
     return report
 
 def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,region,out,*,
-                 partial,has_samples,include_same_resolution,include_platform_ui,paired_ui_keys=()):
+                 partial,has_samples,include_same_resolution,include_platform_ui,paired_ui_keys=(),
+                 allow_archive_only=False):
     paired_ui_keys=frozenset(paired_ui_keys)
     records=[]; skipped=[]; conflicts=set(); seen={}
     # A byte-identical PC DDS can be used by unrelated resources. Do not
@@ -157,15 +172,24 @@ def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,re
                                    include_same_resolution=include_same_resolution,resident_only=resident_only)
             meta['source_mips']='resident_only' if resident_only else ('stream_and_resident' if st is not None else 'standalone')
             new_sha=sha(data)
-            if digest in conflicts:
+            archive_only=digest in conflicts
+            if archive_only and not allow_archive_only:
                 raise ValueError('ambiguous identical PC DDS')
-            if digest not in seen:
-                (out/(digest+'.dds')).write_bytes(data)
-            seen[digest]=new_sha
-            records.append(dict(meta,resource_hash=f'{key:08x}',pc_dds_sha256=digest,xbox_dds_sha256=new_sha))
+            row=dict(meta,resource_hash=f'{key:08x}',pc_dds_sha256=digest,xbox_dds_sha256=new_sha)
+            if archive_only:
+                # A group-qualified ARC record has an exact resource owner
+                # even if D3DX's original-content hash has multiple owners.
+                # Keep these bytes away from the global runtime DDS aliases.
+                row['archive_only']=True
+            target=cache_payload_path(out,row)
+            if archive_only or digest not in seen:
+                with target.open('xb') as f:f.write(data)
+            if not archive_only:
+                seen[digest]=new_sha
+            records.append(row)
         except (ValueError, struct.error, UnicodeError) as exc:
             skipped.append({'resource_hash':f'{key:08x}','reason':str(exc)})
-    records=[r for r in records if r['pc_dds_sha256'] not in conflicts]
+    records=[r for r in records if r.get('archive_only') or r['pc_dds_sha256'] not in conflicts]
     report={'region':region,'pc_count':len(pc),'xbox_count':len(textures),'shared':len(pc.keys() & textures.keys()),
             'include_same_resolution':include_same_resolution,
             'include_platform_ui':include_platform_ui,

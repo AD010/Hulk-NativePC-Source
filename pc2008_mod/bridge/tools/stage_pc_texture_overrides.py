@@ -32,7 +32,7 @@ def stage(index,arc,cache_dir,out):
                 if name.decode('ascii')!=row['name']:raise ValueError('resource name mismatch')
                 digest=bridge.hash256(old)
                 if digest!=row['pc_dds_sha256']:raise ValueError('original DDS digest mismatch')
-                new=(cache_dir/(digest+'.dds')).read_bytes()
+                new=cache.cache_payload_path(cache_dir,row).read_bytes()
                 if bridge.hash256(new)!=row['xbox_dds_sha256']:raise ValueError('replacement DDS digest mismatch')
                 w,h,_,_=cache.dds_info(old)
                 W,H,_,_=cache.dds_info(new)
@@ -50,10 +50,10 @@ def stage(index,arc,cache_dir,out):
                 record={'resource_hash':key,'pc_payload_path':path,
                     'sha256':bridge.hash256(payload),'dependencies':[],
                     'resident_changed':payload!=original}
-                if hd:
+                if hd and not row.get('archive_only',False):
                     # World builder verifies the new embedded DDS identity and
                     # exact BC subset before emitting a second runtime cache key.
-                    record['runtime_dds_path']=str((cache_dir/(digest+'.dds')).resolve())
+                    record['runtime_dds_path']=str(cache.cache_payload_path(cache_dir,row).resolve())
                     record['runtime_dds_sha256']=row['xbox_dds_sha256']
                 records.append(record)
             except (ValueError,KeyError) as exc:
