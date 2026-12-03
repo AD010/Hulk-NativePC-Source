@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 
 namespace hulk::eor::gpu {
@@ -24,8 +25,27 @@ class OriginalClearCoverage {
     if(r==Rect{0,0,int32_t(width),int32_t(height)}) {
       complete_=true;rectangles_.clear();return true;
     }
-    // Limit worst-case planner work. Excess rectangles are not credited,
-    // but a later original full clear still establishes initialization.
+    // Repeated writes to an already covered tile must not consume the
+    // bounded rectangle ledger. Merge only exact rectangular unions:
+    // containment or overlapping/adjacent strips with the same span.
+    // An L-shaped union must never be replaced by its bounding box.
+    const auto contains=[](const Rect& a,const Rect& b) {
+      return a[0]<=b[0] && a[1]<=b[1] && a[2]>=b[2] && a[3]>=b[3];
+    };
+    for(size_t i=0;i<rectangles_.size();) {
+      const auto a=rectangles_[i];
+      if(contains(a,r))return false; // existing coverage is unchanged
+      const bool horizontal=a[1]==r[1] && a[3]==r[3] && a[0]<=r[2] && r[0]<=a[2];
+      const bool vertical=a[0]==r[0] && a[2]==r[2] && a[1]<=r[3] && r[1]<=a[3];
+      if(contains(r,a) || horizontal || vertical) {
+        r={std::min(r[0],a[0]),std::min(r[1],a[1]),
+           std::max(r[2],a[2]),std::max(r[3],a[3])};
+        rectangles_.erase(rectangles_.begin()+static_cast<std::ptrdiff_t>(i));
+        i=0; // the enlarged rectangle can now merge with an earlier tile
+      } else ++i;
+    }
+    // Limit worst-case planner work after removing redundant regions.
+    // A later original full clear can still establish initialization.
     if(rectangles_.size()>=64u)return false;
     rectangles_.push_back(r);
     if(!Covers(Rect{0,0,int32_t(width),int32_t(height)},width,height))return false;
