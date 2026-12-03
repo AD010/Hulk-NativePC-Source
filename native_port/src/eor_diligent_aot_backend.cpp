@@ -930,6 +930,11 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
           xdk::IsOriginalFullTargetClear(*cmd.captured_clear,s.frame.original_guest.width,
                                         s.frame.original_guest.height);
     case xdk::CommandKind::Resolve:
+      if(s.format.original_graph.active() && cmd.gpr[1]==4u) {
+        const auto id=OriginalFullDepthResolveSource(cmd);
+        return id && s.format.original_graph.HasDepthResolve(cmd.gpr[3]) &&
+            s.format.original_graph.depth_resolves.at(cmd.gpr[3])==*id;
+      }
       if(s.format.original_graph.active())
         return cmd.gpr[1]<=3u && !cmd.gpr[5] && !cmd.gpr[6] &&
            (!cmd.gpr[1] || s.format.original_graph.HasColor(cmd.captured_resolve_color_owner)) &&
@@ -1028,6 +1033,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       if(cmd.kind==xdk::CommandKind::ClearF &&
          !PlanOriginalNativeClearOperations(graph,cmd,active))return false;
       if(cmd.kind!=xdk::CommandKind::Resolve)continue;
+      if(cmd.gpr[1]==4u)continue; // depth chronology was verified by target graph
       const auto selected=xdk::OriginalColorResolveSource(cmd,active);
       if(!selected || !graph.HasColor(*selected))return false;
       const auto a=graph.SourceExtent(*selected,state_->frame.original_guest);
@@ -1182,6 +1188,10 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       // DrawIndexed; physical MSAA resolve is performed by ResolveScene()
       // immediately after the final source Draw, not against guest EDRAM.
       if(s.source_resolve_recorded)return false;
+      if(s.format.original_graph.active() && cmd.gpr[1]==4u) {
+        const auto id=OriginalFullDepthResolveSource(cmd);
+        return id && s.scene.ResolveOriginalDepthIntermediate(cmd.gpr[3],*id);
+      }
       if(s.format.original_graph.active()) {
         const auto rt0=s.scene.ActiveOriginalColor();
         const auto selected=xdk::OriginalColorResolveSource(cmd,rt0);
@@ -2103,7 +2113,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
             const auto extent=s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest);
             PrepareOriginalResolvedVertexSampler(s.device,binding,slot,captured.vertex_fetch[slot],
                 extent.width,extent.height,
-                s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float);
+                s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
+                s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object));
           } else {
             if(!texture.uploaded)return false;
             BindOriginalVertexImage2D(s.device,binding,*texture.uploaded,slot,captured.vertex_fetch[slot]);
@@ -2124,7 +2135,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
               (controls->point_slots&bit)!=0,
               s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).width,
               s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).height,
-              s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float);
+              s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
+                s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object));
         } else {
           if(!texture.uploaded ||
              texture.uploaded->original_runtime_texture_guest_object!=id.original_runtime_texture_guest_object ||
@@ -2426,7 +2438,14 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     for(const auto& image:s.selected->original_textures) {
       const auto guest=image.identity.original_resolved_guest_object;
       if(!guest)continue;
-      auto* srv=s.scene.IntermediateColorSRV(guest);
+      const bool vertex=image.identity.stage==OriginalSamplerStage::Vertex;
+      const auto slot=image.identity.original_fetch_register;
+      if((vertex && slot>=regs.vertex_fetch.size()) || (!vertex && slot>=regs.pixel_fetch.size()))return false;
+      const auto& fetch=vertex?regs.vertex_fetch[slot]:regs.pixel_fetch[slot];
+      const auto view=ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],
+          s.format.original_graph.ColorFormat(guest,s.format.color)==NativeColorFormat::Rgba16Float,
+          s.format.original_graph.HasDepthResolve(guest));
+      auto* srv=s.scene.IntermediateColorSRV(guest,view);
       const auto stage=image.identity.stage==OriginalSamplerStage::Vertex ?
           Diligent::SHADER_TYPE_VERTEX : Diligent::SHADER_TYPE_PIXEL;
       auto* variable=resources->GetVariableByName(stage,

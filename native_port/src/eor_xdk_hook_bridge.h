@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_xdk_draw_capture.h"
+#include "eor_native_startup.h"
 #include "eor_original_pause_vm.h"
 #include "eor_original_camera_speed.h"
 #include "eor_original_audio_menu.h"
@@ -127,16 +128,10 @@ class ScopedOriginalEorRenderItem final {
   bool previous_verified_=false;
   UsaAppliedMaterial prior_applied_material_{};
 };
-bool CaptureEnabled();
 void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     uint8_t* guest_base);
 void CapturePpcCommand(CommandKind kind, uint32_t guest,
                        const PPCContext& ctx,uint8_t* guest_base);
-enum class OriginalSourceCall : uint8_t {
-  None, DrawVertices, DrawIndexedVertices, DrawVerticesUP, SetRenderTarget,
-  SetDepthStencilSurface, ClearF, Resolve, BeginTiling, EndTiling, Present
-};
-OriginalSourceCall CompiledSourceCall(uint32_t guest) noexcept;
 void CaptureOriginalSourceCall(OriginalSourceCall role,uint32_t guest,
     const PPCContext& ctx,uint8_t* base);
 void FinishOriginalPresent();
@@ -203,17 +198,13 @@ void ClearOriginalShaderCaptureIndex() noexcept;
 // SPIR-V; HEORMAT2/HEORREF1/HEORSMP1/HEORVRT1 are metadata-only.
 // This is called once before the Vulkan worker starts. No game assets
 // or confidential shader program bytes are bundled in the public port.
-bool InstallVerifiedSourceShaderPackFromDirectory(
-    const std::filesystem::path& user_private_shader_dir) noexcept;
 bool InstallVerifiedSourceShaderPack(
     std::shared_ptr<const aot::ShaderBank> shaders,
     std::shared_ptr<const aot::EffectCatalog> effects,
     std::shared_ptr<const aot::ReflectionBank> reflection,
     std::shared_ptr<const aot::OriginalXdkShaderSamplers> samplers = {},
     std::shared_ptr<const aot::OriginalVirtualShaderIdentity> virtual_ids = {});
-bool HasVerifiedSourceShaderPack() noexcept;
 // Source-only identity metadata permits live AOT demand before the first SPIR-V pair exists.
-bool HasVerifiedOriginalShaderCaptureIndex() noexcept;
 void ClearVerifiedSourceShaderPack() noexcept;
 // Thread-safe source submission. A complete source-proven EoR engine owner
 // must supply this per-frame; startup AOT shader banks alone are insufficient.
@@ -335,8 +326,6 @@ bool InstallVerifiedWorkerEorCatalogFactory(
 void InstallOriginalEorGameAssetRoot(
     const std::filesystem::path& user_original_game_root);
 void ClearOriginalEorGameAssetRoot() noexcept;
-void InstallOriginalEorMaterialCandidateIndexPath(
-    const std::filesystem::path& private_source_index);
 void ClearVerifiedWorkerEorCatalogFactory() noexcept;
 void ClearVerifiedWorkerEorOwnerCatalog() noexcept;
 void ClearVerifiedWorkerEorFrame() noexcept;
@@ -363,12 +352,6 @@ struct OriginalEorSourceCoverage {
   bool complete_xdk_timeline=false;
 };
 OriginalEorSourceCoverage GetOriginalEorSourceCoverage() noexcept;
-#ifdef _WIN32
-// UI-thread entry points. post must enqueue asynchronously onto that thread.
-bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
-    std::function<bool(std::function<void()>)> post) noexcept;
-void StopExclusiveEorFrames() noexcept;
-#endif
 #if !defined(HULK_EOR_ONLY)
 native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
     native_x_renderer::Device& device) noexcept;

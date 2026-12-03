@@ -229,6 +229,7 @@ UploadedEorTexture UploadExplicitOriginalTexture(
   out.original_texture_hash=original.hash;
   out.original_mip_levels=initial.NumSubresources;
   out.view_kind=view_kind;
+  for(const auto& mip:image.mips)out.archive_upload_payload_bytes+=mip.blocks.size();
   host_device->CreateTexture(desc,&initial,&out.host_texture);
   if(!out.host_texture || !out.SRV())
     throw std::runtime_error("Vulkan/DiligentCore could not allocate original EoR texture");
@@ -275,6 +276,7 @@ UploadedEorTexture UploadVerifiedOriginalTexture(
     TextureData data{subresources.data(),6};
     UploadedEorTexture out;
     out.original_texture_hash=original.hash;out.original_mip_levels=1;out.view_kind=view_kind;
+    for(const auto& face:faces)out.archive_upload_payload_bytes+=face.mips.front().blocks.size();
     host->CreateTexture(desc,&data,&out.host_texture);
     if(!out.host_texture || !out.SRV())
       throw std::runtime_error("Native Vulkan cube allocation failed");

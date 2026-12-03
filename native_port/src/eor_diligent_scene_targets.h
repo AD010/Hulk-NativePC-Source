@@ -28,6 +28,22 @@ namespace hulk::eor::gpu {
 // to these host formats by the caller; never select one from surface size.
 enum class NativeColorFormat : uint8_t { Unknown, Rgba8, Rgba16Float };
 enum class NativeDepthFormat : uint8_t { Unknown, D24S8, D32Float, None };
+// A scalar AOT sampler consumes the logical components returned by its
+// source TFETCH. For a native RGBA Resolve, the original format-6 B,G,R,A
+// mapping is a view, not a second copy or a guest-memory texture.
+enum class OriginalResolvedView : uint8_t { Invalid, Identity, BlueFirst, DepthRR11 };
+inline constexpr OriginalResolvedView ClassifyOriginalResolvedView(
+    uint32_t format,uint32_t sampling,bool fp16,bool depth24) noexcept {
+  const auto layout=sampling&0x7ffffu;
+  if(depth24)return format==22u && layout==0x1690u ?
+      OriginalResolvedView::DepthRR11:OriginalResolvedView::Invalid;
+  if(fp16)return format==29u && layout==0xd11u ?
+      OriginalResolvedView::Identity:OriginalResolvedView::Invalid;
+  if(format!=6u)return OriginalResolvedView::Invalid;
+  if(layout==0xd10u)return OriginalResolvedView::Identity;
+  if(layout==0xc14u)return OriginalResolvedView::BlueFirst;
+  return OriginalResolvedView::Invalid;
+}
 // Original XDK device/screen identities must come from an independent
 // USA executable memory proof. Renderer must NEVER derive them from a
 // shader name, material hash or nearest active PM4 target.
@@ -68,6 +84,9 @@ struct OriginalNativeTargetGraph {
   std::map<uint32_t,NativeColorFormat> color_formats;
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
+  // Depth copies are independent single-sample snapshots, not color images.
+  std::map<uint32_t,uint32_t> depth_resolves; // destination -> exact source epoch
+  bool HasDepthResolve(uint32_t id) const noexcept {return depth_resolves.contains(id);}
   // Proven identical source color layout: distinct logical XDK owners,
   // a single ordinary native Vulkan texture. No guest memory is allocated.
   std::map<uint32_t,uint32_t> identical_color_backing;
@@ -132,6 +151,23 @@ struct OriginalNativeTargetGraph {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
 };
+// Original USA selector 4: full, single-sample D24S8 snapshot.
+inline std::optional<uint32_t> OriginalFullDepthResolveSource(const xdk::RawCommand& cmd) noexcept {
+  if(cmd.kind!=xdk::CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[3] ||
+     cmd.gpr[2] || cmd.gpr[4] || cmd.gpr[5] || cmd.gpr[6] ||
+     !cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)return {};
+  const auto& live=*cmd.captured_resolve_targets;
+  if(live.original_guest_device!=cmd.gpr[0] ||
+     cmd.captured_resolve_fixed->original_guest_device!=cmd.gpr[0] || !live.original_depth_guest_object ||
+     !live.original_depth_extent)return {};
+  const auto size=*live.original_depth_extent;
+  const auto surface=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2000u);
+  const auto depth=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u);
+  if(!size.width || !size.height || size.width>8192u || size.height>8192u ||
+     !surface || !depth || ((*surface>>16u)&3u) || ((*depth>>16u)&1u) ||
+     (*surface&0x3fffu)<size.width)return {};
+  return live.original_depth_guest_object;
+}
 // RB_COLOR_MASK may retain write bits for an explicitly unbound slot.
 // Only the independently captured full XDK attachment shadow can prove
 // that those bits cannot write an image. Preserve the original mask when
@@ -373,7 +409,13 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     if(!charge(id,false,false))return false;
   }
   for(auto id:graph.depths)if(!charge(id,true,false))return false;
-  for(auto id:graph.resolves)if(!charge(id,false,true))return false;
+  for(const auto& [dest,src]:graph.depth_resolves)
+    if(!graph.HasResolve(dest) || !graph.HasDepthImage(src) || graph.Samples(src,0)!=1u ||
+       graph.Samples(dest,0)!=1u || graph.HasColor(dest) || graph.HasDepth(dest) ||
+       graph.color_formats.contains(dest) ||
+       !graph.extents.contains(dest) || !graph.extents.contains(src) ||
+       graph.extents.at(dest)!=graph.extents.at(src))return false;
+  for(auto id:graph.resolves)if(!charge(id,graph.HasDepthResolve(id),true))return false;
   for(auto id:graph.partial_msaa_sources)
     if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
   // The final scene has an additional single-sample image only for MSAA.
@@ -650,6 +692,130 @@ struct OriginalTargetFailureWitness {
   bool depth_known=false,color_ready=false,depth_ready=false,stencil_ready=false;
   std::optional<OriginalProjectionFailureDetails> projection;
 };
+// Terminal retail wrappers may identify the last screen color with a
+// different XDK object. Prove this handoff chronologically, independently
+// of earlier shadow and quarter-resolution passes. Original register
+// layout is a source witness only; host storage is one ordinary texture.
+inline std::optional<std::pair<uint32_t,uint32_t>> OriginalTerminalColorHandoff(
+    const xdk::Frame& source) {
+  if(source.commands.empty())return {};
+  const uint32_t front=source.commands.back().gpr[1];
+  const auto terminal=std::find_if(source.commands.begin(),source.commands.end(),
+      [&](const auto& cmd){return cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]==front;});
+  if(terminal==source.commands.end() || terminal->gpr[1] ||
+     !terminal->captured_resolve_targets || !terminal->captured_resolve_fixed)return {};
+  const auto& live=*terminal->captured_resolve_targets;
+  const auto& fixed=*terminal->captured_resolve_fixed;
+  using Layout=std::array<uint32_t,4>;
+  const auto layout=[](const xdk::OriginalVsMatrices& s,const xdk::OriginalXdkFixedGraphicsState& f)
+      ->std::optional<Layout> {
+    if(!s.original_rt0_guest_object || !s.original_color_extent || !s.original_color_attachments ||
+       s.original_guest_device!=f.original_guest_device)return {};
+    const auto& attachments=*s.original_color_attachments;
+    if(attachments[0].guest_object!=s.original_rt0_guest_object ||
+       attachments[0].extent!=s.original_color_extent)return {};
+    for(size_t i=1;i<4;++i)if(attachments[i].guest_object)return {};
+    const auto pitch=f.ReadOriginalXenosRegister(0x2000u);
+    const auto color=f.ReadOriginalXenosRegister(0x2001u);
+    const auto size=*s.original_color_extent;
+    if(!pitch || !color || !size.width || !size.height || size.width>8192u || size.height>8192u ||
+       (*pitch&0x3fffu)<size.width || ((*pitch>>16u)&3u) || ((*color>>16u)&15u))return {};
+    const uint32_t tiles=(((*pitch&0x3fffu)+79u)/80u)*((size.height+15u)/16u);
+    if(!tiles || (*color&0x7ffu)+tiles>2048u)return {};
+    return Layout{*pitch,*color,size.width,size.height};
+  };
+  const auto expected=layout(live,fixed);
+  const uint32_t dest=live.original_rt0_guest_object;
+  if(!expected || terminal->captured_resolve_color_owner!=dest)return {};
+  const uint32_t base=(*expected)[1]&0x7ffu;
+  const uint32_t end=base+((((*expected)[0]&0x3fffu)+79u)/80u)*(((*expected)[3]+15u)/16u);
+  const auto depth_disjoint=[&](const xdk::OriginalVsMatrices& s,
+                                const xdk::OriginalXdkFixedGraphicsState& f) {
+    if(!s.original_depth_guest_object || !s.original_depth_extent)return false;
+    const auto pitch=f.ReadOriginalXenosRegister(0x2000u);
+    const auto depth=f.ReadOriginalXenosRegister(0x2002u);
+    const auto size=*s.original_depth_extent;
+    if(!pitch || !depth || !size.width || !size.height || size.width>8192u || size.height>8192u ||
+       (*pitch&0x3fffu)<size.width || ((*pitch>>16u)&3u) || ((*depth>>16u)&1u))return false;
+    const uint32_t lo=*depth&0x7ffu;
+    const uint32_t hi=lo+(((*pitch&0x3fffu)+79u)/80u)*((size.height+15u)/16u);
+    return hi<=2048u && (hi<=base || end<=lo);
+  };
+  // Do not globally alias an owner that was used earlier in this frame.
+  // The only newly shared owner is the terminal, read-only wrapper.
+  size_t terminal_index=static_cast<size_t>(terminal-source.commands.begin());
+  bool terminal_bind=false;
+  uint32_t writer=0;
+  for(size_t i=terminal_index;i>0;) {
+    const auto& cmd=source.commands[--i];
+    if(cmd.kind==xdk::CommandKind::SetRenderTarget) {
+      if(cmd.gpr[1]>3u || (cmd.gpr[1] && cmd.gpr[2]))return {};
+      if(!cmd.gpr[1] && cmd.gpr[2]==dest) {
+        if(terminal_bind || writer)return {};
+        terminal_bind=true;
+      }
+      continue;
+    }
+    if(cmd.kind==xdk::CommandKind::SetDepthStencilSurface)continue;
+    if(cmd.kind==xdk::CommandKind::Resolve) {
+      if(!writer)return {}; // no intervening copy/clear semantics inferred
+      continue;
+    }
+    const xdk::OriginalVsMatrices* s=nullptr;
+    const xdk::OriginalXdkFixedGraphicsState* f=nullptr;
+    bool writes_color=false,consumes_depth=false;
+    if(cmd.draw_ordinal!=UINT32_MAX) {
+      if(cmd.draw_ordinal>=source.calls.size())return {};
+      const auto& d=source.calls[cmd.draw_ordinal];
+      if(!d.observed_vs_matrices || !d.observed_shader_constants ||
+         !d.observed_shader_constants->fixed_graphics_state)return {};
+      s=&*d.observed_vs_matrices;f=&*d.observed_shader_constants->fixed_graphics_state;
+      const auto mask=f->ReadOriginalXenosRegister(0x2104u);
+      const auto control=f->ReadOriginalXenosRegister(0x2200u);
+      if(!mask || !control || (*mask&~15u))return {};
+      writes_color=(*mask&15u)!=0u;
+      consumes_depth=(*control&3u)!=0u;
+    } else if(cmd.kind==xdk::CommandKind::ClearF) {
+      if(!cmd.captured_clear || !cmd.captured_clear_targets || !cmd.captured_clear_fixed)return {};
+      s=cmd.captured_clear_targets.get();f=cmd.captured_clear_fixed.get();
+      const auto flags=cmd.captured_clear->flags;
+      if(flags&~0x31u)return {};
+      writes_color=(flags&1u)!=0u;
+      consumes_depth=(flags&0x30u)!=0u;
+    } else return {};
+    if(s->original_rt0_guest_object==dest)return {};
+    // Once the last writer is found, older unrelated passes cannot
+    // invalidate this final-only handoff. The normal graph still
+    // independently proves initialization of the writer's image.
+    if(writer)continue;
+    if(s->original_guest_device!=live.original_guest_device ||
+       (consumes_depth && !depth_disjoint(*s,*f)))return {};
+    if(writes_color) {
+      if(!terminal_bind || layout(*s,*f)!=expected)return {};
+      writer=s->original_rt0_guest_object;
+      // Earlier passes are checked only for reuse of the terminal ID.
+      // They may include shadow storage and other attachment extents.
+      for(size_t j=0;j<i;++j) {
+        const auto& earlier=source.commands[j];
+        if(earlier.kind==xdk::CommandKind::SetRenderTarget && earlier.gpr[2]==dest)return {};
+        if(earlier.kind==xdk::CommandKind::Resolve &&
+           (earlier.captured_resolve_color_owner==dest || earlier.gpr[3]==dest))return {};
+        const xdk::OriginalVsMatrices* e=nullptr;
+        if(earlier.draw_ordinal!=UINT32_MAX) {
+          const auto& d=source.calls[earlier.draw_ordinal];
+          if(d.observed_vs_matrices)e=&*d.observed_vs_matrices;
+        } else if(earlier.captured_clear_targets)e=earlier.captured_clear_targets.get();
+        if(e && (e->original_rt0_guest_object==dest ||
+          std::find(e->original_texture_guest_objects.begin(),e->original_texture_guest_objects.end(),dest)!=
+              e->original_texture_guest_objects.end() ||
+          std::find(e->original_vertex_texture_guest_objects.begin(),e->original_vertex_texture_guest_objects.end(),dest)!=
+              e->original_vertex_texture_guest_objects.end()))return {};
+      }
+      return std::pair{dest,writer};
+    }
+  }
+  return {};
+}
 // A fixed rejection label never contains private resource addresses or data.
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
@@ -859,6 +1025,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
                            (cmd.captured_clear->flags&0x30u)!=0,cmd.captured_clear->flags))
         return reject(surface_failure?surface_failure:"Clear surface format, extent or samples");
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
+      if(cmd.gpr[1]==4u) {
+        backing_complete=false;
+        const auto id=OriginalFullDepthResolveSource(cmd);
+        if(!id || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
+           !register_samples(*id,1u))return reject("unverified original depth Resolve surface");
+        depths.insert(*id);output.format.depth=NativeDepthFormat::D24S8;
+        continue;
+      }
       if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed || cmd.gpr[1]) {
         backing_complete=false;
         continue;
@@ -883,6 +1057,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(lo<end && base<hi)exact=false;
     if(exact)for(const auto id:colors)
       if(id!=*colors.begin())graph.identical_color_backing.emplace(id,*colors.begin());
+  }
+  // A mixed-size frame can still have a proven final-only color handoff.
+  if(graph.identical_color_backing.empty()) {
+    if(const auto handoff=OriginalTerminalColorHandoff(source);handoff &&
+       colors.contains(handoff->first) && colors.contains(handoff->second))
+      graph.identical_color_backing.emplace(handoff->first,handoff->second);
   }
   // Only actual Draw/Clear depth consumers establish physical storage.
   // Equal extents alone do not establish format or sample count, either.
@@ -1217,6 +1397,20 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       }
       case xdk::CommandKind::Resolve: {
         const auto dest=cmd.gpr[3];
+        if(cmd.gpr[1]==4u) {
+          const auto id=OriginalFullDepthResolveSource(cmd);
+          if(final_resolved || !id || !active_depth || *active_depth!=*id ||
+             !depths.contains(*id) || !initialized_depth.contains(*id) ||
+             !initialized_stencil.contains(*id) || dest==front || !dest ||
+             colors.contains(dest) || depth_owners.contains(dest) || graph.color_formats.contains(dest) ||
+             !register_extent(dest,graph.extents.at(*id)) || !register_samples(dest,1u))
+            return reject("original depth Resolve needs initialized matching D24S8 source");
+          const auto [it,inserted]=graph.depth_resolves.emplace(dest,*id);
+          if(!inserted && it->second!=*id)return reject("depth Resolve destination owner changed");
+          resolve_destinations.insert(dest);completed_resolves.insert(dest);
+          break;
+        }
+        if(graph.HasDepthResolve(dest))return reject("color Resolve aliases depth snapshot");
         const auto selected=xdk::OriginalColorResolveSource(cmd,active_color);
         if(!selected || (cmd.gpr[1] && (!upper_owners[cmd.gpr[1]-1u] ||
              *upper_owners[cmd.gpr[1]-1u]!=*selected)))
@@ -1346,7 +1540,9 @@ class DiligentSceneTargets {
   bool ResolveOriginalIntermediate(uint32_t guest_destination,
       const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt,
       bool reuse_msaa_scratch=false,bool* msaa_scratch_ready=nullptr);
-  Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination) const noexcept;
+  bool ResolveOriginalDepthIntermediate(uint32_t destination,uint32_t source);
+  Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination,
+      OriginalResolvedView view=OriginalResolvedView::Identity) const noexcept;
   bool DepthBound() const noexcept;
   bool BeginScene(); // does not clear: the real EoR Clear/Depth ABI owns it
   // Execute original XDK ClearF on independently OWNED native RT0/depth.

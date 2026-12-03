@@ -44,6 +44,7 @@ class DiligentOriginalTextureResidency final {
   std::vector<OriginalDiligentSampler> BindMaterial(
       std::span<const VerifiedNativeMaterialImage> source_proven);
 
+  // Number of strongly retained archive-cache entries (not total GPU images).
   std::size_t ResidentCount() const noexcept;
   void Clear() noexcept; // material pins survive until the caller releases them
  private:

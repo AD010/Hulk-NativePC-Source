@@ -274,6 +274,12 @@ try {
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_flat_assets.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_flat_assets.py'), $Sdk) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_xaudio2_output.py'), $Sdk) $Source
+  # Explicit developer opt-in only: never include initial image material in Release.
+  $PrivateInitialDataExport = $env:HULK_PRIVATE_INITIAL_DATA_EXPORT
+  if ($PrivateInitialDataExport) {
+    Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_hulk_initial_data_export.py')) $Source
+    Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_initial_data_export.py'), $Sdk) $Source
+  }
   # Same SSE4.2 baseline for the SDK and generated native PPC target.
   # SIMDe provides the portable implementation when AVX is unavailable.
   $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
@@ -308,7 +314,23 @@ try {
   Invoke-Checked 'python' @($PpcTool, 'prepare', $LocalXex,
     (Join-Path $Source 'missing_funcs.toml'),
     (Join-Path $Source 'indirect_funcs.toml')) $Source
-  Invoke-Checked $Codegen @('codegen', (Join-Path $Source 'incredible_hulk_manifest.toml')) $Source
+  if ($PrivateInitialDataExport) {
+    $env:HULK_PRIVATE_INITIAL_DATA_SOURCE_SHA256 = $XexSha256
+  }
+  try {
+    Invoke-Checked $Codegen @('codegen', (Join-Path $Source 'incredible_hulk_manifest.toml')) $Source
+  } finally {
+    # Do not rerun the export from a later automatic Ninja codegen invocation.
+    if ($PrivateInitialDataExport) {
+      Remove-Item Env:HULK_PRIVATE_INITIAL_DATA_EXPORT -ErrorAction SilentlyContinue
+      Remove-Item Env:HULK_PRIVATE_INITIAL_DATA_SOURCE_SHA256 -ErrorAction SilentlyContinue
+    }
+  }
+  if ($PrivateInitialDataExport) {
+    $InitialDataValidator = Join-Path (Split-Path $Source -Parent) 'ci/validate_hulk_initial_data.py'
+    Invoke-Checked 'python' @($InitialDataValidator, '--self-test') $Source
+    Invoke-Checked 'python' @($InitialDataValidator, $PrivateInitialDataExport) $Source
+  }
   # ReXGlue codegen refreshes generated/rexglue.cmake. Its upstream
   # name sanitizer historically stripped underscores from project names,
   # resulting in an invalid incrediblehulk_manifest.toml during the Ninja

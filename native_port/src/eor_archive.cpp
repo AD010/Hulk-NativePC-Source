@@ -5,6 +5,15 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace hulk::eor {
 namespace {
@@ -172,19 +181,54 @@ std::vector<std::byte> ReadResource(const std::filesystem::path& archive,
   if (resource.offset < 4 || resource.size == 0 ||
       resource.size > maximum_size)
     throw std::runtime_error("Unsafe EoR archive resource bounds");
-  std::error_code ec;
-  const auto bytes_on_disk = std::filesystem::file_size(archive, ec);
-  if (ec || static_cast<uint64_t>(resource.offset) + resource.size >
-                bytes_on_disk)
+  // Validate and read the SAME open file. Each independent archive request
+  // owns its handle and offset, including concurrent UI/texture streaming.
+  // No SDK file handle, guest pointer, or new runtime DLL is involved.
+  const uint64_t end=uint64_t(resource.offset)+uint64_t(resource.size);
+#ifdef _WIN32
+  struct File {
+    HANDLE handle=INVALID_HANDLE_VALUE;
+    ~File() { if(handle!=INVALID_HANDLE_VALUE) CloseHandle(handle); }
+  } file{CreateFileW(archive.c_str(),GENERIC_READ,
+      FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+      OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
+  if(file.handle==INVALID_HANDLE_VALUE || GetFileType(file.handle)!=FILE_TYPE_DISK)
+    throw std::runtime_error("Cannot open EoR archive");
+  LARGE_INTEGER size{};
+  if(!GetFileSizeEx(file.handle,&size) || size.QuadPart<0 ||
+     end>uint64_t(size.QuadPart))
     throw std::runtime_error("EoR resource extends beyond archive");
-  std::ifstream file(archive, std::ios::binary);
-  if (!file) throw std::runtime_error("Cannot open EoR archive");
+  LARGE_INTEGER offset{};
+  offset.QuadPart=resource.offset;
+  if(!SetFilePointerEx(file.handle,offset,nullptr,FILE_BEGIN))
+    throw std::runtime_error("Cannot seek EoR archive");
+  std::vector<std::byte> data(resource.size);
+  size_t done=0;
+  while(done<data.size()) {
+    // Bounded synchronous calls on a private handle, not sector-aligned
+    // direct I/O. Original ARC records may begin at arbitrary byte offsets.
+    const auto chunk=static_cast<DWORD>(std::min<size_t>(data.size()-done,8u<<20));
+    DWORD received=0;
+    if(!ReadFile(file.handle,data.data()+done,chunk,&received,nullptr) ||
+       !received || received>chunk)
+      throw std::runtime_error("Failed to read EoR resource data");
+    done+=received;
+  }
+  return data;
+#else
+  std::ifstream file(archive,std::ios::binary|std::ios::ate);
+  if(!file)throw std::runtime_error("Cannot open EoR archive");
+  const auto size=file.tellg();
+  if(size<0 || end>static_cast<uint64_t>(size))
+    throw std::runtime_error("EoR resource extends beyond archive");
   file.seekg(static_cast<std::streamoff>(resource.offset));
+  if(!file)throw std::runtime_error("Cannot seek EoR archive");
   std::vector<std::byte> data(resource.size);
   file.read(reinterpret_cast<char*>(data.data()),
             static_cast<std::streamsize>(data.size()));
-  if (!file) throw std::runtime_error("Failed to read EoR resource data");
+  if(!file)throw std::runtime_error("Failed to read EoR resource data");
   return data;
+#endif
 }
 
 }  // namespace hulk::eor

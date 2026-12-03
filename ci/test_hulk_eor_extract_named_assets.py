@@ -125,6 +125,38 @@ class TestEorNamedResourceExtraction(unittest.TestCase):
             extract(index, {"Fonts": archive},
                     [("Fonts", "font_missing")], self.root / "private_xbox")
 
+    def test_complete_category_unknown_hash_and_named_alias(self):
+        known = int(resource_hash("font_clean"), 16)
+        index = self.write("all.ind", make_index([
+            ("Fonts", [(1, 4, 3, 7), (known, 7, 4, 0)]),
+            ("Textures", [(2, 4, 2, 0)])
+        ], ">"))
+        font = self.write("fonts.arc", make_data(b"abcDEFG"))
+        tex = self.write("tex.arc", make_data(b"XY"))
+        out = self.root / "all"
+        report = extract(index, {"Fonts": font, "Textures": tex},
+                         [("Fonts", "font_clean"), ("Fonts", "font_clean")],
+                         out, all_categories=("Fonts", "Textures", "Fonts"))
+        self.assertEqual(len(report["records"]), 3)
+        self.assertEqual((out / "Fonts/00000001.bin").read_bytes(), b"abc")
+        self.assertEqual((out / f"Fonts/{known:08X}.bin").read_bytes(), b"DEFG")
+        self.assertEqual((out / "Textures/00000002.bin").read_bytes(), b"XY")
+        self.assertIsNone(report["records"][0]["source_name"])
+        self.assertEqual(report["records"][0]["reserved"], 7)
+        self.assertEqual(report["records"][1]["source_name"], "font_clean")
+        self.assertTrue(all(not row["payload_format_verified"] for row in report["records"]))
+        self.assertFalse(list(out.rglob("*.tmp")))
+
+    def test_complete_category_preflight_does_not_emit_partial_batch(self):
+        index = self.write("bad.ind", make_index([
+            ("Fonts", [(1, 4, 3, 0), (2, 7, 999, 0)])
+        ], "<"))
+        archive = self.write("bad.arc", make_data(b"abc"))
+        out = self.root / "badout"
+        with self.assertRaisesRegex(ValueError, "Out-of-bounds"):
+            extract(index, {"Fonts": archive}, [], out, all_categories=("Fonts",))
+        self.assertFalse(out.exists())
+
     def test_rejects_unsafe_name_and_missing_category(self):
         with self.assertRaises(Exception):
             selector("Fonts:../../font_clean")

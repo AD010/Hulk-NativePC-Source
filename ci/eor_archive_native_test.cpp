@@ -160,6 +160,27 @@ int main() {
   MustThrow([&] { (void)ReadResource(temp, Resource{0, 99999, 8, 0}); });
   MustThrow([&] { (void)ReadResource(temp, Resource{0, 4, 8, 0}, 7); });
   MustThrow([&] { (void)ReadResource(temp, Resource{0, 0, 8, 0}); });
+  MustThrow([&] { (void)ReadResource(temp, Resource{0, 4, 0, 0}); });
+  MustThrow([&] { (void)ReadResource(temp, Resource{0, UINT32_MAX, 8, 0}); });
+  MustThrow([&] { (void)ReadResource(temp.parent_path(), valid); });
+  Expect(ReadResource(temp,Resource{0,12,5,0})==Bytes{
+      std::byte{'O'},std::byte{'T'},std::byte{'H'},std::byte{'E'},std::byte{'R'}},
+      "Exact end-of-archive read rejected");
+  // A non-ASCII path must reach CreateFileW unchanged. Cross the native
+  // chunk boundary and verify an unaligned record byte-for-byte.
+  const auto chunk_path=temp.parent_path()/std::filesystem::path(u8"hulk-\u0440\u0435\u0441\u0443\u0440\u0441\u044b-io.arc");
+  {
+    std::ofstream out(chunk_path,std::ios::binary|std::ios::trunc);
+    std::vector<char> bytes((8u<<20)+19);
+    for(size_t i=0;i<bytes.size();++i)bytes[i]=char(i%127u);
+    out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+    Expect(bool(out),"Cannot prepare native file fixture");
+  }
+  const auto chunked=ReadResource(chunk_path,Resource{0,7,(8u<<20)+12,0});
+  Expect(chunked.size()==(8u<<20)+12,"Native multi-chunk length mismatch");
+  for(size_t i=0;i<chunked.size();++i)
+    Expect(chunked[i]==static_cast<std::byte>((i+7u)%127u),"Native multi-chunk bytes differ");
+  std::filesystem::remove(chunk_path);
   // Original UI material/font catalogue: prove both platforms stay
   // tagged by source, and Xbox-specific bytes are never silently
   // reinterpreted as PC graphics without a real texture decoder.

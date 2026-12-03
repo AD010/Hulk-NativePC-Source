@@ -45,6 +45,7 @@
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
 #include "eor_qa_rejected_frame.h"
+#include "eor_original_surface_epochs.h"
 #include "Buffer.h"
 #include "RenderDevice.h"
 #include "DeviceContext.h"
@@ -193,6 +194,7 @@ aot::OriginalPixelSamplerCache g_pixel_sampling;
 aot::OriginalVertexSamplerCache g_vertex_sampling;
 XdkCallsiteEvidence g_callsite_evidence;
 CompletedFrameMailbox g_frames_for_native;
+void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept;
 #ifdef _WIN32
 // Protected by g_mutex. Posts at most one deferred UI task; GPU operations
 // run after releasing the PPC capture lock.
@@ -780,6 +782,11 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
     }
     {PcDispatchScope scope;(*original)(ctx,base);}
     if(!ui::OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32))return true;
+    // The original frontend entry and the added PC Exit widget are two
+    // independent milestones. Keep the real owner visible to private QA
+    // even if the additional widget cannot be installed.
+    if(std::getenv("HULK_QA_CAPTURE_DIR"))
+      REXLOG_INFO("[HULK/QA-FRONTEND-OWNER] state=entered");
     try {
       PcDispatchScope scope;
       (void)InstallOriginalFrontendExit(ctx,base,root,read,false);
@@ -788,6 +795,8 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
     }
     return true;
   }
+  if(event==ui::FrontendEvent::Leave && std::getenv("HULK_QA_CAPTURE_DIR"))
+    REXLOG_INFO("[HULK/QA-FRONTEND-OWNER] state=left");
   if(g_frontend_exit_base!=base || g_frontend_exit_view.Owner()!=root)return false;
   if(event==ui::FrontendEvent::Leave) {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);
@@ -3347,15 +3356,16 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
   }
   if(kind==CommandKind::Resolve) {
     event.captured_resolve=CaptureOriginalColorResolveRegion(event.gpr,ReadGuest,guest_base);
-    if(event.captured_resolve && event.gpr[1]<4u &&
+    if(event.captured_resolve && event.gpr[1]<=4u &&
        (event.gpr[1] || event.gpr[2] || event.gpr[4] || REXCVAR_GET(hulk_eor_vulkan_replay))) {
       if(auto state=CaptureUsaVsMatrices(event.gpr[0],ReadGuest,guest_base)) {
         event.captured_resolve_raster=state->raster;
         const auto slot=event.gpr[1];
-        if(state->original_color_attachments)
+        if(slot<4u && state->original_color_attachments)
           event.captured_resolve_color_owner=(*state->original_color_attachments)[slot].guest_object;
         else if(!slot)event.captured_resolve_color_owner=state->original_rt0_guest_object;
-        if(!slot && event.captured_resolve_color_owner && REXCVAR_GET(hulk_eor_vulkan_replay)) {
+        if(((!slot && event.captured_resolve_color_owner) ||
+            (slot==4u && state->original_depth_guest_object)) && REXCVAR_GET(hulk_eor_vulkan_replay)) {
           if(const auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base)) {
             try {
               event.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(std::move(*state));
@@ -3573,6 +3583,13 @@ void FinishOriginalPresent() {
                   r[4], r[5], r[6], r[7]);
     }
   }
+  // A slow Vulkan worker can replace several real original frames in the
+  // mailbox. Discover missing original shader pairs from the producer's
+  // immutable snapshot BEFORE publication; otherwise transient menu,
+  // loading or world material passes can disappear without ever reaching
+  // the incremental compiler. This never admits an incomplete GPU frame.
+  if(REXCVAR_GET(hulk_eor_vulkan_replay))
+    RecordObservedOriginalAotPairDemand(frame);
   // The actual guest Present boundary is the only source of completed
   // original frames. The native Vulkan consumer receives this real,
   // immutable PPC Draw/matrix/object snapshot through TakeCompletedPpcFrame.
@@ -4494,37 +4511,9 @@ bool SameAutomaticScene(const AutomaticSceneContract& a,
          x.guest_depth==y.guest_depth &&
          gpu::SameOriginalTargetStorage(a.format.original_graph,b.format.original_graph);
 }
-struct AutomaticArchivePaths {
-  std::filesystem::path index,models,textures,streams;
-};
-std::optional<AutomaticArchivePaths> FindAutomaticArchives(
-    const std::filesystem::path& root) {
-  std::optional<AutomaticArchivePaths> resident_only;
-  for(const auto& location:hulk::eor::source::OriginalArchiveLocations(root)) {
-    const auto& index=location.index;
-    const auto& dir=location.directory;
-    const auto models=dir/"MODELS.ARC";
-    const auto textures=dir/"TEXTURES.ARC";
-    if(!hulk::eor::source::IsArchiveFile(models) ||
-       !hulk::eor::source::IsArchiveFile(textures))continue;
-    const auto streams=hulk::eor::source::OriginalTextureStreamArchive(location);
-    try {
-      const auto parsed=Index::LoadPinnedUsaGraphicsArchive(index);
-      const auto& groups=parsed.groups();
-      if(!ArchiveCoversIndexedGroup(groups.at("Models"),models) ||
-         !ArchiveCoversIndexedGroup(groups.at("Textures"),textures) ||
-         (!streams.empty() && !ArchiveCoversIndexedGroup(groups.at("TexStreams"),streams)))
-        continue;
-      AutomaticArchivePaths candidate{index,models,textures,streams};
-      // Prefer the complete indexed texture family rather than silently
-      // choosing a resident-only directory before a later full pack.
-      // Never borrow the streaming archive from a different family.
-      if(!streams.empty())return candidate;
-      if(!resident_only)resident_only=std::move(candidate);
-    } catch(const std::exception&) {}
-  }
-  return resident_only;
-}
+using AutomaticArchivePaths=hulk::eor::source::GraphicsArchivePaths;
+using hulk::eor::source::FindGraphicsArchives;
+
 // Archive identity, immutable GPU mesh allocations, texture residency and
 // compiled source shader modules are independent of the current screen RT
 // graph. Share them across menu/gameplay transitions and native resizes.
@@ -5323,6 +5312,15 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // A rejected new frame must not retire an otherwise usable owner.
       const char* target_rejection=nullptr;
       gpu::OriginalTargetFailureWitness target_witness;
+      // Normalize only the native replay copy, after original Draw
+      // identity validation and before ALL graph/material/PSO consumers.
+      // Keep the original capture intact for the source shader census.
+      const auto replay_frame=NormalizeOriginalSurfaceEpochs(frame);
+      if(!replay_frame) {
+        ReportRejected(frame->sequence,"original surface epoch rebind not proven",frame.get());
+        return;
+      }
+      frame=replay_frame;
       const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection,&target_witness);
       if(!contract) {
         const auto detail=std::string("original target contract incomplete: ")+
@@ -5485,7 +5483,7 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
   const auto contract=OriginalTargetContract(*source,backbuffer,pack);
   if(!contract)return {};
   if(!resources || !resources->Matches(host.device(),pack,root,candidate)) {
-    const auto paths=FindAutomaticArchives(root);
+    const auto paths=FindGraphicsArchives(root);
     if(!paths)return {};
     resources=std::make_shared<AutomaticEorResources>(host.device(),pack,*paths,root,candidate);
   }
@@ -5863,7 +5861,10 @@ native_x_renderer::HulkEorPresentResult ReplayVerifiedMixedOriginalFrame(
 // owner catalogue, so the first real city draw can feed the original
 // XenosRecomp/DXC build without scanning/compiling all 5194 programs.
 void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
-  if(!snapshot.sequence || snapshot.dropped || snapshot.dropped_commands)return;
+  // This is compilation demand, NOT permission to present a frame.
+  // Recorded Draws keep their exact ordinals even if the bounded capture
+  // dropped later commands. Each pair is authenticated independently.
+  if(!snapshot.sequence || snapshot.calls.empty())return;
   try {
   std::shared_ptr<const aot::OriginalVirtualShaderIdentity> identities;
   std::shared_ptr<const aot::EffectCatalog> catalog;
@@ -5871,14 +5872,15 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
   {
     std::lock_guard lock(g_mutex);
     // A complete authenticated bank needs no more disk-backed AOT hints.
-    if(g_offline_shader_pack && g_offline_shader_pack->shaders &&
-       g_offline_shader_pack->shaders->expected() &&
-       g_offline_shader_pack->shaders->size()==g_offline_shader_pack->shaders->expected())
+    if(g_original_shader_aot_demand_path.empty() ||
+       (g_offline_shader_pack && g_offline_shader_pack->shaders &&
+        g_offline_shader_pack->shaders->HasFullArchiveCoverage()))
       return;
     identities=g_original_shader_capture_index;
     catalog=g_original_effect_capture_catalog;
     if(g_offline_shader_pack)shaders=g_offline_shader_pack->shaders;
   }
+  if(!identities || !catalog)return;
   std::set<std::pair<uint32_t,uint32_t>> observed;
   for(size_t ordinal=0;ordinal<snapshot.calls.size();++ordinal) {
     const auto& draw=snapshot.calls[ordinal];
@@ -5903,7 +5905,18 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
     // headers and their effect at this exact Draw ordinal. Its AOT request
     // must survive even without a full matrix/geometry snapshot.
     const auto& effect=*draw.observed_live_eor_effect_pass;
-    if(effect.effect_hash && effect.pass_index!=UINT32_MAX)
+    if(!effect.effect_hash || effect.pass_index==UINT32_MAX || ordinal>UINT32_MAX)continue;
+    const auto& v=*draw.observed_live_vertex_shader_header;
+    const auto& p=*draw.observed_live_pixel_shader_header;
+    const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*identities,v,
+        v.original_xdk_shader_guest_object,aot::Stage::Vertex,
+        snapshot.sequence,static_cast<uint32_t>(ordinal));
+    const auto ps=aot::ResolveOriginalLiveXdkShaderSource(*identities,p,
+        p.original_xdk_shader_guest_object,aot::Stage::Pixel,
+        snapshot.sequence,static_cast<uint32_t>(ordinal));
+    if(!vs || !ps || !catalog->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))continue;
+    if(!shaders || !shaders->Find(*vs,aot::Stage::Vertex) ||
+                   !shaders->Find(*ps,aot::Stage::Pixel))
       observed.emplace(effect.effect_hash,effect.pass_index);
   }
   if(observed.empty())return;
@@ -6058,7 +6071,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
       root=g_original_game_asset_root;
       candidate=g_original_material_candidate_index;
     }
-    const auto paths=FindAutomaticArchives(root);
+    const auto paths=FindGraphicsArchives(root);
     if(!paths)return false;
     auto session=std::make_shared<ExclusiveEorSession>();
     session->host=std::move(host);

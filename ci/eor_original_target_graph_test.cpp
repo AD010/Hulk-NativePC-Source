@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_diligent_scene_targets.h"
 #include "../native_port/src/eor_qa_rejected_frame.h"
+#include "../native_port/src/eor_original_surface_epochs.h"
 #include "../native_port/src/eor_original_pipeline_state_key.h"
 #include <sstream>
 #undef NDEBUG
@@ -50,6 +51,70 @@ Frame Source() {
 }
 }
 int main() {
+  // Live #279 post-process fetch (draw 483, s1): one native RGBA8
+  // Resolve, blue-first swizzle, linear filtering. Depth s4 is distinct.
+  static_assert(gpu::ClassifyOriginalResolvedView(6u,2624532u,false,false)==
+                gpu::OriginalResolvedView::BlueFirst);
+  static_assert(gpu::ClassifyOriginalResolvedView(6u,0xd10u,false,false)==
+                gpu::OriginalResolvedView::Identity);
+  static_assert(gpu::ClassifyOriginalResolvedView(22u,5776u,false,true)==
+                gpu::OriginalResolvedView::DepthRR11);
+  static_assert(gpu::ClassifyOriginalResolvedView(6u,5776u,false,false)==
+                gpu::OriginalResolvedView::Invalid);
+  static_assert(gpu::ClassifyOriginalResolvedView(22u,5776u,false,false)==
+                gpu::OriginalResolvedView::Invalid);
+  static_assert(gpu::ClassifyOriginalResolvedView(29u,0xd11u,true,false)==
+                gpu::OriginalResolvedView::Identity);
+  {
+    // #279: one retail depth wrapper changes 1024x1024 -> 1280x720
+    // and RT0 is reused 1280x720 -> 320x180 -> 1280x720.
+    FrameCapture f;
+    const auto bind_color=[&](uint32_t raw) {
+      f.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,raw}});
+    };
+    const auto bind_depth=[&](uint32_t raw) {
+      f.RecordCommand(RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,raw}});
+    };
+    const auto clear=[&](uint32_t color,uint32_t depth,uint32_t w,uint32_t h) {
+      auto c=Clear(color,w,h);
+      auto live=*c.captured_clear_targets;
+      auto fixed=*c.captured_clear_fixed;
+      if(!color)live.original_color_extent.reset();
+      if(depth) {
+        live.original_depth_guest_object=depth;
+        live.original_depth_extent=OriginalSurfaceExtent{w,h};
+      }
+      c.gpr[1]=c.captured_clear->flags=(color?1u:0u)|(depth?0x30u:0u);
+      c.captured_clear->has_color=color!=0;
+      c.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(live);
+      c.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(fixed);
+      f.RecordCommand(c);
+    };
+    const auto resolve=[&](uint32_t dest) {
+      f.RecordCommand(RawCommand{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,dest}});
+    };
+    bind_color(0);bind_depth(8);clear(0,8,1024,1024);
+    bind_depth(0);bind_depth(8);bind_color(4);clear(4,8,1280,720);
+    resolve(12);bind_depth(0);bind_color(0);bind_color(4);clear(4,0,320,180);
+    resolve(16);bind_color(0);bind_color(4);clear(4,0,1280,720);
+    resolve(20);f.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,20}});
+    auto raw=std::make_shared<const Frame>(f.Finish());
+    assert(!gpu::PlanOriginalNativeTargets(*raw,1280,720));
+    auto normalized=NormalizeOriginalSurfaceEpochs(raw);
+    assert(normalized && normalized!=raw);
+    assert(raw->commands[6].captured_clear_targets->original_depth_guest_object==8u);
+    const auto main_depth=normalized->commands[6].captured_clear_targets->original_depth_guest_object;
+    assert(main_depth!=8u && normalized->commands[4].gpr[1]==main_depth);
+    const auto quarter=normalized->commands[11].captured_clear_targets->original_rt0_guest_object;
+    const auto final=normalized->commands[15].captured_clear_targets->original_rt0_guest_object;
+    assert(quarter!=4u && final!=4u && quarter!=final);
+    const auto graph=gpu::PlanOriginalNativeTargets(*normalized,1280,720);
+    assert(graph && graph->format.original_graph.depths.size()==2u &&
+           graph->format.original_graph.colors.size()==3u);
+    auto invalid=std::make_shared<Frame>(*raw);
+    invalid->commands.erase(invalid->commands.begin()+4);
+    assert(!NormalizeOriginalSurfaceEpochs(invalid));
+  }
   {
     // #263 real menu frame 264: ClearF(0x30), RB_SURFACE_INFO
     // 0x10000410, null RT0, 1024x1024 D24S8. Keep DSV independent.
@@ -77,6 +142,36 @@ int main() {
     f.RecordCommand(RawCommand{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,5}});
     f.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,5}});
     auto source=f.Finish();
+    {
+      // Original selector 4 copies the already initialized shadow depth
+      // into a separate sampled image before the main color pass.
+      auto shadow=source;
+      RawCommand copy{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,4,0,16}};
+      copy.captured_resolve_targets=clear.captured_clear_targets;
+      copy.captured_resolve_fixed=clear.captured_clear_fixed;
+      shadow.commands.insert(shadow.commands.begin()+3,copy);
+      const auto plan_shadow=gpu::PlanOriginalNativeTargets(shadow,1280,720);
+      assert(plan_shadow);
+      const auto& graph=plan_shadow->format.original_graph;
+      assert(graph.HasDepthResolve(16u) && graph.HasResolve(16u) &&
+             graph.depth_resolves.at(16u)==8u && !graph.color_formats.contains(16u));
+      assert(graph.extents.at(16u)==(OriginalSurfaceExtent{1024,1024}));
+      auto missing=shadow;
+      missing.commands.erase(missing.commands.begin()+2);
+      assert(!gpu::PlanOriginalNativeTargets(missing,1280,720));
+      auto invalid=shadow;
+      auto wrong=*copy.captured_resolve_fixed;wrong.original_guest_device=2u;
+      invalid.commands[3].captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong);
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+      invalid=shadow;invalid.commands[3].gpr[3]=5u;
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+      invalid=shadow;invalid.commands[3].gpr[2]=0x1000u;
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+      invalid=shadow;wrong=*copy.captured_resolve_fixed;
+      wrong.original_register_values[0]|=1u<<16u;
+      invalid.commands[3].captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong);
+      assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+    }
     const auto plan=gpu::PlanOriginalNativeTargets(source,1280,720);
     assert(plan);
     const auto& graph=plan->format.original_graph;
@@ -311,6 +406,30 @@ int main() {
     assert(!gpu::SameOriginalTargetStorage(distinct,different_extent));
     rotated_final.sample_counts.at(2u)=2u;
     assert(!gpu::SameOriginalTargetStorage(original_graph,rotated_final));
+    {
+      auto mixed=shared_backing_frame;
+      auto small=Clear(10,320,180);
+      mixed.commands.insert(mixed.commands.begin(),{
+          RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,10}},
+          small});
+      auto depth_clear=shared_clear;
+      auto depth_state=shared_state;
+      depth_state.original_depth_guest_object=8;
+      depth_state.original_depth_extent=OriginalSurfaceExtent{1280,720};
+      depth_clear.gpr[1]=depth_clear.captured_clear->flags=0x30u;
+      depth_clear.captured_clear->has_color=false;
+      depth_clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(depth_state);
+      mixed.commands.insert(mixed.commands.end()-3,{
+          RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,8}},
+          depth_clear,
+          RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}}});
+      const auto mixed_plan=gpu::PlanOriginalNativeTargets(mixed,1280,720);
+      assert(mixed_plan && mixed_plan->format.original_graph.ColorBacking(4u)==2u);
+      auto conflict=shared_fixed;conflict.original_register_values[2]=1024u;
+      mixed.commands[5].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(conflict);
+      // Index 5 is the inserted depth Clear, not a color write.
+      assert(!gpu::PlanOriginalNativeTargets(mixed,1280,720));
+    }
     auto different_base=shared_fixed;different_base.original_register_values[1]=1025u;
     shared_backing_frame.commands[3].captured_resolve_fixed=
         std::make_shared<const OriginalXdkFixedGraphicsState>(different_base);

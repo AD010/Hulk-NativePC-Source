@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <stdexcept>
 using namespace hulk::eor::source;
 namespace fs=std::filesystem;
 static void Check(bool ok){if(!ok)std::abort();}
@@ -65,6 +66,37 @@ int main(){
   Check(!has(root/"Data"/"INDEX.IND",root/"DATA"/"XENON"));
   Check(OriginalWaveArchive({root/"DATA"/"XENON"/"USENGLISH"/"INDEX.IND",root/"DATA"/"XENON"/"USENGLISH"})==root/"DATA"/"XENON"/"WAVEBANK.ARC");
   Check(OriginalWaveArchive({root/"Assets"/"INDEX.IND",root/"Assets"}).empty());
+  // The renderer's actual selection routine can run without a default.xex
+  // or any SDK. Keep resident-only fallback but prefer a complete stream
+  // family, never borrow a stream from another directory.
+  struct FixtureIndex {
+    std::map<std::string,std::vector<hulk::eor::Resource>> tables{
+      {"Models",{{1,4,4,0}}},{"Textures",{{2,4,4,0}}},{"TexStreams",{{3,4,4,0}}}};
+    const auto& groups() const {return tables;}
+  };
+  const auto install=root/"native";
+  const auto resident=install/"Data";
+  const auto complete=install/"Assets";
+  for(const auto& dir:{resident,complete}) {
+    for(const auto* name:{"INDEX.IND","MODELS.ARC","TEXTURES.ARC"}) {
+      put(dir/name);fs::resize_file(dir/name,8);
+    }
+  }
+  const auto load=[](const fs::path&){return FixtureIndex{};};
+  auto selected=FindGraphicsArchivesWithIndex(install,load);
+  Check(selected && selected->models==resident/"MODELS.ARC" && selected->streams.empty());
+  put(complete/"TEXSTREAMS.ARC");fs::resize_file(complete/"TEXSTREAMS.ARC",8);
+  selected=FindGraphicsArchivesWithIndex(install,load);
+  Check(selected && selected->models==complete/"MODELS.ARC" &&
+        selected->streams==complete/"TEXSTREAMS.ARC");
+  fs::resize_file(complete/"TEXSTREAMS.ARC",7);
+  selected=FindGraphicsArchivesWithIndex(install,load);
+  Check(selected && selected->models==resident/"MODELS.ARC" && selected->streams.empty());
+  const auto reject_index=[](const fs::path&)->FixtureIndex {
+    throw std::runtime_error("fixture index rejected");
+  };
+  Check(!FindGraphicsArchivesWithIndex(install,reject_index));
+  Check(!fs::exists(install/"default.xex"));
   put(root/"Data"/"USENGLISH"/"INDEX.IND");
   choices=OriginalArchiveLocations(root);
   Check(has(root/"Data"/"USENGLISH"/"INDEX.IND",root/"Data"));

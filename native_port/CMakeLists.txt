@@ -39,7 +39,6 @@ set(INCREDIBLEHULK_SOURCES
     src/main.cpp
     src/crash_report.cpp
     src/native_gpu_autodiag.cpp
-    src/assets_locator.cpp
     # Existing game-side input/window hooks; no separate launcher is built.
     src/launcher/input_hook.cpp
     src/launcher/native_input_win.cpp
@@ -54,6 +53,7 @@ add_library(hulk_native_core STATIC
     src/launcher/native_input_map.cpp
     src/launcher/native_camera_direct.cpp
     src/native_game_data_root_store.cpp
+    src/assets_locator.cpp
     src/eor_archive.cpp
     src/eor_fmod_project.cpp
     src/eor_fmod_catalog.cpp
@@ -70,7 +70,7 @@ if(WIN32)
     # Its PCM input must come from a verified decoded original sound bank.
     target_compile_definitions(hulk_native_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_sources(hulk_native_core PRIVATE src/eor_native_audio_xaudio2.cpp)
-    target_link_libraries(hulk_native_core PUBLIC shell32 ole32 xaudio2 mfplat mfuuid wmcodecdspuuid)
+    target_link_libraries(hulk_native_core PUBLIC shell32 ole32 xaudio2 mfplat mfuuid wmcodecdspuuid comdlg32 bcrypt)
 endif()
 
 # Keep the single already-existing physical Vulkan host in one native
@@ -158,6 +158,22 @@ endfunction()
 
 # This is a host library build, not a second game executable or a release.
 # It can be compiled and exercised without fetching any SDK or game bytes.
+option(HULK_NATIVE_RESOURCE_EXPORT_ONLY
+    "Build private offline native texture converter without SDK or Vulkan" OFF)
+if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)
+    hulk_add_eor_native_resources_target()
+    add_executable(hulk_export_native_textures ../ci/eor_export_native_textures.cpp)
+    target_link_libraries(hulk_export_native_textures PRIVATE hulk_eor_native_resources)
+    target_compile_definitions(hulk_export_native_textures PRIVATE
+        HULK_EXPORT_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    if(MINGW)
+        target_link_options(hulk_export_native_textures PRIVATE -municode)
+    endif()
+    enable_testing()
+    add_executable(eor_native_dds_export_test ../ci/eor_native_dds_export_test.cpp)
+    add_test(NAME eor_native_dds_export_test COMMAND eor_native_dds_export_test)
+    return()
+endif()
 option(HULK_NATIVE_CORE_ONLY "Build native host services without the transitional runtime" OFF)
 option(HULK_NATIVE_EOR_VULKAN_ONLY
     "Build the existing Win32 EoR/Vulkan device and swapchain without ReXGlue or NativeX" OFF)
@@ -264,6 +280,9 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_guest_memory_range_test
         eor_exit_confirmation_test
         eor_original_pc_menu_input_test
+        eor_native_startup_test
+        eor_archive_texture_retention_test
+        eor_native_dds_export_test
         eor_resource_generation_test
         eor_havok_packfile_test
         eor_native_havok_scheduler_test
@@ -278,6 +297,10 @@ if(HULK_NATIVE_CORE_ONLY)
             target_compile_options(${_test} PRIVATE /UNDEBUG)
         else()
             target_compile_options(${_test} PRIVATE -UNDEBUG)
+        endif()
+        if(_test STREQUAL "eor_native_startup_test")
+            target_sources(${_test} PRIVATE src/eor_win32_startup.cpp)
+            target_compile_definitions(${_test} PRIVATE HULK_EOR_ONLY=1)
         endif()
         if(_test STREQUAL "eor_live_dsp_stream_test")
             find_package(Threads REQUIRED)

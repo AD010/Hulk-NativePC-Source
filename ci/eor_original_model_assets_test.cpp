@@ -6,6 +6,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 using namespace hulk::eor;
 namespace {
@@ -15,10 +16,10 @@ void U32(std::vector<std::byte>& v,uint32_t n,bool be) {
 void Replace32(std::vector<std::byte>& v,size_t at,uint32_t n,bool be) {
   for(int i=0;i<4;i++)v[at+i]=std::byte(n>>(8*(be?3-i:i)));
 }
-std::vector<std::byte> MakeModel(bool be) {
+std::vector<std::byte> MakeModel(bool be,std::string_view name="test_model") {
   std::vector<std::byte> d{std::byte(be?0:1),std::byte(be?1:0)};
   d.insert(d.end(),4,std::byte(0));
-  for(char c:std::string("test_model"))d.push_back(std::byte(c));
+  for(char c:name)d.push_back(std::byte(c));
   d.push_back(std::byte(0));d.push_back(std::byte(0));U32(d,1,be);
   for(char c:std::string("blinn1"))d.push_back(std::byte(c));
   d.push_back(std::byte(0));d.insert(d.end(),64,std::byte(0));return d;
@@ -62,6 +63,25 @@ int main() {
     data[4]=std::byte(0xfe);Save(arc,data);
     bool rejected=false;
     try{(void)models.LoadHash(key);}catch(const std::invalid_argument&){rejected=true;}
+    assert(rejected);
+    // The real front-end model is indexed by the audited non-CRC alias
+    // on both platforms. Name-based lookup must reach this exact resource.
+    const auto frontend=MakeModel(be,"hulk_front-end_model");
+    Save(idx,MakeIndex(be,0x21e3a96cu,uint32_t(frontend.size())));
+    data.assign(4,std::byte(0));data.insert(data.end(),frontend.begin(),frontend.end());Save(arc,data);
+    auto front=model::OriginalModelAssets::Open(idx,arc);
+    auto menu=front.LoadName("hulk_front-end_model");
+    assert(menu && menu->original_resource_hash==0x21e3a96cu &&
+           !menu->name_hash_matches && menu->source.model_name=="hulk_front-end_model");
+    assert(front.LoadName("HULK_FRONT-END_MODEL"));
+    assert(!front.LoadName("hulk_front_end_model"));
+    // The exceptional ID is not a bypass for a different model identity.
+    Save(idx,MakeIndex(be,0x21e3a96cu,uint32_t(original.size())));
+    data.assign(4,std::byte(0));data.insert(data.end(),original.begin(),original.end());Save(arc,data);
+    front=model::OriginalModelAssets::Open(idx,arc);
+    rejected=false;
+    try{(void)front.LoadName("hulk_front-end_model");}
+    catch(const std::invalid_argument&){rejected=true;}
     assert(rejected);
     std::filesystem::remove(idx);std::filesystem::remove(arc);
   }

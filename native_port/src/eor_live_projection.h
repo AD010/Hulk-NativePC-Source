@@ -87,8 +87,17 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
     const Blob& vertex,const ReflectedShader& reflection,
     const xdk::OriginalShaderRegisters& captured,double guest_aspect) {
   if(!captured.complete_float_banks || reflection.stage!=Stage::Vertex)return {};
+  // For the independently fingerprinted World/ViewProj position programs,
+  // c11..c14 alone define clip Position. Other reflected matrix names
+  // (including a separately read World or Sky alias) cannot make that
+  // known output ambiguous or substitute for a corrupt position matrix.
+  const bool audited_position=vertex.scalar_verified_world_view_position;
+  if(audited_position &&
+     (reflection.view_projection.index!=11u || reflection.view_projection.count!=4u))
+    return {};
   std::optional<LivePerspectiveProjection> unique;
   for(const auto range:{reflection.view_projection,reflection.sky_view_projection}) {
+    if(audited_position && (range.index!=11u || range.count!=4u))continue;
     if(!range.Present() || !ScalarReadsOriginalMatrix(vertex,range))continue;
     std::array<float,16> matrix{};
     bool complete=true;

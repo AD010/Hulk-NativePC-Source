@@ -483,6 +483,21 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(mixed.index("owner->gpu->CanReplayOriginalXdkTimeline(*snapshot)"),
                         mixed.index("aot::ReplayAotScene("))
 
+    def test_asset_locator_is_a_native_host_service(self):
+        locator=(ROOT / "native_port/src/assets_locator.cpp").read_text()
+        header=(ROOT / "native_port/src/assets_locator.h").read_text()
+        cmake=(ROOT / "native_port/CMakeLists.txt").read_text()
+        core=cmake.split("add_library(hulk_native_core STATIC",1)[1].split(")",1)[0]
+        for code in (locator,header):
+            self.assertNotIn("#include <rex/",code)
+            self.assertNotIn("rex::",code)
+        self.assertIn("src/assets_locator.cpp",core)
+        self.assertIn("GetModuleFileNameW",locator)
+        self.assertIn("GetOpenFileNameW",locator)
+        self.assertIn("BCryptFinishHash",locator)
+        self.assertIn("config::SaveGameDataRoot",locator)
+        self.assertIn("if (ContainsXex(candidate))",locator)
+
     def test_exclusive_startup_guard_precedes_runtime_and_preserves_config(self):
         app=(ROOT / "native_port/src/incredible_hulk_app.h").read_text()
         finalize=app.split("OnFinalizePaths(",1)[1].split("void OnPostLoadXexImage()",1)[0]
@@ -497,6 +512,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         for reason in ("no original XDK Draw calls", "incomplete original XDK command timeline",
                        "original target contract incomplete", "incomplete original GPU source"):
             self.assertIn(reason,drain)
+
+    def test_source_shader_demand_survives_mailbox_overwrite(self):
+        hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        producer=hook.split("void FinishOriginalPresent() {",1)[1].split("bool InstallOriginalShaderCaptureIndex(",1)[0]
+        self.assertLess(producer.index("RecordObservedOriginalAotPairDemand(frame)"),
+                        producer.index("g_frames_for_native.Publish(std::move(frame))"))
+        demand=hook.split("void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {",1)[1].split("bool AdoptNewPrivateOriginalSpirvIfSafe",1)[0]
+        self.assertNotIn("snapshot.dropped || snapshot.dropped_commands",demand)
+        self.assertIn("catalog->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps)",demand)
+        self.assertIn("!shaders->Find(*vs,aot::Stage::Vertex)",demand)
+        self.assertIn("!shaders->Find(*ps,aot::Stage::Pixel)",demand)
+        drain=hook.split("void Drain() noexcept",1)[1].split("bool presented_",1)[0]
+        self.assertIn("if(latest->dropped || latest->dropped_commands)",drain)
+        self.assertIn("!ValidateOriginalCommandTimeline(*frame)",drain)
 
     def test_exclusive_window_feeds_incremental_shaders_before_replay(self):
         hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
@@ -541,10 +570,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn('find("TexStreams")', index)
         self.assertIn("size()!=5836u", index)
         self.assertIn("Index::LoadPinnedUsaGraphicsArchive(index)", texture)
-        self.assertIn("Index::LoadPinnedUsaGraphicsArchive(index)", worker)
+        source = (ROOT / "native_port/src/eor_native_archive_source.cpp").read_text()
+        self.assertIn("FindGraphicsArchivesWithIndex(root,Index::LoadPinnedUsaGraphicsArchive)", source)
+        self.assertEqual(worker.count("FindGraphicsArchives(root)"), 2)
+        self.assertNotIn("FindAutomaticArchives(", worker)
         layout = (ROOT / "native_port/src/eor_original_archive_layout.h").read_text()
-        self.assertIn('OriginalArchiveLocations(root)', worker)
-        self.assertIn('const auto& index=location.index;', worker)
+        self.assertIn('OriginalArchiveLocations(root)', layout)
+        self.assertIn('const auto& index=location.index;', layout)
         self.assertIn('"index(2).ind"', layout)
         self.assertIn('add(root/name,base)', layout)
         streams = layout.split("inline std::filesystem::path OriginalTextureStreamArchive(", 1)[1].split("inline std::filesystem::path OriginalWaveArchive(", 1)[0]
@@ -552,9 +584,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertIn('"' + name + '"', streams)
         self.assertIn("location.directory/name", streams)
         self.assertIn("IsArchiveFile(candidate)", streams)
-        find = worker.split("std::optional<AutomaticArchivePaths> FindAutomaticArchives(", 1)[1].split("struct AutomaticEorResources", 1)[0]
+        find = layout.split("std::optional<GraphicsArchivePaths> FindGraphicsArchivesWithIndex(", 1)[1].split("inline std::filesystem::path OriginalWaveArchive(", 1)[0]
         self.assertIn("OriginalTextureStreamArchive(location)", find)
-        self.assertLess(find.index("Index::LoadPinnedUsaGraphicsArchive(index)"),
+        self.assertIn("ArchiveCoversIndexedGroup", find)
+        self.assertLess(find.index("load_index(index)"),
                         find.index("if(!streams.empty())return candidate;"))
         self.assertLess(find.index("if(!streams.empty())return candidate;"),
                         find.index("return resident_only;"))
@@ -794,8 +827,19 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertNotIn("src/eor_xdk_hook_bridge.cpp src/native_x_renderer_hulk.cpp", cmake)
         self.assertIn("'eor_native_frame_executor.cpp', 'eor_win32_startup.cpp'", build)
         self.assertIn("hulk::EorInitialize(", app)
-        self.assertIn("bool EorInitialize(", native)
-        self.assertIn("graphics->provider()", native)
+        adapter = (ROOT / "native_port/src/main.cpp").read_text()
+        boundary = (ROOT / "native_port/src/eor_native_startup.h").read_text()
+        self.assertIn("bool EorInitialize(", adapter)
+        self.assertIn("graphics->provider()", adapter)
+        self.assertIn("graphics->SetHostRendering(false)", adapter)
+        self.assertIn("bool StartNativeEorHost(", native)
+        self.assertIn("StartNativeEorHost(std::move(services)", adapter)
+        for source in (native, boundary):
+            self.assertNotIn("#include <rex/", source)
+            self.assertNotIn("rex::", source)
+        self.assertNotIn('eor_xdk_hook_bridge.h', native)
+        self.assertLess(native.index("if(!services.relinquish_previous_graphics())"),
+                        native.index("host->Create(hwnd)"))
         self.assertIn("StartExclusiveEorFrames(", native)
         self.assertNotIn("native_x_renderer::", native)
         self.assertNotIn("native_x_renderer/", native)

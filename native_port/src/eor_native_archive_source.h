@@ -2,7 +2,12 @@
 // Real user's original Xbox 360 IND/ARC resource source; no extracted
 // proprietary game content is redistributed or embedded in the executable.
 #include "eor_native_world_stream.h"
+#include "eor_original_archive_layout.h"
 #include <filesystem>
+namespace hulk::eor::source {
+std::optional<GraphicsArchivePaths> FindGraphicsArchives(
+    const std::filesystem::path& root);
+}
 namespace hulk::eor::world {
 class ArchiveModelSource final : public ModelSource {
  public:

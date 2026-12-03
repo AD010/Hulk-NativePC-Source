@@ -44,6 +44,7 @@ class OriginalModelAssets {
   std::optional<LoadedNativeGeometry> LoadNativeGeometryName(std::string_view name) const;
   size_t IndexedModelCount() const noexcept;
  private:
+  uint32_t LookupNameHash(std::string_view name) const;
   Index index_;
   std::filesystem::path archive_;
 };

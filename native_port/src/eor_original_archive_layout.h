@@ -1,5 +1,8 @@
 #pragma once
+#include "eor_archive.h"
 #include <algorithm>
+#include <optional>
+#include <exception>
 #include <array>
 #include <filesystem>
 #include <vector>
@@ -76,6 +79,43 @@ inline std::filesystem::path OriginalTextureStreamArchive(const OriginalArchiveL
   }
   return {};
 }
+// Native archive selection depends only on file paths and verified index
+// data, not the application's transitional executable loader. The production
+// entry point supplies the pinned USA index loader; the template is also used
+// for synthetic layout tests without proprietary resource bytes.
+struct GraphicsArchivePaths {
+  std::filesystem::path index,models,textures,streams;
+};
+template<class LoadIndex>
+std::optional<GraphicsArchivePaths> FindGraphicsArchivesWithIndex(
+    const std::filesystem::path& root,LoadIndex&& load_index) {
+  std::optional<GraphicsArchivePaths> resident_only;
+  for(const auto& location:hulk::eor::source::OriginalArchiveLocations(root)) {
+    const auto& index=location.index;
+    const auto& dir=location.directory;
+    const auto models=dir/"MODELS.ARC";
+    const auto textures=dir/"TEXTURES.ARC";
+    if(!hulk::eor::source::IsArchiveFile(models) ||
+       !hulk::eor::source::IsArchiveFile(textures))continue;
+    const auto streams=hulk::eor::source::OriginalTextureStreamArchive(location);
+    try {
+      const auto parsed=load_index(index);
+      const auto& groups=parsed.groups();
+      if(!ArchiveCoversIndexedGroup(groups.at("Models"),models) ||
+         !ArchiveCoversIndexedGroup(groups.at("Textures"),textures) ||
+         (!streams.empty() && !ArchiveCoversIndexedGroup(groups.at("TexStreams"),streams)))
+        continue;
+      GraphicsArchivePaths candidate{index,models,textures,streams};
+      // Prefer the complete indexed texture family rather than silently
+      // choosing a resident-only directory before a later full pack.
+      // Never borrow the streaming archive from a different family.
+      if(!streams.empty())return candidate;
+      if(!resident_only)resident_only=std::move(candidate);
+    } catch(const std::exception&) {}
+  }
+  return resident_only;
+}
+
 inline std::filesystem::path OriginalWaveArchive(const OriginalArchiveLocation& location) {
   const auto direct=location.directory/"WAVEBANK.ARC";
   if(IsArchiveFile(direct))return direct;
