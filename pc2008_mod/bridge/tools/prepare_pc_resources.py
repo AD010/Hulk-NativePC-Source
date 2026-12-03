@@ -32,7 +32,7 @@ def owner_map(reader):
     return result
 
 
-def stage_remaining_dds(pc_arc,pc_rows,final_arc,final_rows,cache_dir,report,out):
+def stage_remaining_dds(pc_arc,pc_rows,final_arc,final_rows,cache_dir,report,out,*,paired_keys=()):
     """Stage original-hash HD/art DDS even when no exact TXFL mip fits.
 
     A hash must belong to exactly the same one resource across the original
@@ -49,8 +49,13 @@ def stage_remaining_dds(pc_arc,pc_rows,final_arc,final_rows,cache_dir,report,out
             final=stack.enter_context(x.ArchiveReader(final_arc,final_rows))
             after=owner_map(final)
         seen=set()
+        paired_keys=frozenset(paired_keys)
         for row in report['replacements']:
             key=int(row['resource_hash'],16)
+            if key in paired_keys:
+                # Original-hash loose aliases could change artwork while
+                # the original model generation is still selected.
+                continue
             digest=row['pc_dds_sha256']
             expected=row['xbox_dds_sha256']
             if key in seen or not all(isinstance(v,str) and re.fullmatch(r'[0-9a-f]{64}',v)
@@ -189,7 +194,7 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
 def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=None,
             include_same_resolution=False,extra_manifests=(),shader_manifest=None,
             xbox_sign_models=None,xbox_environment_cubes=False,xbox_standalone_textures=False,
-            graphics_profile='safe'):
+            graphics_profile='safe',xbox_extras_models=None):
     pc_index,pc_data,xb_index,xb_arc,out=map(lambda p:Path(p).resolve(),
                                              (pc_index,pc_data,xb_index,xb_arc,out))
     repo=Path(__file__).resolve().parents[3]
@@ -212,7 +217,7 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
     # Fingerprint every original PC file that will be consumed, before decoding.
     source_names=set(source_identity.BASE_NAMES)
     source_names.update(world.CATEGORIES[group] for group in groups)
-    if xbox_sign_models is not None:
+    if xbox_sign_models is not None or xbox_extras_models is not None:
         source_names.add('MODELS.ARC')
     if shader_manifest is not None:
         source_names.add('SHADEREF.ARC')
@@ -220,17 +225,46 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
     pc_arc=pc_data/'TEXTURES.ARC'
     original=world.parse_index(pc_index.read_bytes())
     pc_rows=dict(original)['Textures']
+    extra_plan=None
+    paired_ui_keys=()
+    if xbox_extras_models is not None:
+        if region!='usa':
+            raise ValueError('paired Extras geometry requires the verified USA source')
+        import stage_pc_quad_models as quad
+        extra_plan=quad.plan(pc_index,xb_index,pc_data/'MODELS.ARC',
+                             Path(xbox_extras_models).resolve(),quad.CHANGED_EXTRAS)
+        paired_ui_keys=quad.texture_keys(extra_plan[0])
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.pc-resource-',dir=out.parent) as temp:
         root=Path(temp)
         candidate=root/'candidate';candidate.mkdir()
         texture_cache=root/'decoded'
         decoded=cache.build(pc_index,pc_arc,xb_index,xb_arc,streams,region,texture_cache,
-            include_same_resolution=include_same_resolution,samples=samples)
+            include_same_resolution=include_same_resolution,samples=samples,
+            paired_ui_keys=paired_ui_keys)
         converted=root/'converted'
         staged=txfl.stage(pc_index,pc_arc,texture_cache,converted)
         manifests=list(extra_manifests)
         if staged:manifests.append(converted/'world.json')
+        extras_report=None
+        paired_keys=set()
+        if extra_plan is not None:
+            if not staged:
+                raise ValueError('paired Extras geometry requires converted artwork in PC TXFL')
+            rows, payloads=extra_plan
+            texture_manifest=json.loads((converted/'world.json').read_text(encoding='utf-8'))
+            accepted, skipped=quad.select_paired(rows,texture_manifest,decoded)
+            if not accepted:
+                raise ValueError('no Extras models have complete paired PC TXFL artwork; check source streams and same-resolution option')
+            # The narrow texture whitelist must not cause an unrelated
+            # loose or embedded texture override for a rejected model.
+            blocked=quad.remove_unpaired_artwork(rows,accepted,texture_manifest,decoded)
+            paired_keys=quad.isolate_paired_artwork(accepted,texture_manifest)
+            (converted/'world.json').write_text(json.dumps(texture_manifest,indent=2)+'\n',encoding='utf-8')
+            staged=len(texture_manifest['groups']['Textures'])
+            manifests.append(quad.publish(accepted,payloads,root/'extras_models'))
+            extras_report={'converted_models':len(accepted),'unpaired_models':skipped,
+                           'excluded_unpaired_textures':sorted(blocked)}
         if xbox_standalone_textures:
             import stage_pc_standalone_textures as extras
             manifests.append(extras.stage(pc_index,pc_arc,xb_index,xb_arc,region,root/'extra_textures'))
@@ -255,7 +289,7 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         else:
             final_arc=pc_arc;final_rows=pc_rows
         loose=stage_remaining_dds(pc_arc,pc_rows,final_arc,final_rows,texture_cache,decoded,
-                                  sidecar/'textures')
+                                  sidecar/'textures',paired_keys=paired_keys)
         shaders=(stage_runtime_shaders(shader_manifest,pc_data,dict(original),sidecar)
                  if shader_manifest is not None else [])
         if not world_report and not loose['added'] and not shaders:
@@ -273,6 +307,7 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
                 'converted_txfl_records':staged,'runtime_dds_files':count,
                 'loose_dds':loose,'world':world_report,
                 'runtime_shader_candidates':shaders,
+                'paired_extras':extras_report,
                 'live_game_verified':False,'installed':False}
         from install_pc_resources import preview_files
         report['files']=preview_files(candidate)
@@ -305,6 +340,8 @@ def main():
                    help='explicit original-profile runtime_candidate.json from the private FXC pipeline')
     p.add_argument('--xbox-sign-models',type=Path,
                    help='opt-in matched USA Stark Tower mesh UV + paired source texture')
+    p.add_argument('--xbox-extras-models',type=Path,
+                   help='opt-in 15 audited USA Extras geometries, only with complete paired artwork')
     p.add_argument('--xbox-environment-cubes',action='store_true',
                    help='import nine source-verified missing USA BC3 environment cube resources')
     p.add_argument('--xbox-standalone-textures',action='store_true',
@@ -316,7 +353,7 @@ def main():
                    shader_manifest=a.shader_manifest,xbox_sign_models=a.xbox_sign_models,
                    xbox_environment_cubes=a.xbox_environment_cubes,
                    xbox_standalone_textures=a.xbox_standalone_textures,
-                   graphics_profile=a.graphics_profile)
+                   graphics_profile=a.graphics_profile,xbox_extras_models=a.xbox_extras_models)
     print(json.dumps({k:report[k] for k in ('decoded_texture_candidates','converted_txfl_records',
                                            'runtime_dds_files','runtime_shader_candidates','live_game_verified')},indent=2))
 if __name__=='__main__':main()

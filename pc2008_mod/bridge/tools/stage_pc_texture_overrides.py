@@ -48,7 +48,8 @@ def stage(index,arc,cache_dir,out):
                 (root/path).write_bytes(payload)
                 if cache.dds_info(old)!=cache.dds_info(new):mip_subsets+=1
                 record={'resource_hash':key,'pc_payload_path':path,
-                    'sha256':bridge.hash256(payload),'dependencies':[]}
+                    'sha256':bridge.hash256(payload),'dependencies':[],
+                    'resident_changed':payload!=original}
                 if hd:
                     # World builder verifies the new embedded DDS identity and
                     # exact BC subset before emitting a second runtime cache key.

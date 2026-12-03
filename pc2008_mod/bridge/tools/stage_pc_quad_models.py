@@ -17,6 +17,11 @@ PINS = {
 PC_DECL = bytes.fromhex('000001000000000000000320000200000c0305001c040a000600000004000000')
 XB_DECL = bytes.fromhex('000000000000000001000000000318000200000c2e0500140005010000000600000004')
 TOPOLOGY = (3, 1, 0, 2, 1, 3)
+# The 15 changed records established by the original four-file source audit.
+CHANGED_EXTRAS = (0x23a72f36, 0x24caeb2f, 0x2a11631d, 0x3abc1e77,
+                  0x3dd1da6e, 0x4ad6eaf8, 0x4dbb2ee1, 0x54a01fa0,
+                  0x5d16538b, 0xa4d88bd4, 0xbaae7e8c, 0xbdc3ba95,
+                  0xcac48a03, 0xcda94e1a, 0xd3dfbb42)
 
 
 def digest(b):
@@ -96,23 +101,16 @@ def convert(pc, xb, key, pc_textures, xb_textures):
     return bytes(out), tex
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    for key in PINS:
-        ap.add_argument('--'+key.replace('_','-'), type=Path, required=True)
-    ap.add_argument('--out', type=Path, required=True)
-    ap.add_argument('--model', action='append', required=True, type=lambda x: int(x, 0),
-                    help='explicit original model ID; repeat for each candidate')
-    args = ap.parse_args()
-    out = args.out.resolve()
-    repo = Path(__file__).resolve().parents[3]
-    need(out != repo and repo not in out.parents and not out.exists(), 'use a new private output directory')
-    raw = {k: getattr(args, k).read_bytes() for k in PINS}
+def plan(pc_index, xbox_index, pc_models, xbox_models, model_ids):
+    """Use the existing authenticated converter without publishing payloads."""
+    paths = dict(pc_index=pc_index, xbox_index=xbox_index,
+                 pc_models=pc_models, xbox_models=xbox_models)
+    raw = {k: Path(paths[k]).read_bytes() for k in PINS}
     for k, v in raw.items():
         need(digest(v) == PINS[k], 'incorrect original '+k)
     p, x = groups(raw['pc_index'], '<'), groups(raw['xbox_index'], '>')
     rows, payloads = [], {}
-    for key in sorted(set(args.model)):
+    for key in sorted(set(model_ids)):
         need(key in p['Models'] and key in x['Models'], 'model not shared')
         pc = record(raw['pc_models'], p['Models'][key])
         xb = record(raw['xbox_models'], x['Models'][key])
@@ -124,11 +122,107 @@ def main():
         rows.append({'resource_hash': key, 'pc_payload_path': name, 'sha256': digest(converted),
                      'dependencies': [{'group': 'Textures', 'resource_hash': tex}]})
     need(rows, 'no changed supported models')
-    out.mkdir(parents=True)
-    for name, payload in payloads.items():
+    return rows, payloads
+
+
+def texture_keys(rows):
+    """Allow only texture IDs actually bound by the audited Extras models."""
+    return {d['resource_hash'] for row in rows for d in row['dependencies']
+            if d['group'] == 'Textures'}
+
+
+def select_paired(rows, texture_manifest, decoded_report):
+    """Only use models whose full Xbox artwork is in the same TXFL package.
+
+    A loose DDS may be rejected by the actual D3DX device. Incomplete stream
+    mips and a mismatched runtime DDS must not authorize a geometry change.
+    The caller passes the manifest and report from this invocation's own
+    source-pinned conversion, never a user-supplied assertion.
+    """
+    txfl = {}
+    for row in texture_manifest['groups']['Textures']:
+        key = int(row['resource_hash'], 16) if isinstance(row['resource_hash'], str) else row['resource_hash']
+        need(key not in txfl, 'duplicate staged texture identity')
+        txfl[key] = row
+    decoded = {}
+    for row in decoded_report['replacements']:
+        key = int(row['resource_hash'], 16)
+        need(key not in decoded, 'duplicate decoded texture identity')
+        decoded[key] = row
+    accepted, skipped = [], []
+    for model in rows:
+        keys = texture_keys([model])
+        complete = bool(keys)
+        for key in keys:
+            tex, src = txfl.get(key), decoded.get(key)
+            if (not tex or tex.get('resident_changed') is not True or not src or
+                    src.get('source_mips') not in ('standalone', 'stream_and_resident')):
+                complete = False
+                break
+            if ('runtime_dds_sha256' in tex and
+                    tex['runtime_dds_sha256'] != src.get('xbox_dds_sha256')):
+                complete = False
+                break
+        if complete:
+            accepted.append(model)
+        else:
+            skipped.append(model['resource_hash'])
+    return accepted, skipped
+
+
+def remove_unpaired_artwork(planned, accepted, manifest, report):
+    """Do not publish an Extras-only texture without its matched geometry."""
+    blocked = texture_keys(planned) - texture_keys(accepted)
+    def key(row):
+        value = row['resource_hash']
+        return int(value, 16) if isinstance(value, str) else value
+    manifest['groups']['Textures'] = [row for row in manifest['groups']['Textures']
+                                      if key(row) not in blocked]
+    report['replacements'] = [row for row in report['replacements']
+                              if key(row) not in blocked]
+    return blocked
+
+
+def isolate_paired_artwork(accepted, manifest):
+    """Prevent original-generation aliases for textures coupled to geometry."""
+    keys = texture_keys(accepted)
+    for row in manifest['groups']['Textures']:
+        value = row['resource_hash']
+        key = int(value, 16) if isinstance(value, str) else value
+        if key in keys and 'runtime_dds_path' in row:
+            row['runtime_dds_restored_only'] = True
+    return keys
+
+
+def publish(rows, payloads, out):
+    need(rows, 'no changed supported models with matching complete artwork')
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=False)
+    for row in rows:
+        name = row['pc_payload_path']
+        payload = payloads[name]
+        need(digest(payload) == row['sha256'], 'converted geometry identity drift')
         (out/name).write_bytes(payload)
-    (out/'world.json').write_text(json.dumps({'format': 'HulkBridgePC-world-v1', 'platform': 'PC_D3D9',
-        'groups': {'Models': rows}, 'candidate_only': True, 'live_game_verified': False}, indent=2)+'\n')
+    manifest = out/'world.json'
+    manifest.write_text(json.dumps({'format': 'HulkBridgePC-world-v1', 'platform': 'PC_D3D9',
+        'groups': {'Models': rows}, 'candidate_only': True, 'live_game_verified': False},
+        indent=2)+'\n', encoding='utf-8')
+    return manifest
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    for key in PINS:
+        ap.add_argument('--'+key.replace('_','-'), type=Path, required=True)
+    ap.add_argument('--out', type=Path, required=True)
+    ap.add_argument('--model', action='append', required=True, type=lambda x: int(x, 0),
+                    help='explicit original model ID; repeat for each candidate')
+    args = ap.parse_args()
+    out = args.out.resolve()
+    repo = Path(__file__).resolve().parents[3]
+    need(out != repo and repo not in out.parents and not out.exists(), 'use a new private output directory')
+    rows, payloads = plan(args.pc_index, args.xbox_index, args.pc_models, args.xbox_models, args.model)
+    publish(rows, payloads, out)
     print(len(rows), 'private converted geometry candidates; no installation or visual acceptance')
 
 

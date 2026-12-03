@@ -339,6 +339,18 @@ class BridgeTests(unittest.TestCase):
                             self.assertFalse(path.exists())
                         else:
                             self.assertEqual(path.read_bytes(),hd)
+                    # Paired geometry may only see HD artwork through a DDS
+                    # identity exclusive to the restored archive generation.
+                    entry['runtime_dds_restored_only']=True
+                    manifest.write_text(json.dumps(config))
+                    isolated=root/'isolated'
+                    isolated_report=bridge.build_world_package(index,data,manifest,isolated)
+                    self.assertFalse((isolated/'textures'/(bridge.hash256(old)+'.dds')).exists())
+                    restored_alias=isolated/'textures'/(bridge.hash256(embedded)+'.dds')
+                    self.assertEqual(restored_alias.exists(),collision not in ('restored','identical'))
+                    self.assertEqual(isolated_report['runtime_texture_aliases']['original_written'],0)
+                    del entry['runtime_dds_restored_only']
+                    manifest.write_text(json.dumps(config))
                     if collision=='identical':
                         self.assertEqual((out/'Data'/'TEXTURES.ARC').read_bytes(),bytes(arc))
                         self.assertEqual((out/'Data'/'index.ind').read_bytes(),idx)

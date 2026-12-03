@@ -359,7 +359,10 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
             digest=row.get('runtime_dds_sha256')
             if not isinstance(path,str) or not path or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
                 raise ValueError('Invalid runtime DDS alias source')
-            requests.append((resource_key(row['resource_hash']),Path(path),digest))
+            restored_only=row.get('runtime_dds_restored_only',False)
+            if type(restored_only) is not bool:
+                raise ValueError('Invalid restored-generation alias policy')
+            requests.append((resource_key(row['resource_hash']),Path(path),digest,restored_only))
     result={'written':0,'original_written':0,'skipped':[]}
     if not requests:
         return result
@@ -383,7 +386,7 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
          x.ArchiveReader(final_arc,final_entries) as final_reader:
         before=owners(original_reader)
         after=owners(final_reader)
-        for key,path,expected in requests:
+        for key,path,expected,restored_only in requests:
             _,original=pc_dds(original_reader.read(key),key)
             _,embedded=pc_dds(final_reader.read(key),key)
             # World archives may be disabled or the loader may select the original
@@ -391,6 +394,10 @@ def stage_runtime_texture_aliases(original_arc, original_entries, final_arc, fin
             aliases=[]
             for kind,dds in (('restored',embedded),('original',original)):
                 digest=hash256(dds)
+                if restored_only and (kind=='original' or before.get(digest,set())):
+                    result['skipped'].append({'resource_hash':f'{key:08x}',
+                        'identity':kind,'reason':'paired geometry requires restored generation'})
+                    continue
                 if (before.get(digest,set()) | after.get(digest,set())) != {key}:
                     result['skipped'].append({'resource_hash':f'{key:08x}',
                         'identity':kind,'reason':'ambiguous DDS ownership'})
@@ -487,6 +494,10 @@ def build_world_package(base_index:Path, pc_data:Path, manifest:Path, output:Pat
             if not isinstance(deps,list):
                 raise ValueError('Every changed resource needs explicit dependency declaration')
             item=dict(row,pc_payload_path=str(local))
+            if 'runtime_dds_restored_only' in row and (
+                group!='Textures' or type(row['runtime_dds_restored_only']) is not bool or
+                not row.get('runtime_dds_path') or not row.get('runtime_dds_sha256')):
+                raise ValueError('Restored-only alias requires an explicit texture source')
             if 'runtime_dds_path' in row or 'runtime_dds_sha256' in row:
                 source=row.get('runtime_dds_path')
                 digest=row.get('runtime_dds_sha256')

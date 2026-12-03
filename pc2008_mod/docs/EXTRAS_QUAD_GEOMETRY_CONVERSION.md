@@ -28,3 +28,34 @@ are NOT installed by default and require paired artwork and visual
 validation. It does not fix the main/pause HUD or transfer world
 meshes, animations, physics, or lighting. No runtime validation,
 Windows build, or release is implied by this offline result.
+
+## Integrated paired artwork route (2026-12-03)
+
+The existing unified private preparation command accepts the explicit
+`--xbox-extras-models PATH_TO_USA_MODELS.ARC` option. It plans the 15
+previously audited model changes from the four pinned inputs, permits only
+those models' exact texture IDs past the platform-UI texture exclusion,
+and publishes geometry only for textures with a same-transaction PC TXFL
+and complete source artwork (standalone or stream plus resident mips).
+Use `--include-same-resolution` explicitly if replacing equal-size artwork.
+Unpaired models and their associated texture overrides are excluded from
+publication and reported. No controller-glyph whitelist
+or default UI change is enabled. The legacy standalone conversion remains
+available for isolated research. The change is limited to offline resource
+preparation, not the existing Win32 ASI or the Xbox port.
+
+The current source audit also identifies 41 of 44 matched PC city street
+models with PC records smaller than 200 bytes and populated Xbox counterparts. Their materials
+and geometry layout differ from the Extras layout; they are excluded.
+No street, collision, animation or Havok conversion is claimed. New
+synthetic pairing tests are included but have not been executed because the
+local execution service became unavailable after source materialization.
+The full integration is not verified in a running game.
+
+The paired route now requires changed resident PC TXFL artwork, not merely a
+runtime DDS candidate. For HD paired artwork it emits only aliases whose
+DDS identity is exclusive to the converted ARC; original-generation loose
+aliases are suppressed. Thus fallback to original index cannot accidentally
+combine original geometry with the paired console artwork. Added regression
+cases for unchanged resident art, original/restored alias collisions and
+exclusive alias publication. Local execution remained unavailable.

@@ -98,7 +98,7 @@ def is_platform_ui(name):
 
 
 def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_resolution=False,
-          samples=None,include_platform_ui=False):
+          samples=None,include_platform_ui=False,paired_ui_keys=()):
     pc=pc_textures(pc_index); xbox=x.read_index(xb_index,region)
     textures=xbox['Textures']; stream_entries=xbox.get('TexStreams',{})
     x.require(not (streams and samples),'choose full streams ARC or sample ZIP, not both')
@@ -112,13 +112,14 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
         st=stack.enter_context(x.ArchiveReader(streams,stream_entries)) if streams else None
         report=_build_cache(pc,textures,stream_entries,p,b,st,region,stage,
             partial=partial,has_samples=bool(samples),include_same_resolution=include_same_resolution,
-            include_platform_ui=include_platform_ui)
+            include_platform_ui=include_platform_ui,paired_ui_keys=paired_ui_keys)
         if out.exists():raise ValueError('Output already exists')
         stage.rename(out)
     return report
 
 def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,region,out,*,
-                 partial,has_samples,include_same_resolution,include_platform_ui):
+                 partial,has_samples,include_same_resolution,include_platform_ui,paired_ui_keys=()):
+    paired_ui_keys=frozenset(paired_ui_keys)
     records=[]; skipped=[]; conflicts=set(); seen={}
     # A byte-identical PC DDS can be used by unrelated resources. Do not
     # substitute it globally unless its original ownership is unique.
@@ -140,7 +141,7 @@ def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,re
             p=pc_reader.read(key); b=xb_reader.read(key)
             end=b.find(b'\0',4,133)
             x.require(end>4,'missing Xbox name')
-            x.require(include_platform_ui or not is_platform_ui(b[4:end]),
+            x.require(include_platform_ui or key in paired_ui_keys or not is_platform_ui(b[4:end]),
                       'platform-specific UI excluded')
             sk=x.resource_hash(b[4:end]+b'_STREAM')
             st=None
