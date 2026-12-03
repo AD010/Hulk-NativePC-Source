@@ -189,9 +189,16 @@ AUDIO_SHA = {
     'WAVEBANK.ARC':'7330cb2fd222431ca451295ea209f31f6674491e338786522d85cac17f0f07e1',
     'FMODPROJ.ARC':'29ccf6200a013749ac0d47bcb9758f4e3ae8338c25632ca70dfb277b3eca53f2',
 }
+AUDIO_COMPLETE_SHA = {
+    'index.ind':'1b4e113856e47c74165187026e9eee65a3b73a9c8b7842017472657ea124a12c',
+    'WAVEBANK.ARC':AUDIO_SHA['WAVEBANK.ARC'],
+    'FMODPROJ.ARC':'ec21896fe53d4b69645aa5c41faccdcd57d7753ab76eafc3eb35b7318a662398',
+    'SOUNDS.ARC':'1c3ad1a988dcffe35510946058dfe52ae9888adefcad14a79527ed180ea14a98',
+}
 AUDIO_ORIGINAL = {
     'WAVEBANK.ARC':'11ab3f9598fbba98f5bc5bb97ccfef7f4d5140ea4d4e2768f4aa928970a019d8',
     'FMODPROJ.ARC':'808024cd0a6953dae8f9ec797a3cd18d7f13b570cef0dc2b9d16a8ceecbb0901',
+    'SOUNDS.ARC':'41b4193b1a14914b54f61aad84aa3ee078fa1422c9eb30e3e66ecf8f93cbbe42',
 }
 
 
@@ -199,27 +206,32 @@ def audio_generation(candidate, pc_data, base):
     data=Path(candidate)/'Data'
     installer.plain(data/'index.ind')
     raw=(data/'index.ind').read_bytes()
-    require(world.hash256(raw)==AUDIO_SHA['index.ind'],'unknown audio generation')
+    digest=world.hash256(raw)
+    complete=digest==AUDIO_COMPLETE_SHA['index.ind']
+    pins=AUDIO_COMPLETE_SHA if complete else AUDIO_SHA
+    selected=dict(AUDIO)
+    if complete:selected['Sounds']='SOUNDS.ARC'
+    require(digest==pins['index.ind'],'unknown audio generation')
     groups=world.parse_index(raw)
-    merge_indexes(base,[(groups,set(AUDIO))])
+    merge_indexes(base,[(groups,set(selected))])
     old_rows,new_rows=dict(base),dict(groups)
-    require(len(new_rows['WaveBanks'])==439 and len(new_rows['FmodProjects'])==374,
-            'audio inventory mismatch')
-    for group,name in AUDIO.items():
+    require(len(new_rows['WaveBanks'])==439 and len(new_rows['FmodProjects'])==(375 if complete else 374)
+            and (not complete or len(new_rows['Sounds'])==1454),'audio inventory mismatch')
+    for group,name in selected.items():
         old,new=Path(pc_data)/name,data/name
         installer.plain(old);installer.plain(new)
         with old.open('rb') as of, new.open('rb') as nf, \
                 mmap.mmap(of.fileno(),0,access=mmap.ACCESS_READ) as src, \
                 mmap.mmap(nf.fileno(),0,access=mmap.ACCESS_READ) as dst:
             require(world.hash256(src)==AUDIO_ORIGINAL[name] and
-                    world.hash256(dst)==AUDIO_SHA[name],'audio archive identity: '+name)
+                    world.hash256(dst)==pins[name],'audio archive identity: '+name)
             end,_=world.parse_arc_footer(src,old_rows[group])
             new_end,_=world.parse_arc_footer(dst,new_rows[group])
             require(new_end>end and all(new_rows[group][k]==v for k,v in old_rows[group].items())
                     and all(v[0]>=end for k,v in new_rows[group].items() if k not in old_rows[group]),
                     'audio append-only extents: '+name)
             require(equal_extent(src,4,dst,4,end-4),'original audio bytes changed: '+name)
-    return groups
+    return groups,selected,pins
 
 
 def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candidate=None):
@@ -285,10 +297,10 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
         generations.append((groups,set(extra)))
     if selected:
         generations.append((gfx,set(selected)))
-    audio_selected={}
+    audio_selected={};audio_pins={}
     if audio_candidate is not None:
-        generations.append((audio_generation(audio_candidate,pc_data,base),set(AUDIO)))
-        audio_selected=AUDIO
+        audio_groups,audio_selected,audio_pins=audio_generation(audio_candidate,pc_data,base)
+        generations.append((audio_groups,set(audio_selected)))
     final = merge_indexes(base, generations)
     packed = world.pack_index(final)
     require(world.parse_index(packed) == final and len(packed) <= world.INDEX_LIMIT, 'merged index roundtrip')
@@ -302,7 +314,7 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
         for group, name in sorted((selected | PHYSICS | extra | audio_selected).items()):
             if group in audio_selected:
                 source=audio_candidate/'Data'/name
-                expected=AUDIO_SHA[name]
+                expected=audio_pins[name]
             elif group in extra:
                 source=world_candidate/'Data'/name
                 expected=world_pins[name]
@@ -360,8 +372,8 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
             for name in extra.values():
                 require(installer.digest(pc_data/name)==WORLD_ORIGINAL[name],'original world archive changed during assembly')
         if audio_candidate is not None:
-            for name,expected in AUDIO_ORIGINAL.items():
-                require(installer.digest(pc_data/name)==expected,'original audio changed during assembly')
+            for name in audio_selected.values():
+                require(installer.digest(pc_data/name)==AUDIO_ORIGINAL[name],'original audio changed during assembly')
         result = {'format':'HulkPC-direct-data-candidate-v1', 'files':inventory,
                   'experimental_world_variant':world_variant,'xbox_skeleton_verified':has_skeleton,
                   'xbox_tonemap_verified':'ToneMapCurves' in extra,
@@ -369,6 +381,7 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
                   'native_surface_candidate':'SurfaceDatas' in extra,
                   'native_dataset_candidate':'Datasets' in extra,
                   'native_audio_candidate':audio_candidate is not None,
+                  'native_sound_event_candidate':'Sounds' in audio_selected,
                   'merged_dataset_refresh':dataset_refresh,
                   'graphics_texture_preview_covered':texture_preview_covered,
                   'original_loader_large_arc_verified':False,
