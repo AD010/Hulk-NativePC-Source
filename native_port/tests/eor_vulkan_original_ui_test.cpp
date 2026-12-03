@@ -1207,7 +1207,9 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
     throw std::runtime_error("Original regional depth or color snapshot copy failed");
   // A distinct DSV supplies the second tile, as observed in #287.
   // Its left half is intentionally different from the first DSV.
-  auto other=clear;other.has_rect=false;other.flags=0x30;other.has_color=false;other.depth=1;
+  // #301 command 335 initializes depth alone. The sampled DepthRR11
+  // image must return the same depth values without relying on stencil.
+  auto other=clear;other.has_rect=false;other.flags=0x10;other.has_color=false;other.depth=1;
   if(!scene.SetOriginalDepthTarget(9) ||
      !scene.ClearVerifiedOriginalXdk(other,size) ||
      scene.ResolveOriginalDepthIntermediate(24,9,right) ||
