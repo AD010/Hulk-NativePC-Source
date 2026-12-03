@@ -102,6 +102,8 @@ struct OriginalNativeTargetGraph {
   // A verified first bind may consume the complete preceding attachment
   // through a different sample layout. These are copies, not aliases.
   std::map<uint32_t,uint32_t> color_sample_relayouts,depth_sample_relayouts;
+  // Only fully initialized source stencil may authorize its own transfer.
+  std::set<uint32_t> stencil_sample_relayouts;
   bool RelayoutParticipant(uint32_t id) const noexcept {
     const auto contains=[id](const auto& m){return m.contains(id) ||
         std::any_of(m.begin(),m.end(),[id](const auto& e){return e.second==id;});};
@@ -435,6 +437,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   };
   if(!check_relayouts(graph.color_sample_relayouts,false) ||
      !check_relayouts(graph.depth_sample_relayouts,true))return false;
+  for(const auto id:graph.stencil_sample_relayouts)
+    if(!graph.depth_sample_relayouts.contains(id))return false;
   for(auto id:graph.colors) {
     const auto backing=graph.ColorBacking(id);
     if(backing!=id) {
@@ -1629,12 +1633,15 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
            transfer!=graph.depth_sample_relayouts.end() && !completed_depth_relayouts.contains(cmd.gpr[1])) {
           const auto from=transfer->second,to=transfer->first;
           if(!initialized_depth.contains(from))return reject("sample relayout source depth uninitialized");
+          const bool stencil_ready=initialized_stencil.contains(from);
           initialized_depth.erase(from);initialized_stencil.erase(from);
           partial_clears.erase({from,0x10u});partial_clears.erase({from,0x20u});
           initialized_depth.insert(to);
-          // Native depth transfer does not copy stencil. A real later
-          // stencil read still needs an independent source Clear.
           initialized_stencil.erase(to);partial_clears.erase({to,0x20u});
+          if(stencil_ready) {
+            graph.stencil_sample_relayouts.insert(to);
+            initialized_stencil.insert(to);
+          }
           completed_depth_relayouts.insert(to);
         }
         active_depth=cmd.gpr[1];break;
