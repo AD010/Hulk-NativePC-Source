@@ -21,7 +21,10 @@ extractor (known from the 2019 Hulk index.ind thread).
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import hashlib
+import os
+import tempfile
 import json
 from pathlib import Path
 import re
@@ -69,63 +72,100 @@ def selector(value: str) -> tuple[str, str]:
 
 def extract(index_file: Path, archives: dict[str, Path],
             requests: list[tuple[str, str]], out_dir: Path,
-            max_resource: int = MAX_RESOURCE) -> dict:
+            max_resource: int = MAX_RESOURCE, *,
+            all_categories: tuple[str, ...] = ()) -> dict:
     # Explicit private destination; no accidental publication to Git.
     out = out_dir.resolve()
     if out == REPOSITORY_ROOT or REPOSITORY_ROOT in out.parents:
         raise ValueError("Never extract copyrighted game assets inside public source repository")
     if max_resource <= 0 or max_resource > (1 << 30):
         raise ValueError("Unreasonable per-resource cap")
-    index = parse_index(index_file.read_bytes())
+    index_bytes = index_file.read_bytes()
+    index = parse_index(index_bytes)
     groups = index["groups"]
     result = {
         "endianness": index["endianness"],
-        "index_sha256": hashlib.sha256(index_file.read_bytes()).hexdigest(),
+        "index_sha256": hashlib.sha256(index_bytes).hexdigest(),
         "records": [], "asset_bytes_embedded": False,
     }
-    # Validate the entire request list before creating output files.
-    entries = []
-    for category, name in requests:
-        if category not in groups:
+    # A whole-category export preserves unknown IDs as hashes, not invented
+    # names or file extensions. Named selections override the unknown label.
+    selections: dict[tuple[str, str], str | None] = {}
+    tables = {category: {row["hash"]: row for row in records}
+              for category, records in groups.items()}
+    for category in all_categories:
+        if not CATEGORIES.fullmatch(category) or category not in tables:
             raise ValueError(f"Archive category not present in index: {category}")
-        if category not in archives:
-            raise ValueError(f"Missing private .ARC for {category}")
+        for digest in tables[category]:
+            selections[(category, digest)] = None
+    for category, name in requests:
+        if not CATEGORIES.fullmatch(category) or category not in tables:
+            raise ValueError(f"Archive category not present in index: {category}")
         digest = resource_hash(name)
-        row = next((row for row in groups[category]
-                    if row["hash"] == digest), None)
-        if row is None:
+        if digest not in tables[category]:
             raise LookupError(f"No {category} index entry for {name!r} ({digest})")
-        if row["size"] > max_resource or row["size"] <= 0:
-            raise ValueError(f"Unsupported resource size for {category}:{name}")
-        archive = archives[category].resolve()
-        if not archive.is_file():
-            raise FileNotFoundError(archive)
-        if row["offset"] < 4 or row["offset"] + row["size"] > archive.stat().st_size:
-            raise ValueError(f"Out-of-bounds resource in {archive.name}")
-        entries.append((category, name, digest, row, archive))
-    for category, name, digest, row, archive in entries:
-        # Streaming copy; one isolated (hash-named) file for each resource.
-        destination = out / category / (digest + ".bin")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        h = hashlib.sha256()
-        with archive.open("rb") as src, destination.open("wb") as dest:
-            src.seek(row["offset"])
-            remain = row["size"]
-            while remain:
-                block = src.read(min(remain, 1 << 20))
-                if not block:
-                    raise IOError("Truncated resource despite earlier bounds check")
-                dest.write(block)
-                h.update(block)
-                remain -= len(block)
-        result["records"].append({
-            "category": category, "source_name": name,
-            "hash": digest, "size": row["size"],
-            "archive": archive.name, "archive_offset": row["offset"],
-            "sha256": h.hexdigest(),
-            "relative_private_file": f"{category}/{digest}.bin",
-            "payload_format_verified": False,
-        })
+        key = (category, digest)
+        if selections.get(key) is None:
+            selections[key] = name
+
+    if not selections:
+        raise ValueError("No resource records selected")
+    # Hold one open handle per archive. Validate every selected range
+    # against that exact file before writing any output.
+    with ExitStack() as stack:
+        sources = {}
+        entries = []
+        for (category, digest), name in sorted(selections.items()):
+            if category not in archives:
+                raise ValueError(f"Missing private .ARC for {category}")
+            row = tables[category][digest]
+            if row["size"] > max_resource or row["size"] <= 0:
+                raise ValueError(f"Unsupported resource size for {category}:{digest}")
+            archive = archives[category].resolve()
+            if archive not in sources:
+                if not archive.is_file():
+                    raise FileNotFoundError(archive)
+                src = stack.enter_context(archive.open("rb"))
+                sources[archive] = (src, os.fstat(src.fileno()).st_size)
+            src, size = sources[archive]
+            if row["offset"] < 4 or row["offset"] + row["size"] > size:
+                raise ValueError(f"Out-of-bounds resource in {archive.name}")
+            destination = out / category / (digest + ".bin")
+            if destination.resolve() != destination or out not in destination.resolve().parents:
+                raise ValueError("Resource output may not traverse a symbolic link")
+            entries.append((category, name, digest, row, archive, src, destination))
+        for category, name, digest, row, archive, src, destination in entries:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            h = hashlib.sha256()
+            # Commit each complete resource atomically; a truncated source
+            # never leaves a partial resource masquerading as a finished file.
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=destination.parent,
+                        prefix=".eor-", suffix=".tmp", delete=False) as dest:
+                    temporary = Path(dest.name)
+                    src.seek(row["offset"])
+                    remain = row["size"]
+                    while remain:
+                        block = src.read(min(remain, 1 << 20))
+                        if not block:
+                            raise IOError("Truncated resource despite earlier bounds check")
+                        dest.write(block)
+                        h.update(block)
+                        remain -= len(block)
+                os.replace(temporary, destination)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            result["records"].append({
+                "category": category, "source_name": name,
+                "hash": digest, "size": row["size"],
+                "archive": archive.name, "archive_offset": row["offset"],
+                "reserved": row["reserved"],
+                "sha256": h.hexdigest(),
+                "relative_private_file": f"{category}/{digest}.bin",
+                "payload_format_verified": False,
+            })
     return result
 
 
@@ -136,15 +176,23 @@ def main() -> int:
                     help="Category=path to original archive; repeat per category")
     ap.add_argument("--name", action="append", default=[], type=selector,
                     help="Category:original_asset_name; repeated")
+    ap.add_argument("--all-category", action="append", default=[],
+                    help="Extract every indexed record in this mapped category")
+    ap.add_argument("--all-mapped", action="store_true",
+                    help="Extract every indexed record in every explicitly mapped archive")
     ap.add_argument("--out-dir", required=True, type=Path,
                     help="PRIVATE folder outside public source checkout")
     ap.add_argument("--json", type=Path, help="Optional sanitized report")
     args = ap.parse_args()
-    if not args.name:
-        ap.error("Provide at least one --name")
-    report = extract(args.index,
-                     {k: Path(v) for k, v in args.archive},
-                     args.name, args.out_dir)
+    mapped = {k: Path(v) for k, v in args.archive}
+    if len(mapped) != len(args.archive):
+        ap.error("Duplicate --archive category")
+    categories = tuple(dict.fromkeys(args.all_category +
+                       (list(mapped) if args.all_mapped else [])))
+    if not args.name and not categories:
+        ap.error("Provide --name, --all-category or --all-mapped")
+    report = extract(args.index, mapped, args.name, args.out_dir,
+                     all_categories=categories)
     text = json.dumps(report, indent=2, ensure_ascii=False)
     if args.json:
         args.json.write_text(text + "\n", encoding="utf-8")
