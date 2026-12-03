@@ -6,7 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
-from assemble_pc_data import merge_indexes, equal_extent, verify_texture_superset
+from assemble_pc_data import merge_indexes, equal_extent, verify_texture_superset, verify_preserved_prefix
 from build_hulk_pc_bridge import parse_index, pack_index, pack_arc_footer, SHA256_PC_INDEX
 
 
@@ -67,6 +67,38 @@ class DirectDataMerge(unittest.TestCase):
             candidate,cr=arc(records)
             with self.assertRaises(ValueError):
                 verify_texture_superset(preview,pr,candidate,cr)
+
+    def test_pinned_redirect_inventory(self):
+        old={k:(4+k,1,0) for k in range(40)}
+        new={k:(44+k,2,0) if k<39 else v for k,v in old.items()}
+        src=b'head'+b'a'*40
+        dst=src+b'b'*80
+        verify_preserved_prefix('Textures',src,dst,old,new,44)
+        with self.assertRaises(ValueError):
+            verify_preserved_prefix('Textures',src,dst,old,{**new,0:old[0]},44)
+        with self.assertRaises(ValueError):
+            verify_preserved_prefix('Textures',src,dst,old,{**new,0:(3,2,0)},44)
+        with self.assertRaises(ValueError):
+            verify_preserved_prefix('Textures',src,dst[:4]+b'z'+dst[5:],old,new,44)
+
+    def test_three_way_texture_merge(self):
+        import struct
+        def arc(payload):
+            data=bytearray(4)+payload
+            rows={1:(4,len(payload),0)}
+            end=len(data)
+            data.extend(pack_arc_footer(rows,{1:(b'original',b'\0'*8)},end))
+            struct.pack_into('<I',data,0,end)
+            return bytes(data),rows
+        original,orr=arc(b'old')
+        candidate,cr=arc(b'upgraded')
+        verify_texture_superset(original,orr,candidate,cr,original,orr)
+        verify_texture_superset(candidate,cr,candidate,cr,original,orr)
+        preview,pr=arc(b'other override')
+        with self.assertRaises(ValueError):
+            verify_texture_superset(preview,pr,candidate,cr,original,orr)
+        with self.assertRaises(ValueError):
+            verify_texture_superset(original,orr,candidate,cr,original,None)
 
     @unittest.skipUnless(os.environ.get('HULK_PC_ORIGINAL_INDEX'), 'private original PC index required')
     def test_original_index(self):

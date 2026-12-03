@@ -78,15 +78,42 @@ def equal_extent(a, a_offset, b, b_offset, size):
                for i in range(0, size, block))
 
 
-def verify_texture_superset(preview, preview_rows, candidate, candidate_rows):
-    # Never discard a graphics override merely because its ID is present.
+def verify_preserved_prefix(group, src, dst, old_rows, new_rows, end):
+    # Both archive hashes and directories must already have been checked.
+    # The original bytes survive even when selected IDs are redirected.
+    changed = {k for k,v in old_rows.items() if new_rows.get(k) != v}
+    if group == 'Animations':
+        require(changed == {0x7e17163e}, 'sky redirect inventory')
+    elif group == 'Textures':
+        require(len(changed) == 39, 'BC texture redirect inventory')
+    else:
+        require(not changed, 'original world offsets changed: '+group)
+    for key in changed:
+        row = new_rows.get(key)
+        require(row is not None and row[0] >= end and row[1] > 0 and not row[2],
+                'redirected resource extent: %08x' % key)
+    require(end == 4 or equal_extent(src, 4, dst, 4, end-4),
+            'original world payload changed: '+group)
+
+
+def verify_texture_superset(preview, preview_rows, candidate, candidate_rows,
+                            original=None, original_rows=None):
+    # Three-way comparison: unchanged preview records cannot veto a pinned
+    # upgrade. A genuine preview modification must survive byte-for-byte.
     _, old_names = archive_footer('Textures', preview, preview_rows)
     _, new_names = archive_footer('Textures', candidate, candidate_rows, True)
+    require((original is None) == (original_rows is None), 'incomplete original texture witness')
+    orig_names = archive_footer('Textures', original, original_rows)[1] if original is not None else {}
     for key, (offset, size, reserved) in preview_rows.items():
         other = candidate_rows.get(key)
         require(other is not None and not reserved and not other[2] and
-                size == other[1] and old_names[key] == new_names[key] and
-                equal_extent(preview, offset, candidate, other[0], size),
+                old_names[key] == new_names[key], 'conflicting graphics texture metadata: %08x' % key)
+        if size == other[1] and equal_extent(preview, offset, candidate, other[0], size):
+            continue
+        orig = original_rows.get(key) if original_rows is not None else None
+        require(orig is not None and not orig[2] and orig[1] == size and
+                old_names[key] == orig_names[key] and
+                equal_extent(preview, offset, original, orig[0], size),
                 'conflicting graphics texture: %08x' % key)
 
 
@@ -113,17 +140,7 @@ def latest_world_generation(data, pc_data, base, groups):
             end, _ = archive_footer(group, src, originals[group])
             archive_footer(group, dst, rows[group], True)
             if group != 'Datasets':
-                # The pinned sky conversion appends the new track and redirects
-                # this one original animation ID; old bytes remain intact.
-                redirected = {0x7e17163e} if group == 'Animations' else set()
-                require(all(rows[group].get(k) == v for k, v in originals[group].items()
-                            if k not in redirected), 'original world offsets changed: '+name)
-                for key in redirected:
-                    require(key in originals[group] and key in rows[group] and
-                            rows[group][key] != originals[group][key] and
-                            rows[group][key][0] >= end, 'sky redirect extent')
-                require(end == 4 or equal_extent(src, 4, dst, 4, end-4),
-                        'original world payload changed: '+name)
+                verify_preserved_prefix(group,src,dst,originals[group],rows[group],end)
             # DATASETS is a separately pinned generation with intentional
             # embedded-resource replacements, not an append-only original ARC.
     return groups, pins, 'seven-special-textures', selected, True
@@ -210,12 +227,18 @@ def assemble(pc_data, preview, physics, out, world_candidate=None):
             candidate_texture=world_candidate/'Data'/extra['Textures']
             installer.plain(preview_texture)
             installer.plain(candidate_texture)
+            original_texture=pc_data/'TEXTURES.ARC'
+            installer.plain(original_texture)
             with preview_texture.open('rb') as pf, candidate_texture.open('rb') as cf, \
+                    original_texture.open('rb') as of, \
                     mmap.mmap(pf.fileno(),0,access=mmap.ACCESS_READ) as pm, \
-                    mmap.mmap(cf.fileno(),0,access=mmap.ACCESS_READ) as cm:
+                    mmap.mmap(cf.fileno(),0,access=mmap.ACCESS_READ) as cm, \
+                    mmap.mmap(of.fileno(),0,access=mmap.ACCESS_READ) as om:
                 require(world.hash256(pm)==file_hash['HulkBridge/Data/TEXTURES.ARC'] and
                         world.hash256(cm)==world_pins['TEXTURES.ARC'], 'texture generation changed')
-                verify_texture_superset(pm,dict(gfx)['Textures'],cm,dict(groups)['Textures'])
+                require(world.hash256(om)==WORLD_ORIGINAL['TEXTURES.ARC'], 'original texture changed')
+                verify_texture_superset(pm,dict(gfx)['Textures'],cm,dict(groups)['Textures'],
+                                        om,dict(base)['Textures'])
             del selected['Textures']
             gfx=[(g,dict(base)[g] if g=='Textures' else rr) for g,rr in gfx]
             texture_preview_covered=True
