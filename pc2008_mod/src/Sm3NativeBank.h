@@ -2,6 +2,7 @@
 // Authenticated, device-local native shader bank. A pass is selected only
 // by original effect ID + ordinal and an explicit material alpha witness.
 #include "Sm3BindingTable.h"
+#include "Sm3MaterialRuns.h"
 #include <bcrypt.h>
 #include <filesystem>
 #include <fstream>
@@ -47,6 +48,7 @@ class NativeShaderBank{
     // This object is explicitly owned by a render context; destroy before
     // releasing the game device. Never cache globally across device lifetime.
     BindingTable table_;
+    MaterialRuns material_;
     std::filesystem::path root_;
     IDirect3DDevice9* device_{};
     struct Slot{
@@ -72,8 +74,18 @@ public:
         const DWORD attr=GetFileAttributesW(programs.c_str());
         if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return false;
         auto full=std::filesystem::absolute(programs);
-        Clear();table_=std::move(candidate);root_=std::move(full);return true;
+        Clear();material_=MaterialRuns{};table_=std::move(candidate);root_=std::move(full);return true;
     }
+    bool OpenMaterialSources(const std::filesystem::path& path){
+        std::vector<uint8_t> data;std::array<uint8_t,32> sha{};
+        MaterialRuns candidate;
+        if(table_.PassCount()!=2597||!ReadPrivate(path,832432,data)||data.size()!=832432||
+           !Digest(data,sha)||Hex(sha)!=L"d33534af3c22f7b5bf1e7ccf3484570725ff6ff8fca00986d87ce9c70fb00c92"||
+           !candidate.Parse(data)||!candidate.Matches([&](uint32_t e,uint32_t o){return table_.Find(e,o)!=nullptr;}))
+            return false;
+        material_=std::move(candidate);return true;
+    }
+    const MaterialRuns& Materials()const noexcept{return material_;}
     const BindingTable& Table()const noexcept{return table_;}
     size_t CacheSize()const noexcept{return cache_.size();}
     bool ReadProgram(uint32_t index,std::vector<DWORD>& code)const{
@@ -126,6 +138,18 @@ public:
         if(!s->ps)return E_FAIL;
         s->ps->AddRef();ComPtr<IDirect3DPixelShader9> ps(s->ps.get());
         return ExecuteBoundPass(dev,vs.get(),ps.get(),ops,inputs,std::forward<Draw>(draw),attempted,restored);
+    }
+    // The verified render context supplies original typed material blocks,
+    // texture/boolean state and any additional logical register witnesses.
+    // This adapter never invents the unknown tail of a dynamic float bank.
+    template<class Draw>
+    HRESULT ExecuteFromMaterialBlocks(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
+                bool alpha,bool alphaKnown,const std::array<MaterialBlock,4>& blocks,
+                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored){
+        attempted=false;restored=true;
+        PassInputs inputs=additional;
+        if(!ApplyMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
+        return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored);
     }
 };
 }
