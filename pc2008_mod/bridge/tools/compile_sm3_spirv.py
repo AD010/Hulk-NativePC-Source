@@ -102,11 +102,16 @@ def check_native(code, stage):
     raise ValueError('missing native END')
 
 
-def compile_one(key, row, cross, fxc, out):
+def compile_one(key, row, cross, fxc, out, variant=None):
     stage, code = row
     profile = PROFILES[stage][0]
-    info = {'source':key, 'profile':profile, 'spirv_sha256':sha(code)}
+    info = {'source':key, 'profile':profile, 'spirv_sha256':sha(code), 'variant':variant}
+    stem = key if variant is None else key+'.'+variant
     try:
+        if variant is not None:
+            from sm3_alpha_variants import specialize_alpha
+            code = specialize_alpha(code, variant=='alpha1')
+            info['variant_spirv_sha256'] = sha(code)
         with tempfile.TemporaryDirectory(prefix='.sm3-', dir=out) as temp:
             t = Path(temp); src=t/'source.spv'; hlsl=t/'source.hlsl'; dst=t/'native.bin'
             src.write_bytes(code)
@@ -117,11 +122,13 @@ def compile_one(key, row, cross, fxc, out):
                 p = subprocess.run(command, capture_output=True, timeout=60)
                 if p.returncode or not target.is_file():
                     # Diagnostics may contain shader source; keep them private.
-                    (out/(key+'.'+phase+'.log')).write_bytes((p.stdout+p.stderr)[:65536])
+                    (out/(stem+'.'+phase+'.log')).write_bytes((p.stdout+p.stderr)[:65536])
+                    if phase=='fxc' and hlsl.is_file():
+                        (out/(stem+'.rejected.hlsl')).write_bytes(hlsl.read_bytes())
                     return dict(info,status=phase+'_rejected',returncode=p.returncode)
             native = dst.read_bytes()
             check_native(native, stage)
-            dst.replace(out/(key+'.'+profile+'.bin'))
+            dst.replace(out/(stem+'.'+profile+'.bin'))
             return dict(info,status='compiled_candidate',bytecode_sha256=sha(native),bytes=len(native))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         return dict(info,status='rejected',reason=type(exc).__name__)
@@ -135,6 +142,7 @@ def main():
     p.add_argument('--pairs',type=int,default=0,help='0 means all original pairs')
     p.add_argument('--workers',type=int,default=4)
     p.add_argument('--inventory-only',action='store_true')
+    p.add_argument('--alpha-variants',action='store_true',help='compile both explicit native host alpha states for each PS')
     a=p.parse_args(); out=a.out.resolve(); repo=Path(__file__).resolve().parents[3]
     require(out!=repo and repo not in out.parents and not out.exists() and 0<=a.pairs<=2597 and
             1<=a.workers<=8,'private new output and valid selection required')
@@ -144,20 +152,27 @@ def main():
     if not a.inventory_only:
         require(a.cross and a.fxc and a.cross.is_file() and a.fxc.is_file(),'compiler executables required')
     out.mkdir(parents=True,exist_ok=False)
+    jobs=[(key,variant) for key in keys for variant in (('alpha0','alpha1') if a.alpha_variants and modules[key][0]==2 else (None,))]
     rows=[]; tools={}
     if not a.inventory_only:
         cross,fxc=a.cross.resolve(),a.fxc.resolve()
         tools={'cross_sha256':sha(cross.read_bytes()),'fxc_sha256':sha(fxc.read_bytes())}
         with ThreadPoolExecutor(max_workers=a.workers) as pool:
-            rows=list(pool.map(lambda key:compile_one(key,modules[key],cross,fxc,out),keys))
-    good={r['source'] for r in rows if r['status']=='compiled_candidate'}
+            rows=list(pool.map(lambda job:compile_one(job[0],modules[job[0]],cross,fxc,out,job[1]),jobs))
+    good={(r['source'],r['variant']) for r in rows if r['status']=='compiled_candidate'}
+    variants=('alpha0','alpha1') if a.alpha_variants else (None,)
+    complete=sum((v,None) in good and all((s,k) in good for k in variants) for _,_,v,s in selected)
+    by_profile={}
+    for r in rows:
+        k=r['profile']+':'+r['status']
+        by_profile[k]=by_profile.get(k,0)+1
     summary={'source_modules':len(modules),'source_pairs':len(pairs),'selected_pairs':len(selected),
              'attempted':len(rows),'compiled_candidates':len(good),
-             'complete_compiled_pairs':sum(v in good and s in good for _,_,v,s in selected),
+             'complete_compiled_pairs':complete,'alpha_variants':a.alpha_variants,'status_by_profile':by_profile,
              'tools':tools,'runtime_verified':False,'installation_approved':False,'results':rows}
     (out/'report.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in summary.items() if k!='results'}))
-    return 0 if a.inventory_only or len(good)==len(keys) else 1
+    return 0 if a.inventory_only or len(good)==len(jobs) else 1
 
 
 if __name__=='__main__':raise SystemExit(main())
