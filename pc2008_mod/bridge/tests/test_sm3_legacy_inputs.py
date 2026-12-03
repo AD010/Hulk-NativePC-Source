@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from sm3_legacy_inputs import lower, signed_normal, packed_expression, native_vertex_semantics
+from sm3_legacy_inputs import lower, signed_normal, packed_expression, native_vertex_semantics, SIZE_HELPER, F32_MAX_LITERAL
 
 
 class LegacyInputs(unittest.TestCase):
@@ -92,6 +92,33 @@ gl_FrontFacing = stage_input.gl_FrontFacing;
         self.assertTrue(rows[-1]['requires_original_declaration_witness'])
         with self.assertRaises(ValueError):
             native_vertex_semantics(src.replace('in_var_ATTRIB4 : TEXCOORD4','in_var_ATTRIB4 : TEXCOORD5'))
+
+
+    def test_mip_zero_query(self):
+        src=SIZE_HELPER+'\nvoid frag_main(){ uint _12_dummy_parameter; float2 d=float2(spvTextureSize(HulkTexture2D_s1, uint(0), _12_dummy_parameter)); }'
+        text,c=lower(src,2)
+        self.assertNotIn('spvTextureSize',text)
+        self.assertIn('float2 d=HulkSM3_TextureSize1;',text)
+        self.assertEqual(c['texture_dimensions'][0]['mip'],0)
+        for bad in (src.replace('uint(0)','uint(1)'),src.replace(' }',' uint m=_12_dummy_parameter; }')):
+            text,c=lower(bad,2)
+            self.assertEqual(text,bad)
+            self.assertFalse(c['texture_dimensions'])
+
+    def test_exact_finite_limit_retry(self):
+        src='void frag_main(){ float x=clamp(0.0f,-'+F32_MAX_LITERAL+','+F32_MAX_LITERAL+'); }'
+        self.assertEqual(lower(src,2)[0],src)
+        text,c=lower(src,2,finite_limit=True)
+        self.assertEqual(c['float_max_bits'],'0x7f7fffff')
+        self.assertIn('-HulkSM3_FloatMax,HulkSM3_FloatMax',text)
+
+    def test_local_bit_test(self):
+        src='void frag_main(){ uint _466 = HulkSharedConstants_g_Booleans & 65536u; bool _467 = _466 != 0u; }'
+        text,c=lower(src,2)
+        self.assertIn('bool _467 = (HulkSM3_BoolBit16 != 0.0f);',text)
+        self.assertEqual(c['host_scalar_flags'][0]['bit'],16)
+        bad=src.replace(' }',' uint other = _466; }')
+        self.assertEqual(lower(bad,2)[0],bad)
 
 
 if __name__=='__main__': unittest.main()
