@@ -10,6 +10,8 @@
 #include "ShaderHudRects.h"
 #include "SceneProjection.h"
 #include "CityLodPolicy.h"
+#include "SkyClockPolicy.h"
+#include <intrin.h>
 #include "SamplerCapsCache.h"
 #include "PresentTelemetry.h"
 #include "StateBlockRecording.h"
@@ -137,6 +139,10 @@ bool cameraFarPlaneHookInstalled = false;
 float cityLodDistanceScale=1.0f;
 std::mutex cityLodHookMutex;
 bool cityLodHookInstalled=false;
+bool repairTimeOfDayBlend=false;
+float dayNightCycleMinutes=0.0f;
+std::mutex skyClockHookMutex;
+bool skyClockHookInstalled=false;
 
 bool OriginalHulk() noexcept {
   auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(GetModuleHandleW(nullptr));
@@ -274,6 +280,9 @@ void LoadConfig() {
     if(lodEnd!=lodScaleText && *lodEnd==L'\0' &&
        std::isfinite(lodScale) && lodScale>=1.0 && lodScale<=2.0)
       cityLodDistanceScale=static_cast<float>(lodScale);
+    repairTimeOfDayBlend=GetPrivateProfileIntW(L"Graphics",L"ExperimentalRepairTimeOfDayBlend",0,ini)==1;
+    const UINT cycle=GetPrivateProfileIntW(L"Graphics",L"ExperimentalDayNightCycleMinutes",0,ini);
+    if(cycle>=5 && cycle<=180)dayNightCycleMinutes=static_cast<float>(cycle);
   });
 }
 void Log(const char* fmt,...) {
@@ -417,6 +426,106 @@ void TryInstallCityLodHook() {
   std::lock_guard<std::mutex> lock(cityLodHookMutex);
   if(!cityLodHookInstalled && cityLodDistanceScale>1.0001f)
     cityLodHookInstalled=InstallCityLodHook();
+}
+
+// Native EISkyManager scheduled update, original PC image only. The
+// original script transition and all lighting/FX consumers remain in HULK.EXE.
+#if defined(_MSC_VER) && defined(_M_IX86)
+using SkyUpdateFn=void (__thiscall*)(void*);
+using SkySetSecondsFn=void (__thiscall*)(void*,float);
+std::atomic<BYTE*> skyClockHost{nullptr};
+std::atomic<SkyUpdateFn> skyOriginalUpdate{nullptr};
+template<class T> T SkyField(const BYTE* object,size_t offset) noexcept {
+  T value{};std::memcpy(&value,object+offset,sizeof(value));return value;
+}
+__declspec(noinline) void __fastcall OnSkyClockUpdate(void* self,void*) {
+  const auto original=skyOriginalUpdate.load(std::memory_order_acquire);
+  auto* host=skyClockHost.load(std::memory_order_acquire);
+  if(!original)return; // published before the vtable slot
+  const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress());
+  const auto base=reinterpret_cast<uintptr_t>(host);
+  // 584b80 dispatches through slot +84, either a call or a tail jump.
+  // Direct script/FX callbacks through this slot are deliberately untouched.
+  if(host && self && (caller==base+0x184ba2u || caller==base+0x199c40u) &&
+      SkyField<void*>(host,0x46ff50u)==self) {
+    auto* manager=static_cast<BYTE*>(self);
+    if(SkyField<void*>(manager,0)==host+0x3dc5b4u) {
+      auto* dome=SkyField<BYTE*>(host,0x471ab8u);
+      const bool ready=SkyField<void*>(manager,0xcc)&&SkyField<void*>(manager,0xd0)&&
+          SkyField<void*>(manager,0xd4)&&SkyField<void*>(manager,0xd8)&&
+          SkyField<void*>(manager,0xdc)&&dome&&
+          SkyField<void*>(dome,0)==host+0x3e2abcu&&SkyField<void*>(dome,0xb4);
+      auto* dirty=host+0x4503e0u;
+      const hulkpc::sky::State state{
+          SkyField<float>(manager,0xa8),SkyField<float>(manager,0x184),
+          SkyField<float>(manager,0x188),SkyField<float>(manager,0x18c),
+          SkyField<float>(manager,0x190),SkyField<float>(host,0x45abf4u),
+          ready,*dirty!=0,SkyField<BYTE>(manager,0xc9)!=0,
+          SkyField<BYTE>(manager,0xca)!=0,SkyField<BYTE>(manager,0xcb)!=0};
+      const auto decision=hulkpc::sky::Decide(state,repairTimeOfDayBlend,dayNightCycleMinutes);
+      if(decision.action==hulkpc::sky::Action::Advance) {
+        // Native seconds setter preserves the mission hold byte, unlike
+        // the separate original hours setter. The original update owns FX.
+        reinterpret_cast<SkySetSecondsFn>(host+0x97530u)(self,decision.seconds);
+        *dirty=1;
+      } else if(decision.action==hulkpc::sky::Action::RearmBlend) {
+        *dirty=1;
+      }
+    }
+  }
+  original(self);
+}
+bool InstallSkyClockHook() {
+  if((!repairTimeOfDayBlend && dayNightCycleMinutes==0)||!ExactOriginalHulk())return false;
+  auto* host=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+  if(!host)return false;
+  // All code witnesses are from the pinned original PE32 image; reject
+  // foreign patches and relocated absolute operands rather than guessing.
+  static constexpr BYTE update[]={0x55,0x8b,0xec,0x83,0xe4,0xf0,0x81,0xec,0xf4,0,0,0,
+      0x80,0x3d,0xe0,0x03,0x85,0,0,0x53,0x56,0x57,0x8b,0xf1,0x0f,0x84,0x52,0x0f,0,0};
+  static constexpr BYTE seconds[]={0xf3,0x0f,0x10,0x44,0x24,0x04,0xf3,0x0f,0x11,0x81,
+      0xa8,0,0,0,0xc6,0x81,0xca,0,0,0,1,0xc2,0x04,0};
+  static constexpr BYTE dispatch[]={0x8b,0x06,0x8b,0xce,0xff,0x90,0x84,0,0,0};
+  static constexpr BYTE tail[]={0x8b,0x06,0x5e,0xff,0xa0,0x84,0,0,0};
+  static constexpr BYTE frameCall[]={0x8b,0xce,0xe8,0x40,0xaf,0xfe,0xff};
+  static constexpr BYTE blendWrites[]={0xd9,0x99,0x8c,0x01,0,0,0x76,0x1d,0xd9,0x81,0xa8,0,0,0,
+      0xf3,0x0f,0x11,0x89,0x84,0x01,0,0,0xd9,0x99,0x90,0x01,0,0,
+      0xf3,0x0f,0x11,0x89,0x88,0x01,0,0,0xc3};
+  if(reinterpret_cast<uintptr_t>(host)!=0x400000u ||
+      std::memcmp(host+0x97830u,update,sizeof(update))||
+      std::memcmp(host+0x97530u,seconds,sizeof(seconds))||
+      std::memcmp(host+0x184b98u,dispatch,sizeof(dispatch))||
+      std::memcmp(host+0x184bb6u,tail,sizeof(tail))||
+      std::memcmp(host+0x199c39u,frameCall,sizeof(frameCall))||
+      std::memcmp(host+0x98877u,blendWrites,sizeof(blendWrites))) {
+    Log("[SkyClock] original update/dispatch signature differs; disabled\r\n");return false;
+  }
+  auto** slot=reinterpret_cast<void**>(host+0x3dc638u);
+  auto* expected=host+0x97830u;
+  if(*slot!=expected)return false;
+  HMODULE pinned=nullptr;
+  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                         GET_MODULE_HANDLE_EX_FLAG_PIN,
+      reinterpret_cast<LPCWSTR>(&OnSkyClockUpdate),&pinned))return false;
+  DWORD old=0;
+  if(!VirtualProtect(slot,sizeof(void*),PAGE_READWRITE,&old))return false;
+  skyClockHost.store(host,std::memory_order_release);
+  skyOriginalUpdate.store(reinterpret_cast<SkyUpdateFn>(expected),std::memory_order_release);
+  const bool installed=InterlockedCompareExchangePointer(
+      reinterpret_cast<PVOID volatile*>(slot),reinterpret_cast<PVOID>(&OnSkyClockUpdate),expected)==expected;
+  DWORD unused=0;
+  const BOOL restored=VirtualProtect(slot,sizeof(void*),old,&unused);
+  if(installed)Log("[SkyClock] native scheduled update hooked; blend=%u cycleMinutes=%.0f protection=%u\r\n",
+      unsigned(repairTimeOfDayBlend),double(dayNightCycleMinutes),unsigned(restored!=0));
+  return installed;
+}
+#else
+bool InstallSkyClockHook(){return false;}
+#endif
+void TryInstallSkyClockHook() {
+  std::lock_guard<std::mutex> lock(skyClockHookMutex);
+  if(!skyClockHookInstalled&&(repairTimeOfDayBlend||dayNightCycleMinutes>0))
+    skyClockHookInstalled=InstallSkyClockHook();
 }
 
 // A hook already present in an unfamiliar vtable must never be accepted
@@ -568,6 +677,7 @@ IDirect3D9* WINAPI OnCreate9(UINT sdk) {
     LoadConfig();
     if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
     TryInstallCityLodHook();
+    TryInstallSkyClockHook();
     TryInstallTextureCache();
   } catch(...) {
     OutputDebugStringA("HulkPC: optional D3D9 initialization failed\n");
@@ -628,6 +738,7 @@ bool InitializePCOutsideLoaderLock() {
   LoadConfig();
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
   TryInstallCityLodHook();
+  TryInstallSkyClockHook();
   // HookIat is idempotent and independently serialized. Retry immediately
   // if Direct3D9 became available since DLL_PROCESS_ATTACH.
   if(!HookIat())return false;
