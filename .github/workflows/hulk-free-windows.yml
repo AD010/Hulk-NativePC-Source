@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,10 +38,65 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-private-color-312' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  inspect_312_color:
+    name: Inspect existing run 312 producer and blend state
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-command inspect 312 color producer and blend chronology'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recover exact prior frame metadata and decode source shader pairs
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-Cloud-Visual-036ce5c5e082-47192765599.zip' --dir "$work"
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir "$work"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq spirv-cross
+          export HULK_INSPECT_DIR="$work"
+          python3 - <<'PY'
+          import json,zipfile,pathlib,base64,os,sys,subprocess
+          sys.path.insert(0,'pc2008_mod/bridge/tools')
+          from compile_sm3_spirv import load
+          root=pathlib.Path(os.environ['HULK_INSPECT_DIR'])
+          archive=root/'Hulk-Cloud-Visual-036ce5c5e082-47192765599.zip'
+          with zipfile.ZipFile(archive) as z:
+              candidates=[]
+              for name in z.namelist():
+                  if 'native-16x10-full' not in name or 'eor-rejected-' not in name or not name.endswith('.json'):continue
+                  f=json.loads(z.read(name))
+                  if (f.get('failure') or {}).get('command')==508:candidates.append(f)
+              if not candidates:raise RuntimeError('Source frame absent')
+              f=candidates[0]
+          commands=f['commands']
+          selected=[c for c in commands if 490<=c['index']<=520]
+          pairs={(c['effect'],c['pass']) for c in selected if 'effect' in c and c.get('targets',{}).get('rt0')==4294967288}
+          modules,ledger=load(root/'Hulk-EoR-Offline-USA.zip')
+          programs=[]
+          for effect,ordinal,vs,ps in ledger:
+              if (effect,ordinal) not in pairs:continue
+              record={'effect':effect,'pass':ordinal}
+              for stage,key in [('vs',vs),('ps',ps)]:
+                  spv=root/(stage+'.spv');spv.write_bytes(modules[key][1])
+                  record[stage+'_sha256']=key
+                  record[stage]=subprocess.check_output(['spirv-cross',str(spv),'--version','450'],text=True)
+              programs.append(record)
+          out={'source':'036ce5c5e082f7cb7de28ba797eb29e6d39d5175','commands':selected,'programs':programs}
+          raw=json.dumps(out).encode()
+          if len(raw)>800000:raise RuntimeError('Witness too large')
+          (root/'request.json').write_text(json.dumps({'message':'Private run 312 exact color producer and consumer witnesses','content':base64.b64encode(raw).decode()}))
+          PY
+          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-312-color-producer.json --input "$work/request.json" --silent
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
