@@ -36,6 +36,17 @@ inline bool Table(const std::filesystem::path& path){
 inline bool NativeBank(IDirect3DDevice9* dev,const std::filesystem::path& programs,const std::filesystem::path& abi){
     NativeShaderBank bank;
     if(!bank.Open(programs,abi))return false;
+    // The test executable must never be mistaken for the pinned game.
+    if(bank.OpenOriginalGlobalReader())return false;
+    OriginalGlobalSnapshot global;
+    if(bank.CaptureOriginalGlobal(global))return false;
+    bool attempted=true,restored=false;
+    std::array<MaterialBlock,4> blocks{};
+    PassInputs input;
+    const HRESULT absent=bank.ExecuteFromOriginalGlobal(dev,0,0,false,true,blocks,input,
+        [](){return E_FAIL;},attempted,restored);
+    if(absent!=D3DERR_INVALIDCALL||attempted||!restored)return false;
+    std::cout<<"SM3_ORIGINAL_GLOBAL foreign_executable_rejected=1 no_draw=1\n";
     std::vector<DWORD> code;
     if(bank.ReadProgram(7791,code)||!bank.ReadProgram(0,code))return false;
     for(uint32_t i=0;i<7791;++i){
