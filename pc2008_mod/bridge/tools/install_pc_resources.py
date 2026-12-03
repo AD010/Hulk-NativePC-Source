@@ -12,6 +12,7 @@ import struct
 import subprocess
 import tempfile
 import uuid
+import pc_source_identity as source_identity
 
 EXE_SHA = '6d71e479de73a5e3ee5f3a924ed2dc6f79aea9f0aac43b5984b1f77193d3b233'
 MODULES = ('HulkPC.asi', 'dinput8.dll', 'HulkPC.ini')
@@ -167,6 +168,10 @@ def install(candidate, preview, game):
     require(report.get('format') == 'HulkPC-resource-preview-v1' and
             report.get('live_game_verified') is False and report.get('installed') is False and
             report.get('files') == files, 'resource preview manifest mismatch; regenerate preview')
+    required = source_identity.required_sources(files)
+    source_pins = report.get('source_files')
+    pc_data = game / 'Data'
+    source_identity.verify(pc_data / 'index.ind', pc_data, required, source_pins)
     for name in ('HulkBridge.asi', 'HulkShader.asi'):
         require(not exists(game / name), 'remove legacy module using its original backup first: ' + name)
     old = []
@@ -201,6 +206,9 @@ def install(candidate, preview, game):
         resources = sidecar_files(stage / 'HulkBridge')
         require(resources == [dict(path=r['path'][len('HulkBridge/'):], sha256=r['sha256']) for r in files[1:]],
                 'staged resource mismatch')
+        # Copying large ARCs can take time. Recheck before touching installed
+        # modules or moving the existing sidecar into a backup.
+        source_identity.verify(pc_data / 'index.ind', pc_data, required, source_pins)
     except BaseException:
         shutil.rmtree(stage)
         raise

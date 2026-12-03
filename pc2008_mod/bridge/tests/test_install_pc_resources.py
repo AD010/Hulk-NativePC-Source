@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import install_pc_resources as m
+import pc_source_identity as source_identity
 
 
 def put(path, data):
@@ -47,11 +48,16 @@ class InstallResources(unittest.TestCase):
         put(sidecar / 'world_report.json', b'{}')
         put(sidecar / ('textures/' + '0' * 64 + '.dds'), b'synthetic DDS')
         self.report = self.preview / 'resource_preview.json'
+        put(self.game / 'Data/index.ind', b'original PC index')
+        put(self.game / 'Data/TEXTURES.ARC', b'original game ARC')
+        files = m.preview_files(self.preview)
+        pc_data = self.game / 'Data'
         self.report.write_text(json.dumps({'format': 'HulkPC-resource-preview-v1',
-            'live_game_verified': False, 'installed': False, 'files': m.preview_files(self.preview)}))
+            'live_game_verified': False, 'installed': False, 'files': files,
+            'source_files': source_identity.snapshot(pc_data / 'index.ind', pc_data,
+                                                     source_identity.required_sources(files))}))
         put(self.game / 'HulkPC.ini', b'user settings')
         put(self.game / 'd3d9.dll', b'existing DXVK')
-        put(self.game / 'Data/TEXTURES.ARC', b'original game ARC')
         put(self.game / 'HulkBridge/Xbox360/INDEX.IND', b'private previous sidecar')
 
     def test_install_restore_preserves_existing_sidecar(self):
@@ -76,6 +82,36 @@ class InstallResources(unittest.TestCase):
         with self.assertRaises(ValueError): m.install(self.candidate, self.preview, self.game)
         self.assertEqual((self.game / 'dinput8.dll').read_bytes(), b'unrelated loader')
         self.assertEqual((self.game / 'HulkPC.ini').read_bytes(), b'user settings')
+
+    def test_mismatched_original_arc_and_legacy_preview_refused(self):
+        arc = self.game / 'Data/TEXTURES.ARC'
+        put(arc, b'changed original ARC')
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            m.install(self.candidate, self.preview, self.game)
+        self.assertFalse(list(self.game.glob('HulkPC_backup_*')))
+        self.assertEqual((self.game / 'HulkPC.ini').read_bytes(), b'user settings')
+        put(arc, b'original game ARC')
+        report = json.loads(self.report.read_text())
+        del report['source_files']
+        self.report.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, 'fingerprints'):
+            m.install(self.candidate, self.preview, self.game)
+        self.assertFalse((self.game / 'HulkPC.asi').exists())
+
+    def test_source_change_during_staging_refused(self):
+        copyfile = m.shutil.copyfile
+        def mutate(source, target, *args, **kwargs):
+            result = copyfile(source, target, *args, **kwargs)
+            if Path(target).name == 'HulkPC.asi':
+                put(self.game / 'Data/index.ind', b'changed during staging')
+            return result
+        with patch.object(m.shutil, 'copyfile', mutate):
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                m.install(self.candidate, self.preview, self.game)
+        self.assertFalse(list(self.game.glob('.hulkpc-stage-*')))
+        self.assertFalse(list(self.game.glob('HulkPC_backup_*')))
+        self.assertEqual((self.game / 'HulkPC.ini').read_bytes(), b'user settings')
+        self.assertEqual((self.game / 'HulkBridge/Xbox360/INDEX.IND').read_bytes(), b'private previous sidecar')
 
     def test_restore_refuses_user_edits(self):
         backup = m.install(self.candidate, self.preview, self.game)

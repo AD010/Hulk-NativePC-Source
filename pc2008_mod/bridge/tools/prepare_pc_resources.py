@@ -16,6 +16,7 @@ import build_hulk_pc_bridge as world
 import build_texture_cache as cache
 import stage_pc_texture_overrides as txfl
 import xbox_texture_to_dds as x
+import pc_source_identity as source_identity
 
 
 def owner_map(reader):
@@ -192,10 +193,19 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
     repo=Path(__file__).resolve().parents[3]
     if out.exists() or out==repo or repo in out.parents or out==pc_data or pc_data in out.parents:
         raise ValueError('choose a new private output outside repository and original Data')
+    groups={}
     if extra_manifests:
         groups=world.merge_world_manifests(extra_manifests)
         if 'Textures' in groups:
             raise ValueError('texture manifests must originate from this unified conversion')
+    # Fingerprint every original PC file that will be consumed, before decoding.
+    source_names=set(source_identity.BASE_NAMES)
+    source_names.update(world.CATEGORIES[group] for group in groups)
+    if xbox_sign_models is not None:
+        source_names.add('MODELS.ARC')
+    if shader_manifest is not None:
+        source_names.add('SHADEREF.ARC')
+    source_pins=source_identity.snapshot(pc_index,pc_data,source_names)
     pc_arc=pc_data/'TEXTURES.ARC'
     original=world.parse_index(pc_index.read_bytes())
     pc_rows=dict(original)['Textures']
@@ -262,6 +272,12 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
                 'live_game_verified':False,'installed':False}
         from install_pc_resources import preview_files
         report['files']=preview_files(candidate)
+        # Refuse a preview if the PC sources changed during conversion.
+        source_identity.verify(pc_index,pc_data,source_names,source_pins)
+        required=source_identity.required_sources(report['files'])
+        if not required <= source_names:
+            raise ValueError('resource preview contains an unpinned original PC source')
+        report['source_files']=[row for row in source_pins if row['path'] in required]
         (candidate/'resource_preview.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         if out.exists():raise ValueError('output already exists')
         candidate.rename(out)
