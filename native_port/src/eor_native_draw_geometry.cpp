@@ -254,10 +254,10 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
             std::optional<IbMatcher> index_matcher;
             auto ib_from=search_begin;
             while(ib_from!=search_end) {
-              const auto available=static_cast<size_t>(search_end-ib_from);
-              if(available<encoded.size())break;
+              const auto index_bytes_available=static_cast<size_t>(search_end-ib_from);
+              if(index_bytes_available<encoded.size())break;
               auto found=search_end;
-              if(available==encoded.size()) {
+              if(index_bytes_available==encoded.size()) {
                 if(std::equal(encoded.begin(),encoded.end(),ib_from))found=ib_from;
               } else {
                 if(!index_matcher)index_matcher.emplace(encoded.begin(),encoded.end());
