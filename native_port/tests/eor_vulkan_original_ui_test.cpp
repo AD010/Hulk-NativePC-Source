@@ -1156,6 +1156,43 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
   std::cout<<"Production Font_Main replay matched "<<size.width*size.height<<" pixels in one offscreen composite\n";
 }
 
+// Sample real graph-owned Resolve views with the original Font_Main shader.
+// Overwrite the source attachments after the copy to expose stale bindings.
+static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context,
+    const std::function<void(ITextureView*,const std::array<std::byte,4>&,
+                             const std::array<std::byte,4>&)>& sample) {
+  namespace gpu=eor::gpu;
+  constexpr Uint32 w=8,h=4;
+  const eor::native::Size size{w,h};
+  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  gpu::VerifiedSceneFormat fmt{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
+      true,true,{1,4,8,12,true,true,false}};
+  auto& graph=fmt.original_graph;
+  graph.colors={4};graph.depths={8};graph.resolves={16,20};graph.depth_resolves={{16,8}};
+  graph.first_color=graph.final_color=4;graph.first_depth=8;graph.front_buffer=12;
+  for(const auto id:{4u,8u,16u,20u}){graph.extents[id]={w,h};graph.sample_counts[id]=1;}
+  graph.color_formats={{4,gpu::NativeColorFormat::Rgba8},{20,gpu::NativeColorFormat::Rgba8}};
+  gpu::DiligentSceneTargets scene(device,context);
+  eor::xdk::OriginalXdkClearF clear{};
+  clear.flags=0x31;clear.has_color=true;clear.color={1,0,0,1};clear.depth=0;clear.stencil=13;
+  if(!scene.Prepare(frame,fmt) || !scene.BeginScene() ||
+     scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11) ||
+     !scene.ClearVerifiedOriginalXdk(clear,size))
+    throw std::runtime_error("Original color/depth Resolve source setup failed");
+  clear.has_rect=true;clear.rect={4,0,8,4};clear.depth=1;clear.color={0,1,0,1};
+  if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveOriginalDepthIntermediate(16,8) ||
+     !scene.ResolveOriginalIntermediate(20))
+    throw std::runtime_error("Original depth or color snapshot copy failed");
+  clear.has_rect=false;clear.depth=.5f;clear.color={0,0,1,1};
+  if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveScene() ||
+     scene.IntermediateColorSRV(16) || scene.IntermediateColorSRV(20,gpu::OriginalResolvedView::DepthRR11))
+    throw std::runtime_error("Invalid Resolve view or overwritten snapshot");
+  const auto z=std::byte{0},one=std::byte{255};
+  sample(scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11),{one,z,z,one},{one,one,one,one});
+  sample(scene.IntermediateColorSRV(20,gpu::OriginalResolvedView::BlueFirst),{one,z,z,one},{z,one,z,one});
+  sample(scene.IntermediateColorSRV(20),{z,z,one,one},{z,one,z,one});
+}
+
 // This fixture exercises the original font shaders on a controlled quad.
 // Game-generated glyph positions, UI events and presentation are separate.
 static void VerifyFontDraw(IRenderDevice* device, IDeviceContext* context,
@@ -1409,6 +1446,17 @@ static void VerifyFontDraw(IRenderDevice* device, IDeviceContext* context,
     return;
   }
   CheckPixels(device,context,target,texels.mips.front());
+  VerifyResolvedSampling(device,context,[&](ITextureView* view,const auto& left,const auto& right) {
+    if(!view)throw std::runtime_error("Missing original sampled Resolve image view");
+    binding->GetVariableByName(SHADER_TYPE_PIXEL,"HulkTexture2D_s0")->Set(view,SET_SHADER_RESOURCE_FLAG_ALLOW_OVERWRITE);
+    render(binding);
+    const auto pixels=ReadPixels(device,context,target);
+    for(size_t i=0;i<pixels.size();i+=4) {
+      const auto& expected=(i/4)%desc.Width<desc.Width/2 ? left : right;
+      if(!std::equal(expected.begin(),expected.end(),pixels.begin()+i))
+        throw std::runtime_error("Original sampled Resolve view returned incorrect components");
+    }
+  });
   std::cout<<"USA font shader DrawIndexed matched 131072 rendered pixels\n";
 }
 
