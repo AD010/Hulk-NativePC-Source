@@ -1,5 +1,7 @@
 #include "eor_havok_packfile.h"
 #include <array>
+#include <algorithm>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 namespace hulk::eor::havok {
@@ -129,10 +131,115 @@ TypedGraph DecodeTypedGraph(std::span<const std::byte> bytes,
       [](const Fixup& f){return f.kind==FixupKind::VirtualClass;});
 }
 
+namespace {
+// Original MOPP layout recovered by pc2008_mod/tools/mopp_codec.py
+// from the SHA-pinned PC hkClass initializer and BOTH original corpora.
+// Keep the disk layout explicitly 32-bit on the x64 host.
+constexpr std::array<std::string_view,5> kMoppRoots{
+  "hkpRigidBody","hkpMoppBvTreeShape","hkpMoppCode",
+  "hkpStorageExtendedMeshShape","hkpStorageExtendedMeshShapeMeshSubpartStorage"};
+constexpr std::array<uint32_t,5> kMoppSizes{512,64,48,224,80};
+void RequireOriginal(bool ok,const char* message) {
+  if(!ok)throw std::invalid_argument(message);
+}
+} // namespace
+OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
+                                        uint32_t hash,Platform plat) {
+  const auto pack=Inspect(bytes,hash,plat);
+  const auto m=pack.header_offset;
+  RequireOriginal(m>5 && U8(bytes,m-5)==0 && U32(bytes,m-4,plat)==bytes.size()-m,
+      "Original MOPP envelope extent");
+  // Exact resource CRC, no UI-name canonicalization or guessed aliases.
+  uint32_t crc=0xffffffffu;
+  for(size_t i=0;i<m-5;++i) {
+    auto v=U8(bytes,i);
+    RequireOriginal(v!=0,"Original MOPP resource name");
+    if(v>='a' && v<='z')v=uint8_t(v-32u);
+    crc^=v;
+    for(unsigned bit=0;bit<8;++bit)crc=(crc>>1)^((crc&1u)?0xedb88320u:0u);
+  }
+  RequireOriginal((crc^0xffffffffu)==hash,"Original MOPP resource CRC");
+  const auto& cs=pack.section_table[0];
+  const auto& ds=pack.section_table[1];
+  const auto& ts=pack.section_table[2];
+  RequireOriginal(cs.absolute_start==208u && cs.local_fixups==1136u &&
+      cs.local_fixups==cs.end && cs.global_fixups==cs.end &&
+      cs.virtual_fixups==cs.end && cs.exports==cs.end && cs.imports==cs.end &&
+      ds.absolute_start==cs.absolute_start+cs.end &&
+      ds.global_fixups-ds.local_fixups==64u &&
+      ds.virtual_fixups-ds.global_fixups==48u &&
+      ds.exports-ds.virtual_fixups==64u && ds.exports==ds.end && ds.imports==ds.end &&
+      uint64_t(ds.absolute_start)+ds.end==ts.absolute_start &&
+      ts.end==0 && uint64_t(ts.absolute_start)==bytes.size()-m,
+      "Original MOPP section layout");
+  const auto edges=DecodeFixups(bytes,hash,plat);
+  auto typed=DecodeTypeReferences(bytes,pack,edges,plat==Platform::PC,
+      [](const Fixup& f){return f.kind==FixupKind::VirtualClass;});
+  RequireOriginal(typed.root==ObjectRef{1,0} && typed.root_type==ObjectRef{0,446} &&
+      typed.root_virtual_witness && typed.objects.size()==5,
+      "Original MOPP root layout");
+  OriginalMoppResource out;
+  out.graph=std::move(typed);
+  std::map<uint32_t,uint32_t> local,global;
+  size_t n=0;
+  for(const auto& e:edges) {
+    RequireOriginal(e.from_section==1,"Original MOPP relocation section");
+    if(e.kind==FixupKind::VirtualClass) {
+      RequireOriginal(n<5 && e.to_section==0,"Original MOPP virtual class");
+      const ObjectRef ref{1,e.from_offset};
+      const auto it=out.graph.objects.find(ref);
+      RequireOriginal(it!=out.graph.objects.end() && it->second==kMoppRoots[n],
+          "Original MOPP virtual class order");
+      RequireOriginal(uint64_t(ref.offset)+kMoppSizes[n]<=ds.local_fixups &&
+          (!n || uint64_t(out.roots[n-1].offset)+kMoppSizes[n-1]<=ref.offset),
+          "Original MOPP serialized object range");
+      out.roots[n++]=ref;
+      continue;
+    }
+    RequireOriginal(e.to_section==1 &&
+        U32(bytes,m+ds.absolute_start+e.from_offset,plat)==0,
+        "Original MOPP serialized pointer");
+    auto& table=e.kind==FixupKind::Local?local:global;
+    RequireOriginal(table.emplace(e.from_offset,e.to_offset).second,
+        "Duplicate original MOPP pointer relocation");
+  }
+  RequireOriginal(n==5 && local.size()==7 && global.size()==4,
+      "Original MOPP relocation count");
+  for(const auto& [from,to]:local)
+    RequireOriginal(!global.contains(from),"Conflicting original MOPP relocation");
+  const auto mesh=out.roots[3].offset;
+  const auto subpart=out.roots[4].offset;
+  RequireOriginal(out.roots[0].offset==0 && out.roots[1].offset==512 &&
+      out.roots[2].offset==576 && uint64_t(mesh)+304u==subpart &&
+      global==std::map<uint32_t,uint32_t>{{0x10,0x200},{0x210,0x240},{0x234,mesh},{mesh+288,subpart}} &&
+      local.contains(0x260) && local.at(0x260)==0x270 &&
+      local.contains(mesh+0x50) && local.at(mesh+0x50)==mesh+224 &&
+      local.contains(mesh+0xc0) && local.at(mesh+0xc0)==mesh+288,
+      "Original MOPP relocation ownership");
+  const auto base=m+ds.absolute_start;
+  const auto count=U32(bytes,base+0x264,plat);
+  const auto capacity=U32(bytes,base+0x268,plat)&0x3fffffffu;
+  const uint64_t end=uint64_t(0x270)+count;
+  RequireOriginal(count && count<=capacity && end<=ds.local_fixups &&
+      ((end+15u)&~uint64_t{15})==mesh,"Original MOPP instruction array extent");
+  const auto code=bytes.subspan(base+0x270,count);
+  out.instructions.assign(code.begin(),code.end());
+  return out;
+}
+OriginalMoppResource ReadIndexedMopp(const Index& index,const std::filesystem::path& archive,
+                                    uint32_t hash,size_t maximum_size) {
+  const auto record=index.FindHash("HavokMopps",hash);
+  RequireOriginal(record && !record->reserved && record->size,
+      "Original MOPP resource not indexed");
+  const auto plat=index.byte_order()==ByteOrder::Big?Platform::Xbox360:Platform::PC;
+  return DecodeOriginalMopp(ReadResource(archive,*record,maximum_size),hash,plat);
+}
+
 TypedGraph ReadIndexedTyped(const Index& index,const std::filesystem::path& archive,
                             std::string_view category,uint32_t hash,size_t maximum_size) {
   if(category!="Havoks"&&category!="HavokMopps")
     throw std::invalid_argument("Unknown original EoR Havok resource group");
+  if(category=="HavokMopps")return ReadIndexedMopp(index,archive,hash,maximum_size).graph;
   const auto record=index.FindHash(category,hash);
   if(!record || record->reserved || !record->size)
     throw std::invalid_argument("Original EoR Havok resource not indexed");
