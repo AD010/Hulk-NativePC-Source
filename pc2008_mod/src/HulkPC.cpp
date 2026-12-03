@@ -101,7 +101,7 @@ struct ShaderInfo {
   WORD matrixClass = 0;
   bool hasView = false, hasWorld = false;
   bool originalFont = false;
-  bool originalProjection = false;
+  UINT originalProjectionReg = hulkpc::NoSceneProjectionRegister;
 };
 std::mutex shaderMutex, logMutex;
 std::unordered_map<void*,ShaderInfo> shaderMap;
@@ -464,6 +464,7 @@ ShaderInfo ReadCtab(IDirect3DVertexShader9* shader) {
     const size_t offset=U32(code.data()+base+16);
     if(count>128 || offset>extent || 20*count>extent-offset)continue;
     ShaderInfo candidate{};
+    UINT projReg=hulkpc::NoSceneProjectionRegister;
     for(size_t j=0;j<count;++j) {
       const size_t at=base+offset+j*20;
       const auto nameOff=U32(code.data()+at);
@@ -490,19 +491,23 @@ ShaderInfo ReadCtab(IDirect3DVertexShader9* shader) {
         if(candidate.hasWorld)return {};
         candidate.world=reg;candidate.hasWorld=true;
       }
+      if(!strcmp(name,"Proj") && matrixClass==3) {
+        if(projReg!=hulkpc::NoSceneProjectionRegister)return {};
+        projReg=reg;
+      }
     }
     // Aliased World/ViewProj registers cannot establish camera semantics.
     if(candidate.hasView && candidate.hasWorld &&
        candidate.view<candidate.world+4 && candidate.world<candidate.view+4)
       return {};
-    // CTAB alone cannot establish a clip-space multiplication convention.
-    // Bind the correction to the seven original PC programs independently
-    // audited against the pinned ShaderEffects archive.
-    if(fixAspect && candidate.hasView && candidate.hasWorld &&
-       candidate.view==11 && candidate.world==7 && candidate.matrixClass==3) {
+    // Exact original PC bytecode plus the reflected projection register.
+    // Skinned meshes, ribbons and particles do not all have World in CTAB.
+    const UINT viewReg=candidate.hasView && candidate.matrixClass==3
+        ? candidate.view : hulkpc::NoSceneProjectionRegister;
+    if(fixAspect && (viewReg==11 || projReg==21)) {
       wchar_t hex[65]{};
-      candidate.originalProjection=hulkpc::texturecache::Digest(code.data(),bytes,hex) &&
-                                   hulkpc::IsOriginalSceneProjectionShader(hex);
+      if(hulkpc::texturecache::Digest(code.data(),bytes,hex))
+        candidate.originalProjectionReg=hulkpc::VerifiedSceneProjectionRegister(hex,viewReg,projReg);
     }
     return candidate;
   }
@@ -965,9 +970,9 @@ HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9* dev,const DWORD* data,
     // Keep the original camera shader whenever scoped Hor+ is requested;
     // otherwise mixing replaced and original world draws can produce
     // inconsistent geometry. Other shaders remain eligible for the cache.
-    const bool sceneBinding=hulkpc::HasSceneProjectionBinding(
-        reflection.hasView,reflection.hasWorld,reflection.matrixClass,
-        reflection.originalFont,reflection.view);
+    const bool sceneBinding=reflection.originalProjectionReg!=hulkpc::NoSceneProjectionRegister ||
+        hulkpc::HasSceneProjectionBinding(reflection.hasView,reflection.hasWorld,
+            reflection.matrixClass,reflection.originalFont,reflection.view);
     const bool protectOriginal=hulkpc::ProtectOriginalVertexShader(
         centerShaderFont,reflection.originalFont,fixAspect,sceneBinding);
     try {
@@ -1291,17 +1296,15 @@ struct ScopedSceneProjection {
       if(it!=shaderMap.end())reflected=it->second;
     }
     if(shader)shader->Release();
-    if(!hulkpc::HasVerifiedSceneProjection(
-        hulkpc::HasSceneProjectionBinding(reflected.hasView,reflected.hasWorld,
-          reflected.matrixClass,reflected.originalFont,reflected.view),
-        reflected.view,reflected.world,reflected.originalProjection))return;
+    if(reflected.originalFont || (reflected.originalProjectionReg!=11 &&
+        reflected.originalProjectionReg!=21))return;
     double scale=1.0;
     if(!SceneProjectionScale(device,scale))return;
-    reg=reflected.view;
+    reg=reflected.originalProjectionReg;
     if(FAILED(device->GetVertexShaderConstantF(reg,original,4)))return;
     float changed[16]{};
     if(!hulkpc::MakeHorPlusProjection(original,scale,changed))return;
-    // Only the c11 DP4 X register is modified. Leave Y/Z/W writes to the engine.
+    // Only the audited DP4 X register (c11 or c21) is modified.
     if(FAILED(device->SetVertexShaderConstantF(reg,changed,1)))return;
     dev=device;
   }
