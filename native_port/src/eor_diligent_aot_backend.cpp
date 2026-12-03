@@ -1036,7 +1036,22 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       if(cmd.kind==xdk::CommandKind::ClearF &&
          !PlanOriginalNativeClearOperations(graph,cmd,active))return false;
       if(cmd.kind!=xdk::CommandKind::Resolve)continue;
-      if(cmd.gpr[1]==4u)continue; // depth chronology was verified by target graph
+      if(cmd.gpr[1]==4u) {
+        // The logical source/destination coverage was checked by the
+        // graph. Prove the physical copy as well before BeginScene:
+        // differently scaled images cannot always map the same texels.
+        const auto depth=OriginalDepthResolveSource(cmd);
+        if(!depth || !graph.HasDepthResolve(cmd.gpr[3]) ||
+           graph.depth_resolves.at(cmd.gpr[3])!=*depth)return false;
+        const auto a=graph.SourceExtent(*depth,state_->frame.original_guest);
+        const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
+        const auto ha=graph.HostExtent(*depth,state_->frame);
+        const auto hd=graph.HostExtent(cmd.gpr[3],state_->frame);
+        const auto region=xdk::DecodeOriginalDepthResolveRegion(cmd,a.width,a.height,d.width,d.height);
+        if(!region || !xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
+                                    ha.width,ha.height,hd.width,hd.height))return false;
+        continue;
+      }
       const auto selected=xdk::OriginalColorResolveSource(cmd,active);
       if(!selected || !graph.HasColor(*selected))return false;
       const auto a=graph.SourceExtent(*selected,state_->frame.original_guest);

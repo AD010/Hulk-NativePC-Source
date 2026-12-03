@@ -3364,7 +3364,7 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
         if(slot<4u && state->original_color_attachments)
           event.captured_resolve_color_owner=(*state->original_color_attachments)[slot].guest_object;
         else if(!slot)event.captured_resolve_color_owner=state->original_rt0_guest_object;
-        if(((!slot && event.captured_resolve_color_owner) ||
+        if(((slot<4u && event.captured_resolve_color_owner) ||
             (slot==4u && state->original_depth_guest_object)) && REXCVAR_GET(hulk_eor_vulkan_replay)) {
           if(const auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base)) {
             try {

@@ -1072,6 +1072,41 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         depths.insert(*id);output.format.depth=NativeDepthFormat::D24S8;
         continue;
       }
+      // The selected upper slot owns its own format and extent. RT0
+      // may be detached or have an unrelated layout. Capture and check
+      // the actual RB_COLOR_INFO for that slot, not the RT0 register.
+      if(cmd.gpr[1]>=1u && cmd.gpr[1]<=3u) {
+        backing_complete=false;
+        if(!cmd.captured_resolve_targets && !cmd.captured_resolve_fixed)
+          continue; // older complete Draw/Clear evidence still required below
+        if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)
+          return reject("incomplete upper color Resolve state");
+        const auto& live=*cmd.captured_resolve_targets;
+        const auto& fixed=*cmd.captured_resolve_fixed;
+        if(live.original_guest_device!=cmd.gpr[0] ||
+           fixed.original_guest_device!=cmd.gpr[0] ||
+           !live.original_color_attachments)
+          return reject("upper color Resolve device or attachment witness");
+        const auto slot=cmd.gpr[1];
+        const auto& a=(*live.original_color_attachments)[slot];
+        const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
+        const auto color=xdk::ReadOriginalColorSlotState(fixed,slot);
+        if(!a.guest_object || a.guest_object!=cmd.captured_resolve_color_owner ||
+           !a.extent || !surface || !color || ((*surface>>16u)&3u)>2u ||
+           (*surface&0x3fffu)<a.extent->width)
+          return reject("upper color Resolve source layout");
+        const auto format=color->format==0u?NativeColorFormat::Rgba8:
+            color->format==7u?NativeColorFormat::Rgba16Float:NativeColorFormat::Unknown;
+        if(format==NativeColorFormat::Unknown ||
+           !register_extent(a.guest_object,*a.extent) ||
+           !register_samples(a.guest_object,1u<<((*surface>>16u)&3u)) ||
+           !register_color(a.guest_object,format))
+          return reject("upper color Resolve ownership or format changed");
+        colors.insert(a.guest_object);
+        // A Resolve is a read, never a proof of initialized contents.
+        // The same chronological Clear/Draw coverage gates below apply.
+        continue;
+      }
       if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed || cmd.gpr[1]) {
         backing_complete=false;
         continue;

@@ -759,7 +759,24 @@ int main() {
   direct_mrt.commands.insert(direct_mrt.commands.end()-2,resolve_upper);
   const auto resolved_upper=gpu::PlanOriginalNativeTargets(direct_mrt,1280,720);
   assert(resolved_upper && resolved_upper->format.original_graph.HasResolve(0x200u));
-  direct_mrt.commands[direct_mrt.commands.size()-3].captured_resolve_color_owner=4u;
+  auto& upper_copy=direct_mrt.commands[direct_mrt.commands.size()-3];
+  upper_copy.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(live);
+  upper_copy.captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(
+      *physical_regs->fixed_graphics_state);
+  assert(gpu::PlanOriginalNativeTargets(direct_mrt,1280,720));
+  auto wrong_upper_resolve=direct_mrt;
+  auto wrong_layout=*upper_copy.captured_resolve_targets;
+  (*wrong_layout.original_color_attachments)[1].extent=OriginalSurfaceExtent{320,180};
+  wrong_upper_resolve.commands[wrong_upper_resolve.commands.size()-3].captured_resolve_targets=
+      std::make_shared<const OriginalVsMatrices>(wrong_layout);
+  assert(!gpu::PlanOriginalNativeTargets(wrong_upper_resolve,1280,720));
+  wrong_upper_resolve=direct_mrt;
+  auto wrong_fixed=*upper_copy.captured_resolve_fixed;
+  wrong_fixed.original_guest_device=2;
+  wrong_upper_resolve.commands[wrong_upper_resolve.commands.size()-3].captured_resolve_fixed=
+      std::make_shared<const OriginalXdkFixedGraphicsState>(wrong_fixed);
+  assert(!gpu::PlanOriginalNativeTargets(wrong_upper_resolve,1280,720));
+  upper_copy.captured_resolve_color_owner=4u;
   assert(!gpu::PlanOriginalNativeTargets(direct_mrt,1280,720));
   // ClearF independently addresses a sparse upper slot; its image is
   // real even though no simultaneous Draw writes that slot.
