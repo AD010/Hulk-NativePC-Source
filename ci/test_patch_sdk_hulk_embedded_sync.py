@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from patch_sdk_hulk_embedded_sync import patch
+from patch_sdk_hulk_embedded_sync import patch, SYNC_SOURCES
 
 CMAKE = '''set(REXGPU_XENOS_SOURCES
     plugin_main.cpp
@@ -45,7 +45,12 @@ class EmbeddedSyncTests(unittest.TestCase):
             patch(tmp)
             cmake = (root / 'CMakeLists.txt').read_text()
             cpp = (root / 'hulk_guest_sync.cpp').read_text()
-            self.assertIn('list(REMOVE_ITEM REXGPU_XENOS_SOURCES plugin_main.cpp)', cmake)
+            embedded = cmake.split('if(HULK_EOR_EMBEDDED_GUEST_SYNC)\n', 1)[1].split(
+                'elseif(REXGLUE_USE_VULKAN)', 1)[0]
+            actual = embedded.split('set(REXGPU_XENOS_SOURCES\n', 1)[1].split(')', 1)[0].split()
+            self.assertEqual(tuple(actual), SYNC_SOURCES)
+            self.assertNotIn('plugin_main.cpp', actual)
+            self.assertNotIn('pipeline/shader/translator.cpp', actual)
             self.assertIn('add_library(rexgpu-xenos STATIC', cmake)
             self.assertIn('elseif(REXGLUE_USE_VULKAN)', cmake)
             self.assertIn('if(REXGLUE_USE_VULKAN AND NOT HULK_EOR_EMBEDDED_GUEST_SYNC)', cmake)

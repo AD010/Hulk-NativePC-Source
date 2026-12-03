@@ -2,16 +2,16 @@
 """Verify the actual SDK compile graph for the provider-free embedded sync.
 
 No claim about rendering correctness or final PE imports. Reject GPU plugin
-entrypoints and backend source files in the embedded synchronization target.
+entrypoints and every source outside the explicit CPU synchronization allowlist.
 """
 import argparse
 import json
 import re
 from pathlib import Path
+from patch_sdk_hulk_embedded_sync import SYNC_SOURCES
 
 TARGET = re.compile(r"(?:^|[/\s])CMakeFiles/rexgpu-xenos[.]dir/", re.I)
-REQUIRED = {"hulk_guest_sync.cpp", "command_processor.cpp", "graphics_system.cpp",
-            "register_file.cpp", "pipeline/shader/shader.cpp"}
+REQUIRED = set(SYNC_SOURCES)
 
 
 def audit(entries, root):
@@ -33,8 +33,7 @@ def audit(entries, root):
             continue
         rel = path[len(root):]
         found.add(rel)
-        if (rel == "plugin_main.cpp" or rel.startswith(("vulkan/", "d3d12/"))
-                or rel.startswith(("pipeline/shader/spirv", "pipeline/shader/dxbc"))):
+        if rel not in REQUIRED:
             unexpected.add(rel)
     missing = REQUIRED - found
     return found, missing, unexpected

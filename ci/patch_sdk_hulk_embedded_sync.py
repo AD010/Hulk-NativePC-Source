@@ -8,6 +8,22 @@ The PPC/OS runtime remains a separate dependency; this does not replace it.
 from pathlib import Path
 import sys
 
+# Exact source inventory for the experimental CPU synchronization build.
+# Keep register, packet execution, timing, and live shader identity; never
+# compile rasterization caches, primitive conversion or shader translators
+# into this target. The original SDK's regular plugin is unchanged.
+SYNC_SOURCES = (
+    "flags.cpp",
+    "register_file.cpp",
+    "registers.cpp",
+    "pipeline/shader/shader.cpp",
+    "format/ucode.cpp",
+    "sampler_info.cpp",
+    "graphics_system.cpp",
+    "command_processor.cpp",
+    "hulk_guest_sync.cpp",
+)
+
 
 def replace_once(source, before, after):
     if source.count(after) == 1:
@@ -62,6 +78,8 @@ extern "C" rex::system::IGraphicsSystem* hulk_create_embedded_guest_sync() {
 }
 '''
     s = cmake.read_text(encoding='utf-8')
+    sync_source_block = "    set(REXGPU_XENOS_SOURCES\n" + "".join(
+        "        " + name + "\n" for name in SYNC_SOURCES) + "    )"
     changes = (
         ('set(REXGPU_XENOS_SOURCES\n', '''option(HULK_EOR_EMBEDDED_GUEST_SYNC "Embed provider-free guest sync in the game EXE" OFF)
 if(HULK_EOR_EMBEDDED_GUEST_SYNC AND (NOT WIN32 OR NOT REXGLUE_USE_VULKAN OR REXGLUE_USE_D3D12))
@@ -70,8 +88,7 @@ endif()
 set(REXGPU_XENOS_SOURCES
 '''),
         ('if(REXGLUE_USE_VULKAN)\n    list(APPEND REXGPU_XENOS_SOURCES ${REXGPU_XENOS_SPIRV_SOURCES} ${REXGPU_XENOS_VULKAN_SOURCES})\nendif()', '''if(HULK_EOR_EMBEDDED_GUEST_SYNC)
-    list(REMOVE_ITEM REXGPU_XENOS_SOURCES plugin_main.cpp)
-    list(APPEND REXGPU_XENOS_SOURCES hulk_guest_sync.cpp)
+''' + sync_source_block + '''
 elseif(REXGLUE_USE_VULKAN)
     list(APPEND REXGPU_XENOS_SOURCES ${REXGPU_XENOS_SPIRV_SOURCES} ${REXGPU_XENOS_VULKAN_SOURCES})
 endif()'''),
@@ -89,9 +106,8 @@ endif()'''),
     )
     for before, after in changes:
         s = replace_once(s, before, after)
-    # Only the common SDK synchronization sources and the generated
-    # provider-free factory remain in the static target. No source
-    # files in the old Vulkan or translator backends are selected.
+    # The static target uses an explicit allowlist, not the SDK's broad
+    # common graphics inventory. The separate EoR renderer owns all drawing.
     (root / 'hulk_guest_sync.cpp').write_text(sync, encoding='utf-8', newline='\n')
     cmake.write_text(s, encoding='utf-8', newline='\n')
 
