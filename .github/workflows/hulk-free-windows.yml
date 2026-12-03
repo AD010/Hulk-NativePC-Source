@@ -811,6 +811,7 @@ jobs:
                               'native_port/src/eor_archive.cpp',
                               'native_port/src/eor_original_texture_streams.cpp',
                               'native_port/src/eor_original_texture_mip_ranges.cpp',
+                              'native_port/src/eor_xenos_texture_mips.cpp',
                               'native_port/src/eor_original_texture_gpu_layout.cpp',
                               'ci/eor_original_texture_gpu_layout_test.cpp')
           & cl.exe @realGpuMipArgs
@@ -824,6 +825,7 @@ jobs:
                             'native_port/src/eor_archive.cpp',
                             'native_port/src/eor_original_texture_streams.cpp',
                             'native_port/src/eor_original_texture_mip_ranges.cpp',
+                            'native_port/src/eor_xenos_texture_mips.cpp',
                             'ci/eor_original_texture_mip_ranges_test.cpp')
           & cl.exe @mipRangeArgs
           if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original USA LFXT/TexStreams mip ranges failed MSVC compilation') } else {
@@ -837,6 +839,7 @@ jobs:
                             'native_port/src/eor_original_texture_assets.cpp',
                             'native_port/src/eor_original_texture_streams.cpp',
                             'native_port/src/eor_original_texture_mip_ranges.cpp',
+                            'native_port/src/eor_xenos_texture_mips.cpp',
                             'native_port/src/eor_original_texture_gpu_layout.cpp',
                             'ci/eor_original_texture_assets_test.cpp')
           & cl.exe @textureArgs
