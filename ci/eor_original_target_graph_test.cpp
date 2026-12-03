@@ -540,6 +540,12 @@ int main() {
     const auto& graph=atlas->format.original_graph;
     assert(graph.HasDepthResolveSource(16,8) && graph.HasDepthResolveSource(16,9));
     assert(!graph.HasDepthResolveSource(16,10));
+    // A second source is part of the physical compatibility proof, not
+    // merely a transient draw binding. Do not reuse storage without it.
+    auto single_source=graph;
+    single_source.additional_depth_resolve_sources.clear();
+    assert(!gpu::SameOriginalTargetStorage(graph,single_source));
+    assert(!gpu::SameOriginalTargetStorage(single_source,graph));
     assert(graph.extents.at(16)==(OriginalSurfaceExtent{2048,1024}));
     auto missing=frame;
     missing.commands.erase(missing.commands.begin()+5); // second depth Clear
