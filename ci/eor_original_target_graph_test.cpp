@@ -167,6 +167,42 @@ int main() {
       assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
       invalid=shadow;invalid.commands[3].gpr[2]=0x1000u;
       assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+      // #284 exact selector 4 uses non-null RECT and POINT. Exercise the
+      // actual BE capture, not just a constructed host-side region.
+      auto explicit_copy=shadow;
+      auto& command=explicit_copy.commands[3];
+      command.gpr[2]=0x1000u;command.gpr[4]=0x2000u;
+      const auto read=[](void*,uint32_t addr,std::byte* bytes,size_t size) noexcept {
+        if(addr==0x1000u && size==16u) {
+          const std::array<uint32_t,4> words{0,0,1024,1024};
+          for(size_t j=0;j<words.size();++j)
+            for(size_t k=0;k<4;++k)bytes[j*4+k]=std::byte(words[j]>>(24u-8u*k));
+          return true;
+        }
+        if(addr==0x2000u && size==8u) {
+          for(size_t k=0;k<8;++k)bytes[k]=std::byte{0};
+          return true;
+        }
+        return false;
+      };
+      command.captured_resolve=CaptureOriginalColorResolveRegion(command.gpr,read,nullptr);
+      assert(command.captured_resolve && command.captured_resolve->IsFull(1024,1024));
+      assert(gpu::PlanOriginalNativeTargets(explicit_copy,1280,720));
+      command.captured_resolve->source={0,0,512,512};
+      command.captured_resolve->destination={512,512};
+      const auto partial=DecodeOriginalDepthResolveRegion(command,1024,1024,1024,1024);
+      assert(partial && !partial->IsFull(1024,1024));
+      command.captured_resolve->destination={513,512};
+      assert(!DecodeOriginalDepthResolveRegion(command,1024,1024,1024,1024));
+      command.captured_resolve->destination={1024,512};
+      assert(!DecodeOriginalDepthResolveRegion(command,1024,1024,1024,1024));
+      command.captured_resolve->destination={512,512};
+      assert(!gpu::PlanOriginalNativeTargets(explicit_copy,1280,720)); // no independent destination extent
+      gpu::OriginalClearCoverage atlas;
+      const OriginalResolveRegion left{{0,0,512,512},{0,0}};
+      const OriginalResolveRegion right{{0,0,512,512},{512,0}};
+      assert(!gpu::RecordOriginalResolveCoverage(atlas,left,512,512,1024,512));
+      assert(gpu::RecordOriginalResolveCoverage(atlas,right,512,512,1024,512));
       invalid=shadow;wrong=*copy.captured_resolve_fixed;
       wrong.original_register_values[0]|=1u<<16u;
       invalid.commands[3].captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong);

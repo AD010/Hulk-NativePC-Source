@@ -764,7 +764,8 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     return true;
   } catch (...) {AbortScene();return false;}
 }
-bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint32_t source) {
+bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint32_t source,
+    const std::optional<xdk::OriginalResolveRegion>& source_region) {
   using namespace Diligent;
   if(!state_ || !state_->bound || state_->active_depth!=source || !state_->depth ||
      !EnsureOriginalSingleDrawTarget())return false;
@@ -775,17 +776,38 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
   if(it==state_->intermediates.end() || !it->second ||
      it->second.RawPtr()==state_->depth.RawPtr())return false;
   const auto& src=state_->depth->GetDesc();const auto& dst=it->second->GetDesc();
-  if(src.SampleCount!=1 || dst.SampleCount!=1 || src.Format!=dst.Format ||
-     src.Width!=dst.Width || src.Height!=dst.Height)return false;
+  if(src.SampleCount!=1 || dst.SampleCount!=1 || src.Format!=dst.Format)return false;
+  const auto original_src=graph.SourceExtent(source,state_->original);
+  const auto original_dst=graph.SourceExtent(guest,state_->original);
+  const auto region=source_region.value_or(xdk::OriginalResolveRegion{
+      {0,0,int32_t(original_src.width),int32_t(original_src.height)},{0,0}});
+  if(!source_region && (original_src.width!=original_dst.width ||
+     original_src.height!=original_dst.height))return false;
+  const auto mapped=xdk::MapOriginalResolveRegion(region,
+      original_src.width,original_src.height,original_dst.width,original_dst.height,
+      src.Width,src.Height,dst.Width,dst.Height);
+  if(!mapped)return false;
   try {
     state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
     CopyTextureAttribs args{};
     args.pSrcTexture=state_->depth;args.pDstTexture=it->second;
+    Box box{};
+    if(src.Width!=dst.Width || src.Height!=dst.Height || !mapped->IsFull(src.Width,src.Height)) {
+      const auto& r=mapped->source;
+      box=Box{uint32_t(r[0]),uint32_t(r[2]),uint32_t(r[1]),uint32_t(r[3])};
+      args.pSrcBox=&box;
+      args.DstX=uint32_t(mapped->destination[0]);args.DstY=uint32_t(mapped->destination[1]);
+    }
     args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     state_->context->CopyTexture(args);
     if(!BindOriginalAttachments()){AbortScene();return false;}
-    state_->completed_intermediates.insert(guest);
+    if(!state_->completed_intermediates.contains(guest) &&
+       RecordOriginalResolveCoverage(state_->intermediate_coverage[guest],region,
+           original_src.width,original_src.height,original_dst.width,original_dst.height)) {
+      state_->completed_intermediates.insert(guest);
+      state_->intermediate_coverage.erase(guest);
+    }
     return true;
   } catch(...) {AbortScene();return false;}
 }

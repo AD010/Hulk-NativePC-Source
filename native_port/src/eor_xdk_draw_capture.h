@@ -150,6 +150,26 @@ inline std::optional<OriginalResolveRegion> DecodeOriginalColorResolveRegion(
   if(!ValidOriginalResolveRegion(region,width,height,width,height))return {};
   return region;
 }
+// Selector 4: original level-zero, slice-zero depth Resolve. Source
+// and destination extents are independently proven by the target graph.
+inline std::optional<OriginalResolveRegion> DecodeOriginalDepthResolveRegion(
+    const RawCommand& cmd,uint32_t sw,uint32_t sh,uint32_t dw,uint32_t dh) noexcept {
+  if(cmd.kind!=CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[3] ||
+     cmd.gpr[5] || cmd.gpr[6] || !sw || !sh || !dw || !dh ||
+     sw>8192u || sh>8192u || dw>8192u || dh>8192u)return {};
+  if((cmd.gpr[2] || cmd.gpr[4]) && !cmd.captured_resolve)return {};
+  auto region=cmd.captured_resolve.value_or(OriginalResolveRegion{});
+  if(!cmd.gpr[2])region.source={0,0,int32_t(sw),int32_t(sh)};
+  if(!cmd.gpr[4])region.destination={0,0};
+  if(!ValidOriginalResolveRegion(region,sw,sh,dw,dh))return {};
+  if(!(sw==dw && sh==dh && region.IsFull(sw,sh))) {
+    // Same XDK 8-texel Resolve edge grid as color. Do not silently
+    // round the source rectangle or destination atlas offset.
+    for(int32_t v:region.source)if(v&7)return {};
+    for(int32_t v:region.destination)if(v&7)return {};
+  }
+  return region;
+}
 struct OriginalGuestBufferBytes {
   uint32_t guest_object=0,guest_address=0,guest_size=0;
   std::vector<std::byte> bytes;

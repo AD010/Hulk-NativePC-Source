@@ -92,12 +92,17 @@ class OriginalClearCoverage {
 // Track the exact destination texel union of original partial copies.
 // Both the planner and the physical GPU executor use this source lattice.
 inline bool RecordOriginalResolveCoverage(OriginalClearCoverage& coverage,
-    const xdk::OriginalResolveRegion& region,uint32_t width,uint32_t height) {
-  if(!xdk::ValidOriginalResolveRegion(region,width,height,width,height) ||
-     width>8192u || height>8192u)return false;
+    const xdk::OriginalResolveRegion& region,uint32_t sw,uint32_t sh,
+    uint32_t dw,uint32_t dh) {
+  if(!xdk::ValidOriginalResolveRegion(region,sw,sh,dw,dh) ||
+     sw>8192u || sh>8192u || dw>8192u || dh>8192u)return false;
   const auto& s=region.source;const auto& d=region.destination;
   return coverage.Add({d[0],d[1],
       int32_t(int64_t(d[0])+s[2]-s[0]),
-      int32_t(int64_t(d[1])+s[3]-s[1])},width,height);
+      int32_t(int64_t(d[1])+s[3]-s[1])},dw,dh);
+}
+inline bool RecordOriginalResolveCoverage(OriginalClearCoverage& coverage,
+    const xdk::OriginalResolveRegion& region,uint32_t width,uint32_t height) {
+  return RecordOriginalResolveCoverage(coverage,region,width,height,width,height);
 }
 } // namespace hulk::eor::gpu

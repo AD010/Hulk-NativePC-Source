@@ -151,10 +151,12 @@ struct OriginalNativeTargetGraph {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
 };
-// Original USA selector 4: full, single-sample D24S8 snapshot.
-inline std::optional<uint32_t> OriginalFullDepthResolveSource(const xdk::RawCommand& cmd) noexcept {
+// Original USA selector 4: single-sample D24S8 snapshot. The exact
+// rectangle and destination POINT may name a shadow atlas subregion.
+inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand& cmd) noexcept {
   if(cmd.kind!=xdk::CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[3] ||
-     cmd.gpr[2] || cmd.gpr[4] || cmd.gpr[5] || cmd.gpr[6] ||
+     cmd.gpr[5] || cmd.gpr[6] ||
+     ((cmd.gpr[2] || cmd.gpr[4]) && !cmd.captured_resolve) ||
      !cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)return {};
   const auto& live=*cmd.captured_resolve_targets;
   if(live.original_guest_device!=cmd.gpr[0] ||
@@ -861,6 +863,38 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const auto [it,inserted]=graph.color_formats.emplace(id,format);
     return inserted || it->second==format;
   };
+  // If the depth destination is bound by the original game, its exact
+  // live texture-fetch descriptor proves the allocation extent independently
+  // of the DSV. Never infer a larger shadow atlas from the RECT/POINT alone.
+  const auto observed_depth_destination=[&](const xdk::RawCommand& resolve,bool& conflict)
+      ->std::optional<xdk::OriginalSurfaceExtent> {
+    std::optional<xdk::OriginalSurfaceExtent> found;
+    const auto inspect=[&](uint32_t valid,const auto& objects,const auto& fetches) {
+      for(size_t slot=0;slot<objects.size();++slot) {
+        if(objects[slot]!=resolve.gpr[3] || !(valid&(1u<<slot)))continue;
+        const auto& fetch=fetches[slot];
+        if((fetch[5]>>9&3u)!=1u || (fetch[2]>>26) || (fetch[1]&63u)!=22u) {
+          conflict=true;continue;
+        }
+        const xdk::OriginalSurfaceExtent extent{(fetch[2]&8191u)+1u,
+            ((fetch[2]>>13)&8191u)+1u};
+        if(found && *found!=extent)conflict=true;
+        else found=extent;
+      }
+    };
+    const auto first=static_cast<size_t>(&resolve-source.commands.data())+1u;
+    for(size_t i=first;i<source.commands.size();++i) {
+      const auto& cmd=source.commands[i];
+      if(cmd.draw_ordinal==UINT32_MAX)continue;
+      const auto& draw=source.calls[cmd.draw_ordinal];
+      if(!draw.observed_vs_matrices || !draw.observed_shader_constants)continue;
+      const auto& live=*draw.observed_vs_matrices;
+      const auto& regs=*draw.observed_shader_constants;
+      inspect(regs.valid_pixel_fetch,live.original_texture_guest_objects,regs.pixel_fetch);
+      inspect(regs.valid_vertex_fetch,live.original_vertex_texture_guest_objects,regs.vertex_fetch);
+    }
+    return found;
+  };
   const char* surface_failure=nullptr;
   const auto register_targets=[&](const xdk::OriginalVsMatrices& state,
       const xdk::OriginalXdkFixedGraphicsState& fixed,const xdk::RawDraw* draw,bool depth_consumed,uint32_t clear_flags=0u) {
@@ -1027,7 +1061,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
       if(cmd.gpr[1]==4u) {
         backing_complete=false;
-        const auto id=OriginalFullDepthResolveSource(cmd);
+        const auto id=OriginalDepthResolveSource(cmd);
         if(!id || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
            !register_samples(*id,1u))return reject("unverified original depth Resolve surface");
         depths.insert(*id);output.format.depth=NativeDepthFormat::D24S8;
@@ -1398,16 +1432,54 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       case xdk::CommandKind::Resolve: {
         const auto dest=cmd.gpr[3];
         if(cmd.gpr[1]==4u) {
-          const auto id=OriginalFullDepthResolveSource(cmd);
+          const auto id=OriginalDepthResolveSource(cmd);
           if(final_resolved || !id || !active_depth || *active_depth!=*id ||
-             !depths.contains(*id) || !initialized_depth.contains(*id) ||
-             !initialized_stencil.contains(*id) || dest==front || !dest ||
-             colors.contains(dest) || depth_owners.contains(dest) || graph.color_formats.contains(dest) ||
-             !register_extent(dest,graph.extents.at(*id)) || !register_samples(dest,1u))
-            return reject("original depth Resolve needs initialized matching D24S8 source");
+             !depths.contains(*id) || dest==front || !dest ||
+             colors.contains(dest) || depth_owners.contains(dest) || graph.color_formats.contains(dest))
+            return reject("original depth Resolve needs matching D24S8 source");
+          const auto src=graph.extents.at(*id);
+          bool conflict=false;
+          const auto sampled_extent=observed_depth_destination(cmd,conflict);
+          if(conflict)return reject("original depth Resolve destination fetch format or extent changed");
+          auto dst=sampled_extent.value_or(src);
+          if(graph.extents.contains(dest)) {
+            if(sampled_extent && graph.extents.at(dest)!=*sampled_extent)
+              return reject("original depth Resolve destination extent changed");
+            dst=graph.extents.at(dest);
+          }
+          const auto region=xdk::DecodeOriginalDepthResolveRegion(cmd,src.width,src.height,dst.width,dst.height);
+          if(!region)return reject("original depth Resolve rectangle or POINT unsupported");
+          const bool full=src==dst && region->IsFull(src.width,src.height);
+          // Preserve the established full-image path. For a different or
+          // partial destination require its independently observed size.
+          if(!full && !sampled_extent && !graph.extents.contains(dest))
+            return reject("original depth Resolve missing destination fetch extent");
+          if(!full) {
+            if(!cmd.captured_resolve_raster)
+              return reject("original depth Resolve lacks raster witness");
+            const auto raster=native::MapOriginalRasterWindow(*cmd.captured_resolve_raster,
+                {src.width,src.height},{0,0,src.width,src.height});
+            if(!raster)return reject("original depth Resolve raster unsupported");
+            const auto& sc=raster->scissor;
+            const auto& rect=region->source;
+            if(int64_t(rect[0])<sc.left || int64_t(rect[1])<sc.top ||
+               int64_t(rect[2])>int64_t(sc.left)+sc.width ||
+               int64_t(rect[3])>int64_t(sc.top)+sc.height)
+              return reject("original depth Resolve rectangle is clipped");
+          }
+          if(!region_ready(initialized_depth,*id,0x10u,region->source) ||
+             !region_ready(initialized_stencil,*id,0x20u,region->source))
+            return reject("original depth Resolve reads uninitialized source region");
+          if(!register_extent(dest,dst) || !register_samples(dest,1u))
+            return reject("original depth Resolve destination extent or samples changed");
           const auto [it,inserted]=graph.depth_resolves.emplace(dest,*id);
           if(!inserted && it->second!=*id)return reject("depth Resolve destination owner changed");
-          resolve_destinations.insert(dest);completed_resolves.insert(dest);
+          resolve_destinations.insert(dest);
+          if(full || (!completed_resolves.contains(dest) &&
+             RecordOriginalResolveCoverage(resolve_coverage[dest],*region,
+                 src.width,src.height,dst.width,dst.height))) {
+            completed_resolves.insert(dest);resolve_coverage.erase(dest);
+          }
           break;
         }
         if(graph.HasDepthResolve(dest))return reject("color Resolve aliases depth snapshot");
@@ -1540,7 +1612,8 @@ class DiligentSceneTargets {
   bool ResolveOriginalIntermediate(uint32_t guest_destination,
       const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt,
       bool reuse_msaa_scratch=false,bool* msaa_scratch_ready=nullptr);
-  bool ResolveOriginalDepthIntermediate(uint32_t destination,uint32_t source);
+  bool ResolveOriginalDepthIntermediate(uint32_t destination,uint32_t source,
+      const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt);
   Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination,
       OriginalResolvedView view=OriginalResolvedView::Identity) const noexcept;
   bool DepthBound() const noexcept;

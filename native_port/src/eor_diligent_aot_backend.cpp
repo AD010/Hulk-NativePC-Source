@@ -931,9 +931,12 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
                                         s.frame.original_guest.height);
     case xdk::CommandKind::Resolve:
       if(s.format.original_graph.active() && cmd.gpr[1]==4u) {
-        const auto id=OriginalFullDepthResolveSource(cmd);
-        return id && s.format.original_graph.HasDepthResolve(cmd.gpr[3]) &&
-            s.format.original_graph.depth_resolves.at(cmd.gpr[3])==*id;
+        const auto id=OriginalDepthResolveSource(cmd);
+        if(!id || !s.format.original_graph.HasDepthResolve(cmd.gpr[3]) ||
+           s.format.original_graph.depth_resolves.at(cmd.gpr[3])!=*id)return false;
+        const auto src=s.format.original_graph.SourceExtent(*id,s.frame.original_guest);
+        const auto dst=s.format.original_graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);
+        return bool(xdk::DecodeOriginalDepthResolveRegion(cmd,src.width,src.height,dst.width,dst.height));
       }
       if(s.format.original_graph.active())
         return cmd.gpr[1]<=3u && !cmd.gpr[5] && !cmd.gpr[6] &&
@@ -1189,8 +1192,12 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       // immediately after the final source Draw, not against guest EDRAM.
       if(s.source_resolve_recorded)return false;
       if(s.format.original_graph.active() && cmd.gpr[1]==4u) {
-        const auto id=OriginalFullDepthResolveSource(cmd);
-        return id && s.scene.ResolveOriginalDepthIntermediate(cmd.gpr[3],*id);
+        const auto id=OriginalDepthResolveSource(cmd);
+        if(!id)return false;
+        const auto src=s.format.original_graph.SourceExtent(*id,s.frame.original_guest);
+        const auto dst=s.format.original_graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);
+        const auto region=xdk::DecodeOriginalDepthResolveRegion(cmd,src.width,src.height,dst.width,dst.height);
+        return region && s.scene.ResolveOriginalDepthIntermediate(cmd.gpr[3],*id,region);
       }
       if(s.format.original_graph.active()) {
         const auto rt0=s.scene.ActiveOriginalColor();

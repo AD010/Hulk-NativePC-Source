@@ -1181,9 +1181,17 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
      !scene.ClearVerifiedOriginalXdk(clear,size))
     throw std::runtime_error("Original color/depth Resolve source setup failed");
   clear.has_rect=true;clear.rect={4,0,8,4};clear.depth=1;clear.color={0,1,0,1};
-  if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveOriginalDepthIntermediate(16,8) ||
+  if(!scene.ClearVerifiedOriginalXdk(clear,size))
+    throw std::runtime_error("Original depth/color second region setup failed");
+  // Two actual non-overlapping Vulkan depth copies. The first must not
+  // publish a partially initialized atlas as a readable texture.
+  const eor::xdk::OriginalResolveRegion left{{0,0,4,4},{0,0}};
+  const eor::xdk::OriginalResolveRegion right{{4,0,8,4},{4,0}};
+  if(!scene.ResolveOriginalDepthIntermediate(16,8,left) ||
+     scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11) ||
+     !scene.ResolveOriginalDepthIntermediate(16,8,right) ||
      !scene.ResolveOriginalIntermediate(20))
-    throw std::runtime_error("Original depth or color snapshot copy failed");
+    throw std::runtime_error("Original regional depth or color snapshot copy failed");
   clear.has_rect=false;clear.depth=.5f;clear.color={0,0,1,1};
   if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveScene() ||
      scene.IntermediateColorSRV(16) || scene.IntermediateColorSRV(20,gpu::OriginalResolvedView::DepthRR11))
