@@ -57,6 +57,42 @@ and loaded sun/sky/irradiance/day/night references. No timer thread, no
 new sky manager, no new rendering pass, no changes to EXE on disk.
 
 Portable policy regression compiled and executed with GCC C++17 and
-ASan/UBSan; 18 assertions including midnight wrap, holds, invalid data,
+ASan/UBSan; 19 assertions including midnight wrap, holds, invalid data,
 and pending transitions. Windows ASI compile and live-game validation
 remain required. No claim of complete Xbox sky, stars or shadows.
+
+## Additional original sky corpus comparison
+
+Direct comparison of the pinned PC and matching Xbox object-name tables:
+skymanager (0xff0a24d7) has 82 named properties on PC and 87 on Xbox.
+All PC property names occur on Xbox. The five additional names are
+SkyMerged_1, SkyMerged_1.Orient, SkyMerged_1.CloudBrightness,
+SkyMerged_1.CloudHeight, SkyMerged_1.CloudTiling. In the Xbox record,
+the SkyMerged_1 typed reference resolves to 0xa4d7b7ec, not the
+property-name CRC. Both Xbox Objects and Models contain 0xa4d7b7ec.
+The 1352-byte Object names EISkyMerged and includes cloud lighting,
+turbulence, fog backdrop and model parameters. Its model is 1485 bytes
+and names blinn2. Neither resource occurs in the original PC index;
+no literal SkyMerged / CloudBrightness / CloudHeight / CloudTiling
+was found in the pinned PC executable's printable strings. Absence of
+a literal alone is not proof of absent machine-code behavior.
+
+Both sky managers reference TimeOfDayAnimation_TC (0x7e17163e), in
+Skeletons and Animations. Both index entries give a skeleton length
+5547. The actual original PC animation is 2329 bytes, SHA256
+c154c535eddb4f247725eb40019d1d7917fe927df22b63412fdb0d502ba72609.
+The corresponding Xbox animation is 3409 bytes, SHA256
+43fe1a5c2f28b623ce96139536f7a8e656e4be766cf0213aed7a15ecf9685c34.
+The matching archive directory offsets are 0xa73cf6 and 0x1396a06.
+The original record names match case-insensitively. A comparison of
+their numeric prefixes reveals different values after endian
+normalization; do not transplant the compressed track payload by
+blind word swapping. Need original animation reader and track-level
+decoding to establish the actual parameter curves. Neither animation
+nor the Xbox-only cloud object is converted by the clock hook.
+
+Seven installer witnesses (six code byte sequences and original vtable
+slot) checked against the actual original PC file after the hook was
+written. The portable policy file and test file published in the
+commit have identical Git blob identities to the locally compiled
+and executed sources.
