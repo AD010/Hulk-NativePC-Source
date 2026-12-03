@@ -1,5 +1,7 @@
 #include "../native_port/src/eor_original_resolve_region.h"
+#include "../native_port/src/eor_original_clear_coverage.h"
 #include <cassert>
+#include <random>
 #include <iostream>
 using namespace hulk::eor::xdk;
 int main(){
@@ -42,5 +44,32 @@ int main(){
   partial.destination={48,8};assert(!ValidOriginalResolveRegion(partial,64,64,64,64));
   partial.destination={-1,0};assert(!ValidOriginalResolveRegion(partial,64,64,64,64));
   partial={{0,0,16,16},{0,0}};assert(ValidOriginalResolveRegion(partial,16,16,16,16));
+  // A tiled shadow atlas can receive many repeated writes to one region.
+  // Repetition must not exhaust the exact coverage ledger.
+  using hulk::eor::gpu::OriginalClearCoverage;
+  OriginalClearCoverage c;
+  for(int i=0;i<1000;++i)assert(!c.Add({0,0,1024,1024},2048,1024));
+  assert(c.Add({1024,0,2048,1024},2048,1024));
+  OriginalClearCoverage strips;
+  for(int x=0;x<256;++x)assert(strips.Add({x,0,x+1,128},256,128)==(x==255));
+  OriginalClearCoverage l;
+  assert(!l.Add({0,0,8,4},8,8));
+  assert(!l.Add({0,4,4,8},8,8));
+  assert(!l.Covers({4,4,8,8},8,8));
+  assert(l.Covers({0,0,4,8},8,8));
+  assert(l.Add({4,4,8,8},8,8));
+  // Deterministic per-pixel oracle: no false coverage from compaction.
+  std::mt19937 rng(493);
+  for(int run=0;run<1000;++run){
+    OriginalClearCoverage x;
+    bool pixels[8][8]{};
+    for(int step=0;step<40;++step){
+      int a=int(rng()%8),b=int(rng()%8),d=a+1+int(rng()%(8-a)),e=b+1+int(rng()%(8-b));
+      for(int y=b;y<e;++y)for(int i=a;i<d;++i)pixels[y][i]=true;
+      bool all=true;for(auto& row:pixels)for(bool z:row)all&=z;
+      assert(x.Add({a,b,d,e},8,8)==all);
+      for(int y=0;y<8;++y)for(int i=0;i<8;++i)assert(x.Covers({i,y,i+1,y+1},8,8)==pixels[y][i]);
+    }
+  }
   std::cout<<"Resolve region mapping/bounds tests passed\n";
 }
