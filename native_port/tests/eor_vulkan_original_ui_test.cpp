@@ -1574,7 +1574,7 @@ static void VerifyFullOriginalShaderBank(IRenderDevice* device,const char* bank_
 
 static void VerifyUsaFrontendMeshes(IRenderDevice* device,const char* index,const char* models) {
   namespace model=eor::model;
-  const auto assets=model::OriginalModelAssets::Open(eor::Index::LoadPinnedUsa(index),models);
+  const auto assets=model::OriginalModelAssets::Open(eor::Index::LoadPinnedUsaModelArchive(index),models);
   auto decoded=assets.LoadNativeGeometryName("hulk_front-end_model");
   if(!decoded || decoded->model.original_resource_hash!=0x21e3a96cu ||
      decoded->original_surfaces.size()!=3 || decoded->decoded_meshes.size()!=7)
