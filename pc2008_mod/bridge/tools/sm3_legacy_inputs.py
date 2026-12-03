@@ -63,12 +63,56 @@ def packed_expression(name):
             '(float(('+n+' >> 22u) & 511u) * 0.001953125f), 0.0f)')
 
 
+# These are the exact FP32 bounds emitted by the pinned translator.
+# Bind the bit pattern from the host; never replace it with a smaller limit.
+F32_MAX_LITERAL = '3.4028234663852885981170418348452e+38f'
+SIZE_HELPER = '''uint2 spvTextureSize(Texture2D<float4> Tex, uint Level, out uint Param)
+{
+    uint2 ret;
+    Tex.GetDimensions(Level, ret.x, ret.y, Param);
+    return ret;
+}'''
+
+
+def lower_pixel_queries(hlsl, contract):
+    # Only known mip-zero queries with an unused mip-count out parameter.
+    # D3D9 must get these dimensions from the bound texture's level 0.
+    query = re.compile(r'float2\(spvTextureSize\(HulkTexture2D_s(\d+), uint\(0\), (_\d+_dummy_parameter)\)\)')
+    calls = list(query.finditer(hlsl))
+    if hlsl.count(SIZE_HELPER)==1 and calls:
+        residual = query.sub('',hlsl.replace(SIZE_HELPER,''))
+        slots = sorted({int(m[1]) for m in calls})
+        params = [m[2] for m in calls]
+        valid = ('spvTextureSize' not in residual and len(set(params))==len(params)
+                 and all(0<=s<16 for s in slots))
+        for m in calls:
+            decl = 'uint '+m[2]+';'
+            valid = valid and residual.count(decl)==1
+            residual = residual.replace(decl,'')
+            valid = valid and not re.search(r'\b'+m[2]+r'\b',residual)
+        if valid and all(not re.search(r'\bHulkSM3_TextureSize'+str(s)+r'\b',hlsl) for s in slots):
+            hlsl = hlsl.replace(SIZE_HELPER,'')
+            for p in params:
+                hlsl=hlsl.replace('uint '+p+';','')
+            hlsl=query.sub(lambda m:'HulkSM3_TextureSize'+m[1],hlsl)
+            hlsl=''.join('uniform float2 HulkSM3_TextureSize'+str(s)+';\n' for s in slots)+hlsl
+            contract['texture_dimensions']=[{'uniform':'HulkSM3_TextureSize'+str(s),
+                'source_texture_slot':s,'mip':0,'components':['width','height']} for s in slots]
+    if F32_MAX_LITERAL in hlsl and not re.search(r'\bHulkSM3_FloatMax\b',hlsl):
+        # Preserve the mathematical bound, including negative occurrences.
+        # This also prevents FXC from constant-folding intermediate overflow.
+        hlsl=hlsl.replace(F32_MAX_LITERAL,'HulkSM3_FloatMax')
+        hlsl='uniform float HulkSM3_FloatMax;\n'+hlsl
+        contract['float_max_bits']='0x7f7fffff'
+    return hlsl
+
+
 def lower(hlsl, stage):
     if stage not in (1, 2):
         raise ValueError('invalid stage')
     hlsl = hlsl.replace('\r\n', '\n')
     contract = {'front_face': False, 'vpos_xy_only': False,
-                'host_scalar_flags': [], 'predecoded_vertex_inputs': [], 'numeric_vertex_inputs': [], 'native_vertex_semantics': []}
+                'host_scalar_flags': [], 'predecoded_vertex_inputs': [], 'numeric_vertex_inputs': [], 'native_vertex_semantics': [], 'texture_dimensions': [], 'float_max_bits': None}
     # D3D9 VFACE is a signed scalar, not a D3D10 bool. Keep both sides.
     decl = 'bool gl_FrontFacing : SV_IsFrontFace;'
     use = 'gl_FrontFacing = stage_input.gl_FrontFacing;'
@@ -144,6 +188,19 @@ def lower(hlsl, stage):
         bit=int(value)
         return flag_name(original,bit,op) if 0<=bit<32 else match[0]
     hlsl = shifted.sub(shift_flag,tests.sub(flag,hlsl))
+    # Some SPIRV-Cross outputs save the masked bit in a local uint before
+    # comparing it. Lower only an adjacent declaration/comparison with no
+    # other reads of that local, even when duplicated in disjoint scopes.
+    temp_pattern=re.compile(r'uint (_\d+) = ('+symbols+r') & (\d+)u;\s*bool (_\d+) = \1 (==|!=) 0u;')
+    matches=list(temp_pattern.finditer(hlsl))
+    for local in {m[1] for m in matches}:
+        group=[m for m in matches if m[1]==local]
+        if len(re.findall(r'\b'+local+r'\b',hlsl))!=2*len(group):
+            continue
+        for m in group:
+            mask=int(m[3])
+            if 0<mask<2**32 and not mask&(mask-1):
+                hlsl=hlsl.replace(m[0],'bool '+m[4]+' = '+flag_name(m[2],mask.bit_length()-1,m[5])+';')
     if uniforms:
         if any(re.search(r'\b'+re.escape(n)+r'\b', hlsl.split('void vert_main()',1)[0].split('void frag_main()',1)[0]) for n in uniforms):
             raise ValueError('host uniform name collision')
@@ -151,4 +208,6 @@ def lower(hlsl, stage):
     contract['host_scalar_flags'] = [uniforms[n] for n in sorted(uniforms)]
     if stage==1:
         hlsl,contract['native_vertex_semantics']=native_vertex_semantics(hlsl)
+    if stage==2:
+        hlsl=lower_pixel_queries(hlsl,contract)
     return hlsl, contract
