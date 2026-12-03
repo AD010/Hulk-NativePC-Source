@@ -34,3 +34,42 @@ loading have not been tested in this pass. The original source file
 hashes and counts were independently checked against the locally
 materialized original corpus. No claims of runtime physics, destruction,
 or graphics acceptance. No release run started.
+
+## Full private-corpus generation and native guard test — 2026-12-03
+
+Re-ran the stage_pc_physics_additions.py producer on the actual pinned PC
+and USA Xbox inputs. Both codec source files and the producer have exact
+Git blob identities from main; local copies of the required index, archive
+and evidence helper functions were used rather than an entire checkout.
+Output in private scratch, never committed or installed.
+
+- HAVOKS: 465 retained PC + 1261 converted Xbox-only = 1726.
+- HAVOKMOP: 360 retained PC + 898 converted Xbox-only = 1258.
+- Result index SHA-256: 2c63282517ec955bb3faaf7ff5765646275104ed6781683b83a7ac079db791a8.
+- HAVOKS.ARC SHA-256: fdde264f9c2c2e2314733d772deff46d33536f48fca4dcd03f4b22bf480dbbd1.
+- HAVOKMOP.ARC SHA-256: 32350b335f593709143380b75f08e4a9a661f5030248a40e81166a5d74e9a74d.
+
+Optional portable test bridge/tests/test_physics_corpus.c compiled with
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -O1.
+Run it with old index, generated index, generated map, old/new HAVOKS
+and old/new HAVOKMOP (in that order). The original and staged full
+archives passed the actual HbIndex, HbIndexCompatible, HbMapMask,
+HbPhysicsAppendOnly, HbArcDirectory and HbDistinctExtents policies.
+All original indexed payload prefixes match, excluding the changed
+directory pointer. Six mutated-input checks rejected old payload
+corruption, catalog corruption and changed old size in both groups.
+The C test does not invoke the Windows IAT hook or original Havok runtime.
+
+The two pinned Xbox index variants (46e6... and ad224...) were compared
+field-for-field. All 26 groups have identical sets of IDs. 23 group
+tables are identical including Objects, Models, Skeletons, Havoks,
+HavokMopps, QDMetadatas, Textures and ShaderEffects. Different record
+extents occur only in QuickDatas (995/3364 equal), Animations (166/2015)
+and Datasets (1082/1114). This proves index extent compatibility for
+the identical tables, not independent byte identity of inaccessible
+archive copies. Keep the original QuickData/animation source pins;
+do not silently merge different generations.
+
+Remaining acceptance: original Windows executable opens this generation,
+then the engine actually consumes matched destruction models and physics
+resources. No claim of graphics, live destruction or physics parity.
