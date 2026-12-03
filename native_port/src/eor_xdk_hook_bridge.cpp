@@ -3356,15 +3356,16 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
   }
   if(kind==CommandKind::Resolve) {
     event.captured_resolve=CaptureOriginalColorResolveRegion(event.gpr,ReadGuest,guest_base);
-    if(event.captured_resolve && event.gpr[1]<4u &&
+    if(event.captured_resolve && event.gpr[1]<=4u &&
        (event.gpr[1] || event.gpr[2] || event.gpr[4] || REXCVAR_GET(hulk_eor_vulkan_replay))) {
       if(auto state=CaptureUsaVsMatrices(event.gpr[0],ReadGuest,guest_base)) {
         event.captured_resolve_raster=state->raster;
         const auto slot=event.gpr[1];
-        if(state->original_color_attachments)
+        if(slot<4u && state->original_color_attachments)
           event.captured_resolve_color_owner=(*state->original_color_attachments)[slot].guest_object;
         else if(!slot)event.captured_resolve_color_owner=state->original_rt0_guest_object;
-        if(!slot && event.captured_resolve_color_owner && REXCVAR_GET(hulk_eor_vulkan_replay)) {
+        if(((!slot && event.captured_resolve_color_owner) ||
+            (slot==4u && state->original_depth_guest_object)) && REXCVAR_GET(hulk_eor_vulkan_replay)) {
           if(const auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base)) {
             try {
               event.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(std::move(*state));

@@ -68,6 +68,9 @@ struct OriginalNativeTargetGraph {
   std::map<uint32_t,NativeColorFormat> color_formats;
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
+  // Depth copies are independent single-sample snapshots, not color images.
+  std::map<uint32_t,uint32_t> depth_resolves; // destination -> exact source epoch
+  bool HasDepthResolve(uint32_t id) const noexcept {return depth_resolves.contains(id);}
   // Proven identical source color layout: distinct logical XDK owners,
   // a single ordinary native Vulkan texture. No guest memory is allocated.
   std::map<uint32_t,uint32_t> identical_color_backing;
@@ -132,6 +135,22 @@ struct OriginalNativeTargetGraph {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
 };
+// Original USA selector 4: full, single-sample D24S8 snapshot.
+inline std::optional<uint32_t> OriginalFullDepthResolveSource(const xdk::RawCommand& cmd) noexcept {
+  if(cmd.kind!=xdk::CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[3] ||
+     cmd.gpr[2] || cmd.gpr[4] || cmd.gpr[5] || cmd.gpr[6] ||
+     !cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)return {};
+  const auto& live=*cmd.captured_resolve_targets;
+  if(live.original_guest_device!=cmd.gpr[0] || !live.original_depth_guest_object ||
+     !live.original_depth_extent)return {};
+  const auto size=*live.original_depth_extent;
+  const auto surface=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2000u);
+  const auto depth=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u);
+  if(!size.width || !size.height || size.width>8192u || size.height>8192u ||
+     !surface || !depth || ((*surface>>16u)&3u) || ((*depth>>16u)&1u) ||
+     (*surface&0x3fffu)<size.width)return {};
+  return live.original_depth_guest_object;
+}
 // RB_COLOR_MASK may retain write bits for an explicitly unbound slot.
 // Only the independently captured full XDK attachment shadow can prove
 // that those bits cannot write an image. Preserve the original mask when
@@ -373,7 +392,11 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     if(!charge(id,false,false))return false;
   }
   for(auto id:graph.depths)if(!charge(id,true,false))return false;
-  for(auto id:graph.resolves)if(!charge(id,false,true))return false;
+  for(const auto& [dest,src]:graph.depth_resolves)
+    if(!graph.HasResolve(dest) || !graph.HasDepthImage(src) || graph.Samples(src,0)!=1u ||
+       !graph.extents.contains(dest) || !graph.extents.contains(src) ||
+       graph.extents.at(dest)!=graph.extents.at(src))return false;
+  for(auto id:graph.resolves)if(!charge(id,graph.HasDepthResolve(id),true))return false;
   for(auto id:graph.partial_msaa_sources)
     if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
   // The final scene has an additional single-sample image only for MSAA.
@@ -859,6 +882,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
                            (cmd.captured_clear->flags&0x30u)!=0,cmd.captured_clear->flags))
         return reject(surface_failure?surface_failure:"Clear surface format, extent or samples");
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
+      if(cmd.gpr[1]==4u) {
+        backing_complete=false;
+        const auto id=OriginalFullDepthResolveSource(cmd);
+        if(!id || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
+           !register_samples(*id,1u))return reject("unverified original depth Resolve surface");
+        depths.insert(*id);output.format.depth=NativeDepthFormat::D24S8;
+        continue;
+      }
       if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed || cmd.gpr[1]) {
         backing_complete=false;
         continue;
@@ -1217,6 +1248,20 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       }
       case xdk::CommandKind::Resolve: {
         const auto dest=cmd.gpr[3];
+        if(cmd.gpr[1]==4u) {
+          const auto id=OriginalFullDepthResolveSource(cmd);
+          if(final_resolved || !id || !active_depth || *active_depth!=*id ||
+             !depths.contains(*id) || !initialized_depth.contains(*id) ||
+             !initialized_stencil.contains(*id) || dest==front || !dest ||
+             colors.contains(dest) || depth_owners.contains(dest) || graph.color_formats.contains(dest) ||
+             !register_extent(dest,graph.extents.at(*id)) || !register_samples(dest,1u))
+            return reject("original depth Resolve needs initialized matching D24S8 source");
+          const auto [it,inserted]=graph.depth_resolves.emplace(dest,*id);
+          if(!inserted && it->second!=*id)return reject("depth Resolve destination owner changed");
+          resolve_destinations.insert(dest);completed_resolves.insert(dest);
+          break;
+        }
+        if(graph.HasDepthResolve(dest))return reject("color Resolve aliases depth snapshot");
         const auto selected=xdk::OriginalColorResolveSource(cmd,active_color);
         if(!selected || (cmd.gpr[1] && (!upper_owners[cmd.gpr[1]-1u] ||
              *upper_owners[cmd.gpr[1]-1u]!=*selected)))
@@ -1346,6 +1391,7 @@ class DiligentSceneTargets {
   bool ResolveOriginalIntermediate(uint32_t guest_destination,
       const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt,
       bool reuse_msaa_scratch=false,bool* msaa_scratch_ready=nullptr);
+  bool ResolveOriginalDepthIntermediate(uint32_t destination,uint32_t source);
   Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination) const noexcept;
   bool DepthBound() const noexcept;
   bool BeginScene(); // does not clear: the real EoR Clear/Depth ABI owns it

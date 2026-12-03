@@ -241,7 +241,8 @@ std::optional<OriginalXdkClearF> CaptureOriginalXdkClearF(
 // Snapshot the arguments before the guest call can mutate their storage.
 std::optional<OriginalResolveRegion> CaptureOriginalColorResolveRegion(
     const std::array<uint32_t,8>& gpr,ReadGuestBytes read,void* state) noexcept {
-  if(!read || gpr[1]>3u || !gpr[3] || gpr[5] || gpr[6])return {};
+  if(!read || gpr[1]>4u || !gpr[3] || gpr[5] || gpr[6] ||
+     (gpr[1]==4u && (gpr[2] || gpr[4])))return {};
   OriginalResolveRegion region{};
   auto read_words=[&](uint32_t address,auto& words) {
     if(!address)return true;

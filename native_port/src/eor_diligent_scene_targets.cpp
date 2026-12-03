@@ -42,6 +42,7 @@ struct DiligentSceneTargets::State {
   Diligent::RefCntAutoPtr<Diligent::ITexture> color,depth,resolved;
   std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITexture>> colors,depths,intermediates,partial_msaa_scratch;
   std::set<uint32_t> completed_intermediates;
+  std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITextureView>> depth_resolve_views;
   std::map<uint32_t,OriginalClearCoverage> intermediate_coverage;
   uint32_t active_color=0,active_depth=0;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContextVk> vk_context;
@@ -193,6 +194,7 @@ void DiligentSceneTargets::Reset() noexcept {
   AbortScene();
   state_->clear_frames.clear();state_->clear_passes.clear();
   state_->resolved.Release();state_->depth.Release();state_->color.Release();
+  state_->depth_resolve_views.clear();
   state_->colors.clear();state_->depths.clear();state_->intermediates.clear();state_->partial_msaa_scratch.clear();
   state_->active_color=state_->active_depth=0;
   state_->physical={};state_->original={};state_->formats={};state_->samples=0;
@@ -270,6 +272,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   // complete target set, rather than presenting an empty/half-size image.
   Diligent::RefCntAutoPtr<Diligent::ITexture> new_color,new_depth,new_resolved;
   decltype(state_->colors) new_colors,new_depths,new_intermediates,new_partial_msaa_scratch;
+  decltype(state_->depth_resolve_views) new_depth_resolve_views;
   Diligent::TextureDesc desc;
   desc.Name="EoR verified host color MSAA";
   desc.Type=Diligent::RESOURCE_DIM_TEX_2D;
@@ -387,11 +390,29 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
       desc.BindFlags=Diligent::BIND_SHADER_RESOURCE;
       for(uint32_t guest:graph.resolves) {
         set_extent(guest);
-        desc.Format=Color(graph.ColorFormat(guest,verified.color));
+        const bool depth=graph.HasDepthResolve(guest);
+        desc.Format=depth?new_depths.at(graph.depth_resolves.at(guest))->GetDesc().Format:
+            Color(graph.ColorFormat(guest,verified.color));
+        desc.BindFlags=depth?Diligent::BIND_FLAGS(Diligent::BIND_DEPTH_STENCIL|Diligent::BIND_SHADER_RESOURCE):
+            Diligent::BIND_SHADER_RESOURCE;
         Diligent::RefCntAutoPtr<Diligent::ITexture> target;
         state_->device->CreateTexture(desc,nullptr,&target);
-        if(!target || !target->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE) ||
-           !new_intermediates.emplace(guest,std::move(target)).second)return false;
+        if(!target)return false;
+        if(depth) {
+          Diligent::TextureViewDesc view{};
+          view.ViewType=Diligent::TEXTURE_VIEW_SHADER_RESOURCE;
+          if(desc.Format==Diligent::TEX_FORMAT_D24_UNORM_S8_UINT)
+            view.Format=Diligent::TEX_FORMAT_R24_UNORM_X8_TYPELESS;
+          else if(desc.Format==Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT)
+            view.Format=Diligent::TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+          else return false;
+          view.Swizzle={Diligent::TEXTURE_COMPONENT_SWIZZLE_R,Diligent::TEXTURE_COMPONENT_SWIZZLE_R,
+                        Diligent::TEXTURE_COMPONENT_SWIZZLE_ONE,Diligent::TEXTURE_COMPONENT_SWIZZLE_ONE};
+          Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
+          target->CreateView(view,&srv);
+          if(!srv || !new_depth_resolve_views.emplace(guest,std::move(srv)).second)return false;
+        } else if(!target->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE))return false;
+        if(!new_intermediates.emplace(guest,std::move(target)).second)return false;
       }
     }
   } catch (...) {return false;}
@@ -401,6 +422,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->resolved=std::move(new_resolved);
   state_->colors=std::move(new_colors);
   state_->depths=std::move(new_depths);
+  state_->depth_resolve_views=std::move(new_depth_resolve_views);
   state_->intermediates=std::move(new_intermediates);
   state_->partial_msaa_scratch=std::move(new_partial_msaa_scratch);
   state_->active_color=state_->active_depth=0;
@@ -729,8 +751,34 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     return true;
   } catch (...) {AbortScene();return false;}
 }
+bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint32_t source) {
+  using namespace Diligent;
+  if(!state_ || !state_->bound || state_->active_depth!=source || !state_->depth ||
+     !EnsureOriginalSingleDrawTarget())return false;
+  const auto& graph=state_->formats.original_graph;
+  if(!graph.HasDepthResolve(guest) || graph.depth_resolves.at(guest)!=source ||
+     !state_->depth_resolve_views.contains(guest))return false;
+  const auto it=state_->intermediates.find(guest);
+  if(it==state_->intermediates.end() || !it->second || it->second==state_->depth)return false;
+  const auto& src=state_->depth->GetDesc();const auto& dst=it->second->GetDesc();
+  if(src.SampleCount!=1 || dst.SampleCount!=1 || src.Format!=dst.Format ||
+     src.Width!=dst.Width || src.Height!=dst.Height)return false;
+  try {
+    state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+    CopyTextureAttribs args{};
+    args.pSrcTexture=state_->depth;args.pDstTexture=it->second;
+    args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    state_->context->CopyTexture(args);
+    if(!BindOriginalAttachments()){AbortScene();return false;}
+    state_->completed_intermediates.insert(guest);
+    return true;
+  } catch(...) {AbortScene();return false;}
+}
 Diligent::ITextureView* DiligentSceneTargets::IntermediateColorSRV(uint32_t guest) const noexcept {
   if(!state_ || !state_->completed_intermediates.contains(guest))return nullptr;
+  if(const auto depth=state_->depth_resolve_views.find(guest);depth!=state_->depth_resolve_views.end())
+    return depth->second.RawPtr();
   const auto it=state_->intermediates.find(guest);
   return it!=state_->intermediates.end() && it->second ?
       it->second->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
