@@ -44,7 +44,7 @@ Identity Inspect(std::span<const std::byte> raw) {
   std::string first;
   size_t offset=name_end+6;
   if (count) {
-    const auto [surface,surface_end]=AsciiName(raw,offset,240);
+    const auto [surface,surface_end]=AsciiName(raw,offset,256);
     first=surface;
     offset=surface_end+1;
   }

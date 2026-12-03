@@ -19,7 +19,7 @@ bool TryHeader(std::span<const std::byte> r,size_t at,size_t limit,
                Platform p,SurfaceHeader& out) {
  if(at>=limit||!FirstByte(B(r,at)))return false;
  size_t end=at;
- while(end<limit && end-at<240 && NameByte(B(r,end)))++end;
+ while(end<limit && end-at<256 && NameByte(B(r,end)))++end;
  if(end==at || end+13>limit || B(r,end)!=0)return false;
  const size_t meta=end+1,mask=meta+8;
  const auto flags=U32(r,mask,p);
@@ -33,6 +33,26 @@ bool TryHeader(std::span<const std::byte> r,size_t at,size_t limit,
  out.material_flags=flags;
  return true;
 }
+}
+std::optional<size_t> OriginalXboxMaterialDirectoryEnd(std::span<const std::byte> raw,
+                                                       const Identity& id) {
+  if(id.platform!=Platform::Xbox360 || !id.surface_records ||
+     id.surface_data_offset<=id.first_surface_name.size())return {};
+  size_t at=id.surface_data_offset-id.first_surface_name.size()-1u;
+  for(uint32_t i=0;i<id.surface_records;++i) {
+    SurfaceHeader header;
+    if(!TryHeader(raw,at,raw.size(),id.platform,header))return {};
+    const size_t meta=header.material_data_offset;
+    if(raw.size()-meta<44u || binary::BE32(raw,meta+20u)!=1u ||
+       !binary::BE32(raw,meta+40u))return {};
+    const auto bytes=binary::BE32(raw,meta+32u);
+    const size_t block=meta+44u;
+    if(bytes<12u || bytes%4u || bytes>raw.size()-block)return {};
+    const auto textures=binary::BE32(raw,block+8u);
+    if(textures>7u || 12u+4u*textures>bytes)return {};
+    at=block+bytes;
+  }
+  return at;
 }
 SurfaceDirectory ReadAllSurfaceHeaders(std::span<const std::byte> raw) {
  const auto id=Inspect(raw);

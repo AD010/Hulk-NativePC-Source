@@ -3,6 +3,7 @@
 #include "eor_model_resource.h"
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -20,5 +21,8 @@ struct SurfaceDirectory {
  std::vector<SurfaceHeader> surfaces;
  size_t first_surface_offset=0, last_surface_header_end=0;
 };
+// End of the counted material blocks in the original big-endian model.
+std::optional<size_t> OriginalXboxMaterialDirectoryEnd(std::span<const std::byte> raw,
+                                                       const Identity& id);
 SurfaceDirectory ReadAllSurfaceHeaders(std::span<const std::byte> raw);
 }

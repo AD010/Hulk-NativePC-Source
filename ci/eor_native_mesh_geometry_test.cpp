@@ -34,7 +34,50 @@ static std::vector<std::byte> TestModel() {
  }
  return b;
 }
+static std::vector<std::byte> DeclaredMesh(uint32_t material) {
+ std::vector<std::byte> b{std::byte{2}};
+ U32(b,material);
+ for(const uint8_t value:std::vector<uint8_t>{2,16,0,2,0,0,12,0,5,0,0,0,0,3})
+   b.push_back(static_cast<std::byte>(value));
+ U32(b,3);
+ U16(b,0);U16(b,1);U16(b,2);
+ for(uint32_t v=0;v<3;++v) {
+   U32(b,std::bit_cast<uint32_t>(static_cast<float>(v)));
+   U32(b,0);U32(b,0);
+   U32(b,std::bit_cast<uint32_t>(static_cast<float>(v)));
+ }
+ return b;
+}
+static void VerifyGroupedMesh() {
+ std::vector<std::byte> b{std::byte{0},std::byte{1}};
+ b.resize(6);
+ for(char ch:std::string("fixture"))b.push_back(static_cast<std::byte>(ch));
+ b.push_back(std::byte{0});b.push_back(std::byte{0});U32(b,2);
+ const auto payload=DeclaredMesh(1);
+ for(unsigned i=0;i<2;++i) {
+   b.insert(b.end(),i?244u:4u,std::byte{'m'});
+   b.push_back(std::byte{0});
+   // A plausible mesh embedded inside the opaque material must never load.
+   const auto extent=i?12u:12u+static_cast<uint32_t>((payload.size()+3u)&~size_t{3});
+   for(const auto word:std::vector<uint32_t>{0,0,7,0,0,1,0,0,extent,0,1})U32(b,word);
+   const size_t block=b.size();
+   b.resize(block+12u);
+   if(!i)b.insert(b.end(),payload.begin(),payload.end());
+   b.resize(block+extent);
+ }
+ const size_t start=b.size();
+ b.insert(b.end(),payload.begin(),payload.end());
+ const auto meshes=DecodeNativeXboxIndexedMeshes(b);
+ assert(meshes.size()==1 && meshes.front().source_header_offset==start);
+ auto changed=b;changed[start+4u]=std::byte{2};
+ assert(DecodeNativeXboxIndexedMeshes(changed).empty());
+ changed=b;changed.back()=std::byte{1};
+ assert(DecodeNativeXboxIndexedMeshes(changed).empty());
+ b.pop_back();
+ assert(DecodeNativeXboxIndexedMeshes(b).empty());
+}
 int main() {
+ VerifyGroupedMesh();
  auto model=TestModel();
  const auto meshes=DecodeNativeXboxIndexedMeshes(model);
  assert(meshes.size()==1 && meshes[0].positions.size()==4);

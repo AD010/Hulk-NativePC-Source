@@ -649,6 +649,8 @@ jobs:
           $meshArgs = @('/nologo','/std:c++20','/EHsc','/W4','/WX','/utf-8',
                         "/Fe:$meshTest",
                         'native_port/src/eor_model_resource.cpp',
+                        'native_port/src/eor_model_surfaces.cpp',
+                        'native_port/src/eor_native_attributes.cpp',
                         'native_port/src/eor_native_mesh_geometry.cpp',
                         'ci/eor_native_mesh_geometry_test.cpp')
           & cl.exe @meshArgs
@@ -879,6 +881,7 @@ jobs:
                                'native_port/src/eor_model_material_refs.cpp',
                                'native_port/src/eor_model_surfaces.cpp',
                                'native_port/src/eor_model_surface_materials.cpp',
+                               'native_port/src/eor_native_attributes.cpp',
                                'native_port/src/eor_native_mesh_geometry.cpp',
                                'native_port/src/eor_original_model_assets.cpp',
                                'ci/eor_original_model_assets_test.cpp')

@@ -1,5 +1,7 @@
 #include "eor_native_mesh_geometry.h"
 #include "eor_model_binary.h"
+#include "eor_model_surfaces.h"
+#include "eor_native_attributes.h"
 #include "native_sha256.h"
 #include <optional>
 #include <algorithm>
@@ -73,6 +75,28 @@ std::optional<NativeIndexedMesh> DecodeMesh(std::span<const std::byte> data,size
   mesh.original_vertex_stream.assign(data.begin()+vb,data.begin()+end);
   return mesh;
 }
+// Archive records with a varying mesh prefix need stronger evidence than
+// the old static prefix: known declaration, finite lanes and a complete
+// original vertex ordinal stream. These checks establish geometry only.
+bool HasOriginalMeshWindow(const NativeIndexedMesh& mesh) {
+  try {
+    const auto layouts=DecodeOriginalXboxAttributeLayouts(mesh);
+    if(layouts.empty() || layouts.size()+1u!=mesh.original_attribute_count ||
+       layouts.back().components!=1u || layouts.back().encoding!=AttributeEncoding::BigFloat32)
+      return false;
+    for(const auto& layout:layouts) {
+      if(layout.encoding!=AttributeEncoding::BigFloat16)continue;
+      for(size_t v=0;v<mesh.positions.size();++v) {
+        const size_t at=v*mesh.original_vertex_stride+layout.original_byte_offset;
+        for(uint8_t c=0;c<layout.components;++c)
+          if((BE16(mesh.original_vertex_stream,at+2u*c)&0x7c00u)==0x7c00u)return false;
+      }
+    }
+    return true;
+  } catch(const std::invalid_argument&) {
+    return false;
+  }
+}
 // The USA frontend group has one count and a table of 16-bit entries
 // after each vertex stream. Its record prefixes differ from static models.
 std::vector<NativeIndexedMesh> DecodeUsaFrontend(std::span<const std::byte> data) {
@@ -114,9 +138,13 @@ std::vector<NativeIndexedMesh> DecodeNativeXboxIndexedMeshes(std::span<const std
     return DecodeUsaFrontend(data);
   }
   std::vector<NativeIndexedMesh> result;
-  for(size_t at=0;at+15<data.size();) {
-    if(B(data,at)==1 && BE32(data,at+1)==0) {
-      if(auto mesh=DecodeMesh(data,at)) {
+  const auto material_end=OriginalXboxMaterialDirectoryEnd(data,id);
+  for(size_t at=material_end.value_or(0);at+15<data.size();) {
+    const bool legacy=B(data,at)==1u && BE32(data,at+1)==0u;
+    const bool declared=material_end && B(data,at+8)==2u &&
+        BE32(data,at+8)==0x0200000cu && BE32(data,at+1)<id.surface_records;
+    if(legacy || declared) {
+      if(auto mesh=DecodeMesh(data,at); mesh && (legacy || HasOriginalMeshWindow(*mesh))) {
         at=mesh->source_vertices_offset+mesh->original_vertex_stream.size();
         result.push_back(std::move(*mesh));
         continue;
