@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "Sm3VertexBank.h"
+#include "Sm3PassProbe.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -66,7 +67,8 @@ static HRESULT bank_test(IDirect3DDevice9* dev){
 }
 
 int wmain(int argc,wchar_t** argv){
-    if(argc!=2||!cpu_tests())return 1;
+    if((argc!=2&&argc!=3)||!cpu_tests())return 1;
+    if(argc==3&&!sm3probe::Table(argv[2]))return 7;
     const fs::path root(argv[1]);
     std::vector<std::pair<fs::path,bool>> files;
     unsigned vsCount=0,psCount=0;
@@ -117,6 +119,8 @@ int wmain(int argc,wchar_t** argv){
              <<" vertex_bank_caps=0x"<<std::hex<<static_cast<unsigned>(caps)
              <<" vertex_bank_test=0x"<<static_cast<unsigned>(bank)<<std::dec
              <<" game_verified=0\n";
+    HRESULT pass=argc==3?sm3probe::Draw(dev):S_OK;
+    if(FAILED(pass))std::cout<<"SM3_PASS_DRAW failed hr=0x"<<std::hex<<static_cast<unsigned>(pass)<<std::dec<<"\n";
     dev->Release();DestroyWindow(window);api->Release();
-    return bad?5:(SUCCEEDED(caps)&&FAILED(bank)?6:0);
+    return bad?5:(SUCCEEDED(caps)&&FAILED(bank)?6:FAILED(pass)?8:0);
 }
