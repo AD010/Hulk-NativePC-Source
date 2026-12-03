@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -15,6 +18,7 @@ on:
         options:
           - xbox_nativepc
           - pc2008_asi
+          - pc2008_sm3
       pc2008_toolchain:
         description: 'PC only: also build pinned XenosRecomp and XenonRecomp forks and test FXC'
         type: boolean
@@ -30,12 +34,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ (inputs.target == 'pc2008_sm3' || github.event_name == 'push') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target != 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -1197,7 +1201,7 @@ jobs:
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'pc2008_asi'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -1256,3 +1260,59 @@ jobs:
           path: ${{ env.HULKPC_ARTIFACT }}
           if-no-files-found: error
           retention-days: 7
+
+  pc2008_sm3:
+    name: Original PC - private SM3 compiler candidates
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3') || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested one-time private SM3 compiler probe'))
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build pinned SPIRV-Cross and locate legacy FXC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = 'ebe2aa0cd80f5eb5cd8a605da604cacf72205f3b'
+          $src = Join-Path $env:RUNNER_TEMP 'hulk-sm3-cross'
+          $build = Join-Path $env:RUNNER_TEMP 'hulk-sm3-cross-build'
+          git clone --no-checkout https://github.com/KhronosGroup/SPIRV-Cross.git $src
+          if ($LASTEXITCODE -ne 0) { throw 'SPIRV-Cross clone failed' }
+          git -C $src checkout --detach $pin
+          if ($LASTEXITCODE -ne 0 -or (git -C $src rev-parse HEAD).Trim() -ne $pin) { throw 'SPIRV-Cross pin mismatch' }
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 -DSPIRV_CROSS_ENABLE_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'SPIRV-Cross configure failed' }
+          cmake --build $build --config Release --target spirv-cross --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'SPIRV-Cross build failed' }
+          $cross = Join-Path $build 'Release\spirv-cross.exe'
+          $fxc = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" -File | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (-not (Test-Path -LiteralPath $cross) -or -not $fxc) { throw 'SM3 compiler tool unavailable' }
+          "HULK_SM3_CROSS=$cross" >> $env:GITHUB_ENV
+          "HULK_SM3_FXC=$($fxc.FullName)" >> $env:GITHUB_ENV
+      - name: Compile authenticated private original effect pairs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private repo token unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private source repository not verified' }
+          $work = Join-Path $env:RUNNER_TEMP 'hulk-sm3-private'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $pack = Join-Path $work 'Hulk-EoR-Offline-USA.zip'
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $work
+          if ($LASTEXITCODE -ne 0) { throw 'Private shader pack download failed' }
+          if ((Get-FileHash -LiteralPath $pack -Algorithm SHA256).Hash -ne '95dc6cf2b27443e765e71943d282b9cf31f7b106d2ce0d7648735b29dd8e51c7') { throw 'Private pack identity mismatch' }
+          $out = Join-Path $work 'candidate'
+          python pc2008_mod/bridge/tools/compile_sm3_spirv.py --pack $pack --out $out --cross $env:HULK_SM3_CROSS --fxc $env:HULK_SM3_FXC --pairs 32 --workers 4
+          $result = $LASTEXITCODE
+          if (-not (Test-Path -LiteralPath (Join-Path $out 'report.json'))) { throw 'Compiler probe did not produce a report' }
+          $zip = Join-Path $work ("Hulk-PC-SM3-PRIVATE-" + $env:GITHUB_RUN_ID + ".zip")
+          Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private compiler result upload failed' }
+          if ($result -ne 0) { throw 'Some SM3 compiler candidates rejected; private report retained' }
