@@ -1,5 +1,7 @@
 #include "eor_native_mesh_geometry.h"
 #include "eor_model_binary.h"
+#include "native_sha256.h"
+#include <optional>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -18,33 +20,21 @@ uint32_t BE16(std::span<const std::byte>d,size_t i) noexcept {
 float BEFloat(std::span<const std::byte>d,size_t i) noexcept {
  return std::bit_cast<float>(BE32(d,i));
 }
-} // namespace
-std::vector<NativeIndexedMesh> DecodeNativeXboxIndexedMeshes(
- std::span<const std::byte> data) {
- const auto id=Inspect(data);
- if(id.platform!=Platform::Xbox360)
-  throw std::invalid_argument("PC D3D9 model uses a different geometry format");
- std::vector<NativeIndexedMesh> result;
- // Original Xbox EoR layout:
- // 01 00 00 00 00, attribute count, stride, reserved, 4*N vertex decl;
- // BE24 triangle index count, BE32 vertex count, BE16 indices;
- // interleaved source vertex elements with BE32 float XYZ at offsets 0,4,8.
- for(size_t at=0;at+15<data.size();) {
-  if(B(data,at)!=1 || B(data,at+1)!=0 || B(data,at+2)!=0 ||
-     B(data,at+3)!=0 || B(data,at+4)!=0) {++at;continue;}
+std::optional<NativeIndexedMesh> DecodeMesh(std::span<const std::byte> data,size_t at) {
+  if(at>data.size() || data.size()-at<15)return {};
   const uint32_t attributes=B(data,at+5),stride=B(data,at+6);
   if(attributes<1 || attributes>16 || stride<12 || stride>192 ||
-     stride%4 || B(data,at+7)!=0) {++at;continue;}
+     stride%4 || B(data,at+7)!=0) return {};
   const size_t counts=at+8+size_t(attributes)*4;
-  if(counts>data.size() || data.size()-counts<7) {++at;continue;}
+  if(counts>data.size() || data.size()-counts<7) return {};
   const uint32_t indexCount=BE24(data,counts),vertexCount=BE32(data,counts+3);
   if(indexCount<3 || indexCount>65535 || indexCount%3 ||
      vertexCount<3 || vertexCount>65535 ||
-     indexCount>vertexCount*64u || indexCount<vertexCount/2u) {++at;continue;}
+     indexCount>vertexCount*64u || indexCount<vertexCount/2u) return {};
   const size_t ib=counts+7;
-  if(indexCount>(data.size()-ib)/2) {++at;continue;}
+  if(indexCount>(data.size()-ib)/2) return {};
   const size_t vb=ib+2*size_t(indexCount);
-  if(vertexCount>(data.size()-vb)/stride) {++at;continue;}
+  if(vertexCount>(data.size()-vb)/stride) return {};
   const size_t end=vb+size_t(vertexCount)*stride;
   NativeIndexedMesh mesh;
   mesh.source_header_offset=at;
@@ -67,8 +57,8 @@ std::vector<NativeIndexedMesh> DecodeNativeXboxIndexedMeshes(
    maximum=std::max(maximum,index);
    mesh.triangle_list_indices.push_back(index);
   }
-  // Every validated real original chunk uses every vertex at least once.
-  if(invalid || maximum!=vertexCount-1u) {++at;continue;}
+  // The recorded vertex range ends at the highest referenced index.
+  if(invalid || maximum!=vertexCount-1u) return {};
   mesh.positions.reserve(vertexCount);
   for(size_t i=0;i<vertexCount;++i) {
    const size_t p=vb+i*stride;
@@ -79,11 +69,56 @@ std::vector<NativeIndexedMesh> DecodeNativeXboxIndexedMeshes(
    }
    mesh.positions.push_back(NativePosition{x,y,z});
   }
-  if(invalid) {++at;continue;}
+  if(invalid) return {};
   mesh.original_vertex_stream.assign(data.begin()+vb,data.begin()+end);
-  result.push_back(std::move(mesh));
-  at=end; // A decoded geometry payload is never scanned for nested headers.
- }
- return result;
+  return mesh;
 }
+// The USA frontend group has one count and a table of 16-bit entries
+// after each vertex stream. Its record prefixes differ from static models.
+std::vector<NativeIndexedMesh> DecodeUsaFrontend(std::span<const std::byte> data) {
+  constexpr std::array<uint8_t,32> digest{
+      0x76,0xbc,0x58,0xd6,0xcd,0x9f,0xdb,0xfe,0x51,0xaf,0x7a,0x04,0xca,0xb2,0x6d,0x31,
+      0xf1,0xa4,0x47,0xf5,0xf7,0xe2,0xd5,0xa3,0x9e,0x9e,0x44,0x7f,0x9b,0x5a,0x18,0x78};
+  if(crypto::Sha256({reinterpret_cast<const uint8_t*>(data.data()),data.size()})!=digest)return {};
+  constexpr size_t first=472; // last byte of the verified BE32 group count
+  const auto count=BE32(data,first-3);
+  if(count!=7u)return {};
+  std::vector<NativeIndexedMesh> meshes;
+  size_t at=first;
+  for(uint32_t i=0;i<count;++i) {
+    auto mesh=DecodeMesh(data,at);
+    if(!mesh)return {};
+    const size_t table=mesh->source_vertices_offset+mesh->original_vertex_stream.size();
+    if(data.size()-table<2)return {};
+    const size_t entries=BE16(data,table);
+    if(entries>(data.size()-table-2)/2)return {};
+    if(i+1<count) {
+      const size_t next=table+2+2*entries;
+      if(data.size()-next<4)return {};
+      at=next+3;
+    }
+    meshes.push_back(std::move(*mesh));
+  }
+  return meshes;
 }
+} // namespace
+std::vector<NativeIndexedMesh> DecodeNativeXboxIndexedMeshes(std::span<const std::byte> data) {
+  const auto id=Inspect(data);
+  if(id.platform!=Platform::Xbox360)
+    throw std::invalid_argument("PC D3D9 model uses a different geometry format");
+  if(id.model_name=="hulk_front-end_model" && data.size()==313229u)
+    return DecodeUsaFrontend(data);
+  std::vector<NativeIndexedMesh> result;
+  for(size_t at=0;at+15<data.size();) {
+    if(B(data,at)==1 && BE32(data,at+1)==0) {
+      if(auto mesh=DecodeMesh(data,at)) {
+        at=mesh->source_vertices_offset+mesh->original_vertex_stream.size();
+        result.push_back(std::move(*mesh));
+        continue;
+      }
+    }
+    ++at;
+  }
+  return result;
+}
+} // namespace hulk::eor::model
