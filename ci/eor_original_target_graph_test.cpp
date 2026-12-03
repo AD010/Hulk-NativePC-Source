@@ -177,6 +177,21 @@ int main() {
       assert(graph.HasDepthResolve(16u) && graph.HasResolve(16u) &&
              graph.depth_resolves.at(16u)==8u && !graph.color_formats.contains(16u));
       assert(graph.extents.at(16u)==(OriginalSurfaceExtent{1024,1024}));
+      // #301 command 335: depth initialized, stencil not initialized.
+      // Only the depth plane is observable by the DepthRR11 snapshot.
+      auto depth_only=shadow;
+      depth_only.commands[2].gpr[1]=0x10u;
+      depth_only.commands[2].captured_clear->flags=0x10u;
+      assert(gpu::PlanOriginalNativeTargets(depth_only,1280,720));
+      auto stencil_only=shadow;
+      stencil_only.commands[2].gpr[1]=0x20u;
+      stencil_only.commands[2].captured_clear->flags=0x20u;
+      assert(!gpu::PlanOriginalNativeTargets(stencil_only,1280,720));
+      auto incomplete_depth=depth_only;
+      incomplete_depth.commands[2].gpr[2]=0x1000u;
+      incomplete_depth.commands[2].captured_clear->has_rect=true;
+      incomplete_depth.commands[2].captured_clear->rect={0,0,512,1024};
+      assert(!gpu::PlanOriginalNativeTargets(incomplete_depth,1280,720));
       auto missing=shadow;
       missing.commands.erase(missing.commands.begin()+2);
       assert(!gpu::PlanOriginalNativeTargets(missing,1280,720));
