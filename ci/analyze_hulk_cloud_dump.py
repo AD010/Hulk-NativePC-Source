@@ -185,6 +185,20 @@ def compact(report):
         # Preserve the failed command with metadata, plus a small original
         # draw sample even when failure happened in material preparation.
         record['focus'] = focus[:2] or candidates[:1]
+        # Preserve producer identity and exact copy rectangles even when
+        # the failed Draw is far from the original shadow pass. Keep the
+        # full fixed-state snapshots in the private ZIP, not this index.
+        record['resolve_dependencies'] = [
+            {k: c[k] for k in ('index', 'kind', 'gpr', 'source_rect',
+                               'destination_point', 'resolve_owner', 'clear')
+             if k in c} | {
+                'targets': {k: targets[k] for k in
+                            ('rt0', 'depth', 'color_extent', 'depth_extent')
+                            if k in targets}
+             }
+            for c in commands if c.get('kind') in (5, 6)
+            for targets in [c.get('resolve_targets') or c.get('targets') or {}]
+        ]
         record['total_sampled_commands'] = len(commands)
         result['rejected_frames'][name] = record
     return result
