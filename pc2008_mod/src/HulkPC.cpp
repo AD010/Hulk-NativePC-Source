@@ -101,6 +101,7 @@ struct ShaderInfo {
   WORD matrixClass = 0;
   bool hasView = false, hasWorld = false;
   bool originalFont = false;
+  bool originalProjection = false;
 };
 std::mutex shaderMutex, logMutex;
 std::unordered_map<void*,ShaderInfo> shaderMap;
@@ -494,6 +495,15 @@ ShaderInfo ReadCtab(IDirect3DVertexShader9* shader) {
     if(candidate.hasView && candidate.hasWorld &&
        candidate.view<candidate.world+4 && candidate.world<candidate.view+4)
       return {};
+    // CTAB alone cannot establish a clip-space multiplication convention.
+    // Bind the correction to the seven original PC programs independently
+    // audited against the pinned ShaderEffects archive.
+    if(fixAspect && candidate.hasView && candidate.hasWorld &&
+       candidate.view==11 && candidate.world==7 && candidate.matrixClass==3) {
+      wchar_t hex[65]{};
+      candidate.originalProjection=hulkpc::texturecache::Digest(code.data(),bytes,hex) &&
+                                   hulkpc::IsOriginalSceneProjectionShader(hex);
+    }
     return candidate;
   }
   return info;
@@ -1281,21 +1291,24 @@ struct ScopedSceneProjection {
       if(it!=shaderMap.end())reflected=it->second;
     }
     if(shader)shader->Release();
-    if(!hulkpc::HasSceneProjectionBinding(reflected.hasView,reflected.hasWorld,
-        reflected.matrixClass,reflected.originalFont,reflected.view))return;
+    if(!hulkpc::HasVerifiedSceneProjection(
+        hulkpc::HasSceneProjectionBinding(reflected.hasView,reflected.hasWorld,
+          reflected.matrixClass,reflected.originalFont,reflected.view),
+        reflected.view,reflected.world,reflected.originalProjection))return;
     double scale=1.0;
     if(!SceneProjectionScale(device,scale))return;
     reg=reflected.view;
     if(FAILED(device->GetVertexShaderConstantF(reg,original,4)))return;
     float changed[16]{};
     if(!hulkpc::MakeHorPlusProjection(original,scale,changed))return;
-    if(FAILED(device->SetVertexShaderConstantF(reg,changed,4)))return;
+    // Only the c11 DP4 X register is modified. Leave Y/Z/W writes to the engine.
+    if(FAILED(device->SetVertexShaderConstantF(reg,changed,1)))return;
     dev=device;
   }
   ScopedSceneProjection(const ScopedSceneProjection&)=delete;
   ScopedSceneProjection& operator=(const ScopedSceneProjection&)=delete;
   ~ScopedSceneProjection() noexcept {
-    if(dev && FAILED(dev->SetVertexShaderConstantF(reg,original,4))) {
+    if(dev && FAILED(dev->SetVertexShaderConstantF(reg,original,1))) {
       std::lock_guard lock(mipMutex);
       const auto it=samplerStates.find(dev);
       if(it!=samplerStates.end())it->second.sceneHooksReady=false;
