@@ -168,7 +168,7 @@ int main() {
       "Exact end-of-archive read rejected");
   // A non-ASCII path must reach CreateFileW unchanged. Cross the native
   // chunk boundary and verify an unaligned record byte-for-byte.
-  const auto chunk_path=temp.parent_path()/std::filesystem::path(u8"hulk-ресурсы-io.arc");
+  const auto chunk_path=temp.parent_path()/std::filesystem::path(u8"hulk-\u0440\u0435\u0441\u0443\u0440\u0441\u044b-io.arc");
   {
     std::ofstream out(chunk_path,std::ios::binary|std::ios::trunc);
     std::vector<char> bytes((8u<<20)+19);
