@@ -202,6 +202,24 @@ AUDIO_SCUTTLE_SHA = {
     'SOUNDS.ARC':'2f0938e098c05b3ebce2b91b25b77313e422b85de9bffb3e9b17e7a19302d921',
 }
 AUDIO_SCUTTLE_REDIRECTS = {'WaveBanks':{0xd03e19cb}, 'FmodProjects':{0x775fb2c0}}
+AUDIO_PLAYER_SHA = {
+    'index.ind':'58206ee06df2c186fe8baf547e882244ec4bd9b2e0f9b4bfa1a782baa9c42922',
+    'WAVEBANK.ARC':'5de36f3ea7bf639b0e2334e9ac94542a1910c210f57c556577e08b4286248beb',
+    'FMODPROJ.ARC':AUDIO_SCUTTLE_SHA['FMODPROJ.ARC'],
+    'SOUNDS.ARC':AUDIO_SCUTTLE_SHA['SOUNDS.ARC'],
+}
+AUDIO_PLAYER_REDIRECTS = {
+    'WaveBanks':{0xd03e19cb,0x3131f624,0x4636c6b2,0xa8706134,0x1734151a,0xa4a038d9,0x79b80e5b},
+    'FmodProjects':{0x775fb2c0},
+}
+
+
+def audio_redirects(pins):
+    if pins==AUDIO_PLAYER_SHA:return AUDIO_PLAYER_REDIRECTS
+    if pins==AUDIO_SCUTTLE_SHA:return AUDIO_SCUTTLE_REDIRECTS
+    return {}
+
+
 AUDIO_ORIGINAL = {
     'WAVEBANK.ARC':'11ab3f9598fbba98f5bc5bb97ccfef7f4d5140ea4d4e2768f4aa928970a019d8',
     'FMODPROJ.ARC':'808024cd0a6953dae8f9ec797a3cd18d7f13b570cef0dc2b9d16a8ceecbb0901',
@@ -214,9 +232,10 @@ def audio_generation(candidate, pc_data, base):
     installer.plain(data/'index.ind')
     raw=(data/'index.ind').read_bytes()
     digest=world.hash256(raw)
-    scuttle=digest==AUDIO_SCUTTLE_SHA['index.ind']
+    player=digest==AUDIO_PLAYER_SHA['index.ind']
+    scuttle=player or digest==AUDIO_SCUTTLE_SHA['index.ind']
     complete=scuttle or digest==AUDIO_COMPLETE_SHA['index.ind']
-    pins=AUDIO_SCUTTLE_SHA if scuttle else AUDIO_COMPLETE_SHA if complete else AUDIO_SHA
+    pins=AUDIO_PLAYER_SHA if player else AUDIO_SCUTTLE_SHA if scuttle else AUDIO_COMPLETE_SHA if complete else AUDIO_SHA
     selected=dict(AUDIO)
     if complete:selected['Sounds']='SOUNDS.ARC'
     require(digest==pins['index.ind'],'unknown audio generation')
@@ -235,7 +254,7 @@ def audio_generation(candidate, pc_data, base):
                     world.hash256(dst)==pins[name],'audio archive identity: '+name)
             end,_=world.parse_arc_footer(src,old_rows[group])
             new_end,_=world.parse_arc_footer(dst,new_rows[group])
-            redirects=AUDIO_SCUTTLE_REDIRECTS.get(group,set()) if scuttle else set()
+            redirects=audio_redirects(pins).get(group,set())
             require({k for k,v in old_rows[group].items() if new_rows[group][k]!=v}==redirects
                     and new_end>end and all(v[0]>=end for k,v in new_rows[group].items()
                                            if k not in old_rows[group] or k in redirects),
@@ -310,9 +329,9 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
     audio_selected={};audio_pins={}
     if audio_candidate is not None:
         audio_groups,audio_selected,audio_pins=audio_generation(audio_candidate,pc_data,base)
-        if audio_pins==AUDIO_SCUTTLE_SHA:
+        if audio_redirects(audio_pins):
             require(world_variant=='seven-special-textures',
-                    'Scuttle audio redirects require synchronized world DATASETS')
+                    'audio redirects require synchronized world DATASETS')
         generations.append((audio_groups,set(audio_selected)))
     final = merge_indexes(base, generations)
     packed = world.pack_index(final)
@@ -369,10 +388,10 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
             source_pins={r['path']:r['sha256'] for r in report['source_files']}
             final_pins={r['path'].rsplit('/',1)[-1]:r['sha256'] for r in inventory}
             refresh_selected=dict(selected)
-            if audio_pins==AUDIO_SCUTTLE_SHA:
-                refresh_selected.update({g:audio_selected[g] for g in AUDIO_SCUTTLE_REDIRECTS})
+            if audio_redirects(audio_pins):
+                refresh_selected.update({g:audio_selected[g] for g in audio_redirects(audio_pins)})
                 source_pins.update({audio_selected[g]:AUDIO_ORIGINAL[audio_selected[g]]
-                                    for g in AUDIO_SCUTTLE_REDIRECTS})
+                                    for g in audio_redirects(audio_pins)})
             final,dataset_refresh=synchronize(data,pc_data,groups,final,refresh_selected,
                                               source_pins,final_pins)
             packed=world.pack_index(final)
