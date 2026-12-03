@@ -113,8 +113,15 @@ def latest_world_generation(data, pc_data, base, groups):
             end, _ = archive_footer(group, src, originals[group])
             archive_footer(group, dst, rows[group], True)
             if group != 'Datasets':
-                require(all(rows[group].get(k) == v for k, v in originals[group].items()),
-                        'original world offsets changed: '+name)
+                # The pinned sky conversion appends the new track and redirects
+                # this one original animation ID; old bytes remain intact.
+                redirected = {0x7e17163e} if group == 'Animations' else set()
+                require(all(rows[group].get(k) == v for k, v in originals[group].items()
+                            if k not in redirected), 'original world offsets changed: '+name)
+                for key in redirected:
+                    require(key in originals[group] and key in rows[group] and
+                            rows[group][key] != originals[group][key] and
+                            rows[group][key][0] >= end, 'sky redirect extent')
                 require(end == 4 or equal_extent(src, 4, dst, 4, end-4),
                         'original world payload changed: '+name)
             # DATASETS is a separately pinned generation with intentional
