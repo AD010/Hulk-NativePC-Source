@@ -45,6 +45,7 @@
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
 #include "eor_qa_rejected_frame.h"
+#include "eor_original_surface_epochs.h"
 #include "Buffer.h"
 #include "RenderDevice.h"
 #include "DeviceContext.h"
@@ -5310,6 +5311,15 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // A rejected new frame must not retire an otherwise usable owner.
       const char* target_rejection=nullptr;
       gpu::OriginalTargetFailureWitness target_witness;
+      // Normalize only the native replay copy, after original Draw
+      // identity validation and before ALL graph/material/PSO consumers.
+      // Keep the original capture intact for the source shader census.
+      const auto replay_frame=NormalizeOriginalSurfaceEpochs(frame);
+      if(!replay_frame) {
+        ReportRejected(frame->sequence,"original surface epoch rebind not proven",frame.get());
+        return;
+      }
+      frame=replay_frame;
       const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection,&target_witness);
       if(!contract) {
         const auto detail=std::string("original target contract incomplete: ")+
