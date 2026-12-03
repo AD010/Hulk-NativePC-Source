@@ -16,27 +16,32 @@ truncated 32-byte QuickData header name.
 
 The original record header is 72 bytes. Class fixups are pairs of u32
 offsets after the typed data region. The class string table is not swapped.
-The final u32 footer begins with fixup byte count + 1 and the typed data
-length. Subsequent tokens mostly identify array fields with low bits
-retained. Their full runtime meaning is not established. Four Xbox
-records use an additional token 17 (10345d43, 1f144532, 216cb1ad,
-960fb8e6) and are deliberately excluded from candidates.
+The final u32 footer is a native relocation instruction stream. The
+original PC function 0x580c34 dispatches on low bits: 0 adds the base to
+one lane, 2 to two adjacent lanes (0x580cc2), 3 to three (0x580c9e).
+Opcode 1 reads count=token>>2 and a separate aligned offset via 0x580bd5;
+0x580cd8 applies the base to the run. The first two words encode a run
+covering every u32 in the class fixup table. Token 17 means four lanes,
+not an offset of 16. The four formerly excluded records (10345d43,
+1f144532, 216cb1ad, 960fb8e6) use (17,232) for the four adjacent array
+pointers at offsets 232,236,240,244. Require exact set equality between
+expanded relocations and independently typed array-pointer/class-fixup
+lanes, with no duplicates. All four opcodes occur in the original corpus.
 
 Real original corpus checks:
-246/246 PC and 814/818 Xbox root records roundtrip exactly;
-814 private candidate files total 501560 bytes.
-Candidate Xbox graph counts: 1701 stages, 793 aligned particles,
-164 particles, 1219 pickups, 157 extra break forces.
-Eight local unittest checks passed: exact roundtrip, wrong index
-generation, truncated data, invalid array target, absent model ID,
-invalid class fixup, unsupported footer, corrupted footer prefix.
+246/246 PC and 818/818 Xbox root records roundtrip exactly;
+818 private candidate files total 505220 bytes.
+Candidate Xbox graph counts: 1709 stages, 798 aligned particles,
+169 particles, 1228 pickups, 174 extra break forces.
+Ten local unittest checks passed, including the formerly rejected record,
+all four footer opcodes, and seven malformed relocation streams.
 
 Each accepted record's declared typed references to Models, Havoks,
 HavokMopps, Animations, Skeletons, Sounds and PclEffects resolve in
 its source index. Dependencies.json reports them by category, ID and
 presence in PC index. Across candidate records the missing unique
-IDs are 1264 models, 1244 Havoks, 7 animations, 7 skeletons, 50 sounds,
-50 particle effects and one MOPP. Only 100 candidates have all of
+IDs are 1270 models, 1249 Havoks, 7 animations, 7 skeletons, 50 sounds,
+51 particle effects and one MOPP. Only 100 candidates have all of
 these direct IDs present in the PC index, which is not binary
 compatibility or transitive dependency closure. Submodel IDs and
 instance IDs are not asserted to be global resource IDs.
@@ -47,5 +52,5 @@ ad224... USA. Same-ID physics assets in a different generation are
 not automatically certified compatible. No converted game payload
 or private binary committed. The converter does not install a world
 sidecar, add an ASI hook or claim gameplay equivalence. Full native
-loader and footer decoding, transitive resource migration, destruction
+loader acceptance, transitive resource migration, destruction
 logic and visual acceptance still required.

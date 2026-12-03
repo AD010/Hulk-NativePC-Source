@@ -68,7 +68,34 @@ def schema(raw, order, cl):
     return tuple(fields)
 
 
-class UnsupportedFooter(ValueError): pass
+def footer_relocations(words, expected):
+    """Expand the native 0x580c34 relocation stream, without applying pointers.
+
+    Low bits 0/2/3 encode one/two/three adjacent u32 lanes. Low bits 1
+    encode a count in the upper bits followed by an aligned byte offset.
+    The native loader adds the allocation base to each indicated lane.
+    Require an exact, nonoverlapping match to the independently typed graph.
+    """
+    seen = set()
+    i = 0
+    while i < len(words):
+        token = words[i]
+        i += 1
+        kind = token & 3
+        if kind == 1:
+            count = token >> 2
+            need(i < len(words), 'truncated footer run')
+            offset = words[i]
+            i += 1
+        else:
+            count = kind or 1
+            offset = token & ~3
+        need(offset % 4 == 0 and 0 < count <= len(expected), 'invalid footer run')
+        for lane in range(offset, offset + 4 * count, 4):
+            need(lane in expected and lane not in seen, 'unexpected or repeated footer lane')
+            seen.add(lane)
+    need(seen == expected, 'missing footer relocation')
+    return seen
 
 
 def convert(raw, order, target, groups, schemas):
@@ -107,7 +134,7 @@ def convert(raw, order, target, groups, schemas):
     covered=set(i for x,y in ranges for i in range(x,y))
     need(all(d[i]==0 for i in range(a) if i not in covered),'nonzero unowned bytes')
     footer=struct.unpack_from(order+str(h[4]//4)+'I',raw,h[3]);need(len(footer)>=3 and footer[:2]==(n+1,a),'footer prefix')
-    if not all((v&~3) in pointers for v in footer[2:]):raise UnsupportedFooter('unmapped footer token')
+    footer_relocations(footer, set(range(a,a+n,4)) | set(pointers))
     out=bytearray(raw)
     for begin,end in ((0,40),(72,72+a+n),(h[3],len(raw))):
         for i in range(begin,end,4):struct.pack_into(target+'I',out,i,struct.unpack_from(order+'I',raw,i)[0])
@@ -129,24 +156,22 @@ def main():
     pc,pr,ps=load(a.pc_index,a.pc_quickdatas,a.pc_metadata,'<');xb,xr,xs=load(a.xbox_index,a.xbox_quickdatas,a.xbox_metadata,'>')
     need(ps==xs,'native metadata mismatch');report={}; candidates={};dependencies={}
     for label,g,raw,order,target in (('pc',pc,pr,'<','>'),('xbox',xb,xr,'>','<')):
-        counts=collections.Counter();missing=collections.Counter(); rejected=[];accepted=0
+        counts=collections.Counter();missing=collections.Counter();accepted=0
         for key in g['QuickDatas']:
             r=e.record(raw,g['QuickDatas'],key)
             # Select by bounded exact root-type fixup, not name substring.
             try:h,d,fix,string=envelope(r,order)
             except ValueError:continue
             if 0 not in fix or string(fix[0])!=PREFIX+b'Data':continue
-            try:
-                converted,refs,c=convert(r,order,target,g,ps)
-            except UnsupportedFooter:
-                rejected.append(f'{key:08x}');continue
+            converted,refs,c=convert(r,order,target,g,ps)
             back,rr,cc=convert(converted,target,order,g,ps)
             need(back==r and rr==refs and cc==c,'roundtrip')
             accepted+=1;counts.update(c)
             if label=='xbox':
                 missing.update(gr for gr,k in refs if k not in pc[gr]);candidates[key]=converted
                 dependencies[f'{key:08x}']=[{'group':gr,'resource_hash':f'{k:08x}','original_pc_id_exists':k in pc[gr]} for gr,k in sorted(refs)]
-        report[label]={'converted':accepted,'unsupported_footer':rejected,'classes':dict(counts),'dependencies_missing_from_pc':dict(missing)}
+        report[label]={'converted':accepted,'unsupported_footer':[],'classes':dict(counts),'dependencies_missing_from_pc':dict(missing)}
+    need(report['pc']['converted']==246 and report['xbox']['converted']==818, 'original BreakableData corpus count drift')
     report.update(live_game_verified=False,installation_approved=False)
     if a.out:
         dest=a.out.resolve();repo=Path(__file__).resolve().parents[2]
