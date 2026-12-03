@@ -29,7 +29,7 @@ def recover(tail,ordinal,stage,bindings,platform):
     for group,(start,gid,nf,ns,nb,reserved) in enumerate(rows[ordinal*3:ordinal*3+3]):
         need(gid==group and not reserved and start+nf+ns+nb<=len(runs),'binding run extent')
         desc,hashes,values=groups[group]
-        need(desc[2]%16==0 and desc[2]//16==desc[-1],'parameter block slot extent')
+        need(desc[2]%16==0 and desc[-1]<=desc[2]//16,'parameter block slot extent')
         names={h[0]:v[0] for h,v in zip(hashes,values)}
         need(len(names)==len(hashes)==len(values)==desc[1],'parameter hash collision')
         for rs,first,count in ((2,start,nf),(3,start+nf,ns),(0,start+nf+ns,nb)):
