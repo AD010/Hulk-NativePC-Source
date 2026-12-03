@@ -89,6 +89,28 @@ int main(int argc,char** argv) {
           ++checks;
         }
       }
+      // A second reflected name pointing at genuinely read c7..c10
+      // can look like a perspective matrix without controlling Position.
+      // The exact fingerprinted c11..c14 output must win, and a missing
+      // c11..c14 must not be rescued by that other matrix.
+      auto competing=*reflected;
+      competing.sky_view_projection=reflected->world;
+      const std::array<float,16> plausible_other{1,0,0,0, 0,16.f/9.f,0,0,
+          0,0,1.1f,-.1f, 0,0,1,0};
+      std::copy(plausible_other.begin(),plausible_other.end(),captured.vertex.begin()+28);
+      std::copy(identity.begin(),identity.end(),captured.vertex.begin()+44);
+      const auto competing_proof=aot::IdentifyLiveScalarProjection(*vertex,competing,captured,16./9.);
+      Require(competing_proof && competing_proof->registers.index==11u &&
+          competing_proof->proof.original_clip_output_matrix_verified,
+          "Audited Position rejected because another matrix looked like a camera");
+      std::fill_n(captured.vertex.begin()+56,4,0.f);
+      Require(!aot::IdentifyLiveScalarProjection(*vertex,competing,captured,16./9.),
+          "Unrelated reflected matrix rescued invalid audited Position");
+      std::copy(identity.begin(),identity.end(),captured.vertex.begin()+44);
+      auto mismatched=*reflected;
+      mismatched.view_projection=reflected->world;
+      Require(!aot::IdentifyLiveScalarProjection(*vertex,mismatched,captured,16./9.),
+          "Audited Position accepted mismatched reflection ABI");
       for(uint32_t i=11u;i<15u;++i) {
         captured.finite_vertex[i/64u]&=~(uint64_t{1}<<(i%64u));
         Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
