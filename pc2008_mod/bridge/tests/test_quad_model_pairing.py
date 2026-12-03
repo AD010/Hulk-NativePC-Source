@@ -22,7 +22,7 @@ class QuadPairing(unittest.TestCase):
             {'resource_hash': '00000014', 'resident_changed':True}]}}
         self.report = {'replacements': [
             {'resource_hash': '0000000a', 'source_mips': 'stream_and_resident', 'xbox_dds_sha256': 'a'*64},
-            {'resource_hash': '00000014', 'source_mips': 'resident_only', 'xbox_dds_sha256': 'b'*64'}]}
+            {'resource_hash': '00000014', 'source_mips': 'resident_only', 'xbox_dds_sha256': 'b'*64}]}
 
     def test_exact_texture_whitelist_and_pairing(self):
         self.assertEqual(q.texture_keys(self.rows), {10,20})
