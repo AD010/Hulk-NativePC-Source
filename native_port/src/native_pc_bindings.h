@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cctype>
+#include <string>
 #include <string_view>
 
 namespace hulk::options {
@@ -67,5 +68,46 @@ inline bool IsBindingToken(std::string_view key) noexcept {
   for (auto candidate : kBindingTokens)
     if (candidate == key) return true;
   return false;
+}
+// Use the same spellings as the physical Windows input reader. Return a
+// canonical token so legacy INI aliases also have a position in the menu.
+inline std::string_view CanonicalBindingKey(std::string_view token) noexcept {
+  constexpr std::string_view space=" \t\r\n\v\f";
+  const auto first=token.find_first_not_of(space);
+  if(first==token.npos)return {};
+  token=token.substr(first,token.find_last_not_of(space)-first+1);
+  if(IsEscapeKey(token))return "Esc";
+  if(KeyNameEquals(token,"Return"))return "Enter";
+  if(KeyNameEquals(token,"Control"))return "Ctrl";
+  for(const auto name:kBindingTokens)if(KeyNameEquals(name,token))return name;
+  return {};
+}
+inline bool IsBindingList(std::string_view names) noexcept {
+  // The store writes a single quoted TOML value. Only plain spaces may
+  // surround keys in a persisted list; never copy line breaks into it.
+  if(names.find_first_of("\t\r\n\v\f")!=names.npos)return false;
+  for(;;) {
+    const auto comma=names.find(',');
+    if(CanonicalBindingKey(names.substr(0,comma)).empty())return false;
+    if(comma==names.npos)return true;
+    names.remove_prefix(comma+1);
+  }
+}
+// Changing the primary key keeps the alternate keys usable. Selecting an
+// existing alternate swaps it with the primary, so neither action is lost.
+inline std::string ReplacePrimaryBinding(std::string_view names,std::string_view next) {
+  if(!IsBindingToken(next))return {};
+  const auto split=names.find(',');
+  if(split==names.npos)return std::string(next);
+  if(!IsBindingList(names))return {};
+  const auto primary=CanonicalBindingKey(names.substr(0,split));
+  std::string result(next);
+  for(auto rest=names.substr(split+1);;) {
+    const auto comma=rest.find(',');
+    auto key=CanonicalBindingKey(rest.substr(0,comma));
+    result+=',';result+=key==next?primary:key;
+    if(comma==rest.npos)return result;
+    rest.remove_prefix(comma+1);
+  }
 }
 }  // namespace hulk::options

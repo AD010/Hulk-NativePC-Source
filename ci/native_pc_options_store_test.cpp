@@ -409,6 +409,12 @@ int main() try {
   const auto deferred_binding=hulk::options::CommitOriginalPcMenuValue("hulk_bind_confirm","Space",apply);
   Expect(deferred_binding.RestartRequired() && live_calls==1,
          "Original menu confirmation key must not change during navigation");
+  const auto aliases=hulk::options::CommitOriginalPcMenuValue("hulk_bind_confirm","Space,Enter",apply);
+  Expect(aliases.persisted && aliases.RestartRequired() && live_calls==1,
+         "Menu navigation must persist both keys without changing a held binding");
+  for(const char* bad:{"Space,",",Esc","W,,Enter","MouseLeft,Unknown","Enter,\nSpace","F,\""})
+    Expect(!hulk::options::CommitOriginalPcMenuValue("hulk_bind_confirm",bad,apply).persisted,
+           "Invalid keyboard list reached settings storage");
   const auto invalid_binding=hulk::options::CommitOriginalPcMenuValue("hulk_bind_confirm","InvalidKey",apply);
   Expect(!invalid_binding.persisted && live_calls==1,"Invalid deferred binding reached live engine");
   const auto rejected=hulk::options::CommitLivePcMenuValue("vsync","invalid",apply);

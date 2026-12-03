@@ -167,7 +167,7 @@ inline std::string_view PcStorageNextValue(const options::PcMenuRow& row,
   auto values=PcStorageChoices(row);
   if(values.empty())return {};
   if(row.kind==options::PcMenuRowKind::Binding) {
-    options::AnyBindingKey(current,[&](std::string_view token){current=token;return true;});
+    current=options::CanonicalBindingKey(current.substr(0,current.find(',')));
   }
   for(size_t i=0;i<values.size();++i)if(PcStorageSameValue(current,values[i]))
     return values[(i+(forward?1u:values.size()-1u))%values.size()];
@@ -420,7 +420,11 @@ class OriginalPcStorageMenu {
       // must not silently switch to a guessed fixed console/preset mode.
       if(selected.kind==options::PcMenuRowKind::WindowSize && next_resolution)
         next=next_resolution(value,forward);
-      else next=PcStorageNextValue(selected,value,forward);
+      else {
+        const auto choice=PcStorageNextValue(selected,value,forward);
+        next=selected.kind==options::PcMenuRowKind::Binding ?
+            options::ReplacePrimaryBinding(value,choice) : std::string(choice);
+      }
       if(!next.empty() && options::IsPcMenuChoice(selected,next) &&
          !PcStorageSameValue(value,next)) {
         const auto result=commit(selected.key,next);

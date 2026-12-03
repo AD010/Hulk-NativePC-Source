@@ -206,6 +206,30 @@ int main(){
   Check(event(PcEvent::Down)&&event(PcEvent::Select)&&exits==1);
   Check(!menu.Owns(owner,row));
 
+  // Edit a mixed mouse/keyboard action through the original Controls
+  // page. Both alternates must survive forward/backward navigation.
+  Check(menu.Enter(owner,row,capture));
+  std::string attack="MouseLeft, F, Return";
+  unsigned binding_writes=0;
+  auto edit=[&](PcEvent e) {
+    return menu.Handle(owner,row,e,true,capture,[&](std::string_view key) {
+      return key=="hulk_bind_primary"?attack:std::string{};
+    },[&](std::string_view key,std::string_view value) {
+      Check(key=="hulk_bind_primary");
+      ++binding_writes;attack=value;
+      return hulk::options::PcMenuCommitResult{true,true};
+    });
+  };
+  Check(edit(PcEvent::Select)&&edit(PcEvent::Down)&&edit(PcEvent::Down)&&edit(PcEvent::Select));
+  for(const auto& option:hulk::options::kPcMenuRows) {
+    if(!PcStorageRowOption(option,PcSettingsSection::Controls))continue;
+    if(std::string_view(option.key)=="hulk_bind_primary")break;
+    Check(edit(PcEvent::Down));
+  }
+  Check(binding_writes==0 && edit(PcEvent::Increase) && attack=="MouseRight,F,Enter");
+  Check(edit(PcEvent::Decrease) && attack=="MouseLeft,F,Enter" && binding_writes==2);
+  Check(hulk::options::ReplacePrimaryBinding("MouseLeft,F","F")=="F,MouseLeft");
+  Check(hulk::options::ReplacePrimaryBinding("mouseleft,Unknown","MouseRight").empty());
   // The connected Windows display provider, including its failure, is
   // authoritative. Never fall back to guessed presets in that case.
   Check(menu.Enter(owner,row,capture));

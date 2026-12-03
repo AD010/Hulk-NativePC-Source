@@ -80,7 +80,7 @@ inline constexpr const PcMenuRow* FindPcMenuRow(std::string_view key) noexcept {
 inline bool IsPcMenuChoice(const PcMenuRow& row,std::string_view value) noexcept {
   if(row.kind==PcMenuRowKind::WindowSize)
     return display::ParseHostSize(value).has_value();
-  if(row.kind==PcMenuRowKind::Binding)return IsBindingToken(value);
+  if(row.kind==PcMenuRowKind::Binding)return IsBindingList(value);
   if(row.kind==PcMenuRowKind::Number)return !value.empty(); // store verifies finite bounds
   if(row.kind!=PcMenuRowKind::Choice || value.empty())return false;
   auto rest=row.choices;

@@ -57,7 +57,7 @@ bool ValidDecimal(std::string_view value,double minimum,double maximum) {
 bool Allowed(std::string_view key, std::string_view value) {
   // Exact source-supported native mouse/keyboard bindings, not arbitrary
   // guest flags. All token values are single, known BindTokenDown names.
-  if (IsBindingOption(key)) return IsBindingToken(value);
+  if (IsBindingOption(key)) return IsBindingList(value);
   if (IsHostAudioOption(key)) return IsHostAudioValue(key,value);
   if (key == "vsync" || key == "fullscreen" || key == "fullscreen_exclusive" ||
       key == "hulk_original_havok_catchup" ||

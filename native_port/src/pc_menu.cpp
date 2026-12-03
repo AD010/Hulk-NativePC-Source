@@ -570,12 +570,14 @@ class PcMenu final : public rex::ui::ImGuiDialog {
             const auto* key=row.key;
             ImGui::PushID(key);
             const std::string current = Bind(key);
+            const auto primary=options::CanonicalBindingKey(std::string_view(current).substr(0,current.find(',')));
             if (ImGui::BeginCombo(label, current.c_str())) {
               for (auto token : options::kBindingTokens) {
-                const bool chosen = token == current;
+                const bool chosen = token == primary;
                 const std::string supported(token);
                 if (ImGui::Selectable(supported.c_str(), chosen)) {
-                  Change(key, supported);
+                  const auto updated=options::ReplacePrimaryBinding(current,token);
+                  if(!updated.empty())Change(key,updated);
                 }
                 if (chosen) ImGui::SetItemDefaultFocus();
               }

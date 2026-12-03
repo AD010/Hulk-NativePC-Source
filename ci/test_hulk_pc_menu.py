@@ -65,7 +65,8 @@ class TestHulkPcMenu(unittest.TestCase):
         store = (ROOT/"native_port/src/native_pc_options_store.cpp").read_text()
         self.assertIn("HULK/NATIVE-REMAP", menu)
         self.assertIn("ImGui::BeginCombo(label, current.c_str())", menu)
-        self.assertIn("Change(key, supported)", menu)
+        self.assertIn("ReplacePrimaryBinding(current,token)", menu)
+        self.assertIn("Change(key,updated)", menu)
         self.assertIn("options::kBindingTokens", menu)
         # Dragging the startup-only sharpen knob may not rewrite the
         # same TOML dozens of times per second (I/O-driven microstutter).
@@ -86,7 +87,7 @@ class TestHulkPcMenu(unittest.TestCase):
         self.assertIn("for(const auto& row:options::kPcMenuRows)", menu)
         self.assertIn("if(row.kind!=options::PcMenuRowKind::Binding)continue;", menu)
         self.assertIn("IsBindingOption(key)", store)
-        self.assertIn("IsBindingToken(value)", store)
+        self.assertIn("IsBindingList(value)", store)
         self.assertIn(
             'key == "native_x_renderer_scaling" || '
             'key == "native_x_renderer_antialiasing" || IsBindingOption(key)',
