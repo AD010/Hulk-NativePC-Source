@@ -149,8 +149,6 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
         continue;
       // Preserve the actual packed Xbox bytes. Decoded float3 geometry is
       // NOT a valid substitute for the XDK SetStreamSource input.
-      const auto vb_matcher=std::boyer_moore_horspool_searcher(
-          source.begin(),source.end());
       auto vb_from=vb.bytes.begin();
       auto vb_end=vb.bytes.end();
       if(plain || indexed_vertex_interval) {
@@ -170,8 +168,23 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
         vb_from+=static_cast<std::ptrdiff_t>(first);
         vb_end=vb.bytes.begin()+static_cast<std::ptrdiff_t>(last+source.size());
       }
+      // A full Draw often bounds the complete source mesh to exactly
+      // one possible origin. Avoid constructing a search table for that
+      // case (or for a candidate rejected by the bounds above). Keep the
+      // byte-exact multi-origin search and ambiguity checks unchanged.
+      using VbMatcher=decltype(std::boyer_moore_horspool_searcher(
+          source.begin(),source.end()));
+      std::optional<VbMatcher> vb_matcher;
       while(vb_from!=vb_end) {
-        const auto v=std::search(vb_from,vb_end,vb_matcher);
+        const auto available=static_cast<size_t>(vb_end-vb_from);
+        if(available<source.size())break;
+        auto v=vb_end;
+        if(available==source.size()) {
+          if(std::equal(source.begin(),source.end(),vb_from))v=vb_from;
+        } else {
+          if(!vb_matcher)vb_matcher.emplace(source.begin(),source.end());
+          v=std::search(vb_from,vb_end,*vb_matcher);
+        }
         if(v==vb_end)break;
         vb_from=v+1;
         const int64_t delta=(v-vb.bytes.begin())-int64_t(stream_offset);
@@ -236,11 +249,20 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
             }
             if(!valid || encoded.empty() || encoded.size()>index_data.size())
               continue;
-            const auto index_matcher=std::boyer_moore_horspool_searcher(
-                encoded.begin(),encoded.end());
+            using IbMatcher=decltype(std::boyer_moore_horspool_searcher(
+                encoded.begin(),encoded.end()));
+            std::optional<IbMatcher> index_matcher;
             auto ib_from=search_begin;
             while(ib_from!=search_end) {
-              const auto found=std::search(ib_from,search_end,index_matcher);
+              const auto available=static_cast<size_t>(search_end-ib_from);
+              if(available<encoded.size())break;
+              auto found=search_end;
+              if(available==encoded.size()) {
+                if(std::equal(encoded.begin(),encoded.end(),ib_from))found=ib_from;
+              } else {
+                if(!index_matcher)index_matcher.emplace(encoded.begin(),encoded.end());
+                found=std::search(ib_from,search_end,*index_matcher);
+              }
               if(found==search_end)break;
               ib_from=found+1;
               const uint64_t byte_index=uint64_t(found-index_data.begin());
