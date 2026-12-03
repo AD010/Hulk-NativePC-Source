@@ -41,16 +41,17 @@ function Assert-X86Dll([string]$Path) {
     } finally { $stream.Dispose() }
 }
 $build = Join-Path ([IO.Path]::GetTempPath()) ('HulkPC-ASI-' + [guid]::NewGuid().ToString('N'))
-$sourceFiles = @('CMakeLists.txt','HulkPC.ini','Build-PC-ASI.ps1','Install-PC-ASI.ps1') + @(
-    foreach ($relative in @('src','smoke','tests','bridge/src','bridge/tests','bridge/tools','profiles','tools')) {
-        Get-ChildItem -LiteralPath (Join-Path $source $relative) -Recurse -File |
-            Where-Object { $_.Extension -in @('.h','.hpp','.c','.cpp','.def','.py','.ini','.ps1','.cmd') } |
-            ForEach-Object { $_.FullName.Substring($source.Length + 1).Replace('\','/') }
-    }
-)
-$sourceFiles = @($sourceFiles | Sort-Object -Unique)
 function Get-SourceHashes {
-    @($sourceFiles | ForEach-Object {
+    # Enumerate again for every snapshot; a newly added or removed source
+    # must invalidate the candidate just as a modified source does.
+    $sourceFiles = @('CMakeLists.txt','HulkPC.ini','Build-PC-ASI.ps1','Install-PC-ASI.ps1') + @(
+        foreach ($relative in @('src','smoke','tests','bridge/src','bridge/tests','bridge/tools','profiles','tools')) {
+            Get-ChildItem -LiteralPath (Join-Path $source $relative) -Recurse -File |
+                Where-Object { $_.Extension -in @('.h','.hpp','.c','.cpp','.def','.py','.ini','.ps1','.cmd') } |
+                ForEach-Object { $_.FullName.Substring($source.Length + 1).Replace('\','/') }
+        }
+    )
+    @($sourceFiles | Sort-Object -Unique | ForEach-Object {
         $f = Join-Path $source $_
         [ordered]@{ path = $_; sha256 = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() }
     })
@@ -63,22 +64,50 @@ Invoke-Checked $ctest @('--test-dir',$build,'-C','Release','--output-on-failure'
 $after = @(Get-SourceHashes)
 if (($before | ConvertTo-Json -Compress) -ne ($after | ConvertTo-Json -Compress)) { throw 'Source changed during build.' }
 $names = @('HulkPC.asi','dinput8.dll')
-foreach ($name in $names) { Assert-X86Dll (Join-Path (Join-Path $build 'Release') $name) }
-$destination = Join-Path $OutputRoot ('Candidate-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
-New-Item -ItemType Directory -Path $destination -ErrorAction Stop | Out-Null
-foreach ($name in $names) { Copy-Item -LiteralPath (Join-Path (Join-Path $build 'Release') $name) -Destination $destination }
-Copy-Item -LiteralPath (Join-Path $source 'HulkPC.ini') -Destination $destination
-$files = @(@($names + 'HulkPC.ini') | ForEach-Object {
-    [ordered]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $destination $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
-})
-[ordered]@{
-    kind = 'PC ASI test candidate; NOT a validated game release'
-    architecture = 'PE32/i386'
-    visual_game_acceptance = $false
-    build_tests = 'CTest succeeded in Release'
-    sources = $before
-    files = $files
-} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $destination 'manifest.json') -Encoding UTF8
+$release = Join-Path $build 'Release'
+foreach ($name in $names) { Assert-X86Dll (Join-Path $release $name) }
+$OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+$id = [guid]::NewGuid().ToString('N')
+$destination = Join-Path $OutputRoot ('Candidate-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $id.Substring(0,8))
+# Stage outside the candidate namespace. Publish only after the copied DLLs
+# pass architecture, hash and loader checks in a clean executable directory.
+$stage = Join-Path $OutputRoot ('.stage-' + $id)
+New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+try {
+    $files = @(foreach ($name in @($names + 'HulkPC.ini')) {
+        $origin = if ($name -eq 'HulkPC.ini') { Join-Path $source $name } else { Join-Path $release $name }
+        $target = Join-Path $stage $name
+        $expected = (Get-FileHash -LiteralPath $origin -Algorithm SHA256).Hash.ToLowerInvariant()
+        Copy-Item -LiteralPath $origin -Destination $target
+        $actual = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($expected -ne $actual) { throw "Candidate copy SHA256 mismatch: $name" }
+        if ($name -ne 'HulkPC.ini') { Assert-X86Dll $target }
+        [ordered]@{ path = $name; sha256 = $actual }
+    })
+    $loader = Join-Path $stage 'hulkpc_loader_test.exe'
+    Copy-Item -LiteralPath (Join-Path $release 'hulkpc_loader_test.exe') -Destination $loader
+    Invoke-Checked $loader @((Join-Path $stage 'HulkPC.asi'),(Join-Path $stage 'dinput8.dll'))
+    Remove-Item -LiteralPath $loader -Force
+    foreach ($file in $files) {
+        if ((Get-FileHash -LiteralPath (Join-Path $stage $file.path) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.sha256) {
+            throw "Candidate changed during staged loader test: $($file.path)"
+        }
+    }
+    $after = @(Get-SourceHashes)
+    if (($before | ConvertTo-Json -Compress) -ne ($after | ConvertTo-Json -Compress)) { throw 'Source changed during candidate staging.' }
+    [ordered]@{
+        kind = 'PC ASI test candidate; NOT a validated game release'
+        architecture = 'PE32/i386'
+        visual_game_acceptance = $false
+        build_tests = 'CTest succeeded in Release'
+        sources = $before
+        files = $files
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'manifest.json') -Encoding UTF8
+    [IO.Directory]::Move($stage,$destination)
+} finally {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+}
 Write-Host "Candidate files: $destination"
 Write-Host 'Original game, DXVK, saves and existing ASI files were not modified.'
 Write-Host 'Do not call this a final release until gameplay and HUD are verified.'
