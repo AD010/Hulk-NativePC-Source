@@ -541,10 +541,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn('find("TexStreams")', index)
         self.assertIn("size()!=5836u", index)
         self.assertIn("Index::LoadPinnedUsaGraphicsArchive(index)", texture)
-        self.assertIn("Index::LoadPinnedUsaGraphicsArchive(index)", worker)
+        source = (ROOT / "native_port/src/eor_native_archive_source.cpp").read_text()
+        self.assertIn("FindGraphicsArchivesWithIndex(root,Index::LoadPinnedUsaGraphicsArchive)", source)
+        self.assertEqual(worker.count("FindGraphicsArchives(root)"), 2)
+        self.assertNotIn("FindAutomaticArchives(", worker)
         layout = (ROOT / "native_port/src/eor_original_archive_layout.h").read_text()
-        self.assertIn('OriginalArchiveLocations(root)', worker)
-        self.assertIn('const auto& index=location.index;', worker)
+        self.assertIn('OriginalArchiveLocations(root)', layout)
+        self.assertIn('const auto& index=location.index;', layout)
         self.assertIn('"index(2).ind"', layout)
         self.assertIn('add(root/name,base)', layout)
         streams = layout.split("inline std::filesystem::path OriginalTextureStreamArchive(", 1)[1].split("inline std::filesystem::path OriginalWaveArchive(", 1)[0]
@@ -552,9 +555,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertIn('"' + name + '"', streams)
         self.assertIn("location.directory/name", streams)
         self.assertIn("IsArchiveFile(candidate)", streams)
-        find = worker.split("std::optional<AutomaticArchivePaths> FindAutomaticArchives(", 1)[1].split("struct AutomaticEorResources", 1)[0]
+        find = layout.split("std::optional<GraphicsArchivePaths> FindGraphicsArchivesWithIndex(", 1)[1].split("inline std::filesystem::path OriginalWaveArchive(", 1)[0]
         self.assertIn("OriginalTextureStreamArchive(location)", find)
-        self.assertLess(find.index("Index::LoadPinnedUsaGraphicsArchive(index)"),
+        self.assertIn("ArchiveCoversIndexedGroup", find)
+        self.assertLess(find.index("load_index(index)"),
                         find.index("if(!streams.empty())return candidate;"))
         self.assertLess(find.index("if(!streams.empty())return candidate;"),
                         find.index("return resident_only;"))
