@@ -42,6 +42,9 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   if(!valid(a) || !valid(b))return false;
   if(a.colors!=b.colors || a.depths!=b.depths || a.resolves!=b.resolves ||
      a.partial_msaa_sources!=b.partial_msaa_sources || a.depth_resolves!=b.depth_resolves ||
+     // A new atlas source needs the allocation path's physical-format
+     // compatibility validation before it is admitted to cached storage.
+     a.additional_depth_resolve_sources!=b.additional_depth_resolve_sources ||
      a.identical_color_backing!=b.identical_color_backing)return false;
   // Keep physical image ownership independent of which compatible image
   // the guest selects for final presentation (surface-store principle).
