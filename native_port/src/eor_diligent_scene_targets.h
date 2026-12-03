@@ -87,6 +87,9 @@ struct OriginalNativeTargetGraph {
   // Depth copies are independent single-sample snapshots, not color images.
   std::map<uint32_t,uint32_t> depth_resolves; // destination -> first verified source epoch
   std::set<std::pair<uint32_t,uint32_t>> additional_depth_resolve_sources;
+  // Defined native padding for the observed USA three-cascade atlas.
+  // Actual source rectangles overwrite their exact destination texels.
+  std::set<uint32_t> three_cascade_atlas_padding;
   bool HasDepthResolveSource(uint32_t dest,uint32_t src) const noexcept {
     const auto it=depth_resolves.find(dest);
     return it!=depth_resolves.end() && (it->second==src || additional_depth_resolve_sources.contains({dest,src}));
@@ -430,6 +433,9 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   for(const auto& [dest,src]:graph.additional_depth_resolve_sources)
     if(!graph.HasDepthResolve(dest) || !graph.HasDepthImage(src) ||
        graph.Samples(src,0)!=1u || !graph.extents.contains(src))return false;
+  for(auto id:graph.three_cascade_atlas_padding)
+    if(!graph.HasDepthResolve(id) || !graph.HasResolve(id) || !graph.extents.contains(id) ||
+       graph.extents.at(id)!=xdk::OriginalSurfaceExtent{2048u,2048u})return false;
   for(auto id:graph.resolves)if(!charge(id,graph.HasDepthResolve(id),true))return false;
   for(auto id:graph.partial_msaa_sources)
     if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
@@ -1253,6 +1259,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   };
   std::set<uint32_t> declared_resolves,completed_resolves;
   std::map<uint32_t,OriginalClearCoverage> resolve_coverage;
+  std::set<uint32_t> far_cleared_shadow_sources;
+  // Bits 0..3: exact nonoverlapping 1024-square copies; bit 7 rejects
+  // any other producer or repeated tile for this compatibility path.
+  std::map<uint32_t,uint32_t> shadow_atlas_tiles;
   for(const auto& cmd:source.commands)
     if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]!=front)
       declared_resolves.insert(cmd.gpr[3]);
@@ -1414,6 +1424,32 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // Read-after-write is tied to the exact sampled XDK object. A stale
       // SRV from an earlier source frame may not authorize this Draw.
       const auto& registers=*draw.observed_shader_constants;
+      // #306 Draw 382: authenticated effect/pass samples scene depth
+      // and the 2048-square atlas. #287 records three original copies
+      // at (0,0), (1024,0), (0,1024) from far-cleared DSVs.
+      // Define the untouched quadrant using the original depth clear
+      // value before any source copy. This is native padding, NOT a
+      // claim about unobserved guest bytes. All actual shadow writes
+      // and all ordinary incomplete-texture checks remain mandatory.
+      if(draw.observed_live_eor_effect_pass &&
+         draw.observed_live_eor_effect_pass->effect_hash==0xd6f16287u &&
+         draw.observed_live_eor_effect_pass->pass_index==0u &&
+         draw.observed_live_pixel_shader_header &&
+         draw.observed_live_pixel_shader_header->pixel_sampling &&
+         draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots==3u &&
+         (registers.valid_pixel_fetch&3u)==3u) {
+        const auto atlas=gpu.original_texture_guest_objects[1];
+        const auto tiles=shadow_atlas_tiles.find(atlas);
+        const auto& fetch=registers.pixel_fetch[1];
+        if(tiles!=shadow_atlas_tiles.end() && tiles->second==7u &&
+           !completed_resolves.contains(atlas) && graph.HasDepthResolve(atlas) &&
+           ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],false,true)==OriginalResolvedView::DepthRR11 &&
+           (fetch[5]>>9&3u)==1u && fetch[2]==(2047u|(2047u<<13))) {
+          graph.three_cascade_atlas_padding.insert(atlas);
+          completed_resolves.insert(atlas);
+          resolve_coverage.erase(atlas);
+        }
+      }
       if(draw.observed_live_pixel_shader_header &&
          draw.observed_live_pixel_shader_header->pixel_sampling &&
          !OriginalSampledTargetsReady(
@@ -1489,7 +1525,13 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           // Resolve and dependent Draw gates below still require full
           // initialization of the exact image/aspect they consume.
           if(selected&1u)record_clear(initialized_color,operation.owner,1u,operation.clear,size);
-          if(selected&0x10u)record_clear(initialized_depth,*active_depth,0x10u,operation.clear,size);
+          if(selected&0x10u) {
+            if(operation.clear.depth==1.0f &&
+               xdk::IsOriginalFullTargetClear(operation.clear,size.width,size.height))
+              far_cleared_shadow_sources.insert(*active_depth);
+            else far_cleared_shadow_sources.erase(*active_depth);
+            record_clear(initialized_depth,*active_depth,0x10u,operation.clear,size);
+          }
           if(selected&0x20u)record_clear(initialized_stencil,*active_depth,0x20u,operation.clear,size);
         }
         break;
@@ -1550,6 +1592,19 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           if(!inserted && it->second!=*id)
             graph.additional_depth_resolve_sources.emplace(dest,*id);
           resolve_destinations.insert(dest);
+          auto& tiles=shadow_atlas_tiles[dest];
+          if(cmd.lr==0x8263ba08u &&
+             src==xdk::OriginalSurfaceExtent{1024u,1024u} &&
+             dst==xdk::OriginalSurfaceExtent{2048u,2048u} &&
+             far_cleared_shadow_sources.contains(*id) &&
+             region->source==OriginalClearCoverage::Rect{0,0,1024,1024} &&
+             (region->destination[0]==0 || region->destination[0]==1024) &&
+             (region->destination[1]==0 || region->destination[1]==1024)) {
+            const auto bit=1u<<(uint32_t(region->destination[0]/1024)+
+                               2u*uint32_t(region->destination[1]/1024));
+            if(tiles&bit)tiles|=128u;
+            tiles|=bit;
+          } else tiles|=128u;
           if(full || (!completed_resolves.contains(dest) &&
              RecordOriginalResolveCoverage(resolve_coverage[dest],*region,
                  src.width,src.height,dst.width,dst.height))) {
