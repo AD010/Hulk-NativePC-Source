@@ -8,6 +8,9 @@
 #include "RenderDevice.h"
 #include "DeviceContext.h"
 #include "PipelineState.h"
+#include "Shader.h"
+#include "ShaderResourceBinding.h"
+#include "eor_native_sample_relayout_spirv.h"
 #include "Texture.h"
 #include "TextureView.h"
 #include "RefCntAutoPtr.hpp"
@@ -45,6 +48,14 @@ struct DiligentSceneTargets::State {
   std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITextureView>> depth_resolve_views,blue_first_views;
   std::map<uint32_t,OriginalClearCoverage> intermediate_coverage;
   uint32_t active_color=0,active_depth=0;
+  std::set<uint32_t> completed_color_relayouts,completed_depth_relayouts;
+  using RelayoutKey=std::tuple<bool,Diligent::TEXTURE_FORMAT,uint32_t,uint32_t>;
+  struct RelayoutPipeline {
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;
+  };
+  Diligent::RefCntAutoPtr<Diligent::IShader> relayout_vs;
+  std::map<RelayoutKey,RelayoutPipeline> relayout_pipelines;
+  bool Relayout(Diligent::ITexture* source,Diligent::ITexture* destination,bool depth);
   Diligent::RefCntAutoPtr<Diligent::IDeviceContextVk> vk_context;
   PFN_vkCmdClearAttachments clear_attachments=nullptr;
   using PassKey=std::tuple<Diligent::TEXTURE_FORMAT,Diligent::TEXTURE_FORMAT,Diligent::Uint8>;
@@ -170,6 +181,115 @@ bool DiligentSceneTargets::State::ClearRectangle(const xdk::OriginalXdkClearF& s
   context->EndRenderPass();
   return commands!=VK_NULL_HANDLE;
 }
+// GPU-side attachment relayout, without reading back, averaging samples
+// or reconstructing a guest memory allocation. Fixed sample masks select
+// each of four destination samples without requiring sample-rate shading.
+bool DiligentSceneTargets::State::Relayout(Diligent::ITexture* source,
+    Diligent::ITexture* destination,bool depth_transfer) {
+  using namespace Diligent;
+  if(!source || !destination || source==destination)return false;
+  const auto& a=source->GetDesc();const auto& b=destination->GetDesc();
+  const bool to_four=a.SampleCount==1u && b.SampleCount==4u &&
+      uint64_t(b.Width)*2u==a.Width && uint64_t(b.Height)*2u==a.Height;
+  const bool to_single=a.SampleCount==4u && b.SampleCount==1u &&
+      uint64_t(a.Width)*2u==b.Width && uint64_t(a.Height)*2u==b.Height;
+  if((!to_four && !to_single) || a.Format!=b.Format ||
+     a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u)return false;
+  RefCntAutoPtr<ITextureView> depth_srv;
+  ITextureView* srv=nullptr;
+  if(depth_transfer) {
+    TextureViewDesc view{};
+    view.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
+    if(a.Format==TEX_FORMAT_D24_UNORM_S8_UINT)view.Format=TEX_FORMAT_R24_UNORM_X8_TYPELESS;
+    else if(a.Format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)view.Format=TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+    else return false;
+    source->CreateView(view,&depth_srv);
+    srv=depth_srv.RawPtr();
+  } else {
+    if(a.Format!=TEX_FORMAT_RGBA8_UNORM)return false;
+    srv=source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+  }
+  auto* target=destination->GetDefaultView(depth_transfer?TEXTURE_VIEW_DEPTH_STENCIL:TEXTURE_VIEW_RENDER_TARGET);
+  if(!srv || !target)return false;
+  const auto shader=[&](const uint32_t* words,size_t bytes,SHADER_TYPE stage) {
+    ShaderCreateInfo ci{};
+    ci.Desc.Name="EoR native sample relayout";
+    ci.Desc.ShaderType=stage;ci.Desc.UseCombinedTextureSamplers=false;
+    ci.EntryPoint="main";ci.ByteCode=words;ci.ByteCodeSize=bytes;
+    RefCntAutoPtr<IShader> result;
+    device->CreateShader(ci,&result);
+    if(result && result->GetStatus(true)!=SHADER_STATUS_READY)result.Release();
+    return result;
+  };
+  if(!relayout_vs)relayout_vs=shader(relayout::kRelayoutVS,sizeof(relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
+  if(!relayout_vs)return false;
+  const std::pair<const uint32_t*,size_t> color_modules[]={
+    {relayout::kColorToFour0,sizeof(relayout::kColorToFour0)},
+    {relayout::kColorToFour1,sizeof(relayout::kColorToFour1)},
+    {relayout::kColorToFour2,sizeof(relayout::kColorToFour2)},
+    {relayout::kColorToFour3,sizeof(relayout::kColorToFour3)},
+    {relayout::kColorToSingle,sizeof(relayout::kColorToSingle)}};
+  const std::pair<const uint32_t*,size_t> depth_modules[]={
+    {relayout::kDepthToFour0,sizeof(relayout::kDepthToFour0)},
+    {relayout::kDepthToFour1,sizeof(relayout::kDepthToFour1)},
+    {relayout::kDepthToFour2,sizeof(relayout::kDepthToFour2)},
+    {relayout::kDepthToFour3,sizeof(relayout::kDepthToFour3)},
+    {relayout::kDepthToSingle,sizeof(relayout::kDepthToSingle)}};
+  // Build every required PSO and binding before changing GPU attachments.
+  std::array<IPipelineState*,4> pipelines{};
+  std::array<RefCntAutoPtr<IShaderResourceBinding>,4> bindings{};
+  const uint32_t count=to_four?4u:1u;
+  for(uint32_t i=0;i<count;++i) {
+    const uint32_t module=to_four?i:4u;
+    const RelayoutKey key{depth_transfer,b.Format,b.SampleCount,module};
+    auto it=relayout_pipelines.find(key);
+    if(it==relayout_pipelines.end()) {
+      const auto& code=depth_transfer?depth_modules[module]:color_modules[module];
+      auto ps=shader(code.first,code.second,SHADER_TYPE_PIXEL);
+      if(!ps)return false;
+      GraphicsPipelineStateCreateInfo ci{};
+      ci.PSODesc.Name="EoR native sample relayout";
+      ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
+      ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+      ci.pVS=relayout_vs;ci.pPS=ps;
+      auto& g=ci.GraphicsPipeline;
+      g.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+      g.RasterizerDesc.CullMode=CULL_MODE_NONE;
+      g.DepthStencilDesc.DepthEnable=depth_transfer;
+      g.DepthStencilDesc.DepthWriteEnable=depth_transfer;
+      g.DepthStencilDesc.DepthFunc=COMPARISON_FUNC_ALWAYS;
+      g.DepthStencilDesc.StencilEnable=false;
+      g.NumRenderTargets=depth_transfer?0u:1u;
+      if(depth_transfer)g.DSVFormat=b.Format;else g.RTVFormats[0]=b.Format;
+      g.SmplDesc.Count=static_cast<Uint8>(b.SampleCount);
+      g.SampleMask=to_four?(1u<<i):0xffffffffu;
+      RefCntAutoPtr<IPipelineState> pso;
+      device->CreateGraphicsPipelineState(ci,&pso);
+      if(!pso || pso->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return false;
+      it=relayout_pipelines.emplace(key,RelayoutPipeline{std::move(pso)}).first;
+    }
+    pipelines[i]=it->second.pipeline.RawPtr();
+    pipelines[i]->CreateShaderResourceBinding(&bindings[i],true);
+    if(!bindings[i])return false;
+    auto* variable=bindings[i]->GetVariableByName(SHADER_TYPE_PIXEL,"Source");
+    if(!variable)return false;
+    variable->Set(srv);
+  }
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  if(depth_transfer)context->SetRenderTargets(0,nullptr,target,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  else context->SetRenderTargets(1,&target,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const Viewport viewport{0.f,0.f,float(b.Width),float(b.Height),0.f,1.f};
+  const Rect clip{0,0,int(b.Width),int(b.Height)};
+  context->SetViewports(1,&viewport,b.Width,b.Height);
+  context->SetScissorRects(1,&clip,b.Width,b.Height);
+  for(uint32_t i=0;i<count;++i) {
+    context->SetPipelineState(pipelines[i]);
+    context->CommitShaderResources(bindings[i],RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
+  }
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  return true;
+}
 DiligentSceneTargets::DiligentSceneTargets(Diligent::IRenderDevice* d,Diligent::IDeviceContext* c)
     :state_(d && c ? std::make_unique<State>(d,c) : nullptr) {
   if (!state_) throw std::invalid_argument("Host EoR Vulkan device/context absent");
@@ -188,6 +308,7 @@ void DiligentSceneTargets::AbortScene() noexcept {
   state_->prepared=false;
   state_->completed_intermediates.clear();
   state_->intermediate_coverage.clear();
+  state_->completed_color_relayouts.clear();state_->completed_depth_relayouts.clear();
 }
 void DiligentSceneTargets::Reset() noexcept {
   if(!state_)return;
@@ -210,6 +331,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->physical_mrt_count=0;
   state_->completed_intermediates.clear();
   state_->intermediate_coverage.clear();
+  state_->completed_color_relayouts.clear();state_->completed_depth_relayouts.clear();
   const auto& graph=verified.original_graph;
   if(graph.active() &&
      ((!graph.HasColor(graph.first_color) && !graph.HasUnusedColor(graph.first_color)) ||
@@ -309,6 +431,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
           if(!supported(graph.Samples(id,0)))return false;
       } else if(!supported(frame.samples))return false;
     }
+    if(graph.RelayoutParticipant(graph.final_color))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
     state_->device->CreateTexture(desc,nullptr,&new_color);
     if(!new_color || !new_color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
     if(graph.active()) {
@@ -329,6 +452,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
         desc.BindFlags=desc.SampleCount==1 ?
             Diligent::BIND_FLAGS(Diligent::BIND_RENDER_TARGET|Diligent::BIND_SHADER_RESOURCE) :
             Diligent::BIND_RENDER_TARGET;
+        if(graph.RelayoutParticipant(guest))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
         state_->device->CreateTexture(desc,nullptr,&color);
         if(!color || !color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
         if(!new_colors.emplace(guest,std::move(color)).second)return false;
@@ -358,6 +482,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
       desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),desc.SampleCount);
       if(desc.Format==Diligent::TEX_FORMAT_UNKNOWN)return false;
       desc.BindFlags=Diligent::BIND_DEPTH_STENCIL;
+      if(graph.active() && graph.RelayoutParticipant(graph.depths.front()))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
       state_->device->CreateTexture(desc,nullptr,&new_depth);
       if(!new_depth || !new_depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL))return false;
       if(graph.active()) {
@@ -370,6 +495,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
           desc.SampleCount=graph.Samples(graph.depths[i],frame.samples);
           desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),desc.SampleCount);
           if(desc.Format==Diligent::TEX_FORMAT_UNKNOWN)return false;
+          desc.BindFlags=Diligent::BIND_DEPTH_STENCIL;
+          if(graph.RelayoutParticipant(graph.depths[i]))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
           state_->device->CreateTexture(desc,nullptr,&depth);
           if(!depth || !depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL))return false;
           if(!new_depths.emplace(graph.depths[i],std::move(depth)).second)return false;
@@ -671,6 +798,17 @@ bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
   const auto it=state_->colors.find(guest);
   if(it==state_->colors.end())return false;
   if(guest==state_->active_color)return true;
+  const auto& transfers=state_->formats.original_graph.color_sample_relayouts;
+  if(const auto transfer=transfers.find(guest);
+      transfer!=transfers.end() && !state_->completed_color_relayouts.contains(guest)) {
+    const auto source=state_->colors.find(transfer->second);
+    try {
+      if(source==state_->colors.end() || !state_->Relayout(source->second,it->second,false)) {
+        AbortScene();return false;
+      }
+      state_->completed_color_relayouts.insert(guest);
+    } catch(...) {AbortScene();return false;}
+  }
   state_->color=it->second;state_->active_color=guest;
   if(!BindOriginalAttachments()) {
     // This source RT switch already changed our active guest owner.
@@ -688,6 +826,16 @@ bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
   const auto it=state_->depths.find(guest);
   const bool physical=graph.HasDepthImage(guest);
   if(physical && it==state_->depths.end())return false;
+  if(const auto transfer=graph.depth_sample_relayouts.find(guest);
+      transfer!=graph.depth_sample_relayouts.end() && !state_->completed_depth_relayouts.contains(guest)) {
+    const auto source=state_->depths.find(transfer->second);
+    try {
+      if(!physical || source==state_->depths.end() || !state_->Relayout(source->second,it->second,true)) {
+        AbortScene();return false;
+      }
+      state_->completed_depth_relayouts.insert(guest);
+    } catch(...) {AbortScene();return false;}
+  }
   if(physical)state_->depth=it->second;else state_->depth.Release();
   state_->active_depth=guest;state_->depth_bound=physical;
   // A physical DSV may be cleared with RT0 detached; bind it alone.
