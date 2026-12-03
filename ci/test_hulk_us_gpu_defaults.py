@@ -155,7 +155,19 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d", archive)
         self.assertIn("hulk::eor::kUsaGlobalIndexSha256", source)
         self.assertIn("46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820", source)
-        self.assertIn("AuditUsIndex(candidate)", source)
+        # Asset discovery now receives reporting/configuration callbacks.
+        # A configured or automatically found directory must still pass
+        # the exact USA XEX guard before audit and return.
+        import re
+        candidates = re.findall(
+            r"if \(ContainsXex\(candidate\)\) \{(.*?)\n    \}", source, re.S)
+        self.assertEqual(len(candidates), 2)
+        for candidate in candidates:
+            self.assertIn("AuditUsIndex(candidate,services);", candidate)
+            self.assertLess(candidate.index("AuditUsIndex(candidate,services);"),
+                            candidate.index("return candidate;"))
+        guard = source.split("bool ContainsXex(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("return IsUsXex(xex);", guard)
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("comdlg32 bcrypt", cmake)
 
