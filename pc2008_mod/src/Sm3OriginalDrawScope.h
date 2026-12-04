@@ -5,7 +5,7 @@
 #include <limits>
 
 namespace hulkpc::sm3 {
-struct OriginalDrawContext {uint32_t mesh,renderer,shader,item;};
+struct OriginalDrawContext {uint32_t mesh,renderer,shader,item,lightBlock{};};
 // Only live for the original geometry consumer; nested scopes restore the
 // enclosing context. A draw may consume a context at most once.
 class OriginalDrawScope {
@@ -56,6 +56,53 @@ bool ReadOriginalDrawGeometry(Reader&& read,const OriginalDrawContext& c,uint32_
         return g.vertices==vertices;
     };
     OriginalDrawGeometry first{},second{};
+    if(!capture(first)||!capture(second)||first!=second)return false;
+    out=first;return true;
+}
+// PC group 2 is NOT the Xbox 34-slot light block. All 36 PC effects
+// have this exact 7-slot/112-byte layout; none of its names match the
+// 12 parameter names of the Xbox group 2. Retain bits without conversion.
+inline constexpr std::array<uint8_t,28> OriginalPcLightDescriptor{{
+    2,0,0,0,7,0,0x70,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,7,0,7,0,7,0}};
+inline constexpr std::array<uint32_t,7> OriginalPcLightNames{{
+    0x887f3356,0x40d953bf,0x22956925,0x414bc943,0x51f3ff23,0x364cf9d5,0x26f4cfb5}};
+inline constexpr std::array<uint32_t,7> OriginalPcLightSlots{{
+    0x02460400,0x02460401,0x02460402,0x02460403,0x02460404,0x02460405,0x02460406}};
+struct OriginalPcLightSnapshot {
+    uint32_t effect{},descriptor{},block{};
+    std::array<std::array<uint32_t,4>,7> slots{};
+    bool operator==(const OriginalPcLightSnapshot&) const noexcept=default;
+};
+// 005c6412 passes group 2 data explicitly, via descriptor lookup 005c60b0.
+// A null block denotes no upload at this draw, never reuse a previous one.
+// Only read the live original PC schema; do not mark any Xbox light slots valid.
+template<class Reader>
+bool ReadOriginalPcLighting(Reader&& read,const OriginalDrawContext& c,OriginalPcLightSnapshot& out) noexcept {
+    auto at=[&](uint32_t base,uint32_t off,void* dest,size_t bytes){
+        return base>=0x10000u&&off<=0xffffffffu-base&&bytes&&
+               bytes-1<=0xffffffffu-base-off&&read(base+off,dest,bytes);
+    };
+    if(c.lightBlock<0x10000u)return false;
+    auto capture=[&](OriginalPcLightSnapshot& x){
+        uint8_t count=0;uint32_t table=0;
+        if(!at(c.shader,0x30,&x.effect,4)||!at(x.effect,0x243,&count,1)||count!=3||
+           !at(x.effect,0x274,&table,4)||table<0x10000u)return false;
+        for(unsigned i=0;i<count;++i){
+            uint32_t id=0;
+            if(!at(table,i*0x24,&id,4)||id!=i)return false;
+        }
+        if(table>0xffffffb7u)return false;
+        x.descriptor=table+0x48;
+        std::array<uint8_t,28> d{};uint32_t names=0,slots=0;
+        std::array<uint32_t,7> h{},v{};
+        if(!at(x.descriptor,0,d.data(),d.size())||d!=OriginalPcLightDescriptor||
+           !at(x.descriptor,28,&names,4)||!at(x.descriptor,32,&slots,4)||
+           !at(names,0,h.data(),sizeof(h))||h!=OriginalPcLightNames||
+           !at(slots,0,v.data(),sizeof(v))||v!=OriginalPcLightSlots)return false;
+        x.block=c.lightBlock;
+        return at(x.block,0,x.slots.data(),sizeof(x.slots));
+    };
+    OriginalPcLightSnapshot first{},second{};
     if(!capture(first)||!capture(second)||first!=second)return false;
     out=first;return true;
 }
