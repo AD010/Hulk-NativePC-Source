@@ -123,6 +123,26 @@ inline bool Install(const wchar_t* ini){
     return enabled.load(std::memory_order_acquire);
 }
 inline bool Enabled()noexcept{return enabled.load(std::memory_order_acquire);}
+// Compare the original embedded descriptors with real D3D9 COM references.
+// Never dereference the addresses recovered from game memory.
+inline bool VerifyBoundGeometry(IDirect3DDevice9* dev,const OriginalDrawGeometry& g){
+    IDirect3DVertexDeclaration9* d=nullptr;
+    HRESULT hr=dev->GetVertexDeclaration(&d);ComPtr<IDirect3DVertexDeclaration9> decl(d);
+    if(FAILED(hr)||!decl||reinterpret_cast<uintptr_t>(decl.get())!=g.declaration)return false;
+    IDirect3DVertexBuffer9* v=nullptr;UINT offset=0,stride=0,freq=0;
+    hr=dev->GetStreamSource(0,&v,&offset,&stride);ComPtr<IDirect3DVertexBuffer9> vb(v);
+    if(FAILED(hr)||!vb||reinterpret_cast<uintptr_t>(vb.get())!=g.vertexBuffer||
+       offset||stride!=g.stride||FAILED(dev->GetStreamSourceFreq(0,&freq))||freq!=1)return false;
+    D3DVERTEXBUFFER_DESC vdesc{};
+    if(FAILED(vb->GetDesc(&vdesc))||vdesc.Size<g.vertexBytes)return false;
+    IDirect3DIndexBuffer9* i=nullptr;
+    hr=dev->GetIndices(&i);ComPtr<IDirect3DIndexBuffer9> ib(i);
+    if(FAILED(hr)||!ib||reinterpret_cast<uintptr_t>(ib.get())!=g.indexBuffer)return false;
+    D3DINDEXBUFFER_DESC idesc{};
+    if(FAILED(ib->GetDesc(&idesc)))return false;
+    const unsigned bytes=idesc.Format==D3DFMT_INDEX16?2u:idesc.Format==D3DFMT_INDEX32?4u:0u;
+    return bytes&&uint64_t(g.indices)*bytes<=idesc.Size;
+}
 inline bool PositionOnlyInput(IDirect3DDevice9* dev){
     IDirect3DVertexDeclaration9* raw=nullptr;
     const HRESULT hr=dev->GetVertexDeclaration(&raw);ComPtr<IDirect3DVertexDeclaration9> decl(raw);
@@ -151,15 +171,20 @@ struct ThreadBank {NativeShaderBank bank;bool initialized=false,ready=false;};
 // already-applied native PC RenderPixelOffset (net x/y), not a second offset.
 template<class Draw>
 bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT base,UINT min,UINT start,UINT triangles,
-             Draw&& draw,HRESULT& result)noexcept{
+             Draw&& draw,HRESULT& result,UINT vertices=0)noexcept{
     if(!Enabled()||!dev||type!=D3DPT_TRIANGLELIST||base||min||start||!triangles)return false;
     OriginalDrawContext ctx{};if(!OriginalDrawScope::Take(caller,ctx))return false;
-    originalowner::Observe(ctx,triangles);
     auto read=[](uint32_t a,void* p,size_t n){SIZE_T done=0;return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(a)),p,n,&done)&&done==n;};
     uint32_t effect=0,wrapper=0;
     if(!OriginalDrawMaterial(read,ctx,reinterpret_cast<uint32_t>(dev),triangles,effect,wrapper))return false;
     bool attempted=false,restored=true;
     try{
+        // Legacy callers without NumVertices cannot authenticate geometry.
+        // The live hook passes the exact DrawIndexedPrimitive argument.
+        OriginalDrawGeometry geometry;
+        if(!ReadOriginalDrawGeometry(read,ctx,reinterpret_cast<uint32_t>(dev),vertices,triangles,geometry)||
+           !VerifyBoundGeometry(dev,geometry))return false;
+        originalowner::Observe(ctx,triangles);
         const SharedPass* selected=nullptr;
         for(const auto& pass:SharedPasses){
             if(pass.effect!=0x37aa3dd0u&&pass.effect!=0x4fd7b844u)continue;
