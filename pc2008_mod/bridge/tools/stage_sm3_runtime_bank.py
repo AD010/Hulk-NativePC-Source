@@ -19,6 +19,9 @@ ASSETS={
     "Hulk-PC-SM3-CONSOLIDATED-PRIVATE-47139505376.zip":(8036212,"f8a10f718f899fc730a0f8f2b524f6d6089b21a80fb3ab1eca0713996f2887ce"),
     "Hulk-PC-SM3-ABI-PRIVATE-47142664403.zip":(360162,"2a18e72714da40a5b123e771b10ab7fa42df956d633de846f47ecf863f7cbb62"),
 }
+GAMMA_ASSET="HSM3GNV1-private-47409690095-1.bin"
+GAMMA_SHA="1dedb4cd007b748297c095d9eb9b79492e4ac4cbf0d2f5f9d79ba523bf35bd1f"
+GAMMA_BYTES=400380
 ABI_SHA="dcd5d974624752545b3bde7f2f77cc86e45470bb8ecb2c27365ac63d1bccb540"
 MAT_SHA="d33534af3c22f7b5bf1e7ccf3484570725ff6ff8fca00986d87ce9c70fb00c92"
 PROGRAM=re.compile(r"[0-9a-f]{64}(?:\.vs_3_0|\.alpha[01]\.ps_3_0)\.bin\Z")
@@ -128,7 +131,7 @@ def validate_programs(z,programs,destination=None):
             with (destination/name).open("xb") as f:
                 f.write(code)
 
-def stage(consolidated,abi_archive,materials=None,out=None):
+def stage(consolidated,abi_archive,materials=None,out=None,gamma=None):
     names=list(ASSETS)
     verify_asset(consolidated,names[0]);verify_asset(abi_archive,names[1])
     with zipfile.ZipFile(abi_archive) as z:
@@ -141,8 +144,15 @@ def stage(consolidated,abi_archive,materials=None,out=None):
     if materials is not None:
         need(materials.is_file() and materials.stat().st_size==832432,"material file size")
         mat=materials.read_bytes();verify_material(mat,passes)
+    gamma_data=None
+    if gamma is not None:
+        need(gamma.is_file() and gamma.stat().st_size==GAMMA_BYTES,'gamma bank size')
+        gamma_data=gamma.read_bytes()
+        need(sha(gamma_data)==GAMMA_SHA and gamma_data[:8]==b'HSM3GNV1' and
+             struct.unpack_from('<2I',gamma_data,8)==(1,98) and gamma_data[24:56]==bytes.fromhex(ABI_SHA),
+             'verified native gamma identity')
     report={"native_programs":len(programs),"passes":len(passes),"abi_sha256":ABI_SHA,
-            "material_table_verified":mat is not None,"runtime_verified":False,"installation_approved":False}
+            "material_table_verified":mat is not None,"gamma_programs":98 if gamma_data is not None else 0,"runtime_verified":False,"installation_approved":False}
     if out is None:
         with zipfile.ZipFile(consolidated) as z:
             validate_programs(z,programs)
@@ -160,6 +170,7 @@ def stage(consolidated,abi_archive,materials=None,out=None):
             validate_programs(z,programs,dest)
         (candidate/"HSM3ABI1.bin").write_bytes(abi)
         (candidate/"HSM3MAT1.bin").write_bytes(mat)
+        if gamma_data is not None:(candidate/"HSM3GNV1.bin").write_bytes(gamma_data)
         (candidate/"report.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
         candidate.rename(out)
     return report
@@ -183,6 +194,7 @@ def main():
     p.add_argument("--download",type=Path)
     p.add_argument("--consolidated",type=Path);p.add_argument("--abi",type=Path)
     p.add_argument("--materials",type=Path);p.add_argument("--out",type=Path)
+    p.add_argument("--gamma",type=Path,help="optional independently pinned run 331 bank")
     a=p.parse_args()
     if a.download:
         need(not a.consolidated and not a.abi,"choose download or existing archives")
@@ -191,7 +203,7 @@ def main():
     else:
         need(a.consolidated is not None and a.abi is not None,"both private archives required")
         consolidated,abi=a.consolidated,a.abi
-    print(json.dumps(stage(consolidated,abi,a.materials,a.out),sort_keys=True))
+    print(json.dumps(stage(consolidated,abi,a.materials,a.out,a.gamma),sort_keys=True))
 
 if __name__=="__main__":
     main()
