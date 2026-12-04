@@ -13,29 +13,34 @@ inline std::atomic<bool> enabled{false};
 inline std::once_flag installOnce;
 inline std::filesystem::path bankRoot;
 using GeometryFn=uint32_t (__thiscall*)(void*,void*);
-static uint32_t __stdcall CallGeometry(void* mesh,void* renderer,void* shader,void* item){
+static uint32_t __stdcall CallGeometry(void* mesh,void* renderer,void* shader,void* item,void* lightBlock){
     OriginalDrawScope scope({reinterpret_cast<uint32_t>(mesh),reinterpret_cast<uint32_t>(renderer),
-                             reinterpret_cast<uint32_t>(shader),reinterpret_cast<uint32_t>(item)});
+                             reinterpret_cast<uint32_t>(shader),reinterpret_cast<uint32_t>(item),
+                             reinterpret_cast<uint32_t>(lightBlock)});
     return reinterpret_cast<GeometryFn>(0x005da7a5u)(mesh,renderer);
 }
+// The five-argument stdcall helper preserves the original renderer stack slot.
+// Group 2 pointer source is witnessed by the preceding original material call.
 // Original call 005d6f53: ECX=mesh, [ESP+4]=renderer, ESI=shader,
 // EBX=render item. The original callee consumes one stack argument.
 static __declspec(naked) void DrawShim(){
     __asm {
+        push 0
         push ebx
         push esi
-        push dword ptr [esp+12]
+        push dword ptr [esp+16]
         push ecx
         call CallGeometry
         ret 4
     }
 }
-// 005d6fe9: shader=EDI, item=[EBP+14h].
+// 005d6fe9: shader=EDI, item=[EBP+14h], group 2 data=[ESI+0Ch].
 static __declspec(naked) void DrawShim2(){
     __asm {
+        push dword ptr [esi+0ch]
         push dword ptr [ebp+14h]
         push edi
-        push dword ptr [esp+12]
+        push dword ptr [esp+16]
         push ecx
         call CallGeometry
         ret 4
@@ -44,9 +49,10 @@ static __declspec(naked) void DrawShim2(){
 // 005d7102 and 005d7179: shader=EBX, item=[EBP+7Ch].
 static __declspec(naked) void DrawShim34(){
     __asm {
+        push dword ptr [esi+0ch]
         push dword ptr [ebp+7ch]
         push ebx
-        push dword ptr [esp+12]
+        push dword ptr [esp+16]
         push ecx
         call CallGeometry
         ret 4
@@ -59,9 +65,10 @@ inline const uint32_t resume5=0x005d7291u,resume6=0x005d73abu;
 static __declspec(naked) void DrawShim5(){
     __asm {
         mov ecx,[edi+14h]
+        push 0
         push dword ptr [ebp-8]
         push esi
-        push dword ptr [esp+8]
+        push dword ptr [esp+12]
         push ecx
         call CallGeometry
         lea esp,[esp+4]
@@ -71,9 +78,10 @@ static __declspec(naked) void DrawShim5(){
 static __declspec(naked) void DrawShim6(){
     __asm {
         mov ecx,[esi+14h]
+        push dword ptr [esi+0ch]
         push edi
         push ebx
-        push dword ptr [esp+8]
+        push dword ptr [esp+12]
         push ecx
         call CallGeometry
         lea esp,[esp+4]
