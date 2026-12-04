@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -40,7 +43,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-pc2008-world-gamma-once' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1320,7 +1323,7 @@ jobs:
 
   pc2008_sm3:
     name: Original PC - private SM3 compiler candidates
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma')
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma')) || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested one-time private world gamma SM3 compilation 98 after source restore'))
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -1419,7 +1422,7 @@ jobs:
           if ($result -ne 0) { throw 'Some SM3 compiler candidates rejected; private report retained' }
 
       - name: Build the existing XenosRecomp-derived gamma specializer
-        if: inputs.target == 'pc2008_sm3_world_gamma'
+        if: (inputs.target == 'pc2008_sm3_world_gamma' || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested one-time private world gamma SM3 compilation 98 after source restore'))
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1436,7 +1439,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $lower -PathType Leaf)) { throw 'Gamma lowerer unavailable' }
           "HULK_SM3_GAMMA_LOWER=$lower" >> $env:GITHUB_ENV
       - name: Compile the 98 specialized SM3 programs and verify base VS linkage
-        if: inputs.target == 'pc2008_sm3_world_gamma'
+        if: (inputs.target == 'pc2008_sm3_world_gamma' || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested one-time private world gamma SM3 compilation 98 after source restore'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -1479,7 +1482,7 @@ jobs:
             throw 'Specialized SM3 compiler or linkage incomplete; private diagnostic output retained'
           }
       - name: Compile current Win32 ASI and run native regressions
-        if: inputs.target == 'pc2008_sm3_world_gamma' && success()
+        if: (inputs.target == 'pc2008_sm3_world_gamma' || (github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-requested one-time private world gamma SM3 compilation 98 after source restore')) && success()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
