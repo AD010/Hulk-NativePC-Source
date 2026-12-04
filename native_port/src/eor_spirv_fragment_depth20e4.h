@@ -8,8 +8,8 @@
 #include <utility>
 namespace hulk::eor::aot {
 // Late-test path with guest-space depth in [0,2). Sample-rate depth
-// supports standalone center/flat interpolants without derivative or
-// resource side effects. The caller must separately prove D24FS8 target ownership,
+// supports standalone center/flat interpolants and read-only explicit
+// texture operations without implicit derivatives or resource side effects. The caller must separately prove D24FS8 target ownership,
 // clear/resolve encoding, viewport and absence of unhandled depth bias.
 // Original shader reads of FragCoord are left unchanged. The stored/tested
 // depth is remapped to [0,1) and quantized; never apply this to D24 UNORM.
@@ -31,12 +31,17 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
     const auto n=words[i]>>16u,op=opof(words[i]);
     if(!n || n>words.size()-i)return {};
     const auto w=words.subspan(i,n);
-    // No implicit LOD, derivatives, storage writes or sample-dependent
-    // builtins. Preserve pixel-center interpolants explicitly below.
+    // Explicit LOD and texel fetch are pixel-invariant once the original
+    // interpolants are evaluated at the center. Implicit LOD and derivative
+    // instructions are not: they require a separate pixel-rate solution.
+    const bool explicit_texture=op==88u || op==90u || op==92u || op==94u || op==95u || op==100u;
+    // Restrict opaque resources to read-only sampled images and samplers.
+    // No storage image, input attachment, or multisampled sampled image.
+    if(sample_depth && op==25u && (n!=9u || w[3]>3u || w[6]!=0u || w[7]!=1u || w[8]!=0u))return {};
     if(sample_depth) {
       if((op==17u && (n!=2u || w[1]!=1u)) ||
-         (op==59u && (n<4u || (w[3]!=1u && w[3]!=2u && w[3]!=3u && w[3]!=6u && w[3]!=7u))) ||
-         (op==71u && n>=3u && w[2]==3u) || (op>=87u && op<=108u) || (op>=207u && op<=215u) || (op>=224u && op<=242u) ||
+         (op==59u && (n<4u || (w[3]!=0u && w[3]!=1u && w[3]!=2u && w[3]!=3u && w[3]!=6u && w[3]!=7u))) ||
+         (op==71u && n>=3u && w[2]==3u) || (op>=87u && op<=108u && !explicit_texture) || (op>=207u && op<=215u) || (op>=224u && op<=242u) ||
          (op==12u && n>=5u && w[4]>=76u && w[4]<=78u))return {};
       if(op==71u && n>=3u) {
         if(w[2]==30u) {if(n!=4u || !locations.emplace(w[1],w[3]).second)return {};}
@@ -82,6 +87,21 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
     return ptr->second.second[1];
   };
   if(sample_depth) {
+    // UniformConstant may only hold a directly bound sampler, sampled
+    // image, or combined image/sampler. Descriptor arrays and other opaque
+    // resources are intentionally not admitted without ABI evidence.
+    for(const auto& [var,info]:vars)if(info.second==0u) {
+      (void)var;
+      const auto ptr=types.find(info.first);
+      if(ptr==types.end() || ptr->second.first!=32u || ptr->second.second.size()!=2u || ptr->second.second[0]!=0u)return {};
+      const auto t=types.find(ptr->second.second[1]);
+      if(t==types.end() || (t->second.first!=25u && t->second.first!=26u && t->second.first!=27u))return {};
+      if(t->second.first==27u) {
+        if(t->second.second.size()!=1u)return {};
+        const auto img=types.find(t->second.second[0]);
+        if(img==types.end() || img->second.first!=25u)return {};
+      }
+    }
     std::set<uint32_t> occupied;
     for(const auto& [var,info]:vars)if(info.second==1u) {
       const auto loc=locations.find(var);

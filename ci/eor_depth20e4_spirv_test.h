@@ -60,6 +60,29 @@ inline Words FragmentVarying(bool flat=false,bool centroid=false) {
   Emit(w,61,{4,10,7});Emit(w,186,{5,11,10,8});Emit(w,247,{13,0});Emit(w,250,{11,12,13});
   Emit(w,248,{12});Emit(w,252,{});Emit(w,248,{13});Emit(w,253,{});Emit(w,56,{});return w;
 }
+// The texture contents select a discard threshold. A read-only texel
+// fetch and explicit mip sample must preserve the source binding and SSA.
+inline Words FragmentTexture(bool sampling,bool implicit=false,bool storage=false) {
+  Words w{0x07230203,0x10000,0,40,0};
+  Emit(w,17,{1});Emit(w,14,{0,1});Emit(w,15,{4,1,0x6e69616d,0,7});Emit(w,16,{1,7});
+  Emit(w,71,{7,30,0});Emit(w,71,{22,34,0});Emit(w,71,{22,33,sampling?1u:0u});
+  Emit(w,19,{2});Emit(w,33,{3,2});Emit(w,22,{4,32});Emit(w,20,{5});Emit(w,32,{6,1,4});
+  Emit(w,21,{14,32,1});Emit(w,23,{15,14,2});Emit(w,23,{16,4,2});Emit(w,23,{17,4,4});
+  Emit(w,25,{18,4,1,0,0,0,storage?2u:1u,storage?3u:0u});
+  if(sampling)Emit(w,27,{19,18});
+  Emit(w,32,{20,0,sampling?19u:18u});
+  Emit(w,43,{14,23,0});Emit(w,43,{4,24,0x3f000000});Emit(w,43,{4,25,0x3f800000});
+  Emit(w,44,{15,26,23,23});Emit(w,44,{16,27,24,24});
+  Emit(w,59,{6,7,1});Emit(w,59,{20,22,0});
+  Emit(w,54,{2,1,0,3});Emit(w,248,{9});
+  Emit(w,61,{4,10,7});Emit(w,61,{sampling?19u:18u,28,22});
+  if(sampling) {
+    if(implicit)Emit(w,87,{17,29,28,27});
+    else Emit(w,88,{17,29,28,27,2,25});
+  } else Emit(w,95,{17,29,28,26,2,23});
+  Emit(w,81,{4,30,29,0});Emit(w,186,{5,11,10,30});Emit(w,247,{13,0});Emit(w,250,{11,12,13});
+  Emit(w,248,{12});Emit(w,252,{});Emit(w,248,{13});Emit(w,253,{});Emit(w,56,{});return w;
+}
 inline void VerifyLowered(const Words& w) {
   assert(w.size()>5 && w[0]==0x07230203u);
   uint32_t depth=0;
@@ -115,6 +138,19 @@ inline void TestDepth20e4Spirv() {
       ++center;assert((*varying_ps)[i+2]==10u);
     }
   assert(center==1u);
+  for(bool sampling:{false,true}) {
+    const auto texture=LowerFragmentDepth20e4(FragmentTexture(sampling),true,false,true);
+    assert(texture);
+    VerifyLowered(*texture);
+    unsigned reads=0;
+    for(size_t i=5;i<texture->size();i+=(*texture)[i]>>16u)
+      if(((*texture)[i]&65535u)==(sampling?88u:95u)) {
+        ++reads;assert((*texture)[i+2]==29u);
+      }
+    assert(reads==1u);
+  }
+  assert(!LowerFragmentDepth20e4(FragmentTexture(true,true),true,false,true));
+  assert(!LowerFragmentDepth20e4(FragmentTexture(false,false,true),true,false,true));
   VerifyLowered(*sample_ps);
   assert(!LowerFragmentDepth20e4(Fragment(true),true,false,true));
   assert(!LowerFragmentDepth20e4(Fragment(false,true),true,false,true));
