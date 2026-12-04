@@ -2,7 +2,7 @@
 """Stage a private PC-native QuickData generation from the typed BreakableData corpus.
 
 Only records whose typed direct references exist in the original PC index
-qualify. Shared replacements additionally require the same verified PC root
+or an authenticated native particle candidate qualify. Shared replacements additionally require the same verified PC root
 type and are opt-in. This is NOT proof of transitive or gameplay compatibility.
 """
 import argparse
@@ -43,7 +43,29 @@ def xbox_names(raw,rows):
     return names
 
 
-def select(pc,pr,ps,xb,xr,xs,replace_shared):
+PARTICLE_PINS={'index.ind':'9ad3d38c8e55ef4a1db05be4a25412d991eda6a74afd24a35dba902ccc50bd9b',
+               'PCLEFFEC.ARC':'06b5b074b5cf39fc61c650a90a294cf0fc62c38fe276d749ee33f7349b683e6a'}
+
+
+def particle_generation(path,pc):
+    data=Path(path)/'Data'
+    index=(data/'index.ind').read_bytes();arc=(data/'PCLEFFEC.ARC').read_bytes()
+    need(codec.sha(index)==PARTICLE_PINS['index.ind'] and codec.sha(arc)==PARTICLE_PINS['PCLEFFEC.ARC'],
+         'particle generation identity')
+    target=dict(world.parse_index(index))
+    need(list(target)==list(pc) and all(target[g]==pc[g] for g in pc if g!='PclEffects'),
+         'unrelated particle index mutation')
+    rows=target['PclEffects'];old=pc['PclEffects']
+    need(len(rows)==346 and len(old)==310 and all(rows.get(k)==v for k,v in old.items()) and
+         all(v[0]>=639347 for k,v in rows.items() if k not in old),'particle append-only inventory')
+    world.parse_arc_footer(arc,rows)
+    return target,arc
+
+
+def select(pc,pr,ps,xb,xr,xs,replace_shared,target=None):
+    expanded=target is not None
+    target=target if expanded else pc
+    need(not expanded or not replace_shared,'particle generation requires original shared QuickData preservation')
     need(ps==xs,'original metadata schemas differ')
     rows=pc['QuickDatas'];source=xb['QuickDatas'];names=xbox_names(xr,source)
     stats=Counter();candidates={};audit=[]
@@ -55,7 +77,7 @@ def select(pc,pr,ps,xb,xr,xs,replace_shared):
         payload,refs,counts=codec.convert(record,'>','<',xb,ps)
         need(codec.convert(payload,'<','>',xb,ps)==(record,refs,counts),'source roundtrip')
         stats['source']+=1
-        missing=[(group,k) for group,k in sorted(refs) if k not in pc[group]]
+        missing=[(group,k) for group,k in sorted(refs) if k not in target[group]]
         row={'id':key,'source_sha256':codec.sha(record),'native_sha256':codec.sha(payload),
              'direct_refs':[{'group':g,'id':k} for g,k in sorted(refs)],
              'missing':[{'group':g,'id':k} for g,k in missing]}
@@ -64,7 +86,7 @@ def select(pc,pr,ps,xb,xr,xs,replace_shared):
         else:
             # Validate the converted record against the actual target index,
             # not just the original Xbox index.
-            need(codec.convert(payload,'<','>',pc,ps)==(record,refs,counts),'PC reference validation')
+            need(codec.convert(payload,'<','>',target,ps)==(record,refs,counts),'PC reference validation')
             stats['direct_ids_resolved']+=1
             if key in rows:
                 old=evidence.record(pr,rows,key)
@@ -80,6 +102,7 @@ def select(pc,pr,ps,xb,xr,xs,replace_shared):
         row['status']=reason;stats[reason]+=1;audit.append(row)
     expected={'source':818,'direct_ids_resolved':100,'missing_direct_ids':718,'identical':32,
               'added':6,'shared_replaced' if replace_shared else 'shared_preserved':62}
+    if expanded:expected.update(direct_ids_resolved=112,missing_direct_ids=706,added=7,shared_preserved=73)
     need(stats==expected,'original destruction corpus drift')
     return candidates,dict(stats),audit
 
@@ -114,11 +137,12 @@ def pack(pc,raw,candidates):
     return bytes(result),index
 
 
-def prepare(pc_index,pc_quickdatas,pc_metadata,xbox_index,xbox_quickdatas,xbox_metadata,out,replace_shared=False):
+def prepare(pc_index,pc_quickdatas,pc_metadata,xbox_index,xbox_quickdatas,xbox_metadata,out,replace_shared=False,particle_candidate=None):
     pc,pr,ps=codec.load(pc_index,pc_quickdatas,pc_metadata,'<')
     xb,xr,xs=codec.load(xbox_index,xbox_quickdatas,xbox_metadata,'>')
-    candidates,stats,audit=select(pc,pr,ps,xb,xr,xs,replace_shared)
-    raw,index=pack(pc,pr,candidates)
+    target,particles=particle_generation(particle_candidate,pc) if particle_candidate is not None else (None,None)
+    candidates,stats,audit=select(pc,pr,ps,xb,xr,xs,replace_shared,target)
+    raw,index=pack(target if target is not None else pc,pr,candidates)
     out=Path(out).resolve();root=Path(__file__).resolve().parents[2]
     need(not out.exists() and out!=root and root not in out.parents,'private new output required')
     out.parent.mkdir(parents=True,exist_ok=True)
@@ -127,9 +151,14 @@ def prepare(pc_index,pc_quickdatas,pc_metadata,xbox_index,xbox_quickdatas,xbox_m
             'source_index_sha256':world.SHA256_PC_INDEX,
             'shared_replacements_enabled':replace_shared,'transitive_dependencies_verified':False,
             'live_game_verified':False,'installation_approved':False,'records':audit}
+    if particles is not None:
+        report.update(format='HulkPC-breakable-particle-candidate-v1',particle_source_pins=PARTICLE_PINS,
+                      particle_material_runtime_verified=False)
+        report['files']['PCLEFFEC.ARC']=codec.sha(particles)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';data=stage/'Data';data.mkdir(parents=True)
         (data/'QUICKDAT.ARC').write_bytes(raw);(data/'index.ind').write_bytes(index)
+        if particles is not None:(data/'PCLEFFEC.ARC').write_bytes(particles)
         (stage/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         stage.rename(out)
     return {k:v for k,v in report.items() if k!='records'}
@@ -141,5 +170,6 @@ if __name__=='__main__':
         for name in ('index','quickdatas','metadata'):p.add_argument('--'+label+'-'+name,type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--replace-shared',action='store_true')
+    p.add_argument('--particle-candidate',type=Path,help='pinned experimental 346-effect native generation')
     a=p.parse_args()
-    print(json.dumps(prepare(a.pc_index,a.pc_quickdatas,a.pc_metadata,a.xbox_index,a.xbox_quickdatas,a.xbox_metadata,a.out,a.replace_shared),indent=2))
+    print(json.dumps(prepare(a.pc_index,a.pc_quickdatas,a.pc_metadata,a.xbox_index,a.xbox_quickdatas,a.xbox_metadata,a.out,a.replace_shared,a.particle_candidate),indent=2))
