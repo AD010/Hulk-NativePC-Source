@@ -14,6 +14,28 @@
 #include <array>
 namespace hulk::eor::gpu {
 namespace {
+// The standalone pinned Vulkan backend exposes absolute float bias.
+// Legacy host-only builds may still have an unpatched Diligent header;
+// refuse nonzero constants there rather than truncate them to an integer.
+template<class Rasterizer>
+bool SetOriginalRectDepthBias(Rasterizer& raster,const xdk::RectDepthBias& bias) noexcept {
+  if constexpr(requires { raster.DepthBiasAbsolute; }) {
+    raster.DepthBias=bias.constant;
+    raster.DepthBiasAbsolute=bias.constant!=0.f;
+  } else {
+    if(bias.constant!=0.f)return false;
+    raster.DepthBias=0;
+  }
+  raster.SlopeScaledDepthBias=bias.slope;
+  raster.DepthBiasClamp=0.f;
+  return true;
+}
+template<class Rasterizer>
+bool MatchesDepthBiasRepresentation(const Rasterizer& a,const Rasterizer& b) noexcept {
+  if constexpr(requires { a.DepthBiasAbsolute; })
+    return a.DepthBiasAbsolute==b.DepthBiasAbsolute;
+  return true;
+}
 // Read the original device shadow using the pinned USA XDK register group
 // index, not the source's linear offset treated as a GPU register address.
 std::optional<Diligent::COMPARISON_FUNCTION> OriginalCompare(
@@ -178,10 +200,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
         result.DSVFormat==TEX_FORMAT_D24_UNORM_S8_UINT && !(*original_depth_rt&(1u<<16u)),
         source.ReadOriginalXenosRegister(0x2380u),source.ReadOriginalXenosRegister(0x2381u));
     if(!bias)return {};
-    result.RasterizerDesc.DepthBias=bias->constant;
-    result.RasterizerDesc.DepthBiasAbsolute=bias->constant!=0.f;
-    result.RasterizerDesc.SlopeScaledDepthBias=bias->slope;
-    result.RasterizerDesc.DepthBiasClamp=0.f;
+    if(!SetOriginalRectDepthBias(result.RasterizerDesc,*bias))return {};
   }
   result.RasterizerDesc.FillMode=FILL_MODE_SOLID;
   result.RasterizerDesc.CullMode=(*raster&1u) ? CULL_MODE_FRONT :
@@ -250,7 +269,7 @@ bool MatchesOriginalXdkGraphicsState(
      expected.RasterizerDesc.FrontCounterClockwise!=
         state.RasterizerDesc.FrontCounterClockwise ||
      expected.RasterizerDesc.FillMode!=state.RasterizerDesc.FillMode ||
-     expected.RasterizerDesc.DepthBiasAbsolute!=state.RasterizerDesc.DepthBiasAbsolute ||
+     !MatchesDepthBiasRepresentation(expected.RasterizerDesc,state.RasterizerDesc) ||
      expected.RasterizerDesc.DepthBias!=state.RasterizerDesc.DepthBias ||
      expected.RasterizerDesc.SlopeScaledDepthBias!=state.RasterizerDesc.SlopeScaledDepthBias ||
      expected.RasterizerDesc.DepthBiasClamp!=state.RasterizerDesc.DepthBiasClamp ||
