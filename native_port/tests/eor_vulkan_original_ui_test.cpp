@@ -148,14 +148,14 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
      pso.bindings.RawPtr()==repeated.bindings.RawPtr())
     throw std::runtime_error("Immutable PSO reuse lost independent mutable SRBs");
   // A wrong shader stage must never alias the already cached VS/PS PSO.
-  auto* vertex=modules.GetOrCreate(bank,pass.original_vertex_shader_sha256,Stage::Vertex);
+  auto* vertex_shader=modules.GetOrCreate(bank,pass.original_vertex_shader_sha256,Stage::Vertex);
   auto* pixel=modules.GetOrCreate(bank,pass.original_pixel_shader_sha256,Stage::Pixel);
   auto exact=gpu;
   exact.InputLayout.NumElements=static_cast<Uint32>(pass.exact_host_input_layout.size());
   exact.InputLayout.LayoutElements=pass.exact_host_input_layout.data();
   RefCntAutoPtr<IPipelineState> invalid;
   bool rejected=false;
-  try {modules.CreateOrReuseOriginalGraphicsPipeline(vertex,pixel,exact,&invalid,vertex);}
+  try {modules.CreateOrReuseOriginalGraphicsPipeline(vertex_shader,pixel,exact,&invalid,vertex_shader);}
   catch(const std::invalid_argument&) {rejected=true;}
   if(!rejected || invalid)throw std::runtime_error("Non-geometry module accepted as post-VS stage");
   auto still_original=eor::gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,pass);
