@@ -30,13 +30,27 @@
 #include "RenderDevice.h"
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace Diligent;
 namespace eor = hulk::eor;
 
 static std::vector<std::byte> ReadPixels(IRenderDevice* device, IDeviceContext* context, ITexture* image) {
+  if(!image)throw std::runtime_error("Vulkan readback image missing");
   auto desc=image->GetDesc();
+  // Reject unsupported copy/mapping layouts before issuing GPU work.
+  if(desc.Type!=RESOURCE_DIM_TEX_2D || desc.SampleCount!=1 || desc.MipLevels!=1 ||
+     desc.ArraySize!=1 || !desc.Width || !desc.Height ||
+     (desc.Format!=TEX_FORMAT_RGBA16_FLOAT && desc.Format!=TEX_FORMAT_RGBA8_UNORM &&
+      desc.Format!=TEX_FORMAT_BGRA8_UNORM && desc.Format!=TEX_FORMAT_R32_FLOAT))
+    throw std::runtime_error("Unsupported integration-test readback format");
+  const size_t bytes_per_pixel=desc.Format==TEX_FORMAT_RGBA16_FLOAT?8u:4u;
+  if(size_t(desc.Width)>std::numeric_limits<size_t>::max()/bytes_per_pixel)
+    throw std::runtime_error("Vulkan readback row size overflow");
+  const size_t pitch=size_t(desc.Width)*bytes_per_pixel;
+  if(size_t(desc.Height)>std::numeric_limits<size_t>::max()/pitch)
+    throw std::runtime_error("Vulkan readback image size overflow");
   desc.Name="Original USA atlas readback";
   desc.Usage=USAGE_STAGING;
   desc.BindFlags=BIND_NONE;
@@ -48,21 +62,20 @@ static std::vector<std::byte> ReadPixels(IRenderDevice* device, IDeviceContext* 
                           staging,RESOURCE_STATE_TRANSITION_MODE_TRANSITION};
   context->CopyTexture(copy);
   context->WaitForIdle();
-  const size_t bytes_per_pixel=desc.Format==TEX_FORMAT_RGBA16_FLOAT?8u:4u;
-  if(desc.SampleCount!=1 || (desc.Format!=TEX_FORMAT_RGBA16_FLOAT && desc.Format!=TEX_FORMAT_RGBA8_UNORM && desc.Format!=TEX_FORMAT_BGRA8_UNORM && desc.Format!=TEX_FORMAT_R32_FLOAT))
-    throw std::runtime_error("Unsupported integration-test readback format");
-  const size_t pitch=size_t(desc.Width)*bytes_per_pixel;
   std::vector<std::byte> pixels(pitch*desc.Height);
   MappedTextureSubresource mapped{};
   context->MapTextureSubresource(staging,0,0,MAP_READ,MAP_FLAG_DO_NOT_WAIT,nullptr,mapped);
   if (!mapped.pData) throw std::runtime_error("Vulkan atlas readback failed");
-  if(mapped.Stride>=pitch) {
+  const bool valid_stride=mapped.Stride>=pitch &&
+      mapped.Stride<=std::numeric_limits<size_t>::max() &&
+      (desc.Height==1 || size_t(mapped.Stride)<=(std::numeric_limits<size_t>::max()-pitch)/(desc.Height-1u));
+  if(valid_stride) {
     for(Uint32 y=0;y<desc.Height;++y)
       std::memcpy(pixels.data()+size_t(y)*pitch,
-                  static_cast<const std::byte*>(mapped.pData)+y*mapped.Stride,pitch);
+                  static_cast<const std::byte*>(mapped.pData)+size_t(y)*size_t(mapped.Stride),pitch);
   }
   context->UnmapTextureSubresource(staging,0,0);
-  if(mapped.Stride<pitch)throw std::runtime_error("Invalid Vulkan readback row stride");
+  if(!valid_stride)throw std::runtime_error("Invalid Vulkan readback row stride");
   return pixels;
 }
 
@@ -1635,6 +1648,8 @@ static void VerifyFloat24SceneResolve(IRenderDevice* device,IDeviceContext* cont
   if(!view || view->GetTexture()->GetDesc().Format!=TEX_FORMAT_R32_FLOAT)
     throw std::runtime_error("Float24 Resolve has no decoded sampled image");
   const auto pixels=ReadPixels(device,context,view->GetTexture());
+  if(pixels.size()!=size_t(w)*h*4u)
+    throw std::runtime_error("Float24 scene invalid depth readback size");
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
     uint32_t value=0;std::memcpy(&value,pixels.data()+4u*(y*w+x),4u);
     if(value!=std::bit_cast<uint32_t>(x<w/2?left_depth:right_depth))
@@ -2362,6 +2377,8 @@ static void VerifyUsaFrontendMeshes(IRenderDevice* device,const char* index,cons
 }
 
 int main(int argc,char** argv) {
+  // A driver crash or timeout must not discard the last completed GPU phase.
+  std::cout<<std::unitbuf;
   try {
     if (argc!=2 && argc!=3 && argc!=4 && argc!=5 && argc!=6 && argc!=7 && argc!=10) throw std::invalid_argument("Expected USA INDEX.IND and TEXTURES.ARC paths");
     auto* factory=LoadAndGetEngineFactoryVk();
@@ -2407,10 +2424,15 @@ int main(int argc,char** argv) {
       if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)
         throw std::runtime_error("RECTLIST original shader bank coverage incomplete");
       eor::gpu::DiligentAotShaderModules shaders(device);
+      std::cout<<"[GPU PHASE] Float24 scene resolve\n";
       VerifyFloat24SceneResolve(device,context,shaders,bank,effects);
+      std::cout<<"[GPU PHASE] 1x-4x-1x relayout\n";
       VerifyNativeSampleRelayout(device,context,true);
+      std::cout<<"[GPU PHASE] implicit float24 MSAA\n";
       VerifyOriginalImplicitFloat24MSAA(device,context,shaders,bank,effects);
+      std::cout<<"[GPU PHASE] original depth quantization\n";
       VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
+      std::cout<<"[GPU PHASE] RECTLIST depth bias\n";
       VerifyFillRectRegisters(device,context,shaders,bank,effects);
       return 0;
     }
