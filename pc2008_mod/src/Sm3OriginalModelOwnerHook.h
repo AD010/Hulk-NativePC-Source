@@ -15,7 +15,7 @@ inline std::mutex mutex;
 inline OriginalSurfaceCrosswalk crosswalk;
 inline std::unordered_map<uint32_t,std::vector<OriginalModelMeshOwner>> byMesh;
 inline std::unordered_map<uint32_t,std::vector<uint32_t>> byModel;
-inline std::unordered_set<uint64_t> reported;
+inline std::unordered_set<uint64_t> reported,reportedLights;
 inline size_t total=0;
 inline bool Read(uint32_t a,void* p,size_t n)noexcept {
     SIZE_T count=0;
@@ -137,12 +137,28 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
         auto read=&Read;OriginalModelReader reader(read);
         if(!reader.Verify(row))return;
         const uint64_t key=(uint64_t(p->model)<<32)|p->pcOrdinal;
-        if(!reported.insert(key).second)return;
-        char message[256]{};
-        std::snprintf(message,sizeof(message),
-            "[HulkPC] SM3 live owner candidate model=%08x pc_surface=%u xbox_surface=%u xbox_key=%08x (no replacement)\n",
-            p->model,p->pcOrdinal,p->xboxOrdinal,p->xboxKey);
-        OutputDebugStringA(message);
+        if(reported.insert(key).second){
+            char message[256]{};
+            std::snprintf(message,sizeof(message),
+                "[HulkPC] SM3 live owner candidate model=%08x pc_surface=%u xbox_surface=%u xbox_key=%08x (no replacement)\n",
+                p->model,p->pcOrdinal,p->xboxOrdinal,p->xboxKey);
+            OutputDebugStringA(message);
+        }
+        // Keep the light capture independently retryable: the first draw of
+        // a surface may have no group-2 upload. Log actual PC vector bits
+        // once per verified owner, never bind them to an Xbox light slot.
+        if(reportedLights.find(key)==reportedLights.end()){
+            OriginalPcLightSnapshot light;
+            if(ReadOriginalPcLighting(read,ctx,light)&&reportedLights.insert(key).second){
+                for(unsigned i=0;i<light.slots.size();++i){
+                    const auto& v=light.slots[i];char message[256]{};
+                    std::snprintf(message,sizeof(message),
+                        "[HulkPC] SM3 PC light model=%08x surface=%u slot=%u bits=%08x,%08x,%08x,%08x (PC only)\n",
+                        p->model,p->pcOrdinal,i,v[0],v[1],v[2],v[3]);
+                    OutputDebugStringA(message);
+                }
+            }
+        }
     }catch(...){Disable();}
 }
 #endif
