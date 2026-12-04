@@ -203,12 +203,12 @@ void BindOriginalVertexImage2D(Diligent::IRenderDevice* device,
 static void PrepareOriginalResolvedSampler(OriginalSamplerStage stage,Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
     const std::array<uint32_t,6>& fetch,bool force_point,
-    uint32_t width,uint32_t height,bool fp16,bool depth24) {
+    uint32_t width,uint32_t height,bool fp16,bool depth24,bool float24) {
   using namespace Diligent;
   if(!device || !bindings || slot>=16 || !width || !height ||
      (stage==OriginalSamplerStage::Vertex && (slot>=4u || force_point)) ||
      (fetch[0]&1023u)!=2u || (fetch[1]&(1u<<10)) ||
-     ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],fp16,depth24)==OriginalResolvedView::Invalid ||
+     ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],fp16,depth24,float24)==OriginalResolvedView::Invalid ||
      (fetch[5]>>9&3u)!=1u || (fetch[2]>>26) ||
      (fetch[2]&8191u)+1u!=width || ((fetch[2]>>13)&8191u)+1u!=height ||
      (fetch[4]>>2&255u) || (fetch[3]>>28) ||
@@ -240,13 +240,13 @@ static void PrepareOriginalResolvedSampler(OriginalSamplerStage stage,Diligent::
 void PrepareOriginalResolvedPixelSampler(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
     const std::array<uint32_t,6>& fetch,bool force_point,
-    uint32_t width,uint32_t height,bool fp16,bool depth24) {
-  PrepareOriginalResolvedSampler(OriginalSamplerStage::Pixel,device,bindings,slot,fetch,force_point,width,height,fp16,depth24);
+    uint32_t width,uint32_t height,bool fp16,bool depth24,bool float24) {
+  PrepareOriginalResolvedSampler(OriginalSamplerStage::Pixel,device,bindings,slot,fetch,force_point,width,height,fp16,depth24,float24);
 }
 void PrepareOriginalResolvedVertexSampler(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
-    const std::array<uint32_t,6>& fetch,uint32_t width,uint32_t height,bool fp16,bool depth24) {
-  PrepareOriginalResolvedSampler(OriginalSamplerStage::Vertex,device,bindings,slot,fetch,false,width,height,fp16,depth24);
+    const std::array<uint32_t,6>& fetch,uint32_t width,uint32_t height,bool fp16,bool depth24,bool float24) {
+  PrepareOriginalResolvedSampler(OriginalSamplerStage::Vertex,device,bindings,slot,fetch,false,width,height,fp16,depth24,float24);
 }
 void BindVerifiedOriginalEorTextures(
     Diligent::IShaderResourceBinding* srb,

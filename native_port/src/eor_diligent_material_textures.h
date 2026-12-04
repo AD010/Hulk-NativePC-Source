@@ -35,14 +35,14 @@ void BindOriginalVertexImage2D(Diligent::IRenderDevice* device,
     uint32_t slot,const std::array<uint32_t,6>& fetch);
 void PrepareOriginalResolvedVertexSampler(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
-    const std::array<uint32_t,6>& fetch,uint32_t source_width,uint32_t source_height,bool fp16,bool depth24=false);
+    const std::array<uint32_t,6>& fetch,uint32_t source_width,uint32_t source_height,bool fp16,bool depth24=false,bool float24=false);
 // Prepare a single-level, identity-swizzled source Resolve sampler BEFORE
 // scene submission. Its actual SRV is populated only after the recorded
 // source Resolve has executed in the native target graph.
 void PrepareOriginalResolvedPixelSampler(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
     const std::array<uint32_t,6>& fetch,bool force_point,
-    uint32_t source_width,uint32_t source_height,bool fp16,bool depth24=false);
+    uint32_t source_width,uint32_t source_height,bool fp16,bool depth24=false,bool float24=false);
 // Resolve all shader variables before mutating the binding. Never invent
 // variable names, register numbers, or bind a fallback/magenta texture.
 // An empty list is valid only when the calling shader uses no textures;

@@ -33,10 +33,12 @@ enum class NativeDepthFormat : uint8_t { Unknown, D24S8, D32Float, None, D24FS8 
 // A scalar AOT sampler consumes the logical components returned by its
 // source TFETCH. For a native RGBA Resolve, the original format-6 B,G,R,A
 // mapping is a view, not a second copy or a guest-memory texture.
-enum class OriginalResolvedView : uint8_t { Invalid, Identity, BlueFirst, DepthRR11 };
+enum class OriginalResolvedView : uint8_t { Invalid, Identity, BlueFirst, DepthRR11, DepthFloatRR11 };
 inline constexpr OriginalResolvedView ClassifyOriginalResolvedView(
-    uint32_t format,uint32_t sampling,bool fp16,bool depth24) noexcept {
+    uint32_t format,uint32_t sampling,bool fp16,bool depth24,bool float24=false) noexcept {
   const auto layout=sampling&0x7ffffu;
+  if(float24)return depth24 && format==23u && layout==0x1690u ?
+      OriginalResolvedView::DepthFloatRR11:OriginalResolvedView::Invalid;
   if(depth24)return format==22u && layout==0x1690u ?
       OriginalResolvedView::DepthRR11:OriginalResolvedView::Invalid;
   if(fp16)return format==29u && layout==0xd11u ?
@@ -103,6 +105,9 @@ struct OriginalNativeTargetGraph {
     return it!=depth_resolves.end() && (it->second==src || additional_depth_resolve_sources.contains({dest,src}));
   }
   bool HasDepthResolve(uint32_t id) const noexcept {return depth_resolves.contains(id);}
+  bool HasFloat24DepthResolve(uint32_t id) const noexcept {
+    const auto it=depth_resolves.find(id);return it!=depth_resolves.end() && float24_depth_owners.contains(it->second);
+  }
   // Proven identical source color layout: distinct logical XDK owners,
   // a single ordinary native Vulkan texture. No guest memory is allocated.
   std::map<uint32_t,uint32_t> identical_color_backing;
@@ -181,7 +186,7 @@ struct OriginalNativeTargetGraph {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
 };
-// Original USA selector 4: single-sample D24S8 snapshot. The exact
+// Original USA selector 4: single-sample packed depth snapshot. The exact
 // rectangle and destination POINT may name a shadow atlas subregion.
 inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand& cmd) noexcept {
   if(cmd.kind!=xdk::CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[3] ||
@@ -196,7 +201,7 @@ inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand&
   const auto surface=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2000u);
   const auto depth=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u);
   if(!size.width || !size.height || size.width>8192u || size.height>8192u ||
-     !surface || !depth || ((*surface>>16u)&3u) || ((*depth>>16u)&1u) ||
+     !surface || !depth || ((*surface>>16u)&3u) ||
      (*surface&0x3fffu)<size.width)return {};
   return live.original_depth_guest_object;
 }
@@ -462,7 +467,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   }
   for(auto id:graph.depths)if(!charge(id,true,false))return false;
   for(const auto& [dest,src]:graph.depth_resolves)
-    if(!graph.HasResolve(dest) || !graph.HasDepthImage(src) || graph.float24_depth_owners.contains(src) || graph.Samples(src,0)!=1u ||
+    if(!graph.HasResolve(dest) || !graph.HasDepthImage(src) || graph.Samples(src,0)!=1u ||
        graph.Samples(dest,0)!=1u || graph.HasColor(dest) || graph.HasDepth(dest) ||
        graph.color_formats.contains(dest) ||
        !graph.extents.contains(dest) || !graph.extents.contains(src) ||
@@ -473,12 +478,19 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   // independently by the command planner and executor. Charge each
   // actual destination allocation, not the source DSV's extent.
   for(const auto& [dest,src]:graph.additional_depth_resolve_sources)
-    if(!graph.HasDepthResolve(dest) || !graph.HasDepthImage(src) || graph.float24_depth_owners.contains(src) ||
+    if(!graph.HasDepthResolve(dest) || !graph.HasDepthImage(src) || graph.HasFloat24DepthResolve(dest)!=graph.float24_depth_owners.contains(src) ||
        graph.Samples(src,0)!=1u || !graph.extents.contains(src))return false;
   for(auto id:graph.three_cascade_atlas_padding)
-    if(!graph.HasDepthResolve(id) || !graph.HasResolve(id) || !graph.extents.contains(id) ||
+    if(!graph.HasDepthResolve(id) || graph.HasFloat24DepthResolve(id) || !graph.HasResolve(id) || !graph.extents.contains(id) ||
        graph.extents.at(id)!=xdk::OriginalSurfaceExtent{2048u,2048u})return false;
-  for(auto id:graph.resolves)if(!charge(id,graph.HasDepthResolve(id),true))return false;
+  for(auto id:graph.resolves) {
+    if(!charge(id,graph.HasDepthResolve(id),true))return false;
+    if(graph.HasFloat24DepthResolve(id)) {
+      const auto size=graph.HostExtent(id,frame);
+      const auto bytes=uint64_t(size.width)*size.height*4u;
+      if(bytes>remaining)return false;remaining-=bytes;
+    }
+  }
   for(auto id:graph.partial_msaa_sources)
     if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
   // The final scene has an additional single-sample image only for MSAA.
@@ -605,13 +617,13 @@ template<size_t N>
 inline void ObserveOriginalDepthResolveExtent(uint32_t destination,uint32_t sampled,
     uint32_t valid,const std::array<uint32_t,N>& objects,
     const std::array<std::array<uint32_t,6>,N>& fetches,
-    std::optional<xdk::OriginalSurfaceExtent>& found,bool& conflict) noexcept {
+    std::optional<xdk::OriginalSurfaceExtent>& found,bool& conflict,uint32_t expected_format=22u) noexcept {
   static_assert(N>0 && N<32);
   for(size_t slot=0;slot<N;++slot) {
     if(!(sampled&(1u<<slot)) || objects[slot]!=destination)continue;
     const auto& fetch=fetches[slot];
     if(!(valid&(1u<<slot)) || (fetch[5]>>9&3u)!=1u ||
-       (fetch[2]>>26) || (fetch[1]&63u)!=22u) {
+       (fetch[2]>>26) || (fetch[1]&63u)!=expected_format) {
       conflict=true;continue;
     }
     const xdk::OriginalSurfaceExtent extent{(fetch[2]&8191u)+1u,
@@ -962,6 +974,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   const auto observed_depth_destination=[&](const xdk::RawCommand& resolve,bool& conflict)
       ->std::optional<xdk::OriginalSurfaceExtent> {
     std::optional<xdk::OriginalSurfaceExtent> found;
+    const auto encoding=resolve.captured_resolve_fixed?resolve.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
+    if(!encoding){conflict=true;return {};}
+    const auto expected_format=((*encoding>>16u)&1u)?23u:22u;
     const auto first=static_cast<size_t>(&resolve-source.commands.data())+1u;
     for(size_t i=first;i<source.commands.size();++i) {
       const auto& cmd=source.commands[i];
@@ -974,12 +989,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
          draw.observed_live_pixel_shader_header->pixel_sampling)
         ObserveOriginalDepthResolveExtent(resolve.gpr[3],
             draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots,
-            regs.valid_pixel_fetch,live.original_texture_guest_objects,regs.pixel_fetch,found,conflict);
+            regs.valid_pixel_fetch,live.original_texture_guest_objects,regs.pixel_fetch,found,conflict,expected_format);
       if(draw.observed_live_vertex_shader_header &&
          draw.observed_live_vertex_shader_header->vertex_sampling)
         ObserveOriginalDepthResolveExtent(resolve.gpr[3],
             draw.observed_live_vertex_shader_header->vertex_sampling->sampled_slots,
-            regs.valid_vertex_fetch,live.original_vertex_texture_guest_objects,regs.vertex_fetch,found,conflict);
+            regs.valid_vertex_fetch,live.original_vertex_texture_guest_objects,regs.vertex_fetch,found,conflict,expected_format);
     }
     return found;
   };
@@ -1155,8 +1170,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(cmd.gpr[1]==4u) {
         backing_complete=false;
         const auto id=OriginalDepthResolveSource(cmd);
-        if(!id || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
-           !register_samples(*id,1u) || !register_depth(*id,NativeDepthFormat::D24S8))return reject("unverified original depth Resolve surface or encoding");
+        const auto encoding=cmd.captured_resolve_fixed?cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
+        if(!id || !encoding || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
+           !register_samples(*id,1u) || !register_depth(*id,((*encoding>>16u)&1u)?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8))return reject("unverified original depth Resolve surface or encoding");
         depths.insert(*id);output.format.depth=NativeDepthFormat::D24S8;
         continue;
       }
@@ -1608,10 +1624,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         const auto& fetch=registers.pixel_fetch[1];
         const auto& scene_fetch=registers.pixel_fetch[0];
         if(scene_depth!=atlas && completed_resolves.contains(scene_depth) &&
-           graph.HasDepthResolve(scene_depth) &&
+           graph.HasDepthResolve(scene_depth) && !graph.HasFloat24DepthResolve(scene_depth) &&
            ClassifyOriginalResolvedView(scene_fetch[1]&63u,scene_fetch[3],false,true)==OriginalResolvedView::DepthRR11 &&
            tiles!=shadow_atlas_tiles.end() && tiles->second==7u &&
-           !completed_resolves.contains(atlas) && graph.HasDepthResolve(atlas) &&
+           !completed_resolves.contains(atlas) && graph.HasDepthResolve(atlas) && !graph.HasFloat24DepthResolve(atlas) &&
            ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],false,true)==OriginalResolvedView::DepthRR11 &&
            (fetch[5]>>9&3u)==1u && fetch[2]==(2047u|(2047u<<13))) {
           graph.three_cascade_atlas_padding.insert(atlas);
@@ -1780,6 +1796,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           if(!register_extent(dest,dst) || !register_samples(dest,1u))
             return reject("original depth Resolve destination extent or samples changed");
           const auto [it,inserted]=graph.depth_resolves.emplace(dest,*id);
+          if(graph.float24_depth_owners.contains(it->second)!=graph.float24_depth_owners.contains(*id))
+            return reject("depth Resolve destination mixes 20e4 and UNORM24 encoding");
           // #287 command 136: another initialized depth surface writes
           // the next region of the same sampled atlas. Preserve both
           // source identities; coverage remains destination-relative.
@@ -1787,7 +1805,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
             graph.additional_depth_resolve_sources.emplace(dest,*id);
           resolve_destinations.insert(dest);
           auto& tiles=shadow_atlas_tiles[dest];
-          if(cmd.lr==0x8263ba08u &&
+          if(!graph.HasFloat24DepthResolve(dest) && cmd.lr==0x8263ba08u &&
              src==xdk::OriginalSurfaceExtent{1024u,1024u} &&
              dst==xdk::OriginalSurfaceExtent{2048u,2048u} &&
              far_cleared_shadow_sources.contains(*id) &&

@@ -1,6 +1,7 @@
 #include "eor_diligent_scene_targets.h"
 #include "eor_physical_depth_attachment.h"
 #include "eor_depth20e4.h"
+#include "eor_spirv_depth20e4_resolve.h"
 #include "volk.h"
 #include "RenderDeviceVk.h"
 #include "DeviceContextVk.h"
@@ -57,6 +58,10 @@ struct DiligentSceneTargets::State {
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;
   };
   Diligent::RefCntAutoPtr<Diligent::IShader> relayout_vs;
+  Diligent::RefCntAutoPtr<Diligent::IPipelineState> float24_resolve_pipeline;
+  decltype(intermediates) float24_decode_targets;
+  bool PrepareFloat24ResolvePipeline();
+  bool DecodeFloat24Resolve(uint32_t owner,Diligent::ITexture* source);
   std::map<RelayoutKey,RelayoutPipeline> relayout_pipelines;
   bool Relayout(Diligent::ITexture* source,Diligent::ITexture* destination,bool depth);
   using StencilRelayoutKey=std::tuple<Diligent::TEXTURE_FORMAT,uint32_t,uint32_t,uint32_t>;
@@ -81,6 +86,62 @@ struct DiligentSceneTargets::State {
   uint32_t physical_mrt_count=0;
   std::array<uint32_t,4> physical_mrt_owners{};
 };
+bool DiligentSceneTargets::State::PrepareFloat24ResolvePipeline() {
+  using namespace Diligent;
+  if(float24_resolve_pipeline)return true;
+  const auto shader=[&](const uint32_t* words,size_t bytes,SHADER_TYPE stage) {
+    ShaderCreateInfo ci{};ci.Desc.Name="EoR 20e4 depth Resolve";
+    ci.Desc.ShaderType=stage;ci.Desc.UseCombinedTextureSamplers=false;
+    ci.EntryPoint="main";ci.ByteCode=words;ci.ByteCodeSize=bytes;
+    RefCntAutoPtr<IShader> result;device->CreateShader(ci,&result);
+    if(result && result->GetStatus(true)!=SHADER_STATUS_READY)result.Release();
+    return result;
+  };
+  if(!relayout_vs)relayout_vs=shader(relayout::kRelayoutVS,sizeof(relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
+  const auto code=BuildDepth20e4ResolveSpirv();
+  auto ps=shader(code.data(),code.size()*sizeof(uint32_t),SHADER_TYPE_PIXEL);
+  if(!relayout_vs || !ps)return false;
+  GraphicsPipelineStateCreateInfo ci{};
+  ci.PSODesc.Name="EoR native float24 Resolve decode";
+  ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
+  ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+  ci.pVS=relayout_vs;ci.pPS=ps;
+  auto& g=ci.GraphicsPipeline;
+  g.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  g.RasterizerDesc.CullMode=CULL_MODE_NONE;g.RasterizerDesc.ScissorEnable=true;
+  g.DepthStencilDesc.DepthEnable=false;g.DepthStencilDesc.DepthWriteEnable=false;
+  g.DepthStencilDesc.StencilEnable=false;
+  g.NumRenderTargets=1;g.RTVFormats[0]=TEX_FORMAT_R32_FLOAT;g.SmplDesc.Count=1;
+  RefCntAutoPtr<IPipelineState> pso;device->CreateGraphicsPipelineState(ci,&pso);
+  if(!pso || pso->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return false;
+  float24_resolve_pipeline=std::move(pso);
+  return true;
+}
+bool DiligentSceneTargets::State::DecodeFloat24Resolve(uint32_t owner,Diligent::ITexture* source) {
+  using namespace Diligent;
+  const auto found=float24_decode_targets.find(owner);
+  if(!float24_resolve_pipeline || !source || found==float24_decode_targets.end() || !found->second)return false;
+  const auto& a=source->GetDesc();const auto& b=found->second->GetDesc();
+  if(a.Format!=TEX_FORMAT_D32_FLOAT_S8X24_UINT || b.Format!=TEX_FORMAT_R32_FLOAT ||
+     a.Width!=b.Width || a.Height!=b.Height || a.SampleCount!=1u || b.SampleCount!=1u)return false;
+  TextureViewDesc vd{};vd.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;vd.Format=TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+  RefCntAutoPtr<ITextureView> srv;source->CreateView(vd,&srv);
+  auto* rtv=found->second->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  RefCntAutoPtr<IShaderResourceBinding> binding;
+  float24_resolve_pipeline->CreateShaderResourceBinding(&binding,true);
+  auto* var=binding?binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source"):nullptr;
+  if(!srv || !rtv || !var)return false;
+  var->Set(srv);
+  context->SetRenderTargets(1,&rtv,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const Viewport vp{0,0,float(b.Width),float(b.Height),0,1};
+  const Rect sc{0,0,int(b.Width),int(b.Height)};
+  context->SetViewports(1,&vp,b.Width,b.Height);context->SetScissorRects(1,&sc,b.Width,b.Height);
+  context->SetPipelineState(float24_resolve_pipeline);
+  context->CommitShaderResources(binding,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  return true;
+}
 Diligent::IFramebuffer* DiligentSceneTargets::State::ClearFramebuffer(
     Diligent::ITextureView* rtv,Diligent::ITextureView* dsv) {
   using namespace Diligent;
@@ -450,7 +511,7 @@ void DiligentSceneTargets::Reset() noexcept {
   AbortScene();
   state_->clear_frames.clear();state_->clear_passes.clear();
   state_->resolved.Release();state_->depth.Release();state_->color.Release();
-  state_->depth_resolve_views.clear();state_->blue_first_views.clear();
+  state_->depth_resolve_views.clear();state_->blue_first_views.clear();state_->float24_decode_targets.clear();
   state_->colors.clear();state_->depths.clear();state_->intermediates.clear();state_->partial_msaa_scratch.clear();
   state_->active_color=state_->active_depth=0;
   state_->physical={};state_->original={};state_->formats={};state_->samples=0;
@@ -536,6 +597,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   Diligent::RefCntAutoPtr<Diligent::ITexture> new_color,new_depth,new_resolved;
   decltype(state_->colors) new_colors,new_depths,new_intermediates,new_partial_msaa_scratch;
   decltype(state_->depth_resolve_views) new_depth_resolve_views,new_blue_first_views;
+  decltype(state_->float24_decode_targets) new_float24_decode_targets;
   Diligent::TextureDesc desc;
   desc.Name="EoR verified host color MSAA";
   desc.Type=Diligent::RESOURCE_DIM_TEX_2D;
@@ -669,9 +731,21 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
         state_->device->CreateTexture(desc,nullptr,&target);
         if(!target)return false;
         if(depth) {
+          const bool float24=graph.HasFloat24DepthResolve(guest);
+          Diligent::RefCntAutoPtr<Diligent::ITexture> decoded;
+          if(float24) {
+            if(desc.Format!=Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT || !state_->PrepareFloat24ResolvePipeline())return false;
+            auto output=desc;output.Name="EoR original-range float24 depth Resolve";
+            output.Format=Diligent::TEX_FORMAT_R32_FLOAT;
+            output.BindFlags=Diligent::BIND_FLAGS(Diligent::BIND_RENDER_TARGET|Diligent::BIND_SHADER_RESOURCE);
+            state_->device->CreateTexture(output,nullptr,&decoded);
+            if(!decoded || !decoded->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
+            if(!new_float24_decode_targets.emplace(guest,decoded).second)return false;
+          }
           Diligent::TextureViewDesc view{};
           view.ViewType=Diligent::TEXTURE_VIEW_SHADER_RESOURCE;
-          if(desc.Format==Diligent::TEX_FORMAT_D24_UNORM_S8_UINT)
+          if(float24)view.Format=Diligent::TEX_FORMAT_R32_FLOAT;
+          else if(desc.Format==Diligent::TEX_FORMAT_D24_UNORM_S8_UINT)
             view.Format=Diligent::TEX_FORMAT_R24_UNORM_X8_TYPELESS;
           else if(desc.Format==Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT)
             view.Format=Diligent::TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS;
@@ -679,7 +753,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
           view.Swizzle={Diligent::TEXTURE_COMPONENT_SWIZZLE_R,Diligent::TEXTURE_COMPONENT_SWIZZLE_R,
                         Diligent::TEXTURE_COMPONENT_SWIZZLE_ONE,Diligent::TEXTURE_COMPONENT_SWIZZLE_ONE};
           Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
-          target->CreateView(view,&srv);
+          (float24?decoded.RawPtr():target.RawPtr())->CreateView(view,&srv);
           if(!srv || !new_depth_resolve_views.emplace(guest,std::move(srv)).second)return false;
         } else {
           if(!target->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE))return false;
@@ -705,6 +779,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->colors=std::move(new_colors);
   state_->depths=std::move(new_depths);
   state_->depth_resolve_views=std::move(new_depth_resolve_views);
+  state_->float24_decode_targets=std::move(new_float24_decode_targets);
   state_->blue_first_views=std::move(new_blue_first_views);
   state_->intermediates=std::move(new_intermediates);
   state_->partial_msaa_scratch=std::move(new_partial_msaa_scratch);
@@ -1110,7 +1185,6 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
     args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     state_->context->CopyTexture(args);
-    if(!BindOriginalAttachments()){AbortScene();return false;}
     if(!state_->completed_intermediates.contains(guest)) {
       auto& coverage=state_->intermediate_coverage[guest];
       const bool full=RecordOriginalResolveCoverage(coverage,region,
@@ -1124,6 +1198,9 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
         state_->intermediate_coverage.erase(guest);
       }
     }
+    if(graph.HasFloat24DepthResolve(guest) && state_->completed_intermediates.contains(guest) &&
+       !state_->DecodeFloat24Resolve(guest,it->second.RawPtr())) {AbortScene();return false;}
+    if(!BindOriginalAttachments()){AbortScene();return false;}
     return true;
   } catch(...) {AbortScene();return false;}
 }
@@ -1132,8 +1209,8 @@ Diligent::ITextureView* DiligentSceneTargets::IntermediateColorSRV(
   if(!state_ || !state_->completed_intermediates.contains(guest) ||
      view==OriginalResolvedView::Invalid)return nullptr;
   if(const auto depth=state_->depth_resolve_views.find(guest);depth!=state_->depth_resolve_views.end())
-    return view==OriginalResolvedView::DepthRR11?depth->second.RawPtr():nullptr;
-  if(view==OriginalResolvedView::DepthRR11)return nullptr;
+    return view==(state_->formats.original_graph.HasFloat24DepthResolve(guest)?OriginalResolvedView::DepthFloatRR11:OriginalResolvedView::DepthRR11)?depth->second.RawPtr():nullptr;
+  if(view==OriginalResolvedView::DepthRR11 || view==OriginalResolvedView::DepthFloatRR11)return nullptr;
   if(view==OriginalResolvedView::BlueFirst) {
     const auto it=state_->blue_first_views.find(guest);
     return it==state_->blue_first_views.end()?nullptr:it->second.RawPtr();

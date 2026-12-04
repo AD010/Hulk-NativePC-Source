@@ -49,7 +49,7 @@ static std::vector<std::byte> ReadPixels(IRenderDevice* device, IDeviceContext* 
   context->CopyTexture(copy);
   context->WaitForIdle();
   const size_t bytes_per_pixel=desc.Format==TEX_FORMAT_RGBA16_FLOAT?8u:4u;
-  if(desc.SampleCount!=1 || (desc.Format!=TEX_FORMAT_RGBA16_FLOAT && desc.Format!=TEX_FORMAT_RGBA8_UNORM && desc.Format!=TEX_FORMAT_BGRA8_UNORM))
+  if(desc.SampleCount!=1 || (desc.Format!=TEX_FORMAT_RGBA16_FLOAT && desc.Format!=TEX_FORMAT_RGBA8_UNORM && desc.Format!=TEX_FORMAT_BGRA8_UNORM && desc.Format!=TEX_FORMAT_R32_FLOAT))
     throw std::runtime_error("Unsupported integration-test readback format");
   const size_t pitch=size_t(desc.Width)*bytes_per_pixel;
   std::vector<std::byte> pixels(pitch*desc.Height);
@@ -1462,6 +1462,46 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
 // This test is also run by --mixed-targets, with no private game inputs.
 // Per-pixel distinct bytes distinguish a true sample roundtrip from
 // averaging, quadrant copying or a constant fill.
+// Exercise real scene allocation, ClearF quantization, packed depth
+// region copies, and the separate original-range R32_FLOAT sampled image.
+static void VerifyFloat24SceneResolve(IRenderDevice* device,IDeviceContext* context) {
+  namespace gpu=eor::gpu;
+  constexpr Uint32 w=16,h=16;
+  const eor::native::Size size{w,h};
+  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
+      true,true,{1,4,6,12,true,true,false}};
+  auto& g=format.original_graph;
+  g.colors={4};g.depths={6};g.float24_depth_owners={6};g.resolves={8};
+  g.depth_resolves={{8,6}};g.first_color=g.final_color=4;g.first_depth=6;g.front_buffer=12;
+  g.color_formats={{4,gpu::NativeColorFormat::Rgba8},{12,gpu::NativeColorFormat::Rgba8}};
+  for(auto id:{4u,6u,8u,12u}) {g.extents[id]={w,h};g.sample_counts[id]=1u;}
+  gpu::DiligentSceneTargets scene(device,context);
+  eor::xdk::OriginalXdkClearF clear{};clear.flags=0x31;clear.has_color=true;clear.color={0,0,1,1};
+  clear.depth=std::bit_cast<float>(0x3f00000cu);clear.stencil=0x39;
+  if(!scene.Prepare(frame,format) || !scene.BeginScene() ||
+     !scene.ClearVerifiedOriginalXdk(clear,size))throw std::runtime_error("Float24 scene clear setup failed");
+  const eor::xdk::OriginalResolveRegion left{{0,0,8,16},{0,0}},right{{8,0,16,16},{8,0}};
+  if(!scene.ResolveOriginalDepthIntermediate(8,6,left) ||
+     scene.IntermediateColorSRV(8,gpu::OriginalResolvedView::DepthFloatRR11))
+    throw std::runtime_error("Float24 partial Resolve published incomplete texture");
+  const auto left_depth=eor::xdk::DecodeDepth20e4(eor::xdk::EncodeDepth20e4(clear.depth,eor::xdk::Depth20e4Rounding::NearestEven));
+  clear.flags=0x10;clear.has_color=false;clear.has_rect=true;clear.rect={8,0,16,16};clear.depth=1.f;
+  if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveOriginalDepthIntermediate(8,6,right) ||
+     scene.IntermediateColorSRV(8,gpu::OriginalResolvedView::DepthRR11) ||
+     !scene.ResolveScene())throw std::runtime_error("Float24 scene Resolve failed");
+  auto* view=scene.IntermediateColorSRV(8,gpu::OriginalResolvedView::DepthFloatRR11);
+  if(!view || view->GetTexture()->GetDesc().Format!=TEX_FORMAT_R32_FLOAT)
+    throw std::runtime_error("Float24 Resolve has no decoded sampled image");
+  const auto pixels=ReadPixels(device,context,view->GetTexture());
+  for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
+    uint32_t value=0;std::memcpy(&value,pixels.data()+4u*(y*w+x),4u);
+    if(value!=std::bit_cast<uint32_t>(x<w/2?left_depth:1.f))
+      throw std::runtime_error("Float24 scene Resolve decoded depth mismatch");
+  }
+  std::cout<<"D24FS8 native scene Clear and regional Resolve original-range readback passed\n";
+}
+
 static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context) {
   namespace gpu=eor::gpu;
   // A device can support D24S8 at 1x but require D32S8 at 4x. The
@@ -2170,6 +2210,7 @@ int main(int argc,char** argv) {
       if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)
         throw std::runtime_error("RECTLIST original shader bank coverage incomplete");
       eor::gpu::DiligentAotShaderModules shaders(device);
+      VerifyFloat24SceneResolve(device,context);
       VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
       VerifyFillRectRegisters(device,context,shaders,bank,effects);
       return 0;
