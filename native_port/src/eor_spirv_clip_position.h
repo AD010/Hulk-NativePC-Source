@@ -12,7 +12,19 @@ namespace hulk::eor::aot {
 inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_inside_depth=false,
     bool input_w_is_one=false) {
   if(words.size()<5 || words[0]!=0x07230203u)return false;
-  enum Lane : uint8_t { Unknown=0, X,Y,Z,W,Zero,One };
+  enum Lane : uint8_t { Unknown=0, X,Y,Z,W,Zero,One,UnitInterval,DepthInterval };
+  // Conditional depth proof: the caller verifies finite input Z in
+  // [0,W] and finite W>=1 (or exactly one for constant-W programs).
+  // A bounded lane is never interchangeable with an exact X/Y/W lane.
+  const auto bounded=[](Lane v) {return v==Z || v==W || v==Zero ||
+      v==One || v==UnitInterval || v==DepthInterval;};
+  const auto unit=[](Lane v) {return v==Zero || v==One || v==UnitInterval;};
+  const auto merge=[&](Lane a,Lane b) {
+    if(a==b)return a;
+    if(!require_inside_depth)return Unknown;
+    if(unit(a) && unit(b))return UnitInterval;
+    return bounded(a) && bounded(b)?DepthInterval:Unknown;
+  };
   using Value=std::vector<Lane>;
   std::map<uint32_t,uint32_t> widths,constants,locations,storage,types;
   std::map<uint32_t,std::string> names;
@@ -72,7 +84,7 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_
       const auto width=widths.find(w[1]);
       if(width!=widths.end() && width->second)result_widths[w[2]]=width->second;
     }
-    if(op==43 && n==4 && w[1]==fp)put(w[2],w[1],{w[3]==0u || w[3]==0x80000000u?Zero:w[3]==0x3f800000u?One:Unknown});
+    if(op==43 && n==4 && w[1]==fp)put(w[2],w[1],{w[3]==0u || w[3]==0x80000000u?Zero:w[3]==0x3f800000u?One:(require_inside_depth && w[3]<0x3f800000u)?UnitInterval:Unknown});
     else if(op==44 && n>=4) {Value v;for(size_t j=3;j<n;++j){auto a=get(w[j]);if(a.size()!=1){v.clear();break;}v.push_back(a[0]);}put(w[2],w[1],v);}
     // SPIR-V permits constructing a vector from scalars and smaller
     // vectors. Keep the exact lane provenance instead of rejecting a
@@ -92,7 +104,7 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_
     else if(op==169 && n==6) {
       auto a=get(w[4]);const auto b=get(w[5]);
       if(a.empty() || a.size()!=b.size())continue;
-      for(size_t j=0;j<a.size();++j)if(a[j]!=b[j])a[j]=Unknown;
+      for(size_t j=0;j<a.size();++j)a[j]=merge(a[j],b[j]);
       put(w[2],w[1],std::move(a));
     }
     else if(op==46 && n==3 && widths[w[1]])put(w[2],w[1],Value(widths[w[1]],Zero));
@@ -120,7 +132,25 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_
                 (b[j]==Zero && a[j]!=Unknown))result[j]=c[j];
       }
       put(w[2],w[1],std::move(result));
-    } else if(op==12 && n==7 && glsl && w[3]==glsl && (w[4]==37 || w[4]==40 || w[4]==79 || w[4]==80) && w[5]==w[6])put(w[2],w[1],get(w[5]));
+    } else if(op==12 && n==7 && glsl && w[3]==glsl && (w[4]==37 || w[4]==40 || w[4]==79 || w[4]==80)) {
+      const auto a=get(w[5]),b=get(w[6]);
+      if(a.size()!=b.size() || a.empty())continue;
+      Value result(a.size(),Unknown);
+      for(size_t j=0;j<a.size();++j)result[j]=merge(a[j],b[j]);
+      put(w[2],w[1],std::move(result));
+    } else if(op==12 && n==8 && glsl && w[3]==glsl && (w[4]==43u || w[4]==81u) &&
+              require_inside_depth) {
+      // FClamp/NClamp with known ordered endpoints. Require finite
+      // input provenance, so even FClamp's NaN rules cannot manufacture
+      // a coverage proof from an uninitialized or unknown register.
+      const auto a=get(w[5]),lo=get(w[6]),hi=get(w[7]);
+      if(a.empty() || a.size()!=lo.size() || a.size()!=hi.size())continue;
+      Value result(a.size(),Unknown);
+      for(size_t j=0;j<a.size();++j)
+        if(bounded(a[j]) && lo[j]==Zero && (hi[j]==One || hi[j]==W))
+          result[j]=hi[j]==One?UnitInterval:DepthInterval;
+      put(w[2],w[1],std::move(result));
+    }
     else if(op==79 && n>=6) {
       auto a=get(w[3]);const auto b=get(w[4]);
       const auto width=widths[w[1]];
@@ -134,8 +164,8 @@ inline bool ScalarPreservesClipXYW(std::span<const uint32_t> words,bool require_
     else if(op==82 && n==6){auto a=get(w[3]),b=get(w[4]);if(a.size()==1 && w[5]<b.size()){b[w[5]]=a[0];put(w[2],w[1],b);}}
     else if(op==83 && n==4)put(w[2],w[1],get(w[3]));
     else if((op==129 || op==131 || op==133 || op==136 || op==142) && n==5){auto a=get(w[3]),b=get(w[4]);const auto width=widths[w[1]];if(a.empty())a=Value(width,Unknown);if(b.empty())b=Value(op==142?1:width,Unknown);if(op==142 && b.size()==1)b=Value(width,b[0]);if(a.size()!=width || b.size()!=width)continue;Value result(width,Unknown);for(size_t j=0;j<width;++j){if(op==129){if(a[j]==Zero)result[j]=b[j];else if(b[j]==Zero)result[j]=a[j];}else if(op==131){if(b[j]==Zero)result[j]=a[j];}else if(op==136){if(b[j]==One)result[j]=a[j];}else{if((a[j]==Zero && b[j]!=Unknown) || (b[j]==Zero && a[j]!=Unknown))result[j]=Zero;else if(a[j]==One)result[j]=b[j];else if(b[j]==One)result[j]=a[j];}}put(w[2],w[1],result);}
-    else if(op==245 && n>=5 && (n&1u)){auto a=get(w[3]);if(a.empty())continue;for(size_t j=5;j<n;j+=2){auto b=get(w[j]);if(b.size()!=a.size()){a.clear();break;}for(size_t k=0;k<a.size();++k)if(a[k]!=b[k])a[k]=Unknown;}put(w[2],w[1],a);}
-    else if(op==62 && n>=3 && w[1]==position){auto a=get(w[2]);if(++position_stores!=1 || a.size()!=4 || a[0]!=X || a[1]!=Y || (a[3]!=W && !(input_w_is_one && a[3]==One)) || (require_inside_depth && a[2]!=Z && a[2]!=Zero && a[2]!=One && a[2]!=W))return false;}
+    else if(op==245 && n>=5 && (n&1u)){auto a=get(w[3]);if(a.empty())continue;for(size_t j=5;j<n;j+=2){auto b=get(w[j]);if(b.size()!=a.size()){a.clear();break;}for(size_t k=0;k<a.size();++k)a[k]=merge(a[k],b[k]);}put(w[2],w[1],a);}
+    else if(op==62 && n>=3 && w[1]==position){auto a=get(w[2]);if(++position_stores!=1 || a.size()!=4 || a[0]!=X || a[1]!=Y || (a[3]!=W && !(input_w_is_one && a[3]==One)) || (require_inside_depth && !bounded(a[2])))return false;}
   }
   return position_stores==1;
 }
