@@ -115,6 +115,33 @@ int main() {
     sample_mask.insert(sample_mask.begin()+11,20u);
     sample_mask.insert(sample_mask.begin()+12,{(4u<<16)|71u,20,11,20,(4u<<16)|59u,4,20,3});
     assert(!ScalarGuaranteedFullOutput(sample_mask,false));
+    assert(!ScalarGuaranteedFullOutput(sample_mask,false,true,true));
+    // Draw 465 of the original private #318 post chain has color AND
+    // FragDepth. Depth output is not a coverage mask. The extra opt-in
+    // is valid only after the caller's nonrejecting depth/stencil proof.
+    auto depth=all;
+    depth[5]=(7u<<16)|15u;
+    depth.insert(depth.begin()+11,20u);
+    depth.insert(depth.begin()+12,{(3u<<16)|16u,1,12,
+      (4u<<16)|71u,20,11,22});
+    const auto function=std::find(depth.begin(),depth.end(),(5u<<16)|54u);
+    assert(function!=depth.end());
+    depth.insert(function,{(4u<<16)|32u,21,3,2,(4u<<16)|59u,21,20,3});
+    depth.insert(depth.end()-2,{(3u<<16)|62u,20,22u});
+    assert(!ScalarGuaranteedFullOutput(depth,false,true));
+    assert(ScalarGuaranteedFullOutput(depth,false,true,true));
+    auto wrong_depth=depth;
+    for(size_t i=5;i<wrong_depth.size();i+=wrong_depth[i]>>16)
+      if((wrong_depth[i]&65535u)==16u)wrong_depth[i+2]=7u;
+    assert(!ScalarGuaranteedFullOutput(wrong_depth,false,true,true));
+    wrong_depth=depth;
+    for(size_t i=5;i<wrong_depth.size();i+=wrong_depth[i]>>16)
+      if((wrong_depth[i]&65535u)==32u && wrong_depth[i+1]==21u)
+        wrong_depth[i+3]=3u;
+    assert(!ScalarGuaranteedFullOutput(wrong_depth,false,true,true));
+    auto depth_kill=depth;
+    depth_kill.insert(depth_kill.end()-2,(1u<<16)|5380u);
+    assert(!ScalarGuaranteedFullOutput(depth_kill,false,true,true));
     // A conditional alpha-kill is unreachable only under the exact
     // host scalar UBO layout and the actual zero-flags Draw state.
     auto flags=base;

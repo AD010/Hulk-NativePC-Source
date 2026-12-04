@@ -4257,7 +4257,11 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       const auto alpha=gpu::ResolveOriginalScalarAlpha(*call.observed_shader_constants->fixed_graphics_state);
       if(!vertex || !pixel || !alpha || alpha->flags ||
          !aot::ScalarGuaranteedFullOutput(vertex->spirv,true) ||
-         !aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true))continue;
+         // OriginalFullColorOverwriteState above already proves stencil
+         // disabled and depth disabled or ALWAYS, with full color writes.
+         // A real original FragDepth export cannot reject color coverage
+         // in this state. The target graph still tracks depth separately.
+         !aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true,true))continue;
       // The fullscreen overwrite proof must use the same real unit-W
       // screen programs as the projection gate. A shader replacing W
       // with one is admissible only after validating every input W.

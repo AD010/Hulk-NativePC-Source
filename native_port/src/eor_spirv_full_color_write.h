@@ -12,9 +12,12 @@ namespace hulk::eor::aot {
 // Conservative coverage proof, not a shader translator. On every reachable
 // terminating path of the actual main entry there must be a complete
 // float4 store. Any possible discard, coverage output, unknown call,
-// unreachable terminator or loop invalidates the proof.
+// unreachable terminator or loop invalidates the proof. A FragDepth
+// output can be ignored for COLOR coverage only when the caller proves
+// depth/stencil cannot reject any fragment. It never proves depth contents.
 inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vertex,
-                                      bool zero_shared_flags=false) {
+                                      bool zero_shared_flags=false,
+                                      bool depth_cannot_reject=false) {
   if(words.size()<5 || words[0]!=0x07230203u)return false;
   struct Var {uint32_t type=0,storage=0;};
   struct Type {uint32_t op=0,a=0,b=0;};
@@ -27,7 +30,7 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
   std::map<std::pair<uint32_t,uint32_t>,uint32_t> offsets;
   std::map<uint32_t,uint32_t> constants;
   std::map<uint32_t,std::string> names;
-  std::set<uint32_t> entry_ids;
+  std::set<uint32_t> entry_ids,depth_replacing_entries;
   uint32_t main=0;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -36,6 +39,8 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
     if(op==15u && n>=5u && w[1]==(vertex?0u:4u) && w[3]==0x6e69616du && !w[4]) {
       if(main || !w[2])return false;
       main=w[2];entry_ids.insert(w.begin()+5,w.end());
+    } else if(op==16u && n==3u && w[2]==12u) {
+      depth_replacing_entries.insert(w[1]); // ExecutionMode DepthReplacing
     } else if(op==5u && n>=3u) {
       const auto name=DecodeTerminalSpirvString(w.subspan(2));if(!name)return false;
       names[w[1]]=*name;
@@ -64,11 +69,25 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
     else if(op==73u || op==74u || op==75u)return false;
   }
   if(!main)return false;
-  uint32_t output=0,shared=0;
+  uint32_t output=0,shared=0,fragment_depth=0;
   for(const auto& [id,v]:vars) {
     if(v.storage==3u && entry_ids.contains(id)) {
       const auto d=deco.find(id);if(d==deco.end())return false;
       if(d->second.builtin!=UINT32_MAX) {
+        // BuiltIn FragDepth (22) changes depth, not color coverage, if
+        // the authenticated fixed state has no rejecting depth/stencil
+        // test. Do not generalize this to SampleMask, stencil exports,
+        // or unknown builtins. Require the original float32 output ABI.
+        if(!vertex && depth_cannot_reject && d->second.builtin==22u) {
+          if(fragment_depth || d->second.component || d->second.index ||
+             d->second.location!=UINT32_MAX || !depth_replacing_entries.contains(main))return false;
+          const auto ptr=types.find(v.type);
+          if(ptr==types.end() || ptr->second.op!=32u || ptr->second.a!=3u)return false;
+          const auto fp=types.find(ptr->second.b);
+          if(fp==types.end() || fp->second.op!=22u || fp->second.a!=32u)return false;
+          fragment_depth=id;
+          continue;
+        }
         if(!vertex || (d->second.builtin!=0u && d->second.builtin!=1u))return false;
         if(d->second.builtin!=0u)continue;
       } else if(vertex || d->second.location!=0u)continue;

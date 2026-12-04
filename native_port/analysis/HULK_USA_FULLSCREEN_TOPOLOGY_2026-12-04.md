@@ -92,3 +92,28 @@ each PSO its destination format. This keeps the preexisting D32 precision
 fallback, not exact D24 bit equivalence. Ordinary image-copy/Resolve rules
 are unchanged. CPU grid regressions passed; mixed-format GPU execution and
 Windows gameplay still require the sole Release workflow.
+
+## Original fullscreen color proof with FragDepth
+
+Private exact #318 writer trace: draw 465, command 521, effect
+0x4eb3ed3c, original fragment module has an SV_Target0 float4 output
+and FragDepth, with a conditional alpha discard. Original fixed state
+RB_DEPTHCONTROL=0x00700776: stencil disabled, depth enabled, write
+enabled, compare ALWAYS. RB_COLOR_MASK=0x0000000f; original blend
+control=0x00010001; source color extent 1280x720. Subsequent draw 466
+uses depth control 0x00700770 (depth disabled), and the shared original
+clip-preserving VS. The initial #320 rejection is later, at Resolve 530;
+this additional proof is not claimed to be the cause of that failure.
+
+The existing coverage analyzer categorically rejected fragment builtins,
+including FragDepth. Add an explicit caller opt-in only after the existing
+OriginalFullColorOverwriteState proof of nonrejecting depth/stencil,
+full mask, no destination-dependent blending, no raster discard and
+single-sample coverage. Permit exactly one float32 Output FragDepth
+with DepthReplacing on the actual entry. Continue to reject SampleMask,
+other builtins, possible discard/demote and unproved color stores.
+No shader bytecode modification, no depth initialization inference,
+no change to target owner or actual Draw checks. Add positive/negative
+synthetic proof regressions. This covers an observed source program
+interface, but actual AOT SPIR-V and integrated Windows/GPU tests are
+still required before claiming a rendered frame.
