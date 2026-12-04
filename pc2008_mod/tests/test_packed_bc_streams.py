@@ -7,7 +7,7 @@ import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'bridge'/'tools'))
 from packed_bc_streams import decode
-from stage_pc_packed_stream_textures import dds_layout, native
+from stage_pc_packed_stream_textures import dds_layout, native, special_layout
 
 
 def tile(x,y):
@@ -56,6 +56,17 @@ class PackedBCStreams(unittest.TestCase):
     def test_reject_corrupt_stream_mip_count(self):
         raw,key,stream,sk,_=fixture();bad=bytearray(stream);struct.pack_into('>I',bad,len(bad)-8,64)
         with self.assertRaises(ValueError):decode(raw,key,bad,sk)
+
+    def test_special_layout_preserves_all_levels_and_format(self):
+        name=b'special_fixture';w,h,n=4,4,3
+        for fmt,bpp,pixel in ((6,4,[32,65,0,32,0xff0000,0xff00,0xff,0xff000000]),
+                              (29,8,[32,4,113,0,0,0,0,0])):
+            sizes=[16*bpp,4*bpp,bpp]
+            dds=b'DDS '+struct.pack('<31I',*([124,0x2100f,h,w,w*bpp,0,n]+[0]*11+pixel+[0x401008,0,0,0,0]))+bytes(sum(sizes))
+            txfl=b'TXFL'+name+b'\0'+struct.pack('<B2IfI3IBI',1,w,h,4.,n,*sizes,0,len(dds))+dds
+            self.assertEqual(special_layout(txfl,name,fmt),(w,h,n,dds))
+            with self.assertRaises(ValueError):special_layout(txfl[:-1],name,fmt)
+            with self.assertRaises(ValueError):special_layout(txfl,name,29 if fmt==6 else 6)
 
 
 if __name__=='__main__':unittest.main()

@@ -19,6 +19,7 @@ import tempfile
 import zipfile
 
 import packed_bc_streams as packed
+import special_texture_mips as special
 import xbox_texture_to_dds as x
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
 from audit_pc_world_witnesses import groups, checked_arc, record
@@ -64,6 +65,28 @@ def native(name,kind,dds):
     return b'TXFL'+name+b'\0'+struct.pack('<B2IfI',kind,w,h,math.sqrt(w*h),n)+struct.pack('<%dI'%n,*sizes)+struct.pack('<BI',0,len(dds))+dds
 
 
+def special_layout(txfl,name,fmt):
+    """Verify the native envelope and complete three-level special DDS."""
+    prefix=b'TXFL'+name+b'\0'
+    need(txfl.startswith(prefix),'special TXFL identity')
+    a=len(prefix)
+    kind,w,h,metric,n=struct.unpack_from('<B2IfI',txfl,a)
+    need(kind in (0,1) and 0<w<=8192 and 0<h<=8192 and n==3 and fmt in (6,29),
+         'special stream native layout')
+    need(math.isclose(metric,math.sqrt(w*h),rel_tol=2e-5,abs_tol=.01),'special TXFL metric')
+    sizes=list(struct.unpack_from('<3I',txfl,a+17))
+    bpp=8 if fmt==29 else 4
+    need(sizes==[max(1,w>>i)*max(1,h>>i)*bpp for i in range(n)],'special TXFL mip extents')
+    flag,extent=struct.unpack_from('<BI',txfl,a+29);dds=txfl[a+34:]
+    need(flag==0 and extent==len(dds)==128+sum(sizes) and dds[:4]==b'DDS ','special DDS extent')
+    hdr=struct.unpack_from('<31I',dds,4)
+    need(hdr[0]==124 and hdr[2:4]==(h,w) and hdr[6]==n and
+         hdr[18:26]==((32,4,113,0,0,0,0,0) if fmt==29 else
+                       (32,65,0,32,0xff0000,0xff00,0xff,0xff000000)),
+         'special DDS pixel format')
+    return w,h,n,dds
+
+
 def sample_records(path,idx):
     need(sha(path.read_bytes())==SAMPLES,'original stream sample generation')
     result={};seen=set()
@@ -75,8 +98,8 @@ def sample_records(path,idx):
                  key in idx['Textures'] and sk==x.resource_hash(name.encode('ascii')+b'_STREAM') and
                  sk in idx['TexStreams'] and info.file_size==idx['TexStreams'][sk][1],'stream sample ownership/extent')
             seen.add(key)
-            if key in EXPECTED:result[key]=(sk,z.read(info))
-    need(len(seen)==10 and set(result)==set(EXPECTED),'stream sample census')
+            result[key]=(sk,z.read(info))
+    need(len(seen)==10 and set(EXPECTED)<=set(result),'stream sample census')
     return result
 
 
@@ -94,13 +117,29 @@ def build(index,texture_path,out,*,samples=None,streams=None):
             need(sha(raw)==pin,'original archive identity: '+path.name);checked_arc(raw,idx[group]);return raw
         tex=mapped(texture_path,TEXTURES,'Textures');stream=mapped(source,STREAMS,'TexStreams') if streams is not None else None
         stage=Path(tmp)/'candidate';bank=stage/'native';bank.mkdir(parents=True);preview=stage/'preview';preview.mkdir()
-        counts=Counter();rows=[];seen=set();leaf=None
+        counts=Counter();rows=[];deferred=[];seen=set();leaf=None
         for key in sorted(idx['Textures']):
             raw=record(tex,idx['Textures'],key);d=struct.unpack('>13I',raw[-52:]);z=raw.index(0,4);name=raw[4:z];sk=x.resource_hash(name+b'_STREAM')
             if sk not in idx['TexStreams']:continue
             need(sk not in seen,'duplicate stream owner');seen.add(sk);counts['streamed_textures']+=1
             if d[8] not in (18,19,20) or d[9]>>26:
-                counts['other_stream_formats']+=1;continue
+                counts['other_stream_formats']+=1
+                need(d[8] in (6,29) and d[9]>>26==0,'unsupported non-BC stream format: %08x'%key)
+                if stream is not None:payload=record(stream,idx['TexStreams'],sk)
+                elif key in sample:
+                    need(sample[key][0]==sk,'special sample stream identity');payload=sample[key][1]
+                else:
+                    deferred.append({'id':key,'name':name.decode('ascii'),'stream_id':sk,'reason':'source_stream_not_in_sample'})
+                    continue
+                sn,fmt,txfl=special.decode(raw,key,payload,sk)
+                need(sn==name and fmt==d[8],'special stream conversion identity')
+                W,H,N,dds=special_layout(txfl,name,fmt)
+                (bank/f'{key:08x}.txfl').write_bytes(txfl)
+                counts.update(complete_special_textures=1,complete_levels=N)
+                rows.append({'id':key,'name':name.decode('ascii'),'stream_id':sk,'width':W,'height':H,'levels':N,
+                             'source_sha256':sha(raw),'stream_sha256':sha(payload),'dds_sha256':sha(dds),
+                             'native_sha256':sha(txfl),'xenos_gamma_rgb':False,'source_format':fmt})
+                continue
             need(d[11]!=0,'unexpected unpacked BC stream in pinned corpus')
             rn,resident=packed.decode(raw,key,stream_key=sk,resident_only=True);need(rn==name,'resident identity')
             w,h,n,fmt,_=dds_layout(resident);need(n==4,'resident level census')
@@ -115,7 +154,9 @@ def build(index,texture_path,out,*,samples=None,streams=None):
             if stream is not None:payload=record(stream,idx['TexStreams'],sk)
             elif key in sample:
                 need(sample[key][0]==sk,'sample stream identity');payload=sample[key][1]
-            else:continue
+            else:
+                deferred.append({'id':key,'name':name.decode('ascii'),'stream_id':sk,'reason':'source_stream_not_in_sample'})
+                continue
             name,dds=packed.decode(raw,key,payload,sk);W,H,N,F,_=dds_layout(dds)
             need(F==fmt and N>n and dds[-(len(resident)-128):]==resident[128:],'full stream tail identity')
             if key in EXPECTED:need(sha(dds)==EXPECTED[key],'complete sample texture digest')
@@ -127,11 +168,18 @@ def build(index,texture_path,out,*,samples=None,streams=None):
         need(seen==set(idx['TexStreams']) and counts['streamed_textures']==5836 and counts['other_stream_formats']==16 and
              counts['packed_resident_textures']==5820 and counts['resident_levels']==23280 and counts['additional_levels']==11640 and leaf is not None,'packed stream corpus drift')
         need(counts['complete_stream_textures']==(5820 if stream is not None else 8),'complete stream coverage')
-        report={'format':'HulkPC-packed-stream-texture-generation-v1','source_pins':{'index':INDEX,'textures':TEXTURES,'streams' if streams is not None else 'samples':STREAMS if streams is not None else SAMPLES},
-                'counts':dict(counts),'leaf':leaf,'records':rows,'full_stream_archive_available':stream is not None,
+        need(counts['complete_special_textures']==(16 if stream is not None else 2),'special stream coverage')
+        completed={r['id'] for r in rows};pending={r['id'] for r in deferred}
+        need(len(completed)==len(rows) and len(pending)==len(deferred) and not completed&pending and
+             {r['stream_id'] for r in rows+deferred}==seen and len(rows)+len(deferred)==5836,
+             'full stream inventory reconciliation')
+        counts['complete_all_formats']=len(rows)
+        counts['deferred_stream_textures']=len(deferred)
+        report={'format':'HulkPC-all-stream-texture-generation-v2','source_pins':{'index':INDEX,'textures':TEXTURES,'streams' if streams is not None else 'samples':STREAMS if streams is not None else SAMPLES},
+                'counts':dict(counts),'leaf':leaf,'records':rows,'deferred':deferred,'full_stream_archive_available':stream is not None,
                 'runtime_gamma_verified':False,'installation_approved':False}
         (stage/'report.json').write_text(json.dumps(report,indent=2)+'\n');stage.rename(out)
-    return {k:v for k,v in report.items() if k!='records'}
+    return {k:v for k,v in report.items() if k not in ('records','deferred')}
 
 
 if __name__=='__main__':
