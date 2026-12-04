@@ -57,7 +57,7 @@ def footer(arc, rows, order, timestamp_size):
     need(len(arc)%32==0 and len(arc)-at<32 and not any(arc[at:]),'particle footer padding')
 
 
-def build(paths,out):
+def build(paths,out,*,witnessed_materials=False):
     paths={k:Path(v).resolve() for k,v in paths.items()};out=Path(out).resolve()
     root=Path(__file__).resolve().parents[2]
     need(not out.exists() and all(out!=p and out not in p.parents and p not in out.parents for p in (root,*paths.values())), 'private new output required')
@@ -83,6 +83,10 @@ def build(paths,out):
         stats[order]={'records':len(rows),'emitters':sum(types.values()),'types':dict(types),'classes':dict(classes)}
     need(stats['<']['emitters']==1340 and stats['>']['emitters']==1749,'retail emitter census')
     need(all(f&0x7fffff==0 for f in flags),'PC material flag witness')
+    material_witnesses=[];mapping={}
+    if witnessed_materials:
+        from particle_material_witnesses import derive, convert as project_materials
+        mapping,material_witnesses=derive(pc,{k:evidence.record(xa,xr,k) for k in xr})
     rows=dict(pr);result=bytearray(4);names={};accepted=[];deferred=[]
     for k,(off,size,reserved) in sorted(pr.items(),key=lambda item:item[1][0]):
         raw=pc[k];need(off==len(result) and size==len(raw) and not reserved,'original particle extent')
@@ -90,19 +94,28 @@ def build(paths,out):
     need(len(result)==639347,'original particle directory position')
     for k in sorted(xr.keys()-pr.keys()):
         raw=evidence.record(xa,xr,k);name=raw[6:raw.index(0,6)]
-        try:payload=candidate(raw,k,flags,p['Textures'],p['Sounds'])
+        projections=[]
+        try:
+            if witnessed_materials:
+                payload,projections=project_materials(raw,k,mapping,flags,p['Textures'],p['Sounds'])
+            else:payload=candidate(raw,k,flags,p['Textures'],p['Sounds'])
         except ValueError as err:
             deferred.append({'id':k,'name':name.decode('ascii'),'reason':str(err)});continue
         rows[k]=(len(result),len(payload),0);result.extend(payload);names[k]=name
         _,r=record(raw,k,'>')
         accepted.append({'id':k,'name':name.decode('ascii'),'source_sha256':sha(raw),'native_sha256':sha(payload),'discarded_low_flag_bits':[m[0]&0x7fffff for m in r.materials]})
-    need(len(accepted)==12 and len(deferred)==48,'particle admission census')
+        if witnessed_materials:accepted[-1]['material_projections']=projections
+    expected=36 if witnessed_materials else 12
+    need(len(accepted)==expected and len(deferred)==60-expected,'particle admission census')
     end=len(result);struct.pack_into('<I',result,0,end);result.extend(struct.pack('<I',len(rows)))
     for k in sorted(rows):result.extend(struct.pack('<III',k,*rows[k][:2])+names[k]+b'\0'+bytes(8))
     result.extend(bytes((-len(result))%32));footer(result,rows,'<',8)
     need(all(evidence.record(result,rows,k)==v for k,v in pc.items()),'original PC particle payload changed')
     index=index_with_particles(pi,p,rows)
     report={'format':'HulkPC-particle-candidate-v1','source_pins':PINS,'corpus':stats,'accepted':accepted,'deferred':deferred,'total':len(rows),'files':{'PCLEFFEC.ARC':sha(result),'index.ind':sha(index)},'original_directory_timestamps_recovered':False,'material_flag_normalization_runtime_verified':False,'installation_approved':False}
+    if witnessed_materials:
+        report.update(format='HulkPC-particle-material-projection-v1',material_graph_witnesses=material_witnesses,
+                      material_signature_count=len(mapping),xbox_extra_layers_runtime_preserved=False)
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';data=stage/'Data';data.mkdir(parents=True)
@@ -114,6 +127,8 @@ def build(paths,out):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for k in PINS:parser.add_argument('--'+k.replace('_','-'),type=Path,required=True)
-    parser.add_argument('--out',type=Path,required=True);a=parser.parse_args()
-    report=build({k:getattr(a,k) for k in PINS},a.out)
+    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--witnessed-materials',action='store_true',help='opt-in PC material projections derived from original equal graph fields')
+    a=parser.parse_args()
+    report=build({k:getattr(a,k) for k in PINS},a.out,witnessed_materials=a.witnessed_materials)
     print(json.dumps({k:v for k,v in report.items() if k not in ('accepted','deferred')},indent=2))
