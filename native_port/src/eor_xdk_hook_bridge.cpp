@@ -3186,7 +3186,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
               // geometry or the original buffered frontend quad. Resource
               // identity is determined by the live fetch, not Draw kind.
               // In particular, USA 8268BFE4 uses a four-vertex triangle
-              // fan. It may sample the very same movie image as EndVertices.
+              // strip. It may sample the very same movie image as EndVertices.
               // Native graph Resolve ownership still takes precedence.
               const bool frontend_quad=kind==Kind::DrawVertices &&
                   draw.function==0x8288DF30u && draw.lr==0x8268BFE4u &&
@@ -3277,7 +3277,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       if((!draw.inline_glyphs || !OriginalGeometryWrapperHasValidParent(draw) ||
           !specialized_font_ready) && entry.base==guest_base) {
         draw.inline_vertices=CaptureUsaInlineRuntimeVertices(draw,entry.owner,
-            ReadGuest,guest_base,g_original_glyph_buffers);
+            ReadGuest,guest_base,g_original_glyph_buffers,entry.lr);
         if(draw.inline_vertices) {
           draw.inline_glyphs.reset();
           failure=nullptr;

@@ -48,3 +48,27 @@ vertex. Existing unsupported-mode checks remain.
 No change to the workflow, original binary, game assets, or PC bridge.
 New regression checks synchronous ownership loss; Windows game UI
 and full matching decompilation remain unverified.
+
+## Immediate lens flare and remaining primitive census
+
+ELensFlareShader method 0x82665288 calls material binder 0x82642c68
+at 0x8266535c. At 0x82665364/6c/74 sets stride=48, count=1, primitive=1;
+BL Begin wrapper at 0x826653b8, copies 48 bytes from stack+80, then
+BL End wrapper at 0x826653cc (entry LR 0x826653d0). Begin wrapper
+passes r4/r5/r6 to XDK 0x8288d458 and stores at +28/+32/+36.
+Previous immediate capture rejected primitive 1. Admit this exact
+layout only with actual wrapper-entry LR and six source instruction
+observations plus existing live declaration and byte-count checks.
+Native point-list still requires authentic shader/PointSize, sampler,
+state and ownership admission. No synthetic quad or replacement shader.
+
+Of 14 direct immediate-wrapper branches, 8 explicitly pass primitive
+6 (82652570,82652cb8,82668e2c,8266c6f8,8266d808,8266dee4,8266f258,
+8268c038), 3 pass 13 (82662904,826695a8,8266a0a0), 1 passes 1
+(826653b8), 2 forward a runtime primitive (826516a8,8265194c).
+RECTLIST usage remains unresolved. Another indexed count wrapper
+82641618 uses r4 topology, r9 primitive count, r8 start index and
+the same 820252d8 table before BL 8288e318 at 82641648. No constant
+topology is inferred. New capture regressions cover missing entry
+proof, wrong layout/count and corrupted instruction proof. GPU effect
+visibility and the complete C++ integration are not yet tested.

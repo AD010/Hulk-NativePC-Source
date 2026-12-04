@@ -606,7 +606,16 @@ struct OriginalInlineVertexBatch {
   UsaVertexDeclaration declaration;
   uint32_t primitive=0,stride=0,vertex_count=0;
   std::shared_ptr<const OriginalGuestBufferBytes> payload;
+  // Only an observed, instruction-authenticated original lens-flare
+  // EndVertices wrapper entry establishes the immediate point mode.
+  uint32_t original_point_entry_lr=0;
 };
+inline constexpr uint32_t kUsaLensFlareEndEntryLr=0x826653d0u;
+inline constexpr bool IsUsaLensFlarePointLayout(uint32_t primitive,
+    uint32_t stride,uint32_t count,uint32_t entry_lr) noexcept {
+  return primitive==1u && stride==48u && count==1u &&
+      entry_lr==kUsaLensFlareEndEntryLr;
+}
 // These are original engine geometry wrappers, not a guessed direct
 // BL caller: both wrappers tail-branch into the original XDK method.
 // The retained LR therefore identifies their own source call site.
@@ -1159,7 +1168,8 @@ inline std::optional<std::array<uint32_t,6>> CaptureUsaFontFetchAtDraw(
 std::optional<VerticesXdkCall> DecodeOriginalFontVertices(const RawDraw& call);
 std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
     const RawDraw& call,uint32_t observed_entry_wrapper,
-    ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers);
+    ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers,
+    uint32_t observed_entry_lr=0);
 std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw& call) noexcept;
 inline bool HasRuntimeInlineFontGeometry(const RawDraw& call) noexcept {
   return DecodeOriginalRuntimeInlineVertices(call) &&
@@ -1266,6 +1276,11 @@ inline std::optional<uint32_t> VerifiedTriangleListCount(
 // The genuine USA EoR 826676C0 wrapper sets primitive=1 and passes
 // geometry+12 as vertex count via 826762C0 -> DrawVertices.
 inline bool IsOriginalRuntimePointDraw(const RawDraw& call) noexcept {
+  if(call.kind==Kind::EndVertices && call.inline_vertices &&
+     call.inline_vertices->primitive==1u) {
+    const auto decoded=DecodeOriginalRuntimeInlineVertices(call);
+    return decoded && decoded->primitive==1u;
+  }
   return call.kind==Kind::DrawVertices && call.function==0x8288DF30u &&
       call.lr==0x82667718u && call.gpr[0] && call.gpr[1]==1u &&
       call.gpr[2]==0u && call.gpr[3]!=0u;
@@ -1275,8 +1290,12 @@ inline std::optional<uint32_t> VerifiedRuntimeTriangleListCount(uint32_t primiti
 }
 inline std::optional<uint32_t> VerifiedRuntimeIndexCount(
     const RawDraw& call,uint32_t primitive,uint32_t count) noexcept {
-  if(primitive==1u)return IsOriginalRuntimePointDraw(call) && count==call.gpr[3] ?
-      std::optional<uint32_t>{count}:std::nullopt;
+  if(primitive==1u) {
+    if(!IsOriginalRuntimePointDraw(call))return {};
+    const uint32_t elements=call.kind==Kind::EndVertices ?
+        call.inline_vertices->vertex_count : call.gpr[3];
+    return count==elements ? std::optional<uint32_t>{count}:std::nullopt;
+  }
   return VerifiedRuntimeTriangleListCount(primitive,count);
 }
 struct Frame {

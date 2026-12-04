@@ -524,7 +524,8 @@ std::optional<VerticesXdkCall> DecodeOriginalFontVertices(const RawDraw& call) {
 
 std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
     const RawDraw& call,uint32_t observed_entry_wrapper,
-    ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers) {
+    ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers,
+    uint32_t observed_entry_lr) {
   // Only the actual entry hook for 82676328 may supply this wrapper.
   // The nested call must be its independently pinned EndVertices BL site.
   if(!read || !observed_entry_wrapper || call.kind!=Kind::EndVertices ||
@@ -544,9 +545,22 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
   if(word(wrapper)!=call.gpr[0] || !ref || !*ref || !live_decl ||
      word(*ref)!=live_decl || !primitive || !count || !*count || *count>65535u ||
      !stride || !*stride || *stride>192u || *stride%4u ||
-     !VerifiedRuntimeTriangleListCount(*primitive,*count) ||
      !dwords || uint64_t(*count)* *stride!=uint64_t(*dwords)*4u ||
      !payload || !*payload || (*payload&3u))return {};
+  // ELensFlareShader method 82665288 emits exactly one 48-byte
+  // point via the genuine EoR immediate wrapper. No other point
+  // EndVertices route is admitted without its own source proof.
+  uint32_t point_entry_lr=0;
+  if(*primitive==1u) {
+    if(!IsUsaLensFlarePointLayout(*primitive,*stride,*count,observed_entry_lr) ||
+       word(0x82665364u)!=0x38c00030u ||
+       word(0x8266536cu)!=0x38a00001u ||
+       word(0x82665374u)!=0x38800001u ||
+       word(0x826653b8u)!=0x48010f31u ||
+       word(0x826653c0u)!=0x38a00030u ||
+       word(0x826653ccu)!=0x48010f5du)return {};
+    point_entry_lr=observed_entry_lr;
+  } else if(!VerifiedRuntimeTriangleListCount(*primitive,*count))return {};
   auto decl=ReadUsaVertexDeclaration(live_decl,read,state);
   if(!decl || decl->streams!=1u || decl->elements.empty() ||
      std::any_of(decl->elements.begin(),decl->elements.end(),[&](const auto& e){
@@ -554,7 +568,8 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
      }))return {};
   auto bytes=buffers.Capture(observed_entry_wrapper,*payload,*count* *stride,read,state);
   if(!bytes)return {};
-  return OriginalInlineVertexBatch{std::move(*decl),*primitive,*stride,*count,std::move(bytes)};
+  return OriginalInlineVertexBatch{std::move(*decl),*primitive,*stride,*count,
+      std::move(bytes),point_entry_lr};
 }
 std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw& call) noexcept {
   const auto& batch=call.inline_vertices;
@@ -567,7 +582,11 @@ std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw
      batch->declaration.streams!=1u || batch->declaration.elements.empty() ||
      !batch->stride || batch->stride>192u || batch->stride%4u ||
      !batch->vertex_count || batch->vertex_count>65535u ||
-     !VerifiedRuntimeTriangleListCount(batch->primitive,batch->vertex_count) ||
+     (batch->primitive==1u ?
+         !IsUsaLensFlarePointLayout(batch->primitive,batch->stride,batch->vertex_count,
+                                   batch->original_point_entry_lr) :
+         (batch->original_point_entry_lr!=0u ||
+          !VerifiedRuntimeTriangleListCount(batch->primitive,batch->vertex_count))) ||
      !batch->payload || !batch->payload->guest_object || !batch->payload->guest_address ||
      (batch->payload->guest_address&3u) ||
      batch->payload->guest_size!=batch->vertex_count*batch->stride ||

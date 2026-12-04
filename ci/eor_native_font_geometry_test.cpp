@@ -206,8 +206,19 @@ int main() {
   write(allocation+12,0xff804020u);
   auto read=[](void* source,uint32_t addr,std::byte* dest,size_t n) noexcept {
     auto& data=*static_cast<std::vector<std::byte>*>(source);
-    // A synthetic read-only source instruction at the pinned BL site.
+    // Synthetic read-only source instructions at pinned original sites.
     if(addr==0x82676340u && n==4u)addr=0x7ff0u;
+    if(n==4u) {
+      switch(addr) {
+        case 0x82665364u:addr=0x7fd0u;break;
+        case 0x8266536cu:addr=0x7fd4u;break;
+        case 0x82665374u:addr=0x7fd8u;break;
+        case 0x826653b8u:addr=0x7fdcu;break;
+        case 0x826653c0u:addr=0x7fe0u;break;
+        case 0x826653ccu:addr=0x7fe4u;break;
+        default:break;
+      }
+    }
     if(uint64_t(addr)+n>data.size())return false;
     std::memcpy(dest,data.data()+addr,n);return true;
   };
@@ -241,6 +252,31 @@ int main() {
     assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate));
     write(wrapper+36,24u);
     assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,0u,read,&mem,immediate));
+    constexpr uint32_t pins[]{0x38c00030u,0x38a00001u,0x38800001u,
+                              0x48010f31u,0x38a00030u,0x48010f5du};
+    for(uint32_t i=0;i<6u;++i)write(0x7fd0u+i*4u,pins[i]);
+    write(wrapper+28,1u);write(wrapper+32,1u);write(wrapper+36,48u);
+    write(dev+13456,12u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate));
+    auto point=xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
+        xdk::kUsaLensFlareEndEntryLr);
+    assert(point && point->payload->bytes.size()==48u);
+    generic.inline_vertices=point;
+    const auto decoded=xdk::DecodeOriginalRuntimeInlineVertices(generic);
+    assert(decoded && decoded->vertex_count==1u);
+    assert(xdk::IsOriginalRuntimePointDraw(generic));
+    assert(xdk::VerifiedRuntimeIndexCount(generic,1u,1u)==1u);
+    assert(!xdk::VerifiedRuntimeIndexCount(generic,1u,2u));
+    assert(!xdk::HasRuntimeInlineFontGeometry(generic));
+    invalid=generic;invalid.inline_vertices->original_point_entry_lr=0;
+    assert(!xdk::DecodeOriginalRuntimeInlineVertices(invalid));
+    invalid=generic;invalid.inline_vertices->stride=44u;
+    assert(!xdk::IsOriginalRuntimePointDraw(invalid));
+    write(0x7fe4u,0u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
+        xdk::kUsaLensFlareEndEntryLr));
+    write(wrapper+28,13u);write(wrapper+32,8u);write(wrapper+36,24u);
+    write(dev+13456,48u);
   }
   // The source pass loop writes multiple sampler state records; the
   // observed slot set is not the number of original records.
