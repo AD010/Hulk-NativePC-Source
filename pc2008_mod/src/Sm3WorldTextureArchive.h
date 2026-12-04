@@ -46,10 +46,11 @@ public:
         WorldTextureCatalog catalog;WorldMaterialCatalog materials;
         // The index identity selects a complete generation. Never use a
         // Category 8 DDS offset in the compacted Category 9 archive.
-        if(!ReadPrivate(bridge/L"Data"/L"index.ind",379552,b)||b.size()!=379552||!Digest(b,digest))return false;
+        if(!ReadPrivate(bridge/L"Data"/L"index.ind",381664,b)||!Digest(b,digest))return false;
         const auto indexHash=Hex(digest);
-        const bool category9=indexHash==L"3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce";
-        if(!category9&&indexHash!=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2")return false;
+        const bool category10=b.size()==381664&&indexHash==L"a5cfe50f121cc4513d940f712dc630527181b7967d9b4c8d8d36b5ba14b3dd8d";
+        const bool category9=category10||(b.size()==379552&&indexHash==L"3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce");
+        if(!category9&&(b.size()!=379552||indexHash!=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2"))return false;
         const uint64_t archiveBytes=category9?WorldTextureArchiveBytes9:WorldTextureArchiveBytes;
         const DWORD archiveFooter=category9?0x57124812u:0x568a78aeu;
         const wchar_t* catalogHash=category9?

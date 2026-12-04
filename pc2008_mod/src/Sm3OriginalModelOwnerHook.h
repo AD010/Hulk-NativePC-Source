@@ -94,22 +94,28 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
     if(!ini||GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)!=1||
        GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)!=1)return false;
     const auto category=GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini);
-    if(category!=8&&category!=9)return false;
+    if(category!=8&&category!=9&&category!=10)return false;
     if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
     try {
-        // Both generations have identical MODELS.ARC. The new texture
-        // offsets change only the index and must not invalidate model IDs.
+        // Category 10 appends new model IDs without changing any prior
+        // model payload or offset. The existing crosswalk still authenticates
+        // only its original 39 rows; new models are not automatically mapped.
         // Authenticate the actual files, not only the selected INI category.
         std::vector<uint8_t> resource;std::array<uint8_t,32> resourceHash{};
         const auto dataRoot=sm3Root.parent_path()/L"Data";
         const wchar_t* indexHash=category==8?
             L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2":
-            L"3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce";
-        if(!ReadPrivate(dataRoot/L"index.ind",379552,resource)||resource.size()!=379552||
+            category==9?L"3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce":
+            L"a5cfe50f121cc4513d940f712dc630527181b7967d9b4c8d8d36b5ba14b3dd8d";
+        const size_t indexBytes=category==10?381664u:379552u;
+        const size_t modelBytes=category==10?36266464u:34454944u;
+        const wchar_t* modelHash=category==10?
+            L"9d8ff4a0ad127b29f77fa7bc94b7514e22f160550d97583451b67424f42683b8":
+            L"4dd4ce01888e9d33f10de65a89333d2c472aa35760f109ff5f83c04fc563a9f1";
+        if(!ReadPrivate(dataRoot/L"index.ind",indexBytes,resource)||resource.size()!=indexBytes||
            !Digest(resource,resourceHash)||Hex(resourceHash)!=indexHash||
-           !ReadPrivate(dataRoot/L"MODELS.ARC",34454944,resource)||resource.size()!=34454944||
-           !Digest(resource,resourceHash)||
-           Hex(resourceHash)!=L"4dd4ce01888e9d33f10de65a89333d2c472aa35760f109ff5f83c04fc563a9f1")return false;
+           !ReadPrivate(dataRoot/L"MODELS.ARC",modelBytes,resource)||resource.size()!=modelBytes||
+           !Digest(resource,resourceHash)||Hex(resourceHash)!=modelHash)return false;
         if(!CodeIs(0x005b3706u,std::array<uint8_t,30>{0x55,0x8b,0xec,0x81,0xec,0x10,0x02,0x00,0x00,0x53,0x56,0x57,0x8b,0xf9,0xe8,0xfe,0xfb,0xff,0xff,0x8b,0x5d,0x08,0x53,0x8b,0xcf,0xe8,0x53,0x9c,0xfd,0xff}))return false;
         if(!CodeIs(0x005b34cfu,std::array<uint8_t,28>{0x56,0x8b,0xf1,0xe8,0xfc,0xfe,0xff,0xff,0xf6,0x44,0x24,0x08,0x01,0x74,0x07,0x56,0xe8,0xee,0xfd,0xff,0xff,0x59,0x8b,0xc6,0x5e,0xc2,0x04,0x00}))return false;
         if(!CodeIs(0x005b365du,std::array<uint8_t,70>{0x55,0x8b,0xec,0x56,0x8b,0x75,0x08,0x8b,0x06,0x57,0x6a,0x04,0x8d,0x4d,0x08,0x51,0x8b,0xce,0xff,0x50,0x0c,0x8b,0x4d,0x0c,0x33,0xff,0x57,0xff,0x75,0x08,0xe8,0x6b,0xfe,0xff,0xff,0x39,0x7d,0x08,0x7e,0x18,0x8b,0x4d,0x0c,0x57,0xe8,0x40,0x2a,0x03,0x00,0x50,0x56,0xe8,0x55,0x31,0x03,0x00,0x47,0x3b,0x7d,0x08,0x59,0x59,0x7c,0xe8,0x5f,0x8b,0xc6,0x5e,0x5d,0xc3}))return false;
