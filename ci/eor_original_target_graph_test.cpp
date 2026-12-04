@@ -87,6 +87,73 @@ int main() {
     assert(NormalizeOriginalSurfaceEpochs(hiz)==hiz);
   }
   {
+    // Selector 4 and an upper color Resolve may retain unrelated RT0.
+    // Their shared pitch register describes the selected source, not
+    // the retained RT0. Also exercise the remapping pass with a genuine
+    // subsequent RT0 rebind, and the zero-copy path without that rebind.
+    const auto make=[](uint32_t selector,bool rebind) {
+      FrameCapture f;
+      const auto bind=[&](uint32_t slot,uint32_t owner) {
+        f.RecordCommand(RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,
+                                  0x8263A000u,{1,slot,owner}});
+      };
+      const auto depth=[&](uint32_t owner) {
+        f.RecordCommand(RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,
+                                  0x8263A010u,{1,owner}});
+      };
+      bind(0u,4u);
+      f.RecordCommand(Clear(4u,320u,180u));
+      auto live=State(4u,320u,180u);
+      if(selector==4u) {
+        depth(8u);
+        live.original_depth_guest_object=8u;
+        live.original_depth_extent=OriginalSurfaceExtent{640u,360u};
+      } else if(selector==2u) {
+        bind(2u,8u);
+        live.original_color_attachments.emplace();
+        (*live.original_color_attachments)[0].guest_object=4u;
+        (*live.original_color_attachments)[0].extent=live.original_color_extent;
+        (*live.original_color_attachments)[2].guest_object=8u;
+        (*live.original_color_attachments)[2].extent=OriginalSurfaceExtent{640u,360u};
+      }
+      RawCommand resolve{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,selector,0,16u}};
+      resolve.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(live);
+      resolve.captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(Fixed(640u));
+      if(selector<4u)resolve.captured_resolve_color_owner=selector==0u?4u:8u;
+      f.RecordCommand(resolve);
+      if(selector==4u)depth(0u);
+      else if(selector==2u)bind(2u,0u);
+      if(rebind)bind(0u,4u);
+      auto last=Clear(4u,320u,180u);
+      last.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(
+          Fixed(rebind?640u:320u));
+      f.RecordCommand(last);
+      RawCommand final{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,12u}};
+      final.captured_resolve_targets=last.captured_clear_targets;
+      final.captured_resolve_fixed=last.captured_clear_fixed;
+      final.captured_resolve_color_owner=4u;
+      f.RecordCommand(final);
+      f.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,12u}});
+      return std::make_shared<const Frame>(f.Finish());
+    };
+    for(uint32_t selector:std::array<uint32_t,2>{2u,4u}) {
+      const auto same=make(selector,false);
+      assert(NormalizeOriginalSurfaceEpochs(same)==same);
+      const auto source=make(selector,true);
+      const auto normalized=NormalizeOriginalSurfaceEpochs(source);
+      assert(normalized && normalized!=source);
+      assert(normalized->commands[3].captured_resolve_targets->original_rt0_guest_object==4u);
+      const auto& terminal=normalized->commands[normalized->commands.size()-2u];
+      assert(terminal.captured_resolve_color_owner!=4u &&
+             terminal.captured_resolve_targets->original_rt0_guest_object==
+                 terminal.captured_resolve_color_owner);
+      assert(source->commands[source->commands.size()-2u].captured_resolve_color_owner==4u);
+    }
+    // A Resolve actually selecting RT0 must still reject a layout
+    // change without an observed rebind.
+    assert(!NormalizeOriginalSurfaceEpochs(make(0u,false)));
+  }
+  {
     // A stale retained TFETCH descriptor in an unused slot must not
     // reject the actual shader's independently witnessed shadow atlas.
     std::array<uint32_t,4> objects{16,16,32,16};

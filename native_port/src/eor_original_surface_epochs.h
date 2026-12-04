@@ -49,6 +49,12 @@ inline Observation Observe(const Frame& source,const RawCommand& command) {
             command.gpr[1]==4u};
   return {};
 }
+// Resolve observes the selected source only. Retained attachments still
+// participate in binding chronology, but RB_SURFACE_INFO belongs to the
+// selected Resolve source and cannot establish their physical layout.
+inline bool ObservesColorLayout(const RawCommand& command,size_t slot) noexcept {
+  return command.kind!=CommandKind::Resolve || command.gpr[1]==slot;
+}
 inline std::optional<Shape> ReadShape(const Observation& observed,
     const std::optional<OriginalSurfaceExtent>& extent,size_t slot) {
   if(!extent || !extent->width || !extent->height || !observed.fixed || slot>=5u)return {};
@@ -85,7 +91,7 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
     if(!o.targets)continue;
     const auto& live=*o.targets;
     const auto check=[&](size_t slot,uint32_t raw,const std::optional<OriginalSurfaceExtent>& extent) {
-      if(!raw)return;
+      if(!raw || (slot<4u && !ObservesColorLayout(command,slot)))return;
       if(const auto shape=ReadShape(o,extent,slot)) {
         const auto [it,inserted]=initial.emplace(raw,*shape);
         if(!inserted && it->second!=*shape)changed=true;
@@ -141,11 +147,12 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
         }
         return true;
       };
-      if(!observe(0,live.original_rt0_guest_object,live.original_color_extent,true))return {};
+      if(!observe(0,live.original_rt0_guest_object,live.original_color_extent,
+                  ObservesColorLayout(command,0u)))return {};
       if(live.original_color_attachments)
         for(size_t slot=1;slot<4;++slot) {
           const auto& a=(*live.original_color_attachments)[slot];
-          if(!observe(slot,a.guest_object,a.extent,true))return {};
+          if(!observe(slot,a.guest_object,a.extent,ObservesColorLayout(command,slot)))return {};
         }
       // A color-only Resolve may have an irrelevant retained depth.
       // Preserve the actual snapshot; do not let it establish a layout.
