@@ -1,14 +1,16 @@
 #pragma once
 #include "Sm3NativeBank.h"
 #include "Sm3WorldTextureCatalog.h"
+#include "Sm3WorldHdOverrides.h"
 #include "Sm3WorldMaterialCatalog.h"
 namespace hulkpc::sm3 {
 // Device-local owner. No global COM pointers and no original engine memory
 // is interpreted as a texture object. The archive stays read-locked.
 // Caller must create/destroy this owner on the original render thread.
 class WorldTextureArchive {
-    HANDLE file_=INVALID_HANDLE_VALUE;
+    HANDLE file_=INVALID_HANDLE_VALUE,hdFile_=INVALID_HANDLE_VALUE;
     WorldTextureCatalog catalog_;
+    WorldHdOverrides hd_;
     WorldMaterialCatalog materials_;
     IDirect3DDevice9* device_=nullptr; // borrowed, owner must outlive us
     struct Entry {uint32_t id{};uint64_t touched{};size_t bytes{};ComPtr<IDirect3DTexture9> texture;};
@@ -20,8 +22,9 @@ class WorldTextureArchive {
         LARGE_INTEGER at{};at.QuadPart=r.offset;
         std::vector<uint8_t> b(r.bytes);DWORD got=0;
         std::array<uint8_t,32> digest{};
-        if(file_==INVALID_HANDLE_VALUE||!SetFilePointerEx(file_,at,nullptr,FILE_BEGIN)||
-           !ReadFile(file_,b.data(),r.bytes,&got,nullptr)||got!=r.bytes||!Digest(b,digest)||digest!=r.digest)return false;
+        HANDLE source=hd_.Find(r.id)==&r?hdFile_:file_;
+        if(source==INVALID_HANDLE_VALUE||!SetFilePointerEx(source,at,nullptr,FILE_BEGIN)||
+           !ReadFile(source,b.data(),r.bytes,&got,nullptr)||got!=r.bytes||!Digest(b,digest)||digest!=r.digest)return false;
         out=std::move(b);return true;
     }
 public:
@@ -32,7 +35,8 @@ public:
     void Close() noexcept {
         cache_.clear();used_=0;clock_=0;device_=nullptr;
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
-        catalog_=WorldTextureCatalog{};materials_=WorldMaterialCatalog{};
+        if(hdFile_!=INVALID_HANDLE_VALUE){CloseHandle(hdFile_);hdFile_=INVALID_HANDLE_VALUE;}
+        catalog_=WorldTextureCatalog{};hd_=WorldHdOverrides{};materials_=WorldMaterialCatalog{};
     }
     bool Open(const std::filesystem::path& bridge) {
         if(file_!=INVALID_HANDLE_VALUE)return false;
@@ -58,14 +62,29 @@ public:
            !ReadFile(f,&footer,4,&got,nullptr)||got!=4||footer!=0x568a78aeu){
             CloseHandle(f);return false;
         }
-        catalog_=std::move(catalog);materials_=std::move(materials);file_=f;return true;
+        // World passes always use the source Xbox DDS, even when the
+        // general PC archive retains a lower-quality shared texture.
+        HANDLE hd=CreateFileW((bridge/L"SM3"/L"HSM3HDX1.bin").c_str(),GENERIC_READ,FILE_SHARE_READ,
+                              nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(hd==INVALID_HANDLE_VALUE){CloseHandle(f);return false;}
+        struct Guard {HANDLE h;~Guard(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}} baseGuard{f},hdGuard{hd};
+        std::array<uint8_t,WorldHdDirectoryBytes> directory{};
+        WorldHdOverrides overrides;
+        if(!GetFileInformationByHandle(hd,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+           !GetFileSizeEx(hd,&size)||size.QuadPart!=WorldHdArchiveBytes||
+           !ReadFile(hd,directory.data(),static_cast<DWORD>(directory.size()),&got,nullptr)||got!=directory.size()||
+           !Digest(directory,digest)||Hex(digest)!=L"d3889c6682afaf4996e76de7294b4289839be3b7406fe49706d0be27624c5136"||
+           !overrides.Parse(directory,catalog))return false;
+        catalog_=std::move(catalog);hd_=std::move(overrides);materials_=std::move(materials);
+        file_=f;hdFile_=hd;baseGuard.h=hdGuard.h=INVALID_HANDLE_VALUE;return true;
     }
     const WorldMaterialRecord* Material(uint32_t model,uint32_t ordinal)const noexcept {
         return file_!=INVALID_HANDLE_VALUE?materials_.Find(model,ordinal):nullptr;
     }
     const auto& Records()const noexcept{return catalog_.Rows();}
+    const WorldTextureRecord* Effective(uint32_t id)const noexcept{return hd_.Effective(catalog_,id);}
     bool VerifyReadback(uint32_t id,IDirect3DTexture9* tex){
-        const auto* r=catalog_.Find(id);
+        const auto* r=hd_.Effective(catalog_,id);
         if(!r||!tex||tex->GetLevelCount()!=r->levels)return false;
         std::vector<uint8_t> bytes;std::array<WorldMip,14> mips{};
         if(!ReadTexture(*r,bytes)||!ValidateWorldDds(*r,bytes,mips))return false;
@@ -87,7 +106,7 @@ public:
     bool Acquire(IDirect3DDevice9* dev,uint32_t id,const std::array<DWORD,13>& sampler,
                  WorldTextureWitness<TextureInput>& output,ComPtr<IDirect3DBaseTexture9>& retained){
         if(!dev||(device_&&device_!=dev)||file_==INVALID_HANDLE_VALUE)return false;
-        const auto* r=catalog_.Find(id);if(!r)return false;
+        const auto* r=hd_.Effective(catalog_,id);if(!r)return false;
         auto publish=[&](IDirect3DTexture9* tex){
             tex->AddRef();ComPtr<IDirect3DBaseTexture9> ref(tex);
             WorldTextureWitness<TextureInput> witness{id,{tex,sampler,true}};
