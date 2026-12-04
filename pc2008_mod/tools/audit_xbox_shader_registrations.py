@@ -19,7 +19,13 @@ from audit_model_material_layout import PINS, need, sha, surfaces, evidence, xbo
 XEX='346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0'
 IMAGE='aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
 BASE=0x82000000
-CONSTRUCTOR=0x8264dc10
+# XEX basic-image extraction returns a mapped image, not a disk-layout PE.
+CONSTRUCTOR=0x82642210
+GENERIC_VTABLE=0x8206b550
+GENERIC_METHODS=(0x82643570,0x82643368,0x826431b0,0x82643270,0x826432f0,
+                 0x82642410,0x82642460,0x82642d30,0x826422b8,0x82642310,
+                 0x825dcd50,0x82642370,0x82642200,0x82642208)
+CONSTRUCTOR_PREFIX=bytes.fromhex('7d8802a6480f55d99421ff907cbd2b787cc533787ce63b787c7f1b784bffb7a53d6082073bc00000396bb5507fa4eb78387f002c9bdf0028917f00004808d345')
 KEYS=('xb_index','xb_models','xb_effects','xb_xex','xb_image')
 PATTERN=(0x3d600000,0x38e00000,0x38ab0000,0x3d600000,0x38c00000,0x388b0000)
 NAME=re.compile(rb'[A-Za-z_][A-Za-z0-9_]*')
@@ -53,20 +59,23 @@ def sections(image):
     at=pe+24+optional;result={}
     for i in range(count):
         name,virtual_size,rva,size,offset,*_=struct.unpack_from('<8s6I2HI',image,at+40*i)
-        name=name.rstrip(b'\0');need(name not in result and offset+size<=len(image),'PE section extent')
+        name=name.rstrip(b'\0');need(name not in result and offset+size<=len(image) and rva+virtual_size<=len(image),'PE section extent')
         result[name]=(rva,offset,size,virtual_size)
     return result
 
 
 def constructors(image):
-    sec=sections(image);rva,off,n,virtual=sec[b'.text'];rr,ro,rn,_=sec[b'.rdata']
+    sec=sections(image);rva,off,n,virtual=sec[b'.text'];rr,ro,rn,rv=sec[b'.rdata']
     need(rva==0x1b2000 and off==0x1a6600,'USA PowerPC text generation')
+    need(image[CONSTRUCTOR-BASE:CONSTRUCTOR-BASE+len(CONSTRUCTOR_PREFIX)]==CONSTRUCTOR_PREFIX,'mapped constructor prologue')
+    need(struct.unpack_from('>14I',image,GENERIC_VTABLE-BASE)==GENERIC_METHODS,'mapped constructor vtable')
+    need(all(BASE+rva<=v<BASE+rva+virtual and v%4==0 for v in GENERIC_METHODS),'mapped virtual method extent')
     def string(va):
-        pos=va-BASE-rr+ro
-        need(ro<=pos<ro+rn,'constructor string outside rdata')
-        z=image.find(b'\0',pos,min(pos+129,ro+rn));need(z>pos and NAME.fullmatch(image[pos:z]),'constructor string identity')
+        pos=va-BASE
+        need(rr<=pos<rr+rv,'constructor string outside rdata')
+        z=image.find(b'\0',pos,min(pos+129,rr+rv));need(z>pos and NAME.fullmatch(image[pos:z]),'constructor string identity')
         return image[pos:z]
-    code=memoryview(image)[off:off+(virtual&~3)];result=defaultdict(list);calls=0
+    code=memoryview(image)[rva:rva+(virtual&~3)];result=defaultdict(list);calls=0
     for i,(ins,) in enumerate(struct.iter_unpack('>I',code)):
         if ins&0xfc000003!=0x48000001:continue
         va=BASE+rva+i*4;d=ins&0x3fffffc
@@ -95,7 +104,7 @@ def audit(paths):
         need(eid in g['ShaderEffects'] and evidence.record(ea,g['ShaderEffects'],eid).split(b'\0',1)[0]==m['effect'].encode('ascii'),'constructor effect not in original archive')
         old=heuristic.get(cid,set());rows.append({**m,'class_crc32':cid,'effect_id':eid,'surfaces':n,'old_name_candidate_matches':(eid,m['effect'],m['class']) in old})
     need(len(rows)==77 and sum(counts.values())==11622 and sum(v['old_name_candidate_matches'] for v in rows)==75,'original surface class census')
-    return {'format':'HulkPC-USA-shader-constructor-bindings-v1','source_pins':pins,'constructor_calls':201,'typed_constructor_matches':192,'model_classes':len(rows),'model_surfaces':sum(counts.values()),'records':rows,'live_sm3_pass_verified':False,'runtime_verified':False,'installation_approved':False}
+    return {'format':'HulkPC-USA-shader-constructor-bindings-v1','source_pins':pins,'address_space':'mapped_image_rva','constructor_va':CONSTRUCTOR,'generic_vtable_va':GENERIC_VTABLE,'generic_method_vas':GENERIC_METHODS,'constructor_calls':201,'typed_constructor_matches':192,'model_classes':len(rows),'model_surfaces':sum(counts.values()),'records':rows,'live_sm3_pass_verified':False,'runtime_verified':False,'installation_approved':False}
 
 
 if __name__=='__main__':
