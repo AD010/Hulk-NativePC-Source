@@ -776,7 +776,8 @@ inline bool CoversOriginalFullscreenGeometry(const DecodedRuntimeGeometry& g) no
   if(CoversOriginalClipQuad(g))return true;
   return !g.point_list && !g.attributes.empty() && !g.layout.empty() &&
       g.layout.front().InputIndex==0 && g.attributes.front().size()==g.vertex_count &&
-      native::CoversOriginalFullscreenTriangle(g.attributes.front(),g.indices);
+      (native::CoversOriginalFullscreenTriangle(g.attributes.front(),g.indices) ||
+       native::CoversOriginalFullscreenRectangle(g.attributes.front(),g.indices));
 }
 struct ProducedRuntimeMaterial {
   VerifiedNativeMaterialPass material;
