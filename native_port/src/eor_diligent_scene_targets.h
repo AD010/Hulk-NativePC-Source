@@ -1700,7 +1700,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
             return reject("original depth Resolve needs matching D24S8 source");
           const auto src=graph.extents.at(*id);
           bool conflict=false;
-          const auto sampled_extent=observed_depth_destination(cmd,conflict);
+          // The first copy to this destination validates all later VS/PS reads.
+          // Subsequent tiles reuse that extent and still check their source and region.
+          const auto sampled_extent=graph.HasDepthResolve(dest) ?
+              std::nullopt : observed_depth_destination(cmd,conflict);
           if(conflict)return reject("original depth Resolve destination fetch format or extent changed");
           auto dst=sampled_extent.value_or(src);
           if(graph.extents.contains(dest)) {

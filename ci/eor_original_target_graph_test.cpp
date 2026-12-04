@@ -562,6 +562,23 @@ int main() {
     assert(!gpu::SameOriginalTargetStorage(graph,single_source));
     assert(!gpu::SameOriginalTargetStorage(single_source,graph));
     assert(graph.extents.at(16)==(OriginalSurfaceExtent{2048,1024}));
+    auto later=frame;
+    const auto first_draw=std::find_if(later.commands.begin(),later.commands.end(),
+        [](const RawCommand& cmd){return cmd.draw_ordinal==0u;});
+    assert(first_draw!=later.commands.end());
+    auto next_command=*first_draw;
+    next_command.draw_ordinal=1;
+    later.commands.insert(first_draw+1,next_command);
+    later.calls.push_back(frame.calls.front());
+    assert(gpu::PlanOriginalNativeTargets(later,1280,720));
+    auto changed_fetch=std::make_shared<OriginalShaderRegisters>(*regs);
+    changed_fetch->pixel_fetch[0][2]=1023u|(1023u<<13);
+    later.calls.back().observed_shader_constants=changed_fetch;
+    gpu::OriginalTargetFailureWitness atlas_failure;
+    const char* atlas_reason=nullptr;
+    assert(!gpu::PlanOriginalNativeTargets(later,1280,720,&atlas_reason,nullptr,&atlas_failure));
+    assert(atlas_failure.command==3u && atlas_reason &&
+           std::string_view(atlas_reason)=="original depth Resolve destination fetch format or extent changed");
     auto missing=frame;
     missing.commands.erase(missing.commands.begin()+5); // second depth Clear
     assert(!gpu::PlanOriginalNativeTargets(missing,1280,720));
