@@ -9,6 +9,7 @@
 #include "Sm3SharedMaterial.h"
 #include "Sm3MaterialTextures.h"
 #include "Sm3WorldMaterialWire.h"
+#include "Sm3AuthoredMaterialCatalog.h"
 #include "Sm3WorldPassNeeds.h"
 #include <bcrypt.h>
 #include <filesystem>
@@ -98,6 +99,7 @@ class NativeShaderBank{
     BindingTable table_;
     GammaNativeTable gamma_;
     MaterialRuns material_;
+    AuthoredMaterialCatalog authored_;
     bool originalExeVerified_{};
     std::filesystem::path root_;
     IDirect3DDevice9* device_{};
@@ -126,8 +128,19 @@ public:
         const DWORD attr=GetFileAttributesW(programs.c_str());
         if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return false;
         auto full=std::filesystem::absolute(programs);
-        Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};table_=std::move(candidate);root_=std::move(full);return true;
+        Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};authored_=AuthoredMaterialCatalog{};table_=std::move(candidate);root_=std::move(full);return true;
     }
+    // Source material catalog is separately authenticated; opening it does
+    // not enable replacement draws or make unknown runtime lanes valid.
+    bool OpenAuthoredMaterials(const std::filesystem::path& file){
+        if(table_.PassCount()!=2597)return false;
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> hash{};
+        AuthoredMaterialCatalog candidate;
+        if(!ReadPrivate(file,AuthoredMaterialBankBytes,bytes)||!Digest(bytes,hash)||
+           Hex(hash)!=AuthoredMaterialBankSha||!candidate.Parse(bytes))return false;
+        authored_=std::move(candidate);return true;
+    }
+    const AuthoredMaterialCatalog& AuthoredMaterials()const noexcept{return authored_;}
     // The expected complete bank SHA must come from an independent pin, not
     // a digest supplied by the bank being opened.
     bool OpenGammaBank(const std::filesystem::path& file,std::wstring_view expectedHash){
