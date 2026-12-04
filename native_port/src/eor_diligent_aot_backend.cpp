@@ -1936,10 +1936,17 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
           needed_variants.try_emplace(*variant,std::move(verified_variant));
       }
       witness.phase="shader register ABI and projection";
+      const auto rect_raster=pass.original_rect_list?
+          live_state.ReadOriginalXenosRegister(0x2205u):std::optional<uint32_t>{};
+      if(pass.original_rect_list && !rect_raster)return false;
       auto prepare=[&](aot::Stage stage,const aot::Digest& source,
                        const std::optional<aot::VerifiedOriginalFloatLayout>& layout,
                        std::vector<float>& values) {
-        const auto abi=s.shaders.GetFloatRegisterAbi(s.bank,source,stage);
+        const bool pixel=stage==aot::Stage::Pixel;
+        const bool rect=pixel && pass.original_rect_list;
+        const auto abi=s.shaders.GetFloatRegisterAbi(s.bank,source,stage,
+            pixel?pass.original_xbox_cube_gamma_mask:0u,rect,
+            rect && xdk::RectPerspectiveDisabled(*rect_raster));
         if(abi==FloatRegisterAbi::External) {
           if(!layout)throw std::invalid_argument("Missing original shader register layout");
           values=aot::PackOriginalXdkFloatConstants(registers,*layout,stage,source);

@@ -150,6 +150,15 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
   // A wrong shader stage must never alias the already cached VS/PS PSO.
   auto* vertex_shader=modules.GetOrCreate(bank,pass.original_vertex_shader_sha256,Stage::Vertex);
   auto* pixel=modules.GetOrCreate(bank,pass.original_pixel_shader_sha256,Stage::Pixel);
+  // Original FillRect pass 2 has no fragment inputs. Both RECTLIST
+  // flags are no-ops for this exact program, even if perspective is disabled.
+  const auto original_modules=modules.ModuleCount();
+  for(bool affine:{false,true}) {
+    if(modules.GetOrCreate(bank,pass.original_pixel_shader_sha256,Stage::Pixel,0,true,affine)!=pixel ||
+       modules.GetFloatRegisterAbi(bank,pass.original_pixel_shader_sha256,Stage::Pixel,0,true,affine)!=FloatRegisterAbi::Direct256 ||
+       modules.ModuleCount()!=original_modules)
+      throw std::runtime_error("RECTLIST no-op specialization duplicated the original FillRect module");
+  }
   auto exact=gpu;
   exact.InputLayout.NumElements=static_cast<Uint32>(pass.exact_host_input_layout.size());
   exact.InputLayout.LayoutElements=pass.exact_host_input_layout.data();

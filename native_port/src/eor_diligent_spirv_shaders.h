@@ -43,7 +43,8 @@ class DiligentAotShaderModules final {
   Diligent::IShader* GetPositionOnlyRectGeometry();
   Diligent::IShader* GetRectGeometry(std::span<const rectlist::SmoothVarying> signature);
   FloatRegisterAbi GetFloatRegisterAbi(const aot::ShaderBank& bank,
-      const aot::Digest& digest,aot::Stage stage);
+      const aot::Digest& digest,aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,
+      bool rect_nonpolygonal=false,bool rect_perspective_disabled=false);
   // Immediately before CommitShaderResources, rename the stage's dynamic
   // uniform allocation. Earlier draws retain their previous GPU contents.
   void BindDirectFloatRegisters(Diligent::IDeviceContext* context,
