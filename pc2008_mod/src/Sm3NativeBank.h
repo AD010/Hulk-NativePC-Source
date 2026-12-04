@@ -5,6 +5,8 @@
 #include "Sm3OriginalGlobal.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
+#include "Sm3MaterialTextures.h"
+#include "Sm3WorldMaterialWire.h"
 #include <bcrypt.h>
 #include <filesystem>
 #include <fstream>
@@ -258,6 +260,47 @@ public:
         PassInputs inputs=additional;
         if(!ApplyMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
         return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored);
+    }
+    // Original Metal/Plastic source material ownership, without a PC
+    // one-texture substitution. The live caller must provide the exact
+    // typed float blocks, effect/pass state, and retained native texture
+    // objects for all four original resource IDs and the other groups.
+    // No unknown dynamic constant, sampler or resource is synthesized.
+    template<class Draw>
+    HRESULT ExecuteFromWorldMaterial(IDirect3DDevice9* dev,std::span<const uint8_t> wire,
+                uint32_t key,uint32_t effect,uint32_t ordinal,bool alpha,bool alphaKnown,
+                const std::array<MaterialBlock,4>& floats,
+                const std::array<WorldTextureWitness<TextureInput>,4>& authoredTextures,
+                std::array<MaterialTextureBlock<TextureInput>,3> textures,
+                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored){
+        attempted=false;restored=true;
+        WorldMaterialWire material;
+        if(!DecodeWorldMaterial(wire,key,material)||material.effect!=effect)
+            return D3DERR_INVALIDCALL;
+        const auto* pass=material_.Find(effect,ordinal);
+        if(!pass||pass->slots[1]!=material.materialSlots)return D3DERR_INVALIDCALL;
+        // The caller's typed block owns every dynamic lane. Verify the
+        // serialized material values without constructing missing lanes.
+        const auto& block=floats[1];
+        const bool metal=material.classId==0x4d82b383u;
+        if(block.slots.size()!=material.materialSlots||block.valid.size()!=block.slots.size())
+            return D3DERR_INVALIDCALL;
+        const unsigned scalarSlot=metal?1u:0u;
+        if(metal&&(!block.valid[0]||block.slots[0][0]!=material.authoredBits[0]||
+            block.slots[0][1]!=material.authoredBits[1]||block.slots[0][2]!=material.authoredBits[2]))
+            return D3DERR_INVALIDCALL;
+        if(!block.valid[scalarSlot]||!block.valid[scalarSlot+1]||
+           block.slots[scalarSlot][0]!=material.authoredBits[metal?3:0]||
+           block.slots[scalarSlot+1][0]!=material.authoredBits[metal?4:1])
+            return D3DERR_INVALIDCALL;
+        std::array<TextureInput,10> slots{};
+        if(!BuildWorldTextureSlots(material,authoredTextures,slots))return D3DERR_INVALIDCALL;
+        textures[1].slots=std::span<const TextureInput>(slots).first(material.materialSlots);
+        PassInputs inputs=additional;
+        if(!ApplyMaterialTextures(material_,effect,ordinal,textures,inputs))
+            return D3DERR_INVALIDCALL;
+        return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,floats,inputs,
+                                        std::forward<Draw>(draw),attempted,restored);
     }
     // Only the common original global block is acquired here. The caller
     // must still prove per-material and per-object ownership and pass state.
