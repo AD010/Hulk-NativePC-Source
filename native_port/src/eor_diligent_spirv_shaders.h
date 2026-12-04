@@ -31,7 +31,7 @@ class DiligentAotShaderModules final {
   // Failure never creates fallback, magenta or placeholder shaders.
   Diligent::IShader* GetOrCreate(const aot::ShaderBank& bank,
                                 const aot::Digest& original_source_sha256,
-                                aot::Stage stage,uint16_t xbox_cube_gamma_mask=0);
+                                aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,bool rect_nonpolygonal=false);
   // Immutable GPU PSOs may be shared by exact shader-module and graphics
   // state identity. The caller must allocate a fresh mutable SRB per owner.
   // An optional, already verified, resource-free post-VS geometry stage

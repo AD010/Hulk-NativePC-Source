@@ -90,6 +90,8 @@ struct VerifiedOriginalGraphicsPass {
   std::shared_ptr<const OriginalVertexOnlyPipelineSource> original_vertex_only;
   // A real captured RECTLIST, carrying three vertices per primitive.
   bool original_rect_list=false;
+  // Original PA_SU_SC_MODE_CNTL.provoking_vtx_last before strip rotation.
+  uint32_t original_rect_flat_source=0;
 };
 struct OriginalVulkanPipeline {
   Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;

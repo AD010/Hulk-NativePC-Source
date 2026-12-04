@@ -7,14 +7,17 @@
 namespace hulk::eor::aot {
 struct RectStageInterface {
   std::map<std::pair<uint32_t,uint32_t>,uint32_t> smooth;
+  std::set<std::pair<uint32_t,uint32_t>> flat;
   uint32_t clip_count=0;
+  bool sample=false,front_facing=false;
 };
 // Reflect the actual standalone stage variables. A fragment FragCoord is
 // raster-generated, not a varying. PointSize is irrelevant for triangles.
 // Float NoPerspective/Centroid are consumed by the original fragment stage;
 // they do not alter the values emitted by a pre-rasterization stage.
 // Exact packed float ranges and standalone clip arrays are reflected.
-// Flat, Sample, interface blocks and non-float user varyings remain gated.
+// Float Flat and Sample are tracked. FrontFacing is raster-generated.
+// Interface blocks and non-float user varyings remain gated.
 inline std::optional<RectStageInterface> InspectRectStageInterface(
     std::span<const uint32_t> words,uint32_t model) {
   if((model!=0u && model!=4u) || words.size()<5u ||
@@ -23,7 +26,7 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
   std::map<uint32_t,Variable> variables,pointers;
   std::map<uint32_t,std::pair<uint32_t,uint32_t>> vectors,arrays,constants;
   std::map<uint32_t,uint32_t> builtins,locations,components_at;
-  std::set<uint32_t> entry,float32,int32,unsupported,interpolated;
+  std::set<uint32_t> entry,float32,int32,bool_types,unsupported,interpolated,flat,sample;
   bool found=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -35,6 +38,8 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
       found=true;
       for(size_t j=5;j<n;++j)
         if(!w[j] || w[j]>=words[3] || !entry.insert(w[j]).second)return {};
+    } else if(op==20u) {
+      if(n!=2u || !bool_types.insert(w[1]).second)return {};
     } else if(op==21u) {
       if(n!=4u)return {};
       if(w[2]==32u && !int32.insert(w[1]).second)return {};
@@ -60,6 +65,8 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
         if(!map.emplace(w[1],w[3]).second)return {};
       } else if(w[2]==31u) {
         if(n!=4u || w[3]>3u || !components_at.emplace(w[1],w[3]).second)return {};
+      } else if(w[2]==14u || w[2]==17u) {
+        if(n!=3u || !(w[2]==14u?flat:sample).insert(w[1]).second)return {};
       } else if(w[2]==13u || w[2]==16u) {
         if(n!=3u)return {};
         interpolated.insert(w[1]);
@@ -99,15 +106,23 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
     if(!entry.contains(ident) || unsupported.contains(ident))return {};
     if(const auto b=builtins.find(ident);b!=builtins.end() && b->second==3u) {
       if(locations.contains(ident) || components_at.contains(ident) ||
-         interpolated.contains(ident) || result.clip_count)return {};
+         interpolated.contains(ident) || flat.contains(ident) || sample.contains(ident) || result.clip_count)return {};
       result.clip_count=clip_width(var);
       if(!result.clip_count)return {};
+      continue;
+    }
+    if(const auto b=builtins.find(ident);b!=builtins.end() && model==4u && b->second==17u) {
+      const auto ptr=pointers.find(var.type);
+      if(result.front_facing || locations.contains(ident) || components_at.contains(ident) ||
+         interpolated.contains(ident) || sample.contains(ident) || ptr==pointers.end() ||
+         ptr->second.storage!=1u || !bool_types.contains(ptr->second.type))return {};
+      result.front_facing=true;
       continue;
     }
     const auto components=width(var);
     if(!components)return {};
     if(const auto b=builtins.find(ident);b!=builtins.end()) {
-      if(locations.contains(ident) || components_at.contains(ident) || interpolated.contains(ident))return {};
+      if(locations.contains(ident) || components_at.contains(ident) || interpolated.contains(ident) || flat.contains(ident) || sample.contains(ident))return {};
       if(model==0u && b->second==1u) {
         if(components!=1u || ++point_size!=1u)return {};
         continue;
@@ -122,21 +137,27 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
       auto& used=occupied[location->second];
       if(used&mask || !result.smooth.emplace(std::pair{location->second,component},components).second)return {};
       used|=mask;
+      if(flat.contains(ident))result.flat.insert({location->second,component});
+      if(sample.contains(ident))result.sample=true;
     }
   }
   if(model==0u && position!=1u)return {};
   return result;
 }
 inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectSmoothInterface(
-    std::span<const uint32_t> vs,std::span<const uint32_t> ps) {
+    std::span<const uint32_t> vs,std::span<const uint32_t> ps,
+    uint32_t flat_source=0u,bool allow_sample=false,bool allow_front_facing=false) {
   const auto vertex=InspectRectStageInterface(vs,0u);
   const auto pixel=InspectRectStageInterface(ps,4u);
-  if(!vertex || !pixel)return {};
+  if(!vertex || !pixel || flat_source>2u || (pixel->sample && !allow_sample) ||
+     (pixel->front_facing && !allow_front_facing))return {};
   gpu::rectlist::SmoothInterface out;
   for(const auto& [location,width]:pixel->smooth) {
     const auto src=vertex->smooth.find(location);
     if(src==vertex->smooth.end() || src->second!=width)return {};
-    out.push_back({location.first,width,location.second});
+    const bool is_flat=pixel->flat.contains(location);
+    if(is_flat && !flat_source)return {};
+    out.push_back({location.first,width,location.second,is_flat?flat_source:0u});
   }
   if(pixel->clip_count && pixel->clip_count!=vertex->clip_count)return {};
   // Raster clipping consumes these exports even if the PS does not.

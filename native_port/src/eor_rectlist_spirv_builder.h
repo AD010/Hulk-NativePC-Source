@@ -10,6 +10,8 @@
 namespace hulk::eor::gpu::rectlist {
 struct SmoothVarying {
   uint32_t location=0,width=0,component=0;
+  // 0: interpolated, 1: original first input, 2: original last input.
+  uint32_t flat_source=0;
   auto operator<=>(const SmoothVarying&) const = default;
 };
 using SmoothInterface=std::vector<SmoothVarying>;
@@ -27,10 +29,10 @@ inline bool ValidSmoothInterface(std::span<const SmoothVarying> varying) noexcep
   for(size_t i=0;i<varying.size();++i) {
     const auto& v=varying[i];
     if(v.location==kClipDistanceLocation) {
-      if(i+1u!=varying.size() || v.component || !v.width || v.width>8u)return false;
+      if(i+1u!=varying.size() || v.component || v.flat_source || !v.width || v.width>8u)return false;
       continue;
     }
-    if(v.location>=32u || !v.width || v.width>4u || v.component>4u-v.width)return false;
+    if(v.location>=32u || !v.width || v.width>4u || v.component>4u-v.width || v.flat_source>2u)return false;
     if(i) {
       const auto& prev=varying[i-1];
       if(prev.location>v.location || (prev.location==v.location &&
@@ -83,10 +85,10 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
     }
     return t;
   };
-  struct Channel {uint32_t value,input_value,input,output,clips=0;};
+  struct Channel {uint32_t value,input_value,input,output,clips=0,flat_source=0;};
   std::vector<Channel> channels;
   const auto channel=[&](uint32_t width,uint32_t decoration,uint32_t value,
-      uint32_t component=0u,uint32_t clips=0u) {
+      uint32_t component=0u,uint32_t clips=0u,uint32_t flat_source=0u) {
     ChannelTypes t{};
     if(clips) {
       const auto length=clips<constants.size()?constants[clips]:result(decl,43u,tu,{clips});
@@ -104,12 +106,13 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
       emit(annotations,71u,{in,31u,component});
       emit(annotations,71u,{out,31u,component});
     }
-    channels.push_back({t.value,t.input_value,in,out,clips});
+    if(flat_source)emit(annotations,71u,{out,14u}); // Flat
+    channels.push_back({t.value,t.input_value,in,out,clips,flat_source});
   };
   channel(4u,11u,0u); // BuiltIn Position
   for(const auto& v:varying) {
     if(v.location==kClipDistanceLocation)channel(0u,11u,3u,0u,v.width);
-    else channel(v.width,30u,v.location,v.component);
+    else channel(v.width,30u,v.location,v.component,0u,v.flat_source);
   }
   emit(head,17u,{1u});emit(head,17u,{2u}); // Shader, Geometry
   if(RectClipDistanceCount(varying))emit(head,17u,{32u}); // ClipDistance
@@ -169,6 +172,13 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
   std::vector<std::array<uint32_t,4>> values;
   for(const auto& c:channels) {
     std::array<uint32_t,4> v{};
+    if(c.flat_source) {
+      // Use the original input order, never the rotated strip order. Both
+      // generated triangles receive the same value regardless of host provoking mode.
+      v.fill(load(c,constants[c.flat_source==2u?2u:0u]));
+      values.push_back(v);
+      continue;
+    }
     for(uint32_t i=0;i<3u;++i)v[i]=load(c,order[i]);
     if(c.clips) {
       // Arrays are not legal operands of OpFAdd/FSub. Complete each

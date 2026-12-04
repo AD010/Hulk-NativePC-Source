@@ -207,6 +207,10 @@ bool MatchesOriginalXdkGraphicsState(
       source,original.exact_render_state);
   const auto alpha=ResolveOriginalScalarAlpha(source);
   if(!derived || !alpha || (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
+  if(original.original_rect_list && !original.original_vertex_only) {
+    const auto raster=source.ReadOriginalXenosRegister(0x2205u);
+    if(!raster || original.original_rect_flat_source!=((*raster&(1u<<19u))?2u:1u))return false;
+  }
   const auto& expected=original.exact_render_state;
   const auto& state=*derived;
   if(expected.SmplDesc.Count!=state.SmplDesc.Count ||
@@ -323,7 +327,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   // Shader outputs without a corresponding attachment are discarded
   // by Vulkan; their mere presence is not an unsupported MRT bind.
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex);
-  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask);
+  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list);
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");
   auto graphics=state;
@@ -353,13 +357,18 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     if(!pass.original_runtime_draw_verified || !pass.original_runtime_frame ||
        pass.original_dynamic_font_vertex_layout_verified ||
        graphics.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
-       graphics.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        graphics.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID ||
        !v || !p)
       throw std::invalid_argument("Unverified original RECTLIST pipeline");
-    const auto signature=aot::ResolveRectSmoothInterface(v->spirv,p->spirv);
+    const auto signature=aot::ResolveRectSmoothInterface(v->spirv,p->spirv,
+        pass.original_rect_flat_source,true,true);
     if(!signature)throw std::invalid_argument("Original RECTLIST smooth stage signature unsupported");
     geometry=shaders.GetRectGeometry(*signature);
+    // Reference nonpolygonal RECTLIST policy (Xenia draw_util.h).
+    // Preserve the captured state for MatchesOriginalXdkGraphicsState,
+    // but do not cull the generated strip by its arbitrary winding.
+    graphics.RasterizerDesc.CullMode=Diligent::CULL_MODE_NONE;
+    graphics.DepthStencilDesc.BackFace=graphics.DepthStencilDesc.FrontFace;
   }
   OriginalVulkanPipeline out{};
   shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,pixel,graphics,&out.pipeline,geometry);
@@ -409,12 +418,13 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
   Diligent::IShader* geometry=nullptr;
   if(original_rect_list) {
     if(graphics->PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
-       graphics->RasterizerDesc.CullMode!=CULL_MODE_NONE ||
        graphics->RasterizerDesc.FillMode!=FILL_MODE_SOLID)
       throw std::invalid_argument("Original vertex-only RECTLIST raster proof unsupported");
     const auto signature=aot::ResolveRectVertexOnlyInterface(program->spirv);
     if(!signature)throw std::invalid_argument("Original vertex-only RECTLIST interface unsupported");
     geometry=shaders.GetRectGeometry(*signature);
+    graphics->RasterizerDesc.CullMode=CULL_MODE_NONE;
+    graphics->DepthStencilDesc.BackFace=graphics->DepthStencilDesc.FrontFace;
   }
   shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,nullptr,*graphics,&out.pipeline,geometry);
   if(!out.pipeline)throw std::runtime_error("Vulkan rejected original vertex-only PSO");

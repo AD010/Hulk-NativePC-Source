@@ -155,7 +155,7 @@ class ScalarAnalysisCache {
     const auto* v=bank.Find(vs,aot::Stage::Vertex);
     const auto* p=bank.Find(ps,aot::Stage::Pixel);
     const bool proven=v && p &&
-        aot::ResolveRectSmoothInterface(v->spirv,p->spirv).has_value();
+        aot::ResolveRectSmoothInterface(v->spirv,p->spirv,1u,true,true).has_value();
     // Keep even adversarially many unsupported pair combinations bounded.
     if(rect_proofs_.size()<8192u)rect_proofs_.emplace(key,proven);
     return proven;
@@ -854,7 +854,6 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
     const auto* program=bank.Find(*vs,aot::Stage::Vertex);
     if(!program || !aot::ResolveRectVertexOnlyInterface(program->spirv) ||
        !native::ValidOriginalRectListIndices(out.geometry.vertex_count,out.geometry.indices) ||
-       pass.exact_render_state.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        pass.exact_render_state.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID)
       throw std::invalid_argument("Original vertex-only RECTLIST shader or raster proof unsupported");
     pass.original_rect_list=true;
@@ -948,10 +947,12 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
     const auto& geometry=out.geometry;
     if(!cache.HasRectShaderProof(bank,*vs,*ps) ||
        !native::ValidOriginalRectListIndices(geometry.vertex_count,geometry.indices) ||
-       pass.exact_render_state.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        pass.exact_render_state.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID)
       throw std::invalid_argument("Original RECTLIST post-VS interface or raster proof unsupported");
     pass.original_rect_list=true;
+    const auto raster=call.observed_shader_constants->fixed_graphics_state->ReadOriginalXenosRegister(0x2205u);
+    if(!raster)throw std::invalid_argument("Original RECTLIST provoking register unavailable");
+    pass.original_rect_flat_source=(*raster&(1u<<19u))?2u:1u;
   }
   pass.exact_host_input_layout=out.geometry.layout;
   pass.original_host_vertex_layout_verified=true;

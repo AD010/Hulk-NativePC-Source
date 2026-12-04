@@ -1921,6 +1921,11 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
            derived->SmplDesc.Count!=s.format.original_graph.Samples(target,s.frame.samples))return false;
         auto verified_variant=pass;
         verified_variant.exact_render_state=*derived;
+        if(verified_variant.original_rect_list) {
+          const auto raster=live_state.ReadOriginalXenosRegister(0x2205u);
+          if(!raster)return false;
+          verified_variant.original_rect_flat_source=(*raster&(1u<<19u))?2u:1u;
+        }
         verified_variant.original_mrt_color_owners=mrt_owners;
         if(!MatchesOriginalXdkGraphicsState(verified_variant,live_state))
           return false;
