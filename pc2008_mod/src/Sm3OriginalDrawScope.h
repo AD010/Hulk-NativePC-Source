@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
 #include <array>
 #include <limits>
 
@@ -22,6 +23,42 @@ public:
         current_->consumed_=true;out=current_->context_;return true;
     }
 };
+// Retail 005da7a5 calls the three setters 005deef8/005deeda/005def1c.
+// Their retained descriptors must be precisely mesh+50h/+24h/+3ch.
+// 005def4f computes NumVertices from stream byte size / declaration stride.
+// COM addresses are identities only; do not dereference them here.
+struct OriginalDrawGeometry {
+    uint32_t declaration{},indexBuffer{},vertexBuffer{},stride{},vertexBytes{},vertices{},indices{};
+    bool operator==(const OriginalDrawGeometry&) const noexcept=default;
+};
+template<class Reader>
+bool ReadOriginalDrawGeometry(Reader&& read,const OriginalDrawContext& c,uint32_t device,
+                              uint32_t vertices,uint32_t triangles,OriginalDrawGeometry& out) noexcept {
+    auto word=[&](uint32_t base,uint32_t off,uint32_t& value){
+        return base>=0x10000u&&base<=0xfffffffcu&&off<=0xfffffffcu-base&&read(base+off,&value,4);
+    };
+    if(device<0x10000u||!vertices||!triangles||c.mesh>0xffffffa3u)return false;
+    auto capture=[&](OriginalDrawGeometry& g){
+        uint32_t d=0,decl=0,ib=0,vb=0,rendererStride=0;
+        if(!word(c.renderer,0,d)||d!=device||
+           !word(c.renderer,0xc,decl)||decl!=c.mesh+0x50||
+           !word(c.renderer,0x14,ib)||ib!=c.mesh+0x24||
+           !word(c.renderer,0x10,vb)||vb!=c.mesh+0x3c||
+           !word(c.renderer,0x18,rendererStride)||
+           !word(decl,4,g.declaration)||g.declaration<0x10000u||
+           !word(decl,8,g.stride)||!g.stride||g.stride!=rendererStride||
+           !word(ib,0xc,g.indexBuffer)||g.indexBuffer<0x10000u||
+           !word(vb,4,g.vertexBuffer)||g.vertexBuffer<0x10000u||
+           !word(vb,0xc,g.vertexBytes)||!g.vertexBytes||
+           !word(c.mesh,0x10,g.indices)||!g.indices||g.indices%3||g.indices/3!=triangles||
+           g.vertexBytes%g.stride)return false;
+        g.vertices=g.vertexBytes/g.stride;
+        return g.vertices==vertices;
+    };
+    OriginalDrawGeometry first{},second{};
+    if(!capture(first)||!capture(second)||first!=second)return false;
+    out=first;return true;
+}
 // Recover a simple, side-effect-free native item getter without invoking its
 // vtable twice. All other getter implementations are explicitly unsupported.
 template<class Reader>
