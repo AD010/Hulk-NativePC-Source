@@ -56,11 +56,11 @@ model::LoadedNativeGeometry MakeModel() {
   m.decoded_meshes.push_back(std::move(mesh));
   return m;
 }
-model::LoadedNativeGeometry MakeFanModel() {
+model::LoadedNativeGeometry MakeStripModel() {
   auto m=MakeModel();
   auto& mesh=m.decoded_meshes.at(0);
-  mesh.positions={{0,0,0},{1,0,0},{1,1,0},{0,1,0}};
-  mesh.triangle_list_indices={0,1,2,0,2,3};
+  mesh.positions={{0,0,0},{1,0,0},{0,1,0},{1,1,0}};
+  mesh.triangle_list_indices={0,1,2,2,1,3};
   mesh.original_vertex_stream.resize(4u*24u);
   return m;
 }
@@ -527,9 +527,9 @@ int main(){
   mixed[1]=invalidNonIndexed;
   Reject([&]{(void)native::MatchCapturedMixedDraws(mixedFrame,mixed,models);});
   // Original USA 195.log records 22 menu DrawVertices calls from
-  // 0x8268BFE4, primitive 6, four source vertices (two fan triangles).
+  // 0x8268BFE4, primitive 6, four source vertices (two strip triangles).
   Fake fanUploader;
-  auto fanResident=model::UploadOriginalModel(MakeFanModel(),fanUploader);
+  auto fanResident=model::UploadOriginalModel(MakeStripModel(),fanUploader);
   std::vector<const model::UploadedOriginalModel*> fanModels{&fanResident};
   xdk::RawDraw fan{xdk::Kind::DrawVertices,0x8288DF30u,0x8268BFE4u,
       {0x40002880u,6u,0u,4u,0u,0u,0u,0u}};
@@ -552,18 +552,18 @@ int main(){
       fanMatched,fanModels,effects);
   assert(fanGpuDraw.size()==1 && fanGpuDraw[0].draw.index_count==6 &&
          fanGpuDraw[0].source_nonindexed_linearization_verified);
-  auto badFanSource=MakeFanModel();
-  badFanSource.decoded_meshes[0].triangle_list_indices[3]=2;
+  auto badFanSource=MakeStripModel();
+  badFanSource.decoded_meshes[0].triangle_list_indices={0,1,2,0,2,3};
   Fake badFanUploader;
   auto badFan=model::UploadOriginalModel(std::move(badFanSource),badFanUploader);
   std::vector<const model::UploadedOriginalModel*> badFanModels{&badFan};
   Reject([&]{(void)native::MatchCapturedMixedDraws(
       fanFrame,std::span<const native::VerifiedXdkDrawSubmission>(
           &fanVariant,1),badFanModels);});
-  auto unsupportedStrip=fanFrame;
-  unsupportedStrip.calls[0].gpr[1]=5u;
+  auto unsupportedFan=fanFrame;
+  unsupportedFan.calls[0].gpr[1]=5u;
   Reject([&]{(void)native::MatchCapturedMixedDraws(
-      unsupportedStrip,std::span<const native::VerifiedXdkDrawSubmission>(
+      unsupportedFan,std::span<const native::VerifiedXdkDrawSubmission>(
           &fanVariant,1),fanModels);});
   auto wrongFanCount=fanSubmission;
   wrongFanCount.native_draw.index_count=3;

@@ -1,5 +1,5 @@
 // Source-only native font geometry regression. No copyrighted UI resources.
-// Synthetic vertices exercise real XDK DrawVertices/fan/index semantics,
+// Synthetic vertices exercise real XDK DrawVertices/strip/index semantics,
 // authenticated EFontShader and atlas, and native float4/index32 uploads.
 #include "../native_port/src/eor_native_font_geometry.h"
 #include <cassert>
@@ -52,7 +52,7 @@ int main() {
   // site. Use the independently proved USA 6534 source BL return address.
   call.lr=0x82676430u;
   call.gpr[0]=0x83001000u; // guest device
-  call.gpr[1]=6u; // original triangle fan
+  call.gpr[1]=6u; // original Xenos triangle strip
   call.gpr[2]=0u; // first vertex
   call.gpr[3]=4u; // vertex count
   xdk::OriginalEorShaderMethodAtDraw parent{};
@@ -84,8 +84,8 @@ int main() {
   vb->guest_address=0x40001000u;
   Vertex(vb->bytes,0.f,0.f,0.f,0.f);
   Vertex(vb->bytes,2.f,0.f,1.f,0.f);
-  Vertex(vb->bytes,2.f,1.f,1.f,1.f);
   Vertex(vb->bytes,0.f,1.f,0.f,1.f);
+  Vertex(vb->bytes,2.f,1.f,1.f,1.f);
   vb->guest_size=static_cast<uint32_t>(vb->bytes.size());
   call.source_vb0=vb;
   ui::VerifiedFontVertexLayout layout{};
@@ -116,9 +116,9 @@ int main() {
   assert(f.original_frame_sequence==21 && f.original_draw_ordinal==4 &&
          f.original_shader_instance_guest==parent.original_shader_instance_guest);
   assert(f.positions.size()==4 && f.texcoords.size()==4 && f.colors.size()==4);
-  assert(f.triangle_indices==std::vector<uint32_t>({0,1,2,0,2,3}));
-  assert(f.positions[2][0]==2.f && f.positions[2][1]==1.f);
-  assert(f.texcoords[2][0]==1.f && f.texcoords[2][1]==1.f);
+  assert(f.triangle_indices==std::vector<uint32_t>({0,1,2,2,1,3}));
+  assert(f.positions[2][0]==0.f && f.positions[2][1]==1.f);
+  assert(f.texcoords[2][0]==0.f && f.texcoords[2][1]==1.f);
   assert(f.colors[0][0]==1.f);
   FakeUpload gpu;
   {
@@ -229,9 +229,9 @@ int main() {
     invalid=generic;invalid.lr+=4u;
     assert(!xdk::DecodeOriginalRuntimeInlineVertices(invalid));
     write(wrapper+28,5u);
-    auto strip=xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate);
-    assert(strip && strip->primitive==5u && strip->vertex_count==8u);
-    generic.inline_vertices=strip;
+    auto fan=xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate);
+    assert(fan && fan->primitive==5u && fan->vertex_count==8u);
+    generic.inline_vertices=fan;
     assert(!xdk::HasRuntimeInlineFontGeometry(generic));
     write(wrapper+28,13u);
     write(dev+13456,47u);

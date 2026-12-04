@@ -200,13 +200,11 @@ LiveFontGeometry DecodeOriginalLiveFontDraw(
       for(uint32_t i=0;i<number_of_vertices;++i)indices.push_back(i);
     } else {
       if(number_of_vertices>21847u)
-        throw std::invalid_argument("Original EFont triangle fan GPU budget exceeded");
+        throw std::invalid_argument("Original EFont triangle strip GPU budget exceeded");
       indices.reserve((number_of_vertices-2u)*3u);
-      for(uint32_t i=1;i+1<number_of_vertices;++i) {
-        indices.push_back(0);
-        indices.push_back(i);
-        indices.push_back(i+1);
-      }
+      for(uint32_t triangle=0;triangle<number_of_vertices-2u;++triangle)
+        for(uint32_t corner=0;corner<3u;++corner)
+          indices.push_back(xdk::OriginalTriangleStripVertex(triangle,corner));
     }
   } else {
     const auto* binding=call.captured_vertex_bindings && call.index_binding ? &*call.index_binding : nullptr;

@@ -668,6 +668,16 @@ int main() {
          OriginalTriangleFanVertex(1,0)==0u &&
          OriginalTriangleFanVertex(1,1)==2u &&
          OriginalTriangleFanVertex(1,2)==3u);
+  assert(OriginalTriangleStripVertex(0,0)==0u &&
+         OriginalTriangleStripVertex(0,1)==1u &&
+         OriginalTriangleStripVertex(0,2)==2u &&
+         OriginalTriangleStripVertex(1,0)==2u &&
+         OriginalTriangleStripVertex(1,1)==1u &&
+         OriginalTriangleStripVertex(1,2)==3u &&
+         OriginalTriangleStripVertex(2,0)==2u &&
+         OriginalTriangleStripVertex(2,1)==3u &&
+         OriginalTriangleStripVertex(2,2)==4u);
+  assert(kOriginalTriangleFan==5u && kOriginalTriangleStrip==6u);
   assert(!VerifiedTriangleListCount(5u,4u));
   assert(!VerifiedTriangleListCount(6u,2u));
   assert(!VerifiedTriangleListCount(6u,UINT32_MAX));

@@ -3,6 +3,7 @@
 #pragma once
 #include <compare>
 #include "eor_xdk_guest_constants.h"
+#include "eor_xenos_topology.h"
 #include "eor_usa_material_textures.h"
 #include "eor_runtime_pixel_image.h"
 #include "eor_original_resolve_region.h"
@@ -894,7 +895,7 @@ inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOw
      vertex!=live.original_vertex_buffer_guest_objects[0])return {};
   OriginalGeometryWrapperOwner owner{geometry,engine,*device,vertex,0,*decl,quad};
   if(quad) {
-    // 8268BFD0 passes two triangles, fan topology 6; the wrapper
+    // 8268BFD0 passes two triangles, Xenos strip topology 6; the wrapper
     // converts these to four vertices via the original topology table.
     if(call.gpr[1]!=6u || call.gpr[2]!=0u || call.gpr[3]!=4u)return {};
   } else {
@@ -1253,8 +1254,8 @@ inline bool HasRuntimeBufferedFontGeometry(const RawDraw& call) {
 inline bool HasRuntimeFontGeometry(const RawDraw& call) {
   return HasRuntimeInlineFontGeometry(call) || HasRuntimeBufferedFontGeometry(call);
 }
-// Original USA frontend DrawVertices prim=6 (D3DPT_TRIANGLEFAN) emits two
-// triangles for a four-vertex quad; Vulkan's native DrawIndexed uses lists.
+// Original USA frontend DrawVertices prim=6 is Xenos TRIANGLE_STRIP.
+// A four-vertex strip emits (0,1,2), (2,1,3), not a desktop D3D9 fan.
 // Topology conversion is independent of archive/game resource ownership.
 inline std::optional<uint32_t> VerifiedTriangleListCount(
     uint32_t primitive,uint32_t count) noexcept {
@@ -1280,10 +1281,6 @@ inline std::optional<uint32_t> VerifiedRuntimeIndexCount(
   if(primitive==1u)return IsOriginalRuntimePointDraw(call) && count==call.gpr[3] ?
       std::optional<uint32_t>{count}:std::nullopt;
   return VerifiedRuntimeTriangleListCount(primitive,count);
-}
-inline uint32_t OriginalTriangleFanVertex(
-    uint32_t triangle,uint32_t corner) noexcept {
-  return corner==0u ? 0u : triangle+corner;
 }
 struct Frame {
   uint64_t sequence = 0;

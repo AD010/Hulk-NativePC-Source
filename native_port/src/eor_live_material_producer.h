@@ -446,7 +446,7 @@ inline std::optional<LinearizedOriginalDraw> FindOriginalLinearizedDraw(
     bool equal=true;
     for(uint32_t j=0;j<*count;++j) {
       const auto position=original.primitive==6u ?
-          xdk::OriginalTriangleFanVertex(j/3u,j%3u) : j;
+          xdk::OriginalTriangleStripVertex(j/3u,j%3u) : j;
       if(int64_t(mesh.host_indices[i+j])+base!=first+position) {
         equal=false;break;
       }
@@ -666,12 +666,14 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
   out.point_list=xdk::IsOriginalRuntimePointDraw(call);
   out.indices.reserve(*index_count);
   if(out.point_list || primitive==4u)out.indices=sequence;
-  else if(primitive==5u)for(uint32_t i=0;i+2<count;++i) {
-    out.indices.push_back(sequence[i+(i&1u)]);
-    out.indices.push_back(sequence[i+1u-(i&1u)]);
-    out.indices.push_back(sequence[i+2u]);
-  } else if(primitive==6u)for(uint32_t i=1;i+1<count;++i) {
-    out.indices.insert(out.indices.end(),{sequence[0],sequence[i],sequence[i+1]});
+  else if(primitive==xdk::kOriginalTriangleStrip || primitive==xdk::kOriginalTriangleFan) {
+    for(uint32_t triangle=0;triangle<count-2u;++triangle)
+      for(uint32_t corner=0;corner<3u;++corner) {
+        const auto vertex=primitive==xdk::kOriginalTriangleStrip ?
+            xdk::OriginalTriangleStripVertex(triangle,corner) :
+            xdk::OriginalTriangleFanVertex(triangle,corner);
+        out.indices.push_back(sequence[vertex]);
+      }
   } else if(primitive==13u)for(uint32_t i=0;i<count;i+=4) {
     out.indices.insert(out.indices.end(),{sequence[i],sequence[i+1],sequence[i+2],
                                          sequence[i],sequence[i+2],sequence[i+3]});
