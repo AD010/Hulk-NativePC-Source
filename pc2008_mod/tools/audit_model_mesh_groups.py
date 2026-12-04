@@ -9,7 +9,7 @@ import tempfile
 
 import audit_pc_world_witnesses as evidence
 from audit_model_material_layout import surfaces, PINS, need
-from model_mesh_groups import read, invalid_half, EXPECTED_BAD
+from model_mesh_groups import read, extended_half_lanes, EXPECTED_EXTENDED
 from stage_sm3_geometry import decode
 
 KEYS=('pc_index','pc_models','xb_index','xb_models')
@@ -22,7 +22,7 @@ def audit(paths,out):
                                  for p in (root,*paths.values())), 'private new output required')
     raw={k:p.read_bytes() for k,p in paths.items()}
     need(all(hashlib.sha256(raw[k]).hexdigest()==PINS[k] for k in KEYS),'original model generation identity')
-    result={};bad={}
+    result={};extended={}
     for label,order in (('pc','<'),('xb','>')):
         g=evidence.groups(raw[label+'_index'],order);arc=raw[label+'_models'];evidence.checked_arc(arc,g['Models'])
         counts=Counter();layouts=Counter();models=[]
@@ -39,17 +39,12 @@ def audit(paths,out):
                     layouts[mesh['declaration']]+=1
                     if order=='>':
                         at=mesh['source_offset']
-                        try:
-                            decoded=decode(source,at)
-                        except ValueError as exc:
-                            need(str(exc)=='nonfinite attribute' and (key,at) in EXPECTED_BAD,'unexpected mesh decode rejection')
-                            actual=invalid_half(source,mesh)
-                            need(actual==EXPECTED_BAD[key,at],'original rejected HALF lane census')
-                            mesh['conversion_rejection']='source_half_infinity'
-                            mesh['nonfinite_components']=actual;bad[key,at]=actual
-                        else:
-                            need(decoded[:4]==(mesh['vertex_end'],bytes.fromhex(mesh['declaration']),mesh['vertices'],mesh['indices']), 'decoder/group extent mismatch')
-                            counts['native_decoded']+=1
+                        decoded=decode(source,at)
+                        need(decoded[:4]==(mesh['vertex_end'],bytes.fromhex(mesh['declaration']),mesh['vertices'],mesh['indices']), 'decoder/group extent mismatch')
+                        counts['native_decoded']+=1
+                        actual=extended_half_lanes(source,mesh)
+                        if actual:
+                            mesh['extended_half_components']=actual;extended[key,at]=actual
             models.append({'id':key,'name':name,'source_sha256':hashlib.sha256(source).hexdigest(),
                            'material_end':start,'mesh_groups_end':end,'opaque_footer_bytes':len(source)-end,'groups':groups})
         result[label]={'counts':dict(counts),'layouts':dict(layouts),'models':models}
@@ -57,10 +52,10 @@ def audit(paths,out):
           'indices':1247046,'paletted_meshes':501,'palette_entries':3154},'PC mesh census drift')
     need(result['xb']['counts']['models']==4174 and result['xb']['counts']['groups']==11265 and
          result['xb']['counts']['empty_groups']==450 and result['xb']['counts']['meshes']==17143 and
-         result['xb']['counts']['native_decoded']==17140 and result['xb']['counts']['paletted_meshes']==733 and
-         result['xb']['counts']['palette_entries']==4650 and bad==EXPECTED_BAD,'Xbox mesh census drift')
+         result['xb']['counts']['native_decoded']==17143 and result['xb']['counts']['paletted_meshes']==733 and
+         result['xb']['counts']['palette_entries']==4650 and extended==EXPECTED_EXTENDED,'Xbox mesh census drift')
     report={'format':'HulkPC-sequential-mesh-groups-v1','source_pins':{k:PINS[k] for k in KEYS},**result,
-            'complete_model_footer_verified':False,'runtime_verified':False,'installation_approved':False}
+            'vertex_half_format':'xenos-extended-float16','complete_model_footer_verified':False,'runtime_verified':False,'installation_approved':False}
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';stage.mkdir();(stage/'catalog.json').write_text(json.dumps(report,separators=(',',':'))+'\n');stage.rename(out)

@@ -72,22 +72,21 @@ def read(raw, start, order, material_count):
     return at,groups
 
 
-EXPECTED_BAD={(0x9fa72a41,2076):(4,18,0,0),(0xa97c9d10,28844):(16,0,0,0),
+EXPECTED_EXTENDED={(0x9fa72a41,2076):(4,18,0,0),(0xa97c9d10,28844):(16,0,0,0),
               (0xde7bad86,25998):(16,0,0,0)}
 
 
-def invalid_half(raw,mesh):
+def extended_half_lanes(raw,mesh):
+    """Count exponent-31 Xbox vertex HALF4 lanes (finite extended range)."""
     decl=bytes.fromhex(mesh['declaration']);counts=[]
     for t,u,j,end in struct.iter_unpack('4B',decl):
         if t!=0x2e:continue
         need(8<=end<=mesh['source_stride'],'HALF attribute extent')
         shape=(mesh['vertices'],4);stride=(mesh['source_stride'],2)
         offset=mesh['vertex_offset']+end-8
-        v=np.ndarray(shape,dtype='>f2',buffer=raw,offset=offset,strides=stride)
-        mask=~np.isfinite(v)
-        if mask.any():
-            bits=np.ndarray(shape,dtype='>u2',buffer=raw,offset=offset,strides=stride)
-            need(np.isinf(v[mask]).all() and set(map(int,bits[mask]))<={0x7c00,0xfc00},'unsupported HALF nonfinite type')
-            counts.append((u,j,tuple(map(int,mask.sum(axis=0)))))
-    need(len(counts)==1 and counts[0][:2]==(5,0),'unsupported nonfinite lane')
+        bits=np.ndarray(shape,dtype='>u2',buffer=raw,offset=offset,strides=stride)
+        mask=(bits&0x7c00)==0x7c00
+        if mask.any():counts.append((u,j,tuple(map(int,mask.sum(axis=0)))))
+    if not counts:return None
+    need(len(counts)==1 and counts[0][:2]==(5,0),'unexpected extended HALF lane')
     return counts[0][2]
