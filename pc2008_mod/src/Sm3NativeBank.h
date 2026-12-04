@@ -2,6 +2,7 @@
 // Authenticated, device-local native shader bank. A pass is selected only
 // by original effect ID + ordinal and an explicit material alpha witness.
 #include "Sm3BindingTable.h"
+#include "Sm3GammaNativeBank.h"
 #include "Sm3OriginalGlobal.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
@@ -94,6 +95,7 @@ class NativeShaderBank{
     // This object is explicitly owned by a render context; destroy before
     // releasing the game device. Never cache globally across device lifetime.
     BindingTable table_;
+    GammaNativeTable gamma_;
     MaterialRuns material_;
     bool originalExeVerified_{};
     std::filesystem::path root_;
@@ -121,8 +123,23 @@ public:
         const DWORD attr=GetFileAttributesW(programs.c_str());
         if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return false;
         auto full=std::filesystem::absolute(programs);
-        Clear();material_=MaterialRuns{};table_=std::move(candidate);root_=std::move(full);return true;
+        Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};table_=std::move(candidate);root_=std::move(full);return true;
     }
+    // The expected complete bank SHA must come from an independent pin, not
+    // a digest supplied by the bank being opened.
+    bool OpenGammaBank(const std::filesystem::path& file,std::wstring_view expectedHash){
+        std::vector<uint8_t> data;std::array<uint8_t,32> sha{},baseHash{};
+        if(table_.PassCount()!=2597||expectedHash.size()!=64||
+           !ReadPrivate(file,64u<<20,data)||!Digest(data,sha)||Hex(sha)!=expectedHash)return false;
+        for(size_t i=0;i<32;++i){
+            auto digit=[](wchar_t c){return c>=L'0'&&c<=L'9'?unsigned(c-L'0'):unsigned(c-L'a'+10);};
+            baseHash[i]=uint8_t(digit(TableDigest[2*i])*16+digit(TableDigest[2*i+1]));
+        }
+        GammaNativeTable candidate;
+        if(!candidate.Parse(data,table_,baseHash,Digest))return false;
+        Clear();gamma_=std::move(candidate);return true;
+    }
+    const GammaNativeTable& Gamma()const noexcept{return gamma_;}
     bool OpenMaterialSources(const std::filesystem::path& path){
         std::vector<uint8_t> data;std::array<uint8_t,32> sha{};
         MaterialRuns candidate;
@@ -231,21 +248,52 @@ public:
         }else{cache_.push_back(std::move(s));out=&cache_.back();}
         device_=dev;return S_OK;
     }
+    HRESULT EnsureGamma(IDirect3DDevice9* dev,const GammaNativeRecord& row,Slot*& out){
+        out=nullptr;
+        if(!dev||(device_&&device_!=dev))return D3DERR_INVALIDCALL;
+        const auto* known=gamma_.Find(row.effect,row.ordinal,row.mask,row.alpha!=0);
+        if(known!=&row)return D3DERR_INVALIDCALL;
+        const uint32_t index=uint32_t(table_.ProgramCount()+(&row-gamma_.Rows().data()));
+        for(auto& s:cache_)if(s.index==index){s.touched=++tick_;out=&s;return S_OK;}
+        Slot slot;slot.index=index;slot.touched=++tick_;
+        IDirect3DPixelShader9* ps=nullptr;
+        const HRESULT hr=dev->CreatePixelShader(row.code.data(),&ps);
+        slot.ps.reset(ps);
+        if(FAILED(hr)||!slot.ps)return FAILED(hr)?hr:E_FAIL;
+        if(cache_.size()==MaxCache){
+            auto it=std::min_element(cache_.begin(),cache_.end(),[](auto& a,auto& b){return a.touched<b.touched;});
+            *it=std::move(slot);out=&*it;
+        }else{cache_.push_back(std::move(slot));out=&cache_.back();}
+        device_=dev;return S_OK;
+    }
+    HRESULT WarmGamma(IDirect3DDevice9* dev,const GammaNativeRecord& row){Slot* slot=nullptr;return EnsureGamma(dev,row,slot);}
     HRESULT Warm(IDirect3DDevice9* dev,uint32_t index){Slot* s=nullptr;return Ensure(dev,index,s);}
     template<class Draw>
     HRESULT Execute(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,bool alpha,bool alphaKnown,
-                    const PassInputs& inputs,Draw&& draw,bool& attempted,bool& restored){
+                    const PassInputs& inputs,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0){
         attempted=false;restored=true;
         if(!alphaKnown)return D3DERR_INVALIDCALL;
         const auto* p=table_.Find(effect,ordinal);if(!p)return D3DERR_INVALIDCALL;
         std::vector<BindingOp> ops;
-        if(!table_.PairOperations(effect,ordinal,alpha,ops))return E_FAIL;
+        const GammaNativeRecord* gamma=nullptr;
+        if(gammaMask){
+            gamma=gamma_.Find(effect,ordinal,gammaMask,alpha);
+            if(!gamma)return D3DERR_INVALIDCALL;
+            const auto vsOps=table_.Operations(p->vs);
+            ops.assign(vsOps.begin(),vsOps.end());
+            ops.insert(ops.end(),gamma->ops.begin(),gamma->ops.end());
+            // PWL is in the native PS, never additionally enable sRGB decode.
+            for(const auto& op:ops)if(IsTexture(op.kind)){
+                const auto* tex=Texture(inputs,op.stage,op.source);
+                if(!tex||tex->sampler[D3DSAMP_SRGBTEXTURE-1])return D3DERR_INVALIDCALL;
+            }
+        }else if(!table_.PairOperations(effect,ordinal,alpha,ops))return E_FAIL;
         HRESULT hr=ValidateBindings(ops,inputs);if(FAILED(hr))return hr;
         Slot* v=nullptr;Slot* s=nullptr;
         hr=Ensure(dev,p->vs,v);if(FAILED(hr))return hr;
         if(!v->vs)return E_FAIL;
         v->vs->AddRef();ComPtr<IDirect3DVertexShader9> vs(v->vs.get());
-        hr=Ensure(dev,alpha?p->alpha1:p->alpha0,s);if(FAILED(hr))return hr;
+        hr=gamma?EnsureGamma(dev,*gamma,s):Ensure(dev,alpha?p->alpha1:p->alpha0,s);if(FAILED(hr))return hr;
         if(!s->ps)return E_FAIL;
         s->ps->AddRef();ComPtr<IDirect3DPixelShader9> ps(s->ps.get());
         return ExecuteBoundPass(dev,vs.get(),ps.get(),ops,inputs,std::forward<Draw>(draw),attempted,restored);
@@ -256,11 +304,11 @@ public:
     template<class Draw>
     HRESULT ExecuteFromMaterialBlocks(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
                 bool alpha,bool alphaKnown,const std::array<MaterialBlock,4>& blocks,
-                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored){
+                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0){
         attempted=false;restored=true;
         PassInputs inputs=additional;
         if(!ApplyMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
-        return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored);
+        return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored,gammaMask);
     }
     // Original Metal/Plastic source material ownership, without a PC
     // one-texture substitution. The live caller must provide the exact
@@ -273,7 +321,7 @@ public:
                 const std::array<MaterialBlock,4>& floats,
                 const std::array<WorldTextureWitness<TextureInput>,4>& authoredTextures,
                 std::array<MaterialTextureBlock<TextureInput>,3> textures,
-                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored){
+                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0){
         attempted=false;restored=true;
         WorldMaterialWire material;
         if(!DecodeWorldMaterial(wire,key,material)||material.effect!=effect)
@@ -288,7 +336,7 @@ public:
         if(!ApplyMaterialTextures(material_,effect,ordinal,textures,inputs))
             return D3DERR_INVALIDCALL;
         return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,floats,inputs,
-                                        std::forward<Draw>(draw),attempted,restored);
+                                        std::forward<Draw>(draw),attempted,restored,gammaMask);
     }
     // Only the common original global block is acquired here. The caller
     // must still prove per-material and per-object ownership and pass state.
