@@ -630,6 +630,18 @@ int main() {
   wrong_sampler.original_engine_shader_method->
       original_pass_live_texture_objects_present=false;
   assert(ValidOriginalShaderPassSamplerStateAtDraw(wrong_sampler));
+  // Inherited state needs independent shader usage and fetch evidence.
+  assert(!HasOriginalLiveSampledPixelSlots(wrong_sampler,1u<<3));
+  wrong_sampler.observed_live_pixel_shader_header.emplace();
+  wrong_sampler.observed_live_pixel_shader_header->pixel_sampling.emplace();
+  wrong_sampler.observed_live_pixel_shader_header->pixel_sampling->sampled_slots=1u<<3;
+  assert(!HasOriginalLiveSampledPixelSlots(wrong_sampler,1u<<3));
+  wrong_sampler.observed_shader_constants.emplace();
+  wrong_sampler.observed_shader_constants->valid_pixel_fetch=1u<<3;
+  assert(HasOriginalLiveSampledPixelSlots(wrong_sampler,1u<<3));
+  assert(!HasOriginalLiveSampledPixelSlots(wrong_sampler,(1u<<0)|(1u<<3)));
+  wrong_sampler.observed_vs_matrices->original_texture_guest_objects[3]=0u;
+  assert(!HasOriginalLiveSampledPixelSlots(wrong_sampler,1u<<3));
   auto mismatched_pass=pass;
   mismatched_pass.observed_vs_matrices->
       original_ps_guest_object=0xA3211004u;

@@ -5,6 +5,7 @@
 #include "eor_xdk_guest_constants.h"
 #include "eor_xenos_topology.h"
 #include "eor_usa_material_textures.h"
+#include "eor_material_sampled_archive_keys.h"
 #include "eor_runtime_pixel_image.h"
 #include "eor_original_resolve_region.h"
 #include "eor_original_virtual_shader_identity.h"
@@ -867,23 +868,25 @@ inline bool ValidOriginalShaderPassSamplerStateAtDraw(
   // but false presence is not promoted to a GPU texture proof.
   return true;
 }
-// State-table writes are not shader reads. Require independent live
-// evidence for precisely the authenticated sampled subset, even when an
-// auxiliary state-only slot is unbound. Do not manufacture an aggregate
-// texture-presence flag or accept a sampled slot missing from the table.
+// State-table writes are not shader reads. For inherited sampler state,
+// require independently captured original shader use and live fetch data.
+// Keep the aggregate state-write observation unchanged for provenance.
+// The native scalar binder still verifies every sampled slot, exact
+// shader identity, CTAB, reflection, and texture/Resolve ownership.
 inline bool HasOriginalLiveSampledPixelSlots(const RawDraw& call,uint16_t sampled) noexcept {
   if(!call.original_engine_shader_method || !call.observed_vs_matrices ||
      !ValidOriginalShaderPassStageBinding(call) ||
      !ValidOriginalShaderPassSamplerStateAtDraw(call))return false;
   const auto& method=*call.original_engine_shader_method;
   if(!method.original_pass_vs_ps_xdk_binding_verified ||
-     !method.original_pass_sampler_slots_verified ||
-     (sampled&~method.original_pass_sampler_slot_mask))return false;
-  for(uint32_t slot=0;slot<16u;++slot)
-    if((sampled&(uint16_t(1u)<<slot)) &&
-       !call.observed_vs_matrices->original_texture_guest_objects[slot])
-      return false;
-  return true;
+     !method.original_pass_sampler_slots_verified)return false;
+  const auto& pixel=call.observed_live_pixel_shader_header;
+  const uint16_t actual_sampled=pixel && pixel->pixel_sampling?
+      pixel->pixel_sampling->sampled_slots:0u;
+  const uint16_t valid_fetch=call.observed_shader_constants?
+      call.observed_shader_constants->valid_pixel_fetch:0u;
+  return OriginalSampledPixelBindingsPresent(sampled,method.original_pass_sampler_slot_mask,
+      actual_sampled,valid_fetch,call.observed_vs_matrices->original_texture_guest_objects);
 }
 // The original geometry wrapper source code is fingerprinted separately
 // by the live bridge. This routine independently checks the current

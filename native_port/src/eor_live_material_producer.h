@@ -346,7 +346,7 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarVertexImages(
 inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
     const xdk::RawDraw& call,const aot::Digest& vs,const aot::Digest& ps,
     const aot::ShaderBank& bank,const aot::OriginalXdkShaderSamplers& samplers,
-    uint32_t model,uint32_t surface,uint16_t source_mask,
+    uint32_t model,uint32_t surface,uint16_t expected_sampled_mask,
     DiligentOriginalTextureResidency& residency,const VerifiedSceneFormat& scene,
     ScalarAnalysisCache* cached=nullptr,bool allow_runtime_image=false) {
   const auto* v=bank.Find(vs,aot::Stage::Vertex);
@@ -359,7 +359,7 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
   ScalarAnalysisCache local;
   auto& cache=cached?*cached:local;
   const auto& sampling=*call.observed_live_pixel_shader_header->pixel_sampling;
-  if(sampling.source!=ps || (sampling.sampled_slots&~source_mask))
+  if(sampling.source!=ps || sampling.sampled_slots!=expected_sampled_mask)
     throw std::invalid_argument("Original scalar sampler program differs from live material");
   uint16_t used=0;
   auto out=OriginalScalarVertexImages(call,vs,bank,samplers,model,surface,
@@ -553,7 +553,7 @@ inline ProducedWorldMaterial ProduceOriginalWorldMaterial(
   out.material.original_model_hash=owner->original_resource_hash;
   out.material.original_surface_ordinal=*surface;
   out.material.original_images=OriginalScalarImages(call,*vs,*ps,bank,samplers,
-      owner->original_resource_hash,*surface,method.original_pass_sampler_slot_mask,residency,format,&cache);
+      owner->original_resource_hash,*surface,sampling->sampled_slots,residency,format,&cache);
   for(const auto& image:out.material.original_images) {
     const auto slot=image.original_binding.original_fetch_register;
     if(image.original_binding.stage==OriginalSamplerStage::Pixel &&
@@ -905,7 +905,7 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
   if(!alpha || (alpha->flags && !pass.original_scalar_alpha_test_verified))
     throw std::invalid_argument("Transient alpha-test shader unsupported");
   material.original_images=OriginalScalarImages(call,*vs,*ps,bank,samplers,
-    material.original_model_hash,ordinal,material_context?method->original_pass_sampler_slot_mask:sampling->sampled_slots,residency,format,&cache,true);
+    material.original_model_hash,ordinal,sampling->sampled_slots,residency,format,&cache,true);
   for(auto& image:material.original_images) {
     image.original_binding.original_runtime_material=true;
     const auto slot=image.original_binding.original_fetch_register;

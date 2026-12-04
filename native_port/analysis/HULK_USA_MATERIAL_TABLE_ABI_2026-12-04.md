@@ -54,3 +54,20 @@ and sampler table, as already done in the inline font path. No new
 shader, texture, geometry or target admission. This is a recovered
 source ABI invariant, not proof that #320 hit this failure. Integrated
 Windows compilation and gameplay remain outstanding.
+
+## Follow-through: actual native material admission
+
+Previous 9ffd39aa5ee3 corrected texture recovery/prefetch, but
+HasOriginalLiveSampledPixelSlots and OriginalScalarImages still used the
+state-write mask as a required sampling subset. That contradicted the
+source ABI documented above and could reject the same recovered asset at
+final binding. Preserve validation of the observed pass record. Permit
+inherited state only with independent captured shader sampled-slot and
+live fetch-register witnesses, and a nonzero bound object. The final
+scalar binder requires exact original shader SHA, CTAB, reflection,
+fetch, texture residency or verified Resolve ownership as before; the
+special Font_Main path still requires exactly sampled mask 1. No
+change to font-specific source scope admission. The archive surface
+intersection still requires a unique owner. New integration regression
+covers a read with no setter, absent shader/fetch proof and missing object.
+No claims about the occurrence frequency of this issue in #320.
