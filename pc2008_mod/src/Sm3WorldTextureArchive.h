@@ -206,14 +206,17 @@ HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchi
     WorldPassNeeds needs;
     if(!GetWorldPassNeeds(bank.Materials(),material->material,ordinal,needs)||
        !ValidateWorldPassFloats(material->material,needs,floats[1]))return D3DERR_INVALIDCALL;
-    // Until native PWL/signed variants are available, the ordinary bank
-    // is only valid for an authenticated all-linear source texture pass.
+    // PWL pixel variants are available only for exact resolved masks.
+    // Signed resources and VS PWL require a separately verified path.
     // Untyped external texture signs are never assumed linear.
+    uint16_t gammaMask=0;
     if(needs.anyTextures){
         WorldResolvedSigns signs;
         if(!archive.ResolveVerifiedGamma(model,surface,effect,ordinal,expectedKey,needs,externalSigns,signs)||
-           signs.gamma[0]||signs.gamma[1]||signs.signedSource[0]||signs.signedSource[1])
+           signs.gamma[0]||signs.signedSource[0]||signs.signedSource[1])
             return D3DERR_INVALIDCALL;
+        gammaMask=signs.gamma[1];
+        if(gammaMask&&(!alphaKnown||!bank.Gamma().Find(effect,ordinal,gammaMask,alpha)))return D3DERR_INVALIDCALL;
         const auto* pass=bank.Materials().Find(effect,ordinal);
         if(!pass)return D3DERR_INVALIDCALL;
         // Both material and external source samplers must be linear.
@@ -236,6 +239,6 @@ HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchi
             return D3DERR_INVALIDCALL;
     }
     return bank.ExecuteFromWorldMaterial(dev,material->Wire(),expectedKey,effect,ordinal,alpha,alphaKnown,
-        floats,witnesses,otherTextures,additional,std::forward<Draw>(draw),attempted,restored);
+        floats,witnesses,otherTextures,additional,std::forward<Draw>(draw),attempted,restored,gammaMask);
 }
 }
