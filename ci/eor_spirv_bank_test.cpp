@@ -304,6 +304,34 @@ int main() {
     auto reversed=fused;
     std::swap(reversed[reversed.size()-6],reversed[reversed.size()-5]);
     assert(ScalarPreservesClipXYW(reversed,false,true));
+    // Only depth may merge different, independently bounded lanes.
+    // XYW must retain their exact provenance even with the depth gate.
+    auto depth_select=unit_w;
+    depth_select.insert(depth_select.end()-3,{
+        (4u<<16)|43u,2u,30u,0x3f000000u,
+        (6u<<16)|82u,3u,31u,30u,12u,2u,
+        (6u<<16)|169u,3u,32u,33u,12u,31u});
+    depth_select.back()=32u;
+    assert(ScalarPreservesClipXYW(depth_select,true,true));
+    auto bad_depth=depth_select;
+    // Replace .5 with 2: one alternative can lie beyond clip W.
+    for(size_t k=5;k<bad_depth.size();k+=bad_depth[k]>>16)
+      if((bad_depth[k]&65535u)==43u && bad_depth[k+2]==30u)bad_depth[k+3]=0x40000000u;
+    assert(!ScalarPreservesClipXYW(bad_depth,true,true));
+    auto bad_xy=depth_select;
+    for(size_t k=5;k<bad_xy.size();k+=bad_xy[k]>>16)
+      if((bad_xy[k]&65535u)==82u && bad_xy[k+2]==31u)bad_xy[k+5]=0u;
+    assert(!ScalarPreservesClipXYW(bad_xy,true,true));
+    auto clamped=depth_select;
+    clamped.insert(clamped.begin()+5,{(6u<<16)|11u,20u,
+        0x4c534c47u,0x6474732eu,0x3035342eu,0u});
+    clamped.insert(clamped.end()-3,{
+        (5u<<16)|81u,2u,34u,32u,2u,
+        (4u<<16)|43u,2u,35u,0u,
+        (8u<<16)|12u,2u,36u,20u,43u,34u,35u,10u,
+        (6u<<16)|82u,3u,37u,36u,32u,2u});
+    clamped.back()=37u;
+    assert(ScalarPreservesClipXYW(clamped,true,true));
   }
   const auto p=std::filesystem::temp_directory_path()/"hulk_eor_shaderbank_synthetic.bin";
   auto data=Bank(2,2);Write(p,data);
