@@ -24,6 +24,10 @@ on:
         description: 'PC only: also build pinned XenosRecomp and XenonRecomp forks and test FXC'
         type: boolean
         default: false
+      pc2008_sm3_bank_check:
+        description: 'PC ASI only: verify previously compiled private SM3/ABI banks without recompilation'
+        type: boolean
+        default: true
       embedded_guest_sync:
         description: 'Experimental Xbox NativePC QA: no legacy GPU DLL (not a published release)'
         type: boolean
@@ -1278,6 +1282,18 @@ jobs:
           path: ${{ env.HULKPC_ARTIFACT }}
           if-no-files-found: error
           retention-days: 7
+      - name: Authenticate existing private SM3 runtime bank
+        if: inputs.pc2008_sm3_bank_check
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private bank token unavailable' }
+          $work = Join-Path $env:RUNNER_TEMP 'hulk-pc-sm3-existing'
+          python pc2008_mod/bridge/tools/stage_sm3_runtime_bank.py --download $work
+          if ($LASTEXITCODE -ne 0) { throw 'Existing private SM3/ABI bank validation failed' }
+          Write-Host 'Private program bytes verified; no private bank uploaded and no live game acceptance.'
 
   pc2008_sm3:
     name: Original PC - private SM3 compiler candidates
