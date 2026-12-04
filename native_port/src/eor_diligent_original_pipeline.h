@@ -137,7 +137,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     DiligentAotShaderModules& native_shaders,
     const aot::ShaderBank& bank,
     const aot::EffectCatalog& original_effects,
-    const VerifiedOriginalGraphicsPass& verified);
+    const VerifiedOriginalGraphicsPass& verified,float rect_depth_bias_scale=1.f);
 // Build the real vertex-only Vulkan PSO from an exact live VS witness
 // and the original fixed state. No invented effect ID, dummy PS or
 // depth-only classification by shader name. The caller must still bind
@@ -148,5 +148,5 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     const aot::OriginalLiveXdkShaderHeaderWitness& witness,
     const xdk::OriginalVsMatrices& live,const xdk::OriginalXdkFixedGraphicsState& fixed,
     uint64_t frame,uint32_t ordinal,const Diligent::GraphicsPipelineDesc& attachments,
-    bool original_rect_list=false);
+    bool original_rect_list=false,float rect_depth_bias_scale=1.f);
 } // namespace hulk::eor::gpu

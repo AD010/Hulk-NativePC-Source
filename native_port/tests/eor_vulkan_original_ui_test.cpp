@@ -12,6 +12,7 @@
 #include "eor_native_font_geometry.h"
 #include "eor_live_material_producer.h"
 #include "eor_spirv_clip_position.h"
+#include "eor_rectlist_depth_bias.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -285,6 +286,69 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
         throw std::runtime_error("RECTLIST clipped FillRect output mismatch");
     }
     std::cout<<"RECTLIST original FillRect full and clipped VS/PS pixel fixtures passed\n";
+    // Use the real original FillRect shaders, the production geometry
+    // stage and a D24S8 attachment. Read back color after depth comparison,
+    // so a driver which ignores the bias cannot pass both cases.
+    const auto& d24=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
+    if((d24.BindFlags&BIND_DEPTH_STENCIL) && (d24.SampleCounts&1u)) {
+      auto depth_desc=depth->GetDesc();
+      depth_desc.Format=TEX_FORMAT_D24_UNORM_S8_UINT;
+      RefCntAutoPtr<ITexture> biased_depth;
+      device->CreateTexture(depth_desc,nullptr,&biased_depth);
+      if(!biased_depth)throw std::runtime_error("RECTLIST D24 bias test allocation failed");
+      auto* dsv=biased_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+      const std::array<float,12> constant_z{-1,-1,0.5f,1,1,-1,0.5f,1,-1,1,0.5f,1};
+      const std::array<float,12> varying_z{-1,-1,0.375f,1,1,-1,0.625f,1,-1,1,0.375f,1};
+      auto constant_vb=BufferOf(device,BIND_VERTEX_BUFFER,constant_z);
+      auto varying_vb=BufferOf(device,BIND_VERTEX_BUFFER,varying_z);
+      std::array<RefCntAutoPtr<IPipelineState>,4> bias_pipelines{};
+      for(size_t i=0;i<bias_pipelines.size();++i) {
+        const bool slope=i>=2u;
+        const float sign=(i&1u)?1.f:-1.f;
+        const auto bias=eor::xdk::DecodeRectDepthBias(1u<<13u,true,
+            std::bit_cast<uint32_t>(slope?sign*1024.f:0.f),
+            std::bit_cast<uint32_t>(slope?0.f:sign*0.001f));
+        if(!bias)throw std::runtime_error("RECTLIST bias conversion rejected valid D24 fixture");
+        auto state=graphics;
+        state.DSVFormat=TEX_FORMAT_D24_UNORM_S8_UINT;
+        state.DepthStencilDesc.DepthEnable=True;
+        state.DepthStencilDesc.DepthWriteEnable=False;
+        state.DepthStencilDesc.DepthFunc=COMPARISON_FUNC_LESS;
+        state.DepthStencilDesc.StencilEnable=False;
+        state.RasterizerDesc.DepthBias=bias->constant;
+        state.RasterizerDesc.SlopeScaledDepthBias=bias->slope;
+        state.RasterizerDesc.DepthBiasClamp=0.f;
+        auto& biased=bias_pipelines[i];
+        modules.CreateOrReuseOriginalGraphicsPipeline(vertex_shader,pixel,state,&biased,gs);
+        if(!biased)throw std::runtime_error("RECTLIST biased PSO unavailable");
+        for(size_t j=0;j<i;++j)
+          if(biased.RawPtr()==bias_pipelines[j].RawPtr())
+            throw std::runtime_error("RECTLIST distinct depth bias states aliased");
+        RefCntAutoPtr<IShaderResourceBinding> biased_bindings;
+        biased->CreateShaderResourceBinding(&biased_bindings,true);
+        if(!biased_bindings)throw std::runtime_error("RECTLIST biased SRB unavailable");
+        for(auto stage:{SHADER_TYPE_VERTEX,SHADER_TYPE_PIXEL})
+          biased_bindings->GetVariableByName(stage,"HulkSharedConstants")->Set(shared);
+        IBuffer* bias_stream=slope?varying_vb.RawPtr():constant_vb.RawPtr();
+        context->SetRenderTargets(1,&rtv,dsv,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context->ClearRenderTarget(rtv,bg,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context->ClearDepthStencil(dsv,CLEAR_DEPTH_FLAG,0.5f,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context->SetPipelineState(biased);
+        context->SetVertexBuffers(0,1,&bias_stream,&offset,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context->SetIndexBuffer(index,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context->SetScissorRects(1,&full,64,32);
+        modules.BindDirectFloatRegisters(context,biased_bindings,Stage::Pixel,constants);
+        context->CommitShaderResources(biased_bindings,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context->DrawIndexed({3,VT_UINT32,DRAW_FLAG_VERIFY_ALL});
+        context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+        const auto biased_pixels=ReadPixels(device,context,color);
+        const auto& expected=(i&1u)?blue:red;
+        for(size_t j=0;j<biased_pixels.size();j+=4u)
+          if(!std::equal(expected.begin(),expected.end(),biased_pixels.begin()+j))
+            throw std::runtime_error("RECTLIST constant or slope depth bias pixel mismatch");
+      }
+      std::cout<<"RECTLIST D24 constant and slope bias readbacks passed\n";
+    } else std::cout<<"RECTLIST D24 bias fixture skipped: native D24S8 unsupported\n";
   } else std::cout<<"RECTLIST GPU fixture skipped: geometry shaders unsupported\n";
   auto without_depth=pass;
   without_depth.exact_render_state.DSVFormat=TEX_FORMAT_UNKNOWN;

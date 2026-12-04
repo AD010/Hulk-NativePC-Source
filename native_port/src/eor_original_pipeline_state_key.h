@@ -27,12 +27,12 @@ static_assert(EffectiveVariantStencilMask(0u,0xffffffffu,false)==0u);
 // derives and validates the full original snapshot before using it.
 // Physical target identity and extent are owned by the target graph;
 // shader blend constants are set independently on each Draw.
-inline std::optional<std::array<uint32_t,18>> OriginalFixedPipelineStateKey(
-    const OriginalXdkFixedGraphicsState& source,uint32_t count) noexcept {
+inline std::optional<std::array<uint32_t,20>> OriginalFixedPipelineStateKey(
+    const OriginalXdkFixedGraphicsState& source,uint32_t count,bool original_rect_list=false) noexcept {
   if(!source.original_guest_device || !count || count>4u)return {};
   constexpr std::array<uint32_t,11> registers{
       0x2000u,0x2001u,0x2002u,0x2104u,0x210cu,0x210du,0x2200u,0x2201u,0x2202u,0x2204u,0x2205u};
-  std::array<uint32_t,18> key{};
+  std::array<uint32_t,20> key{};
   for(size_t i=0;i<registers.size();++i) {
     const auto value=source.ReadOriginalXenosRegister(registers[i]);
     if(!value)return {};
@@ -54,6 +54,12 @@ inline std::optional<std::array<uint32_t,18>> OriginalFixedPipelineStateKey(
     key[blend]=state->blend;
   }
   key[17]=count;
+  if(original_rect_list && (key[10]&(1u<<13u))) {
+    const auto scale=source.ReadOriginalXenosRegister(0x2380u);
+    const auto offset=source.ReadOriginalXenosRegister(0x2381u);
+    if(!scale || !offset)return {};
+    key[18]=*scale;key[19]=*offset;
+  }
   const auto raw_depth=key[6];
   key[4]=EffectiveVariantStencilMask(raw_depth,key[4],true);
   key[5]=EffectiveVariantStencilMask(raw_depth,key[5],false);

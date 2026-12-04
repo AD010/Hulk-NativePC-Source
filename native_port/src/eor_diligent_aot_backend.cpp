@@ -43,10 +43,10 @@ using MaterialKey=std::tuple<uint32_t,uint32_t,uint32_t,uint32_t,bool,bool,uint3
 // Keep all source register reads and validate the unmodified snapshot via
 // DeriveOriginalXdkGraphicsPipelineState/MatchesOriginalXdkGraphicsState
 // before using a key. Only discard state that cannot affect this Vulkan PSO.
-using PipelineVariantKey=std::pair<MaterialKey,std::array<uint32_t,18>>;
+using PipelineVariantKey=std::pair<MaterialKey,std::array<uint32_t,20>>;
 std::optional<PipelineVariantKey> OriginalPipelineVariantKey(
-    const MaterialKey& material,const xdk::OriginalXdkFixedGraphicsState& source,uint32_t count) {
-  const auto key=xdk::OriginalFixedPipelineStateKey(source,count);
+    const MaterialKey& material,const xdk::OriginalXdkFixedGraphicsState& source,uint32_t count,bool rect_list=false) {
+  const auto key=xdk::OriginalFixedPipelineStateKey(source,count,rect_list);
   if(!key)return {};
   return PipelineVariantKey{material,*key};
 }
@@ -61,6 +61,25 @@ MaterialKey DrawPassKey(const aot::BoundIndexedDraw& item,const OriginalNativeTa
   return {item.original_model_hash,item.original_surface_ordinal,item.effect_hash,item.pass_index,
           !OriginalDrawDepthAttachment(graph,live),item.original_runtime_draw,
           graph.active()?live.original_rt0_guest_object:0u,item.original_runtime_draw?item.draw.source_frame:0u};
+}
+// Same source-to-host viewport mapping used by Draw preflight. The
+// reference Xenia host path uses max(X,Y) for nonuniform scaling.
+float RectDepthBiasScale(const VerifiedOriginalGraphicsPass& pass,
+    const VerifiedSceneFormat& format,const native::FrameGeometry& frame) {
+  if(!pass.original_rect_list || pass.exact_render_state.RasterizerDesc.SlopeScaledDepthBias==0.f)return 1.f;
+  uint32_t owner=pass.original_color_owner;
+  if(pass.original_vertex_only && xdk::HasOriginalDepthOnlyAttachments(pass.original_vertex_only->live))
+    owner=pass.original_vertex_only->live.original_depth_guest_object;
+  const auto source=format.original_graph.SourceExtent(owner,frame.original_guest);
+  auto host=format.original_graph.active()?format.original_graph.HostExtent(owner,frame):frame.world;
+  if(frame.widescreen_camera && pass.original_view_space==VerifiedOriginalViewSpace::OriginalAspectHud) {
+    const auto fitted=display::FitOriginalPicture(host.width,host.height,source.width,source.height);
+    if(!fitted.valid)throw std::invalid_argument("RECTLIST depth bias viewport unavailable");
+    host={fitted.width,fitted.height};
+  }
+  if(!source.width || !source.height || !host.width || !host.height)
+    throw std::invalid_argument("RECTLIST depth bias extent unavailable");
+  return std::max(float(host.width)/float(source.width),float(host.height)/float(source.height));
 }
 bool Same(native::Size a,native::Size b) {
   return a.width==b.width && a.height==b.height;
@@ -1294,7 +1313,8 @@ std::size_t DiligentEorDirectBackend::PrewarmResidentOriginalPipelines(
         // during construction; shared shader techniques never override a
         // different surface's fixed-function Vulkan state.
         auto pipeline=CreateOriginalVulkanPipeline(
-            s.device.RawPtr(),s.shaders,s.bank,s.effects,owner.pipeline);
+            s.device.RawPtr(),s.shaders,s.bank,s.effects,owner.pipeline,
+            RectDepthBiasScale(owner.pipeline,s.format,s.frame));
         s.pipeline_cache.emplace(key,std::move(pipeline));
       }
       if(!s.material_bindings.contains(key)) {
@@ -1915,7 +1935,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         if(!pass.original_render_state_verified || pass.original_vertex_only)return false;
         const auto derived=DeriveOriginalXdkGraphicsPipelineState(
             live_state,attachments,pass.original_rect_list);
-        const auto variant=OriginalPipelineVariantKey(key,live_state,*count);
+        const auto variant=OriginalPipelineVariantKey(key,live_state,*count,pass.original_rect_list);
         // Render-pass attachments and sample count are owned by the
         // established scene; a PSO variant must not change that contract.
         if(!derived || !variant ||
@@ -2064,7 +2084,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       if(owner==s.material_lookup.end())return false;
       auto pipeline=CreateOriginalVulkanPipeline(
           s.device.RawPtr(),s.shaders,s.bank,s.effects,
-          owner->second->pipeline);
+          owner->second->pipeline,RectDepthBiasScale(owner->second->pipeline,s.format,s.frame));
       s.pipeline_cache.emplace(key,std::move(pipeline));
     }
     // Pass three: build a distinct shader-resource-binding object for each
@@ -2101,7 +2121,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       const auto owner=s.material_lookup.find(key.first);
       if(owner==s.material_lookup.end())return false;
       auto pipeline=CreateOriginalVulkanPipeline(
-          s.device.RawPtr(),s.shaders,s.bank,s.effects,pass);
+          s.device.RawPtr(),s.shaders,s.bank,s.effects,pass,RectDepthBiasScale(pass,s.format,s.frame));
       BindVerifiedOriginalEorTextures(pipeline.bindings.RawPtr(),
                                      owner->second->original_textures,
                                      owner->second->pipeline.original_runtime_draw_verified);

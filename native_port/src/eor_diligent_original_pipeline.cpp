@@ -5,6 +5,7 @@
 #include "eor_spirv_point_size.h"
 #include "eor_xenos_topology.h"
 #include "eor_rectlist_raster_policy.h"
+#include "eor_rectlist_depth_bias.h"
 #include "eor_spirv_line_interpolation.h"
 #include "RenderDevice.h"
 #include "ShaderResourceBinding.h"
@@ -134,7 +135,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
      ((*raster&3u)==3u) ||
      polygon_mode==3u ||
      (polygon_mode==1u && (polygon_front!=2u || polygon_back!=2u)) ||
-     (*raster&(7u<<11)) || (!original_rect_list && (*raster&(1u<<20))))
+     (*raster&((original_rect_list?3u:7u)<<11)) || (!original_rect_list && (*raster&(1u<<20))))
     return {};
   if(!source_proven_attachments.NumRenderTargets) {
     const auto mask=source.ReadOriginalXenosRegister(0x2104u);
@@ -171,6 +172,15 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     stencil.StencilWriteMask=static_cast<Uint8>(*front>>16u);
     stencil.FrontFace=OriginalStencilFace(*depth>>8u);
     stencil.BackFace=two_sided ? OriginalStencilFace(*depth>>20u) : stencil.FrontFace;
+  }
+  if(original_rect_list) {
+    const auto bias=xdk::DecodeRectDepthBias(*raster,
+        result.DSVFormat==TEX_FORMAT_D24_UNORM_S8_UINT && !(*original_depth_rt&(1u<<16u)),
+        source.ReadOriginalXenosRegister(0x2380u),source.ReadOriginalXenosRegister(0x2381u));
+    if(!bias)return {};
+    result.RasterizerDesc.DepthBias=bias->constant;
+    result.RasterizerDesc.SlopeScaledDepthBias=bias->slope;
+    result.RasterizerDesc.DepthBiasClamp=0.f;
   }
   result.RasterizerDesc.FillMode=FILL_MODE_SOLID;
   result.RasterizerDesc.CullMode=(*raster&1u) ? CULL_MODE_FRONT :
@@ -239,6 +249,9 @@ bool MatchesOriginalXdkGraphicsState(
      expected.RasterizerDesc.FrontCounterClockwise!=
         state.RasterizerDesc.FrontCounterClockwise ||
      expected.RasterizerDesc.FillMode!=state.RasterizerDesc.FillMode ||
+     expected.RasterizerDesc.DepthBias!=state.RasterizerDesc.DepthBias ||
+     expected.RasterizerDesc.SlopeScaledDepthBias!=state.RasterizerDesc.SlopeScaledDepthBias ||
+     expected.RasterizerDesc.DepthBiasClamp!=state.RasterizerDesc.DepthBiasClamp ||
      expected.BlendDesc.AlphaToCoverageEnable)
     return false;
   if(expected.BlendDesc.IndependentBlendEnable!=state.BlendDesc.IndependentBlendEnable)
@@ -264,7 +277,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     DiligentAotShaderModules& shaders,
     const aot::ShaderBank& bank,
     const aot::EffectCatalog& original_effects,
-    const VerifiedOriginalGraphicsPass& pass) {
+    const VerifiedOriginalGraphicsPass& pass,float rect_depth_bias_scale) {
   if(pass.original_vertex_only) {
     const auto& source=*pass.original_vertex_only;
     if(!source.identities || !pass.material_pass_verified ||
@@ -281,7 +294,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     graphics.InputLayout.NumElements=static_cast<Diligent::Uint32>(pass.exact_host_input_layout.size());
     graphics.InputLayout.LayoutElements=pass.exact_host_input_layout.data();
     return CreateOriginalVertexOnlyVulkanPipeline(device,shaders,bank,*source.identities,
-        source.witness,source.live,source.fixed,source.frame,source.ordinal,graphics,pass.original_rect_list);
+        source.witness,source.live,source.fixed,source.frame,source.ordinal,graphics,pass.original_rect_list,rect_depth_bias_scale);
   }
   if(!device || device->GetDeviceInfo().Type != Diligent::RENDER_DEVICE_TYPE_VULKAN ||
      !pass.original_effect_hash || pass.original_pass_index==UINT32_MAX ||
@@ -341,6 +354,12 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   auto graphics=state;
   if(!SelectPhysicalPipelineDepth(device,graphics))
     throw std::runtime_error("Vulkan depth/stencil attachment format unsupported");
+  if(pass.original_rect_list) {
+    const auto slope=xdk::ScaleRectDepthBiasSlope(graphics.RasterizerDesc.SlopeScaledDepthBias,rect_depth_bias_scale);
+    if(!slope || (graphics.RasterizerDesc.DepthBias && graphics.DSVFormat!=Diligent::TEX_FORMAT_D24_UNORM_S8_UINT))
+      throw std::invalid_argument("RECTLIST depth bias incompatible with host depth format or scale");
+    graphics.RasterizerDesc.SlopeScaledDepthBias=*slope;
+  }
   // XDK always clips against the source viewport. MapOriginalRasterWindow
   // additionally intersects the source scissor only when the game enables it.
   graphics.RasterizerDesc.ScissorEnable=true;
@@ -393,7 +412,7 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     const aot::OriginalLiveXdkShaderHeaderWitness& witness,
     const xdk::OriginalVsMatrices& live,const xdk::OriginalXdkFixedGraphicsState& fixed,
     uint64_t frame,uint32_t ordinal,const Diligent::GraphicsPipelineDesc& attachments,
-    bool original_rect_list) {
+    bool original_rect_list,float rect_depth_bias_scale) {
   using namespace Diligent;
   if(!device || device->GetDeviceInfo().Type!=RENDER_DEVICE_TYPE_VULKAN ||
      !live.original_guest_device || fixed.original_guest_device!=live.original_guest_device)
@@ -421,6 +440,12 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
   if(!vertex)throw std::runtime_error("Original vertex-only module unavailable");
   if(!SelectPhysicalPipelineDepth(device,*graphics))
     throw std::runtime_error("Vulkan vertex-only depth/stencil attachment format unsupported");
+  if(original_rect_list) {
+    const auto slope=xdk::ScaleRectDepthBiasSlope(graphics->RasterizerDesc.SlopeScaledDepthBias,rect_depth_bias_scale);
+    if(!slope || (graphics->RasterizerDesc.DepthBias && graphics->DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT))
+      throw std::invalid_argument("Vertex-only RECTLIST depth bias incompatible with host depth format or scale");
+    graphics->RasterizerDesc.SlopeScaledDepthBias=*slope;
+  }
   graphics->RasterizerDesc.ScissorEnable=true;
   OriginalVulkanPipeline out{};
   Diligent::IShader* geometry=nullptr;

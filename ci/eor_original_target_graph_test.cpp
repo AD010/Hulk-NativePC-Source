@@ -438,6 +438,20 @@ int main() {
     assert(!OriginalFixedPipelineStateKey(moved,1));
     assert(!OriginalFixedPipelineStateKey(state,0));
     assert(!OriginalFixedPipelineStateKey(state,5));
+    constexpr size_t raster=16u+21u+5u+5u;
+    constexpr size_t bias=16u+21u+5u+12u+21u+38u;
+    auto rect=state;
+    rect.original_register_values[raster]|=1u<<13u;
+    const auto rect_key=OriginalFixedPipelineStateKey(rect,1,true);
+    assert(rect_key);
+    rect.original_register_values[bias]=std::bit_cast<uint32_t>(16.f);
+    assert(OriginalFixedPipelineStateKey(rect,1,true)!=rect_key);
+    const auto slope_key=OriginalFixedPipelineStateKey(rect,1,true);
+    rect.original_register_values[bias+1u]=std::bit_cast<uint32_t>(-0.001f);
+    assert(OriginalFixedPipelineStateKey(rect,1,true)!=slope_key);
+    rect.original_register_values[raster]&=~(1u<<13u);
+    auto unbiased=state;unbiased.original_register_values[raster]&=~(1u<<13u);
+    assert(OriginalFixedPipelineStateKey(rect,1,true)==OriginalFixedPipelineStateKey(unbiased,1,true));
   }
   {
     auto state=Fixed(1280);
