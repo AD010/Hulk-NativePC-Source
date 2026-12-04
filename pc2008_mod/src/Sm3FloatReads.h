@@ -53,4 +53,21 @@ bool ReadSm3FloatUses(std::span<const Word> code,unsigned stage,Sm3FloatReads& o
     }
     return false;
 }
+// Split a CTAB physical span into contiguous actually read intervals.
+// If analysis failed or relative/implicit addressing was detected, retain
+// the entire span. Logical source offset follows the physical displacement.
+template<class Emit>
+bool ForEachSm3FloatSpan(const Sm3FloatReads& uses,bool known,unsigned reg,unsigned count,
+                         unsigned source,Emit&& emit){
+    if(!count||reg>=256||count>256-reg||source>=256||count>256-source)return false;
+    if(!known||uses.relative){emit(reg,count,source);return true;}
+    const unsigned end=reg+count;
+    for(unsigned i=reg;i<end;){
+        if(!uses.direct.test(i)){++i;continue;}
+        unsigned j=i+1;
+        while(j<end&&uses.direct.test(j))++j;
+        emit(i,j-i,source+i-reg);i=j;
+    }
+    return true;
+}
 }
