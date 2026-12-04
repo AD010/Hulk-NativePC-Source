@@ -34,10 +34,15 @@ def derive(pc,xb,exact):
             observed[xm].add(pm)
             witnesses[xm].append({'id':key,'emitter_id':ident[0],'time_bits':ident[1],'whole_graph_equal':ps==xs})
     need(counts=={'paired':541,'texture_diff':74,'flags_diff':6} and len(observed)==83 and sum(len(v)==1 for v in observed.values())==81,'original emitter witness census')
+    extra,proofs=select_repeated(observed,witnesses,exact)
+    return extra,proofs,dict(counts)
+
+
+def select_repeated(observed,witnesses,exact):
     extra={};proofs=[]
     for src,destinations in sorted(observed.items()):
         if src in exact or len(destinations)!=1:continue
         dest=next(iter(destinations));rows=witnesses[src]
         if len({r['id'] for r in rows})<2 or dest[:2]!=src[:2] or dest[2:]!=((),0):continue
         extra[src]=dest;proofs.append({'source':src,'native':dest,'witnesses':rows})
-    return extra,proofs,dict(counts)
+    return extra,proofs
