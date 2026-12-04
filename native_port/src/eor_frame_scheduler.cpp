@@ -98,6 +98,10 @@ StepBatch NativeHavokTickRunner::Run() {
   } guard{dispatching_};
   uint32_t dispatched=0;
   while(dispatched<budget_ && pending_+kEpsilon>=fixed_dt_) {
+    // A reset can be reported by another thread between two completed
+    // callbacks. Do not dispatch another job once that fault is visible.
+    if(faulted_.load(std::memory_order_acquire))
+      throw std::runtime_error("Original Havok world reset during catch-up");
     if(total_ticks_==UINT64_MAX)
       throw std::overflow_error("Native original Havok fixed tick overflow");
     bool completed=false;
@@ -118,6 +122,11 @@ StepBatch NativeHavokTickRunner::Run() {
     ++total_ticks_;
     ++dispatched;
   }
+  // A reset after the last callback may invalidate presentation even if
+  // its previous tick was already accounted for. The world owner still
+  // must serialize actual destruction against in-flight callbacks.
+  if(faulted_.load(std::memory_order_acquire))
+    throw std::runtime_error("Original Havok world reset before batch publication");
   return DescribeBatch(dispatched, fixed_dt_, pending_);
 }
 } // namespace hulk::eor::timing

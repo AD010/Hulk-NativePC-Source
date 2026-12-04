@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_frame_scheduler.h"
+#include "eor_havok_batch_reset_test.h"
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -11,6 +12,7 @@ static void Check(bool ok) { if(!ok)std::abort(); }
 static constexpr double kStep=1.0/60.0;
 static VerifiedHavokRuntime Proof() {return {true,true,true,true};}
 int main() {
+  TestOriginalHavokBatchReset();
   // Only a source-verified original world + ABI + units + finished jobs
   // authorizes native dispatch. No silent substitute solver.
   bool rejected=false;
