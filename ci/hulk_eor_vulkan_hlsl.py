@@ -21,6 +21,30 @@ def specialize_zero_texel_offset(prefix: str) -> str:
         'offset / getTexture2DDimensions(texture) : float2(0.0, 0.0))')
 
 
+def lower_relative_float_reads(prefix: str, address: str, bank: str):
+    """Preserve source CTAB upper limit and guard the final signed c# address."""
+    reader = bank + 'ReadRelative'
+    def relative(match):
+        count, base, maximum = map(int, match.groups())
+        if not 0 <= base < 256 or not 0 < count <= 256 - base or maximum != count - 1:
+            raise ValueError('Invalid original relative float4 register range')
+        return f'{reader}({base}, int(INDEX), {count})'
+    prefix, occurrences = re.subn(
+        r'select\(\(INDEX\) < (\d+), ' + address +
+        r'\((\d+) \+ min\(INDEX, (\d+)\)\) \* 16, 0x10\), 0\.0\)',
+        relative, prefix)
+    if not occurrences:
+        return prefix, ''
+    # Clamp BEFORE addition: even if DXC flattens the final select, the only
+    # load is in bounds. Do not clamp the returned value for invalid indices.
+    helper = (f'float4 {reader}(int base, int relativeIndex, int count) {{\n'
+              '    int safeIndex = clamp(relativeIndex, -base, count - 1);\n'
+              f'    float4 value = {bank}[base + safeIndex];\n'
+              '    return relativeIndex == safeIndex ? value : float4(0.0, 0.0, 0.0, 0.0);\n'
+              '}')
+    return prefix, helper
+
+
 def native_resources(hlsl: str, stage: str) -> str:
     prefix, entry, body = hlsl.partition('void main(')
     if not entry or stage not in ('VS', 'PS'):
@@ -96,7 +120,8 @@ def native_resources(hlsl: str, stage: str) -> str:
         raise ValueError('Unsupported HLSL descriptor heap access')
 
     # Native Vulkan binds UBOs directly. Keep the original c# index even for
-    # relative addressing. The compiler still owns the original bounds checks.
+    # relative addressing. Preserve the source upper limit and validate the
+    # final signed register index before reading from the Vulkan UBO.
     shared = ('cbuffer HulkSharedConstants : register(b0, space2) {\n'
               '    uint g_Booleans; uint g_SwappedTexcoords; float2 g_HalfPixelOffset;\n'
               '    float g_AlphaThreshold; uint g_SpecFlags;\n};\n'
@@ -114,13 +139,14 @@ def native_resources(hlsl: str, stage: str) -> str:
             raise ValueError('Unaligned or out-of-range source float4')
         return f'{bank}[{offset // 16}]'
     prefix = re.sub(address + r'(\d+), 0x10\)', fixed, prefix)
-    prefix = re.sub(address + r'\((\d+) \+ min\(INDEX, (\d+)\)\) \* 16, 0x10\)',
-                    lambda m: f'{bank}[{m[1]} + min(INDEX, {m[2]})]', prefix)
+    prefix, relative_reader = lower_relative_float_reads(prefix, address, bank)
     if 'g_PushConstants' in prefix or 'RawBufferLoad' in body:
         raise ValueError('Unresolved original shader constant address')
-    if bank + '[' in prefix:
+    if bank + '[' in prefix or relative_reader:
         declarations.append(f'cbuffer Hulk{stage_name}Constants : register(b{1 if stage=="VS" else 2}, space2) '
                             f'{{ float4 {bank}[256]; }};')
+    if relative_reader:
+        declarations.append(relative_reader)
     if 'tfetch2DLevelZero(' in body:
         declarations.append('float4 tfetch2DLevelZero(Texture2D<float4> image, SamplerState state, '
                             'float2 uv, float2 offset) { '

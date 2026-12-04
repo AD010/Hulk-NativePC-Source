@@ -31,6 +31,39 @@ class OfflineShaderTests(unittest.TestCase):
         weights = 'frac(texCoord * getTexture2DDimensions(texture) + offset - 0.5)'
         self.assertEqual(specialize_zero_texel_offset(weights), weights)
 
+    def test_relative_float_reads_guard_signed_final_address(self):
+        from hulk_eor_vulkan_hlsl import native_resources
+        for stage, shader, base, count in (
+                ('VS', 'Vertex', 0, 256), ('PS', 'Pixel', 12, 212),
+                ('VS', 'Vertex', 255, 1), ('PS', 'Pixel', 223, 1)):
+            with self.subTest(stage=stage, base=base):
+                bank = 'Hulk' + shader + 'Floats'
+                source = (
+                    'Texture2D<float4> g_Texture2DDescriptorHeap[] : register(t0, space0);\n'
+                    'struct PushConstants { uint placeholder; };\n'
+                    '#define g_SpecConstants() g_SpecConstants\n'
+                    f'#define C(INDEX) select((INDEX) < {count}, '
+                    f'vk::RawBufferLoad<float4>(g_PushConstants.{shader}ShaderConstants + '
+                    f'({base} + min(INDEX, {count-1})) * 16, 0x10), 0.0)\n'
+                    'void main() { float4 c = C(-1); }\n')
+                result = native_resources(source, stage)
+                self.assertIn(f'{bank}[256]', result)
+                self.assertIn(f'#define C(INDEX) {bank}ReadRelative({base}, int(INDEX), {count})', result)
+                self.assertIn('clamp(relativeIndex, -base, count - 1)', result)
+                self.assertIn(f'{bank}[base + safeIndex]', result)
+                self.assertIn('relativeIndex == safeIndex ? value : float4(0.0, 0.0, 0.0, 0.0)', result)
+                self.assertNotIn('RawBufferLoad', result)
+                for i in (-2**31, -base-1, -base, 0, count-1, count, 2**31-1):
+                    safe = max(-base, min(i, count-1))
+                    self.assertTrue(0 <= base + safe < 256)
+                    self.assertEqual(i == safe, 0 <= base + i < 256 and i < count)
+                for invalid in (
+                    source.replace(f'< {count},', '< 0,'),
+                    source.replace(f'min(INDEX, {count-1})', f'min(INDEX, {count})'),
+                ):
+                    with self.assertRaises(ValueError):
+                        native_resources(invalid, stage)
+
     def test_structural_stage(self):
         self.assertEqual(spirv_info(fake_spv('VS'), 'VS'), 15)
         self.assertEqual(spirv_info(fake_spv('PS'), 'PS'), 15)
