@@ -56,8 +56,11 @@ int main(int argc,char** argv) {
           !requires_unit_w,"Original postprocess homogeneous clip proof failed");
       Require(aot::ScalarGuaranteedFullOutput(vertex->spirv,true),
           "Original postprocess VS output proof failed");
-      Require(aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true),
-          "Original postprocess alpha-disabled PS output proof failed");
+      // The earlier restore pass writes FragDepth. The color-only
+      // proof deliberately excludes it, even with alpha test disabled.
+      const bool color_only=effect!=0x4eb3ed3cu;
+      Require(aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true)==color_only,
+          "Original postprocess alpha-disabled PS output proof changed");
       verified_postprocess.insert(effect);
     });
     Require(verified_postprocess==postprocess,"Original postprocess census changed");
