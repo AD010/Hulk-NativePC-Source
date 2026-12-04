@@ -167,6 +167,7 @@ int main(int argc,char** argv) {
             !aot::VerifiedWorldViewPositionProgram(emissive_source,menu_words),
             "Source identity was accepted for a different position program");
     auto changed=menu_words;
+    if(changed.empty())throw std::runtime_error("Missing original menu program words");
     changed.back()^=1u;
     Require(!aot::VerifiedWorldViewPositionProgram(menu_source,changed),
             "Changed menu program used original position proof");
