@@ -22,6 +22,7 @@
 #include "eor_original_fog.h"
 #include "eor_usa_material_textures.h"
 #include "eor_material_sampled_archive_keys.h"
+#include "eor_live_pass_selector.h"
 #include "eor_diligent_aot_backend.h"
 #ifdef _WIN32
 #include "eor_native_frame_executor.h"
@@ -2665,7 +2666,7 @@ void RefreshObservedOriginalPassAtDraw(RawDraw& draw,uint8_t* base) noexcept {
   const auto context=ReadUsaLiveShaderMaterialContext(
       owner.original_shader_instance_guest,owner.original_shader_vtable_guest,ReadGuest,base);
   const auto selected=context?g_source_pass_history.Find(base,*context,ReadGuest):std::nullopt;
-  if(!context || !selected) {
+  if(!context || !selected || !OriginalLivePassMatches(*context,*selected,ReadGuest,base)) {
     // A stale engine attribution must not block the independently
     // authenticated direct XDK runtime Draw or claim its old textures.
     ClearOriginalShaderPassObservation(owner);
@@ -2674,12 +2675,8 @@ void RefreshObservedOriginalPassAtDraw(RawDraw& draw,uint8_t* base) noexcept {
   // A newer invalid setter is not a license to fall back to an older
   // pass. Read the original material record again, and replace the
   // attribution only if both live XDK stages independently agree.
-  if(*selected==owner.original_pass_state_one_based &&
-     *context==owner.original_pass_material_context_guest &&
-     owner.original_pass_state_record_captured &&
-     owner.original_pass_sampler_slots_verified &&
-     owner.original_pass_vs_xdk_guest_object==live.original_vs_guest_object &&
-     owner.original_pass_ps_xdk_guest_object==live.original_ps_guest_object)return;
+  // Identical stage handles and pass index do not prove that the
+  // record or sampler table has remained immutable. Read it every Draw.
   auto recovered=owner;
   ReadOriginalPassAtSource(recovered,*context,*selected,base);
   if(recovered.original_pass_state_record_captured &&
@@ -2739,7 +2736,7 @@ bool RecoverOriginalFontWrapperScope(RawDraw& draw,
   const auto selected_state=SelectUsaInlineFontPassState(
       draw,instance,material_context,last_matches?g_last_source_pass.state:older.value_or(0u),
       last_matches || older.has_value());
-  if(!selected_state) {
+  if(!selected_state || !OriginalLivePassMatches(material_context,*selected_state,ReadGuest,base)) {
     draw.original_engine_shader_method.reset();
     return false;
   }

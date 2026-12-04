@@ -38,3 +38,19 @@ The new test models one state write and two independently bound
 textures, plus stale object rejection. This is a source-confirmed
 inconsistency, not evidence that #320 was rejected for this reason.
 No game data, original executable bytes, or workflow changes.
+
+## Draw-time active pass selector
+
+Original mapped USA SHA-256 rechecked. 825F84D0 computes r11=r4-1,
+825F84DC (917F00E8) stores it at context+232. 825F87D0 (813F00E8)
+reads the same field and multiplies by the context+99 byte to choose
+the material row. A source pass observed at function entry must not
+be treated as the current pass merely because both shader objects
+are still bound. At Draw, compare the actual BE field against the
+observed one-based selector minus one. Reject stale or unreadable
+ownership, including the font scope fallback. The generic pass refresh
+also removes its same-index/same-stage early return: re-read the record
+and sampler table, as already done in the inline font path. No new
+shader, texture, geometry or target admission. This is a recovered
+source ABI invariant, not proof that #320 hit this failure. Integrated
+Windows compilation and gameplay remain outstanding.

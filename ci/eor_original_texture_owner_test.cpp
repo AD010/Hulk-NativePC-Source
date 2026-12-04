@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_usa_material_textures.h"
 #include "../native_port/src/eor_material_sampled_archive_keys.h"
+#include "../native_port/src/eor_live_pass_selector.h"
 #include <cassert>
 #include <cstring>
 using namespace hulk::eor::xdk;
@@ -67,4 +68,16 @@ int main() {
   keys=ReadUsaMaterialPixelTextures(context,32,parameters,bound,Read,&row,&owners);
   assert(keys[4]==0u && !owners[4].asset);
   assert(!SelectOriginalSampledArchiveKeys(keys,24u));
+
+  // The observed setter is one-based; the actual engine field is zero-based.
+  Write(row,context+232u,0u);
+  assert(OriginalLivePassMatches(context,1u,Read,&row));
+  assert(!OriginalLivePassMatches(context,0u,Read,&row));
+  assert(!OriginalLivePassMatches(context,2u,Read,&row));
+  Write(row,context+232u,2u);
+  assert(OriginalLivePassMatches(context,3u,Read,&row));
+  assert(!OriginalLivePassMatches(context,1u,Read,&row));
+  assert(!OriginalLivePassMatches(900u,1u,Read,&row));
+  assert(!OriginalLivePassMatches(UINT32_MAX-231u,1u,Read,&row));
+  assert(!OriginalLivePassMatches(0u,1u,Read,&row));
 }
