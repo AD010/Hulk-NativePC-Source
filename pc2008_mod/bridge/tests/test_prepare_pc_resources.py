@@ -1,5 +1,6 @@
 import struct,sys,tempfile,unittest
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 import prepare_pc_resources as p
 import build_hulk_pc_bridge as w
@@ -16,6 +17,32 @@ def archive(path,items):
     return rows
 
 class UnifiedResources(unittest.TestCase):
+    def test_preview_routes_requested_mip_decoder_to_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);index=root/'index.ind';index.write_bytes(b'')
+            data=root/'Data';data.mkdir()
+            for complete in (True,False):
+                with self.subTest(complete=complete), \
+                     patch.object(p.source_identity,'snapshot',return_value=[]), \
+                     patch.object(p.world,'parse_index',return_value=[('Textures',{})]), \
+                     patch.object(p.cache,'build',side_effect=RuntimeError('cache dispatch')) as build:
+                    with self.assertRaisesRegex(RuntimeError,'cache dispatch'):
+                        p.prepare(index,data,index,root/'TEXTURES.ARC','usa',root/'preview',
+                                  complete_mips=complete)
+                    self.assertIs(build.call_args.kwargs['complete_mips'],complete)
+                    self.assertFalse((root/'preview').exists())
+
+    def test_cli_selects_complete_mips_unless_legacy_is_explicit(self):
+        args=['prepare_pc_resources.py','--pc-index','index.ind','--pc-data','Data',
+              '--xb-index','INDEX.IND','--xb-arc','TEXTURES.ARC','--out','preview','--region','usa']
+        report=dict(decoded_texture_candidates=0,converted_txfl_records=0,
+                    runtime_dds_files=0,runtime_shader_candidates=[],live_game_verified=False)
+        for extra,complete in (([],True),(['--legacy-mip-decoder'],False)):
+            with self.subTest(complete=complete),patch.object(sys,'argv',args+extra), \
+                 patch.object(p,'prepare',return_value=report) as prepare,patch('builtins.print'):
+                p.main()
+                self.assertIs(prepare.call_args.kwargs['complete_mips'],complete)
+
     def test_loose_without_exact_txfl_mip_and_cross_generation_collision(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);old=root/'old.arc';final=root/'new.arc'

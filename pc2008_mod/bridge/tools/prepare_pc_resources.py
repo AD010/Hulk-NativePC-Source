@@ -197,7 +197,7 @@ def stage_runtime_shaders(manifest,pc_data,original,sidecar):
 def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=None,
             include_same_resolution=False,extra_manifests=(),shader_manifest=None,
             xbox_sign_models=None,xbox_environment_cubes=False,xbox_standalone_textures=False,
-            graphics_profile='safe',xbox_extras_models=None):
+            graphics_profile='safe',xbox_extras_models=None,complete_mips=False):
     pc_index,pc_data,xb_index,xb_arc,out=map(lambda p:Path(p).resolve(),
                                              (pc_index,pc_data,xb_index,xb_arc,out))
     repo=Path(__file__).resolve().parents[3]
@@ -244,7 +244,7 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         texture_cache=root/'decoded'
         decoded=cache.build(pc_index,pc_arc,xb_index,xb_arc,streams,region,texture_cache,
             include_same_resolution=include_same_resolution,samples=samples,
-            paired_ui_keys=paired_ui_keys,allow_archive_only=True)
+            paired_ui_keys=paired_ui_keys,allow_archive_only=True,complete_mips=complete_mips)
         converted=root/'converted'
         staged=txfl.stage(pc_index,pc_arc,texture_cache,converted)
         manifests=list(extra_manifests)
@@ -315,6 +315,7 @@ def prepare(pc_index,pc_data,xb_index,xb_arc,region,out,*,streams=None,samples=N
         (candidate/'HulkPC.resource-preview.ini').write_text(ini,encoding='utf-8')
         report={'format':'HulkPC-resource-preview-v1','region':region,
                 'graphics_profile':graphics_profile,
+                'mip_decoder':decoded.get('mip_decoder','legacy_allocation_layout'),
                 'decoded_texture_candidates':len(decoded['replacements']),
                 'converted_txfl_records':staged,'runtime_dds_files':count,
                 'loose_dds':loose,'world':world_report,
@@ -344,6 +345,8 @@ def main():
     streams.add_argument('--streams',type=Path)
     streams.add_argument('--samples',type=Path)
     p.add_argument('--include-same-resolution',action='store_true')
+    p.add_argument('--legacy-mip-decoder',action='store_true',
+                   help='reproduce older pinned DDS generations instead of all authored mip levels')
     p.add_argument('--graphics-profile',choices=preview_graphics.PROFILES,default='safe',
                    help='explicit experimental 2560x1600 preset or default HUD-safe mode')
     p.add_argument('--manifest',type=Path,action='append',default=[],
@@ -365,7 +368,8 @@ def main():
                    shader_manifest=a.shader_manifest,xbox_sign_models=a.xbox_sign_models,
                    xbox_environment_cubes=a.xbox_environment_cubes,
                    xbox_standalone_textures=a.xbox_standalone_textures,
-                   graphics_profile=a.graphics_profile,xbox_extras_models=a.xbox_extras_models)
+                   graphics_profile=a.graphics_profile,xbox_extras_models=a.xbox_extras_models,
+                   complete_mips=not a.legacy_mip_decoder)
     print(json.dumps({k:report[k] for k in ('decoded_texture_candidates','converted_txfl_records',
                                            'runtime_dds_files','runtime_shader_candidates','live_game_verified')},indent=2))
 if __name__=='__main__':main()
