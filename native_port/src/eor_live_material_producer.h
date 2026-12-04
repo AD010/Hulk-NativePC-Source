@@ -135,7 +135,7 @@ class ScalarAnalysisCache {
     std::vector<aot::SpirvImageResource> images;
   };
   const Analysis& Get(const aot::ShaderBank& bank,const aot::Digest& digest,aot::Stage stage) {
-    if(bank_!=&bank) {entries_.clear();bank_=&bank;}
+    SelectBank(bank);
     const auto* shader=bank.Find(digest,stage);
     if(!shader)throw std::invalid_argument("Original scalar shader absent");
     const auto key=std::pair{digest,stage};
@@ -144,9 +144,34 @@ class ScalarAnalysisCache {
         *bank.Images(digest,stage)};
     return entries_.emplace(key,std::move(analysis)).first->second;
   }
+  // Cache only the immutable original VS/PS interface and static clip
+  // proof. A failed proof is cached too; neither result grants a live Draw.
+  bool HasRectShaderProof(const aot::ShaderBank& bank,const aot::Digest& vs,
+      const aot::Digest& ps) {
+    SelectBank(bank);
+    const auto key=std::pair{vs,ps};
+    if(const auto found=rect_proofs_.find(key);found!=rect_proofs_.end())
+      return found->second;
+    const auto* v=bank.Find(vs,aot::Stage::Vertex);
+    const auto* p=bank.Find(ps,aot::Stage::Pixel);
+    const bool proven=v && p &&
+        aot::ResolveRectSmoothInterface(v->spirv,p->spirv).has_value() &&
+        aot::ScalarPreservesClipXYW(v->spirv,true,true);
+    // Keep even adversarially many unsupported pair combinations bounded.
+    if(rect_proofs_.size()<8192u)rect_proofs_.emplace(key,proven);
+    return proven;
+  }
  private:
+  void SelectBank(const aot::ShaderBank& bank) {
+    if(bank_!=&bank) {
+      entries_.clear();
+      rect_proofs_.clear();
+      bank_=&bank;
+    }
+  }
   const aot::ShaderBank* bank_=nullptr;
   std::map<std::pair<aot::Digest,aot::Stage>,Analysis> entries_;
+  std::map<std::pair<aot::Digest,aot::Digest>,bool> rect_proofs_;
 };
 inline std::optional<uint32_t> SemanticLocation(uint32_t usage,uint32_t index) noexcept {
   if(usage==0u && index==0u)return 0u;
@@ -907,8 +932,7 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
     if(vi.inputs.empty() || vi.inputs.front().components!=4u ||
        vi.inputs.front().uint_bits || geometry.attributes.empty() ||
        geometry.attributes.front().size()!=geometry.vertex_count ||
-       !aot::ResolveRectSmoothInterface(v->spirv,p->spirv) ||
-       !aot::ScalarPreservesClipXYW(v->spirv,true,true) ||
+       !cache.HasRectShaderProof(bank,*vs,*ps) ||
        !native::IsUnitClipRectInput(geometry.attributes.front(),geometry.indices) ||
        pass.exact_render_state.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        pass.exact_render_state.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID)
