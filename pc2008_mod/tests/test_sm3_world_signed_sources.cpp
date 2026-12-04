@@ -4,10 +4,12 @@
 #include <iterator>
 #include <iostream>
 #include "Sm3WorldMaterialCatalog.h"
+#include "Sm3MaterialRuns.h"
 using namespace hulkpc::sm3;
 static std::array<uint8_t,32> decode(std::string_view s){
     std::array<uint8_t,32> a{};auto digit=[](char c){return unsigned(c<='9'?c-'0':c-'a'+10);};
-    for(unsigned i=0;i<32;++i)a[i]=uint8_t(digit(s[2*i])*16+digit(s[2*i+1]));return a;
+    for(unsigned i=0;i<32;++i)a[i]=uint8_t(digit(s[2*i])*16+digit(s[2*i+1]));
+    return a;
 }
 static std::vector<uint8_t> read(const char* p){
     std::ifstream f(p,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};
@@ -29,12 +31,13 @@ int main(int argc,char** argv){
     signs.gamma[1]=0;m.textures[3]^=1;assert(!ValidateSignedWorldSources(m,needs,signs,external,find));
     signs.signedSource[1]=0;assert(ValidateSignedWorldSources(m,needs,signs,external,find));
     if(argc==1)return 0;
-    assert(argc==5);
+    assert(argc==6);
     WorldTextureCatalog catalog;auto cat=read(argv[1]);
     assert(catalog.Parse(cat,WorldTextureArchiveBytes9));
     for(const auto& p:SignedWorldPins){const auto* v=catalog.Find(p.id);assert(v&&IsVerifiedSignedWorldTexture(*v));}
     WorldGammaPlan plan;assert(plan.Parse(read(argv[2]),read(argv[3])));
     WorldMaterialCatalog materials;assert(materials.Parse(read(argv[4])));
+    MaterialRuns runs;assert(runs.Parse(read(argv[5])));
     unsigned routes=0,surfaces=0;
     for(const auto& row:plan.Rows()){
         if(!row.signedSource[0]&&!row.signedSource[1])continue;
@@ -42,10 +45,9 @@ int main(int argc,char** argv){
         for(const auto& mat:materials.Rows()){
             if(mat.key!=row.key||mat.material.effect!=row.effect)continue;
             found=true;++surfaces;WorldPassNeeds n{};
-            // Recover the unique known material light-direction slot mask.
-            // The production path uses the separately checked source runs.
-            n.materialTextures=8;n.materialSamplers[1][3]=row.signedSource[1];
-            n.externalSamplers=row.external;
+            assert(GetWorldPassNeeds(runs,mat.material,row.ordinal,n));
+            assert(MatchesWorldGammaRoute(mat.material,n,row.ordinal,row,
+                [&](uint32_t id,WorldSourceSign& mode){return plan.Sign(id,mode);}));
             WorldExternalSigns ext{};ext.known=row.external;
             WorldResolvedSigns resolved{};assert(plan.Resolve(row.effect,row.ordinal,row.key,ext,resolved));
             assert(ValidateSignedWorldSources(mat.material,n,resolved,ext,[&](uint32_t k){return catalog.Find(k);}));
