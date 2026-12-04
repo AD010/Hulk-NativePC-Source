@@ -894,7 +894,12 @@ class NativeEorLinkCoverage(unittest.TestCase):
              "always() && inputs.cloud_visual_test"),
         ):
             with self.subTest(step=name):
-                self.assertIn("      - name: " + name + "\n        if: " + condition + "\n", job)
+                # Step metadata (id, shell, etc.) may appear before if.
+                # Match the step's own condition, not a different step.
+                step = re.search(r"(?ms)^      - name: " + re.escape(name) +
+                                 r"[ \t]*\n(.*?)(?=^      - |\Z)", job)
+                self.assertIsNotNone(step, "Missing cloud QA step")
+                self.assertIn("        if: " + condition, step.group(1).splitlines())
         return job
 
     def test_pc_bridge_push_does_not_change_native_cloud_policy(self):
