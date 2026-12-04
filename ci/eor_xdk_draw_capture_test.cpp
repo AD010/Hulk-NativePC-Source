@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_xdk_draw_capture.h"
 #include "../native_port/src/eor_clip_coverage.h"
+#include "eor_rectlist_post_vs_test.h"
 #include <cassert>
 #include <bit>
 #include <cstring>
@@ -348,6 +349,7 @@ void CheckBufferSnapshots() {
 }
 }
 int main() {
+  TestOriginalRectPostVsReference();
   // A masked RGB or alpha equation cannot affect the written channels.
   // Preserve every bit of an active equation for exact Vulkan PSO creation.
   {
