@@ -100,4 +100,25 @@ inline std::vector<std::byte> EncodeKnownTables(const KnownTables& save) {
   (void)DecodeKnownTables(bytes,k);
   return bytes;
 }
+// The first 36 of opaque[2]'s 44 bytes are the same original settings
+// block on both platforms. The remaining 8 belong to the next record.
+// Call these on the authenticated KnownTables object; encode validates
+// all five original fingerprints and updates the enclosing CRC.
+inline std::optional<hulk::eor::GameSettings> ReadOriginalGameSettings(
+    const KnownTables& save) noexcept {
+  using namespace hulk::eor;
+  if((save.kind!=Kind::XboxBigEndian && save.kind!=Kind::RetailPcLittleEndian) ||
+     save.opaque[2].size()!=44u)return {};
+  return DecodeGameSettingsBlock(std::span<const std::byte>(save.opaque[2]).first(
+      kOriginalGameSettingsSize),save.kind==Kind::XboxBigEndian?
+        SettingsByteOrder::Big:SettingsByteOrder::Little);
+}
+inline bool UpdateOriginalGameSettings(KnownTables& save,
+    const hulk::eor::GameSettings& settings) noexcept {
+  using namespace hulk::eor;
+  if(!ReadOriginalGameSettings(save))return false;
+  return UpdateGameSettingsBlock(std::span<std::byte>(save.opaque[2]).first(
+      kOriginalGameSettingsSize),save.kind==Kind::XboxBigEndian?
+        SettingsByteOrder::Big:SettingsByteOrder::Little,settings);
+}
 }

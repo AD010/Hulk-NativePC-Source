@@ -107,6 +107,7 @@ Summary Read(const std::filesystem::path& path,Kind kind,size_t maximum) {
   try {
     const auto known=DecodeKnownTables(bytes,kind);
     if(EncodeKnownTables(known)==bytes) {
+      report.original_game_settings=ReadOriginalGameSettings(known);
       report.verified_table_count=static_cast<uint32_t>(known.tables.size());
       for(const auto& table:known.tables)
         report.verified_field_count+=static_cast<uint32_t>(table.size());

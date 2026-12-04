@@ -2,6 +2,7 @@
 #include "native_pc_original_save_header_test.h"
 #include "eor_crc32_test.h"
 #include "eor_normalized_name_crc_test.h"
+#include "eor_game_settings_test.h"
 #include "../native_port/src/native_pc_save_known_tables.h"
 #include "../native_port/src/native_pc_save_recovery.h"
 #include <cstdlib>
@@ -28,6 +29,7 @@ int main(int argc,char** argv) {
   TestOriginalSaveHeader();
   TestOriginalBufferCrc32();
   TestOriginalNormalizedNameCrc();
+  TestOriginalGameSettingsBlock();
   // Test rejection even when CI has no private saves.
   for(size_t n:{0u,8u,24u,4096u}) {
     std::vector<std::byte> invalid(n);
@@ -77,6 +79,22 @@ int main(int argc,char** argv) {
       std::vector<std::byte> source(static_cast<size_t>(length));
       input.seekg(0);
       if(!input.read(reinterpret_cast<char*>(source.data()),static_cast<std::streamsize>(length)))std::abort();
+      auto settings_data=DecodeKnownTables(source,kind);
+      const auto settings=ReadOriginalGameSettings(settings_data);
+      if(!settings || result.original_game_settings!=settings)std::abort();
+      if(!UpdateOriginalGameSettings(settings_data,*settings) ||
+         EncodeKnownTables(settings_data)!=source)std::abort();
+      auto changed=*settings;
+      changed.music_gain=0.125f;changed.sfx_gain=0.25f;changed.dialog_gain=0.5f;
+      if(!UpdateOriginalGameSettings(settings_data,changed))std::abort();
+      const auto edited=EncodeKnownTables(settings_data);
+      const auto decoded=DecodeKnownTables(edited,kind);
+      if(ReadOriginalGameSettings(decoded)!=changed)std::abort();
+      if(decoded.tables!=settings_data.tables)std::abort();
+      const auto start=(kind==Kind::XboxBigEndian?20u:16u)+242u*8u+1u+280u*8u;
+      if(edited.size()!=source.size())std::abort();
+      for(size_t p=4;p<source.size();++p)
+        if((p<start+24u||p>=start+36u)&&source[p]!=edited[p])std::abort();
       const auto native=EncodeNativeProgress(DecodeKnownTables(source,kind));
       if(EncodeKnownTables(DecodeNativeProgress(native))!=source)std::abort();
       const auto dir=std::filesystem::temp_directory_path() /

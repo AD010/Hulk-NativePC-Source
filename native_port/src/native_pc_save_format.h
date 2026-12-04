@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <span>
 #include <vector>
+#include "eor_game_settings.h"
 namespace hulk::save::format {
 enum class Kind { XboxBigEndian, RetailPcLittleEndian };
 struct Summary {
@@ -16,6 +17,7 @@ struct Summary {
   // Exact known table schema only; zero means the generic envelope reader
   // did not authenticate all five indexed regions.
   uint32_t verified_table_count=0,verified_field_count=0;
+  std::optional<hulk::eor::GameSettings> original_game_settings={};
 };
 // The verified common table contains hashed identifiers and 32-bit
 // value words. Values may encode platform-specific references. This codec
