@@ -2,6 +2,7 @@
 // Never writes guest memory, never bypasses the original NativeX or Xenos.
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
+#include "eor_native_save_crc_route.h"
 #include "eor_pass_ledger.h"
 #include "eor_original_archive_layout.h"
 #include "eor_original_pause_vm.h"
@@ -334,6 +335,17 @@ bool ReadOriginalPhysical(void* base,uint32_t address,std::byte* out,size_t size
   (void)base;(void)address;(void)out;(void)size;return false;
 #endif
 }
+}
+
+bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
+  if(!base)return false;
+  const auto result=NativeSaveCrcRoute(method,ctx.lr,ctx.r3.u64,ctx.r4.u64,
+      [base](uint32_t address,std::byte* out,size_t size) noexcept {
+        return ReadGuest(base,address,out,size);
+      });
+  if(!result)return false;
+  ctx.r3.u64=*result;
+  return true;
 }
 
 // Real EoR method dispatcher. The original UI's StorageOption is an

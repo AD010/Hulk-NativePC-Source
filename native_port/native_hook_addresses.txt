@@ -183,3 +183,6 @@
 
 # Original USA temporary atmosphere render-state builder; caller and bytes pinned.
 825E7668
+# Native save CRC methods: original USA serializer direct calls only.
+826B45B8
+826B46B0

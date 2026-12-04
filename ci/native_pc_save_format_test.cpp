@@ -3,6 +3,7 @@
 #include "eor_crc32_test.h"
 #include "eor_normalized_name_crc_test.h"
 #include "eor_game_settings_test.h"
+#include "eor_native_save_crc_route_test.h"
 #include "../native_port/src/native_pc_save_known_tables.h"
 #include "../native_port/src/native_pc_save_recovery.h"
 #include <cstdlib>
@@ -30,6 +31,7 @@ int main(int argc,char** argv) {
   TestOriginalBufferCrc32();
   TestOriginalNormalizedNameCrc();
   TestOriginalGameSettingsBlock();
+  TestNativeSaveCrcRoute();
   // Test rejection even when CI has no private saves.
   for(size_t n:{0u,8u,24u,4096u}) {
     std::vector<std::byte> invalid(n);

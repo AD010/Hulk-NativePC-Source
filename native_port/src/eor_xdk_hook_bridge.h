@@ -26,6 +26,8 @@ namespace native_x_renderer { class Device; } // legacy catalogue pointer declar
 namespace hulk::eor::gpu {class DiligentEorDirectBackend;class EorWin32VulkanHost;}
 namespace hulk::eor::world {class NativeWorldStream;class OriginalMaterialCandidateIndex;}
 namespace hulk::eor::xdk {
+// Native save CRC at source-verified original serializer call sites.
+bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 // Experimental host mixer lifecycle, only when explicitly enabled.
 // Call-through original FMOD remains authoritative until event ownership is proven.
 bool StartNativeFmodUpdateService() noexcept;
