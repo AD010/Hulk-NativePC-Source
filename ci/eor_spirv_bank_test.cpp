@@ -130,6 +130,20 @@ int main() {
     depth.insert(depth.end()-2,{(3u<<16)|62u,20,22u});
     assert(!ScalarGuaranteedFullOutput(depth,false,true));
     assert(ScalarGuaranteedFullOutput(depth,false,true,true));
+    auto no_depth_store=depth;
+    no_depth_store.erase(no_depth_store.end()-5,no_depth_store.end()-2);
+    assert(!ScalarGuaranteedFullOutput(no_depth_store,false,true,true));
+    auto branch_depth=depth;
+    const auto label=std::find(branch_depth.begin(),branch_depth.end(),(2u<<16)|248u);
+    assert(label!=branch_depth.end());
+    branch_depth.erase(label+2,branch_depth.end());
+    branch_depth.insert(branch_depth.end(),{(4u<<16)|250u,10,11,12,
+      (2u<<16)|248u,11,(3u<<16)|62u,5,9,(3u<<16)|62u,20,22,
+      (1u<<16)|253u,(2u<<16)|248u,12,(3u<<16)|62u,5,9,
+      (1u<<16)|253u,(1u<<16)|56u});
+    assert(!ScalarGuaranteedFullOutput(branch_depth,false,true,true));
+    branch_depth.insert(branch_depth.end()-2,{(3u<<16)|62u,20,22});
+    assert(ScalarGuaranteedFullOutput(branch_depth,false,true,true));
     auto wrong_depth=depth;
     for(size_t i=5;i<wrong_depth.size();i+=wrong_depth[i]>>16)
       if((wrong_depth[i]&65535u)==16u)wrong_depth[i+2]=7u;

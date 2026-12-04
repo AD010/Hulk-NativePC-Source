@@ -116,7 +116,7 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
     }
   }
   if(!output)return false;
-  struct Block {bool writes=false,bad=false,returns=false,terminated=false;
+  struct Block {uint8_t writes=0;bool bad=false,returns=false,terminated=false;
       std::vector<uint32_t> next;};
   std::map<uint32_t,Block> blocks;
   std::set<uint32_t> flag_pointers;
@@ -156,7 +156,10 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
           default:break;
         }
       }
-      if(op==62u && n>=3u && w[1]==output)block.writes=true;
+      if(op==62u && n>=3u) {
+        if(w[1]==output)block.writes|=1u;
+        if(fragment_depth && w[1]==fragment_depth)block.writes|=2u;
+      }
       if(op==57u || op==5380u)block.bad=true; // unknown call or demote
       if(op==249u && n==2u){block.next={w[1]};block.terminated=true;}
       else if(op==250u && (n==4u || n==6u)) {
@@ -170,21 +173,25 @@ inline bool ScalarGuaranteedFullOutput(std::span<const uint32_t> words,bool vert
     }
   }
   if(!found_main || !entry || in_main)return false;
-  std::map<std::pair<uint32_t,bool>,uint8_t> marks;
-  const std::function<bool(uint32_t,bool)> visit=[&](uint32_t id,bool written) {
+  // FragDepth is optional in the interface, but if declared with
+  // DepthReplacing its value must be defined along every live return.
+  // This still establishes only the color coverage contract.
+  const uint8_t required=fragment_depth?3u:1u;
+  std::map<std::pair<uint32_t,uint8_t>,uint8_t> marks;
+  const std::function<bool(uint32_t,uint8_t)> visit=[&](uint32_t id,uint8_t written) {
     const auto it=blocks.find(id);
     if(it==blocks.end() || it->second.bad || !it->second.terminated)return false;
-    written=written||it->second.writes;
+    written=static_cast<uint8_t>(written|it->second.writes);
     const auto key=std::pair{id,written};
     if(const auto m=marks.find(key);m!=marks.end())return m->second==2u;
     marks[key]=1u; // a reachable cycle is not a coverage proof
-    if(it->second.returns) {if(!written)return false;}
+    if(it->second.returns) {if((written&required)!=required)return false;}
     else {
       if(it->second.next.empty())return false;
       for(const auto next:it->second.next)if(!visit(next,written))return false;
     }
     marks[key]=2u;return true;
   };
-  return visit(entry,false);
+  return visit(entry,0u);
 }
 } // namespace hulk::eor::aot
