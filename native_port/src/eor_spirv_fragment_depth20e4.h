@@ -4,12 +4,12 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <set>
 #include <utility>
 namespace hulk::eor::aot {
-// Late-test path with guest-space depth in [0,2). An explicit shader
-// depth export can also be broadcast to all covered MSAA samples without
-// changing the original pixel-rate shading. Implicit MSAA depth needs
-// an independently validated per-sample rasterization path. The caller must separately prove D24FS8 target ownership,
+// Late-test path with guest-space depth in [0,2). Sample-rate depth
+// supports standalone center/flat interpolants without derivative or
+// resource side effects. The caller must separately prove D24FS8 target ownership,
 // clear/resolve encoding, viewport and absence of unhandled depth bias.
 // Original shader reads of FragCoord are left unchanged. The stored/tested
 // depth is remapped to [0,1) and quantized; never apply this to D24 UNORM.
@@ -24,17 +24,26 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
   std::map<uint32_t,std::pair<uint32_t,Words>> types;
   std::map<uint32_t,std::pair<uint32_t,uint32_t>> vars;
   std::vector<uint32_t> interface_ids;
+  std::map<uint32_t,uint32_t> locations;
+  std::set<uint32_t> flat,unsupported_inputs;
+  std::map<uint32_t,uint32_t> center_inputs;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=opof(words[i]);
     if(!n || n>words.size()-i)return {};
     const auto w=words.subspan(i,n);
-    // Sample-rate execution is currently restricted to input-independent
-    // fragment programs with no writable resources. Never silently change
-    // original interpolation, texture LOD, or memory-export semantics.
+    // No implicit LOD, derivatives, storage writes or sample-dependent
+    // builtins. Preserve pixel-center interpolants explicitly below.
     if(sample_depth) {
       if((op==17u && (n!=2u || w[1]!=1u)) ||
-         (op==59u && (n<4u || (w[3]!=2u && w[3]!=3u && w[3]!=6u && w[3]!=7u))) ||
-         (op==71u && n>=3u && w[2]==3u) || op==99u || (op>=224u && op<=242u))return {};
+         (op==59u && (n<4u || (w[3]!=1u && w[3]!=2u && w[3]!=3u && w[3]!=6u && w[3]!=7u))) ||
+         (op==71u && n>=3u && w[2]==3u) || (op>=87u && op<=108u) || (op>=207u && op<=215u) || (op>=224u && op<=242u) ||
+         (op==12u && n>=5u && w[4]>=76u && w[4]<=78u))return {};
+      if(op==71u && n>=3u) {
+        if(w[2]==30u) {if(n!=4u || !locations.emplace(w[1],w[3]).second)return {};}
+        else if(w[2]==14u) {if(n!=3u || !flat.insert(w[1]).second)return {};}
+        else if(w[2]!=0u && w[2]!=13u)unsupported_inputs.insert(w[1]);
+      }
+      if(op==72u && n>=4u && (w[3]==11u || (w[3]>=13u && w[3]<=17u) || w[3]==30u || w[3]==31u))return {};
       if(op==11u) {
         if(n!=6u || w[2]!=0x4c534c47u || w[3]!=0x6474732eu || w[4]!=0x3035342eu || w[5]!=0u || glsl)return {};
         glsl=w[1];
@@ -72,6 +81,26 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
     if(ptr==types.end() || ptr->second.first!=32u || ptr->second.second.size()!=2u || ptr->second.second[0]!=storage)return 0;
     return ptr->second.second[1];
   };
+  if(sample_depth) {
+    std::set<uint32_t> occupied;
+    for(const auto& [var,info]:vars)if(info.second==1u) {
+      const auto loc=locations.find(var);
+      if(loc==locations.end() || loc->second>=15u || !occupied.insert(loc->second).second || unsupported_inputs.contains(var))return {};
+      const auto t=variable_pointee(var,1u);
+      if(!t)return {};
+      uint32_t scalar=t;
+      if(const auto v=types.find(t);v!=types.end() && v->second.first==23u) {
+        if(v->second.second.size()!=2u || v->second.second[1]<2u || v->second.second[1]>4u)return {};
+        scalar=v->second.second[0];
+      }
+      if(flat.contains(var)) {
+        if(!scalar_float(scalar) && !matches_type(scalar,21u,{32u,0u}) && !matches_type(scalar,21u,{32u,1u}))return {};
+      } else {
+        if(!scalar_float(scalar))return {};
+        center_inputs.emplace(var,t);
+      }
+    }
+  }
   uint32_t coord_type=0,fp=0;
   if(coord) {
     coord_type=variable_pointee(coord,1u);const auto t=types.find(coord_type);
@@ -97,11 +126,15 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
   const auto c=MakeDepth20e4SpirvConstants([&](uint32_t t,uint32_t literal){return res(decl,43u,t,{literal});},fp,u);
   const auto half=res(decl,43u,fp,{0x3f000000u});
   Words extra_interface;
-  uint32_t sample=0,zw=0,zw_type=0,si=0;
+  uint32_t sample=0,zw=0,zw_type=0,si=0,center_offset=0;
   const bool add_glsl=sample_depth && !glsl;
   if(sample_depth) {
     if(add_glsl)glsl=id();
     zw_type=type(23u,{fp,2u});
+    if(!center_inputs.empty()) {
+      const auto zero=res(decl,43u,fp,{0u});
+      center_offset=res(decl,44u,zw_type,{zero,zero});
+    }
     const auto zp=type(32u,{1u,zw_type});
     zw=res(decl,59u,zp,{1u});emit(annotations,71u,{zw,30u,15u});
     si=type(21u,{32u,1u});const auto sp=type(32u,{1u,si});
@@ -139,6 +172,21 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
       in_function=true;in_main=w[2]==main;
       if(in_main){if(found_main)return {};found_main=true;}
     } else if(op==56u) {if(!in_function)return {};in_function=false;in_main=false;}
+    if(in_function && sample_depth && !center_inputs.empty()) {
+      if(op==62u && n>=3u && center_inputs.contains(w[1]))return {};
+      if(op==61u && n>=4u && center_inputs.contains(w[3])) {
+        if(n!=4u || w[1]!=center_inputs.at(w[3]))return {};
+        // Keep the original result ID so all downstream SSA uses, including
+        // control flow and phi operands, remain unchanged.
+        emit(out,12u,{w[1],w[2],glsl,78u,w[3],center_offset});
+        i+=n;continue;
+      }
+      // Only direct loads are supported. Refuse input pointer aliasing.
+      for(const auto& [var,t]:center_inputs) {
+        (void)t;
+        if(std::find(w.begin()+1,w.end(),var)!=w.end())return {};
+      }
+    }
     if(in_function && depth_replacing) {
       // Direct depth stores only. Reading the old output or creating any
       // pointer alias would change the original shader's observable state.

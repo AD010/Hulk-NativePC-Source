@@ -9,7 +9,8 @@ inline std::optional<std::vector<uint32_t>> LowerVertexSampleDepth20e4(std::span
   using Words=std::vector<uint32_t>;
   if(words.size()<5 || words[0]!=0x07230203u || !words[3] || words[3]>0x3fffffu)return {};
   std::map<uint32_t,std::pair<uint32_t,Words>> types;
-  std::map<uint32_t,uint32_t> outputs;
+  std::map<uint32_t,uint32_t> outputs,locations;
+  std::set<uint32_t> occupied,unsupported_outputs;
   uint32_t position=0;size_t entry=0,first_type=0,first_fn=0;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -20,7 +21,8 @@ inline std::optional<std::vector<uint32_t>> LowerVertexSampleDepth20e4(std::span
       entry=i;
     }
     if(op==71u && n>=3u) {
-      if(w[2]==30u && (n!=4u || w[3]==15u))return {};
+      if(w[2]==30u && (n!=4u || !locations.emplace(w[1],w[3]).second))return {};
+      if(w[2]!=0u && w[2]!=11u && w[2]!=13u && w[2]!=14u && w[2]!=30u)unsupported_outputs.insert(w[1]);
       if(w[2]==11u && n==4u && w[3]==0u){if(position)return {};position=w[1];}
     }
     if((op==72u && n>=4u && (w[3]==11u || w[3]==30u || w[3]==31u)) || op==73u || op==74u || op==75u || op==332u)return {};
@@ -32,8 +34,21 @@ inline std::optional<std::vector<uint32_t>> LowerVertexSampleDepth20e4(std::span
     if(op==59u && n>=4u && !first_fn && w[3]==3u)outputs.emplace(w[2],w[1]);
     i+=n;
   }
-  if(!entry || !first_type || !first_fn || !position || outputs.size()!=1u || !outputs.contains(position))return {};
+  if(!entry || !first_type || !first_fn || !position || !outputs.contains(position))return {};
   const auto ep=words.subspan(entry,words[entry]>>16u);
+  for(const auto& [var,pointer]:outputs)if(var!=position) {
+    const auto loc=locations.find(var);const auto ptr=types.find(pointer);
+    if(unsupported_outputs.contains(var) || loc==locations.end() || loc->second>=15u || !occupied.insert(loc->second).second ||
+       ptr==types.end() || ptr->second.first!=32u || ptr->second.second.size()!=2u || ptr->second.second[0]!=3u ||
+       std::find(ep.begin()+5,ep.end(),var)==ep.end())return {};
+    uint32_t scalar=ptr->second.second[1];
+    if(const auto v=types.find(scalar);v!=types.end() && v->second.first==23u) {
+      if(v->second.second.size()!=2u || v->second.second[1]<2u || v->second.second[1]>4u)return {};
+      scalar=v->second.second[0];
+    }
+    const auto st=types.find(scalar);
+    if(st==types.end() || (st->second!=std::pair{22u,Words{32u}} && st->second!=std::pair{21u,Words{32u,0u}} && st->second!=std::pair{21u,Words{32u,1u}}))return {};
+  }
   if(std::find(ep.begin()+5,ep.end(),position)==ep.end())return {};
   const auto ptr=types.find(outputs.at(position));
   if(ptr==types.end() || ptr->second.first!=32u || ptr->second.second.size()!=2u || ptr->second.second[0]!=3u)return {};

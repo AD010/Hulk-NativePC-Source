@@ -39,6 +39,27 @@ inline Words Vertex() {
   Emit(w,54,{2,1,0,7});Emit(w,248,{10});Emit(w,61,{4,11,8});Emit(w,62,{9,11});
   Emit(w,253,{});Emit(w,56,{});return w;
 }
+// Mirrors the standalone Vulkan readback fixture: pass clip X as a
+// varying and discard at X > -0.2, a threshold inside a 4x sample grid.
+inline Words VertexVarying() {
+  Words w{0x07230203u,0x10000u,0u,20u,0u};
+  Emit(w,17,{1});Emit(w,14,{0,1});Emit(w,15,{0,1,0x6e69616d,0,8,9,13});
+  Emit(w,71,{8,30,0});Emit(w,71,{9,11,0});Emit(w,71,{13,30,0});
+  Emit(w,19,{2});Emit(w,22,{3,32});Emit(w,23,{4,3,4});Emit(w,32,{5,1,4});
+  Emit(w,32,{6,3,4});Emit(w,33,{7,2});Emit(w,32,{12,3,3});
+  Emit(w,59,{5,8,1});Emit(w,59,{6,9,3});Emit(w,59,{12,13,3});
+  Emit(w,54,{2,1,0,7});Emit(w,248,{10});Emit(w,61,{4,11,8});Emit(w,62,{9,11});
+  Emit(w,81,{3,14,11,0});Emit(w,62,{13,14});Emit(w,253,{});Emit(w,56,{});return w;
+}
+inline Words FragmentVarying(bool flat=false,bool centroid=false) {
+  Words w{0x07230203u,0x10000u,0u,24u,0u};
+  Emit(w,17,{1});Emit(w,14,{0,1});Emit(w,15,{4,1,0x6e69616d,0,7});Emit(w,16,{1,7});
+  Emit(w,71,{7,30,0});if(flat)Emit(w,71,{7,14});if(centroid)Emit(w,71,{7,16});
+  Emit(w,19,{2});Emit(w,33,{3,2});Emit(w,22,{4,32});Emit(w,20,{5});Emit(w,32,{6,1,4});
+  Emit(w,43,{4,8,0xbe4ccccd});Emit(w,59,{6,7,1});Emit(w,54,{2,1,0,3});Emit(w,248,{9});
+  Emit(w,61,{4,10,7});Emit(w,186,{5,11,10,8});Emit(w,247,{13,0});Emit(w,250,{11,12,13});
+  Emit(w,248,{12});Emit(w,252,{});Emit(w,248,{13});Emit(w,253,{});Emit(w,56,{});return w;
+}
 inline void VerifyLowered(const Words& w) {
   assert(w.size()>5 && w[0]==0x07230203u);
   uint32_t depth=0;
@@ -78,6 +99,22 @@ inline void TestDepth20e4Spirv() {
   const auto sample_vs=LowerVertexSampleDepth20e4(Vertex());
   const auto sample_ps=LowerFragmentDepth20e4(Fragment(false),true,false,true);
   assert(sample_vs && sample_ps);
+  const auto varying_vs=LowerVertexSampleDepth20e4(VertexVarying());
+  const auto varying_ps=LowerFragmentDepth20e4(FragmentVarying(),true,false,true);
+  assert(varying_vs && varying_ps);
+  VerifyLowered(*varying_ps);
+  assert(LowerFragmentDepth20e4(FragmentVarying(true),true,false,true));
+  assert(!LowerFragmentDepth20e4(FragmentVarying(false,true),true,false,true));
+  auto conflicting=VertexVarying();
+  for(size_t i=5;i<conflicting.size();i+=conflicting[i]>>16u)
+    if((conflicting[i]&65535u)==71u && conflicting[i+1]==13u)conflicting[i+3]=15u;
+  assert(!LowerVertexSampleDepth20e4(conflicting));
+  unsigned center=0;
+  for(size_t i=5;i<varying_ps->size();i+=(*varying_ps)[i]>>16u)
+    if(((*varying_ps)[i]&65535u)==12u && (*varying_ps)[i+4]==78u) {
+      ++center;assert((*varying_ps)[i+2]==10u);
+    }
+  assert(center==1u);
   VerifyLowered(*sample_ps);
   assert(!LowerFragmentDepth20e4(Fragment(true),true,false,true));
   assert(!LowerFragmentDepth20e4(Fragment(false,true),true,false,true));
