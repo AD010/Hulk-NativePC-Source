@@ -3,6 +3,7 @@
 // by original effect ID + ordinal and an explicit material alpha witness.
 #include "Sm3BindingTable.h"
 #include "Sm3GammaNativeBank.h"
+#include "Sm3FloatReads.h"
 #include "Sm3OriginalGlobal.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
@@ -103,6 +104,8 @@ class NativeShaderBank{
     struct Slot{
         uint32_t index{};
         uint64_t touched{};
+        Sm3FloatReads reads{};
+        bool readsKnown{};
         ComPtr<IDirect3DVertexShader9> vs;
         ComPtr<IDirect3DPixelShader9> ps;
     };
@@ -244,6 +247,7 @@ public:
         for(auto& s:cache_)if(s.index==index){s.touched=++tick_;out=&s;return S_OK;}
         std::vector<DWORD> code;if(!ReadProgram(index,code))return E_FAIL;
         Slot s;s.index=index;s.touched=++tick_;
+        s.readsKnown=ReadSm3FloatUses(std::span<const DWORD>(code),p->stage,s.reads);
         HRESULT hr;
         if(p->stage==1){IDirect3DVertexShader9* v=nullptr;hr=dev->CreateVertexShader(code.data(),&v);s.vs.reset(v);}
         else{IDirect3DPixelShader9* v=nullptr;hr=dev->CreatePixelShader(code.data(),&v);s.ps.reset(v);}
@@ -262,6 +266,7 @@ public:
         const uint32_t index=uint32_t(table_.ProgramCount()+(&row-gamma_.Rows().data()));
         for(auto& s:cache_)if(s.index==index){s.touched=++tick_;out=&s;return S_OK;}
         Slot slot;slot.index=index;slot.touched=++tick_;
+        slot.readsKnown=ReadSm3FloatUses(std::span<const DWORD>(row.code),2,slot.reads);
         IDirect3DPixelShader9* ps=nullptr;
         const HRESULT hr=dev->CreatePixelShader(row.code.data(),&ps);
         slot.ps.reset(ps);
@@ -294,15 +299,30 @@ public:
                 if(!tex||tex->sampler[D3DSAMP_SRGBTEXTURE-1])return D3DERR_INVALIDCALL;
             }
         }else if(!table_.PairOperations(effect,ordinal,alpha,ops))return E_FAIL;
-        HRESULT hr=ValidateBindings(ops,inputs);if(FAILED(hr))return hr;
+        HRESULT hr;
         Slot* v=nullptr;Slot* s=nullptr;
         hr=Ensure(dev,p->vs,v);if(FAILED(hr))return hr;
         if(!v->vs)return E_FAIL;
+        const auto vsReads=v->reads;const bool vsKnown=v->readsKnown;
         v->vs->AddRef();ComPtr<IDirect3DVertexShader9> vs(v->vs.get());
         hr=gamma?EnsureGamma(dev,*gamma,s):Ensure(dev,alpha?p->alpha1:p->alpha0,s);if(FAILED(hr))return hr;
         if(!s->ps)return E_FAIL;
         s->ps->AddRef();ComPtr<IDirect3DPixelShader9> ps(s->ps.get());
-        return ExecuteBoundPass(dev,vs.get(),ps.get(),ops,inputs,std::forward<Draw>(draw),attempted,restored);
+        // D3D shader creation is independent of current draw state. The
+        // original binding table identifies the logical array, while the
+        // actual hashed FXC code identifies which physical slots are read.
+        std::vector<BindingOp> used;
+        used.reserve(ops.size());
+        for(const auto& op:ops){
+            if(op.kind!=BindingKind::FloatBank){used.push_back(op);continue;}
+            const auto& reads=op.stage==1?vsReads:s->reads;
+            if(!ForEachSm3FloatSpan(reads,op.stage==1?vsKnown:s->readsKnown,
+                op.reg,op.count,op.source,[&](unsigned reg,unsigned count,unsigned source){
+                    used.push_back({op.kind,op.stage,reg,count,source});
+                }))return D3DERR_INVALIDCALL;
+        }
+        if(used.empty())return D3DERR_INVALIDCALL;
+        return ExecuteBoundPass(dev,vs.get(),ps.get(),used,inputs,std::forward<Draw>(draw),attempted,restored);
     }
     // The verified render context supplies original typed material blocks,
     // texture/boolean state and any additional logical register witnesses.
