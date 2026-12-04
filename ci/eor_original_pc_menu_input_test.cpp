@@ -65,7 +65,24 @@ static void CheckNativeTextUpdate(){
   put(buf,0x00410000u);
   Check(PaintOriginalPcTextIfChanged(object,{66},read,paint)&&writes==2);
 }
+static void CheckWidgetCallbackOwnership(){
+  bool live=true;
+  unsigned calls=0;
+  auto owned=[&]{return live;};
+  auto write=[&]{++calls;return true;};
+  Check(WriteStillOwnedPcWidget(owned,write) && calls==1u);
+  live=false;
+  Check(!WriteStillOwnedPcWidget(owned,write) && calls==1u);
+  live=true;
+  auto replaces_owner=[&]{++calls;live=false;return true;};
+  Check(!WriteStillOwnedPcWidget(owned,replaces_owner) && calls==2u);
+  Check(!WriteStillOwnedPcWidget(owned,write) && calls==2u);
+  live=true;
+  Check(!WriteStillOwnedPcWidget(owned,[]{return false;}));
+  Check(WriteStillOwnedPcWidget(owned,write) && calls==3u);
+}
 int main(){
+  CheckWidgetCallbackOwnership();
   CheckNativeOwnerWitness();
   CheckNativeTextUpdate();
   Check(ClassifyPcSettingsFocus(false,false)==PcSettingsFocus::Owned);

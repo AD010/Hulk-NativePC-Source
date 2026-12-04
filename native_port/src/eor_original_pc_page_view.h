@@ -148,6 +148,15 @@ bool OriginalPcOwnerStillOwned(const OriginalPcOwnerWitness& witness,Read& read)
   const auto live=CaptureOriginalPcOwner(witness.id,read);
   return live && live->resource==witness.resource && live->vtable==witness.vtable;
 }
+// Original text setter 8271D340 invokes vslots +452/+448/+440.
+// Hidden setter 8271AA60 invokes virtual methods, then notifies the
+// engine at 825B9E38. Revalidate the owner across EACH such call.
+// The owning game thread prevents concurrent mutation, not synchronous
+// engine callbacks replacing the tree during a setter.
+template<class Owned,class Write>
+bool WriteStillOwnedPcWidget(Owned&& owned,Write&& write) {
+  return owned() && write() && owned();
+}
 class OriginalPcNativePageView {
  public:
   bool Active() const noexcept {return owner_!=0;}
@@ -180,19 +189,20 @@ class OriginalPcNativePageView {
     // authorize writes to the new objects.
     for(size_t i=0;i<kNativePcPageRows;++i) {
       const auto& l=labels_[i];const auto& v=values_[i];
-      const bool group_owned=OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read);
-      const bool label_owned=group_owned && OriginalPcOwnerStillOwned(rows_[i],read) &&
-          OriginalPcTextSlotStillOwned(l,read);
-      bool label_restored=false;
-      if(label_owned) {
-        const bool painted=PaintOriginalPcTextIfChanged(l.id.object,l.text,read,paint);
-        const bool visibility=hide(l.id.object,l.hidden);
-        label_restored=painted && visibility;
+      const auto label_owned=[&]{return SlotStillOwned(i,true,read);};
+      const auto value_owned=[&]{return SlotStillOwned(i,false,read);};
+      if(label_owned()) {
+        const bool painted=WriteStillOwnedPcWidget(label_owned,[&]{
+          return PaintOriginalPcTextIfChanged(l.id.object,l.text,read,paint);});
+        const bool visibility=WriteStillOwnedPcWidget(label_owned,[&]{
+          return hide(l.id.object,l.hidden);});
+        if(!RestoreSlotComplete(label_owned(),painted && visibility))ok=false;
       }
-      if(!RestoreSlotComplete(label_owned,label_restored))ok=false;
-      const bool value_owned=group_owned && OriginalPcTextSlotStillOwned(v,read);
-      const bool value_restored=value_owned && hide(v.id.object,v.hidden);
-      if(!RestoreSlotComplete(value_owned,value_restored))ok=false;
+      if(value_owned()) {
+        const bool restored=WriteStillOwnedPcWidget(value_owned,[&]{
+          return hide(v.id.object,v.hidden);});
+        if(!RestoreSlotComplete(value_owned(),restored))ok=false;
+      }
     }
     if(ok)Discard();
     return ok;
@@ -205,10 +215,7 @@ class OriginalPcNativePageView {
     const auto slots_owned=[&](){
       if(owner_!=owner || !OwnerStillLive(read))return false;
       for(size_t i=0;i<kNativePcPageRows;++i)
-        if(!OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read) ||
-           !OriginalPcOwnerStillOwned(rows_[i],read) ||
-           !OriginalPcTextSlotStillOwned(labels_[i],read) ||
-           !OriginalPcTextSlotStillOwned(values_[i],read))return false;
+        if(!SlotStillOwned(i,true,read) || !SlotStillOwned(i,false,read))return false;
       return true;
     };
     if(Active() && !slots_owned()) {
@@ -228,16 +235,28 @@ class OriginalPcNativePageView {
     }
     try {
       for(size_t i=0;i<kNativePcPageRows;++i) {
-        if(!hide(values_[i].id.object,true) ||
-           (i<frame.count && !PaintOriginalPcTextIfChanged(labels_[i].id.object,text[i],read,paint)) ||
-           !hide(labels_[i].id.object,i>=frame.count)) {
+        const auto label_owned=[&]{return SlotStillOwned(i,true,read);};
+        const auto value_owned=[&]{return SlotStillOwned(i,false,read);};
+        if(!WriteStillOwnedPcWidget(value_owned,[&]{return hide(values_[i].id.object,true);}) ||
+           (i<frame.count && !WriteStillOwnedPcWidget(label_owned,[&]{
+               return PaintOriginalPcTextIfChanged(labels_[i].id.object,text[i],read,paint);})) ||
+           !WriteStillOwnedPcWidget(label_owned,[&]{return hide(labels_[i].id.object,i>=frame.count);})) {
           (void)Restore(owner,read,paint,hide);return false;
         }
       }
     } catch(...) {(void)Restore(owner,read,paint,hide);return false;}
+    if(!slots_owned()) {(void)Restore(owner,read,paint,hide);return false;}
     return true;
   }
  private:
+  template<class Read>
+  bool SlotStillOwned(size_t i,bool label,Read& read) const {
+    if(i>=kNativePcPageRows || !OwnerStillLive(read) ||
+       !OriginalPcOwnerStillOwned(groups_[i<3u?0u:1u],read))return false;
+    return label ? OriginalPcOwnerStillOwned(rows_[i],read) &&
+                       OriginalPcTextSlotStillOwned(labels_[i],read) :
+                   OriginalPcTextSlotStillOwned(values_[i],read);
+  }
   template<class Read,class Find>
   bool Capture(uint32_t owner,Read& read,Find& find) {
     const auto root=ReadOriginalWidget(owner,read);
