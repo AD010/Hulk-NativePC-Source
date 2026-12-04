@@ -1,6 +1,7 @@
 #include "../native_port/src/native_pc_save_format.h"
 #include "native_pc_original_save_header_test.h"
 #include "eor_crc32_test.h"
+#include "eor_normalized_name_crc_test.h"
 #include "../native_port/src/native_pc_save_known_tables.h"
 #include "../native_port/src/native_pc_save_recovery.h"
 #include <cstdlib>
@@ -26,6 +27,7 @@ uint32_t Crc(const std::vector<std::byte>& b) {
 int main(int argc,char** argv) {
   TestOriginalSaveHeader();
   TestOriginalBufferCrc32();
+  TestOriginalNormalizedNameCrc();
   // Test rejection even when CI has no private saves.
   for(size_t n:{0u,8u,24u,4096u}) {
     std::vector<std::byte> invalid(n);
