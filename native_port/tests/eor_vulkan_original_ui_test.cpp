@@ -1,6 +1,7 @@
 // Offscreen Vulkan integration. Supply the original USA INDEX.IND and TEXTURES.ARC.
 #include "eor_vulkan_color_transfer.h"
 #include "eor_native_sample_relayout_spirv.h"
+#include "eor_physical_depth_attachment.h"
 #include "eor_diligent_texture_residency.h"
 #include "eor_diligent_original_pipeline.h"
 #include "eor_original_model_upload.h"
@@ -1176,6 +1177,25 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
 // averaging, quadrant copying or a constant fill.
 static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context) {
   namespace gpu=eor::gpu;
+  // A device can support D24S8 at 1x but require D32S8 at 4x. The
+  // shader transfer must use the actual SOURCE aspect and independently
+  // selected destination PSO, not require identical VkFormats.
+  static_assert(gpu::SupportsPhysicalDepthStencilRelayout(
+      TEX_FORMAT_D24_UNORM_S8_UINT,TEX_FORMAT_D32_FLOAT_S8X24_UINT));
+  static_assert(gpu::SupportsPhysicalDepthStencilRelayout(
+      TEX_FORMAT_D32_FLOAT_S8X24_UINT,TEX_FORMAT_D24_UNORM_S8_UINT));
+  static_assert(!gpu::SupportsPhysicalDepthStencilRelayout(
+      TEX_FORMAT_D24_UNORM_S8_UINT,TEX_FORMAT_D32_FLOAT));
+  static_assert(!gpu::SupportsPhysicalDepthStencilRelayout(
+      TEX_FORMAT_RGBA8_UNORM,TEX_FORMAT_D24_UNORM_S8_UINT));
+  static_assert(gpu::GetPhysicalDepthStencilAspectViews(TEX_FORMAT_D24_UNORM_S8_UINT).depth==
+      TEX_FORMAT_R24_UNORM_X8_TYPELESS);
+  static_assert(gpu::GetPhysicalDepthStencilAspectViews(TEX_FORMAT_D24_UNORM_S8_UINT).stencil==
+      TEX_FORMAT_X24_TYPELESS_G8_UINT);
+  static_assert(gpu::GetPhysicalDepthStencilAspectViews(TEX_FORMAT_D32_FLOAT_S8X24_UINT).depth==
+      TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+  static_assert(gpu::GetPhysicalDepthStencilAspectViews(TEX_FORMAT_D32_FLOAT_S8X24_UINT).stencil==
+      TEX_FORMAT_X32_TYPELESS_G8X24_UINT);
   constexpr uint32_t w=16,h=16;
   const eor::native::Size size{w,h};
   const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};

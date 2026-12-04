@@ -198,20 +198,22 @@ bool DiligentSceneTargets::State::Relayout(Diligent::ITexture* source,
       uint64_t(b.Width)*2u==a.Width && uint64_t(b.Height)*2u==a.Height;
   const bool to_single=a.SampleCount==4u && b.SampleCount==1u &&
       uint64_t(a.Width)*2u==b.Width && uint64_t(a.Height)*2u==b.Height;
-  if((!to_four && !to_single) || a.Format!=b.Format ||
-     a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u)return false;
+  if((!to_four && !to_single) ||
+     a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u ||
+     !(a.BindFlags&BIND_SHADER_RESOURCE))return false;
   RefCntAutoPtr<ITextureView> depth_srv;
   ITextureView* srv=nullptr;
   if(depth_transfer) {
     TextureViewDesc view{};
     view.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
-    if(a.Format==TEX_FORMAT_D24_UNORM_S8_UINT)view.Format=TEX_FORMAT_R24_UNORM_X8_TYPELESS;
-    else if(a.Format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)view.Format=TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS;
-    else return false;
+    if(!SupportsPhysicalDepthStencilRelayout(a.Format,b.Format) ||
+       !(b.BindFlags&BIND_DEPTH_STENCIL))return false;
+    view.Format=GetPhysicalDepthStencilAspectViews(a.Format).depth;
     source->CreateView(view,&depth_srv);
     srv=depth_srv.RawPtr();
   } else {
-    if(a.Format!=TEX_FORMAT_RGBA8_UNORM)return false;
+    if(a.Format!=TEX_FORMAT_RGBA8_UNORM || b.Format!=TEX_FORMAT_RGBA8_UNORM ||
+       !(b.BindFlags&BIND_RENDER_TARGET))return false;
     srv=source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
   }
   auto* target=destination->GetDefaultView(depth_transfer?TEXTURE_VIEW_DEPTH_STENCIL:TEXTURE_VIEW_RENDER_TARGET);
@@ -308,13 +310,13 @@ bool DiligentSceneTargets::State::RelayoutStencil(Diligent::ITexture* source,
       uint64_t(b.Width)*2u==a.Width && uint64_t(b.Height)*2u==a.Height;
   const bool to_single=a.SampleCount==4u && b.SampleCount==1u &&
       uint64_t(a.Width)*2u==b.Width && uint64_t(a.Height)*2u==b.Height;
-  if((!to_four && !to_single) || a.Format!=b.Format ||
-     a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u)return false;
+  if((!to_four && !to_single) ||
+     a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u ||
+     !(a.BindFlags&BIND_SHADER_RESOURCE) || !(b.BindFlags&BIND_DEPTH_STENCIL) ||
+     !SupportsPhysicalDepthStencilRelayout(a.Format,b.Format))return false;
   TextureViewDesc view{};
   view.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
-  if(a.Format==TEX_FORMAT_D24_UNORM_S8_UINT)view.Format=TEX_FORMAT_X24_TYPELESS_G8_UINT;
-  else if(a.Format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)view.Format=TEX_FORMAT_X32_TYPELESS_G8X24_UINT;
-  else return false;
+  view.Format=GetPhysicalDepthStencilAspectViews(a.Format).stencil;
   RefCntAutoPtr<ITextureView> srv;
   source->CreateView(view,&srv);
   auto* target=destination->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);

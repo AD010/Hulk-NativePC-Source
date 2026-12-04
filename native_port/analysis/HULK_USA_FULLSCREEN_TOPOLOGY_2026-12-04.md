@@ -55,3 +55,40 @@ for each actually consumed stream, and for the indexed draw's IB.
 Do not allow a stale secondary stream to pass merely because slot zero
 is valid. This is a source consistency defect; no claim that #320
 contained a stale secondary stream.
+
+## Follow-up: physical target and source ABI audit
+
+The same pinned mapped USA image (SHA-256 aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29)
+was inspected again. A third table-based wrapper, 0x82676288..0x826762b8,
+computes the same count from r4/r6 and tail-calls indexed Draw 0x8288e318.
+Its observed direct branches are 0x826676a4 and 0x8266fa5c (primitive 4).
+The nonindexed tail wrapper has three direct branches at 0x82667714
+(primitive 1), 0x8267071c (primitive 6), and 0x8268bfe0 (primitive 6).
+The latter two use the original strip topology, consistent with the
+previous fix. The immediate wrapper 0x826762e8 stores the actual r4, r5,
+r6 at +28,+32,+36; 0x82676328 resets primitive to 9 and count to zero after
+EndVertices. Fourteen direct branches to the immediate wrapper were
+located; indirect/vtable dispatch is not exhausted. No new evidence
+supports treating RECTLIST (8) as ordinary triangle-list geometry.
+
+Resolve 0x828897f8 at 0x82889818 masks the low three flag bits. At
+0x82889844..0x82889860 it reads device+12456 for selector 4, otherwise
+(device + 4*(3110+selector)). This corroborates the existing color/depth
+owner capture. The surface sample field is the low two bits of BE16
+at object+24. The source auto-selects flags 0x10,0x50,0x70 for encodings
+0,1,2 at 0x82889864..0x82889888 when no sample-selection flags are supplied.
+This is evidence about the original ABI, not a new implementation of
+unsupported explicit Resolve variants.
+
+The host offscreen size check formerly rejected an authenticated half-screen
+4x sample relayout at native resolutions even though image allocation
+already used half the physical output. The allocation, Draw preflight and
+partial Clear proofs now share the same physical sample lattice. Independent
+postprocess/shadow surfaces remain original-sized. The shader-based depth
+and stencil relayout also no longer mistakes the source/destination native
+packed depth formats for a required bitwise-copy match. D24S8 and D32S8
+expose the same float/uint aspect ABI; each view uses its source format,
+each PSO its destination format. This keeps the preexisting D32 precision
+fallback, not exact D24 bit equivalence. Ordinary image-copy/Resolve rules
+are unchanged. CPU grid regressions passed; mixed-format GPU execution and
+Windows gameplay still require the sole Release workflow.

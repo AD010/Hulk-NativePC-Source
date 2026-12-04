@@ -7,6 +7,29 @@
 #include "PipelineState.h"
 #include <cstdint>
 namespace hulk::eor::gpu {
+// The two physical packed formats both expose a float depth aspect and
+// an unsigned 8-bit stencil aspect. Relayout is a shader read/write,
+// not a bitwise image copy: source view format and destination DSV
+// format are independently selected. Logical D24 precision is retained
+// where supported; the existing D32S8 fallback has different precision.
+struct PhysicalDepthStencilAspectViews {
+  Diligent::TEXTURE_FORMAT depth=Diligent::TEX_FORMAT_UNKNOWN;
+  Diligent::TEXTURE_FORMAT stencil=Diligent::TEX_FORMAT_UNKNOWN;
+};
+inline constexpr PhysicalDepthStencilAspectViews GetPhysicalDepthStencilAspectViews(
+    Diligent::TEXTURE_FORMAT format) noexcept {
+  using namespace Diligent;
+  if(format==TEX_FORMAT_D24_UNORM_S8_UINT)
+    return {TEX_FORMAT_R24_UNORM_X8_TYPELESS,TEX_FORMAT_X24_TYPELESS_G8_UINT};
+  if(format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)
+    return {TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS,TEX_FORMAT_X32_TYPELESS_G8X24_UINT};
+  return {};
+}
+inline constexpr bool SupportsPhysicalDepthStencilRelayout(
+    Diligent::TEXTURE_FORMAT source,Diligent::TEXTURE_FORMAT destination) noexcept {
+  return GetPhysicalDepthStencilAspectViews(source).depth!=Diligent::TEX_FORMAT_UNKNOWN &&
+      GetPhysicalDepthStencilAspectViews(destination).depth!=Diligent::TEX_FORMAT_UNKNOWN;
+}
 inline Diligent::TEXTURE_FORMAT SelectPhysicalDepthAttachment(
     Diligent::IRenderDevice* device,Diligent::TEXTURE_FORMAT logical,
     uint32_t samples) {
