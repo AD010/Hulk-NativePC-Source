@@ -4,6 +4,8 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
+#include <tuple>
 #include <vector>
 
 using namespace hulkpc::sm3;
@@ -92,7 +94,9 @@ int main(int argc,char** argv) {
     runs.push_back({1,3,0,0,4,1,1});assert(!GetWorldPassNeeds(table,metal,3,n));runs.pop_back();
     runs.push_back({2,3,2,34,3,1,1});assert(!GetWorldPassNeeds(table,metal,3,n));runs.pop_back();
     if(argc==1)return 0;
-    assert(argc==3);
+    assert(argc==3||argc==5);
+    WorldGammaPlan plan;
+    if(argc==5)assert(plan.Parse(read(argv[3]),read(argv[4])));
     auto a=read(argv[1]),b=read(argv[2]);assert(a.size()==832432&&u(a,12)==2597&&u(a,16)==27132);
     table.p.clear();unsigned passes=0,materialFree=0,noTexture=0,texCount=0;
     for(unsigned i=0;i<2597;++i){
@@ -113,15 +117,26 @@ int main(int argc,char** argv) {
     }
     assert(passes==41&&texCount==48);
     unsigned rows=0,checks=0;
+    std::set<std::tuple<uint32_t,uint32_t,uint32_t>> gammaRows;
     for(size_t at=16;at<b.size();){
         auto key=u(b,at+8),size=u(b,at+12);at+=16;
         WorldMaterialWire x;assert(at+size<=b.size()&&DecodeWorldMaterial(std::span<const uint8_t>(b).subspan(at,size),key,x));at+=size;
         for(const auto& [k,v]:table.p)if(k.first==x.effect){
             assert(GetWorldPassNeeds(table,x,k.second,n));verify(x,n);++checks;
+            if(argc==5){
+                const auto* r=plan.Find(x.effect,k.second,key);assert(r);
+                assert(MatchesWorldGammaRoute(x,n,k.second,*r,
+                    [&](uint32_t id,WorldSourceSign& mode){return plan.Sign(id,mode);}));
+                gammaRows.emplace(x.effect,k.second,key);
+            }
         }
         ++rows;
     }
     assert(rows==3662&&checks==2817*21+845*20);
+    if(argc==5){
+        assert(gammaRows.size()==20312&&gammaRows.size()==plan.Rows().size());
+        std::cout<<gammaRows.size()<<" distinct source gamma routes matched across "<<checks<<" surface/pass combinations\n";
+    }
     std::cout<<passes<<" passes; "<<materialFree<<" without material input; "<<noTexture
              <<" without any texture; "<<checks<<" authentic material/pass combinations verified\n";
 }
