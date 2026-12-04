@@ -30,6 +30,14 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertFalse(gate.successful_readback(0, output.replace(marker, '')))
 
+    def test_diligent_color_codes_do_not_hide_exact_markers(self):
+        output = '\n'.join(('llvmpipe (LLVM)', *('\x1b[39m' + m + '\x1b[0m' for m in MARKERS)))
+        self.assertTrue(gate.successful_readback(0, output))
+        self.assertFalse(gate.successful_readback(1, output))
+        self.assertFalse(gate.successful_readback(0, output + '\n\x1b[91mValidation Error\x1b[0m'))
+        self.assertFalse(gate.successful_readback(0, output.replace(MARKERS[0], MARKERS[0] + ' NOT')))
+        self.assertFalse(gate.successful_readback(0, output.replace(MARKERS[0], 'not ' + MARKERS[0])))
+
     def test_gpu_failure_does_not_hide_later_phases(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -40,7 +48,7 @@ class PreflightTests(unittest.TestCase):
                 phase = command[-1]
                 observed.append(phase)
                 markers = dict(gate.PHASES)[phase]
-                kwargs['stdout'].write(('llvmpipe\n' + '\n'.join(markers) + '\n').encode())
+                kwargs['stdout'].write(('llvmpipe\n' + '\n'.join('\x1b[39m' + m for m in markers) + '\n').encode())
                 if phase == 'scene':
                     raise subprocess.TimeoutExpired(command, 120)
                 if phase == 'relayout':

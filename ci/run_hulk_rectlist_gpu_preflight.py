@@ -66,7 +66,14 @@ def authenticated_download(url, path, sha):
         partial.unlink(missing_ok=True)
 
 
+def normalized_gpu_output(output):
+    # Diligent writes ANSI SGR color/reset codes even to redirected stdout.
+    # Strip only SGR sequences; never suppress error text or accept substrings.
+    return re.sub(r'\x1b\[[0-9;]*m', '', output)
+
+
 def successful_readback(returncode, output):
+    output = normalized_gpu_output(output)
     return (returncode == 0 and MARKER in output.splitlines()
             and D32_MARKER in output.splitlines()
             and FLOAT24_MARKER in output.splitlines()
@@ -103,6 +110,7 @@ def run_readback_phases(test, paths, root, env, log):
                 with log.open('ab') as out, gpu_output.open('rb') as raw:
                     shutil.copyfileobj(raw, out)
         output = gpu_output.read_text(encoding='utf-8', errors='replace') if gpu_output.is_file() else ''
+        output = normalized_gpu_output(output)
         combined.append(output)
         missing = [marker for marker in markers if marker not in output.splitlines()]
         passed = (returncode == 0 and not missing

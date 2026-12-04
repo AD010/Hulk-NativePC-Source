@@ -343,6 +343,15 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
   }
   auto paint=[&](const eor::gpu::OriginalVulkanPipeline& active,int half) {
     context->SetPipelineState(active.pipeline);
+    // RECTLIST and depth-bias fixtures overwrite the bound vertex stream.
+    // Every ordinary FillRect draw must rebind its OWN full-screen triangle
+    // and raster state, including when called after DSV detach/reattach.
+    IBuffer* draw_stream=vertex.RawPtr();
+    const Uint64 draw_offset=0;
+    context->SetVertexBuffers(0,1,&draw_stream,&draw_offset,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->SetIndexBuffer(index,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    const Viewport viewport{0,0,64,32,0,1};
+    context->SetViewports(1,&viewport,64,32);
     Rect scissor{half*32,0,(half+1)*32,32};
     context->SetScissorRects(1,&scissor,64,32);
     std::array<float,1024> registers{};
