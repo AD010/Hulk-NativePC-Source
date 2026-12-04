@@ -44,24 +44,36 @@ public:
         if(file_!=INVALID_HANDLE_VALUE)return false;
         std::vector<uint8_t> b,w;std::array<uint8_t,32> digest{};
         WorldTextureCatalog catalog;WorldMaterialCatalog materials;
+        // The index identity selects a complete generation. Never use a
+        // Category 8 DDS offset in the compacted Category 9 archive.
+        if(!ReadPrivate(bridge/L"Data"/L"index.ind",379552,b)||b.size()!=379552||!Digest(b,digest))return false;
+        const auto indexHash=Hex(digest);
+        const bool category9=indexHash==L"3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce";
+        if(!category9&&indexHash!=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2")return false;
+        const uint64_t archiveBytes=category9?WorldTextureArchiveBytes9:WorldTextureArchiveBytes;
+        const DWORD archiveFooter=category9?0x57124812u:0x568a78aeu;
+        const wchar_t* catalogHash=category9?
+            L"fd058d5e16f133b995bac366828e35c5d94681ff8db090f9fa9e39ca90115b3c":
+            L"dbea2c07e56e02dccc8263d2ee38bdf1f8a3ea96d8b712515a300a0c1325daa5";
+        const wchar_t* archiveHash=category9?
+            L"0527b730296e742f8a0a3fc80d9acf3238ec61c39cf3047495c50ec466c5838c":
+            L"74f457f1f6c4aed21ebd6b376ee503e841229d97dc5c127936dae75dc3fddb5c";
         if(!ReadPrivate(bridge/L"SM3"/L"HSM3TEX1.bin",WorldTextureCatalogBytes,b)||
-           !Digest(b,digest)||Hex(digest)!=L"dbea2c07e56e02dccc8263d2ee38bdf1f8a3ea96d8b712515a300a0c1325daa5"||
-           !catalog.Parse(b)||Hex(catalog.ArchiveDigest())!=L"74f457f1f6c4aed21ebd6b376ee503e841229d97dc5c127936dae75dc3fddb5c"||
+           !Digest(b,digest)||Hex(digest)!=catalogHash||
+           !catalog.Parse(b,archiveBytes)||Hex(catalog.ArchiveDigest())!=archiveHash||
            !ReadPrivate(bridge/L"SM3"/L"HSM3WIR1.bin",238892,w)||!Digest(w,digest)||
            Hex(digest)!=L"0a6e9d2c4f125402abd47450a83ae843c5d0735554e7d4dc6cdc76c93454ea56"||!materials.Parse(w))return false;
         for(const auto& r:materials.Rows())for(auto id:r.material.textures)if(!catalog.Find(id))return false;
-        // Pin the exact category-8 index, and validate individual DDS hashes
-        // before upload. Do not perform a 1.45GB full hash on the render thread.
-        if(!ReadPrivate(bridge/L"Data"/L"index.ind",379552,b)||!Digest(b,digest)||
-           Hex(digest)!=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2")return false;
+        // Each DDS is authenticated before upload; no whole-ARC hash on
+        // the render thread. The pinned bridge verifies the complete ARC.
         HANDLE f=CreateFileW((bridge/L"Data"/L"TEXTURES.ARC").c_str(),GENERIC_READ,FILE_SHARE_READ,
                              nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(f==INVALID_HANDLE_VALUE)return false;
         BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
         DWORD footer=0,got=0;
         if(!GetFileInformationByHandle(f,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
-           !GetFileSizeEx(f,&size)||size.QuadPart!=WorldTextureArchiveBytes||
-           !ReadFile(f,&footer,4,&got,nullptr)||got!=4||footer!=0x568a78aeu){
+           !GetFileSizeEx(f,&size)||size.QuadPart!=static_cast<LONGLONG>(archiveBytes)||
+           !ReadFile(f,&footer,4,&got,nullptr)||got!=4||footer!=archiveFooter){
             CloseHandle(f);return false;
         }
         // World passes always use the source Xbox DDS, even when the
