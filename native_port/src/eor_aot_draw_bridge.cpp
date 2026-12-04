@@ -66,7 +66,6 @@ bool MatchesOriginalXdkDraw(
        method->original_pass_material_context_guest!=host.original_model_hash)return false;
   }
   if((host.original_point_list || host.original_line_list || host.original_rect_list) && !host.original_runtime_draw)return false;
-  if(host.original_rect_list && draw.original_vertex_only)return false;
   if(const auto indexed=xdk::DecodeOriginalIndexedXdkCall(source)) {
     const auto expected=host.original_runtime_draw ?
         xdk::VerifiedRuntimeIndexCount(source,indexed->primitive,indexed->index_count) :

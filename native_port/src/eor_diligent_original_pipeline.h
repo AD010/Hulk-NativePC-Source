@@ -143,5 +143,6 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     const aot::ShaderBank& bank,const aot::OriginalVirtualShaderIdentity& identities,
     const aot::OriginalLiveXdkShaderHeaderWitness& witness,
     const xdk::OriginalVsMatrices& live,const xdk::OriginalXdkFixedGraphicsState& fixed,
-    uint64_t frame,uint32_t ordinal,const Diligent::GraphicsPipelineDesc& attachments);
+    uint64_t frame,uint32_t ordinal,const Diligent::GraphicsPipelineDesc& attachments,
+    bool original_rect_list=false);
 } // namespace hulk::eor::gpu

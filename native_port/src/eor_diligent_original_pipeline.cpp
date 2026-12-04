@@ -254,7 +254,6 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     const aot::EffectCatalog& original_effects,
     const VerifiedOriginalGraphicsPass& pass) {
   if(pass.original_vertex_only) {
-    if(pass.original_rect_list)throw std::invalid_argument("Original vertex-only RECTLIST unsupported");
     const auto& source=*pass.original_vertex_only;
     if(!source.identities || !pass.material_pass_verified ||
        !pass.original_render_state_verified || !pass.original_host_vertex_layout_verified ||
@@ -270,7 +269,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     graphics.InputLayout.NumElements=static_cast<Diligent::Uint32>(pass.exact_host_input_layout.size());
     graphics.InputLayout.LayoutElements=pass.exact_host_input_layout.data();
     return CreateOriginalVertexOnlyVulkanPipeline(device,shaders,bank,*source.identities,
-        source.witness,source.live,source.fixed,source.frame,source.ordinal,graphics);
+        source.witness,source.live,source.fixed,source.frame,source.ordinal,graphics,pass.original_rect_list);
   }
   if(!device || device->GetDeviceInfo().Type != Diligent::RENDER_DEVICE_TYPE_VULKAN ||
      !pass.original_effect_hash || pass.original_pass_index==UINT32_MAX ||
@@ -376,7 +375,8 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     const aot::ShaderBank& bank,const aot::OriginalVirtualShaderIdentity& identities,
     const aot::OriginalLiveXdkShaderHeaderWitness& witness,
     const xdk::OriginalVsMatrices& live,const xdk::OriginalXdkFixedGraphicsState& fixed,
-    uint64_t frame,uint32_t ordinal,const Diligent::GraphicsPipelineDesc& attachments) {
+    uint64_t frame,uint32_t ordinal,const Diligent::GraphicsPipelineDesc& attachments,
+    bool original_rect_list) {
   using namespace Diligent;
   if(!device || device->GetDeviceInfo().Type!=RENDER_DEVICE_TYPE_VULKAN ||
      !live.original_guest_device || fixed.original_guest_device!=live.original_guest_device)
@@ -406,7 +406,17 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     throw std::runtime_error("Vulkan vertex-only depth/stencil attachment format unsupported");
   graphics->RasterizerDesc.ScissorEnable=true;
   OriginalVulkanPipeline out{};
-  shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,nullptr,*graphics,&out.pipeline);
+  Diligent::IShader* geometry=nullptr;
+  if(original_rect_list) {
+    if(graphics->PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
+       graphics->RasterizerDesc.CullMode!=CULL_MODE_NONE ||
+       graphics->RasterizerDesc.FillMode!=FILL_MODE_SOLID)
+      throw std::invalid_argument("Original vertex-only RECTLIST raster proof unsupported");
+    const auto signature=aot::ResolveRectVertexOnlyInterface(program->spirv);
+    if(!signature)throw std::invalid_argument("Original vertex-only RECTLIST interface unsupported");
+    geometry=shaders.GetRectGeometry(*signature);
+  }
+  shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,nullptr,*graphics,&out.pipeline,geometry);
   if(!out.pipeline)throw std::runtime_error("Vulkan rejected original vertex-only PSO");
   out.pipeline->CreateShaderResourceBinding(&out.bindings,true);
   if(!out.bindings)throw std::runtime_error("Vulkan rejected vertex-only resource binding");

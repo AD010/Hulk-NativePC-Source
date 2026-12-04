@@ -1521,7 +1521,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
      cpu.line_list!=xdk::IsOriginalRuntimeLineDraw(call) ||
      cpu.rect_list!=xdk::IsOriginalRuntimeRectDraw(call) ||
      cpu.rect_list!=material.original_pipeline.original_rect_list ||
-     (cpu.rect_list && (cpu.point_list || cpu.line_list || material.original_pipeline.original_vertex_only)) ||
+     (cpu.rect_list && (cpu.point_list || cpu.line_list)) ||
      material.original_pipeline.exact_render_state.PrimitiveTopology!=
          (cpu.point_list?Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST:
           cpu.line_list?Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST:

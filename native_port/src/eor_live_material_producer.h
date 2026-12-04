@@ -846,11 +846,19 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
     throw std::invalid_argument("Original depth VS ABI unsupported");
   ProducedRuntimeMaterial out;
   out.geometry=DecodeOriginalRuntimeGeometry(call,analysis.interface);
-  if(out.geometry.rect_list)throw std::invalid_argument("Original vertex-only RECTLIST interface unsupported");
   auto& material=out.material;
   material.original_model_hash=live.original_guest_device;material.original_surface_ordinal=ordinal;
   auto& pass=material.original_pipeline;
   pass=OriginalScalarPass(call,*vs,aot::Digest{},format,out.geometry.point_list,out.geometry.line_list);
+  if(out.geometry.rect_list) {
+    const auto* program=bank.Find(*vs,aot::Stage::Vertex);
+    if(!program || !aot::ResolveRectVertexOnlyInterface(program->spirv) ||
+       !native::ValidOriginalRectListIndices(out.geometry.vertex_count,out.geometry.indices) ||
+       pass.exact_render_state.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
+       pass.exact_render_state.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID)
+      throw std::invalid_argument("Original vertex-only RECTLIST shader or raster proof unsupported");
+    pass.original_rect_list=true;
+  }
   pass.exact_host_input_layout=out.geometry.layout;
   pass.original_host_vertex_layout_verified=true;
   pass.original_runtime_draw_verified=true;pass.original_runtime_frame=frame;

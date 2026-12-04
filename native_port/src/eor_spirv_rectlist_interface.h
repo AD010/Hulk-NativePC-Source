@@ -9,9 +9,10 @@ struct RectStageInterface {
   std::map<uint32_t,uint32_t> smooth;
 };
 // Reflect the actual standalone stage variables. A fragment FragCoord is
-// raster-generated, not a varying. Other builtins, interpolation qualifiers,
-// component packing, arrays, structs and non-float varyings are rejected.
-// This is a negative interface gate, not proof of the original Draw.
+// raster-generated, not a varying. PointSize is irrelevant for triangles.
+// Float NoPerspective/Centroid are consumed by the original fragment stage;
+// they do not alter the values emitted by a pre-rasterization stage.
+// Flat, Sample, component packing, clip arrays and structs remain gated.
 inline std::optional<RectStageInterface> InspectRectStageInterface(
     std::span<const uint32_t> words,uint32_t model) {
   if((model!=0u && model!=4u) || words.size()<5u ||
@@ -20,7 +21,7 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
   std::map<uint32_t,Variable> variables,pointers;
   std::map<uint32_t,std::pair<uint32_t,uint32_t>> vectors;
   std::map<uint32_t,uint32_t> builtins,locations;
-  std::set<uint32_t> entry,float32,unsupported;
+  std::set<uint32_t> entry,float32,unsupported,interpolated;
   bool found=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -50,6 +51,9 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
         if(!map.emplace(w[1],w[3]).second)return {};
       } else if(w[2]==31u) {
         if(n!=4u || w[3]!=0u)unsupported.insert(w[1]);
+      } else if(w[2]==13u || w[2]==16u) {
+        if(n!=3u)return {};
+        interpolated.insert(w[1]);
       } else if(w[2]!=0u)unsupported.insert(w[1]); // RelaxedPrecision only
     } else if(op==72u) {
       if(n<4u || (w[3]>=11u && w[3]<=18u) || w[3]==29u || w[3]==30u || w[3]==31u)return {};
@@ -69,15 +73,19 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
         vec->second.second>=2u && vec->second.second<=4u ? vec->second.second:0u;
   };
   RectStageInterface result;
-  unsigned position=0;
+  unsigned position=0,point_size=0;
   for(const auto& [ident,var]:variables) {
     if(var.storage!=(model==0u?3u:1u))continue;
     if(!entry.contains(ident) || unsupported.contains(ident))return {};
     const auto components=width(var);
     if(!components)return {};
     if(const auto b=builtins.find(ident);b!=builtins.end()) {
-      if(locations.contains(ident) || components!=4u ||
-         b->second!=(model==0u?0u:15u) || ++position!=1u)return {};
+      if(locations.contains(ident) || interpolated.contains(ident))return {};
+      if(model==0u && b->second==1u) {
+        if(components!=1u || ++point_size!=1u)return {};
+        continue;
+      }
+      if(components!=4u || b->second!=(model==0u?0u:15u) || ++position!=1u)return {};
     } else {
       const auto location=locations.find(ident);
       if(location==locations.end() || location->second>=32u ||
@@ -100,5 +108,13 @@ inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectSmoothInterface(
   }
   if(!gpu::rectlist::ValidSmoothInterface(out))return {};
   return out;
+}
+// With no fragment shader, only the position output reaches the triangle
+// rasterizer. User interpolators and point size have no consumers. Reject
+// every other built-in until the geometry stage preserves its semantics.
+inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectVertexOnlyInterface(
+    std::span<const uint32_t> vs) {
+  if(!InspectRectStageInterface(vs,0u))return {};
+  return gpu::rectlist::SmoothInterface{};
 }
 } // namespace hulk::eor::aot
