@@ -62,7 +62,7 @@ def texture_payload(raw,key,streams):
     return name,native,packed
 
 
-def prepare(paths,base,out):
+def prepare(paths,base,out,*,emitter_materials=False):
     paths={k:Path(paths[k]).resolve() for k in PINS};base,out=map(lambda p:Path(p).resolve(),(base,out));root=Path(__file__).resolve().parents[2]
     need(not out.exists() and all(out!=p and out not in p.parents and p not in out.parents for p in (root,base,*paths.values())),'private new output required')
     raw={k:p.read_bytes() for k,p in paths.items()};need(all(sha(raw[k])==v for k,v in PINS.items()),'original resource identity')
@@ -99,10 +99,32 @@ def prepare(paths,base,out):
         rows.append({'id':k,'name':name.decode('ascii'),'source_sha256':sha(xb[k]),'native_sha256':sha(payload),'material_projections':projections})
     need(set(additions)==EFFECTS and len(deferred)==20,'new particle dependency census: '+str(sorted(additions)))
     pa,pr=append(old['PCLEFFEC.ARC'],g['PclEffects'],additions)
+    emitter_proofs=[];emitter_counts={};extra_rows=[]
+    if emitter_materials:
+        from particle_emitter_witnesses import derive as derive_emitter
+        extra,emitter_proofs,emitter_counts=derive_emitter(pc,xb,mapping)
+        expanded={**mapping,**extra};new={};remaining=[]
+        for row in deferred:
+            k=row['id']
+            try:payload,projections=convert(xb[k],k,expanded,flags,tr,p['Sounds'])
+            except ValueError as exc:
+                remaining.append({'id':k,'reason':str(exc)});continue
+            used=[v for v in projections if v['source'] in extra]
+            need(used,'new particle has no additional emitter witness')
+            for v in used:v['policy']='repeated_authored_emitter_projection'
+            name=payload[6:payload.index(0,6)];new[k]=(name,payload)
+            extra_rows.append({'id':k,'name':name.decode('ascii'),'source_sha256':sha(xb[k]),
+                               'native_sha256':sha(payload),'material_projections':projections,
+                               'additional_policy':'repeated_authored_emitter_projection'})
+        need(len(new)==7 and len(remaining)==13,'additional emitter candidate census')
+        pa,pr=append(pa,pr,new);deferred=remaining
     index=world.pack_index([(n,tr if n=='Textures' else pr if n=='PclEffects' else r) for n,r in pg])
-    need(dict(world.parse_index(index))=={**p,'Textures':tr,'PclEffects':pr} and len(pr)==350 and len(tr)==1372,'combined native index')
+    need(dict(world.parse_index(index))=={**p,'Textures':tr,'PclEffects':pr} and len(pr)==(357 if emitter_materials else 350) and len(tr)==1372,'combined native index')
     files={'TEXTURES.ARC':ta,'PCLEFFEC.ARC':pa,'index.ind':index}
-    report={'format':'HulkPC-particle-texture-dependencies-v1','source_pins':PINS,'files':{n:sha(b) for n,b in files.items()},'textures':texture_rows,'added_effects':rows,'deferred_effects':deferred,'total_particles':350,'total_textures':1372,'original_offsets_preserved':True,'full_xbox_material_fidelity_verified':False,'runtime_verified':False,'installation_approved':False}
+    report={'format':'HulkPC-particle-texture-dependencies-v1','source_pins':PINS,'files':{n:sha(b) for n,b in files.items()},'textures':texture_rows,'added_effects':rows,'deferred_effects':deferred,'total_particles':len(pr),'total_textures':1372,'original_offsets_preserved':True,'full_xbox_material_fidelity_verified':False,'runtime_verified':False,'installation_approved':False}
+    if emitter_materials:
+        report.update(format='HulkPC-particle-emitter-projection-v1',emitter_witnesses=emitter_proofs,
+                      emitter_census=emitter_counts,additional_emitter_effects=extra_rows)
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';data=stage/'Data';data.mkdir(parents=True)
@@ -115,4 +137,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for k in PINS:p.add_argument('--'+k.replace('_','-'),type=Path,required=True)
     for k in ('base','out'):p.add_argument('--'+k,type=Path,required=True)
-    a=p.parse_args();print(json.dumps(prepare(vars(a),a.base,a.out),indent=2))
+    p.add_argument('--emitter-materials',action='store_true',help='opt in to repeated original emitter material projections')
+    a=p.parse_args();print(json.dumps(prepare(vars(a),a.base,a.out,emitter_materials=a.emitter_materials),indent=2))
