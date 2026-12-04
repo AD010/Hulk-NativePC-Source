@@ -4279,8 +4279,17 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       bool depth_requires_w_at_least_one=true;
       const bool strict_clip=aot::ScalarPreservesClipXYW(vertex->spirv,true,false,&depth_requires_w_at_least_one);
       if(!strict_clip && !aot::ScalarPreservesClipXYW(vertex->spirv,true,true,&depth_requires_w_at_least_one))continue;
-      const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,gpu::live::InspectScalarInterface(*vertex));
-      if(!gpu::live::CoversOriginalFullscreenGeometry(geometry))continue;
+      const auto interface=gpu::live::InspectScalarInterface(*vertex);
+      const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,interface);
+      // The existing depth proof's false flag means exact input Z, zero
+      // or W, not just a bounded but possibly different value at each
+      // corner. For RECTLIST require that stronger proof plus the real
+      // smooth VS/PS interface used by the native geometry stage.
+      if(geometry.rect_list &&
+         (depth_requires_w_at_least_one || interface.inputs.empty() ||
+          interface.inputs.front().components!=4u || interface.inputs.front().uint_bits ||
+          !aot::ResolveRectSmoothInterface(vertex->spirv,pixel->spirv)))continue;
+      if(!gpu::live::CoversOriginalFullscreenGeometry(geometry,geometry.rect_list))continue;
       bool inside=true;
       for(const auto index:geometry.indices) {
         const auto& v=geometry.attributes.front()[index];
@@ -5192,7 +5201,14 @@ struct AutomaticEorOwner {
               if(resolved && (call.captured_vertex_bindings || call.inline_vertices)) {
                 try {
                   const auto decoded=gpu::live::DecodeOriginalRuntimeGeometry(call,scalar_analysis.Get(*pack.shaders,digest,aot::Stage::Vertex).interface);
-                  if(gpu::live::CoversOriginalFullscreenGeometry(decoded))
+                  bool rect_depth_proven=false;
+                  if(decoded.rect_list && pipeline.original_rect_list && vertex) {
+                    bool requires_w_at_least_one=true;
+                    rect_depth_proven=aot::ScalarPreservesClipXYW(
+                        vertex->spirv,true,true,&requires_w_at_least_one) &&
+                        !requires_w_at_least_one;
+                  }
+                  if(gpu::live::CoversOriginalFullscreenGeometry(decoded,rect_depth_proven))
                     pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::FullOutputPost;
                 } catch(const std::exception&) {}
               }

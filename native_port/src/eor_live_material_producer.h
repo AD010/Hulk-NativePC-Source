@@ -800,7 +800,15 @@ inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
 }
 // Preserve the original two-triangle proof and recognize the canonical
 // single-triangle full-output pass only from decoded clip coordinates.
-inline bool CoversOriginalFullscreenGeometry(const DecodedRuntimeGeometry& g) noexcept {
+inline bool CoversOriginalFullscreenGeometry(const DecodedRuntimeGeometry& g,
+    bool rect_uniform_depth_proven=false) noexcept {
+  // A genuine admitted RECTLIST has three inputs, not a CPU-expanded
+  // six-index quad. Its geometry stage emits the fourth corner. Coverage
+  // also requires the separate static VS depth and smooth interface proof.
+  if(g.rect_list)return rect_uniform_depth_proven && !g.point_list && !g.line_list &&
+      !g.attributes.empty() && !g.layout.empty() && g.layout.front().InputIndex==0u &&
+      g.attributes.front().size()==g.vertex_count &&
+      native::CoversOriginalFullscreenRectList(g.attributes.front(),g.indices);
   if(CoversOriginalClipQuad(g))return true;
   return !g.point_list && !g.line_list && !g.rect_list && !g.attributes.empty() && !g.layout.empty() &&
       g.layout.front().InputIndex==0 && g.attributes.front().size()==g.vertex_count &&

@@ -103,4 +103,19 @@ inline bool IsUnitClipRectInput(std::span<const RectExport4> vertices,
   }
   return true;
 }
+// Full-target initialization is stronger than drawing a valid rectangle.
+// The caller must independently prove that the VS preserves XY with W=1
+// and emits Z, zero or W as its depth. Uniform input Z then also proves
+// the synthesized fourth depth is within the Vulkan clip interval.
+// No assumption about arbitrary per-vertex depth or interpolation is made.
+inline bool CoversOriginalFullscreenRectList(std::span<const RectExport4> vertices,
+    std::span<const uint32_t> indices) noexcept {
+  if(indices.size()!=3u || !IsUnitClipRectInput(vertices,indices))return false;
+  const float z=vertices[indices.front()][2];
+  for(const auto index:indices) {
+    const auto& p=vertices[index];
+    if(std::abs(p[0])!=1.f || std::abs(p[1])!=1.f || p[2]!=z)return false;
+  }
+  return true;
+}
 } // namespace hulk::eor::native
