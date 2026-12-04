@@ -6,8 +6,8 @@ import sys
 import tempfile
 import unittest
 from patch_sdk_upstream_v011_ppc import (
-    FLOAT, LOGICAL, VECTOR, SourceDrift, backport_fctid, backport_shifts,
-    backport_vcmpbfp, inspect_source, undo_complete, verify_sdk_head,
+    FLOAT, LOGICAL, VECTOR, CONTEXT, SourceDrift, backport_fctid, backport_shifts,
+    backport_vcmpbfp, backport_hook_fp_mode, inspect_source, undo_complete, verify_sdk_head,
 )
 
 FLOAT_FIXTURE = '''bool build_fctid(BuilderContext& ctx) {
@@ -40,6 +40,25 @@ VECTOR_FIXTURE = '''bool build_vcmpbfp(BuilderContext& ctx) {
 bool build_vcmpeqfp(BuilderContext& ctx) { return true; }
 '''
 
+CONTEXT_FIXTURE = '''void BuilderContext::emit_mid_asm_hook() {
+  auto midAsmHook = config().midAsmHooks.find(base);
+  if (midAsmHook == config().midAsmHooks.end()) {
+    return;
+  }
+  if (returnsBool) {
+    println(")) {{");
+    println("\\t}}");
+  } else {
+    println(");");
+    if (midAsmHook->second.ret)
+      println("\\treturn;");
+    else if (midAsmHook->second.jumpAddress != 0)
+      println("\\tgoto loc_{:X};", midAsmHook->second.jumpAddress);
+  }
+}
+// Vector (SIMD) Code Generation Helpers
+'''
+
 class UpstreamPpcTests(unittest.TestCase):
     def test_fctid_and_fctidz_saturate_2_pow_63(self):
         s = backport_fctid(FLOAT_FIXTURE)
@@ -66,10 +85,19 @@ class UpstreamPpcTests(unittest.TestCase):
         self.assertEqual((0x80000000 if not nan <= 1 else 0) |
                          (0x40000000 if not nan >= -1 else 0), 0xC0000000)
 
+    def test_hook_fp_mode_reestablished_without_changing_hook_abi(self):
+        s = backport_hook_fp_mode(CONTEXT_FIXTURE)
+        self.assertEqual(s.count("csrState = CSRState::Unknown;"), 1)
+        self.assertEqual(undo_complete(CONTEXT, s), CONTEXT_FIXTURE)
+        self.assertGreater(s.index("csrState = CSRState::Unknown;"),
+                           s.index("midAsmHook->second.jumpAddress);"))
+        with self.assertRaises(SourceDrift):
+            backport_hook_fp_mode(CONTEXT_FIXTURE.replace("jumpAddress);", "other);"))
+
     def test_idempotent_preflight_and_partial_rejection(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            for path, txt in ((FLOAT,FLOAT_FIXTURE),(LOGICAL,LOGICAL_FIXTURE),(VECTOR,VECTOR_FIXTURE)):
+            for path, txt in ((FLOAT,FLOAT_FIXTURE),(LOGICAL,LOGICAL_FIXTURE),(VECTOR,VECTOR_FIXTURE),(CONTEXT,CONTEXT_FIXTURE)):
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(txt, encoding="utf-8")
@@ -99,5 +127,5 @@ if __name__ == "__main__":
         raise SystemExit(1)
     if sdk:
         verify_sdk_head(sdk)
-        assert len(inspect_source(sdk)) == 3
+        assert len(inspect_source(sdk)) == 4
         print("[HULK/SDK-0.11] pinned fork builder source anchors passed")

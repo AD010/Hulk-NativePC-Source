@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Source-verified ReXGlue v0.11.0 PPC correctness backports for Hulk's pinned recomp fork.
 Upstream: c9f19382 (fctid), 02a002f8 (srad/sraw), ab61f2e6 (vcmpbfp).
+Upstream v0.13.0 (2855c998): invalidate cached FP mode after mid-asm hooks.
 No official SDK runtime/Xenos/PM4 ABI upgrade is attempted.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ PINNED_RECOMP_SHA = "4348a344eb86ae456e1ccf7d393085d720cc6ce6"
 FLOAT = Path("src/codegen/builders/floating_point.cpp")
 LOGICAL = Path("src/codegen/builders/logical.cpp")
 VECTOR = Path("src/codegen/builders/vector.cpp")
+CONTEXT = Path("src/codegen/builders/context.cpp")
 
 class SourceDrift(ValueError):
     pass
@@ -67,7 +69,20 @@ def backport_vcmpbfp(source: str) -> str:
          '  }\n  return true;'),
     ))
 
-TRANSFORMS = {FLOAT: backport_fctid, LOGICAL: backport_shifts, VECTOR: backport_vcmpbfp}
+# Upstream v0.13.0 resets csr_state after emitting a mid-function call.
+# The older pinned fork uses csrState / CSRState::Unknown instead.
+# Preserve its hook arguments and control-flow ABI (including original r1).
+HOOK_START = "void BuilderContext::emit_mid_asm_hook() {"
+HOOK_STOP = "// Vector (SIMD) Code Generation Helpers"
+HOOK_END = ('      println("\\tgoto loc_{:X};", midAsmHook->second.jumpAddress);\n'
+            '  }\n}')
+HOOK_END_FP = HOOK_END[:-1] + '\n  csrState = CSRState::Unknown;\n}'
+
+def backport_hook_fp_mode(source: str) -> str:
+    return one_function(source, HOOK_START, HOOK_STOP, ((HOOK_END, HOOK_END_FP),))
+
+TRANSFORMS = {FLOAT: backport_fctid, LOGICAL: backport_shifts,
+              VECTOR: backport_vcmpbfp, CONTEXT: backport_hook_fp_mode}
 
 def undo_complete(path: Path, content: str) -> str:
     if path == FLOAT:
@@ -98,6 +113,8 @@ def undo_complete(path: Path, content: str) -> str:
             ('        ctx.cr(6), vD, vD);\n    ctx.println("\\t{}.lt = 0;", ctx.cr(6));\n  }\n  return true;',
              "        ctx.cr(6), vD, vD);\n  return true;"),
         ))
+    if path == CONTEXT:
+        return one_function(content, HOOK_START, HOOK_STOP, ((HOOK_END_FP, HOOK_END),))
     raise SourceDrift(f"unknown source: {path}")
 
 def inspect_source(root: Path) -> dict[Path,str]:
