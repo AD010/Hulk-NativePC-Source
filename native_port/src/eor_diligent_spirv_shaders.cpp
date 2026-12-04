@@ -307,7 +307,7 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
        (found==state_->graphics.end() || found->second.size()<32u)) {
       // Construct the owning record before insertion; on allocation failure
       // do not leave an empty cache bucket with an unowned geometry pointer.
-      State::CachedGraphics entry{OriginalGraphicsPipelineKey(graphics),pipeline,geometry};
+      State::CachedGraphics entry{OriginalGraphicsPipelineKey(graphics),pipeline,RefCntAutoPtr<IShader>{geometry}};
       if(found==state_->graphics.end()) {
         std::vector<State::CachedGraphics> entries;
         entries.push_back(std::move(entry));
@@ -319,7 +319,7 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
       }
       ++state_->graphics_count;
     } else {
-      State::CachedGraphics hot{OriginalGraphicsPipelineKey(graphics),pipeline,geometry};
+      State::CachedGraphics hot{OriginalGraphicsPipelineKey(graphics),pipeline,RefCntAutoPtr<IShader>{geometry}};
       state_->overflow_graphics.emplace(std::move(hot));
       state_->overflow_stages=stages;
     }
