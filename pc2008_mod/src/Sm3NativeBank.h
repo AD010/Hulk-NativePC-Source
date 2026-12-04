@@ -7,6 +7,7 @@
 #include "Sm3SharedMaterial.h"
 #include "Sm3MaterialTextures.h"
 #include "Sm3WorldMaterialWire.h"
+#include "Sm3WorldPassNeeds.h"
 #include <bcrypt.h>
 #include <filesystem>
 #include <fstream>
@@ -263,8 +264,8 @@ public:
     }
     // Original Metal/Plastic source material ownership, without a PC
     // one-texture substitution. The live caller must provide the exact
-    // typed float blocks, effect/pass state, and retained native texture
-    // objects for all four original resource IDs and the other groups.
+    // typed float blocks, effect/pass state, and retained native textures
+    // for every resource used by the authenticated pass and other groups.
     // No unknown dynamic constant, sampler or resource is synthesized.
     template<class Draw>
     HRESULT ExecuteFromWorldMaterial(IDirect3DDevice9* dev,std::span<const uint8_t> wire,
@@ -277,24 +278,11 @@ public:
         WorldMaterialWire material;
         if(!DecodeWorldMaterial(wire,key,material)||material.effect!=effect)
             return D3DERR_INVALIDCALL;
-        const auto* pass=material_.Find(effect,ordinal);
-        if(!pass||pass->slots[1]!=material.materialSlots)return D3DERR_INVALIDCALL;
-        // The caller's typed block owns every dynamic lane. Verify the
-        // serialized material values without constructing missing lanes.
-        const auto& block=floats[1];
-        const bool metal=material.classId==0x4d82b383u;
-        if(block.slots.size()!=material.materialSlots||block.valid.size()!=block.slots.size())
-            return D3DERR_INVALIDCALL;
-        const unsigned scalarSlot=metal?1u:0u;
-        if(metal&&(!block.valid[0]||block.slots[0][0]!=material.authoredBits[0]||
-            block.slots[0][1]!=material.authoredBits[1]||block.slots[0][2]!=material.authoredBits[2]))
-            return D3DERR_INVALIDCALL;
-        if(!block.valid[scalarSlot]||!block.valid[scalarSlot+1]||
-           block.slots[scalarSlot][0]!=material.authoredBits[metal?3:0]||
-           block.slots[scalarSlot+1][0]!=material.authoredBits[metal?4:1])
-            return D3DERR_INVALIDCALL;
+        WorldPassNeeds needs;
+        if(!GetWorldPassNeeds(material_,material,ordinal,needs)||
+           !ValidateWorldPassFloats(material,needs,floats[1]))return D3DERR_INVALIDCALL;
         std::array<TextureInput,10> slots{};
-        if(!BuildWorldTextureSlots(material,authoredTextures,slots))return D3DERR_INVALIDCALL;
+        if(!BuildRequiredWorldTextures(material,needs,authoredTextures,slots))return D3DERR_INVALIDCALL;
         textures[1].slots=std::span<const TextureInput>(slots).first(material.materialSlots);
         PassInputs inputs=additional;
         if(!ApplyMaterialTextures(material_,effect,ordinal,textures,inputs))

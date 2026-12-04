@@ -177,14 +177,42 @@ HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchi
     bool alpha,bool alphaKnown,const std::array<MaterialBlock,4>& floats,
     const std::array<std::array<DWORD,13>,4>& samplers,
     std::array<MaterialTextureBlock<TextureInput>,3> otherTextures,const PassInputs& additional,
-    Draw&& draw,bool& attempted,bool& restored){
+    const WorldExternalSigns& externalSigns,Draw&& draw,bool& attempted,bool& restored){
     attempted=false;restored=true;
     const auto* material=archive.Material(model,surface);
     if(!material||material->key!=expectedKey||material->material.effect!=effect)return D3DERR_INVALIDCALL;
+    WorldPassNeeds needs;
+    if(!GetWorldPassNeeds(bank.Materials(),material->material,ordinal,needs)||
+       !ValidateWorldPassFloats(material->material,needs,floats[1]))return D3DERR_INVALIDCALL;
+    // Until native PWL/signed variants are available, the ordinary bank
+    // is only valid for an authenticated all-linear source texture pass.
+    // Untyped external texture signs are never assumed linear.
+    if(needs.anyTextures){
+        WorldResolvedSigns signs;
+        if(!archive.ResolveGamma(model,surface,effect,ordinal,expectedKey,externalSigns,signs)||
+           signs.gamma[0]||signs.gamma[1]||signs.signedSource[0]||signs.signedSource[1])
+            return D3DERR_INVALIDCALL;
+        const auto* pass=bank.Materials().Find(effect,ordinal);
+        if(!pass)return D3DERR_INVALIDCALL;
+        // Both material and external source samplers must be linear.
+        // D3DSAMP_SRGBTEXTURE is not the original Xenos PWL conversion.
+        for(const auto& run:bank.Materials().Runs(*pass)){
+            if(run.registerSet!=3||run.group==1)continue;
+            if(run.group>=otherTextures.size())return D3DERR_INVALIDCALL;
+            auto slots=otherTextures[run.group].slots;
+            if(run.slot>=slots.size()||run.count>slots.size()-run.slot)return D3DERR_INVALIDCALL;
+            for(unsigned i=0;i<run.count;++i)
+                if(slots[run.slot+i].sampler[D3DSAMP_SRGBTEXTURE-1]!=0)return D3DERR_INVALIDCALL;
+        }
+    }
     std::array<WorldTextureWitness<TextureInput>,4> witnesses{};
     std::array<ComPtr<IDirect3DBaseTexture9>,4> retained;
-    for(size_t i=0;i<4;++i)
-        if(!archive.Acquire(dev,material->material.textures[i],samplers[i],witnesses[i],retained[i]))return D3DERR_INVALIDCALL;
+    for(size_t i=0;i<4;++i){
+        if(!(needs.materialTextures&(1u<<i)))continue;
+        if(samplers[i][D3DSAMP_SRGBTEXTURE-1]!=0||
+           !archive.Acquire(dev,material->material.textures[i],samplers[i],witnesses[i],retained[i]))
+            return D3DERR_INVALIDCALL;
+    }
     return bank.ExecuteFromWorldMaterial(dev,material->Wire(),expectedKey,effect,ordinal,alpha,alphaKnown,
         floats,witnesses,otherTextures,additional,std::forward<Draw>(draw),attempted,restored);
 }
