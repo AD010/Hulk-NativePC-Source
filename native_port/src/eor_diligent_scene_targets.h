@@ -29,7 +29,7 @@ namespace hulk::eor::gpu {
 // Explicit original EoR game color/depth format evidence must be converted
 // to these host formats by the caller; never select one from surface size.
 enum class NativeColorFormat : uint8_t { Unknown, Rgba8, Rgba16Float };
-enum class NativeDepthFormat : uint8_t { Unknown, D24S8, D32Float, None };
+enum class NativeDepthFormat : uint8_t { Unknown, D24S8, D32Float, None, D24FS8 };
 // A scalar AOT sampler consumes the logical components returned by its
 // source TFETCH. For a native RGBA Resolve, the original format-6 B,G,R,A
 // mapping is a view, not a second copy or a guest-memory texture.
@@ -84,6 +84,12 @@ struct OriginalNativeTargetGraph {
   std::vector<uint32_t> colors,depths,resolves;
   std::map<uint32_t,xdk::OriginalSurfaceExtent> extents;
   std::map<uint32_t,NativeColorFormat> color_formats;
+  // Source depth encoding is distinct from a physical VkFormat. A D24
+  // UNORM owner can also use physical D32S8 as a driver fallback.
+  std::set<uint32_t> float24_depth_owners;
+  NativeDepthFormat DepthFormat(uint32_t id,NativeDepthFormat fallback) const noexcept {
+    return float24_depth_owners.contains(id)?NativeDepthFormat::D24FS8:fallback;
+  }
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
   // Depth copies are independent single-sample snapshots, not color images.
@@ -434,6 +440,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     }
     return true;
   };
+  for(const auto id:graph.float24_depth_owners)
+    if(!graph.HasDepthImage(id) || graph.Samples(id,0)!=1u || graph.RelayoutParticipant(id))return false;
   if(!check_relayouts(graph.color_sample_relayouts,false) ||
      !check_relayouts(graph.depth_sample_relayouts,true))return false;
   for(const auto id:graph.stencil_sample_relayouts)
@@ -454,7 +462,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   }
   for(auto id:graph.depths)if(!charge(id,true,false))return false;
   for(const auto& [dest,src]:graph.depth_resolves)
-    if(!graph.HasResolve(dest) || !graph.HasDepthImage(src) || graph.Samples(src,0)!=1u ||
+    if(!graph.HasResolve(dest) || !graph.HasDepthImage(src) || graph.float24_depth_owners.contains(src) || graph.Samples(src,0)!=1u ||
        graph.Samples(dest,0)!=1u || graph.HasColor(dest) || graph.HasDepth(dest) ||
        graph.color_formats.contains(dest) ||
        !graph.extents.contains(dest) || !graph.extents.contains(src) ||
@@ -465,7 +473,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   // independently by the command planner and executor. Charge each
   // actual destination allocation, not the source DSV's extent.
   for(const auto& [dest,src]:graph.additional_depth_resolve_sources)
-    if(!graph.HasDepthResolve(dest) || !graph.HasDepthImage(src) ||
+    if(!graph.HasDepthResolve(dest) || !graph.HasDepthImage(src) || graph.float24_depth_owners.contains(src) ||
        graph.Samples(src,0)!=1u || !graph.extents.contains(src))return false;
   for(auto id:graph.three_cascade_atlas_padding)
     if(!graph.HasDepthResolve(id) || !graph.HasResolve(id) || !graph.extents.contains(id) ||
@@ -539,10 +547,10 @@ ResolveOriginalXdkSurfaceFormats(
   else if(color_code==7u)result.format.color=NativeColorFormat::Rgba16Float;
   else return std::nullopt;
   if(guest.original_depth_guest_object && depth_consumed) {
-    // Xenos depth format 1 is 20e4 float-depth+8 stencil, not
-    // interchangeable with a host 32f depth format or UNORM24.
-    if(depth_code!=0u)return std::nullopt;
-    result.format.depth=NativeDepthFormat::D24S8;
+    // Preserve the guest encoding. Per-sample float24 rasterization
+    // needs separate validation and is not admitted by the 1x path.
+    if(depth_code && msaa)return std::nullopt;
+    result.format.depth=depth_code?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8;
   } else {
     result.format.depth=NativeDepthFormat::None;
   }
@@ -936,6 +944,14 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const auto [it,inserted]=graph.sample_counts.emplace(id,count);
     return inserted || it->second==count;
   };
+  std::map<uint32_t,NativeDepthFormat> depth_encoding_witnesses;
+  auto register_depth=[&](uint32_t id,NativeDepthFormat format) {
+    if(!id || (format!=NativeDepthFormat::D24S8 && format!=NativeDepthFormat::D24FS8))return false;
+    const auto [it,inserted]=depth_encoding_witnesses.emplace(id,format);
+    if(!inserted && it->second!=format)return false;
+    if(format==NativeDepthFormat::D24FS8)graph.float24_depth_owners.insert(id);
+    return true;
+  };
   auto register_color=[&](uint32_t id,NativeColorFormat format) {
     const auto [it,inserted]=graph.color_formats.emplace(id,format);
     return inserted || it->second==format;
@@ -985,7 +1001,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto depth=fixed.ReadOriginalXenosRegister(0x2002u);
       const auto extent=*state.original_depth_extent;
       if(!surface || !depth || ((*surface>>16u)&3u)>2u ||
-         ((*depth>>16u)&1u) || (*surface&0x3fffu)<extent.width)
+         (((*depth>>16u)&1u) && (draw || ((*surface>>16u)&3u))) || (*surface&0x3fffu)<extent.width)
         return fail("detached depth surface format, pitch or samples unsupported");
       if(draw && (!state.raster || !native::MapOriginalRasterWindow(*state.raster,
           {extent.width,extent.height},{0,0,extent.width,extent.height})))
@@ -999,8 +1015,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       }
       if(screen.guest_device!=state.original_guest_device ||
          !register_extent(state.original_depth_guest_object,extent) ||
-         !register_samples(state.original_depth_guest_object,samples))
-        return fail("detached depth owner, extent or samples changed");
+         !register_samples(state.original_depth_guest_object,samples) ||
+         !register_depth(state.original_depth_guest_object,((*depth>>16u)&1u)?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8))
+        return fail("detached depth owner, extent, samples or encoding changed");
       depths.insert(state.original_depth_guest_object);
       output.format.depth=NativeDepthFormat::D24S8;
       // A depth-only pass cannot establish identical color backing.
@@ -1089,11 +1106,15 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
             state.original_depth_extent});
         return true;
       }
-      if(!state.original_depth_extent || format->format.depth!=NativeDepthFormat::D24S8 ||
+      if(!state.original_depth_extent ||
+         (format->format.depth!=NativeDepthFormat::D24S8 && format->format.depth!=NativeDepthFormat::D24FS8) ||
          *state.original_depth_extent!=extent)return fail("original consumed depth extent or format mismatch");
+      if(format->format.depth==NativeDepthFormat::D24FS8 && draw && xdk::IsVerifiedVertexOnlyDraw(*draw))
+        return fail("D24FS8 vertex-only rasterization is not established");
       if(!register_extent(state.original_depth_guest_object,*state.original_depth_extent) ||
-         !register_samples(state.original_depth_guest_object,format->samples))
-        return fail("original consumed depth sample/extent ownership changed");
+         !register_samples(state.original_depth_guest_object,format->samples) ||
+         !register_depth(state.original_depth_guest_object,format->format.depth))
+        return fail("original consumed depth sample/extent/encoding ownership changed");
       depths.insert(state.original_depth_guest_object);
       output.format.depth=NativeDepthFormat::D24S8;
     }
@@ -1135,7 +1156,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         backing_complete=false;
         const auto id=OriginalDepthResolveSource(cmd);
         if(!id || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
-           !register_samples(*id,1u))return reject("unverified original depth Resolve surface");
+           !register_samples(*id,1u) || !register_depth(*id,NativeDepthFormat::D24S8))return reject("unverified original depth Resolve surface or encoding");
         depths.insert(*id);output.format.depth=NativeDepthFormat::D24S8;
         continue;
       }
@@ -1910,6 +1931,7 @@ class DiligentSceneTargets {
   bool EnsureOriginalSingleDrawTarget();
   native::Size ActiveHostExtent() const noexcept;
   uint32_t ActiveOriginalColor() const noexcept;
+  uint32_t ActiveOriginalDepth() const noexcept;
   native::Size ActiveSourceExtent(native::Size fallback) const noexcept;
   bool SetOriginalDepthTarget(uint32_t guest);
   bool ResolveOriginalIntermediate(uint32_t guest_destination,

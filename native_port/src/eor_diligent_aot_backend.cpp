@@ -38,7 +38,7 @@
 
 namespace hulk::eor::gpu {
 namespace {
-using MaterialKey=std::tuple<uint32_t,uint32_t,uint32_t,uint32_t,bool,bool,uint32_t,uint64_t>;
+using MaterialKey=std::tuple<uint32_t,uint32_t,uint32_t,uint32_t,bool,bool,uint32_t,uint64_t,bool>;
 // Exact effective fixed-function variants of a single verified material.
 // Keep all source register reads and validate the unmodified snapshot via
 // DeriveOriginalXdkGraphicsPipelineState/MatchesOriginalXdkGraphicsState
@@ -51,7 +51,7 @@ std::optional<PipelineVariantKey> OriginalPipelineVariantKey(
   return PipelineVariantKey{material,*key};
 }
 MaterialKey PassKey(uint32_t model,uint32_t surface,const VerifiedOriginalGraphicsPass& pass) {
-  return {model,surface,pass.original_effect_hash,pass.original_pass_index,pass.original_depth_unbound,pass.original_runtime_draw_verified,pass.original_color_owner,pass.original_runtime_frame};
+  return {model,surface,pass.original_effect_hash,pass.original_pass_index,pass.original_depth_unbound,pass.original_runtime_draw_verified,pass.original_color_owner,pass.original_runtime_frame,pass.original_depth20e4_mode!=Depth20e4Mode::None};
 }
 MaterialKey PassKey(const NativeEorPassResources& owner) {
   return PassKey(owner.original_model_hash,owner.original_surface_ordinal,owner.pipeline);
@@ -60,7 +60,8 @@ MaterialKey DrawPassKey(const aot::BoundIndexedDraw& item,const OriginalNativeTa
   const auto& live=*item.draw.guest_vs_matrices;
   return {item.original_model_hash,item.original_surface_ordinal,item.effect_hash,item.pass_index,
           !OriginalDrawDepthAttachment(graph,live),item.original_runtime_draw,
-          graph.active()?live.original_rt0_guest_object:0u,item.original_runtime_draw?item.draw.source_frame:0u};
+          graph.active()?live.original_rt0_guest_object:0u,item.original_runtime_draw?item.draw.source_frame:0u,
+          OriginalDrawDepthAttachment(graph,live) && graph.float24_depth_owners.contains(live.original_depth_guest_object)};
 }
 // Same source-to-host viewport mapping used by Draw preflight. The
 // reference Xenia host path uses max(X,Y) for nonuniform scaling.
@@ -520,6 +521,8 @@ static void ValidateSourceOriginalMaterialPass(
       formats.depth==NativeDepthFormat::D32Float ?
           Diligent::TEX_FORMAT_D32_FLOAT : Diligent::TEX_FORMAT_UNKNOWN;
     auto& pass=owner.pipeline;
+    const auto pass_depth=pass.original_depth20e4_mode!=Depth20e4Mode::None ?
+        Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT : depth;
     // Decoded attribute buffers keep a float4 per vertex even when the
     // shader consumes only XY or RGB. Resolve AUTO from the actual upload
     // before both layout validation and PSO creation.
@@ -616,7 +619,7 @@ static void ValidateSourceOriginalMaterialPass(
     if((gpu.NumRenderTargets==0)!=depth_only || gpu.NumRenderTargets>4u ||
        gpu.RTVFormats[0]!=(depth_only ? Diligent::TEX_FORMAT_UNKNOWN : color) ||
        (depth_only && pass.original_depth_unbound) ||
-       gpu.DSVFormat!=(pass.original_depth_unbound ? Diligent::TEX_FORMAT_UNKNOWN : depth) ||
+       gpu.DSVFormat!=(pass.original_depth_unbound ? Diligent::TEX_FORMAT_UNKNOWN : pass_depth) ||
        (!pass.original_depth_unbound && formats.depth==NativeDepthFormat::None) ||
        gpu.SmplDesc.Count!=samples)
       throw std::invalid_argument("Native Vulkan PSO format/sample contract disagrees with scene");
@@ -1371,7 +1374,8 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
       original_font_resource_hash,surface_ordinal,
       cpu.original_effect_hash,cpu.original_pass_index,
       !OriginalDrawDepthAttachment(s.format.original_graph,live),false,
-      s.format.original_graph.active()?live.original_rt0_guest_object:0u,0u};
+      s.format.original_graph.active()?live.original_rt0_guest_object:0u,0u,
+      OriginalDrawDepthAttachment(s.format.original_graph,live) && s.format.original_graph.float24_depth_owners.contains(live.original_depth_guest_object)};
   const auto found=s.material_lookup.find(material);
   if(found==s.material_lookup.end())
     throw std::invalid_argument("Original EFont archive material/pass not resident");
@@ -2304,7 +2308,7 @@ bool DiligentEorDirectBackend::BindSurfaceImpl(uint32_t model,uint32_t ordinal,b
   if(!s.scene_open || s.finished || !model || ordinal==UINT32_MAX)return false;
   // A source model may own many effects, but the first keyed pass is
   // sufficient to prove that THIS exact model/surface is resident.
-  auto item=s.material_lookup.lower_bound({model,ordinal,0u,0u,false,false,0u,0u});
+  auto item=s.material_lookup.lower_bound({model,ordinal,0u,0u,false,false,0u,0u,false});
   while(item!=s.material_lookup.end() && std::get<0>(item->first)==model &&
         std::get<1>(item->first)==ordinal && std::get<5>(item->first)!=runtime)++item;
   if(item==s.material_lookup.end() || std::get<0>(item->first)!=model ||
@@ -2323,7 +2327,8 @@ bool DiligentEorDirectBackend::BindOriginalEffect(uint32_t effect,uint32_t pass)
   const auto item=s.material_lookup.find(
       {s.requested_model,s.requested_surface,effect,pass,!s.scene.DepthBound(),s.requested_runtime,
        s.format.original_graph.active()?s.scene.ActiveOriginalColor():0u,
-       s.requested_runtime?s.prepared_frame:0u});
+       s.requested_runtime?s.prepared_frame:0u,
+       s.scene.DepthBound() && s.format.original_graph.float24_depth_owners.contains(s.scene.ActiveOriginalDepth())});
   if(item==s.material_lookup.end())return false;
   s.selected=item->second;
   return true;
@@ -2339,7 +2344,7 @@ bool DiligentEorDirectBackend::BindOriginalVertexOnlyProgram(
     return false;
   const auto item=s.material_lookup.find(
       {s.requested_model,s.requested_surface,0u,0u,!s.scene.DepthBound(),true,
-       s.format.original_graph.active()?s.scene.ActiveOriginalColor():0u,s.prepared_frame});
+       s.format.original_graph.active()?s.scene.ActiveOriginalColor():0u,s.prepared_frame,false});
   if(item==s.material_lookup.end() || !item->second->pipeline.original_vertex_only ||
      item->second->pipeline.original_vertex_shader_sha256!=digest)return false;
   const auto key=PassKey(*item->second);

@@ -1,5 +1,6 @@
 #include "eor_diligent_scene_targets.h"
 #include "eor_physical_depth_attachment.h"
+#include "eor_depth20e4.h"
 #include "volk.h"
 #include "RenderDeviceVk.h"
 #include "DeviceContextVk.h"
@@ -33,6 +34,7 @@ Diligent::TEXTURE_FORMAT Color(NativeColorFormat format) {
 Diligent::TEXTURE_FORMAT Depth(NativeDepthFormat format) {
   switch (format) {
     case NativeDepthFormat::D24S8: return Diligent::TEX_FORMAT_D24_UNORM_S8_UINT;
+    case NativeDepthFormat::D24FS8: return Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT;
     case NativeDepthFormat::D32Float: return Diligent::TEX_FORMAT_D32_FLOAT;
     default: return Diligent::TEX_FORMAT_UNKNOWN;
   }
@@ -554,15 +556,17 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     // formats. Validate the advertised attachment and sample count before
     // allocating any target, even if the first draw disables depth testing.
     if(verified.depth!=NativeDepthFormat::None) {
-      const auto supported=[&](uint32_t samples) {
-        return SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),samples)
+      const auto supported=[&](uint32_t owner,uint32_t samples) {
+        const auto encoding=graph.DepthFormat(owner,verified.depth);
+        if(encoding==NativeDepthFormat::D24FS8 && samples!=1u)return false;
+        return SelectPhysicalDepthAttachment(state_->device,Depth(encoding),samples)
             !=Diligent::TEX_FORMAT_UNKNOWN;
       };
       if(graph.active()) {
         if(graph.depths.empty())return false;
         for(auto id:graph.depths)
-          if(!supported(graph.Samples(id,0)))return false;
-      } else if(!supported(frame.samples))return false;
+          if(!supported(id,graph.Samples(id,0)))return false;
+      } else if(!supported(0u,frame.samples))return false;
     }
     if(graph.RelayoutParticipant(graph.final_color))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
     state_->device->CreateTexture(desc,nullptr,&new_color);
@@ -612,7 +616,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
         desc.SampleCount=graph.Samples(graph.depths.front(),frame.samples);
       }
       if(!graph.active())desc.SampleCount=frame.samples;
-      desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),desc.SampleCount);
+      desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(graph.DepthFormat(
+          graph.active()?graph.depths.front():0u,verified.depth)),desc.SampleCount);
       if(desc.Format==Diligent::TEX_FORMAT_UNKNOWN)return false;
       desc.BindFlags=Diligent::BIND_DEPTH_STENCIL;
       if(graph.active() && graph.RelayoutParticipant(graph.depths.front()))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
@@ -626,7 +631,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
           desc.Name="EoR independent sequential host depth";
           set_extent(graph.depths[i]);
           desc.SampleCount=graph.Samples(graph.depths[i],frame.samples);
-          desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(verified.depth),desc.SampleCount);
+          desc.Format=SelectPhysicalDepthAttachment(state_->device,Depth(graph.DepthFormat(graph.depths[i],verified.depth)),desc.SampleCount);
           if(desc.Format==Diligent::TEX_FORMAT_UNKNOWN)return false;
           desc.BindFlags=Diligent::BIND_DEPTH_STENCIL;
           if(graph.RelayoutParticipant(graph.depths[i]))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
@@ -778,6 +783,7 @@ bool DiligentSceneTargets::SetDepthBound(bool bind) {
   } catch (...) {AbortScene();return false;}
 }
 uint32_t DiligentSceneTargets::ActiveOriginalColor() const noexcept {return state_?state_->active_color:0u;}
+uint32_t DiligentSceneTargets::ActiveOriginalDepth() const noexcept {return state_?state_->active_depth:0u;}
 native::Size DiligentSceneTargets::ActiveHostExtent() const noexcept {
   if(!state_)return {};
   const auto* texture=state_->color ? state_->color.RawPtr() :
@@ -1152,8 +1158,14 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
        state_->depth->GetDesc().Height!=state_->color->GetDesc().Height ||
        state_->depth->GetDesc().SampleCount!=state_->color->GetDesc().SampleCount);
   if(mismatched_depth && (source.flags&0x30u))return false;
-  if((source.flags&0x20u) && state_->formats.depth!=NativeDepthFormat::D24S8)
+  const auto encoding=state_->formats.original_graph.DepthFormat(state_->active_depth,state_->formats.depth);
+  if((source.flags&0x20u) && encoding!=NativeDepthFormat::D24S8 && encoding!=NativeDepthFormat::D24FS8)
     return false;
+  // Apply the same encoding as the fragment shader to both full and
+  // regional clears, without mutating the original captured ClearF.
+  auto physical=source;
+  if((source.flags&0x10u) && encoding==NativeDepthFormat::D24FS8)
+    physical.depth=xdk::Depth20e4ToHostD32(xdk::EncodeDepth20e4(source.depth,xdk::Depth20e4Rounding::NearestEven));
   // Validate both attachments before the first GPU clear so a missing depth
   // view cannot turn a combined original clear into a partial color clear.
   auto* color_view=(source.flags&1u) ?
@@ -1173,7 +1185,7 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
       const int32_t bottom=xdk::MapOriginalTexelEdge(r[3],guest.height,size.height);
       if(left==right || top==bottom)return true; // no covered physical sample pixels
       const VkClearRect rect{{{left,top},{uint32_t(right-left),uint32_t(bottom-top)}},0,1};
-      if(!state_->ClearRectangle(source,color_view,depth_view,rect) || !BindOriginalAttachments()) {
+      if(!state_->ClearRectangle(physical,color_view,depth_view,rect) || !BindOriginalAttachments()) {
         AbortScene();
         return false;
       }
@@ -1194,7 +1206,7 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
       if(source.flags&0x10u)flags|=Diligent::CLEAR_DEPTH_FLAG;
       if(source.flags&0x20u)flags|=Diligent::CLEAR_STENCIL_FLAG;
       state_->context->ClearDepthStencil(
-          depth_view,flags,source.depth,source.stencil,
+          depth_view,flags,physical.depth,physical.stencil,
           Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     }
     if(mismatched_depth && !BindOriginalAttachments()) {

@@ -131,13 +131,14 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
       return {};
     slots[slot]=*state;
   }
-  // D24FS8 uses an original Xbox 20e4 depth encoding, not a Vulkan
-  // D32 float attachment. The sampled original bound guest depth object
-  // is independently required before the pass can be declared verified.
-  if(source_proven_attachments.DSVFormat!=TEX_FORMAT_UNKNOWN &&
-     (source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT ||
-      ((*depth&3u) && ((*original_depth_rt>>16u)&1u)!=0u)))
-    return {};
+  // Authenticate the logical representation before choosing a physical
+  // attachment. An inactive depth register may retain unrelated bits.
+  const bool float24=((*original_depth_rt>>16u)&1u)!=0u;
+  if(source_proven_attachments.DSVFormat!=TEX_FORMAT_UNKNOWN) {
+    if(source_proven_attachments.DSVFormat==TEX_FORMAT_D32_FLOAT_S8X24_UINT) {
+      if(((*depth&3u) && !float24) || ((*surface>>16u)&3u) || !source_proven_attachments.NumRenderTargets)return {};
+    } else if(source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT || ((*depth&3u) && float24))return {};
+  }
   if(source_proven_attachments.PrimitiveTopology==PRIMITIVE_TOPOLOGY_LINE_LIST) {
     const auto width=source.ReadOriginalXenosRegister(0x2282u);
     const auto stipple=source.ReadOriginalXenosRegister(0x2283u);
@@ -182,7 +183,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   auto& stencil=result.DepthStencilDesc;
   stencil.StencilEnable=(*depth&1u)!=0u;
   if(stencil.StencilEnable) {
-    if(result.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT)return {};
+    if(result.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT && result.DSVFormat!=TEX_FORMAT_D32_FLOAT_S8X24_UINT)return {};
     const auto front=source.ReadOriginalXenosRegister(0x210du);
     const auto back=source.ReadOriginalXenosRegister(0x210cu);
     if(!front || !back)return {};
@@ -244,6 +245,8 @@ bool MatchesOriginalXdkGraphicsState(
       source,original.exact_render_state,original.original_rect_list);
   const auto alpha=ResolveOriginalScalarAlpha(source);
   if(!derived || !alpha || (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
+  if((derived->DSVFormat==Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT)!=
+     (original.original_depth20e4_mode!=Depth20e4Mode::None))return false;
   if(original.original_rect_list && !original.original_vertex_only) {
     const auto raster=source.ReadOriginalXenosRegister(0x2205u);
     if(!raster || original.original_rect_flat_source!=xdk::RectFlatSource(*raster) ||
@@ -337,7 +340,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   const auto& state=pass.exact_render_state;
   if(pass.original_depth20e4_mode!=Depth20e4Mode::None &&
      (state.DSVFormat!=Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT || state.SmplDesc.Count!=1u ||
-      !state.DepthStencilDesc.DepthEnable || state.RasterizerDesc.DepthBias!=0 ||
+      state.RasterizerDesc.DepthBias!=0 ||
       state.RasterizerDesc.SlopeScaledDepthBias!=0.f))
     throw std::invalid_argument("20e4 shader requires source-proven single-sample float depth without unhandled bias");
   if(state.NumRenderTargets==0 || state.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||

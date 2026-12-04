@@ -304,8 +304,13 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
       state.RTVFormats[slot]=mrt->formats[slot]==NativeColorFormat::Rgba8 ?
           TEX_FORMAT_RGBA8_UNORM : TEX_FORMAT_RGBA16_FLOAT;
   }
+  const auto depth_encoding=format.original_graph.DepthFormat(
+      call.observed_vs_matrices->original_depth_guest_object,format.depth);
   state.DSVFormat=pass.original_depth_unbound ? TEX_FORMAT_UNKNOWN :
-      format.depth==NativeDepthFormat::D24S8 ? TEX_FORMAT_D24_UNORM_S8_UINT : TEX_FORMAT_UNKNOWN;
+      depth_encoding==NativeDepthFormat::D24S8 ? TEX_FORMAT_D24_UNORM_S8_UINT :
+      depth_encoding==NativeDepthFormat::D24FS8 ? TEX_FORMAT_D32_FLOAT_S8X24_UINT : TEX_FORMAT_UNKNOWN;
+  if(!pass.original_depth_unbound && depth_encoding==NativeDepthFormat::D24FS8)
+    pass.original_depth20e4_mode=Depth20e4Mode::NearestEven;
   if(!pass.original_depth_unbound && state.DSVFormat==TEX_FORMAT_UNKNOWN)
     throw std::invalid_argument("Original scalar depth attachment unsupported");
   state.PrimitiveTopology=point_list?PRIMITIVE_TOPOLOGY_POINT_LIST:

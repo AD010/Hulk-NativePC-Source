@@ -1538,10 +1538,22 @@ int main() {
   assert(same_plan && same_plan->format.depth==gpu::NativeDepthFormat::None);
   assert(same_plan->format.original_graph.unused_depth_bindings.contains(8));
   assert(!same_plan->format.original_graph.sample_counts.contains(8));
-  // A real depth operation still needs the supported depth encoding.
-  same_extent.commands[2].captured_clear->flags=0x11u;
-  same_extent.commands[2].gpr[1]=0x11u;
-  assert(!gpu::PlanOriginalNativeTargets(same_extent,1280,720));
+  // A real 1x ClearF authenticates the float24 owner. The original
+  // unused-depth graph must not be reused for this distinct allocation.
+  same_extent.commands[2].captured_clear->flags=0x31u;
+  same_extent.commands[2].gpr[1]=0x31u;
+  const auto float_plan=gpu::PlanOriginalNativeTargets(same_extent,1280,720);
+  assert(float_plan && float_plan->format.original_graph.HasDepthImage(8));
+  assert(float_plan->format.original_graph.float24_depth_owners.contains(8));
+  assert(float_plan->format.original_graph.DepthFormat(8,gpu::NativeDepthFormat::D24S8)==gpu::NativeDepthFormat::D24FS8);
+  auto changed_encoding=float_plan->format.original_graph;
+  changed_encoding.float24_depth_owners.clear();
+  assert(!gpu::SameOriginalTargetStorage(changed_encoding,float_plan->format.original_graph));
+  auto float_msaa=same_extent;
+  auto sample_fixed=*float_msaa.commands[2].captured_clear_fixed;
+  sample_fixed.original_register_values[0]|=1u<<16u;
+  float_msaa.commands[2].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(sample_fixed);
+  assert(!gpu::PlanOriginalNativeTargets(float_msaa,1280,720));
   auto illegal_depth_clear=unused;
   illegal_depth_clear.commands[2].captured_clear->flags=0x11u;
   illegal_depth_clear.commands[2].gpr[1]=0x11u;

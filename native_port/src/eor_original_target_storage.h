@@ -42,6 +42,7 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
   if(!valid(a) || !valid(b))return false;
   if(a.colors!=b.colors || a.depths!=b.depths || a.resolves!=b.resolves ||
      a.partial_msaa_sources!=b.partial_msaa_sources || a.depth_resolves!=b.depth_resolves ||
+     a.float24_depth_owners!=b.float24_depth_owners ||
      // A new atlas source needs the allocation path's physical-format
      // compatibility validation before it is admitted to cached storage.
      a.additional_depth_resolve_sources!=b.additional_depth_resolve_sources ||
