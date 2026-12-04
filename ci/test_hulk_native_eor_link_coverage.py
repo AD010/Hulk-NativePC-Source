@@ -863,8 +863,63 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("return false;",block)
         self.assertNotIn('SetFlagByName',block)
 
+    def native_release_job(self, workflow):
+        # A workflow-level trigger applies to every candidate job, but
+        # the build job's own condition decides whether NativePC runs.
+        # PC2008's temporary sparse-material push must not change this
+        # job's cloud QA policy. Scope checks to this job only.
+        jobs = re.search(r"(?m)^jobs:[ \t]*$", workflow)
+        self.assertIsNotNone(jobs, "Missing workflow jobs")
+        job = re.search(r"(?ms)^  build:[ \t]*\n(.*?)(?=^  [\w-]+:[ \t]*\n|\Z)",
+                        workflow[jobs.end():])
+        self.assertIsNotNone(job, "Missing NativePC build job")
+        return job.group(1)
+
+    def assert_native_release_cloud_policy(self, workflow):
+        job = self.native_release_job(workflow)
+        guard = ("    if: github.repository == 'AD010/Hulk-NativePC-Source' && "
+                 "github.ref == 'refs/heads/main' && "
+                 "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'")
+        self.assertIn(guard, job.splitlines())
+        self.assertIn("          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}",
+                      job.splitlines())
+        for name, condition in (
+            ("Prepare optional owner-only full game data for cloud visual test",
+             "inputs.cloud_visual_test"),
+            ("Verify original cloud game input before gameplay QA",
+             "inputs.cloud_visual_test && steps.cloud_input_prepare.outcome == 'success'"),
+            ("Free cloud Vulkan visual smoke test (not a Release certification)",
+             "inputs.cloud_visual_test"),
+            ("Save cloud visual diagnostics privately",
+             "always() && inputs.cloud_visual_test"),
+        ):
+            with self.subTest(step=name):
+                self.assertIn("      - name: " + name + "\n        if: " + condition + "\n", job)
+        return job
+
+    def test_pc_bridge_push_does_not_change_native_cloud_policy(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        native = self.assert_native_release_cloud_policy(workflow)
+        # Reproduce #337 without dispatching another Release. An unrelated
+        # PC-only trigger/job must leave the native job's contract unchanged.
+        temporary = workflow.replace("on:\n", "on:\n  push:\n    branches: [main]\n", 1)
+        temporary += ("\n  pc2008_temporary_regression:\n"
+                      "    if: github.event_name == 'push'\n"
+                      "    runs-on: windows-2022\n")
+        self.assertEqual(self.assert_native_release_cloud_policy(temporary), native)
+        # Real regressions remain fatal: no auto-build or forced cloud QA
+        # may be silently accepted on the NativePC job.
+        for broken in (
+            workflow.replace("github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'",
+                             "github.event_name == 'push' && inputs.target == 'xbox_nativepc'", 1),
+            workflow.replace("HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}",
+                             "HULK_RELEASE_CLOUD_QA: ${{ true }}", 1),
+        ):
+            with self.assertRaises(AssertionError):
+                self.assert_native_release_cloud_policy(broken)
+
     def test_release_config_package_and_cloud_link_preflight_precede_expensive_build(self):
-        workflow=WORKFLOW.read_text(encoding="utf-8")
+        workflow=self.assert_native_release_cloud_policy(WORKFLOW.read_text(encoding="utf-8"))
         build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
         early=workflow.index("Preflight actual Release config and source-only package tests")
         private=workflow.index("Pin Release source revision and verify required private EoR banks")
@@ -873,12 +928,6 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         "python ci/test_verify_hulk_release.py",
                         "python ci/test_configure_hulk_cloud_case.py"):
             self.assertIn(command,workflow[early:private])
-        expected_cloud = ("github.event_name == 'push' || inputs.cloud_visual_test"
-                          if "\n  push:\n" in workflow else "inputs.cloud_visual_test")
-        self.assertIn("HULK_RELEASE_CLOUD_QA: ${{ " + expected_cloud + " }}",workflow)
-        if "\n  push:\n" in workflow:
-            self.assertIn("if: github.event_name == 'push' || inputs.cloud_visual_test",workflow)
-            self.assertIn("if: always() && (github.event_name == 'push' || inputs.cloud_visual_test)",workflow)
         self.assertIn("$NativeXLink -and $env:HULK_RELEASE_CLOUD_QA -eq 'true'",build)
         self.assertLess(build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'hulk_cloud_vulkan_probe', '--parallel', '4') $Source"),
                         build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source"))
