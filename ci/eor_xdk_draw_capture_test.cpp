@@ -636,8 +636,9 @@ int main() {
   wrong_sampler.observed_live_pixel_shader_header->pixel_sampling.emplace();
   wrong_sampler.observed_live_pixel_shader_header->pixel_sampling->sampled_slots=1u<<3;
   assert(!HasOriginalLiveSampledPixelSlots(wrong_sampler,1u<<3));
-  wrong_sampler.observed_shader_constants.emplace();
-  wrong_sampler.observed_shader_constants->valid_pixel_fetch=1u<<3;
+  auto inherited_registers=std::make_shared<OriginalShaderRegisters>();
+  inherited_registers->valid_pixel_fetch=1u<<3;
+  wrong_sampler.observed_shader_constants=inherited_registers;
   assert(HasOriginalLiveSampledPixelSlots(wrong_sampler,1u<<3));
   assert(!HasOriginalLiveSampledPixelSlots(wrong_sampler,(1u<<0)|(1u<<3)));
   wrong_sampler.observed_vs_matrices->original_texture_guest_objects[3]=0u;
