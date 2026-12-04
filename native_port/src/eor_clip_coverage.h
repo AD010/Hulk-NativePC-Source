@@ -7,6 +7,41 @@
 #include <span>
 
 namespace hulk::eor::native {
+// A two-triangle rectangle may extend past the clip volume. Use exact
+// homogeneous cross-products for the four outer edges, not a tolerance
+// on NDC corners. Products of binary32 inputs fit exactly in binary64.
+// Check both triangles independently and require the shared diagonal.
+inline bool CoversOriginalFullscreenRectangle(
+    std::span<const std::array<float,4>> vertices,
+    std::span<const uint32_t> indices) noexcept {
+  if(indices.size()!=6u)return false;
+  std::array<const std::array<float,4>*,4> corners{};
+  std::array<unsigned,2> masks{};
+  for(std::size_t i=0;i<6u;++i) {
+    if(indices[i]>=vertices.size())return false;
+    const auto& v=vertices[indices[i]];
+    if(!std::isfinite(v[0]) || !std::isfinite(v[1]) ||
+       !std::isfinite(v[2]) || !std::isfinite(v[3]) ||
+       v[3]<=0.f || v[2]<0.f || v[2]>v[3] ||
+       std::abs(v[0])<v[3] || std::abs(v[1])<v[3])return false;
+    const unsigned c=(v[0]>0.f?1u:0u)|(v[1]>0.f?2u:0u);
+    const auto same=[](const auto& p,const auto& q,unsigned axis) noexcept {
+      return double(p[axis])*double(q[3])==double(q[axis])*double(p[3]);
+    };
+    if(corners[c] && (!same(*corners[c],v,0u) || !same(*corners[c],v,1u)))return false;
+    corners[c]=&v;
+    if(masks[i/3u]&(1u<<c))return false;
+    masks[i/3u]|=1u<<c;
+  }
+  const auto shared=masks[0]&masks[1];
+  if((masks[0]|masks[1])!=15u || (shared!=9u && shared!=6u))return false;
+  const auto same=[&](unsigned p,unsigned q,unsigned axis) noexcept {
+    return double((*corners[p])[axis])*double((*corners[q])[3])==
+           double((*corners[q])[axis])*double((*corners[p])[3]);
+  };
+  return same(0u,2u,0u) && same(1u,3u,0u) &&
+         same(0u,1u,1u) && same(2u,3u,1u);
+}
 // Conservative proof for a single oversized triangle covering the
 // entire NDC square. Each vertex may have its own positive homogeneous W.
 // No approximate comparison or shader-name classification is permitted.
