@@ -1499,7 +1499,69 @@ static void VerifyStagedGlyphReplay(IRenderDevice* device,IDeviceContext* contex
 // averaging, quadrant copying or a constant fill.
 // Exercise real scene allocation, ClearF quantization, packed depth
 // region copies, and the separate original-range R32_FLOAT sampled image.
-static void VerifyFloat24SceneResolve(IRenderDevice* device,IDeviceContext* context) {
+static std::vector<std::byte> ReadPackedStencil(IRenderDevice* device,IDeviceContext* context,ITexture* image) {
+  if(!image || image->GetDesc().SampleCount!=1u)throw std::runtime_error("Stencil readback requires packed single-sample image");
+  const auto w=image->GetDesc().Width,h=image->GetDesc().Height;
+  TextureViewDesc stencil_desc{};
+  stencil_desc.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
+  if(image->GetDesc().Format==TEX_FORMAT_D24_UNORM_S8_UINT)
+    stencil_desc.Format=TEX_FORMAT_X24_TYPELESS_G8_UINT;
+  else if(image->GetDesc().Format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)
+    stencil_desc.Format=TEX_FORMAT_X32_TYPELESS_G8X24_UINT;
+  else throw std::runtime_error("Unexpected stencil format");
+  RefCntAutoPtr<ITextureView> stencil;
+  image->CreateView(stencil_desc,&stencil);
+  TextureDesc out{};
+  out.Name="Native stencil byte readback";out.Type=RESOURCE_DIM_TEX_2D;
+  out.Width=w;out.Height=h;out.Format=TEX_FORMAT_RGBA8_UNORM;
+  out.MipLevels=1;out.BindFlags=BIND_RENDER_TARGET;
+  RefCntAutoPtr<ITexture> target;
+  device->CreateTexture(out,nullptr,&target);
+  if(!stencil || !target)throw std::runtime_error("Stencil readback image allocation failed");
+  const auto shader=[&](const uint32_t* code,size_t bytes,SHADER_TYPE stage) {
+    ShaderCreateInfo ci{};ci.Desc.Name="Native stencil readback";
+    ci.Desc.ShaderType=stage;ci.Desc.UseCombinedTextureSamplers=false;
+    ci.EntryPoint="main";ci.ByteCode=code;ci.ByteCodeSize=bytes;
+    RefCntAutoPtr<IShader> result;device->CreateShader(ci,&result);return result;
+  };
+  auto vs=shader(eor::gpu::relayout::kRelayoutVS,sizeof(gpu::relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
+  auto ps=shader(gpu::relayout::kStencilReadback,sizeof(gpu::relayout::kStencilReadback),SHADER_TYPE_PIXEL);
+  if(!vs || !ps)throw std::runtime_error("Stencil readback shader creation failed");
+  GraphicsPipelineStateCreateInfo ci{};
+  ci.PSODesc.Name="Native stencil readback";
+  ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
+  ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+  ci.pVS=vs;ci.pPS=ps;
+  auto& pipeline=ci.GraphicsPipeline;
+  pipeline.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  pipeline.RasterizerDesc.CullMode=CULL_MODE_NONE;
+  pipeline.DepthStencilDesc.DepthEnable=false;
+  pipeline.DepthStencilDesc.DepthWriteEnable=false;
+  pipeline.NumRenderTargets=1;pipeline.RTVFormats[0]=out.Format;
+  RefCntAutoPtr<IPipelineState> pso;
+  device->CreateGraphicsPipelineState(ci,&pso);
+  if(!pso)throw std::runtime_error("Stencil readback PSO creation failed");
+  RefCntAutoPtr<IShaderResourceBinding> binding;
+  pso->CreateShaderResourceBinding(&binding,true);
+  if(!binding || !binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source"))
+    throw std::runtime_error("Stencil readback binding missing");
+  binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source")->Set(stencil);
+  auto* rtv=target->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  if(!rtv)throw std::runtime_error("Stencil readback RTV missing");
+  context->SetRenderTargets(1,&rtv,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const Viewport vp{0.f,0.f,float(w),float(h),0.f,1.f};
+  const Rect clip{0,0,int(w),int(h)};
+  context->SetViewports(1,&vp,w,h);context->SetScissorRects(1,&clip,w,h);
+  context->SetPipelineState(pso);
+  context->CommitShaderResources(binding,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  return ReadPixels(device,context,target);
+}
+
+static void VerifyFloat24SceneResolve(IRenderDevice* device,IDeviceContext* context,
+    eor::gpu::DiligentAotShaderModules& modules,const eor::aot::ShaderBank& bank,
+    const eor::aot::EffectCatalog& effects) {
   namespace gpu=eor::gpu;
   constexpr Uint32 w=16,h=16;
   const eor::native::Size size{w,h};
@@ -1522,19 +1584,76 @@ static void VerifyFloat24SceneResolve(IRenderDevice* device,IDeviceContext* cont
     throw std::runtime_error("Float24 partial Resolve published incomplete texture");
   const auto left_depth=eor::xdk::DecodeDepth20e4(eor::xdk::EncodeDepth20e4(clear.depth,eor::xdk::Depth20e4Rounding::NearestEven));
   clear.flags=0x10;clear.has_color=false;clear.has_rect=true;clear.rect={8,0,16,16};clear.depth=1.f;
-  if(!scene.ClearVerifiedOriginalXdk(clear,size) || !scene.ResolveOriginalDepthIntermediate(8,6,right) ||
+  if(!scene.ClearVerifiedOriginalXdk(clear,size))
+    throw std::runtime_error("Float24 scene regional clear failed");
+  // Actual original USA shader pair, with native PSO and SRB, writes the
+  // right half of the graph-owned depth image. The left half is already
+  // snapshotted. Never substitute a fixture-only shader or a second clear.
+  auto pass=FillRectPass();
+  pass.original_depth20e4_mode=gpu::Depth20e4Mode::NearestEven;
+  auto& state=pass.exact_render_state;
+  state.DSVFormat=TEX_FORMAT_D32_FLOAT_S8X24_UINT;
+  auto& ds=state.DepthStencilDesc;
+  ds.DepthEnable=True;ds.DepthWriteEnable=True;ds.DepthFunc=COMPARISON_FUNC_LESS;
+  ds.StencilEnable=True;ds.StencilReadMask=0xff;ds.StencilWriteMask=0xff;
+  ds.FrontFace.StencilFunc=COMPARISON_FUNC_ALWAYS;
+  ds.FrontFace.StencilFailOp=STENCIL_OP_KEEP;
+  ds.FrontFace.StencilDepthFailOp=STENCIL_OP_KEEP;
+  ds.FrontFace.StencilPassOp=STENCIL_OP_REPLACE;
+  ds.BackFace=ds.FrontFace;
+  auto writer=gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,pass);
+  if(!writer.pipeline || !writer.bindings)throw std::runtime_error("Float24 scene original Draw pipeline unavailable");
+  auto shared=BufferOf(device,BIND_UNIFORM_BUFFER,std::array<uint32_t,8>{});
+  for(auto stage:{SHADER_TYPE_VERTEX,SHADER_TYPE_PIXEL}) {
+    auto* var=writer.bindings->GetVariableByName(stage,"HulkSharedConstants");
+    if(!var)throw std::runtime_error("Float24 scene original Draw ABI changed");
+    var->Set(shared);
+  }
+  const float guest_draw_depth=std::bit_cast<float>(0x3e80000cu);
+  const std::array<float,12> triangle{-1,-1,guest_draw_depth,1,3,-1,guest_draw_depth,1,-1,3,guest_draw_depth,1};
+  auto vb=BufferOf(device,BIND_VERTEX_BUFFER,triangle);
+  auto ib=BufferOf(device,BIND_INDEX_BUFFER,std::array<uint32_t,3>{0,1,2});
+  IBuffer* stream=vb.RawPtr();Uint64 offset=0;
+  const Viewport vp{0,0,float(w),float(h),0,1};
+  const Rect sc{8,0,16,16};
+  context->SetPipelineState(writer.pipeline);
+  context->SetViewports(1,&vp,w,h);context->SetScissorRects(1,&sc,w,h);
+  context->SetVertexBuffers(0,1,&stream,&offset,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->SetIndexBuffer(ib,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->SetStencilRef(0x5a);
+  std::array<float,1024> constants{};constants[21*4+1]=1;constants[21*4+3]=1;
+  modules.BindDirectFloatRegisters(context,writer.bindings,eor::aot::Stage::Pixel,constants);
+  context->CommitShaderResources(writer.bindings,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->DrawIndexed({3,VT_UINT32,DRAW_FLAG_VERIFY_ALL});
+  if(!scene.ResolveOriginalDepthIntermediate(8,6,right) ||
      scene.IntermediateColorSRV(8,gpu::OriginalResolvedView::DepthRR11) ||
      !scene.ResolveScene())throw std::runtime_error("Float24 scene Resolve failed");
+  const auto right_depth=eor::xdk::DecodeDepth20e4(eor::xdk::EncodeDepth20e4(guest_draw_depth,eor::xdk::Depth20e4Rounding::NearestEven));
   auto* view=scene.IntermediateColorSRV(8,gpu::OriginalResolvedView::DepthFloatRR11);
   if(!view || view->GetTexture()->GetDesc().Format!=TEX_FORMAT_R32_FLOAT)
     throw std::runtime_error("Float24 Resolve has no decoded sampled image");
   const auto pixels=ReadPixels(device,context,view->GetTexture());
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
     uint32_t value=0;std::memcpy(&value,pixels.data()+4u*(y*w+x),4u);
-    if(value!=std::bit_cast<uint32_t>(x<w/2?left_depth:1.f))
-      throw std::runtime_error("Float24 scene Resolve decoded depth mismatch");
+    if(value!=std::bit_cast<uint32_t>(x<w/2?left_depth:right_depth))
+      throw std::runtime_error("Float24 scene Clear/Draw/Resolve decoded depth mismatch");
   }
-  std::cout<<"D24FS8 native scene Clear and regional Resolve original-range readback passed\n";
+  auto* resolved_color=scene.ResolvedColorSRV();
+  if(!resolved_color)throw std::runtime_error("Float24 scene color readback unavailable");
+  const auto rgba=ReadPixels(device,context,resolved_color->GetTexture());
+  const auto stencil=ReadPackedStencil(device,context,scene.IntermediatePackedDepthTexture(8));
+  if(rgba.size()!=size_t(w)*h*4u || stencil.size()!=rgba.size() || pixels.size()!=rgba.size())
+    throw std::runtime_error("Float24 scene invalid readback size");
+  for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
+    const auto i=4u*(y*w+x);
+    const std::array<std::byte,4> expected_color{std::byte{0},
+        x<w/2?std::byte{0}:std::byte{255},x<w/2?std::byte{255}:std::byte{0},std::byte{255}};
+    const std::array<std::byte,4> expected_stencil{x<w/2?std::byte{0x39}:std::byte{0x5a},std::byte{0},std::byte{0},std::byte{255}};
+    if(!std::equal(expected_color.begin(),expected_color.end(),rgba.begin()+i) ||
+       !std::equal(expected_stencil.begin(),expected_stencil.end(),stencil.begin()+i))
+      throw std::runtime_error("Float24 scene Clear/Draw/Resolve color or stencil mismatch");
+  }
+  std::cout<<"D24FS8 native scene Clear Draw Resolve color depth stencil readback passed\n";
 }
 
 static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context,bool float24=false) {
@@ -1621,61 +1740,7 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   // on the real resolved depth/stencil image; compare every output byte.
   auto* image=scene.IntermediatePackedDepthTexture(16);
   if(!image)throw std::runtime_error("Stencil readback depth snapshot missing");
-  TextureViewDesc stencil_desc{};
-  stencil_desc.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
-  if(image->GetDesc().Format==TEX_FORMAT_D24_UNORM_S8_UINT)
-    stencil_desc.Format=TEX_FORMAT_X24_TYPELESS_G8_UINT;
-  else if(image->GetDesc().Format==TEX_FORMAT_D32_FLOAT_S8X24_UINT)
-    stencil_desc.Format=TEX_FORMAT_X32_TYPELESS_G8X24_UINT;
-  else throw std::runtime_error("Unexpected stencil format");
-  RefCntAutoPtr<ITextureView> stencil;
-  image->CreateView(stencil_desc,&stencil);
-  TextureDesc out{};
-  out.Name="Native stencil byte readback";out.Type=RESOURCE_DIM_TEX_2D;
-  out.Width=w;out.Height=h;out.Format=TEX_FORMAT_RGBA8_UNORM;
-  out.MipLevels=1;out.BindFlags=BIND_RENDER_TARGET;
-  RefCntAutoPtr<ITexture> target;
-  device->CreateTexture(out,nullptr,&target);
-  if(!stencil || !target)throw std::runtime_error("Stencil readback image allocation failed");
-  const auto shader=[&](const uint32_t* code,size_t bytes,SHADER_TYPE stage) {
-    ShaderCreateInfo ci{};ci.Desc.Name="Native stencil readback";
-    ci.Desc.ShaderType=stage;ci.Desc.UseCombinedTextureSamplers=false;
-    ci.EntryPoint="main";ci.ByteCode=code;ci.ByteCodeSize=bytes;
-    RefCntAutoPtr<IShader> result;device->CreateShader(ci,&result);return result;
-  };
-  auto vs=shader(gpu::relayout::kRelayoutVS,sizeof(gpu::relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
-  auto ps=shader(gpu::relayout::kStencilReadback,sizeof(gpu::relayout::kStencilReadback),SHADER_TYPE_PIXEL);
-  if(!vs || !ps)throw std::runtime_error("Stencil readback shader creation failed");
-  GraphicsPipelineStateCreateInfo ci{};
-  ci.PSODesc.Name="Native stencil readback";
-  ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
-  ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
-  ci.pVS=vs;ci.pPS=ps;
-  auto& pipeline=ci.GraphicsPipeline;
-  pipeline.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-  pipeline.RasterizerDesc.CullMode=CULL_MODE_NONE;
-  pipeline.DepthStencilDesc.DepthEnable=false;
-  pipeline.DepthStencilDesc.DepthWriteEnable=false;
-  pipeline.NumRenderTargets=1;pipeline.RTVFormats[0]=out.Format;
-  RefCntAutoPtr<IPipelineState> pso;
-  device->CreateGraphicsPipelineState(ci,&pso);
-  if(!pso)throw std::runtime_error("Stencil readback PSO creation failed");
-  RefCntAutoPtr<IShaderResourceBinding> binding;
-  pso->CreateShaderResourceBinding(&binding,true);
-  if(!binding || !binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source"))
-    throw std::runtime_error("Stencil readback binding missing");
-  binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source")->Set(stencil);
-  auto* rtv=target->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
-  if(!rtv)throw std::runtime_error("Stencil readback RTV missing");
-  context->SetRenderTargets(1,&rtv,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-  const Viewport vp{0.f,0.f,float(w),float(h),0.f,1.f};
-  const Rect clip{0,0,int(w),int(h)};
-  context->SetViewports(1,&vp,w,h);context->SetScissorRects(1,&clip,w,h);
-  context->SetPipelineState(pso);
-  context->CommitShaderResources(binding,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-  context->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
-  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
-  if(ReadPixels(device,context,target)!=expected_stencil)
+  if(ReadPackedStencil(device,context,image)!=expected_stencil)
     throw std::runtime_error("Native stencil relayout byte roundtrip mismatch");
   if(float24)std::cout<<"D24FS8 1x-4x-1x depth and stencil sample relayout readback passed\n";
   else std::cout<<"Native sample relayout distinct color and stencil pixels matched; depth transfers executed\n";
@@ -2246,6 +2311,16 @@ int main(int argc,char** argv) {
       VerifyUsaFrontendMeshes(device,argv[2],argv[3]);
       return 0;
     }
+    if(argc==4 && std::strcmp(argv[1],"--float24-scene")==0) {
+      eor::aot::ShaderBank bank;bank.Load(argv[2]);
+      eor::aot::EffectCatalog effects;effects.Load(argv[3]);
+      if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)
+        throw std::runtime_error("Float24 original shader bank coverage incomplete");
+      eor::gpu::DiligentAotShaderModules shaders(device);
+      VerifyFloat24SceneResolve(device,context,shaders,bank,effects);
+      VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
+      return 0;
+    }
     if(argc==4 && std::strcmp(argv[1],"--rectlist-depth-bias")==0) {
       const auto& d24=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
       const auto& d32=device->GetTextureFormatInfoExt(TEX_FORMAT_D32_FLOAT_S8X24_UINT);
@@ -2258,7 +2333,7 @@ int main(int argc,char** argv) {
       if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)
         throw std::runtime_error("RECTLIST original shader bank coverage incomplete");
       eor::gpu::DiligentAotShaderModules shaders(device);
-      VerifyFloat24SceneResolve(device,context);
+      VerifyFloat24SceneResolve(device,context,shaders,bank,effects);
       VerifyNativeSampleRelayout(device,context,true);
       VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
       VerifyFillRectRegisters(device,context,shaders,bank,effects);

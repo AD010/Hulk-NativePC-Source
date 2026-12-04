@@ -24,7 +24,7 @@ BANKS = ('eor_offline/hulk_shader_bank.bin', 'eor_offline/HEORMAT2.bin')
 MARKER = 'RECTLIST D24 constant and slope bias readbacks passed'
 D32_MARKER = 'RECTLIST D32S8 constant, slope and sub-D24-LSB bias readbacks passed'
 FLOAT24_MARKER = 'Original USA fragment shader 20e4 quantization and D32S8 depth comparisons passed'
-FLOAT24_RESOLVE_MARKER = 'D24FS8 native scene Clear and regional Resolve original-range readback passed'
+FLOAT24_RESOLVE_MARKER = 'D24FS8 native scene Clear Draw Resolve color depth stencil readback passed'
 FLOAT24_RELAYOUT_MARKER = 'D24FS8 1x-4x-1x depth and stencil sample relayout readback passed'
 FLOAT24_INACTIVE_MARKER = 'D24FS8 bound but inactive 4x depth preserves original color Draw readback passed'
 
