@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,10 +38,56 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-private-postprocess-epochs-proof' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  verify_original_postprocess:
+    name: Verify original postprocess shader bank and attachment epochs
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-command verify original shader proofs and repaired attachment epochs'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Strict MSVC source target graph regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $test=Join-Path $env:RUNNER_TEMP 'hulk-epochs.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$test" native_port/src/eor_xdk_draw_capture.cpp native_port/src/eor_native_frame.cpp ci/eor_original_target_graph_test.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'Target graph compilation failed' }
+          & $test
+          if ($LASTEXITCODE -ne 0) { throw 'Target graph regression failed' }
+          Write-Host '[HULK/EPOCHS] Original target graph regressions passed'
+      - name: Authenticate bank and execute native shader proof against actual modules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $work=Join-Path $env:RUNNER_TEMP 'hulk-proof'
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          try {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $work
+            if ($LASTEXITCODE -ne 0) { throw 'Private bank download failed' }
+            $pack=Join-Path $work 'Hulk-EoR-Offline-USA.zip'
+            python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+            if ($LASTEXITCODE -ne 0) { throw 'Private bank authentication failed' }
+            Expand-Archive -LiteralPath $pack -DestinationPath $work -Force
+            $test=Join-Path $work 'proof.exe'
+            & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$test" native_port/src/eor_spirv_bank.cpp native_port/src/eor_spirv_texture_bindings.cpp ci/eor_private_projection_bank_test.cpp
+            if ($LASTEXITCODE -ne 0) { throw 'Shader proof compilation failed' }
+            & $test (Join-Path $work 'eor_offline')
+            if ($LASTEXITCODE -ne 0) { throw 'Original shader proof failed' }
+            Write-Host '[HULK/POSTPROCESS] authenticated original shader proofs passed'
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+          }
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
