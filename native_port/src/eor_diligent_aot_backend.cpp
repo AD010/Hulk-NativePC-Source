@@ -1801,9 +1801,19 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
           s.format.original_graph.HostExtent(target,s.frame) : s.frame.world;
       const bool original_offscreen=source_extent.width!=s.frame.original_guest.width ||
                                     source_extent.height!=s.frame.original_guest.height;
-      if(selected->pipeline.original_view_space==VerifiedOriginalViewSpace::Offscreen &&
-         (!original_offscreen || source_extent.width!=host_extent.width || source_extent.height!=host_extent.height))
-        return false;
+      if(selected->pipeline.original_view_space==VerifiedOriginalViewSpace::Offscreen) {
+        // HostExtent is the graph's allocation contract, not the old
+        // Xbox dimensions. Only an authenticated 1x/4x relayout may
+        // scale an offscreen surface with the native screen.
+        const auto expected=MapOriginalOffscreenSampleGrid(
+            {source_extent.width,source_extent.height},
+            {s.frame.original_guest.width,s.frame.original_guest.height},
+            {s.frame.world.width,s.frame.world.height},
+            s.format.original_graph.RelayoutParticipant(target),
+            s.format.original_graph.Samples(target,0));
+        if(!original_offscreen || !expected || expected->width!=host_extent.width ||
+           expected->height!=host_extent.height)return false;
+      }
       if(s.format.full_color_overwrites.Contains(d.source_frame,d.source_ordinal) &&
          selected->pipeline.original_view_space!=(original_offscreen ?
              VerifiedOriginalViewSpace::Offscreen : VerifiedOriginalViewSpace::FullOutputPost))

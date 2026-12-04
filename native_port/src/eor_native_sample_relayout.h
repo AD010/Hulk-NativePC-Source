@@ -24,6 +24,26 @@ inline constexpr bool SameOriginalFourSampleRectangle(
   const auto tiles=((uint64_t(a.pitch)+79u)/80u)*((uint64_t(a.height)+15u)/16u);
   return tiles && uint64_t(a.base_tile)+tiles<=2048u;
 }
+// Offscreen render images usually retain their original EoR dimensions.
+// Only the already-proven 1x/4x sample rectangle handoff may share the
+// native screen lattice: half the physical screen in each dimension.
+struct NativeSampleGrid {
+  uint32_t width=0,height=0;
+  constexpr bool operator==(const NativeSampleGrid&) const noexcept=default;
+};
+inline constexpr std::optional<NativeSampleGrid> MapOriginalOffscreenSampleGrid(
+    NativeSampleGrid source,NativeSampleGrid screen,NativeSampleGrid physical,
+    bool relayout_participant,uint32_t samples) noexcept {
+  if(!source.width || !source.height || !screen.width || !screen.height ||
+     !physical.width || !physical.height || source==screen)return {};
+  if(relayout_participant && samples==4u &&
+     uint64_t(source.width)*2u==screen.width &&
+     uint64_t(source.height)*2u==screen.height) {
+    if((physical.width&1u) || (physical.height&1u))return {};
+    return NativeSampleGrid{physical.width/2u,physical.height/2u};
+  }
+  return source;
+}
 struct NativeSampleAddress {uint32_t x,y,sample;};
 inline constexpr NativeSampleAddress SingleToFourSource(
     uint32_t x,uint32_t y,uint32_t sample) noexcept {

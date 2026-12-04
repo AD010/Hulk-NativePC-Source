@@ -150,14 +150,12 @@ struct OriginalNativeTargetGraph {
   }
   native::Size HostExtent(uint32_t id,const native::FrameGeometry& frame) const noexcept {
     const auto source=SourceExtent(id,frame.original_guest);
-    if(RelayoutParticipant(id) && Samples(id,0)==4u &&
-       uint64_t(source.width)*2u==frame.original_guest.width &&
-       uint64_t(source.height)*2u==frame.original_guest.height) {
-      if((frame.world.width&1u) || (frame.world.height&1u))return {};
-      return {frame.world.width/2u,frame.world.height/2u};
-    }
-    return source.width==frame.original_guest.width && source.height==frame.original_guest.height ?
-        frame.world : source;
+    if(source.width==frame.original_guest.width && source.height==frame.original_guest.height)
+      return frame.world;
+    const auto mapped=MapOriginalOffscreenSampleGrid({source.width,source.height},
+        {frame.original_guest.width,frame.original_guest.height},
+        {frame.world.width,frame.world.height},RelayoutParticipant(id),Samples(id,0));
+    return mapped?native::Size{mapped->width,mapped->height}:native::Size{};
   }
   NativeColorFormat ColorFormat(uint32_t id,NativeColorFormat fallback) const noexcept {
     const auto it=color_formats.find(id);return it==color_formats.end()?fallback:it->second;
@@ -1349,8 +1347,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   }
   // Establish the expected terminal color extent from actual selections.
   // The replay below independently validates every binding and Resolve.
-  // This hint only enables regional proofs for native-size offscreen
-  // surfaces; screen-sized passes may use a different HUD viewport.
+  // The terminal source extent defines the screen lattice. Ordinary
+  // offscreen images retain their original size; a proven sample
+  // relayout participant can instead inherit half the native screen.
   std::optional<xdk::OriginalSurfaceExtent> terminal_extent;
   uint32_t terminal_rt0=active_color;
   for(const auto& cmd:source.commands) {
@@ -1457,17 +1456,26 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if(!control || !color_mask || !color_control)return reject("Draw fixed registers");
       if(!MatchOriginalUpperColorSelections(gpu,upper_owners,bound_upper_slots))
         return reject("Draw upper color target chronology");
-      // Offscreen surfaces retain their original size. For screen-sized
-      // surfaces prove coverage on the actual host pixel grid, for BOTH
-      // possible viewport mappings (world/postprocess and fitted HUD).
-      // No shader/view classification is inferred from the surface size.
+      // Prove coverage on the same physical lattice as SceneTargets.
+      // For screen-sized surfaces consider BOTH possible viewport
+      // mappings (world/postprocess and fitted HUD). A proven offscreen
+      // sample relayout can be scaled, but never use a fitted HUD.
       std::optional<OriginalClearCoverage::Rect> accessed;
       const auto raster_owner=active_color ? active_color : *active_depth;
       const auto extent=graph.extents.at(raster_owner);
       const bool no_fragments=gpu.raster && OriginalRasterHasNoCoverage(*gpu.raster,extent);
+      native::Size offscreen_host{extent.width,extent.height};
       if(terminal_extent && extent!=*terminal_extent && gpu.raster) {
+        if(physical.width) {
+          native::FrameGeometry layout{};
+          layout.original_guest={terminal_extent->width,terminal_extent->height};
+          layout.world=physical;
+          offscreen_host=graph.HostExtent(raster_owner,layout);
+          if(!offscreen_host.width || !offscreen_host.height)
+            return reject("invalid physical offscreen sample extent");
+        }
         const auto raster=native::MapOriginalRasterWindow(*gpu.raster,
-            {extent.width,extent.height},{0,0,extent.width,extent.height});
+            {extent.width,extent.height},{0,0,offscreen_host.width,offscreen_host.height});
         if(raster) {
           const auto& r=raster->scissor;
           accessed=OriginalClearCoverage::Rect{int32_t(r.left),int32_t(r.top),
@@ -1513,7 +1521,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         }
         if(!accessed)return false;
         if((*accessed)[0]==(*accessed)[2] || (*accessed)[1]==(*accessed)[3])return true;
-        return region_ready(initialized,owner,aspect,*accessed);
+        if(offscreen_host.width==extent.width && offscreen_host.height==extent.height)
+          return region_ready(initialized,owner,aspect,*accessed);
+        const auto found=partial_clears.find({owner,aspect});
+        return found!=partial_clears.end() &&
+            found->second.CoversMapped(*accessed,extent.width,extent.height,
+                                       offscreen_host.width,offscreen_host.height);
       };
       // A fragment that cannot reach the color stage cannot blend with
       // the destination. Keep the actual Draw and attachment validation;

@@ -931,6 +931,31 @@ int main() {
   const auto physical_plan=native::PlanFrame(physical);
   const auto final_extent=alternate_graph.HostExtent(alternate_graph.final_color,physical_plan);
   assert(final_extent.width==2560 && final_extent.height==1600);
+  // Same graph allocator and draw preflight must agree on the exact
+  // offscreen size, including a half-screen 4x sample relayout.
+  {
+    gpu::OriginalNativeTargetGraph grid{};
+    grid.extents={{1u,{1280,720}},{2u,{640,360}},{3u,{640,360}},{4u,{320,180}}};
+    grid.sample_counts={{1u,1u},{2u,4u},{3u,4u},{4u,1u}};
+    grid.color_sample_relayouts.emplace(2u,1u);
+    native::FrameGeometry native_frame{};
+    native_frame.original_guest={1280,720};
+    native_frame.world={2560,1600};
+    const auto scaled=grid.HostExtent(2u,native_frame);
+    const auto independent=grid.HostExtent(3u,native_frame);
+    const auto quarter=grid.HostExtent(4u,native_frame);
+    assert(scaled.width==1280 && scaled.height==800);
+    assert(independent.width==640 && independent.height==360);
+    assert(quarter.width==320 && quarter.height==180);
+    gpu::OriginalClearCoverage clear;
+    assert(!clear.Add({0,0,320,180},640,360));
+    assert(clear.CoversMapped({0,0,640,400},640,360,scaled.width,scaled.height));
+    assert(!clear.CoversMapped({0,0,641,400},640,360,scaled.width,scaled.height));
+    native_frame.world={2561,1600};
+    const auto invalid=grid.HostExtent(2u,native_frame);
+    assert(!invalid.width && !invalid.height);
+    assert(grid.HostExtent(3u,native_frame).width==640);
+  }
   // Explicit disabling of unused higher color slots cannot change RT0,
   // its initialization, or its subsequent Resolve.
   auto unbind=frame;

@@ -17,6 +17,17 @@ int main() {
   wrong=small;wrong.samples=2;assert(!SameOriginalFourSampleRectangle(large,wrong));
   wrong=large;wrong.base_tile=2000;
   auto other=small;other.base_tile=2000;assert(!SameOriginalFourSampleRectangle(wrong,other));
+  const NativeSampleGrid screen{1280,720},half{640,360},quarter{320,180};
+  const NativeSampleGrid native{2560,1600},native_half{1280,800};
+  assert(MapOriginalOffscreenSampleGrid(half,screen,native,true,4u)==native_half);
+  assert(MapOriginalOffscreenSampleGrid(half,screen,native,false,4u)==half);
+  assert(MapOriginalOffscreenSampleGrid(half,screen,native,true,1u)==half);
+  assert(MapOriginalOffscreenSampleGrid(quarter,screen,native,true,4u)==quarter);
+  assert(MapOriginalOffscreenSampleGrid(half,screen,screen,true,4u)==half);
+  assert(!MapOriginalOffscreenSampleGrid(half,screen,{2561,1600},true,4u));
+  assert(!MapOriginalOffscreenSampleGrid(half,screen,{2560,1601},true,4u));
+  assert(!MapOriginalOffscreenSampleGrid(screen,screen,native,true,4u));
+  assert(!MapOriginalOffscreenSampleGrid({},screen,native,true,4u));
   // Test EVERY sample of both source and two actual host extents.
   for(const auto w:{1280u,2560u}) {
     const uint32_t h=w==1280u?720u:1600u;
