@@ -1,0 +1,145 @@
+#pragma once
+#include "Sm3NativeBank.h"
+#include "Sm3WorldTextureCatalog.h"
+#include "Sm3WorldMaterialCatalog.h"
+namespace hulkpc::sm3 {
+// Device-local owner. No global COM pointers and no original engine memory
+// is interpreted as a texture object. The archive stays read-locked.
+// Caller must create/destroy this owner on the original render thread.
+class WorldTextureArchive {
+    HANDLE file_=INVALID_HANDLE_VALUE;
+    WorldTextureCatalog catalog_;
+    WorldMaterialCatalog materials_;
+    IDirect3DDevice9* device_=nullptr; // borrowed, owner must outlive us
+    struct Entry {uint32_t id{};uint64_t touched{};size_t bytes{};ComPtr<IDirect3DTexture9> texture;};
+    std::vector<Entry> cache_;
+    size_t used_=0;
+    uint64_t clock_=0;
+    static constexpr size_t Budget=64u<<20;
+    bool ReadTexture(const WorldTextureRecord& r,std::vector<uint8_t>& out) {
+        LARGE_INTEGER at{};at.QuadPart=r.offset;
+        std::vector<uint8_t> b(r.bytes);DWORD got=0;
+        std::array<uint8_t,32> digest{};
+        if(file_==INVALID_HANDLE_VALUE||!SetFilePointerEx(file_,at,nullptr,FILE_BEGIN)||
+           !ReadFile(file_,b.data(),r.bytes,&got,nullptr)||got!=r.bytes||!Digest(b,digest)||digest!=r.digest)return false;
+        out=std::move(b);return true;
+    }
+public:
+    WorldTextureArchive()=default;
+    WorldTextureArchive(const WorldTextureArchive&)=delete;
+    WorldTextureArchive& operator=(const WorldTextureArchive&)=delete;
+    ~WorldTextureArchive(){Close();}
+    void Close() noexcept {
+        cache_.clear();used_=0;clock_=0;device_=nullptr;
+        if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        catalog_=WorldTextureCatalog{};materials_=WorldMaterialCatalog{};
+    }
+    bool Open(const std::filesystem::path& bridge) {
+        if(file_!=INVALID_HANDLE_VALUE)return false;
+        std::vector<uint8_t> b,w;std::array<uint8_t,32> digest{};
+        WorldTextureCatalog catalog;WorldMaterialCatalog materials;
+        if(!ReadPrivate(bridge/L"SM3"/L"HSM3TEX1.bin",WorldTextureCatalogBytes,b)||
+           !Digest(b,digest)||Hex(digest)!=L"dbea2c07e56e02dccc8263d2ee38bdf1f8a3ea96d8b712515a300a0c1325daa5"||
+           !catalog.Parse(b)||Hex(catalog.ArchiveDigest())!=L"74f457f1f6c4aed21ebd6b376ee503e841229d97dc5c127936dae75dc3fddb5c"||
+           !ReadPrivate(bridge/L"SM3"/L"HSM3WIR1.bin",238892,w)||!Digest(w,digest)||
+           Hex(digest)!=L"0a6e9d2c4f125402abd47450a83ae843c5d0735554e7d4dc6cdc76c93454ea56"||!materials.Parse(w))return false;
+        for(const auto& r:materials.Rows())for(auto id:r.material.textures)if(!catalog.Find(id))return false;
+        // Pin the exact category-8 index, and validate individual DDS hashes
+        // before upload. Do not perform a 1.45GB full hash on the render thread.
+        if(!ReadPrivate(bridge/L"Data"/L"index.ind",379552,b)||!Digest(b,digest)||
+           Hex(digest)!=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2")return false;
+        HANDLE f=CreateFileW((bridge/L"Data"/L"TEXTURES.ARC").c_str(),GENERIC_READ,FILE_SHARE_READ,
+                             nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(f==INVALID_HANDLE_VALUE)return false;
+        BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
+        DWORD footer=0,got=0;
+        if(!GetFileInformationByHandle(f,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+           !GetFileSizeEx(f,&size)||size.QuadPart!=WorldTextureArchiveBytes||
+           !ReadFile(f,&footer,4,&got,nullptr)||got!=4||footer!=0x568a78aeu){
+            CloseHandle(f);return false;
+        }
+        catalog_=std::move(catalog);materials_=std::move(materials);file_=f;return true;
+    }
+    const WorldMaterialRecord* Material(uint32_t model,uint32_t ordinal)const noexcept {
+        return file_!=INVALID_HANDLE_VALUE?materials_.Find(model,ordinal):nullptr;
+    }
+    const auto& Records()const noexcept{return catalog_.Rows();}
+    bool VerifyReadback(uint32_t id,IDirect3DTexture9* tex){
+        const auto* r=catalog_.Find(id);
+        if(!r||!tex||tex->GetLevelCount()!=r->levels)return false;
+        std::vector<uint8_t> bytes;std::array<WorldMip,14> mips{};
+        if(!ReadTexture(*r,bytes)||!ValidateWorldDds(*r,bytes,mips))return false;
+        for(unsigned i=0;i<r->levels;++i){
+            const auto& m=mips[i];D3DLOCKED_RECT rect{};
+            if(FAILED(tex->LockRect(i,&rect,nullptr,D3DLOCK_READONLY)))return false;
+            bool equal=rect.pBits&&rect.Pitch>0&&uint32_t(rect.Pitch)>=m.rowBytes&&
+                uint64_t(m.rows-1)*uint32_t(rect.Pitch)+m.rowBytes<=SIZE_MAX;
+            if(equal)for(unsigned j=0;j<m.rows;++j){
+                if(std::memcmp(static_cast<const uint8_t*>(rect.pBits)+size_t(j)*uint32_t(rect.Pitch),
+                               bytes.data()+m.offset+size_t(j)*m.rowBytes,m.rowBytes)){equal=false;break;}
+            }
+            if(FAILED(tex->UnlockRect(i))||!equal)return false;
+        }
+        return true;
+    }
+    // State is provided by a verified pass; a resource ID never selects
+    // its sampler's filtering or sRGB behavior. Retain actual COM ownership.
+    bool Acquire(IDirect3DDevice9* dev,uint32_t id,const std::array<DWORD,13>& sampler,
+                 WorldTextureWitness<TextureInput>& output,ComPtr<IDirect3DBaseTexture9>& retained){
+        if(!dev||(device_&&device_!=dev)||file_==INVALID_HANDLE_VALUE)return false;
+        const auto* r=catalog_.Find(id);if(!r)return false;
+        auto publish=[&](IDirect3DTexture9* tex){
+            tex->AddRef();ComPtr<IDirect3DBaseTexture9> ref(tex);
+            WorldTextureWitness<TextureInput> witness{id,{tex,sampler,true}};
+            output=witness;retained=std::move(ref);return true;
+        };
+        for(auto& c:cache_)if(c.id==id){c.touched=++clock_;return publish(c.texture.get());}
+        std::vector<uint8_t> bytes;std::array<WorldMip,14> mips{};
+        if(!ReadTexture(*r,bytes)||!ValidateWorldDds(*r,bytes,mips))return false;
+        IDirect3DTexture9* raw=nullptr;
+        HRESULT hr=dev->CreateTexture(r->width,r->height,r->levels,0,static_cast<D3DFORMAT>(r->format),
+                                      D3DPOOL_MANAGED,&raw,nullptr);
+        ComPtr<IDirect3DTexture9> tex(raw);
+        if(FAILED(hr)||!tex||tex->GetLevelCount()!=r->levels)return false;
+        for(unsigned i=0;i<r->levels;++i){
+            D3DSURFACE_DESC desc{};const auto& m=mips[i];
+            if(FAILED(tex->GetLevelDesc(i,&desc))||desc.Width!=m.width||desc.Height!=m.height||
+               desc.Format!=static_cast<D3DFORMAT>(r->format)||desc.Pool!=D3DPOOL_MANAGED)return false;
+            D3DLOCKED_RECT rect{};
+            if(FAILED(tex->LockRect(i,&rect,nullptr,0)))return false;
+            bool copied=CopyWorldMip(bytes,m,rect.pBits,rect.Pitch);
+            if(FAILED(tex->UnlockRect(i))||!copied)return false;
+        }
+        // Keep a bounded set of managed resources. Borrowed texture
+        // references survive eviction and must be released by the caller.
+        const size_t n=r->bytes-128;
+        if(n>Budget)return false;
+        while(used_>Budget-n&&!cache_.empty()){
+            const auto i=std::min_element(cache_.begin(),cache_.end(),[](const auto& a,const auto& b){return a.touched<b.touched;});
+            used_-=i->bytes;cache_.erase(i);
+        }
+        cache_.push_back({id,++clock_,n,std::move(tex)});used_+=n;device_=dev;
+        return publish(cache_.back().texture.get());
+    }
+};
+// Real native texture acquisition for an explicitly authenticated original
+// model/surface. This does not select a live model ID or fabricate constants.
+// The future original draw caller owns those witnesses and alpha/pass state.
+template<class Draw>
+HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchive& archive,
+    IDirect3DDevice9* dev,uint32_t model,uint32_t surface,uint32_t expectedKey,uint32_t effect,uint32_t ordinal,
+    bool alpha,bool alphaKnown,const std::array<MaterialBlock,4>& floats,
+    const std::array<std::array<DWORD,13>,4>& samplers,
+    std::array<MaterialTextureBlock<TextureInput>,3> otherTextures,const PassInputs& additional,
+    Draw&& draw,bool& attempted,bool& restored){
+    attempted=false;restored=true;
+    const auto* material=archive.Material(model,surface);
+    if(!material||material->key!=expectedKey||material->material.effect!=effect)return D3DERR_INVALIDCALL;
+    std::array<WorldTextureWitness<TextureInput>,4> witnesses{};
+    std::array<ComPtr<IDirect3DBaseTexture9>,4> retained;
+    for(size_t i=0;i<4;++i)
+        if(!archive.Acquire(dev,material->material.textures[i],samplers[i],witnesses[i],retained[i]))return D3DERR_INVALIDCALL;
+    return bank.ExecuteFromWorldMaterial(dev,material->Wire(),expectedKey,effect,ordinal,alpha,alphaKnown,
+        floats,witnesses,otherTextures,additional,std::forward<Draw>(draw),attempted,restored);
+}
+}
