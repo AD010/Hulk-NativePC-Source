@@ -773,7 +773,7 @@ int main() {
          OriginalTriangleStripVertex(2,0)==2u &&
          OriginalTriangleStripVertex(2,1)==3u &&
          OriginalTriangleStripVertex(2,2)==4u);
-  assert(kOriginalTriangleFan==5u && kOriginalTriangleStrip==6u);
+  static_assert(kOriginalTriangleFan==5u && kOriginalTriangleStrip==6u);
   // The exact geometry order established by USA initializer 0x8268b908:
   // Draw 466 / Resolve 530 in cloud QA #318/#320. The old fan shares
   // an exterior edge and must never establish full color initialization.

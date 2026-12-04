@@ -1736,10 +1736,10 @@ int main() {
   gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
   {
     auto fixed=*overwrite_regs->fixed_graphics_state;
-    const auto& live=*overwrite.calls[0].observed_vs_matrices;
+    const auto& overwrite_live=*overwrite.calls[0].observed_vs_matrices;
     fixed.original_register_values[raster_index]|=3u|(3u<<11u)|(1u<<20u);
-    assert(!gpu::OriginalFullColorOverwriteState(live,fixed));
-    assert(gpu::OriginalFullColorOverwriteState(live,fixed,true));
+    assert(!gpu::OriginalFullColorOverwriteState(overwrite_live,fixed));
+    assert(gpu::OriginalFullColorOverwriteState(overwrite_live,fixed,true));
   }
   const auto overwrite_plan=gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof);
   assert(overwrite_plan && overwrite_plan->format.full_color_overwrites==proof);
