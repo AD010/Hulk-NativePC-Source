@@ -99,10 +99,12 @@ def validate_tree(offsets,branches,leaves,polygons):
     need(len(state)==n,'unreachable octree node')
 
 
-def convert_block(raw,at,source,target):
+def convert_block(raw,at,source,target,*,outer_count=True):
     """Return end offset, serialized block, and authenticated structural counts."""
     r=Reader(raw,source,target,at)
-    need(r.take(HEADER_FMT)==HEADER,'EColOctree class table')
+    if outer_count:
+        need(r.take('I')==(1,),'single collision block count')
+    need(r.take('2IHIIHI')==HEADER[1:],'EColOctree class table')
     count,=r.take('I');blob=r.bytes(count);r.out.extend(blob)
     offsets=r.array('I');branches=r.array('8H');leaves=r.array('2I')
     bounds=r.floats('6f');need(all(a<=b for a,b in zip(bounds[:3],bounds[3:])),'octree bounds')
