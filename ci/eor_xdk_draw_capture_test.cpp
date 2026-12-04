@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_xdk_draw_capture.h"
+#include "../native_port/src/eor_clip_coverage.h"
 #include <cassert>
 #include <bit>
 #include <cstring>
@@ -678,6 +679,24 @@ int main() {
          OriginalTriangleStripVertex(2,1)==3u &&
          OriginalTriangleStripVertex(2,2)==4u);
   assert(kOriginalTriangleFan==5u && kOriginalTriangleStrip==6u);
+  // The exact geometry order established by USA initializer 0x8268b908:
+  // Draw 466 / Resolve 530 in cloud QA #318/#320. The old fan shares
+  // an exterior edge and must never establish full color initialization.
+  {
+    const std::array<std::array<float,4>,4> quad{{
+        {-1.f,1.f,0.f,1.f},{1.f,1.f,0.f,1.f},
+        {-1.f,-1.f,0.f,1.f},{1.f,-1.f,0.f,1.f}}};
+    std::array<uint32_t,6> fan{},strip{};
+    for(uint32_t triangle=0;triangle<2u;++triangle)
+      for(uint32_t corner=0;corner<3u;++corner) {
+        fan[3u*triangle+corner]=OriginalTriangleFanVertex(triangle,corner);
+        strip[3u*triangle+corner]=OriginalTriangleStripVertex(triangle,corner);
+      }
+    assert(!hulk::eor::native::CoversOriginalFullscreenRectangle(quad,fan));
+    assert(hulk::eor::native::CoversOriginalFullscreenRectangle(quad,strip));
+    auto partial=quad;partial[3][0]=.5f;
+    assert(!hulk::eor::native::CoversOriginalFullscreenRectangle(partial,strip));
+  }
   assert(!VerifiedTriangleListCount(5u,4u));
   assert(!VerifiedTriangleListCount(6u,2u));
   assert(!VerifiedTriangleListCount(6u,UINT32_MAX));
