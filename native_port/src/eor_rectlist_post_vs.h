@@ -62,8 +62,9 @@ CompleteRectPostVsStrip(const std::array<RectPostVsVertex<Varyings,Clips>,3>& in
   return out;
 }
 // Initial GPU admission is deliberately limited to finite, unit-W clip
-// rectangles wholly within XY/Z clip bounds. The exact VS proof separately
-// establishes preserved XYW. No CPU corner is added to the input stream.
+// input corners within XY/Z clip bounds. The exact VS proof separately
+// establishes preserved XYW; the fourth post-VS Z is raster-clipped.
+// No CPU corner is added to the input stream.
 inline bool IsUnitClipRectInput(std::span<const RectExport4> vertices,
     std::span<const uint32_t> indices) noexcept {
   if(indices.empty() || indices.size()%3u)return false;
@@ -81,6 +82,17 @@ inline bool IsUnitClipRectInput(std::span<const RectExport4> vertices,
     const float y0=std::min({p[0][1],p[1][1],p[2][1]});
     const float y1=std::max({p[0][1],p[1][1],p[2][1]});
     if(!(x0<x1 && y0<y1))return false;
+    // Both geometry programs select the longest squared XY edge using
+    // separate float32 multiply and add instructions. A very thin rect
+    // can round the diagonal to the length of a side, selecting the
+    // wrong corner under the original tie rule. Require a unique diagonal
+    // before admitting the Draw. Normal squares also rule out a tie
+    // caused by a device flushing subnormal intermediate values.
+    const float width=x1-x0,height=y1-y0;
+    const float width_squared=width*width,height_squared=height*height;
+    const float diagonal_squared=width_squared+height_squared;
+    if(!std::isnormal(width_squared) || !std::isnormal(height_squared) ||
+       !(diagonal_squared>width_squared && diagonal_squared>height_squared))return false;
     unsigned mask=0;
     for(const auto& v:p) {
       if((v[0]!=x0 && v[0]!=x1) || (v[1]!=y0 && v[1]!=y1))return false;

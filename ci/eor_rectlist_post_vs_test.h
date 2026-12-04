@@ -46,6 +46,16 @@ inline void TestOriginalRectPostVsReference() {
   std::array<RectExport4,3> clip{{{-1,-1,0,1},{1,-1,0,1},{-1,1,0,1}}};
   const std::array<uint32_t,3> clip_indices{0,1,2};
   assert(IsUnitClipRectInput(clip,clip_indices));
+  // A nonzero, axis-aligned rectangle can still have equal rounded
+  // squared diagonal/side lengths. Every corner permutation is unsafe.
+  const std::array<RectExport4,3> thin{{{-1,-1,0,1},{1,-1,0,1},
+      {-1,std::nextafter(-1.f,0.f),0,1}}};
+  const std::array<RectExport4,3> subnormal{{{0,0,0,1},{1e-20f,0,0,1},{0,1e-20f,0,1}}};
+  auto precision_indices=clip_indices;
+  do {
+    assert(!IsUnitClipRectInput(thin,precision_indices));
+    assert(!IsUnitClipRectInput(subnormal,precision_indices));
+  } while(std::next_permutation(precision_indices.begin(),precision_indices.end()));
   auto bad_clip=clip;bad_clip[1][3]=2.f;
   assert(!IsUnitClipRectInput(bad_clip,clip_indices));
   bad_clip=clip;bad_clip[1][0]=2.f;
