@@ -640,8 +640,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("src.index_count % 3u", geometry)
         self.assertNotIn("src.first_index % 3u", geometry)
         self.assertNotIn("host_first%3", geometry)
-        self.assertIn("count%3", upload)
-        self.assertNotIn("first%3", upload)
+        window = upload.split("DiligentMeshUploadBackend::IndexWindowInRange(", 1)[1]
+        self.assertRegex(window, r"group\s*=\s*point_list\s*\?\s*1u\s*:\s*line_list\s*\?\s*2u\s*:\s*3u")
+        self.assertRegex(window, r"count\s*%\s*group")
+        self.assertNotRegex(window, r"first\s*%\s*(?:3u?|group)\b")
+        self.assertIn("count>indices.size()-first", window)
         self.assertIn("!expected.index_buffer || !observed.index_buffer", geometry)
         cpp = (ROOT / "ci/eor_native_draw_geometry_test.cpp").read_text()
         self.assertIn("offset.first_index=1;", cpp)
@@ -703,16 +706,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
             success=hook.index("g_eor_ready_backbuffers.fetch_add(1", hook.index(start))
             self.assertLess(success, hook.index("return Result::kBackbufferReady", hook.index(start)))
 
-    def test_real_usa_menu_quad_fan_reaches_verified_vulkan_topology(self):
+    def test_real_usa_menu_quad_strip_reaches_verified_vulkan_topology(self):
         bridge=(ROOT / "native_port/src/eor_aot_draw_bridge.cpp").read_text()
         geometry=(ROOT / "native_port/src/eor_native_draw_geometry.cpp").read_text()
-        source=(ROOT / "native_port/src/eor_xdk_draw_capture.h").read_text()
+        topology=(ROOT / "native_port/src/eor_xenos_topology.h").read_text()
+        capture=(ROOT / "native_port/src/eor_xdk_draw_capture.h").read_text()
         cpp=(ROOT / "ci/eor_native_draw_geometry_test.cpp").read_text()
         self.assertIn("xdk::VerifiedTriangleListCount(",bridge)
-        self.assertIn("OriginalTriangleFanVertex(j/3u,j%3u)",geometry)
-        self.assertIn("primitive==6u",source)
+        self.assertIn("OriginalTriangleListSourcePosition(actual->primitive,j)",geometry)
+        self.assertRegex(topology,r"kOriginalTriangleStrip\s*=\s*6u")
+        self.assertIn("case kOriginalTriangleStrip:return OriginalTriangleStripVertex(",topology)
+        self.assertIn("primitive!=kOriginalTriangleStrip",capture)
         self.assertIn("0x8268BFE4u",cpp)
         self.assertIn("fanGpuDraw[0].draw.index_count==6",cpp)
+        self.assertIn("badFanSource.decoded_meshes[0].triangle_list_indices=",cpp)
 
     def test_live_original_xdk_buffer_bytes_match_original_gpu_resident_mesh(self):
         hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
