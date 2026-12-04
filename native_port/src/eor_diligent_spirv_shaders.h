@@ -33,9 +33,11 @@ class DiligentAotShaderModules final {
                                 aot::Stage stage,uint16_t xbox_cube_gamma_mask=0);
   // Immutable GPU PSOs may be shared by exact shader-module and graphics
   // state identity. The caller must allocate a fresh mutable SRB per owner.
+  // An optional, already verified, resource-free post-VS geometry stage
+  // is a separate PSO identity; ordinary VS/PS draws never use it.
   void CreateOrReuseOriginalGraphicsPipeline(Diligent::IShader* vertex,
       Diligent::IShader* pixel,const Diligent::GraphicsPipelineDesc& graphics,
-      Diligent::IPipelineState** result);
+      Diligent::IPipelineState** result,Diligent::IShader* geometry=nullptr);
   FloatRegisterAbi GetFloatRegisterAbi(const aot::ShaderBank& bank,
       const aot::Digest& digest,aot::Stage stage);
   // Immediately before CommitShaderResources, rename the stage's dynamic

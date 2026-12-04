@@ -187,6 +187,9 @@ bool EorWin32VulkanHost::Create(void* window) noexcept {
     // facilities; no guest PM4 processor or Xenos EDRAM surface exists.
     ci.Features.IndependentBlend=Diligent::DEVICE_FEATURE_STATE_ENABLED;
     ci.Features.DepthClamp=Diligent::DEVICE_FEATURE_STATE_OPTIONAL;
+    // RECTLIST needs post-vertex expansion. Do not make this feature a
+    // startup requirement on adapters that can render ordinary triangles.
+    ci.Features.GeometryShaders=Diligent::DEVICE_FEATURE_STATE_OPTIONAL;
     ci.Features.WireframeFill=Diligent::DEVICE_FEATURE_STATE_OPTIONAL;
     ci.Features.TextureCompressionBC=Diligent::DEVICE_FEATURE_STATE_OPTIONAL;
     ci.Features.AsyncShaderCompilation=Diligent::DEVICE_FEATURE_STATE_OPTIONAL;

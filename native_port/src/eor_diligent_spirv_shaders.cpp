@@ -93,16 +93,19 @@ struct DiligentAotShaderModules::State {
   struct CachedGraphics {
     OriginalGraphicsPipelineKey key;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;
+    // The optional post-VS module is not owned by the original VS/PS bank.
+    // Keep its identity alive as long as the corresponding PSO is cached.
+    Diligent::RefCntAutoPtr<Diligent::IShader> geometry;
   };
   // The shader pointers are owned by modules for this whole GPU generation.
   // Never share a mutable SRB: texture/constant state remains per Draw.
-  std::map<std::pair<Diligent::IShader*,Diligent::IShader*>,
-           std::vector<CachedGraphics>> graphics;
+  using GraphicsStages=std::tuple<Diligent::IShader*,Diligent::IShader*,Diligent::IShader*>;
+  std::map<GraphicsStages,std::vector<CachedGraphics>> graphics;
   size_t graphics_count=0;
   // Keep one recent overflow PSO when the permanent cache is saturated.
   // Like the hot-path reuse in EdgeOfTimeRecomp, this avoids rebuilding
   // consecutive identical graphics state without sharing mutable SRBs.
-  std::pair<Diligent::IShader*,Diligent::IShader*> overflow_pair{};
+  GraphicsStages overflow_stages{};
   std::optional<CachedGraphics> overflow_graphics;
   Diligent::RefCntAutoPtr<Diligent::IPipelineStateCache> driver_cache;
   std::filesystem::path cache_path;
@@ -234,7 +237,8 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
 }
 void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
     Diligent::IShader* vertex,Diligent::IShader* pixel,
-    const Diligent::GraphicsPipelineDesc& graphics,Diligent::IPipelineState** result) {
+    const Diligent::GraphicsPipelineDesc& graphics,Diligent::IPipelineState** result,
+    Diligent::IShader* geometry) {
   using namespace Diligent;
   if(!pixel) {
     // Vulkan permits a vertex-only raster pipeline, but never replace
@@ -255,8 +259,14 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
      !graphics.InputLayout.NumElements || !graphics.InputLayout.LayoutElements ||
      graphics.InputLayout.NumElements>DILIGENT_MAX_LAYOUT_ELEMENTS)
     throw std::invalid_argument("Invalid original graphics pipeline request");
-  const auto pair=std::make_pair(vertex,pixel);
-  const auto found=state_->graphics.find(pair);
+  // A post-VS rectangle stage consumes exactly three vertices. The
+  // caller still has to prove the original draw and stage interface.
+  if(geometry && (geometry->GetDesc().ShaderType!=SHADER_TYPE_GEOMETRY ||
+       graphics.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
+       state_->device->GetDeviceInfo().Features.GeometryShaders!=DEVICE_FEATURE_STATE_ENABLED))
+    throw std::invalid_argument("Invalid original post-VS geometry stage");
+  const State::GraphicsStages stages{vertex,pixel,geometry};
+  const auto found=state_->graphics.find(stages);
   if(found!=state_->graphics.end()) {
     auto& entries=found->second;
     for(size_t i=0;i<entries.size();++i) {
@@ -268,17 +278,19 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
       return;
     }
   }
-  if(state_->overflow_graphics && state_->overflow_pair==pair &&
+  if(state_->overflow_graphics && state_->overflow_stages==stages &&
      state_->overflow_graphics->key.Matches(graphics)) {
     *result=state_->overflow_graphics->pipeline.RawPtr();
     (*result)->AddRef();
     return;
   }
+  if(geometry && (geometry->GetStatus(true)!=SHADER_STATUS_READY || geometry->GetResourceCount()!=0))
+    throw std::invalid_argument("Original post-VS stage must be ready and resource-free");
   GraphicsPipelineStateCreateInfo ci{};
   ci.PSODesc.Name="EoR original source-verified Vulkan effect";
   ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
   ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
-  ci.pVS=vertex;ci.pPS=pixel;ci.GraphicsPipeline=graphics;
+  ci.pVS=vertex;ci.pPS=pixel;ci.pGS=geometry;ci.GraphicsPipeline=graphics;
   ci.pPSOCache=state_->driver_cache.RawPtr();
   RefCntAutoPtr<IPipelineState> pipeline;
   state_->device->CreateGraphicsPipelineState(ci,&pipeline);
@@ -293,14 +305,23 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
   try {
     if(state_->graphics_count<4096u &&
        (found==state_->graphics.end() || found->second.size()<32u)) {
-      auto& entries=state_->graphics[pair];
-      entries.push_back({OriginalGraphicsPipelineKey(graphics),pipeline});
+      // Construct the owning record before insertion; on allocation failure
+      // do not leave an empty cache bucket with an unowned geometry pointer.
+      State::CachedGraphics entry{OriginalGraphicsPipelineKey(graphics),pipeline,geometry};
+      if(found==state_->graphics.end()) {
+        std::vector<State::CachedGraphics> entries;
+        entries.push_back(std::move(entry));
+        state_->graphics.emplace(stages,std::move(entries));
+      } else {
+        auto& entries=found->second;
+        entries.push_back(std::move(entry));
+        if(entries.size()>1)std::swap(entries.front(),entries.back());
+      }
       ++state_->graphics_count;
-      if(entries.size()>1)std::swap(entries.front(),entries.back());
     } else {
-      State::CachedGraphics hot{OriginalGraphicsPipelineKey(graphics),pipeline};
+      State::CachedGraphics hot{OriginalGraphicsPipelineKey(graphics),pipeline,geometry};
       state_->overflow_graphics.emplace(std::move(hot));
-      state_->overflow_pair=pair;
+      state_->overflow_stages=stages;
     }
   } catch (...) { /* Optional cache allocation must not lose a valid PSO. */ }
   *result=pipeline.Detach();
@@ -342,7 +363,7 @@ void DiligentAotShaderModules::Clear() noexcept {
   if(state_) {
     state_->SaveDriverCache();
     state_->overflow_graphics.reset();
-    state_->overflow_pair={};
+    state_->overflow_stages={};
     state_->graphics.clear();
     state_->graphics_count=0;
     state_->modules.clear();

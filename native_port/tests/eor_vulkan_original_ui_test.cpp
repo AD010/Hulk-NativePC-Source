@@ -147,6 +147,20 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
   if(pso.pipeline.RawPtr()!=repeated.pipeline.RawPtr() ||
      pso.bindings.RawPtr()==repeated.bindings.RawPtr())
     throw std::runtime_error("Immutable PSO reuse lost independent mutable SRBs");
+  // A wrong shader stage must never alias the already cached VS/PS PSO.
+  auto* vertex=modules.GetOrCreate(bank,pass.original_vertex_shader_sha256,Stage::Vertex);
+  auto* pixel=modules.GetOrCreate(bank,pass.original_pixel_shader_sha256,Stage::Pixel);
+  auto exact=gpu;
+  exact.InputLayout.NumElements=static_cast<Uint32>(pass.exact_host_input_layout.size());
+  exact.InputLayout.LayoutElements=pass.exact_host_input_layout.data();
+  RefCntAutoPtr<IPipelineState> invalid;
+  bool rejected=false;
+  try {modules.CreateOrReuseOriginalGraphicsPipeline(vertex,pixel,exact,&invalid,vertex);}
+  catch(const std::invalid_argument&) {rejected=true;}
+  if(!rejected || invalid)throw std::runtime_error("Non-geometry module accepted as post-VS stage");
+  auto still_original=eor::gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,pass);
+  if(still_original.pipeline.RawPtr()!=pso.pipeline.RawPtr())
+    throw std::runtime_error("Rejected post-VS stage damaged ordinary PSO cache");
   TextureDesc desc{};
   desc.Type=RESOURCE_DIM_TEX_2D;
   desc.Width=64;desc.Height=32;
