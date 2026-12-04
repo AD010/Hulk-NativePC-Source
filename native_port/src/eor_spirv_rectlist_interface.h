@@ -5,8 +5,14 @@
 #include <set>
 #include <span>
 namespace hulk::eor::aot {
+using gpu::rectlist::RectScalar;
+struct RectStageChannel {
+  uint32_t width;
+  RectScalar scalar;
+  bool operator==(const RectStageChannel&) const=default;
+};
 struct RectStageInterface {
-  std::map<std::pair<uint32_t,uint32_t>,uint32_t> smooth;
+  std::map<std::pair<uint32_t,uint32_t>,RectStageChannel> smooth;
   std::set<std::pair<uint32_t,uint32_t>> flat;
   uint32_t clip_count=0;
   bool sample=false,front_facing=false;
@@ -17,7 +23,7 @@ struct RectStageInterface {
 // they do not alter the values emitted by a pre-rasterization stage.
 // Exact packed float ranges and standalone clip arrays are reflected.
 // Float Flat and Sample are tracked. FrontFacing is raster-generated.
-// Interface blocks and non-float user varyings remain gated.
+// Integer fragment channels must be Flat and retain their exact signedness.
 inline std::optional<RectStageInterface> InspectRectStageInterface(
     std::span<const uint32_t> words,uint32_t model) {
   if((model!=0u && model!=4u) || words.size()<5u ||
@@ -27,6 +33,7 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
   std::map<uint32_t,std::pair<uint32_t,uint32_t>> vectors,arrays,constants;
   std::map<uint32_t,uint32_t> builtins,locations,components_at;
   std::set<uint32_t> entry,float32,int32,bool_types,unsupported,interpolated,flat,sample;
+  std::set<uint32_t> signed_int;
   bool found=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -41,8 +48,9 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
     } else if(op==20u) {
       if(n!=2u || !bool_types.insert(w[1]).second)return {};
     } else if(op==21u) {
-      if(n!=4u)return {};
+      if(n!=4u || w[3]>1u)return {};
       if(w[2]==32u && !int32.insert(w[1]).second)return {};
+      if(w[2]==32u && w[3])signed_int.insert(w[1]);
     } else if(op==22u) {
       if(n!=3u)return {};
       if(w[2]==32u && !float32.insert(w[1]).second)return {};
@@ -79,14 +87,17 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
   }
   if(!found)return {};
   for(auto ident:entry)if(!variables.contains(ident))return {};
-  const auto width=[&](const Variable& var)->uint32_t {
+  const auto channel_type=[&](const Variable& var)->std::optional<RectStageChannel> {
     const auto ptr=pointers.find(var.type);
-    if(ptr==pointers.end() || ptr->second.storage!=var.storage)return 0u;
-    const auto t=ptr->second.type;
-    if(float32.contains(t))return 1u;
-    const auto vec=vectors.find(t);
-    return vec!=vectors.end() && float32.contains(vec->second.first) &&
-        vec->second.second>=2u && vec->second.second<=4u ? vec->second.second:0u;
+    if(ptr==pointers.end() || ptr->second.storage!=var.storage)return {};
+    uint32_t scalar=ptr->second.type,width=1;
+    if(const auto vec=vectors.find(scalar);vec!=vectors.end()) {
+      scalar=vec->second.first;width=vec->second.second;
+      if(width<2u || width>4u)return {};
+    }
+    if(float32.contains(scalar))return RectStageChannel{width,RectScalar::Float};
+    if(!int32.contains(scalar))return {};
+    return RectStageChannel{width,signed_int.contains(scalar)?RectScalar::SInt:RectScalar::UInt};
   };
   const auto clip_width=[&](const Variable& var)->uint32_t {
     const auto ptr=pointers.find(var.type);
@@ -119,23 +130,26 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
       result.front_facing=true;
       continue;
     }
-    const auto components=width(var);
-    if(!components)return {};
+    const auto channel=channel_type(var);
+    if(!channel)return {};
+    const auto components=channel->width;
     if(const auto b=builtins.find(ident);b!=builtins.end()) {
       if(locations.contains(ident) || components_at.contains(ident) || interpolated.contains(ident) || flat.contains(ident) || sample.contains(ident))return {};
+      if(channel->scalar!=RectScalar::Float)return {};
       if(model==0u && b->second==1u) {
         if(components!=1u || ++point_size!=1u)return {};
         continue;
       }
       if(components!=4u || b->second!=(model==0u?0u:15u) || ++position!=1u)return {};
     } else {
+      if(model==4u && channel->scalar!=RectScalar::Float && !flat.contains(ident))return {};
       const auto location=locations.find(ident);
       const auto start=components_at.find(ident);
       const uint32_t component=start==components_at.end()?0u:start->second;
       if(location==locations.end() || location->second>=32u || component>4u-components)return {};
       const uint32_t mask=((1u<<components)-1u)<<component;
       auto& used=occupied[location->second];
-      if(used&mask || !result.smooth.emplace(std::pair{location->second,component},components).second)return {};
+      if(used&mask || !result.smooth.emplace(std::pair{location->second,component},*channel).second)return {};
       used|=mask;
       if(flat.contains(ident))result.flat.insert({location->second,component});
       if(sample.contains(ident))result.sample=true;
@@ -152,12 +166,12 @@ inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectSmoothInterface(
   if(!vertex || !pixel || flat_source>2u || (pixel->sample && !allow_sample) ||
      (pixel->front_facing && !allow_front_facing))return {};
   gpu::rectlist::SmoothInterface out;
-  for(const auto& [location,width]:pixel->smooth) {
+  for(const auto& [location,channel]:pixel->smooth) {
     const auto src=vertex->smooth.find(location);
-    if(src==vertex->smooth.end() || src->second!=width)return {};
+    if(src==vertex->smooth.end() || src->second!=channel)return {};
     const bool is_flat=pixel->flat.contains(location);
     if(is_flat && !flat_source)return {};
-    out.push_back({location.first,width,location.second,is_flat?flat_source:0u});
+    out.push_back({location.first,channel.width,location.second,is_flat?flat_source:0u,channel.scalar});
   }
   if(pixel->clip_count && pixel->clip_count!=vertex->clip_count)return {};
   // Raster clipping consumes these exports even if the PS does not.

@@ -8,10 +8,12 @@
 #include <vector>
 
 namespace hulk::eor::gpu::rectlist {
+enum class RectScalar : uint8_t { Float, SInt, UInt };
 struct SmoothVarying {
   uint32_t location=0,width=0,component=0;
   // 0: interpolated, 1: original first input, 2: original last input.
   uint32_t flat_source=0;
+  RectScalar scalar=RectScalar::Float;
   auto operator<=>(const SmoothVarying&) const = default;
 };
 using SmoothInterface=std::vector<SmoothVarying>;
@@ -28,6 +30,8 @@ inline bool ValidSmoothInterface(std::span<const SmoothVarying> varying) noexcep
   uint32_t locations=0;
   for(size_t i=0;i<varying.size();++i) {
     const auto& v=varying[i];
+    if(v.scalar!=RectScalar::Float && (v.location==kClipDistanceLocation || !v.flat_source ||
+        (v.scalar!=RectScalar::SInt && v.scalar!=RectScalar::UInt)))return false;
     if(v.location==kClipDistanceLocation) {
       if(i+1u!=varying.size() || v.component || v.flat_source || !v.width || v.width>8u)return false;
       continue;
@@ -73,11 +77,18 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
   std::array<uint32_t,4> constants{};
   for(uint32_t i=0;i<4u;++i)constants[i]=result(decl,43u,tu,{i});
   struct ChannelTypes {uint32_t value=0,input_array=0,input_value=0,output=0;};
-  std::array<ChannelTypes,5> types{};
-  const auto get_types=[&](uint32_t width) -> const ChannelTypes& {
-    auto& t=types[width];
+  std::array<std::array<ChannelTypes,5>,3> types{};
+  uint32_t signed_type=0;
+  const auto get_types=[&](uint32_t width,RectScalar scalar) -> const ChannelTypes& {
+    auto& t=types[static_cast<size_t>(scalar)][width];
     if(!t.value) {
-      t.value=width==1u?tf:type(23u,{tf,width});
+      uint32_t element=tf;
+      if(scalar==RectScalar::UInt)element=tu;
+      if(scalar==RectScalar::SInt) {
+        if(!signed_type)signed_type=type(21u,{32u,1u});
+        element=signed_type;
+      }
+      t.value=width==1u?element:type(23u,{element,width});
       const auto array=type(28u,{t.value,constants[3]});
       t.input_array=type(32u,{1u,array});
       t.input_value=type(32u,{1u,t.value});
@@ -88,7 +99,7 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
   struct Channel {uint32_t value,input_value,input,output,clips=0,flat_source=0;};
   std::vector<Channel> channels;
   const auto channel=[&](uint32_t width,uint32_t decoration,uint32_t value,
-      uint32_t component=0u,uint32_t clips=0u,uint32_t flat_source=0u) {
+      uint32_t component=0u,uint32_t clips=0u,uint32_t flat_source=0u,RectScalar scalar=RectScalar::Float) {
     ChannelTypes t{};
     if(clips) {
       const auto length=clips<constants.size()?constants[clips]:result(decl,43u,tu,{clips});
@@ -97,7 +108,7 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
       t.input_array=type(32u,{1u,array});
       t.input_value=type(32u,{1u,t.value});
       t.output=type(32u,{3u,t.value});
-    } else t=get_types(width);
+    } else t=get_types(width,scalar);
     const auto in=result(decl,59u,t.input_array,{1u});
     const auto out=result(decl,59u,t.output,{3u});
     emit(annotations,71u,{in,decoration,value});
@@ -112,7 +123,7 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
   channel(4u,11u,0u); // BuiltIn Position
   for(const auto& v:varying) {
     if(v.location==kClipDistanceLocation)channel(0u,11u,3u,0u,v.width);
-    else channel(v.width,30u,v.location,v.component,0u,v.flat_source);
+    else channel(v.width,30u,v.location,v.component,0u,v.flat_source,v.scalar);
   }
   emit(head,17u,{1u});emit(head,17u,{2u}); // Shader, Geometry
   if(RectClipDistanceCount(varying))emit(head,17u,{32u}); // ClipDistance

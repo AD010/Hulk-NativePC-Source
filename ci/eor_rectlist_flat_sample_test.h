@@ -34,6 +34,31 @@ inline void TestRectFlatSample() {
     assert(flat_id && emits==4 && stores.size()==4);
     for(auto value:stores)assert(value==stores.front());
   }
+  // Integer varyings may only cross the rasterizer as Flat. Preserve the
+  // exact scalar type and reject signed/unsigned or vector-width mismatches.
+  const auto integer_varying=[](std::vector<uint32_t> module,uint32_t var,
+      uint32_t storage,uint32_t width,uint32_t sign) {
+    module.insert(module.end(),{0x00040015u,20,32,sign});
+    if(width>1u)module.insert(module.end(),{0x00040017u,21,20,width});
+    module.insert(module.end(),{0x00040020u,22,storage,width==1u?20u:21u});
+    for(size_t i=5;i<module.size();i+=module[i]>>16u)
+      if((module[i]&65535u)==59u && module[i+2]==var)module[i+1]=22;
+    return module;
+  };
+  for(uint32_t sign:{0u,1u})for(uint32_t width=1;width<=4u;++width) {
+    const auto v=integer_varying(vs,8,3,width,sign);
+    const auto p=integer_varying(flat,7,1,width,sign);
+    const auto scalar=sign?RectScalar::SInt:RectScalar::UInt;
+    for(uint32_t source:{1u,2u}) {
+      const auto sig=ResolveRectSmoothInterface(v,p,source,false,true);
+      assert(sig==SmoothInterface({{5,width,0,source,scalar}}));
+      assert(!BuildSmoothRectangleSpirv(*sig).empty());
+    }
+    assert(!ResolveRectSmoothInterface(v,integer_varying(ps,7,1,width,sign),1,false,true));
+    assert(!ResolveRectSmoothInterface(v,integer_varying(flat,7,1,width,1u-sign),1,false,true));
+    assert(!ResolveRectSmoothInterface(v,ps,1,false,true));
+    assert(!ValidSmoothInterface(SmoothInterface{{5,width,0,0,scalar}}));
+  }
   auto sample=ps;sample.insert(sample.end(),{0x00030047,7,17});
   assert(!ResolveRectSmoothInterface(vs,sample,0,false,true));
   assert(ResolveRectSmoothInterface(vs,sample,0,true,true)==SmoothInterface({{5,4}}));
