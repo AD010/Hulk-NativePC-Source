@@ -3,6 +3,7 @@
 // conversion of object references. Reject unknown table schemas. Preserve
 // every byte outside the five observed indexed tables, including padding.
 #include "native_pc_save_format.h"
+#include "eor_crc32.h"
 #include <array>
 #include <stdexcept>
 
@@ -25,10 +26,9 @@ inline uint32_t Word(std::span<const std::byte> b,size_t at,Kind k) {
 inline void Put(std::vector<std::byte>& b,size_t at,uint32_t v,Kind k) {
   for(unsigned i=0;i<4;++i)b[at+i]=std::byte((v>>(8*(k==Kind::XboxBigEndian?3-i:i)))&255u);
 }
+// Retain the existing codec helper name as a shared native implementation.
 inline uint32_t Crc(std::span<const std::byte> b) noexcept {
-  uint32_t c=0xffffffffu;
-  for(auto x:b){c^=std::to_integer<uint8_t>(x);for(unsigned i=0;i<8;++i)c=(c>>1)^((c&1u)?0xedb88320u:0);}
-  return c^0xffffffffu;
+  return hulk::eor::BufferCrc32(b);
 }
 inline uint64_t KeyFingerprint(std::span<const FieldWord> fields) noexcept {
   uint64_t h=0xcbf29ce484222325ull;

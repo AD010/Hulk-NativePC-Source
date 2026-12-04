@@ -1,5 +1,6 @@
 #include "native_pc_save_format.h"
 #include "native_pc_save_known_tables.h"
+#include "eor_crc32.h"
 #include <fstream>
 #include <stdexcept>
 #include <vector>
@@ -15,15 +16,6 @@ uint32_t U32(std::span<const std::byte> b,size_t p,Kind kind) {
   return kind==Kind::XboxBigEndian
     ? (a<<24)|(c<<16)|(d<<8)|e : a|(c<<8)|(d<<16)|(e<<24);
 }
-uint32_t Crc(std::span<const std::byte> b) {
-  uint32_t crc=0xffffffffu;
-  for(const auto x:b) {
-    crc^=std::to_integer<uint8_t>(x);
-    for(unsigned i=0;i<8;++i)
-      crc=(crc>>1)^((crc&1u)?0xedb88320u:0);
-  }
-  return crc^0xffffffffu;
-}
 }
 Summary Inspect(std::span<const std::byte> bytes,Kind kind) {
   if(kind!=Kind::XboxBigEndian && kind!=Kind::RetailPcLittleEndian)
@@ -31,7 +23,7 @@ Summary Inspect(std::span<const std::byte> bytes,Kind kind) {
   if(bytes.size()<256 || bytes.size()>(16u<<20))
     throw std::invalid_argument("Invalid Hulk save length");
   const uint32_t crc=U32(bytes,0,kind);
-  if(crc!=Crc(bytes.subspan(12)))
+  if(crc!=hulk::eor::BufferCrc32(bytes.subspan(12)))
     throw std::invalid_argument("Hulk save CRC mismatch");
   const uint32_t length=U32(bytes,4,kind);
   const size_t start=kind==Kind::XboxBigEndian?20:16;
@@ -88,7 +80,7 @@ std::vector<std::byte> EncodeEnvelope(const Envelope& envelope) {
     previous=field.id;
   }
   bytes.insert(bytes.end(),envelope.tail.begin(),envelope.tail.end());
-  const auto crc=Crc(std::span<const std::byte>(bytes).subspan(12));
+  const auto crc=hulk::eor::BufferCrc32(std::span<const std::byte>(bytes).subspan(12));
   for(unsigned i=0;i<4;++i)
     bytes[i]=std::byte((crc>>(8*(kind==Kind::XboxBigEndian?3-i:i)))&255u);
   // A regenerated checksum is not proof that the opaque field payload is
