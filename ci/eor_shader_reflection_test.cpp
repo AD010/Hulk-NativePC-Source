@@ -55,6 +55,28 @@ int main(){
     p[2][2]=.5f;
     assert(!CoversOriginalFullscreenTriangle(p,std::array<uint32_t,3>{0,1,3}));
   }
+  // A clipped oversized rectangle is not an approximate corner quad.
+  // Exact projective edges, both triangles, and inside clip Z are required.
+  {
+    using hulk::eor::native::CoversOriginalFullscreenRectangle;
+    const std::array<uint32_t,6> indices{0,1,2,2,1,3};
+    const std::array<std::array<float,4>,4> p{{{-2,-1,.5f,1},{3,-1,.5f,1},
+        {-2,4,.5f,1},{3,4,.5f,1}}};
+    assert(CoversOriginalFullscreenRectangle(p,indices));
+    auto scaled=p;
+    for(size_t i=0;i<scaled.size();++i)
+      for(auto& lane:scaled[i])lane*=float(1u<<i)/4.f;
+    assert(CoversOriginalFullscreenRectangle(scaled,indices));
+    assert(!CoversOriginalFullscreenRectangle(p,std::array<uint32_t,6>{0,1,2,0,1,3}));
+    auto cropped=p;cropped[0][1]=cropped[1][1]=-.999f;
+    assert(!CoversOriginalFullscreenRectangle(cropped,indices));
+    auto skewed=p;skewed[3][0]=2.9f;
+    assert(!CoversOriginalFullscreenRectangle(skewed,indices));
+    auto clipped=p;clipped[3][2]=2.f;
+    assert(!CoversOriginalFullscreenRectangle(clipped,indices));
+    auto invalid=p;invalid[1][3]=0.f;
+    assert(!CoversOriginalFullscreenRectangle(invalid,indices));
+  }
   // Pixel-space UI projection in either original matrix convention.
   using hulk::camera::IsOriginalPixelSpaceProjection;
   std::array<float,16> ortho{2.f/1280,0,0,-1,0,-2.f/720,0,1,
