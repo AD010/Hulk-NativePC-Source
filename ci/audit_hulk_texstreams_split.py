@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Private, read-only USA Hulk TexStreams verifier for supplied .7z.001/.002.
-No original game bytes are printed or published. Requires local 7z/7zz/7za.
+No original game bytes are printed or published. Uses local 7z/7zz/7za, or the pinned system-libarchive fallback.
 """
 import argparse, collections, hashlib, json, pathlib, shutil, struct, subprocess, sys, tempfile, zlib
 from audit_hulk_tu1_resource_index import parse_index, EXPECTED_US_INDEX_SHA
@@ -88,9 +88,11 @@ def parts(first):
     return first,second
 
 def extract(first,dest):
-    first,_=parts(first)
+    first,second=parts(first)
     exe=next((x for n in ("7z","7zz","7za") if (x:=shutil.which(n))),None)
-    if exe is None:raise RuntimeError("Local 7-Zip executable unavailable")
+    if exe is None:
+        from hulk_texstreams_libarchive import extract_libarchive
+        return extract_libarchive(first,second,dest)
     proc=subprocess.run([exe,"x","-y","-bd",f"-o{dest}",str(first)],
                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                         text=True,errors="replace",timeout=1200)
