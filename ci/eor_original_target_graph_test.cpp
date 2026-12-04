@@ -1549,11 +1549,11 @@ int main() {
   auto changed_encoding=float_plan->format.original_graph;
   changed_encoding.float24_depth_owners.clear();
   assert(!gpu::SameOriginalTargetStorage(changed_encoding,float_plan->format.original_graph));
-  auto float_msaa=same_extent;
-  auto sample_fixed=*float_msaa.commands[2].captured_clear_fixed;
+  auto sample_fixed=*same_extent.commands[2].captured_clear_fixed;
   sample_fixed.original_register_values[0]|=1u<<16u;
-  float_msaa.commands[2].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(sample_fixed);
-  assert(!gpu::PlanOriginalNativeTargets(float_msaa,1280,720));
+  assert(!gpu::ResolveOriginalXdkSurfaceFormats(same_state,sample_fixed));
+  const auto clear_msaa=gpu::ResolveOriginalXdkSurfaceFormats(same_state,sample_fixed,true,true);
+  assert(clear_msaa && clear_msaa->samples==2u && clear_msaa->format.depth==gpu::NativeDepthFormat::D24FS8);
   auto illegal_depth_clear=unused;
   illegal_depth_clear.commands[2].captured_clear->flags=0x11u;
   illegal_depth_clear.commands[2].gpr[1]=0x11u;

@@ -435,6 +435,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     for(const auto& [dest,src]:transfers) {
       if(dest==src || !(depth ? graph.HasDepthImage(dest) && graph.HasDepthImage(src) :
           graph.HasColor(dest) && graph.HasColor(src)) ||
+          (depth && graph.float24_depth_owners.contains(dest)!=graph.float24_depth_owners.contains(src)) ||
           (!depth && (graph.ColorFormat(dest,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8 ||
                       graph.ColorFormat(src,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8)))return false;
       const auto a=graph.HostExtent(src,frame),b=graph.HostExtent(dest,frame);
@@ -446,7 +447,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     return true;
   };
   for(const auto id:graph.float24_depth_owners)
-    if(!graph.HasDepthImage(id) || graph.Samples(id,0)!=1u || graph.RelayoutParticipant(id))return false;
+    if(!graph.HasDepthImage(id) || (graph.Samples(id,0)!=1u && graph.Samples(id,0)!=2u && graph.Samples(id,0)!=4u))return false;
   if(!check_relayouts(graph.color_sample_relayouts,false) ||
      !check_relayouts(graph.depth_sample_relayouts,true))return false;
   for(const auto id:graph.stencil_sample_relayouts)
@@ -539,7 +540,7 @@ inline std::optional<OriginalSourceTargetFormat>
 ResolveOriginalXdkSurfaceFormats(
     const xdk::OriginalVsMatrices& guest,
     const xdk::OriginalXdkFixedGraphicsState& registers,
-    bool depth_consumed=true) noexcept {
+    bool depth_consumed=true,bool allow_float24_msaa_clear=false) noexcept {
   if(!guest.original_guest_device || !guest.original_rt0_guest_object ||
      registers.original_guest_device!=guest.original_guest_device)
     return std::nullopt;
@@ -559,9 +560,9 @@ ResolveOriginalXdkSurfaceFormats(
   else if(color_code==7u)result.format.color=NativeColorFormat::Rgba16Float;
   else return std::nullopt;
   if(guest.original_depth_guest_object && depth_consumed) {
-    // Preserve the guest encoding. Per-sample float24 rasterization
-    // needs separate validation and is not admitted by the 1x path.
-    if(depth_code && msaa)return std::nullopt;
+    // Multisampled storage and ClearF are valid independently of
+    // per-sample shader quantization. Draw callers retain the 1x gate.
+    if(depth_code && msaa && !allow_float24_msaa_clear)return std::nullopt;
     result.format.depth=depth_code?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8;
   } else {
     result.format.depth=NativeDepthFormat::None;
@@ -1016,7 +1017,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto depth=fixed.ReadOriginalXenosRegister(0x2002u);
       const auto extent=*state.original_depth_extent;
       if(!surface || !depth || ((*surface>>16u)&3u)>2u ||
-         (((*depth>>16u)&1u) && (draw || ((*surface>>16u)&3u))) || (*surface&0x3fffu)<extent.width)
+         (((*depth>>16u)&1u) && draw) || (*surface&0x3fffu)<extent.width)
         return fail("detached depth surface format, pitch or samples unsupported");
       if(draw && (!state.raster || !native::MapOriginalRasterWindow(*state.raster,
           {extent.width,extent.height},{0,0,extent.width,extent.height})))
@@ -1039,7 +1040,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       backing_complete=false;
       return true;
     }
-    const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed);
+    const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed,!draw);
     const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
     const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
     if(!format || !surface)return fail("original target color/depth format or samples unsupported");
@@ -1320,7 +1321,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto color=f->ReadOriginalXenosRegister(0x2001u);
       const auto depth=f->ReadOriginalXenosRegister(0x2002u);
       if(!surface || !color || !depth || ((*surface>>16u)&3u)>2u ||
-         ((*color>>16u)&15u) || ((*depth>>16u)&1u))return {};
+         ((*color>>16u)&15u))return {};
       const auto size=*v->original_color_extent;
       const auto samples=1u<<((*surface>>16u)&3u);
       if(samples!=1u && samples!=4u)return {};

@@ -1502,7 +1502,7 @@ static void VerifyFloat24SceneResolve(IRenderDevice* device,IDeviceContext* cont
   std::cout<<"D24FS8 native scene Clear and regional Resolve original-range readback passed\n";
 }
 
-static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context) {
+static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context,bool float24=false) {
   namespace gpu=eor::gpu;
   // A device can support D24S8 at 1x but require D32S8 at 4x. The
   // shader transfer must use the actual SOURCE aspect and independently
@@ -1534,6 +1534,7 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   g.color_sample_relayouts={{5,4},{6,5}};
   g.depth_sample_relayouts={{9,8},{10,9}};
   g.stencil_sample_relayouts={9,10};
+  if(float24)g.float24_depth_owners={8,9,10};
   for(const auto id:{4u,6u,8u,10u,12u,16u}) {
     g.extents[id]={w,h};g.sample_counts[id]=1;
   }
@@ -1547,6 +1548,7 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   eor::xdk::OriginalXdkClearF clear{};
   clear.flags=0x31;clear.has_color=true;clear.has_rect=true;
   std::vector<std::byte> expected,expected_stencil;
+  std::vector<uint32_t> expected_float24;
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
     const auto value=x+y*w;
     const std::array<uint32_t,4> bytes{(value*7u)&255u,255u-((value*3u)&255u),(value*5u)&255u,255u};
@@ -1556,6 +1558,8 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
     }
     clear.rect={int32_t(x),int32_t(y),int32_t(x+1u),int32_t(y+1u)};
     clear.depth=float(value)/255.f;
+    if(float24)expected_float24.push_back(std::bit_cast<uint32_t>(eor::xdk::DecodeDepth20e4(
+        eor::xdk::EncodeDepth20e4(clear.depth,eor::xdk::Depth20e4Rounding::NearestEven))));
     clear.stencil=static_cast<uint8_t>((value*37u)&255u);
     expected_stencil.insert(expected_stencil.end(),{std::byte(clear.stencil),std::byte{0},std::byte{0},std::byte{255}});
     if(!scene.ClearVerifiedOriginalXdk(clear,size))
@@ -1569,6 +1573,17 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
      !scene.ResolveScene() || !scene.ResolvedColorSRV() ||
      ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture())!=expected)
     throw std::runtime_error("Native sample relayout distinct pixel roundtrip mismatch");
+  if(float24) {
+    auto* view=scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthFloatRR11);
+    if(!view || view->GetTexture()->GetDesc().Format!=TEX_FORMAT_R32_FLOAT)
+      throw std::runtime_error("Float24 relayout decoded image missing");
+    const auto pixels=ReadPixels(device,context,view->GetTexture());
+    if(pixels.size()!=expected_float24.size()*sizeof(uint32_t) ||
+       std::memcmp(pixels.data(),expected_float24.data(),pixels.size())!=0)
+      throw std::runtime_error("Float24 sample relayout depth roundtrip mismatch");
+    std::cout<<"D24FS8 1x-4x-1x depth sample relayout readback passed\n";
+    return;
+  }
   // Read the transferred stencil plane using an independent uint shader
   // on the real resolved depth/stencil image; compare every output byte.
   auto* depth_view=scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11);
@@ -2211,6 +2226,7 @@ int main(int argc,char** argv) {
         throw std::runtime_error("RECTLIST original shader bank coverage incomplete");
       eor::gpu::DiligentAotShaderModules shaders(device);
       VerifyFloat24SceneResolve(device,context);
+      VerifyNativeSampleRelayout(device,context,true);
       VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
       VerifyFillRectRegisters(device,context,shaders,bank,effects);
       return 0;

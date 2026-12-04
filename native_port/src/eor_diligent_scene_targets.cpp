@@ -620,7 +620,6 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     if(verified.depth!=NativeDepthFormat::None) {
       const auto supported=[&](uint32_t owner,uint32_t samples) {
         const auto encoding=graph.DepthFormat(owner,verified.depth);
-        if(encoding==NativeDepthFormat::D24FS8 && samples!=1u)return false;
         return SelectPhysicalDepthAttachment(state_->device,Depth(encoding),samples)
             !=Diligent::TEX_FORMAT_UNKNOWN;
       };
@@ -1044,7 +1043,9 @@ bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
       transfer!=graph.depth_sample_relayouts.end() && !state_->completed_depth_relayouts.contains(guest)) {
     const auto source=state_->depths.find(transfer->second);
     try {
-      if(!physical || source==state_->depths.end() || !state_->Relayout(source->second,it->second,true) ||
+      if(!physical || source==state_->depths.end() ||
+         graph.float24_depth_owners.contains(guest)!=graph.float24_depth_owners.contains(transfer->second) ||
+         !state_->Relayout(source->second,it->second,true) ||
          (graph.stencil_sample_relayouts.contains(guest) &&
           !state_->RelayoutStencil(source->second,it->second))) {
         AbortScene();return false;

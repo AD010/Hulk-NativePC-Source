@@ -25,6 +25,7 @@ MARKER = 'RECTLIST D24 constant and slope bias readbacks passed'
 D32_MARKER = 'RECTLIST D32S8 constant, slope and sub-D24-LSB bias readbacks passed'
 FLOAT24_MARKER = 'Original USA fragment shader 20e4 quantization and D32S8 depth comparisons passed'
 FLOAT24_RESOLVE_MARKER = 'D24FS8 native scene Clear and regional Resolve original-range readback passed'
+FLOAT24_RELAYOUT_MARKER = 'D24FS8 1x-4x-1x depth sample relayout readback passed'
 
 
 def authenticated_download(url, path, sha):
@@ -40,6 +41,7 @@ def successful_readback(returncode, output):
             and D32_MARKER in output.splitlines()
             and FLOAT24_MARKER in output.splitlines()
             and FLOAT24_RESOLVE_MARKER in output.splitlines()
+            and FLOAT24_RELAYOUT_MARKER in output.splitlines()
             and re.search(r'llvmpipe|lavapipe', output, re.IGNORECASE) is not None
             and re.search(r'Validation Error|SYNC-HAZARD-', output) is None)
 
