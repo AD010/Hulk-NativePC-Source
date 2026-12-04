@@ -65,6 +65,10 @@ inline bool Install(const wchar_t* ini) {
  pinnedFiles[1]=PinFile(root+L"PCLEFFEC.ARC",L"788f313d516f42b7e33c5ad19032dcb303b5e4e64d6db426f0a6bff07272970e");
  pinnedFiles[2]=PinFile(root+L"TEXTURES.ARC",L"27e0b07b5c80d1f791691302db0c5f8316eaeba69fcd40ebf1f065ed264c9b03");
  for(auto f:pinnedFiles)if(f==INVALID_HANDLE_VALUE){Unpin();return false;}
+ // A published call target must remain mapped for the lifetime of the game.
+ HMODULE module=nullptr;
+ if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
+     reinterpret_cast<LPCWSTR>(&BindShim),&module)){Unpin();return false;}
  nativeBinder=host+0x1c94c5;
  unsigned char patch[8];std::memcpy(patch,original+8,8);
  const uint32_t displacement=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&BindShim)-reinterpret_cast<uintptr_t>(site+5));
