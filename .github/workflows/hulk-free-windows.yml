@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -35,10 +38,58 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.event_name == 'push' && 'hulk-private-writer-318' || inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  inspect_318_writer:
+    name: Recover exact original 320x180 pass and shader
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'HULK owner-command recover exact command 529 fullscreen writer from existing run 318'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recover original writer and decode its authenticated shaders
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-Cloud-Visual-58c6ffbaf94d-47214451885.zip' --dir "$work"
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir "$work"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq spirv-cross
+          export HULK_INSPECT_DIR="$work"
+          python3 - <<'PY'
+          import json,zipfile,pathlib,base64,os,sys,subprocess
+          sys.path.insert(0,'pc2008_mod/bridge/tools')
+          from compile_sm3_spirv import load
+          root=pathlib.Path(os.environ['HULK_INSPECT_DIR'])
+          with zipfile.ZipFile(root/'Hulk-Cloud-Visual-58c6ffbaf94d-47214451885.zip') as z:
+              frames=[json.loads(z.read(n)) for n in z.namelist() if 'native-16x10-full' in n and 'eor-rejected-' in n and n.endswith('.json')]
+          f=next(f for f in frames if (f.get('failure') or {}).get('command')==530)
+          commands=[c for c in f['commands'] if 520<=c['index']<=542]
+          keys={(c['effect'],c['pass']) for c in commands if 'effect' in c}
+          modules,ledger=load(root/'Hulk-EoR-Offline-USA.zip')
+          programs=[]
+          for effect,ordinal,vs,ps in ledger:
+              if (effect,ordinal) not in keys:continue
+              record={'effect':effect,'pass':ordinal}
+              for stage,key in [('vs',vs),('ps',ps)]:
+                  spv=root/(stage+'.spv');spv.write_bytes(modules[key][1])
+                  record[stage+'_sha256']=key
+                  record[stage]=subprocess.check_output(['spirv-cross',str(spv),'--version','450'],text=True)
+              programs.append(record)
+          out={'source':'58c6ffbaf94d67a847f123b69047048d083cb949','commands':commands,'programs':programs}
+          raw=json.dumps(out).encode()
+          if len(raw)>800000:raise RuntimeError('Witness too large')
+          (root/'request.json').write_text(json.dumps({'message':'Private exact run 318 fullscreen writer and shader witness','content':base64.b64encode(raw).decode()}))
+          PY
+          gh api --method PUT repos/AD010/hulk-cloud/contents/private_qa/run-318-fullscreen-writer.json --input "$work/request.json" --silent
   build:
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
