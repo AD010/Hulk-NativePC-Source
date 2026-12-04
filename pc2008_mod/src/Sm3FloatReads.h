@@ -40,7 +40,8 @@ bool ReadSm3FloatUses(std::span<const Word> code,unsigned stage,Sm3FloatReads& o
                     const unsigned reg=p&2047u;
                     if(reg>=limit)return false;
                     v.direct.set(reg);
-                    if(p&0x2000u)v.relative=true;
+                    // Matrix instructions implicitly read consecutive constants.
+                    if((p&0x2000u)||(op>=20u&&op<=24u))v.relative=true;
                 }else if(type>=11u&&type<=13u){
                     // SM3 physical float constants do not use these
                     // extended register banks in D3D9 VS/PS profiles.
