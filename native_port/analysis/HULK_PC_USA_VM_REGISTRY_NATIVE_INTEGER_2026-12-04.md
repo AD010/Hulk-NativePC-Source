@@ -25,12 +25,21 @@ to be host layouts. Callsite extraction follows contiguous immediate
 setup only, with sign-correct PPC address construction and verified BL
 target. It does not propagate registers across branches or calls.
 
-- USA: 715 direct factory calls, 714 resolved metadata addresses,
-  one unresolved argument setup; 146 registry calls, 144 nonempty
-  validated registered tables, two empty in the file image.
-- PC: 126 validated registered tables, 339 recovered factory metadata
-  addresses in the recognized callsite forms. Two other registry tables
-  are not backed by the scanned bytes.
+- USA: 715/715 direct factory calls resolved to 715 metadata addresses;
+  146/146 registry calls resolved (144 nonempty, two empty tables).
+  The last factory was EStorable, using an exact PPC mr r3,r9 after
+  immediate setup at 82c12538. The scanner now accepts only the exact
+  register-move alias in addition to immediate setup.
+- PC: 128/128 direct registry calls resolved (126 nonempty, two empty).
+  339 factory metadata addresses in the recognized callsite forms.
+  The two empty PC tables occupy the zero-filled virtual .data tail
+  (raw end 0086d600, virtual end 00c08c80); PE section headers verify
+  these bounds. The matching USA tables contain zero terminators.
+- EIMissionMarkerRibbon: PC registration 007b5210, table 00871100;
+  USA registration call 82be0edc, table 82e529ec.
+- EIMissionMarkerSwirl: PC registration 007b52a0, table 00871178;
+  USA registration call 82be102c, table 82e52a7c.
+  These tables are empty initially; no claim about dynamic population.
 - The previously excluded EInstance table is at 0085b488 (PC) and
   82e2dca0 (USA). The last descriptor field is raw bytes 01 00 00 00
   in 356 entries on each side, zero in Destroy_z; 357 entries per
@@ -108,6 +117,11 @@ NativePC main:
 - 7ec3f8db60b4606c298528d5fc60ec143241d81c — native integer header.
 - 269e2b773605c5ad683aa64db39c2360804ea547 — regression.
 - 032841e5addfa52b61969e68060d943a32fe2871 — existing CMake registration.
+
+Follow-up private commits d0395daad23e4de1929435aa25ec29040ee51636
+and 893763eec632917b96e0fdf2ff2f074a57c157d6 retain the empty
+registrations and complete the direct factory scan. The owner status
+column was clarified in a971d81b96459368e33121f0d29b46a73897ca61.
 
 Remaining: dynamic registrations, class base graph and virtual call
 ownership, full VM frame and writeback behavior, native dispatch and
