@@ -12,6 +12,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+import traceback
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -31,11 +34,26 @@ FLOAT24_INACTIVE_MARKER = 'D24FS8 bound but inactive 4x depth preserves original
 
 
 def authenticated_download(url, path, sha):
-    with urllib.request.urlopen(url, timeout=120) as response, path.open('wb') as out:
-        shutil.copyfileobj(response, out, length=1024 * 1024)
-    with path.open('rb') as f:
-        if hashlib.file_digest(f, 'sha256').hexdigest() != sha:
-            raise RuntimeError('Pinned Vulkan distribution fingerprint mismatch')
+    # A transient transport failure must not leave a partially usable driver.
+    partial = path.with_name(path.name + '.part')
+    try:
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(url, timeout=120) as response, partial.open('wb') as out:
+                    shutil.copyfileobj(response, out, length=1024 * 1024)
+                break
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+                partial.unlink(missing_ok=True)
+                retryable = not isinstance(error, urllib.error.HTTPError) or error.code in (408, 429) or 500 <= error.code < 600
+                if not retryable or attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
+        with partial.open('rb') as f:
+            if hashlib.file_digest(f, 'sha256').hexdigest() != sha:
+                raise RuntimeError('Pinned Vulkan distribution fingerprint mismatch')
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def successful_readback(returncode, output):
@@ -50,19 +68,23 @@ def successful_readback(returncode, output):
             and re.search(r'Validation Error|SYNC-HAZARD-', output) is None)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, required=True)
-    parser.add_argument('--pack', type=Path, required=True)
-    parser.add_argument('--log', type=Path, required=True)
-    args = parser.parse_args()
+def record_stage(log, stage):
+    with log.open('a', encoding='utf-8') as out:
+        out.write(f'\n[RECTLIST STAGE] {stage}\n')
+
+
+def run_preflight(args, log, stage):
+    def enter(name):
+        stage[0] = name
+        record_stage(log, name)
+
+    enter('authenticate-pack')
     if os.name != 'nt':
         raise RuntimeError('The reviewed Lavapipe fixture requires Windows')
     from stage_hulk_private_eor_pack import verified_pack
     data = verified_pack(args.pack)
+    enter('locate-executable-and-extractor')
     exe = args.exe.resolve(strict=True)
-    log = args.log.resolve()
-    log.parent.mkdir(parents=True, exist_ok=True)
     seven_zip = shutil.which('7z.exe')
     if not seven_zip:
         raise RuntimeError('7z.exe required for pinned Vulkan distribution')
@@ -71,19 +93,22 @@ def main():
         mesa = root / 'mesa'
         mesa.mkdir()
         archive = root / 'mesa.7z'
+        enter('download-authenticate-mesa')
         authenticated_download(MESA_URL, archive, MESA_SHA)
-        subprocess.run([seven_zip, 'x', '-y', '-o' + str(mesa), str(archive)],
-                       check=True, timeout=120, stdout=subprocess.DEVNULL)
+        enter('extract-mesa')
+        with log.open('ab') as out:
+            subprocess.run([seven_zip, 'x', '-y', '-o' + str(mesa), str(archive)],
+                           check=True, timeout=120, stdout=out, stderr=subprocess.STDOUT)
         manifest = mesa / 'lvp_icd.x86_64.json'
         if not manifest.is_file() or not (mesa / 'vulkan_lvp.dll').is_file():
             raise RuntimeError('Pinned Lavapipe ICD unavailable')
         loader_archive = root / 'loader.zip'
+        enter('download-authenticate-loader')
         authenticated_download(LOADER_URL, loader_archive, LOADER_SHA)
+        enter('extract-loader')
         with zipfile.ZipFile(loader_archive) as loader:
             (root / 'vulkan-1.dll').write_bytes(loader.read('chrome-win64/vulkan-1.dll'))
-        # The test executable is linked against the same production GPU
-        # library. Copy next to the authenticated loader; retain build DLL
-        # search path for other linked native dependencies.
+        enter('stage-private-banks')
         test = root / exe.name
         shutil.copy2(exe, test)
         paths = []
@@ -95,14 +120,50 @@ def main():
         env['VK_DRIVER_FILES'] = str(manifest)
         env['VK_ICD_FILENAMES'] = str(manifest)
         env['PATH'] = os.pathsep.join((str(root), str(exe.parent), env.get('PATH', '')))
-        with log.open('wb') as out:
-            result = subprocess.run([str(test), '--rectlist-depth-bias', *paths],
-                                    cwd=root, env=env, stdout=out,
-                                    stderr=subprocess.STDOUT, timeout=120, check=False)
-        output = log.read_text(encoding='utf-8', errors='replace')
+        enter('execute-vulkan-readback')
+        # Keep the output separate for strict marker checks; append it even
+        # when the test crashes or times out, before removing temporary files.
+        gpu_output = root / 'gpu-output.log'
+        try:
+            with gpu_output.open('wb') as out:
+                result = subprocess.run([str(test), '--rectlist-depth-bias', *paths],
+                                        cwd=root, env=env, stdout=out,
+                                        stderr=subprocess.STDOUT, timeout=120, check=False)
+        finally:
+            if gpu_output.is_file():
+                with log.open('ab') as out, gpu_output.open('rb') as raw:
+                    shutil.copyfileobj(raw, out)
+        output = gpu_output.read_text(encoding='utf-8', errors='replace')
+        enter('verify-readback')
+        with log.open('a', encoding='utf-8') as out:
+            out.write(f'Exit code: {result.returncode} (0x{result.returncode & 0xffffffff:08x})\n')
+            for marker in (MARKER, D32_MARKER, FLOAT24_MARKER, FLOAT24_RESOLVE_MARKER,
+                           FLOAT24_RELAYOUT_MARKER, FLOAT24_IMPLICIT_MARKER, FLOAT24_INACTIVE_MARKER):
+                if marker not in output.splitlines():
+                    out.write(f'Missing required marker: {marker}\n')
         if not successful_readback(result.returncode, output):
             raise RuntimeError('RECTLIST Vulkan depth bias readback was not verified; full game build blocked')
+    enter('passed')
     print('[HULK/RECTLIST-GPU] Pinned Lavapipe D24/D32S8 constant, slope and fractional bias readbacks passed')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--exe', type=Path, required=True)
+    parser.add_argument('--pack', type=Path, required=True)
+    parser.add_argument('--log', type=Path, required=True)
+    args = parser.parse_args()
+    log = args.log.resolve()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text('', encoding='utf-8')
+    stage = ['initialize']
+    try:
+        run_preflight(args, log, stage)
+    except Exception:
+        with log.open('a', encoding='utf-8') as out:
+            traceback.print_exc(file=out)
+        # Public logs may only contain the stage name, never private details.
+        raise RuntimeError(f'RECTLIST GPU preflight failed at {stage[0]}; see private diagnostic') from None
 
 
 if __name__ == '__main__':
