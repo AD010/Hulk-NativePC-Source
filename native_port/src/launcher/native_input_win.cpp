@@ -326,9 +326,11 @@ bool NativeInputMenuPointerActive() {
 void NativeInputSetMenuPointerActive(bool active) {
 #ifdef _WIN32
   const bool owns_pointer=active && HostWindowAcceptsInput();
-  g_menu_pointer_until.store(owns_pointer?GetTickCount64()+160:0,
-                            std::memory_order_relaxed);
-  if(owns_pointer) {
+  const auto previous=g_menu_pointer_until.exchange(
+      owns_pointer?GetTickCount64()+160:0,std::memory_order_relaxed);
+  // Discard menu-owned deltas on both entry and release, including a
+  // short menu interaction that did not overlap a game input poll.
+  if(input::DiscardPointerMotionOnMenuUpdate(owns_pointer,previous!=0)) {
     ObserveSuppressedMouseButtons();
     ClearPendingMouseInput();
   }
@@ -340,7 +342,8 @@ void NativeInputWheel(int steps) {
 #ifdef _WIN32
   if(!HostWindowAcceptsInput()) {ClearPendingMouseInput();g_menu_pointer_until=0;return;}
 #endif
-  if (!NativeInputCapturing() || !steps || PcMenuIsOpen()) return;
+  if (!steps || !input::QueueGameplayPointerMotion(NativeInputCapturing(),
+      PcMenuIsOpen(),NativeInputMenuPointerActive())) return;
   // Positive scroll = LB, negative = RB; keep the pulse long enough to
   // survive multiple XInput polls before the game updates its controls.
   // WM_MOUSEWHEEL may deliver multiple notches before the next game poll.
@@ -351,7 +354,8 @@ void NativeInputRawMouse(int dx, int dy) {
 #ifdef _WIN32
   if(!HostWindowAcceptsInput()) {ClearPendingMouseInput();g_menu_pointer_until=0;return;}
 #endif
-  if (!NativeInputCapturing() || PcMenuIsOpen()) return;
+  if (!input::QueueGameplayPointerMotion(NativeInputCapturing(),
+      PcMenuIsOpen(),NativeInputMenuPointerActive())) return;
   const int x = std::clamp(dx,-2000,2000);
   const int y = std::clamp(dy,-2000,2000);
   g_dx.fetch_add(x, std::memory_order_relaxed);

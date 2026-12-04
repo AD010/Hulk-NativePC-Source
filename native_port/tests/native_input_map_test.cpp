@@ -10,6 +10,15 @@ static int16_t be(const std::array<uint8_t,16>& s, int at) {
  return static_cast<int16_t>((s[at]<<8)|s[at+1]);
 }
 int main() {
+ // No menu-owned motion or wheel impulse can be queued for gameplay.
+ for(unsigned flags=0;flags<8;++flags) {
+   const bool capture=(flags&1)!=0,host=(flags&2)!=0,original=(flags&4)!=0;
+   CHECK(QueueGameplayPointerMotion(capture,host,original)==(flags==1));
+ }
+ CHECK(DiscardPointerMotionOnMenuUpdate(true,false));
+ CHECK(DiscardPointerMotionOnMenuUpdate(true,true));
+ CHECK(DiscardPointerMotionOnMenuUpdate(false,true));
+ CHECK(!DiscardPointerMotionOnMenuUpdate(false,false));
  MouseRearm gate;
  CHECK(gate.Accept(MouseLeft,true));
  gate.OnCapture(MouseLeft|MouseRight);

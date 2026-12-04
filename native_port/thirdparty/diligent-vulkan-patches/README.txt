@@ -4,3 +4,5 @@ Upstream MIT notice is retained in LICENSE.upstream.txt. DiligentCore itself ret
 
 Local 0013 reports real vkQueuePresentKHR results and retries recoverable image acquisition failures. The nine upstream patches remain unchanged.
 Local 0014 enables shaderClipDistance on supporting Vulkan devices for explicitly exported native EoR clip distances.
+
+Local 0016 bounds nonblocking Vulkan image acquisition retries to 50 ms before returning a recoverable result. Patch 0013 retains deferred acquisition; no stale image is presented. Queue/fence synchronization is unchanged.

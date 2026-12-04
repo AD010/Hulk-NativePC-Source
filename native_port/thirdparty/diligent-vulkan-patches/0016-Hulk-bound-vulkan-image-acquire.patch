@@ -1,0 +1,17 @@
+diff --git a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+@@ -690,7 +690,12 @@
+     VkResult res = vkAcquireNextImageKHR(LogicalDevice.GetVkDevice(), m_VkSwapChain, 0, ImageAcquiredSemaphore->Get(), VK_NULL_HANDLE, &m_BackBufferIndex);
+-    while (res == VK_NOT_READY || res == VK_TIMEOUT)
++    // A minimized/occluded surface may stop releasing images. Return a
++    // recoverable result rather than blocking the native EoR render worker
++    // indefinitely. Patch 0013 retries without presenting stale pixels.
++    const auto AcquireDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{50};
++    while ((res == VK_NOT_READY || res == VK_TIMEOUT) &&
++           std::chrono::steady_clock::now() < AcquireDeadline)
+     {
+         SleepWhileNoImageIsFree();
+         res = vkAcquireNextImageKHR(LogicalDevice.GetVkDevice(), m_VkSwapChain, 0, ImageAcquiredSemaphore->Get(), VK_NULL_HANDLE, &m_BackBufferIndex);
+     }
+     m_ImageAcquired = (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR);
