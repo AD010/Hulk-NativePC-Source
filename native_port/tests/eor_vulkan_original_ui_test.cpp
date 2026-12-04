@@ -13,6 +13,7 @@
 #include "eor_live_material_producer.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_rectlist_depth_bias.h"
+#include "eor_depth20e4.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -135,6 +136,93 @@ static eor::gpu::VerifiedOriginalGraphicsPass FillRectPass() {
 static eor::xdk::OriginalXdkFixedGraphicsState FixtureFixedState(
     uint32_t device,uint32_t color_mask,uint32_t samples,
     uint32_t pitch,uint32_t depth_control,uint32_t stencil_ref_mask);
+
+// Test the production shader variant using the authenticated USA FillRect
+// pair. Write encoded depth, then compare the native stored depth against
+// the independent CPU 20e4 reference and its adjacent binary32 value.
+static void VerifyOriginalDepth20e4(IRenderDevice* device,IDeviceContext* context,
+    eor::gpu::DiligentAotShaderModules& modules,const eor::aot::ShaderBank& bank,
+    const eor::aot::EffectCatalog& effects) {
+  using eor::gpu::Depth20e4Mode;
+  using eor::xdk::Depth20e4Rounding;
+  constexpr Uint32 width=8,height=4;
+  TextureDesc desc{};desc.Type=RESOURCE_DIM_TEX_2D;desc.Width=width;desc.Height=height;
+  desc.Format=TEX_FORMAT_RGBA8_UNORM;desc.BindFlags=BIND_RENDER_TARGET;
+  RefCntAutoPtr<ITexture> color,depth;
+  device->CreateTexture(desc,nullptr,&color);
+  desc.Format=TEX_FORMAT_D32_FLOAT_S8X24_UINT;desc.BindFlags=BIND_DEPTH_STENCIL;
+  device->CreateTexture(desc,nullptr,&depth);
+  if(!color || !depth)throw std::runtime_error("20e4 readback attachments unavailable");
+  auto* rtv=color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  auto* dsv=depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+  if(!rtv || !dsv)throw std::runtime_error("20e4 readback views unavailable");
+  auto pass=FillRectPass();
+  pass.exact_render_state.DSVFormat=TEX_FORMAT_D32_FLOAT_S8X24_UINT;
+  pass.exact_render_state.DepthStencilDesc.DepthEnable=True;
+  pass.exact_render_state.DepthStencilDesc.DepthWriteEnable=False;
+  pass.exact_render_state.DepthStencilDesc.DepthFunc=COMPARISON_FUNC_EQUAL;
+  auto reader=eor::gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,pass);
+  auto shared=BufferOf(device,BIND_UNIFORM_BUFFER,std::array<uint32_t,8>{});
+  auto index=BufferOf(device,BIND_INDEX_BUFFER,std::array<uint32_t,3>{0,1,2});
+  const auto bind=[&](const eor::gpu::OriginalVulkanPipeline& pipe) {
+    for(auto stage:{SHADER_TYPE_VERTEX,SHADER_TYPE_PIXEL}) {
+      auto* var=pipe.bindings->GetVariableByName(stage,"HulkSharedConstants");
+      if(!var)throw std::runtime_error("20e4 variant changed original shared ABI");
+      var->Set(shared);
+    }
+  };
+  bind(reader);
+  const float blue[]={0,0,1,1};
+  const std::array<std::byte,4> green{std::byte{0},std::byte{255},std::byte{0},std::byte{255}};
+  const std::array<std::byte,4> untouched{std::byte{0},std::byte{0},std::byte{255},std::byte{255}};
+  const auto draw=[&](const eor::gpu::OriginalVulkanPipeline& pipe,float z,bool is_reader) {
+    const std::array<float,12> triangle{-1,-1,z,1,3,-1,z,1,-1,3,z,1};
+    auto vb=BufferOf(device,BIND_VERTEX_BUFFER,triangle);
+    IBuffer* stream=vb.RawPtr();Uint64 offset=0;
+    const Viewport viewport{0,0,float(width),float(height),0,1};
+    const Rect scissor{0,0,int(width),int(height)};
+    context->SetPipelineState(pipe.pipeline);
+    context->SetViewports(1,&viewport,width,height);
+    context->SetScissorRects(1,&scissor,width,height);
+    context->SetVertexBuffers(0,1,&stream,&offset,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->SetIndexBuffer(index,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    std::array<float,1024> constants{};
+    constants[21*4+(is_reader?1:0)]=1;constants[21*4+3]=1;
+    modules.BindDirectFloatRegisters(context,pipe.bindings,eor::aot::Stage::Pixel,constants);
+    context->CommitShaderResources(pipe.bindings,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->DrawIndexed({3,VT_UINT32,DRAW_FLAG_VERIFY_ALL});
+    context->WaitForIdle(); // fixture only: keep the immutable buffer alive
+  };
+  for(const auto mode:{Depth20e4Mode::Truncate,Depth20e4Mode::NearestEven}) {
+    auto writer_pass=pass;
+    writer_pass.original_depth20e4_mode=mode;
+    writer_pass.exact_render_state.DepthStencilDesc.DepthWriteEnable=True;
+    writer_pass.exact_render_state.DepthStencilDesc.DepthFunc=COMPARISON_FUNC_LESS;
+    auto writer=eor::gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,writer_pass);
+    bind(writer);
+    const auto rounding=mode==Depth20e4Mode::NearestEven?Depth20e4Rounding::NearestEven:Depth20e4Rounding::TowardZero;
+    for(const uint32_t raw:{0x3f000004u,0x3f00000cu,0x38800004u,0x387ffffcu,0x2ec00000u,0x3f800000u}) {
+      const float guest=std::bit_cast<float>(raw);
+      const float encoded=eor::xdk::Depth20e4ToHostD32(eor::xdk::EncodeDepth20e4(guest,rounding));
+      context->SetRenderTargets(1,&rtv,dsv,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      context->ClearDepthStencil(dsv,CLEAR_DEPTH_FLAG,0.75f,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      draw(writer,guest,false);
+      for(bool correct:{true,false}) {
+        context->ClearRenderTarget(rtv,blue,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        draw(reader,correct?encoded:std::nextafter(encoded,1.f),true);
+        context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+        const auto pixels=ReadPixels(device,context,color);
+        const auto& expected=correct?green:untouched;
+        for(size_t i=0;i<pixels.size();i+=4u)
+          if(!std::equal(expected.begin(),expected.end(),pixels.begin()+i))
+            throw std::runtime_error("Original shader 20e4 quantization depth compare mismatch");
+        context->SetRenderTargets(1,&rtv,dsv,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      }
+    }
+  }
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  std::cout<<"Original USA fragment shader 20e4 quantization and D32S8 depth comparisons passed\n";
+}
 
 // USA FillRect pass 2 forwards clip-space position and outputs PS c21.
 // Draw twice on one command list to check addressing and descriptor lifetime.
@@ -2082,6 +2170,7 @@ int main(int argc,char** argv) {
       if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)
         throw std::runtime_error("RECTLIST original shader bank coverage incomplete");
       eor::gpu::DiligentAotShaderModules shaders(device);
+      VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
       VerifyFillRectRegisters(device,context,shaders,bank,effects);
       return 0;
     }

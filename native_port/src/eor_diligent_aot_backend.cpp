@@ -1966,7 +1966,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         const bool rect=pixel && pass.original_rect_list;
         const auto abi=s.shaders.GetFloatRegisterAbi(s.bank,source,stage,
             pixel?pass.original_xbox_cube_gamma_mask:0u,rect,
-            rect && xdk::RectPerspectiveDisabled(*rect_raster));
+            rect && xdk::RectPerspectiveDisabled(*rect_raster),
+            pixel?pass.original_depth20e4_mode:Depth20e4Mode::None);
         if(abi==FloatRegisterAbi::External) {
           if(!layout)throw std::invalid_argument("Missing original shader register layout");
           values=aot::PackOriginalXdkFloatConstants(registers,*layout,stage,source);

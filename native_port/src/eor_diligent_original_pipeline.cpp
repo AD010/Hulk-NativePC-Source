@@ -300,6 +300,8 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     const aot::EffectCatalog& original_effects,
     const VerifiedOriginalGraphicsPass& pass,float rect_depth_bias_scale) {
   if(pass.original_vertex_only) {
+    if(pass.original_depth20e4_mode!=Depth20e4Mode::None)
+      throw std::invalid_argument("20e4 vertex-only raster lowering not established");
     const auto& source=*pass.original_vertex_only;
     if(!source.identities || !pass.material_pass_verified ||
        !pass.original_render_state_verified || !pass.original_host_vertex_layout_verified ||
@@ -333,6 +335,11 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
                                pass.original_pixel_shader_sha256))
     throw std::invalid_argument("Original EoR Vulkan PSO has no verified effect/shader pairing");
   const auto& state=pass.exact_render_state;
+  if(pass.original_depth20e4_mode!=Depth20e4Mode::None &&
+     (state.DSVFormat!=Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT || state.SmplDesc.Count!=1u ||
+      !state.DepthStencilDesc.DepthEnable || state.RasterizerDesc.DepthBias!=0 ||
+      state.RasterizerDesc.SlopeScaledDepthBias!=0.f))
+    throw std::invalid_argument("20e4 shader requires source-proven single-sample float depth without unhandled bias");
   if(state.NumRenderTargets==0 || state.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
      (pass.original_depth_unbound!=(state.DSVFormat==Diligent::TEX_FORMAT_UNKNOWN)) ||
      (pass.original_depth_unbound &&
@@ -369,7 +376,8 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   // Shader outputs without a corresponding attachment are discarded
   // by Vulkan; their mere presence is not an unsupported MRT bind.
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex);
-  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list,pass.original_rect_perspective_disabled);
+  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list,pass.original_rect_perspective_disabled,
+      pass.original_depth20e4_mode);
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");
   auto graphics=state;

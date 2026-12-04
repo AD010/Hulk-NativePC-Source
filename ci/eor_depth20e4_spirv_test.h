@@ -1,0 +1,62 @@
+#pragma once
+#include "../native_port/src/eor_spirv_fragment_depth20e4.h"
+#include <cassert>
+
+namespace hulk::eor::aot::depth20e4test {
+using Words=std::vector<uint32_t>;
+inline void Emit(Words& words,uint32_t op,std::initializer_list<uint32_t> args) {
+  words.push_back((uint32_t(args.size()+1u)<<16u)|op);
+  words.insert(words.end(),args.begin(),args.end());
+}
+inline Words Fragment(bool explicit_depth,bool early=false,bool read_output=false) {
+  Words w{0x07230203u,0x10000u,0u,20u,0u};
+  Emit(w,17,{1});Emit(w,14,{0,1});
+  if(explicit_depth)Emit(w,15,{4,1,0x6e69616d,0,7});
+  else Emit(w,15,{4,1,0x6e69616d,0});
+  Emit(w,16,{1,7});
+  if(early)Emit(w,16,{1,9});
+  if(explicit_depth){Emit(w,16,{1,12});Emit(w,71,{7,11,22});}
+  Emit(w,19,{2});Emit(w,33,{3,2});
+  if(explicit_depth) {
+    Emit(w,22,{4,32});Emit(w,32,{5,3,4});
+    Emit(w,43,{4,6,0x3f000004});Emit(w,59,{5,7,3});
+  }
+  Emit(w,54,{2,1,0,3});Emit(w,248,{8});
+  if(explicit_depth) {
+    Emit(w,62,{7,6});
+    if(read_output)Emit(w,61,{4,9,7});
+  }
+  Emit(w,253,{});Emit(w,56,{});
+  return w;
+}
+inline void VerifyLowered(const Words& w) {
+  assert(w.size()>5 && w[0]==0x07230203u);
+  uint32_t depth=0;
+  unsigned modes=0,stores=0;
+  for(size_t i=5;i<w.size();) {
+    const auto count=w[i]>>16u,op=w[i]&65535u;
+    assert(count && count<=w.size()-i);
+    if(op==16 && count==3 && w[i+2]==12)++modes;
+    if(op==71 && count==4 && w[i+2]==11 && w[i+3]==22)depth=w[i+1];
+    if(op==62 && count>=3 && w[i+1]==depth)++stores;
+    i+=count;
+  }
+  assert(depth && modes==1 && stores==1);
+}
+}
+inline void TestDepth20e4Spirv() {
+  using namespace hulk::eor::aot;
+  using namespace depth20e4test;
+  for(bool explicit_depth:{false,true}) {
+    const auto source=Fragment(explicit_depth);
+    const auto truncate=LowerFragmentDepth20e4(source,false);
+    const auto nearest=LowerFragmentDepth20e4(source,true);
+    assert(truncate && nearest && *truncate!=*nearest);
+    VerifyLowered(*truncate);VerifyLowered(*nearest);
+    assert(!LowerFragmentDepth20e4(Fragment(explicit_depth,true),true));
+  }
+  assert(!LowerFragmentDepth20e4(Fragment(true,false,true),true));
+  const auto compute_trunc=BuildDepth20e4ComputeSpirv(false);
+  const auto compute_nearest=BuildDepth20e4ComputeSpirv(true);
+  assert(compute_trunc!=compute_nearest && compute_trunc[3]<compute_nearest[3]);
+}

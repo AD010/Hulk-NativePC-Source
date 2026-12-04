@@ -93,6 +93,8 @@ struct VerifiedOriginalGraphicsPass {
   // Original PA_SU_SC_MODE_CNTL.provoking_vtx_last before strip rotation.
   uint32_t original_rect_flat_source=0;
   bool original_rect_perspective_disabled=false;
+  // Explicit source depth representation. Do not infer this from D32S8.
+  Depth20e4Mode original_depth20e4_mode=Depth20e4Mode::None;
 };
 struct OriginalVulkanPipeline {
   Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;

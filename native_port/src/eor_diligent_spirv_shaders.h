@@ -18,6 +18,8 @@ struct IShaderResourceBinding;
 
 namespace hulk::eor::gpu {
 enum class FloatRegisterAbi { External, Unused, Direct256 };
+// Must be selected by a source-proven D24FS8 attachment, never by host format alone.
+enum class Depth20e4Mode : uint8_t { None, Truncate, NearestEven };
 class DiligentAotShaderModules final {
  public:
   // Caller owns the Vulkan render thread; this cache keeps its own device ref.
@@ -32,7 +34,7 @@ class DiligentAotShaderModules final {
   Diligent::IShader* GetOrCreate(const aot::ShaderBank& bank,
                                 const aot::Digest& original_source_sha256,
                                 aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,bool rect_nonpolygonal=false,
-                                bool rect_perspective_disabled=false);
+                                bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None);
   // Immutable GPU PSOs may be shared by exact shader-module and graphics
   // state identity. The caller must allocate a fresh mutable SRB per owner.
   // An optional, already verified, resource-free post-VS geometry stage
@@ -44,7 +46,7 @@ class DiligentAotShaderModules final {
   Diligent::IShader* GetRectGeometry(std::span<const rectlist::SmoothVarying> signature);
   FloatRegisterAbi GetFloatRegisterAbi(const aot::ShaderBank& bank,
       const aot::Digest& digest,aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,
-      bool rect_nonpolygonal=false,bool rect_perspective_disabled=false);
+      bool rect_nonpolygonal=false,bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None);
   // Immediately before CommitShaderResources, rename the stage's dynamic
   // uniform allocation. Earlier draws retain their previous GPU contents.
   void BindDirectFloatRegisters(Diligent::IDeviceContext* context,

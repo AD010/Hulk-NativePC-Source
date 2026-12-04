@@ -1,6 +1,7 @@
 #include "eor_diligent_spirv_shaders.h"
 #include "eor_spirv_cube_gamma.h"
 #include "eor_spirv_rectlist_interface.h"
+#include "eor_spirv_fragment_depth20e4.h"
 #include "eor_rectlist_front_facing.h"
 #include "eor_original_pipeline_key.h"
 #include "eor_native_pipeline_cache_file.h"
@@ -93,7 +94,7 @@ struct DiligentAotShaderModules::State {
   explicit State(Diligent::IRenderDevice* p) : device{p} {}
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   struct Module { Diligent::RefCntAutoPtr<Diligent::IShader> shader; FloatRegisterAbi floats; };
-  using ShaderKey=std::tuple<aot::Digest,aot::Stage,uint16_t,bool,bool>;
+  using ShaderKey=std::tuple<aot::Digest,aot::Stage,uint16_t,bool,bool,Depth20e4Mode>;
   std::map<ShaderKey,Module> modules;
   // No-op RECTLIST variants are aliases, not additional shader objects.
   // Both maps are owned by the same device generation.
@@ -192,15 +193,18 @@ DiligentAotShaderModules::~DiligentAotShaderModules() noexcept {
 }
 Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
     const aot::ShaderBank& bank, const aot::Digest& digest, aot::Stage stage,uint16_t xbox_cube_gamma_mask,bool rect_nonpolygonal,
-    bool rect_perspective_disabled) {
+    bool rect_perspective_disabled,Depth20e4Mode depth20e4) {
   if(stage!=aot::Stage::Vertex && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("Unsupported original EoR Vulkan shader stage");
+  if(depth20e4!=Depth20e4Mode::None &&
+     (stage!=aot::Stage::Pixel || (depth20e4!=Depth20e4Mode::Truncate && depth20e4!=Depth20e4Mode::NearestEven)))
+    throw std::invalid_argument("20e4 depth conversion requires a supported fragment variant");
   if(xbox_cube_gamma_mask && stage!=aot::Stage::Pixel)throw std::invalid_argument("Cube gamma requires a pixel program");
   if(rect_nonpolygonal && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("RECTLIST face specialization requires pixel stage");
   if(rect_perspective_disabled && !rect_nonpolygonal)
     throw std::invalid_argument("Missing RECTLIST interpolation state");
-  const auto key=std::make_tuple(digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal,rect_perspective_disabled);
+  const auto key=std::make_tuple(digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal,rect_perspective_disabled,depth20e4);
   if(const auto alias=state_->module_aliases.find(key);alias!=state_->module_aliases.end())
     return state_->modules.at(alias->second).shader.RawPtr();
   auto existing=state_->modules.find(key);
@@ -244,11 +248,11 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
     }
     const bool needs_affine=rect_perspective_disabled && !signature->perspective_inputs.empty();
     const bool needs_rect=signature->front_facing || needs_affine;
-    const auto canonical=std::make_tuple(digest,stage,xbox_cube_gamma_mask,needs_rect,needs_affine);
+    const auto canonical=std::make_tuple(digest,stage,xbox_cube_gamma_mask,needs_rect,needs_affine,depth20e4);
     if(canonical!=key) {
       // Check Sample support above even when the bytecode needs no change.
       // Canonical keys can only remove a flag; recursion therefore terminates.
-      auto* shared=GetOrCreate(bank,digest,stage,xbox_cube_gamma_mask,needs_rect,needs_affine);
+      auto* shared=GetOrCreate(bank,digest,stage,xbox_cube_gamma_mask,needs_rect,needs_affine,depth20e4);
       if(!shared || !state_->modules.contains(canonical))
         throw std::logic_error("RECTLIST canonical module unavailable");
       state_->module_aliases.emplace(key,canonical);
@@ -268,6 +272,12 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
       if(!linear)throw std::invalid_argument("Unverified RECTLIST fragment interpolation interface");
       lowered=std::move(*linear);
     }
+  }
+  if(depth20e4!=Depth20e4Mode::None) {
+    auto quantized=aot::LowerFragmentDepth20e4(lowered.empty()?binary->spirv:lowered,
+        depth20e4==Depth20e4Mode::NearestEven);
+    if(!quantized)throw std::invalid_argument("Unverified D24FS8 fragment depth interface");
+    lowered=std::move(*quantized);
   }
   const auto& code=!lowered.empty() ? lowered : binary->spirv;
   desc.ByteCode=code.data();
@@ -455,9 +465,9 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
 }
 FloatRegisterAbi DiligentAotShaderModules::GetFloatRegisterAbi(
     const aot::ShaderBank& bank,const aot::Digest& digest,aot::Stage stage,uint16_t xbox_cube_gamma_mask,
-    bool rect_nonpolygonal,bool rect_perspective_disabled) {
-  GetOrCreate(bank,digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal,rect_perspective_disabled);
-  const auto key=std::make_tuple(digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal,rect_perspective_disabled);
+    bool rect_nonpolygonal,bool rect_perspective_disabled,Depth20e4Mode depth20e4) {
+  GetOrCreate(bank,digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal,rect_perspective_disabled,depth20e4);
+  const auto key=std::make_tuple(digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal,rect_perspective_disabled,depth20e4);
   const auto alias=state_->module_aliases.find(key);
   return state_->modules.at(alias==state_->module_aliases.end()?key:alias->second).floats;
 }

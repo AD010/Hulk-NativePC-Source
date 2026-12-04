@@ -9,6 +9,7 @@
 #include "eor_rectlist_raster_policy_test.h"
 #include "eor_rectlist_depth_bias_test.h"
 #include "eor_depth20e4_test.h"
+#include "eor_depth20e4_spirv_test.h"
 #include "eor_rectlist_spirv_builder_test.h"
 #include <cassert>
 #include <bit>
@@ -367,6 +368,7 @@ int main() {
   TestReferenceRectRasterPolicy();
   TestRectDepthBias();
   TestDepth20e4();
+  TestDepth20e4Spirv();
   TestRectSmoothSpirvBuilder();
   {
     using namespace hulk::eor::xdk;
