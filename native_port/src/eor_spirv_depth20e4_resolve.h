@@ -17,6 +17,9 @@ inline std::vector<uint32_t> BuildDepth20e4ResolveSpirv() {
   e(14,{0,1}); // Logical GLSL450
   e(15,{4,1,0x6e69616d,0,15,16}); // Fragment main
   e(16,{1,7}); // OriginUpperLeft
+  // Diligent's pinned SPIRV-Cross reflection requires a source record.
+  // Engine-generated, non-HLSL interface; no embedded source text or file ID.
+  e(3,{2,450}); // OpSource GLSL 450
   e(5,{14,0x72756f53,0x00006563}); // Source
   e(71,{14,34,0});e(71,{14,33,0}); // set=0, binding=0
   e(71,{15,11,15}); // FragCoord

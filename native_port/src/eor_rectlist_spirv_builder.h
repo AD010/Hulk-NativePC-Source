@@ -135,6 +135,9 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
   emit(head,16u,{main,29u}); // OutputTriangleStrip
   emit(head,16u,{main,26u,4u}); // OutputVertices
   emit(head,16u,{main,0u,1u}); // Invocations
+  // Required by pinned Diligent SPIR-V reflection for every RECTLIST variant.
+  // Preserve the generated location-based non-HLSL interface.
+  emit(head,3u,{2u,450u}); // OpSource GLSL 450
   emit(body,54u,{tv,main,0u,fn});emit(body,248u,{id()});
   const auto load=[&](const Channel& c,uint32_t index) {
     const auto ptr=result(body,65u,c.input_value,{c.input,index});

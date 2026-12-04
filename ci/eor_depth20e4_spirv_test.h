@@ -1,6 +1,8 @@
 #pragma once
 #include "../native_port/src/eor_spirv_sample_depth20e4.h"
 #include "../native_port/src/eor_depth20e4_mode.h"
+#include "../native_port/src/eor_spirv_depth20e4_resolve.h"
+#include "eor_spirv_source_metadata_test.h"
 #include <cassert>
 
 namespace hulk::eor::aot::depth20e4test {
@@ -103,6 +105,7 @@ inline void VerifyLowered(const Words& w) {
 inline void TestDepth20e4Spirv() {
   using namespace hulk::eor::aot;
   using namespace depth20e4test;
+  VerifyEngineSpirvSourceMetadata(hulk::eor::gpu::BuildDepth20e4ResolveSpirv());
   using hulk::eor::gpu::Depth20e4Mode;
   using hulk::eor::gpu::EffectiveDepth20e4ShaderMode;
   for(const auto mode:{Depth20e4Mode::None,Depth20e4Mode::Truncate,Depth20e4Mode::NearestEven,Depth20e4Mode::NearestEvenExplicitMSAA}) {

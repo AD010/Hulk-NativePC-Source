@@ -1,5 +1,7 @@
 #pragma once
 #include "../native_port/src/eor_spirv_rectlist_interface.h"
+#include "../native_port/src/eor_rectlist_position_spirv.h"
+#include "eor_spirv_source_metadata_test.h"
 #include <cassert>
 
 inline void TestRectSmoothSpirvBuilder() {
@@ -7,7 +9,10 @@ inline void TestRectSmoothSpirvBuilder() {
   using namespace hulk::eor::aot;
   const SmoothInterface sig{{0,4},{3,2},{9,1},{11,3}};
   const auto words=BuildSmoothRectangleSpirv(sig);
-  assert(words.front()==0x07230203u && words.size()==893u);
+  assert(words.front()==0x07230203u && words.size()==896u);
+  VerifyEngineSpirvSourceMetadata(words);
+  VerifyEngineSpirvSourceMetadata(BuildSmoothRectangleSpirv({}));
+  VerifyEngineSpirvSourceMetadata(kPositionOnly);
   unsigned emitted=0,ends=0,variables=0,stores=0;
   for(size_t i=5;i<words.size();) {
     const auto count=words[i]>>16u,op=words[i]&65535u;

@@ -10,6 +10,7 @@ OpExecutionMode %main Triangles
 OpExecutionMode %main OutputTriangleStrip
 OpExecutionMode %main OutputVertices 4
 OpExecutionMode %main Invocations 1
+OpSource GLSL 450
 OpDecorate %position_in BuiltIn Position
 OpDecorate %position_out BuiltIn Position
 OpDecorate %edge0_0 NoContraction
