@@ -310,7 +310,7 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   state.PrimitiveTopology=point_list?PRIMITIVE_TOPOLOGY_POINT_LIST:
       line_list?PRIMITIVE_TOPOLOGY_LINE_LIST:PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
   const auto derived=DeriveOriginalXdkGraphicsPipelineState(
-      *call.observed_shader_constants->fixed_graphics_state,state);
+      *call.observed_shader_constants->fixed_graphics_state,state,xdk::IsOriginalRuntimeRectDraw(call));
   if(!derived)throw std::invalid_argument("Original scalar fixed graphics state unsupported");
   state=*derived;
   pass.original_render_state_verified=true;

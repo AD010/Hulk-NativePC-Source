@@ -107,7 +107,8 @@ struct OriginalVulkanPipeline {
 // topology and input layout. The original XDK state can never prove those.
 std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineState(
     const xdk::OriginalXdkFixedGraphicsState& source,
-    const Diligent::GraphicsPipelineDesc& source_proven_attachments) noexcept;
+    const Diligent::GraphicsPipelineDesc& source_proven_attachments,
+    bool original_rect_list=false) noexcept;
 // The compiled scalar PS uses clip(alpha-reference), equivalent to
 // GREATER_EQUAL (and ALWAYS with the flag disabled). Other comparisons
 // require additional original shader lowering, not threshold guesses.

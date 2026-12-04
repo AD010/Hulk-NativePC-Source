@@ -4,6 +4,7 @@
 #include "eor_physical_depth_attachment.h"
 #include "eor_spirv_point_size.h"
 #include "eor_xenos_topology.h"
+#include "eor_rectlist_raster_policy.h"
 #include "eor_spirv_line_interpolation.h"
 #include "RenderDevice.h"
 #include "ShaderResourceBinding.h"
@@ -69,7 +70,8 @@ std::optional<Diligent::BLEND_OPERATION> OriginalBlendOp(
 }
 std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineState(
     const xdk::OriginalXdkFixedGraphicsState& source,
-    const Diligent::GraphicsPipelineDesc& source_proven_attachments) noexcept {
+    const Diligent::GraphicsPipelineDesc& source_proven_attachments,
+    bool original_rect_list) noexcept {
   using namespace Diligent;
   if(!source.original_guest_device ||
      source_proven_attachments.NumRenderTargets>4u ||
@@ -78,14 +80,19 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
       source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_POINT_LIST &&
       source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_LINE_LIST))
     return {};
-  const auto depth=source.ReadOriginalXenosRegister(0x2200u);
+  auto depth=source.ReadOriginalXenosRegister(0x2200u);
   const auto color=source.ReadOriginalXenosRegister(0x2202u);
-  const auto raster=source.ReadOriginalXenosRegister(0x2205u);
+  auto raster=source.ReadOriginalXenosRegister(0x2205u);
   const auto surface=source.ReadOriginalXenosRegister(0x2000u);
   const auto original_depth_rt=source.ReadOriginalXenosRegister(0x2002u);
   const auto clip=source.ReadOriginalXenosRegister(0x2204u);
   if(!depth || !color || !raster || !surface || !original_depth_rt || !clip)
     return {};
+  if(original_rect_list) {
+    if(source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)return {};
+    *raster=xdk::ReferenceRectRasterWord(*raster);
+    *depth=xdk::ReferenceRectDepthWord(*depth);
+  }
   // A source-proven physical attachment is required for every active
   // slot. Validate formats independently from the captured XDK words.
   // No sparse MRT, gamma, FP10 or other unimplemented formats are inferred.
@@ -204,12 +211,12 @@ bool MatchesOriginalXdkGraphicsState(
      !original.original_render_state_verified ||
      !source.original_guest_device)return false;
   const auto derived=DeriveOriginalXdkGraphicsPipelineState(
-      source,original.exact_render_state);
+      source,original.exact_render_state,original.original_rect_list);
   const auto alpha=ResolveOriginalScalarAlpha(source);
   if(!derived || !alpha || (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
   if(original.original_rect_list && !original.original_vertex_only) {
     const auto raster=source.ReadOriginalXenosRegister(0x2205u);
-    if(!raster || original.original_rect_flat_source!=((*raster&(1u<<19u))?2u:1u))return false;
+    if(!raster || original.original_rect_flat_source!=xdk::RectFlatSource(*raster))return false;
   }
   const auto& expected=original.exact_render_state;
   const auto& state=*derived;
@@ -401,7 +408,7 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     throw std::invalid_argument("Original Draw is not a verified vertex-only pass");
   const auto digest=aot::ResolveOriginalLiveXdkShaderSource(identities,witness,
       live.original_vs_guest_object,aot::Stage::Vertex,frame,ordinal);
-  auto graphics=DeriveOriginalXdkGraphicsPipelineState(fixed,attachments);
+  auto graphics=DeriveOriginalXdkGraphicsPipelineState(fixed,attachments,original_rect_list);
   if(!digest || !graphics || !graphics->InputLayout.NumElements ||
      !graphics->InputLayout.LayoutElements)
     throw std::invalid_argument("Original vertex-only source or attachment state unavailable");

@@ -1913,7 +1913,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         // EFont stages its own SRB against the same exact variant key.
         if(!pass.original_render_state_verified || pass.original_vertex_only)return false;
         const auto derived=DeriveOriginalXdkGraphicsPipelineState(
-            live_state,attachments);
+            live_state,attachments,pass.original_rect_list);
         const auto variant=OriginalPipelineVariantKey(key,live_state,*count);
         // Render-pass attachments and sample count are owned by the
         // established scene; a PSO variant must not change that contract.
