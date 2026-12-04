@@ -67,6 +67,16 @@ inline MigrationResult MigrateLegacyProgressOnce(const std::filesystem::path& ro
         return MigrationResult::IoFailure;
       const auto bytes=Read(target,kLegacyProgressMaximum);
       if(!ValidLegacyProgress(bytes.data(),bytes.size()))return MigrationResult::IoFailure;
+      // An absent header is an intentional directory-only fallback. An
+      // existing invalid header is not: the game enumerator rejects it.
+      // Do not permanently mark this slot migrated until it is readable.
+      if(Exists(header)) {
+        if(!fs::is_directory(fs::symlink_status(header.parent_path())))
+          return MigrationResult::IoFailure;
+        const auto metadata=Read(header,kLegacyMetadataSize);
+        if(!DecodeCompatibleSaveMetadata(metadata.data(),metadata.size()))
+          return MigrationResult::IoFailure;
+      }
       return mark()?MigrationResult::AlreadyInitialized:MigrationResult::IoFailure;
     }
     std::vector<uint8_t> selected;

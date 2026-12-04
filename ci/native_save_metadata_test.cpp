@@ -10,6 +10,25 @@ int main(){
     for(size_t i=0;i<encoded->size();++i){auto bad=*encoded;bad[i]^=1;Check(!DecodeNativeMetadata(bad.data(),bad.size()));}
     for(size_t n=0;n<encoded->size();++n)Check(!DecodeNativeMetadata(encoded->data(),n));
   }
+  // Original 328-byte header: only content type, slot and display name
+  // establish compatibility. Preserve the exact previous ABI parser.
+  std::array<uint8_t,kLegacyMetadataSize> legacy{};
+  legacy[7]=1u;legacy[8]=0x12;legacy[9]=0x34;
+  constexpr std::string_view slot="HULK.SAV";
+  for(size_t i=0;i<slot.size();++i)legacy[264u+i]=static_cast<uint8_t>(slot[i]);
+  Check(DecodeCompatibleSaveMetadata(legacy.data(),legacy.size())==std::u16string(u"\u1234"));
+  auto invalid=legacy;invalid[7]=2u;
+  Check(!DecodeCompatibleSaveMetadata(invalid.data(),invalid.size()));
+  invalid=legacy;invalid[264]='X';
+  Check(!DecodeCompatibleSaveMetadata(invalid.data(),invalid.size()));
+  invalid=legacy;invalid[8]=0xd8;invalid[9]=0;
+  Check(!DecodeCompatibleSaveMetadata(invalid.data(),invalid.size()));
+  invalid=legacy;for(size_t i=8u;i<264u;i+=2u)invalid[i+1u]=1u;
+  Check(!DecodeCompatibleSaveMetadata(invalid.data(),invalid.size()));
+  Check(!DecodeCompatibleSaveMetadata(legacy.data(),legacy.size()-1u));
+  Check(!DecodeCompatibleSaveMetadata(nullptr,legacy.size()));
+  const auto native_header=EncodeNativeMetadata(u"Hulk");
+  Check(native_header && DecodeCompatibleSaveMetadata(native_header->data(),native_header->size())==std::u16string(u"Hulk"));
   Check(!EncodeNativeMetadata(std::u16string(128,u'x')));
   Check(!EncodeNativeMetadata(std::u16string{char16_t(0xd800)}));
   Check(!EncodeNativeMetadata(std::u16string{char16_t(0xdc00)}));

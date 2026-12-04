@@ -32,6 +32,23 @@ int main(){
   fs::create_directories(partial/"HULK.SAV");
   assert(MigrateLegacyProgressOnce(partial,{base,{}})==MigrationResult::IoFailure);
   assert(!fs::exists(partial/"migration-v1.done"));
+  // Existing payload plus unreadable metadata must not seal migration.
+  // Repairing the metadata permits retry without touching the payload.
+  auto corrupt=tmp/"corrupt-native";
+  auto corrupt_payload=corrupt/"HULK.SAV"/"HULK.SAV";
+  auto corrupt_header=corrupt/"Headers"/"HULK.SAV.header";
+  assert(CommitMetadata(corrupt_payload,data.data(),data.size(),false));
+  assert(CommitMetadata(corrupt_header,"broken",6,false));
+  assert(MigrateLegacyProgressOnce(corrupt,{base,{}})==MigrationResult::IoFailure);
+  assert(!fs::exists(corrupt/"migration-v1.done"));
+  assert(migration_detail::Read(corrupt_payload,1024)==data);
+  const auto metadata=EncodeNativeMetadata(u"Hulk");
+  assert(metadata && CommitMetadata(corrupt_header,metadata->data(),metadata->size()));
+  assert(MigrateLegacyProgressOnce(corrupt,{base,{}})==MigrationResult::AlreadyInitialized);
+  assert(migration_detail::Read(corrupt_payload,1024)==data);
+  auto existing=tmp/"existing-directory-only";
+  assert(CommitMetadata(existing/"HULK.SAV"/"HULK.SAV",data.data(),data.size(),false));
+  assert(MigrateLegacyProgressOnce(existing,{base,{}})==MigrationResult::AlreadyInitialized);
   auto wrong_marker=tmp/"wrong-marker";
   constexpr char bad[]="bad";
   assert(CommitMetadata(wrong_marker/"migration-v1.done",bad,sizeof(bad)-1,false));

@@ -67,4 +67,24 @@ inline std::optional<std::u16string> DecodeNativeMetadata(const uint8_t* bytes,s
   if(!ValidMetadataName(name))return {};
   return name;
 }
+// Accept the two independently established header layouts used by the
+// Documents slot. Legacy XUID/device/license fields are not projected.
+inline constexpr size_t kLegacyMetadataSize=328u;
+inline std::optional<std::u16string> DecodeCompatibleSaveMetadata(
+    const uint8_t* bytes,size_t size) {
+  if(!bytes)return {};
+  if(size!=kLegacyMetadataSize)return DecodeNativeMetadata(bytes,size);
+  if(bytes[4] || bytes[5] || bytes[6] || bytes[7]!=1u)return {};
+  const auto* leaf=reinterpret_cast<const char*>(bytes+264u);
+  size_t leaf_size=0;
+  while(leaf_size<42u && leaf[leaf_size])++leaf_size;
+  if(!IsHulkSaveSlot(std::string_view(leaf,leaf_size)))return {};
+  std::u16string name;
+  for(size_t i=8u;i<264u;i+=2u) {
+    const auto c=static_cast<char16_t>((uint16_t(bytes[i])<<8)|bytes[i+1u]);
+    if(!c)return ValidMetadataName(name)?std::optional<std::u16string>(name):std::nullopt;
+    name.push_back(c);
+  }
+  return {};
+}
 } // namespace hulk::save
