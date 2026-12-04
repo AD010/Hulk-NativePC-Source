@@ -32,11 +32,23 @@ inline bool ProbeSignedFp16Sampling(IDirect3DDevice9* d,unsigned& samples){
     IDirect3DPixelShader9* p=nullptr;hr=d->CreatePixelShader(
         static_cast<const DWORD*>(code->GetBufferPointer()),&p);
     ComPtr<IDirect3DPixelShader9> ps(p);if(FAILED(hr)||!ps)return false;
+    // Use the native SM3 programmable vertex pipeline as in world rendering.
+    static constexpr char vertexSource[]=
+        "struct O {float4 p:POSITION0;float2 uv:TEXCOORD0;};"
+        "O main(float3 p:POSITION0,float2 uv:TEXCOORD0){O o;o.p=float4(p,1);o.uv=uv;return o;}";
+    binary=nullptr;errors=nullptr;
+    hr=D3DCompile(vertexSource,sizeof(vertexSource)-1,nullptr,nullptr,nullptr,"main","vs_3_0",
+                  D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&binary,&errors);
+    code.reset(binary);error.reset(errors);
+    if(FAILED(hr)||!code||code->GetBufferSize()%4)return false;
+    IDirect3DVertexShader9* v=nullptr;hr=d->CreateVertexShader(
+        static_cast<const DWORD*>(code->GetBufferPointer()),&v);
+    ComPtr<IDirect3DVertexShader9> vs(v);if(FAILED(hr)||!vs)return false;
     // The caller owns a fresh isolated probe device, not a game device.
     if(FAILED(d->SetDepthStencilSurface(nullptr))||FAILED(d->SetRenderTarget(0,target.get())))return false;
     const D3DVIEWPORT9 vp{0,0,1,1,0.f,1.f};
-    if(FAILED(d->SetViewport(&vp))||FAILED(d->SetVertexShader(nullptr))||
-       FAILED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1))||FAILED(d->SetPixelShader(ps.get()))||
+    if(FAILED(d->SetViewport(&vp))||FAILED(d->SetVertexShader(vs.get()))||
+       FAILED(d->SetFVF(D3DFVF_XYZ|D3DFVF_TEX1))||FAILED(d->SetPixelShader(ps.get()))||
        FAILED(d->SetTexture(0,tex.get())))return false;
     for(const auto state:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,
                           D3DRS_ALPHATESTENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_SCISSORTESTENABLE,
@@ -51,13 +63,13 @@ inline bool ProbeSignedFp16Sampling(IDirect3DDevice9* d,unsigned& samples){
     const std::array<float,3> u{{0.25f,0.75f,0.5f}};
     const std::array<std::array<float,4>,3> expected{{{{-1,-0.5f,0.5f,1}},
         {{0.5f,1,-1,-0.5f}},{{-0.25f,0.25f,-0.25f,0.25f}}}};
-    struct Vertex{float x,y,z,rhw,u,v;};
+    struct Vertex{float x,y,z,u,v;};
     for(unsigned i=0;i<u.size();++i){
         const DWORD filter=i==2?D3DTEXF_LINEAR:D3DTEXF_POINT;
         if(FAILED(d->SetSamplerState(0,D3DSAMP_MINFILTER,filter))||
            FAILED(d->SetSamplerState(0,D3DSAMP_MAGFILTER,filter)))return false;
-        const Vertex quad[]{{-.5f,-.5f,0,1,u[i],.5f},{.5f,-.5f,0,1,u[i],.5f},
-                            {-.5f,.5f,0,1,u[i],.5f},{.5f,.5f,0,1,u[i],.5f}};
+        const Vertex quad[]{{-3,-3,.5f,u[i],.5f},{3,-3,.5f,u[i],.5f},
+                            {-3,3,.5f,u[i],.5f},{3,3,.5f,u[i],.5f}};
         if(FAILED(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0))||FAILED(d->BeginScene()))return false;
         hr=d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex));
         const HRESULT end=d->EndScene();if(FAILED(hr)||FAILED(end))return false;
