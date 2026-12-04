@@ -1,0 +1,105 @@
+; SPIR-V 1.0 engine-owned position-only rectangle stage.
+; Input: three post-VS clip positions; output: four vertices of triangle strip.
+; The diagonal/tie rule follows eor_rectlist_post_vs.h.
+; This module is not a substitute for a game shader interface with varyings.
+OpCapability Shader
+OpCapability Geometry
+OpMemoryModel Logical GLSL450
+OpEntryPoint Geometry %main "main" %position_in %position_out
+OpExecutionMode %main Triangles
+OpExecutionMode %main OutputTriangleStrip
+OpExecutionMode %main OutputVertices 4
+OpExecutionMode %main Invocations 1
+OpDecorate %position_in BuiltIn Position
+OpDecorate %position_out BuiltIn Position
+OpDecorate %edge0_0 NoContraction
+OpDecorate %edge0_1 NoContraction
+OpDecorate %sq0_0 NoContraction
+OpDecorate %sq0_1 NoContraction
+OpDecorate %length0 NoContraction
+OpDecorate %edge1_0 NoContraction
+OpDecorate %edge1_1 NoContraction
+OpDecorate %sq1_0 NoContraction
+OpDecorate %sq1_1 NoContraction
+OpDecorate %length1 NoContraction
+OpDecorate %edge2_0 NoContraction
+OpDecorate %edge2_1 NoContraction
+OpDecorate %sq2_0 NoContraction
+OpDecorate %sq2_1 NoContraction
+OpDecorate %length2 NoContraction
+OpDecorate %delta NoContraction
+OpDecorate %fourth NoContraction
+%void = OpTypeVoid
+%bool = OpTypeBool
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v4 = OpTypeVector %float 4
+%fn = OpTypeFunction %void
+%c0 = OpConstant %uint 0
+%c1 = OpConstant %uint 1
+%c2 = OpConstant %uint 2
+%c3 = OpConstant %uint 3
+%arr = OpTypeArray %v4 %c3
+%in_arr = OpTypePointer Input %arr
+%in_v4 = OpTypePointer Input %v4
+%out_v4 = OpTypePointer Output %v4
+%position_in = OpVariable %in_arr Input
+%position_out = OpVariable %out_v4 Output
+%main = OpFunction %void None %fn
+%label = OpLabel
+%ptr_original0 = OpAccessChain %in_v4 %position_in %c0
+%pos_original0 = OpLoad %v4 %ptr_original0
+%xy0_0 = OpCompositeExtract %float %pos_original0 0
+%xy0_1 = OpCompositeExtract %float %pos_original0 1
+%ptr_original1 = OpAccessChain %in_v4 %position_in %c1
+%pos_original1 = OpLoad %v4 %ptr_original1
+%xy1_0 = OpCompositeExtract %float %pos_original1 0
+%xy1_1 = OpCompositeExtract %float %pos_original1 1
+%ptr_original2 = OpAccessChain %in_v4 %position_in %c2
+%pos_original2 = OpLoad %v4 %ptr_original2
+%xy2_0 = OpCompositeExtract %float %pos_original2 0
+%xy2_1 = OpCompositeExtract %float %pos_original2 1
+%edge0_0 = OpFSub %float %xy2_0 %xy1_0
+%edge0_1 = OpFSub %float %xy2_1 %xy1_1
+%sq0_0 = OpFMul %float %edge0_0 %edge0_0
+%sq0_1 = OpFMul %float %edge0_1 %edge0_1
+%length0 = OpFAdd %float %sq0_0 %sq0_1
+%edge1_0 = OpFSub %float %xy0_0 %xy2_0
+%edge1_1 = OpFSub %float %xy0_1 %xy2_1
+%sq1_0 = OpFMul %float %edge1_0 %edge1_0
+%sq1_1 = OpFMul %float %edge1_1 %edge1_1
+%length1 = OpFAdd %float %sq1_0 %sq1_1
+%edge2_0 = OpFSub %float %xy1_0 %xy0_0
+%edge2_1 = OpFSub %float %xy1_1 %xy0_1
+%sq2_0 = OpFMul %float %edge2_0 %edge2_0
+%sq2_1 = OpFMul %float %edge2_1 %edge2_1
+%length2 = OpFAdd %float %sq2_0 %sq2_1
+%gt01 = OpFOrdGreaterThan %bool %length0 %length1
+%gt02 = OpFOrdGreaterThan %bool %length0 %length2
+%first0 = OpLogicalAnd %bool %gt01 %gt02
+%first1 = OpFOrdGreaterThan %bool %length1 %length2
+%alt0 = OpSelect %uint %first1 %c1 %c2
+%idx0 = OpSelect %uint %first0 %c0 %alt0
+%ptr_ordered0 = OpAccessChain %in_v4 %position_in %idx0
+%pos_ordered0 = OpLoad %v4 %ptr_ordered0
+%alt1 = OpSelect %uint %first1 %c2 %c0
+%idx1 = OpSelect %uint %first0 %c1 %alt1
+%ptr_ordered1 = OpAccessChain %in_v4 %position_in %idx1
+%pos_ordered1 = OpLoad %v4 %ptr_ordered1
+%alt2 = OpSelect %uint %first1 %c0 %c1
+%idx2 = OpSelect %uint %first0 %c2 %alt2
+%ptr_ordered2 = OpAccessChain %in_v4 %position_in %idx2
+%pos_ordered2 = OpLoad %v4 %ptr_ordered2
+%delta = OpFSub %v4 %pos_ordered1 %pos_ordered0
+%fourth = OpFAdd %v4 %delta %pos_ordered2
+OpStore %position_out %pos_ordered0
+OpEmitVertex
+OpStore %position_out %pos_ordered1
+OpEmitVertex
+OpStore %position_out %pos_ordered2
+OpEmitVertex
+OpStore %position_out %fourth
+OpEmitVertex
+OpEndPrimitive
+OpReturn
+OpFunctionEnd
