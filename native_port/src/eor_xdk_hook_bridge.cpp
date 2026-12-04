@@ -3277,7 +3277,20 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       if((!draw.inline_glyphs || !OriginalGeometryWrapperHasValidParent(draw) ||
           !specialized_font_ready) && entry.base==guest_base) {
         draw.inline_vertices=CaptureUsaInlineRuntimeVertices(draw,entry.owner,
-            ReadGuest,guest_base,g_original_glyph_buffers,entry.lr);
+            ReadGuest,guest_base,g_original_glyph_buffers,entry.lr,
+            &draw.inline_topology_witness);
+        if(!draw.inline_vertices && draw.inline_topology_witness) {
+          const auto& topology=*draw.inline_topology_witness;
+          if(topology.primitive==kOriginalRectList)
+            failure="original immediate RECTLIST not implemented";
+          else if(topology.primitive==kOriginalLineList || topology.primitive==kOriginalLineStrip)
+            failure="original immediate line topology not implemented";
+          else if(topology.primitive==kOriginalPointList)
+            failure="original immediate point source proof failed";
+          else if(!VerifiedRuntimeTriangleListCount(topology.primitive,topology.vertex_count))
+            failure="original immediate topology or element count unsupported";
+          else failure="original immediate declaration or payload capture failed";
+        }
         if(draw.inline_vertices) {
           draw.inline_glyphs.reset();
           failure=nullptr;

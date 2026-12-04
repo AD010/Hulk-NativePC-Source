@@ -5,10 +5,26 @@
 namespace hulk::eor::xdk {
 // Raw Xbox XDK / Xenos draw initiator values, NOT desktop D3DPRIMITIVETYPE.
 // The original USA DrawVertices 0x8288df30 forwards r4 to the packet.
+inline constexpr uint32_t kOriginalPointList=1u;
+inline constexpr uint32_t kOriginalLineList=2u;
+inline constexpr uint32_t kOriginalLineStrip=3u;
 inline constexpr uint32_t kOriginalTriangleList=4u;
 inline constexpr uint32_t kOriginalTriangleFan=5u;
 inline constexpr uint32_t kOriginalTriangleStrip=6u;
+inline constexpr uint32_t kOriginalRectList=8u;
 inline constexpr uint32_t kOriginalQuadList=13u;
+// Exact arithmetic of Debug shader helper 0x82651858, at
+// 0x826518c4..0x826518f8. The original property 102 is optional;
+// absent is equivalent to zero. This maps the source enum, NOT a
+// desktop D3D enum. It does not authorize line or RECTLIST replay.
+inline constexpr uint32_t OriginalDebugPrimitive(uint32_t property102) noexcept {
+  switch(property102) {
+    case 1u:return kOriginalTriangleStrip;
+    case 2u:return kOriginalLineList;
+    case 3u:return kOriginalLineStrip;
+    default:return kOriginalTriangleList;
+  }
+}
 
 inline constexpr uint32_t OriginalTriangleFanVertex(
     uint32_t triangle,uint32_t corner) noexcept {

@@ -72,3 +72,33 @@ the same 820252d8 table before BL 8288e318 at 82641648. No constant
 topology is inferred. New capture regressions cover missing entry
 proof, wrong layout/count and corrupted instruction proof. GPU effect
 visibility and the complete C++ integration are not yet tested.
+
+## Dynamic topology refinement and rejected immediate metadata
+
+Reopened the pinned original mapped image (same SHA-256) and disassembled
+82651680..826516c4 and 82651858..82651974. The first helper forwards
+r4 topology and r5 count, fixes stride at 12, copies count*12 bytes,
+then calls End at 826516bc. No direct relative branch to its entry was
+found in the original .text census; indirect entry remains possible.
+The second helper is directly called by Debug method 82651978 at
+82651a7c. It reads record properties 100 (data), 101 (element count),
+102 (optional topology selector, default zero) via 82651cd0/1d30/1d90.
+At 826518c4..826518f8 the exact selector map is 1->6, 2->2, 3->3,
+all other uint32 values->4. Calls Begin at 8265194c and End at
+82651960, stride 12. Therefore this dynamic path cannot select RECTLIST.
+Source property 103 selects an additional binding; no unsupported
+resource type or line rasterization semantics are inferred from it.
+The original table 820252d8 confirms element coefficients for primitive
+1=(1,0), 2=(2,0), 3=(1,1), 8=(3,0). RECTLIST remains unsupported:
+three input vertices are not sufficient proof of its fourth output vertex.
+
+Capture previously discarded all primitive/stride/count metadata when
+unsupported EndVertices topology failed admission; the resulting
+font-oriented error did not identify what was actually requested. Retain
+only checked wrapper metadata (no game bytes) after the device, declaration
+reference and allocation extent agree. Private rejection JSON now records
+that metadata and separates unsupported rectangle/line/point paths from
+payload capture failure. No newly unsupported topology is admitted.
+This change is a diagnostic improvement and verified source enum recovery,
+not a line or rectangle rendering implementation. Windows compile and GPU
+acceptance still outstanding.

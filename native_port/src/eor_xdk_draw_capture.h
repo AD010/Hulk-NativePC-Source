@@ -602,6 +602,11 @@ struct OriginalInlineGlyphBatch {
 // BeginVertices/EndVertices is a general XDK immediate stream mechanism.
 // The actual observed EoR wrapper, live declaration, primitive, stride
 // and allocation define this geometry independently of shader class.
+// Observed wrapper parameters, even when the actual topology cannot
+// yet be replayed. This witness is diagnostic-only, never admission.
+struct OriginalInlineTopologyWitness {
+  uint32_t primitive=0,stride=0,vertex_count=0,entry_lr=0;
+};
 struct OriginalInlineVertexBatch {
   UsaVertexDeclaration declaration;
   uint32_t primitive=0,stride=0,vertex_count=0;
@@ -675,6 +680,7 @@ struct RawDraw {
   // retain an exception pointer, a guest address or a transient string.
   const char* inline_capture_failure=nullptr;
   std::optional<OriginalInlineVertexBatch> inline_vertices;
+  std::optional<OriginalInlineTopologyWitness> inline_topology_witness;
   std::array<std::shared_ptr<const RuntimePixelImage>,16> original_runtime_pixel_images{};
 };
 inline bool HasCapturedRuntimePixelImage(const RawDraw& draw,uint32_t slot) noexcept {
@@ -1169,7 +1175,8 @@ std::optional<VerticesXdkCall> DecodeOriginalFontVertices(const RawDraw& call);
 std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
     const RawDraw& call,uint32_t observed_entry_wrapper,
     ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers,
-    uint32_t observed_entry_lr=0);
+    uint32_t observed_entry_lr=0,
+    std::optional<OriginalInlineTopologyWitness>* topology_witness=nullptr);
 std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw& call) noexcept;
 inline bool HasRuntimeInlineFontGeometry(const RawDraw& call) noexcept {
   return DecodeOriginalRuntimeInlineVertices(call) &&

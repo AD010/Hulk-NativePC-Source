@@ -275,6 +275,22 @@ int main() {
     write(0x7fe4u,0u);
     assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
         xdk::kUsaLensFlareEndEntryLr));
+    // A genuine captured unsupported primitive remains visible in QA.
+    std::optional<xdk::OriginalInlineTopologyWitness> topology;
+    write(wrapper+28,8u);write(wrapper+32,3u);write(wrapper+36,12u);
+    write(dev+13456,9u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,0x826516c0u,&topology));
+    assert(topology && topology->primitive==8u && topology->stride==12u &&
+           topology->vertex_count==3u && topology->entry_lr==0x826516c0u);
+    write(dev+13456,8u); // allocation extent no longer agrees
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,0x826516c0u,&topology));
+    assert(!topology);
+    assert(xdk::OriginalDebugPrimitive(0u)==4u);
+    assert(xdk::OriginalDebugPrimitive(1u)==6u);
+    assert(xdk::OriginalDebugPrimitive(2u)==2u);
+    assert(xdk::OriginalDebugPrimitive(3u)==3u);
+    assert(xdk::OriginalDebugPrimitive(4u)==4u);
+    assert(xdk::OriginalDebugPrimitive(UINT32_MAX)==4u);
     write(wrapper+28,13u);write(wrapper+32,8u);write(wrapper+36,24u);
     write(dev+13456,48u);
   }

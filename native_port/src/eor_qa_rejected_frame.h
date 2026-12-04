@@ -163,6 +163,12 @@ inline void WriteRejectedFrame(std::ostream& out,const xdk::Frame& frame,
           << ",\"snapshot_verified\":" << unsigned(xdk::HasRequiredReplaySnapshot(d))
           << ",\"inline_failure\":";
       if(d.inline_capture_failure)String(out,d.inline_capture_failure);else out << "null";
+      if(d.inline_topology_witness) {
+        const auto& t=*d.inline_topology_witness;
+        out << ",\"inline_topology\":{\"primitive\":" << t.primitive
+            << ",\"stride\":" << t.stride << ",\"vertex_count\":" << t.vertex_count
+            << ",\"entry_lr\":" << t.entry_lr << '}';
+      }
       if(d.observed_live_eor_effect_pass)
         out << ",\"effect\":" << d.observed_live_eor_effect_pass->effect_hash
             << ",\"pass\":" << d.observed_live_eor_effect_pass->pass_index;

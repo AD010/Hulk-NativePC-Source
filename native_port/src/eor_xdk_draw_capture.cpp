@@ -525,7 +525,9 @@ std::optional<VerticesXdkCall> DecodeOriginalFontVertices(const RawDraw& call) {
 std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
     const RawDraw& call,uint32_t observed_entry_wrapper,
     ReadGuestBytes read,void* state,OriginalGuestBufferSnapshots& buffers,
-    uint32_t observed_entry_lr) {
+    uint32_t observed_entry_lr,
+    std::optional<OriginalInlineTopologyWitness>* topology_witness) {
+  if(topology_witness)topology_witness->reset();
   // Only the actual entry hook for 82676328 may supply this wrapper.
   // The nested call must be its independently pinned EndVertices BL site.
   if(!read || !observed_entry_wrapper || call.kind!=Kind::EndVertices ||
@@ -547,6 +549,11 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
      !stride || !*stride || *stride>192u || *stride%4u ||
      !dwords || uint64_t(*count)* *stride!=uint64_t(*dwords)*4u ||
      !payload || !*payload || (*payload&3u))return {};
+  // Keep the verified device/declaration and allocation extent
+  // observation even if the following topology admission fails. Without
+  // this, EndVertices GPRs cannot identify the actual BeginVertices mode.
+  if(topology_witness)*topology_witness=OriginalInlineTopologyWitness{
+      *primitive,*stride,*count,observed_entry_lr};
   // ELensFlareShader method 82665288 emits exactly one 48-byte
   // point via the genuine EoR immediate wrapper. No other point
   // EndVertices route is admitted without its own source proof.
