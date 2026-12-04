@@ -1965,7 +1965,19 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       if(pass.original_rect_list && !rect_raster)return false;
       const auto depth_control=live_state.ReadOriginalXenosRegister(0x2200u);
       if(!depth_control)return false;
-      const auto depth_shader_mode=EffectiveDepth20e4ShaderMode(pass.original_depth20e4_mode,(*depth_control&2u)!=0u);
+      auto depth_shader_mode=EffectiveDepth20e4ShaderMode(pass.original_depth20e4_mode,(*depth_control&2u)!=0u);
+      if(depth_shader_mode==Depth20e4Mode::NearestEvenMSAA) {
+        const auto* fragment=s.bank.Find(item.pixel_source_sha256,aot::Stage::Pixel);
+        if(!fragment)return false;
+        const auto resolved=ResolveDepth20e4ShaderMode(depth_shader_mode,fragment->spirv);
+        if(!resolved)return false;
+        depth_shader_mode=*resolved;
+      }
+      const bool implicit_sample=depth_shader_mode==Depth20e4Mode::NearestEvenImplicitMSAA;
+      if(implicit_sample && (packed.raster.min_depth!=0.f || packed.raster.max_depth!=1.f ||
+          !pass.original_unit_depth_viewport_verified || pass.original_rect_list ||
+          pass.exact_render_state.SmplDesc.Count!=4u ||
+          pass.exact_render_state.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST))return false;
       auto prepare=[&](aot::Stage stage,const aot::Digest& source,
                        const std::optional<aot::VerifiedOriginalFloatLayout>& layout,
                        std::vector<float>& values) {
@@ -1974,7 +1986,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         const auto abi=s.shaders.GetFloatRegisterAbi(s.bank,source,stage,
             pixel?pass.original_xbox_cube_gamma_mask:0u,rect,
             rect && xdk::RectPerspectiveDisabled(*rect_raster),
-            pixel?depth_shader_mode:Depth20e4Mode::None);
+            (pixel || implicit_sample)?depth_shader_mode:Depth20e4Mode::None);
         if(abi==FloatRegisterAbi::External) {
           if(!layout)throw std::invalid_argument("Missing original shader register layout");
           values=aot::PackOriginalXdkFloatConstants(registers,*layout,stage,source);

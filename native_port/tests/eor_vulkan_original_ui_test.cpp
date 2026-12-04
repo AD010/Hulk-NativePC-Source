@@ -1745,6 +1745,78 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   if(float24)std::cout<<"D24FS8 1x-4x-1x depth and stencil sample relayout readback passed\n";
   else std::cout<<"Native sample relayout distinct color and stencil pixels matched; depth transfers executed\n";
 }
+// Original uniform-color FillRect shader, with nonconstant raster depth.
+// The sample relayout exposes every 4x depth value as a separate 1x texel.
+static void VerifyOriginalImplicitFloat24MSAA(IRenderDevice* device,IDeviceContext* context,
+    eor::gpu::DiligentAotShaderModules& modules,const eor::aot::ShaderBank& bank,
+    const eor::aot::EffectCatalog& effects) {
+  namespace gpu=eor::gpu;
+  constexpr uint32_t w=8,h=8;
+  const eor::native::Size size{w,h},small{w/2,h/2};
+  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
+      true,true,{1,5,7,12,true,true,false}};
+  auto& g=format.original_graph;
+  g.colors={4,5};g.depths={6,7};g.resolves={8};g.depth_resolves={{8,7}};
+  g.float24_depth_owners={6,7};g.first_color=4;g.first_depth=6;g.final_color=5;g.front_buffer=12;
+  g.color_sample_relayouts={{5,4}};g.depth_sample_relayouts={{7,6}};g.stencil_sample_relayouts={7};
+  for(auto id:{5u,7u,8u,12u}) {g.extents[id]={w,h};g.sample_counts[id]=1;}
+  for(auto id:{4u,6u}) {g.extents[id]={w/2,h/2};g.sample_counts[id]=4;}
+  for(auto id:{4u,5u,12u})g.color_formats[id]=gpu::NativeColorFormat::Rgba8;
+  gpu::DiligentSceneTargets scene(device,context);
+  eor::xdk::OriginalXdkClearF clear{};clear.flags=0x31;clear.has_color=true;
+  clear.color={0,0,1,1};clear.depth=1.f;clear.stencil=0x39;
+  if(!scene.Prepare(frame,format) || !scene.BeginScene() || !scene.ClearVerifiedOriginalXdk(clear,small))
+    throw std::runtime_error("Implicit float24 MSAA fixture target setup failed");
+  auto pass=FillRectPass();
+  pass.original_depth20e4_mode=gpu::Depth20e4Mode::NearestEvenMSAA;
+  pass.original_unit_depth_viewport_verified=true;
+  auto& state=pass.exact_render_state;
+  state.DSVFormat=TEX_FORMAT_D32_FLOAT_S8X24_UINT;state.SmplDesc.Count=4;
+  auto& ds=state.DepthStencilDesc;
+  ds.DepthEnable=True;ds.DepthWriteEnable=True;ds.DepthFunc=COMPARISON_FUNC_LESS;
+  auto writer=gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,pass);
+  auto shared=BufferOf(device,BIND_UNIFORM_BUFFER,std::array<uint32_t,8>{});
+  for(auto stage:{SHADER_TYPE_VERTEX,SHADER_TYPE_PIXEL}) {
+    auto* var=writer.bindings->GetVariableByName(stage,"HulkSharedConstants");
+    if(!var)throw std::runtime_error("Implicit float24 MSAA changed original ABI");
+    var->Set(shared);
+  }
+  const std::array<float,12> triangle{-1,-1,.125f,1,6,-2,1.25f,2,-4,12,.5f,4};
+  auto vb=BufferOf(device,BIND_VERTEX_BUFFER,triangle);
+  auto ib=BufferOf(device,BIND_INDEX_BUFFER,std::array<uint32_t,3>{0,1,2});
+  IBuffer* stream=vb.RawPtr();Uint64 offset=0;
+  const Viewport vp{0,0,float(w/2),float(h/2),0,1};const Rect sc{0,0,int(w/2),int(h/2)};
+  context->SetPipelineState(writer.pipeline);
+  context->SetViewports(1,&vp,w/2,h/2);context->SetScissorRects(1,&sc,w/2,h/2);
+  context->SetVertexBuffers(0,1,&stream,&offset,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->SetIndexBuffer(ib,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  std::array<float,1024> constants{};constants[21*4+1]=1;constants[21*4+3]=1;
+  modules.BindDirectFloatRegisters(context,writer.bindings,eor::aot::Stage::Pixel,constants);
+  context->CommitShaderResources(writer.bindings,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->DrawIndexed({3,VT_UINT32,DRAW_FLAG_VERIFY_ALL});
+  if(!scene.SetOriginalColorTarget(0) || !scene.SetOriginalColorTarget(5) ||
+     !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(7) ||
+     !scene.ResolveOriginalDepthIntermediate(8,7) || !scene.ResolveScene())
+    throw std::runtime_error("Implicit float24 MSAA sample relayout or Resolve failed");
+  auto* view=scene.IntermediateColorSRV(8,gpu::OriginalResolvedView::DepthFloatRR11);
+  if(!view)throw std::runtime_error("Implicit float24 MSAA decoded depth missing");
+  const auto pixels=ReadPixels(device,context,view->GetTexture());
+  if(pixels.size()!=w*h*4u)throw std::runtime_error("Implicit float24 MSAA readback size mismatch");
+  constexpr std::array<float,4> sample_x{.375f,.875f,.125f,.625f};
+  for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
+    uint32_t value=0;std::memcpy(&value,pixels.data()+4u*(y*w+x),4u);
+    const float guest=.125f+(float(x/2u)+sample_x[(x&1u)|((y&1u)<<1u)])*.0625f;
+    const auto expected=eor::xdk::DecodeDepth20e4(eor::xdk::EncodeDepth20e4(guest,eor::xdk::Depth20e4Rounding::NearestEven));
+    if(value!=std::bit_cast<uint32_t>(expected))throw std::runtime_error("Implicit float24 MSAA distinct depth mismatch");
+  }
+  const auto stencil=ReadPackedStencil(device,context,scene.IntermediatePackedDepthTexture(8));
+  if(stencil.size()!=w*h*4u)throw std::runtime_error("Implicit float24 MSAA stencil size mismatch");
+  for(size_t i=0;i<stencil.size();i+=4u)if(stencil[i]!=std::byte{0x39})
+    throw std::runtime_error("Implicit float24 MSAA stencil changed");
+  std::cout<<"D24FS8 original implicit 4x sample depth readback passed\n";
+}
+
 static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context,
     const std::function<void(ITextureView*,const std::array<std::byte,4>&,
                              const std::array<std::byte,4>&)>& sample) {
@@ -2335,6 +2407,7 @@ int main(int argc,char** argv) {
       eor::gpu::DiligentAotShaderModules shaders(device);
       VerifyFloat24SceneResolve(device,context,shaders,bank,effects);
       VerifyNativeSampleRelayout(device,context,true);
+      VerifyOriginalImplicitFloat24MSAA(device,context,shaders,bank,effects);
       VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
       VerifyFillRectRegisters(device,context,shaders,bank,effects);
       return 0;

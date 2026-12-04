@@ -248,7 +248,7 @@ bool MatchesOriginalXdkGraphicsState(
   if((derived->DSVFormat==Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT)!=
      (original.original_depth20e4_mode!=Depth20e4Mode::None))return false;
   if(original.original_depth20e4_mode!=Depth20e4Mode::None &&
-     ((derived->SmplDesc.Count>1u)!=(original.original_depth20e4_mode==Depth20e4Mode::NearestEvenExplicitMSAA)))return false;
+     ((derived->SmplDesc.Count>1u)!=IsMultisampleDepth20e4Mode(original.original_depth20e4_mode)))return false;
   if(original.original_rect_list && !original.original_vertex_only) {
     const auto raster=source.ReadOriginalXenosRegister(0x2205u);
     if(!raster || original.original_rect_flat_source!=xdk::RectFlatSource(*raster) ||
@@ -342,7 +342,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   const auto& state=pass.exact_render_state;
   if(pass.original_depth20e4_mode!=Depth20e4Mode::None &&
      (state.DSVFormat!=Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT ||
-      (pass.original_depth20e4_mode==Depth20e4Mode::NearestEvenExplicitMSAA ?
+      (IsMultisampleDepth20e4Mode(pass.original_depth20e4_mode) ?
         (state.SmplDesc.Count!=2u && state.SmplDesc.Count!=4u) : state.SmplDesc.Count!=1u) ||
       state.RasterizerDesc.DepthBias!=0 ||
       state.RasterizerDesc.SlopeScaledDepthBias!=0.f))
@@ -382,9 +382,18 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   // are checked together in frame preflight, including reused PSOs.
   // Shader outputs without a corresponding attachment are discarded
   // by Vulkan; their mere presence is not an unsupported MRT bind.
-  auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex);
-  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list,pass.original_rect_perspective_disabled,
-      EffectiveDepth20e4ShaderMode(pass.original_depth20e4_mode,state.DepthStencilDesc.DepthEnable));
+  const auto* fragment=bank.Find(pass.original_pixel_shader_sha256,aot::Stage::Pixel);
+  if(!fragment)throw std::invalid_argument("Original EoR fragment missing");
+  const auto mode=ResolveDepth20e4ShaderMode(
+      EffectiveDepth20e4ShaderMode(pass.original_depth20e4_mode,state.DepthStencilDesc.DepthEnable),fragment->spirv);
+  if(!mode)throw std::invalid_argument("Original EoR depth mode unavailable");
+  const bool implicit_sample=*mode==Depth20e4Mode::NearestEvenImplicitMSAA;
+  if(implicit_sample && (state.SmplDesc.Count!=4u || !pass.original_unit_depth_viewport_verified ||
+       pass.original_rect_list || state.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST))
+    throw std::invalid_argument("Unverified implicit D24FS8 sample raster contract");
+  auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex,0,false,false,
+      implicit_sample?*mode:Depth20e4Mode::None);
+  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list,pass.original_rect_perspective_disabled,*mode);
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");
   auto graphics=state;

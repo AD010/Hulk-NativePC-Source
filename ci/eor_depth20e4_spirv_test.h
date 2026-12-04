@@ -1,5 +1,5 @@
 #pragma once
-#include "../native_port/src/eor_spirv_fragment_depth20e4.h"
+#include "../native_port/src/eor_spirv_sample_depth20e4.h"
 #include "../native_port/src/eor_depth20e4_mode.h"
 #include <cassert>
 
@@ -29,6 +29,15 @@ inline Words Fragment(bool explicit_depth,bool early=false,bool read_output=fals
   }
   Emit(w,253,{});Emit(w,56,{});
   return w;
+}
+inline Words Vertex() {
+  Words w{0x07230203u,0x10000u,0u,14u,0u};
+  Emit(w,17,{1});Emit(w,14,{0,1});Emit(w,15,{0,1,0x6e69616d,0,8,9});
+  Emit(w,71,{8,30,0});Emit(w,71,{9,11,0});
+  Emit(w,19,{2});Emit(w,22,{3,32});Emit(w,23,{4,3,4});Emit(w,32,{5,1,4});
+  Emit(w,32,{6,3,4});Emit(w,33,{7,2});Emit(w,59,{5,8,1});Emit(w,59,{6,9,3});
+  Emit(w,54,{2,1,0,7});Emit(w,248,{10});Emit(w,61,{4,11,8});Emit(w,62,{9,11});
+  Emit(w,253,{});Emit(w,56,{});return w;
 }
 inline void VerifyLowered(const Words& w) {
   assert(w.size()>5 && w[0]==0x07230203u);
@@ -66,6 +75,16 @@ inline void TestDepth20e4Spirv() {
     assert(!LowerFragmentDepth20e4(Fragment(explicit_depth,true),true,true));
     assert(!LowerFragmentDepth20e4(Fragment(explicit_depth,true),true));
   }
+  const auto sample_vs=LowerVertexSampleDepth20e4(Vertex());
+  const auto sample_ps=LowerFragmentDepth20e4(Fragment(false),true,false,true);
+  assert(sample_vs && sample_ps);
+  VerifyLowered(*sample_ps);
+  assert(!LowerFragmentDepth20e4(Fragment(true),true,false,true));
+  assert(!LowerFragmentDepth20e4(Fragment(false,true),true,false,true));
+  using hulk::eor::gpu::ResolveDepth20e4ShaderMode;
+  assert(ResolveDepth20e4ShaderMode(Depth20e4Mode::NearestEvenMSAA,Fragment(false))==Depth20e4Mode::NearestEvenImplicitMSAA);
+  assert(ResolveDepth20e4ShaderMode(Depth20e4Mode::NearestEvenMSAA,Fragment(true))==Depth20e4Mode::NearestEvenExplicitMSAA);
+  assert(!ResolveDepth20e4ShaderMode(Depth20e4Mode::NearestEvenMSAA,Words{}));
   assert(!LowerFragmentDepth20e4(Fragment(true,false,true),true));
   const auto compute_trunc=BuildDepth20e4ComputeSpirv(false);
   const auto compute_nearest=BuildDepth20e4ComputeSpirv(true);

@@ -319,7 +319,9 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   state=*derived;
   if(!pass.original_depth_unbound && depth_encoding==NativeDepthFormat::D24FS8)
     pass.original_depth20e4_mode=state.SmplDesc.Count==1u ? Depth20e4Mode::NearestEven :
-        Depth20e4Mode::NearestEvenExplicitMSAA;
+        Depth20e4Mode::NearestEvenMSAA;
+  const auto& raster=call.observed_vs_matrices->raster;
+  pass.original_unit_depth_viewport_verified=raster && raster->min_depth==0.f && raster->max_depth==1.f;
   pass.original_render_state_verified=true;
   return pass;
 }

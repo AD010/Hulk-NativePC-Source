@@ -95,6 +95,7 @@ struct VerifiedOriginalGraphicsPass {
   bool original_rect_perspective_disabled=false;
   // Explicit source depth representation. Do not infer this from D32S8.
   Depth20e4Mode original_depth20e4_mode=Depth20e4Mode::None;
+  bool original_unit_depth_viewport_verified=false;
 };
 struct OriginalVulkanPipeline {
   Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;

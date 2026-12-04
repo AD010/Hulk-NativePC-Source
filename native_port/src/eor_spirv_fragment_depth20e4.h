@@ -14,11 +14,11 @@ namespace hulk::eor::aot {
 // Original shader reads of FragCoord are left unchanged. The stored/tested
 // depth is remapped to [0,1) and quantized; never apply this to D24 UNORM.
 inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
-    std::span<const uint32_t> words,bool nearest_even,bool require_explicit_depth=false) {
+    std::span<const uint32_t> words,bool nearest_even,bool require_explicit_depth=false,bool sample_depth=false) {
   using Words=std::vector<uint32_t>;
   if(words.size()<5 || words[0]!=0x07230203u || !words[3] || words[3]>0x3fffffu)return {};
   const auto opof=[](uint32_t word){return word&65535u;};
-  uint32_t main=0,coord=0,depth=0;
+  uint32_t main=0,coord=0,depth=0,glsl=0;
   size_t entry=0,types_begin=0,functions_begin=0;
   bool upper_left=false,depth_replacing=false;
   std::map<uint32_t,std::pair<uint32_t,Words>> types;
@@ -28,6 +28,18 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
     const auto n=words[i]>>16u,op=opof(words[i]);
     if(!n || n>words.size()-i)return {};
     const auto w=words.subspan(i,n);
+    // Sample-rate execution is currently restricted to input-independent
+    // fragment programs with no writable resources. Never silently change
+    // original interpolation, texture LOD, or memory-export semantics.
+    if(sample_depth) {
+      if((op==17u && (n!=2u || w[1]!=1u)) ||
+         (op==59u && (n<4u || (w[3]!=2u && w[3]!=3u && w[3]!=6u && w[3]!=7u))) ||
+         (op==71u && n>=3u && w[2]==3u) || op==99u || (op>=224u && op<=242u))return {};
+      if(op==11u) {
+        if(n!=6u || w[2]!=0x4c534c47u || w[3]!=0x6474732eu || w[4]!=0x3035342eu || w[5]!=0u || glsl)return {};
+        glsl=w[1];
+      }
+    }
     if(op==15u) {
       if(main || n<5u || w[1]!=4u || w[3]!=0x6e69616du || w[4]!=0u)return {};
       main=w[2];entry=i;interface_ids.assign(w.begin()+5,w.end());
@@ -50,7 +62,7 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
     i+=n;
   }
   if(!main || !upper_left || !entry || !types_begin || !functions_begin ||
-      bool(depth)!=depth_replacing || (require_explicit_depth && !depth_replacing))return {};
+      bool(depth)!=depth_replacing || (require_explicit_depth && !depth_replacing) || (sample_depth && (depth_replacing || coord)))return {};
   const auto in_interface=[&](uint32_t value){return std::find(interface_ids.begin(),interface_ids.end(),value)!=interface_ids.end();};
   const auto matches_type=[&](uint32_t id,uint32_t op,const Words& args){const auto it=types.find(id);return it!=types.end() && it->second==std::pair{op,args};};
   const auto scalar_float=[&](uint32_t id){return matches_type(id,22u,{32u});};
@@ -85,8 +97,19 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
   const auto c=MakeDepth20e4SpirvConstants([&](uint32_t t,uint32_t literal){return res(decl,43u,t,{literal});},fp,u);
   const auto half=res(decl,43u,fp,{0x3f000000u});
   Words extra_interface;
+  uint32_t sample=0,zw=0,zw_type=0,si=0;
+  const bool add_glsl=sample_depth && !glsl;
+  if(sample_depth) {
+    if(add_glsl)glsl=id();
+    zw_type=type(23u,{fp,2u});
+    const auto zp=type(32u,{1u,zw_type});
+    zw=res(decl,59u,zp,{1u});emit(annotations,71u,{zw,30u,15u});
+    si=type(21u,{32u,1u});const auto sp=type(32u,{1u,si});
+    sample=res(decl,59u,sp,{1u});emit(annotations,71u,{sample,11u,18u});emit(annotations,71u,{sample,14u});
+    extra_interface={zw,sample};
+  }
   if(!depth) {
-    if(!coord) {
+    if(!coord && !sample_depth) {
       coord_type=type(23u,{fp,4u});const auto ptr=type(32u,{1u,coord_type});
       coord=res(decl,59u,ptr,{1u});emit(annotations,71u,{coord,11u,15u});extra_interface.push_back(coord);
     }
@@ -95,10 +118,14 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
   }
   const auto result=[&](uint32_t op,uint32_t t,std::initializer_list<uint32_t> args){return res(out,op,t,args);};
   const auto quantize=[&](uint32_t guest){return EmitDepth20e4Quantize(result,fp,u,b,c,result(133u,fp,{guest,half}),nearest_even);};
-  bool in_function=false,in_main=false,found_main=false;
+  bool in_function=false,in_main=false,found_main=false,added_caps=false;
   size_t stores=0;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=opof(words[i]);const auto w=words.subspan(i,n);
+    if(sample_depth && !added_caps && op!=17u) {
+      emit(out,17u,{35u});emit(out,17u,{52u});added_caps=true;
+    }
+    if(add_glsl && op==14u)emit(out,11u,{glsl,0x4c534c47u,0x6474732eu,0x3035342eu,0u});
     if(i==types_begin)out.insert(out.end(),annotations.begin(),annotations.end());
     if(i==functions_begin)out.insert(out.end(),decl.begin(),decl.end());
     if(i==entry) {
@@ -122,7 +149,15 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
       if(std::find(w.begin()+1,w.end(),depth)!=w.end())return {};
     }
     if(in_main && !depth_replacing && op==253u && n==1u) {
-      const auto value=result(61u,coord_type,{coord});const auto z=result(81u,fp,{value,2u});
+      uint32_t z=0;
+      if(sample_depth) {
+        const auto sid=result(61u,si,{sample});
+        const auto at=result(12u,zw_type,{glsl,77u,zw,sid});
+        const auto numerator=result(81u,fp,{at,0u});const auto denominator=result(81u,fp,{at,1u});
+        z=result(136u,fp,{numerator,denominator});
+      } else {
+        const auto value=result(61u,coord_type,{coord});z=result(81u,fp,{value,2u});
+      }
       emit(out,62u,{depth,quantize(z)});++stores;
     }
     out.insert(out.end(),w.begin(),w.end());i+=n;

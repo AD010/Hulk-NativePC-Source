@@ -1,7 +1,7 @@
 #include "eor_diligent_spirv_shaders.h"
 #include "eor_spirv_cube_gamma.h"
 #include "eor_spirv_rectlist_interface.h"
-#include "eor_spirv_fragment_depth20e4.h"
+#include "eor_spirv_sample_depth20e4.h"
 #include "eor_rectlist_front_facing.h"
 #include "eor_original_pipeline_key.h"
 #include "eor_native_pipeline_cache_file.h"
@@ -196,10 +196,23 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
     bool rect_perspective_disabled,Depth20e4Mode depth20e4) {
   if(stage!=aot::Stage::Vertex && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("Unsupported original EoR Vulkan shader stage");
-  if(depth20e4!=Depth20e4Mode::None &&
+  const bool implicit_sample=depth20e4==Depth20e4Mode::NearestEvenImplicitMSAA;
+  if(depth20e4!=Depth20e4Mode::None && !implicit_sample &&
      (stage!=aot::Stage::Pixel || (depth20e4!=Depth20e4Mode::Truncate && depth20e4!=Depth20e4Mode::NearestEven &&
         depth20e4!=Depth20e4Mode::NearestEvenExplicitMSAA)))
-    throw std::invalid_argument("20e4 depth conversion requires a supported fragment variant");
+    throw std::invalid_argument("20e4 depth conversion requires a supported compiled variant");
+  if(implicit_sample) {
+    using namespace Diligent;
+    RefCntAutoPtr<IRenderDeviceVk> vk_device(state_->device.RawPtr(),IID_RenderDeviceVk);
+    if(!vk_device || !vkGetInstanceProcAddr || rect_nonpolygonal || xbox_cube_gamma_mask)
+      throw std::invalid_argument("Implicit D24FS8 sample variant unsupported");
+    const auto get_features=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+        vkGetInstanceProcAddr(vk_device->GetVkInstance(),"vkGetPhysicalDeviceFeatures"));
+    VkPhysicalDeviceFeatures features{};
+    if(!get_features)throw std::invalid_argument("D24FS8 sample feature query unavailable");
+    get_features(vk_device->GetVkPhysicalDevice(),&features);
+    if(!features.sampleRateShading)throw std::invalid_argument("D24FS8 sample shading unavailable");
+  }
   if(xbox_cube_gamma_mask && stage!=aot::Stage::Pixel)throw std::invalid_argument("Cube gamma requires a pixel program");
   if(rect_nonpolygonal && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("RECTLIST face specialization requires pixel stage");
@@ -275,11 +288,13 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
     }
   }
   if(depth20e4!=Depth20e4Mode::None) {
-    auto quantized=aot::LowerFragmentDepth20e4(lowered.empty()?binary->spirv:lowered,
-        depth20e4!=Depth20e4Mode::Truncate,depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA);
+    auto quantized=implicit_sample && stage==aot::Stage::Vertex ?
+        aot::LowerVertexSampleDepth20e4(binary->spirv) :
+        aot::LowerFragmentDepth20e4(lowered.empty()?binary->spirv:lowered,
+          depth20e4!=Depth20e4Mode::Truncate,depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA,implicit_sample);
     if(!quantized)throw std::invalid_argument(depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA ?
-        "D24FS8 MSAA needs authenticated explicit fragment depth; implicit per-sample rasterization unverified" :
-        "Unverified D24FS8 fragment depth interface");
+        "D24FS8 MSAA explicit depth interface unverified" :
+        "Unverified D24FS8 shader depth interface");
     lowered=std::move(*quantized);
   }
   const auto& code=!lowered.empty() ? lowered : binary->spirv;
