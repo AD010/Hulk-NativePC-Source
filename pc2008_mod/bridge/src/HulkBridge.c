@@ -20,6 +20,7 @@ static volatile long intercepted_count;
 static volatile long generation;
 static volatile long texture_sidecar;
 static volatile long particle_ready;
+static int pinned_generation;
 void HulkBridgeSetParticleMaterialReady(int ready){InterlockedExchange(&particle_ready,ready?1:0);}
 int HulkBridgeParticlesSelected(void){
  return InterlockedCompareExchange(&generation,0,0)==HB_SIDECAR && (active_mask&HB_PARTICLES)!=0;
@@ -73,7 +74,7 @@ static HANDLE WINAPI HookCreateFileA(LPCSTR path,DWORD access,DWORD sharing,
  // Only the winner may attempt the virtual index before committing the
  // sidecar generation. Other threads must not observe a mixture of files.
  if(prior==HB_UNDECIDED && first==HB_SELECTING){
-  HANDLE f=originalCreateFile(virtual_index,access,sharing,attrs,creation,flags,template_file);
+  HANDLE f=originalCreateFile(virtual_index,access,sharing|(pinned_generation?FILE_SHARE_READ:0u),attrs,creation,flags,template_file);
   const int opened=f!=(HANDLE)(-1);
   DWORD error=GetLastError();
   InterlockedExchange(&generation,(long)HbFinishIndexGeneration(opened));
@@ -99,7 +100,7 @@ static HANDLE WINAPI HookCreateFileA(LPCSTR path,DWORD access,DWORD sharing,
   return originalCreateFile(resolved,access,sharing,attrs,creation,flags,template_file);
  }
  const char* replacement=slot==0?virtual_index:virtual_arcs[slot-1];
- HANDLE file=originalCreateFile(replacement,access,sharing,attrs,creation,flags,template_file);
+ HANDLE file=originalCreateFile(replacement,access,sharing|(pinned_generation?FILE_SHARE_READ:0u),attrs,creation,flags,template_file);
  if(file!=(HANDLE)(-1)&&InterlockedExchange(&intercepted_count,1)==0){
   DWORD error=GetLastError();
   OutputDebugStringA("[HulkBridge] session selected virtual PC resource generation\n");
@@ -206,7 +207,7 @@ static int PackageReady(int category){
  // publishing any hook. Do not enable a partially staged transaction.
  HANDLE f=CreateFileA(virtual_map,0x80000000u,1u,0,HB_OPEN_EXISTING,0,0);
  if(f==(HANDLE)(-1))return 0;
- char buf[128];DWORD got=0,high=0;
+ char buf[512];DWORD got=0,high=0;
  DWORD size=GetFileSize(f,&high);
  BOOL ok=!high && size>0 && size<sizeof(buf) &&
          ReadFile(f,buf,size,&got,0) && got==size;
@@ -241,8 +242,9 @@ static int InitPaths(void){
 #endif
  if(GetPrivateProfileIntA("ResourceBridge","EnableResourceBridge",0,ini)!=1)return 0;
  const int category=GetPrivateProfileIntA("ResourceBridge","Category",0,ini);
- if(category<1 || category>5)return 0;
- if(category==5&&!InterlockedCompareExchange(&particle_ready,0,0))return 0;
+ if(category<1 || category>6)return 0;
+ if(category>=5&&!InterlockedCompareExchange(&particle_ready,0,0))return 0;
+ pinned_generation=category>=5;
  if(!Join(virtual_index,MAX_PATH,path,category>=3 ?
           "HulkBridge\\Data\\index.ind":"HulkBridge\\index.ind"))return 0;
  for(unsigned i=0;i<HB_ARCHIVE_COUNT;++i){

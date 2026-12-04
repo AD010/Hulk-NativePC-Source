@@ -25,7 +25,9 @@ int main(void){
  assert(HbIndexCompatible(a,b,1)&&HbIndexCompatible(a,b,7));
  assert(HbIndexCompatible(a,b,8)&&HbIndexCompatible(a,b,24));
  assert(HbIndexCompatible(a,b,32));
- assert(!HbIndexCompatible(a,b,64));
+ assert(HbIndexCompatible(a,b,64));
+ assert(HbIndexCompatible(a,b,4093u));
+ assert(!HbIndexCompatible(a,b,4096u));
  put(footer,1);put(footer+4,123);put(footer+8,4);put(footer+12,28);footer[16]='x';
  assert(HbArcDirectory(a+6,32,64,footer,32));
  footer[4]^=1;assert(!HbArcDirectory(a+6,32,64,footer,32));footer[4]^=1;

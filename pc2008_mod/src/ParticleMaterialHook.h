@@ -8,7 +8,9 @@ extern "C" int HulkBridgeParticlesSelected(void);
 namespace hulkpc::particles {
 #if defined(_MSC_VER) && defined(_M_IX86)
 inline void* nativeBinder=nullptr;
-inline HANDLE pinnedFiles[3]={INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
+inline HANDLE pinnedFiles[12]={INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
+ INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
+ INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
 // Exact candidate identity; held read handles deny concurrent writes/deletion.
 inline HANDLE PinFile(const std::wstring& path,const wchar_t* expected) noexcept {
  HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
@@ -38,7 +40,7 @@ inline void __cdecl RouteArguments(const unsigned char* effect,uint32_t* args) n
 }
 // Original ECX=this, ESI=effect. Leave all original arguments in place;
 // tail-call the actual native binder, which performs ret 16 itself.
-__declspec(naked) inline void BindShim(){
+static __declspec(naked) void BindShim(){
  __asm {
   push ecx
   lea eax,[esp+4]
@@ -51,8 +53,9 @@ __declspec(naked) inline void BindShim(){
  }
 }
 inline bool Install(const wchar_t* ini) {
- if(!ini||!*ini||GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)!=1||
-    GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini)!=5)return false;
+ if(!ini||!*ini||GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)!=1)return false;
+ const unsigned category=GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini);
+ if(category!=5&&category!=6)return false;
  auto* host=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!host)return false;
  const unsigned char original[]={0x53,0x53,0x53,0xff,0x76,0x28,0x8b,0xcf,0xe8,0x70,0x1e,0xfe,0xff,0x6a,0x06,0xb9};
  auto* site=host+0x1e7650;
@@ -60,11 +63,40 @@ inline bool Install(const wchar_t* ini) {
  if(std::memcmp(site-8,original,sizeof(original))||std::memcmp(host+0x1c94c5,binder,sizeof(binder))||
     (reinterpret_cast<uintptr_t>(site)&7u))return false;
  std::wstring root(ini);const auto slash=root.find_last_of(L'\\');if(slash==std::wstring::npos)return false;
- root.resize(slash+1);root+=L"HulkBridge\\Data\\";
- pinnedFiles[0]=PinFile(root+L"index.ind",L"a900c54ccf2894e1841b17baa4be848163cf0f580b0af8d4630534759eace051");
- pinnedFiles[1]=PinFile(root+L"PCLEFFEC.ARC",L"788f313d516f42b7e33c5ad19032dcb303b5e4e64d6db426f0a6bff07272970e");
- pinnedFiles[2]=PinFile(root+L"TEXTURES.ARC",L"27e0b07b5c80d1f791691302db0c5f8316eaeba69fcd40ebf1f065ed264c9b03");
- for(auto f:pinnedFiles)if(f==INVALID_HANDLE_VALUE){Unpin();return false;}
+ root.resize(slash+1);
+ if(category==6){
+  HANDLE originalIndex=PinFile(root+L"Data\\index.ind",L"3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a");
+  if(originalIndex==INVALID_HANDLE_VALUE)return false;
+  CloseHandle(originalIndex);
+ }
+ root+=L"HulkBridge\\Data\\";
+ if(category==5){
+  pinnedFiles[0]=PinFile(root+L"index.ind",L"a900c54ccf2894e1841b17baa4be848163cf0f580b0af8d4630534759eace051");
+  pinnedFiles[1]=PinFile(root+L"PCLEFFEC.ARC",L"788f313d516f42b7e33c5ad19032dcb303b5e4e64d6db426f0a6bff07272970e");
+  pinnedFiles[2]=PinFile(root+L"TEXTURES.ARC",L"27e0b07b5c80d1f791691302db0c5f8316eaeba69fcd40ebf1f065ed264c9b03");
+  for(unsigned i=0;i<3;++i)if(pinnedFiles[i]==INVALID_HANDLE_VALUE){Unpin();return false;}
+ }else{
+  struct FilePin {const wchar_t* name;const wchar_t* sha;};
+  static constexpr FilePin pins[]={
+   {L"index.ind",L"e61755614f76795226575c4f42d82e381ea6c80ee480054320b8363afcee74f6"},
+   {L"MODELS.ARC",L"64f1115ca06dbd8fea547d677b8184ccf193fc9dfa570306189b43a390f3e5d7"},
+   {L"TEXTURES.ARC",L"74f457f1f6c4aed21ebd6b376ee503e841229d97dc5c127936dae75dc3fddb5c"},
+   {L"PCLEFFEC.ARC",L"788f313d516f42b7e33c5ad19032dcb303b5e4e64d6db426f0a6bff07272970e"},
+   {L"HAVOKS.ARC",L"fdde264f9c2c2e2314733d772deff46d33536f48fca4dcd03f4b22bf480dbbd1"},
+   {L"HAVOKMOP.ARC",L"32350b335f593709143380b75f08e4a9a661f5030248a40e81166a5d74e9a74d"},
+   {L"SKELETON.ARC",L"c695abff162e68141c9dce95c5a53b18049c953a29f2b6112982572b48b6f7f5"},
+   {L"QUICKDAT.ARC",L"bd173138aeb4e74dde6154c3a099db6a1a0bf7b62dda0f77804ded007abe9eb9"},
+   {L"SOUNDS.ARC",L"1dac108dc883b13f01a22badec8f9425b1e882925e164180a4dfc2e0c9f9a1ca"},
+   {L"FMODPROJ.ARC",L"6532a8909ec3ca3d6801426548703a6b618c2aa730f143bc86a81d458a7ba2c3"},
+   {L"WAVEBANK.ARC",L"a3317cabe920749c91881479f90790189f9b145e700eaa5aaf6e5070765b8617"},
+   {L"DATASETS.ARC",L"94eae4e1ec8ff2a2a592cc8da6d89b44b2c197db87b95a685b6a43346208dcf3"}
+  };
+  static_assert(sizeof(pins)/sizeof(pins[0])==sizeof(pinnedFiles)/sizeof(pinnedFiles[0]));
+  for(unsigned i=0;i<sizeof(pins)/sizeof(pins[0]);++i){
+   pinnedFiles[i]=PinFile(root+pins[i].name,pins[i].sha);
+   if(pinnedFiles[i]==INVALID_HANDLE_VALUE){Unpin();return false;}
+  }
+ }
  // A published call target must remain mapped for the lifetime of the game.
  HMODULE module=nullptr;
  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
