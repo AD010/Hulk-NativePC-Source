@@ -66,6 +66,31 @@ int main(int argc,char** argv) {
     verify(metal,n);
     table.p[{metal.effect,2}]={{83,10,34},{{2,3,1,0,1,1,1}}};
     assert(!GetWorldPassNeeds(table,metal,2,n));
+    // A material slot can feed multiple stage-local samplers. Gamma follows
+    // the texture identity, not its slot number or destination register.
+    table.p[{metal.effect,3}]={{83,10,34},{{1,3,1,6,0,1,1},{2,3,1,6,5,1,1},
+        {2,3,1,7,8,1,2},{2,3,2,4,12,1,3}}};
+    assert(GetWorldPassNeeds(table,metal,3,n));
+    assert(n.materialSamplers[0][0]==1&&n.materialSamplers[1][0]==32&&
+           n.materialSamplers[1][1]==256&&n.externalSamplers[1]==4096);
+    WorldGammaRow row{metal.effect,3,metal.materialKey,{1,32},{0,256},{1,288},{0,4096}};
+    auto sign=[](uint32_t id,WorldSourceSign& mode){
+        if(id==10){mode=WorldSourceSign::Pwl;return true;}
+        if(id==11){mode=WorldSourceSign::Signed;return true;}
+        return false;
+    };
+    assert(MatchesWorldGammaRoute(metal,n,3,row,sign));
+    auto bad=row;bad.gamma[1]=0;assert(!MatchesWorldGammaRoute(metal,n,3,bad,sign));
+    bad=row;bad.known[1]|=2;assert(!MatchesWorldGammaRoute(metal,n,3,bad,sign));
+    bad=row;bad.external[1]=0;assert(!MatchesWorldGammaRoute(metal,n,3,bad,sign));
+    bad=row;bad.signedSource[1]=0;assert(!MatchesWorldGammaRoute(metal,n,3,bad,sign));
+    bad=row;bad.key^=1;assert(!MatchesWorldGammaRoute(metal,n,3,bad,sign));
+    auto missing=[](uint32_t,WorldSourceSign&){return false;};
+    assert(!MatchesWorldGammaRoute(metal,n,3,row,missing));
+    auto& runs=table.p.at({metal.effect,3}).runs;
+    runs.push_back({2,3,0,0,5,1,1});assert(!GetWorldPassNeeds(table,metal,3,n));runs.pop_back();
+    runs.push_back({1,3,0,0,4,1,1});assert(!GetWorldPassNeeds(table,metal,3,n));runs.pop_back();
+    runs.push_back({2,3,2,34,3,1,1});assert(!GetWorldPassNeeds(table,metal,3,n));runs.pop_back();
     if(argc==1)return 0;
     assert(argc==3);
     auto a=read(argv[1]),b=read(argv[2]);assert(a.size()==832432&&u(a,12)==2597&&u(a,16)==27132);
