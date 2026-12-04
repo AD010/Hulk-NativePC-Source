@@ -4,6 +4,7 @@
 #include "Sm3WorldHdOverrides.h"
 #include "Sm3WorldMaterialCatalog.h"
 #include "Sm3WorldGammaPlan.h"
+#include "Sm3WorldSignedSources.h"
 namespace hulkpc::sm3 {
 // Device-local owner. No global COM pointers and no original engine memory
 // is interpreted as a texture object. The archive stays read-locked.
@@ -208,13 +209,14 @@ HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchi
     if(!GetWorldPassNeeds(bank.Materials(),material->material,ordinal,needs)||
        !ValidateWorldPassFloats(material->material,needs,floats[1],true))return D3DERR_INVALIDCALL;
     // PWL pixel variants are available only for exact resolved masks.
-    // Signed resources and VS PWL require a separately verified path.
+    // Only the independently verified authored FP16 pixel maps may use signed sampling.
     // Untyped external texture signs are never assumed linear.
     uint16_t gammaMask=0;
     if(needs.anyTextures){
         WorldResolvedSigns signs;
         if(!archive.ResolveVerifiedGamma(model,surface,effect,ordinal,expectedKey,needs,externalSigns,signs)||
-           signs.gamma[0]||signs.signedSource[0]||signs.signedSource[1])
+           signs.gamma[0]||!ValidateSignedWorldSources(material->material,needs,signs,externalSigns,
+               [&](uint32_t id){return archive.Effective(id);}))
             return D3DERR_INVALIDCALL;
         gammaMask=signs.gamma[1];
         if(gammaMask&&(!alphaKnown||!bank.Gamma().Find(effect,ordinal,gammaMask,alpha)))return D3DERR_INVALIDCALL;
