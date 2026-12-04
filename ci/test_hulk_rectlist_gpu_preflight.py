@@ -30,6 +30,29 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertFalse(gate.successful_readback(0, output.replace(marker, '')))
 
+    def test_gpu_failure_does_not_hide_later_phases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / 'diagnostic.log'
+            log.touch()
+            observed = []
+            def run(command, **kwargs):
+                phase = command[-1]
+                observed.append(phase)
+                markers = dict(gate.PHASES)[phase]
+                kwargs['stdout'].write(('llvmpipe\n' + '\n'.join(markers) + '\n').encode())
+                if phase == 'scene':
+                    raise subprocess.TimeoutExpired(command, 120)
+                if phase == 'relayout':
+                    return subprocess.CompletedProcess(command, 1)
+                return subprocess.CompletedProcess(command, 0)
+            with mock.patch.object(gate.subprocess, 'run', side_effect=run):
+                result = gate.run_readback_phases(root / 'test.exe', ['a', 'b'], root, {}, log)
+            self.assertEqual(observed, [name for name, _ in gate.PHASES])
+            self.assertEqual(result, [('scene', False), ('relayout', False),
+                                      ('implicit-msaa', True), ('quantization', True), ('rectlist', True)])
+            self.assertIn('[GPU SUMMARY] rectlist: PASS', log.read_text(encoding='utf-8'))
+
     def test_transient_transport_retries_and_verifies_digest(self):
         payload = b'authenticated fixture'
         with tempfile.TemporaryDirectory() as tmp:

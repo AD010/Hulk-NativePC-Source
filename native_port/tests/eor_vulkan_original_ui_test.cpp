@@ -32,6 +32,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 
 using namespace Diligent;
 namespace eor = hulk::eor;
@@ -2412,7 +2413,11 @@ int main(int argc,char** argv) {
       VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
       return 0;
     }
-    if(argc==4 && std::strcmp(argv[1],"--rectlist-depth-bias")==0) {
+    if((argc==4 || argc==5) && std::strcmp(argv[1],"--rectlist-depth-bias")==0) {
+      const std::string_view phase=argc==5?argv[4]:"all";
+      if(phase!="all" && phase!="scene" && phase!="relayout" &&
+         phase!="implicit-msaa" && phase!="quantization" && phase!="rectlist")
+        throw std::invalid_argument("Unknown RECTLIST GPU phase");
       const auto& d24=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
       const auto& d32=device->GetTextureFormatInfoExt(TEX_FORMAT_D32_FLOAT_S8X24_UINT);
       if(device->GetDeviceInfo().Features.GeometryShaders!=DEVICE_FEATURE_STATE_ENABLED ||
@@ -2424,16 +2429,28 @@ int main(int argc,char** argv) {
       if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)
         throw std::runtime_error("RECTLIST original shader bank coverage incomplete");
       eor::gpu::DiligentAotShaderModules shaders(device);
-      std::cout<<"[GPU PHASE] Float24 scene resolve\n";
-      VerifyFloat24SceneResolve(device,context,shaders,bank,effects);
-      std::cout<<"[GPU PHASE] 1x-4x-1x relayout\n";
-      VerifyNativeSampleRelayout(device,context,true);
-      std::cout<<"[GPU PHASE] implicit float24 MSAA\n";
-      VerifyOriginalImplicitFloat24MSAA(device,context,shaders,bank,effects);
-      std::cout<<"[GPU PHASE] original depth quantization\n";
-      VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
-      std::cout<<"[GPU PHASE] RECTLIST depth bias\n";
-      VerifyFillRectRegisters(device,context,shaders,bank,effects);
+      // The Release runner executes each phase in a fresh process. A
+      // failed or crashed phase cannot suppress the remaining readbacks.
+      if(phase=="all" || phase=="scene") {
+        std::cout<<"[GPU PHASE] Float24 scene resolve\n";
+        VerifyFloat24SceneResolve(device,context,shaders,bank,effects);
+      }
+      if(phase=="all" || phase=="relayout") {
+        std::cout<<"[GPU PHASE] 1x-4x-1x relayout\n";
+        VerifyNativeSampleRelayout(device,context,true);
+      }
+      if(phase=="all" || phase=="implicit-msaa") {
+        std::cout<<"[GPU PHASE] implicit float24 MSAA\n";
+        VerifyOriginalImplicitFloat24MSAA(device,context,shaders,bank,effects);
+      }
+      if(phase=="all" || phase=="quantization") {
+        std::cout<<"[GPU PHASE] original depth quantization\n";
+        VerifyOriginalDepth20e4(device,context,shaders,bank,effects);
+      }
+      if(phase=="all" || phase=="rectlist") {
+        std::cout<<"[GPU PHASE] RECTLIST depth bias\n";
+        VerifyFillRectRegisters(device,context,shaders,bank,effects);
+      }
       return 0;
     }
     if(argc==4 && std::strcmp(argv[1],"--shader-bank")==0) {

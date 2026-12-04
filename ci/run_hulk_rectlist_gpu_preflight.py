@@ -32,6 +32,16 @@ FLOAT24_RELAYOUT_MARKER = 'D24FS8 1x-4x-1x depth and stencil sample relayout rea
 FLOAT24_IMPLICIT_MARKER = 'D24FS8 original implicit 4x sample depth readback passed'
 FLOAT24_INACTIVE_MARKER = 'D24FS8 bound but inactive 4x depth preserves original color Draw readback passed'
 
+# Separate processes prevent an earlier GPU failure from concealing later
+# failures. Every phase must independently exit successfully on Lavapipe.
+PHASES = (
+    ('scene', (FLOAT24_RESOLVE_MARKER,)),
+    ('relayout', (FLOAT24_RELAYOUT_MARKER,)),
+    ('implicit-msaa', (FLOAT24_IMPLICIT_MARKER,)),
+    ('quantization', (FLOAT24_MARKER, FLOAT24_INACTIVE_MARKER)),
+    ('rectlist', (MARKER, D32_MARKER)),
+)
+
 
 def authenticated_download(url, path, sha):
     # A transient transport failure must not leave a partially usable driver.
@@ -71,6 +81,47 @@ def successful_readback(returncode, output):
 def record_stage(log, stage):
     with log.open('a', encoding='utf-8') as out:
         out.write(f'\n[RECTLIST STAGE] {stage}\n')
+
+def run_readback_phases(test, paths, root, env, log):
+    results = []
+    combined = []
+    for phase, markers in PHASES:
+        record_stage(log, 'GPU-' + phase)
+        gpu_output = root / ('gpu-' + phase + '.log')
+        returncode = -1
+        try:
+            with gpu_output.open('wb') as out:
+                result = subprocess.run([str(test), '--rectlist-depth-bias', *paths, phase],
+                                        cwd=root, env=env, stdout=out,
+                                        stderr=subprocess.STDOUT, timeout=120, check=False)
+                returncode = result.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            with log.open('a', encoding='utf-8') as out:
+                traceback.print_exc(file=out)
+        finally:
+            if gpu_output.is_file():
+                with log.open('ab') as out, gpu_output.open('rb') as raw:
+                    shutil.copyfileobj(raw, out)
+        output = gpu_output.read_text(encoding='utf-8', errors='replace') if gpu_output.is_file() else ''
+        combined.append(output)
+        missing = [marker for marker in markers if marker not in output.splitlines()]
+        passed = (returncode == 0 and not missing
+                  and re.search(r'llvmpipe|lavapipe', output, re.IGNORECASE) is not None
+                  and re.search(r'Validation Error|SYNC-HAZARD-', output) is None)
+        results.append((phase, passed))
+        with log.open('a', encoding='utf-8') as out:
+            out.write(f'\n[GPU PHASE RESULT] {phase}: {"PASS" if passed else "FAIL"}; exit {returncode}\n')
+            for marker in missing:
+                out.write(f'Missing required marker: {marker}\n')
+    # Keep a compact summary at the end of the bounded private text mirror.
+    # The original seven-marker aggregate check remains mandatory as well.
+    aggregate = successful_readback(0 if all(ok for _, ok in results) else 1, '\n'.join(combined))
+    if not aggregate and all(ok for _, ok in results):
+        results.append(('aggregate', False))
+    with log.open('a', encoding='utf-8') as out:
+        for phase, passed in results:
+            out.write(f'[GPU SUMMARY] {phase}: {"PASS" if passed else "FAIL"}\n')
+    return results
 
 
 def run_preflight(args, log, stage):
@@ -121,28 +172,12 @@ def run_preflight(args, log, stage):
         env['VK_ICD_FILENAMES'] = str(manifest)
         env['PATH'] = os.pathsep.join((str(root), str(exe.parent), env.get('PATH', '')))
         enter('execute-vulkan-readback')
-        # Keep the output separate for strict marker checks; append it even
-        # when the test crashes or times out, before removing temporary files.
-        gpu_output = root / 'gpu-output.log'
-        try:
-            with gpu_output.open('wb') as out:
-                result = subprocess.run([str(test), '--rectlist-depth-bias', *paths],
-                                        cwd=root, env=env, stdout=out,
-                                        stderr=subprocess.STDOUT, timeout=120, check=False)
-        finally:
-            if gpu_output.is_file():
-                with log.open('ab') as out, gpu_output.open('rb') as raw:
-                    shutil.copyfileobj(raw, out)
-        output = gpu_output.read_text(encoding='utf-8', errors='replace')
+        results = run_readback_phases(test, paths, root, env, log)
         enter('verify-readback')
-        with log.open('a', encoding='utf-8') as out:
-            out.write(f'Exit code: {result.returncode} (0x{result.returncode & 0xffffffff:08x})\n')
-            for marker in (MARKER, D32_MARKER, FLOAT24_MARKER, FLOAT24_RESOLVE_MARKER,
-                           FLOAT24_RELAYOUT_MARKER, FLOAT24_IMPLICIT_MARKER, FLOAT24_INACTIVE_MARKER):
-                if marker not in output.splitlines():
-                    out.write(f'Missing required marker: {marker}\n')
-        if not successful_readback(result.returncode, output):
-            raise RuntimeError('RECTLIST Vulkan depth bias readback was not verified; full game build blocked')
+        failed = [name for name, ok in results if not ok]
+        if failed:
+            raise RuntimeError('RECTLIST Vulkan phases failed: ' + ', '.join(failed)
+                               + '; full game build blocked')
     enter('passed')
     print('[HULK/RECTLIST-GPU] Pinned Lavapipe D24/D32S8 constant, slope and fractional bias readbacks passed')
 
