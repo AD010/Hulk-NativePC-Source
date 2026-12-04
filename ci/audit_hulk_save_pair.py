@@ -14,6 +14,12 @@ from pathlib import Path
 import zlib
 
 
+# Original serializer witnesses, 2026-12-04: 0x4C4C80/0x8230AA70 write
+# the normalized build-name CRC at +8. The PC reader does not compare it;
+# the USA Xbox reader does. Keep this an advisory audit, not an import gate.
+SERIALIZER_TAG = {"big": 0x3E911208, "little": 0x14485C10}
+
+
 def validate(data: bytes, endianness: str) -> dict:
     if endianness not in ("big", "little") or len(data) < 64:
         raise ValueError("Invalid input format or incomplete save")
@@ -21,12 +27,19 @@ def validate(data: bytes, endianness: str) -> dict:
     actual = zlib.crc32(data[12:]) & 0xFFFFFFFF
     if stored != actual:
         raise ValueError(f"Invalid {endianness}-endian save CRC32")
+    length = int.from_bytes(data[4:8], endianness)
+    tag = int.from_bytes(data[8:12], endianness)
     return {
         "size_bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
         "crc32": f"{actual:08x}",
         "crc32_verified": True,
-        "length_field_raw": int.from_bytes(data[4:8], endianness),
+        "length_field_raw": length,
+        "serializer_tag_raw": f"{tag:08x}",
+        "pinned_serializer_tag": f"{SERIALIZER_TAG[endianness]:08x}",
+        "matches_pinned_serializer_tag": tag == SERIALIZER_TAG[endianness],
+        "original_reader_checks_serializer_tag": endianness == "big",
+        "size_matches_32_byte_alignment": 12 <= length <= len(data) and ((length + 31) & ~31) == len(data),
     }
 
 
@@ -39,12 +52,14 @@ def compare(xbox: bytes, pc: bytes) -> dict:
     xbox_start, pc_start = 20, 16
     limit = min((len(xbox)-xbox_start)//8, (len(pc)-pc_start)//8)
     keys_shared, values_shared = 0, 0
+    previous = 0
     for i in range(limit):
         x = xbox_start+8*i
         p = pc_start+8*i
-        if int.from_bytes(xbox[x:x+4], "big") != int.from_bytes(
-                pc[p:p+4], "little"):
+        key = int.from_bytes(xbox[x:x+4], "big")
+        if key <= previous or key != int.from_bytes(pc[p:p+4], "little"):
             break
+        previous = key
         keys_shared += 1
         if int.from_bytes(xbox[x+4:x+8], "big") == int.from_bytes(
                 pc[p+4:p+8], "little"):
