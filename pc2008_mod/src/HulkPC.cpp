@@ -20,6 +20,7 @@
 #include "TextureCacheBridge.h"
 #include "ParticleMaterialHook.h"
 #include "PixelShaderCache.h"
+#include "Sm3OriginalDrawHook.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -92,6 +93,7 @@ struct DeviceSamplerState {
   bool hudHooksReady = false;
   bool fontHooksReady = false;
   bool sceneHooksReady = false;
+  bool sm3HooksReady = false;
   hulkpc::StateBlockRecording stateBlock;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
@@ -687,6 +689,12 @@ void TryInstallTextureCache() noexcept {
     OutputDebugStringA("HulkPC: optional DDS cache initialization failed\n");
   }
 }
+void TryInstallSharedSM3() noexcept {
+  try {
+    if(hulkpc::sm3::originaldraw::Install(ini))
+      Log("[SM3] Experimental native material-to-draw route installed\r\n");
+  } catch(...) {OutputDebugStringA("HulkPC: optional shared SM3 initialization failed\n");}
+}
 IDirect3D9* WINAPI OnCreate9(UINT sdk) {
   if(!realCreate9)return nullptr;
   if(!ExactOriginalHulk())return realCreate9(sdk);
@@ -696,6 +704,7 @@ IDirect3D9* WINAPI OnCreate9(UINT sdk) {
     if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
     TryInstallCityLodHook();
     TryInstallSkyClockHook();
+    TryInstallSharedSM3();
     TryInstallTextureCache();
   } catch(...) {
     OutputDebugStringA("HulkPC: optional D3D9 initialization failed\n");
@@ -757,6 +766,7 @@ bool InitializePCOutsideLoaderLock() {
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
   TryInstallCityLodHook();
   TryInstallSkyClockHook();
+  TryInstallSharedSM3();
   // HookIat is idempotent and independently serialized. Retry immediately
   // if Direct3D9 became available since DLL_PROCESS_ATTACH.
   if(!HookIat())return false;
@@ -898,6 +908,10 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
           unsigned(hudAllowed && up && indexed),unsigned(centerShaderFont && fontAllowed && scoped),
           unsigned(centerShaderRects && fontAllowed && scoped),unsigned(sceneAllowed && scoped));
     }
+    if(hulkpc::sm3::originaldraw::Enabled()&&scopedAllowed&&captureReady&&
+       ReplaceVtable(*result,82,&OnDrawIndexed,realDrawIndexed)){
+      std::lock_guard lock(mipMutex);samplerStates[*result].sm3HooksReady=true;
+    }
     if(!samplerHooked)
       Log("[D3D9] Filtering disabled for device: incomplete state-block/texture/sampler hooks or multithreaded device\r\n");
     Log("[D3D9] trilinear mip: requested=%u caps 2D=%u cube=%u volume=%u\r\n",
@@ -988,11 +1002,13 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
      const bool hudHooksReady=state.hudHooksReady;
      const bool fontHooksReady=state.fontHooksReady;
      const bool sceneHooksReady=state.sceneHooksReady;
+     const bool sm3HooksReady=state.sm3HooksReady;
      state=DeviceSamplerState{};
      state.filteringHooksReady=filteringHooksReady;
      state.hudHooksReady=hudHooksReady;
      state.fontHooksReady=fontHooksReady;
      state.sceneHooksReady=sceneHooksReady;
+     state.sm3HooksReady=sm3HooksReady;
      state.fixedHardwareProcessing=fixedHardware;
      state.samplerCaps.Update(fixedHardware,capsKnown,caps);
      state.presentationWindow=effectiveWindow;
@@ -1667,6 +1683,16 @@ HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
 HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
           INT base,UINT min,UINT vertices,UINT start,UINT count) {
   if(!realDrawIndexed)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::originaldraw::Enabled()){
+    const auto caller=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress()));
+    bool ready=false;
+    {std::lock_guard lock(mipMutex);const auto it=samplerStates.find(dev);
+     ready=it!=samplerStates.end()&&it->second.sm3HooksReady&&!it->second.stateBlock.active;}
+    HRESULT replacement=E_FAIL;
+    if(ready&&hulkpc::sm3::originaldraw::TryDraw(dev,caller,type,base,min,start,count,
+        [&]() noexcept {return realDrawIndexed(dev,type,base,min,vertices,start,count);},replacement))
+      return replacement;
+  }
   ScopedFontViewport font(dev);
   ScopedSceneProjection scene(dev);
   const HRESULT hr=realDrawIndexed(dev,type,base,min,vertices,start,count);font.Observe(hr);scene.Observe(hr);return hr;
