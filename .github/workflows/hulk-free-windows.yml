@@ -17,6 +17,7 @@ on:
           - pc2008_asi
           - pc2008_sm3
           - pc2008_sm3_world_gamma
+          - pc2008_sm3_gamma_verify
       pc2008_sm3_pairs:
         description: 'SM3 only: number of original VS/PS pairs (0 = all)'
         type: number
@@ -40,7 +41,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1490,3 +1491,63 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Win32 ASI compile failed' }
           ctest --test-dir $build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'Win32 ASI regression failed' }
+
+  pc2008_sm3_gamma_verify:
+    name: Original PC - compact and verify 98 specialized native shader objects
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3_gamma_verify'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compile Win32 probe and ASI, run native regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = Join-Path $env:RUNNER_TEMP 'hulk-sm3-gamma-verify'
+          cmake -S pc2008_mod -B $build -G 'Visual Studio 17 2022' -A Win32 -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 configure failed' }
+          cmake --build $build --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 ASI build failed' }
+          cmake --build $build --config Release --target hulkpc_sm3_gamma_native_probe --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Gamma native probe build failed' }
+          ctest --test-dir $build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 regression failed' }
+      - name: Reuse successful run 330 and validate native gamma objects
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private token unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private repository not verified' }
+          $work = Join-Path $env:RUNNER_TEMP 'hulk-sm3-gamma-bank'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $assets = @{
+            'Hulk-PC-SM3-WORLD-GAMMA-PRIVATE-47408032473-1.zip' = 'bfda7368a41d48d0c91ec0a8f5c547b0321821184ef4fdc0d330c79b1cf5985c'
+            'Hulk-PC-SM3-CONSOLIDATED-PRIVATE-47139505376.zip' = 'f8a10f718f899fc730a0f8f2b524f6d6089b21a80fb3ab1eca0713996f2887ce'
+            'Hulk-PC-SM3-ABI-PRIVATE-47142664403.zip' = '2a18e72714da40a5b123e771b10ab7fa42df956d633de846f47ecf863f7cbb62'
+          }
+          foreach ($file in $assets.Keys) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $file --dir $work
+            if ($LASTEXITCODE -ne 0) { throw "Private bank download failed: $file" }
+            if ((Get-FileHash -LiteralPath (Join-Path $work $file) -Algorithm SHA256).Hash -ne $assets[$file]) { throw "Private bank identity mismatch: $file" }
+          }
+          $base = Join-Path $work 'base'
+          Expand-Archive -LiteralPath (Join-Path $work 'Hulk-PC-SM3-CONSOLIDATED-PRIVATE-47139505376.zip') -DestinationPath $base
+          Expand-Archive -LiteralPath (Join-Path $work 'Hulk-PC-SM3-ABI-PRIVATE-47142664403.zip') -DestinationPath $base
+          $file = Join-Path $work 'HSM3GNV1.bin'
+          python pc2008_mod/bridge/tools/pack_sm3_world_gamma_native.py --candidate (Join-Path $work 'Hulk-PC-SM3-WORLD-GAMMA-PRIVATE-47408032473-1.zip') --base $base --out $file
+          if ($LASTEXITCODE -ne 0) { throw 'Compact specialized ABI build failed' }
+          $pin = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "SM3_GAMMA_BANK sha256=$pin bytes=$((Get-Item -LiteralPath $file).Length)"
+          $probe = Join-Path $env:RUNNER_TEMP 'hulk-sm3-gamma-verify\Release\hulkpc_sm3_gamma_native_probe.exe'
+          & $probe $base $file $pin
+          if ($LASTEXITCODE -ne 0) { throw 'Native gamma object validation failed' }
+          $privateName = Join-Path $work ("HSM3GNV1-private-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + ".bin")
+          Copy-Item -LiteralPath $file -Destination $privateName
+          gh release upload hulk-ci-input-on-publish $privateName --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private compact bank upload failed' }
