@@ -105,6 +105,16 @@ public:
         if(!row||row->key!=expectedKey||row->material.effect!=effect)return false;
         return gammaPlan_.Resolve(effect,ordinal,expectedKey,live,result);
     }
+    bool ResolveVerifiedGamma(uint32_t model,uint32_t surface,uint32_t effect,uint32_t ordinal,
+                              uint32_t expectedKey,const WorldPassNeeds& needs,
+                              const WorldExternalSigns& live,WorldResolvedSigns& result)const noexcept {
+        const auto* material=Material(model,surface);
+        if(!material||material->key!=expectedKey||material->material.effect!=effect)return false;
+        const auto* plan=gammaPlan_.Find(effect,ordinal,expectedKey);
+        if(!plan||!MatchesWorldGammaRoute(material->material,needs,ordinal,*plan,
+            [this](uint32_t id,WorldSourceSign& sign) noexcept {return gammaPlan_.Sign(id,sign);}))return false;
+        return gammaPlan_.Resolve(effect,ordinal,expectedKey,live,result);
+    }
     const WorldMaterialRecord* Material(uint32_t model,uint32_t ordinal)const noexcept {
         return file_!=INVALID_HANDLE_VALUE?materials_.Find(model,ordinal):nullptr;
     }
@@ -189,7 +199,7 @@ HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchi
     // Untyped external texture signs are never assumed linear.
     if(needs.anyTextures){
         WorldResolvedSigns signs;
-        if(!archive.ResolveGamma(model,surface,effect,ordinal,expectedKey,externalSigns,signs)||
+        if(!archive.ResolveVerifiedGamma(model,surface,effect,ordinal,expectedKey,needs,externalSigns,signs)||
            signs.gamma[0]||signs.gamma[1]||signs.signedSource[0]||signs.signedSource[1])
             return D3DERR_INVALIDCALL;
         const auto* pass=bank.Materials().Find(effect,ordinal);
