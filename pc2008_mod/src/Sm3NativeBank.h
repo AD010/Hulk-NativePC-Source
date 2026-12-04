@@ -139,6 +139,12 @@ public:
         if(!candidate.Parse(data,table_,baseHash,Digest))return false;
         Clear();gamma_=std::move(candidate);return true;
     }
+    // Exact run 331 output: all 98 native shader objects were created on
+    // a D3D9 HAL device. This does not establish the live EoR draw inputs.
+    bool OpenVerifiedWorldGamma(const std::filesystem::path& sm3Root){
+        return OpenGammaBank(sm3Root/L"HSM3GNV1.bin",
+            L"1dedb4cd007b748297c095d9eb9b79492e4ac4cbf0d2f5f9d79ba523bf35bd1f");
+    }
     const GammaNativeTable& Gamma()const noexcept{return gamma_;}
     bool OpenMaterialSources(const std::filesystem::path& path){
         std::vector<uint8_t> data;std::array<uint8_t,32> sha{};
