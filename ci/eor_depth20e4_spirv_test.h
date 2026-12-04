@@ -1,5 +1,6 @@
 #pragma once
 #include "../native_port/src/eor_spirv_fragment_depth20e4.h"
+#include "../native_port/src/eor_depth20e4_mode.h"
 #include <cassert>
 
 namespace hulk::eor::aot::depth20e4test {
@@ -47,6 +48,12 @@ inline void VerifyLowered(const Words& w) {
 inline void TestDepth20e4Spirv() {
   using namespace hulk::eor::aot;
   using namespace depth20e4test;
+  using hulk::eor::gpu::Depth20e4Mode;
+  using hulk::eor::gpu::EffectiveDepth20e4ShaderMode;
+  for(const auto mode:{Depth20e4Mode::None,Depth20e4Mode::Truncate,Depth20e4Mode::NearestEven,Depth20e4Mode::NearestEvenExplicitMSAA}) {
+    assert(EffectiveDepth20e4ShaderMode(mode,false)==Depth20e4Mode::None);
+    assert(EffectiveDepth20e4ShaderMode(mode,true)==mode);
+  }
   for(bool explicit_depth:{false,true}) {
     const auto source=Fragment(explicit_depth);
     const auto truncate=LowerFragmentDepth20e4(source,false);

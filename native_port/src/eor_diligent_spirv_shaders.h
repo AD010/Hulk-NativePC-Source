@@ -4,6 +4,7 @@
 // fixed-function state or compile arbitrary guest GPU commands at runtime.
 #include "eor_spirv_bank.h"
 #include "eor_rectlist_spirv_builder.h"
+#include "eor_depth20e4_mode.h"
 #include <cstddef>
 #include <memory>
 
@@ -18,8 +19,7 @@ struct IShaderResourceBinding;
 
 namespace hulk::eor::gpu {
 enum class FloatRegisterAbi { External, Unused, Direct256 };
-// Must be selected by a source-proven D24FS8 attachment, never by host format alone.
-enum class Depth20e4Mode : uint8_t { None, Truncate, NearestEven, NearestEvenExplicitMSAA };
+// Depth20e4Mode is declared in eor_depth20e4_mode.h.
 class DiligentAotShaderModules final {
  public:
   // Caller owns the Vulkan render thread; this cache keeps its own device ref.

@@ -221,6 +221,41 @@ static void VerifyOriginalDepth20e4(IRenderDevice* device,IDeviceContext* contex
     }
   }
   context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  // A real color-only original Draw can retain the D24FS8 attachment.
+  // It must use the unmodified original pixel program, including at 4x,
+  // because the depth comparison and writes are disabled. The explicit
+  // MSAA lowering would otherwise reject this implicit-depth program.
+  auto inactive=pass;
+  inactive.original_depth20e4_mode=Depth20e4Mode::NearestEvenExplicitMSAA;
+  inactive.exact_render_state.SmplDesc.Count=4;
+  inactive.exact_render_state.DepthStencilDesc.DepthEnable=False;
+  inactive.exact_render_state.DepthStencilDesc.DepthWriteEnable=False;
+  auto no_depth=eor::gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,inactive);
+  bind(no_depth);
+  auto ms_color_desc=color->GetDesc();ms_color_desc.SampleCount=4;
+  auto ms_depth_desc=depth->GetDesc();ms_depth_desc.SampleCount=4;
+  RefCntAutoPtr<ITexture> ms_color,ms_depth;
+  device->CreateTexture(ms_color_desc,nullptr,&ms_color);
+  device->CreateTexture(ms_depth_desc,nullptr,&ms_depth);
+  if(!ms_color || !ms_depth)throw std::runtime_error("D24FS8 inactive 4x attachments unavailable");
+  auto* ms_rtv=ms_color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  auto* ms_dsv=ms_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+  if(!ms_rtv || !ms_dsv)throw std::runtime_error("D24FS8 inactive 4x attachment views unavailable");
+  context->SetRenderTargets(1,&ms_rtv,ms_dsv,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->ClearRenderTarget(ms_rtv,blue,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->ClearDepthStencil(ms_dsv,CLEAR_DEPTH_FLAG,0.f,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  draw(no_depth,0.25f,true);
+  context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  ResolveTextureSubresourceAttribs resolve{};
+  resolve.Format=TEX_FORMAT_RGBA8_UNORM;
+  resolve.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  resolve.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  context->ResolveTextureSubresource(ms_color,color,resolve);
+  const auto inactive_pixels=ReadPixels(device,context,color);
+  for(size_t i=0;i<inactive_pixels.size();i+=4u)
+    if(!std::equal(green.begin(),green.end(),inactive_pixels.begin()+i))
+      throw std::runtime_error("Inactive D24FS8 MSAA depth incorrectly blocked original color Draw");
+  std::cout<<"D24FS8 bound but inactive 4x depth preserves original color Draw readback passed\n";
   std::cout<<"Original USA fragment shader 20e4 quantization and D32S8 depth comparisons passed\n";
 }
 

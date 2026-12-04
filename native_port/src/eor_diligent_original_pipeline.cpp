@@ -384,7 +384,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   // by Vulkan; their mere presence is not an unsupported MRT bind.
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex);
   auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list,pass.original_rect_perspective_disabled,
-      pass.original_depth20e4_mode);
+      EffectiveDepth20e4ShaderMode(pass.original_depth20e4_mode,state.DepthStencilDesc.DepthEnable));
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");
   auto graphics=state;
