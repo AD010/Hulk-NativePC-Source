@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "Sm3NativeBank.h"
+#include "Sm3SignedSamplingProbe.h"
 #include <iostream>
 namespace sm=hulkpc::sm3;
 namespace fs=std::filesystem;
@@ -73,5 +74,9 @@ int wmain(int argc,wchar_t** argv){
     bank.Clear();
     std::cout<<"SM3_GAMMA_OBJECTS created="<<created<<" expected=98 cache="<<cacheOk
              <<" device_type="<<unsigned(chosen)<<" game_verified=0\n";
-    return created==98&&cacheOk?0:7;
+    unsigned samples=0;
+    const bool signedOk=chosen==D3DDEVTYPE_HAL&&sm::ProbeSignedFp16Sampling(dev.get(),samples);
+    std::cout<<"SM3_SIGNED_FP16 samples="<<samples<<" expected=3 hal="<<(chosen==D3DDEVTYPE_HAL)
+             <<" game_verified=0\n";
+    return created==98&&cacheOk&&signedOk?0:7;
 }
