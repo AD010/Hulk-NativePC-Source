@@ -8,9 +8,9 @@ extern "C" int HulkBridgeParticlesSelected(void);
 namespace hulkpc::particles {
 #if defined(_MSC_VER) && defined(_M_IX86)
 inline void* nativeBinder=nullptr;
-inline HANDLE pinnedFiles[12]={INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
+inline HANDLE pinnedFiles[13]={INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
  INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
- INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
+ INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
 // Exact candidate identity; held read handles deny concurrent writes/deletion.
 inline HANDLE PinFile(const std::wstring& path,const wchar_t* expected) noexcept {
  HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
@@ -55,7 +55,7 @@ static __declspec(naked) void BindShim(){
 inline bool Install(const wchar_t* ini) {
  if(!ini||!*ini||GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)!=1)return false;
  const unsigned category=GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini);
- if(category!=5&&category!=6)return false;
+ if(category<5||category>7)return false;
  auto* host=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!host)return false;
  const unsigned char original[]={0x53,0x53,0x53,0xff,0x76,0x28,0x8b,0xcf,0xe8,0x70,0x1e,0xfe,0xff,0x6a,0x06,0xb9};
  auto* site=host+0x1e7650;
@@ -64,7 +64,7 @@ inline bool Install(const wchar_t* ini) {
     (reinterpret_cast<uintptr_t>(site)&7u))return false;
  std::wstring root(ini);const auto slash=root.find_last_of(L'\\');if(slash==std::wstring::npos)return false;
  root.resize(slash+1);
- if(category==6){
+ if(category>=6){
   HANDLE originalIndex=PinFile(root+L"Data\\index.ind",L"3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a");
   if(originalIndex==INVALID_HANDLE_VALUE)return false;
   CloseHandle(originalIndex);
@@ -91,10 +91,19 @@ inline bool Install(const wchar_t* ini) {
    {L"WAVEBANK.ARC",L"a3317cabe920749c91881479f90790189f9b145e700eaa5aaf6e5070765b8617"},
    {L"DATASETS.ARC",L"94eae4e1ec8ff2a2a592cc8da6d89b44b2c197db87b95a685b6a43346208dcf3"}
   };
-  static_assert(sizeof(pins)/sizeof(pins[0])==sizeof(pinnedFiles)/sizeof(pinnedFiles[0]));
+  static_assert(sizeof(pins)/sizeof(pins[0])+1==sizeof(pinnedFiles)/sizeof(pinnedFiles[0]));
   for(unsigned i=0;i<sizeof(pins)/sizeof(pins[0]);++i){
-   pinnedFiles[i]=PinFile(root+pins[i].name,pins[i].sha);
+   const wchar_t* digest=pins[i].sha;
+   if(category==7){
+    if(std::wcscmp(pins[i].name,L"index.ind")==0)digest=L"fcb9417966204842736271b0672a499bedcd329c6325d5333dd0c8a268f61cb7";
+    else if(std::wcscmp(pins[i].name,L"DATASETS.ARC")==0)digest=L"ba6517ef946f341f3614d78de2a0c3f589159746f1de54708528cf9ed029b7be";
+   }
+   pinnedFiles[i]=PinFile(root+pins[i].name,digest);
    if(pinnedFiles[i]==INVALID_HANDLE_VALUE){Unpin();return false;}
+  }
+  if(category==7){
+   pinnedFiles[12]=PinFile(root+L"ANIMATIO.ARC",L"5e2f3b193c1a586dc9134d08096e9f4c7284d50adc9f0a1f233303c40fcce493");
+   if(pinnedFiles[12]==INVALID_HANDLE_VALUE){Unpin();return false;}
   }
  }
  // A published call target must remain mapped for the lifetime of the game.

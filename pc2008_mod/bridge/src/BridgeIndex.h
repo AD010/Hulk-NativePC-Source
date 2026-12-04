@@ -38,7 +38,7 @@ static unsigned HbGroupMask(const HbGroup *g){
  return HbGroupName(g,"Models")?1u:HbGroupName(g,"ShaderEffects")?2u:HbGroupName(g,"Textures")?4u:
         HbGroupName(g,"Havoks")?8u:HbGroupName(g,"HavokMopps")?16u:HbGroupName(g,"PclEffects")?32u:
         HbGroupName(g,"QuickDatas")?64u:HbGroupName(g,"Skeletons")?128u:HbGroupName(g,"Sounds")?256u:
-        HbGroupName(g,"FmodProjects")?512u:HbGroupName(g,"WaveBanks")?1024u:HbGroupName(g,"Datasets")?2048u:0u;
+        HbGroupName(g,"FmodProjects")?512u:HbGroupName(g,"WaveBanks")?1024u:HbGroupName(g,"Datasets")?2048u:HbGroupName(g,"Animations")?4096u:0u;
 }
 static const unsigned char *HbProps(const HbGroup *g,uint32_t i){return g->table+4*g->count+12*i;}
 static int HbIndexCompatible(const HbGroup old[26],const HbGroup next[26],unsigned mask){

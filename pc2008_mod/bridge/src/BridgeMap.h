@@ -15,8 +15,10 @@
 #define HB_WAVEBANKS 1024u
 #define HB_DATASETS 2048u
 #define HB_HD_INTEGRATED (HB_MODELS|HB_PARTICLE_WORLD|HB_PHYSICS|HB_QUICKDATA|HB_SKELETONS|HB_SOUNDS|HB_FMODPROJECTS|HB_WAVEBANKS|HB_DATASETS)
-#define HB_ARCHIVE_COUNT 12u
-static const char* const hb_archive_names[HB_ARCHIVE_COUNT]={"MODELS.ARC","SHADEREF.ARC","TEXTURES.ARC","HAVOKS.ARC","HAVOKMOP.ARC","PCLEFFEC.ARC","QUICKDAT.ARC","SKELETON.ARC","SOUNDS.ARC","FMODPROJ.ARC","WAVEBANK.ARC","DATASETS.ARC"};
+#define HB_ANIMATIONS 4096u
+#define HB_HD_SKY (HB_HD_INTEGRATED|HB_ANIMATIONS)
+#define HB_ARCHIVE_COUNT 13u
+static const char* const hb_archive_names[HB_ARCHIVE_COUNT]={"MODELS.ARC","SHADEREF.ARC","TEXTURES.ARC","HAVOKS.ARC","HAVOKMOP.ARC","PCLEFFEC.ARC","QUICKDAT.ARC","SKELETON.ARC","SOUNDS.ARC","FMODPROJ.ARC","WAVEBANK.ARC","DATASETS.ARC","ANIMATIO.ARC"};
 static int HbConsume(const char* data,unsigned size,unsigned* pos,const char* token){
  unsigned i=*pos;
  for(;*token;++token,++i)if(i>=size||data[i]!=*token)return 0;
@@ -27,7 +29,9 @@ static int HbConsume(const char* data,unsigned size,unsigned* pos,const char* to
 static unsigned HbMapMask(const char* data,unsigned size,int category){
  unsigned pos=0,mask=0;
  if(!data||!size)return 0;
- if(category==6){
+ if(category==7){
+  if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-hd-sky-v1\nindex.ind\n"))return 0;
+ }else if(category==6){
   if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-hd-integrated-v1\nindex.ind\n"))return 0;
  }else if(category==5){
   if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-particles-v1\nindex.ind\n"))return 0;
@@ -54,6 +58,7 @@ static unsigned HbMapMask(const char* data,unsigned size,int category){
  if(category==4)return mask==HB_PHYSICS?mask:0;
  if(category==5)return mask==HB_PARTICLE_WORLD?mask:0;
  if(category==6)return mask==HB_HD_INTEGRATED?mask:0;
+ if(category==7)return mask==HB_HD_SKY?mask:0;
  return (mask&~(HB_MODELS|HB_SHADERS|HB_TEXTURES))?0:mask;
 }
 #endif
