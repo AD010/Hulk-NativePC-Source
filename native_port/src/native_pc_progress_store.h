@@ -2,6 +2,7 @@
 // Platform-neutral indexed field storage. Opaque source sections are retained
 // for lossless import/export; their semantic meanings are not yet established.
 #include "native_pc_save_known_tables.h"
+#include "native_pc_original_save_header.h"
 #include "native_save_commit.h"
 #include <fstream>
 #include <cstring>
@@ -91,6 +92,7 @@ inline NativeMirrorResult MirrorOriginalProgress(const std::filesystem::path& so
     if(!input.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(length))||
         input.peek()!=std::char_traits<char>::eof()||input.bad())
       return NativeMirrorResult::IoFailure;
+    if(!OriginalSaveHeaderAllowsPublication(bytes,kind))return NativeMirrorResult::Unsupported;
     KnownTables data;
     try {data=DecodeKnownTables(bytes,kind);}
     catch(const std::invalid_argument&){return NativeMirrorResult::Unsupported;}
@@ -126,6 +128,7 @@ inline NativeRestoreResult RestoreMissingOriginalProgress(
     const auto data=LoadNativeProgress(mirror);
     if(data.kind!=expected)return NativeRestoreResult::Unsupported;
     const auto bytes=EncodeKnownTables(data);
+    if(!OriginalSaveHeaderAllowsPublication(bytes,expected))return NativeRestoreResult::Unsupported;
     return hulk::save::CommitMetadata(target,bytes.data(),bytes.size(),false)
         ?NativeRestoreResult::Restored:NativeRestoreResult::IoFailure;
   } catch(const std::invalid_argument&) {return NativeRestoreResult::Unsupported;}
