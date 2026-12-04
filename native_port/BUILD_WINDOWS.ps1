@@ -712,6 +712,17 @@ try {
     Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'hulk_cloud_vulkan_probe', '--parallel', '4') $Source
     Write-Host '[HULK/RELEASE-PREFLIGHT] Cloud Vulkan probe compiled and linked'
   }
+  # Mandatory cloud Release gate: use the actual production GPU library
+  # and authenticated original shader bank before the generated PPC build.
+  # No unsupported-device skip or ordinary mixed-target PASS is sufficient.
+  if ($NativeXLink -and $env:GITHUB_ACTIONS -eq 'true') {
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'hulk_cloud_vulkan_pixel_test', '--parallel', '4') $Source
+    $RectPreflight = Join-Path (Split-Path $Source -Parent) 'ci/run_hulk_rectlist_gpu_preflight.py'
+    $RectPack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
+    $RectLog = Join-Path $env:RUNNER_TEMP 'hulk-rectlist-gpu-preflight.log'
+    Invoke-Checked 'python' @($RectPreflight, '--exe', (Join-Path $BuildDir 'hulk_cloud_vulkan_pixel_test.exe'),
+      '--pack', $RectPack, '--log', $RectLog) $Source
+  }
   Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source
   $exe = Join-Path $BuildDir 'incredible_hulk.exe'
   if (-not (Test-Path $exe)) { throw "Build exited without producing $exe" }

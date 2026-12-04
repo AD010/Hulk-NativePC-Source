@@ -2024,6 +2024,19 @@ int main(int argc,char** argv) {
       VerifyUsaFrontendMeshes(device,argv[2],argv[3]);
       return 0;
     }
+    if(argc==4 && std::strcmp(argv[1],"--rectlist-depth-bias")==0) {
+      const auto& d24=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
+      if(device->GetDeviceInfo().Features.GeometryShaders!=DEVICE_FEATURE_STATE_ENABLED ||
+         !(d24.BindFlags&BIND_DEPTH_STENCIL) || !(d24.SampleCounts&1u))
+        throw std::runtime_error("Required RECTLIST geometry or D24 GPU feature unavailable");
+      eor::aot::ShaderBank bank;bank.Load(argv[2]);
+      eor::aot::EffectCatalog effects;effects.Load(argv[3]);
+      if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)
+        throw std::runtime_error("RECTLIST original shader bank coverage incomplete");
+      eor::gpu::DiligentAotShaderModules shaders(device);
+      VerifyFillRectRegisters(device,context,shaders,bank,effects);
+      return 0;
+    }
     if(argc==4 && std::strcmp(argv[1],"--shader-bank")==0) {
       VerifyFullOriginalShaderBank(device,argv[2],argv[3]);
       return 0;
