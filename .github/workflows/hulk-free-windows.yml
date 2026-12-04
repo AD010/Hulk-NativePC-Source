@@ -1217,12 +1217,23 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Set up Python for PC resource tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned PC resource test dependency
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check numpy==2.2.6
+          if ($LASTEXITCODE -ne 0) { throw 'NumPy installation failed' }
       - name: Run PC resource and shader converter regressions
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_*.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'PC resource converter regression failed' }
+          python -m unittest discover -s pc2008_mod/tests -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'PC engine and resource regression failed' }
           python -m unittest discover -s pc2008_mod/bridge/tools -p 'test_port_xenos_ps.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'PC shader converter regression failed' }
       - name: Compile original PC ASI and run Win32 loader tests
