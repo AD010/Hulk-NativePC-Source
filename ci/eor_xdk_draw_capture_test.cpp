@@ -4,6 +4,7 @@
 #include "eor_rectlist_fullscreen_test.h"
 #include "eor_rectlist_general_test.h"
 #include "eor_rectlist_vertex_only_test.h"
+#include "eor_rectlist_clip_packed_test.h"
 #include "eor_rectlist_spirv_builder_test.h"
 #include <cassert>
 #include <bit>
@@ -357,6 +358,7 @@ int main() {
   TestOriginalFullscreenRectList();
   TestGeneralRectList();
   TestRectVertexOnlyAndInterpolation();
+  TestRectClipAndPackedInterface();
   TestRectSmoothSpirvBuilder();
   {
     using namespace hulk::eor::xdk;

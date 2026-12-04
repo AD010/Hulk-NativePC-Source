@@ -9,22 +9,39 @@
 
 namespace hulk::eor::gpu::rectlist {
 struct SmoothVarying {
-  uint32_t location=0,width=0;
+  uint32_t location=0,width=0,component=0;
   auto operator<=>(const SmoothVarying&) const = default;
 };
 using SmoothInterface=std::vector<SmoothVarying>;
-// One direct float scalar/vector per location, no component packing.
-// 16 float4 exports are the maximum original Xenos interpolator file.
+// A trailing channel denotes the complete standalone ClipDistance array.
+inline constexpr uint32_t kClipDistanceLocation=UINT32_MAX;
+inline uint32_t RectClipDistanceCount(std::span<const SmoothVarying> varying) noexcept {
+  return !varying.empty() && varying.back().location==kClipDistanceLocation?
+      varying.back().width:0u;
+}
+// Permit exact disjoint component ranges, at most sixteen Xenos user
+// locations, and a separately identified array of up to eight clip distances.
 inline bool ValidSmoothInterface(std::span<const SmoothVarying> varying) noexcept {
-  if(varying.size()>16u)return false;
+  if(varying.size()>65u)return false;
+  uint32_t locations=0;
   for(size_t i=0;i<varying.size();++i) {
-    if(varying[i].location>=32u || varying[i].width<1u || varying[i].width>4u ||
-       (i && varying[i-1].location>=varying[i].location))return false;
+    const auto& v=varying[i];
+    if(v.location==kClipDistanceLocation) {
+      if(i+1u!=varying.size() || v.component || !v.width || v.width>8u)return false;
+      continue;
+    }
+    if(v.location>=32u || !v.width || v.width>4u || v.component>4u-v.width)return false;
+    if(i) {
+      const auto& prev=varying[i-1];
+      if(prev.location>v.location || (prev.location==v.location &&
+          prev.component+prev.width>v.component))return false;
+    }
+    if(!i || varying[i-1].location!=v.location)++locations;
   }
-  return true;
+  return locations<=16u;
 }
 // Engine-owned SPIR-V 1.0 post-VS stage. The caller supplies a reflected,
-// exact VS->PS signature; this does not lower flat/packed/clip builtins.
+// exact VS->PS signature, including packed float channels and clip arrays.
 // Opcodes and enumerants are from SPIRV-Headers unified1/spirv.hpp.
 // No resources or original game bytecode are generated or modified.
 inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVarying> varying) {
@@ -66,19 +83,36 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
     }
     return t;
   };
-  struct Channel {uint32_t value,input_value,input,output;};
+  struct Channel {uint32_t value,input_value,input,output,clips=0;};
   std::vector<Channel> channels;
-  const auto channel=[&](uint32_t width,uint32_t decoration,uint32_t value) {
-    const auto& t=get_types(width);
+  const auto channel=[&](uint32_t width,uint32_t decoration,uint32_t value,
+      uint32_t component=0u,uint32_t clips=0u) {
+    ChannelTypes t{};
+    if(clips) {
+      const auto length=clips<constants.size()?constants[clips]:result(decl,43u,tu,{clips});
+      t.value=type(28u,{tf,length});
+      const auto array=type(28u,{t.value,constants[3]});
+      t.input_array=type(32u,{1u,array});
+      t.input_value=type(32u,{1u,t.value});
+      t.output=type(32u,{3u,t.value});
+    } else t=get_types(width);
     const auto in=result(decl,59u,t.input_array,{1u});
     const auto out=result(decl,59u,t.output,{3u});
     emit(annotations,71u,{in,decoration,value});
     emit(annotations,71u,{out,decoration,value});
-    channels.push_back({t.value,t.input_value,in,out});
+    if(component) {
+      emit(annotations,71u,{in,31u,component});
+      emit(annotations,71u,{out,31u,component});
+    }
+    channels.push_back({t.value,t.input_value,in,out,clips});
   };
   channel(4u,11u,0u); // BuiltIn Position
-  for(const auto& v:varying)channel(v.width,30u,v.location);
+  for(const auto& v:varying) {
+    if(v.location==kClipDistanceLocation)channel(0u,11u,3u,0u,v.width);
+    else channel(v.width,30u,v.location,v.component);
+  }
   emit(head,17u,{1u});emit(head,17u,{2u}); // Shader, Geometry
+  if(RectClipDistanceCount(varying))emit(head,17u,{32u}); // ClipDistance
   emit(head,14u,{0u,1u}); // Logical GLSL450
   head.push_back((uint32_t(5u+channels.size()*2u)<<16u)|15u);
   head.insert(head.end(),{3u,main,0x6e69616du,0u}); // Geometry, main
@@ -136,8 +170,22 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
   for(const auto& c:channels) {
     std::array<uint32_t,4> v{};
     for(uint32_t i=0;i<3u;++i)v[i]=load(c,order[i]);
-    const auto delta=math(131u,c.value,v[1],v[0]);
-    v[3]=math(129u,c.value,delta,v[2]);
+    if(c.clips) {
+      // Arrays are not legal operands of OpFAdd/FSub. Complete each
+      // original float separately, then reassemble the exact array.
+      v[3]=v[2];
+      for(uint32_t j=0;j<c.clips;++j) {
+        const auto a=result(body,81u,tf,{v[0],j});
+        const auto b=result(body,81u,tf,{v[1],j});
+        const auto c2=result(body,81u,tf,{v[2],j});
+        const auto delta=math(131u,tf,b,a);
+        const auto value=math(129u,tf,delta,c2);
+        v[3]=result(body,82u,c.value,{value,v[3],j});
+      }
+    } else {
+      const auto delta=math(131u,c.value,v[1],v[0]);
+      v[3]=math(129u,c.value,delta,v[2]);
+    }
     values.push_back(v);
   }
   for(uint32_t i=0;i<4u;++i) {

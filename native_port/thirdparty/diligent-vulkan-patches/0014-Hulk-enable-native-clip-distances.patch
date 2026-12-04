@@ -1,0 +1,13 @@
+diff --git a/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp b/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
+@@ -896,6 +896,9 @@ void EngineFactoryVkImpl::CreateDeviceAndContextsVk(const EngineVkCreateInfo& En
+         // Sample rate shading: translated shaders write a sample mask with it (an Xbox 360 shader's alpha to
+         // coverage in NativeXRenderer).
+         vkEnabledFeatures.sampleRateShading = vkDeviceFeatures.sampleRateShading;
++        // Preserve explicitly exported clip distances through native geometry stages.
++        // The game checks the supported feature and the array limit before creating the stage.
++        vkEnabledFeatures.shaderClipDistance = vkDeviceFeatures.shaderClipDistance;
+         vkEnabledFeatures.drawIndirectFirstInstance               = vkDeviceFeatures.drawIndirectFirstInstance;
+         vkEnabledFeatures.shaderStorageImageMultisample           = vkDeviceFeatures.shaderStorageImageMultisample;
+         vkEnabledFeatures.shaderStorageImageReadWithoutFormat     = vkDeviceFeatures.shaderStorageImageReadWithoutFormat;

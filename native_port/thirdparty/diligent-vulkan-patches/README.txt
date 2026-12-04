@@ -3,3 +3,4 @@ The nine Vulkan-only patches are preserved verbatim from the previously reviewed
 Upstream MIT notice is retained in LICENSE.upstream.txt. DiligentCore itself retains its upstream license. SuperResolution patches 0003–0005 are intentionally omitted: the independent game has no DLSS/FSR module dependency. This directory contains no compatibility renderer code.
 
 Local 0013 reports real vkQueuePresentKHR results and retries recoverable image acquisition failures. The nine upstream patches remain unchanged.
+Local 0014 enables shaderClipDistance on supporting Vulkan devices for explicitly exported native EoR clip distances.

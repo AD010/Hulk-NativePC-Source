@@ -4,6 +4,8 @@
 #include "eor_native_pipeline_cache_file.h"
 #include "PipelineStateCache.h"
 #include <tuple>
+#include "volk.h"
+#include "RenderDeviceVk.h"
 #include "RenderDevice.h"
 #include "DeviceContext.h"
 #include "ShaderResourceBinding.h"
@@ -268,6 +270,27 @@ Diligent::IShader* DiligentAotShaderModules::GetRectGeometry(
   rectlist::SmoothInterface key(signature.begin(),signature.end());
   if(const auto found=state_->rectangle_smooth.find(key);found!=state_->rectangle_smooth.end())
     return found->second.RawPtr();
+  // The standalone device creation patch enables shaderClipDistance only
+  // where the physical device supports it. Check feature and limit before
+  // creating a geometry module with a ClipDistance capability.
+  if(const auto clips=rectlist::RectClipDistanceCount(signature)) {
+    RefCntAutoPtr<IRenderDeviceVk> vk_device(state_->device.RawPtr(),IID_RenderDeviceVk);
+    if(!vk_device || !vkGetInstanceProcAddr)
+      throw std::invalid_argument("Native RECTLIST clip feature unavailable");
+    const auto get_features=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+        vkGetInstanceProcAddr(vk_device->GetVkInstance(),"vkGetPhysicalDeviceFeatures"));
+    const auto get_properties=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+        vkGetInstanceProcAddr(vk_device->GetVkInstance(),"vkGetPhysicalDeviceProperties"));
+    if(!get_features || !get_properties)
+      throw std::invalid_argument("Native RECTLIST clip feature query unavailable");
+    VkPhysicalDeviceFeatures features{};
+    VkPhysicalDeviceProperties properties{};
+    get_features(vk_device->GetVkPhysicalDevice(),&features);
+    get_properties(vk_device->GetVkPhysicalDevice(),&properties);
+    if(!features.shaderClipDistance || clips>properties.limits.maxClipDistances ||
+       clips>properties.limits.maxCombinedClipAndCullDistances)
+      throw std::invalid_argument("Native RECTLIST clip feature or limit unsupported");
+  }
   const auto code=rectlist::BuildSmoothRectangleSpirv(signature);
   ShaderCreateInfo desc{};
   desc.Desc.Name="EoR verified smooth rectangle";

@@ -4285,10 +4285,12 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       // or W, not just a bounded but possibly different value at each
       // corner. For RECTLIST require that stronger proof plus the real
       // smooth VS/PS interface used by the native geometry stage.
-      if(geometry.rect_list &&
-         (depth_requires_w_at_least_one || interface.inputs.empty() ||
-          interface.inputs.front().components!=4u || interface.inputs.front().uint_bits ||
-          !aot::ResolveRectSmoothInterface(vertex->spirv,pixel->spirv)))continue;
+      if(geometry.rect_list) {
+        const auto signature=aot::ResolveRectSmoothInterface(vertex->spirv,pixel->spirv);
+        if(depth_requires_w_at_least_one || interface.inputs.empty() ||
+           interface.inputs.front().components!=4u || interface.inputs.front().uint_bits ||
+           !signature || gpu::rectlist::RectClipDistanceCount(*signature))continue;
+      }
       if(!gpu::live::CoversOriginalFullscreenGeometry(geometry,geometry.rect_list))continue;
       bool inside=true;
       for(const auto index:geometry.indices) {
@@ -5204,8 +5206,10 @@ struct AutomaticEorOwner {
                   bool rect_depth_proven=false;
                   if(decoded.rect_list && pipeline.original_rect_list && vertex) {
                     bool requires_w_at_least_one=true;
-                    rect_depth_proven=aot::ScalarPreservesClipXYW(
-                        vertex->spirv,true,true,&requires_w_at_least_one) &&
+                    const auto rect_interface=aot::InspectRectStageInterface(vertex->spirv,0u);
+                    rect_depth_proven=rect_interface && !rect_interface->clip_count &&
+                        aot::ScalarPreservesClipXYW(
+                            vertex->spirv,true,true,&requires_w_at_least_one) &&
                         !requires_w_at_least_one;
                   }
                   if(gpu::live::CoversOriginalFullscreenGeometry(decoded,rect_depth_proven))

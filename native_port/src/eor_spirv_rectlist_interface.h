@@ -6,22 +6,24 @@
 #include <span>
 namespace hulk::eor::aot {
 struct RectStageInterface {
-  std::map<uint32_t,uint32_t> smooth;
+  std::map<std::pair<uint32_t,uint32_t>,uint32_t> smooth;
+  uint32_t clip_count=0;
 };
 // Reflect the actual standalone stage variables. A fragment FragCoord is
 // raster-generated, not a varying. PointSize is irrelevant for triangles.
 // Float NoPerspective/Centroid are consumed by the original fragment stage;
 // they do not alter the values emitted by a pre-rasterization stage.
-// Flat, Sample, component packing, clip arrays and structs remain gated.
+// Exact packed float ranges and standalone clip arrays are reflected.
+// Flat, Sample, interface blocks and non-float user varyings remain gated.
 inline std::optional<RectStageInterface> InspectRectStageInterface(
     std::span<const uint32_t> words,uint32_t model) {
   if((model!=0u && model!=4u) || words.size()<5u ||
      words[0]!=0x07230203u || !words[3])return {};
   struct Variable {uint32_t type,storage;};
   std::map<uint32_t,Variable> variables,pointers;
-  std::map<uint32_t,std::pair<uint32_t,uint32_t>> vectors;
-  std::map<uint32_t,uint32_t> builtins,locations;
-  std::set<uint32_t> entry,float32,unsupported,interpolated;
+  std::map<uint32_t,std::pair<uint32_t,uint32_t>> vectors,arrays,constants;
+  std::map<uint32_t,uint32_t> builtins,locations,components_at;
+  std::set<uint32_t> entry,float32,int32,unsupported,interpolated;
   bool found=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -33,11 +35,18 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
       found=true;
       for(size_t j=5;j<n;++j)
         if(!w[j] || w[j]>=words[3] || !entry.insert(w[j]).second)return {};
+    } else if(op==21u) {
+      if(n!=4u)return {};
+      if(w[2]==32u && !int32.insert(w[1]).second)return {};
     } else if(op==22u) {
       if(n!=3u)return {};
       if(w[2]==32u && !float32.insert(w[1]).second)return {};
     } else if(op==23u) {
       if(n!=4u || !vectors.emplace(w[1],std::pair{w[2],w[3]}).second)return {};
+    } else if(op==28u) {
+      if(n!=4u || !arrays.emplace(w[1],std::pair{w[2],w[3]}).second)return {};
+    } else if(op==43u && n==4u) {
+      if(!constants.emplace(w[2],std::pair{w[1],w[3]}).second)return {};
     } else if(op==32u) {
       if(n!=4u || !pointers.emplace(w[1],Variable{w[3],w[2]}).second)return {};
     } else if(op==59u) {
@@ -50,7 +59,7 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
         auto& map=w[2]==11u?builtins:locations;
         if(!map.emplace(w[1],w[3]).second)return {};
       } else if(w[2]==31u) {
-        if(n!=4u || w[3]!=0u)unsupported.insert(w[1]);
+        if(n!=4u || w[3]>3u || !components_at.emplace(w[1],w[3]).second)return {};
       } else if(w[2]==13u || w[2]==16u) {
         if(n!=3u)return {};
         interpolated.insert(w[1]);
@@ -72,15 +81,33 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
     return vec!=vectors.end() && float32.contains(vec->second.first) &&
         vec->second.second>=2u && vec->second.second<=4u ? vec->second.second:0u;
   };
+  const auto clip_width=[&](const Variable& var)->uint32_t {
+    const auto ptr=pointers.find(var.type);
+    if(ptr==pointers.end() || ptr->second.storage!=var.storage)return 0u;
+    const auto array=arrays.find(ptr->second.type);
+    if(array==arrays.end() || !float32.contains(array->second.first))return 0u;
+    const auto len=constants.find(array->second.second);
+    if(len==constants.end() || !int32.contains(len->second.first) ||
+       len->second.second<1u || len->second.second>8u)return 0u;
+    return len->second.second;
+  };
   RectStageInterface result;
+  std::map<uint32_t,uint32_t> occupied;
   unsigned position=0,point_size=0;
   for(const auto& [ident,var]:variables) {
     if(var.storage!=(model==0u?3u:1u))continue;
     if(!entry.contains(ident) || unsupported.contains(ident))return {};
+    if(const auto b=builtins.find(ident);b!=builtins.end() && b->second==3u) {
+      if(locations.contains(ident) || components_at.contains(ident) ||
+         interpolated.contains(ident) || result.clip_count)return {};
+      result.clip_count=clip_width(var);
+      if(!result.clip_count)return {};
+      continue;
+    }
     const auto components=width(var);
     if(!components)return {};
     if(const auto b=builtins.find(ident);b!=builtins.end()) {
-      if(locations.contains(ident) || interpolated.contains(ident))return {};
+      if(locations.contains(ident) || components_at.contains(ident) || interpolated.contains(ident))return {};
       if(model==0u && b->second==1u) {
         if(components!=1u || ++point_size!=1u)return {};
         continue;
@@ -88,8 +115,13 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
       if(components!=4u || b->second!=(model==0u?0u:15u) || ++position!=1u)return {};
     } else {
       const auto location=locations.find(ident);
-      if(location==locations.end() || location->second>=32u ||
-         !result.smooth.emplace(location->second,components).second)return {};
+      const auto start=components_at.find(ident);
+      const uint32_t component=start==components_at.end()?0u:start->second;
+      if(location==locations.end() || location->second>=32u || component>4u-components)return {};
+      const uint32_t mask=((1u<<components)-1u)<<component;
+      auto& used=occupied[location->second];
+      if(used&mask || !result.smooth.emplace(std::pair{location->second,component},components).second)return {};
+      used|=mask;
     }
   }
   if(model==0u && position!=1u)return {};
@@ -104,17 +136,23 @@ inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectSmoothInterface(
   for(const auto& [location,width]:pixel->smooth) {
     const auto src=vertex->smooth.find(location);
     if(src==vertex->smooth.end() || src->second!=width)return {};
-    out.push_back({location,width});
+    out.push_back({location.first,width,location.second});
   }
+  if(pixel->clip_count && pixel->clip_count!=vertex->clip_count)return {};
+  // Raster clipping consumes these exports even if the PS does not.
+  if(vertex->clip_count)out.push_back({gpu::rectlist::kClipDistanceLocation,vertex->clip_count});
   if(!gpu::rectlist::ValidSmoothInterface(out))return {};
   return out;
 }
-// With no fragment shader, only the position output reaches the triangle
-// rasterizer. User interpolators and point size have no consumers. Reject
-// every other built-in until the geometry stage preserves its semantics.
+// With no fragment shader, the position output reaches the triangle
+// rasterizer, along with any actual clip exports. User interpolators and
+// point size have no consumers. Do not discard a clip-distance array.
 inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectVertexOnlyInterface(
     std::span<const uint32_t> vs) {
-  if(!InspectRectStageInterface(vs,0u))return {};
-  return gpu::rectlist::SmoothInterface{};
+  const auto vertex=InspectRectStageInterface(vs,0u);
+  if(!vertex)return {};
+  gpu::rectlist::SmoothInterface out;
+  if(vertex->clip_count)out.push_back({gpu::rectlist::kClipDistanceLocation,vertex->clip_count});
+  return out;
 }
 } // namespace hulk::eor::aot

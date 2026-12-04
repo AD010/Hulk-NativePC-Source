@@ -39,7 +39,7 @@ def main():
     if git(root, "rev-parse", "HEAD") != PIN:
         raise SystemExit("Incorrect standalone DiligentCore source pin")
     patches = sorted(PATCHES.glob("*.patch"))
-    if len(patches) != 10:
+    if len(patches) != 11:
         raise SystemExit("Incomplete reviewed Vulkan patch series")
     series = series_digest(patches)
     stamp = Path(git(root, "rev-parse", "--absolute-git-dir")) / "hulk-vulkan-patches.stamp"
@@ -51,15 +51,20 @@ def main():
         if recorded == series + "\n" + diff:
             print("Hulk standalone Vulkan patches already installed")
             return
-        # Upgrade only the exact previously stamped nine-patch series.
+        # Upgrade only exact previously stamped nine/ten-patch series.
         # Never reverse or overwrite somebody's unreviewed modifications.
-        if (patches[-1].name == "0013-Hulk-verify-native-acquire-and-present-result.patch"
-                and recorded == series_digest(patches[:-1]) + "\n" + diff):
-            pending = patches[-1:]
+        if (patches[-2].name == "0013-Hulk-verify-native-acquire-and-present-result.patch"
+                and patches[-1].name == "0014-Hulk-enable-native-clip-distances.patch"):
+            if recorded == series_digest(patches[:-1]) + "\n" + diff:
+                pending = patches[-1:]
+            elif recorded == series_digest(patches[:-2]) + "\n" + diff:
+                pending = patches[-2:]
+            else:
+                raise SystemExit("DiligentCore contains unreviewed tracked changes")
         else:
             raise SystemExit("DiligentCore contains unreviewed tracked changes")
     # Apply in order. Roll back only patches applied by this invocation.
-    # This also preserves the nine existing patches during a failed upgrade.
+    # This also preserves the existing reviewed patches during a failed upgrade.
     applied = []
     try:
         for patch in pending:
