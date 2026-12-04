@@ -18,7 +18,11 @@
 using namespace hulk::eor;
 namespace {
 void Require(bool ok,const char* message) {
-  if(!ok)throw std::runtime_error(message);
+  if(!ok) {
+    // Only the fixed assertion label is emitted, never original data.
+    std::cerr<<"[HULK/PRIVATE-PROJECTION] "<<message<<'\n';
+    throw std::runtime_error(message);
+  }
 }
 struct OutputCase {uint32_t width,height;double x,y;};
 constexpr std::array<OutputCase,4> outputs{{
