@@ -52,7 +52,8 @@ bool MatchesOriginalXdkDraw(
   }
   if(host.original_runtime_draw) {
     const auto& method=source.original_engine_shader_method;
-    if(host.original_point_list!=xdk::IsOriginalRuntimePointDraw(source))return false;
+    if(host.original_point_list!=xdk::IsOriginalRuntimePointDraw(source) ||
+       host.original_line_list!=xdk::IsOriginalRuntimeLineDraw(source))return false;
     if(host.original_surface_ordinal!=draw.source_ordinal ||
        host.original_mesh_header_offset!=SIZE_MAX || host.original_dynamic_font_draw)return false;
     if(draw.original_vertex_only) {
@@ -63,7 +64,7 @@ bool MatchesOriginalXdkDraw(
     } else if(!method || !method->original_pass_vs_ps_xdk_binding_verified ||
        method->original_pass_material_context_guest!=host.original_model_hash)return false;
   }
-  if(host.original_point_list && !host.original_runtime_draw)return false;
+  if((host.original_point_list || host.original_line_list) && !host.original_runtime_draw)return false;
   if(const auto indexed=xdk::DecodeOriginalIndexedXdkCall(source)) {
     const auto expected=host.original_runtime_draw ?
         xdk::VerifiedRuntimeIndexCount(source,indexed->primitive,indexed->index_count) :

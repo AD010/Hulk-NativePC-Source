@@ -3284,7 +3284,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           if(topology.primitive==kOriginalRectList)
             failure="original immediate RECTLIST not implemented";
           else if(topology.primitive==kOriginalLineList || topology.primitive==kOriginalLineStrip)
-            failure="original immediate line topology not implemented";
+            failure="original immediate line source proof or geometry invalid";
           else if(topology.primitive==kOriginalPointList)
             failure="original immediate point source proof failed";
           else if(!VerifiedRuntimeTriangleListCount(topology.primitive,topology.vertex_count))
@@ -4289,7 +4289,7 @@ bool CanDecodeOriginalRuntimeFont(const RawDraw& draw,const aot::Blob& vertex) {
     // special-case font declaration, but must decode every live input.
     const auto interface=gpu::live::InspectScalarInterface(vertex);
     const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(draw,interface);
-    return !geometry.point_list && geometry.vertex_count!=0 &&
+    return !geometry.point_list && !geometry.line_list && geometry.vertex_count!=0 &&
         !geometry.indices.empty() && !geometry.layout.empty() &&
         geometry.layout.front().InputIndex==0u &&
         !geometry.attributes.empty() &&
@@ -4325,7 +4325,7 @@ bool HasVerifiedPixelSpaceUi(const RawDraw& draw,const aot::Blob& vertex,
   try {
     const auto g=gpu::live::DecodeOriginalRuntimeGeometry(
         draw,gpu::live::InspectScalarInterface(vertex));
-    if(g.point_list || g.attributes.empty() || g.layout.empty() ||
+    if(g.point_list || g.line_list || g.attributes.empty() || g.layout.empty() ||
        g.layout.front().InputIndex!=0u || g.indices.empty() ||
        g.attributes.front().size()!=g.vertex_count)return false;
     if(vertex.scalar_verified_world_view_position) {
@@ -5481,7 +5481,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
           const auto aspect=double(guest.width)/guest.height;
           for(const auto& item:draws) {
             if(item.original_dynamic_font_draw || !item.draw.index_count ||
-               item.original_point_list || item.draw.original_vertex_only ||
+               item.original_point_list || item.original_line_list || item.draw.original_vertex_only ||
                !item.draw.guest_shader_constants)continue;
             const auto* vertex=current->shaders->Find(item.vertex_source_sha256,aot::Stage::Vertex);
             const auto* reflected=current->reflection->Find(item.vertex_source_sha256,aot::Stage::Vertex);

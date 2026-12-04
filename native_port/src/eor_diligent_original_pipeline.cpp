@@ -71,7 +71,8 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
      source_proven_attachments.NumRenderTargets>4u ||
      source_proven_attachments.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
      (source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
-      source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_POINT_LIST))
+      source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_POINT_LIST &&
+      source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_LINE_LIST))
     return {};
   const auto depth=source.ReadOriginalXenosRegister(0x2200u);
   const auto color=source.ReadOriginalXenosRegister(0x2202u);
@@ -103,6 +104,14 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
      (source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT ||
       ((*depth&3u) && ((*original_depth_rt>>16u)&1u)!=0u)))
     return {};
+  if(source_proven_attachments.PrimitiveTopology==PRIMITIVE_TOPOLOGY_LINE_LIST) {
+    const auto width=source.ReadOriginalXenosRegister(0x2282u);
+    const auto stipple=source.ReadOriginalXenosRegister(0x2283u);
+    // Reject unproved width, stippling and last-vertex flat shading.
+    // Diligent's ordinary Vulkan line path uses width 1 and first vertex.
+    if(!width || !stipple || !xdk::OriginalDefaultLineRaster(*width,*stipple) ||
+       (*raster&(1u<<19u)))return {};
+  }
   // Only directly equivalent Xenos states are emitted as a native Vulkan
   // PSO. Alpha test/coverage require faithful source pixel-shader lowering,
   // distinct per-face stencil masks require separate Vulkan state, and
@@ -282,7 +291,8 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
      (state.SmplDesc.Count!=1 && state.SmplDesc.Count!=2 &&
       state.SmplDesc.Count!=4 && state.SmplDesc.Count!=8) ||
      (state.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
-      state.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST))
+      state.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST &&
+      state.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST))
     throw std::invalid_argument("Original EoR color/depth/MSAA/primitive contract unverified");
   for(uint32_t i=0;i<state.NumRenderTargets;++i)
     if(state.RTVFormats[i]==Diligent::TEX_FORMAT_UNKNOWN)
@@ -292,6 +302,9 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     if(a.NumComponents<1 || a.NumComponents>4 || a.BufferSlot>15 ||
        a.ValueType==Diligent::VT_UNDEFINED)
       throw std::invalid_argument("Original EoR host vertex semantic invalid");
+  if(state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST &&
+     !pass.original_runtime_draw_verified)
+    throw std::invalid_argument("Line pipeline requires original transient Draw");
   if(state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST) {
     const auto* program=bank.Find(pass.original_vertex_shader_sha256,aot::Stage::Vertex);
     if(!pass.original_runtime_draw_verified || !program ||

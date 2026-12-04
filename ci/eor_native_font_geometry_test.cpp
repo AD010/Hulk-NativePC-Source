@@ -210,6 +210,11 @@ int main() {
     if(addr==0x82676340u && n==4u)addr=0x7ff0u;
     if(n==4u) {
       switch(addr) {
+        case 0x82651934u:addr=0x7fa0u;break;
+        case 0x82651938u:addr=0x7fa4u;break;
+        case 0x8265193cu:addr=0x7fa8u;break;
+        case 0x8265194cu:addr=0x7facu;break;
+        case 0x82651960u:addr=0x7fb0u;break;
         case 0x82665364u:addr=0x7fd0u;break;
         case 0x8266536cu:addr=0x7fd4u;break;
         case 0x82665374u:addr=0x7fd8u;break;
@@ -275,6 +280,38 @@ int main() {
     write(0x7fe4u,0u);
     assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
         xdk::kUsaLensFlareEndEntryLr));
+    // Original Debug helper: preserve the actual line pairs and source
+    // identity. The synthetic heap is not evidence of real GPU visibility.
+    constexpr uint32_t line_pins[]{0x38c0000cu,0x7fc5f378u,0x7fa4eb78u,
+                                    0x4802499du,0x480249c9u};
+    for(uint32_t i=0;i<5u;++i)write(0x7fa0u+i*4u,line_pins[i]);
+    write(wrapper+28,3u);write(wrapper+32,3u);write(wrapper+36,12u);
+    write(dev+13456,9u);
+    // One position-only element matches the original 12-byte stride.
+    write(decl+24,1u);
+    auto line=xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
+        xdk::kUsaDebugEndEntryLr);
+    assert(line && line->payload->bytes.size()==36u);
+    generic.inline_vertices=line;
+    assert(xdk::IsOriginalRuntimeLineDraw(generic));
+    assert(!xdk::IsOriginalRuntimePointDraw(generic));
+    assert(xdk::VerifiedRuntimeIndexCount(generic,3u,3u)==4u);
+    assert(!xdk::VerifiedRuntimeIndexCount(generic,2u,3u));
+    assert(!xdk::VerifiedRuntimeIndexCount(generic,3u,4u));
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,0u));
+    write(wrapper+28,2u);write(wrapper+32,4u);write(dev+13456,12u);
+    line=xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
+        xdk::kUsaDebugEndEntryLr);
+    assert(line && line->vertex_count==4u);
+    generic.inline_vertices=line;
+    assert(xdk::VerifiedRuntimeIndexCount(generic,2u,4u)==4u);
+    write(wrapper+32,3u);write(dev+13456,9u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
+        xdk::kUsaDebugEndEntryLr));
+    write(0x7fb0u,0u);write(wrapper+28,3u);
+    assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
+        xdk::kUsaDebugEndEntryLr));
+    write(decl+24,3u);
     // A genuine captured unsupported primitive remains visible in QA.
     std::optional<xdk::OriginalInlineTopologyWitness> topology;
     write(wrapper+28,8u);write(wrapper+32,3u);write(wrapper+36,12u);

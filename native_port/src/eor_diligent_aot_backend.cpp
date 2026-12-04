@@ -1515,10 +1515,14 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
      material.original_pipeline.original_runtime_frame!=frame ||
      material.original_surface_ordinal!=ordinal || cpu.layout.size()!=cpu.attributes.size() ||
      cpu.layout.size()!=cpu.integer_attributes.size() || !cpu.vertex_count || cpu.indices.empty() ||
-     cpu.indices.size()>UINT32_MAX || (!cpu.point_list && cpu.indices.size()%3) ||
+     cpu.indices.size()>UINT32_MAX || (cpu.point_list && cpu.line_list) ||
+     cpu.indices.size()%(cpu.point_list?1u:cpu.line_list?2u:3u) ||
      cpu.point_list!=xdk::IsOriginalRuntimePointDraw(call) ||
-     cpu.point_list!=(material.original_pipeline.exact_render_state.PrimitiveTopology==
-                      Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST))
+     cpu.line_list!=xdk::IsOriginalRuntimeLineDraw(call) ||
+     material.original_pipeline.exact_render_state.PrimitiveTopology!=
+         (cpu.point_list?Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST:
+          cpu.line_list?Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST:
+                        Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST))
     throw std::invalid_argument("Incomplete original transient Draw owner");
   auto& s=*state_;
   const auto& live=*call.observed_vs_matrices;
@@ -1605,7 +1609,8 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
   if(!SourceRuntimeSlotMask(cpu.layout,buffers.host_vertex_slots))
     throw std::invalid_argument("Transient native vertex slot ABI invalid");
   buffers.position_handle=owner->position=buffers.host_vertex_slots.front();
-  buffers.index_handle=add(cpu.point_list?s.meshes.UploadPointIndices(cpu.indices):s.meshes.UploadIndices(cpu.indices));
+  buffers.index_handle=add(cpu.point_list?s.meshes.UploadPointIndices(cpu.indices):
+      cpu.line_list?s.meshes.UploadLineIndices(cpu.indices):s.meshes.UploadIndices(cpu.indices));
   buffers.vertex_count=cpu.vertex_count;buffers.index_count=static_cast<uint32_t>(cpu.indices.size());
   buffers.original_model_hash=material.original_model_hash;
   buffers.original_mesh_header_offset=SIZE_MAX;
@@ -1628,6 +1633,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
     result.original_model_hash=material.original_model_hash;result.original_surface_ordinal=ordinal;
     result.original_mesh_header_offset=SIZE_MAX;result.original_runtime_draw=true;
     result.original_point_list=cpu.point_list;
+    result.original_line_list=cpu.line_list;
     result.original_direct_xdk_runtime=pass.original_direct_xdk_runtime;
     result.source_nonindexed_linearization_verified=bool(xdk::DecodeOriginalRuntimeVertices(call));
     if(call.observed_live_vertex_shader_header)
@@ -1980,7 +1986,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     const bool runtime=mesh->second.original_runtime_draw_verified;
     if(item.original_point_list!=(selected->pipeline.exact_render_state.PrimitiveTopology==
           Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST) ||
-       (item.original_point_list && !runtime) ||
+       item.original_line_list!=(selected->pipeline.exact_render_state.PrimitiveTopology==
+          Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST) ||
+       ((item.original_point_list || item.original_line_list) && !runtime) ||
        runtime!=item.original_runtime_draw || runtime!=selected->pipeline.original_runtime_draw_verified ||
        (runtime && is_font) || item.original_dynamic_font_draw!=is_font ||
        selected->pipeline.original_dynamic_font_vertex_layout_verified!=is_font)
@@ -2012,7 +2020,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
              mesh->second.host_vertex_slots)) ||
        !s.meshes.IndexWindowInRange(d.index_buffer,d.first_index,
                                     d.index_count,d.base_vertex,
-                                    mesh->second.vertex_count,item.original_point_list))
+                                    mesh->second.vertex_count,item.original_point_list,item.original_line_list))
       return false;
     // Check typed slot storage before the first GPU clear, not only at Draw.
     for(const auto& element:selected->pipeline.exact_host_input_layout) {
@@ -2391,7 +2399,8 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
   if(!s.meshes.IndexWindowInRange(draw.index_buffer,draw.first_index,
                                   draw.index_count,draw.base_vertex,
                                   resident.vertex_count,
-                                  s.selected->pipeline.exact_render_state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST))
+                                  s.selected->pipeline.exact_render_state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST,
+                                  s.selected->pipeline.exact_render_state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST))
     return false;
   const auto& slots=resident.host_vertex_slots;
   const auto& layout=s.selected->pipeline.exact_host_input_layout;

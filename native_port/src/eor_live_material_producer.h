@@ -234,10 +234,11 @@ inline std::vector<Diligent::LayoutElement> OriginalScalarMeshLayout(
 }
 inline VerifiedOriginalGraphicsPass OriginalScalarPass(
     const xdk::RawDraw& call,const aot::Digest& vs,const aot::Digest& ps,
-    const VerifiedSceneFormat& format,bool point_list=false) {
+    const VerifiedSceneFormat& format,bool point_list=false,bool line_list=false) {
   using namespace Diligent;
-  if(point_list && !xdk::IsOriginalRuntimePointDraw(call))
-    throw std::invalid_argument("Unverified original point topology");
+  if((point_list && !xdk::IsOriginalRuntimePointDraw(call)) ||
+     (line_list && (point_list || !xdk::IsOriginalRuntimeLineDraw(call))))
+    throw std::invalid_argument("Unverified original point/line topology");
   if((!call.observed_live_eor_effect_pass && !xdk::IsVerifiedVertexOnlyDraw(call)) ||
      !call.observed_vs_matrices ||
      !call.observed_shader_constants || !call.observed_shader_constants->fixed_graphics_state)
@@ -279,7 +280,8 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
       format.depth==NativeDepthFormat::D24S8 ? TEX_FORMAT_D24_UNORM_S8_UINT : TEX_FORMAT_UNKNOWN;
   if(!pass.original_depth_unbound && state.DSVFormat==TEX_FORMAT_UNKNOWN)
     throw std::invalid_argument("Original scalar depth attachment unsupported");
-  state.PrimitiveTopology=point_list?PRIMITIVE_TOPOLOGY_POINT_LIST:PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  state.PrimitiveTopology=point_list?PRIMITIVE_TOPOLOGY_POINT_LIST:
+      line_list?PRIMITIVE_TOPOLOGY_LINE_LIST:PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
   const auto derived=DeriveOriginalXdkGraphicsPipelineState(
       *call.observed_shader_constants->fixed_graphics_state,state);
   if(!derived)throw std::invalid_argument("Original scalar fixed graphics state unsupported");
@@ -662,10 +664,12 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
   const auto owners=CompactRuntimeIndices(sequence);
   DecodedRuntimeGeometry out;out.vertex_count=static_cast<uint32_t>(owners.size());
   out.point_list=xdk::IsOriginalRuntimePointDraw(call);
+  out.line_list=xdk::IsOriginalRuntimeLineDraw(call);
   out.indices.reserve(*index_count);
   if(out.point_list || primitive==xdk::kOriginalTriangleList)out.indices=sequence;
   else for(uint32_t i=0;i<*index_count;++i) {
-    const auto position=xdk::OriginalTriangleListSourcePosition(primitive,i);
+    const auto position=out.line_list?xdk::OriginalLineListSourcePosition(primitive,i):
+        xdk::OriginalTriangleListSourcePosition(primitive,i);
     if(position>=sequence.size())throw std::logic_error("Transient topology outside source sequence");
     out.indices.push_back(sequence[position]);
   }
@@ -750,7 +754,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
 // Two triangles with all four exact clip corners and a shared diagonal.
 // This is a conservative geometric coverage proof for full-output post.
 inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
-  if(g.point_list || g.indices.size()!=6 || g.attributes.empty() || g.layout.empty() ||
+  if(g.point_list || g.line_list || g.indices.size()!=6 || g.attributes.empty() || g.layout.empty() ||
      g.layout.front().InputIndex!=0 || g.attributes.front().size()!=g.vertex_count)return false;
   unsigned masks[2]{};
   for(size_t i=0;i<6;++i) {
@@ -769,7 +773,7 @@ inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
 // single-triangle full-output pass only from decoded clip coordinates.
 inline bool CoversOriginalFullscreenGeometry(const DecodedRuntimeGeometry& g) noexcept {
   if(CoversOriginalClipQuad(g))return true;
-  return !g.point_list && !g.attributes.empty() && !g.layout.empty() &&
+  return !g.point_list && !g.line_list && !g.attributes.empty() && !g.layout.empty() &&
       g.layout.front().InputIndex==0 && g.attributes.front().size()==g.vertex_count &&
       (native::CoversOriginalFullscreenTriangle(g.attributes.front(),g.indices) ||
        native::CoversOriginalFullscreenRectangle(g.attributes.front(),g.indices));
@@ -809,7 +813,7 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
   auto& material=out.material;
   material.original_model_hash=live.original_guest_device;material.original_surface_ordinal=ordinal;
   auto& pass=material.original_pipeline;
-  pass=OriginalScalarPass(call,*vs,aot::Digest{},format,out.geometry.point_list);
+  pass=OriginalScalarPass(call,*vs,aot::Digest{},format,out.geometry.point_list,out.geometry.line_list);
   pass.exact_host_input_layout=out.geometry.layout;
   pass.original_host_vertex_layout_verified=true;
   pass.original_runtime_draw_verified=true;pass.original_runtime_frame=frame;
@@ -890,7 +894,7 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
   auto& pass=material.original_pipeline;
   if(out.geometry.point_list && !aot::HasOriginalPointSizeOutput(v->spirv))
     throw std::invalid_argument("Original point Draw has no verified PointSize output");
-  pass=OriginalScalarPass(call,*vs,*ps,format,out.geometry.point_list);
+  pass=OriginalScalarPass(call,*vs,*ps,format,out.geometry.point_list,out.geometry.line_list);
   pass.exact_host_input_layout=out.geometry.layout;
   pass.original_host_vertex_layout_verified=true;
   pass.original_runtime_draw_verified=true;

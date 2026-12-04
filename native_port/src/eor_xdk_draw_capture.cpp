@@ -557,7 +557,7 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
   // ELensFlareShader method 82665288 emits exactly one 48-byte
   // point via the genuine EoR immediate wrapper. No other point
   // EndVertices route is admitted without its own source proof.
-  uint32_t point_entry_lr=0;
+  uint32_t point_entry_lr=0,line_entry_lr=0;
   if(*primitive==1u) {
     if(!IsUsaLensFlarePointLayout(*primitive,*stride,*count,observed_entry_lr) ||
        word(0x82665364u)!=0x38c00030u ||
@@ -567,6 +567,14 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
        word(0x826653c0u)!=0x38a00030u ||
        word(0x826653ccu)!=0x48010f5du)return {};
     point_entry_lr=observed_entry_lr;
+  } else if(*primitive==kOriginalLineList || *primitive==kOriginalLineStrip) {
+    if(!IsUsaDebugLineLayout(*primitive,*stride,*count,observed_entry_lr) ||
+       word(0x82651934u)!=0x38c0000cu ||
+       word(0x82651938u)!=0x7fc5f378u ||
+       word(0x8265193cu)!=0x7fa4eb78u ||
+       word(0x8265194cu)!=0x4802499du ||
+       word(0x82651960u)!=0x480249c9u)return {};
+    line_entry_lr=observed_entry_lr;
   } else if(!VerifiedRuntimeTriangleListCount(*primitive,*count))return {};
   auto decl=ReadUsaVertexDeclaration(live_decl,read,state);
   if(!decl || decl->streams!=1u || decl->elements.empty() ||
@@ -576,7 +584,7 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
   auto bytes=buffers.Capture(observed_entry_wrapper,*payload,*count* *stride,read,state);
   if(!bytes)return {};
   return OriginalInlineVertexBatch{std::move(*decl),*primitive,*stride,*count,
-      std::move(bytes),point_entry_lr};
+      std::move(bytes),point_entry_lr,line_entry_lr};
 }
 std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw& call) noexcept {
   const auto& batch=call.inline_vertices;
@@ -590,9 +598,14 @@ std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw
      !batch->stride || batch->stride>192u || batch->stride%4u ||
      !batch->vertex_count || batch->vertex_count>65535u ||
      (batch->primitive==1u ?
-         !IsUsaLensFlarePointLayout(batch->primitive,batch->stride,batch->vertex_count,
-                                   batch->original_point_entry_lr) :
+         (batch->original_line_entry_lr!=0u ||
+          !IsUsaLensFlarePointLayout(batch->primitive,batch->stride,batch->vertex_count,
+                                    batch->original_point_entry_lr)) :
+      (batch->primitive==kOriginalLineList || batch->primitive==kOriginalLineStrip) ?
          (batch->original_point_entry_lr!=0u ||
+          !IsUsaDebugLineLayout(batch->primitive,batch->stride,batch->vertex_count,
+                                batch->original_line_entry_lr)) :
+         (batch->original_point_entry_lr!=0u || batch->original_line_entry_lr!=0u ||
           !VerifiedRuntimeTriangleListCount(batch->primitive,batch->vertex_count))) ||
      !batch->payload || !batch->payload->guest_object || !batch->payload->guest_address ||
      (batch->payload->guest_address&3u) ||

@@ -614,8 +614,15 @@ struct OriginalInlineVertexBatch {
   // Only an observed, instruction-authenticated original lens-flare
   // EndVertices wrapper entry establishes the immediate point mode.
   uint32_t original_point_entry_lr=0;
+  uint32_t original_line_entry_lr=0;
 };
 inline constexpr uint32_t kUsaLensFlareEndEntryLr=0x826653d0u;
+inline constexpr uint32_t kUsaDebugEndEntryLr=0x82651964u;
+inline constexpr bool IsUsaDebugLineLayout(uint32_t primitive,uint32_t stride,
+    uint32_t count,uint32_t entry_lr) noexcept {
+  return stride==12u && entry_lr==kUsaDebugEndEntryLr &&
+      OriginalLineListIndexCount(primitive,count).has_value();
+}
 inline constexpr bool IsUsaLensFlarePointLayout(uint32_t primitive,
     uint32_t stride,uint32_t count,uint32_t entry_lr) noexcept {
   return primitive==1u && stride==48u && count==1u &&
@@ -1292,6 +1299,13 @@ inline bool IsOriginalRuntimePointDraw(const RawDraw& call) noexcept {
       call.lr==0x82667718u && call.gpr[0] && call.gpr[1]==1u &&
       call.gpr[2]==0u && call.gpr[3]!=0u;
 }
+inline bool IsOriginalRuntimeLineDraw(const RawDraw& call) noexcept {
+  if(call.kind!=Kind::EndVertices || !call.inline_vertices ||
+     !call.inline_vertices->original_line_entry_lr)return false;
+  const auto decoded=DecodeOriginalRuntimeInlineVertices(call);
+  return decoded && (decoded->primitive==kOriginalLineList ||
+                     decoded->primitive==kOriginalLineStrip);
+}
 inline std::optional<uint32_t> VerifiedRuntimeTriangleListCount(uint32_t primitive,uint32_t count) noexcept {
   return OriginalTriangleListIndexCount(primitive,count);
 }
@@ -1302,6 +1316,12 @@ inline std::optional<uint32_t> VerifiedRuntimeIndexCount(
     const uint32_t elements=call.kind==Kind::EndVertices ?
         call.inline_vertices->vertex_count : call.gpr[3];
     return count==elements ? std::optional<uint32_t>{count}:std::nullopt;
+  }
+  if(primitive==kOriginalLineList || primitive==kOriginalLineStrip) {
+    if(!IsOriginalRuntimeLineDraw(call) ||
+       call.inline_vertices->primitive!=primitive ||
+       call.inline_vertices->vertex_count!=count)return {};
+    return OriginalLineListIndexCount(primitive,count);
   }
   return VerifiedRuntimeTriangleListCount(primitive,count);
 }

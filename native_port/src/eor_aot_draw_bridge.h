@@ -42,6 +42,7 @@ struct BoundIndexedDraw {
   std::optional<OriginalPixelSamplerControls> original_pixel_sampling{};
   bool original_direct_xdk_runtime=false;
   bool original_point_list=false;
+  bool original_line_list=false;
   std::optional<OriginalVertexSamplerControls> original_vertex_sampling{};
 };
 inline bool ProvesOriginalVertexTextureBindings(const xdk::RawDraw& source,

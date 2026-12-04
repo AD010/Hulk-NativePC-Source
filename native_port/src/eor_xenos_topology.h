@@ -26,6 +26,31 @@ inline constexpr uint32_t OriginalDebugPrimitive(uint32_t property102) noexcept 
   }
 }
 
+// The original 0x820252d8 table encodes line-list (2,0) and
+// line-strip (1,1). EndVertices already receives an element count.
+// Expand a strip into ordered pairs, without modifying vertex data.
+inline constexpr std::optional<uint32_t> OriginalLineListIndexCount(
+    uint32_t primitive,uint32_t elements) noexcept {
+  if(elements<2u)return {};
+  if(primitive==kOriginalLineList)
+    return !(elements&1u)?std::optional<uint32_t>{elements}:std::nullopt;
+  if(primitive==kOriginalLineStrip && elements-1u<=UINT32_MAX/2u)
+    return (elements-1u)*2u;
+  return {};
+}
+inline constexpr uint32_t OriginalLineListSourcePosition(
+    uint32_t primitive,uint32_t index) noexcept {
+  if(primitive==kOriginalLineList)return index;
+  if(primitive==kOriginalLineStrip)return index/2u+index%2u;
+  return UINT32_MAX;
+}
+// USA XDK initializer 828a09d8/828a09f0 stores the default line
+// control 8 at device+10604 (PA_SU_LINE_CNTL, register 0x2282).
+// Only ordinary solid lines using that default are eligible. This is
+// not an implementation of custom width, stippling or raster AA.
+inline constexpr bool OriginalDefaultLineRaster(uint32_t control,
+    uint32_t stipple) noexcept {return control==8u && stipple==0u;}
+
 inline constexpr uint32_t OriginalTriangleFanVertex(
     uint32_t triangle,uint32_t corner) noexcept {
   return corner==0u ? 0u : triangle+corner;

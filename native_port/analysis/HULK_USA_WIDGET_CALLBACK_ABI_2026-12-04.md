@@ -102,3 +102,23 @@ payload capture failure. No newly unsupported topology is admitted.
 This change is a diagnostic improvement and verified source enum recovery,
 not a line or rectangle rendering implementation. Windows compile and GPU
 acceptance still outstanding.
+
+## Source-pinned native lines
+
+The original 0x82651858 helper was disassembled again. Its 12-byte
+position-only stream passes the already-decoded primitive and count at
+82651934/38/3c, BL 8265194c, BL End 82651960. These exact words are
+checked at capture, with the actual outer LR 82651964. The native
+line-list mapping keeps ordered endpoints; strip n produces 2*(n-1)
+indices. The other generic wrapper remains unadmitted for lines.
+Original XDK initializes device+10604 to 8 (li r9 at 828a09d8,
+stw r9 at 828a09f0), corresponding to PA_SU_LINE_CNTL 0x2282.
+The captured fixed group begins at 10596, so 0x2283 is +10608.
+The native line path requires this default width, zero stipple and
+first-vertex provoking convention; it rejects unsupported state.
+The use of ordinary Vulkan line rasterization is a candidate, not
+pixel-exact validation of the Xenos coverage rule. Both source topology
+and host line topology are verified through upload, PSO and final
+DrawIndexed; lines cannot authorize fullscreen coverage or font
+classification. No RECTLIST fourth vertex has been invented.
+Integrated build and real line pixel readback remain required.

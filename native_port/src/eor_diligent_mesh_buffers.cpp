@@ -95,14 +95,17 @@ uint64_t DiligentMeshUploadBackend::UploadOriginalVertexStream(std::span<const s
   return Create(v.data(),v.size_bytes(),1);
 }
 uint64_t DiligentMeshUploadBackend::UploadIndices(std::span<const uint32_t> v) {
-  return UploadPrimitiveIndices(v,false);
+  return UploadPrimitiveIndices(v,3u);
 }
 uint64_t DiligentMeshUploadBackend::UploadPointIndices(std::span<const uint32_t> v) {
-  return UploadPrimitiveIndices(v,true);
+  return UploadPrimitiveIndices(v,1u);
 }
-uint64_t DiligentMeshUploadBackend::UploadPrimitiveIndices(std::span<const uint32_t> v,bool point_list) {
+uint64_t DiligentMeshUploadBackend::UploadLineIndices(std::span<const uint32_t> v) {
+  return UploadPrimitiveIndices(v,2u);
+}
+uint64_t DiligentMeshUploadBackend::UploadPrimitiveIndices(std::span<const uint32_t> v,uint32_t group_size) {
   if (v.empty() || v.size() > kMaxUploadBytes / sizeof(uint32_t) ||
-      (!point_list && v.size()%3 != 0))return 0;
+      !group_size || group_size>3u || v.size()%group_size!=0)return 0;
   const auto handle=Create(v.data(),v.size_bytes(),2);
   if(!handle)return 0;
   try {
@@ -190,10 +193,12 @@ uint32_t DiligentMeshUploadBackend::MinIndexOf(uint64_t handle) const noexcept {
 }
 bool DiligentMeshUploadBackend::IndexWindowInRange(
     uint64_t handle,uint32_t first,uint32_t count,
-    int32_t base,uint32_t vertex_count,bool point_list) const noexcept {
+    int32_t base,uint32_t vertex_count,bool point_list,bool line_list) const noexcept {
+  if(point_list && line_list)return false;
+  const uint32_t group=point_list?1u:line_list?2u:3u;
   const auto it=state_->live.find(handle);
   if(it==state_->live.end() || it->second.kind!=2 ||
-     !count || !vertex_count || (!point_list && (count%3 || vertex_count<3)))
+     !count || vertex_count<group || count%group)
     return false;
   if(!it->second.indices)return false;
   const auto& metadata=*it->second.indices;
