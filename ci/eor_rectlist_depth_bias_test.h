@@ -16,12 +16,12 @@ inline void TestRectDepthBias() {
   for(int i=-4096;i<=4096;++i) {
     const float offset=float(i)/16777215.f;
     const auto result=DecodeRectDepthBias(enabled,true,word(float(i)*16.f),word(offset));
-    assert(result && result->constant==i && result->slope==float(i));
+    assert(result && std::bit_cast<uint32_t>(result->constant)==word(offset) && result->slope==float(i));
     assert(ScaleRectDepthBiasSlope(result->slope,2.f)==float(i)*2.f);
   }
   for(float sign:{-1.f,1.f}) {
     const auto result=DecodeRectDepthBias(enabled,true,word(sign*0.5f),word(sign*0.25f/16777215.f));
-    assert(result && result->constant==int(sign) && result->slope==sign/32.f);
+    assert(result && std::bit_cast<uint32_t>(result->constant)==word(sign*0.25f/16777215.f) && result->slope==sign/32.f);
     assert(ScaleRectDepthBiasSlope(result->slope,1.25f)==sign*1.25f/32.f);
   }
   const float inf=std::numeric_limits<float>::infinity();

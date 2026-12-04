@@ -354,7 +354,8 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
         if(biased && (biased->GetGraphicsPipelineDesc().RasterizerDesc.SlopeScaledDepthBias!=
                       (slope?sign*64.f:0.f) ||
                       biased->GetGraphicsPipelineDesc().RasterizerDesc.DepthBias!=
-                      (slope?0:static_cast<int32_t>(sign)*16778)))
+                      (slope?0.f:sign*0.001f) ||
+                      bool(biased->GetGraphicsPipelineDesc().RasterizerDesc.DepthBiasAbsolute)!=!slope))
           throw std::runtime_error("RECTLIST production PSO lost constant bias or host scale");
         if(!biased)throw std::runtime_error("RECTLIST biased PSO unavailable");
         for(size_t j=0;j<i;++j)

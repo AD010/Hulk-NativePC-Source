@@ -1,0 +1,125 @@
+diff --git a/Graphics/GraphicsEngine/interface/RasterizerState.h b/Graphics/GraphicsEngine/interface/RasterizerState.h
+--- a/Graphics/GraphicsEngine/interface/RasterizerState.h
++++ b/Graphics/GraphicsEngine/interface/RasterizerState.h
+@@ -139,7 +139,9 @@
+     /// Constant value added to the depth of a given pixel.
+ 
+     /// Default value: 0.
+-    Int32     DepthBias             DEFAULT_INITIALIZER(0);
++    // Hulk standalone Vulkan: preserve fractional constants and explicit representation.
++    Bool      DepthBiasAbsolute     DEFAULT_INITIALIZER(False);
++    Float32   DepthBias             DEFAULT_INITIALIZER(0.f);
+ 
+     /// Maximum depth bias of a pixel.
+ 
+@@ -167,7 +169,7 @@
+                                   Bool      _DepthClipEnable       = RasterizerStateDesc{}.DepthClipEnable,
+                                   Bool      _ScissorEnable         = RasterizerStateDesc{}.ScissorEnable,
+                                   Bool      _AntialiasedLineEnable = RasterizerStateDesc{}.AntialiasedLineEnable,
+-                                  Int32     _DepthBias             = RasterizerStateDesc{}.DepthBias,
++                                  Float32   _DepthBias             = RasterizerStateDesc{}.DepthBias,
+                                   Float32   _DepthBiasClamp        = RasterizerStateDesc{}.DepthBiasClamp,
+                                   Float32   _SlopeScaledDepthBias  = RasterizerStateDesc{}.SlopeScaledDepthBias)noexcept :
+         FillMode              {_FillMode             },
+@@ -188,7 +190,8 @@
+         return  FillMode              == RHS.FillMode              &&
+                 CullMode              == RHS.CullMode              &&
+                 FrontCounterClockwise == RHS.FrontCounterClockwise &&
+-                DepthBias             == RHS.DepthBias             &&
++                DepthBiasAbsolute     == RHS.DepthBiasAbsolute     &&
++                DepthBias             == RHS.DepthBias             &&
+                 DepthBiasClamp        == RHS.DepthBiasClamp        &&
+                 SlopeScaledDepthBias  == RHS.SlopeScaledDepthBias  &&
+                 DepthClipEnable       == RHS.DepthClipEnable       &&
+diff --git a/Common/interface/HashUtils.hpp b/Common/interface/HashUtils.hpp
+--- a/Common/interface/HashUtils.hpp
++++ b/Common/interface/HashUtils.hpp
+@@ -546,7 +546,8 @@
+              ((RSDesc.FrontCounterClockwise ? 1u : 0u) << 16u) |
+              ((RSDesc.DepthClipEnable       ? 1u : 0u) << 17u) |
+              ((RSDesc.ScissorEnable         ? 1u : 0u) << 18u) |
+-             ((RSDesc.AntialiasedLineEnable ? 1u : 0u) << 19u)),
++             ((RSDesc.AntialiasedLineEnable ? 1u : 0u) << 19u) |
++             ((RSDesc.DepthBiasAbsolute     ? 1u : 0u) << 20u)),
+             RSDesc.DepthBias,
+             RSDesc.DepthBiasClamp,
+             RSDesc.SlopeScaledDepthBias);
+diff --git a/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/PhysicalDevice.hpp b/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/PhysicalDevice.hpp
+--- a/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/PhysicalDevice.hpp
++++ b/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/PhysicalDevice.hpp
+@@ -68,7 +68,8 @@
+         VkPhysicalDeviceMultiDrawFeaturesEXT                 MultiDraw                 = {};
+         VkPhysicalDeviceShaderDrawParametersFeatures         ShaderDrawParameters      = {};
+         VkPhysicalDeviceDynamicRenderingFeaturesKHR          DynamicRendering          = {};
+-        VkPhysicalDeviceHostImageCopyFeaturesEXT             HostImageCopy             = {};
++        VkPhysicalDeviceHostImageCopyFeaturesEXT             HostImageCopy             = {};
++        VkPhysicalDeviceDepthBiasControlFeaturesEXT          DepthBiasControl          = {};
+         VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR FragmentShaderBarycentric = {};
+         VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR  ComputeShaderDerivatives  = {};
+ 
+diff --git a/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/PhysicalDevice.cpp b/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/PhysicalDevice.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/PhysicalDevice.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/PhysicalDevice.cpp
+@@ -359,7 +359,14 @@
+             m_ExtFeatures.ComputeShaderDerivatives.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR;
+         }
+ 
+-        const bool HostImageCopySupported = IsExtensionSupported(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
++        if (IsExtensionSupported(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME))
++        {
++            *NextFeat = &m_ExtFeatures.DepthBiasControl;
++            NextFeat = &m_ExtFeatures.DepthBiasControl.pNext;
++            m_ExtFeatures.DepthBiasControl.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT;
++        }
++
++        const bool HostImageCopySupported = IsExtensionSupported(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
+         if (HostImageCopySupported)
+         {
+             *NextFeat = &m_ExtFeatures.HostImageCopy;
+diff --git a/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp b/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
+@@ -1299,7 +1299,18 @@
+                 NextExt  = &EnabledExtFeats.HostImageCopy.pNext;
+             }
+ 
+-            // Append user-defined features
++            // Exact absolute depth bias is optional until an original Draw needs it.
++            if (DeviceExtFeatures.DepthBiasControl.depthBiasControl &&
++                DeviceExtFeatures.DepthBiasControl.floatRepresentation &&
++                DeviceExtFeatures.DepthBiasControl.depthBiasExact)
++            {
++                DeviceExtensions.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
++                EnabledExtFeats.DepthBiasControl = DeviceExtFeatures.DepthBiasControl;
++                *NextExt = &EnabledExtFeats.DepthBiasControl;
++                NextExt = &EnabledExtFeats.DepthBiasControl.pNext;
++            }
++
++            // Append user-defined features
+             *NextExt = EngineCI.pDeviceExtensionFeatures;
+         }
+         else
+diff --git a/Graphics/GraphicsEngineVulkan/src/PipelineStateVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/PipelineStateVkImpl.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/PipelineStateVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/PipelineStateVkImpl.cpp
+@@ -374,7 +374,19 @@
+ 
+     VkPipelineRasterizationStateCreateInfo RasterizerStateCI =
+         RasterizerStateDesc_To_VkRasterizationStateCI(GraphicsPipeline.RasterizerDesc);
+-    PipelineCI.pRasterizationState = &RasterizerStateCI;
++    VkDepthBiasRepresentationInfoEXT DepthBiasRepresentation{};
++    if (GraphicsPipeline.RasterizerDesc.DepthBiasAbsolute && RasterizerStateCI.depthBiasEnable)
++    {
++        const auto& BiasFeatures = LogicalDevice.GetEnabledExtFeatures().DepthBiasControl;
++        if (!BiasFeatures.depthBiasControl || !BiasFeatures.floatRepresentation || !BiasFeatures.depthBiasExact)
++            LOG_ERROR_AND_THROW("Exact absolute depth bias requires VK_EXT_depth_bias_control with floatRepresentation and depthBiasExact");
++        DepthBiasRepresentation.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT;
++        DepthBiasRepresentation.depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_FLOAT_EXT;
++        DepthBiasRepresentation.depthBiasExact = VK_TRUE;
++        DepthBiasRepresentation.pNext = RasterizerStateCI.pNext;
++        RasterizerStateCI.pNext = &DepthBiasRepresentation;
++    }
++    PipelineCI.pRasterizationState = &RasterizerStateCI;
+ 
+     // Multisample state (24)
+     VkPipelineMultisampleStateCreateInfo MSStateCI{};

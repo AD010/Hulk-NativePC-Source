@@ -179,6 +179,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
         source.ReadOriginalXenosRegister(0x2380u),source.ReadOriginalXenosRegister(0x2381u));
     if(!bias)return {};
     result.RasterizerDesc.DepthBias=bias->constant;
+    result.RasterizerDesc.DepthBiasAbsolute=bias->constant!=0.f;
     result.RasterizerDesc.SlopeScaledDepthBias=bias->slope;
     result.RasterizerDesc.DepthBiasClamp=0.f;
   }
@@ -249,6 +250,7 @@ bool MatchesOriginalXdkGraphicsState(
      expected.RasterizerDesc.FrontCounterClockwise!=
         state.RasterizerDesc.FrontCounterClockwise ||
      expected.RasterizerDesc.FillMode!=state.RasterizerDesc.FillMode ||
+     expected.RasterizerDesc.DepthBiasAbsolute!=state.RasterizerDesc.DepthBiasAbsolute ||
      expected.RasterizerDesc.DepthBias!=state.RasterizerDesc.DepthBias ||
      expected.RasterizerDesc.SlopeScaledDepthBias!=state.RasterizerDesc.SlopeScaledDepthBias ||
      expected.RasterizerDesc.DepthBiasClamp!=state.RasterizerDesc.DepthBiasClamp ||

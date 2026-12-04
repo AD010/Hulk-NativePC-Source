@@ -6,14 +6,13 @@
 
 namespace hulk::eor::xdk {
 struct RectDepthBias {
-  int32_t constant=0;
+  float constant=0.f;
   float slope=0.f;
 };
 // Xenia's nonpolygonal path selects FRONT_SCALE/OFFSET when PA_SU_SC_MODE_CNTL
-// bit 13 is set. Xenos slope is expressed per 1/16 pixel. Diligent exposes
-// an integer constant bias, so use the reference D3D integer conversion
-// (round away from zero), not an unchecked float-to-int cast. Fractional
-// native Vulkan bias and float-depth precision are NOT equivalent to this.
+// bit 13 is set. Xenos slope is expressed per 1/16 pixel. Preserve the
+// original absolute floating-point offset for Vulkan FLOAT_EXT representation.
+// This does not authorize the different D24FS8 depth encoding.
 inline std::optional<RectDepthBias> DecodeRectDepthBias(uint32_t raster,
     bool d24_unorm,std::optional<uint32_t> scale_word,
     std::optional<uint32_t> offset_word) noexcept {
@@ -25,12 +24,10 @@ inline std::optional<RectDepthBias> DecodeRectDepthBias(uint32_t raster,
   if(scale==0.f && offset==0.f)return RectDepthBias{};
   if(!d24_unorm)return {};
   const float slope=scale*(1.f/16.f);
-  // Diligent converts its integer to a Vulkan float. Keep the integer
-  // exactly representable there and reject overflowing source arithmetic.
-  const float magnitude=std::ceil(std::abs(offset)*16777215.f);
-  if(!std::isfinite(magnitude) || magnitude>16777216.f ||
-     (scale!=0.f && slope==0.f))return {};
-  return RectDepthBias{static_cast<int32_t>(std::copysign(magnitude,offset)),slope};
+  // Preserve the existing supported offset domain rather than silently
+  // expanding admission to unverified extreme guest depth values.
+  if(std::abs(offset)>1.f || (scale!=0.f && slope==0.f))return {};
+  return RectDepthBias{offset,slope};
 }
 inline std::optional<float> ScaleRectDepthBiasSlope(float slope,float ratio) noexcept {
   if(!std::isfinite(slope)||!std::isfinite(ratio)||ratio<=0.f)return {};
