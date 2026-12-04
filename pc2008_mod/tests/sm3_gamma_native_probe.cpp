@@ -10,7 +10,31 @@ int wmain(int argc,wchar_t** argv){
     sm::NativeShaderBank bank;
     if(!bank.Open(base/L"programs",base/L"HSM3ABI1.bin")||
        !bank.OpenGammaBank(file,argv[3])||bank.Gamma().Rows().size()!=98)return 2;
-    auto rows=bank.Gamma().Rows();
+    // Independently inspect every authenticated bytecode, not only the
+    // shader declarations. Count holes, not missing game-state inputs.
+    unsigned analyzed=0,relative=0,fullFallback=0;
+    uint64_t originalSlots=0,usedSlots=0;
+    auto inspect=[&](std::span<const DWORD> code,unsigned stage,std::span<const sm::BindingOp> ops){
+        sm::Sm3FloatReads reads;
+        const bool known=sm::ReadSm3FloatUses(code,stage,reads);
+        analyzed+=known;relative+=known&&reads.relative;fullFallback+=!known;
+        for(const auto& op:ops)if(op.kind==sm::BindingKind::FloatBank){
+            originalSlots+=op.count;
+            if(!sm::ForEachSm3FloatSpan(reads,known,op.reg,op.count,op.source,
+                 [&](unsigned,unsigned n,unsigned){usedSlots+=n;}))return false;
+        }
+        return true;
+    };
+    for(uint32_t i=0;i<bank.Table().ProgramCount();++i){
+        std::vector<DWORD> code;
+        const auto* p=bank.Table().Program(i);
+        if(!p||!bank.ReadProgram(i,code)||!inspect(code,p->stage,bank.Table().Operations(i)))return 8;
+    }
+    for(const auto& row:bank.Gamma().Rows())
+        if(!inspect(row.code,2,row.ops))return 8;
+    std::cout<<"SM3_FLOAT_USAGE analyzed="<<analyzed<<" relative="<<relative<<" fallback="<<fullFallback
+             <<" original_slots="<<originalSlots<<" used_slots="<<usedSlots<<" game_verified=0\n";
+    if(!analyzed||usedSlots>originalSlots)return 8;
     if(bank.OpenGammaBank(file,L"0000000000000000000000000000000000000000000000000000000000000000")||
        bank.Gamma().Rows().size()!=98)return 3;
     sm::ComPtr<IDirect3D9> api(Direct3DCreate9(D3D_SDK_VERSION));
