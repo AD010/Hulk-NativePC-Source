@@ -175,8 +175,6 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
     if(!Enabled()||!dev||type!=D3DPT_TRIANGLELIST||base||min||start||!triangles)return false;
     OriginalDrawContext ctx{};if(!OriginalDrawScope::Take(caller,ctx))return false;
     auto read=[](uint32_t a,void* p,size_t n){SIZE_T done=0;return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(a)),p,n,&done)&&done==n;};
-    uint32_t effect=0,wrapper=0;
-    if(!OriginalDrawMaterial(read,ctx,reinterpret_cast<uint32_t>(dev),triangles,effect,wrapper))return false;
     bool attempted=false,restored=true;
     try{
         // Legacy callers without NumVertices cannot authenticate geometry.
@@ -185,6 +183,8 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
         if(!ReadOriginalDrawGeometry(read,ctx,reinterpret_cast<uint32_t>(dev),vertices,triangles,geometry)||
            !VerifyBoundGeometry(dev,geometry))return false;
         originalowner::Observe(ctx,triangles);
+        uint32_t effect=0,wrapper=0;
+        if(!OriginalDrawMaterial(read,ctx,reinterpret_cast<uint32_t>(dev),triangles,effect,wrapper))return false;
         const SharedPass* selected=nullptr;
         for(const auto& pass:SharedPasses){
             if(pass.effect!=0x37aa3dd0u&&pass.effect!=0x4fd7b844u)continue;
