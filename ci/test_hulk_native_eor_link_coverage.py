@@ -9,10 +9,12 @@ This runs before private game data is downloaded, without a release build.
 """
 from pathlib import Path
 import re
+import importlib.util
 import shutil
 import subprocess
 import textwrap
 import unittest
+from unittest import mock
 import tempfile
 
 from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_provider_guard,
@@ -1277,10 +1279,87 @@ class NativeEorLinkCoverage(unittest.TestCase):
         prepare=(ROOT / "native_port/tools/prepare_diligent_vulkan.py").read_text()
         self.assertIn("diff_digest(root)",prepare)
         self.assertIn("reversed(applied)",prepare)
-        self.assertIn("series_digest(patches[:-1])",prepare)
-        self.assertIn("pending = patches[-1:]",prepare)
         self.assertIn("temporary.replace(stamp)",prepare)
         self.assertEqual(cmake.count("HULK_DILIGENT_PRESENT_RESULT=1"),2)
+
+    def test_diligent_reviewed_patch_series_upgrade(self):
+        # Exercise the actual installer with a synthetic pinned Git tree.
+        # No original game files, external dependencies or network required.
+        script=ROOT / "native_port/tools/prepare_diligent_vulkan.py"
+        spec=importlib.util.spec_from_file_location("hulk_diligent_prepare_test",script)
+        prepare=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepare)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            repo=root / "repo"
+            repo.mkdir()
+            patches_dir=root / "patches"
+            patches_dir.mkdir()
+            def git(*args):
+                return subprocess.run(["git","-C",str(repo),*args],check=True,
+                                      capture_output=True).stdout
+            def commit():
+                git("-c","user.name=Hulk test","-c","user.email=test@example.invalid",
+                    "-c","commit.gpgsign=false","commit","-qm","fixture")
+            git("init","-q")
+            git("config","core.autocrlf","false")
+            source=repo / "fixture.txt"
+            def put(value):
+                source.write_bytes(f"depth {value}\n".encode("ascii"))
+            put(0)
+            git("add","fixture.txt")
+            commit()
+            pin=git("rev-parse","HEAD").decode().strip()
+            names=[f"{i:04d}-fixture.patch" for i in range(4,13)]+[
+                "0013-Hulk-verify-native-acquire-and-present-result.patch",
+                "0014-Hulk-enable-native-clip-distances.patch",
+                "0015-Hulk-exact-absolute-depth-bias.patch"]
+            patches=[]
+            for i,name in enumerate(names,1):
+                put(i)
+                patch=patches_dir / name
+                patch.write_bytes(git("diff","--binary","--no-ext-diff"))
+                patches.append(patch)
+                git("add","fixture.txt")
+                commit()
+            stamp=repo / ".git" / "hulk-vulkan-patches.stamp"
+            def reset_to(count):
+                git("reset","--hard",pin)
+                if stamp.exists(): stamp.unlink()
+                for patch in patches[:count]:
+                    git("apply",str(patch))
+                if count:
+                    stamp.write_text(prepare.series_digest(patches[:count])+"\n"+
+                                     prepare.diff_digest(repo)+"\n",encoding="ascii")
+            with mock.patch.object(prepare,"PIN",pin), mock.patch.object(prepare,"PATCHES",patches_dir), \
+                 mock.patch.object(prepare.sys,"argv",[str(script),str(repo)]):
+                for count in (0,9,10,11,12):
+                    with self.subTest(previous_patches=count):
+                        reset_to(count)
+                        prepare.main()
+                        self.assertEqual(source.read_bytes(),b"depth 12\n")
+                        self.assertEqual(stamp.read_text().strip(),prepare.series_digest(patches)+"\n"+prepare.diff_digest(repo))
+                        before=stamp.read_bytes()
+                        prepare.main()
+                        self.assertEqual(stamp.read_bytes(),before)
+                reset_to(10)
+                before=stamp.read_bytes()
+                put(99)
+                with self.assertRaisesRegex(SystemExit,"unreviewed tracked changes"):
+                    prepare.main()
+                self.assertEqual(source.read_bytes(),b"depth 99\n")
+                self.assertEqual(stamp.read_bytes(),before)
+                reset_to(8)
+                with self.assertRaisesRegex(SystemExit,"unreviewed tracked changes"):
+                    prepare.main()
+                self.assertEqual(source.read_bytes(),b"depth 8\n")
+                reset_to(10)
+                before=stamp.read_bytes()
+                patches[-1].write_bytes(b"invalid patch\n")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    prepare.main()
+                self.assertEqual(source.read_bytes(),b"depth 10\n")
+                self.assertEqual(stamp.read_bytes(),before)
 
     def test_native_win32_acquires_backbuffer_only_at_presentation(self):
         host=(ROOT / "native_port/src/eor_win32_vulkan_host.cpp").read_text()
