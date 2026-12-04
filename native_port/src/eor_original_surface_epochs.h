@@ -19,7 +19,8 @@ namespace hulk::eor::xdk {
 namespace target_epochs {
 struct Shape {
   OriginalSurfaceExtent extent{};
-  uint32_t samples=0;
+  uint32_t samples=0,pitch=0,base_tile=0,format=0;
+  bool depth=false;
   bool operator==(const Shape&) const=default;
 };
 struct Binding {
@@ -49,11 +50,18 @@ inline Observation Observe(const Frame& source,const RawCommand& command) {
   return {};
 }
 inline std::optional<Shape> ReadShape(const Observation& observed,
-    const std::optional<OriginalSurfaceExtent>& extent) {
-  if(!extent || !extent->width || !extent->height || !observed.fixed)return {};
+    const std::optional<OriginalSurfaceExtent>& extent,size_t slot) {
+  if(!extent || !extent->width || !extent->height || !observed.fixed || slot>=5u)return {};
+  constexpr std::array<uint32_t,5> registers{0x2001u,0x2003u,0x2004u,0x2005u,0x2002u};
   const auto surface=observed.fixed->ReadOriginalXenosRegister(0x2000u);
-  if(!surface || ((*surface>>16u)&3u)>2u)return {};
-  return Shape{*extent,1u<<((*surface>>16u)&3u)};
+  const auto info=observed.fixed->ReadOriginalXenosRegister(registers[slot]);
+  if(!surface || !info || ((*surface>>16u)&3u)>2u)return {};
+  const bool depth=slot==4u;
+  // The wrapper address plus dimensions and sample count are insufficient:
+  // a rebind may change the source pitch, base tile or encoding at the
+  // same size. Record just physical layout fields, not blend/HiZ state.
+  return Shape{*extent,1u<<((*surface>>16u)&3u),*surface&0x3fffu,
+      *info&0x7ffu,(*info>>16u)&(depth?1u:15u),depth};
 }
 inline void Reserve(const OriginalVsMatrices& live,std::set<uint32_t>& used) {
   used.insert(live.original_rt0_guest_object);
@@ -76,17 +84,20 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
     const auto o=Observe(*source,command);
     if(!o.targets)continue;
     const auto& live=*o.targets;
-    const auto check=[&](uint32_t raw,const std::optional<OriginalSurfaceExtent>& extent) {
+    const auto check=[&](size_t slot,uint32_t raw,const std::optional<OriginalSurfaceExtent>& extent) {
       if(!raw)return;
-      if(const auto shape=ReadShape(o,extent)) {
+      if(const auto shape=ReadShape(o,extent,slot)) {
         const auto [it,inserted]=initial.emplace(raw,*shape);
         if(!inserted && it->second!=*shape)changed=true;
       }
     };
-    check(live.original_rt0_guest_object,live.original_color_extent);
+    check(0u,live.original_rt0_guest_object,live.original_color_extent);
     if(live.original_color_attachments)
-      for(const auto& a:*live.original_color_attachments)check(a.guest_object,a.extent);
-    if(o.depth_consumed)check(live.original_depth_guest_object,live.original_depth_extent);
+      for(size_t slot=1;slot<4u;++slot) {
+        const auto& a=(*live.original_color_attachments)[slot];
+        check(slot,a.guest_object,a.extent);
+      }
+    if(o.depth_consumed)check(4u,live.original_depth_guest_object,live.original_depth_extent);
   }
   if(!changed)return source;
   if(!ValidateOriginalCommandTimeline(*source))return {};
@@ -124,7 +135,7 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
         if(active[slot]==none)select(slot,raw);
         auto& b=bindings[active[slot]];
         if(b.raw!=raw)return false;
-        if(raw && consume)if(const auto shape=ReadShape(o,extent)) {
+        if(raw && consume)if(const auto shape=ReadShape(o,extent,slot)) {
           if(b.shape && *b.shape!=*shape)return false;
           b.shape=shape;
         }
