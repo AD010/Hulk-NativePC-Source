@@ -333,7 +333,7 @@ public:
                 const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0){
         attempted=false;restored=true;
         PassInputs inputs=additional;
-        if(!ApplyMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
+        if(!ApplyAvailableMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
         return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored,gammaMask);
     }
     // Original Metal/Plastic source material ownership, without a PC
@@ -354,7 +354,7 @@ public:
             return D3DERR_INVALIDCALL;
         WorldPassNeeds needs;
         if(!GetWorldPassNeeds(material_,material,ordinal,needs)||
-           !ValidateWorldPassFloats(material,needs,floats[1]))return D3DERR_INVALIDCALL;
+           !ValidateWorldPassFloats(material,needs,floats[1],true))return D3DERR_INVALIDCALL;
         std::array<TextureInput,10> slots{};
         if(!BuildRequiredWorldTextures(material,needs,authoredTextures,slots))return D3DERR_INVALIDCALL;
         textures[1].slots=std::span<const TextureInput>(slots).first(material.materialSlots);

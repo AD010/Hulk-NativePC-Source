@@ -206,7 +206,7 @@ HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchi
     if(!material||material->key!=expectedKey||material->material.effect!=effect)return D3DERR_INVALIDCALL;
     WorldPassNeeds needs;
     if(!GetWorldPassNeeds(bank.Materials(),material->material,ordinal,needs)||
-       !ValidateWorldPassFloats(material->material,needs,floats[1]))return D3DERR_INVALIDCALL;
+       !ValidateWorldPassFloats(material->material,needs,floats[1],true))return D3DERR_INVALIDCALL;
     // PWL pixel variants are available only for exact resolved masks.
     // Signed resources and VS PWL require a separately verified path.
     // Untyped external texture signs are never assumed linear.

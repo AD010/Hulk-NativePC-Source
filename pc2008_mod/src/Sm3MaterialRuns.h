@@ -106,4 +106,52 @@ bool ApplyMaterialFloats(const MaterialRuns& table,uint32_t effect,uint32_t ordi
     }
     return true;
 }
+
+// Gather exactly the available source-side float witnesses. An empty block
+// is absent, not a zero-filled block. Source-owned registers without a
+// witness must invalidate even values already supplied by another caller.
+// Execute() subsequently validates the actual native shader read spans.
+// No partial mutation on malformed blocks or overlapping source runs.
+template<class Inputs>
+bool CopyAvailableMaterialFloats(const MaterialPass& p,std::span<const MaterialRun> runs,
+                                 const std::array<MaterialBlock,4>& blocks,Inputs& in) noexcept {
+    for(unsigned g=0;g<4;++g){
+        const auto& b=blocks[g];const size_t n=g==3?1:p.slots[g];
+        if(b.slots.empty()&&b.valid.empty())continue;
+        if(b.slots.size()!=n||b.valid.size()!=n)return false;
+        for(uint8_t valid:b.valid)if(valid>1)return false;
+    }
+    std::array<std::bitset<256>,2> owned{};
+    for(const auto& r:runs){
+        if(r.registerSet!=2)continue;
+        if(r.stage<1||r.stage>2||r.group>=4||!r.count)return false;
+        const size_t n=r.group==3?1:p.slots[r.group];
+        const unsigned limit=r.stage==1?256u:224u;
+        if(r.slot>=n||r.count>n-r.slot||r.reg>=limit||r.count>limit-r.reg)return false;
+        for(unsigned i=0;i<r.count;++i){
+            auto& mask=owned[r.stage-1];
+            if(mask.test(r.reg+i))return false;
+            mask.set(r.reg+i);
+        }
+    }
+    for(const auto& r:runs){
+        if(r.registerSet!=2)continue;
+        const auto& b=blocks[r.group];
+        auto& bank=r.stage==1?in.vs:in.ps;auto& mask=r.stage==1?in.vsValid:in.psValid;
+        for(unsigned i=0;i<r.count;++i){
+            const unsigned reg=r.reg+i,slot=r.slot+i;
+            mask.reset(reg);
+            if(b.valid.empty()||b.valid[slot]!=1)continue;
+            std::memcpy(bank[reg].data(),b.slots[slot].data(),16);
+            mask.set(reg);
+        }
+    }
+    return true;
+}
+template<class Inputs>
+bool ApplyAvailableMaterialFloats(const MaterialRuns& table,uint32_t effect,uint32_t ordinal,
+                                 const std::array<MaterialBlock,4>& blocks,Inputs& in) noexcept {
+    const auto* p=table.Find(effect,ordinal);if(!p)return false;
+    return CopyAvailableMaterialFloats(*p,table.Runs(*p),blocks,in);
+}
 }

@@ -76,14 +76,16 @@ bool MatchesWorldGammaRoute(const WorldMaterialWire& m,const WorldPassNeeds& nee
 }
 template<class Block>
 bool ValidateWorldPassFloats(const WorldMaterialWire& m,const WorldPassNeeds& needs,
-                                   const Block& b) noexcept {
+                                   const Block& b,bool allowMissing=false) noexcept {
     if(!needs.materialFloats)return true;
+    if(b.slots.empty()&&b.valid.empty())return allowMissing;
     if(b.slots.size()!=m.materialSlots||b.valid.size()!=b.slots.size())return false;
     const bool metal=m.classId==0x4d82b383u;
     const unsigned scalar=metal?1u:0u;
     for(unsigned i=0;i<m.firstTextureSlot;++i){
         if(!(needs.materialFloats&(1u<<i)))continue;
-        if(b.valid[i]!=1)return false;
+        if(b.valid[i]>1)return false;
+        if(b.valid[i]==0){if(!allowMissing)return false;continue;}
         if(metal&&i==0){
             for(unsigned j=0;j<3;++j)if(b.slots[0][j]!=m.authoredBits[j])return false;
         }else if(i==scalar||i==scalar+1){
