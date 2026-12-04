@@ -4,6 +4,8 @@
 // this does not substitute for original live frame/Windows Vulkan QA.
 #include "../native_port/src/eor_effect_catalog.h"
 #include "../native_port/src/eor_live_projection.h"
+#include "../native_port/src/eor_spirv_clip_position.h"
+#include "../native_port/src/eor_spirv_full_color_write.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -37,6 +39,28 @@ int main(int argc,char** argv) {
     Require(bank.HasFullArchiveCoverage() && bank.size()==5194u &&
         reflection.size()==5194u && effects.PairCount()==2597u,
         "Original shader bank census changed");
+    // Real original writers adjacent to the rejected #318 Resolve.
+    // These five effect/pass identities were recovered from the private
+    // capture, not selected by shader name. A synthetic position test
+    // cannot establish that the runtime analyzer recognizes these modules.
+    const std::set<uint32_t> postprocess{0x4eb3ed3cu,0x5924d8a1u,
+        0xdf34efb5u,0x0f7e7f27u,0xeb90bbe0u};
+    std::set<uint32_t> verified_postprocess;
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest& ps) {
+      if(pass!=0u || !postprocess.contains(effect))return;
+      const auto* vertex=bank.Find(vs,aot::Stage::Vertex);
+      const auto* pixel=bank.Find(ps,aot::Stage::Pixel);
+      Require(vertex && pixel,"Original postprocess pair absent");
+      bool requires_unit_w=true;
+      Require(aot::ScalarPreservesClipXYW(vertex->spirv,true,false,&requires_unit_w) &&
+          !requires_unit_w,"Original postprocess homogeneous clip proof failed");
+      Require(aot::ScalarGuaranteedFullOutput(vertex->spirv,true),
+          "Original postprocess VS output proof failed");
+      Require(aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true),
+          "Original postprocess alpha-disabled PS output proof failed");
+      verified_postprocess.insert(effect);
+    });
+    Require(verified_postprocess==postprocess,"Original postprocess census changed");
     std::set<aot::Digest> matched;
     size_t checks=0;
     bool emissive_covered=false, menu_covered=false;
