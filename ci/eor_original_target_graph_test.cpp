@@ -408,7 +408,8 @@ int main() {
     auto bad_fixed=*invalid.commands[2].captured_clear_fixed;
     bad_fixed.original_register_values[2]=1u<<16u;
     invalid.commands[2].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(bad_fixed);
-    assert(!gpu::PlanOriginalNativeTargets(invalid,1280,720));
+    const auto detached_float24=gpu::PlanOriginalNativeTargets(invalid,1280,720);
+    assert(detached_float24 && detached_float24->format.original_graph.float24_depth_owners.contains(8u));
   }
   {
     auto state=Fixed(1280);

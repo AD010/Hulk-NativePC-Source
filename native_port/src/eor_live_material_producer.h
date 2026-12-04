@@ -309,8 +309,6 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   state.DSVFormat=pass.original_depth_unbound ? TEX_FORMAT_UNKNOWN :
       depth_encoding==NativeDepthFormat::D24S8 ? TEX_FORMAT_D24_UNORM_S8_UINT :
       depth_encoding==NativeDepthFormat::D24FS8 ? TEX_FORMAT_D32_FLOAT_S8X24_UINT : TEX_FORMAT_UNKNOWN;
-  if(!pass.original_depth_unbound && depth_encoding==NativeDepthFormat::D24FS8)
-    pass.original_depth20e4_mode=Depth20e4Mode::NearestEven;
   if(!pass.original_depth_unbound && state.DSVFormat==TEX_FORMAT_UNKNOWN)
     throw std::invalid_argument("Original scalar depth attachment unsupported");
   state.PrimitiveTopology=point_list?PRIMITIVE_TOPOLOGY_POINT_LIST:
@@ -319,6 +317,9 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
       *call.observed_shader_constants->fixed_graphics_state,state,xdk::IsOriginalRuntimeRectDraw(call));
   if(!derived)throw std::invalid_argument("Original scalar fixed graphics state unsupported");
   state=*derived;
+  if(!pass.original_depth_unbound && depth_encoding==NativeDepthFormat::D24FS8)
+    pass.original_depth20e4_mode=state.SmplDesc.Count==1u ? Depth20e4Mode::NearestEven :
+        Depth20e4Mode::NearestEvenExplicitMSAA;
   pass.original_render_state_verified=true;
   return pass;
 }

@@ -53,6 +53,10 @@ inline void TestDepth20e4Spirv() {
     const auto nearest=LowerFragmentDepth20e4(source,true);
     assert(truncate && nearest && *truncate!=*nearest);
     VerifyLowered(*truncate);VerifyLowered(*nearest);
+    const auto msaa=LowerFragmentDepth20e4(source,true,true);
+    assert(bool(msaa)==explicit_depth);
+    if(msaa)assert(*msaa==*nearest); // no SampleId or changed interpolation
+    assert(!LowerFragmentDepth20e4(Fragment(explicit_depth,true),true,true));
     assert(!LowerFragmentDepth20e4(Fragment(explicit_depth,true),true));
   }
   assert(!LowerFragmentDepth20e4(Fragment(true,false,true),true));

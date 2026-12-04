@@ -19,7 +19,7 @@ struct IShaderResourceBinding;
 namespace hulk::eor::gpu {
 enum class FloatRegisterAbi { External, Unused, Direct256 };
 // Must be selected by a source-proven D24FS8 attachment, never by host format alone.
-enum class Depth20e4Mode : uint8_t { None, Truncate, NearestEven };
+enum class Depth20e4Mode : uint8_t { None, Truncate, NearestEven, NearestEvenExplicitMSAA };
 class DiligentAotShaderModules final {
  public:
   // Caller owns the Vulkan render thread; this cache keeps its own device ref.

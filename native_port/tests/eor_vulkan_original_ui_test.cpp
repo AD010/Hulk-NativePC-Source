@@ -1581,14 +1581,11 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
     if(pixels.size()!=expected_float24.size()*sizeof(uint32_t) ||
        std::memcmp(pixels.data(),expected_float24.data(),pixels.size())!=0)
       throw std::runtime_error("Float24 sample relayout depth roundtrip mismatch");
-    std::cout<<"D24FS8 1x-4x-1x depth sample relayout readback passed\n";
-    return;
   }
   // Read the transferred stencil plane using an independent uint shader
   // on the real resolved depth/stencil image; compare every output byte.
-  auto* depth_view=scene.IntermediateColorSRV(16,gpu::OriginalResolvedView::DepthRR11);
-  if(!depth_view)throw std::runtime_error("Stencil readback depth snapshot missing");
-  auto* image=depth_view->GetTexture();
+  auto* image=scene.IntermediatePackedDepthTexture(16);
+  if(!image)throw std::runtime_error("Stencil readback depth snapshot missing");
   TextureViewDesc stencil_desc{};
   stencil_desc.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
   if(image->GetDesc().Format==TEX_FORMAT_D24_UNORM_S8_UINT)
@@ -1645,7 +1642,8 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   if(ReadPixels(device,context,target)!=expected_stencil)
     throw std::runtime_error("Native stencil relayout byte roundtrip mismatch");
-  std::cout<<"Native sample relayout distinct color and stencil pixels matched; depth transfers executed\n";
+  if(float24)std::cout<<"D24FS8 1x-4x-1x depth and stencil sample relayout readback passed\n";
+  else std::cout<<"Native sample relayout distinct color and stencil pixels matched; depth transfers executed\n";
 }
 static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context,
     const std::function<void(ITextureView*,const std::array<std::byte,4>&,

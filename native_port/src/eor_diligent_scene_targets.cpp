@@ -1220,6 +1220,12 @@ Diligent::ITextureView* DiligentSceneTargets::IntermediateColorSRV(
   return it!=state_->intermediates.end() && it->second ?
       it->second->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
 }
+Diligent::ITexture* DiligentSceneTargets::IntermediatePackedDepthTexture(uint32_t guest) const noexcept {
+  if(!state_ || !state_->completed_intermediates.contains(guest) ||
+     !state_->formats.original_graph.HasDepthResolve(guest))return nullptr;
+  const auto found=state_->intermediates.find(guest);
+  return found==state_->intermediates.end()?nullptr:found->second.RawPtr();
+}
 bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
     const xdk::OriginalXdkClearF& source,native::Size guest) {
   if(state_)guest=ActiveSourceExtent(guest);

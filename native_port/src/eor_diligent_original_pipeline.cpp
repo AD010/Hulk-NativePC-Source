@@ -136,7 +136,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   const bool float24=((*original_depth_rt>>16u)&1u)!=0u;
   if(source_proven_attachments.DSVFormat!=TEX_FORMAT_UNKNOWN) {
     if(source_proven_attachments.DSVFormat==TEX_FORMAT_D32_FLOAT_S8X24_UINT) {
-      if(((*depth&3u) && !float24) || ((*surface>>16u)&3u) || !source_proven_attachments.NumRenderTargets)return {};
+      if(((*depth&3u) && !float24) || !source_proven_attachments.NumRenderTargets)return {};
     } else if(source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT || ((*depth&3u) && float24))return {};
   }
   if(source_proven_attachments.PrimitiveTopology==PRIMITIVE_TOPOLOGY_LINE_LIST) {
@@ -247,6 +247,8 @@ bool MatchesOriginalXdkGraphicsState(
   if(!derived || !alpha || (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
   if((derived->DSVFormat==Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT)!=
      (original.original_depth20e4_mode!=Depth20e4Mode::None))return false;
+  if(original.original_depth20e4_mode!=Depth20e4Mode::None &&
+     ((derived->SmplDesc.Count>1u)!=(original.original_depth20e4_mode==Depth20e4Mode::NearestEvenExplicitMSAA)))return false;
   if(original.original_rect_list && !original.original_vertex_only) {
     const auto raster=source.ReadOriginalXenosRegister(0x2205u);
     if(!raster || original.original_rect_flat_source!=xdk::RectFlatSource(*raster) ||
@@ -339,10 +341,12 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     throw std::invalid_argument("Original EoR Vulkan PSO has no verified effect/shader pairing");
   const auto& state=pass.exact_render_state;
   if(pass.original_depth20e4_mode!=Depth20e4Mode::None &&
-     (state.DSVFormat!=Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT || state.SmplDesc.Count!=1u ||
+     (state.DSVFormat!=Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT ||
+      (pass.original_depth20e4_mode==Depth20e4Mode::NearestEvenExplicitMSAA ?
+        (state.SmplDesc.Count!=2u && state.SmplDesc.Count!=4u) : state.SmplDesc.Count!=1u) ||
       state.RasterizerDesc.DepthBias!=0 ||
       state.RasterizerDesc.SlopeScaledDepthBias!=0.f))
-    throw std::invalid_argument("20e4 shader requires source-proven single-sample float depth without unhandled bias");
+    throw std::invalid_argument("20e4 shader requires matching sample mode, source-proven float depth and no unhandled bias");
   if(state.NumRenderTargets==0 || state.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
      (pass.original_depth_unbound!=(state.DSVFormat==Diligent::TEX_FORMAT_UNKNOWN)) ||
      (pass.original_depth_unbound &&

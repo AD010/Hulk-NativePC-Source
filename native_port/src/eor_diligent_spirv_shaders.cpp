@@ -197,7 +197,8 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
   if(stage!=aot::Stage::Vertex && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("Unsupported original EoR Vulkan shader stage");
   if(depth20e4!=Depth20e4Mode::None &&
-     (stage!=aot::Stage::Pixel || (depth20e4!=Depth20e4Mode::Truncate && depth20e4!=Depth20e4Mode::NearestEven)))
+     (stage!=aot::Stage::Pixel || (depth20e4!=Depth20e4Mode::Truncate && depth20e4!=Depth20e4Mode::NearestEven &&
+        depth20e4!=Depth20e4Mode::NearestEvenExplicitMSAA)))
     throw std::invalid_argument("20e4 depth conversion requires a supported fragment variant");
   if(xbox_cube_gamma_mask && stage!=aot::Stage::Pixel)throw std::invalid_argument("Cube gamma requires a pixel program");
   if(rect_nonpolygonal && stage!=aot::Stage::Pixel)
@@ -275,8 +276,10 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
   }
   if(depth20e4!=Depth20e4Mode::None) {
     auto quantized=aot::LowerFragmentDepth20e4(lowered.empty()?binary->spirv:lowered,
-        depth20e4==Depth20e4Mode::NearestEven);
-    if(!quantized)throw std::invalid_argument("Unverified D24FS8 fragment depth interface");
+        depth20e4!=Depth20e4Mode::Truncate,depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA);
+    if(!quantized)throw std::invalid_argument(depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA ?
+        "D24FS8 MSAA needs authenticated explicit fragment depth; implicit per-sample rasterization unverified" :
+        "Unverified D24FS8 fragment depth interface");
     lowered=std::move(*quantized);
   }
   const auto& code=!lowered.empty() ? lowered : binary->spirv;

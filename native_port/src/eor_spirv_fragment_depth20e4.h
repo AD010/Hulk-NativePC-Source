@@ -6,13 +6,15 @@
 #include <span>
 #include <utility>
 namespace hulk::eor::aot {
-// Only the single-sample late-test path with guest-space depth in [0,2)
-// is covered here. The caller must separately prove D24FS8 target ownership,
+// Late-test path with guest-space depth in [0,2). An explicit shader
+// depth export can also be broadcast to all covered MSAA samples without
+// changing the original pixel-rate shading. Implicit MSAA depth needs
+// an independently validated per-sample rasterization path. The caller must separately prove D24FS8 target ownership,
 // clear/resolve encoding, viewport and absence of unhandled depth bias.
 // Original shader reads of FragCoord are left unchanged. The stored/tested
 // depth is remapped to [0,1) and quantized; never apply this to D24 UNORM.
 inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
-    std::span<const uint32_t> words,bool nearest_even) {
+    std::span<const uint32_t> words,bool nearest_even,bool require_explicit_depth=false) {
   using Words=std::vector<uint32_t>;
   if(words.size()<5 || words[0]!=0x07230203u || !words[3] || words[3]>0x3fffffu)return {};
   const auto opof=[](uint32_t word){return word&65535u;};
@@ -48,7 +50,7 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
     i+=n;
   }
   if(!main || !upper_left || !entry || !types_begin || !functions_begin ||
-      bool(depth)!=depth_replacing)return {};
+      bool(depth)!=depth_replacing || (require_explicit_depth && !depth_replacing))return {};
   const auto in_interface=[&](uint32_t value){return std::find(interface_ids.begin(),interface_ids.end(),value)!=interface_ids.end();};
   const auto matches_type=[&](uint32_t id,uint32_t op,const Words& args){const auto it=types.find(id);return it!=types.end() && it->second==std::pair{op,args};};
   const auto scalar_float=[&](uint32_t id){return matches_type(id,22u,{32u});};

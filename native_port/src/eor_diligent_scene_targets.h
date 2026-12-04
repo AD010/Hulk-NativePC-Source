@@ -23,6 +23,7 @@ namespace Diligent {
 struct IRenderDevice;
 struct IDeviceContext;
 struct ITextureView;
+struct ITexture;
 struct GraphicsPipelineDesc;
 }
 namespace hulk::eor::gpu {
@@ -540,7 +541,7 @@ inline std::optional<OriginalSourceTargetFormat>
 ResolveOriginalXdkSurfaceFormats(
     const xdk::OriginalVsMatrices& guest,
     const xdk::OriginalXdkFixedGraphicsState& registers,
-    bool depth_consumed=true,bool allow_float24_msaa_clear=false) noexcept {
+    bool depth_consumed=true,bool allow_float24_msaa_storage=false) noexcept {
   if(!guest.original_guest_device || !guest.original_rt0_guest_object ||
      registers.original_guest_device!=guest.original_guest_device)
     return std::nullopt;
@@ -560,9 +561,10 @@ ResolveOriginalXdkSurfaceFormats(
   else if(color_code==7u)result.format.color=NativeColorFormat::Rgba16Float;
   else return std::nullopt;
   if(guest.original_depth_guest_object && depth_consumed) {
-    // Multisampled storage and ClearF are valid independently of
-    // per-sample shader quantization. Draw callers retain the 1x gate.
-    if(depth_code && msaa && !allow_float24_msaa_clear)return std::nullopt;
+    // Multisampled storage is independent of shader execution. The graph
+    // planner authenticates the attachment here; the immutable pixel
+    // module/PSO preflight independently rejects implicit float24 MSAA.
+    if(depth_code && msaa && !allow_float24_msaa_storage)return std::nullopt;
     result.format.depth=depth_code?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8;
   } else {
     result.format.depth=NativeDepthFormat::None;
@@ -1040,7 +1042,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       backing_complete=false;
       return true;
     }
-    const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed,!draw);
+    const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed,true);
     const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
     const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
     if(!format || !surface)return fail("original target color/depth format or samples unsupported");
@@ -1960,6 +1962,9 @@ class DiligentSceneTargets {
       const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt);
   Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination,
       OriginalResolvedView view=OriginalResolvedView::Identity) const noexcept;
+  // Packed snapshot ownership is distinct from the decoded sampled view.
+  // Used to inspect the original integer stencil aspect after a Resolve.
+  Diligent::ITexture* IntermediatePackedDepthTexture(uint32_t guest) const noexcept;
   bool DepthBound() const noexcept;
   bool BeginScene(); // does not clear: the real EoR Clear/Depth ABI owns it
   // Execute original XDK ClearF on independently OWNED native RT0/depth.
