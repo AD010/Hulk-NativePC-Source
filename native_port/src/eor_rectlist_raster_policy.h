@@ -15,6 +15,9 @@ inline constexpr uint32_t ReferenceRectRasterWord(uint32_t source) noexcept {
 inline constexpr uint32_t ReferenceRectDepthWord(uint32_t source) noexcept {
   return source&~(1u<<7u);
 }
+inline constexpr bool RectPerspectiveDisabled(uint32_t source) noexcept {
+  return (source&(1u<<20u))!=0u;
+}
 inline constexpr uint32_t RectFlatSource(uint32_t source) noexcept {
   return (source&(1u<<19u))?2u:1u;
 }

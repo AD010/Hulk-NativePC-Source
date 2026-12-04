@@ -62,5 +62,14 @@ inline void TestRectFlatSample() {
   auto sample=ps;sample.insert(sample.end(),{0x00030047,7,17});
   assert(!ResolveRectSmoothInterface(vs,sample,0,false,true));
   assert(ResolveRectSmoothInterface(vs,sample,0,true,true)==SmoothInterface({{5,4}}));
+  const auto affine=RectDisablePerspectiveInterpolation(ps);
+  assert(affine && affine->size()==ps.size()+3u);
+  const auto reflected=InspectRectStageInterface(*affine,4u);
+  assert(reflected && reflected->front_facing && reflected->perspective_inputs.empty());
+  assert(RectDisablePerspectiveInterpolation(*affine)==affine);
+  assert(RectDisablePerspectiveInterpolation(flat)==flat);
+  assert(InspectRectStageInterface(*RectDisablePerspectiveInterpolation(sample),4u)->sample);
+  auto conflict=flat;conflict.insert(conflict.end(),{0x00030047,7,13});
+  assert(!RectDisablePerspectiveInterpolation(conflict));
   assert(!ValidSmoothInterface(SmoothInterface{{5,4,0,3}}));
 }

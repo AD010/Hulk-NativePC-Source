@@ -4250,7 +4250,7 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
        !call.observed_live_eor_effect_pass || !call.observed_live_vertex_shader_header ||
        !call.observed_live_pixel_shader_header ||
        !gpu::OriginalFullColorOverwriteState(*call.observed_vs_matrices,
-          *call.observed_shader_constants->fixed_graphics_state))continue;
+          *call.observed_shader_constants->fixed_graphics_state,xdk::IsOriginalRuntimeRectDraw(call)))continue;
     try {
       const auto ordinal=static_cast<uint32_t>(i);
       const auto& live=*call.observed_vs_matrices;
@@ -4286,7 +4286,10 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       // corner. For RECTLIST require that stronger proof plus the real
       // smooth VS/PS interface used by the native geometry stage.
       if(geometry.rect_list) {
-        const auto signature=aot::ResolveRectSmoothInterface(vertex->spirv,pixel->spirv);
+        const auto raster=call.observed_shader_constants->fixed_graphics_state->ReadOriginalXenosRegister(0x2205u);
+        if(!raster)continue;
+        const auto signature=aot::ResolveRectSmoothInterface(vertex->spirv,pixel->spirv,
+            xdk::RectFlatSource(*raster),true,true);
         if(depth_requires_w_at_least_one || interface.inputs.empty() ||
            interface.inputs.front().components!=4u || interface.inputs.front().uint_bits ||
            !signature || gpu::rectlist::RectClipDistanceCount(*signature))continue;

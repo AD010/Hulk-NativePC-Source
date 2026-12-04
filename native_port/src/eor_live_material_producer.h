@@ -3,6 +3,7 @@
 // included here. Each accepted material is proved by the original live XDK
 // Draw, its ShaderContainer hashes, exact archive geometry and texture owner.
 #include "eor_diligent_aot_backend.h"
+#include "eor_rectlist_raster_policy.h"
 #include "eor_native_draw_geometry.h"
 #include "eor_clip_coverage.h"
 #include "eor_runtime_vertex_compaction.h"
@@ -952,7 +953,8 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
     pass.original_rect_list=true;
     const auto raster=call.observed_shader_constants->fixed_graphics_state->ReadOriginalXenosRegister(0x2205u);
     if(!raster)throw std::invalid_argument("Original RECTLIST provoking register unavailable");
-    pass.original_rect_flat_source=(*raster&(1u<<19u))?2u:1u;
+    pass.original_rect_flat_source=xdk::RectFlatSource(*raster);
+    pass.original_rect_perspective_disabled=xdk::RectPerspectiveDisabled(*raster);
   }
   pass.exact_host_input_layout=out.geometry.layout;
   pass.original_host_vertex_layout_verified=true;

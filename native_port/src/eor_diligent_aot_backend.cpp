@@ -1,4 +1,5 @@
 #include "eor_diligent_aot_backend.h"
+#include "eor_rectlist_raster_policy.h"
 #include "volk.h"
 #include "RenderDeviceVk.h"
 #include "eor_resource_generation.h"
@@ -1924,7 +1925,8 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
         if(verified_variant.original_rect_list) {
           const auto raster=live_state.ReadOriginalXenosRegister(0x2205u);
           if(!raster)return false;
-          verified_variant.original_rect_flat_source=(*raster&(1u<<19u))?2u:1u;
+          verified_variant.original_rect_flat_source=xdk::RectFlatSource(*raster);
+          verified_variant.original_rect_perspective_disabled=xdk::RectPerspectiveDisabled(*raster);
         }
         verified_variant.original_mrt_color_owners=mrt_owners;
         if(!MatchesOriginalXdkGraphicsState(verified_variant,live_state))

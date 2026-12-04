@@ -93,7 +93,7 @@ struct DiligentAotShaderModules::State {
   explicit State(Diligent::IRenderDevice* p) : device{p} {}
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   struct Module { Diligent::RefCntAutoPtr<Diligent::IShader> shader; FloatRegisterAbi floats; };
-  std::map<std::tuple<aot::Digest,aot::Stage,uint16_t,bool>,Module> modules;
+  std::map<std::tuple<aot::Digest,aot::Stage,uint16_t,bool,bool>,Module> modules;
   Diligent::RefCntAutoPtr<Diligent::IShader> rectangle_position;
   std::map<rectlist::SmoothInterface,Diligent::RefCntAutoPtr<Diligent::IShader>> rectangle_smooth;
   struct CachedGraphics {
@@ -187,13 +187,16 @@ DiligentAotShaderModules::~DiligentAotShaderModules() noexcept {
   if(state_)state_->SaveDriverCache();
 }
 Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
-    const aot::ShaderBank& bank, const aot::Digest& digest, aot::Stage stage,uint16_t xbox_cube_gamma_mask,bool rect_nonpolygonal) {
+    const aot::ShaderBank& bank, const aot::Digest& digest, aot::Stage stage,uint16_t xbox_cube_gamma_mask,bool rect_nonpolygonal,
+    bool rect_perspective_disabled) {
   if(stage!=aot::Stage::Vertex && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("Unsupported original EoR Vulkan shader stage");
   if(xbox_cube_gamma_mask && stage!=aot::Stage::Pixel)throw std::invalid_argument("Cube gamma requires a pixel program");
   if(rect_nonpolygonal && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("RECTLIST face specialization requires pixel stage");
-  const auto key=std::make_tuple(digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal);
+  if(rect_perspective_disabled && !rect_nonpolygonal)
+    throw std::invalid_argument("Missing RECTLIST interpolation state");
+  const auto key=std::make_tuple(digest,stage,xbox_cube_gamma_mask,rect_nonpolygonal,rect_perspective_disabled);
   auto existing=state_->modules.find(key);
   if(existing!=state_->modules.end())return existing->second.shader.RawPtr();
   // A real native frame needs exactly its source-proven VS/PS, not all
@@ -238,6 +241,11 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
           xbox_cube_gamma_mask?std::span<const uint32_t>(lowered):std::span<const uint32_t>(binary->spirv));
       if(!specialized)throw std::invalid_argument("RECTLIST FrontFacing lowering unsupported");
       lowered=*specialized;
+    }
+    if(rect_perspective_disabled && !signature->perspective_inputs.empty()) {
+      auto linear=aot::RectDisablePerspectiveInterpolation(lowered.empty() ? binary->spirv : lowered);
+      if(!linear)throw std::invalid_argument("Unverified RECTLIST fragment interpolation interface");
+      lowered=std::move(*linear);
     }
   }
   const auto& code=!lowered.empty() ? lowered : binary->spirv;
@@ -427,7 +435,7 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
 FloatRegisterAbi DiligentAotShaderModules::GetFloatRegisterAbi(
     const aot::ShaderBank& bank,const aot::Digest& digest,aot::Stage stage) {
   GetOrCreate(bank,digest,stage);
-  return state_->modules.at({digest,stage,0,false}).floats;
+  return state_->modules.at({digest,stage,0,false,false}).floats;
 }
 void DiligentAotShaderModules::BindDirectFloatRegisters(Diligent::IDeviceContext* context,
     Diligent::IShaderResourceBinding* resources,aot::Stage stage,std::span<const float> registers) {

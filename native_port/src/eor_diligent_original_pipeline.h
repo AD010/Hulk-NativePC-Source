@@ -92,6 +92,7 @@ struct VerifiedOriginalGraphicsPass {
   bool original_rect_list=false;
   // Original PA_SU_SC_MODE_CNTL.provoking_vtx_last before strip rotation.
   uint32_t original_rect_flat_source=0;
+  bool original_rect_perspective_disabled=false;
 };
 struct OriginalVulkanPipeline {
   Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;

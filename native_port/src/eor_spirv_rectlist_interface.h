@@ -16,6 +16,7 @@ struct RectStageInterface {
   std::set<std::pair<uint32_t,uint32_t>> flat;
   uint32_t clip_count=0;
   bool sample=false,front_facing=false;
+  std::vector<uint32_t> perspective_inputs;
 };
 // Reflect the actual standalone stage variables. A fragment FragCoord is
 // raster-generated, not a varying. PointSize is irrelevant for triangles.
@@ -33,7 +34,7 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
   std::map<uint32_t,std::pair<uint32_t,uint32_t>> vectors,arrays,constants;
   std::map<uint32_t,uint32_t> builtins,locations,components_at;
   std::set<uint32_t> entry,float32,int32,bool_types,unsupported,interpolated,flat,sample;
-  std::set<uint32_t> signed_int;
+  std::set<uint32_t> signed_int,no_perspective;
   bool found=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
@@ -77,6 +78,7 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
         if(n!=3u || !(w[2]==14u?flat:sample).insert(w[1]).second)return {};
       } else if(w[2]==13u || w[2]==16u) {
         if(n!=3u)return {};
+        if(w[2]==13u && !no_perspective.insert(w[1]).second)return {};
         interpolated.insert(w[1]);
       } else if(w[2]!=0u)unsupported.insert(w[1]); // RelaxedPrecision only
     } else if(op==72u) {
@@ -151,12 +153,35 @@ inline std::optional<RectStageInterface> InspectRectStageInterface(
       auto& used=occupied[location->second];
       if(used&mask || !result.smooth.emplace(std::pair{location->second,component},*channel).second)return {};
       used|=mask;
-      if(flat.contains(ident))result.flat.insert({location->second,component});
+      if(flat.contains(ident)) {
+        if(no_perspective.contains(ident))return {};
+        result.flat.insert({location->second,component});
+      } else if(model==4u && !no_perspective.contains(ident)) {
+        result.perspective_inputs.push_back(ident);
+      }
       if(sample.contains(ident))result.sample=true;
     }
   }
   if(model==0u && position!=1u)return {};
   return result;
+}
+// Vulkan takes the interpolation mode from the fragment input. The GS must
+// still emit the unmodified post-VS values. Keep Flat, builtins, Sample and
+// Centroid intact. Specializations retain the module's IDs and entry point.
+inline std::optional<std::vector<uint32_t>> RectDisablePerspectiveInterpolation(
+    std::span<const uint32_t> words) {
+  const auto stage=InspectRectStageInterface(words,4u);
+  if(!stage)return {};
+  if(stage->perspective_inputs.empty())return std::vector<uint32_t>(words.begin(),words.end());
+  for(size_t i=5;i<words.size();i+=words[i]>>16u) {
+    const auto op=words[i]&65535u;
+    if(op<19u || op>39u)continue;
+    std::vector<uint32_t> result(words.begin(),words.begin()+i);
+    for(auto input:stage->perspective_inputs)result.insert(result.end(),{0x00030047u,input,13u});
+    result.insert(result.end(),words.begin()+i,words.end());
+    return result;
+  }
+  return {};
 }
 inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectSmoothInterface(
     std::span<const uint32_t> vs,std::span<const uint32_t> ps,

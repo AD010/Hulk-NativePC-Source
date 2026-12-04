@@ -8,6 +8,7 @@
 #include "eor_original_clear_coverage.h"
 #include "eor_native_sample_relayout.h"
 #include "eor_xdk_draw_capture.h"
+#include "eor_rectlist_raster_policy.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -624,6 +625,7 @@ inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
 // infer winding or culling for points, unverified topology or invalid state.
 inline uint32_t OriginalStencilRasterFaces(const xdk::RawDraw& draw,
     const xdk::OriginalXdkFixedGraphicsState& fixed) noexcept {
+  if(xdk::IsOriginalRuntimeRectDraw(draw))return 1u;
   bool triangles=false;
   if(const auto indexed=xdk::DecodeOriginalIndexedXdkCall(draw))
     triangles=indexed->primitive==4u && indexed->index_count>=3u &&
@@ -708,7 +710,7 @@ inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fi
 // Fixed-function half of a full-image overwrite proof. Shader writes and
 // exact clip-space geometry are independently verified by the live producer.
 inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
-    const xdk::OriginalXdkFixedGraphicsState& fixed) noexcept {
+    const xdk::OriginalXdkFixedGraphicsState& fixed,bool rect_list=false) noexcept {
   if(!live.original_color_extent || !live.raster ||
      live.original_guest_device!=fixed.original_guest_device ||
      !native::CoversOriginalFullRaster(*live.raster,
@@ -716,16 +718,17 @@ inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
   const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
   const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
   const auto color=fixed.ReadOriginalXenosRegister(0x2202u);
-  const auto raster=fixed.ReadOriginalXenosRegister(0x2205u);
+  auto raster=fixed.ReadOriginalXenosRegister(0x2205u);
   const auto clip=fixed.ReadOriginalXenosRegister(0x2204u);
   const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
   if(!mask || !depth || !color || !raster || !clip || !surface)return false;
+  if(rect_list)*raster=xdk::ReferenceRectRasterWord(*raster);
   const auto effective=EffectiveOriginalColorWriteMask(live,*mask);
   return effective && *effective==15u && !OriginalColorReadsPrior(fixed,0u) &&
       !(*depth&1u) && (!(*depth&2u) || ((*depth>>4u)&7u)==7u) &&
       !(*color&16u) && (!(*color&8u) || (*color&7u)==7u) &&
       !(*raster&3u) && !(*raster&(3u<<3u)) && !(*raster&(7u<<11u)) &&
-      !(*raster&(1u<<20u)) && !(*clip&0x3fu) && !((*surface>>16u)&3u);
+      (rect_list || !xdk::RectPerspectiveDisabled(*raster)) && !(*clip&0x3fu) && !((*surface>>16u)&3u);
 }
 // A continuous empty intersection remains empty at any positive native
 // scale, including the independently fitted HUD viewport. Unlike a
@@ -1610,7 +1613,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
              registers.vertex_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents))
         return reject("Draw vertex texture target not ready");
       if(output.format.full_color_overwrites.Contains(source.sequence,cmd.draw_ordinal)) {
-        if(!OriginalFullColorOverwriteState(gpu,fixed))return reject("full overwrite fixed state changed");
+        if(!OriginalFullColorOverwriteState(gpu,fixed,xdk::IsOriginalRuntimeRectDraw(draw)))return reject("full overwrite fixed state changed");
         initialized_color.insert(graph.ColorBacking(active_color));
       }
       continue;

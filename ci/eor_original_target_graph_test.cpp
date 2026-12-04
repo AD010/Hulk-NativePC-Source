@@ -1358,6 +1358,12 @@ int main() {
   assert(!gpu::PlanOriginalNativeTargets(independent_ds,1280,720,&ds_reason));
   ds_fixed.original_register_values[raster_index]=0u;
   assert(gpu::OriginalStencilRasterFaces(independent_ds.calls[0],ds_fixed)==3u);
+  auto rectangle=independent_ds.calls[0];
+  rectangle.gpr[1]=kOriginalRectList;
+  assert(IsOriginalRuntimeRectDraw(rectangle));
+  assert(gpu::OriginalStencilRasterFaces(rectangle,ds_fixed)==1u);
+  assert(!gpu::OriginalStencilMayPass(ds_fixed,0x00700193u,
+      gpu::OriginalStencilRasterFaces(rectangle,ds_fixed)));
   // Single-sided mode uses the front equation even with front culling.
   assert(gpu::OriginalStencilMayPass(ds_fixed,0x701u,2u));
   assert(gpu::OriginalStencilReadsPrior(ds_fixed,0xc701u,2u));
@@ -1701,6 +1707,13 @@ int main() {
     assert(json.find("\"omitted_commands\":503")!=std::string::npos);
   }
   gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
+  {
+    auto fixed=*overwrite_regs->fixed_graphics_state;
+    const auto& live=*overwrite.calls[0].observed_vs_matrices;
+    fixed.original_register_values[raster_index]|=3u|(3u<<11u)|(1u<<20u);
+    assert(!gpu::OriginalFullColorOverwriteState(live,fixed));
+    assert(gpu::OriginalFullColorOverwriteState(live,fixed,true));
+  }
   const auto overwrite_plan=gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof);
   assert(overwrite_plan && overwrite_plan->format.full_color_overwrites==proof);
   auto next_epoch=overwrite;

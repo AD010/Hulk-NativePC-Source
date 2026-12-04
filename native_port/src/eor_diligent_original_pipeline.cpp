@@ -134,7 +134,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
      ((*raster&3u)==3u) ||
      polygon_mode==3u ||
      (polygon_mode==1u && (polygon_front!=2u || polygon_back!=2u)) ||
-     (*raster&(7u<<11)) || (*raster&(1u<<20)))
+     (*raster&(7u<<11)) || (!original_rect_list && (*raster&(1u<<20))))
     return {};
   if(!source_proven_attachments.NumRenderTargets) {
     const auto mask=source.ReadOriginalXenosRegister(0x2104u);
@@ -216,7 +216,8 @@ bool MatchesOriginalXdkGraphicsState(
   if(!derived || !alpha || (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
   if(original.original_rect_list && !original.original_vertex_only) {
     const auto raster=source.ReadOriginalXenosRegister(0x2205u);
-    if(!raster || original.original_rect_flat_source!=xdk::RectFlatSource(*raster))return false;
+    if(!raster || original.original_rect_flat_source!=xdk::RectFlatSource(*raster) ||
+       original.original_rect_perspective_disabled!=xdk::RectPerspectiveDisabled(*raster))return false;
   }
   const auto& expected=original.exact_render_state;
   const auto& state=*derived;
@@ -334,7 +335,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   // Shader outputs without a corresponding attachment are discarded
   // by Vulkan; their mere presence is not an unsupported MRT bind.
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex);
-  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list);
+  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list,pass.original_rect_perspective_disabled);
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");
   auto graphics=state;
