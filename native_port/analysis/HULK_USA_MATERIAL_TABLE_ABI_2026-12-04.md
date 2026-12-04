@@ -1,0 +1,40 @@
+# USA material table ABI and sampled archive identities — 2026-12-04
+
+Original PC HULK.EXE SHA-256 6d71e479de73a5e3ee5f3a924ed2dc6f79aea9f0aac43b5984b1f77193d3b233.
+Original mapped USA XEX SHA-256 aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29.
+Both hashes rechecked locally; the following instruction addresses were
+disassembled directly from the original mapped USA image, not inferred
+from the native implementation.
+
+- 825F84C0: pass record index = state - 1, record stride 92; table
+  context+112. 825F8570/78 reads sampler-state record count and first
+  record from pass+87/+80. 825F8590 reads context+196. 825F859C..85FC
+  consumes four-byte sampler STATE records, including two setter calls
+  and a copy into context+236+4*slot. This does not read texture assets.
+- 825F87B0: row = byte(context+99)*word(context+232)+selector[0].
+  825F87E8 computes row*12; 825F87F8 selects pixel row context+184.
+  825F895C onward begins the pixel group sequence; its equivalent
+  parameter binding loop at 825F888C..8900 uses the other row at
+  context+172. Original 825F9D48..9E0C independently walks texture
+  groups. Low 9 bits of second BE16 select first slot; high 7 count;
+  first BE16 selects the 16-byte parameter record. At 825F9DA4..9DC0
+  a non-null asset supplies its wrapper at +20, otherwise raw parameter
+  word +4 is used. 82675DD0..5DFC resolves wrapper+24 and forwards
+  the actual texture object.
+- The existing material reader already validates the row, bounds and
+  ERTexture identity against live XDK binding. The generic fallback
+  then incorrectly intersected those identities with the sampler
+  STATE-write mask, discarding real inherited-state slots. Remove
+  only that incorrect mask restriction. Current effect, actual shader
+  sampling, live fetch registers and resource ownership remain required.
+- Archive prefetch now forms the complete key from actual sampled
+  slots, excluding known Resolve destinations where the existing
+  target graph permits. No unknown hash is inferred; no missing
+  sampled asset is treated as complete. The optional async prefetch
+  route uses the same sampled-key logic and does not certify ownership.
+  No changes to final archive material admission.
+
+The new test models one state write and two independently bound
+textures, plus stale object rejection. This is a source-confirmed
+inconsistency, not evidence that #320 was rejected for this reason.
+No game data, original executable bytes, or workflow changes.

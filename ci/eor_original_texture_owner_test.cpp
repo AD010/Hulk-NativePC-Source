@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_usa_material_textures.h"
+#include "../native_port/src/eor_material_sampled_archive_keys.h"
 #include <cassert>
 #include <cstring>
 using namespace hulk::eor::xdk;
@@ -35,4 +36,35 @@ int main() {
   Write(m,152,512);assert(c.Find(512,Read,&m)==a);
   c.Reset();c.Remember(*a,Read,&m);assert(c.Find(512,Read,&m)==a);
   Write(m,32,0);assert(!c.Find(512,Read,&m));
+
+  // Source material binds independent of the pass's state-write mask.
+  // Both live object identities must match, not just the sampler slot.
+  Memory row;
+  Write(row,32,0u); // selector word
+  constexpr uint32_t context=64,record=320,groups=352,parameters=384;
+  Write(row,context+232,0u);Write(row,context+188,1u);
+  Write(row,context+184,record);Write(row,context+164,1u);
+  Write(row,context+160,groups);
+  Write(row,record,0u);Write(row,record+8,0x00010000u);
+  Write(row,groups,(2u<<9)|3u); // two texture parameters, slots 3 and 4
+  Write(row,parameters,480u);Write(row,parameters+16,544u);
+  Write(row,480,0x82070CB8u);Write(row,492,0x13572468u);Write(row,500,608u);
+  Write(row,544,0x82070CB8u);Write(row,556,0x24681357u);Write(row,564,672u);
+  Write(row,632,768u);Write(row,696,832u);
+  std::array<uint32_t,16> bound{};bound[3]=768u;bound[4]=832u;
+  row.bytes[900]=std::byte{3};
+  const auto writes=ReadUsaPassSamplerSlots(900,0,1,Read,&row);
+  assert(writes && *writes==(1u<<3));
+  OriginalTextureOwners owners{};
+  auto keys=ReadUsaMaterialPixelTextures(context,32,parameters,bound,Read,&row,&owners);
+  assert(keys[3]==0x13572468u && keys[4]==0x24681357u && owners[4].asset==544u);
+  const auto sampled=SelectOriginalSampledArchiveKeys(keys,(1u<<3)|(1u<<4));
+  assert(sampled && sampled->mask==24u && sampled->keys==keys);
+  assert(!SelectOriginalSampledArchiveKeys(keys,0u));
+  const auto single=SelectOriginalSampledArchiveKeys(keys,1u<<4);
+  assert(single && single->keys[3]==0u && single->keys[4]==keys[4]);
+  bound[4]=836u; // stale/mismatched material resource must not authorize an archive hint
+  keys=ReadUsaMaterialPixelTextures(context,32,parameters,bound,Read,&row,&owners);
+  assert(keys[4]==0u && !owners[4].asset);
+  assert(!SelectOriginalSampledArchiveKeys(keys,24u));
 }

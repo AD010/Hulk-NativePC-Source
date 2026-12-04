@@ -21,6 +21,7 @@
 #include "eor_guest_memory_range.h"
 #include "eor_original_fog.h"
 #include "eor_usa_material_textures.h"
+#include "eor_material_sampled_archive_keys.h"
 #include "eor_diligent_aot_backend.h"
 #ifdef _WIN32
 #include "eor_native_frame_executor.h"
@@ -2988,16 +2989,17 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // compare the descriptor's CURRENT game bytes, pass material context
       // and bound XDK texture-object pointers before claiming a texture
       // archive hash. Never infer an atlas from a similar shader or logo.
-      const auto current=ReadUsaMaterialPixelTextures(
+      // Original 825F84C0 applies sampler STATE records. The
+      // independent material row at 825F87B0 binds textures, including
+      // slots whose sampler state was inherited. Do not erase an
+      // exact ERTexture -> live XDK object merely because no sampler
+      // setter appeared for that slot in this pass. Actual shader
+      // sampling and live fetch controls are still checked below.
+      draw.original_pixel_texture_keys=ReadUsaMaterialPixelTextures(
           owner.original_pass_material_context_guest,
           applied.selector,applied.parameters,
           draw.observed_vs_matrices->original_texture_guest_objects,
           ReadGuest,guest_base,&draw.original_pixel_texture_owners);
-      for(uint32_t slot=0;slot<current.size();++slot) {
-        if(owner.original_pass_sampler_slot_mask & (uint16_t(1u)<<slot))
-          draw.original_pixel_texture_keys[slot]=current[slot];
-        else draw.original_pixel_texture_owners[slot]={};
-      }
     }
   }
   // Two dominant USA callsites have a source-defined geometry owner even
@@ -4986,12 +4988,9 @@ struct AutomaticEorOwner {
         for(uint32_t slot=0;slot<16;++slot)
           if(contract.format.original_graph.HasResolve(call.observed_vs_matrices->original_texture_guest_objects[slot]))
             mask&=static_cast<uint16_t>(~(1u<<slot));
-      if(!mask || (mask&~parent->original_pass_sampler_slot_mask))
-        {runtime_required.insert(ordinal);continue;}
-      auto keys=call.original_pixel_texture_keys;
-      for(uint32_t slot=0;slot<16;++slot)
-        if(!(mask&(1u<<slot)))keys[slot]=0;
-      const auto& hint=resources->PrefetchCandidates(keys,mask,frame.sequence);
+      const auto archive=SelectOriginalSampledArchiveKeys(call.original_pixel_texture_keys,mask);
+      if(!archive) {runtime_required.insert(ordinal);continue;}
+      const auto& hint=resources->PrefetchCandidates(archive->keys,archive->mask,frame.sequence);
       if(hint.exceeds_limit) {
         // Never authorize an archive draw from a truncated set. Continue
         // to use exact live geometry while staging a bounded rotating
@@ -6577,21 +6576,25 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
            !call.observed_live_eor_effect_pass ||
            !call.observed_live_vertex_shader_header ||
            !call.observed_live_pixel_shader_header ||
-           !call.observed_vs_matrices ||
-           !shader->original_pass_sampler_slot_mask)
+           !call.observed_live_pixel_shader_header->pixel_sampling ||
+           !call.observed_vs_matrices)
           continue;
         // Unique material *ownership* still requires full source evidence,
         // but an ambiguous shared city texture is permitted to prefetch
         // a small, rotating batch of REAL original model archive records.
         // Do not starve first-frame GPU mesh residency when >12 models
         // share exactly the same texture(s).
-        auto mask=shader->original_pass_sampler_slot_mask;
-        auto keys=call.original_pixel_texture_keys;
+        // Prefetch only complete archive identities for actual shader
+        // sampled slots. This optional hint cannot authorize a Draw.
+        // Runtime images and unresolved keys still require the live path.
+        const auto archive=SelectOriginalSampledArchiveKeys(call.original_pixel_texture_keys,
+            call.observed_live_pixel_shader_header->pixel_sampling->sampled_slots);
+        if(!archive)continue;
+        const auto& keys=archive->keys;
+        const auto mask=archive->mask;
         // The original archive lookup is immutable; repeated texture sets
         // on adjacent depth/color/material passes must not repeat the same
         // rotating page search. Keep all original page and owner limits.
-        for(uint32_t slot=0;slot<16;++slot)
-          if(!(mask&(1u<<slot)))keys[slot]=0;
         if(!seen_texture_sets.emplace(mask,keys).second)continue;
         const auto candidates=
             owner_catalog->source_material_candidates->
