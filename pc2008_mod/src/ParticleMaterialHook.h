@@ -55,7 +55,7 @@ static __declspec(naked) void BindShim(){
 inline bool Install(const wchar_t* ini) {
  if(!ini||!*ini||GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)!=1)return false;
  const unsigned category=GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini);
- if(category<5||category>8)return false;
+ if(category<5||category>9)return false;
  auto* host=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!host)return false;
  const unsigned char original[]={0x53,0x53,0x53,0xff,0x76,0x28,0x8b,0xcf,0xe8,0x70,0x1e,0xfe,0xff,0x6a,0x06,0xb9};
  auto* site=host+0x1e7650;
@@ -98,10 +98,15 @@ inline bool Install(const wchar_t* ini) {
     if(std::wcscmp(pins[i].name,L"index.ind")==0)digest=L"fcb9417966204842736271b0672a499bedcd329c6325d5333dd0c8a268f61cb7";
     else if(std::wcscmp(pins[i].name,L"DATASETS.ARC")==0)digest=L"ba6517ef946f341f3614d78de2a0c3f589159746f1de54708528cf9ed029b7be";
    }
-   if(category==8){
+   if(category>=8){
     if(std::wcscmp(pins[i].name,L"index.ind")==0)digest=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2";
     else if(std::wcscmp(pins[i].name,L"MODELS.ARC")==0)digest=L"4dd4ce01888e9d33f10de65a89333d2c472aa35760f109ff5f83c04fc563a9f1";
     else if(std::wcscmp(pins[i].name,L"QUICKDAT.ARC")==0)digest=L"e494165f8b3ef1d537fab522d96df25209dbcb378969ce2c49d4127cc59ffefb";
+   }
+   if(category==9){
+    if(std::wcscmp(pins[i].name,L"index.ind")==0)digest=L"3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce";
+    else if(std::wcscmp(pins[i].name,L"TEXTURES.ARC")==0)digest=L"0527b730296e742f8a0a3fc80d9acf3238ec61c39cf3047495c50ec466c5838c";
+    else if(std::wcscmp(pins[i].name,L"DATASETS.ARC")==0)digest=L"f200719b6ae59e65578ca017c7a921e33eb92e84494f4f5eff9dda575537c4a3";
    }
    pinnedFiles[i]=PinFile(root+pins[i].name,digest);
    if(pinnedFiles[i]==INVALID_HANDLE_VALUE){Unpin();return false;}
