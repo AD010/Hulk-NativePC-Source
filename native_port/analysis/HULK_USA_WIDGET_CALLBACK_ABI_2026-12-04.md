@@ -122,3 +122,11 @@ and host line topology are verified through upload, PSO and final
 DrawIndexed; lines cannot authorize fullscreen coverage or font
 classification. No RECTLIST fourth vertex has been invented.
 Integrated build and real line pixel readback remain required.
+
+The original device initializer also sets provoking-last (ORIS r7,r11,8
+at 828a09e8, store to device+10564 at 828a0a0c, PA_SU_SC_MODE_CNTL
+0x2205 bit 19). Rejecting that bit would block the default XDK state.
+Instead the line PSO requires an original fragment module with no Flat
+interpolation decorations (including struct members). Only then is
+first/last provoking convention immaterial to interpolated attributes.
+This does not certify Vulkan's line coverage or sample locations.

@@ -1,6 +1,8 @@
 #include "eor_diligent_original_pipeline.h"
 #include "eor_physical_depth_attachment.h"
 #include "eor_spirv_point_size.h"
+#include "eor_xenos_topology.h"
+#include "eor_spirv_line_interpolation.h"
 #include "RenderDevice.h"
 #include "ShaderResourceBinding.h"
 #include "Shader.h"
@@ -107,10 +109,10 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   if(source_proven_attachments.PrimitiveTopology==PRIMITIVE_TOPOLOGY_LINE_LIST) {
     const auto width=source.ReadOriginalXenosRegister(0x2282u);
     const auto stipple=source.ReadOriginalXenosRegister(0x2283u);
-    // Reject unproved width, stippling and last-vertex flat shading.
-    // Diligent's ordinary Vulkan line path uses width 1 and first vertex.
-    if(!width || !stipple || !xdk::OriginalDefaultLineRaster(*width,*stipple) ||
-       (*raster&(1u<<19u)))return {};
+    // Original XDK defaults to last-vertex provoking convention.
+    // The line PSO independently requires a fragment module without
+    // Flat interpolation, so that first/last provoking is immaterial.
+    if(!width || !stipple || !xdk::OriginalDefaultLineRaster(*width,*stipple))return {};
   }
   // Only directly equivalent Xenos states are emitted as a native Vulkan
   // PSO. Alpha test/coverage require faithful source pixel-shader lowering,
@@ -302,9 +304,12 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     if(a.NumComponents<1 || a.NumComponents>4 || a.BufferSlot>15 ||
        a.ValueType==Diligent::VT_UNDEFINED)
       throw std::invalid_argument("Original EoR host vertex semantic invalid");
-  if(state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST &&
-     !pass.original_runtime_draw_verified)
-    throw std::invalid_argument("Line pipeline requires original transient Draw");
+  if(state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_LINE_LIST) {
+    const auto* fragment=bank.Find(pass.original_pixel_shader_sha256,aot::Stage::Pixel);
+    if(!pass.original_runtime_draw_verified || !fragment ||
+       !aot::OriginalLineFragmentInterpolationIndependent(fragment->spirv))
+      throw std::invalid_argument("Line pipeline requires original transient Draw and provoking-independent fragment interpolation");
+  }
   if(state.PrimitiveTopology==Diligent::PRIMITIVE_TOPOLOGY_POINT_LIST) {
     const auto* program=bank.Find(pass.original_vertex_shader_sha256,aot::Stage::Vertex);
     if(!pass.original_runtime_draw_verified || !program ||

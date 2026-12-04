@@ -2,6 +2,7 @@
 // Synthetic vertices exercise real XDK DrawVertices/strip/index semantics,
 // authenticated EFontShader and atlas, and native float4/index32 uploads.
 #include "../native_port/src/eor_native_font_geometry.h"
+#include "../native_port/src/eor_spirv_line_interpolation.h"
 #include <cassert>
 #include <string_view>
 #include <cstring>
@@ -280,6 +281,21 @@ int main() {
     write(0x7fe4u,0u);
     assert(!xdk::CaptureUsaInlineRuntimeVertices(generic,wrapper,read,&mem,immediate,
         xdk::kUsaLensFlareEndEntryLr));
+    // A default Xenos last-vertex convention must not be silently
+    // used with a Vulkan first-vertex flat-shaded fragment input.
+    {
+      const std::array<uint32_t,9> smooth{0x07230203u,0x10000u,0u,8u,0u,
+                                        0x0004000fu,4u,1u,0u};
+      assert(aot::OriginalLineFragmentInterpolationIndependent(smooth));
+      auto flat=std::vector<uint32_t>(smooth.begin(),smooth.end());
+      flat.insert(flat.end(),{0x00030047u,2u,14u});
+      assert(!aot::OriginalLineFragmentInterpolationIndependent(flat));
+      flat.resize(smooth.size());
+      flat.insert(flat.end(),{0x00040048u,2u,0u,14u});
+      assert(!aot::OriginalLineFragmentInterpolationIndependent(flat));
+      flat.pop_back();
+      assert(!aot::OriginalLineFragmentInterpolationIndependent(flat));
+    }
     // Original Debug helper: preserve the actual line pairs and source
     // identity. The synthetic heap is not evidence of real GPU visibility.
     constexpr uint32_t line_pins[]{0x38c0000cu,0x7fc5f378u,0x7fa4eb78u,
