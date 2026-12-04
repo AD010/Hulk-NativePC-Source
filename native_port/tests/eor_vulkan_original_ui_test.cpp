@@ -1524,8 +1524,10 @@ static std::vector<std::byte> ReadPackedStencil(IRenderDevice* device,IDeviceCon
     ci.EntryPoint="main";ci.ByteCode=code;ci.ByteCodeSize=bytes;
     RefCntAutoPtr<IShader> result;device->CreateShader(ci,&result);return result;
   };
-  auto vs=shader(eor::gpu::relayout::kRelayoutVS,sizeof(gpu::relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
-  auto ps=shader(gpu::relayout::kStencilReadback,sizeof(gpu::relayout::kStencilReadback),SHADER_TYPE_PIXEL);
+  const auto& vs_code=eor::gpu::relayout::kRelayoutVS;
+  const auto& ps_code=eor::gpu::relayout::kStencilReadback;
+  auto vs=shader(vs_code,sizeof(vs_code),SHADER_TYPE_VERTEX);
+  auto ps=shader(ps_code,sizeof(ps_code),SHADER_TYPE_PIXEL);
   if(!vs || !ps)throw std::runtime_error("Stencil readback shader creation failed");
   GraphicsPipelineStateCreateInfo ci{};
   ci.PSODesc.Name="Native stencil readback";

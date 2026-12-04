@@ -700,6 +700,16 @@ try {
   $nativeObjectTargets += @($targetLines | Where-Object {
     ($_ -replace '\\','/') -match $allNativePattern
   } | ForEach-Object { ($_ -split ': ', 2)[0] })
+  # Compile the mandatory Vulkan test translation unit with its actual
+  # Release flags before linking any large QA dependency libraries.
+  if ($NativeXLink -and $env:GITHUB_ACTIONS -eq 'true') {
+    $pixelObjectPattern = '^CMakeFiles/hulk_cloud_vulkan_pixel_test[.]dir/tests/eor_vulkan_original_ui_test[.]cpp[.](obj|o):'
+    $pixelObjectHits = @($targetLines | Where-Object {
+      ($_ -replace '\\','/') -match $pixelObjectPattern
+    })
+    if ($pixelObjectHits.Count -ne 1) { throw "Expected one Vulkan pixel test compile target; found $($pixelObjectHits.Count)" }
+    $nativeObjectTargets += (($pixelObjectHits[0] -split ': ', 2)[0])
+  }
   $nativeObjectTargets = @($nativeObjectTargets | Select-Object -Unique)
   Write-Host "[HULK/RELEASE-PREFLIGHT] Found $($nativeObjectTargets.Count) native integration objects"
   Write-Host '[HULK/RELEASE-PREFLIGHT] Compile real game, native menu and Vulkan integration objects before the full PPC build'

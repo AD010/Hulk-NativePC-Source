@@ -904,6 +904,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
                 self.assertRegex(f"CMakeFiles/{target}.dir/src/{unit}.{ext}: CXX_COMPILER", pattern)
                 self.assertNotRegex(f"CMakeFiles/incredible_hulk_recomp.dir/src/{unit}.{ext}: CXX_COMPILER", pattern)
         self.assertIn("$allNativePattern", stage)
+        pixel = re.search(r"\$pixelObjectPattern = '([^']+)'", stage)
+        self.assertIsNotNone(pixel)
+        for ext in ("obj","o"):
+            self.assertRegex(f"CMakeFiles/hulk_cloud_vulkan_pixel_test.dir/tests/eor_vulkan_original_ui_test.cpp.{ext}: CXX_COMPILER",pixel.group(1))
+            self.assertNotRegex(f"CMakeFiles/other.dir/tests/eor_vulkan_original_ui_test.cpp.{ext}: CXX_COMPILER",pixel.group(1))
+        self.assertIn("$nativeObjectTargets += (($pixelObjectHits[0] -split ': ', 2)[0])",stage)
+        self.assertLess(stage.index("$pixelObjectPattern"),stage.index("Invoke-Checked 'ninja'"))
         self.assertIn("Select-Object -Unique", stage)
         self.assertLess(stage.index("Invoke-Checked 'ninja'"),stage.index("Invoke-Checked 'cmake' @('--build', $BuildDir"))
         for name in ("eor_xdk_hook_bridge.cpp","eor_diligent_aot_backend.cpp",
