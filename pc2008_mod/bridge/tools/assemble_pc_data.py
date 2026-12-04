@@ -263,12 +263,13 @@ def audio_generation(candidate, pc_data, base):
     return groups,selected,pins
 
 
-def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candidate=None):
+def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candidate=None, particle_candidate=None):
     pc_data, preview, physics, out = map(lambda p: Path(p).resolve(), (pc_data, preview, physics, out))
     repo = Path(__file__).resolve().parents[3]
     world_candidate=Path(world_candidate).resolve() if world_candidate is not None else None
     audio_candidate=Path(audio_candidate).resolve() if audio_candidate is not None else None
-    sources=(repo,pc_data,preview,physics)+tuple(p for p in (world_candidate,audio_candidate) if p is not None)
+    particle_candidate=Path(particle_candidate).resolve() if particle_candidate is not None else None
+    sources=(repo,pc_data,preview,physics)+tuple(p for p in (world_candidate,audio_candidate,particle_candidate) if p is not None)
     require(not out.exists() and all(out != p and p not in out.parents and out not in p.parents
                 for p in sources), 'choose a new private output directory')
     pc_index = pc_data/'index.ind'
@@ -299,6 +300,7 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
     generations=[(phys,set(PHYSICS))]
     extra={};world_pins={};world_variant=None;has_skeleton=False
     texture_preview_covered=False
+    particle_selected={};particle_pins={}
     if world_candidate is not None:
         groups,world_pins,world_variant,extra,has_skeleton=world_generation(world_candidate,pc_data,base)
         if world_variant == 'seven-special-textures' and 'Textures' in selected:
@@ -323,7 +325,19 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
             del selected['Textures']
             gfx=[(g,dict(base)[g] if g=='Textures' else rr) for g,rr in gfx]
             texture_preview_covered=True
-        generations.append((groups,set(extra)))
+        world_merge_groups=groups
+        if particle_candidate is not None:
+            from merge_breakable_particles import admit
+            particle_groups,particle_selected,particle_pins=admit(particle_candidate,pc_data,base,dict(groups)['QuickDatas'])
+            require('QuickDatas' in extra,'world QuickData generation absent')
+            del extra['QuickDatas']
+            world_merge_groups=[(g,dict(base)[g] if g=='QuickDatas' else rr) for g,rr in groups]
+        generations.append((world_merge_groups,set(extra)))
+    elif particle_candidate is not None:
+        from merge_breakable_particles import admit
+        particle_groups,particle_selected,particle_pins=admit(particle_candidate,pc_data,base)
+    if particle_selected:
+        generations.append((particle_groups,set(particle_selected)))
     if selected:
         generations.append((gfx,set(selected)))
     audio_selected={};audio_pins={}
@@ -343,8 +357,11 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
         data = stage/'Data'
         data.mkdir(parents=True)
         inventory = []
-        for group, name in sorted((selected | PHYSICS | extra | audio_selected).items()):
-            if group in audio_selected:
+        for group, name in sorted((selected | PHYSICS | extra | audio_selected | particle_selected).items()):
+            if group in particle_selected:
+                source=particle_candidate/'Data'/name
+                expected=particle_pins[name]
+            elif group in audio_selected:
                 source=audio_candidate/'Data'/name
                 expected=audio_pins[name]
             elif group in extra:
@@ -411,6 +428,10 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
         if audio_candidate is not None:
             for name in audio_selected.values():
                 require(installer.digest(pc_data/name)==AUDIO_ORIGINAL[name],'original audio changed during assembly')
+        if particle_selected:
+            from merge_breakable_particles import ORIGINAL_QUICK, PC_DATASETS
+            require(installer.digest(pc_data/'QUICKDAT.ARC')==ORIGINAL_QUICK and
+                    installer.digest(pc_data/'DATASETS.ARC')==PC_DATASETS,'original particle witness changed during assembly')
         result = {'format':'HulkPC-direct-data-candidate-v1', 'files':inventory,
                   'experimental_world_variant':world_variant,'xbox_skeleton_verified':has_skeleton,
                   'xbox_tonemap_verified':'ToneMapCurves' in extra,
@@ -419,6 +440,8 @@ def assemble(pc_data, preview, physics, out, world_candidate=None, audio_candida
                   'native_dataset_candidate':'Datasets' in extra,
                   'native_audio_candidate':audio_candidate is not None,
                   'native_sound_event_candidate':'Sounds' in audio_selected,
+                  'native_particle_breakable_candidate':bool(particle_selected),
+                  'particle_material_runtime_verified':False,
                   'merged_dataset_refresh':dataset_refresh,
                   'graphics_texture_preview_covered':texture_preview_covered,
                   'original_loader_large_arc_verified':False,
@@ -438,8 +461,9 @@ def main():
         parser.add_argument('--'+name, type=Path, required=True)
     parser.add_argument('--world-candidate',type=Path,help='private pinned world archive candidate, not installation approval')
     parser.add_argument('--audio-candidate',type=Path,help='private pinned wavebank/FEV additions candidate')
+    parser.add_argument('--particle-candidate',type=Path,help='pinned normalized particle/BreakableData candidate')
     a = parser.parse_args()
-    print(json.dumps(assemble(a.pc_data, a.preview, a.physics, a.out,a.world_candidate,a.audio_candidate), indent=2))
+    print(json.dumps(assemble(a.pc_data, a.preview, a.physics, a.out,a.world_candidate,a.audio_candidate,a.particle_candidate), indent=2))
 
 
 if __name__ == '__main__':

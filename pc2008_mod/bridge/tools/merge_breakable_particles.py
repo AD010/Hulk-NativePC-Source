@@ -7,6 +7,8 @@ Only the seventh verified record is appended. No installation is authorized.
 import argparse
 import hashlib
 import json
+import mmap
+import sys
 from pathlib import Path
 import struct
 import tempfile
@@ -19,6 +21,10 @@ OLD={'index.ind':'25917dc63b170efe35765d86de27b02978bfbd10db4de1ed937e1623cc18e1
 EXPANDED={'index.ind':'833f965eef99e0c16183e0ad1401eaa76a1dba01cb1a9a023f62f9e705fac7b0',
           'QUICKDAT.ARC':'008c7bf847dd1709a1074b9256d24440dc51dff8ff7c34420c6c9000b63ceb4c',
           'PCLEFFEC.ARC':'06b5b074b5cf39fc61c650a90a294cf0fc62c38fe276d749ee33f7349b683e6a'}
+NORMALIZED={'index.ind':'7b206727cc107070714e92cb06878ae82a0fbfdc27a4a7d438edba3f0535eb48',
+            'QUICKDAT.ARC':'64f7924a172b500b3c20843cd028dcbb632ed3cd546c25f8f70148416d93f490',
+            'PCLEFFEC.ARC':EXPANDED['PCLEFFEC.ARC']}
+PC_DATASETS='c7bd0931931d9a7fa947607e59727624b00f6aadef5e09c45fe395a171771fd3'
 ADDED=0xbdaaa63c
 GROUPS={'QuickDatas':'QUICKDAT.ARC','PclEffects':'PCLEFFEC.ARC'}
 
@@ -70,6 +76,40 @@ def normalize(original_index,original_quick,old,expanded):
     final=[(g,rows if g=='QuickDatas' else particles if g=='PclEffects' else r) for g,r in base]
     index=world.pack_index(final);need(world.parse_index(index)==final,'normalized index roundtrip')
     return {'index.ind':index,'QUICKDAT.ARC':bytes(result),'PCLEFFEC.ARC':pa}
+
+
+def admit(candidate,pc_data,base,world_rows=None):
+    """Validate the normalized generation against original PC and optional world rows."""
+    raw=read_candidate(Path(candidate),NORMALIZED);g=world.parse_index(raw['index.ind']);p=dict(base);q=dict(g)
+    need(list(p)==list(q) and all(q[name]==p[name] for name in p if name not in GROUPS),'unrelated normalized index mutation')
+    for group,filename,count in (('QuickDatas','QUICKDAT.ARC',2345),('PclEffects','PCLEFFEC.ARC',346)):
+        orig=p[group];rows=q[group];arc=raw[filename]
+        need(len(rows)==count and all(rows.get(k)==v for k,v in orig.items()),'normalized original offsets: '+group)
+        world.parse_arc_footer(arc,rows)
+    original=pinned(Path(pc_data)/'QUICKDAT.ARC',ORIGINAL_QUICK,world.ARC_LIMIT)
+    end,names=world.parse_arc_footer(original,p['QuickDatas']);native=raw['QUICKDAT.ARC']
+    _,native_names=world.parse_arc_footer(native,q['QuickDatas'])
+    need(original[4:end]==native[4:end] and all(native_names[k]==v for k,v in names.items()),'normalized original QuickData bytes')
+    if world_rows is not None:
+        need(len(world_rows)==2344 and q['QuickDatas'].keys()-world_rows.keys()=={ADDED} and
+             all(q['QuickDatas'].get(k)==v for k,v in world_rows.items()),'normalized candidate is not a superset of world QuickData')
+    # The original particle standalone directory was unavailable when the
+    # archive was recovered. Check every indexed payload against authentic
+    # embedded copies; timestamps in the regenerated directory are new.
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
+    from pc_dataset_codec import decode
+    seen=set();pa=raw['PCLEFFEC.ARC'];path=Path(pc_data)/'DATASETS.ARC'
+    need(path.is_file() and not path.is_symlink(),'original particle witness datasets')
+    with path.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as ds:
+        need(sha(ds)==PC_DATASETS,'original particle witness identity');world.parse_arc_footer(ds,p['Datasets'])
+        for k in p['Datasets']:
+            _,groups=decode(payload(ds,p['Datasets'],k),'<',p,k)
+            for _,group,records in groups:
+                if group=='PclEffects':
+                    for rid,data in records:
+                        need(data==payload(pa,q[group],rid),'original particle payload changed');seen.add(rid)
+    need(seen==set(p['PclEffects']),'original particle witness coverage')
+    return g,dict(GROUPS),dict(NORMALIZED)
 
 
 def prepare(pc_index,pc_quick,old,expanded,out):
