@@ -1,5 +1,6 @@
 #include "eor_diligent_spirv_shaders.h"
 #include "eor_spirv_cube_gamma.h"
+#include "eor_rectlist_position_spirv.h"
 #include "eor_original_pipeline_key.h"
 #include "eor_native_pipeline_cache_file.h"
 #include "PipelineStateCache.h"
@@ -90,6 +91,7 @@ struct DiligentAotShaderModules::State {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   struct Module { Diligent::RefCntAutoPtr<Diligent::IShader> shader; FloatRegisterAbi floats; };
   std::map<std::tuple<aot::Digest,aot::Stage,uint16_t>,Module> modules;
+  Diligent::RefCntAutoPtr<Diligent::IShader> rectangle_position;
   struct CachedGraphics {
     OriginalGraphicsPipelineKey key;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;
@@ -235,6 +237,25 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
   if(!added)throw std::logic_error("Duplicate native EoR shader cache key");
   return it->second.shader.RawPtr();
 }
+Diligent::IShader* DiligentAotShaderModules::GetPositionOnlyRectGeometry() {
+  using namespace Diligent;
+  if(state_->rectangle_position)return state_->rectangle_position.RawPtr();
+  if(state_->device->GetDeviceInfo().Features.GeometryShaders!=DEVICE_FEATURE_STATE_ENABLED)
+    throw std::invalid_argument("Native RECTLIST geometry feature unavailable");
+  ShaderCreateInfo desc{};
+  desc.Desc.Name="EoR verified position-only rectangle";
+  desc.Desc.ShaderType=SHADER_TYPE_GEOMETRY;
+  desc.EntryPoint="main";
+  desc.ByteCode=rectlist::kPositionOnly;
+  desc.ByteCodeSize=sizeof(rectlist::kPositionOnly);
+  RefCntAutoPtr<IShader> shader;
+  state_->device->CreateShader(desc,&shader);
+  if(!shader || shader->GetStatus(true)!=SHADER_STATUS_READY ||
+     shader->GetResourceCount()!=0u)
+    throw std::runtime_error("Native RECTLIST geometry module rejected");
+  state_->rectangle_position=std::move(shader);
+  return state_->rectangle_position.RawPtr();
+}
 void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
     Diligent::IShader* vertex,Diligent::IShader* pixel,
     const Diligent::GraphicsPipelineDesc& graphics,Diligent::IPipelineState** result,
@@ -367,6 +388,7 @@ void DiligentAotShaderModules::Clear() noexcept {
     state_->graphics.clear();
     state_->graphics_count=0;
     state_->modules.clear();
+    state_->rectangle_position.Release();
     state_->vertex_floats.Release();
     state_->pixel_floats.Release();
   }

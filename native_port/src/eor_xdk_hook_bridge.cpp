@@ -4966,6 +4966,7 @@ struct AutomaticEorOwner {
       if(contract.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal))) {
         runtime_required.insert(ordinal);continue;
       }
+      if(IsOriginalRuntimeRectDraw(call)) {runtime_required.insert(ordinal);continue;}
       if(call.kind==Kind::EndVertices) {
         if(call.inline_vertices)runtime_required.insert(ordinal);
         continue;
@@ -5481,7 +5482,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
           const auto aspect=double(guest.width)/guest.height;
           for(const auto& item:draws) {
             if(item.original_dynamic_font_draw || !item.draw.index_count ||
-               item.original_point_list || item.original_line_list || item.draw.original_vertex_only ||
+               item.original_point_list || item.original_line_list || item.original_rect_list || item.draw.original_vertex_only ||
                !item.draw.guest_shader_constants)continue;
             const auto* vertex=current->shaders->Find(item.vertex_source_sha256,aot::Stage::Vertex);
             const auto* reflected=current->reflection->Find(item.vertex_source_sha256,aot::Stage::Vertex);

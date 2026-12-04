@@ -84,6 +84,7 @@ struct DecodedRuntimeGeometry {
   uint32_t vertex_count=0;
   bool point_list=false;
   bool line_list=false;
+  bool rect_list=false;
 };
 class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
  public:

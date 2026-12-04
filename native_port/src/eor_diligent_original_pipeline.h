@@ -88,6 +88,8 @@ struct VerifiedOriginalGraphicsPass {
   // Static archive passes keep zero and can share across frames.
   uint64_t original_runtime_frame=0;
   std::shared_ptr<const OriginalVertexOnlyPipelineSource> original_vertex_only;
+  // A real captured buffered RECTLIST, carrying three vertices per primitive.
+  bool original_rect_list=false;
 };
 struct OriginalVulkanPipeline {
   Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;

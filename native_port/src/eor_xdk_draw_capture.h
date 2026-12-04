@@ -1309,11 +1309,28 @@ inline bool IsOriginalRuntimeLineDraw(const RawDraw& call) noexcept {
   return decoded && (decoded->primitive==kOriginalLineList ||
                      decoded->primitive==kOriginalLineStrip);
 }
+// The original USA element table establishes three inputs per rectangle.
+// Only an actual buffered XDK Draw at the authenticated entry point may
+// enter this path. Immediate wrapper provenance remains a separate gate.
+inline bool IsOriginalRuntimeRectDraw(const RawDraw& call) noexcept {
+  if(const auto d=DecodeOriginalIndexedXdkCall(call))
+    return d->primitive==kOriginalRectList && d->index_count>=3u && d->index_count%3u==0u;
+  if(const auto d=DecodeOriginalVerticesXdkCall(call))
+    return d->primitive==kOriginalRectList && d->vertex_count>=3u && d->vertex_count%3u==0u;
+  return false;
+}
 inline std::optional<uint32_t> VerifiedRuntimeTriangleListCount(uint32_t primitive,uint32_t count) noexcept {
   return OriginalTriangleListIndexCount(primitive,count);
 }
 inline std::optional<uint32_t> VerifiedRuntimeIndexCount(
     const RawDraw& call,uint32_t primitive,uint32_t count) noexcept {
+  if(primitive==kOriginalRectList) {
+    if(!IsOriginalRuntimeRectDraw(call))return {};
+    const auto indexed=DecodeOriginalIndexedXdkCall(call);
+    const auto vertices=DecodeOriginalVerticesXdkCall(call);
+    const uint32_t elements=indexed?indexed->index_count:vertices->vertex_count;
+    return count==elements?std::optional<uint32_t>{count}:std::nullopt;
+  }
   if(primitive==1u) {
     if(!IsOriginalRuntimePointDraw(call))return {};
     const uint32_t elements=call.kind==Kind::EndVertices ?

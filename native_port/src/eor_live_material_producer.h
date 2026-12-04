@@ -7,6 +7,8 @@
 #include "eor_clip_coverage.h"
 #include "eor_runtime_vertex_compaction.h"
 #include "eor_spirv_point_size.h"
+#include "eor_rectlist_post_vs.h"
+#include "eor_spirv_rectlist_interface.h"
 #include "eor_original_shader_samplers.h"
 #include "eor_spirv_texture_bindings.h"
 #include <algorithm>
@@ -665,8 +667,9 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
   DecodedRuntimeGeometry out;out.vertex_count=static_cast<uint32_t>(owners.size());
   out.point_list=xdk::IsOriginalRuntimePointDraw(call);
   out.line_list=xdk::IsOriginalRuntimeLineDraw(call);
+  out.rect_list=xdk::IsOriginalRuntimeRectDraw(call);
   out.indices.reserve(*index_count);
-  if(out.point_list || primitive==xdk::kOriginalTriangleList)out.indices=sequence;
+  if(out.point_list || out.rect_list || primitive==xdk::kOriginalTriangleList)out.indices=sequence;
   else for(uint32_t i=0;i<*index_count;++i) {
     const auto position=out.line_list?xdk::OriginalLineListSourcePosition(primitive,i):
         xdk::OriginalTriangleListSourcePosition(primitive,i);
@@ -754,7 +757,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
 // Two triangles with all four exact clip corners and a shared diagonal.
 // This is a conservative geometric coverage proof for full-output post.
 inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
-  if(g.point_list || g.line_list || g.indices.size()!=6 || g.attributes.empty() || g.layout.empty() ||
+  if(g.point_list || g.line_list || g.rect_list || g.indices.size()!=6 || g.attributes.empty() || g.layout.empty() ||
      g.layout.front().InputIndex!=0 || g.attributes.front().size()!=g.vertex_count)return false;
   unsigned masks[2]{};
   for(size_t i=0;i<6;++i) {
@@ -773,7 +776,7 @@ inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
 // single-triangle full-output pass only from decoded clip coordinates.
 inline bool CoversOriginalFullscreenGeometry(const DecodedRuntimeGeometry& g) noexcept {
   if(CoversOriginalClipQuad(g))return true;
-  return !g.point_list && !g.line_list && !g.attributes.empty() && !g.layout.empty() &&
+  return !g.point_list && !g.line_list && !g.rect_list && !g.attributes.empty() && !g.layout.empty() &&
       g.layout.front().InputIndex==0 && g.attributes.front().size()==g.vertex_count &&
       (native::CoversOriginalFullscreenTriangle(g.attributes.front(),g.indices) ||
        native::CoversOriginalFullscreenRectangle(g.attributes.front(),g.indices));
@@ -810,6 +813,7 @@ inline ProducedRuntimeMaterial ProduceOriginalVertexOnlyMaterial(
     throw std::invalid_argument("Original depth VS ABI unsupported");
   ProducedRuntimeMaterial out;
   out.geometry=DecodeOriginalRuntimeGeometry(call,analysis.interface);
+  if(out.geometry.rect_list)throw std::invalid_argument("Original vertex-only RECTLIST interface unsupported");
   auto& material=out.material;
   material.original_model_hash=live.original_guest_device;material.original_surface_ordinal=ordinal;
   auto& pass=material.original_pipeline;
@@ -895,6 +899,20 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
   if(out.geometry.point_list && !aot::HasOriginalPointSizeOutput(v->spirv))
     throw std::invalid_argument("Original point Draw has no verified PointSize output");
   pass=OriginalScalarPass(call,*vs,*ps,format,out.geometry.point_list,out.geometry.line_list);
+  if(out.geometry.rect_list) {
+    // A genuine live Draw is necessary but not sufficient. Do not lower
+    // clip distances, interpolators or unknown raster/cull semantics.
+    const auto& geometry=out.geometry;
+    if(vi.inputs.size()!=1u || vi.inputs.front().components!=4u ||
+       vi.inputs.front().uint_bits || geometry.attributes.size()!=1u ||
+       geometry.attributes.front().size()!=geometry.vertex_count ||
+       !aot::SupportsPositionOnlyRectShaders(v->spirv,p->spirv) ||
+       !native::IsUnitClipRectInput(geometry.attributes.front(),geometry.indices) ||
+       pass.exact_render_state.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
+       pass.exact_render_state.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID)
+      throw std::invalid_argument("Original RECTLIST post-VS interface or raster proof unsupported");
+    pass.original_rect_list=true;
+  }
   pass.exact_host_input_layout=out.geometry.layout;
   pass.original_host_vertex_layout_verified=true;
   pass.original_runtime_draw_verified=true;

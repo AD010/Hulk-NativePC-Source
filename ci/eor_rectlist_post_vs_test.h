@@ -43,6 +43,16 @@ inline void TestOriginalRectPostVsReference() {
       } while(std::next_permutation(indices.begin(),indices.end()));
     }
   }
+  std::array<RectExport4,3> clip{{{-1,-1,0,1},{1,-1,0,1},{-1,1,0,1}}};
+  const std::array<uint32_t,3> clip_indices{0,1,2};
+  assert(IsUnitClipRectInput(clip,clip_indices));
+  auto bad_clip=clip;bad_clip[1][3]=2.f;
+  assert(!IsUnitClipRectInput(bad_clip,clip_indices));
+  bad_clip=clip;bad_clip[1][0]=2.f;
+  assert(!IsUnitClipRectInput(bad_clip,clip_indices));
+  bad_clip=clip;bad_clip[1]=bad_clip[0];
+  assert(!IsUnitClipRectInput(bad_clip,clip_indices));
+  assert(!IsUnitClipRectInput(clip,std::array<uint32_t,3>{0,1,3}));
   const std::array<Vertex,3> ordinary{vertex(0.f,0.f),vertex(1.f,0.f),vertex(0.f,1.f)};
   auto invalid=ordinary;
   invalid[0].position[0]=std::numeric_limits<float>::infinity();

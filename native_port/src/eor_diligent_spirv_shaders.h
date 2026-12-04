@@ -38,6 +38,7 @@ class DiligentAotShaderModules final {
   void CreateOrReuseOriginalGraphicsPipeline(Diligent::IShader* vertex,
       Diligent::IShader* pixel,const Diligent::GraphicsPipelineDesc& graphics,
       Diligent::IPipelineState** result,Diligent::IShader* geometry=nullptr);
+  Diligent::IShader* GetPositionOnlyRectGeometry();
   FloatRegisterAbi GetFloatRegisterAbi(const aot::ShaderBank& bank,
       const aot::Digest& digest,aot::Stage stage);
   // Immediately before CommitShaderResources, rename the stage's dynamic

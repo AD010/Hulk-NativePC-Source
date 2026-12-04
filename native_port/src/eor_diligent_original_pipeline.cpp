@@ -1,4 +1,5 @@
 #include "eor_diligent_original_pipeline.h"
+#include "eor_spirv_rectlist_interface.h"
 #include "eor_physical_depth_attachment.h"
 #include "eor_spirv_point_size.h"
 #include "eor_xenos_topology.h"
@@ -252,6 +253,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     const aot::EffectCatalog& original_effects,
     const VerifiedOriginalGraphicsPass& pass) {
   if(pass.original_vertex_only) {
+    if(pass.original_rect_list)throw std::invalid_argument("Original vertex-only RECTLIST unsupported");
     const auto& source=*pass.original_vertex_only;
     if(!source.identities || !pass.material_pass_verified ||
        !pass.original_render_state_verified || !pass.original_host_vertex_layout_verified ||
@@ -344,8 +346,21 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   graphics.InputLayout.NumElements=
       static_cast<Diligent::Uint32>(pass.exact_host_input_layout.size());
   graphics.InputLayout.LayoutElements=layout.data();
+  Diligent::IShader* geometry=nullptr;
+  if(pass.original_rect_list) {
+    const auto* v=bank.Find(pass.original_vertex_shader_sha256,aot::Stage::Vertex);
+    const auto* p=bank.Find(pass.original_pixel_shader_sha256,aot::Stage::Pixel);
+    if(!pass.original_runtime_draw_verified || !pass.original_runtime_frame ||
+       pass.original_dynamic_font_vertex_layout_verified || pass.source_main_view ||
+       graphics.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
+       graphics.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
+       graphics.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID ||
+       !v || !p || !aot::SupportsPositionOnlyRectShaders(v->spirv,p->spirv))
+      throw std::invalid_argument("Unverified original RECTLIST position-only pipeline");
+    geometry=shaders.GetPositionOnlyRectGeometry();
+  }
   OriginalVulkanPipeline out{};
-  shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,pixel,graphics,&out.pipeline);
+  shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,pixel,graphics,&out.pipeline,geometry);
   if(!out.pipeline)
     throw std::runtime_error("Vulkan rejected original EoR source-verified PSO");
   out.pipeline->CreateShaderResourceBinding(&out.bindings, true);

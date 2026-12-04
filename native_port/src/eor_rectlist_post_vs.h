@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <algorithm>
+#include <span>
 
 namespace hulk::eor::native {
 // CPU reference for a future post-VS rectangle stage. The original
@@ -58,5 +60,35 @@ CompleteRectPostVsStrip(const std::array<RectPostVsVertex<Varyings,Clips>,3>& in
   for(size_t slot=0;slot<Clips;++slot)
     if(!complete(out[0].clip[slot],out[1].clip[slot],out[2].clip[slot],out[3].clip[slot]))return {};
   return out;
+}
+// Initial GPU admission is deliberately limited to finite, unit-W clip
+// rectangles wholly within XY/Z clip bounds. The exact VS proof separately
+// establishes preserved XYW. No CPU corner is added to the input stream.
+inline bool IsUnitClipRectInput(std::span<const RectExport4> vertices,
+    std::span<const uint32_t> indices) noexcept {
+  if(indices.empty() || indices.size()%3u)return false;
+  for(size_t i=0;i<indices.size();i+=3u) {
+    std::array<RectExport4,3> p{};
+    for(size_t j=0;j<3u;++j) {
+      if(indices[i+j]>=vertices.size())return false;
+      p[j]=vertices[indices[i+j]];
+      for(float v:p[j])if(!std::isfinite(v))return false;
+      if(p[j][3]!=1.f || std::abs(p[j][0])>1.f ||
+         std::abs(p[j][1])>1.f || p[j][2]<0.f || p[j][2]>1.f)return false;
+    }
+    const float x0=std::min({p[0][0],p[1][0],p[2][0]});
+    const float x1=std::max({p[0][0],p[1][0],p[2][0]});
+    const float y0=std::min({p[0][1],p[1][1],p[2][1]});
+    const float y1=std::max({p[0][1],p[1][1],p[2][1]});
+    if(!(x0<x1 && y0<y1))return false;
+    unsigned mask=0;
+    for(const auto& v:p) {
+      if((v[0]!=x0 && v[0]!=x1) || (v[1]!=y0 && v[1]!=y1))return false;
+      const auto bit=1u<<((v[0]==x1?1u:0u)|(v[1]==y1?2u:0u));
+      if(mask&bit)return false;
+      mask|=bit;
+    }
+  }
+  return true;
 }
 } // namespace hulk::eor::native

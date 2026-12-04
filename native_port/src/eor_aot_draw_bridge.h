@@ -44,6 +44,7 @@ struct BoundIndexedDraw {
   bool original_point_list=false;
   bool original_line_list=false;
   std::optional<OriginalVertexSamplerControls> original_vertex_sampling{};
+  bool original_rect_list=false;
 };
 inline bool ProvesOriginalVertexTextureBindings(const xdk::RawDraw& source,
     std::span<const gpu::VerifiedEorSampler> samplers,const Digest* expected=nullptr) noexcept {

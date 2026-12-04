@@ -350,6 +350,23 @@ void CheckBufferSnapshots() {
 }
 int main() {
   TestOriginalRectPostVsReference();
+  {
+    using namespace hulk::eor::xdk;
+    RawDraw rect{};
+    rect.kind=Kind::DrawVertices;rect.function=0x8288DF30u;rect.lr=0x82676344u;
+    rect.gpr={1u,kOriginalRectList,0u,6u,0u,0u,0u,0u};
+    assert(IsOriginalRuntimeRectDraw(rect));
+    assert(VerifiedRuntimeIndexCount(rect,kOriginalRectList,6u)==6u);
+    assert(!VerifiedRuntimeIndexCount(rect,kOriginalRectList,3u));
+    assert(!VerifiedTriangleListCount(kOriginalRectList,6u));
+    rect.gpr[3]=5u;assert(!IsOriginalRuntimeRectDraw(rect));
+    rect.kind=Kind::DrawIndexedVertices;rect.function=0x8288E318u;
+    rect.gpr={1u,kOriginalRectList,0u,0u,3u,0u,0u,0u};
+    assert(IsOriginalRuntimeRectDraw(rect));
+    assert(VerifiedRuntimeIndexCount(rect,kOriginalRectList,3u)==3u);
+    rect.function=0;assert(!IsOriginalRuntimeRectDraw(rect));
+    rect.kind=Kind::EndVertices;assert(!IsOriginalRuntimeRectDraw(rect));
+  }
   // A masked RGB or alpha equation cannot affect the written channels.
   // Preserve every bit of an active equation for exact Vulkan PSO creation.
   {
