@@ -1,0 +1,131 @@
+#pragma once
+#include "eor_spirv_depth20e4.h"
+#include <algorithm>
+#include <map>
+#include <optional>
+#include <span>
+#include <utility>
+namespace hulk::eor::aot {
+// Only the single-sample late-test path with guest-space depth in [0,2)
+// is covered here. The caller must separately prove D24FS8 target ownership,
+// clear/resolve encoding, viewport and absence of unhandled depth bias.
+// Original shader reads of FragCoord are left unchanged. The stored/tested
+// depth is remapped to [0,1) and quantized; never apply this to D24 UNORM.
+inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
+    std::span<const uint32_t> words,bool nearest_even) {
+  using Words=std::vector<uint32_t>;
+  if(words.size()<5 || words[0]!=0x07230203u || !words[3] || words[3]>0x3fffffu)return {};
+  const auto opof=[](uint32_t word){return word&65535u;};
+  uint32_t main=0,coord=0,depth=0;
+  size_t entry=0,types_begin=0,functions_begin=0;
+  bool upper_left=false,depth_replacing=false;
+  std::map<uint32_t,std::pair<uint32_t,Words>> types;
+  std::map<uint32_t,std::pair<uint32_t,uint32_t>> vars;
+  std::vector<uint32_t> interface_ids;
+  for(size_t i=5;i<words.size();) {
+    const auto n=words[i]>>16u,op=opof(words[i]);
+    if(!n || n>words.size()-i)return {};
+    const auto w=words.subspan(i,n);
+    if(op==15u) {
+      if(main || n<5u || w[1]!=4u || w[3]!=0x6e69616du || w[4]!=0u)return {};
+      main=w[2];entry=i;interface_ids.assign(w.begin()+5,w.end());
+    } else if(op==16u) {
+      if(n!=3u || !main || w[1]!=main)return {};
+      if(w[2]==7u && !upper_left)upper_left=true;
+      else if(w[2]==12u && !depth_replacing)depth_replacing=true;
+      else return {}; // early tests, conservative depth and other execution modes
+    } else if(op==331u || op==73u || op==74u || op==75u)return {};
+    else if(op==71u && n==4u && w[2]==11u) {
+      if(w[3]==15u) {if(coord)return {};coord=w[1];}
+      if(w[3]==22u) {if(depth)return {};depth=w[1];}
+    } else if(op==72u && n>=5u && w[3]==11u && (w[4]==15u || w[4]==22u))return {};
+    if(op>=19u && op<=39u) {
+      if(!types_begin)types_begin=i;
+      if(n>=2u && op!=39u)types.emplace(w[1],std::pair{op,Words(w.begin()+2,w.end())});
+    }
+    if(op==54u && !functions_begin)functions_begin=i;
+    if(op==59u && n>=4u && !functions_begin)vars.emplace(w[2],std::pair{w[1],w[3]});
+    i+=n;
+  }
+  if(!main || !upper_left || !entry || !types_begin || !functions_begin ||
+      bool(depth)!=depth_replacing)return {};
+  const auto in_interface=[&](uint32_t value){return std::find(interface_ids.begin(),interface_ids.end(),value)!=interface_ids.end();};
+  const auto matches_type=[&](uint32_t id,uint32_t op,const Words& args){const auto it=types.find(id);return it!=types.end() && it->second==std::pair{op,args};};
+  const auto scalar_float=[&](uint32_t id){return matches_type(id,22u,{32u});};
+  const auto variable_pointee=[&](uint32_t value,uint32_t storage)->uint32_t {
+    const auto v=vars.find(value);if(v==vars.end() || v->second.second!=storage || !in_interface(value))return 0;
+    const auto ptr=types.find(v->second.first);
+    if(ptr==types.end() || ptr->second.first!=32u || ptr->second.second.size()!=2u || ptr->second.second[0]!=storage)return 0;
+    return ptr->second.second[1];
+  };
+  uint32_t coord_type=0,fp=0;
+  if(coord) {
+    coord_type=variable_pointee(coord,1u);const auto t=types.find(coord_type);
+    if(t==types.end() || t->second.first!=23u || t->second.second.size()!=2u || t->second.second[1]!=4u || !scalar_float(t->second.second[0]))return {};
+    fp=t->second.second[0];
+  }
+  if(depth) {
+    const auto d=variable_pointee(depth,3u);
+    if(!scalar_float(d) || (fp && fp!=d))return {};
+    fp=d;
+  }
+  uint32_t bound=words[3];
+  const auto id=[&](){return bound++;};
+  const auto emit=[](Words& out,uint32_t op,std::initializer_list<uint32_t> args){out.push_back((uint32_t(args.size()+1u)<<16u)|op);out.insert(out.end(),args.begin(),args.end());};
+  Words decl,annotations,out(words.begin(),words.begin()+5);
+  const auto type=[&](uint32_t op,std::initializer_list<uint32_t> args){
+    const Words a(args);for(const auto& [key,t]:types)if(t==std::pair{op,a})return key;
+    const auto r=id();decl.push_back((uint32_t(args.size()+2u)<<16u)|op);decl.push_back(r);decl.insert(decl.end(),args.begin(),args.end());types.emplace(r,std::pair{op,a});return r;
+  };
+  const auto res=[&](Words& dest,uint32_t op,uint32_t t,std::initializer_list<uint32_t> args){const auto r=id();dest.push_back((uint32_t(args.size()+3u)<<16u)|op);dest.push_back(t);dest.push_back(r);dest.insert(dest.end(),args.begin(),args.end());return r;};
+  if(!fp)fp=type(22u,{32u});
+  const auto u=type(21u,{32u,0u}),b=type(20u,{});
+  const auto c=MakeDepth20e4SpirvConstants([&](uint32_t t,uint32_t literal){return res(decl,43u,t,{literal});},fp,u);
+  const auto half=res(decl,43u,fp,{0x3f000000u});
+  Words extra_interface;
+  if(!depth) {
+    if(!coord) {
+      coord_type=type(23u,{fp,4u});const auto ptr=type(32u,{1u,coord_type});
+      coord=res(decl,59u,ptr,{1u});emit(annotations,71u,{coord,11u,15u});extra_interface.push_back(coord);
+    }
+    const auto ptr=type(32u,{3u,fp});depth=res(decl,59u,ptr,{3u});
+    emit(annotations,71u,{depth,11u,22u});extra_interface.push_back(depth);
+  }
+  const auto result=[&](uint32_t op,uint32_t t,std::initializer_list<uint32_t> args){return res(out,op,t,args);};
+  const auto quantize=[&](uint32_t guest){return EmitDepth20e4Quantize(result,fp,u,b,c,result(133u,fp,{guest,half}),nearest_even);};
+  bool in_function=false,in_main=false,found_main=false;
+  size_t stores=0;
+  for(size_t i=5;i<words.size();) {
+    const auto n=words[i]>>16u,op=opof(words[i]);const auto w=words.subspan(i,n);
+    if(i==types_begin)out.insert(out.end(),annotations.begin(),annotations.end());
+    if(i==functions_begin)out.insert(out.end(),decl.begin(),decl.end());
+    if(i==entry) {
+      out.push_back((uint32_t(n+extra_interface.size())<<16u)|op);
+      out.insert(out.end(),w.begin()+1,w.end());out.insert(out.end(),extra_interface.begin(),extra_interface.end());
+      if(!depth_replacing)emit(out,16u,{main,12u});
+      i+=n;continue;
+    }
+    if(op==54u) {
+      if(n!=5u || in_function)return {};
+      in_function=true;in_main=w[2]==main;
+      if(in_main){if(found_main)return {};found_main=true;}
+    } else if(op==56u) {if(!in_function)return {};in_function=false;in_main=false;}
+    if(in_function && depth_replacing) {
+      // Direct depth stores only. Reading the old output or creating any
+      // pointer alias would change the original shader's observable state.
+      if(op==62u && n>=3u && w[1]==depth) {
+        const auto q=quantize(w[2]);out.push_back(w[0]);out.push_back(depth);out.push_back(q);
+        out.insert(out.end(),w.begin()+3,w.end());++stores;i+=n;continue;
+      }
+      if(std::find(w.begin()+1,w.end(),depth)!=w.end())return {};
+    }
+    if(in_main && !depth_replacing && op==253u && n==1u) {
+      const auto value=result(61u,coord_type,{coord});const auto z=result(81u,fp,{value,2u});
+      emit(out,62u,{depth,quantize(z)});++stores;
+    }
+    out.insert(out.end(),w.begin(),w.end());i+=n;
+  }
+  if(!found_main || in_function || !stores)return {};
+  out[3]=bound;return out;
+}
+} // namespace hulk::eor::aot
