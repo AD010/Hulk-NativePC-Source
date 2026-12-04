@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a private catalog of exact native DDS extents for Metal/Plastic.
-Use the existing Category 8 texture generation. No texture re-encoding.
+Use the authenticated Category 8 or 9 texture generation. No texture re-encoding.
 """
 import argparse
 import bisect
@@ -23,8 +23,18 @@ def need(ok, message):
 def sha(b):
     return hashlib.sha256(b).hexdigest()
 
-def build(index, wire, parts):
-    need(sha(index)==INDEX_SHA and sha(wire)==WIRE_SHA,'source identity')
+GENERATIONS = {
+    8: (INDEX_SHA, ARC_SHA, 1452233408, 0x568a78ae, OUTPUT_SHA),
+    9: ('3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce',
+        '0527b730296e742f8a0a3fc80d9acf3238ec61c39cf3047495c50ec466c5838c',
+        1461133856, 0x57124812,
+        'fd058d5e16f133b995bac366828e35c5d94681ff8db090f9fa9e39ca90115b3c'),
+}
+
+def build(index, wire, parts, category=8):
+    need(category in GENERATIONS,'unsupported generation')
+    index_sha, arc_sha, archive_bytes, archive_footer, output_sha = GENERATIONS[category]
+    need(sha(index)==index_sha and sha(wire)==WIRE_SHA,'source identity')
     offsets=struct.unpack_from('<53I',index,4)
     need(struct.unpack_from('<I',index)[0]==52 and offsets[0]==216 and offsets[-1]==len(index)-4,'index')
     records=None
@@ -51,7 +61,7 @@ def build(index, wire, parts):
         for m in maps:
             for pos in range(0,len(m),8<<20):digest.update(m[pos:pos+(8<<20)])
             ends.append(ends[-1]+len(m))
-        need(ends[-1]==1452233408 and digest.hexdigest()==ARC_SHA,'archive identity')
+        need(ends[-1]==archive_bytes and digest.hexdigest()==arc_sha,'archive identity')
         def read(off,n):
             need(0<=off<ends[-1] and 0<n<=ends[-1]-off,'archive extent')
             out=bytearray()
@@ -62,7 +72,7 @@ def build(index, wire, parts):
                 off+=count;n-=count
             return bytes(out)
         directory=struct.unpack('<I',read(0,4))[0]
-        need(directory==0x568a78ae,'archive footer identity')
+        need(directory==archive_footer,'archive footer identity')
         result=bytearray(b'HSM3TEX1'+struct.pack('<IIQ',1,len(required),ends[-1])+digest.digest())
         for key in sorted(required):
             off,n,z=records[key];need(not z and off>=4 and off+n<=directory,'indexed extent')
@@ -85,17 +95,18 @@ def build(index, wire, parts):
                 w=max(1,w//2);y=max(1,y//2)
             need(size==len(d),'DDS mip extent')
             result+=struct.pack('<7I',key,off+p,len(d),fmt,width,height,levels)+hashlib.sha256(d).digest()
-    need(sha(result)==OUTPUT_SHA,'catalog identity')
+    need(sha(result)==output_sha,'catalog identity')
     return result
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--index',type=Path,required=True);p.add_argument('--wire',type=Path,required=True)
     p.add_argument('--parts',type=Path,nargs='+',required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--category',type=int,choices=(8,9),default=8)
     a=p.parse_args();out=a.out.resolve();root=Path(__file__).resolve().parents[2]
     need(not out.exists() and (root==Path('/') or (out!=root and root not in out.parents)) and
          all(out!=v.resolve() for v in (a.index,a.wire,*a.parts)),'fresh private output required')
-    result=build(a.index.read_bytes(),a.wire.read_bytes(),a.parts)
+    result=build(a.index.read_bytes(),a.wire.read_bytes(),a.parts,a.category)
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'HSM3TEX1.bin';stage.write_bytes(result);stage.rename(out)
