@@ -16,6 +16,7 @@ on:
           - xbox_nativepc
           - pc2008_asi
           - pc2008_sm3
+          - pc2008_sm3_world_gamma
       pc2008_sm3_pairs:
         description: 'SM3 only: number of original VS/PS pairs (0 = all)'
         type: number
@@ -39,7 +40,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3' && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1319,7 +1320,7 @@ jobs:
 
   pc2008_sm3:
     name: Original PC - private SM3 compiler candidates
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_sm3'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma')
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -1360,6 +1361,7 @@ jobs:
           "HULK_SM3_CROSS=$cross" >> $env:GITHUB_ENV
           "HULK_SM3_FXC=$($fxc.FullName)" >> $env:GITHUB_ENV
       - name: Compile authenticated private original effect pairs
+        if: inputs.target == 'pc2008_sm3'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -1415,3 +1417,76 @@ jobs:
           gh api --method PUT ("repos/AD010/hulk-cloud/contents/private_sm3/run-" + $env:GITHUB_RUN_ID + "-diagnostics.json") --input $input | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Private diagnostic sample upload failed' }
           if ($result -ne 0) { throw 'Some SM3 compiler candidates rejected; private report retained' }
+
+      - name: Build the existing XenosRecomp-derived gamma specializer
+        if: inputs.target == 'pc2008_sm3_world_gamma'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python pc2008_mod/bridge/tools/test_sm3_world_gamma_binding.py
+          if ($LASTEXITCODE -ne 0) { throw 'Specialized binding regression failed' }
+          $build = Join-Path $env:RUNNER_TEMP 'hulk-sm3-gamma-lower'
+          cmake -S pc2008_mod -B $build -G 'Visual Studio 17 2022' -A x64 -DBUILD_TESTING=ON -DHULKPC_GEOMETRY_ONLY=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Gamma lowerer configure failed' }
+          cmake --build $build --config Release --target hulkpc_sm3_gamma_lower hulkpc_sm3_original_draw_scope_test hulkpc_bridge_map_test --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Gamma lowerer or portable regression compile failed' }
+          ctest --test-dir $build -C Release -R 'hulkpc_(sm3_original_draw_scope|bridge_map)$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Draw scope or bridge map regression failed' }
+          $lower = Join-Path $build 'Release\hulkpc_sm3_gamma_lower.exe'
+          if (-not (Test-Path -LiteralPath $lower -PathType Leaf)) { throw 'Gamma lowerer unavailable' }
+          "HULK_SM3_GAMMA_LOWER=$lower" >> $env:GITHUB_ENV
+      - name: Compile the 98 specialized SM3 programs and verify base VS linkage
+        if: inputs.target == 'pc2008_sm3_world_gamma'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private repo token unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private source repository not verified' }
+          $work = Join-Path $env:RUNNER_TEMP 'hulk-sm3-world-gamma'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $assets = @{
+            'Hulk-EoR-Offline-USA.zip' = '95dc6cf2b27443e765e71943d282b9cf31f7b106d2ce0d7648735b29dd8e51c7'
+            'Hulk-PC-SM3-CONSOLIDATED-PRIVATE-47139505376.zip' = 'f8a10f718f899fc730a0f8f2b524f6d6089b21a80fb3ab1eca0713996f2887ce'
+            'Hulk-PC-SM3-ABI-PRIVATE-47142664403.zip' = '2a18e72714da40a5b123e771b10ab7fa42df956d633de846f47ecf863f7cbb62'
+          }
+          foreach ($file in $assets.Keys) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $file --dir $work
+            if ($LASTEXITCODE -ne 0) { throw "Private input download failed: $file" }
+            if ((Get-FileHash -LiteralPath (Join-Path $work $file) -Algorithm SHA256).Hash -ne $assets[$file]) { throw "Private input mismatch: $file" }
+          }
+          $report = Join-Path $work 'world-gamma-plan.json'
+          $encoded = gh api 'repos/AD010/hulk-cloud/contents/private_sm3/world-gamma-plan-2026-12-04.json?ref=8cf81e3222f3aeddc89c05ae98d70f60530c8ea0' --jq '.content'
+          if ($LASTEXITCODE -ne 0 -or -not $encoded) { throw 'Original world gamma plan download failed' }
+          [IO.File]::WriteAllBytes($report,[Convert]::FromBase64String(($encoded -join '')))
+          if ((Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash -ne 'da128904c959daa680e4395cd72f73dc48ae9e92daa579ca375f0f99f8cc50af') { throw 'World gamma plan identity mismatch' }
+          $base = Join-Path $work 'base'
+          Expand-Archive -LiteralPath (Join-Path $work 'Hulk-PC-SM3-CONSOLIDATED-PRIVATE-47139505376.zip') -DestinationPath $base
+          Expand-Archive -LiteralPath (Join-Path $work 'Hulk-PC-SM3-ABI-PRIVATE-47142664403.zip') -DestinationPath $base
+          $out = Join-Path $work 'candidate'
+          python pc2008_mod/bridge/tools/compile_sm3_world_gamma_bank.py --pack (Join-Path $work 'Hulk-EoR-Offline-USA.zip') --report $report --lower $env:HULK_SM3_GAMMA_LOWER --cross $env:HULK_SM3_CROSS --fxc $env:HULK_SM3_FXC --base-native $base --out $out
+          $status = $LASTEXITCODE
+          if (-not (Test-Path -LiteralPath (Join-Path $out 'report.json') -PathType Leaf)) { throw 'Gamma compiler did not return a candidate report' }
+          $result = Get-Content -LiteralPath (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
+          Write-Host "SM3_GAMMA compiled=$($result.compiled_and_reflected) bound=$($result.bindings_classified) linked=$($result.base_pairs_linked) expected=$($result.expected)"
+          $zip = Join-Path $work ("Hulk-PC-SM3-WORLD-GAMMA-PRIVATE-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + ".zip")
+          Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private specialized bank upload failed' }
+          if ($status -ne 0 -or $result.compiled_and_reflected -ne 98 -or $result.bindings_classified -ne 98 -or $result.base_pairs_linked -ne 98) {
+            throw 'Specialized SM3 compiler or linkage incomplete; private diagnostic output retained'
+          }
+      - name: Compile current Win32 ASI and run native regressions
+        if: inputs.target == 'pc2008_sm3_world_gamma' && success()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = Join-Path $env:RUNNER_TEMP 'hulk-sm3-gamma-asi'
+          cmake -S pc2008_mod -B $build -G 'Visual Studio 17 2022' -A Win32 -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 ASI configure failed' }
+          cmake --build $build --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 ASI compile failed' }
+          ctest --test-dir $build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 ASI regression failed' }
