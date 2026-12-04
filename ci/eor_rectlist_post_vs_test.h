@@ -47,7 +47,7 @@ inline void TestOriginalRectPostVsReference() {
   const std::array<uint32_t,3> clip_indices{0,1,2};
   assert(IsUnitClipRectInput(clip,clip_indices));
   // A nonzero, axis-aligned rectangle can still have equal rounded
-  // squared diagonal/side lengths. Every corner permutation is unsafe.
+  // squared diagonal/side lengths. Keep the stronger coverage proof conservative.
   const std::array<RectExport4,3> thin{{{-1,-1,0,1},{1,-1,0,1},
       {-1,std::nextafter(-1.f,0.f),0,1}}};
   const std::array<RectExport4,3> subnormal{{{0,0,0,1},{1e-20f,0,0,1},{0,1e-20f,0,1}}};
@@ -72,6 +72,7 @@ inline void TestOriginalRectPostVsReference() {
   invalid=ordinary;invalid[1].clip[0]=std::numeric_limits<float>::infinity();
   assert(!CompleteRectPostVsStrip(invalid));
   invalid=ordinary;invalid[1].position[0]=std::numeric_limits<float>::max();
+  invalid[1].position[1]=0.5f;
   assert(!CompleteRectPostVsStrip(invalid));
   // Deterministic tie rule in the reference, not hardware certification.
   const std::array<RectExport4,3> tied{{{0,0,0,1},{0,0,0,1},{1,0,0,1}}};

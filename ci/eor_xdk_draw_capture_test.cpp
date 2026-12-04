@@ -2,6 +2,7 @@
 #include "../native_port/src/eor_clip_coverage.h"
 #include "eor_rectlist_post_vs_test.h"
 #include "eor_rectlist_fullscreen_test.h"
+#include "eor_rectlist_general_test.h"
 #include "eor_rectlist_spirv_builder_test.h"
 #include <cassert>
 #include <bit>
@@ -353,6 +354,7 @@ void CheckBufferSnapshots() {
 int main() {
   TestOriginalRectPostVsReference();
   TestOriginalFullscreenRectList();
+  TestGeneralRectList();
   TestRectSmoothSpirvBuilder();
   {
     using namespace hulk::eor::xdk;

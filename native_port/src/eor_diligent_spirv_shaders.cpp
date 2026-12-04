@@ -1,6 +1,5 @@
 #include "eor_diligent_spirv_shaders.h"
 #include "eor_spirv_cube_gamma.h"
-#include "eor_rectlist_position_spirv.h"
 #include "eor_original_pipeline_key.h"
 #include "eor_native_pipeline_cache_file.h"
 #include "PipelineStateCache.h"
@@ -247,8 +246,9 @@ Diligent::IShader* DiligentAotShaderModules::GetPositionOnlyRectGeometry() {
   desc.Desc.Name="EoR verified position-only rectangle";
   desc.Desc.ShaderType=SHADER_TYPE_GEOMETRY;
   desc.EntryPoint="main";
-  desc.ByteCode=rectlist::kPositionOnly;
-  desc.ByteCodeSize=sizeof(rectlist::kPositionOnly);
+  const auto code=rectlist::BuildSmoothRectangleSpirv({});
+  desc.ByteCode=code.data();
+  desc.ByteCodeSize=code.size()*sizeof(uint32_t);
   RefCntAutoPtr<IShader> shader;
   state_->device->CreateShader(desc,&shader);
   if(!shader || shader->GetStatus(true)!=SHADER_STATUS_READY ||

@@ -8,11 +8,13 @@
 #include <span>
 
 namespace hulk::eor::native {
-// CPU reference for a future post-VS rectangle stage. The original
+// CPU reference for the native post-VS rectangle stage. The original
 // USA count table at 0x820252d8 specifies three input vertices per rect.
 // Diagonal selection and completion follow the Vulkan rectangle stage
 // in Xenia 95a5c3ee250f, not a claim of independently tested Xenos silicon.
-// No guest vertex bytes, shader invocations or runtime admission change.
+// For a provable axis-aligned rectangle, select the diagonal by corner
+// identity even if float32 squared lengths tie. This is a geometric
+// correction to the reference tie rule, not a verified silicon quirk.
 using RectExport4=std::array<float,4>;
 template<size_t Varyings,size_t Clips=0>
 struct RectPostVsVertex {
@@ -23,15 +25,21 @@ struct RectPostVsVertex {
 inline std::optional<std::array<uint32_t,3>> RectPostVsStripOrder(
     const std::array<RectExport4,3>& positions) noexcept {
   std::array<float,3> squared{};
+  std::array<bool,3> diagonal{},side{};
   for(uint32_t i=0;i<3u;++i) {
     const auto& a=positions[(i+1u)%3u];
     const auto& b=positions[(i+2u)%3u];
     if(!std::isfinite(a[0]) || !std::isfinite(a[1]) ||
        !std::isfinite(b[0]) || !std::isfinite(b[1]))return {};
+    const bool dx=a[0]!=b[0],dy=a[1]!=b[1];
+    diagonal[i]=dx && dy;side[i]=dx!=dy;
     const float x=b[0]-a[0],y=b[1]-a[1];
     squared[i]=x*x+y*y;
-    if(!std::isfinite(squared[i]))return {};
   }
+  for(uint32_t i=0;i<3u;++i)
+    if(diagonal[i] && side[(i+1u)%3u] && side[(i+2u)%3u])
+      return std::array<uint32_t,3>{i,(i+1u)%3u,(i+2u)%3u};
+  for(float length:squared)if(!std::isfinite(length))return {};
   const uint32_t first=squared[0]>squared[1] && squared[0]>squared[2] ? 0u :
       squared[1]>squared[2] ? 1u : 2u;
   return std::array<uint32_t,3>{first,(first+1u)%3u,(first+2u)%3u};
@@ -61,9 +69,16 @@ CompleteRectPostVsStrip(const std::array<RectPostVsVertex<Varyings,Clips>,3>& in
     if(!complete(out[0].clip[slot],out[1].clip[slot],out[2].clip[slot],out[3].clip[slot]))return {};
   return out;
 }
-// Initial GPU admission is deliberately limited to finite, unit-W clip
-// input corners within XY/Z clip bounds. The exact VS proof separately
-// establishes preserved XYW; the fourth post-VS Z is raster-clipped.
+// Ordinary drawing accepts the original three-index groups and runs the
+// geometry stage after the actual VS, including projected or clipped draws.
+// This check is deliberately independent of object-space position values.
+inline bool ValidOriginalRectListIndices(size_t vertex_count,
+    std::span<const uint32_t> indices) noexcept {
+  if(!vertex_count || indices.empty() || indices.size()%3u)return false;
+  for(auto i:indices)if(i>=vertex_count)return false;
+  return true;
+}
+// Stronger unit-W input proof for full-target initialization only.
 // No CPU corner is added to the input stream.
 inline bool IsUnitClipRectInput(std::span<const RectExport4> vertices,
     std::span<const uint32_t> indices) noexcept {
@@ -82,12 +97,9 @@ inline bool IsUnitClipRectInput(std::span<const RectExport4> vertices,
     const float y0=std::min({p[0][1],p[1][1],p[2][1]});
     const float y1=std::max({p[0][1],p[1][1],p[2][1]});
     if(!(x0<x1 && y0<y1))return false;
-    // Both geometry programs select the longest squared XY edge using
-    // separate float32 multiply and add instructions. A very thin rect
-    // can round the diagonal to the length of a side, selecting the
-    // wrong corner under the original tie rule. Require a unique diagonal
-    // before admitting the Draw. Normal squares also rule out a tie
-    // caused by a device flushing subnormal intermediate values.
+    // Keep the conservative original full-coverage proof. Ordinary
+    // drawing does not rely on this proof and handles exact axis-aligned
+    // diagonal selection in the geometry stage.
     const float width=x1-x0,height=y1-y0;
     const float width_squared=width*width,height_squared=height*height;
     const float diagonal_squared=width_squared+height_squared;

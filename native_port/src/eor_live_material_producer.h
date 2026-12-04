@@ -144,7 +144,7 @@ class ScalarAnalysisCache {
         *bank.Images(digest,stage)};
     return entries_.emplace(key,std::move(analysis)).first->second;
   }
-  // Cache only the immutable original VS/PS interface and static clip
+  // Cache only the immutable original VS/PS interface
   // proof. A failed proof is cached too; neither result grants a live Draw.
   bool HasRectShaderProof(const aot::ShaderBank& bank,const aot::Digest& vs,
       const aot::Digest& ps) {
@@ -155,8 +155,7 @@ class ScalarAnalysisCache {
     const auto* v=bank.Find(vs,aot::Stage::Vertex);
     const auto* p=bank.Find(ps,aot::Stage::Pixel);
     const bool proven=v && p &&
-        aot::ResolveRectSmoothInterface(v->spirv,p->spirv).has_value() &&
-        aot::ScalarPreservesClipXYW(v->spirv,true,true);
+        aot::ResolveRectSmoothInterface(v->spirv,p->spirv).has_value();
     // Keep even adversarially many unsupported pair combinations bounded.
     if(rect_proofs_.size()<8192u)rect_proofs_.emplace(key,proven);
     return proven;
@@ -934,14 +933,13 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
     throw std::invalid_argument("Original point Draw has no verified PointSize output");
   pass=OriginalScalarPass(call,*vs,*ps,format,out.geometry.point_list,out.geometry.line_list);
   if(out.geometry.rect_list) {
-    // A genuine live Draw is necessary but not sufficient. Do not lower
-    // clip distances, non-smooth interpolators or unknown raster/cull semantics.
+    // The original VS runs before the geometry stage. Do not confuse
+    // a valid ordinary rectangle draw with the stronger fullscreen
+    // initialization proof or restrict object-space POSITION to clip XYW.
+    // Unsupported clip builtins, interpolation and raster states still fail.
     const auto& geometry=out.geometry;
-    if(vi.inputs.empty() || vi.inputs.front().components!=4u ||
-       vi.inputs.front().uint_bits || geometry.attributes.empty() ||
-       geometry.attributes.front().size()!=geometry.vertex_count ||
-       !cache.HasRectShaderProof(bank,*vs,*ps) ||
-       !native::IsUnitClipRectInput(geometry.attributes.front(),geometry.indices) ||
+    if(!cache.HasRectShaderProof(bank,*vs,*ps) ||
+       !native::ValidOriginalRectListIndices(geometry.vertex_count,geometry.indices) ||
        pass.exact_render_state.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        pass.exact_render_state.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID)
       throw std::invalid_argument("Original RECTLIST post-VS interface or raster proof unsupported");

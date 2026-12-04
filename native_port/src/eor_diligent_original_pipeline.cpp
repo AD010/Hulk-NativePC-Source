@@ -352,11 +352,11 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     const auto* v=bank.Find(pass.original_vertex_shader_sha256,aot::Stage::Vertex);
     const auto* p=bank.Find(pass.original_pixel_shader_sha256,aot::Stage::Pixel);
     if(!pass.original_runtime_draw_verified || !pass.original_runtime_frame ||
-       pass.original_dynamic_font_vertex_layout_verified || pass.source_main_view ||
+       pass.original_dynamic_font_vertex_layout_verified ||
        graphics.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
        graphics.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        graphics.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID ||
-       !v || !p || !aot::ScalarPreservesClipXYW(v->spirv,true,true))
+       !v || !p)
       throw std::invalid_argument("Unverified original RECTLIST pipeline");
     const auto signature=aot::ResolveRectSmoothInterface(v->spirv,p->spirv);
     if(!signature)throw std::invalid_argument("Original RECTLIST smooth stage signature unsupported");

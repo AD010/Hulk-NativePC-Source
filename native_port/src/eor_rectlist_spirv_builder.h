@@ -97,8 +97,12 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
     const auto p=load(channels.front(),constants[i]);
     for(uint32_t k=0;k<2u;++k)xy[i][k]=result(body,81u,tf,{p,k});
   }
-  std::array<uint32_t,3> lengths{};
+  std::array<uint32_t,3> lengths{},diagonal{},side{};
   for(uint32_t i=0;i<3u;++i) {
+    const auto dx=result(body,182u,tb,{xy[(i+2u)%3u][0],xy[(i+1u)%3u][0]});
+    const auto dy=result(body,182u,tb,{xy[(i+2u)%3u][1],xy[(i+1u)%3u][1]});
+    diagonal[i]=result(body,167u,tb,{dx,dy});
+    side[i]=result(body,165u,tb,{dx,dy});
     const auto x=math(131u,tf,xy[(i+2u)%3u][0],xy[(i+1u)%3u][0]);
     const auto y=math(131u,tf,xy[(i+2u)%3u][1],xy[(i+1u)%3u][1]);
     const auto xx=math(133u,tf,x,x),yy=math(133u,tf,y,y);
@@ -108,10 +112,22 @@ inline std::vector<uint32_t> BuildSmoothRectangleSpirv(std::span<const SmoothVar
   const auto gt02=result(body,186u,tb,{lengths[0],lengths[2]});
   const auto first0=result(body,167u,tb,{gt01,gt02});
   const auto first1=result(body,186u,tb,{lengths[1],lengths[2]});
+  // A true axis-aligned rectangle has one edge with both coordinates
+  // different and two edges with exactly one different. This establishes
+  // the geometric diagonal without rounded squared-length comparisons.
+  // For all other shapes retain the reference longest-edge/tie rule.
+  std::array<uint32_t,3> axis{};
+  for(uint32_t i=0;i<3u;++i) {
+    const auto sides=result(body,167u,tb,{side[(i+1u)%3u],side[(i+2u)%3u]});
+    axis[i]=result(body,167u,tb,{diagonal[i],sides});
+  }
   std::array<uint32_t,3> order{};
   for(uint32_t i=0;i<3u;++i) {
     const auto alt=result(body,169u,tu,{first1,constants[(i+1u)%3u],constants[(i+2u)%3u]});
-    order[i]=result(body,169u,tu,{first0,constants[i],alt});
+    auto selected=result(body,169u,tu,{first0,constants[i],alt});
+    for(uint32_t j=0;j<3u;++j)
+      selected=result(body,169u,tu,{axis[j],constants[(i+j)%3u],selected});
+    order[i]=selected;
   }
   // Position and ALL consumed smooth exports use the same original order.
   // Reissue every output store before every EmitVertex: outputs become

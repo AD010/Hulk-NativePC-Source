@@ -12,7 +12,6 @@
 #include "eor_native_font_geometry.h"
 #include "eor_live_material_producer.h"
 #include "eor_spirv_clip_position.h"
-#include "eor_rectlist_position_spirv.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -216,20 +215,13 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
   // post-VS position-only rectangle stage. This is a fixture, not evidence
   // that the game actually issues RECTLIST for this original material.
   if(device->GetDeviceInfo().Features.GeometryShaders==DEVICE_FEATURE_STATE_ENABLED) {
-    ShaderCreateInfo gs_desc{};
-    gs_desc.Desc.Name="EoR RECTLIST position-only geometry";
-    gs_desc.Desc.ShaderType=SHADER_TYPE_GEOMETRY;
-    gs_desc.EntryPoint="main";
-    gs_desc.ByteCode=eor::gpu::rectlist::kPositionOnly;
-    gs_desc.ByteCodeSize=sizeof(eor::gpu::rectlist::kPositionOnly);
-    RefCntAutoPtr<IShader> gs;
-    device->CreateShader(gs_desc,&gs);
-    if(!gs || gs->GetStatus(true)!=SHADER_STATUS_READY)
+    auto* gs=modules.GetPositionOnlyRectGeometry();
+    if(!gs || gs!=modules.GetRectGeometry({}) || gs->GetStatus(true)!=SHADER_STATUS_READY)
       throw std::runtime_error("Position-only RECTLIST module rejected");
     auto graphics=pso.pipeline->GetGraphicsPipelineDesc();
     RefCntAutoPtr<IPipelineState> rectangle,rectangle_repeat;
-    modules.CreateOrReuseOriginalGraphicsPipeline(vertex_shader,pixel,graphics,&rectangle,gs.RawPtr());
-    modules.CreateOrReuseOriginalGraphicsPipeline(vertex_shader,pixel,graphics,&rectangle_repeat,gs.RawPtr());
+    modules.CreateOrReuseOriginalGraphicsPipeline(vertex_shader,pixel,graphics,&rectangle,gs);
+    modules.CreateOrReuseOriginalGraphicsPipeline(vertex_shader,pixel,graphics,&rectangle_repeat,gs);
     if(!rectangle || rectangle.RawPtr()==pso.pipeline.RawPtr() ||
        rectangle.RawPtr()!=rectangle_repeat.RawPtr())
       throw std::runtime_error("RECTLIST geometry PSO identity mismatch");
@@ -260,7 +252,30 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
     for(size_t i=0;i<rectangle_pixels.size();i+=4)
       if(!std::equal(red.begin(),red.end(),rectangle_pixels.begin()+i))
         throw std::runtime_error("RECTLIST did not cover the original FillRect output");
-    std::cout<<"RECTLIST original FillRect VS/PS pixel fixture passed\n";
+    // The same production stage must preserve clipped ordinary draws,
+    // not only the exact full-target geometry used by the coverage gate.
+    const std::array<float,12> clipped{-2,-1,0,1,0,-1,0,1,-2,1,0,1};
+    auto clipped_vb=BufferOf(device,BIND_VERTEX_BUFFER,clipped);
+    IBuffer* clipped_stream=clipped_vb;
+    context->SetRenderTargets(1,&rtv,depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL),
+                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->ClearRenderTarget(rtv,bg,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->SetPipelineState(rectangle);
+    context->SetVertexBuffers(0,1,&clipped_stream,&offset,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->SetIndexBuffer(index,0,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->SetScissorRects(1,&full,64,32);
+    modules.BindDirectFloatRegisters(context,bindings,Stage::Pixel,constants);
+    context->CommitShaderResources(bindings,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->DrawIndexed({3,VT_UINT32,DRAW_FLAG_VERIFY_ALL});
+    context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+    const auto clipped_pixels=ReadPixels(device,context,color);
+    const std::array<std::byte,4> blue{std::byte{0},std::byte{0},std::byte{255},std::byte{255}};
+    for(size_t i=0;i<clipped_pixels.size();i+=4) {
+      const auto& expected=(i/4)%64<32?red:blue;
+      if(!std::equal(expected.begin(),expected.end(),clipped_pixels.begin()+i))
+        throw std::runtime_error("RECTLIST clipped FillRect output mismatch");
+    }
+    std::cout<<"RECTLIST original FillRect full and clipped VS/PS pixel fixtures passed\n";
   } else std::cout<<"RECTLIST GPU fixture skipped: geometry shaders unsupported\n";
   auto without_depth=pass;
   without_depth.exact_render_state.DSVFormat=TEX_FORMAT_UNKNOWN;
