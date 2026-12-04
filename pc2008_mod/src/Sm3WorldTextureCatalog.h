@@ -14,6 +14,7 @@ struct WorldTextureRecord {
 };
 inline constexpr uint32_t WorldTextureCount=1328;
 inline constexpr uint64_t WorldTextureArchiveBytes=1452233408;
+inline constexpr uint64_t WorldTextureArchiveBytes9=1461133856;
 inline constexpr uint32_t WorldTextureCatalogBytes=56+60*WorldTextureCount;
 inline uint32_t WorldU32(const uint8_t* p) noexcept {
     return uint32_t(p[0])|uint32_t(p[1])<<8|uint32_t(p[2])<<16|uint32_t(p[3])<<24;
@@ -68,10 +69,11 @@ class WorldTextureCatalog {
     std::vector<WorldTextureRecord> rows_;
     std::array<uint8_t,32> archiveDigest_{};
 public:
-    bool Parse(std::span<const uint8_t> b) {
+    bool Parse(std::span<const uint8_t> b,uint64_t expectedArchiveBytes=WorldTextureArchiveBytes) {
+        if(expectedArchiveBytes!=WorldTextureArchiveBytes&&expectedArchiveBytes!=WorldTextureArchiveBytes9)return false;
         if(b.size()!=WorldTextureCatalogBytes||std::memcmp(b.data(),"HSM3TEX1",8)||
            WorldU32(b.data()+8)!=1||WorldU32(b.data()+12)!=WorldTextureCount||
-           (uint64_t(WorldU32(b.data()+20))<<32|WorldU32(b.data()+16))!=WorldTextureArchiveBytes)return false;
+           (uint64_t(WorldU32(b.data()+20))<<32|WorldU32(b.data()+16))!=expectedArchiveBytes)return false;
         std::vector<WorldTextureRecord> rows;rows.reserve(WorldTextureCount);
         for(size_t at=56;at<b.size();at+=60){
             const auto* p=b.data()+at;
@@ -80,7 +82,7 @@ public:
             std::copy_n(p+28,32,r.digest.begin());
             std::array<WorldMip,14> layout{};
             if(!r.id||(!rows.empty()&&r.id<=rows.back().id)||r.offset<4||
-               uint64_t(r.offset)+r.bytes>WorldTextureArchiveBytes||!WorldMipLayout(r,layout)||
+               uint64_t(r.offset)+r.bytes>expectedArchiveBytes||!WorldMipLayout(r,layout)||
                std::all_of(r.digest.begin(),r.digest.end(),[](auto x){return x==0;}))return false;
             rows.push_back(r);
         }
