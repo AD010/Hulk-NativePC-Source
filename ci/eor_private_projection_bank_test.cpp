@@ -6,6 +6,7 @@
 #include "../native_port/src/eor_live_projection.h"
 #include "../native_port/src/eor_spirv_clip_position.h"
 #include "../native_port/src/eor_spirv_full_color_write.h"
+#include "../native_port/src/eor_spirv_sample_depth20e4.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -43,6 +44,23 @@ int main(int argc,char** argv) {
     Require(bank.HasFullArchiveCoverage() && bank.size()==5194u &&
         reflection.size()==5194u && effects.PairCount()==2597u,
         "Original shader bank census changed");
+    // Run the exact production 4x Float24 lowering on the authenticated
+    // FillRect pair before compiling the large PPC/game target. This
+    // reproduces the CPU-side rejection in Release #332 without Vulkan.
+    unsigned fillrect_pairs=0;
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest& ps) {
+      if(effect!=0x1edd5adfu || pass!=2u)return;
+      const auto* vertex=bank.Find(vs,aot::Stage::Vertex);
+      const auto* pixel=bank.Find(ps,aot::Stage::Pixel);
+      Require(vertex && pixel,"Original Float24 FillRect pair absent");
+      Require(aot::LowerVertexSampleDepth20e4(vertex->spirv).has_value(),
+          "Original Float24 FillRect vertex sample-depth lowering failed");
+      Require(aot::LowerFragmentDepth20e4(pixel->spirv,true,false,true).has_value(),
+          "Original Float24 FillRect fragment sample-depth lowering failed");
+      ++fillrect_pairs;
+    });
+    Require(fillrect_pairs==1u,"Original Float24 FillRect pair census changed");
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Original Float24 FillRect 4x shader lowering passed\n";
     // Real original writers adjacent to the rejected #318 Resolve.
     // These five effect/pass identities were recovered from the private
     // capture, not selected by shader name. A synthetic position test

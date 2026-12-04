@@ -124,6 +124,39 @@ inline void TestDepth20e4Spirv() {
     assert(!LowerFragmentDepth20e4(Fragment(explicit_depth,true),true,true));
     assert(!LowerFragmentDepth20e4(Fragment(explicit_depth,true),true));
   }
+  // The actual FillRect VS uses literal shuffle component 4 with Position
+  // ID 4. A word-value search falsely detects a pointer escape. This
+  // independent fixture has the same operand grammar, not game bytecode.
+  Words shuffle{0x07230203u,0x10000u,0u,32u,0u};
+  Emit(shuffle,17,{1});Emit(shuffle,14,{0,1});
+  Emit(shuffle,15,{0,1,0x6e69616d,0,3,4});
+  Emit(shuffle,71,{3,30,0});Emit(shuffle,71,{4,11,0});
+  Emit(shuffle,19,{2});Emit(shuffle,22,{7,32});Emit(shuffle,23,{8,7,4});
+  Emit(shuffle,32,{9,1,8});Emit(shuffle,32,{10,3,8});Emit(shuffle,33,{12,2});
+  Emit(shuffle,59,{9,3,1});Emit(shuffle,59,{10,4,3});
+  Emit(shuffle,54,{2,1,0,12});Emit(shuffle,248,{19});
+  Emit(shuffle,61,{8,20,3});Emit(shuffle,79,{8,21,20,20,4,5,2,3});
+  Emit(shuffle,62,{4,21});Emit(shuffle,253,{});Emit(shuffle,56,{});
+  const auto shuffled=LowerVertexSampleDepth20e4(shuffle);
+  assert(shuffled);
+  unsigned original_shuffle=0;
+  for(size_t i=5;i<shuffled->size();i+=(*shuffled)[i]>>16u)
+    if(((*shuffled)[i]&65535u)==79u && (*shuffled)[i+2]==21u) {
+      assert((*shuffled)[i+5]==4u && (*shuffled)[i+6]==5u);
+      ++original_shuffle;
+    }
+  assert(original_shuffle==1u);
+  auto escaped=shuffle;
+  const Words read_position{0x0004003du,8u,22u,4u};
+  escaped.insert(escaped.end()-2,read_position.begin(),read_position.end());
+  assert(!LowerVertexSampleDepth20e4(escaped));
+  assert(!SpirvInstructionMayReferenceId(Words{0x00050051u,7u,23u,20u,4u},4u));
+  assert(SpirvInstructionMayReferenceId(Words{0x00050051u,7u,23u,4u,0u},4u));
+  assert(!SpirvInstructionMayReferenceId(Words{0x0006000cu,7u,23u,11u,4u,20u},4u));
+  assert(SpirvInstructionMayReferenceId(Words{0x0006000cu,7u,23u,11u,4u,4u},4u));
+  assert(SpirvInstructionMayReferenceId(Words{0x000300f7u,4u,0u},4u));
+  assert(!SpirvInstructionMayReferenceId(Words{0x000300f7u,20u,4u},4u));
+  assert(SpirvInstructionMayReferenceId(Words{0x000300f9u,4u,0u},4u));
   const auto sample_vs=LowerVertexSampleDepth20e4(Vertex());
   const auto sample_ps=LowerFragmentDepth20e4(Fragment(false),true,false,true);
   assert(sample_vs && sample_ps);

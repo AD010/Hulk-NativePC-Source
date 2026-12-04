@@ -76,7 +76,7 @@ inline std::optional<std::vector<uint32_t>> LowerVertexSampleDepth20e4(std::span
     if(i>=first_fn) {
       if(op==62u && n>=3u && w[1]==position) {
         const auto r=bound++;emit(out,79u,{zw_type,r,w[2],w[2],2u,3u});emit(out,62u,{zw,r});++stores;
-      } else if(std::find(w.begin()+1,w.end(),position)!=w.end())return {};
+      } else if(SpirvInstructionMayReferenceId(w,position))return {};
     }
     i+=n;
   }

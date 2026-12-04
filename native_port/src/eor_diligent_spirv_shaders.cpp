@@ -292,7 +292,9 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
         aot::LowerVertexSampleDepth20e4(binary->spirv) :
         aot::LowerFragmentDepth20e4(lowered.empty()?binary->spirv:lowered,
           depth20e4!=Depth20e4Mode::Truncate,depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA,implicit_sample);
-    if(!quantized)throw std::invalid_argument(depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA ?
+    if(!quantized)throw std::invalid_argument(implicit_sample && stage==aot::Stage::Vertex ?
+        "Unverified D24FS8 vertex sample-depth interface" :
+        depth20e4==Depth20e4Mode::NearestEvenExplicitMSAA ?
         "D24FS8 MSAA explicit depth interface unverified" :
         "Unverified D24FS8 shader depth interface");
     lowered=std::move(*quantized);

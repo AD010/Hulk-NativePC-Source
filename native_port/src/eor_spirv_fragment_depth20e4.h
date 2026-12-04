@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_spirv_depth20e4.h"
+#include "eor_spirv_id_operands.h"
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -206,7 +207,7 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
       // Only direct loads are supported. Refuse input pointer aliasing.
       for(const auto& [var,t]:center_inputs) {
         (void)t;
-        if(std::find(w.begin()+1,w.end(),var)!=w.end())return {};
+        if(SpirvInstructionMayReferenceId(w,var))return {};
       }
     }
     if(in_function && depth_replacing) {
@@ -216,7 +217,7 @@ inline std::optional<std::vector<uint32_t>> LowerFragmentDepth20e4(
         const auto q=quantize(w[2]);out.push_back(w[0]);out.push_back(depth);out.push_back(q);
         out.insert(out.end(),w.begin()+3,w.end());++stores;i+=n;continue;
       }
-      if(std::find(w.begin()+1,w.end(),depth)!=w.end())return {};
+      if(SpirvInstructionMayReferenceId(w,depth))return {};
     }
     if(in_main && !depth_replacing && op==253u && n==1u) {
       uint32_t z=0;
