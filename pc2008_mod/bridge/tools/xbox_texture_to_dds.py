@@ -223,6 +223,27 @@ def decode(lfxt,key,stream=None,stream_key=None,*,resident_only=False):
     mips=[untile(data,mw,mh,bpb) for mw,mh,data in layouts]
     return name,make_dds(w,h,fmt,mips)
 
+def decode_complete(raw,key,stream=None,stream_key=None,*,resident_only=False):
+    """Select the authored layout, never fall back after a packed decode fails.
+
+    Keep decode() for byte-identical reproduction of older pinned generations.
+    New interactive conversions use this entry point.
+    """
+    require(not (stream is not None and resident_only),'conflicting stream modes')
+    require(100<=len(raw)<=LIMIT and raw[:4]==b'LFXT','BC texture envelope')
+    fmt,w,h=descriptor(raw)
+    d=struct.unpack('>13I',raw[-52:])
+    if d[11]:
+        if stream is not None or resident_only:
+            from packed_bc_streams import decode as packed_stream
+            return packed_stream(raw,key,stream,stream_key,resident_only=resident_only)
+        require(stream_key is None,'missing source stream')
+        from packed_bc_mips import decode as packed_standalone
+        return packed_standalone(raw,key)
+    require(stream_key is None or stream is not None or resident_only,'missing source stream')
+    return decode(raw,key,stream,stream_key,resident_only=resident_only)
+
+
 def make_dds(w,h,fmt,mips):
     count=len(mips)
     require(fmt in (0x12,0x13,0x14),"unsupported BC format")
@@ -256,7 +277,7 @@ def main():
         else:
             require(a.resident_only,"matching TexStreams archive required")
             resident_only=True
-    name,dds=decode(raw,a.hash,stream,sk if stream is not None or resident_only else None,resident_only=resident_only)
+    name,dds=decode_complete(raw,a.hash,stream,sk if stream is not None or resident_only else None,resident_only=resident_only)
     require(a.output.suffix.lower()==".dds","output must be DDS")
     with a.output.open("xb") as f:
         f.write(dds)

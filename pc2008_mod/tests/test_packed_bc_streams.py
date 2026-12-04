@@ -7,6 +7,8 @@ import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'bridge'/'tools'))
 from packed_bc_streams import decode
+from xbox_texture_to_dds import decode_complete
+from build_texture_cache import match
 from stage_pc_packed_stream_textures import dds_layout, native, special_layout
 
 
@@ -67,6 +69,22 @@ class PackedBCStreams(unittest.TestCase):
             self.assertEqual(special_layout(txfl,name,fmt),(w,h,n,dds))
             with self.assertRaises(ValueError):special_layout(txfl[:-1],name,fmt)
             with self.assertRaises(ValueError):special_layout(txfl,name,29 if fmt==6 else 6)
+
+    def test_complete_dispatch_and_cache_use_all_authored_levels(self):
+        raw,key,stream,sk,levels=fixture()
+        name,full=decode_complete(raw,key,stream,sk)
+        _,resident=decode_complete(raw,key,stream_key=sk,resident_only=True)
+        self.assertEqual(full[128:],b''.join(levels))
+        self.assertEqual(resident[128:],b''.join(levels[1:]))
+        _,data,metadata=match(native(name,1,resident),key,raw,stream,sk,complete_mips=True)
+        self.assertEqual(data,full)
+        self.assertEqual(metadata['xbox'],[64,64,5])
+        self.assertEqual(metadata['pc'],[32,32,4])
+
+    def test_complete_dispatch_never_falls_back_to_incomplete_chain(self):
+        raw,key,stream,sk,_=fixture()
+        for args in ((raw,key),(raw,key,stream[:-1],sk),(raw,key,stream,sk^1)):
+            with self.assertRaises(ValueError):decode_complete(*args)
 
 
 if __name__=='__main__':unittest.main()

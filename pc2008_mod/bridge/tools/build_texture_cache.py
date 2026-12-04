@@ -67,9 +67,10 @@ def pc_dds(raw,key):
     dds_info(data)
     return name,data
 
-def match(pc,key,xb,stream=None,stream_key=None,*,include_same_resolution=False,resident_only=False):
+def match(pc,key,xb,stream=None,stream_key=None,*,include_same_resolution=False,resident_only=False,complete_mips=False):
     name,old=pc_dds(pc,key)
-    xn,new=x.decode(xb,key,stream,stream_key,resident_only=resident_only)
+    decoder=x.decode_complete if complete_mips else x.decode
+    xn,new=decoder(xb,key,stream,stream_key,resident_only=resident_only)
     x.require(name.upper()==xn.upper(),'texture names differ')
     w,h,m,fmt=dds_info(old); W,H,M,F=dds_info(new)
     x.require(fmt==F and W*h==H*w and W>=w and H>=h and M>=m,
@@ -111,7 +112,7 @@ def is_platform_ui(name):
 
 
 def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_resolution=False,
-          samples=None,include_platform_ui=False,paired_ui_keys=(),allow_archive_only=False):
+          samples=None,include_platform_ui=False,paired_ui_keys=(),allow_archive_only=False,complete_mips=False):
     pc=pc_textures(pc_index); xbox=x.read_index(xb_index,region)
     textures=xbox['Textures']; stream_entries=xbox.get('TexStreams',{})
     x.require(not (streams and samples),'choose full streams ARC or sample ZIP, not both')
@@ -126,14 +127,14 @@ def build(pc_index,pc_arc,xb_index,xb_arc,streams,region,out,*,include_same_reso
         report=_build_cache(pc,textures,stream_entries,p,b,st,region,stage,
             partial=partial,has_samples=bool(samples),include_same_resolution=include_same_resolution,
             include_platform_ui=include_platform_ui,paired_ui_keys=paired_ui_keys,
-            allow_archive_only=allow_archive_only)
+            allow_archive_only=allow_archive_only,complete_mips=complete_mips)
         if out.exists():raise ValueError('Output already exists')
         stage.rename(out)
     return report
 
 def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,region,out,*,
                  partial,has_samples,include_same_resolution,include_platform_ui,paired_ui_keys=(),
-                 allow_archive_only=False):
+                 allow_archive_only=False,complete_mips=False):
     paired_ui_keys=frozenset(paired_ui_keys)
     records=[]; skipped=[]; conflicts=set(); seen={}
     # A byte-identical PC DDS can be used by unrelated resources. Do not
@@ -169,7 +170,8 @@ def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,re
                 else:
                     resident_only=True
             digest,data,meta=match(p,key,b,st,sk if st is not None or resident_only else None,
-                                   include_same_resolution=include_same_resolution,resident_only=resident_only)
+                                   include_same_resolution=include_same_resolution,resident_only=resident_only,
+                                   **({'complete_mips':True} if complete_mips else {}))
             meta['source_mips']='resident_only' if resident_only else ('stream_and_resident' if st is not None else 'standalone')
             new_sha=sha(data)
             archive_only=digest in conflicts
@@ -195,6 +197,7 @@ def _build_cache(pc,textures,stream_entries,pc_reader,xb_reader,stream_reader,re
             'include_platform_ui':include_platform_ui,
             'stream_source':'full_arc' if stream_reader is not None else ('sample_zip' if has_samples else 'none'),
             'replacements':records,'skipped':skipped,'conflicting_pc_dds':sorted(conflicts)}
+    if complete_mips:report['mip_decoder']='authored_packed_layout_v2'
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     return report
 
@@ -210,7 +213,7 @@ def main():
     a=p.parse_args()
     r=build(a.pc_index,a.pc_arc,a.xb_index,a.xb_arc,a.streams,a.region,a.out,
             include_same_resolution=a.include_same_resolution,samples=a.samples,
-            include_platform_ui=a.include_platform_ui)
+            include_platform_ui=a.include_platform_ui,complete_mips=True)
     print(len(r['replacements']),'matched original Xbox texture replacements; see report.json')
 
 if __name__=='__main__': main()
