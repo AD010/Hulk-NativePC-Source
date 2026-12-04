@@ -1,0 +1,149 @@
+#pragma once
+#include "Sm3NativeBank.h"
+#include "Sm3OriginalModelCrosswalk.h"
+#include "Sm3OriginalDrawScope.h"
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+#include <cstdio>
+
+namespace hulkpc::sm3::originalowner {
+#if defined(_MSC_VER) && defined(_M_IX86)
+inline std::atomic<bool> active{false};
+inline std::mutex mutex;
+inline OriginalSurfaceCrosswalk crosswalk;
+inline std::unordered_map<uint32_t,std::vector<OriginalModelMeshOwner>> byMesh;
+inline std::unordered_map<uint32_t,std::vector<uint32_t>> byModel;
+inline std::unordered_set<uint64_t> reported;
+inline size_t total=0;
+inline bool Read(uint32_t a,void* p,size_t n)noexcept {
+    SIZE_T count=0;
+    return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(a)),p,n,&count)!=FALSE&&count==n;
+}
+template<size_t N> bool CodeIs(uint32_t va,const std::array<uint8_t,N>& want)noexcept {
+    std::array<uint8_t,N> got{};return Read(va,got.data(),N)&&got==want;
+}
+inline void Erase(uint32_t model) {
+    const auto found=byModel.find(model);
+    if(found==byModel.end())return;
+    for(auto mesh:found->second){
+        auto i=byMesh.find(mesh);
+        if(i==byMesh.end())continue;
+        auto& owners=i->second;
+        const auto old=owners.size();
+        owners.erase(std::remove_if(owners.begin(),owners.end(),[&](const auto& o){return o.model==model;}),owners.end());
+        total-=old-owners.size();
+        if(owners.empty())byMesh.erase(i);
+    }
+    byModel.erase(found);
+}
+inline void Disable()noexcept {
+    active.store(false,std::memory_order_release);
+}
+inline void Forget(void* self)noexcept {
+    if(!active.load(std::memory_order_acquire))return;
+    try {std::lock_guard lock(mutex);Erase(reinterpret_cast<uint32_t>(self));}
+    catch(...){Disable();}
+}
+inline void Register(void* self)noexcept {
+    if(!active.load(std::memory_order_acquire))return;
+    try{
+        const uint32_t model=reinterpret_cast<uint32_t>(self);
+        auto read=&Read;OriginalModelReader reader(read);
+        std::vector<OriginalModelMeshOwner> rows;
+        if(!reader.Capture(model,rows))return;
+        // Only maintain model ownership for the explicitly staged crosswalk.
+        // No shader/material pointer is manufactured or written to the game.
+        rows.erase(std::remove_if(rows.begin(),rows.end(),[](const auto& row){
+            return !crosswalk.Find(row,row.materialObject);
+        }),rows.end());
+        if(rows.empty())return;
+        std::lock_guard lock(mutex);
+        Erase(model);
+        if(total+rows.size()>200000){Disable();return;}
+        auto& keys=byModel[model];keys.reserve(rows.size());
+        for(const auto& row:rows){byMesh[row.mesh].push_back(row);keys.push_back(row.mesh);++total;}
+    }catch(...){Disable();}
+}
+using NativeCall=uint32_t(__thiscall*)(void*,void*);
+static uint32_t __fastcall Load(void* self,void*,void* stream){
+    Forget(self);
+    const auto result=reinterpret_cast<NativeCall>(0x005b3706u)(self,stream);
+    Register(self);
+    return result;
+}
+using NativeDestroy=uint32_t(__thiscall*)(void*,uint32_t);
+static uint32_t __fastcall Destroy(void* self,void*,uint32_t flags){
+    Forget(self);
+    return reinterpret_cast<NativeDestroy>(0x005b34cfu)(self,flags);
+}
+inline bool ReplaceSlot(uint32_t addr,void* expected,void* replacement)noexcept {
+    auto slot=reinterpret_cast<void* volatile*>(uintptr_t(addr));
+    DWORD old=0;
+    if(!VirtualProtect(const_cast<void**>(slot),sizeof(void*),PAGE_READWRITE,&old))return false;
+    const bool replaced=InterlockedCompareExchangePointer(slot,replacement,expected)==expected;
+    DWORD ignored=0;
+    const bool protectedAgain=VirtualProtect(const_cast<void**>(slot),sizeof(void*),old,&ignored)!=FALSE;
+    return replaced&&protectedAgain;
+}
+// Only published before device creation, after the original image SHA gate.
+// If installation fails, any already-published callback still forwards to
+// the native implementation with capture disabled.
+inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
+    if(!ini||GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)!=1||
+       GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)!=1||
+       GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini)!=8)return false;
+    if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
+    try {
+        if(!CodeIs(0x005b3706u,std::array<uint8_t,30>{0x55,0x8b,0xec,0x81,0xec,0x10,0x02,0x00,0x00,0x53,0x56,0x57,0x8b,0xf9,0xe8,0xfe,0xfb,0xff,0xff,0x8b,0x5d,0x08,0x53,0x8b,0xcf,0xe8,0x53,0x9c,0xfd,0xff}))return false;
+        if(!CodeIs(0x005b34cfu,std::array<uint8_t,28>{0x56,0x8b,0xf1,0xe8,0xfc,0xfe,0xff,0xff,0xf6,0x44,0x24,0x08,0x01,0x74,0x07,0x56,0xe8,0xee,0xfd,0xff,0xff,0x59,0x8b,0xc6,0x5e,0xc2,0x04,0x00}))return false;
+        if(!CodeIs(0x005b365du,std::array<uint8_t,70>{0x55,0x8b,0xec,0x56,0x8b,0x75,0x08,0x8b,0x06,0x57,0x6a,0x04,0x8d,0x4d,0x08,0x51,0x8b,0xce,0xff,0x50,0x0c,0x8b,0x4d,0x0c,0x33,0xff,0x57,0xff,0x75,0x08,0xe8,0x6b,0xfe,0xff,0xff,0x39,0x7d,0x08,0x7e,0x18,0x8b,0x4d,0x0c,0x57,0xe8,0x40,0x2a,0x03,0x00,0x50,0x56,0xe8,0x55,0x31,0x03,0x00,0x47,0x3b,0x7d,0x08,0x59,0x59,0x7c,0xe8,0x5f,0x8b,0xc6,0x5e,0x5d,0xc3}))return false;
+        if(!CodeIs(0x005e68b9u,std::array<uint8_t,49>{0x55,0x8b,0xec,0x56,0x8b,0xf1,0x57,0x8b,0x7d,0x08,0x8d,0x46,0x08,0x50,0x57,0xe8,0x8c,0x9b,0xf9,0xff,0x59,0x59,0x8b,0x0e,0x57,0xe8,0xbb,0x40,0xff,0xff,0x8b,0x07,0x6a,0x04,0x8d,0x4d,0x08,0x51,0x8b,0xcf,0xff,0x50,0x0c,0x5f,0x5e,0x5d,0xc2,0x04,0x00}))return false;
+        if(!CodeIs(0x005e67eau,std::array<uint8_t,116>{0x55,0x8b,0xec,0x53,0x56,0x8b,0x75,0x0c,0x57,0x8b,0x7d,0x08,0x8d,0x46,0x0c,0x50,0x8d,0x46,0x34,0x50,0x8d,0x46,0x1c,0x50,0x8d,0x46,0x18,0x50,0x57,0xe8,0x4d,0x9c,0xf9,0xff,0x59,0x59,0x50,0xe8,0x1c,0x00,0x02,0x00,0x59,0x59,0x50,0xe8,0xaf,0x69,0xfc,0xff,0x59,0x59,0x50,0xe8,0x62,0x7a,0xff,0xff,0x8b,0x07,0x59,0x59,0x6a,0x04,0x8d,0x4d,0x0c,0x51,0x8b,0xcf,0xff,0x50,0x0c,0x33,0xdb,0x53,0xff,0x75,0x0c,0x8b,0xce,0xe8,0xa5,0xc7,0xfc,0xff,0x39,0x5d,0x0c,0x7e,0x16,0x57,0x53,0x8b,0xce,0xe8,0x2e,0x6e,0xff,0xff,0x8b,0xc8,0xe8,0x64,0x00,0x00,0x00,0x43,0x3b,0x5d,0x0c,0x7c,0xea,0x8b,0xc7,0x5f}))return false;
+        if(!CodeIs(0x005e60ceu,std::array<uint8_t,27>{0x8b,0x01,0xa8,0x01,0x74,0x07,0x83,0xe0,0xfe,0x8b,0xc8,0xeb,0x02,0x8b,0x08,0x8b,0x44,0x24,0x04,0x6b,0xc0,0x38,0x03,0xc1,0xc2,0x04,0x00}))return false;
+        if(!CodeIs(0x005dd67cu,std::array<uint8_t,25>{0x8b,0x01,0xa8,0x01,0x74,0x07,0x83,0xe0,0xfe,0x8b,0xc8,0xeb,0x02,0x8b,0x08,0x8b,0x44,0x24,0x04,0x6b,0xc0,0x0c,0x03,0xc1,0xc2}))return false;
+        if(!CodeIs(0x00604530u,std::array<uint8_t,26>{0x8b,0x01,0x8b,0xd0,0x83,0xe2,0x02,0x74,0x04,0x8b,0xc8,0xeb,0x0d,0xa8,0x01,0x74,0x07,0x8b,0xc8,0x83,0xe1,0xfe,0xeb,0x02,0x8b,0x08}))return false;
+        uint32_t loader=0,dtor=0;
+        if(!Read(0x007fd094u,&loader,4)||loader!=0x005b3706u||
+           !Read(0x007fd090u,&dtor,4)||dtor!=0x005b34cfu)return false;
+        std::vector<uint8_t> b;std::array<uint8_t,32> sha{};
+        WorldMaterialCatalog materials;
+        if(!ReadPrivate(sm3Root/L"HSM3WIR1.bin",238892,b)||!Digest(b,sha)||
+           Hex(sha)!=L"0a6e9d2c4f125402abd47450a83ae843c5d0735554e7d4dc6cdc76c93454ea56"||!materials.Parse(b))return false;
+        OriginalSurfaceCrosswalk table;
+        if(!ReadPrivate(sm3Root/L"HSM3OWN1.bin",1420,b)||!Digest(b,sha)||
+           Hex(sha)!=L"bacbe040efe19332e2cb30100911b4bc3ae4491577c393270a58596e095d0410"||!table.Parse(b,materials))return false;
+        crosswalk=std::move(table);
+        if(!ReplaceSlot(0x007fd090u,reinterpret_cast<void*>(uintptr_t(dtor)),reinterpret_cast<void*>(&Destroy)))return false;
+        if(!ReplaceSlot(0x007fd094u,reinterpret_cast<void*>(uintptr_t(loader)),reinterpret_cast<void*>(&Load)))return false;
+        active.store(true,std::memory_order_release);return true;
+    }catch(...){Disable();return false;}
+}
+// Read-only live observation from the already authenticated one-use draw
+// context. No render substitution: source pass, geometry and dynamic light
+// blocks are not interchangeable yet. Pointer and count revalidation rejects
+// stale/reused objects and multiple possible model owners.
+inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
+    if(!active.load(std::memory_order_acquire))return;
+    try {
+        std::lock_guard lock(mutex);
+        const auto i=byMesh.find(ctx.mesh);
+        if(i==byMesh.end()||i->second.size()!=1)return;
+        const auto& row=i->second.front();
+        if(row.triangles!=triangles)return;
+        const auto* p=crosswalk.Find(row,ctx.item);
+        if(!p)return;
+        auto read=&Read;OriginalModelReader reader(read);
+        if(!reader.Verify(row))return;
+        const uint64_t key=(uint64_t(p->model)<<32)|p->pcOrdinal;
+        if(!reported.insert(key).second)return;
+        char message[256]{};
+        std::snprintf(message,sizeof(message),
+            "[HulkPC] SM3 live owner candidate model=%08x pc_surface=%u xbox_surface=%u xbox_key=%08x (no replacement)\n",
+            p->model,p->pcOrdinal,p->xboxOrdinal,p->xboxKey);
+        OutputDebugStringA(message);
+    }catch(...){Disable();}
+}
+#endif
+} // namespace hulkpc::sm3::originalowner

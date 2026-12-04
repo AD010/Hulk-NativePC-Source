@@ -3,6 +3,7 @@
 #include "Sm3DrawSites.h"
 #include <cmath>
 #include "Sm3NativeBank.h"
+#include "Sm3OriginalModelOwnerHook.h"
 #include <atomic>
 #include <mutex>
 
@@ -114,6 +115,9 @@ inline bool Install(const wchar_t* ini){
             DWORD ignored=0;const bool protectedAgain=VirtualProtect(site,8,protection,&ignored)!=FALSE;
             if(!ok||!flushed||!protectedAgain)return;
         }
+        // Optional read-only ownership capture. Failed capture initialization
+        // does not affect the existing two-pass shared shader route.
+        originalowner::Install(ini,bankRoot);
         enabled.store(true,std::memory_order_release);
     });
     return enabled.load(std::memory_order_acquire);
@@ -150,6 +154,7 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
              Draw&& draw,HRESULT& result)noexcept{
     if(!Enabled()||!dev||type!=D3DPT_TRIANGLELIST||base||min||start||!triangles)return false;
     OriginalDrawContext ctx{};if(!OriginalDrawScope::Take(caller,ctx))return false;
+    originalowner::Observe(ctx,triangles);
     auto read=[](uint32_t a,void* p,size_t n){SIZE_T done=0;return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(a)),p,n,&done)&&done==n;};
     uint32_t effect=0,wrapper=0;
     if(!OriginalDrawMaterial(read,ctx,reinterpret_cast<uint32_t>(dev),triangles,effect,wrapper))return false;
