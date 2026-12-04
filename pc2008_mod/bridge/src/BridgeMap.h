@@ -29,7 +29,9 @@ static int HbConsume(const char* data,unsigned size,unsigned* pos,const char* to
 static unsigned HbMapMask(const char* data,unsigned size,int category){
  unsigned pos=0,mask=0;
  if(!data||!size)return 0;
- if(category==7){
+ if(category==8){
+  if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-hd-models-v1\nindex.ind\n"))return 0;
+ }else if(category==7){
   if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-hd-sky-v1\nindex.ind\n"))return 0;
  }else if(category==6){
   if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-hd-integrated-v1\nindex.ind\n"))return 0;
@@ -58,7 +60,7 @@ static unsigned HbMapMask(const char* data,unsigned size,int category){
  if(category==4)return mask==HB_PHYSICS?mask:0;
  if(category==5)return mask==HB_PARTICLE_WORLD?mask:0;
  if(category==6)return mask==HB_HD_INTEGRATED?mask:0;
- if(category==7)return mask==HB_HD_SKY?mask:0;
+ if(category==7||category==8)return mask==HB_HD_SKY?mask:0;
  return (mask&~(HB_MODELS|HB_SHADERS|HB_TEXTURES))?0:mask;
 }
 #endif

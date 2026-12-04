@@ -55,7 +55,7 @@ static __declspec(naked) void BindShim(){
 inline bool Install(const wchar_t* ini) {
  if(!ini||!*ini||GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)!=1)return false;
  const unsigned category=GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini);
- if(category<5||category>7)return false;
+ if(category<5||category>8)return false;
  auto* host=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!host)return false;
  const unsigned char original[]={0x53,0x53,0x53,0xff,0x76,0x28,0x8b,0xcf,0xe8,0x70,0x1e,0xfe,0xff,0x6a,0x06,0xb9};
  auto* site=host+0x1e7650;
@@ -94,14 +94,19 @@ inline bool Install(const wchar_t* ini) {
   static_assert(sizeof(pins)/sizeof(pins[0])+1==sizeof(pinnedFiles)/sizeof(pinnedFiles[0]));
   for(unsigned i=0;i<sizeof(pins)/sizeof(pins[0]);++i){
    const wchar_t* digest=pins[i].sha;
-   if(category==7){
+   if(category>=7){
     if(std::wcscmp(pins[i].name,L"index.ind")==0)digest=L"fcb9417966204842736271b0672a499bedcd329c6325d5333dd0c8a268f61cb7";
     else if(std::wcscmp(pins[i].name,L"DATASETS.ARC")==0)digest=L"ba6517ef946f341f3614d78de2a0c3f589159746f1de54708528cf9ed029b7be";
+   }
+   if(category==8){
+    if(std::wcscmp(pins[i].name,L"index.ind")==0)digest=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2";
+    else if(std::wcscmp(pins[i].name,L"MODELS.ARC")==0)digest=L"4dd4ce01888e9d33f10de65a89333d2c472aa35760f109ff5f83c04fc563a9f1";
+    else if(std::wcscmp(pins[i].name,L"QUICKDAT.ARC")==0)digest=L"e494165f8b3ef1d537fab522d96df25209dbcb378969ce2c49d4127cc59ffefb";
    }
    pinnedFiles[i]=PinFile(root+pins[i].name,digest);
    if(pinnedFiles[i]==INVALID_HANDLE_VALUE){Unpin();return false;}
   }
-  if(category==7){
+  if(category>=7){
    pinnedFiles[12]=PinFile(root+L"ANIMATIO.ARC",L"5e2f3b193c1a586dc9134d08096e9f4c7284d50adc9f0a1f233303c40fcce493");
    if(pinnedFiles[12]==INVALID_HANDLE_VALUE){Unpin();return false;}
   }
