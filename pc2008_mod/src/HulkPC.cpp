@@ -766,7 +766,7 @@ bool InitializePCOutsideLoaderLock() {
   if(cameraFarPlaneScale>1.0001f) TryInstallCameraFarPlaneHook();
   TryInstallCityLodHook();
   TryInstallSkyClockHook();
-  TryInstallSharedSM3();
+  // Shared SM3 code publication is restricted to the Direct3DCreate9 bootstrap.
   // HookIat is idempotent and independently serialized. Retry immediately
   // if Direct3D9 became available since DLL_PROCESS_ATTACH.
   if(!HookIat())return false;

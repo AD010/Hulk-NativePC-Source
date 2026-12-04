@@ -1,5 +1,7 @@
 #pragma once
 #include "Sm3OriginalDrawScope.h"
+#include "Sm3DrawSites.h"
+#include <cmath>
 #include "Sm3NativeBank.h"
 #include <atomic>
 #include <mutex>
@@ -27,14 +29,66 @@ static __declspec(naked) void DrawShim(){
         ret 4
     }
 }
+// 005d6fe9: shader=EDI, item=[EBP+14h].
+static __declspec(naked) void DrawShim2(){
+    __asm {
+        push dword ptr [ebp+14h]
+        push edi
+        push dword ptr [esp+12]
+        push ecx
+        call CallGeometry
+        ret 4
+    }
+}
+// 005d7102 and 005d7179: shader=EBX, item=[EBP+7Ch].
+static __declspec(naked) void DrawShim34(){
+    __asm {
+        push dword ptr [ebp+7ch]
+        push ebx
+        push dword ptr [esp+12]
+        push ecx
+        call CallGeometry
+        ret 4
+    }
+}
+// The final two sites enter via JMP before the original MOV ECX. At entry
+// [ESP] is the renderer, without a CALL return address. Restore that stack
+// slot after the stdcall helper and resume after the original geometry CALL.
+inline const uint32_t resume5=0x005d7291u,resume6=0x005d73abu;
+static __declspec(naked) void DrawShim5(){
+    __asm {
+        mov ecx,[edi+14h]
+        push dword ptr [ebp-8]
+        push esi
+        push dword ptr [esp+8]
+        push ecx
+        call CallGeometry
+        lea esp,[esp+4]
+        jmp dword ptr [resume5]
+    }
+}
+static __declspec(naked) void DrawShim6(){
+    __asm {
+        mov ecx,[esi+14h]
+        push edi
+        push ebx
+        push dword ptr [esp+8]
+        push ecx
+        call CallGeometry
+        lea esp,[esp+4]
+        jmp dword ptr [resume6]
+    }
+}
 // Caller has already authenticated the complete original on-disk HULK.EXE.
 inline bool Install(const wchar_t* ini){
     if(!ini||GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)!=1)return false;
     std::call_once(installOnce,[&]{
         if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return;
-        auto* site=reinterpret_cast<unsigned char*>(0x005d6f50u);
-        const unsigned char expected[]={0x8b,0x4f,0x14,0xe8,0x4d,0x38,0x00,0x00};
-        if(std::memcmp(site,expected,8))return;
+        for(size_t i=0;i<DrawSites.size();++i){
+            const auto& site=DrawSites[i];
+            if(std::memcmp(reinterpret_cast<const void*>(site.material-8u),DrawPairBytes[i].data(),32)||
+               std::memcmp(reinterpret_cast<const void*>(site.block),site.original.data(),8))return;
+        }
         bankRoot=std::filesystem::path(ini).parent_path()/L"HulkBridge"/L"SM3";
         // Do not publish a hook before the actual bank and its material ABI
         // have passed their original SHA gates.
@@ -44,15 +98,23 @@ inline bool Install(const wchar_t* ini){
         HMODULE module=nullptr;
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                               reinterpret_cast<LPCWSTR>(&DrawShim),&module))return;
-        unsigned char patch[8];std::memcpy(patch,expected,8);
-        const uint32_t displacement=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&DrawShim)-0x005d6f58u);
-        std::memcpy(patch+4,&displacement,4);
-        LONG64 before,after;std::memcpy(&before,expected,8);std::memcpy(&after,patch,8);
-        DWORD protection=0;if(!VirtualProtect(site,8,PAGE_EXECUTE_READWRITE,&protection))return;
-        const bool ok=InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(site),after,before)==before;
-        if(ok)FlushInstructionCache(GetCurrentProcess(),site,8);
-        DWORD ignored=0;VirtualProtect(site,8,protection,&ignored);
-        enabled.store(ok,std::memory_order_release);
+        using Shim=void(*)();
+        const std::array<Shim,6> shims{&DrawShim,&DrawShim2,&DrawShim34,&DrawShim34,&DrawShim5,&DrawShim6};
+        // Initialization occurs before the first D3D9 API creation. If a
+        // publication fails, any installed routes remain pass-through;
+        // replacement is enabled only after all six sites have succeeded.
+        for(size_t i=0;i<DrawSites.size();++i){
+            const auto& desc=DrawSites[i];auto* site=reinterpret_cast<unsigned char*>(desc.block);
+            std::array<uint8_t,8> patch{};
+            if(!BuildDrawPatch(desc,static_cast<uint32_t>(reinterpret_cast<uintptr_t>(shims[i])),patch))return;
+            LONG64 before,after;std::memcpy(&before,desc.original.data(),8);std::memcpy(&after,patch.data(),8);
+            DWORD protection=0;if(!VirtualProtect(site,8,PAGE_EXECUTE_READWRITE,&protection))return;
+            const bool ok=InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(site),after,before)==before;
+            const bool flushed=ok&&FlushInstructionCache(GetCurrentProcess(),site,8)!=FALSE;
+            DWORD ignored=0;const bool protectedAgain=VirtualProtect(site,8,protection,&ignored)!=FALSE;
+            if(!ok||!flushed||!protectedAgain)return;
+        }
+        enabled.store(true,std::memory_order_release);
     });
     return enabled.load(std::memory_order_acquire);
 }
