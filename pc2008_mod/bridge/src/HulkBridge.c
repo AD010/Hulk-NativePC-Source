@@ -19,6 +19,11 @@ static char virtual_map[MAX_PATH];
 static volatile long intercepted_count;
 static volatile long generation;
 static volatile long texture_sidecar;
+static volatile long particle_ready;
+void HulkBridgeSetParticleMaterialReady(int ready){InterlockedExchange(&particle_ready,ready?1:0);}
+int HulkBridgeParticlesSelected(void){
+ return InterlockedCompareExchange(&generation,0,0)==HB_SIDECAR && (active_mask&HB_PARTICLES)!=0;
+}
 int HulkBridgeOriginalTextureOwners(void){
  const long sidecar=InterlockedCompareExchange(&texture_sidecar,0,0);
  const long selected=InterlockedCompareExchange(&generation,0,0);
@@ -122,7 +127,8 @@ static int CheckArc(const char *path,const HbGroup *g){
  if(f==(HANDLE)(-1))return 0;
  DWORD high=0,n=GetFileSize(f,&high),got=0;
  unsigned char prefix[4];int ok=0;
- if(!high&&n>=32&&n<=512u*1024u*1024u&&ReadFile(f,prefix,4,&got,0)&&got==4){
+ const DWORD limit=HbGroupName(g,"Textures")&&InterlockedCompareExchange(&particle_ready,0,0)?0x7fffffe0u:512u*1024u*1024u;
+ if(!high&&n>=32&&n<=limit&&ReadFile(f,prefix,4,&got,0)&&got==4){
   DWORD end=HbU32(prefix);
   if(end>=4&&end<n&&n-end<=8u*1024u*1024u&&SetFilePointer(f,(long)end,0,0)==end){
    unsigned char *p=(unsigned char*)HeapAlloc(GetProcessHeap(),0,n-end);
@@ -235,7 +241,8 @@ static int InitPaths(void){
 #endif
  if(GetPrivateProfileIntA("ResourceBridge","EnableResourceBridge",0,ini)!=1)return 0;
  const int category=GetPrivateProfileIntA("ResourceBridge","Category",0,ini);
- if(category<1 || category>4)return 0;
+ if(category<1 || category>5)return 0;
+ if(category==5&&!InterlockedCompareExchange(&particle_ready,0,0))return 0;
  if(!Join(virtual_index,MAX_PATH,path,category>=3 ?
           "HulkBridge\\Data\\index.ind":"HulkBridge\\index.ind"))return 0;
  for(unsigned i=0;i<HB_ARCHIVE_COUNT;++i){

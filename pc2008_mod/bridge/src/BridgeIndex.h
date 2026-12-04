@@ -36,7 +36,7 @@ static int HbGroupName(const HbGroup *g,const char *s){
 }
 static unsigned HbGroupMask(const HbGroup *g){
  return HbGroupName(g,"Models")?1u:HbGroupName(g,"ShaderEffects")?2u:HbGroupName(g,"Textures")?4u:
-        HbGroupName(g,"Havoks")?8u:HbGroupName(g,"HavokMopps")?16u:0u;
+        HbGroupName(g,"Havoks")?8u:HbGroupName(g,"HavokMopps")?16u:HbGroupName(g,"PclEffects")?32u:0u;
 }
 static const unsigned char *HbProps(const HbGroup *g,uint32_t i){return g->table+4*g->count+12*i;}
 static int HbIndexCompatible(const HbGroup old[26],const HbGroup next[26],unsigned mask){

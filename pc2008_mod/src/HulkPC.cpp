@@ -18,6 +18,7 @@
 #include "VtableOwnership.h"
 #include "GameImageIdentity.h"
 #include "TextureCacheBridge.h"
+#include "ParticleMaterialHook.h"
 #include "PixelShaderCache.h"
 #include <algorithm>
 #include <atomic>
@@ -35,6 +36,7 @@
 
 static_assert(sizeof(void*) == 4, "The Incredible Hulk PC 2008 is PE32/x86");
 extern "C" int HulkBridgeInitialize(void);
+extern "C" void HulkBridgeSetParticleMaterialReady(int);
 extern "C" int HulkBridgeOriginalTextureOwners(void);
 namespace {
 using Create9 = IDirect3D9* (WINAPI*)(UINT);
@@ -110,9 +112,7 @@ std::mutex shaderMutex, logMutex;
 std::unordered_map<void*,ShaderInfo> shaderMap;
 std::atomic<uint32_t> vsCount{0}, psCount{0}, viewProjCount{0};
 std::once_flag configOnce, resourceBridgeOnce;
-void EnsureResourceBridge() {
-  std::call_once(resourceBridgeOnce,[]{ (void)HulkBridgeInitialize(); });
-}
+void EnsureResourceBridge();
 wchar_t ini[MAX_PATH]{}, logFile[MAX_PATH]{};
 bool fixAspect = false;
 // Optional D3D9 presentation interval override; independent of HUD geometry.
@@ -285,6 +285,15 @@ void LoadConfig() {
     resumeAuthoredSkyTime=GetPrivateProfileIntW(L"Graphics",L"ExperimentalDayNightCycleAfterAuthoredTime",0,ini)==1;
     const UINT cycle=GetPrivateProfileIntW(L"Graphics",L"ExperimentalDayNightCycleMinutes",0,ini);
     if(cycle>=5 && cycle<=180)dayNightCycleMinutes=static_cast<float>(cycle);
+  });
+}
+void EnsureResourceBridge() {
+  std::call_once(resourceBridgeOnce,[]{
+    LoadConfig();
+    const bool ready=hulkpc::particles::Install(ini);
+    HulkBridgeSetParticleMaterialReady(ready?1:0);
+    const int result=HulkBridgeInitialize();
+    if(ready)OutputDebugStringA(result?"[HulkPC] experimental particle generation ready\n":"[HulkPC] particle generation not selected\n");
   });
 }
 void Log(const char* fmt,...) {

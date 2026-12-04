@@ -19,5 +19,9 @@ int main(void){
  assert(!M("HULKBRIDGE-PC-physics-v1\nindex.ind\nHAVOKS.ARC\nHAVOKMOP.ARC\nMODELS.ARC\n",4));
  assert(!M("HULKBRIDGE-PC-world-v1\nindex.ind\nHAVOKS.ARC\nHAVOKMOP.ARC\n",3));
  assert(!M("HULKBRIDGE-PC-physics-v1\nindex.ind\nHAVOKS.ARC\nHAVOKMOP.ARC\nHAVOKMOP.ARC\n",4));
+ assert(M("HULKBRIDGE-PC-particles-v1\nindex.ind\nTEXTURES.ARC\nPCLEFFEC.ARC\n",5)==HB_PARTICLE_WORLD);
+ assert(!M("HULKBRIDGE-PC-particles-v1\nindex.ind\nTEXTURES.ARC\n",5));
+ assert(!M("HULKBRIDGE-PC-particles-v1\nindex.ind\nPCLEFFEC.ARC\n",5));
+ assert(!M("HULKBRIDGE-PC-world-v1\nindex.ind\nTEXTURES.ARC\nPCLEFFEC.ARC\n",3));
  return 0;
 }
