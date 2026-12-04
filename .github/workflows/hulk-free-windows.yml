@@ -1200,8 +1200,28 @@ jobs:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           if (-not $env:GH_TOKEN) { Write-Host 'No token available to save private diagnostic'; exit 0 }
-          $files = @('native_port/out/hulk-compiler-private.log', 'native_port/HULK_BUILD_LOG.txt') | Where-Object { Test-Path $_ }
+          $rectLog = Join-Path $env:RUNNER_TEMP 'hulk-rectlist-gpu-preflight.log'
+          $files = @('native_port/out/hulk-compiler-private.log', 'native_port/HULK_BUILD_LOG.txt', $rectLog) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
           if ($files.Count -eq 0) { Write-Host 'No private compiler output captured'; exit 0 }
+          # The full ZIP stays private. Also retain bounded, run-addressable
+          # text so the actual failed GPU phase is inspectable without a ZIP.
+          $isPrivate = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $isPrivate -ne 'true') { throw 'Private diagnostic destination could not be verified' }
+          $logs = @{}
+          foreach ($file in $files) {
+            $tail = Get-Content -LiteralPath $file -Raw
+            if ($null -eq $tail) { $tail = '' }
+            if ($tail.Length -gt 60000) { $tail = $tail.Substring($tail.Length - 60000) }
+            $logs[[IO.Path]::GetFileName($file)] = $tail
+          }
+          $witness = @{run_id=$env:GITHUB_RUN_ID;attempt=$env:GITHUB_RUN_ATTEMPT;source_sha=$env:GITHUB_SHA;logs=$logs} | ConvertTo-Json -Depth 5 -Compress
+          $privatePath = "private_qa/build-$env:GITHUB_RUN_ID-attempt-$env:GITHUB_RUN_ATTEMPT.json"
+          $payload = Join-Path $env:RUNNER_TEMP 'hulk-private-build-diagnostic-body.json'
+          @{message="Private build diagnostics $env:GITHUB_RUN_ID attempt $env:GITHUB_RUN_ATTEMPT";content=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($witness))} |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath $payload -Encoding utf8
+          gh api --method PUT "repos/AD010/hulk-cloud/contents/$privatePath" --input $payload --silent
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'Private text diagnostic mirror unavailable; retaining full ZIP.' }
+          Remove-Item -LiteralPath $payload -Force -ErrorAction SilentlyContinue
           $zip = Join-Path $env:RUNNER_TEMP 'Hulk-PrivateRunner-Diagnostics.zip'
           Compress-Archive -Path $files -DestinationPath $zip -Force
           gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud --clobber
