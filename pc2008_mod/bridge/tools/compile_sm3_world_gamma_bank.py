@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import struct
 import tempfile
 import zipfile
 
@@ -115,7 +116,60 @@ def load_source(pack,report,lower):
     return jobs
 
 
-def build(pack,cross,fxc,out,report=None,lower=None):
+def load_base_vertices(root, rows):
+    """Read only the exact pinned base ABI and the VS required by each PS.
+    A matching effect ordinal alone does not prove program identity.
+    """
+    from stage_sm3_runtime_bank import ABI_SHA, parse_abi
+    from compile_sm3_spirv import check_native
+    from sm3_native_reflection import reflect
+    data=(root/'HSM3ABI1.bin').read_bytes()
+    require(len(data)==1162204 and sha(data)==ABI_SHA,'base native ABI identity')
+    programs,_=parse_abi(data)
+    start=24+80*len(programs)
+    pairs={(e,o):(v,a,b) for e,o,v,a,b in struct.iter_unpack('<5I',data[start:start+20*2597])}
+    vertices={}
+    for r in rows:
+        e,o,stage,mask,source=identity(r)
+        require((e,o) in pairs and stage==2,'base pair identity')
+        v,a,b=pairs[e,o]
+        require(programs[a][0]==programs[b][0]==source,'base PS source identity')
+        if (e,o) in vertices:
+            continue
+        vs, digest, st, variant, name=programs[v]
+        require(st==1 and variant==0,'base VS stage')
+        code=(root/'programs'/name).read_bytes()
+        require(sha(code)==digest,'base VS digest')
+        check_native(code,1)
+        vertices[e,o]=dict(source=vs,bytecode_sha256=digest,reflection=reflect(code,1))
+    return vertices
+
+
+def variant_bindings(row, info, native, base=None):
+    """Classify the actual specialized bytecode; never reuse base PS registers."""
+    from sm3_native_reflection import reflect, pair_linkage
+    from sm3_binding_recipes import recipe
+    e,o,stage,mask,source=identity(row)
+    require(stage==2 and info['source']==source and info['profile']=='ps_3_0' and
+            info['variant'] in ('alpha0','alpha1'),'specialized program identity')
+    reflection=reflect(native,2)
+    require(reflection==info['native_reflection'],'specialized reflection drift')
+    binding=recipe(info,reflection)
+    require(not binding['unresolved'],'unresolved specialized binding')
+    samplers={op['source_slot'] for op in binding['operations'] if op['kind']=='material_texture'}
+    require(all(0<=s<16 for s in samplers),'specialized sampler extent')
+    observed=sum(1<<s for s in samplers)
+    require(mask>0 and not mask&~observed,'gamma sampler not present in native recipe')
+    linked=None
+    if base is not None:
+        linked=pair_linkage(base['reflection'],reflection)
+        require(linked['declaration_linkage'],'specialized VS/PS linkage')
+    return dict(binding_recipe=binding,source_sampler_mask=observed,
+                base_vs_sha256=base['bytecode_sha256'] if base is not None else None,
+                declaration_linkage=linked, runtime_verified=False)
+
+
+def build(pack,cross,fxc,out,report=None,lower=None,base_native=None):
     from compile_sm3_spirv import compile_one,check_native
     pack,cross,fxc,out=map(lambda p:Path(p).resolve(),(pack,cross,fxc,out))
     root=Path(__file__).resolve().parents[3]
@@ -127,6 +181,7 @@ def build(pack,cross,fxc,out,report=None,lower=None):
     require(not out.exists() and out!=root and root not in out.parents and
             all(p.is_file() and out not in p.parents for p in inputs),'private new output and toolchain required')
     jobs=load_prepared(pack) if report is None else load_source(pack,report,lower)
+    base={} if base_native is None else load_base_vertices(Path(base_native).resolve(),[r for r,_,_ in jobs])
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         folder=Path(tmp)/'candidate';folder.mkdir()
@@ -145,10 +200,17 @@ def build(pack,cross,fxc,out,report=None,lower=None):
                         check_native(native,2)
                         require(sha(native)==info['bytecode_sha256'] and len(native)==info['bytes'],
                                 'compiled bytecode identity')
+                        try:
+                            info['specialized_bindings']=variant_bindings(r,info,native,base.get((r['effect'],r['ordinal'])))
+                        except (ValueError,KeyError,struct.error,UnicodeError) as exc:
+                            info['binding_rejected']=str(exc)
                 results.append({'effect':r['effect'],'ordinal':r['ordinal'],'mask':r['mask'],'result':info})
         accepted=sum(r['result']['status']=='compiled_candidate' and
                      'reflection_rejected' not in r['result'] for r in results)
+        bound=sum('specialized_bindings' in r['result'] for r in results)
+        linked=sum(r['result'].get('specialized_bindings',{}).get('declaration_linkage') is not None for r in results)
         summary={'format':'HulkPC-world-gamma-native-candidate-v1','compiled_and_reflected':accepted,
+                 'bindings_classified':bound,'base_pairs_linked':linked,
                  'expected':98,'source_manifest_sha256':MANIFEST if report is None else None,
                  'source_request_sha256':REQUEST_SHA,
                  'cross_sha256':sha(cross.read_bytes()),'fxc_sha256':sha(fxc.read_bytes()),
@@ -158,12 +220,12 @@ def build(pack,cross,fxc,out,report=None,lower=None):
                            lower_sha256=sha(lower.read_bytes()))
         (folder/'report.json').write_text(json.dumps(summary,indent=2)+'\n')
         folder.rename(out)
-    return accepted
+    return bound if base_native is None else linked
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    for n in ('pack','cross','fxc','out','report','lower'):p.add_argument('--'+n,type=Path)
+    for n in ('pack','cross','fxc','out','report','lower','base-native'):p.add_argument('--'+n,type=Path)
     p.add_argument('--inventory-only',action='store_true')
     a=p.parse_args()
     if a.inventory_only:
@@ -173,5 +235,5 @@ if __name__=='__main__':
     else:
         require(all(getattr(a,n) is not None for n in ('pack','cross','fxc','out')),'compiler inputs required')
         args=vars(a).copy();args.pop('inventory_only')
-        n=build(**args);print(f'{n}/98 compiled and reflected; no runtime acceptance')
+        n=build(**args);print(f'{n}/98 specialized bindings classified (and linked if base supplied); no runtime acceptance')
         raise SystemExit(0 if n==98 else 1)
