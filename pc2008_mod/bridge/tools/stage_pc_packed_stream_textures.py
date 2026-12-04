@@ -182,8 +182,31 @@ def build(index,texture_path,out,*,samples=None,streams=None):
     return {k:v for k,v in report.items() if k not in ('records','deferred')}
 
 
+def build_split(index,texture_path,out,first_part):
+    """Recover the exact previously supplied 7-Zip volumes, then build all streams."""
+    first=Path(first_part).resolve()
+    root=Path(__file__).resolve().parents[3]
+    # Reuse the original project extractor instead of a second 7z implementation.
+    sys.path.insert(0,str(root/'ci'))
+    from audit_hulk_texstreams_split import parts, extract, sha256
+    first,second=parts(first)
+    need((first.stat().st_size,second.stat().st_size)==(471859200,252506863),
+         'original TEXSTREA multipart sizes')
+    target=Path(out).resolve()
+    need(not target.exists() and all(target!=p and target not in p.parents and p not in target.parents
+                                     for p in (root,first,second,Path(index).resolve(),Path(texture_path).resolve())),
+         'private new output required')
+    with tempfile.TemporaryDirectory(prefix='hulk_pc_streams_') as tmp:
+        archive=extract(first,Path(tmp))
+        need(sha256(archive)==STREAMS,'restored TEXSTREA original SHA256')
+        return build(index,texture_path,target,streams=archive)
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for k in ('index','textures','out'):p.add_argument('--'+k,type=Path,required=True)
     g=p.add_mutually_exclusive_group(required=True);g.add_argument('--samples',type=Path);g.add_argument('--streams',type=Path)
-    a=p.parse_args();print(json.dumps(build(a.index,a.textures,a.out,samples=a.samples,streams=a.streams),indent=2))
+    g.add_argument('--first-part',type=Path,help='original TEXSTREA.7z.001 next to TEXSTREA.7z.002')
+    a=p.parse_args()
+    result=build_split(a.index,a.textures,a.out,a.first_part) if a.first_part is not None else build(a.index,a.textures,a.out,samples=a.samples,streams=a.streams)
+    print(json.dumps(result,indent=2))
