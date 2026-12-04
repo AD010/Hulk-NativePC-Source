@@ -52,6 +52,41 @@ Frame Source() {
 }
 int main() {
   {
+    // Same wrapper and extent do not imply the same native allocation:
+    // an explicit rebind can change pitch, tile base or format.
+    const auto make=[](uint32_t reg_index,uint32_t value,bool rebind) {
+      FrameCapture f;
+      const auto bind=[](uint32_t owner) {
+        return RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1,0,owner}};
+      };
+      f.RecordCommand(bind(4));
+      f.RecordCommand(Clear(4,320,180));
+      if(rebind){f.RecordCommand(bind(0));f.RecordCommand(bind(4));}
+      auto second=Clear(4,320,180);
+      auto fixed=*second.captured_clear_fixed;
+      fixed.original_register_values[reg_index]=value;
+      second.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(fixed);
+      f.RecordCommand(second);
+      f.RecordCommand(RawCommand{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1,0,0,12}});
+      f.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,12}});
+      return std::make_shared<const Frame>(f.Finish());
+    };
+    for(const auto& [index,value]:std::array<std::pair<uint32_t,uint32_t>,3>{{{0u,640u},{1u,1024u},{1u,7u<<16u}}}) {
+      auto raw=make(index,value,true);
+      auto normalized=NormalizeOriginalSurfaceEpochs(raw);
+      assert(normalized && normalized!=raw);
+      const auto owner=normalized->commands[4].captured_clear_targets->original_rt0_guest_object;
+      assert(owner!=4u && normalized->commands[3].gpr[2]==owner);
+      assert(raw->commands[4].captured_clear_targets->original_rt0_guest_object==4u);
+      assert(!NormalizeOriginalSurfaceEpochs(make(index,value,false)));
+    }
+    auto unchanged=make(0u,320u,true);
+    assert(NormalizeOriginalSurfaceEpochs(unchanged)==unchanged);
+    // Unrelated RB_SURFACE_INFO high bits are not physical layout.
+    auto hiz=make(0u,320u|0x05000000u,true);
+    assert(NormalizeOriginalSurfaceEpochs(hiz)==hiz);
+  }
+  {
     // A stale retained TFETCH descriptor in an unused slot must not
     // reject the actual shader's independently witnessed shadow atlas.
     std::array<uint32_t,4> objects{16,16,32,16};
