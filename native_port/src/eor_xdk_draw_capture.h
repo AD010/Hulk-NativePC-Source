@@ -604,7 +604,8 @@ struct OriginalInlineGlyphBatch {
 // The actual observed EoR wrapper, live declaration, primitive, stride
 // and allocation define this geometry independently of shader class.
 // Observed wrapper parameters, even when the actual topology cannot
-// yet be replayed. This witness is diagnostic-only, never admission.
+// yet be replayed. The witness alone never authorizes an immediate Draw;
+// a RECTLIST must also have its exact original allocation and declaration.
 struct OriginalInlineTopologyWitness {
   uint32_t primitive=0,stride=0,vertex_count=0,entry_lr=0;
 };
@@ -616,7 +617,16 @@ struct OriginalInlineVertexBatch {
   // EndVertices wrapper entry establishes the immediate point mode.
   uint32_t original_point_entry_lr=0;
   uint32_t original_line_entry_lr=0;
+  uint32_t original_rect_entry_lr=0;
 };
+// The original wrapper stores the actual primitive, count and stride.
+// Require its captured entry LR as well as a complete 3-vertex grouping.
+inline constexpr bool IsUsaImmediateRectLayout(uint32_t primitive,uint32_t stride,
+    uint32_t count,uint32_t entry_lr) noexcept {
+  return primitive==kOriginalRectList && count>=3u && count<=65535u &&
+      count%3u==0u && stride && stride<=192u && stride%4u==0u &&
+      entry_lr>=0x82000000u && entry_lr<0x84000000u && !(entry_lr&3u);
+}
 inline constexpr uint32_t kUsaLensFlareEndEntryLr=0x826653d0u;
 inline constexpr uint32_t kUsaDebugEndEntryLr=0x82651964u;
 inline constexpr bool IsUsaDebugLineLayout(uint32_t primitive,uint32_t stride,
@@ -1310,9 +1320,13 @@ inline bool IsOriginalRuntimeLineDraw(const RawDraw& call) noexcept {
                      decoded->primitive==kOriginalLineStrip);
 }
 // The original USA element table establishes three inputs per rectangle.
-// Only an actual buffered XDK Draw at the authenticated entry point may
-// enter this path. Immediate wrapper provenance remains a separate gate.
+// Actual buffered XDK calls or an authenticated immediate allocation
+// may enter this path. Material and shader admission remain independent.
 inline bool IsOriginalRuntimeRectDraw(const RawDraw& call) noexcept {
+  if(call.kind==Kind::EndVertices) {
+    const auto d=DecodeOriginalRuntimeInlineVertices(call);
+    return d && d->primitive==kOriginalRectList;
+  }
   if(const auto d=DecodeOriginalIndexedXdkCall(call))
     return d->primitive==kOriginalRectList && d->index_count>=3u && d->index_count%3u==0u;
   if(const auto d=DecodeOriginalVerticesXdkCall(call))
@@ -1327,7 +1341,8 @@ inline std::optional<uint32_t> VerifiedRuntimeIndexCount(
   if(primitive==kOriginalRectList) {
     if(!IsOriginalRuntimeRectDraw(call))return {};
     const auto indexed=DecodeOriginalIndexedXdkCall(call);
-    const auto vertices=DecodeOriginalVerticesXdkCall(call);
+    const auto vertices=call.kind==Kind::EndVertices ? DecodeOriginalRuntimeInlineVertices(call) : DecodeOriginalVerticesXdkCall(call);
+    if(!indexed && !vertices)return {};
     const uint32_t elements=indexed?indexed->index_count:vertices->vertex_count;
     return count==elements?std::optional<uint32_t>{count}:std::nullopt;
   }

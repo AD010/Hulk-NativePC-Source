@@ -3281,7 +3281,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
         if(!draw.inline_vertices && draw.inline_topology_witness) {
           const auto& topology=*draw.inline_topology_witness;
           if(topology.primitive==kOriginalRectList)
-            failure="original immediate RECTLIST not implemented";
+            failure="original immediate RECTLIST wrapper, declaration or payload proof invalid";
           else if(topology.primitive==kOriginalLineList || topology.primitive==kOriginalLineStrip)
             failure="original immediate line source proof or geometry invalid";
           else if(topology.primitive==kOriginalPointList)

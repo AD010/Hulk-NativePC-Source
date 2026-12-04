@@ -557,7 +557,7 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
   // ELensFlareShader method 82665288 emits exactly one 48-byte
   // point via the genuine EoR immediate wrapper. No other point
   // EndVertices route is admitted without its own source proof.
-  uint32_t point_entry_lr=0,line_entry_lr=0;
+  uint32_t point_entry_lr=0,line_entry_lr=0,rect_entry_lr=0;
   if(*primitive==1u) {
     if(!IsUsaLensFlarePointLayout(*primitive,*stride,*count,observed_entry_lr) ||
        word(0x82665364u)!=0x38c00030u ||
@@ -575,6 +575,9 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
        word(0x8265194cu)!=0x4802499du ||
        word(0x82651960u)!=0x480249c9u)return {};
     line_entry_lr=observed_entry_lr;
+  } else if(*primitive==kOriginalRectList) {
+    if(!topology_witness || !IsUsaImmediateRectLayout(*primitive,*stride,*count,observed_entry_lr))return {};
+    rect_entry_lr=observed_entry_lr;
   } else if(!VerifiedRuntimeTriangleListCount(*primitive,*count))return {};
   auto decl=ReadUsaVertexDeclaration(live_decl,read,state);
   if(!decl || decl->streams!=1u || decl->elements.empty() ||
@@ -584,7 +587,7 @@ std::optional<OriginalInlineVertexBatch> CaptureUsaInlineRuntimeVertices(
   auto bytes=buffers.Capture(observed_entry_wrapper,*payload,*count* *stride,read,state);
   if(!bytes)return {};
   return OriginalInlineVertexBatch{std::move(*decl),*primitive,*stride,*count,
-      std::move(bytes),point_entry_lr,line_entry_lr};
+      std::move(bytes),point_entry_lr,line_entry_lr,rect_entry_lr};
 }
 std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw& call) noexcept {
   const auto& batch=call.inline_vertices;
@@ -597,7 +600,16 @@ std::optional<VerticesXdkCall> DecodeOriginalRuntimeInlineVertices(const RawDraw
      batch->declaration.streams!=1u || batch->declaration.elements.empty() ||
      !batch->stride || batch->stride>192u || batch->stride%4u ||
      !batch->vertex_count || batch->vertex_count>65535u ||
-     (batch->primitive==1u ?
+     (batch->primitive==kOriginalRectList ?
+         (batch->original_point_entry_lr!=0u || batch->original_line_entry_lr!=0u ||
+          !IsUsaImmediateRectLayout(batch->primitive,batch->stride,batch->vertex_count,batch->original_rect_entry_lr) ||
+          !call.inline_topology_witness ||
+          call.inline_topology_witness->primitive!=batch->primitive ||
+          call.inline_topology_witness->stride!=batch->stride ||
+          call.inline_topology_witness->vertex_count!=batch->vertex_count ||
+          call.inline_topology_witness->entry_lr!=batch->original_rect_entry_lr) :
+      batch->original_rect_entry_lr!=0u ? true :
+      batch->primitive==1u ?
          (batch->original_line_entry_lr!=0u ||
           !IsUsaLensFlarePointLayout(batch->primitive,batch->stride,batch->vertex_count,
                                     batch->original_point_entry_lr)) :

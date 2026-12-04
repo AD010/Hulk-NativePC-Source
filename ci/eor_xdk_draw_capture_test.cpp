@@ -368,6 +368,39 @@ int main() {
     assert(VerifiedRuntimeIndexCount(rect,kOriginalRectList,3u)==3u);
     rect.function=0;assert(!IsOriginalRuntimeRectDraw(rect));
     rect.kind=Kind::EndVertices;assert(!IsOriginalRuntimeRectDraw(rect));
+    // Fixture for the previously authenticated original wrapper and its
+    // captured inline allocation. No assertion of an observed game frame.
+    rect.function=0x8288D8F8u;rect.lr=0x82676344u;
+    rect.observed_vs_matrices.emplace();
+    rect.observed_vs_matrices->original_guest_device=1u;
+    rect.observed_vs_matrices->original_vertex_declaration_guest_object=2u;
+    rect.inline_vertices.emplace();
+    auto& b=*rect.inline_vertices;
+    b.declaration.object=2u;b.declaration.streams=1u;
+    b.declaration.elements.push_back({0u,0u,0x1a23a6u,0u});
+    b.primitive=kOriginalRectList;b.stride=16u;b.vertex_count=3u;
+    b.original_rect_entry_lr=0x82670000u;
+    auto payload=std::make_shared<OriginalGuestBufferBytes>();
+    payload->guest_object=3u;payload->guest_address=0x82001000u;
+    payload->guest_size=48u;payload->bytes.resize(48u);
+    b.payload=payload;
+    assert(!IsOriginalRuntimeRectDraw(rect));
+    rect.inline_topology_witness=OriginalInlineTopologyWitness{
+      kOriginalRectList,16u,3u,b.original_rect_entry_lr};
+    assert(IsOriginalRuntimeRectDraw(rect));
+    assert(VerifiedRuntimeIndexCount(rect,kOriginalRectList,3u)==3u);
+    assert(!VerifiedRuntimeIndexCount(rect,kOriginalRectList,6u));
+    rect.inline_topology_witness->vertex_count=6u;
+    assert(!IsOriginalRuntimeRectDraw(rect));
+    rect.inline_topology_witness->vertex_count=3u;
+    rect.inline_topology_witness->entry_lr+=4u;
+    assert(!IsOriginalRuntimeRectDraw(rect));
+    rect.inline_topology_witness->entry_lr=b.original_rect_entry_lr;
+    b.original_line_entry_lr=0x82651964u;
+    assert(!IsOriginalRuntimeRectDraw(rect));
+    b.original_line_entry_lr=0;
+    payload->bytes.pop_back();
+    assert(!IsOriginalRuntimeRectDraw(rect));
   }
   // A masked RGB or alpha equation cannot affect the written channels.
   // Preserve every bit of an active equation for exact Vulkan PSO creation.
