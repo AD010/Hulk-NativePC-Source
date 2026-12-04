@@ -1690,7 +1690,7 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9* dev,D3DPRIMITIVETYPE t
      ready=it!=samplerStates.end()&&it->second.sm3HooksReady&&!it->second.stateBlock.active;}
     HRESULT replacement=E_FAIL;
     if(ready&&hulkpc::sm3::originaldraw::TryDraw(dev,caller,type,base,min,start,count,
-        [&]() noexcept {return realDrawIndexed(dev,type,base,min,vertices,start,count);},replacement))
+        [&]() noexcept {return realDrawIndexed(dev,type,base,min,vertices,start,count);},replacement,vertices))
       return replacement;
   }
   ScopedFontViewport font(dev);
