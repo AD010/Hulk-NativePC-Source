@@ -3,6 +3,7 @@
 #include "Sm3WorldTextureCatalog.h"
 #include "Sm3WorldHdOverrides.h"
 #include "Sm3WorldMaterialCatalog.h"
+#include "Sm3WorldGammaPlan.h"
 namespace hulkpc::sm3 {
 // Device-local owner. No global COM pointers and no original engine memory
 // is interpreted as a texture object. The archive stays read-locked.
@@ -12,6 +13,7 @@ class WorldTextureArchive {
     WorldTextureCatalog catalog_;
     WorldHdOverrides hd_;
     WorldMaterialCatalog materials_;
+    WorldGammaPlan gammaPlan_;
     IDirect3DDevice9* device_=nullptr; // borrowed, owner must outlive us
     struct Entry {uint32_t id{};uint64_t touched{};size_t bytes{};ComPtr<IDirect3DTexture9> texture;};
     std::vector<Entry> cache_;
@@ -36,7 +38,7 @@ public:
         cache_.clear();used_=0;clock_=0;device_=nullptr;
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
         if(hdFile_!=INVALID_HANDLE_VALUE){CloseHandle(hdFile_);hdFile_=INVALID_HANDLE_VALUE;}
-        catalog_=WorldTextureCatalog{};hd_=WorldHdOverrides{};materials_=WorldMaterialCatalog{};
+        catalog_=WorldTextureCatalog{};hd_=WorldHdOverrides{};materials_=WorldMaterialCatalog{};gammaPlan_=WorldGammaPlan{};
     }
     bool Open(const std::filesystem::path& bridge) {
         if(file_!=INVALID_HANDLE_VALUE)return false;
@@ -77,6 +79,31 @@ public:
            !overrides.Parse(directory,catalog))return false;
         catalog_=std::move(catalog);hd_=std::move(overrides);materials_=std::move(materials);
         file_=f;hdFile_=hd;baseGuard.h=hdGuard.h=INVALID_HANDLE_VALUE;return true;
+    }
+    // Optional independent authenticated source sign plan. It is not
+    // sufficient to execute a gamma-specialized native program; the caller
+    // must also supply exact external texture signs and compiled ABI.
+    bool OpenGammaPlan(const std::filesystem::path& sm3Root) {
+        if(file_==INVALID_HANDLE_VALUE)return false;
+        std::vector<uint8_t> signs,plan;std::array<uint8_t,32> digest{};
+        WorldGammaPlan candidate;
+        if(!ReadPrivate(sm3Root/L"HSM3SGN1.bin",WorldGammaPlan::SignBytes,signs)||
+           !Digest(signs,digest)||Hex(digest)!=L"7f9a24512cf1f8a9c1a2d9dba9f8b05a41d4a6e76f7781811c62441c7a01aa88"||
+           !ReadPrivate(sm3Root/L"HSM3GAM1.bin",WorldGammaPlan::PlanBytes,plan)||
+           !Digest(plan,digest)||Hex(digest)!=L"f30f4fe198a1ed4da0296d4a174cd7b9cfd6a383762da7865fda2086e75070f3"||
+           !candidate.Parse(signs,plan))return false;
+        for(const auto& row:materials_.Rows())for(auto id:row.material.textures){
+            WorldSourceSign sign;
+            if(!candidate.Sign(id,sign))return false;
+        }
+        gammaPlan_=std::move(candidate);return true;
+    }
+    bool ResolveGamma(uint32_t model,uint32_t surface,uint32_t effect,uint32_t ordinal,
+                      uint32_t expectedKey,const WorldExternalSigns& live,
+                      WorldResolvedSigns& result)const noexcept {
+        const auto* row=Material(model,surface);
+        if(!row||row->key!=expectedKey||row->material.effect!=effect)return false;
+        return gammaPlan_.Resolve(effect,ordinal,expectedKey,live,result);
     }
     const WorldMaterialRecord* Material(uint32_t model,uint32_t ordinal)const noexcept {
         return file_!=INVALID_HANDLE_VALUE?materials_.Find(model,ordinal):nullptr;
