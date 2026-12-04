@@ -131,6 +131,11 @@ static eor::gpu::VerifiedOriginalGraphicsPass FillRectPass() {
   return pass;
 }
 
+// Controlled fixture registers, never used as proof of a live game Draw.
+static eor::xdk::OriginalXdkFixedGraphicsState FixtureFixedState(
+    uint32_t device,uint32_t color_mask,uint32_t samples,
+    uint32_t pitch,uint32_t depth_control,uint32_t stencil_ref_mask);
+
 // USA FillRect pass 2 forwards clip-space position and outputs PS c21.
 // Draw twice on one command list to check addressing and descriptor lifetime.
 static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* context,
@@ -305,27 +310,57 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
       for(size_t i=0;i<bias_pipelines.size();++i) {
         const bool slope=i>=2u;
         const float sign=(i&1u)?1.f:-1.f;
-        const auto bias=eor::xdk::DecodeRectDepthBias(1u<<13u,true,
-            std::bit_cast<uint32_t>(slope?sign*1024.f:0.f),
-            std::bit_cast<uint32_t>(slope?0.f:sign*0.001f));
-        if(!bias)throw std::runtime_error("RECTLIST bias conversion rejected valid D24 fixture");
-        auto state=graphics;
-        state.DSVFormat=TEX_FORMAT_D24_UNORM_S8_UINT;
-        state.DepthStencilDesc.DepthEnable=True;
-        state.DepthStencilDesc.DepthWriteEnable=False;
-        state.DepthStencilDesc.DepthFunc=COMPARISON_FUNC_LESS;
-        state.DepthStencilDesc.StencilEnable=False;
-        state.RasterizerDesc.DepthBias=bias->constant;
-        state.RasterizerDesc.SlopeScaledDepthBias=bias->slope;
-        state.RasterizerDesc.DepthBiasClamp=0.f;
+        // Exercise the actual register -> derived state -> native PSO
+        // path, including its host scaling. Do not hand-author a PSO
+        // that could pass while production still rejects these registers.
+        auto fixed=FixtureFixedState(1,15,0,64,2u|(1u<<4u),0);
+        const auto set=[&](uint32_t reg,uint32_t value) {
+          using State=eor::xdk::OriginalXdkFixedGraphicsState;
+          size_t base=0;
+          for(size_t group=0;group<State::kCounts.size();++group) {
+            const auto first=State::kRegisterBases[group];
+            if(reg>=first && reg-first<State::kCounts[group]) {
+              fixed.original_register_values[base+reg-first]=value;
+              return;
+            }
+            base+=State::kCounts[group];
+          }
+          throw std::runtime_error("RECTLIST fixture register outside captured groups");
+        };
+        const float ratio=slope?2.f:1.f;
+        set(0x2205u,1u<<13u);
+        set(0x2380u,std::bit_cast<uint32_t>(slope?sign*512.f:0.f));
+        set(0x2381u,std::bit_cast<uint32_t>(slope?0.f:sign*0.001f));
+        auto exact=pass;
+        exact.original_rect_list=true;
+        exact.original_rect_flat_source=1;
+        exact.original_runtime_draw_verified=true;
+        exact.original_runtime_frame=1;
+        exact.exact_render_state.DSVFormat=TEX_FORMAT_D24_UNORM_S8_UINT;
+        const auto derived=eor::gpu::DeriveOriginalXdkGraphicsPipelineState(
+            fixed,exact.exact_render_state,true);
+        if(!derived)throw std::runtime_error("RECTLIST production state rejected valid D24 fixture");
+        exact.exact_render_state=*derived;
+        if(!eor::gpu::MatchesOriginalXdkGraphicsState(exact,fixed))
+          throw std::runtime_error("RECTLIST production state failed round-trip");
+        // Guest D24FS8 cannot silently pass as D24 UNORM.
+        set(0x2002u,1u<<16u);
+        if(eor::gpu::DeriveOriginalXdkGraphicsPipelineState(fixed,exact.exact_render_state,true))
+          throw std::runtime_error("RECTLIST D24FS8 incorrectly accepted as D24 UNORM");
+        set(0x2002u,0);
+        auto native=eor::gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,exact,ratio);
         auto& biased=bias_pipelines[i];
-        modules.CreateOrReuseOriginalGraphicsPipeline(vertex_shader,pixel,state,&biased,gs);
+        biased=native.pipeline;
+        if(biased && (biased->GetGraphicsPipelineDesc().RasterizerDesc.SlopeScaledDepthBias!=
+                      (slope?sign*64.f:0.f) ||
+                      biased->GetGraphicsPipelineDesc().RasterizerDesc.DepthBias!=
+                      (slope?0:static_cast<int32_t>(sign)*16778)))
+          throw std::runtime_error("RECTLIST production PSO lost constant bias or host scale");
         if(!biased)throw std::runtime_error("RECTLIST biased PSO unavailable");
         for(size_t j=0;j<i;++j)
           if(biased.RawPtr()==bias_pipelines[j].RawPtr())
             throw std::runtime_error("RECTLIST distinct depth bias states aliased");
-        RefCntAutoPtr<IShaderResourceBinding> biased_bindings;
-        biased->CreateShaderResourceBinding(&biased_bindings,true);
+        auto biased_bindings=native.bindings;
         if(!biased_bindings)throw std::runtime_error("RECTLIST biased SRB unavailable");
         for(auto stage:{SHADER_TYPE_VERTEX,SHADER_TYPE_PIXEL})
           biased_bindings->GetVariableByName(stage,"HulkSharedConstants")->Set(shared);
