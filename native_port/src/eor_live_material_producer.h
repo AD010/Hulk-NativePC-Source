@@ -9,6 +9,7 @@
 #include "eor_spirv_point_size.h"
 #include "eor_rectlist_post_vs.h"
 #include "eor_spirv_rectlist_interface.h"
+#include "eor_spirv_clip_position.h"
 #include "eor_original_shader_samplers.h"
 #include "eor_spirv_texture_bindings.h"
 #include <algorithm>
@@ -901,12 +902,13 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
   pass=OriginalScalarPass(call,*vs,*ps,format,out.geometry.point_list,out.geometry.line_list);
   if(out.geometry.rect_list) {
     // A genuine live Draw is necessary but not sufficient. Do not lower
-    // clip distances, interpolators or unknown raster/cull semantics.
+    // clip distances, non-smooth interpolators or unknown raster/cull semantics.
     const auto& geometry=out.geometry;
-    if(vi.inputs.size()!=1u || vi.inputs.front().components!=4u ||
-       vi.inputs.front().uint_bits || geometry.attributes.size()!=1u ||
+    if(vi.inputs.empty() || vi.inputs.front().components!=4u ||
+       vi.inputs.front().uint_bits || geometry.attributes.empty() ||
        geometry.attributes.front().size()!=geometry.vertex_count ||
-       !aot::SupportsPositionOnlyRectShaders(v->spirv,p->spirv) ||
+       !aot::ResolveRectSmoothInterface(v->spirv,p->spirv) ||
+       !aot::ScalarPreservesClipXYW(v->spirv,true,true) ||
        !native::IsUnitClipRectInput(geometry.attributes.front(),geometry.indices) ||
        pass.exact_render_state.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        pass.exact_render_state.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID)

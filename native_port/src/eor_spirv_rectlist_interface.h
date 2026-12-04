@@ -1,64 +1,104 @@
 #pragma once
-#include "eor_spirv_clip_position.h"
+#include "eor_rectlist_spirv_builder.h"
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 namespace hulk::eor::aot {
-// Restricted first native rectangle path. The generated GS carries only
-// Position. Unconsumed direct Location outputs of the VS may be discarded;
-// any other builtin, block interface or fragment input is still unsupported.
+struct RectStageInterface {
+  std::map<uint32_t,uint32_t> smooth;
+};
+// Reflect the actual standalone stage variables. A fragment FragCoord is
+// raster-generated, not a varying. Other builtins, interpolation qualifiers,
+// component packing, arrays, structs and non-float varyings are rejected.
 // This is a negative interface gate, not proof of the original Draw.
-inline bool PositionOnlyRectStageInterface(std::span<const uint32_t> words,
-    uint32_t model) {
+inline std::optional<RectStageInterface> InspectRectStageInterface(
+    std::span<const uint32_t> words,uint32_t model) {
   if((model!=0u && model!=4u) || words.size()<5u ||
-     words[0]!=0x07230203u || !words[3])return false;
-  std::map<uint32_t,uint32_t> storage,builtins,locations;
-  std::set<uint32_t> entry;
+     words[0]!=0x07230203u || !words[3])return {};
+  struct Variable {uint32_t type,storage;};
+  std::map<uint32_t,Variable> variables,pointers;
+  std::map<uint32_t,std::pair<uint32_t,uint32_t>> vectors;
+  std::map<uint32_t,uint32_t> builtins,locations;
+  std::set<uint32_t> entry,float32,unsupported;
   bool found=false;
   for(size_t i=5;i<words.size();) {
     const auto n=words[i]>>16u,op=words[i]&65535u;
-    if(!n || n>words.size()-i)return false;
+    if(!n || n>words.size()-i)return {};
     const auto w=words.subspan(i,n);i+=n;
     if(op==15u) {
       if(found || n<5u || w[1]!=model || !w[2] || w[2]>=words[3] ||
-         w[3]!=0x6e69616du || w[4]!=0u)return false;
+         w[3]!=0x6e69616du || w[4]!=0u)return {};
       found=true;
       for(size_t j=5;j<n;++j)
-        if(!w[j] || w[j]>=words[3] || !entry.insert(w[j]).second)return false;
+        if(!w[j] || w[j]>=words[3] || !entry.insert(w[j]).second)return {};
+    } else if(op==22u) {
+      if(n!=3u)return {};
+      if(w[2]==32u && !float32.insert(w[1]).second)return {};
+    } else if(op==23u) {
+      if(n!=4u || !vectors.emplace(w[1],std::pair{w[2],w[3]}).second)return {};
+    } else if(op==32u) {
+      if(n!=4u || !pointers.emplace(w[1],Variable{w[3],w[2]}).second)return {};
     } else if(op==59u) {
       if(n<4u || !w[2] || w[2]>=words[3] ||
-         !storage.emplace(w[2],w[3]).second)return false;
+         !variables.emplace(w[2],Variable{w[1],w[3]}).second)return {};
     } else if(op==71u) {
-      if(n<3u)return false;
+      if(n<3u)return {};
       if(w[2]==11u || w[2]==30u) {
-        if(n!=4u)return false;
+        if(n!=4u)return {};
         auto& map=w[2]==11u?builtins:locations;
-        if(!map.emplace(w[1],w[3]).second)return false;
-      }
+        if(!map.emplace(w[1],w[3]).second)return {};
+      } else if(w[2]==31u) {
+        if(n!=4u || w[3]!=0u)unsupported.insert(w[1]);
+      } else if(w[2]!=0u)unsupported.insert(w[1]); // RelaxedPrecision only
     } else if(op==72u) {
-      if(n<4u || w[3]==11u || w[3]==30u)return false;
+      if(n<4u || (w[3]>=11u && w[3]<=18u) || w[3]==29u || w[3]==30u || w[3]==31u)return {};
     } else if(op==73u || op==74u || op==75u || op==332u) {
-      // Group and ID decorations require a different reflection contract.
-      return false;
+      return {}; // Group and ID decorations need separate reflection.
     }
   }
-  if(!found)return false;
-  for(auto ident:entry)if(!storage.contains(ident))return false;
+  if(!found)return {};
+  for(auto ident:entry)if(!variables.contains(ident))return {};
+  const auto width=[&](const Variable& var)->uint32_t {
+    const auto ptr=pointers.find(var.type);
+    if(ptr==pointers.end() || ptr->second.storage!=var.storage)return 0u;
+    const auto t=ptr->second.type;
+    if(float32.contains(t))return 1u;
+    const auto vec=vectors.find(t);
+    return vec!=vectors.end() && float32.contains(vec->second.first) &&
+        vec->second.second>=2u && vec->second.second<=4u ? vec->second.second:0u;
+  };
+  RectStageInterface result;
   unsigned position=0;
-  for(const auto& [ident,kind]:storage) {
-    if(model==4u && kind==1u)return false;
-    if(model!=0u || kind!=3u)continue;
-    if(!entry.contains(ident))return false;
+  for(const auto& [ident,var]:variables) {
+    if(var.storage!=(model==0u?3u:1u))continue;
+    if(!entry.contains(ident) || unsupported.contains(ident))return {};
+    const auto components=width(var);
+    if(!components)return {};
     if(const auto b=builtins.find(ident);b!=builtins.end()) {
-      if(b->second!=0u || locations.contains(ident) || ++position!=1u)return false;
-    } else if(!locations.contains(ident))return false;
+      if(locations.contains(ident) || components!=4u ||
+         b->second!=(model==0u?0u:15u) || ++position!=1u)return {};
+    } else {
+      const auto location=locations.find(ident);
+      if(location==locations.end() || location->second>=32u ||
+         !result.smooth.emplace(location->second,components).second)return {};
+    }
   }
-  return model==4u || position==1u;
+  if(model==0u && position!=1u)return {};
+  return result;
 }
-inline bool SupportsPositionOnlyRectShaders(std::span<const uint32_t> vs,
-    std::span<const uint32_t> ps) {
-  return PositionOnlyRectStageInterface(vs,0u) &&
-         PositionOnlyRectStageInterface(ps,4u) &&
-         ScalarPreservesClipXYW(vs,true,true);
+inline std::optional<gpu::rectlist::SmoothInterface> ResolveRectSmoothInterface(
+    std::span<const uint32_t> vs,std::span<const uint32_t> ps) {
+  const auto vertex=InspectRectStageInterface(vs,0u);
+  const auto pixel=InspectRectStageInterface(ps,4u);
+  if(!vertex || !pixel)return {};
+  gpu::rectlist::SmoothInterface out;
+  for(const auto& [location,width]:pixel->smooth) {
+    const auto src=vertex->smooth.find(location);
+    if(src==vertex->smooth.end() || src->second!=width)return {};
+    out.push_back({location,width});
+  }
+  if(!gpu::rectlist::ValidSmoothInterface(out))return {};
+  return out;
 }
 } // namespace hulk::eor::aot

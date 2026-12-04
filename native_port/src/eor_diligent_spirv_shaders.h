@@ -3,6 +3,7 @@
 // host Vulkan SPIR-V module. Does not translate PM4, emulate EDRAM, invent
 // fixed-function state or compile arbitrary guest GPU commands at runtime.
 #include "eor_spirv_bank.h"
+#include "eor_rectlist_spirv_builder.h"
 #include <cstddef>
 #include <memory>
 
@@ -39,6 +40,7 @@ class DiligentAotShaderModules final {
       Diligent::IShader* pixel,const Diligent::GraphicsPipelineDesc& graphics,
       Diligent::IPipelineState** result,Diligent::IShader* geometry=nullptr);
   Diligent::IShader* GetPositionOnlyRectGeometry();
+  Diligent::IShader* GetRectGeometry(std::span<const rectlist::SmoothVarying> signature);
   FloatRegisterAbi GetFloatRegisterAbi(const aot::ShaderBank& bank,
       const aot::Digest& digest,aot::Stage stage);
   // Immediately before CommitShaderResources, rename the stage's dynamic

@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_xdk_draw_capture.h"
 #include "../native_port/src/eor_clip_coverage.h"
 #include "eor_rectlist_post_vs_test.h"
+#include "eor_rectlist_spirv_builder_test.h"
 #include <cassert>
 #include <bit>
 #include <cstring>
@@ -350,6 +351,7 @@ void CheckBufferSnapshots() {
 }
 int main() {
   TestOriginalRectPostVsReference();
+  TestRectSmoothSpirvBuilder();
   {
     using namespace hulk::eor::xdk;
     RawDraw rect{};

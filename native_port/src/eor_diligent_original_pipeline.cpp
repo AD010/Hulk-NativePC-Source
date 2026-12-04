@@ -1,5 +1,6 @@
 #include "eor_diligent_original_pipeline.h"
 #include "eor_spirv_rectlist_interface.h"
+#include "eor_spirv_clip_position.h"
 #include "eor_physical_depth_attachment.h"
 #include "eor_spirv_point_size.h"
 #include "eor_xenos_topology.h"
@@ -355,9 +356,11 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
        graphics.PrimitiveTopology!=Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
        graphics.RasterizerDesc.CullMode!=Diligent::CULL_MODE_NONE ||
        graphics.RasterizerDesc.FillMode!=Diligent::FILL_MODE_SOLID ||
-       !v || !p || !aot::SupportsPositionOnlyRectShaders(v->spirv,p->spirv))
-      throw std::invalid_argument("Unverified original RECTLIST position-only pipeline");
-    geometry=shaders.GetPositionOnlyRectGeometry();
+       !v || !p || !aot::ScalarPreservesClipXYW(v->spirv,true,true))
+      throw std::invalid_argument("Unverified original RECTLIST pipeline");
+    const auto signature=aot::ResolveRectSmoothInterface(v->spirv,p->spirv);
+    if(!signature)throw std::invalid_argument("Original RECTLIST smooth stage signature unsupported");
+    geometry=shaders.GetRectGeometry(*signature);
   }
   OriginalVulkanPipeline out{};
   shaders.CreateOrReuseOriginalGraphicsPipeline(vertex,pixel,graphics,&out.pipeline,geometry);

@@ -92,6 +92,7 @@ struct DiligentAotShaderModules::State {
   struct Module { Diligent::RefCntAutoPtr<Diligent::IShader> shader; FloatRegisterAbi floats; };
   std::map<std::tuple<aot::Digest,aot::Stage,uint16_t>,Module> modules;
   Diligent::RefCntAutoPtr<Diligent::IShader> rectangle_position;
+  std::map<rectlist::SmoothInterface,Diligent::RefCntAutoPtr<Diligent::IShader>> rectangle_smooth;
   struct CachedGraphics {
     OriginalGraphicsPipelineKey key;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;
@@ -256,6 +257,31 @@ Diligent::IShader* DiligentAotShaderModules::GetPositionOnlyRectGeometry() {
   state_->rectangle_position=std::move(shader);
   return state_->rectangle_position.RawPtr();
 }
+Diligent::IShader* DiligentAotShaderModules::GetRectGeometry(
+    std::span<const rectlist::SmoothVarying> signature) {
+  using namespace Diligent;
+  if(!rectlist::ValidSmoothInterface(signature))
+    throw std::invalid_argument("Native RECTLIST smooth interface invalid");
+  if(signature.empty())return GetPositionOnlyRectGeometry();
+  if(state_->device->GetDeviceInfo().Features.GeometryShaders!=DEVICE_FEATURE_STATE_ENABLED)
+    throw std::invalid_argument("Native RECTLIST geometry feature unavailable");
+  rectlist::SmoothInterface key(signature.begin(),signature.end());
+  if(const auto found=state_->rectangle_smooth.find(key);found!=state_->rectangle_smooth.end())
+    return found->second.RawPtr();
+  const auto code=rectlist::BuildSmoothRectangleSpirv(signature);
+  ShaderCreateInfo desc{};
+  desc.Desc.Name="EoR verified smooth rectangle";
+  desc.Desc.ShaderType=SHADER_TYPE_GEOMETRY;
+  desc.EntryPoint="main";
+  desc.ByteCode=code.data();
+  desc.ByteCodeSize=code.size()*sizeof(uint32_t);
+  RefCntAutoPtr<IShader> shader;
+  state_->device->CreateShader(desc,&shader);
+  if(!shader || shader->GetStatus(true)!=SHADER_STATUS_READY ||
+     shader->GetResourceCount()!=0u)
+    throw std::runtime_error("Native RECTLIST smooth geometry module rejected");
+  return state_->rectangle_smooth.emplace(std::move(key),std::move(shader)).first->second.RawPtr();
+}
 void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
     Diligent::IShader* vertex,Diligent::IShader* pixel,
     const Diligent::GraphicsPipelineDesc& graphics,Diligent::IPipelineState** result,
@@ -389,6 +415,7 @@ void DiligentAotShaderModules::Clear() noexcept {
     state_->graphics_count=0;
     state_->modules.clear();
     state_->rectangle_position.Release();
+    state_->rectangle_smooth.clear();
     state_->vertex_floats.Release();
     state_->pixel_floats.Release();
   }
