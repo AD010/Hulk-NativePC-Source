@@ -186,6 +186,16 @@ void CheckReplayVertexPayload() {
   draw.source_vb0=data;
   live.original_vertex_buffer_guest_objects[0]=data->guest_object;
   assert(HasRequiredReplayVertexPayload(draw)); // legacy slot-zero alias
+  draw.vertex_declaration->streams=uint16_t((1u<<0)|(1u<<7));
+  assert(HasOriginalReplayVertexStream(draw,0u));
+  assert(HasOriginalReplayVertexStream(draw,7u));
+  live.original_vertex_buffer_guest_objects[7]+=4;
+  assert(HasRequiredReplayVertexPayload(draw)); // slot zero remains valid
+  assert(!HasOriginalReplayVertexStream(draw,7u)); // stale secondary binding
+  assert(!HasOriginalReplayVertexStream(draw,16u));
+  live.original_vertex_buffer_guest_objects[7]=data->guest_object;
+  draw.vertex_declaration->streams=1;
+  assert(!HasOriginalReplayVertexStream(draw,7u)); // absent from declaration
   // The exact Font_Main declaration and live stream may survive loss
   // of the optional EFont owner. The generic producer checks its shader
   // and atlas later; this gate is geometry-only.
@@ -696,6 +706,35 @@ int main() {
     assert(hulk::eor::native::CoversOriginalFullscreenRectangle(quad,strip));
     auto partial=quad;partial[3][0]=.5f;
     assert(!hulk::eor::native::CoversOriginalFullscreenRectangle(partial,strip));
+  }
+  // Original wrapper 0x826762c0 / 0x82676400 converts primitives to
+  // elements using the verified table, before the XDK draw entry.
+  assert(OriginalPrimitiveElementCount(6u,2u)==4u);
+  assert(OriginalPrimitiveElementCount(5u,2u)==4u);
+  assert(OriginalPrimitiveElementCount(4u,2u)==6u);
+  assert(OriginalPrimitiveElementCount(13u,2u)==8u);
+  assert(!OriginalPrimitiveElementCount(8u,2u)); // RECTLIST is not a quad
+  assert(!OriginalPrimitiveElementCount(6u,UINT32_MAX));
+  assert(!OriginalPrimitiveElementCount(4u,0u));
+  assert(!OriginalTriangleListIndexCount(4u,4u));
+  assert(!OriginalTriangleListIndexCount(13u,5u));
+  assert(!OriginalTriangleListIndexCount(6u,2u));
+  assert(!OriginalTriangleListIndexCount(13u,UINT32_MAX-3u));
+  const std::array<uint32_t,6> expected_strip{0,1,2,2,1,3},expected_fan{0,1,2,0,2,3};
+  for(uint32_t i=0;i<6u;++i) {
+    assert(OriginalTriangleListSourcePosition(6u,i)==expected_strip[i]);
+    assert(OriginalTriangleListSourcePosition(5u,i)==expected_fan[i]);
+    assert(OriginalTriangleListSourcePosition(4u,i)==i);
+    assert(OriginalTriangleListSourcePosition(13u,i)==expected_fan[i]);
+    assert(OriginalTriangleListSourcePosition(13u,i+6u)==expected_fan[i]+4u);
+  }
+  for(uint32_t primitive:{4u,5u,6u,13u})for(uint32_t n=1;n<=128u;++n) {
+    const auto elements=OriginalPrimitiveElementCount(primitive,n);
+    assert(elements);
+    const auto indices=OriginalTriangleListIndexCount(primitive,*elements);
+    assert(indices && *indices==n*(primitive==13u?6u:3u));
+    for(uint32_t i=0;i<*indices;++i)
+      assert(OriginalTriangleListSourcePosition(primitive,i)<*elements);
   }
   assert(!VerifiedTriangleListCount(5u,4u));
   assert(!VerifiedTriangleListCount(6u,2u));

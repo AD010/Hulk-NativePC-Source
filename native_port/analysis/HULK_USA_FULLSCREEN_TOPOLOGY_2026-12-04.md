@@ -30,3 +30,28 @@ they now assert strip winding and reject the prior wrong sequence.
 This is a confirmed topology defect, not a guarantee that the complete
 frame or later material pipeline will be accepted. Windows game QA
 still required; no workflow or game assets changed.
+
+## Follow-up: native topology count/position ownership
+
+Original EoR wrappers 0x826762c0..0x826762e4 and
+0x82676400..0x82676440 independently load the same BE table
+at 0x820252d8, with eight bytes per primitive. Both compute
+scale * primitive_count + bias before transferring to 0x8288df30.
+The table entries for 4,5,6,13 are (3,0),(1,2),(1,2),(4,0).
+Entry 8 is (3,0); it is NOT evidence that a RECTLIST is an ordinary
+triangle. Retain the existing rejection until its fourth-vertex
+and interpolation semantics are recovered. The native implementation
+checks zero, divisibility and arithmetic overflow; it does not reproduce
+PPC wraparound on malformed counts. All three native geometry producers
+now use one source-index mapping. Quad-list ordering remains the prior
+existing verified path, not a new inference from the count table.
+
+Independent source review found the generic transient decoder matched
+buffer snapshots to the recorded binding but did not recheck the active
+owner for every shader-required vertex stream. The coarse frame gate
+only promises one valid declared stream (other declaration elements
+may be unused). Preserve that coarse gate and require current ownership
+for each actually consumed stream, and for the indexed draw's IB.
+Do not allow a stale secondary stream to pass merely because slot zero
+is valid. This is a source consistency defect; no claim that #320
+contained a stale secondary stream.

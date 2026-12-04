@@ -430,7 +430,7 @@ struct ProducedWorldMaterial {
   aot::BoundIndexedDraw draw;
 };
 // DrawVertices and DrawIndexedVertices use the same verified archive
-// mesh. For nonindexed lists/fans, locate a host triangle-index window
+// mesh. For nonindexed lists/strips, locate a host triangle-index window
 // whose effective vertex sequence equals EVERY original source vertex.
 struct LinearizedOriginalDraw {uint32_t first=0,count=0;int32_t base=0;};
 inline std::optional<LinearizedOriginalDraw> FindOriginalLinearizedDraw(
@@ -445,8 +445,7 @@ inline std::optional<LinearizedOriginalDraw> FindOriginalLinearizedDraw(
     if(base<INT32_MIN || base>INT32_MAX)continue;
     bool equal=true;
     for(uint32_t j=0;j<*count;++j) {
-      const auto position=original.primitive==6u ?
-          xdk::OriginalTriangleStripVertex(j/3u,j%3u) : j;
+      const auto position=xdk::OriginalTriangleListSourcePosition(original.primitive,j);
       if(int64_t(mesh.host_indices[i+j])+base!=first+position) {
         equal=false;break;
       }
@@ -645,8 +644,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
   if(!index_count || count>1048576u || *index_count>3145728u)
     throw std::invalid_argument("Unsupported transient topology or draw size");
   std::vector<uint32_t> sequence;sequence.reserve(count);
-  if(indexed && (!call.index_binding || !call.source_ib ||
-                 !call.index_binding->Matches(*call.source_ib)))
+  if(indexed && !xdk::HasRequiredReplayIndexPayload(call))
     throw std::invalid_argument("Unverified transient index buffer");
   for(uint32_t i=0;i<count;++i) {
     int64_t effective=0;
@@ -665,18 +663,11 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
   DecodedRuntimeGeometry out;out.vertex_count=static_cast<uint32_t>(owners.size());
   out.point_list=xdk::IsOriginalRuntimePointDraw(call);
   out.indices.reserve(*index_count);
-  if(out.point_list || primitive==4u)out.indices=sequence;
-  else if(primitive==xdk::kOriginalTriangleStrip || primitive==xdk::kOriginalTriangleFan) {
-    for(uint32_t triangle=0;triangle<count-2u;++triangle)
-      for(uint32_t corner=0;corner<3u;++corner) {
-        const auto vertex=primitive==xdk::kOriginalTriangleStrip ?
-            xdk::OriginalTriangleStripVertex(triangle,corner) :
-            xdk::OriginalTriangleFanVertex(triangle,corner);
-        out.indices.push_back(sequence[vertex]);
-      }
-  } else if(primitive==13u)for(uint32_t i=0;i<count;i+=4) {
-    out.indices.insert(out.indices.end(),{sequence[i],sequence[i+1],sequence[i+2],
-                                         sequence[i],sequence[i+2],sequence[i+3]});
+  if(out.point_list || primitive==xdk::kOriginalTriangleList)out.indices=sequence;
+  else for(uint32_t i=0;i<*index_count;++i) {
+    const auto position=xdk::OriginalTriangleListSourcePosition(primitive,i);
+    if(position>=sequence.size())throw std::logic_error("Transient topology outside source sequence");
+    out.indices.push_back(sequence[position]);
   }
   if(out.indices.size()!=*index_count)throw std::logic_error("Transient index count mismatch");
   struct DecodingStream {
@@ -709,7 +700,9 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
       const auto& binding=call.vertex_bindings[slot];
       bytes=call.source_vertex_streams[slot];
       if(!bytes && slot==0u)bytes=call.source_vb0;
-      if(!binding || !bytes || !binding->Matches(*bytes))
+      // A matching allocation snapshot is insufficient if this shader
+      // input's stream is no longer owned by the live XDK device slot.
+      if(!binding || !bytes || !xdk::HasOriginalReplayVertexStream(call,slot))
         throw std::invalid_argument("Unverified transient stream binding");
       offset=binding->offset;length=binding->length;stride=binding->stride;
     }

@@ -1008,8 +1008,7 @@ static VerifiedDrawSource MatchMixedDraw(const xdk::RawDraw& call,
      uint64_t(input.host_first_vertex)+actual->vertex_count>mesh->vertex_count)
     throw std::invalid_argument("Native DrawVertices source index window unavailable");
   for(uint32_t j=0;j<source.index_count;++j) {
-    const uint32_t position=actual->primitive==6u ?
-        xdk::OriginalTriangleStripVertex(j/3u,j%3u) : j;
+    const uint32_t position=xdk::OriginalTriangleListSourcePosition(actual->primitive,j);
     if(int64_t(mesh->host_indices[source.first_index+j])+
        source.host_base_vertex!=int64_t(input.host_first_vertex)+position)
       throw std::invalid_argument(
