@@ -4248,14 +4248,16 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       // The fullscreen overwrite proof must use the same real unit-W
       // screen programs as the projection gate. A shader replacing W
       // with one is admissible only after validating every input W.
-      const bool strict_clip=aot::ScalarPreservesClipXYW(vertex->spirv,true);
-      if(!strict_clip && !aot::ScalarPreservesClipXYW(vertex->spirv,true,true))continue;
+      bool depth_requires_w_at_least_one=true;
+      const bool strict_clip=aot::ScalarPreservesClipXYW(vertex->spirv,true,false,&depth_requires_w_at_least_one);
+      if(!strict_clip && !aot::ScalarPreservesClipXYW(vertex->spirv,true,true,&depth_requires_w_at_least_one))continue;
       const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,gpu::live::InspectScalarInterface(*vertex));
       if(!gpu::live::CoversOriginalFullscreenGeometry(geometry))continue;
       bool inside=true;
       for(const auto index:geometry.indices) {
         const auto& v=geometry.attributes.front()[index];
-        if(!std::isfinite(v[2]) || v[2]<0.f || v[2]>v[3] || v[3]<1.f ||
+        if(!std::isfinite(v[2]) || !std::isfinite(v[3]) || v[3]<=0.f ||
+           v[2]<0.f || v[2]>v[3] || (depth_requires_w_at_least_one && v[3]<1.f) ||
            (!strict_clip && v[3]!=1.f)){inside=false;break;}
       }
       if(inside)out.ordinals.insert(ordinal);
