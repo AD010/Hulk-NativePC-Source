@@ -108,12 +108,21 @@ def windows(raw,start=0):
         yield at,result
 
 
-def prepare(index,arc,out):
+def prepare(index,arc,out,*,effects=None,xex=None,image=None):
     index,arc,out=map(lambda p:Path(p).resolve(),(index,arc,out))
     idx=index.read_bytes();source=arc.read_bytes()
     need(sha(idx)==INDEX_SHA and sha(source)==ARC_SHA,'wrong original USA model generation')
     groups=evidence.groups(idx,'>');entries=groups['Models'];evidence.checked_arc(source,entries)
     need(len(entries)==4174,'model count')
+    registrations=None;registration_report=None
+    supplied=(effects is not None,xex is not None,image is not None)
+    need(not any(supplied) or all(supplied),'provide original effects, XEX and expanded image together')
+    if all(supplied):
+        from audit_xbox_shader_registrations import audit as audit_registrations
+        registration_report=audit_registrations({'xb_index':index,'xb_models':arc,
+            'xb_effects':effects,'xb_xex':xex,'xb_image':image})
+        registrations={r['class_crc32']:r for r in registration_report['records']}
+        need(len(registrations)==77,'complete source shader registration required')
     root=Path(__file__).resolve().parents[2]
     need(not out.exists() and (root==Path('/') or (out!=root and root not in out.parents)),'private new output required')
     out.parent.mkdir(parents=True,exist_ok=True)
@@ -152,6 +161,12 @@ def prepare(index,arc,out):
                             'source_material_header_offset':material['header_offset'],
                             'source_group_index':group['group_index'],'source_group_id':group['group_id'],
                             'source_mesh_index':mesh['mesh_index'],'source_bone_palette':mesh['bone_palette']})
+                        if registrations is not None:
+                            binding=registrations[material['class_crc32']]
+                            records[-1].update(source_effect_id=binding['effect_id'],
+                                source_effect_name=binding['effect'],source_shader_class=binding['class'],
+                                source_shader_constructor_va=binding['call_va'])
+                            stats['source_effect_bound_meshes']+=1
                         stats['meshes']+=1;stats['vertices']+=nv;stats['indices']+=ni;layouts[decl.hex()]+=1
                 count=len(records)-first
                 models.append({'id':key,'name':name,'source_sha256':source_sha,'surfaces':surfaces,
@@ -179,6 +194,12 @@ def prepare(index,arc,out):
             'sequential_mesh_group_ownership_verified':True,'surface_ownership_verified':False,
             'source_material_index_bounds_verified':True,
             'complete_model_serialization_verified':False,'runtime_verified':False,'installation_approved':False}
+        if registration_report is not None:
+            need(stats['source_effect_bound_meshes']==stats['meshes'],'unbound source shader mesh')
+            report['source_shader_registration_verified']=True
+            report['source_shader_registration_pins']=registration_report['source_pins']
+        else:
+            report['source_shader_registration_verified']=False
         (stage/'catalog.json').write_text(json.dumps(report,separators=(',',':'))+'\n',encoding='utf-8')
         stage.rename(out)
     return {k:v for k,v in report.items() if k not in ('models','meshes','layouts')}
@@ -187,4 +208,5 @@ def prepare(index,arc,out):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('index','arc','out'):p.add_argument('--'+n,type=Path,required=True)
-    a=p.parse_args();print(json.dumps(prepare(a.index,a.arc,a.out),indent=2))
+    for n in ('effects','xex','image'):p.add_argument('--'+n,type=Path)
+    a=p.parse_args();print(json.dumps(prepare(a.index,a.arc,a.out,effects=a.effects,xex=a.xex,image=a.image),indent=2))
