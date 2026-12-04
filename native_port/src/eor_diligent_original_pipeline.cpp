@@ -377,7 +377,9 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     throw std::runtime_error("Vulkan depth/stencil attachment format unsupported");
   if(pass.original_rect_list) {
     const auto slope=xdk::ScaleRectDepthBiasSlope(graphics.RasterizerDesc.SlopeScaledDepthBias,rect_depth_bias_scale);
-    if(!slope || (graphics.RasterizerDesc.DepthBias && graphics.DSVFormat!=Diligent::TEX_FORMAT_D24_UNORM_S8_UINT))
+    if(!slope || (graphics.RasterizerDesc.DepthBias &&
+        graphics.DSVFormat!=Diligent::TEX_FORMAT_D24_UNORM_S8_UINT &&
+        graphics.DSVFormat!=Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT))
       throw std::invalid_argument("RECTLIST depth bias incompatible with host depth format or scale");
     graphics.RasterizerDesc.SlopeScaledDepthBias=*slope;
   }
@@ -463,7 +465,9 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     throw std::runtime_error("Vulkan vertex-only depth/stencil attachment format unsupported");
   if(original_rect_list) {
     const auto slope=xdk::ScaleRectDepthBiasSlope(graphics->RasterizerDesc.SlopeScaledDepthBias,rect_depth_bias_scale);
-    if(!slope || (graphics->RasterizerDesc.DepthBias && graphics->DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT))
+    if(!slope || (graphics->RasterizerDesc.DepthBias &&
+        graphics->DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT &&
+        graphics->DSVFormat!=TEX_FORMAT_D32_FLOAT_S8X24_UINT))
       throw std::invalid_argument("Vertex-only RECTLIST depth bias incompatible with host depth format or scale");
     graphics->RasterizerDesc.SlopeScaledDepthBias=*slope;
   }

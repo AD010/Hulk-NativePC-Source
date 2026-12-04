@@ -294,10 +294,14 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
     // Use the real original FillRect shaders, the production geometry
     // stage and a D24S8 attachment. Read back color after depth comparison,
     // so a driver which ignores the bias cannot pass both cases.
-    const auto& d24=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
-    if((d24.BindFlags&BIND_DEPTH_STENCIL) && (d24.SampleCounts&1u)) {
+    // Both packed host formats must preserve the original absolute offset.
+    // D32 storage has different quantization; it is NOT guest D24FS8.
+    for(const auto host_format:{TEX_FORMAT_D24_UNORM_S8_UINT,TEX_FORMAT_D32_FLOAT_S8X24_UINT}) {
+      const auto& caps=device->GetTextureFormatInfoExt(host_format);
+      const bool float_depth=host_format==TEX_FORMAT_D32_FLOAT_S8X24_UINT;
+      if(!(caps.BindFlags&BIND_DEPTH_STENCIL) || !(caps.SampleCounts&1u))continue;
       auto depth_desc=depth->GetDesc();
-      depth_desc.Format=TEX_FORMAT_D24_UNORM_S8_UINT;
+      depth_desc.Format=host_format;
       RefCntAutoPtr<ITexture> biased_depth;
       device->CreateTexture(depth_desc,nullptr,&biased_depth);
       if(!biased_depth)throw std::runtime_error("RECTLIST D24 bias test allocation failed");
@@ -306,9 +310,10 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
       const std::array<float,12> varying_z{-1,-1,0.375f,1,1,-1,0.625f,1,-1,1,0.375f,1};
       auto constant_vb=BufferOf(device,BIND_VERTEX_BUFFER,constant_z);
       auto varying_vb=BufferOf(device,BIND_VERTEX_BUFFER,varying_z);
-      std::array<RefCntAutoPtr<IPipelineState>,4> bias_pipelines{};
-      for(size_t i=0;i<bias_pipelines.size();++i) {
-        const bool slope=i>=2u;
+      std::array<RefCntAutoPtr<IPipelineState>,6> bias_pipelines{};
+      for(size_t i=0;i<(float_depth?6u:4u);++i) {
+        const bool slope=i>=2u && i<4u;
+        const bool fractional=i>=4u;
         const float sign=(i&1u)?1.f:-1.f;
         // Exercise the actual register -> derived state -> native PSO
         // path, including its host scaling. Do not hand-author a PSO
@@ -330,7 +335,8 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
         const float ratio=slope?2.f:1.f;
         set(0x2205u,1u<<13u);
         set(0x2380u,std::bit_cast<uint32_t>(slope?sign*512.f:0.f));
-        set(0x2381u,std::bit_cast<uint32_t>(slope?0.f:sign*0.001f));
+        const float absolute=slope?0.f:sign*(fractional?0x1p-25f:0.001f);
+        set(0x2381u,std::bit_cast<uint32_t>(absolute));
         auto exact=pass;
         exact.original_rect_list=true;
         exact.original_rect_flat_source=1;
@@ -348,13 +354,16 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
         if(eor::gpu::DeriveOriginalXdkGraphicsPipelineState(fixed,exact.exact_render_state,true))
           throw std::runtime_error("RECTLIST D24FS8 incorrectly accepted as D24 UNORM");
         set(0x2002u,0);
+        // Explicitly exercise the physical D32S8 fallback on devices that
+        // would normally choose native D24S8. Source validation above stays D24.
+        exact.exact_render_state.DSVFormat=host_format;
         auto native=eor::gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,exact,ratio);
         auto& biased=bias_pipelines[i];
         biased=native.pipeline;
         if(biased && (biased->GetGraphicsPipelineDesc().RasterizerDesc.SlopeScaledDepthBias!=
                       (slope?sign*64.f:0.f) ||
                       biased->GetGraphicsPipelineDesc().RasterizerDesc.DepthBias!=
-                      (slope?0.f:sign*0.001f) ||
+                      absolute ||
                       bool(biased->GetGraphicsPipelineDesc().RasterizerDesc.DepthBiasAbsolute)!=!slope))
           throw std::runtime_error("RECTLIST production PSO lost constant bias or host scale");
         if(!biased)throw std::runtime_error("RECTLIST biased PSO unavailable");
@@ -383,8 +392,9 @@ static void VerifyFillRectRegisters(IRenderDevice* device,IDeviceContext* contex
           if(!std::equal(expected.begin(),expected.end(),biased_pixels.begin()+j))
             throw std::runtime_error("RECTLIST constant or slope depth bias pixel mismatch");
       }
-      std::cout<<"RECTLIST D24 constant and slope bias readbacks passed\n";
-    } else std::cout<<"RECTLIST D24 bias fixture skipped: native D24S8 unsupported\n";
+      if(float_depth)std::cout<<"RECTLIST D32S8 constant, slope and sub-D24-LSB bias readbacks passed\n";
+      else std::cout<<"RECTLIST D24 constant and slope bias readbacks passed\n";
+    }
   } else std::cout<<"RECTLIST GPU fixture skipped: geometry shaders unsupported\n";
   auto without_depth=pass;
   without_depth.exact_render_state.DSVFormat=TEX_FORMAT_UNKNOWN;
@@ -2062,9 +2072,11 @@ int main(int argc,char** argv) {
     }
     if(argc==4 && std::strcmp(argv[1],"--rectlist-depth-bias")==0) {
       const auto& d24=device->GetTextureFormatInfoExt(TEX_FORMAT_D24_UNORM_S8_UINT);
+      const auto& d32=device->GetTextureFormatInfoExt(TEX_FORMAT_D32_FLOAT_S8X24_UINT);
       if(device->GetDeviceInfo().Features.GeometryShaders!=DEVICE_FEATURE_STATE_ENABLED ||
-         !(d24.BindFlags&BIND_DEPTH_STENCIL) || !(d24.SampleCounts&1u))
-        throw std::runtime_error("Required RECTLIST geometry or D24 GPU feature unavailable");
+         !(d24.BindFlags&BIND_DEPTH_STENCIL) || !(d24.SampleCounts&1u) ||
+         !(d32.BindFlags&BIND_DEPTH_STENCIL) || !(d32.SampleCounts&1u))
+        throw std::runtime_error("Required RECTLIST geometry or packed depth GPU feature unavailable");
       eor::aot::ShaderBank bank;bank.Load(argv[2]);
       eor::aot::EffectCatalog effects;effects.Load(argv[3]);
       if(!bank.HasFullArchiveCoverage() || bank.size()!=5194u || effects.PairCount()!=2597u)

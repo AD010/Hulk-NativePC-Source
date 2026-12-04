@@ -22,6 +22,7 @@ LOADER_URL = 'https://storage.googleapis.com/chrome-for-testing-public/131.0.677
 LOADER_SHA = '86e808f0b2d1dec9506cfd0972c39b5c7a57ed96335781de580566565ce635f2'
 BANKS = ('eor_offline/hulk_shader_bank.bin', 'eor_offline/HEORMAT2.bin')
 MARKER = 'RECTLIST D24 constant and slope bias readbacks passed'
+D32_MARKER = 'RECTLIST D32S8 constant, slope and sub-D24-LSB bias readbacks passed'
 
 
 def authenticated_download(url, path, sha):
@@ -34,6 +35,7 @@ def authenticated_download(url, path, sha):
 
 def successful_readback(returncode, output):
     return (returncode == 0 and MARKER in output.splitlines()
+            and D32_MARKER in output.splitlines()
             and re.search(r'llvmpipe|lavapipe', output, re.IGNORECASE) is not None
             and re.search(r'Validation Error|SYNC-HAZARD-', output) is None)
 
@@ -90,7 +92,7 @@ def main():
         output = log.read_text(encoding='utf-8', errors='replace')
         if not successful_readback(result.returncode, output):
             raise RuntimeError('RECTLIST Vulkan depth bias readback was not verified; full game build blocked')
-    print('[HULK/RECTLIST-GPU] Pinned Lavapipe D24 constant and slope bias readbacks passed')
+    print('[HULK/RECTLIST-GPU] Pinned Lavapipe D24/D32S8 constant, slope and fractional bias readbacks passed')
 
 
 if __name__ == '__main__':
