@@ -1,5 +1,6 @@
 // Original EoR .IND/.ARC resource backend, independent from the recomp GPU.
 #include "eor_archive.h"
+#include "eor_resource_hash.h"
 
 #include <algorithm>
 #include <fstream>
@@ -56,31 +57,7 @@ std::string IndexGroupName(std::span<const std::byte> bytes,
 }  // namespace
 
 uint32_t ResourceHash(std::string_view input) {
-  if (input.empty() || input.size() > 128)
-    throw std::invalid_argument("EoR resource name length");
-  std::string upper;
-  upper.reserve(input.size());
-  for (unsigned char byte : input) {
-    if (byte < 0x21 || byte > 0x7e || byte == '/' || byte == '\\')
-      throw std::invalid_argument("EoR resource name must be safe ASCII");
-    upper.push_back(
-        static_cast<char>((byte >= 'a' && byte <= 'z') ? byte - 32 : byte));
-  }
-  // EoR _app_ stores TXFLui_*/LFXTui_* typed authoring names. The
-  // index hash is of the canonical 'ui_*' stem, not its type marker.
-  if (upper.size() > 7 &&
-      (upper.compare(0, 4, "TXFL") == 0 ||
-       upper.compare(0, 4, "LFXT") == 0) &&
-      upper.compare(4, 3, "UI_") == 0) {
-    upper.erase(0, 4);
-  }
-  uint32_t crc = 0xffffffffu;
-  for (unsigned char byte : upper) {
-    crc ^= byte;
-    for (unsigned shift = 0; shift < 8; ++shift)
-      crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
-  }
-  return crc ^ 0xffffffffu;
+  return detail::ArchiveResourceHash(input);
 }
 
 Index Index::Decode(std::span<const std::byte> bytes) {

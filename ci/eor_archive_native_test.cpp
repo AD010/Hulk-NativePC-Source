@@ -1,6 +1,7 @@
 // Standalone, native x64 EoR resource tests. NO private game files.
 // Compile via MSVC on the existing Windows workflow before private codegen.
 #include "../native_port/src/eor_archive.h"
+#include "eor_resource_hash_test.h"
 #include "../native_port/src/eor_ui_asset_catalog.h"
 
 #include <array>
@@ -98,6 +99,7 @@ void Expect(bool result, const char* description) {
 }  // namespace
 
 int main() {
+  TestNativeArchiveResourceHash();
   const std::array<std::pair<const char*, uint32_t>, 11> ids{{
       {"_app_", 0x721AAFDEu},
       {"_engine_", 0xCA54CBC0u},
