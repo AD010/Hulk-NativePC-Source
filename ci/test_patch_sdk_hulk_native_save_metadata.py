@@ -113,6 +113,51 @@ class NativeMetadata(unittest.TestCase):
             self.assertIn('enum class XContentType : uint32_t',sdk_content)
             sdk_manager=(SDK/'include/rex/system/xam/content_manager.h').read_text(encoding='utf-8')
             self.assertIn('be<XContentType> content_type;',sdk_manager)
+    def test_installed_sdk_save_header_closure(self):
+        from patch_sdk_hulk_native_save_metadata import install_save_headers, SAVE_SDK_HEADERS
+        root=pathlib.Path(__file__).resolve().parents[1]/'native_port/src'
+        with tempfile.TemporaryDirectory() as temp:
+            sandbox=pathlib.Path(temp)
+            source=sandbox/'source'
+            destination=sandbox/'include/rex/system/xam'
+            source.mkdir()
+            destination.mkdir(parents=True)
+            for name in (*SAVE_SDK_HEADERS,'native_save_commit.h'):
+                shutil.copyfile(root/name,source/name)
+            shutil.copyfile(root/'native_save_commit.h',destination/'hulk_save_commit.h')
+            install_save_headers(source,destination)
+            self.assertEqual({p.name for p in destination.iterdir()},
+                             {*SAVE_SDK_HEADERS.values(),'hulk_save_commit.h'})
+            # Test the installed bytes only, including the renamed helper.
+            before={p.name:p.read_bytes() for p in destination.iterdir()}
+            install_save_headers(source,destination)
+            self.assertEqual(before,{p.name:p.read_bytes() for p in destination.iterdir()})
+            header=source/'native_pc_save_format.h'
+            original=header.read_text(encoding='utf-8')
+            header.write_text(original+'\n#include "future_unstaged_dependency.h"\n',encoding='utf-8')
+            with self.assertRaisesRegex(ValueError,'Unstaged native save header dependency'):
+                install_save_headers(source,destination)
+            self.assertEqual(before,{p.name:p.read_bytes() for p in destination.iterdir()})
+            # Remove the entire source tree: the compiler cannot pick up
+            # accidentally unstaged native headers from the original path.
+            shutil.rmtree(source)
+            compiler=shutil.which('clang++') or shutil.which('g++')
+            if not compiler:
+                self.fail('A C++20 compiler is required for the installed SDK save header regression')
+            probe=sandbox/'sdk_save_probe.cpp'
+            probe.write_text(
+                '#include <rex/system/xam/hulk_native_save_metadata.h>\n'
+                '#include <rex/system/xam/native_pc_progress_store.h>\n'
+                'int main() {\n'
+                '  using namespace hulk::save::format;\n'
+                '  auto a = MirrorOriginalProgress("missing.sav", "missing.hpr", Kind::XboxBigEndian);\n'
+                '  return a == NativeMirrorResult::IoFailure ? 0 : 1;\n'
+                '}\n',encoding='utf-8')
+            exe=sandbox/('sdk_save_probe.exe' if sys.platform=='win32' else 'sdk_save_probe')
+            subprocess.run([compiler,'-std=c++20','-Wall','-Wextra','-Werror',
+                            '-I',str(sandbox/'include'),str(probe),'-o',str(exe)],
+                           check=True,cwd=sandbox)
+            subprocess.run([str(exe)],check=True,cwd=sandbox)
     def test_native_codec(self):
         compiler=shutil.which('clang++') or shutil.which('g++')
         if not compiler:self.skipTest('No portable C++ compiler')

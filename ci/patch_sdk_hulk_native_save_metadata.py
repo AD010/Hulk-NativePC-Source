@@ -2,6 +2,7 @@
 """Install native metadata for the known Hulk save slot, after root/name patches."""
 from pathlib import Path
 import sys
+import re
 SOURCE='src/system/xam/content_manager.cpp'
 INCLUDE='#include <rex/system/xam/hulk_native_save_metadata.h>\n#include <rex/system/xam/native_pc_progress_store.h>\n'
 WRITE='  auto parent_path = header_path.parent_path();'
@@ -145,6 +146,46 @@ def patch_open_identity(source):
         source=source.replace(old,new,1)
     return source,True
 
+# The SDK is an independent translation-unit boundary: its xam directory
+# must contain the complete reviewed local-header closure. The native core
+# include path is deliberately not inherited by rexruntime.
+SAVE_SDK_HEADERS = {
+    'native_save_metadata.h': 'hulk_native_save_metadata.h',
+    'native_pc_save_format.h': 'native_pc_save_format.h',
+    'native_pc_save_known_tables.h': 'native_pc_save_known_tables.h',
+    'native_pc_progress_store.h': 'native_pc_progress_store.h',
+    'native_pc_original_save_header.h': 'native_pc_original_save_header.h',
+    'eor_game_settings.h': 'eor_game_settings.h',
+    'eor_crc32.h': 'eor_crc32.h',
+    'eor_normalized_name_crc.h': 'eor_normalized_name_crc.h',
+}
+_LOCAL_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
+
+def install_save_headers(source_dir, destination):
+    # The save-names patch owns this shared helper. Reuse its exact copy,
+    # checking it rather than silently replacing a different implementation.
+    transaction = (source_dir/'native_save_commit.h').read_text(encoding='utf-8')
+    shared = destination/'hulk_save_commit.h'
+    if not shared.is_file() or shared.read_text(encoding='utf-8') != transaction:
+        raise ValueError('Missing or incompatible SDK save transaction helper')
+    staged = {}
+    for source_name, installed_name in SAVE_SDK_HEADERS.items():
+        content = (source_dir/source_name).read_text(encoding='utf-8')
+        content = content.replace('#include "native_save_commit.h"', '#include "hulk_save_commit.h"')
+        staged[installed_name] = content
+    # Fail before modifying the SDK if a future source change introduces
+    # an unstaged local dependency. Do not accidentally resolve through
+    # some unrelated source/include directory on the build machine.
+    for name, content in staged.items():
+        for dependency in _LOCAL_INCLUDE.findall(content):
+            if dependency not in staged and dependency != shared.name:
+                raise ValueError(f'Unstaged native save header dependency: {name} -> {dependency}')
+    for dependency in _LOCAL_INCLUDE.findall(transaction):
+        if dependency not in staged and dependency != shared.name:
+            raise ValueError(f'Unstaged save transaction dependency: {dependency}')
+    for name, content in staged.items():
+        (destination/name).write_text(content, encoding='utf-8', newline='\n')
+
 def main():
     root=Path(sys.argv[1]);path=root/SOURCE
     before=path.read_text(encoding='utf-8');after,changed=patch_cpp(before)
@@ -163,16 +204,8 @@ def main():
         raise ValueError('Native save flush not idempotent')
     changed=changed or flush_changed
     xam_changed=xam_changed or flush_changed
-    helper=Path(__file__).resolve().parents[1]/'native_port/src/native_save_metadata.h'
-    dest=root/'include/rex/system/xam/hulk_native_save_metadata.h'
-    dest.write_text(helper.read_text(encoding='utf-8'),encoding='utf-8',newline='\n')
-    # Reuse the already-installed transaction helper, not a duplicate
-    # header defining the same inline symbols in this translation unit.
-    for name in ('native_pc_save_format.h','native_pc_save_known_tables.h','native_pc_progress_store.h'):
-        content=(helper.parent/name).read_text(encoding='utf-8')
-        if name=='native_pc_progress_store.h':
-            content=content.replace('#include "native_save_commit.h"','#include "hulk_save_commit.h"')
-        (dest.parent/name).write_text(content,encoding='utf-8',newline='\n')
+    source_dir=Path(__file__).resolve().parents[1]/'native_port/src'
+    install_save_headers(source_dir,root/'include/rex/system/xam')
     if flush_changed:hp.write_text(new_header,encoding='utf-8',newline='\n')
     if changed:path.write_text(after,encoding='utf-8',newline='\n')
     if xam_changed:xam_path.write_text(xam_after,encoding='utf-8',newline='\n')
