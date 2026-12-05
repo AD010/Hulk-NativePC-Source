@@ -717,6 +717,14 @@ jobs:
             & $attributesTest
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('EoR vertex data format/bounds regression failed') }
           }
+          # Compile the exact runtime compaction and vertex carrier regressions
+          # under the same strict MSVC warnings as the private projection gate.
+          $runtimeVertexTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-runtime-vertex-test.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$runtimeVertexTest" ci/eor_runtime_vertex_compaction_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('EoR runtime vertex compaction MSVC compile failed') } else {
+            & $runtimeVertexTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('EoR runtime vertex compaction/float carrier regression failed') }
+          }
           # I/O thread loads real original IND/ARC resources, render thread
           # owns GPU uploads; LOD streaming never blocks on archive file I/O.
           $worldTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-world-stream-test.exe'
