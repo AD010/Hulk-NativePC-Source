@@ -5487,6 +5487,35 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(!frame)ReportRejected(latest->sequence,"source frame not independently claimable");
     } catch (...) {return;}
     if(!frame)return;
+    // Host replay timings include Vulkan driver waits, not just CPU work.
+    // Each phase is measured even when admission throws or returns early.
+    struct ReplayProfile {
+      EorProfileClock::time_point& last_report;
+      uint64_t sequence;
+      size_t draw_count;
+      EorProfileClock::time_point start=EorProfileClock::now(),phase_start=start;
+      std::array<double,6> ms{};
+      unsigned phase=0;
+      void Mark(unsigned next) noexcept {
+        const auto now=EorProfileClock::now();
+        ms[phase]+=std::chrono::duration<double,std::milli>(now-phase_start).count();
+        phase_start=now;phase=next;
+      }
+      ~ReplayProfile() noexcept {
+        try {
+          const auto now=EorProfileClock::now();
+          ms[phase]+=std::chrono::duration<double,std::milli>(now-phase_start).count();
+          const auto total=std::chrono::duration<double,std::milli>(now-start).count();
+          if(sequence<=10u || sequence%120u==0u ||
+             (total>=50.0 && (last_report==EorProfileClock::time_point{} ||
+                              now-last_report>=std::chrono::seconds(1)))) {
+            last_report=now;
+            REXLOG_INFO("[HULK/EOR-CONSUMER-TIME] frame={} draws={} total_ms={:.3f} validate_ms={:.3f} target_ms={:.3f} resources_ms={:.3f} prepare_ms={:.3f} submit_ms={:.3f} finish_ms={:.3f} last_phase={}",
+                sequence,draw_count,total,ms[0],ms[1],ms[2],ms[3],ms[4],ms[5],phase);
+          }
+        } catch(...) {}
+      }
+    } profile{last_replay_profile_report_,frame->sequence,frame->calls.size()};
     bool staged=false;
     gpu::OriginalTargetFailureWitness preparation_failure;
     try {
@@ -5542,6 +5571,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // Validate target ownership and live projection before loading any
       // archive catalogue or replacing the current GPU resource generation.
       // A rejected new frame must not retire an otherwise usable owner.
+      profile.Mark(1);
       const char* target_rejection=nullptr;
       gpu::OriginalTargetFailureWitness target_witness;
       // Normalize only the native replay copy, after original Draw
@@ -5576,6 +5606,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         ReportRejected(frame->sequence,detail.c_str(),frame.get(),&target_witness);
         return;
       }
+      profile.Mark(2);
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
           resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
           resources && resources->MatchesShaderPack(*current));
@@ -5604,6 +5635,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         ReportRejected(frame->sequence,"backend cannot replay complete original timeline");
         return;
       }
+      profile.Mark(3);
       AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
       std::vector<std::shared_ptr<const model::UploadedOriginalModel>> models;
       staged=true;
@@ -5645,8 +5677,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         host->SetCloudFrameEvidence(perspective,archive_models);
       }
       std::vector<std::shared_ptr<const void>> retained(models.begin(),models.end());
+      profile.Mark(4);
       const auto result=owner->native_executor->Submit(
           owner->contract.output,draws,*frame,std::move(retained));
+      profile.Mark(5);
       staged=result==gpu::NativeFrameSubmission::IncompleteSource;
       if(result!=gpu::NativeFrameSubmission::Submitted) {
         const auto* detail=owner->native_executor->LastFailure();
@@ -5678,6 +5712,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     if(staged && owner && owner->backend)
       owner->backend->DiscardUnsubmittedOriginalFontDraws(frame->sequence);
   }
+  EorProfileClock::time_point last_replay_profile_report_{};
   bool presented_=false;
   bool qa_directory_checked_=false;
   uint32_t qa_count_=0;
