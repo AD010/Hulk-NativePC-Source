@@ -7,18 +7,18 @@ namespace hulk::eor::shared_anim {
 // already been produced by the preceding track-update instructions.
 // Logical state only. The reference vector is the original global
 // 82E67EE0 (zero in the mapped image), not a guessed hardcoded default.
-inline void AccumulateOriginalAnimationChannels(
+inline void AccumulateOriginalAnimationChannelsWithPresence(
     OriginalAnimationVector& translation,OriginalAnimationVector& rotation,
     OriginalAnimationVector sample,float angle,const OriginalAnimationVector& scale,
     float angle_scale,float translation_weight,float angle_weight,
     std::uint32_t flags,unsigned angle_channel,bool replace_translation,bool replace_angle,
-    const OriginalAnimationVector& reference) {
+    const OriginalAnimationVector& reference,bool translation_present) {
   if(angle_channel>3u)throw std::out_of_range("animation angle channel");
   const bool special=(flags&0x900u)!=0;
-  if(flags&7u) {
+  if(translation_present) {
     for(unsigned i=0;i<3u;++i) {
       if(flags&(1u<<i)) {
-        if(special&&replace_translation) {
+        if(replace_translation) {
           const float delta=std::fma(sample[i],scale[i],-translation[i]);
           translation[i]=std::fma(delta,translation_weight,translation[i]);
         }else {
@@ -30,7 +30,7 @@ inline void AccumulateOriginalAnimationChannels(
   }
   if(angle_channel) {
     const auto i=angle_channel-1u;
-    if(special&&replace_angle) {
+    if(replace_angle) {
       OriginalAnimationVector target{};target[i]=angle_scale*angle;
       for(unsigned j=0;j<3u;++j) {
         const float difference=target[j]-rotation[j];
@@ -43,7 +43,7 @@ inline void AccumulateOriginalAnimationChannels(
     }
   }
   if(!special) {
-    if(!(flags&7u))for(unsigned i=0;i<3u;++i) {
+    if(!translation_present)for(unsigned i=0;i<3u;++i) {
       const float delta=reference[i]-translation[i];
       const float scaled=delta*translation_weight;translation[i]+=scaled;
     }
@@ -52,5 +52,17 @@ inline void AccumulateOriginalAnimationChannels(
       const float scaled=delta*angle_weight;rotation[i]+=scaled;
     }
   }
+}
+// Convenience for callers with stable channel flags. Real track updates
+// must use the group presence captured before sampling/callbacks.
+inline void AccumulateOriginalAnimationChannels(
+    OriginalAnimationVector& translation,OriginalAnimationVector& rotation,
+    OriginalAnimationVector sample,float angle,const OriginalAnimationVector& scale,
+    float angle_scale,float translation_weight,float angle_weight,
+    std::uint32_t flags,unsigned angle_channel,bool replace_translation,bool replace_angle,
+    const OriginalAnimationVector& reference) {
+  AccumulateOriginalAnimationChannelsWithPresence(translation,rotation,sample,angle,scale,
+      angle_scale,translation_weight,angle_weight,flags,angle_channel,replace_translation,
+      replace_angle,reference,(flags&7u)!=0u);
 }
 } // namespace hulk::eor::shared_anim
