@@ -47,10 +47,10 @@ inline void TestOriginalOwnership() {
 
   struct Backend {
     std::array<allocator::PoolRecord,16> records{};
-    unsigned used=0,fail=0,reclaims=0,trimmed=0,destroyed=0;
+    unsigned used=0,fail=0,reclaims=0,destroyed=0;
     std::uint32_t next=0x10000;
     std::map<std::uint32_t,std::uint32_t> words;
-    std::vector<std::uint32_t> sizes;
+    std::vector<std::uint32_t> sizes,freed;
     std::uint32_t Allocate(std::uint32_t size,unsigned align){
       assert(align==16);sizes.push_back(size);if(fail){--fail;return 0;}
       const auto p=next;next+=((size+4095u)/4096u)*4096u;return p;
@@ -58,7 +58,7 @@ inline void TestOriginalOwnership() {
     std::uint32_t ReadWord(std::uint32_t p){return words.at(p);}
     void WriteWord(std::uint32_t p,std::uint32_t v){words[p]=v;}
     allocator::PoolRecord* NewRecord(){return &records.at(used++);}
-    void Trim(allocator::Pool&){++trimmed;}
+    void Free(std::uint32_t p){freed.push_back(p);}
     void DestroyRecord(allocator::PoolRecord*){++destroyed;}
     void TrimRecords(){++reclaims;}
   } b;
@@ -75,8 +75,20 @@ inline void TestOriginalOwnership() {
   router.Release(f,2045,3,b);assert(router.Acquire(2045,3,b)==f);
   b.fail=2;assert(router.Acquire(2048,4,b)==0 && b.reclaims==2);
   const auto count=router.count;router.Release(0,0,0,b);assert(router.count==count);
-  assert(b.trimmed>0 && b.destroyed==0);
+  assert(b.destroyed==0);
   router.Release(e,1,1,b);
   (void)router.Acquire(28,28,b);router.Reclaim(b);
   assert(!router.Find(1,1) && b.destroyed==2 && router.count==count-2);
+  assert((b.freed==std::vector<std::uint32_t>{0x12000}));
+  // Verify partial slab survives trim; fully free slab is returned.
+  allocator::Pool p;p.stride=2044;
+  auto p0=p.Acquire(b),p1=p.Acquire(b),p2=p.Acquire(b);
+  assert(p0+2044==p1 && p.live==3);
+  p.Release(p0,b);p.Release(p1,b);p.Trim(b);
+  assert(p.live==1 && p.pages && p.Acquire(b)==p2+2044);
+  p.Release(p2,b);p.Release(p2+2044,b);p.Trim(b);
+  assert(!p.pages && !p.free_head && !p.live);
+  allocator::Pool big;big.stride=2045;
+  auto z=big.Acquire(b);big.Release(z,b);big.Trim(b);
+  assert(!big.free_head && !big.live && b.freed.back()==z);
 }
