@@ -1,0 +1,2 @@
+Explicit owner-requested one-time NativePC Windows validation of Release 349 signed RGBA16_EXPAND fix.
+Run full original preflight, compile, and cloud gameplay QA. No visual certification implied.
