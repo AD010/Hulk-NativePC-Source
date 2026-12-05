@@ -28,13 +28,19 @@ int main(){
       (4u<<16)|71u,6u,30u,2u,
       (4u<<16)|61u,3u,7u,6u,
       (4u<<16)|124u,4u,8u,7u};
-  Check(ScalarNormalTangentFloatBitcastMask(carrier)==4u);
+  uint32_t declared_bits=0;
+  Check(ScalarNormalTangentFloatBitcastMask(carrier,&declared_bits)==4u && declared_bits==4u);
   auto wrong=carrier;wrong[wrong.size()-4]=(4u<<16)|83u; // no bitcast
-  Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
+  Check(ScalarNormalTangentFloatBitcastMask(wrong,&declared_bits)==0u && declared_bits==4u);
   wrong=carrier;wrong[wrong.size()-3]=3u; // uint4 instead of float4
   Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
   wrong=carrier;wrong.pop_back();
-  Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
+  Check(ScalarNormalTangentFloatBitcastMask(wrong,&declared_bits)==0u && declared_bits==0u);
+  // The same source declaration can feed NORMAL0 or TANGENT0. Test
+  // both bit locations, without treating an integer-only input as float.
+  auto normal_carrier=carrier;
+  normal_carrier[normal_carrier.size()-9]=1u;
+  Check(ScalarNormalTangentFloatBitcastMask(normal_carrier,&declared_bits)==2u && declared_bits==2u);
   wrong=carrier;wrong[5]=21u; // invalid instruction length
   Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
   Check(OriginalVertexStorageKind(0,0,false,false,false)==0);
