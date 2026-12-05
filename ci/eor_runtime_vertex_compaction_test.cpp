@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_runtime_vertex_compaction.h"
 #include "../native_port/src/eor_host_vertex_layout.h"
+#include "../native_port/src/eor_spirv_vertex_float_bits.h"
 #include <cstdlib>
 #include <iostream>
 using namespace hulk::eor::gpu::live;
@@ -14,6 +15,28 @@ int main(){
     Check(OriginalVertexStorageKind(3,9,false,runtime,false)==UINT32_MAX);
     Check(OriginalVertexStorageKind(4,4,true,runtime,false)==UINT32_MAX);
   }
+  // Minimal instruction-level fixtures exercise the same reflection proof
+  // as the authenticated private bank test (not executable GPU modules).
+  std::vector<uint32_t> carrier{
+      0x07230203u,0x00010000u,0u,32u,0u,
+      (4u<<16)|21u,1u,32u,0u, // uint
+      (3u<<16)|22u,2u,32u, // float
+      (4u<<16)|23u,3u,1u,4u, // uint4
+      (4u<<16)|23u,4u,2u,4u, // float4
+      (4u<<16)|32u,5u,1u,3u, // Input pointer to uint4
+      (4u<<16)|59u,5u,6u,1u,
+      (4u<<16)|71u,6u,30u,2u,
+      (4u<<16)|61u,3u,7u,6u,
+      (4u<<16)|124u,4u,8u,7u};
+  Check(ScalarNormalTangentFloatBitcastMask(carrier)==4u);
+  auto wrong=carrier;wrong[wrong.size()-4]=(4u<<16)|83u; // no bitcast
+  Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
+  wrong=carrier;wrong[wrong.size()-3]=3u; // uint4 instead of float4
+  Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
+  wrong=carrier;wrong.pop_back();
+  Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
+  wrong=carrier;wrong[5]=21u; // invalid instruction length
+  Check(ScalarNormalTangentFloatBitcastMask(wrong)==0u);
   Check(OriginalVertexStorageKind(0,0,false,false,false)==0);
   Check(OriginalVertexStorageKind(0,0,false,true,false)==3);
   Check(OriginalVertexStorageKind(0,0,true,false,false)==UINT32_MAX);
