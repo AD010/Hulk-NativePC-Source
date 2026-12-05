@@ -5,6 +5,7 @@
 #include "Sm3GammaNativeBank.h"
 #include "Sm3FloatReads.h"
 #include "Sm3OriginalGlobal.h"
+#include "Sm3GlobalDrawWitness.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
 #include "Sm3OriginalPcRoutes.h"
@@ -199,6 +200,43 @@ public:
             return Digest(bytes,digest)&&Hex(digest)==L"c338f01348e89dbceb569f47382e3442d98579043c730e3234455e185dc06b2d";
         };
         return ReadOriginalGlobal(read,schema,output);
+    }
+    // Raw descriptor identity alone does not establish a produced Xbox
+    // constant. Witness the actual current retail PC float uploads.
+    bool CaptureOriginalGlobalForDraw(IDirect3DDevice9* dev,uint32_t effectObject,
+                                      uint32_t ordinal,OriginalGlobalSnapshot& out)const {
+        if(!dev||!originalExeVerified_||reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
+        auto read=[](uint32_t address,void* data,size_t size){
+            SIZE_T count=0;
+            return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(address)),
+                                     data,size,&count)!=FALSE&&count==size;
+        };
+        std::array<uint8_t,565> consumer{};
+        std::array<uint8_t,26> vsSetter{},psSetter{};
+        std::array<uint8_t,32> sha{};
+        if(!read(0x005a3e05,consumer.data(),consumer.size())||!Digest(consumer,sha)||
+           Hex(sha)!=L"e986f4dba2039a3be5cda76b4483de4570ab7b49b005a718250eeaf055dc28ff"||
+           !read(0x005deb59,vsSetter.data(),vsSetter.size())||!Digest(vsSetter,sha)||
+           Hex(sha)!=L"c04c8114c49589f335c9d7269806eefce842e9a73e17648ab8a8ce5af0a5f73b"||
+           !read(0x005debb2,psSetter.data(),psSetter.size())||!Digest(psSetter,sha)||
+           Hex(sha)!=L"c62db868bc49d8368f386a8e5ac18f502eafab41c2d0bc634694f15b36729f35")return false;
+        OriginalPcRoutes routes,after;
+        OriginalGlobalSnapshot raw,second,witness;
+        if(!ReadOriginalPcRoutes(read,effectObject,routes)||routes.ordinal!=ordinal||
+           !CaptureOriginalGlobal(raw))return false;
+        auto constant=[&](unsigned stage,unsigned reg,std::array<uint32_t,4>& bits){
+            std::array<float,4> value{};
+            const HRESULT hr=stage==1?dev->GetVertexShaderConstantF(reg,value.data(),1):
+                                     dev->GetPixelShaderConstantF(reg,value.data(),1);
+            if(FAILED(hr))return false;
+            std::memcpy(bits.data(),value.data(),sizeof(bits));return true;
+        };
+        if(!WitnessOriginalGlobalFloats(raw,routes.rows,constant,witness)||
+           !CaptureOriginalGlobal(second)||!ReadOriginalPcRoutes(read,effectObject,after)||
+           routes!=after)return false;
+        for(unsigned i=0;i<69;++i)
+            if(witness.valid[i]&&raw.slots[i]!=second.slots[i])return false;
+        out=witness;return true;
     }
     // The caller supplies a verified PC texture-slot identity and the
     // original stage-local sampler that has just consumed this slot.
@@ -424,11 +462,13 @@ public:
     // must still prove per-material and per-object ownership and pass state.
     template<class Draw>
     HRESULT ExecuteFromOriginalGlobal(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
-                bool alpha,bool alphaKnown,std::array<MaterialBlock,4> blocks,
+                uint32_t effectObject,bool alpha,bool alphaKnown,std::array<MaterialBlock,4> blocks,
                 const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored){
         attempted=false;restored=true;
         OriginalGlobalSnapshot global;
-        if(!CaptureOriginalGlobal(global))return D3DERR_INVALIDCALL;
+        const auto* pass=material_.Find(effect,ordinal);
+        if(!pass||!CaptureOriginalGlobalForDraw(dev,effectObject,ordinal,global)||
+           !SourceGlobalFloatsCovered(material_.Runs(*pass),global))return D3DERR_INVALIDCALL;
         blocks[0]=global.Block();
         return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
                                          std::forward<Draw>(draw),attempted,restored);
@@ -489,7 +529,7 @@ public:
         }
         std::array<MaterialBlock,4> blocks{};
         blocks[1]=material.Floats();blocks[3]=pixelOffset;
-        return ExecuteFromOriginalGlobal(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
+        return ExecuteFromOriginalGlobal(dev,effect,ordinal,effectObject,alpha,alphaKnown,blocks,additional,
                                          std::forward<Draw>(draw),attempted,restored);
     }
 };
