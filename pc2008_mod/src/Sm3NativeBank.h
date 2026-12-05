@@ -6,6 +6,7 @@
 #include "Sm3FloatReads.h"
 #include "Sm3OriginalGlobal.h"
 #include "Sm3GlobalDrawWitness.h"
+#include "Sm3OriginalViewScreen.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
 #include "Sm3OriginalPcRoutes.h"
@@ -204,7 +205,8 @@ public:
     // Raw descriptor identity alone does not establish a produced Xbox
     // constant. Witness the actual current retail PC float uploads.
     bool CaptureOriginalGlobalForDraw(IDirect3DDevice9* dev,uint32_t effectObject,
-                                      uint32_t ordinal,OriginalGlobalSnapshot& out)const {
+                                      uint32_t ordinal,OriginalGlobalSnapshot& out,
+                                      bool screenRequested=false)const {
         if(!dev||!originalExeVerified_||reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
         auto read=[](uint32_t address,void* data,size_t size){
             SIZE_T count=0;
@@ -220,6 +222,44 @@ public:
            Hex(sha)!=L"c04c8114c49589f335c9d7269806eefce842e9a73e17648ab8a8ce5af0a5f73b"||
            !read(0x005debb2,psSetter.data(),psSetter.size())||!Digest(psSetter,sha)||
            Hex(sha)!=L"c62db868bc49d8368f386a8e5ac18f502eafab41c2d0bc634694f15b36729f35")return false;
+        // The retail view producer writes two additional source vectors
+        // even though none of the original PC pass runs consumes them.
+        // Authenticate producer, setter and parameter lookup. Require
+        // current bound render target and mode to agree with both CPU
+        // snapshots. No attempt to guess a missing view or target.
+        struct ScreenContext {
+            ComPtr<IDirect3DSurface9> target;
+            uint32_t renderer{},config{},width{},height{};
+            uint8_t mode{};
+        };
+        auto captureScreen=[&](ScreenContext& v){
+            uint32_t renderer=0,config=0;uint8_t mode=0;
+            if(!read(OriginalRendererPointer,&renderer,4)||renderer<0x10000u||renderer>0xfffffb98u||
+               !read(renderer+0x464,&config,4)||config<0x10000u||config>0xffffffdfu||
+               !read(config+0x20,&mode,1))return false;
+            IDirect3DSurface9* rawTarget=nullptr;
+            const HRESULT hr=dev->GetRenderTarget(0,&rawTarget);
+            ComPtr<IDirect3DSurface9> target(rawTarget);
+            D3DSURFACE_DESC desc{};
+            if(FAILED(hr)||!target||FAILED(target->GetDesc(&desc))||
+               !desc.Width||!desc.Height||desc.Width>8192||desc.Height>8192)return false;
+            v.target=std::move(target);v.renderer=renderer;v.config=config;
+            v.width=desc.Width;v.height=desc.Height;v.mode=mode;return true;
+        };
+        ScreenContext screenFirst,screenSecond;
+        bool screenReady=false;
+        if(screenRequested){
+            std::array<uint8_t,822> producer{};
+            std::array<uint8_t,44> setter{};
+            std::array<uint8_t,54> lookup{};
+            screenReady=read(0x005c30ab,producer.data(),producer.size())&&Digest(producer,sha)&&
+               Hex(sha)==L"0c2f9437f6aa530ca18bf4afd6cb8a214047ef9f006b77a31af1736589663c90"&&
+               read(0x005a33ed,setter.data(),setter.size())&&Digest(setter,sha)&&
+               Hex(sha)==L"1742e795473552a891fe0faf797313d672fa433f2fb71a4d97c458ac3ee19c2d"&&
+               read(0x005c3765,lookup.data(),lookup.size())&&Digest(lookup,sha)&&
+               Hex(sha)==L"30895898ecfd8d611d56f3c3d91879cdc068e818f525ec40c5ea44c899c91075"&&
+               captureScreen(screenFirst);
+        }
         OriginalPcRoutes routes,after;
         OriginalGlobalSnapshot raw,second,witness;
         if(!ReadOriginalPcRoutes(read,effectObject,routes)||routes.ordinal!=ordinal||
@@ -236,6 +276,13 @@ public:
            routes!=after)return false;
         for(unsigned i=0;i<69;++i)
             if(witness.valid[i]&&raw.slots[i]!=second.slots[i])return false;
+        if(screenReady&&captureScreen(screenSecond)&&
+           screenFirst.target.get()==screenSecond.target.get()&&
+           screenFirst.renderer==screenSecond.renderer&&screenFirst.config==screenSecond.config&&
+           screenFirst.width==screenSecond.width&&screenFirst.height==screenSecond.height&&
+           screenFirst.mode==screenSecond.mode){
+            WitnessOriginalViewScreen(raw,second,screenFirst.width,screenFirst.height,screenFirst.mode,witness);
+        }
         out=witness;return true;
     }
     // The caller supplies a verified PC texture-slot identity and the
@@ -467,8 +514,13 @@ public:
         attempted=false;restored=true;
         OriginalGlobalSnapshot global;
         const auto* pass=material_.Find(effect,ordinal);
-        if(!pass||!CaptureOriginalGlobalForDraw(dev,effectObject,ordinal,global)||
-           !SourceGlobalFloatsCovered(material_.Runs(*pass),global))return D3DERR_INVALIDCALL;
+        if(!pass)return D3DERR_INVALIDCALL;
+        const auto runs=material_.Runs(*pass);
+        const bool screenRequested=std::any_of(runs.begin(),runs.end(),[](const auto& r){
+            return r.group==0&&r.registerSet==2&&r.slot<=19u&&r.slot+r.count>18u;
+        });
+        if(!CaptureOriginalGlobalForDraw(dev,effectObject,ordinal,global,screenRequested)||
+           !SourceGlobalFloatsCovered(runs,global))return D3DERR_INVALIDCALL;
         blocks[0]=global.Block();
         return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
                                          std::forward<Draw>(draw),attempted,restored);
