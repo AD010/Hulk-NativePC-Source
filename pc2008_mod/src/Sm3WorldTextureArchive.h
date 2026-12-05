@@ -2,6 +2,7 @@
 #include "Sm3NativeBank.h"
 #include "Sm3WorldTextureCatalog.h"
 #include "Sm3WorldTextureGeneration.h"
+#include "Sm3CompleteTextureCoverage.h"
 #include "Sm3WorldHdOverrides.h"
 #include "Sm3WorldMaterialCatalog.h"
 #include "Sm3WorldGammaPlan.h"
@@ -58,6 +59,28 @@ public:
     // This is resource access, not permission to replace a live Draw.
     bool OpenDirect(const std::filesystem::path& gameRoot,unsigned generation) {
         return OpenPaths(gameRoot/L"Data",gameRoot/L"HulkBridge"/L"SM3",true,generation);
+    }
+    // Transactional opening of the complete authored texture namespace,
+    // independent of the compiled shader program bank. Failure closes
+    // only the archive opened by this call; existing owners are untouched.
+    bool OpenCompleteDirect(const std::filesystem::path& gameRoot,unsigned generation,
+                            CompleteTextureCoverage& out) {
+        if(file_!=INVALID_HANDLE_VALUE)return false;
+        try {
+            const auto sm3Root=gameRoot/L"HulkBridge"/L"SM3";
+            std::vector<uint8_t> bytes;std::array<uint8_t,32> digest{};
+            AuthoredMaterialCatalog authored;
+            if(!ReadPrivate(sm3Root/L"HSM3WIR2.bin",AuthoredMaterialBankBytes,bytes)||
+               !Digest(bytes,digest)||Hex(digest)!=AuthoredMaterialBankSha||!authored.Parse(bytes))return false;
+            CompleteTextureCoverage coverage;
+            if(!OpenDirect(gameRoot,generation)||!OpenAuthoredSigns(sm3Root)||
+               !OpenAuthoredTextures(sm3Root)||
+               !VerifyCompleteTextureSources(catalog_.Rows(),authoredTextures_.Rows(),authored.Rows(),
+                   [this](uint32_t id){WorldSourceSign sign;return authoredSigns_.Sign(id,sign);},coverage)){
+                Close();return false;
+            }
+            out=coverage;return true;
+        }catch(...){Close();return false;}
     }
 private:
     bool OpenPaths(const std::filesystem::path& dataRoot,const std::filesystem::path& sm3Root,

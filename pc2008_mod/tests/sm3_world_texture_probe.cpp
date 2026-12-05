@@ -20,9 +20,17 @@ int wmain(int argc,wchar_t** argv){
     const std::filesystem::path root(argv[1]);
     const auto sm3Root=direct?root/L"HulkBridge"/L"SM3":root/L"SM3";
     WorldTextureArchive archive;
-    if(!(direct?archive.OpenDirect(root,direct):archive.Open(root)))return 3;
-    if(authored&&(!archive.OpenAuthoredTextures(sm3Root)||
-                  archive.AuthoredTextureRecords().size()!=AuthoredTextureCount))return 3;
+    if(direct&&authored){
+        CompleteTextureCoverage coverage;
+        if(!archive.OpenCompleteDirect(root,direct,coverage))return 3;
+        std::cout<<"AUTHORED_SOURCE_COVERAGE ids="<<coverage.sourceIds
+                 <<" material_refs="<<coverage.materialReferences
+                 <<" material_ids="<<coverage.materialIds<<" game_verified=0\n";
+    }else{
+        if(!(direct?archive.OpenDirect(root,direct):archive.Open(root)))return 3;
+        if(authored&&(!archive.OpenAuthoredTextures(sm3Root)||
+                      archive.AuthoredTextureRecords().size()!=AuthoredTextureCount))return 3;
+    }
     ComPtr<IDirect3D9> api(Direct3DCreate9(D3D_SDK_VERSION));
     if(!api){std::cout<<"WORLD_TEXTURE_PROBE unavailable\n";return 77;}
     HWND window=CreateWindowExW(0,L"STATIC",L"Hulk texture probe",WS_POPUP,
