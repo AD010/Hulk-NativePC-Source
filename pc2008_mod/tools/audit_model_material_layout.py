@@ -16,6 +16,7 @@ import struct
 import zlib
 from contextlib import ExitStack
 import audit_pc_world_witnesses as evidence
+from pc_material_wire import decode as decode_pc_material
 
 PINS={
  'pc_index':'3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a',
@@ -71,6 +72,11 @@ def surfaces(raw,key,endian,textures):
             header=[]
         ids=struct.unpack_from(endian+str(nt)+'I',raw,first)
         need(all(k in textures and k and textures[k][1]>0 and not textures[k][2] for k in ids),'unindexed texture owner')
+        if endian=='<':
+            native=decode_pc_material(raw[at+40:stop],words[9],
+                lambda k:k in textures and textures[k][1]>0 and not textures[k][2])
+            need(native.textures==ids,'PC counted texture order')
+        # Keep legacy report fields stable for previously pinned candidates.
         # Keep unknown scalar tail opaque. Do not interpret these values as
         # register assignments, sampler order, or a complete PC material ABI.
         tail=first+4*nt
