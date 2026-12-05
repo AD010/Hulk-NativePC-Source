@@ -3,6 +3,7 @@
 #include "eor_class_registry_test.h"
 #include "eor_pointer_list_test.h"
 #include "eor_attribute_core_test.h"
+#include "eor_original_layouts32.h"
 #include "eor_packed_vector3_test.h"
 #include <array>
 #include <bit>

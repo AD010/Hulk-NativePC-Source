@@ -14,6 +14,9 @@ struct ObserverLink {
 };
 class AttributeCore {
  public:
+  // Static native equivalent of original vslots 10 and 11. Not virtual dispatch.
+  static constexpr std::string_view StaticTypeName() noexcept {return "<error>";}
+  static constexpr char StaticTypeCode() noexcept {return '?';}
   AttributeCore()=default;
   AttributeCore(const AttributeCore&)=delete;
   AttributeCore& operator=(const AttributeCore&)=delete;
@@ -60,6 +63,9 @@ class AttributeCore {
 // of the original x87/PPC copies is outside this recovered value contract.
 class IntValue final : public AttributeCore {
  public:
+  // Static native equivalent of original vslots 10 and 11. Not virtual dispatch.
+  static constexpr std::string_view StaticTypeName() noexcept {return "int";}
+  static constexpr char StaticTypeCode() noexcept {return 'i';}
   uint32_t Bits() const noexcept {return bits_;}
   bool Truth() const noexcept {return bits_!=0u;}
   void AssignBits(uint32_t bits) noexcept {bits_=bits;Notify();}
@@ -68,6 +74,9 @@ class IntValue final : public AttributeCore {
 };
 class FloatValue final : public AttributeCore {
  public:
+  // Static native equivalent of original vslots 10 and 11. Not virtual dispatch.
+  static constexpr std::string_view StaticTypeName() noexcept {return "float";}
+  static constexpr char StaticTypeCode() noexcept {return 'f';}
   uint32_t Bits() const noexcept {return bits_;}
   // PC 005FE020 / USA 826B2D10: ordered zero false, nonzero true,
   // including unordered NaNs. Both signs of zero compare equal. Host
@@ -90,6 +99,9 @@ inline constexpr bool EqualAsciiName(std::string_view a,std::string_view b) noex
 }
 class BoolValue final : public AttributeCore {
  public:
+  // Static native equivalent of original vslots 10 and 11. Not virtual dispatch.
+  static constexpr std::string_view StaticTypeName() noexcept {return "bool";}
+  static constexpr char StaticTypeCode() noexcept {return 'b';}
   // Original getter returns the raw byte, not a canonicalized bool.
   // PC 0045D960 / USA 826B36D0; copy PC 005FE8C0 / USA 826B36D8.
   uint8_t Raw() const noexcept {return value_;}

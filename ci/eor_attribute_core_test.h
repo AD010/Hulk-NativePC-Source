@@ -6,6 +6,10 @@
 
 inline void TestOriginalAttributeCore() {
   using namespace hulk::eor::attributes;
+  static_assert(AttributeCore::StaticTypeName()=="<error>" && AttributeCore::StaticTypeCode()=='?');
+  static_assert(FloatValue::StaticTypeName()=="float" && FloatValue::StaticTypeCode()=='f');
+  static_assert(IntValue::StaticTypeName()=="int" && IntValue::StaticTypeCode()=='i');
+  static_assert(BoolValue::StaticTypeName()=="bool" && BoolValue::StaticTypeCode()=='b');
   struct Fixture : ObserverLink {
     unsigned id=0;
     unsigned* cursor=nullptr;
