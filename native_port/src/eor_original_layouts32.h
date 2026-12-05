@@ -51,6 +51,17 @@ struct PointerListNode { Word value, previous, next; };
 static_assert(sizeof(PointerList)==4 && offsetof(PointerList,head)==0);
 static_assert(sizeof(PointerListNode)==12 && offsetof(PointerListNode,previous)==4 && offsetof(PointerListNode,next)==8);
 
+// ESharedAnimManager derives from EStorable in both originals. The PC
+// factories 004C1520/004C1560 and USA factories 822FE590/822FE608
+// construct identical 20-byte objects. Each initializes two 8-byte
+// subobjects at +4 and +12 via PC 004338C0 / USA 826B1838. The role of
+// each individual word and the full owning-container API remain open.
+struct SharedAnimPair { Word word0,word1; };
+struct SharedAnimManager { Word vtable; SharedAnimPair pair0,pair1; };
+static_assert(sizeof(SharedAnimPair)==8 && offsetof(SharedAnimPair,word1)==4);
+static_assert(sizeof(SharedAnimManager)==20 && offsetof(SharedAnimManager,pair0)==4 &&
+              offsetof(SharedAnimManager,pair1)==12);
+
 // Same slot positions in four confirmed original attribute vtables.
 // Only named roles have been independently decoded; the remaining slots
 // deliberately retain numeric identities until their contracts are proven.
