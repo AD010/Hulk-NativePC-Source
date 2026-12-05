@@ -1,0 +1,2 @@
+Explicit owner-requested one-time Windows NativePC candidate build with original gameplay diagnostics.
+Release 347 compile fixes included; not visual certification.
