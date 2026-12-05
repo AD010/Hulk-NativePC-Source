@@ -18,6 +18,7 @@
 #include "eor_anim_decoder_test.h"
 #include "eor_anim_track_policy_test.h"
 #include "eor_anim_transform_math_test.h"
+#include "eor_anim_events_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -41,6 +42,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationDecoders();
   TestOriginalAnimationTrackPolicy();
   TestOriginalAnimationTransformMath();
+  TestOriginalAnimationEvents();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
