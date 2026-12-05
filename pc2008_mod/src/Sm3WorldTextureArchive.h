@@ -5,6 +5,7 @@
 #include "Sm3WorldMaterialCatalog.h"
 #include "Sm3WorldGammaPlan.h"
 #include "Sm3WorldSignedSources.h"
+#include "Sm3AuthoredPass.h"
 namespace hulkpc::sm3 {
 // Device-local owner. No global COM pointers and no original engine memory
 // is interpreted as a texture object. The archive stays read-locked.
@@ -132,6 +133,7 @@ public:
     const WorldMaterialRecord* Material(uint32_t model,uint32_t ordinal)const noexcept {
         return file_!=INVALID_HANDLE_VALUE?materials_.Find(model,ordinal):nullptr;
     }
+    bool SourceSign(uint32_t id,WorldSourceSign& out)const noexcept{return gammaPlan_.Sign(id,out);}
     const auto& Records()const noexcept{return catalog_.Rows();}
     const WorldTextureRecord* Effective(uint32_t id)const noexcept{return hd_.Effective(catalog_,id);}
     bool VerifyReadback(uint32_t id,IDirect3DTexture9* tex){
@@ -243,5 +245,59 @@ HRESULT ExecuteWorldMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchi
     }
     return bank.ExecuteFromWorldMaterial(dev,material->Wire(),expectedKey,effect,ordinal,alpha,alphaKnown,
         floats,witnesses,otherTextures,additional,std::forward<Draw>(draw),attempted,restored,gammaMask);
+}
+
+// Generic experimental execution path for all HSM3WIR2 source classes.
+// Caller must prove original model/mesh/surface ownership, geometry, pass
+// state and current dynamic inputs. No game Draw hook is installed here.
+// Per-slot samplers must be verified for every actual source stage/register.
+template<class Draw>
+HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureArchive& archive,
+    IDirect3DDevice9* dev,uint32_t model,uint32_t surface,uint32_t expectedKey,uint32_t effect,uint32_t ordinal,
+    bool alpha,bool alphaKnown,std::array<MaterialBlock,4> floats,
+    std::span<const std::array<DWORD,13>> samplers,
+    std::array<MaterialTextureBlock<TextureInput>,3> otherTextures,const PassInputs& additional,
+    const WorldExternalSigns& externalSigns,Draw&& draw,bool& attempted,bool& restored){
+    attempted=false;restored=true;
+    const auto* m=bank.AuthoredMaterials().Find(model,surface);
+    const auto* pass=bank.Materials().Find(effect,ordinal);
+    if(!dev||!alphaKnown||!m||!pass||m->key!=expectedKey||m->effect!=effect)return D3DERR_INVALIDCALL;
+    const auto runs=bank.Materials().Runs(*pass);
+    AuthoredPassNeeds needs;
+    AuthoredFloatBlock authored;
+    if(!GetAuthoredPassNeeds(*m,*pass,runs,needs)||
+       !PrepareAuthoredFloats(*m,needs,floats[1],authored))return D3DERR_INVALIDCALL;
+    WorldResolvedSigns signs;
+    if(!ResolveAuthoredSigns(*m,needs,externalSigns,
+        [&](uint32_t id,WorldSourceSign& mode){return archive.SourceSign(id,mode);},
+        [&](uint32_t id){const auto* r=archive.Effective(id);return r&&IsVerifiedSignedWorldTexture(*r);},signs))
+        return D3DERR_INVALIDCALL;
+    const uint16_t gammaMask=signs.gamma[1];
+    if(gammaMask&&!bank.Gamma().Find(effect,ordinal,gammaMask,alpha))return D3DERR_INVALIDCALL;
+    if(needs.textures.any()&&samplers.size()!=m->slots)return D3DERR_INVALIDCALL;
+    for(const auto& run:runs){
+        if(run.registerSet!=3||run.group==1)continue;
+        const auto slots=otherTextures[run.group].slots;
+        if(run.slot>=slots.size()||run.count>slots.size()-run.slot)return D3DERR_INVALIDCALL;
+        for(unsigned i=0;i<run.count;++i)
+            if(slots[run.slot+i].sampler[D3DSAMP_SRGBTEXTURE-1])return D3DERR_INVALIDCALL;
+    }
+    std::vector<TextureInput> textures(m->slots);
+    std::vector<ComPtr<IDirect3DBaseTexture9>> retained(m->slots);
+    for(unsigned slot=0;slot<m->slots;++slot){
+        if(!needs.textures.test(slot))continue;
+        const auto* f=m->Find(slot);
+        WorldTextureWitness<TextureInput> w;
+        if(!f||samplers[slot][D3DSAMP_SRGBTEXTURE-1]||
+           !archive.Acquire(dev,f->words[0],samplers[slot],w,retained[slot])||w.id!=f->words[0])
+            return D3DERR_INVALIDCALL;
+        textures[slot]=w.input;
+    }
+    otherTextures[1].slots=std::span<const TextureInput>(textures);
+    PassInputs in=additional;
+    if(!ApplyMaterialTextures(bank.Materials(),effect,ordinal,otherTextures,in))return D3DERR_INVALIDCALL;
+    floats[1]=authored.Block();
+    return bank.ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,floats,in,
+        std::forward<Draw>(draw),attempted,restored,gammaMask);
 }
 }
