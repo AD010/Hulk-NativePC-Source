@@ -5238,7 +5238,7 @@ struct AutomaticEorOwner {
           } catch(const std::invalid_argument&) {}
         }
         auto project=[&](gpu::VerifiedOriginalGraphicsPass& pipeline,const aot::Digest& digest,
-                         const gpu::live::DecodedRuntimeGeometry* prepared_geometry) {
+                         const gpu::DecodedRuntimeGeometry* prepared_geometry) {
           // View classification also controls PC key art and world AF in
           // 16:9. Only the requirement for projection expansion depends
           // on whether the physical output changes the original aspect.
@@ -5322,7 +5322,7 @@ struct AutomaticEorOwner {
                   // index compaction, stream gathering and attribute decoding
                   // just to classify postprocess coverage. Archive draws still
                   // require an independent live geometry decode here.
-                  std::optional<gpu::live::DecodedRuntimeGeometry> owned_geometry;
+                  std::optional<gpu::DecodedRuntimeGeometry> owned_geometry;
                   if(!prepared_geometry)
                     owned_geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,
                         scalar_analysis.Get(*pack.shaders,digest,aot::Stage::Vertex).interface);
