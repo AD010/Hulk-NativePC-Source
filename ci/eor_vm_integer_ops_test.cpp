@@ -27,6 +27,14 @@ int main() {
     for(const auto& spec:kScalarMethods)
         assert(!PlanOriginalScalarFrame(spec.entry,0x825ea158u,1,2,3,unreadable));
     assert(reads==kScalarMethods.size());
+    unsigned writes=0;
+    auto no_write=[&](uint32_t,uint32_t,uint32_t){++writes;return false;};
+    for(const auto& spec:kScalarMethods)
+        assert(!TryOriginalScalarFrame(spec.entry,0x825ea158u,1,2,3,unreadable,no_write));
+    assert(writes==0);
+    auto throwing=[](uint32_t,uint8_t*,size_t)->bool{throw 1;};
+    assert(!TryOriginalScalarFrame(kScalarMethods[0].entry,0x825ea158u,1,2,3,throwing,no_write));
+    assert(writes==0);
     static_assert(Add(0xffffffffu, 1u) == 0u);
     static_assert(Sub(0u, 1u) == 0xffffffffu);
     static_assert(Neg(0x80000000u) == 0x80000000u);

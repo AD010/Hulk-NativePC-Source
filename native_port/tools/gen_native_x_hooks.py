@@ -22,22 +22,39 @@ SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS = {"82667648", "826676C0"}
 SOURCE_EOR_FMOD_UPDATE = {"82841DB0"}
 SOURCE_EOR_FOG_RENDER = {"825E7668"}
 SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
+# Optional scalar leaves, discovered in the actual generated sources.
+# Unlike required render hooks, absent/duplicate scalar symbols do not
+# prevent a Release: the original VM continues using its original bodies.
+SOURCE_EOR_VM_SCALAR = {"82645E08", "82645E38", "82645E68", "82645E90", "82645EC0", "82645F10", "82645F68", "82645FA0", "82645FD8", "82646010", "82646048", "82646080", "82646238", "82646270"}
+
+def select_scalar_symbols(symbols, occupied):
+    result = []
+    for address in sorted(SOURCE_EOR_VM_SCALAR):
+        candidates = symbols.get(address, [])
+        if address not in occupied and len(candidates) == 1:
+            result.append(candidates[0])
+    return result
+
 def verify_pinned_codegen(directory, addresses):
     if not addresses:
-        return
+        return []
     xex = directory.parent.parent / "game" / "default.xex"
     if hashlib.sha256(xex.read_bytes()).hexdigest() != "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0":
         raise SystemExit("New hook source is not the pinned original USA XEX")
     definitions = dict.fromkeys(addresses, 0)
+    scalar_symbols = {}
     pattern = re.compile(r"(?m)^DEFINE_REX_FUNC\(sub_([0-9a-fA-F]{8})\)")
     for file in directory.glob("*_recomp.*.cpp"):
         for match in pattern.finditer(file.read_text(encoding="utf-8")):
             address = match.group(1).upper()
             if address in definitions:
                 definitions[address] += 1
+            if address in SOURCE_EOR_VM_SCALAR:
+                scalar_symbols.setdefault(address, []).append(match.group(1))
     if any(count != 1 for count in definitions.values()):
         raise SystemExit("Missing or duplicate original pinned codegen body: " + str(definitions))
     print("original USA pinned codegen bodies verified:", len(definitions))
+    return scalar_symbols
 # When generating the actual executable, the profile is a required source
 # dependency. Developer's old 3-argument probe remains supported, but CMake
 # MUST supply the embedded profile as the fourth argument and fail closed
@@ -70,11 +87,15 @@ if len(sys.argv) >= 5:
         if addr in a and mandatory.get(addr) != role:
             raise SystemExit("Wrong original segment hook role: " + addr)
     print("embedded profile hook addresses verified:", len(mandatory))
+scalar_hooks = []
 if len(sys.argv) == 6:
     pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         pinned |= SOURCE_EOR_PC_MENU_CALLS
-    verify_pinned_codegen(Path(sys.argv[5]), pinned)
+    symbols = verify_pinned_codegen(Path(sys.argv[5]), pinned)
+    if SOURCE_EOR_VM_DISPATCH <= set(a) and symbols:
+        scalar_hooks = select_scalar_symbols(symbols, set(a) | set(mandatory))
+    print("Optional native VM scalar symbols verified:", len(scalar_hooks), "/", len(SOURCE_EOR_VM_SCALAR))
 
 # These original USA PPC methods are NOT XDK APIs. Their named engine
 # shader-vtable entry identity was verified against the user's actual
@@ -396,6 +417,18 @@ h += r"""
             __imp__sub_##addr(ctx,base); \
     }
 """
+# Optional CPU-only scalar leaves. Keep the original method for every
+# unsupported context, exceptional operand or failed result transaction.
+h += r"""
+#if defined(HULK_EOR_ONLY)
+#define HULK_EOR_VM_SCALAR_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        if(!::hulk::eor::xdk::TryNativeEorVmScalar(0x##addr,ctx,base)) \
+            __imp__sub_##addr(ctx,base); \
+    }
+#endif
+"""
 Path(sys.argv[3]).parent.mkdir(parents=True,exist_ok=True)
 generated = h + '\n'.join(
     'HULK_EOR_SAVE_CRC_HOOK('+addr+')' if addr in SOURCE_EOR_SAVE_CRC else
@@ -424,6 +457,9 @@ generated = h + '\n'.join(
                       if addr in SOURCE_EOR_SHADER_METHODS
                       else 'HULK_NATIVE_X_HOOK('+addr+','+str(i)+')'))))
     for i,addr in enumerate(a)) + '\n'
+generated += '#if defined(HULK_EOR_ONLY)\n'
+generated += ''.join('HULK_EOR_VM_SCALAR_HOOK('+addr+')\n' for addr in scalar_hooks)
+generated += '#endif\n'
 generated += '\n#if !defined(HULK_EOR_ONLY)\nnamespace hulk::nx {\nbool IsCompiledHook(uint32_t address) {\n  switch(address) {\n'
 generated += ''.join('    case 0x'+addr+'u: return true;\n' for addr in a)
 generated += '    default: return false;\n  }\n}\n' 

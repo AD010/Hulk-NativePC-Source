@@ -77,6 +77,13 @@ std::optional<ScalarWrite> PlanOriginalScalarFrame(uint32_t entry,uint32_t lr,
   if(hash!=spec->fingerprint || word(spec->registration,4)!=entry ||
       word(descriptor,0)!=entry ||
       read_value(descriptor,8,1)!=(spec->output_width==1?uint32_t('b'):uint32_t('i')))return {};
+  // The dispatcher reaches this callback only through the authenticated
+  // indirect call at 825ea154, with the VM context in r3.
+  std::array<uint8_t,16> dispatch{};
+  if(!read(0x825ea148u,dispatch.data(),dispatch.size()))return {};
+  uint64_t dispatch_hash=0xcbf29ce484222325ull;
+  for(const auto byte:dispatch)dispatch_hash=(dispatch_hash^byte)*0x100000001b3ull;
+  if(dispatch_hash!=0x444bd0ad94633086ull)return {};
   const auto frame=word(vm,0);
   if(!frame || word(*frame,0)!=context)return {};
   const auto output=word(*frame,4),args=word(context,8);
@@ -96,4 +103,13 @@ std::optional<ScalarWrite> PlanOriginalScalarFrame(uint32_t entry,uint32_t lr,
   const uint32_t replacement=spec->output_width==1?((*previous&0x00ffffffu)|(*result<<24)):*result;
   return ScalarWrite{*output+12,*previous,replacement};
 } catch (...) {return {};}
+// The caller owns the scoped original dispatch and supplies an atomic BE32
+// compare/exchange. A rejected frame or unsuccessful publication is never
+// reported as handled, so the original method remains authoritative.
+template<class Read,class CompareWord>
+bool TryOriginalScalarFrame(uint32_t entry,uint32_t lr,uint32_t vm,
+    uint32_t descriptor,uint32_t context,Read&& read,CompareWord&& compare_word) noexcept try {
+  const auto plan=PlanOriginalScalarFrame(entry,lr,vm,descriptor,context,read);
+  return plan && compare_word(plan->address,plan->expected,plan->replacement);
+} catch (...) {return false;}
 } // namespace hulk::eor::vm

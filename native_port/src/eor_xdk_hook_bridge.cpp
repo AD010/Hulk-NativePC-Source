@@ -3,6 +3,7 @@
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
 #include "eor_native_save_crc_route.h"
+#include "eor_vm_scalar_frame.h"
 #include "eor_pass_ledger.h"
 #include "eor_original_archive_layout.h"
 #include "eor_original_pause_vm.h"
@@ -106,6 +107,8 @@ REXCVAR_DEFINE_BOOL(hulk_eor_pass_ledger, false, "Hulk/Diagnostics",
                     "Summarize observed command segments at sampled rejected frames; no GPU timing");
 REXCVAR_DEFINE_BOOL(hulk_eor_vulkan_replay, false, "Hulk/Diagnostics",
                     "Opt-in direct EoR Vulkan replay; requires verified sole presenter");
+REXCVAR_DEFINE_BOOL(hulk_native_vm_scalar, false, "Hulk/VM",
+                    "Opt-in authenticated native EInstance scalar VM leaf execution");
 REXCVAR_DEFINE_BOOL(hulk_original_havok_step_probe, false, "Hulk/Diagnostics",
                     "Verify original Havok world and split-step delta; does not modify timing");
 REXCVAR_DEFINE_BOOL(hulk_original_havok_catchup, false, "Hulk/Physics",
@@ -1985,6 +1988,43 @@ void DispatchOriginalEorVmNative(PPCContext& ctx,uint8_t* base,PPCFunc* original
   struct Restore {NativeVmDispatchEntry previous;~Restore(){g_native_vm_dispatch=previous;}} restore{g_native_vm_dispatch};
   g_native_vm_dispatch={base,ctx.r3.u32,ctx.r4.u32,ctx.r5.u32};
   (*original)(ctx,base);
+}
+bool TryNativeEorVmScalar(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+  if(!base || !REXCVAR_GET(hulk_native_vm_scalar) ||
+     g_native_vm_dispatch.base!=base ||
+     g_native_vm_dispatch.vm!=ctx.r3.u32 ||
+     !g_native_vm_dispatch.descriptor || !g_native_vm_dispatch.context)
+    return false;
+  // Preserve the original dispatcher, allocations, reference counts and
+  // error handler. Only the authenticated leaf result store is replaced.
+  return vm::TryOriginalScalarFrame(method,static_cast<uint32_t>(ctx.lr),
+      g_native_vm_dispatch.vm,g_native_vm_dispatch.descriptor,
+      g_native_vm_dispatch.context,
+      [base](uint32_t address,uint8_t* data,size_t size) noexcept {
+        return ReadGuest(base,address,reinterpret_cast<std::byte*>(data),size);
+      },
+      [base](uint32_t address,uint32_t expected,uint32_t replacement) noexcept {
+        const auto range=memory::PlanGuestMemoryRange(
+            reinterpret_cast<uintptr_t>(base),address,4);
+        if(!range || range->count!=1u)return false;
+        const auto at=range->parts[0].address;
+        MEMORY_BASIC_INFORMATION info{};
+        if(VirtualQuery(reinterpret_cast<void*>(at),&info,sizeof(info))!=sizeof(info) ||
+           info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD))return false;
+        const auto protection=info.Protect&0xffu;
+        if(protection!=PAGE_READWRITE && protection!=PAGE_WRITECOPY &&
+           protection!=PAGE_EXECUTE_READWRITE && protection!=PAGE_EXECUTE_WRITECOPY)
+          return false;
+        const auto start=uintptr_t(info.BaseAddress);
+        if(at<start || at-start>info.RegionSize || info.RegionSize-(at-start)<4u)
+          return false;
+        return CompareExchangeGuestWord(at,expected,replacement);
+      });
+#else
+  (void)method;(void)ctx;(void)base;
+  return false;
+#endif
 }
 void ObserveOriginalEorVmState_r(
     uint32_t original_method_guest,const PPCContext& original_ctx,
