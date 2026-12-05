@@ -307,12 +307,15 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles,IDirect3DD
         // Verify the active group's physical VS/PS uploads, not merely its
         // CPU descriptor. A different effect/pass on the same mesh can use
         // a different route. Do not mark unwritten Xbox lanes as available.
-        if(dev&&pcRoutesVerified&&ctx.lightBlock&&reportedLightDraws.size()<200000){
-            OriginalPcLightSnapshot light,after;
-            OriginalPcRoutes routes,again;
-            if(ReadOriginalPcLighting(read,ctx,light)&&ReadOriginalPcRoutes(read,light.effect,routes)){
-                const auto lightKey=std::tuple{model,pcOrdinal,light.effect,routes.ordinal};
+        if(dev&&pcRoutesVerified&&ctx.lightBlock&&reportedLightDraws.size()<200000&&
+           ctx.shader>=0x10000u&&ctx.shader<=0xffffffcbu){
+            uint32_t effect=0,ordinal=0;
+            if(Read(ctx.shader+0x30,&effect,4)&&effect>=0x10000u&&effect<=0xfffffd33u&&
+               Read(effect+0x2c8,&ordinal,4)){
+                const auto lightKey=std::tuple{model,pcOrdinal,effect,ordinal};
                 if(!reportedLightDraws.contains(lightKey)){
+                    OriginalPcLightSnapshot light,after;
+                    OriginalPcRoutes routes,again;
                     auto getFloat=[&](unsigned stage,unsigned reg,std::array<uint32_t,4>& bits){
                         std::array<float,4> value{};
                         const HRESULT hr=stage==1?dev->GetVertexShaderConstantF(reg,value.data(),1):
@@ -321,9 +324,11 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles,IDirect3DD
                         std::memcpy(bits.data(),value.data(),sizeof(bits));return true;
                     };
                     PcLightDrawWitness witness;
-                    if(WitnessPcLightDraw(light,routes,getFloat,witness)&&
+                    if(ReadOriginalPcLighting(read,ctx,light)&&light.effect==effect&&
+                       ReadOriginalPcRoutes(read,effect,routes)&&routes.ordinal==ordinal&&
+                       WitnessPcLightDraw(light,routes,getFloat,witness)&&
                        ReadOriginalPcLighting(read,ctx,after)&&after==light&&
-                       ReadOriginalPcRoutes(read,light.effect,again)&&again==routes&&
+                       ReadOriginalPcRoutes(read,effect,again)&&again==routes&&
                        reportedLightDraws.insert(lightKey).second){
                         for(const auto& route:routes.rows){
                             if(route.kind!=0||route.group!=2)continue;
