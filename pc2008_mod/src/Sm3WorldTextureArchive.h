@@ -181,21 +181,40 @@ public:
         if(const auto* r=authoredTextures_.Find(id))return &r->texture;
         return hd_.Effective(catalog_,id);
     }
-    bool VerifyReadback(uint32_t id,IDirect3DTexture9* tex){
+    bool VerifyReadback(uint32_t id,IDirect3DBaseTexture9* tex){
         const auto* r=Effective(id);
+        const auto* extra=authoredTextures_.Find(id);
         if(!r||!tex||tex->GetLevelCount()!=r->levels)return false;
         std::vector<uint8_t> bytes;std::array<WorldMip,14> mips{};
-        if(!ReadTexture(*r,bytes)||!ValidateWorldDds(*r,bytes,mips))return false;
-        for(unsigned i=0;i<r->levels;++i){
-            const auto& m=mips[i];D3DLOCKED_RECT rect{};
-            if(FAILED(tex->LockRect(i,&rect,nullptr,D3DLOCK_READONLY)))return false;
-            bool equal=rect.pBits&&rect.Pitch>0&&uint32_t(rect.Pitch)>=m.rowBytes&&
-                uint64_t(m.rows-1)*uint32_t(rect.Pitch)+m.rowBytes<=SIZE_MAX;
-            if(equal)for(unsigned j=0;j<m.rows;++j){
-                if(std::memcmp(static_cast<const uint8_t*>(rect.pBits)+size_t(j)*uint32_t(rect.Pitch),
-                               bytes.data()+m.offset+size_t(j)*m.rowBytes,m.rowBytes)){equal=false;break;}
+        if(!ReadTexture(*r,bytes)||(extra?!ValidateAuthoredDds(*extra,bytes,mips):!ValidateWorldDds(*r,bytes,mips)))return false;
+        auto descMatches=[&](const D3DSURFACE_DESC& d,const WorldMip& m){
+            return d.Width==m.width&&d.Height==m.height&&
+                d.Format==static_cast<D3DFORMAT>(r->format)&&d.Pool==D3DPOOL_MANAGED;
+        };
+        if(extra&&extra->faces==6){
+            if(tex->GetType()!=D3DRTYPE_CUBETEXTURE)return false;
+            auto* cube=static_cast<IDirect3DCubeTexture9*>(tex);
+            D3DSURFACE_DESC desc{};
+            if(FAILED(cube->GetLevelDesc(0,&desc))||!descMatches(desc,mips[0]))return false;
+            for(unsigned face=0;face<6;++face){
+                const auto side=static_cast<D3DCUBEMAP_FACES>(face);
+                auto m=mips[0];m.offset+=size_t(face)*m.rowBytes*m.rows;
+                D3DLOCKED_RECT rect{};
+                if(FAILED(cube->LockRect(side,0,&rect,nullptr,D3DLOCK_READONLY)))return false;
+                const bool equal=EqualWorldMip(bytes,m,rect.pBits,rect.Pitch);
+                if(FAILED(cube->UnlockRect(side,0))||!equal)return false;
             }
-            if(FAILED(tex->UnlockRect(i))||!equal)return false;
+            return true;
+        }
+        if(tex->GetType()!=D3DRTYPE_TEXTURE)return false;
+        auto* twoD=static_cast<IDirect3DTexture9*>(tex);
+        for(unsigned i=0;i<r->levels;++i){
+            const auto& m=mips[i];D3DSURFACE_DESC desc{};
+            if(FAILED(twoD->GetLevelDesc(i,&desc))||!descMatches(desc,m))return false;
+            D3DLOCKED_RECT rect{};
+            if(FAILED(twoD->LockRect(i,&rect,nullptr,D3DLOCK_READONLY)))return false;
+            const bool equal=EqualWorldMip(bytes,m,rect.pBits,rect.Pitch);
+            if(FAILED(twoD->UnlockRect(i))||!equal)return false;
         }
         return true;
     }

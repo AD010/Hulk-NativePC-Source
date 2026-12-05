@@ -5,11 +5,16 @@
 #include <d3d9.h>
 #include "Sm3WorldTextureArchive.h"
 #include <iostream>
+#include <string_view>
 using namespace hulkpc::sm3;
 int wmain(int argc,wchar_t** argv){
-    if(argc!=2)return 2;
+    if(argc!=2&&(argc!=3||std::wstring_view(argv[2])!=L"--authored"))return 2;
+    const bool authored=argc==3;
+    const std::filesystem::path root(argv[1]);
     WorldTextureArchive archive;
-    if(!archive.Open(std::filesystem::path(argv[1])))return 3;
+    if(!archive.Open(root))return 3;
+    if(authored&&(!archive.OpenAuthoredTextures(root/L"SM3")||
+                  archive.AuthoredTextureRecords().size()!=AuthoredTextureCount))return 3;
     ComPtr<IDirect3D9> api(Direct3DCreate9(D3D_SDK_VERSION));
     if(!api){std::cout<<"WORLD_TEXTURE_PROBE unavailable\n";return 77;}
     HWND window=CreateWindowExW(0,L"STATIC",L"Hulk texture probe",WS_POPUP,
@@ -34,14 +39,29 @@ int wmain(int argc,wchar_t** argv){
     for(const auto& row:archive.Records()){
         WorldTextureWitness<TextureInput> witness;ComPtr<IDirect3DBaseTexture9> retained;
         if(archive.Acquire(dev.get(),row.id,unused,witness,retained)&&
-           archive.VerifyReadback(row.id,static_cast<IDirect3DTexture9*>(retained.get()))){
+           archive.VerifyReadback(row.id,retained.get())){
             ++good;mips+=archive.Effective(row.id)->levels;
         }else{
             ++bad;if(bad<=10)std::cout<<"WORLD_TEXTURE_REJECT id="<<std::hex<<row.id<<std::dec<<"\n";
         }
     }
+    unsigned extraGood=0,extraBad=0,extraMips=0,cubeFaces=0;
+    if(authored)for(const auto& row:archive.AuthoredTextureRecords()){
+        WorldTextureWitness<TextureInput> witness;ComPtr<IDirect3DBaseTexture9> retained;
+        if(archive.Acquire(dev.get(),row.texture.id,unused,witness,retained)&&
+           archive.VerifyReadback(row.texture.id,retained.get())){
+            ++extraGood;extraMips+=row.texture.levels;
+            if(row.faces==6)cubeFaces+=6;
+        }else{
+            ++extraBad;
+            if(extraBad<=10)std::cout<<"AUTHORED_TEXTURE_REJECT id="<<std::hex<<row.texture.id<<std::dec<<"\n";
+        }
+    }
     archive.Close(); // release texture COM resources before the device
     std::cout<<"WORLD_TEXTURE_PROBE device="<<unsigned(selected)<<" textures="<<good
              <<"/1328 mips="<<mips<<"/9772 rejected="<<bad<<" game_verified=0\n";
-    return good==1328&&mips==9772&&!bad?0:4;
+    if(authored)std::cout<<"AUTHORED_TEXTURE_PROBE textures="<<extraGood<<"/"<<AuthoredTextureCount
+        <<" levels="<<extraMips<<" cube_faces="<<cubeFaces<<"/66 rejected="<<extraBad<<" game_verified=0\n";
+    return good==1328&&mips==9772&&!bad&&
+        (!authored||(extraGood==AuthoredTextureCount&&cubeFaces==66&&!extraBad))?0:4;
 }

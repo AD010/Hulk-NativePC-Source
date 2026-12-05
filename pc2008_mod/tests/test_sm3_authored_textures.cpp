@@ -9,6 +9,22 @@ int main(int argc,char** argv){
     std::array<WorldMip,14> mips{};assert(AuthoredTextureLayout(cube,mips));
     assert(mips[0].rowBytes==32&&mips[0].rows==2);
     cube.texture.bytes--;assert(!AuthoredTextureLayout(cube,mips));cube.texture.bytes++;
+    // Six distinct faces, padded native pitches, corruption and source bounds.
+    std::vector<uint8_t> payload(cube.texture.bytes);
+    for(unsigned face=0;face<6;++face)for(unsigned j=0;j<64;++j)
+        payload[128+face*64+j]=static_cast<uint8_t>(face*31+j);
+    assert(AuthoredTextureLayout(cube,mips));
+    for(unsigned face=0;face<6;++face){
+        auto m=mips[0];m.offset+=face*64;
+        std::array<uint8_t,80> locked{};locked.fill(0xa5);
+        assert(CopyWorldMip(payload,m,locked.data(),40));
+        assert(EqualWorldMip(payload,m,locked.data(),40));
+        locked[32]^=1;assert(EqualWorldMip(payload,m,locked.data(),40)); // padding
+        locked[40]^=1;assert(!EqualWorldMip(payload,m,locked.data(),40));
+        assert(!EqualWorldMip(payload,m,locked.data(),31));
+        assert(!EqualWorldMip(payload,m,nullptr,40));
+        m.offset=payload.size();assert(!EqualWorldMip(payload,m,locked.data(),40));
+    }
     cube.faces=5;assert(!AuthoredTextureLayout(cube,mips));
     if(argc==1)return 0;
     assert(argc==2);std::ifstream f(argv[1],std::ios::binary);assert(f);

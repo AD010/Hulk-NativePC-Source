@@ -65,6 +65,16 @@ inline bool CopyWorldMip(std::span<const uint8_t> d,const WorldMip& m,void* dst,
         std::memcpy(p+size_t(i)*uint32_t(pitch),d.data()+m.offset+size_t(i)*m.rowBytes,m.rowBytes);
     return true;
 }
+// Verify the source payload rather than row padding in a native locked mip.
+inline bool EqualWorldMip(std::span<const uint8_t> d,const WorldMip& m,const void* src,int pitch) noexcept {
+    if(!src||pitch<=0||uint32_t(pitch)<m.rowBytes||!m.rows||!m.rowBytes||
+       m.offset>d.size()||uint64_t(m.rows)*m.rowBytes>d.size()-m.offset||
+       uint64_t(m.rows-1)*uint32_t(pitch)+m.rowBytes>SIZE_MAX)return false;
+    const auto* p=static_cast<const uint8_t*>(src);
+    for(unsigned i=0;i<m.rows;++i)
+        if(std::memcmp(p+size_t(i)*uint32_t(pitch),d.data()+m.offset+size_t(i)*m.rowBytes,m.rowBytes))return false;
+    return true;
+}
 class WorldTextureCatalog {
     std::vector<WorldTextureRecord> rows_;
     std::array<uint8_t,32> archiveDigest_{};
