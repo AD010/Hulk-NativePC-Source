@@ -7,6 +7,7 @@
 #include "eor_native_draw_geometry.h"
 #include "eor_clip_coverage.h"
 #include "eor_runtime_vertex_compaction.h"
+#include "eor_original_linearized_draw.h"
 #include "eor_spirv_vertex_float_bits.h"
 #include "eor_spirv_point_size.h"
 #include "eor_rectlist_post_vs.h"
@@ -486,29 +487,15 @@ struct ProducedWorldMaterial {
 // DrawVertices and DrawIndexedVertices use the same verified archive
 // mesh. For nonindexed lists/strips, locate a host triangle-index window
 // whose effective vertex sequence equals EVERY original source vertex.
-struct LinearizedOriginalDraw {uint32_t first=0,count=0;int32_t base=0;};
 inline std::optional<LinearizedOriginalDraw> FindOriginalLinearizedDraw(
     const xdk::VerticesXdkCall& original,const native::ExactOriginalGuestMesh& exact,
-    const model::UploadedNativeMesh& mesh) noexcept {
+    const model::UploadedNativeMesh& mesh) {
   const auto count=xdk::VerifiedTriangleListCount(original.primitive,original.vertex_count);
   const int64_t first=int64_t(original.start_vertex)-exact.guest_first_vertex;
   if(!count || first<0 || uint64_t(first)+original.vertex_count>mesh.vertex_count ||
      mesh.host_indices.size()!=mesh.index_count || *count>mesh.index_count)return {};
-  for(uint32_t i=0;i<=mesh.index_count-*count;++i) {
-    const int64_t base=first-mesh.host_indices[i];
-    if(base<INT32_MIN || base>INT32_MAX)continue;
-    bool equal=true;
-    for(uint32_t j=0;j<*count;++j) {
-      const auto position=xdk::OriginalTriangleListSourcePosition(original.primitive,j);
-      if(int64_t(mesh.host_indices[i+j])+base!=first+position) {
-        equal=false;break;
-      }
-    }
-    // Equivalent duplicate windows generate the exact same effective
-    // vertex sequence; choose the first without altering any source index.
-    if(equal)return LinearizedOriginalDraw{i,*count,static_cast<int32_t>(base)};
-  }
-  return {};
+  return FindOriginalLinearizedIndexWindow(mesh.host_indices,original.primitive,
+      original.vertex_count,static_cast<uint32_t>(first));
 }
 inline ProducedWorldMaterial ProduceOriginalWorldMaterial(
     const xdk::Frame& source,uint32_t ordinal,

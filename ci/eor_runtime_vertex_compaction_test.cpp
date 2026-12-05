@@ -1,11 +1,59 @@
 #include "../native_port/src/eor_runtime_vertex_compaction.h"
+#include "../native_port/src/eor_original_linearized_draw.h"
 #include "../native_port/src/eor_host_vertex_layout.h"
 #include "../native_port/src/eor_spirv_vertex_float_bits.h"
 #include <cstdlib>
 #include <iostream>
 using namespace hulk::eor::gpu::live;
 static void Check(bool ok){if(!ok)std::abort();}
+namespace linearized_test {
+namespace xdk=hulk::eor::xdk;
+static std::optional<LinearizedOriginalDraw> Reference(std::span<const uint32_t> a,uint32_t p,uint32_t v,uint32_t first) {
+  const auto n=xdk::OriginalTriangleListIndexCount(p,v);
+  if(!n || *n>a.size() || uint64_t(first)+v>uint64_t(UINT32_MAX)+1u)return {};
+  for(size_t i=0;i<=a.size()-*n;++i) {
+    const int64_t base=int64_t(first)-a[i];
+    if(base<INT32_MIN || base>INT32_MAX)continue;
+    bool ok=true;
+    for(uint32_t j=0;j<*n;++j)
+      if(int64_t(a[i+j])+base!=int64_t(first)+xdk::OriginalTriangleListSourcePosition(p,j)){ok=false;break;}
+    if(ok)return LinearizedOriginalDraw{static_cast<uint32_t>(i),*n,static_cast<int32_t>(base)};
+  }
+  return {};
+}
+static void Run(){
+  uint32_t rng=0x5e4100a1u;
+  const auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+  for(uint32_t t=0;t<20000u;++t) {
+    const uint32_t p=t&1u?4u:6u;
+    const uint32_t v=p==4u?3u*(1u+next()%80u):3u+next()%80u;
+    const auto n=*xdk::OriginalTriangleListIndexCount(p,v);
+    const uint32_t first=(t%5u==0)?UINT32_MAX-v+1u:next()%4096u;
+    std::vector<uint32_t> a(n+next()%120u);
+    for(auto& i:a)i=next()%800u;
+    const size_t at=next()%(a.size()-n+1u);
+    const uint32_t seed=t%7u==0?UINT32_MAX-v+1u:next()%4096u;
+    if(t%3u!=0)for(uint32_t j=0;j<n;++j)a[at+j]=seed+xdk::OriginalTriangleListSourcePosition(p,j);
+    if(t%11u==0)a[at+n-1u]^=1u;
+    Check(FindOriginalLinearizedIndexWindow(a,p,v,first)==Reference(a,p,v,first));
+  }
+  // The first translated match exceeds signed-base range; the second is valid.
+  std::vector<uint32_t> a(60);
+  for(uint32_t i=0;i<30u;++i){a[i]=UINT32_MAX-29u+i;a[i+30u]=i+100u;}
+  const auto match=FindOriginalLinearizedIndexWindow(a,4,30,0);
+  Check(match && match->first==30 && match->base==-100);
+  // Long repeated prefixes with only the final delta wrong.
+  std::vector<uint32_t> b(200000);for(uint32_t i=0;i<b.size();++i)b[i]=i%8191u;
+  Check(!FindOriginalLinearizedIndexWindow(b,4,8193,0));
+  Check(!FindOriginalLinearizedIndexWindow(a,5,30,0));
+  Check(!FindOriginalLinearizedIndexWindow(a,4,30,UINT32_MAX));
+  Check(!FindOriginalLinearizedIndexWindow(a,4,0,0));
+  std::cout<<"20000 differential cases, signed-base boundary and long negative case PASS\n";
+}
+} // namespace linearized_test
+
 int main(){
+  linearized_test::Run();
   using hulk::eor::gpu::OriginalVertexStorageKind;
   for(bool runtime:{false,true}) {
     Check(OriginalVertexStorageKind(1,1,true,runtime,false)==3);
