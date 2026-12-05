@@ -69,7 +69,66 @@ struct InsertTable {
     else root=next;
     return true;
   }
+  // USA 826B1050..826B16C8: detach an arbitrary live node. The
+  // original frees the 28-byte node afterwards; storage stays caller-owned.
+  void Erase(InsertNode& node) noexcept {
+    if(TryEraseDuplicate(node))return;
+    if(node.next)node.next->previous=node.previous;
+    else head->previous=node.previous;
+    if(head==&node)head=node.next;else node.previous->next=node.next;
+    auto* parent=node.parent;
+    unsigned side=parent && parent->child[1]==&node;
+    auto* replacement=node.child[0];
+    unsigned removed_tag=node.tag;
+    if(auto* right=node.child[1]){
+      auto* successor=right;
+      while(successor->child[0])successor=successor->child[0];
+      removed_tag=successor->tag;
+      replacement=successor->child[1];
+      if(successor!=right){
+        auto* old_parent=successor->parent;
+        old_parent->child[0]=replacement;
+        if(replacement)replacement->parent=old_parent;
+        successor->child[1]=right;right->parent=successor;
+        if(parent)parent->child[side]=successor;else root=successor;
+        successor->parent=parent;parent=old_parent;side=0;
+      }else{
+        if(parent)parent->child[side]=successor;else root=successor;
+        successor->parent=parent;parent=successor;side=1;
+      }
+      successor->child[0]=node.child[0];
+      if(successor->child[0])successor->child[0]->parent=successor;
+      successor->tag=node.tag;
+      // Original retains the successor's old parent and color on the
+      // detached node until free; the live tree never refers to it.
+      node.parent=parent;node.tag=removed_tag;
+    }else{
+      if(parent)parent->child[side]=replacement;else root=replacement;
+      if(replacement)replacement->parent=parent;
+    }
+    if(removed_tag!=0)return;
+    for(;;){
+      if(IsRed(replacement)){replacement->tag=0;return;}
+      if(!parent)return;
+      auto* sibling=parent->child[1-side];
+      if(IsRed(sibling)){
+        sibling->tag=0;parent->tag=1;Rotate(parent,side);
+        sibling=parent->child[1-side];
+      }
+      if(!IsRed(sibling->child[0]) && !IsRed(sibling->child[1])){
+        sibling->tag=1;replacement=parent;parent=parent->parent;
+        side=parent && parent->child[1]==replacement;continue;
+      }
+      if(!IsRed(sibling->child[1-side])){
+        sibling->child[side]->tag=0;sibling->tag=1;
+        Rotate(sibling,1-side);sibling=parent->child[1-side];
+      }
+      sibling->tag=parent->tag;parent->tag=0;
+      sibling->child[1-side]->tag=0;Rotate(parent,side);return;
+    }
+  }
  private:
+  static bool IsRed(const InsertNode* node) noexcept {return node && node->tag==1;}
   static InsertNode* TreeSuccessor(InsertNode& node) noexcept {
     if(auto* p=node.child[1]){while(p->child[0])p=p->child[0];return p;}
     auto* p=&node;auto* parent=p->parent;
