@@ -8,6 +8,7 @@
 #include "Sm3GlobalDrawWitness.h"
 #include "Sm3OriginalViewScreen.h"
 #include "Sm3OriginalViewDepth.h"
+#include "Sm3OriginalTime.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
 #include "Sm3OriginalPcRoutes.h"
@@ -207,7 +208,9 @@ public:
     // constant. Witness the actual current retail PC float uploads.
     bool CaptureOriginalGlobalForDraw(IDirect3DDevice9* dev,uint32_t effectObject,
                                       uint32_t ordinal,OriginalGlobalSnapshot& out,
-                                      bool screenRequested=false,bool depthRequested=false)const {
+                                      bool screenRequested=false,bool depthRequested=false,
+                                      bool* timeKnown=nullptr)const {
+        if(timeKnown)*timeKnown=false;
         if(!dev||!originalExeVerified_||reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
         auto read=[](uint32_t address,void* data,size_t size){
             SIZE_T count=0;
@@ -273,6 +276,19 @@ public:
                read(0x005c37d3,lookup.data(),lookup.size())&&Digest(lookup,sha)&&
                Hex(sha)==L"753e34a051bf3450af3d0b1c332037a26d3ac8a83060bc344c4ac431acb35785";
         }
+        uint32_t timeFirst=0,timeSecond=0;
+        bool timeReady=false;
+        if(timeKnown){
+            std::array<uint8_t,23> write{};
+            std::array<uint8_t,29> setter{},lookup{};
+            timeReady=read(0x005c338a,write.data(),write.size())&&Digest(write,sha)&&
+               Hex(sha)==L"2325c62ee35d8155523f50882ea8b96a26fbed7ecd92c357d533228341e779f1"&&
+               read(0x005a34d1,setter.data(),setter.size())&&Digest(setter,sha)&&
+               Hex(sha)==L"51bee884e0030ab5091fcee552f8447d6e02b05987381d60705183bf392d272f"&&
+               read(0x005c3608,lookup.data(),lookup.size())&&Digest(lookup,sha)&&
+               Hex(sha)==L"8ca497bf5c5ccdb8e3d79973552d0a8aacb9b27dbc1bc2f3d23604db3dcc5c32"&&
+               read(0x00888de0,&timeFirst,4)&&timeFirst==OriginalTimeEncoding;
+        }
         OriginalPcRoutes routes,after;
         OriginalGlobalSnapshot raw,second,witness;
         if(!ReadOriginalPcRoutes(read,effectObject,routes)||routes.ordinal!=ordinal||
@@ -299,6 +315,8 @@ public:
         // Algebraically translate the original PC vectors into source
         // arithmetic; never replace a witnessed conflicting slot.
         if(depthReady)TranslateOriginalViewDepth(raw,second,witness);
+        if(timeReady&&read(0x00888de0,&timeSecond,4))
+            *timeKnown=WitnessOriginalTime(raw,second,timeFirst,timeSecond,witness);
         out=witness;return true;
     }
     // The caller supplies a verified PC texture-slot identity and the
@@ -464,20 +482,23 @@ public:
     HRESULT ExecuteFromMaterialBlocks(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
                 bool alpha,bool alphaKnown,const std::array<MaterialBlock,4>& blocks,
                 const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0,
-                std::span<const uint8_t> authoredWidths={}){
+                std::span<const uint8_t> authoredWidths={},bool globalTimeKnown=false){
         attempted=false;restored=true;
         PassInputs inputs=additional;
         if(!ApplyAvailableMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
-        if(authoredWidths.empty())
+        if(authoredWidths.empty()&&!globalTimeKnown)
             return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored,gammaMask);
         const auto* pass=material_.Find(effect,ordinal);
-        if(!pass||authoredWidths.size()!=pass->slots[1]||blocks[1].slots.size()!=authoredWidths.size()||
-           blocks[1].valid.size()!=authoredWidths.size())return D3DERR_INVALIDCALL;
+        if(!pass||(!authoredWidths.empty()&&(authoredWidths.size()!=pass->slots[1]||
+           blocks[1].slots.size()!=authoredWidths.size()||blocks[1].valid.size()!=authoredWidths.size())))
+            return D3DERR_INVALIDCALL;
         for(size_t i=0;i<authoredWidths.size();++i)
             if(authoredWidths[i]>3||(authoredWidths[i]&&blocks[1].valid[i]))return D3DERR_INVALIDCALL;
         PartialFloatBanks partial;
+        if(globalTimeKnown&&!ApplyOriginalTimeRuns(material_.Runs(*pass),blocks[0],inputs,partial))
+            return D3DERR_INVALIDCALL;
         for(const auto& r:material_.Runs(*pass)){
-            if(r.registerSet!=2||r.group!=1)continue;
+            if(authoredWidths.empty()||r.registerSet!=2||r.group!=1)continue;
             auto& widths=r.stage==1?partial.vs:partial.ps;
             auto& values=r.stage==1?inputs.vs:inputs.ps;
             for(unsigned j=0;j<r.count;++j){
@@ -538,11 +559,16 @@ public:
         const bool depthRequested=std::any_of(runs.begin(),runs.end(),[](const auto& r){
             return r.group==0&&r.registerSet==2&&r.slot<=16u&&r.slot+r.count>15u;
         });
-        if(!CaptureOriginalGlobalForDraw(dev,effectObject,ordinal,global,screenRequested,depthRequested)||
-           !SourceGlobalFloatsCovered(runs,global))return D3DERR_INVALIDCALL;
+        const bool timeRequested=std::any_of(runs.begin(),runs.end(),[](const auto& r){
+            return IsOriginalTimeRun(r);
+        });
+        bool timeKnown=false;
+        if(!CaptureOriginalGlobalForDraw(dev,effectObject,ordinal,global,screenRequested,depthRequested,
+                                         timeRequested?&timeKnown:nullptr)||
+           !SourceGlobalFloatsCoveredWithTime(runs,global,timeKnown))return D3DERR_INVALIDCALL;
         blocks[0]=global.Block();
         return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
-                                         std::forward<Draw>(draw),attempted,restored);
+                                         std::forward<Draw>(draw),attempted,restored,0,{},timeKnown);
     }
     // First bounded original-PC integration route. Only the eight proven
     // common passes qualify; no lighting block is synthesized. The caller
