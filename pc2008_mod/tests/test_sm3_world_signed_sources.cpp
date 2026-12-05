@@ -17,6 +17,8 @@ static std::vector<uint8_t> read(const char* p){
 int main(int argc,char** argv){
     WorldTextureRecord r{SignedWorldPins[0].id,4,128+80*8,113,8,8,2,decode(SignedWorldPins[0].sha)};
     assert(IsVerifiedSignedWorldTexture(r));r.digest[0]^=1;assert(!IsVerifiedSignedWorldTexture(r));r.digest[0]^=1;
+    auto extra=r;extra.id=0x8cf38e71u;assert(IsVerifiedSignedWorldTexture(extra));
+    extra.digest[0]^=1;assert(!IsVerifiedSignedWorldTexture(extra));
     r.format=21;assert(!IsVerifiedSignedWorldTexture(r));r.format=113;
     WorldMaterialWire m{};m.textures[3]=r.id;
     WorldPassNeeds needs{};needs.materialTextures=8;needs.materialSamplers[1][3]=6;
@@ -34,7 +36,10 @@ int main(int argc,char** argv){
     assert(argc==6);
     WorldTextureCatalog catalog;auto cat=read(argv[1]);
     assert(catalog.Parse(cat,WorldTextureArchiveBytes9));
-    for(const auto& p:SignedWorldPins){const auto* v=catalog.Find(p.id);assert(v&&IsVerifiedSignedWorldTexture(*v));}
+    for(const auto& p:SignedWorldPins){
+        if(p.id==0x8cf38e71u)continue; // supplemental catalog, not legacy Metal/Plastic subset
+        const auto* v=catalog.Find(p.id);assert(v&&IsVerifiedSignedWorldTexture(*v));
+    }
     WorldGammaPlan plan;assert(plan.Parse(read(argv[2]),read(argv[3])));
     WorldMaterialCatalog materials;assert(materials.Parse(read(argv[4])));
     MaterialRuns runs;assert(runs.Parse(read(argv[5])));
