@@ -4,6 +4,7 @@
 #include "Sm3BindingTable.h"
 #include "Sm3GammaNativeBank.h"
 #include "Sm3FloatReads.h"
+#include "Sm3VerifiedProgramCache.h"
 #include "Sm3OriginalGlobal.h"
 #include "Sm3GlobalDrawWitness.h"
 #include "Sm3OriginalViewScreen.h"
@@ -118,6 +119,7 @@ class NativeShaderBank{
         ComPtr<IDirect3DPixelShader9> ps;
     };
     std::vector<Slot> cache_;
+    VerifiedProgramCache<DWORD> verifiedPrograms_;
     uint64_t tick_{};
     static constexpr size_t MaxCache=128;
     static constexpr wchar_t TableDigest[]=L"dcd5d974624752545b3bde7f2f77cc86e45470bb8ecb2c27365ac63d1bccb540";
@@ -134,7 +136,7 @@ public:
         const DWORD attr=GetFileAttributesW(programs.c_str());
         if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return false;
         auto full=std::filesystem::absolute(programs);
-        Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};authored_=AuthoredMaterialCatalog{};table_=std::move(candidate);root_=std::move(full);return true;
+        Clear();verifiedPrograms_.Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};authored_=AuthoredMaterialCatalog{};table_=std::move(candidate);root_=std::move(full);return true;
     }
     // Source material catalog is separately authenticated; opening it does
     // not enable replacement draws or make unknown runtime lanes valid.
@@ -379,13 +381,14 @@ public:
         if(device_&&dev!=device_)return D3DERR_INVALIDCALL;
         const auto* p=table_.Program(index);if(!p)return D3DERR_INVALIDCALL;
         for(auto& s:cache_)if(s.index==index){s.touched=++tick_;out=&s;return S_OK;}
-        std::vector<DWORD> code;if(!ReadProgram(index,code))return E_FAIL;
+        const auto* code=verifiedPrograms_.Get(index,[this](uint32_t id,std::vector<DWORD>& words){return ReadProgram(id,words);});
+        if(!code)return E_FAIL;
         Slot s;s.index=index;s.touched=++tick_;
-        s.readsKnown=ReadSm3FloatUses(std::span<const DWORD>(code),p->stage,s.reads);
+        s.readsKnown=ReadSm3FloatUses(std::span<const DWORD>(*code),p->stage,s.reads);
         HRESULT hr;
         DriverStateScope driverScope(dev);
-        if(p->stage==1){IDirect3DVertexShader9* v=nullptr;hr=dev->CreateVertexShader(code.data(),&v);s.vs.reset(v);}
-        else{IDirect3DPixelShader9* v=nullptr;hr=dev->CreatePixelShader(code.data(),&v);s.ps.reset(v);}
+        if(p->stage==1){IDirect3DVertexShader9* v=nullptr;hr=dev->CreateVertexShader(code->data(),&v);s.vs.reset(v);}
+        else{IDirect3DPixelShader9* v=nullptr;hr=dev->CreatePixelShader(code->data(),&v);s.ps.reset(v);}
         if(FAILED(hr)||(!s.vs&&!s.ps))return FAILED(hr)?hr:E_FAIL;
         if(cache_.size()==MaxCache){
             auto it=std::min_element(cache_.begin(),cache_.end(),[](auto& a,auto& b){return a.touched<b.touched;});
