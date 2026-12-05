@@ -3,6 +3,7 @@
 #include "eor_shared_anim_lifecycle.h"
 #include "eor_shared_anim_acquire_test.h"
 #include "eor_anim_object_state_test.h"
+#include "eor_anim_source_state_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -11,6 +12,7 @@
 inline void TestOriginalOwnership() {
   TestOriginalSharedAnimationAcquire();
   TestOriginalAnimationObjectState();
+  TestOriginalAnimationSourceState();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
