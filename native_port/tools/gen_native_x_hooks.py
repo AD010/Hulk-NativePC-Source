@@ -25,7 +25,7 @@ SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
 # Optional scalar leaves, discovered in the actual generated sources.
 # Unlike required render hooks, absent/duplicate scalar symbols do not
 # prevent a Release: the original VM continues using its original bodies.
-SOURCE_EOR_VM_SCALAR = {"82645E08", "82645E38", "82645E68", "82645E90", "82645EC0", "82645F10", "82645F68", "82645FA0", "82645FD8", "82646010", "82646048", "82646080", "82646238", "82646270"}
+SOURCE_EOR_VM_SCALAR = {"82645E08", "82645E38", "82645E68", "82645E90", "82645EC0", "82645F10", "82645F68", "82645FA0", "82645FD8", "82646010", "82646048", "82646080", "82646238", "82646270", "826463A8", "826463E0", "82646418", "82646450", "82646488", "826464C0"}
 
 def select_scalar_symbols(symbols, occupied):
     result = []

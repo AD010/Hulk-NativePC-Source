@@ -1,12 +1,37 @@
 #include "eor_vm_integer_ops.h"
 #include "eor_vm_scalar_frame.h"
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstdint>
 #include <limits>
 using namespace hulk::eor::vm;
 
 int main() {
+    // Finite normal values and signed zero use the original ordered
+    // predicates. Exceptional/subnormal inputs must not be intercepted.
+    constexpr std::array<ScalarOp,6> float_ops{ScalarOp::FloatLt,ScalarOp::FloatGt,
+        ScalarOp::FloatLe,ScalarOp::FloatGe,ScalarOp::FloatEq,ScalarOp::FloatNe};
+    const auto check_float=[&](uint32_t a,uint32_t b) {
+        const bool ordinary=OrdinaryFloatBits(a)&&OrdinaryFloatBits(b);
+        if(!ordinary) {
+            for(auto op:float_ops)assert(!EvaluateScalar(op,a,b));
+            return;
+        }
+        const auto x=std::bit_cast<float>(a),y=std::bit_cast<float>(b);
+        const std::array<bool,6> expected{x<y,x>y,x<=y,x>=y,x==y,x!=y};
+        for(size_t i=0;i<float_ops.size();++i)
+            assert(EvaluateScalar(float_ops[i],a,b)==uint32_t(expected[i]));
+    };
+    constexpr std::array<uint32_t,16> edge_bits{0u,0x80000000u,0x00800000u,
+        0x80800000u,0x7f7fffffu,0xff7fffffu,0x3f800000u,0xbf800000u,
+        0x3f800001u,0x7f800000u,0xff800000u,0x7fc00000u,0x7f800001u,
+        1u,0x80000001u,0x007fffffu};
+    for(auto a:edge_bits)for(auto b:edge_bits)check_float(a,b);
+    uint32_t seed=0x16b2c517u;
+    const auto random_bits=[&](){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;};
+    for(unsigned i=0;i<100000u;++i){const auto a=random_bits(),b=random_bits();check_float(a,b);}
+
     // Exercise the SDK-independent evaluator even without original game data.
     assert(EvaluateScalar(ScalarOp::Sub,1,2)==0xffffffffu);
     assert(EvaluateScalar(ScalarOp::Div,0xfffffff9u,2)==0xfffffffdu);

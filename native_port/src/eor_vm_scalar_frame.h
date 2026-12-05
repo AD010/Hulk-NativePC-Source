@@ -8,14 +8,14 @@ namespace hulk::eor::vm {
 // Original USA EInstance leaf methods; independently matched PC bodies.
 // The registered descriptor addresses are not host pointers. The live
 // dispatcher descriptor has a DIFFERENT layout from the static table.
-enum class ScalarOp : uint8_t { Add,Sub,Neg,Mul,Div,Mod,Lt,Gt,Le,Ge,Eq,Ne,ByteEq,ByteNe };
+enum class ScalarOp : uint8_t { Add,Sub,Neg,Mul,Div,Mod,Lt,Gt,Le,Ge,Eq,Ne,ByteEq,ByteNe,FloatLt,FloatGt,FloatLe,FloatGe,FloatEq,FloatNe };
 struct ScalarMethod {
   uint32_t entry,registration;
   uint8_t bytes,arity,input_width,output_width;
   uint64_t fingerprint;
   ScalarOp op;
 };
-inline constexpr std::array<ScalarMethod,14> kScalarMethods{{
+inline constexpr std::array<ScalarMethod,20> kScalarMethods{{
   {0x82645e08,0x82e2dca0,44,2,4,4,0xc16216cff373947aull,ScalarOp::Add},
   {0x82645e38,0x82e2dcc8,44,2,4,4,0x7a7ea0affa307b4aull,ScalarOp::Sub},
   {0x82645e68,0x82e2dcdc,36,1,4,4,0x02d111a206907c6bull,ScalarOp::Neg},
@@ -29,8 +29,26 @@ inline constexpr std::array<ScalarMethod,14> kScalarMethods{{
   {0x82646048,0x82e2de30,52,2,4,1,0x039c6cf8aafcfdf8ull,ScalarOp::Eq},
   {0x82646080,0x82e2de44,56,2,4,1,0x0b1e63141a27d39bull,ScalarOp::Ne},
   {0x82646238,0x82e2dea8,52,2,1,1,0x80525fc46bed3a98ull,ScalarOp::ByteEq},
-  {0x82646270,0x82e2debc,56,2,1,1,0x5aaf9df93f38933bull,ScalarOp::ByteNe}
+  {0x82646270,0x82e2debc,56,2,1,1,0x5aaf9df93f38933bull,ScalarOp::ByteNe},
+  {0x826463a8,0x82e2dfe8,56,2,4,1,0x2bd8243b7ab2c30aull,ScalarOp::FloatLt},
+  {0x826463e0,0x82e2dffc,56,2,4,1,0x6c1ac1e6eadc787dull,ScalarOp::FloatGt},
+  {0x82646418,0x82e2e010,56,2,4,1,0xd998df00963dc750ull,ScalarOp::FloatLe},
+  {0x82646450,0x82e2e024,56,2,4,1,0x7fe2ebbeef7be3a3ull,ScalarOp::FloatGe},
+  {0x82646488,0x82e2e038,56,2,4,1,0xf4b5e794ae18a480ull,ScalarOp::FloatEq},
+  {0x826464c0,0x82e2e04c,56,2,4,1,0x8dfb8775a010944dull,ScalarOp::FloatNe}
 }};
+// For finite normal binary32 values and either signed zero, PPC fcmpu
+// and original x86 comparison predicates agree. Use integer ordering so
+// host MXCSR rounding/FTZ/DAZ do not change the result. Exceptional and
+// subnormal values stay in the original VM (FPSCR behavior is not ported).
+inline constexpr bool OrdinaryFloatBits(uint32_t v) noexcept {
+  const auto exponent=v&0x7f800000u;
+  return exponent!=0x7f800000u && (exponent!=0u || (v&0x007fffffu)==0u);
+}
+inline constexpr uint32_t FloatOrderKey(uint32_t v) noexcept {
+  if((v&0x7fffffffu)==0u)v=0u;
+  return (v&0x80000000u)?~v:(v^0x80000000u);
+}
 inline std::optional<uint32_t> EvaluateScalar(ScalarOp op,uint32_t a,uint32_t b) noexcept {
   switch(op) {
     case ScalarOp::Add:return Add(a,b);
@@ -48,6 +66,20 @@ inline std::optional<uint32_t> EvaluateScalar(ScalarOp op,uint32_t a,uint32_t b)
     case ScalarOp::Ge:return GreaterEqual(a,b);
     case ScalarOp::Eq:case ScalarOp::ByteEq:return Equal(a,b);
     case ScalarOp::Ne:case ScalarOp::ByteNe:return NotEqual(a,b);
+    case ScalarOp::FloatLt:case ScalarOp::FloatGt:case ScalarOp::FloatLe:
+    case ScalarOp::FloatGe:case ScalarOp::FloatEq:case ScalarOp::FloatNe:{
+      if(!OrdinaryFloatBits(a) || !OrdinaryFloatBits(b))return {};
+      const auto x=FloatOrderKey(a),y=FloatOrderKey(b);
+      switch(op) {
+        case ScalarOp::FloatLt:return x<y;
+        case ScalarOp::FloatGt:return x>y;
+        case ScalarOp::FloatLe:return x<=y;
+        case ScalarOp::FloatGe:return x>=y;
+        case ScalarOp::FloatEq:return x==y;
+        case ScalarOp::FloatNe:return x!=y;
+        default:return {};
+      }
+    }
   }
   return {};
 }
