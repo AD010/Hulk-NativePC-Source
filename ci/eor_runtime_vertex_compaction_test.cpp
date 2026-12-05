@@ -84,6 +84,22 @@ int main(){
   Check(!VerifiedRuntimeNormalTangentBits(1,4,0x2a2187,3));
   Check(!VerifiedRuntimeNormalTangentBits(1,4,0x1a2286,4));
   Check(!VerifiedRuntimeNormalTangentBits(9,4,0x2a23b9,3));
+  // Exact Draw 85 packed D3DCOLOR, live NORMAL0 semantic.
+  Check(VerifiedRuntimeNormalTangentBits(1,4,0x182886,4,true));
+  Check(VerifiedRuntimeNormalTangentBits(2,4,0x182886,4,true));
+  Check(!VerifiedRuntimeNormalTangentBits(1,4,0x182886,4,false));
+  Check(!VerifiedRuntimeNormalTangentBits(1,3,0x182886,4,true));
+  Check(!VerifiedRuntimeNormalTangentBits(1,4,0x182886,3,true));
+  Check(!VerifiedRuntimeNormalTangentBits(9,4,0x182886,4,true));
+  // Sparse/duplicate ascending values, including the largest index.
+  std::vector<uint32_t> ascending{0,0,15,UINT32_MAX-1u,UINT32_MAX,UINT32_MAX};
+  Check(CompactRuntimeIndices(ascending)==
+      std::vector<uint32_t>({0,15,UINT32_MAX-1u,UINT32_MAX}));
+  Check(ascending==std::vector<uint32_t>({0,0,1,2,3,3}));
+  std::vector<uint32_t> dense(65536);
+  for(uint32_t i=0;i<dense.size();++i)dense[i]=i+100u;
+  const auto dense_owners=CompactRuntimeIndices(dense);
+  for(uint32_t i=0;i<dense.size();++i)Check(dense[i]==i && dense_owners[i]==i+100u);
   const auto normal=RuntimeFloatAttributeBits({-.5f,0.f,1.f,1.f});
   Check((normal==std::array<uint32_t,4>{0xbf000000u,0u,0x3f800000u,0x3f800000u}));
   for(int v=-128;v<=127;++v){
