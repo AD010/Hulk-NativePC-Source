@@ -1,6 +1,7 @@
 #pragma once
 #include "Sm3NativeBank.h"
 #include "Sm3OriginalModelCrosswalk.h"
+#include "Sm3OriginalMeshCrosswalk.h"
 #include "Sm3OriginalDrawScope.h"
 #include <atomic>
 #include <mutex>
@@ -13,6 +14,8 @@ namespace hulkpc::sm3::originalowner {
 inline std::atomic<bool> active{false};
 inline std::mutex mutex;
 inline OriginalSurfaceCrosswalk crosswalk;
+inline OriginalMeshCrosswalk meshCrosswalk;
+inline std::unordered_set<uint64_t> reportedMeshes;
 inline std::unordered_map<uint32_t,std::vector<OriginalModelMeshOwner>> byMesh;
 inline std::unordered_map<uint32_t,std::vector<uint32_t>> byModel;
 inline std::unordered_set<uint64_t> reported,reportedLights;
@@ -56,7 +59,7 @@ inline void Register(void* self)noexcept {
         // Only maintain model ownership for the explicitly staged crosswalk.
         // No shader/material pointer is manufactured or written to the game.
         rows.erase(std::remove_if(rows.begin(),rows.end(),[](const auto& row){
-            return !crosswalk.Find(row,row.materialObject);
+            return !crosswalk.Find(row,row.materialObject)&&!meshCrosswalk.Find(row,row.materialObject);
         }),rows.end());
         if(rows.empty())return;
         std::lock_guard lock(mutex);
@@ -135,6 +138,16 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
         if(!ReadPrivate(sm3Root/L"HSM3OWN1.bin",1420,b)||!Digest(b,sha)||
            Hex(sha)!=L"bacbe040efe19332e2cb30100911b4bc3ae4491577c393270a58596e095d0410"||!table.Parse(b,materials))return false;
         crosswalk=std::move(table);
+        // Supplemental source-mesh candidates are independent of the legacy
+        // surface table and are only admitted against the exact authored bank.
+        // Category 9/10 retain all Category 8 model bytes and offsets.
+        AuthoredMaterialCatalog authored;
+        OriginalMeshCrosswalk meshTable;
+        if(ReadPrivate(sm3Root/L"HSM3WIR2.bin",AuthoredMaterialBankBytes,b)&&Digest(b,sha)&&
+           Hex(sha)==AuthoredMaterialBankSha&&authored.Parse(b)&&
+           ReadPrivate(sm3Root/L"HSM3OWN2.bin",OriginalMeshCrosswalkBytes,b)&&Digest(b,sha)&&
+           Hex(sha)==OriginalMeshCrosswalkSha&&meshTable.ParseBank(b,authored))
+            meshCrosswalk=std::move(meshTable);
         if(!ReplaceSlot(0x007fd090u,reinterpret_cast<void*>(uintptr_t(dtor)),reinterpret_cast<void*>(&Destroy)))return false;
         if(!ReplaceSlot(0x007fd094u,reinterpret_cast<void*>(uintptr_t(loader)),reinterpret_cast<void*>(&Load)))return false;
         active.store(true,std::memory_order_release);return true;
@@ -153,9 +166,21 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
         const auto& row=i->second.front();
         if(row.triangles!=triangles)return;
         const auto* p=crosswalk.Find(row,ctx.item);
-        if(!p)return;
+        const auto* mesh=meshCrosswalk.Find(row,ctx.item);
+        if(!p&&!mesh)return;
         auto read=&Read;OriginalModelReader reader(read);
         if(!reader.Verify(row))return;
+        if(mesh){
+            const uint64_t meshKey=(uint64_t(mesh->model)<<32)|(uint64_t(mesh->pcGroup)<<16)|mesh->pcMesh;
+            if(reportedMeshes.insert(meshKey).second){
+                char message[256]{};
+                std::snprintf(message,sizeof(message),
+                    "[HulkPC] SM3 mesh owner model=%08x PC=%u/%u Xbox=%u/%u source_surface=%u source_key=%08x (no replacement)\n",
+                    mesh->model,mesh->pcGroup,mesh->pcMesh,mesh->xboxGroup,mesh->xboxMesh,mesh->xboxOrdinal,mesh->xboxKey);
+                OutputDebugStringA(message);
+            }
+        }
+        if(!p)return;
         const uint64_t key=(uint64_t(p->model)<<32)|p->pcOrdinal;
         if(reported.insert(key).second){
             char message[256]{};
