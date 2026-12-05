@@ -163,6 +163,39 @@ inline void WriteRejectedFrame(std::ostream& out,const xdk::Frame& frame,
           << ",\"snapshot_verified\":" << unsigned(xdk::HasRequiredReplaySnapshot(d))
           << ",\"inline_failure\":";
       if(d.inline_capture_failure)String(out,d.inline_capture_failure);else out << "null";
+      // Preserve only the failed Draw's source declaration and binding
+      // metadata. Never export vertex/index bytes or extra per-frame dumps.
+      if(failed_draw) {
+        const auto* declaration=d.inline_vertices?&d.inline_vertices->declaration:
+            d.vertex_declaration?&*d.vertex_declaration:nullptr;
+        out << ",\"vertex_declaration\":";
+        if(!declaration)out << "null";
+        else {
+          out << "{\"object\":" << declaration->object << ",\"streams\":" << declaration->streams
+              << ",\"elements\":[";
+          bool first_element=true;
+          for(const auto& element:declaration->elements) {
+            if(!first_element)out << ',';
+            first_element=false;
+            out << "{\"stream\":" << element.stream << ",\"offset\":" << element.byte_offset
+                << ",\"packed_type\":" << element.original_packed_type
+                << ",\"packed_usage\":" << element.original_packed_usage << '}';
+          }
+          out << "]}";
+        }
+        out << ",\"vertex_bindings\":[";
+        bool first_binding=true;
+        for(size_t slot=0;slot<d.vertex_bindings.size();++slot) {
+          const auto& binding=d.vertex_bindings[slot];
+          if(!binding)continue;
+          if(!first_binding)out << ',';
+          first_binding=false;
+          out << "{\"slot\":" << slot << ",\"object\":" << binding->object
+              << ",\"offset\":" << binding->offset << ",\"length\":" << binding->length
+              << ",\"stride\":" << binding->stride << '}';
+        }
+        out << ']';
+      }
       if(d.inline_topology_witness) {
         const auto& t=*d.inline_topology_witness;
         out << ",\"inline_topology\":{\"primitive\":" << t.primitive

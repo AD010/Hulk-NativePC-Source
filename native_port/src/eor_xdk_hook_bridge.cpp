@@ -4998,7 +4998,19 @@ struct AutomaticEorOwner {
     return true;
   }
   std::vector<aot::BoundIndexedDraw> Prepare(const Frame& frame,
-      std::vector<std::shared_ptr<const model::UploadedOriginalModel>>& retained) {
+      std::vector<std::shared_ptr<const model::UploadedOriginalModel>>& retained,
+      gpu::OriginalTargetFailureWitness* failure=nullptr) {
+    if(failure){*failure={};failure->phase="material preparation";}
+    const auto mark_draw=[&](size_t ordinal,const char* phase) {
+      if(!failure)return;
+      *failure={};failure->phase=phase;failure->draw=static_cast<uint32_t>(ordinal);
+      const auto& call=frame.calls[ordinal];
+      if(call.observed_vs_matrices) {
+        const auto& live=*call.observed_vs_matrices;
+        failure->rt0=live.original_rt0_guest_object;
+        failure->depth=live.original_depth_guest_object;
+      }
+    };
     std::map<std::string,std::string,std::less<>> pc_bindings;
     if(ui::PcPromptInputActive()) {
       for(const char* key:{"hulk_bind_confirm","hulk_bind_back","hulk_bind_primary",
@@ -5027,6 +5039,7 @@ struct AutomaticEorOwner {
     // original archive owners for the sampled texture set (bounded).
     // A unique match among an incomplete subset is not archive proof.
     for(size_t ordinal=0;ordinal<frame.calls.size();++ordinal) {
+      mark_draw(ordinal,"archive candidate preparation");
       const auto& call=frame.calls[ordinal];
       const auto& parent=call.original_engine_shader_method;
       if(contract.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal))) {
@@ -5079,6 +5092,7 @@ struct AutomaticEorOwner {
         models.emplace(hash,std::move(resident));
       }
     }
+    if(failure){*failure={};failure->phase="archive resource publication";}
     if(!requested.empty()) {
       const std::vector<uint32_t> queue(requested.begin(),requested.end());
       source_models->RequestSourceVerifiedModels(queue);
@@ -5090,6 +5104,7 @@ struct AutomaticEorOwner {
     if(!borrowed.empty())backend->AdoptVerifiedResidentWorldMeshes(borrowed);
     native::FrameMeshLookup mesh_lookup(borrowed);
     for(size_t i=0;i<frame.calls.size();++i) {
+      mark_draw(i,"native material and geometry preparation");
       const auto& call=frame.calls[i];
       const auto ordinal=static_cast<uint32_t>(i);
       const auto& parent=call.original_engine_shader_method;
@@ -5302,6 +5317,7 @@ struct AutomaticEorOwner {
         }
       }
     }
+    if(failure)*failure={};
     return ordered;
   }
 };
@@ -5416,6 +5432,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     } catch (...) {return;}
     if(!frame)return;
     bool staged=false;
+    gpu::OriginalTargetFailureWitness preparation_failure;
     try {
       // Retire GPU-pinned transient glyphs and models even when this
       // source frame is rejected before target planning or Submit.
@@ -5534,7 +5551,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
       std::vector<std::shared_ptr<const model::UploadedOriginalModel>> models;
       staged=true;
-      auto draws=owner->Prepare(*frame,models);
+      auto draws=owner->Prepare(*frame,models,&preparation_failure);
       bool cancelled=false;
       {
         std::lock_guard lock(g_mutex);
@@ -5596,8 +5613,12 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(result==gpu::NativeFrameSubmission::FailedAfterGpu)
         g_eor_gpu_failures.fetch_add(1,std::memory_order_relaxed);
     } catch(const std::exception& error) {
-      ReportRejected(frame->sequence,error.what(),frame.get());
-    } catch (...) {ReportRejected(frame->sequence,"unknown original frame preparation exception",frame.get());}
+      ReportRejected(frame->sequence,error.what(),frame.get(),
+          preparation_failure.draw<frame->calls.size()?&preparation_failure:nullptr);
+    } catch (...) {
+      ReportRejected(frame->sequence,"unknown original frame preparation exception",frame.get(),
+          preparation_failure.draw<frame->calls.size()?&preparation_failure:nullptr);
+    }
     if(staged && owner && owner->backend)
       owner->backend->DiscardUnsubmittedOriginalFontDraws(frame->sequence);
   }
