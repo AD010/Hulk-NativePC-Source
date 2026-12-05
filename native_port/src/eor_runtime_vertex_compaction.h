@@ -16,6 +16,19 @@ namespace hulk::eor::gpu::live {
 inline std::vector<uint32_t> CompactRuntimeIndices(std::vector<uint32_t>& indices) {
   if(indices.empty() || indices.size()>1048576u)
     throw std::invalid_argument("Invalid original transient index sequence");
+  // Nonindexed DrawVertices and monotonically ordered indexed streams
+  // already provide ascending owners. Compact in one pass, with no rank
+  // table, sorting or per-index binary search. No reordering of Draws or
+  // effective indices; repeated values retain their exact multiplicity.
+  if(std::is_sorted(indices.begin(),indices.end())) {
+    std::vector<uint32_t> owners;
+    owners.reserve(indices.size());
+    for(auto& index:indices) {
+      if(owners.empty() || owners.back()!=index)owners.push_back(index);
+      index=static_cast<uint32_t>(owners.size()-1u);
+    }
+    return owners;
+  }
   // Dense dynamic geometry (including repeated triangle indices) needs
   // only a bounded direct rank table. Preserve the same ascending owners
   // and index order as the sparse sort path. The 64-bit range calculation
