@@ -31,3 +31,4 @@ bool VerifyCompleteTextureSources(const Base& base,const Extra& extra,
     if(c.sourceIds!=6669||c.materialReferences!=42357||c.materialIds!=5996)return false;
     out=c;return true;
 }
+}
