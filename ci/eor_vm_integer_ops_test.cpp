@@ -6,6 +6,7 @@
 #include "eor_original_layouts32.h"
 #include "eor_ordered_table_queries_test.h"
 #include "eor_ordered_table_insert_test.h"
+#include "eor_ownership_test.h"
 #include "eor_packed_vector3_test.h"
 #include <array>
 #include <bit>
@@ -20,6 +21,7 @@ int main() {
     TestOriginalAttributeCore();
     TestOriginalOrderedTableQueries();
     TestOriginalOrderedTableInsert();
+    TestOriginalOwnership();
     TestOriginalPackedVector3();
     // Finite normal values and signed zero use the original ordered
     // predicates. Exceptional/subnormal inputs must not be intercepted.
