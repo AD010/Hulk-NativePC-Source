@@ -83,6 +83,19 @@ inline std::vector<std::byte> GatherRuntimeVertexBytes(
                 stride,output.data()+i*stride);
   return output;
 }
+// Static USA declaration at 8206af98, passed to the original XDK
+// declaration creator from 8263aee0 and 8263b048, contains NORMAL0
+// FLOAT3 (offset 16, packed type 002a23b9). The scalar bank supplies
+// uint4 to a float4 bitcast; a decoded FLOAT3 must use the existing
+// (x,y,z,1) expansion, not numeric uint conversion or SNORM8 decoding.
+// Do not extend to other packed formats without their own witnesses.
+inline constexpr bool VerifiedRuntimeNormalTangentBits(
+    uint32_t location,uint32_t shader_components,uint32_t packed_type,
+    uint32_t source_components) noexcept {
+  if(shader_components!=4u || (location!=1u && location!=2u))return false;
+  return (packed_type==0x1a2186u && source_components==4u) ||
+         (location==1u && packed_type==0x2a23b9u && source_components==3u);
+}
 // The original scalar normal/tangent ABI uses asfloat(uint4) when
 // R11G11B10 packing is disabled. Preserve IEEE bits, never numeric casts.
 // Blend indices are instead actual integer components (0..255).

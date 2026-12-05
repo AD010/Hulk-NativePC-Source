@@ -43,6 +43,17 @@ int main(){
   try{(void)GatherRuntimeVertexBytes(bytes,16,320,16,std::array<uint32_t,3>{2,2,4});}
   catch(const std::invalid_argument&){rejected=true;}
   Check(rejected);
+  Check(VerifiedRuntimeNormalTangentBits(1,4,0x1a2186,4));
+  Check(VerifiedRuntimeNormalTangentBits(2,4,0x1a2186,4));
+  Check(VerifiedRuntimeNormalTangentBits(1,4,0x2a23b9,3));
+  Check(!VerifiedRuntimeNormalTangentBits(2,4,0x2a23b9,3));
+  Check(!VerifiedRuntimeNormalTangentBits(1,3,0x2a23b9,3));
+  Check(!VerifiedRuntimeNormalTangentBits(1,4,0x2a23b9,4));
+  Check(!VerifiedRuntimeNormalTangentBits(1,4,0x2a2187,3));
+  Check(!VerifiedRuntimeNormalTangentBits(1,4,0x1a2286,4));
+  Check(!VerifiedRuntimeNormalTangentBits(9,4,0x2a23b9,3));
+  const auto normal=RuntimeFloatAttributeBits({-.5f,0.f,1.f,1.f});
+  Check((normal==std::array<uint32_t,4>{0xbf000000u,0u,0x3f800000u,0x3f800000u}));
   for(int v=-128;v<=127;++v){
     const float x=std::max(-1.f,float(v)/127.f);
     const auto bits=RuntimeFloatAttributeBits({x,-x,0.f,1.f});

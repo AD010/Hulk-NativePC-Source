@@ -63,6 +63,19 @@ int main(){
     auto sn=DecodeVerifiedAttribute(mesh,{0,3,AttributeEncoding::BigSNorm10_10_10});
     assert(sn[0][0]==-1.f/511.f && sn[0][1]==-1.f && sn[0][2]==1.f);
   }
+ // Synthetic vertex using the exact original 8206af98 normal offset
+ // and 48-byte stride: FLOAT3 at byte 16, followed by color at byte 28.
+ // Adjacent color bytes must not be interpreted as a fourth normal lane.
+ {
+   std::vector<std::byte> stream(16,std::byte{0});
+   F32(stream,-.5f);F32(stream,-0.f);F32(stream,1.f);
+   U32(stream,0x01020304u);stream.resize(48);
+   const auto values=DecodeVerifiedAttributeBytes(stream,48,1,
+       {16,3,AttributeEncoding::BigFloat32});
+   assert(values.size()==1 && values[0][0]==-.5f && values[0][2]==1.f);
+   assert(std::bit_cast<uint32_t>(values[0][1])==0x80000000u);
+   assert(values[0][3]==0.f);
+ }
  const auto m=Mesh();
  auto uv=DecodeVerifiedAttribute(m,{12,2,AttributeEncoding::BigFloat32});
  assert(uv.size()==3 && uv[1][0]==0.25f && uv[1][1]==0.5f && uv[1][2]==0);

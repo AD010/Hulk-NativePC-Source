@@ -773,10 +773,16 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
       auto& ints=out.integer_attributes.back();ints.reserve(values.size());
       for(const auto& v:values)ints.push_back({uint32_t(v[0]),uint32_t(v[1]),uint32_t(v[2]),uint32_t(v[3])});
     } else {
-      if(input.uint_bits && ((input.location!=1u && input.location!=2u) ||
-          input.components!=4u || element->original_packed_type!=0x1a2186u ||
-          format->components!=4u))
-        throw std::invalid_argument("Unverified transient normal/tangent bit representation");
+      if(input.uint_bits && !VerifiedRuntimeNormalTangentBits(
+          input.location,input.components,element->original_packed_type,format->components))
+        throw std::invalid_argument(
+            "Unverified transient normal/tangent bit representation: location="+
+            std::to_string(input.location)+" shader_components="+std::to_string(input.components)+
+            " packed_type="+std::to_string(element->original_packed_type)+
+            " source_components="+std::to_string(format->components)+
+            " stream="+std::to_string(element->stream)+
+            " byte_offset="+std::to_string(element->byte_offset)+
+            " stride="+std::to_string(stride));
       // Store finite IEEE float4 bytes. VK_FORMAT_R32G32B32A32_UINT
       // reads those SAME bytes for the original scalar asfloat input.
       // Do not send these bits through the 0..255 bone-index uploader.
