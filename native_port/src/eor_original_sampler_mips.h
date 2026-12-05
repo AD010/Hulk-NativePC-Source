@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <optional>
@@ -42,5 +43,16 @@ inline std::optional<OriginalSamplerMipRange> PlanOriginalSamplerMipRange(
   if(mip_disabled)hi=lo;
   if(hi>=available_levels)return {};
   return OriginalSamplerMipRange{lo,hi};
+}
+// Use the same source fetch fields in the live binder and offline preflight.
+// A reflected 1D image backed by an authenticated 2D row still has height 1.
+inline std::optional<OriginalSamplerMipRange> PlanOriginalScalarFetchMipRange(
+    const std::array<uint32_t,6>& fetch,uint32_t width,uint32_t height,
+    uint32_t available_levels,bool force_point) noexcept {
+  const auto mip=force_point?0u:(fetch[3]>>23&3u);
+  if(mip>2u)return {};
+  return PlanOriginalSamplerMipRange(width,height,available_levels,
+      (fetch[1]>>12&0x1ffffu)!=0,(fetch[5]>>12&0x1ffffu)!=0,
+      fetch[4]>>2&15u,fetch[4]>>6&15u,mip==2u);
 }
 } // namespace hulk::eor::gpu

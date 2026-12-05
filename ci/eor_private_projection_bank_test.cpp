@@ -11,6 +11,9 @@
 #include "../native_port/src/eor_runtime_vertex_compaction.h"
 #include "../native_port/src/eor_spirv_texture_bindings.h"
 #include "../native_port/src/eor_runtime_pixel_view.h"
+#include "../native_port/src/eor_spirv_cube_gamma.h"
+#include "../native_port/src/eor_original_sampler_mips.h"
+#include "../native_port/src/eor_original_scalar_fetch_signs.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -111,7 +114,37 @@ int main(int argc,char** argv) {
     verify_images(particle_ps,3u,0u);
     constexpr std::array<uint32_t,6> tone_fetch{0x08004802,0x0fdca086,0x000003ff,0x00280c14,3,0x200};
     Require(xdk::IsOriginalRuntime1DRow(tone_fetch),"Run 350 original 1D LUT storage rejected");
-    std::cout<<"[HULK/PRIVATE-PROJECTION] Run 350 original sampled image dimensions passed\n";
+    const auto* particle=bank.Find(particle_ps,aot::Stage::Pixel);
+    Require(particle!=nullptr,"Run 350 Particle2 pixel program absent");
+    constexpr std::array<uint32_t,6> particle_fetch{0x820048feu,0x14123014u,0x001fe0ffu,0x00a80d10u,0x183u,0x14133a00u};
+    Require(gpu::OriginalScalarFetchSignsMatch(particle_fetch,true,false) &&
+        !gpu::OriginalScalarFetchSignsMatch(particle_fetch,false,false),
+        "Run 350 ParticleMap gamma mode mismatch");
+    const auto particle_lod=gpu::PlanOriginalScalarFetchMipRange(particle_fetch,256,256,7,false);
+    const auto tone_lod=gpu::PlanOriginalScalarFetchMipRange(tone_fetch,1024,1,1,false);
+    Require(particle_lod && particle_lod->lo==0u && particle_lod->hi==6u &&
+        !gpu::PlanOriginalScalarFetchMipRange(particle_fetch,256,256,6,false) &&
+        tone_lod && tone_lod->lo==0u && tone_lod->hi==0u,
+        "Run 350 original sampled mip range mismatch");
+    // Run the actual production gamma specialization on the authenticated
+    // Particle2 module. Slot0 is a depth Resolve; only slot1 is RGB gamma.
+    const auto lowered=aot::LowerOriginalCubeGamma(particle->spirv,2u);
+    Require(lowered!=particle->spirv,"Run 350 Particle2 gamma specialization absent");
+    const auto lowered_images=aot::InspectSpirvImageResources(lowered,aot::Stage::Pixel);
+    const auto original_images=bank.Images(particle_ps,aot::Stage::Pixel);
+    Require(lowered_images.size()==original_images->size(),
+        "Run 350 Particle2 gamma specialization changed image count");
+    for(const auto& image:*original_images) {
+      const auto matches=std::count_if(lowered_images.begin(),lowered_images.end(),
+          [&](const auto& candidate) {
+            return candidate.exact_variable_name==image.exact_variable_name &&
+                candidate.descriptor_set==image.descriptor_set && candidate.binding==image.binding &&
+                candidate.spirv_dim==image.spirv_dim && candidate.image_arrayed==image.image_arrayed &&
+                candidate.image_multisampled==image.image_multisampled;
+          });
+      Require(matches==1,"Run 350 Particle2 gamma specialization changed image ABI");
+    }
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Run 350 sampled image dimensions, mip range and Particle2 gamma specialization passed\n";
     // Run the exact production 4x Float24 lowering on the authenticated
     // FillRect pair before compiling the large PPC/game target. This
     // reproduces the CPU-side rejection in Release #332 without Vulkan.

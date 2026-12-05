@@ -135,9 +135,8 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
   desc.MinFilter=force_point ? FILTER_TYPE_POINT : filter(sampling>>21&3u);
   const auto mip=force_point ? 0u : (sampling>>23&3u);
   desc.MipFilter=mip==2u ? FILTER_TYPE_POINT : filter(mip);
-  const auto range=PlanOriginalSamplerMipRange(guest_width,guest_height,window->count,
-      (fetch[1]>>12&0x1ffffu)!=0,(fetch[5]>>12&0x1ffffu)!=0,
-      fetch[4]>>2&15u,fetch[4]>>6&15u,mip==2u);
+  const auto range=PlanOriginalScalarFetchMipRange(fetch,guest_width,guest_height,
+      window->count,force_point);
   if(!range)throw std::invalid_argument("Source sampler requires a missing original mip level");
   const auto lo=range->lo,hi=range->hi;
   desc.MinLOD=static_cast<float>(lo);

@@ -39,7 +39,36 @@ static void TestSignedExpandedFloat() {
   const auto lod=PlanOriginalSamplerMipRange(256u,256u,suffix->count,true,false,0u,0u,false);
   assert(lod && lod->lo==0u && lod->hi==0u);
 }
+static void TestRun350SamplerFetches() {
+  // Captured descriptors; available mip counts are test inputs, not archive evidence.
+  constexpr std::array<uint32_t,6> particle{0x820048feu,0x14123014u,0x001fe0ffu,0x00a80d10u,0x183u,0x14133a00u};
+  constexpr std::array<uint32_t,6> tone{0x08004802u,0x0fdca086u,0x000003ffu,0x00280c14u,3u,0x200u};
+  for(uint32_t levels=1;levels<=9;++levels) {
+    const auto r=PlanOriginalScalarFetchMipRange(particle,256,256,levels,false);
+    assert(bool(r)==(levels>=7));
+    if(r)assert(r->lo==0 && r->hi==6);
+  }
+  const auto row=PlanOriginalScalarFetchMipRange(tone,1024,1,1,false);
+  assert(row && row->lo==0 && row->hi==0);
+  auto bad=particle;bad[3]=(bad[3]&~(3u<<23))|(3u<<23);
+  assert(!PlanOriginalScalarFetchMipRange(bad,256,256,9,false));
+  for(uint32_t min=0;min<16;++min)for(uint32_t max=0;max<16;++max)
+    for(uint32_t mode=0;mode<4;++mode)for(unsigned present=0;present<4;++present)
+      for(bool force:{false,true}) {
+        auto f=particle;
+        f[3]=(f[3]&~(3u<<23))|(mode<<23);
+        f[4]=(f[4]&~0x3fcu)|(min<<2)|(max<<6);
+        if(!(present&1u))f[1]&=~(0x1ffffu<<12);
+        if(!(present&2u))f[5]&=~(0x1ffffu<<12);
+        const auto got=PlanOriginalScalarFetchMipRange(f,256,256,9,force);
+        const auto ref=(!force && mode==3u)?std::nullopt:
+            PlanOriginalSamplerMipRange(256,256,9,(present&1u)!=0,(present&2u)!=0,min,max,!force && mode==2u);
+        assert(bool(got)==bool(ref));
+        if(got)assert(got->lo==ref->lo && got->hi==ref->hi);
+      }
+}
 int main() {
+  TestRun350SamplerFetches();
   TestSignedExpandedFloat();
   auto top=PlanOriginalMipWindow(2048,1024,12,2048,1024);
   assert(top && top->base==0 && top->count==12);
