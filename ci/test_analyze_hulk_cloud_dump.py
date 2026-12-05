@@ -5,10 +5,39 @@ import tempfile
 import unittest
 import zipfile
 
-from analyze_hulk_cloud_dump import analyze, compact, gfx_calls, minidump
+from analyze_hulk_cloud_dump import analyze, compact, gfx_calls, minidump, log_summary
 
 
 class DumpAnalysis(unittest.TestCase):
+    def test_startup_chronology(self):
+        data = '\n'.join([
+            r'[NtCreateFile] FAILED: C:\private\SEGA.USM status 0xc000000f',
+            r'[NtCreateFile] FAILED: C:\private\OTHER.USM status 0xc000000f',
+            'frame=84 not presented: Unsupported original scalar color space',
+            '[HULK/QA-FRONTEND-OWNER] state=entered',
+            '[HULK/QA-FRONTEND] mode=title yes=false',
+            '[HULK/QA-FRONTEND-OWNER] state=left',
+        ])
+        r = log_summary(data)
+        self.assertEqual(r['startup_events'], [
+            {'line': 1, 'kind': 'intro_file_missing', 'movie': 'SEGA'},
+            {'line': 3, 'kind': 'frame_rejected', 'frame': 84},
+            {'line': 4, 'kind': 'frontend', 'state': 'entered'},
+            {'line': 5, 'kind': 'frontend', 'state': 'title'},
+            {'line': 6, 'kind': 'frontend', 'state': 'left'},
+        ])
+        self.assertNotIn('private', str(r))
+        self.assertEqual(r['first_frame'], {'Unsupported original scalar color space': 84})
+        self.assertEqual(r['startup_events_omitted'], 0)
+
+    def test_bounded_startup_events(self):
+        r = log_summary('\n'.join(f'frame={i} not presented: target' for i in range(100)))
+        self.assertEqual(r['startup_event_count'], 100)
+        self.assertEqual(r['startup_events_omitted'], 36)
+        self.assertEqual([e['frame'] for e in r['startup_events']], list(range(32)) + list(range(68, 100)))
+        self.assertEqual(r['rejections'], {'target': 100})
+        self.assertEqual(log_summary('')['startup_events'], [])
+
     def test_private_zip(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp) / 'report.zip'

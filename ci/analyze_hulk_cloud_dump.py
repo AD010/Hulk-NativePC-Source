@@ -11,19 +11,42 @@ import zipfile
 MAX_TEXT = 32 * 1024 * 1024
 MAX_LINE = 8 * 1024 * 1024
 REJECT = re.compile(r'frame=(\d+) not presented: (.*)')
+FRONTEND = re.compile(r'\[HULK/QA-FRONTEND(?:-OWNER)?\] (?:mode|state)=(title|confirm|entered|left)\b')
+MISSING_INTRO = re.compile(r'\[NtCreateFile\] FAILED:.*[\\/](SEGA|EOR|MARVEL|CRI)\.USM.*\b0xc000000f\b', re.I)
 
 
 def log_summary(data):
     reasons = collections.Counter()
     first = {}
-    for line in data.splitlines():
+    event_count = 0
+    head = []
+    tail = collections.deque(maxlen=32)
+
+    def record(event):
+        nonlocal event_count
+        event_count += 1
+        if len(head) < 32:
+            head.append(event)
+        else:
+            tail.append(event)
+
+    for number, line in enumerate(data.splitlines(), 1):
         match = REJECT.search(line)
         if match:
             frame, reason = match.groups()
             reason = reason[:512]
             reasons[reason] += 1
             first.setdefault(reason, int(frame))
-    return {'rejections': dict(reasons), 'first_frame': first}
+            record({'line': number, 'kind': 'frame_rejected', 'frame': int(frame)})
+        match = FRONTEND.search(line)
+        if match:
+            record({'line': number, 'kind': 'frontend', 'state': match[1]})
+        match = MISSING_INTRO.search(line)
+        if match:
+            record({'line': number, 'kind': 'intro_file_missing', 'movie': match[1].upper()})
+    return {'rejections': dict(reasons), 'first_frame': first,
+            'startup_event_count': event_count, 'startup_events_omitted': event_count - len(head) - len(tail),
+            'startup_events': head + list(tail)}
 
 
 def gfx_info(data):
