@@ -192,6 +192,17 @@ if(BUILD_TESTING)
         target_compile_options(hulkpc_sky_clock_test PRIVATE -UNDEBUG)
     endif()
     add_test(NAME hulkpc_sky_clock COMMAND hulkpc_sky_clock_test)
+    add_executable(hulkpc_sm3_shared_texture_routes_test tests/test_sm3_shared_texture_routes.cpp)
+    target_include_directories(hulkpc_sm3_shared_texture_routes_test PRIVATE src)
+    target_compile_features(hulkpc_sm3_shared_texture_routes_test PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(hulkpc_sm3_shared_texture_routes_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(hulkpc_sm3_shared_texture_routes_test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME hulkpc_sm3_shared_texture_routes COMMAND hulkpc_sm3_shared_texture_routes_test
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/shared_texture_routes.txt")
+
     add_executable(hulkpc_hud_test tests/test_hud_geometry.cpp)
     target_compile_features(hulkpc_hud_test PRIVATE cxx_std_20)
     # assert() must remain enabled in Release regression tests.

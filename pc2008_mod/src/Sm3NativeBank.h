@@ -7,6 +7,8 @@
 #include "Sm3OriginalGlobal.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
+#include "Sm3OriginalPcRoutes.h"
+#include "Sm3SharedTextureRoutes.h"
 #include "Sm3MaterialTextures.h"
 #include "Sm3WorldMaterialWire.h"
 #include "Sm3AuthoredMaterialCatalog.h"
@@ -439,10 +441,52 @@ public:
     HRESULT ExecuteFromSharedOriginalMaterial(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
                 uint32_t effectObject,uint32_t wrapper,bool alpha,bool alphaKnown,
                 const MaterialBlock& pixelOffset,const PassInputs& additional,Draw&& draw,
-                bool& attempted,bool& restored){
+                bool& attempted,bool& restored,std::array<uint16_t,2> verifiedLinearSourceSamplers={}){
         attempted=false;restored=true;
         SharedMaterialSnapshot material;
         if(!CaptureOriginalSharedMaterial(dev,effect,ordinal,effectObject,wrapper,material))return D3DERR_INVALIDCALL;
+        const auto* source=material_.Find(effect,ordinal);
+        if(!source)return D3DERR_INVALIDCALL;
+        const auto runs=material_.Runs(*source);
+        std::vector<ComPtr<IDirect3DBaseTexture9>> retained;
+        std::array<uint16_t,2> required{};
+        for(const auto& r:runs)if(r.registerSet==3){
+            if(r.stage<1||r.stage>2||!r.count||r.reg>=(r.stage==1?4u:16u)||
+               r.count>(r.stage==1?4u:16u)-r.reg)return D3DERR_INVALIDCALL;
+            for(unsigned i=0;i<r.count;++i)required[r.stage-1]|=uint16_t(1u<<(r.reg+i));
+        }
+        // The explicit mask certifies source content and linear sampling,
+        // not simply that a PC texture happens to be currently bound.
+        // The existing untextured hook passes zero; no new draw is enabled.
+        if(required!=verifiedLinearSourceSamplers)return D3DERR_INVALIDCALL;
+        if(required[0]||required[1]){
+            auto read=[](uint32_t address,void* data,size_t size){
+                SIZE_T count=0;
+                return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(address)),
+                                         data,size,&count)!=FALSE&&count==size;
+            };
+            std::array<uint8_t,565> consumer{};std::array<uint8_t,202> sampler{};
+            std::array<uint8_t,32> hash{};
+            if(!read(0x005a3e05,consumer.data(),consumer.size())||!Digest(consumer,hash)||
+               Hex(hash)!=L"e986f4dba2039a3be5cda76b4483de4570ab7b49b005a718250eeaf055dc28ff"||
+               !read(0x005a3d3b,sampler.data(),sampler.size())||!Digest(sampler,hash)||
+               Hex(hash)!=L"cbfddd1ecbd328be50f1c292cb3d1e4bdc106d0c128c4e221cccee206ad22e8e")return D3DERR_INVALIDCALL;
+            OriginalPcRoutes pc;
+            const auto* shared=FindSharedPass(effect,ordinal);
+            std::vector<SharedTextureRoute> routes;
+            if(!shared||!ReadOriginalPcRoutes(read,effectObject,pc)||pc.ordinal!=ordinal||pc.passes!=shared->passes||
+               !BuildSharedTextureRoutes(std::span<const OriginalPcRoute>(pc.rows),runs,
+                    std::span<const uint8_t>(material.textureValid).first(material.count),routes))
+                return D3DERR_INVALIDCALL;
+            for(const auto& route:routes){
+                const auto* expected=Texture(additional,route.stage,route.xboxSampler);
+                TextureInput captured;ComPtr<IDirect3DBaseTexture9> texture;
+                if(!expected||!expected->valid||!expected->texture||expected->sampler[D3DSAMP_SRGBTEXTURE-1]||
+                   !CaptureOriginalBoundTexture(dev,route.stage,route.pcSampler,material.slots[route.slot],captured,texture)||
+                   captured.texture!=expected->texture||captured.sampler!=expected->sampler)return D3DERR_INVALIDCALL;
+                retained.push_back(std::move(texture));
+            }
+        }
         std::array<MaterialBlock,4> blocks{};
         blocks[1]=material.Floats();blocks[3]=pixelOffset;
         return ExecuteFromOriginalGlobal(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
