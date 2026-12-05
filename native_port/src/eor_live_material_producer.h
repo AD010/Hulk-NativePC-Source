@@ -7,6 +7,7 @@
 #include "eor_native_draw_geometry.h"
 #include "eor_clip_coverage.h"
 #include "eor_runtime_vertex_compaction.h"
+#include "eor_spirv_vertex_float_bits.h"
 #include "eor_spirv_point_size.h"
 #include "eor_rectlist_post_vs.h"
 #include "eor_spirv_rectlist_interface.h"
@@ -33,6 +34,7 @@ struct ScalarInterface {
   uint32_t shared_members=0;
   bool supported=true;
   bool has_kill=false;
+  uint32_t normal_tangent_float_bits=0;
 };
 // Reflect the actual scalar SPIR-V interface, not a guessed layout based on
 // the ShaderEffects name. A shared member 0 is a source boolean register;
@@ -122,6 +124,9 @@ inline ScalarInterface InspectScalarInterface(const aot::Blob& shader) {
   }
   // Boolean member 0 is allowed only when the producer has captured the
   // original XDK boolean register file for this exact Draw.
+  if(std::any_of(out.inputs.begin(),out.inputs.end(),[](const auto& input){
+      return input.uint_bits && (input.location==1u || input.location==2u);}))
+    out.normal_tangent_float_bits=ScalarNormalTangentFloatBitcastMask(words);
   std::sort(out.inputs.begin(),out.inputs.end(),[](auto a,auto b){return a.location<b.location;});
   return out;
 }
@@ -749,6 +754,23 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
     }
     if(!stride || stride>192u || stride%4u || (uint64_t(owners.back())+1u)*stride>length)
       throw std::invalid_argument("Transient vertex window outside source allocation");
+    const auto format=RuntimeAttribute(*element);
+    if(!format || (input.uint_bits && input.location!=1u &&
+        input.location!=2u && input.location!=9u) ||
+       (input.location==9u && (!input.uint_bits ||
+          format->encoding!=model::AttributeEncoding::UInt8)))
+      throw std::invalid_argument("Unsupported transient scalar vertex format");
+    if(input.uint_bits && input.location!=9u && !VerifiedRuntimeNormalTangentBits(
+        input.location,input.components,element->original_packed_type,format->components,
+        (shader.normal_tangent_float_bits&(1u<<input.location))!=0u))
+      throw std::invalid_argument(
+          "Unverified transient normal/tangent bit representation: location="+
+          std::to_string(input.location)+" shader_components="+std::to_string(input.components)+
+          " packed_type="+std::to_string(element->original_packed_type)+
+          " source_components="+std::to_string(format->components)+
+          " stream="+std::to_string(element->stream)+
+          " byte_offset="+std::to_string(element->byte_offset)+
+          " stride="+std::to_string(stride));
     auto [it,inserted]=streams.try_emplace(slot);
     if(inserted) {
       auto& stream=it->second;
@@ -760,12 +782,6 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
         stream.view=stream.gathered;
       }
     }
-    const auto format=RuntimeAttribute(*element);
-    if(!format || (input.uint_bits && input.location!=1u &&
-        input.location!=2u && input.location!=9u) ||
-       (input.location==9u && (!input.uint_bits ||
-          format->encoding!=model::AttributeEncoding::UInt8)))
-      throw std::invalid_argument("Unsupported transient scalar vertex format");
     auto values=model::DecodeVerifiedAttributeBytes(it->second.view,stride,out.vertex_count,*format);
     if(format->components<4u)for(auto& v:values)v[3]=1.f;
     out.attributes.emplace_back();out.integer_attributes.emplace_back();
@@ -773,16 +789,6 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
       auto& ints=out.integer_attributes.back();ints.reserve(values.size());
       for(const auto& v:values)ints.push_back({uint32_t(v[0]),uint32_t(v[1]),uint32_t(v[2]),uint32_t(v[3])});
     } else {
-      if(input.uint_bits && !VerifiedRuntimeNormalTangentBits(
-          input.location,input.components,element->original_packed_type,format->components))
-        throw std::invalid_argument(
-            "Unverified transient normal/tangent bit representation: location="+
-            std::to_string(input.location)+" shader_components="+std::to_string(input.components)+
-            " packed_type="+std::to_string(element->original_packed_type)+
-            " source_components="+std::to_string(format->components)+
-            " stream="+std::to_string(element->stream)+
-            " byte_offset="+std::to_string(element->byte_offset)+
-            " stride="+std::to_string(stride));
       // Store finite IEEE float4 bytes. VK_FORMAT_R32G32B32A32_UINT
       // reads those SAME bytes for the original scalar asfloat input.
       // Do not send these bits through the 0..255 bone-index uploader.

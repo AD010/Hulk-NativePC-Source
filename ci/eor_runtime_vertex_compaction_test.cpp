@@ -47,6 +47,15 @@ int main(){
   Check(VerifiedRuntimeNormalTangentBits(2,4,0x1a2186,4));
   Check(VerifiedRuntimeNormalTangentBits(1,4,0x2a23b9,3));
   Check(!VerifiedRuntimeNormalTangentBits(2,4,0x2a23b9,3));
+  Check(VerifiedRuntimeNormalTangentBits(2,4,0x2a23b9,3,true));
+  Check(VerifiedRuntimeNormalTangentBits(1,4,0x1a23a6,4,true));
+  Check(VerifiedRuntimeNormalTangentBits(2,4,0x1a23a6,4,true));
+  Check(!VerifiedRuntimeNormalTangentBits(2,4,0x1a23a6,4,false));
+  Check(!VerifiedRuntimeNormalTangentBits(2,3,0x1a23a6,4,true));
+  Check(!VerifiedRuntimeNormalTangentBits(1,4,0x1a23a6,3,true));
+  Check(!VerifiedRuntimeNormalTangentBits(1,4,0x2a2187,3,true));
+  Check(!VerifiedRuntimeNormalTangentBits(2,4,0x1a2286,4,true));
+  Check(!VerifiedRuntimeNormalTangentBits(9,4,0x1a23a6,4,true));
   Check(!VerifiedRuntimeNormalTangentBits(1,3,0x2a23b9,3));
   Check(!VerifiedRuntimeNormalTangentBits(1,4,0x2a23b9,4));
   Check(!VerifiedRuntimeNormalTangentBits(1,4,0x2a2187,3));

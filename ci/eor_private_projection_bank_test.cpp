@@ -7,6 +7,7 @@
 #include "../native_port/src/eor_spirv_clip_position.h"
 #include "../native_port/src/eor_spirv_full_color_write.h"
 #include "../native_port/src/eor_spirv_sample_depth20e4.h"
+#include "../native_port/src/eor_spirv_vertex_float_bits.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -44,6 +45,20 @@ int main(int argc,char** argv) {
     Require(bank.HasFullArchiveCoverage() && bank.size()==5194u &&
         reflection.size()==5194u && effects.PairCount()==2597u,
         "Original shader bank census changed");
+    // Audit the same bit-carrier proof that the live vertex decoder uses.
+    // The original private bank is authenticated by the existing staging.
+    unsigned normal_bits=0,tangent_bits=0;
+    std::set<aot::Digest> examined_vertex_bits;
+    effects.ForEachPair([&](uint32_t,uint32_t,const aot::Digest& vs,const aot::Digest&) {
+      if(!examined_vertex_bits.insert(vs).second)return;
+      const auto* vertex=bank.Find(vs,aot::Stage::Vertex);
+      Require(vertex!=nullptr,"Original vertex bit-carrier shader absent");
+      const auto mask=gpu::live::ScalarNormalTangentFloatBitcastMask(vertex->spirv);
+      normal_bits+=(mask&2u)!=0u;tangent_bits+=(mask&4u)!=0u;
+    });
+    Require(examined_vertex_bits.size()==2597u && normal_bits==977u && tangent_bits==666u,
+        "Original normal/tangent float bit-carrier census changed");
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Original vertex float bit-carriers verified\n";
     // Run the exact production 4x Float24 lowering on the authenticated
     // FillRect pair before compiling the large PPC/game target. This
     // reproduces the CPU-side rejection in Release #332 without Vulkan.
