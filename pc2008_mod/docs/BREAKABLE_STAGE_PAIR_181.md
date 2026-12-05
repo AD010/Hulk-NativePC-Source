@@ -53,7 +53,7 @@ first, active second, conflicting witness, duplicate second surface).
 No Windows build or live ASI/gameplay verification. No accepted
 Category 10, NativePC or Release workflow changes.
 
-Remaining declaration issue: 13 material-eligible missing models use
+Remaining declaration issue: 15 material-eligible missing models use
 the PC collision class, which has no original PC mesh references.
 Three other candidates appear convertible by ignoring original class
 identity, but actual original witness sets include competing
