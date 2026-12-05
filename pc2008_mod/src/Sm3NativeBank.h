@@ -12,6 +12,7 @@
 #include "Sm3OriginalTime.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
+#include "Sm3SharedFloatWitness.h"
 #include "Sm3OriginalPcRoutes.h"
 #include "Sm3SharedTextureRoutes.h"
 #include "Sm3MaterialTextures.h"
@@ -354,8 +355,25 @@ public:
             std::array<uint8_t,32> digest{};
             return Digest(bytes,digest)&&Hex(digest)==std::wstring(expected.begin(),expected.end());
         };
-        SharedMaterialSnapshot candidate;
-        if(!ReadSharedMaterial(read,schema,*shared,effectObject,wrapper,candidate)||!MatchesOriginalPair(dev,*shared))return false;
+        SharedMaterialSnapshot candidate,second;
+        OriginalPcRoutes routes,after;
+        if(!ReadOriginalPcRoutes(read,effectObject,routes)||routes.ordinal!=ordinal||routes.passes!=shared->passes||
+           !ReadSharedMaterial(read,schema,*shared,effectObject,wrapper,candidate))return false;
+        auto constant=[&](unsigned stage,unsigned reg,std::array<uint32_t,4>& bits){
+            std::array<float,4> value{};
+            const HRESULT hr=stage==1?dev->GetVertexShaderConstantF(reg,value.data(),1):
+                                     dev->GetPixelShaderConstantF(reg,value.data(),1);
+            if(FAILED(hr))return false;
+            std::memcpy(bits.data(),value.data(),sizeof(bits));return true;
+        };
+        // The subsequent ExecuteFromOriginalGlobal authenticates the full
+        // retail run consumer and float setters before any replacement.
+        if(!WitnessSharedFloatUploads(candidate,routes.rows,material_.Runs(*source),constant)||
+           !ReadSharedMaterial(read,schema,*shared,effectObject,wrapper,second)||
+           candidate.count!=second.count||candidate.slots!=second.slots||
+           candidate.floatValid!=second.floatValid||candidate.textureValid!=second.textureValid||
+           !ReadOriginalPcRoutes(read,effectObject,after)||routes!=after||
+           !MatchesOriginalPair(dev,*shared))return false;
         out=candidate;return true;
     }
     const MaterialRuns& Materials()const noexcept{return material_;}
