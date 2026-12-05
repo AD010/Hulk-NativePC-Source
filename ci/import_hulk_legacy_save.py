@@ -60,6 +60,12 @@ def verify_legacy(payload: bytes, header: bytes) -> None:
         raise ValueError("Unexpected Xbox saved game payload length")
     if int.from_bytes(payload[:4], "big") != zlib.crc32(payload[12:]) & 0xffffffff:
         raise ValueError("XContent payload CRC32 mismatch: not safe to import")
+    # USA 8230AB44 / 8230AB64: header length and build tag are not CRC-covered.
+    declared = int.from_bytes(payload[4:8], "big")
+    if not 12 <= declared <= len(payload) or ((declared + 31) & ~31) != len(payload):
+        raise ValueError("Incompatible original USA save extent")
+    if int.from_bytes(payload[8:12], "big") != 0x3e911208:
+        raise ValueError("Incompatible original USA save build tag")
     if len(header) != 328 or header[:8] != b"\x00\x00\x00\x01" * 2:
         raise ValueError("Unrecognized Hulk XContent aggregate header")
 

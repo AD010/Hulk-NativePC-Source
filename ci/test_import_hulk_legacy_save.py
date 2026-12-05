@@ -11,6 +11,8 @@ from import_hulk_legacy_save import (
 
 def fake_payload() -> bytes:
     data=bytearray(256)
+    data[4:8]=(245).to_bytes(4,"big")
+    data[8:12]=(0x3e911208).to_bytes(4,"big")
     data[12:16]=b"EMX "
     data[20:24]=(0x00678856).to_bytes(4,"big")
     data[:4]=(zlib.crc32(data[12:])&0xffffffff).to_bytes(4,"big")
@@ -79,6 +81,22 @@ class MigrationSafetyTests(unittest.TestCase):
             bad=bytearray(original);bad[-1]^=1;payload.write_bytes(bad)
             with self.assertRaisesRegex(ValueError,"CRC32"):
                 plan(root,pathlib.Path(tmp)/"Documents")
+
+    def test_crc_valid_but_incompatible_usa_envelope_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=pathlib.Path(tmp)
+            root,original,payload=self.stage_original(directory)
+            for offset,value in ((4,11),(4,224),(4,257),(8,0x14485c10),(8,0)):
+                with self.subTest(offset=offset,value=value):
+                    bad=bytearray(original)
+                    bad[offset:offset+4]=value.to_bytes(4,"big")
+                    self.assertEqual(int.from_bytes(bad[:4],"big"),zlib.crc32(bad[12:]))
+                    payload.write_bytes(bad)
+                    for legacy_header in (False,True):
+                        with self.assertRaisesRegex(ValueError,"Incompatible original USA save"):
+                            plan(root,directory/"Documents",legacy_header)
+                    self.assertFalse((directory/"Documents").exists())
+                    self.assertEqual(payload.read_bytes(),bytes(bad))
 
     def test_invalid_header_and_multiple_users_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

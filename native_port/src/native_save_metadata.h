@@ -47,6 +47,19 @@ inline bool ValidLegacyProgress(const uint8_t* bytes,size_t size) noexcept {
                         (uint32_t(bytes[2])<<8)|uint32_t(bytes[3]);
   return stored==NativeMetadataCrc(bytes+12,size-12);
 }
+// USA reader 8230AB10 checks the serialized length and original build
+// hash separately from the CRC. The writer rounds the extent to 32 bytes.
+// This is an envelope gate, not validation of the live dynamic table sizes.
+inline constexpr uint32_t kUsaProgressBuildTag=0x3e911208u;
+inline bool ValidOriginalUsaProgress(const uint8_t* bytes,size_t size) noexcept {
+  if(!bytes || size<kLegacyProgressMinimum || size>kLegacyProgressMaximum)return false;
+  const auto word=[&](size_t at){return (uint32_t(bytes[at])<<24)|
+      (uint32_t(bytes[at+1])<<16)|(uint32_t(bytes[at+2])<<8)|uint32_t(bytes[at+3]);};
+  const auto declared=word(4);
+  if(declared<12u || declared>size || word(8)!=kUsaProgressBuildTag ||
+     ((uint64_t(declared)+31u)&~uint64_t(31u))!=size)return false;
+  return ValidLegacyProgress(bytes,size);
+}
 inline std::optional<std::vector<uint8_t>> EncodeNativeMetadata(std::u16string_view name) {
   if(!ValidMetadataName(name))return {};
   std::vector<uint8_t> out(kNativeMetadataMagic.begin(),kNativeMetadataMagic.end());

@@ -11,8 +11,34 @@ int main(){
   auto base=tmp/"old", native=tmp/"native";
   auto source=base/"0000000000000001"/"534507F1"/"00000001"/"HULK.SAV"/"HULK.SAV";
   std::vector<uint8_t> data(256,17);
+  const auto put_word=[](std::vector<uint8_t>& bytes,size_t at,uint32_t value){
+    for(unsigned i=0;i<4;++i)bytes[at+i]=uint8_t(value>>(24-8*i));
+  };
+  put_word(data,4,245u);
+  put_word(data,8,kUsaProgressBuildTag);
   auto crc=NativeMetadataCrc(data.data()+12,data.size()-12);
   for(unsigned i=0;i<4;++i)data[i]=uint8_t(crc>>(24-8*i));
+  assert(ValidOriginalUsaProgress(data.data(),data.size()));
+  // Header corruption is outside the CRC. Refuse every incompatible
+  // envelope without creating a destination slot or migration marker.
+  for(const auto& [offset,value]:std::array<std::pair<size_t,uint32_t>,5>{{
+      {4,11u},{4,224u},{4,257u},{8,0x14485c10u},{8,0u}}}) {
+    auto bad=data;put_word(bad,offset,value);
+    assert(ValidLegacyProgress(bad.data(),bad.size()));
+    assert(!ValidOriginalUsaProgress(bad.data(),bad.size()));
+    auto rejected=tmp/("rejected-"+std::to_string(offset)+"-"+std::to_string(value));
+    assert(CommitMetadata(source,bad.data(),bad.size()));
+    assert(MigrateLegacyProgressOnce(rejected,{base,{}})==MigrationResult::IoFailure);
+    assert(!fs::exists(rejected/"HULK.SAV") && !fs::exists(rejected/"migration-v1.done"));
+    assert(migration_detail::Read(source,1024)==bad);
+    // An already staged, incompatible slot must not seal migration either.
+    const auto staged=rejected/"HULK.SAV"/"HULK.SAV";
+    assert(CommitMetadata(staged,bad.data(),bad.size(),false));
+    assert(MigrateLegacyProgressOnce(rejected,{base,{}})==MigrationResult::IoFailure);
+    assert(!fs::exists(rejected/"migration-v1.done"));
+    assert(migration_detail::Read(staged,1024)==bad);
+  }
+  fs::remove(source);
   assert(CommitMetadata(source,data.data(),data.size(),false));
   assert(MigrateLegacyProgressOnce(native,{base,{}})==MigrationResult::Copied);
   assert(migration_detail::Read(native/"HULK.SAV"/"HULK.SAV",1024)==data);

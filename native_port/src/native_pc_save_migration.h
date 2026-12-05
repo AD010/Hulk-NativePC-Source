@@ -66,7 +66,7 @@ inline MigrationResult MigrateLegacyProgressOnce(const std::filesystem::path& ro
       if(!fs::is_directory(fs::symlink_status(slot)) || !Exists(target))
         return MigrationResult::IoFailure;
       const auto bytes=Read(target,kLegacyProgressMaximum);
-      if(!ValidLegacyProgress(bytes.data(),bytes.size()))return MigrationResult::IoFailure;
+      if(!ValidOriginalUsaProgress(bytes.data(),bytes.size()))return MigrationResult::IoFailure;
       // An absent header is an intentional directory-only fallback. An
       // existing invalid header is not: the game enumerator rejects it.
       // Do not permanently mark this slot migrated until it is readable.
@@ -101,7 +101,7 @@ inline MigrationResult MigrateLegacyProgressOnce(const std::filesystem::path& ro
            !fs::is_directory(fs::symlink_status(type)) ||
            !fs::is_directory(fs::symlink_status(legacy_slot)))return MigrationResult::IoFailure;
         auto bytes=Read(legacy_slot/"HULK.SAV",kLegacyProgressMaximum);
-        if(!ValidLegacyProgress(bytes.data(),bytes.size()))return MigrationResult::IoFailure;
+        if(!ValidOriginalUsaProgress(bytes.data(),bytes.size()))return MigrationResult::IoFailure;
         if(!selected.empty() && selected!=bytes)return MigrationResult::Conflict;
         selected=std::move(bytes);
       }
