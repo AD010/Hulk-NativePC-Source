@@ -217,6 +217,12 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
         auto read=&Read;OriginalModelReader reader(read);
         if(!reader.Verify(row))return;
         if(mesh){
+            // All six native class IDs in OWN2/3/4 have the original
+            // generic factory path. Reject a fallback or different shader
+            // class even when geometry and surface name happen to match.
+            OriginalFactoryWitness witness;
+            if(!ReadOriginalFactoryWitness(read,ctx.item,ctx.shader,mesh->pcClass,witness)||
+               (p&&p->pcClass!=mesh->pcClass))return;
             const uint64_t meshKey=(uint64_t(mesh->model)<<32)|(uint64_t(mesh->pcGroup)<<16)|mesh->pcMesh;
             if(reportedMeshes.insert(meshKey).second){
                 char message[256]{};

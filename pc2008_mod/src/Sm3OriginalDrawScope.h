@@ -4,6 +4,7 @@
 #include <array>
 #include <limits>
 #include "Sm3PcDescriptorLayout.h"
+#include "Sm3OriginalFactoryWitness.h"
 
 namespace hulkpc::sm3 {
 struct OriginalDrawContext {uint32_t mesh,renderer,shader,item,lightBlock{};};
@@ -108,8 +109,8 @@ bool ReadOriginalPcLighting(Reader&& read,const OriginalDrawContext& c,OriginalP
     if(!capture(first)||!capture(second)||first!=second)return false;
     out=first;return true;
 }
-// Recover a simple, side-effect-free native item getter without invoking its
-// vtable twice. All other getter implementations are explicitly unsupported.
+// Recover the exact original tagged getter or the existing simple getters
+// without invoking the native virtual method. Other implementations fail.
 template<class Reader>
 bool OriginalDrawMaterial(Reader&& read,const OriginalDrawContext& c,uint32_t device,uint32_t triangles,
                           uint32_t& effect,uint32_t& wrapper) noexcept {
@@ -120,6 +121,16 @@ bool OriginalDrawMaterial(Reader&& read,const OriginalDrawContext& c,uint32_t de
     if(!word(c.renderer,0,d)||d!=device||!word(c.mesh,0x10,n)||!n||n%3||n/3!=triangles||
        !word(c.shader,0x30,e)||e<0x10000u||!word(c.item,0,vt)||vt<0x007cc000u||vt>0x0084bfcbu||
        !word(vt,0x30,fn)||fn<0x00401000u||fn>0x007cbff9u)return false;
+    if(fn==0x0058d52bu){
+        uint32_t cls=0,e2=0,w2=0;
+        OriginalFactoryWitness witness;
+        // Material +2C must point at the shader factory actually used for
+        // this Draw. Validate its class/type/mode, not only its vtable.
+        if(!word(c.shader,0x18,cls)||!ReadOriginalFactoryWitness(read,c.item,c.shader,cls,witness)||
+           witness.effect!=e||!ReadOriginalTaggedMaterialWrapper(read,c.item,w)||
+           !word(c.shader,0x30,e2)||e2!=e||!ReadOriginalTaggedMaterialWrapper(read,c.item,w2)||w2!=w)return false;
+        effect=e;wrapper=w;return true;
+    }
     std::array<uint8_t,7> code{};if(!read(fn,code.data(),code.size()))return false;
     uint32_t off=0;
     if(code[0]!=0x8b)return false;
