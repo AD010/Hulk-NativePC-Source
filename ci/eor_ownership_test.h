@@ -1,12 +1,14 @@
 #pragma once
 #include "eor_allocator_pool_core.h"
 #include "eor_shared_anim_lifecycle.h"
+#include "eor_shared_anim_acquire_test.h"
 #include <array>
 #include <cassert>
 #include <map>
 #include <vector>
 
 inline void TestOriginalOwnership() {
+  TestOriginalSharedAnimationAcquire();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
