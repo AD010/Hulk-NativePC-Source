@@ -1,6 +1,7 @@
 #include "eor_vm_integer_ops.h"
 #include "eor_vm_scalar_frame.h"
 #include "eor_class_registry_test.h"
+#include "eor_pointer_list_test.h"
 #include <array>
 #include <bit>
 #include <cassert>
@@ -10,6 +11,7 @@ using namespace hulk::eor::vm;
 
 int main() {
     TestOriginalClassRegistry();
+    TestOriginalPointerList();
     // Finite normal values and signed zero use the original ordered
     // predicates. Exceptional/subnormal inputs must not be intercepted.
     constexpr std::array<ScalarOp,6> float_ops{ScalarOp::FloatLt,ScalarOp::FloatGt,
