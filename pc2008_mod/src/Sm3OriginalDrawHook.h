@@ -1,6 +1,7 @@
 #pragma once
 #include "Sm3OriginalDrawScope.h"
 #include "Sm3DrawSites.h"
+#include "Sm3ScreenRectRoute.h"
 #include <cmath>
 #include "Sm3NativeBank.h"
 #include "Sm3OriginalModelOwnerHook.h"
@@ -11,6 +12,7 @@ namespace hulkpc::sm3::originaldraw {
 #if defined(_MSC_VER) && defined(_M_IX86)
 inline std::atomic<bool> enabled{false};
 inline std::atomic<bool> replacementEnabled{false};
+inline std::atomic<bool> screenRectInstalled{false};
 inline std::once_flag installOnce;
 inline std::filesystem::path bankRoot;
 using GeometryFn=uint32_t (__thiscall*)(void*,void*);
@@ -89,6 +91,44 @@ static __declspec(naked) void DrawShim6(){
         jmp dword ptr [resume6]
     }
 }
+// Retail ScreenRect factory loop calls a thiscall function with one stack
+// argument. Keep the original body and its list/cleanup semantics intact.
+using ScreenRectFn=void (__thiscall*)(void*,void*);
+static void __fastcall CallScreenRect(void* factory,void*,void* list){
+    ScreenRectScope scope({reinterpret_cast<uint32_t>(factory),reinterpret_cast<uint32_t>(list)});
+    reinterpret_cast<ScreenRectFn>(ScreenRectOriginal)(factory,list);
+}
+inline bool InstallScreenRectRoute(){
+    struct Pin {uint32_t address,size;const wchar_t* sha;};
+    constexpr Pin pins[]={
+        {0x005dbb4d,97,L"39f4b7b28887caca1205fd9619c2dca45f33196cfbc0eab3058d808892a42f5e"},
+        {0x005dba46,235,L"4333edec57fec0bca15cccd721742de392e9b439fa25dc75acac5d67381b85af"},
+        {0x005df005,76,L"0b13cd49bcc0fe60a4eb5be5dc30063403da1d92d3b0c39ba05c4315983c6959"},
+        {0x005db8dd,52,L"e25af5b5fb798b4c1f4fcc4307cd07b4e487fb53ac37e1e9fd011831769f8d39"},
+        {0x005db872,64,L"b683593767ef6dd4a5b7aad73563aa10443c4bbab019194cbd5b976b20a2bdbe"},
+        {0x005def97,110,L"8adf74fb24349ecb6208e51f1665cb006ba5c1d73e43c8deeaec23f65a7c31b9"},
+        {0x005dea25,92,L"fffbb1e5cb6871001af566b3d9f78a9041858ef31504e404841e31c9e74bb402"},
+        {0x005deef8,36,L"4bf869aa11418e8ef0c54e9729a8d3c4415ff57eabf18c8d05210480350ad598"}
+    };
+    for(const auto& pin:pins){
+        std::array<uint8_t,235> bytes{};
+        std::array<uint8_t,32> digest{};
+        SIZE_T got=0;
+        if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(pin.address),
+                              bytes.data(),pin.size,&got)||got!=pin.size||
+           !Digest(std::span<const uint8_t>(bytes.data(),pin.size),digest)||Hex(digest)!=pin.sha)return false;
+    }
+    auto* site=reinterpret_cast<unsigned char*>(ScreenRectCallBlock);
+    std::array<uint8_t,8> patch{};
+    if(!BuildScreenRectPatch(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&CallScreenRect)),patch))return false;
+    LONG64 before=0,after=0;
+    std::memcpy(&before,ScreenRectCallBytes.data(),8);std::memcpy(&after,patch.data(),8);
+    DWORD protect=0;if(!VirtualProtect(site,8,PAGE_EXECUTE_READWRITE,&protect))return false;
+    const bool ok=InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(site),after,before)==before;
+    const bool flushed=ok&&FlushInstructionCache(GetCurrentProcess(),site,8)!=FALSE;
+    DWORD ignored=0;const bool restored=VirtualProtect(site,8,protect,&ignored)!=FALSE;
+    return ok&&flushed&&restored;
+}
 // Caller has already authenticated the complete original on-disk HULK.EXE.
 inline bool Install(const wchar_t* ini){
     if(!ini)return false;
@@ -136,6 +176,7 @@ inline bool Install(const wchar_t* ini){
         }
         const bool ownerReady=requestCapture&&originalowner::Install(ini,bankRoot);
         const auto modes=SelectOriginalDrawModes(requestCapture,requestReplace,ownerReady,shaderReady,directGeneration);
+        if(modes.replace)screenRectInstalled.store(InstallScreenRectRoute(),std::memory_order_release);
         replacementEnabled.store(modes.replace,std::memory_order_release);
         enabled.store(modes.Any(),std::memory_order_release);
     });
@@ -143,6 +184,7 @@ inline bool Install(const wchar_t* ini){
 }
 inline bool Enabled()noexcept{return enabled.load(std::memory_order_acquire);}
 inline bool ReplacementEnabled()noexcept{return Enabled()&&replacementEnabled.load(std::memory_order_acquire);}
+inline bool ScreenRectEnabled()noexcept{return ReplacementEnabled()&&screenRectInstalled.load(std::memory_order_acquire);}
 // Compare the original embedded descriptors with real D3D9 COM references.
 // Never dereference the addresses recovered from game memory.
 inline bool VerifyBoundGeometry(IDirect3DDevice9* dev,const OriginalDrawGeometry& g){
@@ -184,6 +226,66 @@ inline bool PositionOnlyInput(IDirect3DDevice9* dev){
     return SUCCEEDED(stream)&&vb&&stride>=extent;
 }
 struct ThreadBank {NativeShaderBank bank;bool initialized=false,ready=false;};
+inline bool VerifyScreenRectStream(IDirect3DDevice9* dev,const ScreenRectWitness& w){
+    IDirect3DVertexDeclaration9* rawDecl=nullptr;
+    const HRESULT dhr=dev->GetVertexDeclaration(&rawDecl);ComPtr<IDirect3DVertexDeclaration9> decl(rawDecl);
+    if(FAILED(dhr)||!decl||reinterpret_cast<uintptr_t>(decl.get())!=w.declaration)return false;
+    D3DVERTEXELEMENT9 elements[65]{};UINT n=65;
+    if(FAILED(decl->GetDeclaration(elements,&n))||n!=2||elements[1].Stream!=0xff)return false;
+    const auto& e=elements[0];
+    if(e.Stream!=0||e.Offset!=0||e.Type!=D3DDECLTYPE_FLOAT3||
+       e.Method!=D3DDECLMETHOD_DEFAULT||e.Usage!=D3DDECLUSAGE_POSITION||e.UsageIndex!=0)return false;
+    IDirect3DVertexBuffer9* rawBuffer=nullptr;UINT offset=0,stride=0,freq=0;
+    const HRESULT bhr=dev->GetStreamSource(0,&rawBuffer,&offset,&stride);ComPtr<IDirect3DVertexBuffer9> buffer(rawBuffer);
+    D3DVERTEXBUFFER_DESC desc{};
+    return SUCCEEDED(bhr)&&buffer&&reinterpret_cast<uintptr_t>(buffer.get())==w.buffer&&
+           offset==w.offset&&stride==w.stride&&SUCCEEDED(dev->GetStreamSourceFreq(0,&freq))&&freq==1&&
+           SUCCEEDED(buffer->GetDesc(&desc))&&uint64_t(offset)+48<=desc.Size;
+}
+// Actual retail ScreenRect is a non-indexed dynamic-buffer strip. The
+// earlier six indexed sites cannot cover this specialized factory.
+template<class Draw>
+bool TryScreenRect(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,UINT start,UINT count,
+                   Draw&& draw,HRESULT& result)noexcept{
+    if(!ScreenRectEnabled()||!dev||type!=D3DPT_TRIANGLESTRIP||start||count!=2)return false;
+    ScreenRectContext ctx{};if(!ScreenRectScope::Get(caller,ctx))return false;
+    auto read=[](uint32_t a,void* p,size_t n){SIZE_T done=0;return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(a)),p,n,&done)&&done==n;};
+    bool attempted=false,restored=true;
+    try{
+        ScreenRectWitness witness;
+        if(!ReadScreenRectWitness(read,ctx,reinterpret_cast<uint32_t>(dev),type,start,count,witness)||
+           !VerifyScreenRectStream(dev,witness))return false;
+        const auto* selected=FindSharedPass(0x4fd7b844u,0);
+        if(!selected||!MatchesOriginalPair(dev,*selected))return false;
+        DWORD alpha=0;if(FAILED(dev->GetRenderState(D3DRS_ALPHATESTENABLE,&alpha))||alpha)return false;
+        static thread_local ThreadBank owner;
+        if(!owner.initialized){
+            owner.initialized=true;
+            owner.ready=owner.bank.Open(bankRoot/L"programs",bankRoot/L"HSM3ABI1.bin")&&
+                owner.bank.OpenMaterialSources(bankRoot/L"HSM3MAT1.bin")&&owner.bank.OpenOriginalGlobalReader();
+        }
+        if(!owner.ready)return false;
+        struct ClearBank{NativeShaderBank& b;~ClearBank(){b.Clear();}} clear{owner.bank};
+        const auto* pair=owner.bank.Table().Find(selected->effect,selected->ordinal);if(!pair)return false;
+        const auto* vs=owner.bank.Table().Program(pair->vs);if(!vs)return false;
+        const auto* ps=owner.bank.Table().Program(pair->alpha0);if(!ps)return false;
+        if(Hex(vs->source)!=L"104f1c91de53808d052f8d3c71458413754542b3c7a04bd9ff0c8abcefffab5a"||
+           Hex(ps->source)!=L"96fb263a163fb14c51a502c776fef12db2a0e13e89a1b0c08f9ee2fa1d85a2ca")return false;
+        std::vector<BindingOp> ops;
+        if(!owner.bank.Table().PairOperations(selected->effect,selected->ordinal,false,ops))return false;
+        for(const auto& op:ops)if(op.kind!=BindingKind::FloatBank&&op.kind!=BindingKind::XenosHalfPixel&&
+             op.kind!=BindingKind::CrossHalfPixel&&op.kind!=BindingKind::FloatMaxBits)return false;
+        PassInputs in;
+        if(FAILED(dev->GetVertexShaderConstantF(0,in.xenosHalfPixel.data(),1))||
+           !std::isfinite(in.xenosHalfPixel[0])||!std::isfinite(in.xenosHalfPixel[1]))return false;
+        in.xenosHalfPixel[2]=in.xenosHalfPixel[3]=0;in.xenosHalfPixelValid=true;
+        in.crossHalfPixel={0,0,0,0};in.crossHalfPixelValid=true;
+        result=owner.bank.ExecuteFromSharedOriginalMaterial(dev,selected->effect,selected->ordinal,witness.effect,witness.wrapper,
+            false,true,MaterialBlock{},in,std::forward<Draw>(draw),attempted,restored);
+        if(!restored){enabled.store(false,std::memory_order_release);return true;}
+        return attempted;
+    }catch(...){if(attempted||!restored){result=E_FAIL;enabled.store(false,std::memory_order_release);return true;}return false;}
+}
 // Only two untextured original shared passes whose actual Xbox VS source
 // uses POSITION0 and the same screen-space affine transform as PC VS2.
 // All other passes stay on the original path. Never synthesize missing

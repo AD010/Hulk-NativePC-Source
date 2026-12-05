@@ -95,6 +95,7 @@ struct DeviceSamplerState {
   bool fontHooksReady = false;
   bool sceneHooksReady = false;
   bool sm3HooksReady = false;
+  bool sm3ScreenHooksReady = false;
   hulkpc::StateBlockRecording stateBlock;
 };
 std::unordered_map<IDirect3DDevice9*,DeviceSamplerState> samplerStates;
@@ -914,6 +915,10 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
        ReplaceVtable(*result,82,&OnDrawIndexed,realDrawIndexed)){
       std::lock_guard lock(mipMutex);samplerStates[*result].sm3HooksReady=true;
     }
+    if(hulkpc::sm3::originaldraw::ScreenRectEnabled()&&scopedAllowed&&captureReady&&
+       ReplaceVtable(*result,81,&OnDraw,realDraw)){
+      std::lock_guard lock(mipMutex);samplerStates[*result].sm3ScreenHooksReady=true;
+    }
     if(!samplerHooked)
       Log("[D3D9] Filtering disabled for device: incomplete state-block/texture/sampler hooks or multithreaded device\r\n");
     Log("[D3D9] trilinear mip: requested=%u caps 2D=%u cube=%u volume=%u\r\n",
@@ -1688,6 +1693,15 @@ HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
                                   UINT start,UINT count) {
   if(!realDraw)return D3DERR_INVALIDCALL;
   if(hulkpc::sm3::DriverStateScope::Active(dev))return realDraw(dev,type,start,count);
+  if(hulkpc::sm3::originaldraw::ScreenRectEnabled()){
+    const auto caller=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress()));
+    bool ready=false;
+    {std::lock_guard lock(mipMutex);const auto it=samplerStates.find(dev);
+     ready=it!=samplerStates.end()&&it->second.sm3ScreenHooksReady&&!it->second.stateBlock.active;}
+    HRESULT replacement=E_FAIL;
+    if(ready&&hulkpc::sm3::originaldraw::TryScreenRect(dev,caller,type,start,count,
+        [&]()noexcept{return realDraw(dev,type,start,count);},replacement))return replacement;
+  }
   ScopedFontViewport font(dev);
   ScopedSceneProjection scene(dev);
   const HRESULT hr=realDraw(dev,type,start,count);font.Observe(hr);scene.Observe(hr);return hr;
