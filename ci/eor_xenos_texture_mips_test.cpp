@@ -18,7 +18,8 @@ int main() {
     using hulk::eor::xdk::IsOriginalRuntime1DRow;
     constexpr std::array<uint32_t,6> row{0x08004802,0x0fdca086,0x000003ff,0x00280c14,3,0x200};
     static_assert(IsOriginalRuntime1DRow(row));
-    // Runtime source is the actual captured row, not an archive lookup.
+    // Run350's recorded fetch descriptor; generated fixture pixels exercise
+    // the real capture/byte-lane path, not a dump of the original LUT art.
     std::array<std::byte,4096> source{};
     for(size_t i=0;i<source.size();++i)source[i]=std::byte((i*13u+i/4u)&255u);
     size_t reads=0;

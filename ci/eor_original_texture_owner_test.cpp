@@ -24,6 +24,14 @@ int main() {
   assert(a && a->hash==0x12345678u);
   OriginalTextureOwnerCache c;
   c.Remember(*a,Read,&m);assert(c.Find(512,Read,&m)==a);
+  // Byte-identical guest VAs in another mapped image are not prior observations.
+  Memory other=m;
+  assert(!c.Find(512,Read,&other));
+  assert(!c.Find(512,nullptr,&m) && !c.Find(512,Read,nullptr));
+  c.Remember(*a,Read,&other);assert(c.Find(512,Read,&other)==a);
+  assert(!c.Find(512,Read,&m));
+  c.Reset();assert(!c.Find(512,Read,&other));
+  c.Remember(*a,Read,&m);assert(c.Find(512,Read,&m)==a);
   Write(m,152,516);assert(!c.Find(512,Read,&m));
   make(256,384,0x87654321,512);
   auto b=ReadOriginalTextureOwner(256,512,Read,&m);

@@ -130,11 +130,14 @@ inline std::optional<OriginalTextureOwner> ReadOriginalTextureOwner(
 // object with different resource hashes are ambiguous, never select one.
 class OriginalTextureOwnerCache {
  public:
-  void Reset() noexcept {owners_.clear();}
+  void Reset() noexcept {owners_.clear();base_=nullptr;}
   void Remember(const OriginalTextureOwner& owner,ReadGuestBytes read,void* user) noexcept {
-    if(!owner.asset || !owner.hash || !owner.xdk)return;
+    if(!read || !user || !owner.asset || !owner.hash || !owner.xdk)return;
     const auto current=ReadOriginalTextureOwner(owner.asset,owner.xdk,read,user);
     if(!current || *current!=owner)return;
+    // Guest VAs and resource hashes are not observation evidence in a
+    // different mapped guest address space. Match the other source histories.
+    if(base_!=user) {owners_.clear();base_=user;}
     auto it=owners_.find(owner.xdk);
     if(it==owners_.end()) {
       if(owners_.size()>=8192u)return;
@@ -155,6 +158,7 @@ class OriginalTextureOwnerCache {
     catch(...) {entry.saturated=true;}
   }
   std::optional<OriginalTextureOwner> Find(uint32_t bound,ReadGuestBytes read,void* user) const noexcept {
+    if(!read || !user || base_!=user)return {};
     const auto it=owners_.find(bound);
     if(it==owners_.end() || it->second.saturated)return {};
     std::optional<OriginalTextureOwner> found;
@@ -170,6 +174,7 @@ class OriginalTextureOwnerCache {
   // On allocation failure or unbounded aliasing fail closed until Reset:
   // a missing owner must never make a conflicting resource appear unique.
   struct Entry {std::vector<OriginalTextureOwner> live;bool saturated=false;};
+  void* base_=nullptr;
   std::map<uint32_t,Entry> owners_;
 };
 // Original particle parameter preparation uses wrappers, not the normal
