@@ -6,6 +6,8 @@
 #include "Sm3OriginalPcRoutes.h"
 #include "Sm3PcLightDrawWitness.h"
 #include "Sm3OriginalPcMaterial.h"
+#include "Sm3OriginalBoneDrawWitness.h"
+#include "Sm3GeometryCatalog.h"
 #include "Sm3OwnerGeneration.h"
 #include <set>
 #include <tuple>
@@ -23,6 +25,9 @@ inline OriginalSurfaceCrosswalk crosswalk;
 inline OriginalMeshCrosswalk meshCrosswalk;
 inline std::unordered_set<uint64_t> reportedMeshes;
 inline bool pcRoutesVerified=false;
+inline bool pcBoneCodeVerified=false;
+inline GeometryCatalog boneGeometry;
+inline std::set<std::tuple<uint32_t,uint32_t,uint32_t,uint32_t,uint32_t>> reportedBoneDraws;
 inline std::set<std::tuple<uint32_t,uint32_t,uint32_t>> reportedRoutes,reportedMaterials;
 inline std::unordered_map<uint32_t,std::vector<OriginalModelMeshOwner>> byMesh;
 inline std::unordered_map<uint32_t,std::vector<uint32_t>> byModel;
@@ -200,6 +205,24 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
             Hex(sha)==L"e986f4dba2039a3be5cda76b4483de4570ab7b49b005a718250eeaf055dc28ff"&&
             Read(0x005a3d3bu,samplerCode.data(),samplerCode.size())&&Digest(samplerCode,sha)&&
             Hex(sha)==L"cbfddd1ecbd328be50f1c292cb3d1e4bdc106d0c128c4e221cccee206ad22e8e";
+        // Optional palette observation: authenticate the original mesh loader,
+        // matrix setters, allocation and exact source geometry metadata.
+        // Missing optional data must not disable existing owner observation.
+        pcBoneCodeVerified=false;
+        try {
+            auto code=[&](uint32_t va,size_t n,std::wstring_view pin){
+                std::vector<uint8_t> bytes(n);
+                return Read(va,bytes.data(),bytes.size())&&Digest(bytes,sha)&&Hex(sha)==pin;
+            };
+            pcBoneCodeVerified=pcRoutesVerified&&
+                code(0x005da992u,0xa8,L"57263cfebea3a7b2281179d3ec4b2bc3eaa1621333d09bc2c71df13a2728666e")&&
+                code(0x005c01c9u,0xa2,L"1ec754c3c0ca0d21283c6a2ad13a2a261309b6538cb6995ccd4be2cd22c38735")&&
+                code(0x005a35b8u,0x41,L"373d3e0018f4c70fde1207eebdf61cfd02240f9896fac806e82bea344ea0e45e")&&
+                code(0x005a3301u,0x67,L"0978c1df2cdfc2bcd274a33c87fbe06b24c285227774c8242497c4c419b451cc")&&
+                code(0x005c5f90u,0x18,L"058790d66c29860de40e547296191f1a87a2d259225a2584768ce59348c11406")&&
+                ReadPrivate(sm3Root/L"HSM3GIX1.bin",GeometryCatalogBytes,b)&&Digest(b,sha)&&
+                Hex(sha)==GeometryCatalogSha&&boneGeometry.Parse(b,GeometryBankBytes);
+        }catch(...){pcBoneCodeVerified=false;}
         active.store(true,std::memory_order_release);return true;
     }catch(...){Disable();return false;}
 }
@@ -234,6 +257,75 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles,IDirect3DD
                     "[HulkPC] SM3 mesh owner model=%08x PC=%u/%u Xbox=%u/%u source_surface=%u source_key=%08x (no replacement)\n",
                     mesh->model,mesh->pcGroup,mesh->pcMesh,mesh->xboxGroup,mesh->xboxMesh,mesh->xboxOrdinal,mesh->xboxKey);
                 OutputDebugStringA(message);
+            }
+        }
+        // Observe only the exact current PC bone upload. The independent
+        // USA palette establishes index order, not animation equivalence.
+        // No shader substitution or previous-frame matrix synthesis.
+        if(dev&&mesh&&pcBoneCodeVerified&&reportedBoneDraws.size()<200000){
+            const auto* geo=boneGeometry.Find(mesh->model,mesh->xboxGroup,mesh->xboxMesh);
+            if(geo&&geo->paletteCount&&geo->paletteCount<=BoneMatrixCapacity&&
+               geo->surface==mesh->xboxOrdinal&&geo->classId==mesh->xboxClass&&
+               geo->vertices==mesh->vertices&&geo->indices==mesh->triangles*3u){
+                uint32_t effect=0,wrapper=0;
+                const uint32_t device=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(dev));
+                if(OriginalDrawMaterial(read,ctx,device,triangles,effect,wrapper)&&effect<=0xfffffd33u){
+                    uint32_t ordinal=0;
+                    if(Read(effect+0x2c8,&ordinal,4)&&ordinal==2){
+                        const auto boneKey=std::tuple{mesh->model,mesh->pcGroup,mesh->pcMesh,effect,ordinal};
+                        if(!reportedBoneDraws.contains(boneKey)){
+                            const auto hash=[](std::span<const uint8_t> bytes){
+                                std::array<uint8_t,32> sha{};
+                                if(!Digest(bytes,sha))return std::string{};
+                                const auto w=Hex(sha);return std::string(w.begin(),w.end());
+                            };
+                            auto readGpu=[&](unsigned reg,std::span<BoneSlot> target){
+                                if(reg!=21u||target.size()!=BoneArraySlots)return false;
+                                std::array<float,BoneArraySlots*4> words{};
+                                if(FAILED(dev->GetVertexShaderConstantF(reg,words.data(),static_cast<UINT>(target.size()))))return false;
+                                std::memcpy(target.data(),words.data(),target.size_bytes());return true;
+                            };
+                            OriginalMeshPalette palette,afterPalette;
+                            OriginalPcMaterialSnapshot material,afterMaterial;
+                            OriginalPcRoutes routes,afterRoutes;
+                            OriginalBoneDrawWitness first,second;
+                            IDirect3DVertexShader9* rawShader=nullptr;
+                            const auto hr=dev->GetVertexShader(&rawShader);
+                            ComPtr<IDirect3DVertexShader9> shader(rawShader);
+                            // The five original pass-2 PC effects share this exact MainVS.
+                            constexpr std::string_view boneVS="074bb1340d58b6d638105acb480decdb685574dcd0327d6d20f12250f8585d02";
+                            if(SUCCEEDED(hr)&&shader&&
+                               ReadOriginalMeshPalette(read,ctx.mesh,palette)&&
+                               MatchesOriginalPalette(palette,std::span<const uint16_t>(geo->palette).first(geo->paletteCount))&&
+                               ReadOriginalPcMaterial(read,hash,effect,wrapper,material)&&
+                               ReadOriginalPcRoutes(read,effect,routes)&&
+                               WitnessOriginalBoneDraw(material,routes,palette.count,readGpu,first)&&
+                               MatchesOriginalShader(shader.get(),boneVS)&&
+                               ReadOriginalMeshPalette(read,ctx.mesh,afterPalette)&&afterPalette==palette&&
+                               ReadOriginalPcMaterial(read,hash,effect,wrapper,afterMaterial)&&afterMaterial==material&&
+                               ReadOriginalPcRoutes(read,effect,afterRoutes)&&afterRoutes==routes&&
+                               WitnessOriginalBoneDraw(afterMaterial,afterRoutes,afterPalette.count,readGpu,second)&&
+                               first==second&&reader.Verify(row)){
+                                uint32_t againEffect=0,againWrapper=0;
+                                IDirect3DVertexShader9* afterShaderRaw=nullptr;
+                                const auto afterHr=dev->GetVertexShader(&afterShaderRaw);
+                                ComPtr<IDirect3DVertexShader9> afterShader(afterShaderRaw);
+                                if(SUCCEEDED(afterHr)&&afterShader.get()==shader.get()&&
+                                   OriginalDrawMaterial(read,ctx,device,triangles,againEffect,againWrapper)&&
+                                   againEffect==effect&&againWrapper==wrapper&&reportedBoneDraws.insert(boneKey).second){
+                                    for(unsigned j=0;j<first.count;++j)for(unsigned k=0;k<4;++k){
+                                        const auto& v=first.matrices[j][k];char message[256]{};
+                                        std::snprintf(message,sizeof(message),
+                                            "[HulkPC] SM3 PC bone upload model=%08x group=%u mesh=%u pass=%u palette=%u bone=%u row=%u bits=%08x,%08x,%08x,%08x (PC only)\n",
+                                            mesh->model,mesh->pcGroup,mesh->pcMesh,ordinal,j,
+                                            unsigned(palette.bones[j]),k,v[0],v[1],v[2],v[3]);
+                                        OutputDebugStringA(message);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         // A verified mesh owner is sufficient for a PC-only lighting
