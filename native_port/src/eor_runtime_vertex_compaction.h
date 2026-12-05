@@ -58,8 +58,8 @@ inline std::vector<uint32_t> CompactRuntimeIndices(std::vector<uint32_t>& indice
   owners.erase(std::unique(owners.begin(),owners.end()),owners.end());
   const uint64_t span=uint64_t(owners.back())-owners.front()+1u;
   if(span==owners.size()) {
-    const auto first=owners.front();
-    for(auto& i:indices)i-=first;
+    const auto contiguous_first=owners.front();
+    for(auto& i:indices)i-=contiguous_first;
   } else {
     for(auto& i:indices)
       i=static_cast<uint32_t>(std::lower_bound(owners.begin(),owners.end(),i)-owners.begin());
