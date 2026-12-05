@@ -12,7 +12,7 @@ struct WorldTextureGeneration {
     bool operator==(const WorldTextureGeneration&)const noexcept=default;
 };
 // Redirect mode infers only the existing 8/9/10 generations from exact
-// index identity. Direct Data requires an explicit 10/11/12 selection.
+// index identity. Direct Data requires an explicit 10/11/12/13 selection.
 // The destruction candidates change model/QuickData/Havok groups, not Textures.
 inline constexpr bool SelectWorldTextureGeneration(bool direct,unsigned requested,
     size_t indexBytes,std::wstring_view indexSha,WorldTextureGeneration& out)noexcept{
@@ -22,6 +22,7 @@ inline constexpr bool SelectWorldTextureGeneration(bool direct,unsigned requeste
     if(indexBytes==381664u&&indexSha==L"a5cfe50f121cc4513d940f712dc630527181b7967d9b4c8d8d36b5ba14b3dd8d")c=10;
     if(indexBytes==383216u&&indexSha==L"4329cf04b98d7010108501770ad2be1638b96655ac2633b19ceb8e13d4a81b6f")c=11;
     if(indexBytes==386480u&&indexSha==L"d72216c431733360ad1c99a4095ef064f9d5733d3dc400eddfbd0b32130bfb4c")c=12;
+    if(indexBytes==387152u&&indexSha==L"b723badad204d89f083ac82e4255b1da8ee4f5555615047b79ad07d7c727bf8a")c=13;
     if(!c||(direct?(c<10||requested!=c):(c>10||requested!=0)))return false;
     if(c==8)out={c,1452233408u,0x568a78aeu,
         L"dbea2c07e56e02dccc8263d2ee38bdf1f8a3ea96d8b712515a300a0c1325daa5",

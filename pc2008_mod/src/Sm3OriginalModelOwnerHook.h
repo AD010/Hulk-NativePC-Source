@@ -106,7 +106,7 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
     if(!ini||GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)!=1)return false;
     const bool redirected=GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)==1;
     const auto direct=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
-    if(direct&&direct!=10&&direct!=11&&direct!=12)return false;
+    if(direct&&(direct<10||direct>13))return false;
     const auto category=redirected?GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini):direct;
     OwnerGeneration generation{};
     if(!SelectOwnerGeneration(redirected,direct!=0,category,generation))return false;
@@ -134,12 +134,12 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
         const auto indexSize=resource.size();const auto indexSha=Hex(resourceHash);
         if(!ReadPrivate(dataRoot/L"MODELS.ARC",generation.modelBytes,resource)||!Digest(resource,resourceHash)||
            !MatchesOwnerGeneration(generation,indexSize,indexSha,resource.size(),Hex(resourceHash)))return false;
-        if(category==11||category==12){
+        if(category>=11){
             const auto verifyAux=[&](const wchar_t* name,OwnerAuxiliaryPin pin){
                 return ReadPrivate(dataRoot/name,pin.bytes,resource)&&Digest(resource,resourceHash)&&
                     MatchesOwnerAuxiliary(pin,resource.size(),Hex(resourceHash));
             };
-            if(!verifyAux(L"QUICKDAT.ARC",category==12?Destruction258QuickData:StagePairQuickData)||!verifyAux(L"HAVOKS.ARC",StagePairHavoks))return false;
+            if(!verifyAux(L"QUICKDAT.ARC",category==13?Destruction273QuickData:category==12?Destruction258QuickData:StagePairQuickData)||!verifyAux(L"HAVOKS.ARC",StagePairHavoks))return false;
         }
         if(!CodeIs(0x005b3706u,std::array<uint8_t,30>{0x55,0x8b,0xec,0x81,0xec,0x10,0x02,0x00,0x00,0x53,0x56,0x57,0x8b,0xf9,0xe8,0xfe,0xfb,0xff,0xff,0x8b,0x5d,0x08,0x53,0x8b,0xcf,0xe8,0x53,0x9c,0xfd,0xff}))return false;
         if(!CodeIs(0x005b34cfu,std::array<uint8_t,28>{0x56,0x8b,0xf1,0xe8,0xfc,0xfe,0xff,0xff,0xf6,0x44,0x24,0x08,0x01,0x74,0x07,0x56,0xe8,0xee,0xfd,0xff,0xff,0x59,0x8b,0xc6,0x5e,0xc2,0x04,0x00}))return false;
@@ -153,17 +153,17 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
         if(!Read(0x007fd094u,&loader,4)||loader!=0x005b3706u||
            !Read(0x007fd090u,&dtor,4)||dtor!=0x005b34cfu)return false;
         std::vector<uint8_t> b;std::array<uint8_t,32> sha{};
-        if(category==11||category==12){
+        if(category>=11){
             // Each private destruction generation has its own bank. Never
             // fall back to an earlier table or require legacy WIR1.
             AuthoredMaterialCatalog authored;
             OriginalMeshCrosswalk table;
             if(!ReadPrivate(sm3Root/L"HSM3WIR2.bin",AuthoredMaterialBankBytes,b)||!Digest(b,sha)||
                Hex(sha)!=AuthoredMaterialBankSha||!authored.Parse(b)||
-               !ReadPrivate(sm3Root/(category==12?L"HSM3OWN5.bin":L"HSM3OWN4.bin"),
-                    category==12?Destruction258MeshCrosswalkBytes:StagePairMeshCrosswalkBytes,b)||!Digest(b,sha)||
-               Hex(sha)!=(category==12?Destruction258MeshCrosswalkSha:StagePairMeshCrosswalkSha)||
-               !table.ParseBank(b,authored,category==12?5:4))return false;
+               !ReadPrivate(sm3Root/(category==13?L"HSM3OWN6.bin":category==12?L"HSM3OWN5.bin":L"HSM3OWN4.bin"),
+                    category==13?Destruction273MeshCrosswalkBytes:category==12?Destruction258MeshCrosswalkBytes:StagePairMeshCrosswalkBytes,b)||!Digest(b,sha)||
+               Hex(sha)!=(category==13?Destruction273MeshCrosswalkSha:category==12?Destruction258MeshCrosswalkSha:StagePairMeshCrosswalkSha)||
+               !table.ParseBank(b,authored,category==13?6:category==12?5:4))return false;
             meshCrosswalk=std::move(table);
         }else{
             WorldMaterialCatalog materials;
