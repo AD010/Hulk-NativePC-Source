@@ -1,8 +1,10 @@
 #pragma once
 #include "eor_anim_update_edges.h"
+#include "eor_anim_track_removal.h"
 #include <array>
 #include <cstdlib>
 #include <map>
+#include <vector>
 
 inline void TestOriginalAnimationUpdateEdges() {
   using namespace hulk::eor::shared_anim;
@@ -49,4 +51,25 @@ inline void TestOriginalAnimationUpdateEdges() {
   ops.words.at(track+168u)=0;ops.words.at(owner+84u)=0;ops.words.at(track+8u)=0x800u;
   begin=BeginOriginalTrackUpdate(owner,track,.25f,ops);
   check(begin.proceed && !begin.has_resource && !begin.emit_events && !begin.has_motion && begin.weight==.5f);
+  struct RemovalOps {
+    std::map<U,U> words{{0x3048u,1u},{0x3090u,2u},{0x30a8u,0u}};
+    std::vector<U> trace;
+    U ReadWord(U a){return words.at(a);}
+    void WriteWord(U a,U v){words.at(a)=v;trace.insert(trace.end(),{7u,a,v});}
+    void SetOriginalTrackLink(U o,U k,U link,float f){
+      trace.insert(trace.end(),{1u,o,k,link,std::bit_cast<U>(f)});words.at(0x3048u)=3u;
+    }
+    void ReleaseTrackDecoderStorage(U o,U t){trace.insert(trace.end(),{2u,o,t});words.at(0x3048u)=4u;}
+    void EraseTrackKey(U table,U key){trace.insert(trace.end(),{3u,table,key});words.at(0x3048u)=5u;}
+    void DestroyTrackLinkTable(U table){trace.insert(trace.end(),{4u,table});words.at(0x30a8u)=0x4000u;}
+    void ReleaseAnimationResource(U r){trace.insert(trace.end(),{5u,r});}
+    void ReleaseBlock(U ptr,U size,U bucket){trace.insert(trace.end(),{6u,ptr,size,bucket});}
+  } removal;
+  RemoveOriginalAnimationTrack(owner,track,removal);
+  check((removal.trace==std::vector<U>{1u,owner,1u,0xffffffffu,0u,2u,owner,track,
+      3u,owner+48u,4u,3u,owner+56u,5u,4u,track+184u,5u,resource,7u,track+168u,0u,
+      6u,track,212u,0u}) && removal.words.at(track+168u)==0u);
+  removal.trace.clear();
+  check(DestroyOriginalAnimationTrack(track,2u,removal)==track);
+  check((removal.trace==std::vector<U>{4u,track+184u,5u,resource,7u,track+168u,0u}));
 }
