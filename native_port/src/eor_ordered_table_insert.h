@@ -99,9 +99,9 @@ struct InsertTable {
       successor->child[0]=node.child[0];
       if(successor->child[0])successor->child[0]->parent=successor;
       successor->tag=node.tag;
-      // Original retains the successor's old parent and color on the
-      // detached node until free; the live tree never refers to it.
-      node.parent=parent;node.tag=removed_tag;
+      // The detached node retains its parent bits and receives the
+      // successor's former color before the original free.
+      node.tag=removed_tag;
     }else{
       if(parent)parent->child[side]=replacement;else root=replacement;
       if(replacement)replacement->parent=parent;
