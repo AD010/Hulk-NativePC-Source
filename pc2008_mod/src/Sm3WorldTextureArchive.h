@@ -6,6 +6,7 @@
 #include "Sm3WorldGammaPlan.h"
 #include "Sm3WorldSignedSources.h"
 #include "Sm3AuthoredPass.h"
+#include "Sm3AuthoredSourceSigns.h"
 namespace hulkpc::sm3 {
 // Device-local owner. No global COM pointers and no original engine memory
 // is interpreted as a texture object. The archive stays read-locked.
@@ -16,6 +17,7 @@ class WorldTextureArchive {
     WorldHdOverrides hd_;
     WorldMaterialCatalog materials_;
     WorldGammaPlan gammaPlan_;
+    AuthoredSourceSigns authoredSigns_;
     IDirect3DDevice9* device_=nullptr; // borrowed, owner must outlive us
     struct Entry {uint32_t id{};uint64_t touched{};size_t bytes{};ComPtr<IDirect3DTexture9> texture;};
     std::vector<Entry> cache_;
@@ -40,7 +42,7 @@ public:
         cache_.clear();used_=0;clock_=0;device_=nullptr;
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
         if(hdFile_!=INVALID_HANDLE_VALUE){CloseHandle(hdFile_);hdFile_=INVALID_HANDLE_VALUE;}
-        catalog_=WorldTextureCatalog{};hd_=WorldHdOverrides{};materials_=WorldMaterialCatalog{};gammaPlan_=WorldGammaPlan{};
+        catalog_=WorldTextureCatalog{};hd_=WorldHdOverrides{};materials_=WorldMaterialCatalog{};gammaPlan_=WorldGammaPlan{};authoredSigns_=AuthoredSourceSigns{};
     }
     bool Open(const std::filesystem::path& bridge) {
         if(file_!=INVALID_HANDLE_VALUE)return false;
@@ -133,7 +135,23 @@ public:
     const WorldMaterialRecord* Material(uint32_t model,uint32_t ordinal)const noexcept {
         return file_!=INVALID_HANDLE_VALUE?materials_.Find(model,ordinal):nullptr;
     }
-    bool SourceSign(uint32_t id,WorldSourceSign& out)const noexcept{return gammaPlan_.Sign(id,out);}
+    bool OpenAuthoredSigns(const std::filesystem::path& sm3Root){
+        if(file_==INVALID_HANDLE_VALUE)return false;
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> digest{};
+        AuthoredSourceSigns candidate;
+        if(!ReadPrivate(sm3Root/L"HSM3SGN2.bin",AuthoredSignBytes,bytes)||
+           !Digest(bytes,digest)||Hex(digest)!=AuthoredSignSha||!candidate.Parse(bytes))return false;
+        // This catalog only extends the source sign evidence. Acquire()
+        // still requires a separately authenticated, supported native DDS.
+        for(const auto& row:materials_.Rows())for(auto id:row.material.textures){
+            WorldSourceSign full,old;
+            if(!candidate.Sign(id,full)||(gammaPlan_.Sign(id,old)&&old!=full))return false;
+        }
+        authoredSigns_=std::move(candidate);return true;
+    }
+    bool SourceSign(uint32_t id,WorldSourceSign& out)const noexcept{
+        return authoredSigns_.Empty()?gammaPlan_.Sign(id,out):authoredSigns_.Sign(id,out);
+    }
     const auto& Records()const noexcept{return catalog_.Rows();}
     const WorldTextureRecord* Effective(uint32_t id)const noexcept{return hd_.Effective(catalog_,id);}
     bool VerifyReadback(uint32_t id,IDirect3DTexture9* tex){
