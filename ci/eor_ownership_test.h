@@ -34,6 +34,7 @@
 #include "eor_anim_linked_end_test.h"
 #include "eor_anim_blend_chain_test.h"
 #include "eor_anim_track_update_test.h"
+#include "eor_anim_memory_release_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -74,6 +75,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationLinkedEnd();
   TestOriginalAnimationBlendChain();
   TestOriginalAnimationTrackUpdate();
+  TestOriginalAnimationMemoryRelease();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
