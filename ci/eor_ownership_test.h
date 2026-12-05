@@ -22,6 +22,8 @@
 #include "eor_anim_motion_finalize_test.h"
 #include "eor_anim_trig_test.h"
 #include "eor_anim_accumulation_test.h"
+#include "eor_anim_track_sampling_test.h"
+#include "eor_resource_references_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -49,6 +51,8 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationMotionFinalize();
   TestOriginalAnimationTrig();
   TestOriginalAnimationAccumulation();
+  TestOriginalAnimationTrackSampling();
+  TestOriginalResourceReferences();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
