@@ -24,13 +24,19 @@ int main(int argc,char** argv){
   u(e+0x2c8,p.ordinal);u(e+0x250,tech);u(e+0x274,desc);
   std::array<uint32_t,3> wr{desc+0x24,0,data};put(w,wr.data(),12);
   const auto tr=tech+0x5c*p.ordinal;u(tr+0x4c,p.techniqueCrc);std::array<uint8_t,3> idx{uint8_t(p.ordinal),uint8_t(p.ordinal),uint8_t(p.ordinal)};put(tr+0x54,idx.data(),3);
-  std::array<uint8_t,36> d{};std::memcpy(d.data(),schema.data(),28);std::memcpy(d.data()+28,&hashes,4);std::memcpy(d.data()+32,&values,4);put(desc+0x24,d.data(),36);
+  const auto runtime=PcDescriptorToRuntime(std::span<const uint8_t,28>(schema.data(),28));
+  std::array<uint8_t,36> d{};std::memcpy(d.data(),runtime.data(),runtime.size());std::memcpy(d.data()+28,&hashes,4);std::memcpy(d.data()+32,&values,4);put(desc+0x24,d.data(),36);
   put(hashes,schema.data()+28,4*p.slots);put(values,schema.data()+28+4*p.slots,4*p.slots);
   std::array<RawMaterialSlot,4> slots{};for(unsigned i=0;i<p.slots;++i)slots[i]={i+100,2,3,4};put(data,slots.data(),16*p.slots);
   auto read=[&](uint32_t a,void* b,size_t n){auto i=mem.find(a);if(i==mem.end()||i->second.size()!=n)return false;std::memcpy(b,i->second.data(),n);return true;};
   auto verify=[&](auto b,auto digest){return digest==p.schema&&b.size()==schema.size()&&std::equal(b.begin(),b.end(),schema.begin());};
   SharedMaterialSnapshot out;CHECK(ReadSharedMaterial(read,verify,p,e,w,out));CHECK(out.count==p.slots&&out.slots==slots);++accepted;
   for(unsigned i=0;i<p.slots;++i)CHECK(out.floatValid[i]==(i<p.floats)&&out.textureValid[i]==(i>=p.floats));
+  if(!std::equal(runtime.begin(),runtime.end(),schema.begin())){
+   auto wrong=d;std::memcpy(wrong.data(),schema.data(),28);put(desc+0x24,wrong.data(),36);
+   CHECK(!ReadSharedMaterial(read,verify,p,e,w,out));CHECK(out.slots==slots);
+   put(desc+0x24,d.data(),36);++rejections;
+  }
   for(auto addr:{0x5a3bcfu,e+0x2c8,e+0x240,w,tr+0x4c,tr+0x54,desc+0x24,hashes,values}){
    mem[addr][0]^=0xff;CHECK(!ReadSharedMaterial(read,verify,p,e,w,out));CHECK(out.slots==slots);mem[addr][0]^=0xff;++rejections;
   }

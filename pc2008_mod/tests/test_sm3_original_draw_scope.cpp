@@ -51,7 +51,8 @@ int main(){
     // The original PC light group has 7 raw vectors, not the Xbox's 34.
     a.lightBlock=0xa0000;put(a.shader+0x30,0x50000);put(0x50243,3);put(0x50274,0xb0000);
     put(0xb0000,0);put(0xb0024,1);
-    for(size_t i=0;i<OriginalPcLightDescriptor.size();++i)mem[0xb0048+uint32_t(i)]=OriginalPcLightDescriptor[i];
+    const auto lightRuntime=PcDescriptorToRuntime(OriginalPcLightDescriptor);
+    for(size_t i=0;i<lightRuntime.size();++i)mem[0xb0048+uint32_t(i)]=lightRuntime[i];
     put(0xb0064,0xc0000);put(0xb0068,0xd0000);
     for(unsigned i=0;i<7;++i){
         put(0xc0000+i*4,OriginalPcLightNames[i]);put(0xd0000+i*4,OriginalPcLightSlots[i]);
@@ -61,6 +62,9 @@ int main(){
     assert(ReadOriginalPcLighting(read,a,light)&&light.effect==0x50000&&light.descriptor==0xb0048&&
            light.block==a.lightBlock&&light.slots[6][3]==28);
     const auto lightGood=light;
+    for(size_t i=0;i<OriginalPcLightDescriptor.size();++i)mem[0xb0048+uint32_t(i)]=OriginalPcLightDescriptor[i];
+    assert(!ReadOriginalPcLighting(read,a,light)&&light==lightGood);
+    for(size_t i=0;i<lightRuntime.size();++i)mem[0xb0048+uint32_t(i)]=lightRuntime[i];
     put(0xb004c,0x0220000c);assert(!ReadOriginalPcLighting(read,a,light)&&light==lightGood);
     put(0xb004c,0x00700007);put(0xc0000,0x51503467);assert(!ReadOriginalPcLighting(read,a,light));
     put(0xc0000,OriginalPcLightNames[0]);put(0xd0000,0x02460401);assert(!ReadOriginalPcLighting(read,a,light));

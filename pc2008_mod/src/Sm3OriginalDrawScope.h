@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <array>
 #include <limits>
+#include "Sm3PcDescriptorLayout.h"
 
 namespace hulkpc::sm3 {
 struct OriginalDrawContext {uint32_t mesh,renderer,shader,item,lightBlock{};};
@@ -62,6 +63,7 @@ bool ReadOriginalDrawGeometry(Reader&& read,const OriginalDrawContext& c,uint32_
 // PC group 2 is NOT the Xbox 34-slot light block. All 36 PC effects
 // have this exact 7-slot/112-byte layout; none of its names match the
 // 12 parameter names of the Xbox group 2. Retain bits without conversion.
+// Serialized descriptor; normalize the live layout before comparing.
 inline constexpr std::array<uint8_t,28> OriginalPcLightDescriptor{{
     2,0,0,0,7,0,0x70,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,7,0,7,0,7,0}};
 inline constexpr std::array<uint32_t,7> OriginalPcLightNames{{
@@ -95,7 +97,7 @@ bool ReadOriginalPcLighting(Reader&& read,const OriginalDrawContext& c,OriginalP
         x.descriptor=table+0x48;
         std::array<uint8_t,28> d{};uint32_t names=0,slots=0;
         std::array<uint32_t,7> h{},v{};
-        if(!at(x.descriptor,0,d.data(),d.size())||d!=OriginalPcLightDescriptor||
+        if(!at(x.descriptor,0,d.data(),d.size())||PcDescriptorToWire(d)!=OriginalPcLightDescriptor||
            !at(x.descriptor,28,&names,4)||!at(x.descriptor,32,&slots,4)||
            !at(names,0,h.data(),sizeof(h))||h!=OriginalPcLightNames||
            !at(slots,0,v.data(),sizeof(v))||v!=OriginalPcLightSlots)return false;

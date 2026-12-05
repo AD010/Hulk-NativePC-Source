@@ -1,5 +1,6 @@
 #include "Sm3OriginalPcMaterial.h"
 #include <cassert>
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -28,12 +29,18 @@ int main(int argc,char** argv){
         auto copy=[&](uint32_t a,const void* p,size_t sz){assert(uint64_t(a-e)+sz<=mem.size());std::memcpy(mem.data()+a-e,p,sz);};
         auto read=[&](uint32_t a,void* p,size_t sz){if(a<e||uint64_t(a-e)+sz>mem.size())return false;std::memcpy(p,mem.data()+a-e,sz);return true;};
         put(e+0x240,passes|(passes<<8)|(passes<<16)|(3u<<24));put(e+0x274,group);put(e+0x2c8,passes-1);
-        put(wrapper,group+36);put(wrapper+8,block);copy(group+36,schema,28);put(group+64,names);put(group+68,enc);
+        put(wrapper,group+36);put(wrapper+8,block);
+        const auto runtime=PcDescriptorToRuntime(std::span<const uint8_t,28>(schema,28));
+        copy(group+36,runtime.data(),runtime.size());put(group+64,names);put(group+68,enc);
         copy(names,schema+28,4*n);copy(enc,schema+28+4*n,4*n);
         for(unsigned i=0;i<bytes/4;++i)put(block+i*4,i+1);
         OriginalPcMaterialSnapshot out;assert(ReadOriginalPcMaterial(read,digest,e,wrapper,out));
         assert(out.parameters.size()==n&&out.slots.size()==bytes/16&&out.slots[0][0]==1);
         auto before=out;
+        if(!std::equal(runtime.begin(),runtime.end(),schema)){
+            copy(group+36,schema,28);assert(!ReadOriginalPcMaterial(read,digest,e,wrapper,out)&&out==before);
+            copy(group+36,runtime.data(),runtime.size());
+        }
         put(wrapper,group);assert(!ReadOriginalPcMaterial(read,digest,e,wrapper,out)&&out==before);put(wrapper,group+36);
         put(names,get(schema+28)^1u);assert(!ReadOriginalPcMaterial(read,digest,e,wrapper,out)&&out==before);put(names,get(schema+28));
         unsigned calls=0;auto unstable=[&](uint32_t a,void* p,size_t sz){if(a==block&&++calls==2)put(block,0);return read(a,p,sz);};

@@ -1,5 +1,6 @@
 #pragma once
 #include "Sm3OriginalGlobal.h"
+#include "Sm3PcDescriptorLayout.h"
 #include <string_view>
 
 namespace hulkpc::sm3 {
@@ -55,7 +56,8 @@ bool ReadSharedMaterial(Reader&& read,SchemaCheck&& schema,const SharedPass& pas
  auto le=[](const uint8_t* p){return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);};
  const unsigned n=desc[4]|unsigned(desc[5])<<8;
  if(le(desc.data())!=1||n!=pass.slots||unsigned(desc[6]|unsigned(desc[7])<<8)!=16*pass.slots||pass.slots>4)return false;
- std::array<uint8_t,60> source{};std::memcpy(source.data(),desc.data(),28);
+ const auto wire=PcDescriptorToWire(std::span<const uint8_t,28>(desc.data(),28));
+ std::array<uint8_t,60> source{};std::memcpy(source.data(),wire.data(),wire.size());
  if(!at(le(desc.data()+28),0,source.data()+28,4*n)||!at(le(desc.data()+32),0,source.data()+28+4*n,4*n)||
     !schema(std::span<const uint8_t>(source).first(28+8*n),pass.schema))return false;
  SharedMaterialSnapshot candidate;candidate.count=pass.slots;

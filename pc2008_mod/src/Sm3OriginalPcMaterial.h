@@ -7,9 +7,10 @@
 #include <string_view>
 #include <vector>
 #include <utility>
+#include "Sm3PcDescriptorLayout.h"
 
 namespace hulkpc::sm3 {
-// SHA256 of the original group-1 descriptor (28 bytes), name hashes and
+// SHA256 of the serialized group-1 descriptor (28 bytes), name hashes and
 // encoded slot words, in original order. All 36 retail effects, 19 schemas.
 inline constexpr std::array<std::string_view,19> OriginalPcMaterialSchemas{{
     "bf6e670081e5ae0ebf772b34cc8627b3e6b74624ac7f3cfb5bd8f4419844fcab",
@@ -34,7 +35,7 @@ inline constexpr std::array<std::string_view,19> OriginalPcMaterialSchemas{{
 }};
 struct OriginalPcMaterialParameter {
     uint32_t name{},encoded{};
-    unsigned Slot()const noexcept{return encoded&511u;}
+    unsigned Slot()const noexcept{return encoded&1023u;}
     bool operator==(const OriginalPcMaterialParameter&)const noexcept=default;
 };
 struct OriginalPcMaterialSnapshot {
@@ -68,7 +69,8 @@ bool ReadOriginalPcMaterial(Reader&& read,Hash&& hash,uint32_t effect,uint32_t w
         const unsigned n=u16(d.data()+4),bytes=u16(d.data()+6);
         if(!n||n>64||!bytes||bytes%16||bytes/16>512)return false;
         std::vector<uint8_t> schema(28+8*n);
-        std::memcpy(schema.data(),d.data(),28);
+        const auto wire=PcDescriptorToWire(std::span<const uint8_t,28>(d.data(),28));
+        std::memcpy(schema.data(),wire.data(),wire.size());
         if(!at(u32(d.data()+28),0,schema.data()+28,4*n)||!at(u32(d.data()+32),0,schema.data()+28+4*n,4*n))return false;
         const auto digest=hash(std::span<const uint8_t>(schema));
         bool known=false;for(auto pin:OriginalPcMaterialSchemas)if(digest==pin){known=true;break;}
