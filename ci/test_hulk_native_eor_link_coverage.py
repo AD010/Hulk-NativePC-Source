@@ -883,10 +883,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         if marker not in workflow:
             return workflow
         trigger = ("  # One explicitly requested owner build; only this unique path can trigger a push.\n"
-                   "  push:\n    branches: [main]\n    paths:\n      - '" + marker + "'\n")
+                   "  push:\n    branches: [main]\n    paths:\n      - '" + marker + "'\n"
+                   "  workflow_dispatch:\n")
         self.assertEqual(workflow.count(trigger), 1)
         self.assertEqual(len(re.findall(r"(?m)^  push:[ \t]*$", workflow)), 1)
-        normalized = workflow.replace(trigger, "", 1)
+        normalized = workflow.replace(trigger, "  workflow_dispatch:\n", 1)
         changes = (
             ("((github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc') || github.event_name == 'push')",
              "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'", 1),
