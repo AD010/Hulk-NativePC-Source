@@ -39,6 +39,13 @@ inline void TestOriginalAnimationUpdateEdges() {
   check(!weights.replace_translation && weights.replace_rotation);
   FinishOriginalTrackUpdate(owner,track,0x5000u,0x6000u,weights.effective,ops);
   check(ops.calls==1 && ops.words.at(owner+136u)==0x3f800000u && ops.words.at(owner+140u)==0x3f800000u);
+  // Common tail is reached without the callback by the resource path.
+  ops.words.at(track+207u)=0u;ops.words.at(track+208u)=0u;
+  UpdateOriginalTrackPersistentWeights(owner,track,.25f,ops);
+  check(ops.calls==1 && ops.words.at(owner+136u)==0x3fa00000u && ops.words.at(owner+140u)==0x3fa00000u);
+  ops.words.at(track+8u)=0x900u;
+  UpdateOriginalTrackPersistentWeights(owner,track,.25f,ops);
+  check(ops.calls==1 && ops.words.at(owner+136u)==0x3fa00000u && ops.words.at(owner+140u)==0x3fa00000u);
   ops.words.at(track+168u)=0;ops.words.at(owner+84u)=0;ops.words.at(track+8u)=0x800u;
   begin=BeginOriginalTrackUpdate(owner,track,.25f,ops);
   check(begin.proceed && !begin.has_resource && !begin.emit_events && !begin.has_motion && begin.weight==.5f);

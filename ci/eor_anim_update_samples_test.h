@@ -47,6 +47,15 @@ inline void TestOriginalAnimationUpdateSamples() {
   ops.words[track+144u]=0xffffffffu;ops.words[track+76u]=6u;
   start=BeginOriginalTrackSamples(owner,track,ops);
   check(start.path==OriginalTrackFramePath::Advance);
+  ops.words[owner+68u]=0x40000000u;ops.words[track+96u]=0x3f800000u;
+  ops.words[track]=0x40400000u;ops.words[track+140u]=0x3f000000u;
+  ops.words[track+136u]=0x40800000u;
+  AdvanceOriginalTrackFrame(owner,track,3.f,.25f,ops);
+  check(ops.words.at(track+84u)==0x40800000u && ops.words.at(track+140u)==0u);
+  ops.words[track]=0xc0400000u;ops.words[track+140u]=0u;
+  AdvanceOriginalTrackFrame(owner,track,1.f,.25f,ops);
+  check(ops.words.at(track+84u)==0xbf000000u && ops.words.at(track+140u)==0u);
+
 }
 
 inline void TestOriginalAnimationRangeDispatch() {

@@ -47,15 +47,19 @@ template<class Ops> OriginalTrackBlendWeights PrepareOriginalTrackBlendWeights(
   return {weight,force_translation?1.f:weight,force_rotation?1.f:weight,
       !special||force_translation,!special||force_rotation};
 }
-// USA 825F5778..825F57F4. Invoke track callback before reading flags
-// and override bytes; callback may alter the fields. Stack-list cleanup
-// after this region remains separate. Callback's ABI is modeled by Ops.
-template<class Ops> void FinishOriginalTrackUpdate(std::uint32_t owner,
+// USA 825F5778..825F57A0. Only the disabled null-resource path enters
+// here. The callback may alter fields used by the common tail.
+template<class Ops> void InvokeOriginalTrackCallback(std::uint32_t owner,
     std::uint32_t track,std::uint32_t translation,std::uint32_t rotation,
-    float weight,Ops& ops) {
+    Ops& ops) {
   if(const auto callback=ops.ReadWord(track+52u))
     ops.CallTrackCallback(callback,ops.ReadWord(track+60u),track,
         ops.ReadWord(owner+28u),translation,rotation);
+}
+// USA 825F57A0..825F57F4, shared by resource and null-resource paths.
+// Never invoke the +52 callback from this common tail.
+template<class Ops> void UpdateOriginalTrackPersistentWeights(std::uint32_t owner,
+    std::uint32_t track,float weight,Ops& ops) {
   const auto flags=ops.ReadWord(track+8u);
   if((flags&0x800u) && !(flags&0x100u)) {
     const float angular=ops.ReadByte(track+208u)?1.f:
@@ -65,5 +69,12 @@ template<class Ops> void FinishOriginalTrackUpdate(std::uint32_t owner,
         weight+std::bit_cast<float>(ops.ReadWord(owner+140u));
     ops.WriteWord(owner+140u,std::bit_cast<std::uint32_t>(linear));
   }
+}
+// Compatibility entry for the exact callback path, not the common tail.
+template<class Ops> void FinishOriginalTrackUpdate(std::uint32_t owner,
+    std::uint32_t track,std::uint32_t translation,std::uint32_t rotation,
+    float weight,Ops& ops) {
+  InvokeOriginalTrackCallback(owner,track,translation,rotation,ops);
+  UpdateOriginalTrackPersistentWeights(owner,track,weight,ops);
 }
 } // namespace hulk::eor::shared_anim
