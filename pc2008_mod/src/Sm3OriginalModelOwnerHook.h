@@ -3,6 +3,9 @@
 #include "Sm3OriginalModelCrosswalk.h"
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "Sm3OriginalDrawScope.h"
+#include "Sm3OriginalPcRoutes.h"
+#include <set>
+#include <tuple>
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
@@ -16,6 +19,8 @@ inline std::mutex mutex;
 inline OriginalSurfaceCrosswalk crosswalk;
 inline OriginalMeshCrosswalk meshCrosswalk;
 inline std::unordered_set<uint64_t> reportedMeshes;
+inline bool pcRoutesVerified=false;
+inline std::set<std::tuple<uint32_t,uint32_t,uint32_t>> reportedRoutes;
 inline std::unordered_map<uint32_t,std::vector<OriginalModelMeshOwner>> byMesh;
 inline std::unordered_map<uint32_t,std::vector<uint32_t>> byModel;
 inline std::unordered_set<uint64_t> reported,reportedLights;
@@ -150,6 +155,13 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
             meshCrosswalk=std::move(meshTable);
         if(!ReplaceSlot(0x007fd090u,reinterpret_cast<void*>(uintptr_t(dtor)),reinterpret_cast<void*>(&Destroy)))return false;
         if(!ReplaceSlot(0x007fd094u,reinterpret_cast<void*>(uintptr_t(loader)),reinterpret_cast<void*>(&Load)))return false;
+        // The optional PC route reader is tied to the two complete original
+        // run-consumer functions, not just a matching effect object layout.
+        std::array<uint8_t,565> bindCode{};std::array<uint8_t,202> samplerCode{};
+        pcRoutesVerified=Read(0x005a3e05u,bindCode.data(),bindCode.size())&&Digest(bindCode,sha)&&
+            Hex(sha)==L"e986f4dba2039a3be5cda76b4483de4570ab7b49b005a718250eeaf055dc28ff"&&
+            Read(0x005a3d3bu,samplerCode.data(),samplerCode.size())&&Digest(samplerCode,sha)&&
+            Hex(sha)==L"cbfddd1ecbd328be50f1c292cb3d1e4bdc106d0c128c4e221cccee206ad22e8e";
         active.store(true,std::memory_order_release);return true;
     }catch(...){Disable();return false;}
 }
@@ -191,6 +203,28 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
                 "[HulkPC] SM3 live owner candidate model=%08x pc_surface=%u xbox_surface=%u xbox_key=%08x (no replacement)\n",
                 p->model,p->pcOrdinal,p->xboxOrdinal,p->xboxKey);
             OutputDebugStringA(message);
+        }
+        // Capture the selected PC route only for a verified original owner.
+        // Report source slots/physical PC registers, not Xbox equivalents.
+        if(pcRoutesVerified&&reportedRoutes.size()<200000&&ctx.shader>=0x10000u&&ctx.shader<=0xffffffcbu){
+            uint32_t effect=0,ordinal=0;
+            if(Read(ctx.shader+0x30,&effect,4)&&effect>=0x10000u&&effect<=0xfffffd33u&&
+               Read(effect+0x2c8,&ordinal,4)){
+                const auto routeKey=std::tuple{model,pcOrdinal,ordinal};
+                if(!reportedRoutes.contains(routeKey)){
+                    OriginalPcRoutes routes;
+                    if(ReadOriginalPcRoutes(read,effect,routes)&&routes.ordinal==ordinal&&
+                       reportedRoutes.insert(routeKey).second){
+                        for(const auto& route:routes.rows){
+                            char message[256]{};
+                            std::snprintf(message,sizeof(message),
+                                "[HulkPC] SM3 PC route model=%08x surface=%u pass=%u stage=%u kind=%u group=%u slot=%u register=%u count=%u (PC only)\n",
+                                model,pcOrdinal,ordinal,route.stage,route.kind,route.group,route.slot,route.reg,route.count);
+                            OutputDebugStringA(message);
+                        }
+                    }
+                }
+            }
         }
         // Keep the light capture independently retryable: the first draw of
         // a surface may have no group-2 upload. Log actual PC vector bits
