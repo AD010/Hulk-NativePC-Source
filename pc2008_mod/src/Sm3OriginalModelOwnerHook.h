@@ -4,6 +4,7 @@
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "Sm3OriginalDrawScope.h"
 #include "Sm3OriginalPcRoutes.h"
+#include "Sm3PcLightDrawWitness.h"
 #include "Sm3OriginalPcMaterial.h"
 #include "Sm3OwnerGeneration.h"
 #include <set>
@@ -26,6 +27,7 @@ inline std::set<std::tuple<uint32_t,uint32_t,uint32_t>> reportedRoutes,reportedM
 inline std::unordered_map<uint32_t,std::vector<OriginalModelMeshOwner>> byMesh;
 inline std::unordered_map<uint32_t,std::vector<uint32_t>> byModel;
 inline std::unordered_set<uint64_t> reported,reportedLights;
+inline std::set<std::tuple<uint32_t,uint32_t,uint32_t,uint32_t>> reportedLightDraws;
 inline size_t total=0;
 inline bool Read(uint32_t a,void* p,size_t n)noexcept {
     SIZE_T count=0;
@@ -203,7 +205,7 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
 // context. No render substitution: source pass, geometry and dynamic light
 // blocks are not interchangeable yet. Pointer and count revalidation rejects
 // stale/reused objects and multiple possible model owners.
-inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
+inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles,IDirect3DDevice9* dev=nullptr)noexcept {
     if(!active.load(std::memory_order_acquire))return;
     try {
         std::lock_guard lock(mutex);
@@ -295,6 +297,41 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
                                 std::snprintf(message,sizeof(message),
                                     "[HulkPC] SM3 PC material model=%08x surface=%u pass=%u name=%08x encoded=%08x bits=%08x,%08x,%08x,%08x (PC only)\n",
                                     model,pcOrdinal,ordinal,field.name,field.encoded,v[0],v[1],v[2],v[3]);
+                                OutputDebugStringA(message);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Verify the active group's physical VS/PS uploads, not merely its
+        // CPU descriptor. A different effect/pass on the same mesh can use
+        // a different route. Do not mark unwritten Xbox lanes as available.
+        if(dev&&pcRoutesVerified&&ctx.lightBlock&&reportedLightDraws.size()<200000){
+            OriginalPcLightSnapshot light,after;
+            OriginalPcRoutes routes,again;
+            if(ReadOriginalPcLighting(read,ctx,light)&&ReadOriginalPcRoutes(read,light.effect,routes)){
+                const auto lightKey=std::tuple{model,pcOrdinal,light.effect,routes.ordinal};
+                if(!reportedLightDraws.contains(lightKey)){
+                    auto getFloat=[&](unsigned stage,unsigned reg,std::array<uint32_t,4>& bits){
+                        std::array<float,4> value{};
+                        const HRESULT hr=stage==1?dev->GetVertexShaderConstantF(reg,value.data(),1):
+                            dev->GetPixelShaderConstantF(reg,value.data(),1);
+                        if(FAILED(hr))return false;
+                        std::memcpy(bits.data(),value.data(),sizeof(bits));return true;
+                    };
+                    PcLightDrawWitness witness;
+                    if(WitnessPcLightDraw(light,routes,getFloat,witness)&&
+                       ReadOriginalPcLighting(read,ctx,after)&&after==light&&
+                       ReadOriginalPcRoutes(read,light.effect,again)&&again==routes&&
+                       reportedLightDraws.insert(lightKey).second){
+                        for(const auto& route:routes.rows){
+                            if(route.kind!=0||route.group!=2)continue;
+                            for(unsigned j=0;j<route.count;++j){
+                                const auto& v=light.slots[route.slot+j];char message[256]{};
+                                std::snprintf(message,sizeof(message),
+                                    "[HulkPC] SM3 PC light upload model=%08x surface=%u pass=%u stage=%u slot=%u register=%u bits=%08x,%08x,%08x,%08x (PC only)\n",
+                                    model,pcOrdinal,routes.ordinal,route.stage,route.slot+j,route.reg+j,v[0],v[1],v[2],v[3]);
                                 OutputDebugStringA(message);
                             }
                         }
