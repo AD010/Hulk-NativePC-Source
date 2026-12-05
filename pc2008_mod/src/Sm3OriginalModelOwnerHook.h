@@ -4,6 +4,7 @@
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "Sm3OriginalDrawScope.h"
 #include "Sm3OriginalPcRoutes.h"
+#include "Sm3OriginalPcMaterial.h"
 #include <set>
 #include <tuple>
 #include <atomic>
@@ -20,7 +21,7 @@ inline OriginalSurfaceCrosswalk crosswalk;
 inline OriginalMeshCrosswalk meshCrosswalk;
 inline std::unordered_set<uint64_t> reportedMeshes;
 inline bool pcRoutesVerified=false;
-inline std::set<std::tuple<uint32_t,uint32_t,uint32_t>> reportedRoutes;
+inline std::set<std::tuple<uint32_t,uint32_t,uint32_t>> reportedRoutes,reportedMaterials;
 inline std::unordered_map<uint32_t,std::vector<OriginalModelMeshOwner>> byMesh;
 inline std::unordered_map<uint32_t,std::vector<uint32_t>> byModel;
 inline std::unordered_set<uint64_t> reported,reportedLights;
@@ -221,6 +222,42 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
                                 "[HulkPC] SM3 PC route model=%08x surface=%u pass=%u stage=%u kind=%u group=%u slot=%u register=%u count=%u (PC only)\n",
                                 model,pcOrdinal,ordinal,route.stage,route.kind,route.group,route.slot,route.reg,route.count);
                             OutputDebugStringA(message);
+                        }
+                    }
+                }
+            }
+        }
+        // Recover the actual original group-1 parameter names and values
+        // for this verified owner. Only float runs are emitted; raw texture
+        // objects and boolean words are not interpreted as numeric vectors.
+        if(pcRoutesVerified&&reportedMaterials.size()<200000){
+            uint32_t device=0,effect=0,wrapper=0;
+            if(Read(ctx.renderer,&device,4)&&OriginalDrawMaterial(read,ctx,device,triangles,effect,wrapper)){
+                uint32_t ordinal=0;
+                if(effect<=0xfffffd33u&&Read(effect+0x2c8,&ordinal,4)){
+                    const auto materialKey=std::tuple{model,pcOrdinal,ordinal};
+                    if(!reportedMaterials.contains(materialKey)){
+                        auto hash=[](std::span<const uint8_t> bytes){
+                            std::array<uint8_t,32> sha{};
+                            if(!Digest(bytes,sha))return std::string{};
+                            const auto w=Hex(sha);return std::string(w.begin(),w.end());
+                        };
+                        OriginalPcMaterialSnapshot material;OriginalPcRoutes routes;
+                        if(ReadOriginalPcMaterial(read,hash,effect,wrapper,material)&&
+                           ReadOriginalPcRoutes(read,effect,routes)&&material.ordinal==ordinal&&routes.ordinal==ordinal&&
+                           reportedMaterials.insert(materialKey).second){
+                            for(const auto& field:material.parameters){
+                                const auto slot=field.Slot();
+                                bool used=false;
+                                for(const auto& route:routes.rows)
+                                    if(route.group==1&&route.kind==0&&slot>=route.slot&&slot-route.slot<route.count){used=true;break;}
+                                if(!used)continue;
+                                const auto& v=material.slots[slot];char message[256]{};
+                                std::snprintf(message,sizeof(message),
+                                    "[HulkPC] SM3 PC material model=%08x surface=%u pass=%u name=%08x encoded=%08x bits=%08x,%08x,%08x,%08x (PC only)\n",
+                                    model,pcOrdinal,ordinal,field.name,field.encoded,v[0],v[1],v[2],v[3]);
+                                OutputDebugStringA(message);
+                            }
                         }
                     }
                 }
