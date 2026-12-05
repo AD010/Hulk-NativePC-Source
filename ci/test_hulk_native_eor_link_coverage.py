@@ -875,58 +875,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIsNotNone(job, "Missing NativePC build job")
         return job.group(1)
 
-    def normalize_explicit_owner_request(self, workflow):
-        # The temporary owner request is a single exact path, not a general
-        # push trigger. Prove its full scope and QA policy before comparing
-        # the remaining native job against the normal manual policy.
-        marker = "ci/owner_build_requests/20261205-nativepc-348-retry.txt"
-        if marker not in workflow:
-            return workflow
-        trigger = ("  # One explicitly requested owner build; only this unique path can trigger a push.\n"
-                   "  push:\n    branches: [main]\n    paths:\n      - '" + marker + "'\n"
-                   "  workflow_dispatch:\n")
-        self.assertEqual(workflow.count(trigger), 1)
-        self.assertEqual(len(re.findall(r"(?m)^  push:[ \t]*$", workflow)), 1)
-        normalized = workflow.replace(trigger, "  workflow_dispatch:\n", 1)
-        changes = (
-            ("((github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc') || github.event_name == 'push')",
-             "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'", 1),
-            ("HULK_EMBEDDED_SYNC_QA: ${{ github.event_name == 'workflow_dispatch' && inputs.embedded_guest_sync }}",
-             "HULK_EMBEDDED_SYNC_QA: ${{ inputs.embedded_guest_sync }}", 1),
-            ("HULK_RELEASE_CLOUD_QA: ${{ github.event_name == 'push' || inputs.cloud_visual_test }}",
-             "HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}", 1),
-            ("if: (github.event_name == 'push' || inputs.cloud_visual_test) && steps.cloud_input_prepare.outcome == 'success'",
-             "if: inputs.cloud_visual_test && steps.cloud_input_prepare.outcome == 'success'", 1),
-            ("if: always() && (github.event_name == 'push' || inputs.cloud_visual_test)",
-             "if: always() && inputs.cloud_visual_test", 1),
-            ("if: github.event_name == 'push' || inputs.cloud_visual_test\n",
-             "if: inputs.cloud_visual_test\n", 2),
-        )
-        for old, new, count in changes:
-            self.assertEqual(normalized.count(old), count, old)
-            normalized = normalized.replace(old, new)
-        return normalized
-
-    def test_explicit_owner_request_does_not_admit_general_push(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        marker = "ci/owner_build_requests/20261205-nativepc-348-retry.txt"
-        if marker not in workflow:
-            self.assertEqual(self.normalize_explicit_owner_request(workflow), workflow)
-            return
-        self.assert_native_release_cloud_policy(workflow)
-        for broken in (
-            workflow.replace("      - '" + marker + "'\n", "      - '" + marker + "'\n      - '**'\n", 1),
-            workflow.replace(marker, "ci/unrelated.txt", 1),
-            workflow.replace("    branches: [main]\n", "    branches: ['**']\n", 1),
-            workflow.replace("github.ref == 'refs/heads/main' && ((", "((", 1),
-            workflow.replace("HULK_RELEASE_CLOUD_QA: ${{ github.event_name == 'push' || inputs.cloud_visual_test }}",
-                             "HULK_RELEASE_CLOUD_QA: ${{ true }}", 1),
-        ):
-            with self.assertRaises(AssertionError):
-                self.assert_native_release_cloud_policy(broken)
-
     def assert_native_release_cloud_policy(self, workflow):
-        workflow = self.normalize_explicit_owner_request(workflow)
         job = self.native_release_job(workflow)
         guard = ("    if: github.repository == 'AD010/Hulk-NativePC-Source' && "
                  "github.ref == 'refs/heads/main' && "
@@ -954,7 +903,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         return job
 
     def test_pc_bridge_push_does_not_change_native_cloud_policy(self):
-        workflow = self.normalize_explicit_owner_request(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = WORKFLOW.read_text(encoding="utf-8")
         native = self.assert_native_release_cloud_policy(workflow)
         # Reproduce #337 without dispatching another Release. An unrelated
         # PC-only trigger/job must leave the native job's contract unchanged.
