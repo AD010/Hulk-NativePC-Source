@@ -6,6 +6,8 @@ namespace hulk::eor::shared_anim {
 struct OriginalTrackUpdatePrelude {
   bool proceed=false,has_resource=false,emit_events=false,has_motion=false;
   float weight=0.f;
+  // Original r22/r20 captured before sample callbacks mutate live fields.
+  std::uint32_t translation_axes=0,angle_channel=0;
 };
 // USA 825F4B5C..825F4C74. Update age before weight transition. Only
 // the nonzero transition-mode path checks activity after the call.
@@ -25,8 +27,10 @@ template<class Ops> OriginalTrackUpdatePrelude BeginOriginalTrackUpdate(
   const auto resource=ops.ReadWord(track+168u);
   if(!resource)return {true,false,false,false,weight};
   const bool emit=ops.ReadByte(owner+144u) && weight>0.f && ops.ReadByte(track+209u) && ops.ReadWord(resource+180u)!=0u;
-  const bool motion=(ops.ReadWord(track+8u)&7u) || ops.ReadByte(track+12u);
-  return {true,true,emit,motion,weight};
+  const auto flags=ops.ReadWord(track+8u);
+  const auto angle=ops.ReadByte(track+12u);
+  const auto axes=flags&7u;
+  return {true,true,emit,axes!=0u || angle!=0u,weight,axes,angle};
 }
 struct OriginalTrackBlendWeights {
   float effective,translation,rotation;

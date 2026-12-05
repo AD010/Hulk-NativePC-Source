@@ -33,6 +33,11 @@ inline void TestOriginalAnimationUpdateEdges() {
   begin=BeginOriginalTrackUpdate(owner,track,.25f,ops);
   check(begin.proceed && begin.has_resource && begin.emit_events && begin.has_motion && begin.weight==1.f);
   check(ops.words.at(track+80u)==0x3f000000u && ops.words.at(owner+84u)==1u);
+  check(begin.translation_axes==1u && begin.angle_channel==0u);
+  ops.words.at(track+8u)=6u;ops.words.at(track+12u)=3u;
+  const auto captured=BeginOriginalTrackUpdate(owner,track,0.f,ops);
+  ops.words.at(track+8u)=0u;ops.words.at(track+12u)=0u;
+  check(captured.has_motion && captured.translation_axes==6u && captured.angle_channel==3u);
   auto weights=PrepareOriginalTrackBlendWeights(owner,track,.5f,ops);
   check(weights.effective==.5f && weights.translation==.5f && weights.rotation==1.f && weights.replace_translation && weights.replace_rotation);
   check(ops.words.at(track+88u)==ops.words.at(track+84u));
