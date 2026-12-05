@@ -5,6 +5,8 @@
 #include "eor_anim_object_state_test.h"
 #include "eor_anim_source_state_test.h"
 #include "eor_anim_track_lifecycle_test.h"
+#include "eor_anim_track_init_test.h"
+#include "eor_anim_track_cleanup_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -15,6 +17,8 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationObjectState();
   TestOriginalAnimationSourceState();
   TestOriginalAnimationTrackLifecycle();
+  TestOriginalAnimationTrackInit();
+  TestOriginalAnimationTrackCleanup();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
