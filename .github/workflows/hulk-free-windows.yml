@@ -5,11 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  # One explicitly requested owner build; only this unique path can trigger a push.
-  push:
-    branches: [main]
-    paths:
-      - 'ci/owner_build_requests/20261205-nativepc-347-fix.txt'
   workflow_dispatch:
     inputs:
       target:
@@ -51,12 +46,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc') || github.event_name == 'push')
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
       HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
-      HULK_EMBEDDED_SYNC_QA: ${{ github.event_name == 'workflow_dispatch' && inputs.embedded_guest_sync }}
+      HULK_EMBEDDED_SYNC_QA: ${{ inputs.embedded_guest_sync }}
     steps:
       - name: Checkout public source only
         uses: actions/checkout@v4
@@ -1014,7 +1009,7 @@ jobs:
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
-          HULK_RELEASE_CLOUD_QA: ${{ github.event_name == 'push' || inputs.cloud_visual_test }}
+          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
@@ -1127,7 +1122,7 @@ jobs:
           Write-Host 'No public downloadable game artifact or guest PPC sources were uploaded.'
       - name: Prepare optional owner-only full game data for cloud visual test
         id: cloud_input_prepare
-        if: github.event_name == 'push' || inputs.cloud_visual_test
+        if: inputs.cloud_visual_test
         continue-on-error: true
         shell: pwsh
         env:
@@ -1151,7 +1146,7 @@ jobs:
           }
       - name: Verify original cloud game input before gameplay QA
         id: cloud_input_verify
-        if: (github.event_name == 'push' || inputs.cloud_visual_test) && steps.cloud_input_prepare.outcome == 'success'
+        if: inputs.cloud_visual_test && steps.cloud_input_prepare.outcome == 'success'
         continue-on-error: true
         shell: pwsh
         timeout-minutes: 55
@@ -1172,7 +1167,7 @@ jobs:
           Write-Host '[HULK/CLOUD-INPUT] Original full game data verified for gameplay QA.'
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         id: cloud_visual
-        if: github.event_name == 'push' || inputs.cloud_visual_test
+        if: inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -1185,7 +1180,7 @@ jobs:
           }
           & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual') -HostOnly:$hostOnly
       - name: Save cloud visual diagnostics privately
-        if: always() && (github.event_name == 'push' || inputs.cloud_visual_test)
+        if: always() && inputs.cloud_visual_test
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
