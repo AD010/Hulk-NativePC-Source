@@ -7,6 +7,7 @@
 #include "eor_anim_track_lifecycle_test.h"
 #include "eor_anim_track_init_test.h"
 #include "eor_anim_track_cleanup_test.h"
+#include "eor_anim_weight_control_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -19,6 +20,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationTrackLifecycle();
   TestOriginalAnimationTrackInit();
   TestOriginalAnimationTrackCleanup();
+  TestOriginalAnimationWeightControl();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
