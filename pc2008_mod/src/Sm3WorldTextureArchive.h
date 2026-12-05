@@ -10,6 +10,7 @@
 #include "Sm3AuthoredPass.h"
 #include "Sm3AuthoredSourceSigns.h"
 #include "Sm3AuthoredTextureCatalog.h"
+#include "Sm3OwnedExternalTextures.h"
 namespace hulkpc::sm3 {
 // Device-local owner. No global COM pointers and no original engine memory
 // is interpreted as a texture object. The archive stays read-locked.
@@ -376,7 +377,8 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
     std::array<MaterialTextureBlock<TextureInput>,3> otherTextures,const PassInputs& additional,
     const WorldExternalSigns& externalSigns,Draw&& draw,bool& attempted,bool& restored,
     const std::array<SourceSamplerOverrideBlock,3>* sourceSamplerOverrides=nullptr,
-    const std::array<OwnedSourceTextureBlock,3>* ownedSourceTextures=nullptr){
+    const std::array<OwnedSourceTextureBlock,3>* ownedSourceTextures=nullptr,
+    std::span<const OwnedExternalTextureWitness<IDirect3DBaseTexture9*>> externalWitnesses={}){
     attempted=false;restored=true;
     const auto* m=bank.AuthoredMaterials().Find(model,surface);
     const auto* pass=bank.Materials().Find(effect,ordinal);
@@ -396,7 +398,36 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
     if(needs.textures.any()&&samplers.size()!=m->slots)return D3DERR_INVALIDCALL;
     // Opt-in strict source-state verification before acquiring any native
     // resource. Other shader and state witnesses remain necessary.
-    if(sourceSamplerOverrides&&ownedSourceTextures)return D3DERR_INVALIDCALL;
+    if((sourceSamplerOverrides&&ownedSourceTextures)||(!ownedSourceTextures&&!externalWitnesses.empty()))
+        return D3DERR_INVALIDCALL;
+    // A nonzero original source token is not a proof of native texture
+    // identity. Require a caller-owned association for every external slot
+    // when using the owned-source path. Compare the actual input before
+    // retaining it; never dereference a token or an unrelated witness.
+    std::vector<ComPtr<IDirect3DBaseTexture9>> externalRetained;
+    if(ownedSourceTextures){
+        auto read=[&](unsigned group,unsigned slot,IDirect3DBaseTexture9*& actual){
+            if(group>=otherTextures.size())return false;
+            const auto entries=otherTextures[group].slots;
+            if(slot>=entries.size()||!entries[slot].valid||!entries[slot].texture)return false;
+            actual=entries[slot].texture;return true;
+        };
+        if(!VerifyOwnedExternalTextures(bank.SourceTextureSlots(),bank.Materials(),effect,ordinal,
+               *ownedSourceTextures,externalWitnesses,externalSigns,read))return D3DERR_INVALIDCALL;
+        externalRetained.reserve(externalWitnesses.size());
+        for(const auto& witness:externalWitnesses){
+            IDirect3DBaseTexture9* actual=nullptr;
+            if(!read(witness.group,witness.slot,actual)||actual!=witness.native)return D3DERR_INVALIDCALL;
+            // The caller keeps the input alive until this reference is taken.
+            IDirect3DDevice9* owner=nullptr;
+            const HRESULT hr=actual->GetDevice(&owner);
+            ComPtr<IDirect3DDevice9> ownerRef(owner);
+            if(FAILED(hr)||owner!=dev)return D3DERR_INVALIDCALL;
+            actual->AddRef();
+            ComPtr<IDirect3DBaseTexture9> ref(actual);
+            externalRetained.push_back(std::move(ref));
+        }
+    }
     if(sourceSamplerOverrides||ownedSourceTextures){
         NativeSimpleSourceSamplers verified;
         const bool resolved=ownedSourceTextures?
