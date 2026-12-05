@@ -43,6 +43,8 @@ struct PassInputs {
     bool xenosHalfPixelValid{},crossHalfPixelValid{};
     float alphaThreshold{};
     bool alphaThresholdValid{};
+    // Optional caller-owned scratch texture, never an original game asset.
+    // If absent, the executor creates a private draw-local managed texture.
     IDirect3DTexture9* vertexBankTexture{};
 };
 inline bool Range(unsigned start,unsigned count,unsigned limit) noexcept {
@@ -87,7 +89,7 @@ inline HRESULT ValidateBindings(std::span<const BindingOp> ops,const PassInputs&
         if(op.count!=1)return D3DERR_INVALIDCALL;
         switch(k){
         case BindingKind::VertexBankTexture:
-            if(!vertex||op.reg!=3||op.source||!in.vertexBankTexture||!in.vsValid.all())return D3DERR_INVALIDCALL;
+            if(!vertex||op.reg!=3||op.source||!in.vsValid.all())return D3DERR_INVALIDCALL;
             break;
         case BindingKind::BoolBit:case BindingKind::SwapBit:case BindingKind::SpecBit:
             if(op.source>=32||!(k==BindingKind::BoolBit?in.booleansValid:k==BindingKind::SwapBit?in.swapValid:in.specValid))return D3DERR_INVALIDCALL;
@@ -135,6 +137,13 @@ HRESULT ExecuteBoundPass(IDirect3DDevice9* d,IDirect3DVertexShader9* vs,IDirect3
     // Keep the real snapshot, temporary bindings, submission and
     // restoration isolated from all original-PC enhancement hooks.
     DriverStateScope driverScope(d);
+    VertexBankResource bankResource;
+    IDirect3DTexture9* bankTexture=nullptr;
+    for(const auto& op:ops)if(op.kind==BindingKind::VertexBankTexture){
+        hr=bankResource.Acquire(d,in.vertexBankTexture,bankTexture);
+        if(FAILED(hr)){restored=true;return hr;}
+        break;
+    }
     IDirect3DStateBlock9* state=nullptr;
     hr=d->CreateStateBlock(D3DSBT_ALL,&state);
     if(FAILED(hr)||!state){if(state)state->Release();restored=true;return FAILED(hr)?hr:E_FAIL;}
@@ -151,8 +160,8 @@ HRESULT ExecuteBoundPass(IDirect3DDevice9* d,IDirect3DVertexShader9* vs,IDirect3
                 continue;
             }
             if(k==BindingKind::VertexBankTexture){
-                hr=UploadVertexBank(in.vertexBankTexture,in.vs);
-                if(SUCCEEDED(hr))hr=bank.Bind(d,in.vertexBankTexture);
+                hr=UploadVertexBank(bankTexture,in.vs);
+                if(SUCCEEDED(hr))hr=bank.Bind(d,bankTexture);
                 continue;
             }
             if(IsTexture(k)){

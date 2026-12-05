@@ -40,7 +40,7 @@ inline HRESULT SupportsVertexBank(IDirect3DDevice9* device) noexcept {
         return D3DERR_NOTAVAILABLE;
     hr=device->GetCreationParameters(&create);if(FAILED(hr))return hr;
     IDirect3D9* api=nullptr;hr=device->GetDirect3D(&api);
-    if(FAILED(hr)||!api)return FAILED(hr)?hr:E_FAIL;
+    if(FAILED(hr)||!api){if(api)api->Release();return FAILED(hr)?hr:E_FAIL;}
     D3DDISPLAYMODE mode{};
     hr=api->GetAdapterDisplayMode(create.AdapterOrdinal,&mode);
     if(SUCCEEDED(hr))hr=api->CheckDeviceFormat(create.AdapterOrdinal,create.DeviceType,
@@ -54,8 +54,45 @@ inline HRESULT CreateVertexBankTexture(IDirect3DDevice9* device,IDirect3DTexture
     if(!out)return E_POINTER;
     *out=nullptr;HRESULT hr=SupportsVertexBank(device);
     if(FAILED(hr))return hr;
-    return device->CreateTexture(256,1,1,0,D3DFMT_A32B32G32R32F,D3DPOOL_MANAGED,out,nullptr);
+    hr=device->CreateTexture(256,1,1,0,D3DFMT_A32B32G32R32F,D3DPOOL_MANAGED,out,nullptr);
+    if(FAILED(hr)||!*out){if(*out){(*out)->Release();*out=nullptr;}return FAILED(hr)?hr:E_FAIL;}
+    return hr;
 }
+inline HRESULT ValidateVertexBankTexture(IDirect3DDevice9* device,IDirect3DTexture9* texture) noexcept {
+    if(!device||!texture)return E_POINTER;
+    D3DSURFACE_DESC d{};HRESULT hr=texture->GetLevelDesc(0,&d);
+    if(FAILED(hr))return hr;
+    if(d.Width!=256||d.Height!=1||d.Format!=D3DFMT_A32B32G32R32F||texture->GetLevelCount()!=1)
+        return D3DERR_INVALIDCALL;
+    IDirect3DDevice9* owner=nullptr;hr=texture->GetDevice(&owner);
+    const bool same=owner==device;
+    if(owner)owner->Release();
+    if(FAILED(hr))return hr;
+    return same?S_OK:D3DERR_INVALIDCALL;
+}
+// Draw-local fallback resource, never aliases a texture from the game.
+// Explicit caller-provided scratch resources must still be device-owned.
+class VertexBankResource {
+    IDirect3DTexture9* owned_{};
+public:
+    VertexBankResource()=default;
+    VertexBankResource(const VertexBankResource&)=delete;
+    VertexBankResource& operator=(const VertexBankResource&)=delete;
+    ~VertexBankResource(){if(owned_)owned_->Release();}
+    HRESULT Acquire(IDirect3DDevice9* device,IDirect3DTexture9* provided,
+                    IDirect3DTexture9*& result) noexcept {
+        result=nullptr;
+        if(owned_)return D3DERR_INVALIDCALL;
+        if(!provided){
+            const HRESULT hr=CreateVertexBankTexture(device,&owned_);
+            if(FAILED(hr))return hr;
+            provided=owned_;
+        }
+        const HRESULT hr=ValidateVertexBankTexture(device,provided);
+        if(SUCCEEDED(hr))result=provided;
+        return hr;
+    }
+};
 inline HRESULT UploadVertexBank(IDirect3DTexture9* texture,const VertexBank& bank) noexcept {
     if(!texture)return E_POINTER;
     D3DSURFACE_DESC desc{};HRESULT hr=texture->GetLevelDesc(0,&desc);
@@ -65,7 +102,7 @@ inline HRESULT UploadVertexBank(IDirect3DTexture9* texture,const VertexBank& ban
     D3DLOCKED_RECT rect{};hr=texture->LockRect(0,&rect,nullptr,0);
     if(FAILED(hr))return hr;
     if(!rect.pBits||rect.Pitch<int(sizeof(bank))) {
-        texture->UnlockRect(0);return E_FAIL;
+        const HRESULT unlock=texture->UnlockRect(0);return FAILED(unlock)?unlock:E_FAIL;
     }
     std::memcpy(rect.pBits,bank.data(),sizeof(bank));
     return texture->UnlockRect(0);
@@ -85,33 +122,29 @@ class ScopedVertexBank {
     IDirect3DBaseTexture9* old_{};
     std::array<DWORD,6> values_{};
     bool active_{};
+    HRESULT rollbackError_=S_OK;
 public:
     ScopedVertexBank()=default;
     ScopedVertexBank(const ScopedVertexBank&)=delete;
     ScopedVertexBank& operator=(const ScopedVertexBank&)=delete;
     ~ScopedVertexBank(){Restore();}
     HRESULT Restore() noexcept {
-        if(!active_)return S_OK;
+        if(!active_)return rollbackError_;
         HRESULT result=device_->SetTexture(BankSampler,old_);
         for(size_t i=0;i<states.size();++i) {
             HRESULT hr=device_->SetSamplerState(BankSampler,states[i],values_[i]);
             if(FAILED(hr)&&SUCCEEDED(result))result=hr;
         }
         if(old_)old_->Release();
-        old_=nullptr;device_=nullptr;active_=false;return result;
+        old_=nullptr;device_=nullptr;active_=false;rollbackError_=result;return result;
     }
     HRESULT Bind(IDirect3DDevice9* device,IDirect3DTexture9* bank) noexcept {
         if(active_||!device||!bank)return D3DERR_INVALIDCALL;
-        D3DSURFACE_DESC d{};HRESULT hr=bank->GetLevelDesc(0,&d);
+        if(FAILED(rollbackError_))return rollbackError_;
+        HRESULT hr=ValidateVertexBankTexture(device,bank);
         if(FAILED(hr))return hr;
-        if(d.Width!=256||d.Height!=1||d.Format!=D3DFMT_A32B32G32R32F||bank->GetLevelCount()!=1)
-            return D3DERR_INVALIDCALL;
-        IDirect3DDevice9* owner=nullptr;hr=bank->GetDevice(&owner);
-        if(FAILED(hr)||!owner)return FAILED(hr)?hr:E_FAIL;
-        const bool same=owner==device;owner->Release();
-        if(!same)return D3DERR_INVALIDCALL;
         hr=device->GetTexture(BankSampler,&old_);
-        if(FAILED(hr))return hr;
+        if(FAILED(hr)){if(old_)old_->Release();old_=nullptr;return hr;}
         for(size_t i=0;i<states.size();++i) {
             hr=device->GetSamplerState(BankSampler,states[i],&values_[i]);
             if(FAILED(hr)){if(old_)old_->Release();old_=nullptr;return hr;}
