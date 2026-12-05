@@ -7,6 +7,7 @@
 #include "Sm3OriginalGlobal.h"
 #include "Sm3GlobalDrawWitness.h"
 #include "Sm3OriginalViewScreen.h"
+#include "Sm3OriginalViewDepth.h"
 #include "Sm3OriginalTexture.h"
 #include "Sm3SharedMaterial.h"
 #include "Sm3OriginalPcRoutes.h"
@@ -206,7 +207,7 @@ public:
     // constant. Witness the actual current retail PC float uploads.
     bool CaptureOriginalGlobalForDraw(IDirect3DDevice9* dev,uint32_t effectObject,
                                       uint32_t ordinal,OriginalGlobalSnapshot& out,
-                                      bool screenRequested=false)const {
+                                      bool screenRequested=false,bool depthRequested=false)const {
         if(!dev||!originalExeVerified_||reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
         auto read=[](uint32_t address,void* data,size_t size){
             SIZE_T count=0;
@@ -260,6 +261,18 @@ public:
                Hex(sha)==L"30895898ecfd8d611d56f3c3d91879cdc068e818f525ec40c5ea44c899c91075"&&
                captureScreen(screenFirst);
         }
+        bool depthReady=false;
+        if(depthRequested){
+            std::array<uint8_t,822> producer{};
+            std::array<uint8_t,44> setter{};
+            std::array<uint8_t,49> lookup{};
+            depthReady=read(0x005c30ab,producer.data(),producer.size())&&Digest(producer,sha)&&
+               Hex(sha)==L"0c2f9437f6aa530ca18bf4afd6cb8a214047ef9f006b77a31af1736589663c90"&&
+               read(0x005a33ed,setter.data(),setter.size())&&Digest(setter,sha)&&
+               Hex(sha)==L"1742e795473552a891fe0faf797313d672fa433f2fb71a4d97c458ac3ee19c2d"&&
+               read(0x005c37d3,lookup.data(),lookup.size())&&Digest(lookup,sha)&&
+               Hex(sha)==L"753e34a051bf3450af3d0b1c332037a26d3ac8a83060bc344c4ac431acb35785";
+        }
         OriginalPcRoutes routes,after;
         OriginalGlobalSnapshot raw,second,witness;
         if(!ReadOriginalPcRoutes(read,effectObject,routes)||routes.ordinal!=ordinal||
@@ -283,6 +296,9 @@ public:
            screenFirst.mode==screenSecond.mode){
             WitnessOriginalViewScreen(raw,second,screenFirst.width,screenFirst.height,screenFirst.mode,witness);
         }
+        // Algebraically translate the original PC vectors into source
+        // arithmetic; never replace a witnessed conflicting slot.
+        if(depthReady)TranslateOriginalViewDepth(raw,second,witness);
         out=witness;return true;
     }
     // The caller supplies a verified PC texture-slot identity and the
@@ -519,7 +535,10 @@ public:
         const bool screenRequested=std::any_of(runs.begin(),runs.end(),[](const auto& r){
             return r.group==0&&r.registerSet==2&&r.slot<=19u&&r.slot+r.count>18u;
         });
-        if(!CaptureOriginalGlobalForDraw(dev,effectObject,ordinal,global,screenRequested)||
+        const bool depthRequested=std::any_of(runs.begin(),runs.end(),[](const auto& r){
+            return r.group==0&&r.registerSet==2&&r.slot<=16u&&r.slot+r.count>15u;
+        });
+        if(!CaptureOriginalGlobalForDraw(dev,effectObject,ordinal,global,screenRequested,depthRequested)||
            !SourceGlobalFloatsCovered(runs,global))return D3DERR_INVALIDCALL;
         blocks[0]=global.Block();
         return ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,blocks,additional,
