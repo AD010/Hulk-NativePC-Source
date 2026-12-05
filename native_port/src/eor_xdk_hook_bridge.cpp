@@ -5237,7 +5237,8 @@ struct AutomaticEorOwner {
                 contract.format,textures,&scalar_analysis);
           } catch(const std::invalid_argument&) {}
         }
-        auto project=[&](gpu::VerifiedOriginalGraphicsPass& pipeline,const aot::Digest& digest) {
+        auto project=[&](gpu::VerifiedOriginalGraphicsPass& pipeline,const aot::Digest& digest,
+                         const gpu::live::DecodedRuntimeGeometry* prepared_geometry) {
           // View classification also controls PC key art and world AF in
           // 16:9. Only the requirement for projection expansion depends
           // on whether the physical output changes the original aspect.
@@ -5316,7 +5317,16 @@ struct AutomaticEorOwner {
               // original viewport. Do not infer that from its effect name.
               if(resolved && (call.captured_vertex_bindings || call.inline_vertices)) {
                 try {
-                  const auto decoded=gpu::live::DecodeOriginalRuntimeGeometry(call,scalar_analysis.Get(*pack.shaders,digest,aot::Stage::Vertex).interface);
+                  // The transient producer already decoded this exact immutable
+                  // Draw with the same shader interface. Avoid repeating all
+                  // index compaction, stream gathering and attribute decoding
+                  // just to classify postprocess coverage. Archive draws still
+                  // require an independent live geometry decode here.
+                  std::optional<gpu::live::DecodedRuntimeGeometry> owned_geometry;
+                  if(!prepared_geometry)
+                    owned_geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,
+                        scalar_analysis.Get(*pack.shaders,digest,aot::Stage::Vertex).interface);
+                  const auto& decoded=prepared_geometry?*prepared_geometry:*owned_geometry;
                   bool rect_depth_proven=false;
                   if(decoded.rect_list && pipeline.original_rect_list && vertex) {
                     bool requires_w_at_least_one=true;
@@ -5341,7 +5351,7 @@ struct AutomaticEorOwner {
         if(IsVerifiedVertexOnlyDraw(call)) {
           auto produced=gpu::live::ProduceOriginalVertexOnlyMaterial(call,frame.sequence,ordinal,
               *pack.shaders,pack.virtual_ids,contract.format,scalar_analysis,*pack.samplers,textures);
-          project(produced.material.original_pipeline,produced.material.original_pipeline.original_vertex_shader_sha256);
+          project(produced.material.original_pipeline,produced.material.original_pipeline.original_vertex_shader_sha256,&produced.geometry);
           ordered.push_back(backend->StageOriginalRuntimeDraw(call,frame.sequence,ordinal,
               produced.material,produced.geometry,textures));
         } else {
@@ -5355,7 +5365,7 @@ struct AutomaticEorOwner {
           if(archived) {
             try {
               auto& produced=*archived;
-              project(produced.material.original_pipeline,produced.draw.vertex_source_sha256);
+              project(produced.material.original_pipeline,produced.draw.vertex_source_sha256,nullptr);
               backend->AdoptVerifiedOriginalMaterialPasses({&produced.material,1},textures);
               ordered.push_back(std::move(produced.draw));
               continue;
@@ -5367,7 +5377,7 @@ struct AutomaticEorOwner {
           }
           auto produced=gpu::live::ProduceOriginalRuntimeMaterial(call,frame.sequence,ordinal,
               *pack.shaders,*pack.effects,*pack.virtual_ids,*pack.samplers,contract.format,textures,&scalar_analysis);
-          project(produced.material.original_pipeline,produced.material.original_pipeline.original_vertex_shader_sha256);
+          project(produced.material.original_pipeline,produced.material.original_pipeline.original_vertex_shader_sha256,&produced.geometry);
           ordered.push_back(backend->StageOriginalRuntimeDraw(call,frame.sequence,ordinal,
               produced.material,produced.geometry,textures));
         }
