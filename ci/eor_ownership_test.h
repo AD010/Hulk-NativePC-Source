@@ -30,6 +30,7 @@
 #include "eor_resource_acquire_test.h"
 #include "eor_anim_update_edges_test.h"
 #include "eor_anim_update_samples_test.h"
+#include "eor_anim_unlinked_end_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -66,6 +67,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationUpdateEdges();
   TestOriginalAnimationUpdateSamples();
   TestOriginalAnimationRangeDispatch();
+  TestOriginalAnimationUnlinkedEnd();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
