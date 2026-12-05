@@ -8,12 +8,20 @@
 #include <string_view>
 using namespace hulkpc::sm3;
 int wmain(int argc,wchar_t** argv){
-    if(argc!=2&&(argc!=3||std::wstring_view(argv[2])!=L"--authored"))return 2;
-    const bool authored=argc==3;
+    if(argc<2||argc>4)return 2;
+    bool authored=false;unsigned direct=0;
+    for(int i=2;i<argc;++i){
+        const std::wstring_view flag(argv[i]);
+        if(flag==L"--authored"&&!authored)authored=true;
+        else if(flag==L"--direct10"&&!direct)direct=10;
+        else if(flag==L"--direct11"&&!direct)direct=11;
+        else return 2;
+    }
     const std::filesystem::path root(argv[1]);
+    const auto sm3Root=direct?root/L"HulkBridge"/L"SM3":root/L"SM3";
     WorldTextureArchive archive;
-    if(!archive.Open(root))return 3;
-    if(authored&&(!archive.OpenAuthoredTextures(root/L"SM3")||
+    if(!(direct?archive.OpenDirect(root,direct):archive.Open(root)))return 3;
+    if(authored&&(!archive.OpenAuthoredTextures(sm3Root)||
                   archive.AuthoredTextureRecords().size()!=AuthoredTextureCount))return 3;
     ComPtr<IDirect3D9> api(Direct3DCreate9(D3D_SDK_VERSION));
     if(!api){std::cout<<"WORLD_TEXTURE_PROBE unavailable\n";return 77;}

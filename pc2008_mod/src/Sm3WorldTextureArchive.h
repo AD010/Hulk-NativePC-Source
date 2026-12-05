@@ -1,6 +1,7 @@
 #pragma once
 #include "Sm3NativeBank.h"
 #include "Sm3WorldTextureCatalog.h"
+#include "Sm3WorldTextureGeneration.h"
 #include "Sm3WorldHdOverrides.h"
 #include "Sm3WorldMaterialCatalog.h"
 #include "Sm3WorldGammaPlan.h"
@@ -50,33 +51,37 @@ public:
         catalog_=WorldTextureCatalog{};hd_=WorldHdOverrides{};materials_=WorldMaterialCatalog{};gammaPlan_=WorldGammaPlan{};authoredSigns_=AuthoredSourceSigns{};
     }
     bool Open(const std::filesystem::path& bridge) {
+        return OpenPaths(bridge/L"Data",bridge/L"SM3",false,0);
+    }
+    // Explicit direct resource path. Caller supplies the authenticated
+    // original game root (or an isolated owner-only staging probe).
+    // This is resource access, not permission to replace a live Draw.
+    bool OpenDirect(const std::filesystem::path& gameRoot,unsigned generation) {
+        return OpenPaths(gameRoot/L"Data",gameRoot/L"HulkBridge"/L"SM3",true,generation);
+    }
+private:
+    bool OpenPaths(const std::filesystem::path& dataRoot,const std::filesystem::path& sm3Root,
+                   bool direct,unsigned requested) {
         if(file_!=INVALID_HANDLE_VALUE)return false;
         std::vector<uint8_t> b,w;std::array<uint8_t,32> digest{};
         WorldTextureCatalog catalog;WorldMaterialCatalog materials;
-        // The index identity selects a complete generation. Never use a
-        // Category 8 DDS offset in the compacted Category 9 archive.
-        if(!ReadPrivate(bridge/L"Data"/L"index.ind",381664,b)||!Digest(b,digest))return false;
-        const auto indexHash=Hex(digest);
-        const bool category10=b.size()==381664&&indexHash==L"a5cfe50f121cc4513d940f712dc630527181b7967d9b4c8d8d36b5ba14b3dd8d";
-        const bool category9=category10||(b.size()==379552&&indexHash==L"3ae54add63c96093ab2c4a1fc2dc55d7782d512e3650ded3e7f0133c780607ce");
-        if(!category9&&(b.size()!=379552||indexHash!=L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2"))return false;
-        const uint64_t archiveBytes=category9?WorldTextureArchiveBytes9:WorldTextureArchiveBytes;
-        const DWORD archiveFooter=category9?0x57124812u:0x568a78aeu;
-        const wchar_t* catalogHash=category9?
-            L"fd058d5e16f133b995bac366828e35c5d94681ff8db090f9fa9e39ca90115b3c":
-            L"dbea2c07e56e02dccc8263d2ee38bdf1f8a3ea96d8b712515a300a0c1325daa5";
-        const wchar_t* archiveHash=category9?
-            L"0527b730296e742f8a0a3fc80d9acf3238ec61c39cf3047495c50ec466c5838c":
-            L"74f457f1f6c4aed21ebd6b376ee503e841229d97dc5c127936dae75dc3fddb5c";
-        if(!ReadPrivate(bridge/L"SM3"/L"HSM3TEX1.bin",WorldTextureCatalogBytes,b)||
+        if(!ReadPrivate(dataRoot/L"index.ind",383216,b)||!Digest(b,digest))return false;
+        WorldTextureGeneration generation;
+        if(!SelectWorldTextureGeneration(direct,requested,b.size(),Hex(digest),generation))return false;
+        const auto archiveBytes=generation.archiveBytes;
+        const auto archiveFooter=generation.footer;
+        const auto catalogHash=generation.catalogSha;
+        const auto archiveHash=generation.archiveSha;
+        if(!ReadPrivate(sm3Root/L"HSM3TEX1.bin",WorldTextureCatalogBytes,b)||
            !Digest(b,digest)||Hex(digest)!=catalogHash||
            !catalog.Parse(b,archiveBytes)||Hex(catalog.ArchiveDigest())!=archiveHash||
-           !ReadPrivate(bridge/L"SM3"/L"HSM3WIR1.bin",238892,w)||!Digest(w,digest)||
+           !ReadPrivate(sm3Root/L"HSM3WIR1.bin",238892,w)||!Digest(w,digest)||
            Hex(digest)!=L"0a6e9d2c4f125402abd47450a83ae843c5d0735554e7d4dc6cdc76c93454ea56"||!materials.Parse(w))return false;
+        for(const auto& r:catalog.Rows())if(uint64_t(r.offset)+r.bytes>archiveFooter)return false;
         for(const auto& r:materials.Rows())for(auto id:r.material.textures)if(!catalog.Find(id))return false;
         // Each DDS is authenticated before upload; no whole-ARC hash on
-        // the render thread. The pinned bridge verifies the complete ARC.
-        HANDLE f=CreateFileW((bridge/L"Data"/L"TEXTURES.ARC").c_str(),GENERIC_READ,FILE_SHARE_READ,
+        // the render thread. The staged resource set verifies the complete ARC.
+        HANDLE f=CreateFileW((dataRoot/L"TEXTURES.ARC").c_str(),GENERIC_READ,FILE_SHARE_READ,
                              nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(f==INVALID_HANDLE_VALUE)return false;
         BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
@@ -88,7 +93,7 @@ public:
         }
         // World passes always use the source Xbox DDS, even when the
         // general PC archive retains a lower-quality shared texture.
-        HANDLE hd=CreateFileW((bridge/L"SM3"/L"HSM3HDX1.bin").c_str(),GENERIC_READ,FILE_SHARE_READ,
+        HANDLE hd=CreateFileW((sm3Root/L"HSM3HDX1.bin").c_str(),GENERIC_READ,FILE_SHARE_READ,
                               nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(hd==INVALID_HANDLE_VALUE){CloseHandle(f);return false;}
         struct Guard {HANDLE h;~Guard(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}} baseGuard{f},hdGuard{hd};
@@ -102,6 +107,7 @@ public:
         catalog_=std::move(catalog);hd_=std::move(overrides);materials_=std::move(materials);
         file_=f;hdFile_=hd;baseGuard.h=hdGuard.h=INVALID_HANDLE_VALUE;return true;
     }
+public:
     // Optional independent authenticated source sign plan. It is not
     // sufficient to execute a gamma-specialized native program; the caller
     // must also supply exact external texture signs and compiled ABI.

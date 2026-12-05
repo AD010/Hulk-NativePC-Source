@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a private catalog of exact native DDS extents for Metal/Plastic.
-Use the authenticated Category 8 or 9 texture generation. No texture re-encoding.
+Use the authenticated Category 8/9/10 or explicit private 181 generation. No texture re-encoding.
 """
 import argparse
 import bisect
@@ -30,6 +30,9 @@ GENERATIONS = {
         1461133856, 0x57124812,
         'fd058d5e16f133b995bac366828e35c5d94681ff8db090f9fa9e39ca90115b3c'),
 }
+# Both later indexes have the exact Category 9 texture group and ARC.
+GENERATIONS[10] = ('a5cfe50f121cc4513d940f712dc630527181b7967d9b4c8d8d36b5ba14b3dd8d', *GENERATIONS[9][1:])
+GENERATIONS[11] = ('4329cf04b98d7010108501770ad2be1638b96655ac2633b19ceb8e13d4a81b6f', *GENERATIONS[9][1:])
 
 def build(index, wire, parts, category=8):
     need(category in GENERATIONS,'unsupported generation')
@@ -102,7 +105,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--index',type=Path,required=True);p.add_argument('--wire',type=Path,required=True)
     p.add_argument('--parts',type=Path,nargs='+',required=True);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--category',type=int,choices=(8,9),default=8)
+    p.add_argument('--category',type=int,choices=(8,9,10,11),default=8)
     a=p.parse_args();out=a.out.resolve();root=Path(__file__).resolve().parents[2]
     need(not out.exists() and (root==Path('/') or (out!=root and root not in out.parents)) and
          all(out!=v.resolve() for v in (a.index,a.wire,*a.parts)),'fresh private output required')
