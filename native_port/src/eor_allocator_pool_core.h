@@ -26,6 +26,53 @@ struct Pool {
     }
     ++live;return page+4096u-count*stride;
   }
+  // USA 826E5788. Partition the slab list by the highest 4 KiB-aligned
+  // page, classify free blocks by owning page, then release wholly free
+  // pages and rebuild the two lists in original traversal order.
+  template<class Backend> void Trim(Backend& b) {
+    if(!stride)return;
+    if(stride>2044){
+      while(free_head){const auto p=free_head;free_head=b.ReadWord(p);b.Free(p);}
+      return;
+    }
+    std::uint32_t highest=0;
+    for(auto p=pages;p;p=b.ReadWord(p)){
+      if(!(p&4095u) && p>highest)highest=p;
+      b.WriteWord(p+4,0);
+    }
+    const auto cutoff=highest+4096u;
+    std::uint32_t low=0,high=0,high_tail=0;
+    for(auto p=pages;p;){
+      const auto next=b.ReadWord(p);
+      if(p<cutoff){b.WriteWord(p,low);low=p;}
+      else{b.WriteWord(p,high);if(!high_tail)high_tail=p;high=p;}
+      p=next;
+    }
+    for(auto p=free_head;p;){
+      const auto next=b.ReadWord(p);
+      auto owner=p&~4095u;
+      if(p>=cutoff){
+        owner=high;
+        while(owner && (p<owner || p>=owner+4096u))owner=b.ReadWord(owner);
+      }
+      assert(owner); // invalid pool lists violate original preconditions
+      b.WriteWord(p,b.ReadWord(owner+4));b.WriteWord(owner+4,p);
+      p=next;
+    }
+    if(high_tail){b.WriteWord(high_tail,low);low=high;}
+    free_head=0;pages=0;
+    const auto capacity=4088u/stride;
+    for(auto p=low;p;){
+      const auto next=b.ReadWord(p);auto block=b.ReadWord(p+4);
+      std::uint32_t n=0;for(auto q=block;q;q=b.ReadWord(q))++n;
+      if(n==capacity)b.Free(p);
+      else{
+        while(block){const auto following=b.ReadWord(block);b.WriteWord(block,free_head);free_head=block;block=following;}
+        b.WriteWord(p,pages);pages=p;
+      }
+      p=next;
+    }
+  }
   // USA 826B2418. Null release does not change the pool. Original caller
   // guarantees a live block of this pool; the first word becomes a link.
   template<class Backend> void Release(std::uint32_t p,Backend& b) {
@@ -61,12 +108,12 @@ struct Router {
     return result;
   }
   // USA 826B2678. Trim every pool; remove empty noncached records.
-  // The page-level trim and metadata allocator remain backend contracts.
+  // The backing page allocator and metadata allocator remain backend contracts.
   template<class Backend> void Reclaim(Backend& b) {
     for(auto& head:buckets){
       auto** link=&head;
       while(auto* p=*link){
-        b.Trim(p->pool);
+        p->pool.Trim(b);
         if(!p->pool.live && p!=cached){
           *link=p->next;b.DestroyRecord(p);--count;
         }else link=&p->next;
