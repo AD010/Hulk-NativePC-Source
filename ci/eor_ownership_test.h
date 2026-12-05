@@ -26,6 +26,7 @@
 #include "eor_resource_references_test.h"
 #include "eor_anim_active_walk_test.h"
 #include "eor_anim_motion_delta_test.h"
+#include "eor_anim_null_resource_blend_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -57,6 +58,7 @@ inline void TestOriginalOwnership() {
   TestOriginalResourceReferences();
   TestOriginalAnimationActiveWalk();
   TestOriginalAnimationMotionDelta();
+  TestOriginalNullResourceBlend();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
