@@ -88,7 +88,8 @@ private:
         if(file_!=INVALID_HANDLE_VALUE)return false;
         std::vector<uint8_t> b,w;std::array<uint8_t,32> digest{};
         WorldTextureCatalog catalog;WorldMaterialCatalog materials;
-        if(!ReadPrivate(dataRoot/L"index.ind",383216,b)||!Digest(b,digest))return false;
+        const auto indexLimit=WorldTextureIndexReadLimit(direct,requested);
+        if(!indexLimit||!ReadPrivate(dataRoot/L"index.ind",indexLimit,b)||!Digest(b,digest))return false;
         WorldTextureGeneration generation;
         if(!SelectWorldTextureGeneration(direct,requested,b.size(),Hex(digest),generation))return false;
         const auto archiveBytes=generation.archiveBytes;

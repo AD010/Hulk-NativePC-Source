@@ -16,13 +16,20 @@ inline constexpr OwnerAuxiliaryPin Destruction258QuickData{2724672u,L"3d55930d48
 inline constexpr OwnerAuxiliaryPin Destruction273QuickData{2734880u,L"3bfd2430ded38c4e7c4749d1f0c82326fa0971dbaa0cc9a7b8e8a7fe34ac40e4"};
 inline constexpr OwnerAuxiliaryPin Destruction326QuickData{2769024u,L"61f5deffddc2feca2e30c0189bc5fde00b699721d983a7e48bc98db34f6dc0fe"};
 inline constexpr OwnerAuxiliaryPin Destruction334QuickData{2773600u,L"10794981a53324b2ddea093f8c43d11c63eeedc372ce159351d34eedd73356b2"};
+inline constexpr OwnerAuxiliaryPin Destruction336QuickData{2774912u,L"de33a444b5bee5da88b866ad8d7a83aafdd96e832f222af0cb0b34ce96e2fab1"};
 inline constexpr bool MatchesOwnerAuxiliary(OwnerAuxiliaryPin pin,size_t bytes,std::wstring_view sha) noexcept {
     return bytes==pin.bytes&&sha.size()==64&&sha==pin.sha;
 }
-// Generations 11/12/13/14/15 are explicit private direct-Data capture candidates only.
+// Generations 11/12/13/14/15/16 are explicit private direct-Data capture candidates only.
 // The redirected resource bridge still accepts only the old generations.
 inline constexpr bool SelectOwnerGeneration(bool redirected,bool direct,unsigned category,OwnerGeneration& out) noexcept {
-    if(redirected==direct || category<8 || category>15 || (direct&&category<10) || (redirected&&category>10))return false;
+    if(redirected==direct || category<8 || category>16 || (direct&&category<10) || (redirected&&category>10))return false;
+    if(category==16){
+        out={16,false,390032u,42942688u,
+            L"a6eb9467c92752b68c882b5ae2106b120cae45b9bf58b05a926e1b076d147bdb",
+            L"32d03f5f6aaa6da922eea1dd91c46d98016ddba582191756911c38e36e226c96"};
+        return true;
+    }
     if(category==15){
         out={15,false,389920u,42781632u,
             L"f652309de15f7c91b731f56443625a8d06e48cd536220406e6240d3e9ea56088",

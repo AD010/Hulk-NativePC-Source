@@ -4,9 +4,9 @@
 using namespace hulkpc::sm3;
 int main(){
     unsigned generations=0,modes=0;
-    for(unsigned c=0;c<16;++c)for(unsigned r=0;r<2;++r)for(unsigned d=0;d<2;++d){
+    for(unsigned c=0;c<20;++c)for(unsigned r=0;r<2;++r)for(unsigned d=0;d<2;++d){
         OwnerGeneration g{};
-        const bool expected=r!=d&&((r&&c>=8&&c<=10)||(d&&(c>=10&&c<=15)));
+        const bool expected=r!=d&&((r&&c>=8&&c<=10)||(d&&(c>=10&&c<=16)));
         assert(SelectOwnerGeneration(r!=0,d!=0,c,g)==expected);
         ++generations;
         if(!expected){assert(g.category==0);continue;}
@@ -33,7 +33,7 @@ int main(){
     assert(!MatchesOwnerAuxiliary(StagePairQuickData,7481952,StagePairHavoks.sha));
     assert(!MatchesOwnerAuxiliary(StagePairHavoks,7481952,StagePairQuickData.sha));
     assert(!MatchesOwnerAuxiliary(StagePairHavoks,7481953,StagePairHavoks.sha));
-    for(unsigned g=0;g<16;++g)for(unsigned bits=0;bits<16;++bits){
+    for(unsigned g=0;g<20;++g)for(unsigned bits=0;bits<16;++bits){
         const bool rc=(bits&1)!=0,rr=(bits&2)!=0,oc=(bits&4)!=0,sr=(bits&8)!=0;
         const auto m=SelectOriginalDrawModes(rc,rr,oc,sr,g);
         assert(m.capture==(rc&&oc)&&m.replace==(rr&&sr&&g<11));
