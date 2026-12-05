@@ -87,6 +87,43 @@ int main(){
    assert(values.size()==1);
    assert((values[0]==std::array<float,4>{64.f/255.f,1.f,0.f,128.f/255.f}));
  }
+ // Run 345 Draw 384, BuildingWithWindows/ForwardLightmap4:
+ // declaration has a 192-byte stream (four 48-byte vertices). The
+ // original capture contains layout/ownership, not raw vertex values;
+ // synthetic unequal lanes detect swizzles and cross-attribute reads.
+ {
+   std::vector<std::byte> stream;
+   for(unsigned i=0;i<4;++i) {
+     F32(stream,float(i));F32(stream,-2.f);F32(stream,3.f);
+     U32(stream,0xff000080u+i); // TANGENT0 offset 12
+     U32(stream,0x8040ff00u+i); // NORMAL0 offset 16
+     for(unsigned uv=0;uv<3;++uv) {
+       U16(stream,0x3c00u);U16(stream,0xbc00u);
+       U16(stream,0x3800u);U16(stream,0x0000u);
+     }
+     F32(stream,float(i+10u));
+   }
+   assert(stream.size()==192u);
+   const auto position=DecodeVerifiedAttributeBytes(stream,48,4,
+       {0,3,AttributeEncoding::BigFloat32});
+   const auto tangent=DecodeVerifiedAttributeBytes(stream,48,4,
+       {12,4,AttributeEncoding::BigArgb8});
+   const auto normal=DecodeVerifiedAttributeBytes(stream,48,4,
+       {16,4,AttributeEncoding::BigArgb8});
+   const auto ordinal=DecodeVerifiedAttributeBytes(stream,48,4,
+       {44,1,AttributeEncoding::BigFloat32});
+   for(unsigned i=0;i<4;++i) {
+     assert((position[i]==HostAttribute{float(i),-2.f,3.f,0.f}));
+     assert((tangent[i]==HostAttribute{0.f,0.f,float(128u+i)/255.f,1.f}));
+     assert((normal[i]==HostAttribute{64.f/255.f,1.f,float(i)/255.f,128.f/255.f}));
+     assert((ordinal[i]==HostAttribute{float(i+10u),0.f,0.f,0.f}));
+   }
+   for(unsigned uv=0;uv<3;++uv) {
+     const auto value=DecodeVerifiedAttributeBytes(stream,48,4,
+         {20u+8u*uv,4,AttributeEncoding::BigFloat16});
+     for(const auto& vertex:value)assert((vertex==HostAttribute{1.f,-1.f,.5f,0.f}));
+   }
+ }
  const auto m=Mesh();
  auto uv=DecodeVerifiedAttribute(m,{12,2,AttributeEncoding::BigFloat32});
  assert(uv.size()==3 && uv[1][0]==0.25f && uv[1][1]==0.5f && uv[1][2]==0);
