@@ -8,6 +8,7 @@
 #include "../native_port/src/eor_spirv_full_color_write.h"
 #include "../native_port/src/eor_spirv_sample_depth20e4.h"
 #include "../native_port/src/eor_spirv_vertex_float_bits.h"
+#include "../native_port/src/eor_runtime_vertex_compaction.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -59,6 +60,29 @@ int main(int argc,char** argv) {
     Require(examined_vertex_bits.size()==2597u && normal_bits==977u && tangent_bits==666u,
         "Original normal/tangent float bit-carrier census changed");
     std::cout<<"[HULK/PRIVATE-PROJECTION] Original vertex float bit-carriers verified\n";
+    // Run 345: four independent resolutions rejected Draw 384 of 489.
+    // Original USA archive, BuildingWithWindows/ForwardLightmap4, slot 13.
+    // Source container digests recovered from the original indexed record;
+    // the matching XDK debug technique names independently verify the pair.
+    const aot::Digest rejected_vs{0x91u,0x94u,0x2cu,0xb7u,0x6cu,0xb3u,0xfcu,0x48u,0xe5u,0xf6u,0x25u,0xadu,0x0au,0xd7u,0x2eu,0x89u,0x79u,0xd7u,0x4cu,0xe9u,0x15u,0x1eu,0x7cu,0x3fu,0x46u,0x7cu,0xcdu,0xc3u,0xc4u,0xbeu,0x3eu,0xceu};
+    const aot::Digest rejected_ps{0x1fu,0x2cu,0x48u,0x7cu,0x8du,0x0eu,0x13u,0x00u,0x46u,0x66u,0xc5u,0xd4u,0x67u,0xa8u,0x03u,0x1eu,0xa0u,0xc8u,0x05u,0x99u,0x11u,0x82u,0x32u,0x6du,0xf3u,0x9fu,0x00u,0xd3u,0x7bu,0x30u,0xedu,0x9bu};
+    Require(effects.HasPair(0x2d16f6e9u,13u,rejected_vs,rejected_ps),
+        "Run 345 original effect/pass identity mismatch");
+    const auto* rejected_vertex=bank.Find(rejected_vs,aot::Stage::Vertex);
+    Require(rejected_vertex && bank.Find(rejected_ps,aot::Stage::Pixel),
+        "Run 345 original shader pair absent");
+    uint32_t declared_bits=0;
+    const auto carrier_bits=gpu::live::ScalarNormalTangentFloatBitcastMask(
+        rejected_vertex->spirv,&declared_bits);
+    Require((declared_bits&2u)!=0u && carrier_bits==declared_bits,
+        "Run 345 original NORMAL/TANGENT float carrier proof failed");
+    for(uint32_t location=1;location<=2;++location) {
+      if(!(declared_bits&(1u<<location)))continue;
+      Require(gpu::live::VerifiedRuntimeNormalTangentBits(
+          location,4u,0x182886u,4u,(carrier_bits&(1u<<location))!=0u),
+          "Run 345 live D3DCOLOR declaration rejected");
+    }
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Run 345 original material vertex carrier passed\n";
     // Run the exact production 4x Float24 lowering on the authenticated
     // FillRect pair before compiling the large PPC/game target. This
     // reproduces the CPU-side rejection in Release #332 without Vulkan.
