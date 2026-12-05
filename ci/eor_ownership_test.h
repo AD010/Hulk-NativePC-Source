@@ -1,0 +1,82 @@
+#pragma once
+#include "eor_allocator_pool_core.h"
+#include "eor_shared_anim_lifecycle.h"
+#include <array>
+#include <cassert>
+#include <map>
+#include <vector>
+
+inline void TestOriginalOwnership() {
+  using namespace hulk::eor;
+  using namespace shared_anim;
+  using Event=std::array<std::uintptr_t,4>;
+  struct Ops {
+    std::array<FirstPayload,8> first{};
+    std::array<SecondPayload,8> second{};
+    std::vector<Event> events;
+    FirstPayload& First(std::uint32_t h){return first.at(h);}
+    SecondPayload& Second(std::uint32_t h){return second.at(h);}
+    void Destroy(std::uintptr_t o,unsigned f){events.push_back({1,o,f,0});}
+    void ReleasePayload(unsigned h,unsigned s,unsigned b){events.push_back({2,h,s,b});}
+    void ReleaseNode(ordered_table::InsertNode& n,unsigned s,unsigned b) noexcept {events.push_back({3,n.value,s,b});}
+    void ReleaseAux(std::uintptr_t o){events.push_back({4,o,0,0});}
+  } ops;
+  ops.events.reserve(32);
+  Lifecycle m;
+  std::array<ordered_table::InsertNode,8> n{};
+  ops.first[1]={11,2};ops.first[2]={22,1};ops.first[3]={0,0};
+  m.first.Insert(n[0],10,1);m.first.Insert(n[1],20,2);
+  m.first.Insert(n[2],15,0);m.first.Insert(n[3],30,3);
+  using R=Lifecycle::ReleaseResult;
+  assert(m.Release(9,11,ops)==R::NotFound);
+  assert(m.Release(10,11,ops)==R::Retained && ops.first[1].references==1);
+  assert(m.Release(10,22,ops)==R::Destroyed); // scans beyond key
+  assert((ops.events==std::vector<Event>{{1,22,1,0},{2,2,40,40},{3,2,28,28}}));
+  assert(m.Release(30,0,ops)==R::Retained && ops.first[3].references==0xffffffffu);
+  m.first.Erase(n[2]); // destructor precondition: non-null payload
+  ops.events.clear();ops.second[4]={41,0};ops.second[5]={51,52};
+  m.second.Insert(n[4],1,4);m.second.Insert(n[5],2,5);
+  m.ClearSecondPayloads(ops);
+  assert((ops.events==std::vector<Event>{{4,41,0,0},{4,0,0,0},{2,4,16,16},{4,51,0,0},{4,52,0,0},{2,5,16,16},{3,5,28,28},{3,4,28,28}}));
+  assert(!m.second.head && !m.second.root);
+  ops.events.clear();m.second.Insert(n[6],7,6);
+  m.DestroyTables(ops);
+  assert((ops.events==std::vector<Event>{{1,11,1,0},{2,1,40,40},{2,3,40,40},{3,3,28,28},{3,1,28,28},{3,6,28,28}}));
+  assert(!m.first.root && !m.second.root && !m.first.head && !m.second.head);
+  m.DestroyTables(ops);
+
+  struct Backend {
+    std::array<allocator::PoolRecord,16> records{};
+    unsigned used=0,fail=0,reclaims=0,trimmed=0,destroyed=0;
+    std::uint32_t next=0x10000;
+    std::map<std::uint32_t,std::uint32_t> words;
+    std::vector<std::uint32_t> sizes;
+    std::uint32_t Allocate(std::uint32_t size,unsigned align){
+      assert(align==16);sizes.push_back(size);if(fail){--fail;return 0;}
+      const auto p=next;next+=((size+4095u)/4096u)*4096u;return p;
+    }
+    std::uint32_t ReadWord(std::uint32_t p){return words.at(p);}
+    void WriteWord(std::uint32_t p,std::uint32_t v){words[p]=v;}
+    allocator::PoolRecord* NewRecord(){return &records.at(used++);}
+    void Trim(allocator::Pool&){++trimmed;}
+    void DestroyRecord(allocator::PoolRecord*){++destroyed;}
+    void TrimRecords(){++reclaims;}
+  } b;
+  allocator::Router router;
+  auto a=router.Acquire(28,28,b);auto c=router.Acquire(28,28,b);
+  assert(a==0x10000+4096-146*28 && c==a+28);
+  assert(router.cached->pool.live==2 && router.count==1 && b.used==1);
+  router.Release(a,28,28,b);assert(router.Acquire(28,12,b)==a); // size-only cache
+  auto d=router.Acquire(40,40,b);assert(d==0x11000+4096-102*40);
+  assert(router.count==2);router.Release(c,28,28,b);assert(router.cached_size==28);
+  assert(router.Acquire(28,28,b)==c);
+  auto e=router.Acquire(1,1,b);assert(e==0x12008 && router.cached->pool.stride==4);
+  b.fail=1;auto f=router.Acquire(2045,3,b);assert(f==0x13000 && b.reclaims==1);
+  router.Release(f,2045,3,b);assert(router.Acquire(2045,3,b)==f);
+  b.fail=2;assert(router.Acquire(2048,4,b)==0 && b.reclaims==2);
+  const auto count=router.count;router.Release(0,0,0,b);assert(router.count==count);
+  assert(b.trimmed>0 && b.destroyed==0);
+  router.Release(e,1,1,b);
+  (void)router.Acquire(28,28,b);router.Reclaim(b);
+  assert(!router.Find(1,1) && b.destroyed==2 && router.count==count-2);
+}
