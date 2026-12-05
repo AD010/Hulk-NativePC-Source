@@ -1,5 +1,5 @@
 #pragma once
-#include "Sm3WorldMaterialWire.h"
+#include "Sm3SourceMaterialLoader.h"
 #include <algorithm>
 #include <bitset>
 #include <cstring>
@@ -21,6 +21,27 @@ struct AuthoredMaterialRecord {
         const auto i=std::find_if(fields.begin(),fields.end(),[slot](const auto& f){return f.slot==slot;});
         return i==fields.end()?nullptr:&*i;
     }
+    // Reconstruct the original initialization state without turning missing
+    // or padded numeric components into live Draw witnesses.
+    bool DecodeInitial(SourceMaterialInitial& out)const {
+        SourceMaterialLoadPlan plan;plan.slots=slots;plan.fields.reserve(fields.size());
+        std::vector<uint8_t> wire,tail;
+        auto append=[](std::vector<uint8_t>& dst,uint32_t v){
+            for(unsigned n=4;n;--n)dst.push_back(uint8_t(v>>(8*(n-1))));
+        };
+        const auto nt=std::count_if(fields.begin(),fields.end(),[](const auto& f){return f.kind==1;});
+        append(wire,classId);append(wire,header0);append(wire,header1);append(wire,static_cast<uint32_t>(nt));
+        for(const auto& f:fields){
+            if(f.kind>2||f.width<1||f.width>4)return false;
+            const auto kind=f.kind==0?SourceMaterialSlotKind::Numeric:f.kind==1?SourceMaterialSlotKind::Texture:
+                f.encoded>>16==0x2e?SourceMaterialSlotKind::Extra2e:SourceMaterialSlotKind::Extra2c;
+            plan.fields.push_back({f.slot,f.nameCrc,f.encoded,kind,static_cast<uint8_t>(f.width)});
+            for(unsigned n=f.width;n<4;++n)if(f.words[n])return false;
+            for(unsigned n=0;n<f.width;++n)append(f.kind==1?wire:tail,f.words[n]);
+        }
+        wire.insert(wire.end(),tail.begin(),tail.end());
+        return DecodeSourceMaterialInitial(plan,wire,classId,key,out);
+    }
 };
 inline constexpr size_t AuthoredMaterialBankBytes=3320488;
 inline constexpr wchar_t AuthoredMaterialBankSha[]=L"ea924a650020c22097dd3ae6341af7052f6500a53f30245bfea770bac95b36b5";
@@ -37,9 +58,6 @@ public:
         std::map<uint32_t,std::vector<std::array<uint32_t,5>>> schemas;
         std::map<uint32_t,uint32_t> sizes;
         size_t pos=16,fields=0,tex=0,numeric=0,extra=0,words=0;
-        auto append=[](std::vector<uint8_t>& wire,uint32_t v){
-            for(unsigned n=4;n;--n)wire.push_back(uint8_t(v>>(8*(n-1))));
-        };
         for(unsigned i=0;i<11622;++i){
             if(b.size()-pos<40)return false;
             const auto p=b.data()+pos;pos+=40;
@@ -54,7 +72,6 @@ public:
             if(!newSize&&si->second!=r.slots)return false;
             std::bitset<512> occupied;
             std::vector<std::array<uint32_t,5>> schema;schema.reserve(count);
-            std::vector<uint8_t> wire,tail;append(wire,r.classId);append(wire,r.header0);append(wire,r.header1);append(wire,nt);
             unsigned textures=0;
             r.fields.reserve(count);
             for(uint32_t j=0;j<count;++j,pos+=36){
@@ -70,22 +87,20 @@ public:
                     if(type!=types[f.width-1])return false;
                     for(unsigned n=0;n<f.width;++n){
                         if(!std::isfinite(std::bit_cast<float>(f.words[n])))return false;
-                        append(tail,f.words[n]);
                     }
                     ++numeric;words+=f.width;
                 }else if(f.kind==1){
                     if(f.width!=1||type!=0x2a||!f.words[0])return false;
-                    append(wire,f.words[0]);++textures;++tex;
+                    ++textures;++tex;
                 }else{
                     if(f.width!=1||(type!=0x2c&&type!=0x2e))return false;
-                    append(tail,f.words[0]);++extra;
+                    ++extra;
                 }
                 schema.push_back({f.slot,f.kind,f.width,f.nameCrc,f.encoded});
                 r.fields.push_back(f);++fields;
             }
-            if(textures!=nt)return false;
-            wire.insert(wire.end(),tail.begin(),tail.end());
-            if(WorldMaterialCrc(wire)!=r.key)return false;
+            SourceMaterialInitial initial;
+            if(textures!=nt||!r.DecodeInitial(initial))return false;
             auto [mi,newSchema]=schemas.emplace(r.effect,schema);
             if(!newSchema&&mi->second!=schema)return false;
             tmp.push_back(std::move(r));
