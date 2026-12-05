@@ -6,7 +6,7 @@ existing banks, discard matching evidence or reset main.
 
 Private current checkpoint:
 [PC2008_RESUME.md](https://github.com/AD010/hulk-cloud/blob/main/research/2026-12-05/pc2008/PC2008_RESUME.md),
-recorded at 175d2e5f165831504ed22c46bbc48dbd0159b67c.
+updated at d80dc1bdaa5f36d6b50b71c4eaa2ef14eca2d7ac.
 It contains the owner-only Library paths, file IDs, exact SHA-256,
 source-generation distinctions and missing assets. Prefer any later verified
 checkpoint. Original game files and checkpoint contents remain private.
@@ -38,7 +38,7 @@ or runtime proof. Last successful Windows run remains #344 at
 
 Read native_port/analysis/DECOMP_RESUME.md and the private pointer linked
 there. It includes the original mapped USA image and matching ledger
-(2009 exact bodies / 2387 examined at that checkpoint, not total coverage),
+(2015 exact bodies / 2399 examined at checkpoint 03, not total coverage),
 verified 32-bit layouts, SharedAnimManager and subsequent changes.
 Do not apply PPC offsets blindly to the PC executable. Use original x86
 witnesses for the mod. Follow the newest parallel commits, not just this
@@ -48,9 +48,9 @@ dated snapshot.
 
 | System | Existing evidence | Still required |
 |---|---|---|
-| Direct copy-in | stage_pc_copyin.py; Category 10 pins and direct owner selector | Complete actual coherent ARC/IND + compiled ASI install |
+| Direct copy-in | stage_pc_copyin.py; Category 10 pins and direct owner selector | Complete ARC/IND recovered; compiled ASI install and gameplay validation remain |
 | SM3 | 2597 source passes; native bank readers; descriptor correction and shared texture routes | Verified original live owner, shader technique, full source bindings, actual world Draw |
-| Geometry | 17143 meshes; HSM3GIX1, GeometryArchive; 243 original mesh crosswalk candidates | Active original owner and authenticated rigid upload/Draw |
+| Geometry | 17143 meshes; HSM3GIX1, GeometryArchive; 657 original mesh crosswalk candidates | Active original owner and authenticated rigid upload/Draw |
 | Skinning | 733 nonempty bone palettes | Exact original bone matrix producer and shader binding |
 | Lighting | PC group-2 layout recovered | Xbox 34-slot light producer and actual shadow/lighting paths |
 | Clouds/post | Existing source effects and sky resources | Authentic passes with real render targets and state |
@@ -61,3 +61,27 @@ Do not report offline decoding as runtime completion. Preserve Category 10,
 one manual Release workflow, no game ZIP without owner approval. Update
 the private inventory and this pointer at each material milestone and
 before context exhaustion; retain earlier files and newer parallel commits.
+
+## Complete resource recovery — latest update
+
+All 13 exact Category 10 files (2,097,665,696 bytes) restored and verified
+against the existing pinned staging table, all 12 ARC directories checked.
+All 12 changed index groups retain the original PC IDs. The 60 previously
+verified HD RGB candidates and their 145 embedded occurrences in 41
+datasets were reproduced exactly; no additional model conversion claimed.
+All needed resource bytes are persisted in the private Library, with
+exact part hashes and locations in the private continuation manifest.
+HSM3SGN2 (6669 source signs) and HSM3TEX2 (5341 supplemental DDS, 927135896
+bytes) also restored with exact prior SHA pins and uploaded. Use the new
+tools/restore_split_bank.py with the trusted whole SHA and byte count
+to reassemble the saved parts without regenerating any textures. Actual
+full-corpus restoration of TEX2, TEXTURES and DATASETS passed all three
+whole SHA checks; five synthetic restoration/rejection checks passed.
+The script requires Python 3.11+ and a destination supporting hard links.
+
+The compiled SM3 program/ABI ZIPs and native GNV1 are confirmed by the
+private release metadata but their bytes have not been recovered locally
+in this update. Restore them through the authorized existing runner.
+No new Windows or gameplay validation. The resource generation is
+complete; it does not mean all Xbox systems or 818 destruction records
+are working in the original PC game. Closure remains 162/818.
