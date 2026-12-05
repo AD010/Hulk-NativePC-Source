@@ -40,6 +40,7 @@
 #include "eor_anim_pool_trim_test.h"
 #include "eor_anim_pool_metadata_test.h"
 #include "eor_anim_pool_manager_test.h"
+#include "eor_anim_pool_lifecycle_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -88,6 +89,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationPoolTrim();
   TestOriginalAnimationPoolMetadata();
   TestOriginalAnimationPoolManager();
+  TestOriginalAnimationPoolLifecycle();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
