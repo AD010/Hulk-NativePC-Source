@@ -71,3 +71,8 @@ separate categories; no fabricated recovered class names or layouts.
 Before another context limit update both checkpoint pointers with
 actual committed evidence and archive hash. Existing Release workflow
 unchanged; no new Windows game validation in this pass.
+
+## Update 04 — current continuation (supersedes previous next tasks)
+
+Private checkpoint pointer update ec22bef5787e391b40e206125b6efa32ba8c124a; latest private archive 140 files plus SHA256SUMS. Native commits 2a7bfa8, 1757c7d, defe04b, 9799c66, ab73d8e. Ordered-table arbitrary erase (USA 826B1050..826B16C8) recovered; 10000 insertion and 10000 deletion transitions compared against original bounded PPC instructions (7941 unique erases, 1396 duplicate detaches, 663 promotions); live and detached node fields and head/root match. Reverse clear (826B0B00/826B16D8) recovered, ordering regression passed; not instruction-differential tested. Combined GCC/Clang ASan/UBSan pass. Exact matching ledger unchanged.
+Next: allocator internals 826B29A0/826B2720, first payload decrement/zero release 822FDF70, second-table cleanup 822FE038 (PC 004C15F0), constructor and increment callsites. The main destructor does not call auxiliary cleanup; do not merge them without evidence. Follow saved private evidence and latest parallel commits. No live caller replacement or Windows release verification; Release workflow unchanged.
