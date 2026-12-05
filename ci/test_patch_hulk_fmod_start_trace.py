@@ -1,5 +1,5 @@
 import unittest
-from patch_hulk_fmod_start_trace import patch
+from patch_hulk_fmod_start_trace import patch, instructions, translated
 
 SELECT = '''DEFINE_REX_FUNC(sub_82838650) {
   REX_FUNC_PROLOGUE();
@@ -74,6 +74,33 @@ class TracePatch(unittest.TestCase):
         old={k:'\n'.join(l for l in v.splitlines() if 'HULK_FMOD_CACHED_RECORD_V1' not in l)+'\n' for k,v in out.items()}
         self.assertEqual(patch(old),out)
         with self.assertRaises(ValueError):patch({'a':a.replace('mulli r10,r11,24','mulli r10,r11,20'),'b':b})
+    def test_named_codegen_functions_are_separate_owners(self):
+        # A legitimate unrelated named function used to be attributed
+        # to the preceding sub_ address, raising Duplicate function prologue.
+        foreign = '''DEFINE_REX_FUNC(FMOD_UnrelatedAlias) {
+  REX_FUNC_PROLOGUE();
+  // Block: 0x82838664
+  // lwz r11,76(r27)
+  r11.u64 = PPC_LOAD_U32(r27.u32 + 76);
+}
+'''
+        source = SELECT + foreign + START + foreign
+        rows, prologues = instructions(source.splitlines())
+        self.assertEqual(set(prologues), {0x82838650, 0x82839368})
+        self.assertEqual(sum(r[1] == 0x82838664 for r in rows), 1)
+        out = patch({'one':source})
+        self.assertEqual(out['one'].count(foreign), 2)
+        self.assertEqual(patch(out), out)
+        # Reject genuine duplicate target bodies even across source units.
+        with self.assertRaises(ValueError):
+            patch({'a':SELECT,'b':START,'duplicate':SELECT})
+        # Never bind an instruction to a translation in another symbol.
+        with self.assertRaises(ValueError):
+            translated(['  // lwz r11,76(r27)',
+                        'DEFINE_REX_FUNC(NamedAlias) {',
+                        'r11.u64 = PPC_LOAD_U32(r27.u32 + 76);'],
+                       0, r'PPC_LOAD_U32')
+
     def test_reject(self):
         for a,b in [(SELECT,START.replace('ori r10,r10,8','ori r10,r10,4')),
                     (SELECT,START.replace('bl 0x82838650','bl 0x82838654')),

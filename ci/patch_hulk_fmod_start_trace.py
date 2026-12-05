@@ -8,7 +8,12 @@ import re
 from pathlib import Path
 
 PIN = '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0'
-FUNC = re.compile(r'^DEFINE_REX_FUNC\(sub_([0-9a-fA-F]{8})\)')
+# A named/aliased recompiled function is a boundary too, even if its
+# symbol is not sub_XXXXXXXX. Never attribute its prologue or blocks to
+# the preceding original FMOD method.
+FUNC_START = re.compile(r'^\s*DEFINE_REX_FUNC\(')
+FUNC = re.compile(r'^\s*DEFINE_REX_FUNC\(sub_([0-9a-fA-F]{8})\)')
+TARGETS = frozenset((0x82838650, 0x82839368))
 LABEL = re.compile(r'^\s*loc_([0-9a-fA-F]{8}):')
 BLOCK = re.compile(r'^\s*// Block: 0x([0-9a-fA-F]{8})\s*$')
 ASM = re.compile(r'^\s*// ([a-z][a-z0-9_.+-]*(?:\s+.*?)?)\s*$')
@@ -21,11 +26,18 @@ def instructions(lines):
     out = []
     prologues = {}
     seen = set()
+    target_headers = set()
     for i, line in enumerate(lines):
-        m = FUNC.match(line)
-        if m:
-            owner = address = int(m[1], 16)
+        if FUNC_START.match(line):
+            m = FUNC.match(line)
+            owner = address = int(m[1], 16) if m else None
             seen.clear()
+            if owner not in TARGETS:
+                owner = address = None
+            else:
+                if owner in target_headers:
+                    raise ValueError('Duplicate FMOD function definition')
+                target_headers.add(owner)
             continue
         if owner is None:
             continue
@@ -39,11 +51,10 @@ def instructions(lines):
             continue
         m = ASM.match(line)
         if m:
-            if owner in (0x82838650, 0x82839368):
-                if address & 3 or address in seen:
-                    raise ValueError("Duplicate or unaligned PPC instruction address")
-                seen.add(address)
-                out.append((owner, address, i, m[1]))
+            if address & 3 or address in seen:
+                raise ValueError("Duplicate or unaligned PPC instruction address")
+            seen.add(address)
+            out.append((owner, address, i, m[1]))
             address += 4
     return out, prologues
 
@@ -58,7 +69,7 @@ def translated(lines, index, pattern):
     matches = []
     for i in range(index + 1, min(index + 12, len(lines))):
         line = lines[i]
-        if ASM.match(line) or LABEL.match(line) or BLOCK.match(line) or FUNC.match(line):
+        if ASM.match(line) or LABEL.match(line) or BLOCK.match(line) or FUNC_START.match(line):
             break
         m = re.search(pattern, line)
         if m:
@@ -86,6 +97,9 @@ def patch_new_selection(sources):
         ins, pros = instructions(seq)
         rows.extend((name, *row) for row in ins)
         prologues.update({(name, owner): i for owner, i in pros.items()})
+    for owner in TARGETS:
+        unique([key for key in prologues if key[1] == owner],
+               'Missing or duplicate original FMOD function prologue')
     selector = 0x82838650
     child = unique([r for r in rows if r[1] == selector and r[2] == 0x82838664
                     and re.fullmatch(r'lwz r11,\s*76\(r27\)', r[4])], 'Selector parent load not unique')
@@ -164,7 +178,7 @@ def main():
     sources = {}
     for file in args.generated.glob('*_recomp.*.cpp'):
         source = file.read_text(encoding='utf-8')
-        if PREFIX in source or LEGACY in source or any(int(m[1],16) in (0x82838650, 0x82839368) for m in re.finditer(FUNC.pattern, source, re.M)):
+        if PREFIX in source or LEGACY in source or any(int(m[1],16) in TARGETS for m in re.finditer(FUNC.pattern, source, re.M)):
             sources[file] = source
     try:
         updated = patch(sources)
