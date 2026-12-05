@@ -90,7 +90,13 @@ inline std::vector<std::byte> GatherRuntimeVertexBytes(
 // (x,y,z,1) expansion, not numeric uint conversion or SNORM8 decoding.
 // Float3/Float4 live declarations are also admissible for either semantic
 // when the actual shader proves the uint4 -> float4 bitcast. Packed formats
-// still require separate conversion witnesses.
+// still require separate conversion witnesses. D3DCOLOR 0x182886 is
+// an original USA declaration type (table 82E2FCE0); RuntimeAttribute
+// decodes its BE A,R,G,B bytes to unsigned normalized R,G,B,A. NORMAL or
+// TANGENT is determined independently by the live declaration's usage,
+// not the format name. Admit that decoded float4 only for the actual
+// scalar shader's proven uint4 -> float4 bitcast. No signed remapping,
+// second gamma conversion, or raw packed integer is implied.
 inline constexpr bool VerifiedRuntimeNormalTangentBits(
     uint32_t location,uint32_t shader_components,uint32_t packed_type,
     uint32_t source_components,bool shader_float_bitcast=false) noexcept {
@@ -98,7 +104,8 @@ inline constexpr bool VerifiedRuntimeNormalTangentBits(
   return (packed_type==0x1a2186u && source_components==4u) ||
          (location==1u && packed_type==0x2a23b9u && source_components==3u) ||
          (shader_float_bitcast && ((packed_type==0x2a23b9u && source_components==3u) ||
-                                   (packed_type==0x1a23a6u && source_components==4u)));
+                                   ((packed_type==0x1a23a6u || packed_type==0x182886u) &&
+                                    source_components==4u)));
 }
 // The original scalar normal/tangent ABI uses asfloat(uint4) when
 // R11G11B10 packing is disabled. Preserve IEEE bits, never numeric casts.
