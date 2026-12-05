@@ -1,10 +1,10 @@
-# Current EoR decompilation continuation point — 2026-12-05, checkpoint 02
+# Current EoR decompilation continuation point — 2026-12-05, checkpoint 03
 
 Fetch current main first. Never reset parallel NativePC or PC2008 work.
 Read the persistent private checkpoint index:
 [DECOMP_RESUME.md](https://github.com/AD010/hulk-cloud/blob/main/research/2026-12-04/pc_usa_vm/DECOMP_RESUME.md).
-Its update-02 commit is e8361e007a97a39525704cf5a4e4b10790c694b0.
-The latest private Library archive contains 130 files and a SHA256SUMS
+Its update-03 commit is 05362a80b7193e11fbfa4948287fa2a7c4331c2e.
+The latest private Library archive contains 137 files and a SHA256SUMS
 manifest, including the authenticated mapped USA image, all previous
 checkpoint files, new source, objects, reports and deduplicated ledger.
 The archive is private research, not a Release; do not publish it.
@@ -44,11 +44,25 @@ object pointer at +0 is destroyed via vslot 0 with flag 1. PC auxiliary
 cleanup 004C15F0 releases two pointers and a 16-byte payload separately.
 Full ownership, balance and allocator contracts are not yet recovered.
 
+## Update 03
+
+Native source b0dc32de5008177a3133f04e7335e5ae9ac129c6 adds
+ordered-table search, insertion with red-black rotations, duplicate detach
+and representative promotion. Direct original USA instruction comparison:
+10000 insertions and search hints, 460 duplicate detaches, 225 promotions;
+all live node links, keys, payloads, tags, root and head matched. The 2528
+duplicate insertions are a subset of the total. 2315 unsupported ordinary
+erase refusals were native-only tests. GCC and Clang ASan/UBSan combined
+core passed at x86-64 without AVX/AVX2; verified all local header blob IDs.
+No new exact machine-body matching claim, no live runtime substitution.
+Private reproducer 7ed99c69253c98bb780112e3de42d67dcbbd7106.
+
 ## Next concrete tasks
 
-Resume from saved ledger, not re-extraction. Recover original table
-insert/erase and balancing (PC 005FCD90, USA 826B0C60), then payload
-ownership, class signatures and destructor semantics. Continue exact
+Resume from saved ledger, not re-extraction. Continue unique-key erase
+at USA 826B114C..826B16C8 and PC 005FD070, then payload ownership,
+class signatures and destructor semantics. Do not repeat completed
+insert and duplicate removal paths. Continue exact
 compiler/ABI calibration using the nonmatching queue and PE evidence:
 linker 8.0 both, USA Rich header verified, C++ product 006e build 6502
 and 2909/5603/6251. Exact compiler and flags remain unproven.
