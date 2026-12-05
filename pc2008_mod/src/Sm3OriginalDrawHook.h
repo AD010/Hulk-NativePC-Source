@@ -135,7 +135,7 @@ inline bool Install(const wchar_t* ini){
     const bool requestCapture=GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1;
     const bool requestReplace=GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)==1;
     const unsigned directGeneration=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
-    if(!requestCapture&&(!requestReplace||directGeneration==11))return false;
+    if(!requestCapture&&(!requestReplace||directGeneration>=11))return false;
     std::call_once(installOnce,[&]{
         if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return;
         for(size_t i=0;i<DrawSites.size();++i){
@@ -147,7 +147,7 @@ inline bool Install(const wchar_t* ini){
         // Capture-only operation does not need the compiled shader bank.
         // Replacement still requires the original executable and bank gates.
         bool shaderReady=false;
-        if(requestReplace&&directGeneration!=11){
+        if(requestReplace&&directGeneration<11){
             try{
                 NativeShaderBank check;
                 shaderReady=check.Open(bankRoot/L"programs",bankRoot/L"HSM3ABI1.bin")&&

@@ -12,13 +12,20 @@ struct OwnerGeneration {
 struct OwnerAuxiliaryPin {size_t bytes{};std::wstring_view sha;};
 inline constexpr OwnerAuxiliaryPin StagePairQuickData{2679904u,L"dcc6223826ea19d4662b8dbd888214dd636ae95de77bbd0e0652aa652718cffe"};
 inline constexpr OwnerAuxiliaryPin StagePairHavoks{7481952u,L"8c91cc8f038f4fab2db5c0ff473a8fa458f378fa0a542ab880ea04a02391ba5c"};
+inline constexpr OwnerAuxiliaryPin Destruction258QuickData{2724672u,L"3d55930d4857909e38cf96869d6272b828b4fb5c2d82868f16fb99284f022e47"};
 inline constexpr bool MatchesOwnerAuxiliary(OwnerAuxiliaryPin pin,size_t bytes,std::wstring_view sha) noexcept {
     return bytes==pin.bytes&&sha.size()==64&&sha==pin.sha;
 }
-// Generation 11 is an explicit private direct-Data capture candidate only.
+// Generations 11/12 are explicit private direct-Data capture candidates only.
 // The redirected resource bridge still accepts only the old generations.
 inline constexpr bool SelectOwnerGeneration(bool redirected,bool direct,unsigned category,OwnerGeneration& out) noexcept {
-    if(redirected==direct || category<8 || category>11 || (direct&&category<10) || (redirected&&category==11))return false;
+    if(redirected==direct || category<8 || category>12 || (direct&&category<10) || (redirected&&category>10))return false;
+    if(category==12){
+        out={12,false,386480u,39601984u,
+            L"d72216c431733360ad1c99a4095ef064f9d5733d3dc400eddfbd0b32130bfb4c",
+            L"e1c1191f4e4a220bda44fb61867a542348945771f88a3a665dec6902bb19e308"};
+        return true;
+    }
     if(category==11){
         out={11,false,383216u,37509088u,
             L"4329cf04b98d7010108501770ad2be1638b96655ac2633b19ceb8e13d4a81b6f",
@@ -47,10 +54,10 @@ struct OriginalDrawModes {
     bool capture{},replace{};
     constexpr bool Any()const noexcept{return capture||replace;}
 };
-// Capture has no compiled shader bank dependency. Generation 11 must
-// never activate replacement, even if both INI switches are set.
+// Capture has no compiled shader bank dependency. New private generations
+// must never activate replacement, even if both INI switches are set.
 inline constexpr OriginalDrawModes SelectOriginalDrawModes(bool requestCapture,bool requestReplace,
     bool ownerReady,bool shaderReady,unsigned directGeneration) noexcept {
-    return {requestCapture&&ownerReady,requestReplace&&shaderReady&&directGeneration!=11};
+    return {requestCapture&&ownerReady,requestReplace&&shaderReady&&directGeneration<11};
 }
 }

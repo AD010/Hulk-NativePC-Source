@@ -6,7 +6,7 @@ int main(){
     unsigned generations=0,modes=0;
     for(unsigned c=0;c<16;++c)for(unsigned r=0;r<2;++r)for(unsigned d=0;d<2;++d){
         OwnerGeneration g{};
-        const bool expected=r!=d&&((r&&c>=8&&c<=10)||(d&&(c==10||c==11)));
+        const bool expected=r!=d&&((r&&c>=8&&c<=10)||(d&&(c>=10&&c<=12)));
         assert(SelectOwnerGeneration(r!=0,d!=0,c,g)==expected);
         ++generations;
         if(!expected){assert(g.category==0);continue;}
@@ -36,7 +36,7 @@ int main(){
     for(unsigned g=0;g<16;++g)for(unsigned bits=0;bits<16;++bits){
         const bool rc=(bits&1)!=0,rr=(bits&2)!=0,oc=(bits&4)!=0,sr=(bits&8)!=0;
         const auto m=SelectOriginalDrawModes(rc,rr,oc,sr,g);
-        assert(m.capture==(rc&&oc)&&m.replace==(rr&&sr&&g!=11));
+        assert(m.capture==(rc&&oc)&&m.replace==(rr&&sr&&g<11));
         assert(m.Any()==(m.capture||m.replace));
         ++modes;
     }
