@@ -1,5 +1,5 @@
 #pragma once
-#include "eor_anim_pool_storage.h"
+#include "eor_anim_pool_lifecycle.h"
 #include <cstdint>
 
 namespace hulk::eor::shared_anim {
@@ -43,22 +43,10 @@ template<class Ops> std::uint32_t RetainOriginalAuxiliaryReference(
 // Caller owns synchronization, storage and a valid initialized manager.
 template<class Ops> std::uint32_t AllocateOriginalPoolMetadata(
     std::uint32_t manager,Ops& ops) {
-  const auto storage=manager+224u;
-  const auto block=ops.ReadWord(storage);
-  if(!block)return GrowOriginalPoolStorage(storage,ops);
-  const auto count=ops.ReadWord(storage+12u);
-  const auto next=ops.ReadWord(block);
-  ops.WriteWord(storage,next);
-  ops.WriteWord(storage+12u,count+1u);
-  return block;
+  return TakeOriginalPoolStorageBlock(manager+224u,ops);
 }
 template<class Ops> void ReleaseOriginalPoolMetadata(
     std::uint32_t manager,std::uint32_t block,Ops& ops) {
-  if(!block)return;
-  const auto storage=manager+224u;
-  ops.WriteWord(block,ops.ReadWord(storage));
-  const auto count=ops.ReadWord(storage+12u);
-  ops.WriteWord(storage,block);
-  ops.WriteWord(storage+12u,count-1u);
+  ReturnOriginalPoolStorageBlock(manager+224u,block,ops);
 }
 } // namespace hulk::eor::shared_anim
