@@ -4,6 +4,7 @@
 // Never substitutes a missing input with zero; never hooks a draw by itself.
 #include <windows.h>
 #include "Sm3VertexBank.h"
+#include "Sm3DrawTransaction.h"
 #include <bitset>
 #include <span>
 #include <vector>
@@ -128,54 +129,58 @@ HRESULT ExecuteBoundPass(IDirect3DDevice9* d,IDirect3DVertexShader9* vs,IDirect3
                          std::span<const BindingOp> ops,const PassInputs& in,
                          Draw&& draw,bool& drawAttempted,bool& restored) noexcept {
     drawAttempted=false;restored=false;
-    if(!d||!vs||!ps)return E_POINTER;
+    if(!d||!vs||!ps){restored=true;return E_POINTER;}
     HRESULT hr=ValidateBindings(ops,in);if(FAILED(hr)){restored=true;return hr;}
     IDirect3DStateBlock9* state=nullptr;
     hr=d->CreateStateBlock(D3DSBT_ALL,&state);
-    if(FAILED(hr)||!state){restored=true;return FAILED(hr)?hr:E_FAIL;}
+    if(FAILED(hr)||!state){if(state)state->Release();restored=true;return FAILED(hr)?hr:E_FAIL;}
     ScopedVertexBank bank;
-    hr=d->SetVertexShader(vs);
-    if(SUCCEEDED(hr))hr=d->SetPixelShader(ps);
-    for(const auto& op:ops){
-        if(FAILED(hr))break;
-        const auto k=op.kind;const bool vertex=op.stage==1;
-        Float4 value{};
-        if(k==BindingKind::FloatBank){
-            hr=SetFloat(d,op.stage,op.reg,(vertex?in.vs:in.ps).data()+op.source,op.count);
-            continue;
+    auto prepare=[&]() -> HRESULT {
+        hr=d->SetVertexShader(vs);
+        if(SUCCEEDED(hr))hr=d->SetPixelShader(ps);
+        for(const auto& op:ops){
+            if(FAILED(hr))break;
+            const auto k=op.kind;const bool vertex=op.stage==1;
+            Float4 value{};
+            if(k==BindingKind::FloatBank){
+                hr=SetFloat(d,op.stage,op.reg,(vertex?in.vs:in.ps).data()+op.source,op.count);
+                continue;
+            }
+            if(k==BindingKind::VertexBankTexture){
+                hr=UploadVertexBank(in.vertexBankTexture,in.vs);
+                if(SUCCEEDED(hr))hr=bank.Bind(d,in.vertexBankTexture);
+                continue;
+            }
+            if(IsTexture(k)){
+                const auto* t=Texture(in,op.stage,op.source);
+                const DWORD sampler=op.reg+(vertex?D3DVERTEXTEXTURESAMPLER0:0);
+                hr=d->SetTexture(sampler,t->texture);
+                for(unsigned i=0;SUCCEEDED(hr)&&i<t->sampler.size();++i)
+                    hr=d->SetSamplerState(sampler,static_cast<D3DSAMPLERSTATETYPE>(i+1),t->sampler[i]);
+                continue;
+            }
+            switch(k){
+            case BindingKind::BoolBit:value[0]=Flag(in.booleans,op.source);break;
+            case BindingKind::SwapBit:value[0]=Flag(in.swap,op.source);break;
+            case BindingKind::SpecBit:value[0]=Flag(in.spec,op.source);break;
+            case BindingKind::FloatMaxBits:value[0]=FloatMax();break;
+            case BindingKind::AlphaThreshold:value[0]=in.alphaThreshold;break;
+            case BindingKind::XenosHalfPixel:value=in.xenosHalfPixel;break;
+            case BindingKind::CrossHalfPixel:value=in.crossHalfPixel;break;
+            case BindingKind::TextureDimensions:{
+                D3DSURFACE_DESC desc{};hr=Level0(Texture(in,op.stage,op.source),desc);
+                value={float(desc.Width),float(desc.Height),0,0};break;}
+            default:hr=D3DERR_INVALIDCALL;break;
+            }
+            if(SUCCEEDED(hr))hr=SetFloat(d,op.stage,op.reg,&value,1);
         }
-        if(k==BindingKind::VertexBankTexture){
-            hr=UploadVertexBank(in.vertexBankTexture,in.vs);
-            if(SUCCEEDED(hr))hr=bank.Bind(d,in.vertexBankTexture);
-            continue;
-        }
-        if(IsTexture(k)){
-            const auto* t=Texture(in,op.stage,op.source);
-            const DWORD sampler=op.reg+(vertex?D3DVERTEXTEXTURESAMPLER0:0);
-            hr=d->SetTexture(sampler,t->texture);
-            for(unsigned i=0;SUCCEEDED(hr)&&i<t->sampler.size();++i)
-                hr=d->SetSamplerState(sampler,static_cast<D3DSAMPLERSTATETYPE>(i+1),t->sampler[i]);
-            continue;
-        }
-        switch(k){
-        case BindingKind::BoolBit:value[0]=Flag(in.booleans,op.source);break;
-        case BindingKind::SwapBit:value[0]=Flag(in.swap,op.source);break;
-        case BindingKind::SpecBit:value[0]=Flag(in.spec,op.source);break;
-        case BindingKind::FloatMaxBits:value[0]=FloatMax();break;
-        case BindingKind::AlphaThreshold:value[0]=in.alphaThreshold;break;
-        case BindingKind::XenosHalfPixel:value=in.xenosHalfPixel;break;
-        case BindingKind::CrossHalfPixel:value=in.crossHalfPixel;break;
-        case BindingKind::TextureDimensions:{
-            D3DSURFACE_DESC desc{};hr=Level0(Texture(in,op.stage,op.source),desc);
-            value={float(desc.Width),float(desc.Height),0,0};break;}
-        default:hr=D3DERR_INVALIDCALL;break;
-        }
-        if(SUCCEEDED(hr))hr=SetFloat(d,op.stage,op.reg,&value,1);
-    }
-    if(SUCCEEDED(hr)){drawAttempted=true;hr=std::forward<Draw>(draw)();}
-    const HRESULT bankHr=bank.Restore();
-    const HRESULT restoreHr=state->Apply();state->Release();
-    restored=SUCCEEDED(bankHr)&&SUCCEEDED(restoreHr);
-    return FAILED(restoreHr)?restoreHr:FAILED(bankHr)?bankHr:hr;
+        return hr;
+    };
+    // The callback may allocate while authenticating/rebinding geometry.
+    // Catch before crossing this noexcept boundary and always restore.
+    return RunDrawTransaction(static_cast<HRESULT>(E_FAIL),[](HRESULT x)noexcept{return FAILED(x);},
+        prepare,std::forward<Draw>(draw),[&]()noexcept{return bank.Restore();},
+        [&]()noexcept{const HRESULT result=state->Apply();state->Release();return result;},
+        drawAttempted,restored);
 }
 }
