@@ -53,8 +53,21 @@ inline void TestOriginalOrderedTableInsert() {
         if(live[j]){table.Erase(nodes[j]);live[j]=false;verify();}
       }
     }
-    for(unsigned j=0;j<nodes.size();++j){
-      if(live[j]){table.Erase(nodes[j]);live[j]=false;verify();}
+    if(trial%2==0){
+      for(unsigned j=0;j<nodes.size();++j){
+        if(live[j]){table.Erase(nodes[j]);live[j]=false;verify();}
+      }
+    }else{
+      std::array<InsertNode*,128> order{};
+      std::size_t count=0;
+      for(auto* p=table.head;p;p=p->next)order[count++]=p;
+      table.ClearNodes([&](InsertNode& n) noexcept {
+        assert(count && order[--count]==&n);
+        const auto j=static_cast<std::size_t>(&n-nodes.data());
+        assert(live[j]);live[j]=false;
+      });
+      assert(count==0);verify();
+      table.ClearNodes([](InsertNode&) noexcept {assert(false);});
     }
   }
 }
