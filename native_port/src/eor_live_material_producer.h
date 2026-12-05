@@ -13,6 +13,7 @@
 #include "eor_spirv_rectlist_interface.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_original_shader_samplers.h"
+#include "eor_original_scalar_fetch_signs.h"
 #include "eor_spirv_texture_bindings.h"
 #include <algorithm>
 #include <array>
@@ -421,11 +422,12 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
          return decl.original_sampler_register==slot->slot;
        })!=1)
       throw std::invalid_argument("Original scalar CTAB slot missing");
-    // Exact unsigned or RGB-gamma/unsigned-alpha fetch. Keep the
-    // original unsigned normalized texture; the verified shader variant
-    // performs the source piecewise conversion (not hardware sRGB).
-    const auto signs=captured.pixel_fetch[slot->slot][0]&1023u;
-    if(signs!=2u && signs!=254u)
+    // Gamma conversion is independent of signed FP16 storage. The
+    // signed archive case must additionally prove an actual float SRV.
+    const auto& fetch=captured.pixel_fetch[slot->slot];
+    const auto signs=fetch[0]&1023u;
+    const bool signed_expanded=IsOriginalSignedExpandedFloat2D(fetch);
+    if(signs!=2u && signs!=254u && !signed_expanded)
       throw std::invalid_argument("Unsupported original scalar color space");
     const auto guest=call.observed_vs_matrices->original_texture_guest_objects[slot->slot];
     if(scene.original_graph.HasResolve(guest)) {
@@ -441,6 +443,8 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
     const auto view=slot->dimension==3u ? OriginalTextureViewKind::NativeCube :
                    slot->dimension==0u ? OriginalTextureViewKind::Native1D :
                                          OriginalTextureViewKind::Native2D;
+    if(signed_expanded && (!hash || view!=OriginalTextureViewKind::Native2D))
+      throw std::invalid_argument("Signed original expanded float requires archive 2D identity");
     if(!hash) {
       if(!allow_runtime_image || view!=OriginalTextureViewKind::Native2D ||
          !xdk::HasCapturedRuntimePixelImage(call,slot->slot))
@@ -458,6 +462,11 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
     auto uploaded=residency.Acquire(hash,OriginalTextureColorSpace::Linear,view);
     if(!uploaded || uploaded->original_texture_hash!=hash || !uploaded->SRV())
       throw std::invalid_argument("Original scalar mip chain not resident");
+    if(signed_expanded &&
+       (!uploaded->host_texture || uploaded->original_runtime_texture_guest_object ||
+        uploaded->view_kind!=OriginalTextureViewKind::Native2D ||
+        uploaded->host_texture->GetDesc().Format!=Diligent::TEX_FORMAT_RGBA16_FLOAT))
+      throw std::invalid_argument("Signed original expanded float archive SRV differs");
     VerifiedEorSampler binding{model,surface,call.observed_live_eor_effect_pass->effect_hash,
       call.observed_live_eor_effect_pass->pass_index,hash,slot->slot,OriginalSamplerStage::Pixel,
       image.exact_variable_name,true,true,true};

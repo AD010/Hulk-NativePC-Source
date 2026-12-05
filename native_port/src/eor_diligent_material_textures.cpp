@@ -1,6 +1,7 @@
 #include "eor_diligent_material_textures.h"
 #include "eor_diligent_scene_targets.h"
 #include "eor_original_sampler_mips.h"
+#include "eor_original_scalar_fetch_signs.h"
 #include "eor_spirv_texture_bindings.h"
 #include "eor_world_anisotropy.h"
 #include "ShaderResourceBinding.h"
@@ -97,7 +98,11 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
       (format==19 && image.Format==TEX_FORMAT_BC2_UNORM && (sampling&0x7ffffu)==0xd10u) ||
       (format==20 && image.Format==TEX_FORMAT_BC3_UNORM && (sampling&0x7ffffu)==0xd10u) ||
       (format==29 && image.Format==TEX_FORMAT_RGBA16_FLOAT && (sampling&0x7ffffu)==0xd11u);
-  const bool compatible_signs=(fetch[0]&1023u)==(xbox_gamma_lowered?254u:2u);
+  const bool signed_archive_fp16=stage==OriginalSamplerStage::Pixel &&
+      !one_dimensional && !cube && texture.original_texture_hash!=0u &&
+      !texture.original_runtime_texture_guest_object && !verified_pc_prompt &&
+      image.Format==TEX_FORMAT_RGBA16_FLOAT;
+  const bool compatible_signs=OriginalScalarFetchSignsMatch(fetch,xbox_gamma_lowered,signed_archive_fp16);
   if(!compatible || !compatible_signs ||
      (fetch[1]&(1u<<10)) ||
      (one_dimensional ?
