@@ -164,7 +164,13 @@ class OriginalTextureOwnerCache {
     std::optional<OriginalTextureOwner> found;
     for(const auto& old:it->second.live) {
       const auto current=ReadOriginalTextureOwner(old.asset,bound,read,user);
-      if(!current || *current!=old)continue;
+      if(!current)continue;
+      // A still-bound asset can change its hash or wrapper in place.
+      // Do not ignore an unobserved current identity and falsely make a
+      // different owner unique. A newly observed exact identity can
+      // supersede an older witness for this same asset.
+      if(std::find(it->second.live.begin(),it->second.live.end(),*current)==
+         it->second.live.end())return {};
       if(found && found->hash!=current->hash)return {};
       found=current;
     }

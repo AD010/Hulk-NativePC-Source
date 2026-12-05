@@ -72,6 +72,30 @@ int main() {
   RememberOriginalParticleTextureOwners(64u,particles,Read,&particle);
   assert(!particles.Find(900u,Read,&particle) && particles.Find(804u,Read,&particle));
 
+  // Actual Particle2 Draw slot 1 bound address from run350. The asset
+  // records and resource hashes are synthetic regression fixtures.
+  {
+    constexpr uint32_t bound=0xf4142000u;
+    Memory p;
+    Write(p,32,0x82070CB8u);Write(p,44,0x12345678u);Write(p,52,128);Write(p,152,bound);
+    Write(p,256,0x82070CB8u);Write(p,268,0x12345678u);Write(p,276,384);Write(p,408,bound);
+    auto x=ReadOriginalTextureOwner(32,bound,Read,&p);
+    auto y=ReadOriginalTextureOwner(256,bound,Read,&p);assert(x && y);
+    OriginalTextureOwnerCache cache;cache.Remember(*x,Read,&p);cache.Remember(*y,Read,&p);
+    assert(cache.Find(bound,Read,&p));
+    Write(p,44,0x87654321u); // still bound, no observation of new identity
+    assert(!cache.Find(bound,Read,&p));
+    auto newer=ReadOriginalTextureOwner(32,bound,Read,&p);assert(newer);
+    cache.Remember(*newer,Read,&p);assert(!cache.Find(bound,Read,&p));
+    Write(p,408,0);assert(cache.Find(bound,Read,&p)==newer);
+    Write(p,44,0x12345678u);assert(cache.Find(bound,Read,&p)==x);
+    // Same resource hash, but a new unobserved wrapper must not be borrowed.
+    Write(p,52,448);Write(p,472,bound);assert(!cache.Find(bound,Read,&p));
+    auto wrapper=ReadOriginalTextureOwner(32,bound,Read,&p);assert(wrapper);
+    cache.Remember(*wrapper,Read,&p);assert(cache.Find(bound,Read,&p)==wrapper);
+    Write(p,472,0);assert(!cache.Find(bound,Read,&p));
+  }
+
   // Source material binds independent of the pass's state-write mask.
   // Both live object identities must match, not just the sampler slot.
   Memory row;
