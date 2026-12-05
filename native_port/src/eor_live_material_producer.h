@@ -770,7 +770,10 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
           " source_components="+std::to_string(format->components)+
           " stream="+std::to_string(element->stream)+
           " byte_offset="+std::to_string(element->byte_offset)+
-          " stride="+std::to_string(stride));
+          " stride="+std::to_string(stride)+
+          " original_usage="+std::to_string(element->original_packed_usage)+
+          " shader_float_bitcast="+std::to_string(
+              (shader.normal_tangent_float_bits&(1u<<input.location))!=0u));
     auto [it,inserted]=streams.try_emplace(slot);
     if(inserted) {
       auto& stream=it->second;
