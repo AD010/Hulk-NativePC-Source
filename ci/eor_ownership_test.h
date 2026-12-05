@@ -13,6 +13,7 @@
 #include "eor_anim_sample_test.h"
 #include "eor_anim_vector_interpolation_test.h"
 #include "eor_anim_compressed_header_test.h"
+#include "eor_anim_key_decode_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -31,6 +32,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationSamples();
   TestOriginalAnimationVectorInterpolation();
   TestOriginalAnimationCompressedHeader();
+  TestOriginalAnimationKeyDecode();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
