@@ -24,6 +24,7 @@
 #include "eor_anim_accumulation_test.h"
 #include "eor_anim_track_sampling_test.h"
 #include "eor_resource_references_test.h"
+#include "eor_anim_active_walk_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -53,6 +54,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationAccumulation();
   TestOriginalAnimationTrackSampling();
   TestOriginalResourceReferences();
+  TestOriginalAnimationActiveWalk();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
