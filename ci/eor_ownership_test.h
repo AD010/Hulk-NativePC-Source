@@ -17,6 +17,7 @@
 #include "eor_anim_interval_test.h"
 #include "eor_anim_decoder_test.h"
 #include "eor_anim_track_policy_test.h"
+#include "eor_anim_transform_math_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -39,6 +40,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationInterval();
   TestOriginalAnimationDecoders();
   TestOriginalAnimationTrackPolicy();
+  TestOriginalAnimationTransformMath();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
