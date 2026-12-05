@@ -446,7 +446,9 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
     if(signed_expanded && (!hash || view!=OriginalTextureViewKind::Native2D))
       throw std::invalid_argument("Signed original expanded float requires archive 2D identity");
     if(!hash) {
-      if(!allow_runtime_image || view!=OriginalTextureViewKind::Native2D ||
+      const bool runtime_view=view==OriginalTextureViewKind::Native2D ||
+          (view==OriginalTextureViewKind::Native1D && xdk::IsOriginalRuntime1DRow(fetch));
+      if(!allow_runtime_image || !runtime_view ||
          !xdk::HasCapturedRuntimePixelImage(call,slot->slot))
         throw std::invalid_argument("Original sampled image has neither archive identity nor verified runtime pixels");
       VerifiedEorSampler binding{model,surface,call.observed_live_eor_effect_pass->effect_hash,

@@ -28,8 +28,11 @@ struct DiligentOriginalTextureResidency::State {
   using RuntimeSource=std::weak_ptr<const xdk::RuntimePixelImage>;
   // Control-block identity, not a raw guest pointer, identifies a verified
   // immutable generation. Neither side of this index pins retired images.
-  std::map<RuntimeSource,std::weak_ptr<const UploadedEorTexture>,
-           std::owner_less<RuntimeSource>> runtime_textures;
+  using RuntimeCache=std::map<RuntimeSource,std::weak_ptr<const UploadedEorTexture>,
+           std::owner_less<RuntimeSource>>;
+  // Same captured generation may be sampled as 1D and 2D. Native image
+  // dimensionality is part of the identity; never share their SRVs.
+  std::array<RuntimeCache,2> runtime_textures;
 };
 DiligentOriginalTextureResidency::DiligentOriginalTextureResidency(
     Diligent::IRenderDevice* device,
@@ -71,9 +74,13 @@ std::shared_ptr<const UploadedEorTexture> DiligentOriginalTextureResidency::Acqu
 // Never place them in the archive hash cache: an object may be updated
 // in place by the next frontend/video frame.
 static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
-    Diligent::IRenderDevice* device,const xdk::RuntimePixelImage& image) {
+    Diligent::IRenderDevice* device,const xdk::RuntimePixelImage& image,
+    OriginalTextureViewKind view) {
   using namespace Diligent;
-  if(!device || !xdk::MatchesRuntimePixelImage(image,image.guest_object,image.fetch))
+  const bool one_dimensional=view==OriginalTextureViewKind::Native1D;
+  if(!device || (view!=OriginalTextureViewKind::Native2D && !one_dimensional) ||
+     (one_dimensional && !xdk::IsOriginalRuntime1DRow(image.fetch)) ||
+     !xdk::MatchesRuntimePixelImage(image,image.guest_object,image.fetch))
     throw std::invalid_argument("Runtime pixel image capture inconsistent");
   TEXTURE_FORMAT format=TEX_FORMAT_UNKNOWN;
   switch(image.format) {
@@ -101,13 +108,15 @@ static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
   }
   TextureDesc desc{};
   desc.Name="Original EoR captured runtime pixel image";
-  desc.Type=RESOURCE_DIM_TEX_2D;desc.Width=image.width;desc.Height=image.height;
+  desc.Type=one_dimensional?RESOURCE_DIM_TEX_1D:RESOURCE_DIM_TEX_2D;
+  desc.Width=image.width;desc.Height=image.height;
   desc.Format=format;desc.ArraySize=1;desc.MipLevels=1;desc.SampleCount=1;
   desc.Usage=USAGE_IMMUTABLE;desc.BindFlags=BIND_SHADER_RESOURCE;
   TextureData data{};data.pSubResources=&initial;data.NumSubresources=1;
   UploadedEorTexture result;
   result.original_runtime_texture_guest_object=image.guest_object;
   result.original_runtime_fetch=image.fetch;result.original_mip_levels=1;
+  result.view_kind=view;
   device->CreateTexture(desc,&data,&result.host_texture);
   if(!result.host_texture || !result.SRV())
     throw std::runtime_error("Cannot upload captured original runtime pixels");
@@ -136,17 +145,19 @@ DiligentOriginalTextureResidency::BindMaterial(
     if(entry.original_binding.original_runtime_texture_guest_object) {
       if(!entry.runtime_image ||
          entry.runtime_image->guest_object!=entry.original_binding.original_runtime_texture_guest_object ||
-         entry.shader_reflected_view!=OriginalTextureViewKind::Native2D ||
+         (entry.shader_reflected_view!=OriginalTextureViewKind::Native2D &&
+          (entry.shader_reflected_view!=OriginalTextureViewKind::Native1D ||
+           !xdk::IsOriginalRuntime1DRow(entry.runtime_image->fetch))) ||
          entry.source_proven_color_space!=OriginalTextureColorSpace::Linear)
         throw std::invalid_argument("Runtime pixel sampler ownership inconsistent");
       {
         std::lock_guard lock(state_->residency_mutex);
         const State::RuntimeSource source=entry.runtime_image;
-        auto& cache=state_->runtime_textures;
+        auto& cache=state_->runtime_textures[entry.shader_reflected_view==OriginalTextureViewKind::Native1D?1u:0u];
         if(const auto found=cache.find(source);found!=cache.end())
           sampler.uploaded=found->second.lock();
         if(!sampler.uploaded) {
-          sampler.uploaded=UploadRuntimePixelImage(state_->device,*entry.runtime_image);
+          sampler.uploaded=UploadRuntimePixelImage(state_->device,*entry.runtime_image,entry.shader_reflected_view);
           if(cache.size()>=1024u)
             for(auto it=cache.begin();it!=cache.end();) {
               if(it->first.expired() || it->second.expired())it=cache.erase(it);
@@ -179,6 +190,6 @@ void DiligentOriginalTextureResidency::Clear() noexcept {
   if(!state_)return;
   std::lock_guard lock(state_->residency_mutex);
   state_->textures.Clear();
-  state_->runtime_textures.clear();
+  for(auto& cache:state_->runtime_textures)cache.clear();
 }
 } // namespace hulk::eor::gpu

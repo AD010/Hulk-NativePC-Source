@@ -4,6 +4,7 @@
 // No synthetic texture, guessed archive identity, or emulated GPU view.
 // Source fetch layout follows the pinned original hardware descriptor.
 #include "eor_xenos_texture_mips.h"
+#include "eor_runtime_pixel_view.h"
 #include <algorithm>
 #include <array>
 #include <bit>

@@ -15,6 +15,21 @@ template<typename F> void Reject(F f) {
 }
 int main() {
   {
+    using hulk::eor::xdk::IsOriginalRuntime1DRow;
+    constexpr std::array<uint32_t,6> row{0x08004802,0x0fdca086,0x000003ff,0x00280c14,3,0x200};
+    static_assert(IsOriginalRuntime1DRow(row));
+    for(unsigned w=1;w<=4096;++w) {
+      auto f=row;f[2]=w-1;f[0]=(f[0]&~(511u<<22))|(((w+31)/32)<<22);
+      assert(IsOriginalRuntime1DRow(f));f[2]|=8192;assert(!IsOriginalRuntime1DRow(f));
+    }
+    for(unsigned fmt=0;fmt<64;++fmt) {
+      auto f=row;f[1]=(f[1]&~63u)|fmt;assert(IsOriginalRuntime1DRow(f)==(fmt==6));
+    }
+    for(unsigned bit:{0u,2u,31u}){auto f=row;f[0]^=1u<<bit;assert(!IsOriginalRuntime1DRow(f));}
+    for(unsigned bit:{10u,11u,12u}){auto f=row;f[5]^=1u<<bit;assert(!IsOriginalRuntime1DRow(f));}
+    for(unsigned bit:{2u,6u,9u}){auto f=row;f[4]^=1u<<bit;assert(!IsOriginalRuntime1DRow(f));}
+  }
+  {
     hulk::eor::xdk::RuntimePixelReadBudget reads(16,3);
     reads.Begin(1);
     assert(!reads.Charge(0));

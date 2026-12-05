@@ -2,6 +2,7 @@
 #include "eor_diligent_scene_targets.h"
 #include "eor_original_sampler_mips.h"
 #include "eor_original_scalar_fetch_signs.h"
+#include "eor_runtime_pixel_view.h"
 #include "eor_spirv_texture_bindings.h"
 #include "eor_world_anisotropy.h"
 #include "ShaderResourceBinding.h"
@@ -80,6 +81,10 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
      texture.original_runtime_fetch!=fetch)
     throw std::invalid_argument("Runtime texture fetch changed since capture");
   const auto& image=texture.host_texture->GetDesc();
+  const bool runtime_row=one_dimensional && texture.original_runtime_texture_guest_object &&
+      stage==OriginalSamplerStage::Pixel && xdk::IsOriginalRuntime1DRow(fetch) &&
+      image.Type==RESOURCE_DIM_TEX_1D && image.Format==TEX_FORMAT_BGRA8_UNORM &&
+      image.Height==1u && image.ArraySize==1u && image.SampleCount==1u && image.MipLevels==1u;
   const auto shape=fetch[2], sampling=fetch[3], format=fetch[1]&63u;
   const uint32_t guest_width=one_dimensional?(shape&0xffffffu)+1u:(shape&8191u)+1u;
   const uint32_t guest_height=one_dimensional?1u:((shape>>13)&8191u)+1u;
@@ -106,8 +111,8 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
   if(!compatible || !compatible_signs ||
      (fetch[1]&(1u<<10)) ||
      (one_dimensional ?
-        ((fetch[5]>>9&3u)!=0u || (shape>>24) ||
-         image.Height!=1u) :
+        (texture.original_runtime_texture_guest_object ? !runtime_row :
+         ((fetch[5]>>9&3u)!=0u || (shape>>24) || image.Height!=1u)) :
         ((fetch[5]>>9&3u)!=(cube?3u:1u) ||
          (shape>>26)!=(cube?5u:0u))) ||
      !window || (cube && (image.ArraySize!=6u || image.Width!=image.Height || window->base!=0)) ||
