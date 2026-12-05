@@ -19,6 +19,7 @@ from model_mesh_groups import read
 from model_octvol_codec import convert as footer_convert
 from audit_model_vertex_witnesses import lanes, topology
 import breakable_codec as qd
+from pc_material_texture_route import TextureRoute, make_texture_route
 from stage_pc_breakable_archive import xbox_names
 from stage_hd_priority_generation import groups, packidx, footer, packfooter
 
@@ -48,7 +49,7 @@ def inventory(g,arc,order):
     return {k:surfaces(ev.record(arc,g['Models'],k),k,order,g['Textures']) for k in g['Models']}
 
 
-def material_routes(pc,xb,pa,xa,p,x):
+def material_routes(pc,xb,pa,xa,p,x,strict_material_textures=False):
     routes=defaultdict(set)
     for k in sorted(p.keys()&x.keys()):
         pr=ev.record(pa,pc['Models'],k);xr=ev.record(xa,xb['Models'],k)
@@ -58,7 +59,12 @@ def material_routes(pc,xb,pa,xa,p,x):
             for b in p[k][2]:
                 bw,_,bt=material(pr,b,'<')
                 if a['name'].lower()!=b['name'].lower() or aw[:8]!=bw[:8] or not all(ids.count(t)==1 for t in b['texture_ids']):continue
-                routes[family(xr,a)].add((bw[10],tuple(ids.index(t) for t in b['texture_ids']),bt))
+                if strict_material_textures:
+                    try: route=make_texture_route(tuple(ids),tuple(b['texture_ids']),bt)
+                    except ValueError: continue
+                    routes[family(xr,a)].add((bw[10],route,b''))
+                else:
+                    routes[family(xr,a)].add((bw[10],tuple(ids.index(t) for t in b['texture_ids']),bt))
     return routes
 
 
@@ -146,7 +152,12 @@ def serialize(raw,k,xb,target,routes,layouts):
     for m in ms:
         w,_,_=material(raw,m,'>');ids=m['texture_ids'];choices=routes.get(family(raw,m),())
         need(w[10] in CLASSES and len(choices)==1 and all(t in target['Textures'] for t in ids),'unwitnessed material or texture')
-        c,route,tail=next(iter(choices));native_ids=[ids[j] for j in route];selected.append((c,native_ids,tail))
+        c,route,tail=next(iter(choices))
+        if isinstance(route,TextureRoute):
+            native_ids,tail=route.apply(tuple(ids),lambda t:t in target['Textures'] and target['Textures'][t][1]>0 and not target['Textures'][t][2])
+            native_ids=list(native_ids)
+        else: native_ids=[ids[j] for j in route]
+        selected.append((c,native_ids,tail))
         body=struct.pack('<I',len(native_ids))+struct.pack('<%dI'%len(native_ids),*native_ids)+tail;cb=struct.pack('<I',c)+body
         out.extend(m['name'].encode('ascii')+b'\0'+struct.pack('<10I',*w[:8],len(body),zlib.crc32(cb))+cb)
     out.extend(struct.pack('<fI',1.,len(gs)))
@@ -186,7 +197,7 @@ def append(raw,rows,add):
     return bytes(out),new
 
 
-def build(pc_index,pc_models,pc_metadata,xb_index,xb_models,xb_metadata,xb_quickdatas,base_index,base_models,base_quickdatas,out):
+def build(pc_index,pc_models,pc_metadata,xb_index,xb_models,xb_metadata,xb_quickdatas,base_index,base_models,base_quickdatas,out,strict_material_textures=False):
     paths=[Path(v).resolve() for v in (pc_index,pc_models,pc_metadata,xb_index,xb_models,xb_metadata,xb_quickdatas,base_index,base_models,base_quickdatas)]
     out=Path(out).resolve();root=Path(__file__).resolve().parents[2]
     need(not out.exists() and root not in out.parents and out!=root and all(out!=p and out not in p.parents and p not in out.parents for p in paths),'fresh private output required')
@@ -208,7 +219,7 @@ def build(pc_index,pc_models,pc_metadata,xb_index,xb_models,xb_metadata,xb_quick
         missing=[(g,i) for g,i in sorted(refs) if i not in old[g]];need(all(g=='Models' for g,i in missing),'unexpected missing dependency group')
         missing_models.update(i for g,i in missing);records[k]=(raw,payload,refs,counts,missing)
     need(len(records)==818 and sum(not v[4] for v in records.values())==130 and len(missing_models)==1258,'base breakable corpus')
-    p=inventory(pc,pa,'<');x=inventory(xb,xa,'>');routes=material_routes(pc,xb,pa,xa,p,x);layouts=vertex_routes(pc,xb,pa,xa,p,x)
+    p=inventory(pc,pa,'<');x=inventory(xb,xa,'>');routes=material_routes(pc,xb,pa,xa,p,x,strict_material_textures);layouts=vertex_routes(pc,xb,pa,xa,p,x)
     additions={};audit=[];geometry=Counter();physics=Counter();deferred=Counter()
     for k in sorted(missing_models):
         raw=ev.record(xa,xb['Models'],k)
@@ -226,9 +237,9 @@ def build(pc_index,pc_models,pc_metadata,xb_index,xb_models,xb_metadata,xb_quick
         if missing:resolved.append(dict(id=f'{k:08x}',name=names[k].decode('ascii'),missing_before=[[g,f'{i:08x}'] for g,i in missing],appended=k in qadd))
     qar,new['QuickDatas']=append(bq,old['QuickDatas'],qadd);idx=packidx(new)
     need(all(new[g]==old[g] for g in old if g not in ('Models','QuickDatas')) and groups(idx)==new,'unrelated index change')
-    need(len(additions)==104 and len(new['Models'])==2221 and geometry=={'meshes':414,'vertices':32429,'indices':67278} and bc=={'total':818,'base_resolved':130,'resolved':162,'shared_preserved':87,'appended':28,'shared_identical':47},'candidate census drift')
+    if not strict_material_textures: need(len(additions)==104 and len(new['Models'])==2221 and geometry=={'meshes':414,'vertices':32429,'indices':67278} and bc=={'total':818,'base_resolved':130,'resolved':162,'shared_preserved':87,'appended':28,'shared_identical':47},'candidate census drift')
     files={'index.ind':idx,'MODELS.ARC':ma,'QUICKDAT.ARC':qar}
-    report=dict(format='HulkPC-rigid-breakable-compatibility-candidate-v1',base_index=sha(bi),files={n:sha(b) for n,b in files.items()},models=len(additions),total_models=len(new['Models']),geometry=dict(geometry),physics=dict(physics),breakables=dict(bc),newly_resolved=resolved,records=audit,source_xbox_materials_preserved_in_original_bank=True,full_xbox_shading_verified=False,game_verified=False,installation_approved=False)
+    report=dict(format=('HulkPC-rigid-breakable-texture-route-candidate-v2' if strict_material_textures else 'HulkPC-rigid-breakable-compatibility-candidate-v1'),base_index=sha(bi),files={n:sha(b) for n,b in files.items()},models=len(additions),total_models=len(new['Models']),geometry=dict(geometry),physics=dict(physics),breakables=dict(bc),newly_resolved=resolved,records=audit,source_xbox_materials_preserved_in_original_bank=True,full_xbox_shading_verified=False,game_verified=False,installation_approved=False)
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'candidate';stage.mkdir()
@@ -240,4 +251,5 @@ def build(pc_index,pc_models,pc_metadata,xb_index,xb_models,xb_metadata,xb_quick
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('pc-index','pc-models','pc-metadata','xb-index','xb-models','xb-metadata','xb-quickdatas','base-index','base-models','base-quickdatas','out'):p.add_argument('--'+n,type=Path,required=True)
+    p.add_argument('--strict-material-textures',action='store_true',help='Rebind the additional native texture slot; separate unadmitted candidate, not the historical pinned generation.')
     print(json.dumps({k:v for k,v in build(**vars(p.parse_args())).items() if k not in ('records','newly_resolved')},indent=2))

@@ -180,9 +180,12 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
                 OutputDebugStringA(message);
             }
         }
-        if(!p)return;
-        const uint64_t key=(uint64_t(p->model)<<32)|p->pcOrdinal;
-        if(reported.insert(key).second){
+        // A verified mesh owner is sufficient for a PC-only lighting
+        // observation, even if the older 39-surface crosswalk has no row.
+        const uint32_t model=p?p->model:mesh->model;
+        const uint32_t pcOrdinal=p?p->pcOrdinal:mesh->pcOrdinal;
+        const uint64_t key=(uint64_t(model)<<32)|pcOrdinal;
+        if(p&&reported.insert(key).second){
             char message[256]{};
             std::snprintf(message,sizeof(message),
                 "[HulkPC] SM3 live owner candidate model=%08x pc_surface=%u xbox_surface=%u xbox_key=%08x (no replacement)\n",
@@ -199,7 +202,7 @@ inline void Observe(const OriginalDrawContext& ctx,uint32_t triangles)noexcept {
                     const auto& v=light.slots[i];char message[256]{};
                     std::snprintf(message,sizeof(message),
                         "[HulkPC] SM3 PC light model=%08x surface=%u slot=%u bits=%08x,%08x,%08x,%08x (PC only)\n",
-                        p->model,p->pcOrdinal,i,v[0],v[1],v[2],v[3]);
+                        model,pcOrdinal,i,v[0],v[1],v[2],v[3]);
                     OutputDebugStringA(message);
                 }
             }
