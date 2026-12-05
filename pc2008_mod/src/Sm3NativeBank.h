@@ -19,6 +19,7 @@
 #include "Sm3WorldMaterialWire.h"
 #include "Sm3AuthoredMaterialCatalog.h"
 #include "Sm3SourceSamplerCatalog.h"
+#include "Sm3SourceFetchCatalog.h"
 #include "Sm3WorldPassNeeds.h"
 #include <bcrypt.h>
 #include <filesystem>
@@ -109,6 +110,7 @@ class NativeShaderBank{
     GammaNativeTable gamma_;
     MaterialRuns material_;
     SourceSamplerCatalog sourceSamplers_;
+    SourceFetchCatalog sourceFetch_;
     AuthoredMaterialCatalog authored_;
     bool originalExeVerified_{};
     std::filesystem::path root_;
@@ -139,7 +141,7 @@ public:
         const DWORD attr=GetFileAttributesW(programs.c_str());
         if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return false;
         auto full=std::filesystem::absolute(programs);
-        Clear();verifiedPrograms_.Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};sourceSamplers_=SourceSamplerCatalog{};authored_=AuthoredMaterialCatalog{};table_=std::move(candidate);root_=std::move(full);return true;
+        Clear();verifiedPrograms_.Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};sourceSamplers_=SourceSamplerCatalog{};sourceFetch_=SourceFetchCatalog{};authored_=AuthoredMaterialCatalog{};table_=std::move(candidate);root_=std::move(full);return true;
     }
     // Source material catalog is separately authenticated; opening it does
     // not enable replacement draws or make unknown runtime lanes valid.
@@ -180,7 +182,7 @@ public:
            !Digest(data,sha)||Hex(sha)!=L"d33534af3c22f7b5bf1e7ccf3484570725ff6ff8fca00986d87ce9c70fb00c92"||
            !candidate.Parse(data)||!candidate.Matches([&](uint32_t e,uint32_t o){return table_.Find(e,o)!=nullptr;}))
             return false;
-        material_=std::move(candidate);sourceSamplers_=SourceSamplerCatalog{};return true;
+        material_=std::move(candidate);sourceSamplers_=SourceSamplerCatalog{};sourceFetch_=SourceFetchCatalog{};return true;
     }
     // Source defaults are authenticated independently of compiled SM3.
     // A complete source sampler plan still needs real typed slot override
@@ -197,6 +199,23 @@ public:
     bool ResolveSourcePixelSamplers(uint32_t effect,uint32_t ordinal,
         const std::array<SourceSamplerOverrideBlock,3>& blocks,SourcePixelSamplerPlan& out)const{
         return sourceSamplers_.Resolve(material_,effect,ordinal,blocks,out);
+    }
+    // Authenticated original instruction-level filter requirements.
+    bool OpenSourceFetchCatalog(const std::filesystem::path& file){
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> sha{};
+        SourceFetchCatalog candidate;
+        if(sourceSamplers_.PassCount()!=SourceSamplerPassCount||
+           !ReadPrivate(file,SourceFetchBankBytes,bytes)||!Digest(bytes,sha)||
+           Hex(sha)!=SourceFetchBankSha||!candidate.Parse(bytes,material_))return false;
+        sourceFetch_=std::move(candidate);return true;
+    }
+    const SourceFetchCatalog& SourceFetches()const noexcept{return sourceFetch_;}
+    bool ResolveSimpleSourceSamplerStates(uint32_t effect,uint32_t ordinal,
+        const std::array<SourceSamplerOverrideBlock,3>& blocks,NativeSimpleSourceSamplers& out)const{
+        const auto* pass=sourceFetch_.Find(effect,ordinal);
+        SourcePixelSamplerPlan source;
+        return pass&&sourceSamplers_.Resolve(material_,effect,ordinal,blocks,source)&&
+            ResolveSimpleSourceSamplers(*pass,source,out);
     }
     // This authenticates the original executable only. Actual renderer
     // pointer chain and schema must still be verified at every capture.

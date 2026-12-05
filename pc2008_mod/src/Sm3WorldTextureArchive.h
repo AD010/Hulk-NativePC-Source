@@ -374,7 +374,8 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
     bool alpha,bool alphaKnown,std::array<MaterialBlock,4> floats,
     std::span<const std::array<DWORD,13>> samplers,
     std::array<MaterialTextureBlock<TextureInput>,3> otherTextures,const PassInputs& additional,
-    const WorldExternalSigns& externalSigns,Draw&& draw,bool& attempted,bool& restored){
+    const WorldExternalSigns& externalSigns,Draw&& draw,bool& attempted,bool& restored,
+    const std::array<SourceSamplerOverrideBlock,3>* sourceSamplerOverrides=nullptr){
     attempted=false;restored=true;
     const auto* m=bank.AuthoredMaterials().Find(model,surface);
     const auto* pass=bank.Materials().Find(effect,ordinal);
@@ -392,6 +393,20 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
     const uint16_t gammaMask=signs.gamma[1];
     if(gammaMask&&!bank.Gamma().Find(effect,ordinal,gammaMask,alpha))return D3DERR_INVALIDCALL;
     if(needs.textures.any()&&samplers.size()!=m->slots)return D3DERR_INVALIDCALL;
+    // Opt-in strict source-state verification before acquiring any native
+    // resource. Other shader and state witnesses remain necessary.
+    if(sourceSamplerOverrides){
+        NativeSimpleSourceSamplers verified;
+        if(!bank.ResolveSimpleSourceSamplerStates(effect,ordinal,*sourceSamplerOverrides,verified)||
+           !VerifySimpleSourceSamplerInputs(bank.Materials(),effect,ordinal,verified,
+               [&](unsigned group,unsigned slot)->const std::array<DWORD,13>*{
+                   if(group==1)return slot<samplers.size()?&samplers[slot]:nullptr;
+                   if(group>=otherTextures.size())return nullptr;
+                   const auto entries=otherTextures[group].slots;
+                   return slot<entries.size()&&entries[slot].valid&&entries[slot].texture?
+                       &entries[slot].sampler:nullptr;
+               }))return D3DERR_INVALIDCALL;
+    }
     for(const auto& run:runs){
         if(run.registerSet!=3||run.group==1)continue;
         const auto slots=otherTextures[run.group].slots;
