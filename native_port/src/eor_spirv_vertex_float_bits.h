@@ -9,7 +9,9 @@ namespace hulk::eor::gpu::live {
 // The scalar bank represents NORMAL/TANGENT as uint4 followed by asfloat.
 // A live declaration still supplies the source format and semantic; a
 // uint4 interface alone does not establish a floating-point bit carrier.
-inline uint32_t ScalarNormalTangentFloatBitcastMask(std::span<const uint32_t> words) {
+inline uint32_t ScalarNormalTangentFloatBitcastMask(std::span<const uint32_t> words,
+    uint32_t* declared_uint4_mask=nullptr) {
+  if(declared_uint4_mask)*declared_uint4_mask=0;
   if(words.size()<5 || words[0]!=0x07230203u)return 0;
   struct Type {uint32_t op,a,b;};
   std::map<uint32_t,Type> types;
@@ -36,7 +38,7 @@ inline uint32_t ScalarNormalTangentFloatBitcastMask(std::span<const uint32_t> wo
     return s!=types.end() && s->second.a==32u &&
         (integer ? s->second.op==21u && s->second.b==0u : s->second.op==22u);
   };
-  uint32_t mask=0,seen=0,duplicates=0;
+  uint32_t mask=0,declared=0,seen=0,duplicates=0;
   for(const auto& [id,pointer]:inputs) {
     const auto l=locations.find(id);
     if(l==locations.end() || (l->second!=1u && l->second!=2u))continue;
@@ -44,6 +46,7 @@ inline uint32_t ScalarNormalTangentFloatBitcastMask(std::span<const uint32_t> wo
     duplicates|=seen&bit;seen|=bit;
     const auto ptr=types.find(pointer);
     if(ptr==types.end() || ptr->second.op!=32u || ptr->second.a!=1u || !vector4(ptr->second.b,true))continue;
+    declared|=bit;
     const auto reads=loads.find(id);
     if(reads==loads.end() || reads->second.empty())continue;
     bool valid=true;
@@ -55,6 +58,7 @@ inline uint32_t ScalarNormalTangentFloatBitcastMask(std::span<const uint32_t> wo
     }
     if(valid)mask|=bit;
   }
+  if(declared_uint4_mask)*declared_uint4_mask=declared&~duplicates;
   return mask&~duplicates;
 }
 } // namespace hulk::eor::gpu::live
