@@ -23,6 +23,8 @@ SOURCE_EOR_FMOD_UPDATE = {"82841DB0"}
 SOURCE_EOR_FOG_RENDER = {"825E7668"}
 SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
 SOURCE_EOR_SAVE_EXTENT = {"8230D200"}
+# Original Particle2 parameter preparation; original body and XEX are pinned.
+SOURCE_EOR_PARTICLE_TEXTURE_METHODS = {"82640930"}
 # Optional scalar leaves, discovered in the actual generated sources.
 # Unlike required render hooks, absent/duplicate scalar symbols do not
 # prevent a Release: the original VM continues using its original bodies.
@@ -69,7 +71,7 @@ a=[]
 for line in entries:
  line=line.split('#',1)[0].strip().removeprefix('0x').upper()
  if not line:continue
- if not re.fullmatch('[89A-F][0-9A-F]{7}',line) or (line not in valid and line not in SOURCE_PINNED_SEGMENT_HOOKS and line not in SOURCE_EOR_CAMERA_GETTERS and line not in SOURCE_EOR_HAVOK_FLOOR and line not in SOURCE_EOR_CAMERA_SPEED and line not in SOURCE_EOR_PC_MENU_EVENTS and line not in SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS and line not in SOURCE_EOR_FMOD_UPDATE and line not in SOURCE_EOR_FOG_RENDER and line not in SOURCE_EOR_VM_DISPATCH and line not in SOURCE_EOR_FONT_WRAPPER and line not in SOURCE_EOR_SAVE_CRC):raise SystemExit('Not a mapped Hulk guest address: '+line)
+ if not re.fullmatch('[89A-F][0-9A-F]{7}',line) or (line not in valid and line not in SOURCE_PINNED_SEGMENT_HOOKS and line not in SOURCE_EOR_CAMERA_GETTERS and line not in SOURCE_EOR_HAVOK_FLOOR and line not in SOURCE_EOR_CAMERA_SPEED and line not in SOURCE_EOR_PC_MENU_EVENTS and line not in SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS and line not in SOURCE_EOR_FMOD_UPDATE and line not in SOURCE_EOR_FOG_RENDER and line not in SOURCE_EOR_VM_DISPATCH and line not in SOURCE_EOR_FONT_WRAPPER and line not in SOURCE_EOR_SAVE_CRC and line not in SOURCE_EOR_PARTICLE_TEXTURE_METHODS):raise SystemExit('Not a mapped Hulk guest address: '+line)
  if line in a:raise SystemExit('Duplicate hook: '+line)
  a.append(line)
 mandatory = {}
@@ -94,7 +96,7 @@ if len(sys.argv) >= 5:
 scalar_hooks = []
 save_extent_hooks = []
 if len(sys.argv) == 6:
-    pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC)
+    pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_PARTICLE_TEXTURE_METHODS)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         pinned |= SOURCE_EOR_PC_MENU_CALLS
     symbols = verify_pinned_codegen(Path(sys.argv[5]), pinned)
@@ -169,7 +171,7 @@ SOURCE_EOR_HAVOK_STEP_METHODS = {"82508F60", "82509C18"}
 SOURCE_EOR_HAVOK_CATCHUP_METHODS = SOURCE_EOR_HAVOK_FLOOR
 # 0x825F8A50 is original Decal item-material setter, independently verified
 # from PPC bl 0x82642CB0 and its native shader context ABI.
-SOURCE_EOR_MATERIAL_METHODS = {"825F8A50"}
+SOURCE_EOR_MATERIAL_METHODS = {"825F8A50"} | SOURCE_EOR_PARTICLE_TEXTURE_METHODS
 # True original 92-byte per-pass EoR dual-stage source resolver.
 SOURCE_EOR_PASS_METHODS = {"825F84C0"}
 if len(sys.argv) >= 5 and (set(mandatory) &

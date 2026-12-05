@@ -2272,8 +2272,14 @@ void ObserveOriginalEorShaderPass(
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {
-  if(!CaptureEnabled() || original_method_guest!=0x825F8A50u ||
-     !original_guest_base)return;
+  if(!CaptureEnabled() || !original_guest_base)return;
+  if(original_method_guest==0x82640930u) {
+    std::lock_guard lock(g_mutex);
+    RememberOriginalParticleTextureOwners(original_ctx.r4.u32,
+        g_original_texture_owners,ReadGuest,original_guest_base);
+    return;
+  }
+  if(original_method_guest!=0x825F8A50u)return;
   g_source_material_history.Remember(original_guest_base,original_ctx.r3.u32,
                                      original_ctx.r4.u32,ReadGuest);
   if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;

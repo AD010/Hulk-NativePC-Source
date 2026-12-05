@@ -186,3 +186,5 @@
 # Native save CRC methods: original USA serializer direct calls only.
 826B45B8
 826B46B0
+# Original USA Particle2 ERTexture parameter setter (not XDK).
+82640930

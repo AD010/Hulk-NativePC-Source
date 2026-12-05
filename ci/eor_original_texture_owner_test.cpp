@@ -38,6 +38,32 @@ int main() {
   c.Reset();c.Remember(*a,Read,&m);assert(c.Find(512,Read,&m)==a);
   Write(m,32,0);assert(!c.Find(512,Read,&m));
 
+  // Particle2 supplies ERTexture objects directly, not the generic
+  // material row. Cache only the real wrapper and matching live object.
+  Memory particle;
+  Write(particle,64u,0x8206b458u);
+  Write(particle,124u,256u);Write(particle,128u,320u);
+  Write(particle,140u,384u);Write(particle,136u,448u);
+  for(unsigned i=0;i<4;++i) {
+    const auto asset=256u+i*64u,wrapper=512u+i*64u;
+    Write(particle,asset,0x82070CB8u);Write(particle,asset+12,0x11111111u+i);
+    Write(particle,asset+20,wrapper);Write(particle,wrapper+24,800u+i*4u);
+  }
+  OriginalTextureOwnerCache particles;
+  RememberOriginalParticleTextureOwners(64u,particles,Read,&particle);
+  for(unsigned i=0;i<4;++i) {
+    const auto found=particles.Find(800u+i*4u,Read,&particle);
+    assert(found && found->hash==0x11111111u+i);
+  }
+  Write(particle,536u,900u);
+  assert(!particles.Find(800u,Read,&particle));
+  particles.Reset();Write(particle,64u,0u);
+  RememberOriginalParticleTextureOwners(64u,particles,Read,&particle);
+  assert(!particles.Find(900u,Read,&particle));
+  Write(particle,64u,0x8206b458u);Write(particle,256u,0u);
+  RememberOriginalParticleTextureOwners(64u,particles,Read,&particle);
+  assert(!particles.Find(900u,Read,&particle) && particles.Find(804u,Read,&particle));
+
   // Source material binds independent of the pass's state-write mask.
   // Both live object identities must match, not just the sampler slot.
   Memory row;

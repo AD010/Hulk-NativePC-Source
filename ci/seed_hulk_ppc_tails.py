@@ -31,6 +31,8 @@ PINNED_USA_SHA256 = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630
 PINNED_SOURCE_HOOKS = frozenset((
     # Original USA save CRC methods, call-site pinned.
     0x826B45B8, 0x826B46B0,
+    # Particle2 ERTexture wrapper ownership, original 80-byte shader data.
+    0x82640930,
     0x82338A00, 0x82338A18, 0x82885FF8, 0x82886428,
     # Original camera-speed VM methods, pinned in eor_original_camera_speed.h.
     0x82339C18, 0x82339C90, 0x82338AE8, 0x82338B20,

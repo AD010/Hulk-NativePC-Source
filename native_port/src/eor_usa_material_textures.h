@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_xdk_guest_constants.h"
+#include "eor_particle_texture_assets.h"
 #include <algorithm>
 #include <map>
 #include <vector>
@@ -171,6 +172,26 @@ class OriginalTextureOwnerCache {
   struct Entry {std::vector<OriginalTextureOwner> live;bool saturated=false;};
   std::map<uint32_t,Entry> owners_;
 };
+// Original particle parameter preparation uses wrappers, not the normal
+// item material descriptor. Learn the actual asset -> wrapper -> XDK
+// chain here; Find() still validates the current Draw's bound object.
+inline void RememberOriginalParticleTextureOwners(uint32_t particle,
+    OriginalTextureOwnerCache& cache,ReadGuestBytes read,void* user) noexcept {
+  if(!read)return;
+  const auto candidates=ReadOriginalParticleTextureAssets(particle,
+      [&](uint32_t at,std::byte* bytes,size_t n){return read(user,at,bytes,n);});
+  std::array<std::byte,4> word{};
+  for(const auto asset:candidates) {
+    if(!asset || asset>UINT32_MAX-23u ||
+       !read(user,asset+20u,word.data(),word.size()))continue;
+    const auto wrapper=MaterialWord(word.data());
+    if(!wrapper || wrapper>UINT32_MAX-27u ||
+       !read(user,wrapper+24u,word.data(),word.size()))continue;
+    const auto bound=MaterialWord(word.data());
+    if(const auto verified=ReadOriginalTextureOwner(asset,bound,read,user))
+      cache.Remember(*verified,read,user);
+  }
+}
 // 0x825F8A50 passes descriptor[0] and descriptor[2] to 0x825F87B0.
 inline UsaAppliedMaterial ReadUsaAppliedMaterial(uint32_t context, uint32_t descriptor,
                                                   ReadGuestBytes read, void* user) noexcept {
