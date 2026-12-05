@@ -304,7 +304,7 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
         OriginalDrawGeometry geometry;
         if(!ReadOriginalDrawGeometry(read,ctx,reinterpret_cast<uint32_t>(dev),vertices,triangles,geometry)||
            !VerifyBoundGeometry(dev,geometry))return false;
-        originalowner::Observe(ctx,triangles);
+        originalowner::Observe(ctx,triangles,dev);
         // Capture-only never opens shader programs, changes state or submits a draw.
         if(!ReplacementEnabled())return false;
         uint32_t effect=0,wrapper=0;
