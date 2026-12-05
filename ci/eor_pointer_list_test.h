@@ -31,13 +31,14 @@ inline void TestOriginalPointerList() {
   };
   for(unsigned n=0;n<50000;++n){
     auto id=next()%33u;auto* value=id==32?nullptr:&objects[id];
-    auto op=next()%6u;if(nodes.empty())op%=2u;
-    if(nodes.size()>128u)op=3;
+    auto op=next()%7u;if(nodes.empty())op%=2u;
+    if(nodes.size()>128u)op=4;
     if(op==0){auto* p=list.PushFront(value);assert(p);nodes.insert(nodes.begin(),p);values.insert(values.begin(),value);}
     else if(op==1){auto* p=list.PushBack(value);assert(p);nodes.push_back(p);values.push_back(value);}
     else if(op==2){auto i=next()%nodes.size();auto* p=list.InsertBefore(*nodes[i],value);assert(p);nodes.insert(nodes.begin()+i,p);values.insert(values.begin()+i,value);}
-    else if(op==3){auto i=next()%nodes.size();list.Erase(*nodes[i]);nodes.erase(nodes.begin()+i);values.erase(values.begin()+i);}
-    else if(op==4){list.Clear();nodes.clear();values.clear();}
+    else if(op==3){auto i=next()%nodes.size();auto* p=list.InsertAfter(*nodes[i],value);assert(p);nodes.insert(nodes.begin()+i+1,p);values.insert(values.begin()+i+1,value);}
+    else if(op==4){auto i=next()%nodes.size();list.Erase(*nodes[i]);nodes.erase(nodes.begin()+i);values.erase(values.begin()+i);}
+    else if(op==5){list.Clear();nodes.clear();values.clear();}
     else {
       std::size_t i=values.size();
       list.ClearAndRelease([&](int* released) noexcept {assert(i && released==values[--i]);});

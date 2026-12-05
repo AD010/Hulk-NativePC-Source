@@ -43,6 +43,15 @@ class PointerList {
     else before.previous->next=node;
     before.previous=node;return node;
   }
+  // USA 826C36F8 (link leaf) / 826C39D0 (allocating wrapper).
+  // Both paths of the conditional converge on the same previous-pointer
+  // store: next->previous for middle insertion, head->previous for tail.
+  Node* InsertAfter(Node& after,T* value) noexcept {
+    auto* node=new(std::nothrow) Node{value,&after,after.next};if(!node)return nullptr;
+    if(after.next)after.next->previous=node;
+    else head_->previous=node;
+    after.next=node;return node;
+  }
   // PC 605610 / USA 826C3760. Removes the node, not its payload.
   void Erase(Node& node) noexcept {
     if(node.next)node.next->previous=node.previous;
