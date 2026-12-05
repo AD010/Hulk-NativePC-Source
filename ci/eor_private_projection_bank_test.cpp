@@ -9,6 +9,8 @@
 #include "../native_port/src/eor_spirv_sample_depth20e4.h"
 #include "../native_port/src/eor_spirv_vertex_float_bits.h"
 #include "../native_port/src/eor_runtime_vertex_compaction.h"
+#include "../native_port/src/eor_spirv_texture_bindings.h"
+#include "../native_port/src/eor_runtime_pixel_view.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -83,6 +85,33 @@ int main(int argc,char** argv) {
           "Run 345 live D3DCOLOR declaration rejected");
     }
     std::cout<<"[HULK/PRIVATE-PROJECTION] Run 345 original material vertex carrier passed\n";
+    // Actual run 350 rejected material pairs. Verify native AOT image
+    // dimensions independently of the original XDK storage descriptors.
+    const aot::Digest tone_vs{0xc4u,0xc3u,0xeau,0x4au,0x66u,0xc8u,0x3cu,0xf4u,0xe9u,0xc8u,0x81u,0xbfu,0xc1u,0x75u,0xfeu,0x59u,0x14u,0x09u,0x3du,0x86u,0x2eu,0xe5u,0x2fu,0xbdu,0xc6u,0x32u,0x21u,0xd6u,0x37u,0xccu,0x7eu,0x8au};
+    const aot::Digest tone_ps{0x23u,0xaau,0x68u,0xf0u,0xccu,0x17u,0xd4u,0x50u,0xc5u,0x1fu,0x0eu,0xe0u,0xb4u,0x2eu,0x3cu,0x77u,0xccu,0x0cu,0xcbu,0xbeu,0xbau,0x53u,0xf7u,0x80u,0x20u,0x2du,0xfau,0xe9u,0xafu,0x24u,0x70u,0xd4u};
+    const aot::Digest particle_vs{0x00u,0x01u,0xb6u,0x2du,0x33u,0x5eu,0x2cu,0x3eu,0x18u,0x35u,0x00u,0x6cu,0x1eu,0x4eu,0x34u,0x9au,0x99u,0xa0u,0xccu,0x6du,0x0cu,0xcbu,0x94u,0x16u,0x38u,0x23u,0x45u,0x03u,0x4bu,0x6bu,0xd7u,0x14u};
+    const aot::Digest particle_ps{0xc5u,0x36u,0xcdu,0xdcu,0x96u,0x76u,0x28u,0xdeu,0x97u,0xe4u,0x3du,0x0cu,0x18u,0x55u,0x8bu,0xe9u,0x49u,0x93u,0xf9u,0x30u,0x3eu,0x53u,0xa6u,0xc8u,0x08u,0x86u,0x7bu,0xfbu,0x68u,0x0bu,0xdfu,0x1au};
+    Require(effects.HasPair(0xab8cc705u,0u,tone_vs,tone_ps) &&
+        effects.HasPair(0xb222765bu,9u,particle_vs,particle_ps),
+        "Run 350 original effect/pass identity mismatch");
+    const auto verify_images=[&](const aot::Digest& ps,uint32_t expected_mask,uint32_t one_d) {
+      uint32_t mask=0,rows=0;
+      for(const auto& image:*bank.Images(ps,aot::Stage::Pixel)) {
+        const auto slot=aot::DecodeFixedAotImageSlot(image.exact_variable_name);
+        Require(slot && slot->slot<16u && !image.image_arrayed && !image.image_multisampled &&
+            image.spirv_dim==slot->dimension && slot->dimension<=1u,
+            "Run 350 sampled image shape mismatch");
+        const uint32_t bit=1u<<slot->slot;
+        Require(!(mask&bit),"Run 350 repeated sampler");
+        mask|=bit;if(slot->dimension==0u)rows|=bit;
+      }
+      Require(mask==expected_mask && rows==one_d,"Run 350 original sampled slot/dimension mismatch");
+    };
+    verify_images(tone_ps,31u,4u);
+    verify_images(particle_ps,3u,0u);
+    constexpr std::array<uint32_t,6> tone_fetch{0x08004802,0x0fdca086,0x000003ff,0x00280c14,3,0x200};
+    Require(xdk::IsOriginalRuntime1DRow(tone_fetch),"Run 350 original 1D LUT storage rejected");
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Run 350 original sampled image dimensions passed\n";
     // Run the exact production 4x Float24 lowering on the authenticated
     // FillRect pair before compiling the large PPC/game target. This
     // reproduces the CPU-side rejection in Release #332 without Vulkan.
