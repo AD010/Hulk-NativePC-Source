@@ -16,7 +16,8 @@ inline void TestOriginalOrderedTableInsert() {
     uint32_t rng=0x12e0a13du+trial;
     const auto random=[&](){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;};
     const auto verify=[&](){
-      assert(table.root && table.root->tag==0 && !table.root->parent);
+      if(!table.root){assert(!table.head);for(bool active:live)assert(!active);return;}
+      assert(table.root->tag==0 && !table.root->parent);
       std::array<bool,128> listed{},in_tree{};
       const auto tree_check=[&](auto&& self,InsertNode* p,InsertNode* parent,uint64_t lo,uint64_t hi)->unsigned {
         if(!p)return 1;
@@ -49,8 +50,11 @@ inline void TestOriginalOrderedTableInsert() {
       verify();
       if(i>0 && i%3==0){
         const auto j=random()%(i+1);
-        if(live[j] && table.TryEraseDuplicate(nodes[j])){live[j]=false;verify();}
+        if(live[j]){table.Erase(nodes[j]);live[j]=false;verify();}
       }
+    }
+    for(unsigned j=0;j<nodes.size();++j){
+      if(live[j]){table.Erase(nodes[j]);live[j]=false;verify();}
     }
   }
 }
