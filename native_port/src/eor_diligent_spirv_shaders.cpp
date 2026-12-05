@@ -201,18 +201,8 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
      (stage!=aot::Stage::Pixel || (depth20e4!=Depth20e4Mode::Truncate && depth20e4!=Depth20e4Mode::NearestEven &&
         depth20e4!=Depth20e4Mode::NearestEvenExplicitMSAA)))
     throw std::invalid_argument("20e4 depth conversion requires a supported compiled variant");
-  if(implicit_sample) {
-    using namespace Diligent;
-    RefCntAutoPtr<IRenderDeviceVk> vk_device(state_->device.RawPtr(),IID_RenderDeviceVk);
-    if(!vk_device || !vkGetInstanceProcAddr || rect_nonpolygonal || xbox_cube_gamma_mask)
-      throw std::invalid_argument("Implicit D24FS8 sample variant unsupported");
-    const auto get_features=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
-        vkGetInstanceProcAddr(vk_device->GetVkInstance(),"vkGetPhysicalDeviceFeatures"));
-    VkPhysicalDeviceFeatures features{};
-    if(!get_features)throw std::invalid_argument("D24FS8 sample feature query unavailable");
-    get_features(vk_device->GetVkPhysicalDevice(),&features);
-    if(!features.sampleRateShading)throw std::invalid_argument("D24FS8 sample shading unavailable");
-  }
+  if(implicit_sample && (rect_nonpolygonal || xbox_cube_gamma_mask))
+    throw std::invalid_argument("Implicit D24FS8 sample variant unsupported");
   if(xbox_cube_gamma_mask && stage!=aot::Stage::Pixel)throw std::invalid_argument("Cube gamma requires a pixel program");
   if(rect_nonpolygonal && stage!=aot::Stage::Pixel)
     throw std::invalid_argument("RECTLIST face specialization requires pixel stage");
@@ -223,6 +213,21 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
     return state_->modules.at(alias->second).shader.RawPtr();
   auto existing=state_->modules.find(key);
   if(existing!=state_->modules.end())return existing->second.shader.RawPtr();
+  // Feature support belongs to the immutable physical device generation.
+  // A published module has already passed this check; do not repeat a
+  // Vulkan dispatch lookup and feature query on every shader cache hit.
+  if(implicit_sample) {
+    using namespace Diligent;
+    RefCntAutoPtr<IRenderDeviceVk> vk_device(state_->device.RawPtr(),IID_RenderDeviceVk);
+    if(!vk_device || !vkGetInstanceProcAddr)
+      throw std::invalid_argument("Implicit D24FS8 sample variant unsupported");
+    const auto get_features=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+        vkGetInstanceProcAddr(vk_device->GetVkInstance(),"vkGetPhysicalDeviceFeatures"));
+    VkPhysicalDeviceFeatures features{};
+    if(!get_features)throw std::invalid_argument("D24FS8 sample feature query unavailable");
+    get_features(vk_device->GetVkPhysicalDevice(),&features);
+    if(!features.sampleRateShading)throw std::invalid_argument("D24FS8 sample shading unavailable");
+  }
   // A real native frame needs exactly its source-proven VS/PS, not all
   // 5194 unrelated original shader variants. ReplayAotScene verifies the
   // requested shader identities and effect/technique before BeginScene.
