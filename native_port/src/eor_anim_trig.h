@@ -3,7 +3,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 
 namespace hulk::eor::shared_anim {
 // USA 82738910 / 827389E0. Constants from 82E32708, binary64
@@ -34,7 +33,7 @@ inline double OriginalAnimationSin(double x) noexcept {
   const double magnitude=std::fabs(x);
   // Avoid the original out-of-domain integer conversion; returned value
   // is NaN, but the PPC floating-point status flags are not modeled.
-  if(!(magnitude<220000000.))return std::numeric_limits<double>::quiet_NaN();
+  if(!(magnitude<220000000.))return std::bit_cast<double>(0xfff8000000000000ull);
   const double turns=OriginalTrigNearest(magnitude*0x1.45f306dc9c883p-2);
   double v=OriginalTrigPolynomial(OriginalTrigReduce(magnitude,turns));
   if(static_cast<std::uint64_t>(turns)&1u)v=-v;
@@ -44,7 +43,7 @@ inline double OriginalAnimationCos(double x) noexcept {
   const double magnitude=std::fabs(x);
   if(magnitude==0.)return 1.;
   const double shifted=magnitude+0x1.921fb54442d18p+0;
-  if(!(shifted<220000000.))return std::numeric_limits<double>::quiet_NaN();
+  if(!(shifted<220000000.))return std::bit_cast<double>(0xfff8000000000000ull);
   const double turns=OriginalTrigNearest(shifted*0x1.45f306dc9c883p-2);
   double v=OriginalTrigPolynomial(OriginalTrigReduce(magnitude,turns-.5));
   if(static_cast<std::uint64_t>(turns)&1u)v=-v;

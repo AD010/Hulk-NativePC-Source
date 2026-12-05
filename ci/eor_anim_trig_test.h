@@ -7,8 +7,8 @@ inline void TestOriginalAnimationTrig() {
   const auto check=[](bool ok){if(!ok)std::abort();};
   check(std::bit_cast<std::uint64_t>(OriginalAnimationSin(-0.))==0x8000000000000000ull);
   check(OriginalAnimationCos(-0.)==1.);
-  check(std::isnan(OriginalAnimationSin(220000000.)));
-  check(std::isnan(OriginalAnimationCos(220000000.)));
+  check(std::bit_cast<std::uint64_t>(OriginalAnimationSin(220000000.))==0xfff8000000000000ull);
+  check(std::bit_cast<std::uint64_t>(OriginalAnimationCos(220000000.))==0xfff8000000000000ull);
   check(std::abs(OriginalAnimationSin(1.)-0.8414709848078965)<1e-15);
   check(std::abs(OriginalAnimationCos(1.)-0.5403023058681398)<1e-15);
   OriginalAnimationMotionResult state{{},{},0u,0u,0u};
