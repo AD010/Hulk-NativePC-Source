@@ -1,0 +1,7 @@
+# Direct Data model ownership
+
+The direct Category 10 copy-in profile disables ResourceBridge redirection. The original model ownership hook previously required that redirection to be enabled, so no ownership witness could be captured in a direct installation even if its exact model/index data were installed.
+
+The shared owner-generation selector now explicitly accepts direct Category 10 or redirected Category 8/9/10, never both. The new profile declares DirectDataGeneration=10 but leaves all experimental SM3 and owner capture switches off. If the owner hook is explicitly enabled under the existing draw-hook prerequisites, the direct path authenticates the actual game module directory and current Data directory, and the exact index/model SHA-256 and byte sizes. A sidecar may not accidentally authorize the direct installation. Existing redirected categories retain their original pins. This does not activate the geometry uploader or texture-bearing Draw in the game.
+
+The exact portable selector and test were compiled and executed with GCC and Clang C++20, -Wall -Wextra -Werror, ASan/UBSan; 64 configuration combinations, mismatch sizes, hashes and mixed-generation rejection tested. Saved real Category 8 files were independently hashed and their sizes matched the existing pins (379552 and 34454944 bytes). The modified Windows hook and Python staging test were not run in this pass; no Category 10 full installation, runtime test, or new archive generation. No workflow change.

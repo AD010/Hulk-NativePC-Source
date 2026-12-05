@@ -33,10 +33,11 @@ def profile(src, dst):
         config.read_file(f)
     # Direct replacement does not need redirect hooks or on-demand Xbox assets.
     # Deliberately do not enable unverified rendering or simulation features.
-    for section, options in {'ResourceBridge': {'EnableResourceBridge': '0'},
+    for section, options in {'ResourceBridge': {'EnableResourceBridge': '0', 'DirectDataGeneration': '10'},
         'Graphics': {'EnableXboxTextureCache': '0', 'EnableXboxArchiveTextures': '0',
                      'EnableXboxPersistentTextureCache': '0', 'EnableXboxSameResolutionTextures': '0',
-                     'ExperimentalSharedSM3Draw': '0', 'ExperimentalRepairTimeOfDayBlend': '0',
+                     'ExperimentalSharedSM3Draw': '0', 'ExperimentalWorldOwnerCapture': '0',
+                     'ExperimentalRepairTimeOfDayBlend': '0',
                      'ExperimentalDayNightCycleMinutes': '0', 'ExperimentalDayNightCycleAfterAuthoredTime': '0'}}.items():
         if not config.has_section(section): config.add_section(section)
         for name, value in options.items():

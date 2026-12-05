@@ -40,6 +40,8 @@ class Test(unittest.TestCase):
         m=self.m; r=m.stage(self.src,self.idx,self.asi,self.out)
         self.assertEqual((self.out/'Data/MODELS.ARC').read_bytes(),b'MODELS.ARC')
         self.assertIn('EnableResourceBridge=0',(self.out/'HulkPC.ini').read_text()); self.assertIn('ExperimentalSharedSM3Draw=0',(self.out/'HulkPC.ini').read_text())
+        self.assertIn('DirectDataGeneration=10',(self.out/'HulkPC.ini').read_text())
+        self.assertIn('ExperimentalWorldOwnerCapture=0',(self.out/'HulkPC.ini').read_text())
         self.assertFalse(r['installation_approved']);self.assertEqual(r['changed_groups'],['Datasets','Models','QuickDatas','Textures'])
         self.assertEqual({n:digest(self.out/n) for n in r['files']},r['files'])
     def test_mixed_index_rejected(self):
