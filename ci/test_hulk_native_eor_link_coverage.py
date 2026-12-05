@@ -1371,10 +1371,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
             git("add","fixture.txt")
             commit()
             pin=git("rev-parse","HEAD").decode().strip()
-            names=[f"{i:04d}-fixture.patch" for i in range(4,13)]+[
-                "0013-Hulk-verify-native-acquire-and-present-result.patch",
-                "0014-Hulk-enable-native-clip-distances.patch",
-                "0015-Hulk-exact-absolute-depth-bias.patch"]
+            # Use the reviewed series' names, but synthetic payloads so the
+            # upgrade and rollback exercise real git without SDK downloads.
+            names=[patch.name for patch in sorted(prepare.PATCHES.glob("*.patch"))]
+            self.assertEqual(len(names),13)
             patches=[]
             for i,name in enumerate(names,1):
                 put(i)
@@ -1398,7 +1398,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
                     with self.subTest(previous_patches=count):
                         reset_to(count)
                         prepare.main()
-                        self.assertEqual(source.read_bytes(),b"depth 12\n")
+                        self.assertEqual(source.read_bytes(),f"depth {len(names)}\n".encode("ascii"))
                         self.assertEqual(stamp.read_text().strip(),prepare.series_digest(patches)+"\n"+prepare.diff_digest(repo))
                         before=stamp.read_bytes()
                         prepare.main()

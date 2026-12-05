@@ -151,8 +151,14 @@ class TestHulkPcMenu(unittest.TestCase):
         self.assertIn("const bool gameplay_input = focused && !PcMenuIsOpen();", inputcode)
         self.assertIn("if (gameplay_input) {", inputcode)
         self.assertIn("if (!direct_camera && g_capture.load() && gameplay_input)", inputcode)
-        self.assertIn("if (!NativeInputCapturing() || PcMenuIsOpen()) return;", inputcode)
-        self.assertIn("if (!NativeInputCapturing() || !steps || PcMenuIsOpen()) return;", inputcode)
+        # Both ingress paths must honor the original menu's pointer owner,
+        # in addition to capture and the separate F10 host menu.
+        pointer_gate = (r"!input::QueueGameplayPointerMotion\(NativeInputCapturing\(\),\s*"
+                        r"PcMenuIsOpen\(\),\s*NativeInputMenuPointerActive\(\)\)")
+        wheel = inputcode.split("void NativeInputWheel(", 1)[1].split("void NativeInputRawMouse(", 1)[0]
+        raw = inputcode.split("void NativeInputRawMouse(", 1)[1]
+        self.assertRegex(wheel, r"if\s*\(!steps\s*\|\|\s*" + pointer_gate + r"\)\s*return;")
+        self.assertRegex(raw, r"if\s*\(" + pointer_gate + r"\)\s*return;")
         self.assertIn("g_held_dx = g_held_dy = 0;", inputcode)
         self.assertIn("g_mouse_hold_until = 0;", inputcode)
         self.assertIn("g_pending_wheel = g_wheel_dir = 0;", inputcode)
