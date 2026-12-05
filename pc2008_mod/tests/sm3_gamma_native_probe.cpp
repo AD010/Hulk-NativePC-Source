@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "Sm3NativeBank.h"
+#include "Sm3WorldTextureArchive.h"
 #include "Sm3SignedSamplingProbe.h"
 #include <iostream>
 namespace sm=hulkpc::sm3;
@@ -71,6 +72,15 @@ int wmain(int argc,wchar_t** argv){
             [&](){++draws;return S_OK;},attempted,restored,static_cast<uint16_t>(r.mask));
         cacheOk=cacheOk&&FAILED(hr)&&!attempted&&restored&&!draws;
     }
+    // Instantiate the complete archive-to-executor template on a real HAL
+    // device. Missing owner bank must fail before acquiring textures/draw.
+    sm::WorldTextureArchive archive;
+    bool attempted=true,restored=false;unsigned draws=0;
+    const HRESULT authored=sm::ExecuteAuthoredMaterialFromArchive(bank,archive,dev.get(),
+        1,0,1,1,0,false,true,{}, {}, {},sm::PassInputs{},sm::WorldExternalSigns{},
+        [&](){++draws;return S_OK;},attempted,restored);
+    const bool authoredGate=FAILED(authored)&&!attempted&&restored&&draws==0;
+    std::cout<<"SM3_AUTHORED_EMPTY_GATE pass="<<authoredGate<<" game_verified=0\n";
     bank.Clear();
     std::cout<<"SM3_GAMMA_OBJECTS created="<<created<<" expected=98 cache="<<cacheOk
              <<" device_type="<<unsigned(chosen)<<" game_verified=0\n";
@@ -78,5 +88,5 @@ int wmain(int argc,wchar_t** argv){
     const bool signedOk=chosen==D3DDEVTYPE_HAL&&sm::ProbeSignedFp16Sampling(dev.get(),samples);
     std::cout<<"SM3_SIGNED_FP16 samples="<<samples<<" expected=3 hal="<<(chosen==D3DDEVTYPE_HAL)
              <<" game_verified=0\n";
-    return created==98&&cacheOk&&signedOk?0:7;
+    return created==98&&cacheOk&&signedOk&&authoredGate?0:7;
 }
