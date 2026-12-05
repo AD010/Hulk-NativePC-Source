@@ -20,6 +20,7 @@
 #include "Sm3AuthoredMaterialCatalog.h"
 #include "Sm3SourceSamplerCatalog.h"
 #include "Sm3SourceFetchCatalog.h"
+#include "Sm3SourceTextureSlots.h"
 #include "Sm3WorldPassNeeds.h"
 #include <bcrypt.h>
 #include <filesystem>
@@ -111,6 +112,7 @@ class NativeShaderBank{
     MaterialRuns material_;
     SourceSamplerCatalog sourceSamplers_;
     SourceFetchCatalog sourceFetch_;
+    SourceTextureSlotCatalog sourceTextureSlots_;
     AuthoredMaterialCatalog authored_;
     bool originalExeVerified_{};
     std::filesystem::path root_;
@@ -141,7 +143,7 @@ public:
         const DWORD attr=GetFileAttributesW(programs.c_str());
         if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return false;
         auto full=std::filesystem::absolute(programs);
-        Clear();verifiedPrograms_.Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};sourceSamplers_=SourceSamplerCatalog{};sourceFetch_=SourceFetchCatalog{};authored_=AuthoredMaterialCatalog{};table_=std::move(candidate);root_=std::move(full);return true;
+        Clear();verifiedPrograms_.Clear();gamma_=GammaNativeTable{};material_=MaterialRuns{};sourceSamplers_=SourceSamplerCatalog{};sourceFetch_=SourceFetchCatalog{};sourceTextureSlots_=SourceTextureSlotCatalog{};authored_=AuthoredMaterialCatalog{};table_=std::move(candidate);root_=std::move(full);return true;
     }
     // Source material catalog is separately authenticated; opening it does
     // not enable replacement draws or make unknown runtime lanes valid.
@@ -182,7 +184,7 @@ public:
            !Digest(data,sha)||Hex(sha)!=L"d33534af3c22f7b5bf1e7ccf3484570725ff6ff8fca00986d87ce9c70fb00c92"||
            !candidate.Parse(data)||!candidate.Matches([&](uint32_t e,uint32_t o){return table_.Find(e,o)!=nullptr;}))
             return false;
-        material_=std::move(candidate);sourceSamplers_=SourceSamplerCatalog{};sourceFetch_=SourceFetchCatalog{};return true;
+        material_=std::move(candidate);sourceSamplers_=SourceSamplerCatalog{};sourceFetch_=SourceFetchCatalog{};sourceTextureSlots_=SourceTextureSlotCatalog{};return true;
     }
     // Source defaults are authenticated independently of compiled SM3.
     // A complete source sampler plan still needs real typed slot override
@@ -216,6 +218,35 @@ public:
         SourcePixelSamplerPlan source;
         return pass&&sourceSamplers_.Resolve(material_,effect,ordinal,blocks,source)&&
             ResolveSimpleSourceSamplers(*pass,source,out);
+    }
+    // Independent source descriptor types and state for explicitly owned
+    // source blocks. No existing PC material object is interpreted as one.
+    bool OpenSourceTextureSlotCatalog(const std::filesystem::path& file){
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> sha{};
+        SourceTextureSlotCatalog candidate;
+        if(material_.PassCount()!=SourceSamplerPassCount||
+           !ReadPrivate(file,SourceTextureSlotBankBytes,bytes)||!Digest(bytes,sha)||
+           Hex(sha)!=SourceTextureSlotBankSha||!candidate.Parse(bytes,material_))return false;
+        sourceTextureSlots_=std::move(candidate);return true;
+    }
+    const SourceTextureSlotCatalog& SourceTextureSlots()const noexcept{return sourceTextureSlots_;}
+    template<class Resolver>
+    bool InitializeOwnedAuthoredSourceTextures(uint32_t model,uint32_t surface,uint32_t expectedKey,
+        Resolver&& resolve,OwnedSourceTextureBlock& out)const{
+        const auto* m=authored_.Find(model,surface);
+        if(!m||m->key!=expectedKey)return false;
+        const auto* layout=sourceTextureSlots_.Find(m->effect,1);
+        return layout&&InitializeOwnedAuthoredTextureBlock(*layout,*m,std::forward<Resolver>(resolve),out);
+    }
+    bool ResolveOwnedSourceSamplerStates(uint32_t model,uint32_t surface,uint32_t expectedKey,
+        uint32_t effect,uint32_t ordinal,const std::array<OwnedSourceTextureBlock,3>& blocks,
+        NativeSimpleSourceSamplers& out)const{
+        const auto* m=authored_.Find(model,surface);
+        if(!m||m->key!=expectedKey||m->effect!=effect||
+           !VerifyOwnedSourceTextureBindings(sourceTextureSlots_,material_,*m,ordinal,blocks))return false;
+        std::array<SourceSamplerOverrideBlock,3> overrides;
+        return OwnedSourceSamplerBlocks(sourceTextureSlots_,effect,blocks,overrides)&&
+            ResolveSimpleSourceSamplerStates(effect,ordinal,overrides,out);
     }
     // This authenticates the original executable only. Actual renderer
     // pointer chain and schema must still be verified at every capture.

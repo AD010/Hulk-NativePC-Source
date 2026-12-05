@@ -375,7 +375,8 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
     std::span<const std::array<DWORD,13>> samplers,
     std::array<MaterialTextureBlock<TextureInput>,3> otherTextures,const PassInputs& additional,
     const WorldExternalSigns& externalSigns,Draw&& draw,bool& attempted,bool& restored,
-    const std::array<SourceSamplerOverrideBlock,3>* sourceSamplerOverrides=nullptr){
+    const std::array<SourceSamplerOverrideBlock,3>* sourceSamplerOverrides=nullptr,
+    const std::array<OwnedSourceTextureBlock,3>* ownedSourceTextures=nullptr){
     attempted=false;restored=true;
     const auto* m=bank.AuthoredMaterials().Find(model,surface);
     const auto* pass=bank.Materials().Find(effect,ordinal);
@@ -395,10 +396,13 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
     if(needs.textures.any()&&samplers.size()!=m->slots)return D3DERR_INVALIDCALL;
     // Opt-in strict source-state verification before acquiring any native
     // resource. Other shader and state witnesses remain necessary.
-    if(sourceSamplerOverrides){
+    if(sourceSamplerOverrides&&ownedSourceTextures)return D3DERR_INVALIDCALL;
+    if(sourceSamplerOverrides||ownedSourceTextures){
         NativeSimpleSourceSamplers verified;
-        if(!bank.ResolveSimpleSourceSamplerStates(effect,ordinal,*sourceSamplerOverrides,verified)||
-           !VerifySimpleSourceSamplerInputs(bank.Materials(),effect,ordinal,verified,
+        const bool resolved=ownedSourceTextures?
+            bank.ResolveOwnedSourceSamplerStates(model,surface,expectedKey,effect,ordinal,*ownedSourceTextures,verified):
+            bank.ResolveSimpleSourceSamplerStates(effect,ordinal,*sourceSamplerOverrides,verified);
+        if(!resolved||!VerifySimpleSourceSamplerInputs(bank.Materials(),effect,ordinal,verified,
                [&](unsigned group,unsigned slot)->const std::array<DWORD,13>*{
                    if(group==1)return slot<samplers.size()?&samplers[slot]:nullptr;
                    if(group>=otherTextures.size())return nullptr;
