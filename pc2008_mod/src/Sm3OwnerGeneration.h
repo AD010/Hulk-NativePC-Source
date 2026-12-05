@@ -9,11 +9,22 @@ struct OwnerGeneration {
     size_t indexBytes{},modelBytes{};
     std::wstring_view indexSha,modelSha;
 };
-// Direct Data installs are explicit and use only the complete Category 10
-// generation. A redirected generation must never be inferred from a nearby
-// sidecar or used when the redirect configuration is disabled.
+struct OwnerAuxiliaryPin {size_t bytes{};std::wstring_view sha;};
+inline constexpr OwnerAuxiliaryPin StagePairQuickData{2679904u,L"dcc6223826ea19d4662b8dbd888214dd636ae95de77bbd0e0652aa652718cffe"};
+inline constexpr OwnerAuxiliaryPin StagePairHavoks{7481952u,L"8c91cc8f038f4fab2db5c0ff473a8fa458f378fa0a542ab880ea04a02391ba5c"};
+inline constexpr bool MatchesOwnerAuxiliary(OwnerAuxiliaryPin pin,size_t bytes,std::wstring_view sha) noexcept {
+    return bytes==pin.bytes&&sha.size()==64&&sha==pin.sha;
+}
+// Generation 11 is an explicit private direct-Data capture candidate only.
+// The redirected resource bridge still accepts only the old generations.
 inline constexpr bool SelectOwnerGeneration(bool redirected,bool direct,unsigned category,OwnerGeneration& out) noexcept {
-    if(redirected==direct || (direct&&category!=10) || category<8 || category>10)return false;
+    if(redirected==direct || category<8 || category>11 || (direct&&category<10) || (redirected&&category==11))return false;
+    if(category==11){
+        out={11,false,383216u,37509088u,
+            L"4329cf04b98d7010108501770ad2be1638b96655ac2633b19ceb8e13d4a81b6f",
+            L"695591b897ff27df424d5259615a611ce2bee1b2e26cb8c388ff53b5642ea909"};
+        return true;
+    }
     const bool rigid=category==10;
     out={category,redirected,rigid?381664u:379552u,rigid?36266464u:34454944u,
         category==8?L"c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2":
@@ -25,7 +36,21 @@ inline constexpr bool SelectOwnerGeneration(bool redirected,bool direct,unsigned
 }
 inline constexpr bool MatchesOwnerGeneration(const OwnerGeneration& g,size_t indexBytes,std::wstring_view indexSha,
                                                size_t modelBytes,std::wstring_view modelSha) noexcept {
-    return g.category>=8&&g.category<=10&&indexBytes==g.indexBytes&&modelBytes==g.modelBytes&&
-           indexSha==g.indexSha&&modelSha==g.modelSha&&indexSha.size()==64&&modelSha.size()==64;
+    OwnerGeneration expected{};
+    return SelectOwnerGeneration(g.redirected,!g.redirected,g.category,expected)&&
+           g.indexBytes==expected.indexBytes&&g.modelBytes==expected.modelBytes&&
+           g.indexSha==expected.indexSha&&g.modelSha==expected.modelSha&&
+           indexBytes==g.indexBytes&&modelBytes==g.modelBytes&&
+           indexSha==g.indexSha&&modelSha==g.modelSha;
+}
+struct OriginalDrawModes {
+    bool capture{},replace{};
+    constexpr bool Any()const noexcept{return capture||replace;}
+};
+// Capture has no compiled shader bank dependency. Generation 11 must
+// never activate replacement, even if both INI switches are set.
+inline constexpr OriginalDrawModes SelectOriginalDrawModes(bool requestCapture,bool requestReplace,
+    bool ownerReady,bool shaderReady,unsigned directGeneration) noexcept {
+    return {requestCapture&&ownerReady,requestReplace&&shaderReady&&directGeneration!=11};
 }
 }

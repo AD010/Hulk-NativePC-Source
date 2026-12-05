@@ -692,7 +692,8 @@ void TryInstallTextureCache() noexcept {
 void TryInstallSharedSM3() noexcept {
   try {
     if(hulkpc::sm3::originaldraw::Install(ini))
-      Log("[SM3] Experimental native material-to-draw route installed\r\n");
+      Log("[SM3] Original draw scope installed; replacement=%u\r\n",
+          unsigned(hulkpc::sm3::originaldraw::ReplacementEnabled()));
   } catch(...) {OutputDebugStringA("HulkPC: optional shared SM3 initialization failed\n");}
 }
 IDirect3D9* WINAPI OnCreate9(UINT sdk) {

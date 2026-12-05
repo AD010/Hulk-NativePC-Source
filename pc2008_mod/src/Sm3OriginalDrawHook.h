@@ -10,6 +10,7 @@
 namespace hulkpc::sm3::originaldraw {
 #if defined(_MSC_VER) && defined(_M_IX86)
 inline std::atomic<bool> enabled{false};
+inline std::atomic<bool> replacementEnabled{false};
 inline std::once_flag installOnce;
 inline std::filesystem::path bankRoot;
 using GeometryFn=uint32_t (__thiscall*)(void*,void*);
@@ -90,7 +91,11 @@ static __declspec(naked) void DrawShim6(){
 }
 // Caller has already authenticated the complete original on-disk HULK.EXE.
 inline bool Install(const wchar_t* ini){
-    if(!ini||GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)!=1)return false;
+    if(!ini)return false;
+    const bool requestCapture=GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1;
+    const bool requestReplace=GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)==1;
+    const unsigned directGeneration=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
+    if(!requestCapture&&(!requestReplace||directGeneration==11))return false;
     std::call_once(installOnce,[&]{
         if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return;
         for(size_t i=0;i<DrawSites.size();++i){
@@ -99,11 +104,17 @@ inline bool Install(const wchar_t* ini){
                std::memcmp(reinterpret_cast<const void*>(site.block),site.original.data(),8))return;
         }
         bankRoot=std::filesystem::path(ini).parent_path()/L"HulkBridge"/L"SM3";
-        // Do not publish a hook before the actual bank and its material ABI
-        // have passed their original SHA gates.
-        NativeShaderBank check;
-        if(!check.Open(bankRoot/L"programs",bankRoot/L"HSM3ABI1.bin")||
-           !check.OpenMaterialSources(bankRoot/L"HSM3MAT1.bin")||!check.OpenOriginalGlobalReader())return;
+        // Capture-only operation does not need the compiled shader bank.
+        // Replacement still requires the original executable and bank gates.
+        bool shaderReady=false;
+        if(requestReplace&&directGeneration!=11){
+            try{
+                NativeShaderBank check;
+                shaderReady=check.Open(bankRoot/L"programs",bankRoot/L"HSM3ABI1.bin")&&
+                    check.OpenMaterialSources(bankRoot/L"HSM3MAT1.bin")&&check.OpenOriginalGlobalReader();
+            }catch(...){shaderReady=false;}
+        }
+        if(!requestCapture&&!shaderReady)return;
         HMODULE module=nullptr;
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                               reinterpret_cast<LPCWSTR>(&DrawShim),&module))return;
@@ -123,14 +134,15 @@ inline bool Install(const wchar_t* ini){
             DWORD ignored=0;const bool protectedAgain=VirtualProtect(site,8,protection,&ignored)!=FALSE;
             if(!ok||!flushed||!protectedAgain)return;
         }
-        // Optional read-only ownership capture. Failed capture initialization
-        // does not affect the existing two-pass shared shader route.
-        originalowner::Install(ini,bankRoot);
-        enabled.store(true,std::memory_order_release);
+        const bool ownerReady=requestCapture&&originalowner::Install(ini,bankRoot);
+        const auto modes=SelectOriginalDrawModes(requestCapture,requestReplace,ownerReady,shaderReady,directGeneration);
+        replacementEnabled.store(modes.replace,std::memory_order_release);
+        enabled.store(modes.Any(),std::memory_order_release);
     });
     return enabled.load(std::memory_order_acquire);
 }
 inline bool Enabled()noexcept{return enabled.load(std::memory_order_acquire);}
+inline bool ReplacementEnabled()noexcept{return Enabled()&&replacementEnabled.load(std::memory_order_acquire);}
 // Compare the original embedded descriptors with real D3D9 COM references.
 // Never dereference the addresses recovered from game memory.
 inline bool VerifyBoundGeometry(IDirect3DDevice9* dev,const OriginalDrawGeometry& g){
@@ -191,6 +203,8 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
         if(!ReadOriginalDrawGeometry(read,ctx,reinterpret_cast<uint32_t>(dev),vertices,triangles,geometry)||
            !VerifyBoundGeometry(dev,geometry))return false;
         originalowner::Observe(ctx,triangles);
+        // Capture-only never opens shader programs, changes state or submits a draw.
+        if(!ReplacementEnabled())return false;
         uint32_t effect=0,wrapper=0;
         if(!OriginalDrawMaterial(read,ctx,reinterpret_cast<uint32_t>(dev),triangles,effect,wrapper))return false;
         const SharedPass* selected=nullptr;

@@ -104,7 +104,7 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
     if(!ini||GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)!=1)return false;
     const bool redirected=GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)==1;
     const auto direct=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
-    if(direct&&direct!=10)return false;
+    if(direct&&direct!=10&&direct!=11)return false;
     const auto category=redirected?GetPrivateProfileIntW(L"ResourceBridge",L"Category",0,ini):direct;
     OwnerGeneration generation{};
     if(!SelectOwnerGeneration(redirected,direct!=0,category,generation))return false;
@@ -132,6 +132,13 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
         const auto indexSize=resource.size();const auto indexSha=Hex(resourceHash);
         if(!ReadPrivate(dataRoot/L"MODELS.ARC",generation.modelBytes,resource)||!Digest(resource,resourceHash)||
            !MatchesOwnerGeneration(generation,indexSize,indexSha,resource.size(),Hex(resourceHash)))return false;
+        if(category==11){
+            const auto verifyAux=[&](const wchar_t* name,OwnerAuxiliaryPin pin){
+                return ReadPrivate(dataRoot/name,pin.bytes,resource)&&Digest(resource,resourceHash)&&
+                    MatchesOwnerAuxiliary(pin,resource.size(),Hex(resourceHash));
+            };
+            if(!verifyAux(L"QUICKDAT.ARC",StagePairQuickData)||!verifyAux(L"HAVOKS.ARC",StagePairHavoks))return false;
+        }
         if(!CodeIs(0x005b3706u,std::array<uint8_t,30>{0x55,0x8b,0xec,0x81,0xec,0x10,0x02,0x00,0x00,0x53,0x56,0x57,0x8b,0xf9,0xe8,0xfe,0xfb,0xff,0xff,0x8b,0x5d,0x08,0x53,0x8b,0xcf,0xe8,0x53,0x9c,0xfd,0xff}))return false;
         if(!CodeIs(0x005b34cfu,std::array<uint8_t,28>{0x56,0x8b,0xf1,0xe8,0xfc,0xfe,0xff,0xff,0xf6,0x44,0x24,0x08,0x01,0x74,0x07,0x56,0xe8,0xee,0xfd,0xff,0xff,0x59,0x8b,0xc6,0x5e,0xc2,0x04,0x00}))return false;
         if(!CodeIs(0x005b365du,std::array<uint8_t,70>{0x55,0x8b,0xec,0x56,0x8b,0x75,0x08,0x8b,0x06,0x57,0x6a,0x04,0x8d,0x4d,0x08,0x51,0x8b,0xce,0xff,0x50,0x0c,0x8b,0x4d,0x0c,0x33,0xff,0x57,0xff,0x75,0x08,0xe8,0x6b,0xfe,0xff,0xff,0x39,0x7d,0x08,0x7e,0x18,0x8b,0x4d,0x0c,0x57,0xe8,0x40,0x2a,0x03,0x00,0x50,0x56,0xe8,0x55,0x31,0x03,0x00,0x47,0x3b,0x7d,0x08,0x59,0x59,0x7c,0xe8,0x5f,0x8b,0xc6,0x5e,0x5d,0xc3}))return false;
@@ -144,29 +151,41 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
         if(!Read(0x007fd094u,&loader,4)||loader!=0x005b3706u||
            !Read(0x007fd090u,&dtor,4)||dtor!=0x005b34cfu)return false;
         std::vector<uint8_t> b;std::array<uint8_t,32> sha{};
-        WorldMaterialCatalog materials;
-        if(!ReadPrivate(sm3Root/L"HSM3WIR1.bin",238892,b)||!Digest(b,sha)||
-           Hex(sha)!=L"0a6e9d2c4f125402abd47450a83ae843c5d0735554e7d4dc6cdc76c93454ea56"||!materials.Parse(b))return false;
-        OriginalSurfaceCrosswalk table;
-        if(!ReadPrivate(sm3Root/L"HSM3OWN1.bin",1420,b)||!Digest(b,sha)||
-           Hex(sha)!=L"bacbe040efe19332e2cb30100911b4bc3ae4491577c393270a58596e095d0410"||!table.Parse(b,materials))return false;
-        crosswalk=std::move(table);
-        // Supplemental source-mesh candidates are independent of the legacy
-        // surface table and are only admitted against the exact authored bank.
-        // Category 9/10 retain all Category 8 model bytes and offsets.
-        AuthoredMaterialCatalog authored;
-        OriginalMeshCrosswalk meshTable;
-        if(ReadPrivate(sm3Root/L"HSM3WIR2.bin",AuthoredMaterialBankBytes,b)&&Digest(b,sha)&&
-           Hex(sha)==AuthoredMaterialBankSha&&authored.Parse(b)){
-            // The expanded table was built against the exact rigid-model
-            // payload already authenticated by Category 10, never 8/9.
-            bool loaded=category==10&&
-                ReadPrivate(sm3Root/L"HSM3OWN3.bin",ExpandedMeshCrosswalkBytes,b)&&Digest(b,sha)&&
-                Hex(sha)==ExpandedMeshCrosswalkSha&&meshTable.ParseBank(b,authored,3);
-            if(!loaded)
-                loaded=ReadPrivate(sm3Root/L"HSM3OWN2.bin",OriginalMeshCrosswalkBytes,b)&&Digest(b,sha)&&
-                    Hex(sha)==OriginalMeshCrosswalkSha&&meshTable.ParseBank(b,authored);
-            if(loaded)meshCrosswalk=std::move(meshTable);
+        if(category==11){
+            // The private 181-record generation has its own bank. Never
+            // fall back to a Category 10 table or require legacy WIR1.
+            AuthoredMaterialCatalog authored;
+            OriginalMeshCrosswalk table;
+            if(!ReadPrivate(sm3Root/L"HSM3WIR2.bin",AuthoredMaterialBankBytes,b)||!Digest(b,sha)||
+               Hex(sha)!=AuthoredMaterialBankSha||!authored.Parse(b)||
+               !ReadPrivate(sm3Root/L"HSM3OWN4.bin",StagePairMeshCrosswalkBytes,b)||!Digest(b,sha)||
+               Hex(sha)!=StagePairMeshCrosswalkSha||!table.ParseBank(b,authored,4))return false;
+            meshCrosswalk=std::move(table);
+        }else{
+            WorldMaterialCatalog materials;
+            if(!ReadPrivate(sm3Root/L"HSM3WIR1.bin",238892,b)||!Digest(b,sha)||
+               Hex(sha)!=L"0a6e9d2c4f125402abd47450a83ae843c5d0735554e7d4dc6cdc76c93454ea56"||!materials.Parse(b))return false;
+            OriginalSurfaceCrosswalk table;
+            if(!ReadPrivate(sm3Root/L"HSM3OWN1.bin",1420,b)||!Digest(b,sha)||
+               Hex(sha)!=L"bacbe040efe19332e2cb30100911b4bc3ae4491577c393270a58596e095d0410"||!table.Parse(b,materials))return false;
+            crosswalk=std::move(table);
+            // Supplemental source-mesh candidates are independent of the legacy
+            // surface table and are only admitted against the exact authored bank.
+            // Category 9/10 retain all Category 8 model bytes and offsets.
+            AuthoredMaterialCatalog authored;
+            OriginalMeshCrosswalk meshTable;
+            if(ReadPrivate(sm3Root/L"HSM3WIR2.bin",AuthoredMaterialBankBytes,b)&&Digest(b,sha)&&
+               Hex(sha)==AuthoredMaterialBankSha&&authored.Parse(b)){
+                // The expanded table was built against the exact rigid-model
+                // payload already authenticated by Category 10, never 8/9.
+                bool loaded=category==10&&
+                    ReadPrivate(sm3Root/L"HSM3OWN3.bin",ExpandedMeshCrosswalkBytes,b)&&Digest(b,sha)&&
+                    Hex(sha)==ExpandedMeshCrosswalkSha&&meshTable.ParseBank(b,authored,3);
+                if(!loaded)
+                    loaded=ReadPrivate(sm3Root/L"HSM3OWN2.bin",OriginalMeshCrosswalkBytes,b)&&Digest(b,sha)&&
+                        Hex(sha)==OriginalMeshCrosswalkSha&&meshTable.ParseBank(b,authored);
+                if(loaded)meshCrosswalk=std::move(meshTable);
+            }
         }
         if(!ReplaceSlot(0x007fd090u,reinterpret_cast<void*>(uintptr_t(dtor)),reinterpret_cast<void*>(&Destroy)))return false;
         if(!ReplaceSlot(0x007fd094u,reinterpret_cast<void*>(uintptr_t(loader)),reinterpret_cast<void*>(&Load)))return false;
