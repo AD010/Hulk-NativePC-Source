@@ -62,6 +62,17 @@ static_assert(sizeof(SharedAnimPair)==8 && offsetof(SharedAnimPair,word1)==4);
 static_assert(sizeof(SharedAnimManager)==20 && offsetof(SharedAnimManager,pair0)==4 &&
               offsetof(SharedAnimManager,pair1)==12);
 
+// Ordered-table nodes: PC 005FCD20/005FD520/005FD540 and USA
+// 826B0C60/826B1770/826B1790/826B17D0. Two search-tree links,
+// tagged parent, ordered-chain predecessor/successor, key and payload.
+// The first chain node's predecessor can denote the last node.
+struct OrderedTableNode { Word child0,child1,tagged_parent,previous,next,key,value; };
+static_assert(sizeof(OrderedTableNode)==28 && offsetof(OrderedTableNode,tagged_parent)==8 &&
+              offsetof(OrderedTableNode,previous)==12 && offsetof(OrderedTableNode,next)==16 &&
+              offsetof(OrderedTableNode,key)==20 && offsetof(OrderedTableNode,value)==24);
+struct OrderedTable { Word head,root; };
+static_assert(sizeof(OrderedTable)==8 && offsetof(OrderedTable,root)==4);
+
 // Same slot positions in four confirmed original attribute vtables.
 // Only named roles have been independently decoded; the remaining slots
 // deliberately retain numeric identities until their contracts are proven.
