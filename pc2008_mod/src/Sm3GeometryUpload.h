@@ -3,6 +3,8 @@
 // Geometry identity does not establish material/surface ownership.
 #include "Sm3NativeBank.h"
 #include "Sm3GeometryView.h"
+#include "Sm3GeometryCatalog.h"
+#include "Sm3OriginalMeshCrosswalk.h"
 #include "ShaderContract.h"
 
 namespace hulkpc::sm3 {
@@ -121,6 +123,71 @@ public:
         hr=dev->SetStreamSource(0,vb_.get(),0,stride_);if(FAILED(hr))return hr;
         hr=dev->SetIndices(ib_.get());if(FAILED(hr))return hr;
         return dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,vertices_,0,indices_/3);
+    }
+};
+
+// Device-local private geometry reader. Only an independently authenticated
+// source catalog and owner row may supply the original mesh to the uploader.
+// The live caller must still authenticate the current effect/pass, render
+// item, state and shader. No draw hook or default activation here.
+class GeometryArchive {
+    HANDLE file_=INVALID_HANDLE_VALUE;
+    GeometryCatalog catalog_;
+public:
+    GeometryArchive()=default;
+    GeometryArchive(const GeometryArchive&)=delete;
+    GeometryArchive& operator=(const GeometryArchive&)=delete;
+    ~GeometryArchive(){Close();}
+    void Close()noexcept{
+        if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        catalog_=GeometryCatalog{};
+    }
+    bool Open(const std::filesystem::path& root,const AuthoredMaterialCatalog& materials){
+        if(file_!=INVALID_HANDLE_VALUE)return false;
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> digest{};GeometryCatalog candidate;
+        if(!ReadPrivate(root/L"HSM3GIX1.bin",GeometryCatalogBytes,bytes)||!Digest(bytes,digest)||
+           Hex(digest)!=GeometryCatalogSha||!candidate.Parse(bytes,GeometryBankBytes))return false;
+        for(const auto& row:candidate.Rows()){
+            const auto* m=materials.Find(row.model,row.surface);
+            if(!m||m->classId!=row.classId)return false;
+        }
+        HANDLE f=CreateFileW((root/L"geometry.bin").c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+                             OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(f==INVALID_HANDLE_VALUE)return false;
+        struct Guard{HANDLE h;~Guard(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}} guard{f};
+        BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
+        if(!GetFileInformationByHandle(f,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+           !GetFileSizeEx(f,&size)||size.QuadPart!=static_cast<LONGLONG>(GeometryBankBytes))return false;
+        catalog_=std::move(candidate);file_=f;guard.h=INVALID_HANDLE_VALUE;return true;
+    }
+    const GeometryCatalogRecord* Find(uint32_t model,uint32_t group,uint32_t mesh)const noexcept{
+        return file_!=INVALID_HANDLE_VALUE?catalog_.Find(model,group,mesh):nullptr;
+    }
+    bool ReadRecord(const GeometryCatalogRecord& row,std::vector<uint8_t>& output){
+        if(file_==INVALID_HANDLE_VALUE||Find(row.model,row.group,row.mesh)!=&row)return false;
+        LARGE_INTEGER at{};at.QuadPart=static_cast<LONGLONG>(row.offset);
+        std::vector<uint8_t> bytes(row.bytes);DWORD got=0;std::array<uint8_t,32> digest{};GeometryView view;
+        if(!SetFilePointerEx(file_,at,nullptr,FILE_BEGIN)||!ReadFile(file_,bytes.data(),row.bytes,&got)||
+           got!=row.bytes||!Digest(bytes,digest)||digest!=row.payload||!MatchesGeometryRecord(row,bytes,view))return false;
+        output=std::move(bytes);return true;
+    }
+    // Rigid source geometry can be uploaded only when the exact previously
+    // authenticated PC/USA mesh pair selects this source ordinal and material.
+    // Skinned records retain their palette in the index but need a separate
+    // verified bone-matrix producer. Never infer that producer from counts.
+    HRESULT UploadRigid(IDirect3DDevice9* dev,const OriginalMeshPair& pair,const AuthoredMaterialCatalog& materials,
+                        std::span<const DWORD> vs,bool ordinalWitness,NativeGeometry& geometry,GeometryIdentity& output){
+        if(!dev)return E_POINTER;
+        const auto* r=Find(pair.model,pair.xboxGroup,pair.xboxMesh);
+        const auto* m=materials.Find(pair.model,pair.xboxOrdinal);
+        if(!r||!m||r->paletteCount||r->surface!=pair.xboxOrdinal||r->classId!=pair.xboxClass||
+           m->classId!=pair.xboxClass||m->key!=pair.xboxKey||r->vertices!=pair.vertices||
+           r->indices/3!=pair.triangles)return D3DERR_INVALIDCALL;
+        std::vector<uint8_t> bytes;if(!ReadRecord(*r,bytes))return D3DERR_INVALIDCALL;
+        GeometryIdentity id{r->model,r->sourceOffset,r->source,r->payload};
+        const HRESULT hr=geometry.Upload(dev,bytes,id,vs,ordinalWitness);
+        if(SUCCEEDED(hr))output=id;
+        return hr;
     }
 };
 }
