@@ -3,6 +3,7 @@
 #include "eor_class_registry_test.h"
 #include "eor_pointer_list_test.h"
 #include "eor_attribute_core_test.h"
+#include "eor_packed_vector3_test.h"
 #include <array>
 #include <bit>
 #include <cassert>
@@ -14,6 +15,7 @@ int main() {
     TestOriginalClassRegistry();
     TestOriginalPointerList();
     TestOriginalAttributeCore();
+    TestOriginalPackedVector3();
     // Finite normal values and signed zero use the original ordered
     // predicates. Exceptional/subnormal inputs must not be intercepted.
     constexpr std::array<ScalarOp,6> float_ops{ScalarOp::FloatLt,ScalarOp::FloatGt,
