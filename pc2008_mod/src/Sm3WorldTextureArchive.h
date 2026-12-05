@@ -385,6 +385,6 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
     if(!ApplyMaterialTextures(bank.Materials(),effect,ordinal,otherTextures,in))return D3DERR_INVALIDCALL;
     floats[1]=authored.Block();
     return bank.ExecuteFromMaterialBlocks(dev,effect,ordinal,alpha,alphaKnown,floats,in,
-        std::forward<Draw>(draw),attempted,restored,gammaMask);
+        std::forward<Draw>(draw),attempted,restored,gammaMask,authored.partialWidth);
 }
 }

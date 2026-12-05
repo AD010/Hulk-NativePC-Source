@@ -15,6 +15,12 @@ int main(){
     Sm3FloatReads reads;
     assert(ReadSm3FloatUses(std::span<const uint32_t>(code),2,reads));
     assert(reads.direct.count()==3&&reads.direct.test(2)&&reads.direct.test(5)&&reads.direct.test(6)&&!reads.relative);
+    assert(reads.lanes[2]==15&&reads.lanes[5]==15&&reads.lanes[6]==15);
+    const uint32_t narrow[]{0xffff0300u,0x02000001u,D,0xa0000003u,
+        0x02000001u,D,0xa0550003u,0x02000001u,D,0xa0000004u,0xffffu};
+    assert(ReadSm3FloatUses(std::span<const uint32_t>(narrow),2,reads));
+    assert(reads.lanes[3]==3&&reads.lanes[4]==1);
+    assert(ReadSm3FloatUses(std::span<const uint32_t>(code),2,reads));
     std::vector<std::array<unsigned,3>> out;
     auto emit=[&](unsigned r,unsigned n,unsigned s){out.push_back({r,n,s});};
     assert(ForEachSm3FloatSpan(reads,true,1,8,17,emit));

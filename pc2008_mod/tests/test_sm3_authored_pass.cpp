@@ -19,12 +19,13 @@ int main(){
     AuthoredFloatBlock f;
     assert(PrepareAuthoredFloats(m,needs,{},f));
     assert(f.valid[0]==1&&f.valid[1]==0&&f.valid[2]==0&&f.slots[0]==m.fields[0].words);
+    assert(f.partialWidth[0]==0&&f.partialWidth[1]==3&&f.partialWidth[2]==0&&f.slots[1]==m.fields[1].words);
     std::array<RawMaterialSlot,5> live{};
     std::array<uint8_t,5> valid{};
     live[1]={5,6,7,0xabcdef01};live[2]={10,20,30,40};valid[1]=valid[2]=1;
     assert(PrepareAuthoredFloats(m,needs,{live,valid},f));
     assert(f.valid[0]==1&&f.valid[1]==1&&f.valid[2]==1&&f.valid[3]==0&&f.valid[4]==0);
-    assert(f.slots[1][3]==0xabcdef01);
+    assert(f.slots[1][3]==0xabcdef01&&f.partialWidth[1]==0);
     live[1][1]=99;assert(!PrepareAuthoredFloats(m,needs,{live,valid},f));assert(f.slots[1][1]==6);
     live[1][1]=6;valid[2]=2;assert(!PrepareAuthoredFloats(m,needs,{live,valid},f));valid[2]=1;
     assert(!PrepareAuthoredFloats(m,needs,{std::span<const RawMaterialSlot>(live).first(4),valid},f));

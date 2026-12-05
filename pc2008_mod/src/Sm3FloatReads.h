@@ -7,10 +7,12 @@
 #include <span>
 #include <cstdint>
 #include <cstddef>
+#include "Sm3FloatLaneProof.h"
 namespace hulkpc::sm3 {
 struct Sm3FloatReads {
     std::bitset<256> direct;
     bool relative{};
+    std::array<uint8_t,256> lanes{};
 };
 template<class Word>
 bool ReadSm3FloatUses(std::span<const Word> code,unsigned stage,Sm3FloatReads& out) noexcept {
@@ -40,6 +42,7 @@ bool ReadSm3FloatUses(std::span<const Word> code,unsigned stage,Sm3FloatReads& o
                     const unsigned reg=p&2047u;
                     if(reg>=limit)return false;
                     v.direct.set(reg);
+                    v.lanes[reg]|=ConstantSourceMask(p,op);
                     // Matrix instructions implicitly read consecutive constants.
                     if((p&0x2000u)||(op>=20u&&op<=24u))v.relative=true;
                 }else if(type>=11u&&type<=13u){

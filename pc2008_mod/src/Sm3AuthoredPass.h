@@ -52,14 +52,14 @@ inline bool GetAuthoredPassNeeds(const AuthoredMaterialRecord& m,const MaterialP
 }
 struct AuthoredFloatBlock {
     std::vector<RawMaterialSlot> slots;
-    std::vector<uint8_t> valid;
+    std::vector<uint8_t> valid, partialWidth;
     MaterialBlock Block()const noexcept{return {slots,valid};}
 };
 // The caller has to establish exact model/surface and unmodified authored
 // values for the selected draw. Full authored vectors can be used as-is.
-// For scalar/vec2/vec3 or missing dynamic fields, only a complete live
-// vector is a witness. Serialized padding must never become a valid lane.
-// Missing vectors remain invalid for the existing actual-bytecode gate.
+// Scalar/vec2/vec3 preserve only their authored lanes and stay invalid
+// as full vectors. The actual native bytecode gate may separately prove
+// that the absent components are unread. Missing dynamic fields remain absent.
 inline bool PrepareAuthoredFloats(const AuthoredMaterialRecord& m,const AuthoredPassNeeds& needs,
                                  const MaterialBlock& live,AuthoredFloatBlock& out){
     if(m.slots>512)return false;
@@ -67,7 +67,7 @@ inline bool PrepareAuthoredFloats(const AuthoredMaterialRecord& m,const Authored
     if(!absent&&(live.slots.size()!=m.slots||live.valid.size()!=m.slots))return false;
     for(auto v:live.valid)if(v>1)return false;
     AuthoredFloatBlock candidate;
-    candidate.slots.resize(m.slots);candidate.valid.resize(m.slots);
+    candidate.slots.resize(m.slots);candidate.valid.resize(m.slots);candidate.partialWidth.resize(m.slots);
     for(unsigned s=0;s<512;++s){
         if(!needs.floats.test(s))continue;
         if(s>=m.slots)return false;
@@ -79,6 +79,9 @@ inline bool PrepareAuthoredFloats(const AuthoredMaterialRecord& m,const Authored
             candidate.slots[s]=live.slots[s];candidate.valid[s]=1;
         }else if(f&&f->width==4){
             candidate.slots[s]=f->words;candidate.valid[s]=1;
+        }else if(f){
+            for(unsigned lane=0;lane<f->width;++lane)candidate.slots[s][lane]=f->words[lane];
+            candidate.partialWidth[s]=static_cast<uint8_t>(f->width);
         }
     }
     out=std::move(candidate);return true;

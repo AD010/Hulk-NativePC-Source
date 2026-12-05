@@ -294,7 +294,8 @@ public:
     HRESULT Warm(IDirect3DDevice9* dev,uint32_t index){Slot* s=nullptr;return Ensure(dev,index,s);}
     template<class Draw>
     HRESULT Execute(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,bool alpha,bool alphaKnown,
-                    const PassInputs& inputs,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0){
+                    const PassInputs& inputs,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0,
+                    const PartialFloatBanks* partial=nullptr){
         attempted=false;restored=true;
         if(!alphaKnown)return D3DERR_INVALIDCALL;
         const auto* p=table_.Find(effect,ordinal);if(!p)return D3DERR_INVALIDCALL;
@@ -335,7 +336,23 @@ public:
                 }))return D3DERR_INVALIDCALL;
         }
         if(used.empty())return D3DERR_INVALIDCALL;
-        return ExecuteBoundPass(dev,vs.get(),ps.get(),used,inputs,std::forward<Draw>(draw),attempted,restored);
+        if(!partial)return ExecuteBoundPass(dev,vs.get(),ps.get(),used,inputs,std::forward<Draw>(draw),attempted,restored);
+        // Full bank texture fetches may use dynamically selected components.
+        // No direct-constant swizzle proof authorizes a partial bank texel.
+        for(const auto& op:used)if(op.kind==BindingKind::VertexBankTexture&&
+            std::any_of(partial->vs.begin(),partial->vs.end(),[](uint8_t w){return w!=0;}))
+            return D3DERR_INVALIDCALL;
+        PassInputs verified=inputs;
+        for(const auto& op:used){
+            if(op.kind!=BindingKind::FloatBank)continue;
+            const bool vertex=op.stage==1;
+            const auto& read=vertex?vsReads:s->reads;
+            if(!ProvePartialFloatRange(read.lanes,vertex?vsKnown:s->readsKnown,read.relative,
+                op.reg,op.count,op.source,vertex?inputs.vsValid:inputs.psValid,
+                vertex?partial->vs:partial->ps,vertex?verified.vsValid:verified.psValid))
+                return D3DERR_INVALIDCALL;
+        }
+        return ExecuteBoundPass(dev,vs.get(),ps.get(),used,verified,std::forward<Draw>(draw),attempted,restored);
     }
     // The verified render context supplies original typed material blocks,
     // texture/boolean state and any additional logical register witnesses.
@@ -343,11 +360,35 @@ public:
     template<class Draw>
     HRESULT ExecuteFromMaterialBlocks(IDirect3DDevice9* dev,uint32_t effect,uint32_t ordinal,
                 bool alpha,bool alphaKnown,const std::array<MaterialBlock,4>& blocks,
-                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0){
+                const PassInputs& additional,Draw&& draw,bool& attempted,bool& restored,uint16_t gammaMask=0,
+                std::span<const uint8_t> authoredWidths={}){
         attempted=false;restored=true;
         PassInputs inputs=additional;
         if(!ApplyAvailableMaterialFloats(material_,effect,ordinal,blocks,inputs))return D3DERR_INVALIDCALL;
-        return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored,gammaMask);
+        if(authoredWidths.empty())
+            return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored,gammaMask);
+        const auto* pass=material_.Find(effect,ordinal);
+        if(!pass||authoredWidths.size()!=pass->slots[1]||blocks[1].slots.size()!=authoredWidths.size()||
+           blocks[1].valid.size()!=authoredWidths.size())return D3DERR_INVALIDCALL;
+        for(size_t i=0;i<authoredWidths.size();++i)
+            if(authoredWidths[i]>3||(authoredWidths[i]&&blocks[1].valid[i]))return D3DERR_INVALIDCALL;
+        PartialFloatBanks partial;
+        for(const auto& r:material_.Runs(*pass)){
+            if(r.registerSet!=2||r.group!=1)continue;
+            auto& widths=r.stage==1?partial.vs:partial.ps;
+            auto& values=r.stage==1?inputs.vs:inputs.ps;
+            for(unsigned j=0;j<r.count;++j){
+                const unsigned width=authoredWidths[r.slot+j];
+                if(!width)continue;
+                auto& v=values[r.reg+j];v={};
+                // Only authored prefix bits are copied. The remaining lanes
+                // are initialized solely for Set*ConstantF; never read by an
+                // admitted shader. The full-valid mask stays false here.
+                std::memcpy(v.data(),blocks[1].slots[r.slot+j].data(),width*4);
+                widths[r.reg+j]=static_cast<uint8_t>(width);
+            }
+        }
+        return Execute(dev,effect,ordinal,alpha,alphaKnown,inputs,std::forward<Draw>(draw),attempted,restored,gammaMask,&partial);
     }
     // Original Metal/Plastic source material ownership, without a PC
     // one-texture substitution. The live caller must provide the exact
