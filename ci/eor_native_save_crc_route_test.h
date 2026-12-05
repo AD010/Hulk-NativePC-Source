@@ -1,11 +1,25 @@
 #pragma once
 #include "../native_port/src/eor_native_save_crc_route.h"
+#include "../native_port/src/eor_native_save_extent.h"
 #include <cassert>
 #include <cstring>
 #include <vector>
 
 inline void TestNativeSaveCrcRoute() {
   using hulk::eor::NativeSaveCrcRoute;
+  using hulk::eor::ComputeOriginalSaveExtent;
+  hulk::eor::OriginalSaveExtentCounts counts{};
+  assert(ComputeOriginalSaveExtent(counts,true)->declared==16521u);
+  assert(ComputeOriginalSaveExtent(counts,false)->declared==2181u);
+  counts.lists={1,2,3,4};counts.records12=5;counts.records8a=6;
+  counts.records8b=7;counts.records20=8;
+  const auto extent=ComputeOriginalSaveExtent(counts,true);
+  assert(extent && extent->declared==16925u && extent->rounded==16928u);
+  assert(ComputeOriginalSaveExtent(counts,false)->declared==2585u);
+  counts.records20=UINT32_MAX;
+  assert(!ComputeOriginalSaveExtent(counts,true));
+  const auto unreadable=[](uint32_t,std::byte*,size_t){return false;};
+  assert(!hulk::eor::NativeSaveExtentRoute(0x8230d200u,0x8230ab28u,unreadable));
   constexpr uint32_t base=0x90000000u;
   std::vector<std::byte> bytes(8193);
   for(size_t i=0;i<bytes.size();++i)bytes[i]=std::byte((i*73u+29u)&255u);

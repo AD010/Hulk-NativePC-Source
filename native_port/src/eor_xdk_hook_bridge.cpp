@@ -3,6 +3,7 @@
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
 #include "eor_native_save_crc_route.h"
+#include "eor_native_save_extent.h"
 #include "eor_vm_scalar_frame.h"
 #include "eor_pass_ledger.h"
 #include "eor_original_archive_layout.h"
@@ -343,6 +344,17 @@ bool ReadOriginalPhysical(void* base,uint32_t address,std::byte* out,size_t size
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
   if(!base)return false;
   const auto result=NativeSaveCrcRoute(method,ctx.lr,ctx.r3.u64,ctx.r4.u64,
+      [base](uint32_t address,std::byte* out,size_t size) noexcept {
+        return ReadGuest(base,address,out,size);
+      });
+  if(!result)return false;
+  ctx.r3.u64=*result;
+  return true;
+}
+
+bool TryNativeEorSaveExtent(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
+  if(!base)return false;
+  const auto result=NativeSaveExtentRoute(method,ctx.lr,
       [base](uint32_t address,std::byte* out,size_t size) noexcept {
         return ReadGuest(base,address,out,size);
       });

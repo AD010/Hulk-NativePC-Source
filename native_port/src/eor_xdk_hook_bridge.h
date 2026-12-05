@@ -28,6 +28,7 @@ namespace hulk::eor::world {class NativeWorldStream;class OriginalMaterialCandid
 namespace hulk::eor::xdk {
 // Native save CRC at source-verified original serializer call sites.
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
+bool TryNativeEorSaveExtent(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 // Source-authenticated scalar leaves, only within the original VM dispatch.
 bool TryNativeEorVmScalar(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 // Experimental host mixer lifecycle, only when explicitly enabled.

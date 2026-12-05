@@ -22,18 +22,22 @@ SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS = {"82667648", "826676C0"}
 SOURCE_EOR_FMOD_UPDATE = {"82841DB0"}
 SOURCE_EOR_FOG_RENDER = {"825E7668"}
 SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
+SOURCE_EOR_SAVE_EXTENT = {"8230D200"}
 # Optional scalar leaves, discovered in the actual generated sources.
 # Unlike required render hooks, absent/duplicate scalar symbols do not
 # prevent a Release: the original VM continues using its original bodies.
 SOURCE_EOR_VM_SCALAR = {"82645E08", "82645E38", "82645E68", "82645E90", "82645EC0", "82645F10", "82645F68", "82645FA0", "82645FD8", "82646010", "82646048", "82646080", "82646238", "82646270", "826463A8", "826463E0", "82646418", "82646450", "82646488", "826464C0"}
 
-def select_scalar_symbols(symbols, occupied):
+def select_optional_symbols(catalog, symbols, occupied):
     result = []
-    for address in sorted(SOURCE_EOR_VM_SCALAR):
+    for address in sorted(catalog):
         candidates = symbols.get(address, [])
         if address not in occupied and len(candidates) == 1:
             result.append(candidates[0])
     return result
+
+def select_scalar_symbols(symbols, occupied):
+    return select_optional_symbols(SOURCE_EOR_VM_SCALAR, symbols, occupied)
 
 def verify_pinned_codegen(directory, addresses):
     if not addresses:
@@ -49,7 +53,7 @@ def verify_pinned_codegen(directory, addresses):
             address = match.group(1).upper()
             if address in definitions:
                 definitions[address] += 1
-            if address in SOURCE_EOR_VM_SCALAR:
+            if address in SOURCE_EOR_VM_SCALAR or address in SOURCE_EOR_SAVE_EXTENT:
                 scalar_symbols.setdefault(address, []).append(match.group(1))
     if any(count != 1 for count in definitions.values()):
         raise SystemExit("Missing or duplicate original pinned codegen body: " + str(definitions))
@@ -88,6 +92,7 @@ if len(sys.argv) >= 5:
             raise SystemExit("Wrong original segment hook role: " + addr)
     print("embedded profile hook addresses verified:", len(mandatory))
 scalar_hooks = []
+save_extent_hooks = []
 if len(sys.argv) == 6:
     pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
@@ -96,6 +101,9 @@ if len(sys.argv) == 6:
     if SOURCE_EOR_VM_DISPATCH <= set(a) and symbols:
         scalar_hooks = select_scalar_symbols(symbols, set(a) | set(mandatory))
     print("Optional native VM scalar symbols verified:", len(scalar_hooks), "/", len(SOURCE_EOR_VM_SCALAR))
+    if SOURCE_EOR_SAVE_CRC <= set(a) and symbols:
+        save_extent_hooks = select_optional_symbols(SOURCE_EOR_SAVE_EXTENT, symbols, set(a) | set(mandatory))
+    print("Optional native save extent symbols verified:", len(save_extent_hooks), "/", len(SOURCE_EOR_SAVE_EXTENT))
 
 # These original USA PPC methods are NOT XDK APIs. Their named engine
 # shader-vtable entry identity was verified against the user's actual
@@ -417,6 +425,18 @@ h += r"""
             __imp__sub_##addr(ctx,base); \
     }
 """
+# Source-authenticated original save-size calculation. Only generate a
+# wrapper when the body is uniquely present in the actual codegen.
+h += r"""
+#if defined(HULK_EOR_ONLY)
+#define HULK_EOR_SAVE_EXTENT_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        if(!::hulk::eor::xdk::TryNativeEorSaveExtent(0x##addr,ctx,base)) \
+            __imp__sub_##addr(ctx,base); \
+    }
+#endif
+"""
 # Optional CPU-only scalar leaves. Keep the original method for every
 # unsupported context, exceptional operand or failed result transaction.
 h += r"""
@@ -459,6 +479,7 @@ generated = h + '\n'.join(
     for i,addr in enumerate(a)) + '\n'
 generated += '#if defined(HULK_EOR_ONLY)\n'
 generated += ''.join('HULK_EOR_VM_SCALAR_HOOK('+addr+')\n' for addr in scalar_hooks)
+generated += ''.join('HULK_EOR_SAVE_EXTENT_HOOK('+addr+')\n' for addr in save_extent_hooks)
 generated += '#endif\n'
 generated += '\n#if !defined(HULK_EOR_ONLY)\nnamespace hulk::nx {\nbool IsCompiledHook(uint32_t address) {\n  switch(address) {\n'
 generated += ''.join('    case 0x'+addr+'u: return true;\n' for addr in a)
