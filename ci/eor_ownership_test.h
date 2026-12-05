@@ -11,6 +11,7 @@
 #include "eor_anim_scratch_list_test.h"
 #include "eor_anim_weight_update_test.h"
 #include "eor_anim_sample_test.h"
+#include "eor_anim_vector_interpolation_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -27,6 +28,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationScratchList();
   TestOriginalAnimationWeightUpdate();
   TestOriginalAnimationSamples();
+  TestOriginalAnimationVectorInterpolation();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
