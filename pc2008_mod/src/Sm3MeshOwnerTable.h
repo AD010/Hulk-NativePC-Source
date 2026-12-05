@@ -20,21 +20,23 @@ inline constexpr size_t Destruction273MeshCrosswalkBytes=16+1331*56;
 inline constexpr wchar_t Destruction273MeshCrosswalkSha[]=L"47245061aeab6d1c675e3f0485dea1ba0505b25256e929227f01545aa359f2f1";
 inline constexpr size_t Destruction326MeshCrosswalkBytes=16+1643*56;
 inline constexpr wchar_t Destruction326MeshCrosswalkSha[]=L"e5caf653c4177649e389ff09b9d40760d5b829b7170e1ad719fc82ece21c01c7";
+inline constexpr size_t Destruction334MeshCrosswalkBytes=16+1756*56;
+inline constexpr wchar_t Destruction334MeshCrosswalkSha[]=L"2a3b290d46bdd228d821c36aad766349eb90c8e27e3f3398b15900fca1f871ba";
 struct OriginalMeshPair {
     uint32_t model{},pcOrdinal{},xboxOrdinal{},nameHash{},pcKey{},xboxKey{},pcClass{},xboxClass{},
              pcGroup{},pcMesh{},xboxGroup{},xboxMesh{},vertices{},triangles{};
     auto Key()const noexcept{return std::tuple{model,pcGroup,pcMesh};}
     bool operator==(const OriginalMeshPair&)const noexcept=default;
 };
-// Versions 4 through 7 are separately authenticated private candidates, not Category 10.
+// Versions 4 through 8 are separately authenticated private candidates, not Category 10.
 // Decoding a table does not authorize live resource generation or replacement.
 template<class SourceCheck>
 bool DecodeMeshOwnerTable(std::span<const uint8_t> b,unsigned version,SourceCheck&& sourceCheck,
                           std::vector<OriginalMeshPair>& out){
     auto u=[](const uint8_t* p){return uint32_t(p[0])|uint32_t(p[1])<<8|uint32_t(p[2])<<16|uint32_t(p[3])<<24;};
-    if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7)return false;
-    const unsigned count=version==7?1643:version==6?1331:version==5?1264:version==4?836:version==3?657:243;
-    const char* magic=version==7?"HSM3OWN7":version==6?"HSM3OWN6":version==5?"HSM3OWN5":version==4?"HSM3OWN4":version==3?"HSM3OWN3":"HSM3OWN2";
+    if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8)return false;
+    const unsigned count=version==8?1756:version==7?1643:version==6?1331:version==5?1264:version==4?836:version==3?657:243;
+    const char* magic=version==8?"HSM3OWN8":version==7?"HSM3OWN7":version==6?"HSM3OWN6":version==5?"HSM3OWN5":version==4?"HSM3OWN4":version==3?"HSM3OWN3":"HSM3OWN2";
     if(b.size()!=16+size_t(count)*56||std::memcmp(b.data(),magic,8)||
        u(b.data()+8)!=version||u(b.data()+12)!=count)return false;
     std::vector<OriginalMeshPair> rows;rows.reserve(count);

@@ -44,6 +44,11 @@ _GENERATIONS = {
         'fc98bc6381f3ac24a22b4c8d19aa72ae5021bebf6f24afe0ded4bdddf0f9e852',
         '61f5deffddc2feca2e30c0189bc5fde00b699721d983a7e48bc98db34f6dc0fe',
         'HSM3OWN7.bin', 'e5caf653c4177649e389ff09b9d40760d5b829b7170e1ad719fc82ece21c01c7'),
+    15: _generation(2556, 2542, 334,
+        'f652309de15f7c91b731f56443625a8d06e48cd536220406e6240d3e9ea56088',
+        '2567ad93309f4e42b85ecb3c8d4092a1d56baa16f1fee0afe3831a5caf6d89d9',
+        '10794981a53324b2ddea093f8c43d11c63eeedc372ce159351d34eedd73356b2',
+        'HSM3OWN8.bin', '2a3b290d46bdd228d821c36aad766349eb90c8e27e3f3398b15900fca1f871ba'),
 }
 
 

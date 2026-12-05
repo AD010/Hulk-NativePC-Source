@@ -6,7 +6,7 @@ int main(){
     unsigned generations=0,modes=0;
     for(unsigned c=0;c<16;++c)for(unsigned r=0;r<2;++r)for(unsigned d=0;d<2;++d){
         OwnerGeneration g{};
-        const bool expected=r!=d&&((r&&c>=8&&c<=10)||(d&&(c>=10&&c<=14)));
+        const bool expected=r!=d&&((r&&c>=8&&c<=10)||(d&&(c>=10&&c<=15)));
         assert(SelectOwnerGeneration(r!=0,d!=0,c,g)==expected);
         ++generations;
         if(!expected){assert(g.category==0);continue;}
