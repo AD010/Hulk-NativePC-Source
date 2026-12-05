@@ -20,6 +20,7 @@
 #include "eor_anim_transform_math_test.h"
 #include "eor_anim_events_test.h"
 #include "eor_anim_motion_finalize_test.h"
+#include "eor_anim_trig_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -45,6 +46,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationTransformMath();
   TestOriginalAnimationEvents();
   TestOriginalAnimationMotionFinalize();
+  TestOriginalAnimationTrig();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;

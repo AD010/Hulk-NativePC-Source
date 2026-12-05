@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_anim_transform_math.h"
+#include "eor_anim_trig.h"
 #include "eor_anim_track_policy.h"
 
 namespace hulk::eor::shared_anim {
@@ -41,5 +42,14 @@ template<class SineCosine> bool FinalizeOriginalAnimationMotion(
   state.translation=translation;state.angles=angles;
   state.frame40=state.frame44=0xffffffffu;
   return true;
+}
+// Fully recovered math path; no externally supplied trig values.
+inline bool FinalizeOriginalAnimationMotion(
+    OriginalAnimationMotionResult& state,OriginalAnimationVector translation,
+    const OriginalAnimationVector& angles,OriginalAnimationVector* position,
+    OriginalAnimationVector* rotation,const OriginalAnimationVector* scale,
+    std::uint32_t frame,std::uint32_t owner_token) {
+  auto trig=OriginalAnimationSinCos;
+  return FinalizeOriginalAnimationMotion(state,translation,angles,position,rotation,scale,frame,owner_token,trig);
 }
 } // namespace hulk::eor::shared_anim
