@@ -28,6 +28,7 @@
 #include "eor_anim_motion_delta_test.h"
 #include "eor_anim_null_resource_blend_test.h"
 #include "eor_resource_acquire_test.h"
+#include "eor_anim_update_edges_test.h"
 #include <array>
 #include <cassert>
 #include <map>
@@ -61,6 +62,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationMotionDelta();
   TestOriginalNullResourceBlend();
   TestOriginalResourceAcquire();
+  TestOriginalAnimationUpdateEdges();
   using namespace hulk::eor;
   using namespace shared_anim;
   using Event=std::array<std::uintptr_t,4>;
