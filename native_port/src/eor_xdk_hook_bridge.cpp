@@ -195,6 +195,25 @@ FrameCapture g_collector;
 // later Draws which cannot possibly be submitted. Still observe identities.
 std::atomic<bool> g_frame_shader_complete{true}; // writes serialized by g_mutex
 uint32_t g_frame_heavy_capture_skipped=0; // guarded by g_mutex
+// Retail startup profiling: count host work in original XDK observation,
+// not GPU duration. Atomic totals include overlapping producers; elapsed
+// intervals are not claimed to be single-thread CPU time. Keep the
+// original game logic, capture provenance and lock boundaries intact.
+using EorProfileClock=std::chrono::steady_clock;
+struct EorHookCost {
+  std::atomic<uint64_t> ns{0};
+};
+EorHookCost g_draw_hook_cost,g_command_hook_cost;
+struct EorHookTimer {
+  EorHookCost& cost;
+  EorProfileClock::time_point start=EorProfileClock::now();
+  ~EorHookTimer() noexcept {
+    const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(
+        EorProfileClock::now()-start).count();
+    if(elapsed>0)cost.ns.fetch_add(static_cast<uint64_t>(elapsed),std::memory_order_relaxed);
+  }
+};
+EorProfileClock::time_point g_profile_last_present{},g_profile_last_report{}; // guarded by g_mutex
 // Only full-source-hash-verified pixel policies are retained across draw
 // calls. Failed guest reads must be retried when streaming finishes.
 aot::OriginalPixelSamplerCache g_pixel_sampling;
@@ -2852,6 +2871,7 @@ void DispatchOriginalFontEndWrapper(PPCContext& ctx,uint8_t* base,PPCFunc* origi
 void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     uint8_t* guest_base) {
   if (!CaptureEnabled()) return;
+  const EorHookTimer profile{g_draw_hook_cost};
   RawDraw draw{
       kind, guest, static_cast<uint32_t>(ctx.lr),
       {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32,
@@ -3434,6 +3454,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
 void CapturePpcCommand(CommandKind kind,uint32_t guest,
                        const PPCContext& ctx,uint8_t* guest_base) {
   if(!CaptureEnabled())return;
+  const EorHookTimer profile{g_command_hook_cost};
   RawCommand event{kind,guest,static_cast<uint32_t>(ctx.lr),
                    {ctx.r3.u32,ctx.r4.u32,ctx.r5.u32,ctx.r6.u32,
                     ctx.r7.u32,ctx.r8.u32,ctx.r9.u32,ctx.r10.u32},
@@ -3517,13 +3538,27 @@ void EndPpcHook(native_x_renderer::Call kind) {
 #endif
 void FinishOriginalPresent() {
   if (!CaptureEnabled()) return;
+  const auto profile_start=EorProfileClock::now();
   Frame frame;
   std::vector<CallsiteEvidenceRecord> hot;
   uint64_t untracked=0;
   uint32_t heavy_skipped=0;
+  bool profile_report=false;
+  uint64_t draw_ns=0,command_ns=0;
+  double present_gap_ms=0;
   {
     std::lock_guard lock(g_mutex);
     frame = g_collector.Finish();
+    if(g_profile_last_present!=EorProfileClock::time_point{})
+      present_gap_ms=std::chrono::duration<double,std::milli>(profile_start-g_profile_last_present).count();
+    g_profile_last_present=profile_start;
+    draw_ns=g_draw_hook_cost.ns.exchange(0,std::memory_order_relaxed);
+    command_ns=g_command_hook_cost.ns.exchange(0,std::memory_order_relaxed);
+    const bool slow=present_gap_ms>=250.0 || draw_ns>=50000000u || command_ns>=50000000u;
+    profile_report=frame.sequence<=10u || frame.sequence%120u==0u ||
+        (slow && (g_profile_last_report==EorProfileClock::time_point{} ||
+                  profile_start-g_profile_last_report>=std::chrono::seconds(1)));
+    if(profile_report)g_profile_last_report=profile_start;
     heavy_skipped=g_frame_heavy_capture_skipped;
     g_frame_heavy_capture_skipped=0;
     g_frame_shader_complete=true;
@@ -3703,12 +3738,21 @@ void FinishOriginalPresent() {
   // immutable PPC Draw/matrix/object snapshot through TakeCompletedPpcFrame.
   // Keep Xenos as presenter until verified materials and full shader
   // coverage authorize an independent handoff.
+  const auto profile_sequence=frame.sequence;
+  const auto profile_draws=frame.calls.size(),profile_commands=frame.commands.size();
   {
     std::lock_guard lock(g_mutex);
     g_frames_for_native.Publish(std::move(frame));
 #ifdef _WIN32
     if(g_notify_exclusive_frame)g_notify_exclusive_frame();
 #endif
+  }
+  if(profile_report) {
+    const auto finish_ms=std::chrono::duration<double,std::milli>(
+        EorProfileClock::now()-profile_start).count();
+    REXLOG_INFO("[HULK/EOR-PRODUCER-TIME] frame={} guest_present_gap_ms={:.3f} draw_hook_sum_ms={:.3f} command_hook_sum_ms={:.3f} finish_publish_ms={:.3f} draws={} commands={} heavy_skipped={}",
+        profile_sequence,present_gap_ms,double(draw_ns)/1000000.0,
+        double(command_ns)/1000000.0,finish_ms,profile_draws,profile_commands,heavy_skipped);
   }
 }
 bool InstallOriginalShaderCaptureIndex(
