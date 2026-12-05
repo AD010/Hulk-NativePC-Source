@@ -1,54 +1,59 @@
-# Current EoR decompilation continuation point — 2026-12-05
+# Current EoR decompilation continuation point — 2026-12-05, checkpoint 02
 
-Start here after a chat context limit. Fetch current main first. Do not
-start the extraction or reverse engineering from scratch. Preserve both
-NativePC and PC2008 bridge changes, including newer parallel commits.
-
-The persistent private checkpoint index is in AD010/hulk-cloud:
+Fetch current main first. Never reset parallel NativePC or PC2008 work.
+Read the persistent private checkpoint index:
 [DECOMP_RESUME.md](https://github.com/AD010/hulk-cloud/blob/main/research/2026-12-04/pc_usa_vm/DECOMP_RESUME.md).
-It was committed at 99dc0e1335f7c3aa8c46fc703b2f17344465683f. Follow its
-Library archive path and hashes. The private archive includes 110 files,
-the authenticated mapped USA image, recovered class tables, source,
-compiled objects, previous tests and deduplicated matching ledger.
-The private checkpoint is not a game Release and must not be published.
+Its update-02 commit is e8361e007a97a39525704cf5a4e4b10790c694b0.
+The latest private Library archive contains 130 files and a SHA256SUMS
+manifest, including the authenticated mapped USA image, all previous
+checkpoint files, new source, objects, reports and deduplicated ledger.
+The archive is private research, not a Release; do not publish it.
 
-## Exact matching ledger
+## Measured matching ledger
 
 | Platform | Examined unique bodies | Matched | Nonmatching |
 |---|---:|---:|---:|
 | PC | 1528 | 1189 | 339 |
-| USA | 859 | 820 | 39 |
-| Total | 2387 | 2009 | 378 |
+| USA | 871 | 826 | 45 |
+| Total | 2399 | 2015 | 384 |
 
-This is a scoped census, not total decompilation coverage. PC matches
-combine two optimization variants; USA PPC32 objects are simple body
-witnesses, not a complete Xbox ABI or linked XEX. A new 62-body field
-pass yielded 23 exact matches, with 39 remaining nonmatching. Mutation
-of one compiled instruction reduced the exact count by one.
-The source and reports are in the private archive and reproducible
-with hulk-cloud commit e44180ef28cc5e95549d514d8b238cd99cc80d17.
+Six additional USA word-level leaf bodies exactly match Clang PPC32
+output; owning classes and original signatures remain open.
+Six ordered-table query bodies match behavior in 97980 comparisons
+against a bounded original PPC instruction interpreter, but do not
+match -O1/-O2 machine bodies. The -Oz comparison rejected a relocation.
+Do not count these six as exact. No overall decompilation percentage
+can be computed from the scoped ledger. PC matches are a union of
+optimization variants, not a single full matching build.
 
-The recovered SharedAnimManager 32-bit layout witness is now in
-eor_original_layouts32.h: both original allocations are 20 bytes,
-vptr +0 and two 8-byte subobjects +4 and +12. Both original factory
-callbacks initialize those subobjects. The layout asserts compiled
-on i686 Windows, big-endian PPC32, and x86-64. Field semantics and
-destructor bodies are not yet recovered.
+## Native source progress
 
-Compiler evidence from PE optional headers: both linker version 8.0.
-PC lacks a Rich header; USA has validated checksum a82ed992 and
-C++ product 006e with build identifiers 2909, 5603, 6251, 6502.
-Known identifier mapping suggests VC++ 14.0 family (see
-https://gist.github.com/skochinsky/07c8e95e33d9429d81a75622b5d24c8b).
-No exact original compiler binary, per-TU flags or link order claimed.
+534b6c26eff1f904bb28af975e1c9b9a3bd7fd48 adds
+eor_ordered_table_queries.h, verified 32-bit node layout and a regression
+in the existing core test. GCC and Clang ASan/UBSan tests pass at
+baseline x86-64 without AVX/AVX2. Layout assertions compiled for i686,
+PPC32 and x86-64. Runtime callers are not replaced.
+Private reproducer commit afcd6265238cf71ff67d2218425d4e615b1624b2.
 
-Next: use existing nonmatching_queue.csv, recover SharedAnimManager
-subobject and destructor semantics, continue small original bodies
-with verified class ownership and full machine-body comparison.
-Read previous reports HULK_EOR_MATCHING_BASELINE_2026-12-05.md and
-HULK_EOR_MATCHING_LAYOUTS_2026-12-05.md for context. Avoid rescanning
-unless input hash is wrong or a new question requires it.
-Update the private checkpoint and this pointer with actual results
-before reaching another chat limit. Do not use generated original
-instructions as recovered C++ or count identified addresses as matches.
-No Release workflow changes or new Windows validation in this pass.
+Both SharedAnimManager subobjects are ordered tables. Table head +0,
+tree root +4; 28-byte node child links +0/+4, tagged parent +8,
+ordered predecessor/successor +12/+16, key +20, payload +24.
+Original destructor PC 004C1590, USA 822FDED0 via callback 822FE668
+and veneer 8213B2D0. First payload allocation is 40 bytes and its
+object pointer at +0 is destroyed via vslot 0 with flag 1. PC auxiliary
+cleanup 004C15F0 releases two pointers and a 16-byte payload separately.
+Full ownership, balance and allocator contracts are not yet recovered.
+
+## Next concrete tasks
+
+Resume from saved ledger, not re-extraction. Recover original table
+insert/erase and balancing (PC 005FCD90, USA 826B0C60), then payload
+ownership, class signatures and destructor semantics. Continue exact
+compiler/ABI calibration using the nonmatching queue and PE evidence:
+linker 8.0 both, USA Rich header verified, C++ product 006e build 6502
+and 2909/5603/6251. Exact compiler and flags remain unproven.
+Retain matching, semantic reconstruction and runtime integration as
+separate categories; no fabricated recovered class names or layouts.
+Before another context limit update both checkpoint pointers with
+actual committed evidence and archive hash. Existing Release workflow
+unchanged; no new Windows game validation in this pass.
