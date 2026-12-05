@@ -127,6 +127,18 @@ struct InsertTable {
       sibling->child[1-side]->tag=0;Rotate(parent,side);return;
     }
   }
+  // USA 826B0B00 + 826B16D8. Unlike repeated Erase, the original
+  // frees nodes tail-to-head without rebalancing or touching payloads.
+  // release must not reenter or mutate this table.
+  template<class Release> void ClearNodes(Release release) noexcept {
+    auto* p=head?head->previous:nullptr;
+    while(p){
+      auto* previous=p==head?nullptr:p->previous;
+      release(*p);
+      p=previous;
+    }
+    head=nullptr;root=nullptr;
+  }
  private:
   static bool IsRed(const InsertNode* node) noexcept {return node && node->tag==1;}
   static InsertNode* TreeSuccessor(InsertNode& node) noexcept {
