@@ -35,6 +35,7 @@
 #include "eor_anim_blend_chain_test.h"
 #include "eor_anim_track_update_test.h"
 #include "eor_anim_memory_release_test.h"
+#include "eor_anim_pool_allocate_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -78,6 +79,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationBlendChain();
   TestOriginalAnimationTrackUpdate();
   TestOriginalAnimationMemoryRelease();
+  TestOriginalAnimationPoolAllocate();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
