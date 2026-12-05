@@ -37,6 +37,14 @@ int main() {
   assert(SelectNativeColorPresentPath(native,converted,false)==NativeColorPresentPath::Reject);
   assert(SelectNativeColorPresentPath(native,converted,false,true)==NativeColorPresentPath::ColorConvert);
   assert(SelectNativeColorPresentPath(native,converted,true,true)==NativeColorPresentPath::Reject);
+  // A claimed conversion capability cannot authenticate an unknown destination.
+  for(unsigned mask=1;mask<=3;++mask) {
+    auto unknown=converted;
+    if(mask&1u)unknown.format=0;
+    if(mask&2u)unknown.view_format=0;
+    assert(SelectNativeColorPresentPath(native,unknown,false,true)==NativeColorPresentPath::Reject);
+    assert(SelectNativeColorPresentPath(native,unknown,true,true)==NativeColorPresentPath::Reject);
+  }
   auto invalid=native;invalid.sample_count=4;
   assert(SelectNativeColorPresentPath(invalid,converted,false,true)==NativeColorPresentPath::Reject);
   invalid=native;invalid.shader_resource=false;

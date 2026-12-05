@@ -18,6 +18,7 @@ constexpr NativeColorPresentPath SelectNativeColorPresentPath(
     const NativeColorSurface& src,const NativeColorSurface& dst,
     bool same_texture,bool native_eight_bit_color_compatible=false) noexcept {
   if(!src.width || !src.height || !src.format || !src.view_format ||
+     !dst.format || !dst.view_format ||
      src.width!=dst.width || src.height!=dst.height ||
      src.sample_count!=1 || dst.sample_count!=1 ||
      src.array_size!=1 || dst.array_size!=1 ||
