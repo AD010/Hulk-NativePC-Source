@@ -111,8 +111,8 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
     if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return false;
     try {
         // Category 10 appends new model IDs without changing any prior
-        // model payload or offset. The existing crosswalk still authenticates
-        // only its original 39 rows; new models are not automatically mapped.
+        // model payload or offset. The legacy surface table authenticates
+        // only its original 39 rows; the expanded mesh table is separate.
         // Authenticate the actual files, not only the selected INI category.
         std::vector<uint8_t> resource;std::array<uint8_t,32> resourceHash{};
         const auto gameRoot=sm3Root.parent_path().parent_path();
@@ -157,10 +157,17 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
         AuthoredMaterialCatalog authored;
         OriginalMeshCrosswalk meshTable;
         if(ReadPrivate(sm3Root/L"HSM3WIR2.bin",AuthoredMaterialBankBytes,b)&&Digest(b,sha)&&
-           Hex(sha)==AuthoredMaterialBankSha&&authored.Parse(b)&&
-           ReadPrivate(sm3Root/L"HSM3OWN2.bin",OriginalMeshCrosswalkBytes,b)&&Digest(b,sha)&&
-           Hex(sha)==OriginalMeshCrosswalkSha&&meshTable.ParseBank(b,authored))
-            meshCrosswalk=std::move(meshTable);
+           Hex(sha)==AuthoredMaterialBankSha&&authored.Parse(b)){
+            // The expanded table was built against the exact rigid-model
+            // payload already authenticated by Category 10, never 8/9.
+            bool loaded=category==10&&
+                ReadPrivate(sm3Root/L"HSM3OWN3.bin",ExpandedMeshCrosswalkBytes,b)&&Digest(b,sha)&&
+                Hex(sha)==ExpandedMeshCrosswalkSha&&meshTable.ParseBank(b,authored,3);
+            if(!loaded)
+                loaded=ReadPrivate(sm3Root/L"HSM3OWN2.bin",OriginalMeshCrosswalkBytes,b)&&Digest(b,sha)&&
+                    Hex(sha)==OriginalMeshCrosswalkSha&&meshTable.ParseBank(b,authored);
+            if(loaded)meshCrosswalk=std::move(meshTable);
+        }
         if(!ReplaceSlot(0x007fd090u,reinterpret_cast<void*>(uintptr_t(dtor)),reinterpret_cast<void*>(&Destroy)))return false;
         if(!ReplaceSlot(0x007fd094u,reinterpret_cast<void*>(uintptr_t(loader)),reinterpret_cast<void*>(&Load)))return false;
         // The optional PC route reader is tied to the two complete original

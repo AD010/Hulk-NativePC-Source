@@ -16,10 +16,16 @@ TARGET_INDEX='c11276fbd2adb393b5e4528fe754e454ac6aa274bd204a0cbe9f751a7a59c6e2'
 TARGET_MODELS='4dd4ce01888e9d33f10de65a89333d2c472aa35760f109ff5f83c04fc563a9f1'
 OUTPUT='a139db0617ec7666362677b72cf8cc5e3f94126478f0aa5df14f1044d0e65599'
 
-def build(pc_index,pc_models,xb_index,xb_models,target_index,target_models):
+def build(pc_index,pc_models,xb_index,xb_models,target_index,target_models,expanded=False):
     original=dict(pc_index=pc_index,pc_models=pc_models,xb_index=xb_index,xb_models=xb_models)
     need(all(sha(v)==PINS[k] for k,v in original.items()),'original model identities')
-    need(sha(target_index)==TARGET_INDEX and sha(target_models)==TARGET_MODELS,'target model identities')
+    if expanded:
+        need(sha(target_index) in ('b681c586b939658831d993ad9c3ffc94d953976645329eb7291ac37a6a6e6ebc',
+                                  'a5cfe50f121cc4513d940f712dc630527181b7967d9b4c8d8d36b5ba14b3dd8d') and
+             sha(target_models)=='9d8ff4a0ad127b29f77fa7bc94b7514e22f160550d97583451b67424f42683b8',
+             'expanded rigid target identity')
+    else:
+        need(sha(target_index)==TARGET_INDEX and sha(target_models)==TARGET_MODELS,'target model identities')
     p=evidence.groups(pc_index,'<');x=evidence.groups(xb_index,'>');t=evidence.groups(target_index,'<')
     for data,g in ((pc_models,p),(xb_models,x),(target_models,t)):evidence.checked_arc(data,g['Models'])
     rows=[];counts=Counter()
@@ -50,21 +56,23 @@ def build(pc_index,pc_models,xb_index,xb_models,target_index,target_models):
                 rows.append((key,i,j,zlib.crc32(a['name'].upper().encode('ascii')),a['material_key'],b['material_key'],
                              a['class_crc32'],b['class_crc32'],g['group_index'],m['mesh_index'],gg['group_index'],mm['mesh_index'],
                              m['vertices'],m['indices']//3))
-    need(counts=={'topo':559,'name':534,'texture':243,'old':226,'converted':17} and
-         len({v[0] for v in rows})==210 and len({v[:2] for v in rows})==218 and len({v[7] for v in rows})==9,'mesh census')
+    expected={'topo':973,'name':948,'texture':657,'old':226,'converted':431} if expanded else {'topo':559,'name':534,'texture':243,'old':226,'converted':17}
+    need(counts==expected and len({v[0] for v in rows})==(314 if expanded else 210) and
+         len({v[:2] for v in rows})==(333 if expanded else 218) and len({v[7] for v in rows})==9,'mesh census')
     rows.sort(key=lambda r:(r[0],r[8],r[9]))
-    need(len({(r[0],r[8],r[9]) for r in rows})==243,'duplicate PC mesh owner')
-    out=b'HSM3OWN2'+struct.pack('<II',2,len(rows))+b''.join(struct.pack('<14I',*r) for r in rows)
-    need(sha(out)==OUTPUT,'exact bank identity')
+    need(len({(r[0],r[8],r[9]) for r in rows})==(657 if expanded else 243),'duplicate PC mesh owner')
+    out=(b'HSM3OWN3' if expanded else b'HSM3OWN2')+struct.pack('<II',3 if expanded else 2,len(rows))+b''.join(struct.pack('<14I',*r) for r in rows)
+    need(sha(out)==('a7099b37c11f6a31d85129a9ab8e8adc1849ebf564ad00c64474106113a572f3' if expanded else OUTPUT),'exact bank identity')
     return out
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     keys=('pc_index','pc_models','xb_index','xb_models','target_index','target_models')
     for k in (*keys,'out'):p.add_argument('--'+k.replace('_','-'),type=Path,required=True)
+    p.add_argument('--expanded',action='store_true',help='Use the exact 2221-model rigid or Category 10 generation')
     a=p.parse_args();out=a.out.resolve();root=Path(__file__).resolve().parents[2]
     need(not out.exists() and out!=root and root not in out.parents and all(out!=getattr(a,k).resolve() for k in keys),'fresh private output required')
-    data=build(*(getattr(a,k).read_bytes() for k in keys))
+    data=build(*(getattr(a,k).read_bytes() for k in keys),expanded=a.expanded)
     out.parent.mkdir(parents=True,exist_ok=True)
     with out.open('xb') as f:f.write(data)
-    print('243 mesh candidates, 218 surfaces, 210 models, 9 Xbox classes; no live draw verification')
+    print(('657 mesh candidates, 333 surfaces, 314 models' if a.expanded else '243 mesh candidates, 218 surfaces, 210 models')+', 9 Xbox classes; no live draw verification')

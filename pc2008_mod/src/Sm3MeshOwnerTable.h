@@ -1,0 +1,44 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace hulkpc::sm3 {
+inline constexpr size_t OriginalMeshCrosswalkBytes=16+243*56;
+inline constexpr wchar_t OriginalMeshCrosswalkSha[]=L"a139db0617ec7666362677b72cf8cc5e3f94126478f0aa5df14f1044d0e65599";
+inline constexpr size_t ExpandedMeshCrosswalkBytes=16+657*56;
+inline constexpr wchar_t ExpandedMeshCrosswalkSha[]=L"a7099b37c11f6a31d85129a9ab8e8adc1849ebf564ad00c64474106113a572f3";
+struct OriginalMeshPair {
+    uint32_t model{},pcOrdinal{},xboxOrdinal{},nameHash{},pcKey{},xboxKey{},pcClass{},xboxClass{},
+             pcGroup{},pcMesh{},xboxGroup{},xboxMesh{},vertices{},triangles{};
+    auto Key()const noexcept{return std::tuple{model,pcGroup,pcMesh};}
+    bool operator==(const OriginalMeshPair&)const noexcept=default;
+};
+// Only explicit version 3 on a separately authenticated Category 10
+// generation can select the expanded bank. The old version remains valid.
+template<class SourceCheck>
+bool DecodeMeshOwnerTable(std::span<const uint8_t> b,unsigned version,SourceCheck&& sourceCheck,
+                          std::vector<OriginalMeshPair>& out){
+    auto u=[](const uint8_t* p){return uint32_t(p[0])|uint32_t(p[1])<<8|uint32_t(p[2])<<16|uint32_t(p[3])<<24;};
+    if(version!=2&&version!=3)return false;
+    const unsigned count=version==3?657:243;
+    if(b.size()!=16+size_t(count)*56||std::memcmp(b.data(),version==3?"HSM3OWN3":"HSM3OWN2",8)||
+       u(b.data()+8)!=version||u(b.data()+12)!=count)return false;
+    std::vector<OriginalMeshPair> rows;rows.reserve(count);
+    for(size_t at=16;at<b.size();at+=56){
+        const auto* p=b.data()+at;
+        OriginalMeshPair r{u(p),u(p+4),u(p+8),u(p+12),u(p+16),u(p+20),u(p+24),u(p+28),
+            u(p+32),u(p+36),u(p+40),u(p+44),u(p+48),u(p+52)};
+        if(!r.model||r.pcOrdinal>=1024||r.xboxOrdinal>=1024||!r.nameHash||!r.pcKey||!r.xboxKey||
+           !r.pcClass||!r.xboxClass||r.pcGroup>=10000||r.pcMesh>=10000||r.xboxGroup>=10000||
+           r.xboxMesh>=10000||r.vertices<3||r.vertices>65535||!r.triangles||r.triangles>65535/3||
+           (!rows.empty()&&r.Key()<=rows.back().Key())||!sourceCheck(r))return false;
+        rows.push_back(r);
+    }
+    out=std::move(rows);return true;
+}
+}
