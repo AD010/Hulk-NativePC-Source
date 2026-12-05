@@ -76,6 +76,17 @@ int main(){
    assert(std::bit_cast<uint32_t>(values[0][1])==0x80000000u);
    assert(values[0][3]==0.f);
  }
+ // Draw 85: D3DCOLOR at byte 16, stride 48. Its four bytes are
+ // A,R,G,B in original BE storage; the scalar shader gets R,G,B,A
+ // as normalized float bits, not signed components or a packed DWORD.
+ {
+   std::vector<std::byte> stream(16,std::byte{0});
+   U32(stream,0x8040ff00u);stream.resize(48,std::byte{0x5a});
+   const auto values=DecodeVerifiedAttributeBytes(stream,48,1,
+       {16,4,AttributeEncoding::BigArgb8});
+   assert(values.size()==1);
+   assert((values[0]==std::array<float,4>{64.f/255.f,1.f,0.f,128.f/255.f}));
+ }
  const auto m=Mesh();
  auto uv=DecodeVerifiedAttribute(m,{12,2,AttributeEncoding::BigFloat32});
  assert(uv.size()==3 && uv[1][0]==0.25f && uv[1][1]==0.5f && uv[1][2]==0);
