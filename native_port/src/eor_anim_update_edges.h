@@ -13,10 +13,11 @@ struct OriginalTrackUpdatePrelude {
 // the nonzero transition-mode path checks activity after the call.
 // Weight update remains a backend boundary here; it may change fields.
 template<class Ops> OriginalTrackUpdatePrelude BeginOriginalTrackUpdate(
-    std::uint32_t owner,std::uint32_t track,float step,Ops& ops) {
+    std::uint32_t owner,std::uint32_t track,float step,Ops& ops,std::uint32_t local=0u) {
   const auto load=[&](std::uint32_t address){return std::bit_cast<float>(ops.ReadWord(address));};
   const auto mode=ops.ReadByte(track+204u);
   ops.WriteWord(track+80u,std::bit_cast<std::uint32_t>(step+load(track+80u)));
+  if(local)ops.WriteWord(local,0u);
   if(mode){ops.UpdateWeight(owner,track);if(!ops.ReadByte(track+210u))return {};}
   float weight=load(track+100u);
   if(!ops.ReadByte(owner+84u) && weight!=0.f &&

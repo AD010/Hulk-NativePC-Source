@@ -10,12 +10,12 @@ struct OriginalNullResourceBlendState {
   OriginalAnimationVector persistent_translation, persistent_rotation;
   float translation_weight,rotation_weight;
 };
-inline void BlendOriginalNullResourceTrack(OriginalNullResourceBlendState& state,
+inline float BlendOriginalNullResourceTrack(OriginalNullResourceBlendState& state,
     OriginalAnimationVector& translation,OriginalAnimationVector& rotation,
     const OriginalAnimationVector& scale,float rotation_scale,float weight,
     const float* track_multiplier,const float* owner_multiplier,
     bool enabled,bool full_weight) noexcept {
-  if(!enabled)return;
+  if(!enabled)return weight;
   if(track_multiplier)weight*=*track_multiplier;
   if(owner_multiplier)weight=*owner_multiplier*weight;
   const float blend=full_weight?1.f:weight;
@@ -40,5 +40,6 @@ inline void BlendOriginalNullResourceTrack(OriginalNullResourceBlendState& state
   }
   state.persistent_translation={};state.persistent_rotation={};
   state.translation_weight=state.rotation_weight=0.f;
+  return weight;
 }
 } // namespace hulk::eor::shared_anim
