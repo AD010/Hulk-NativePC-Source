@@ -1,0 +1,1 @@
+Explicit owner-requested one-time NativePC retry after Release 348 policy-test rejection. Full preflight and cloud gameplay QA remain required.
