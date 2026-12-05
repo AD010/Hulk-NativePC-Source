@@ -21,6 +21,7 @@
 #include "ParticleMaterialHook.h"
 #include "PixelShaderCache.h"
 #include "Sm3OriginalDrawHook.h"
+#include "Sm3DriverStateScope.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -1101,6 +1102,7 @@ ULONG STDMETHODCALLTYPE OnReleaseVS(IDirect3DVertexShader9* shader) {
 HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9* dev,const DWORD* data,
                                      IDirect3DVertexShader9** output) {
   if(!realCreateVS)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realCreateVS(dev,data,output);
   const HRESULT hr=realCreateVS(dev,data,output);
   if(SUCCEEDED(hr) && output && *output && IsTrackedDevice(dev)) {
     ShaderInfo reflection{};
@@ -1148,6 +1150,7 @@ HRESULT STDMETHODCALLTYPE OnCreateVS(IDirect3DDevice9* dev,const DWORD* data,
 HRESULT STDMETHODCALLTYPE OnCreatePS(IDirect3DDevice9* dev,const DWORD* data,
                                      IDirect3DPixelShader9** output) {
   if(!realCreatePS)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realCreatePS(dev,data,output);
   const HRESULT hr=realCreatePS(dev,data,output);
   if(SUCCEEDED(hr) && IsTrackedDevice(dev)) {
     ++psCount;
@@ -1234,6 +1237,7 @@ void InstallStateBlockHooks(IDirect3DDevice9* dev,IDirect3DStateBlock9* block) {
 HRESULT STDMETHODCALLTYPE OnCreateStateBlock(IDirect3DDevice9* dev,D3DSTATEBLOCKTYPE type,
                                               IDirect3DStateBlock9** block) {
   if(!realCreateStateBlock)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realCreateStateBlock(dev,type,block);
   RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realCreateStateBlock(dev,type,block);
   if(SUCCEEDED(hr)&&block&&*block)InstallStateBlockHooks(dev,*block);
@@ -1247,6 +1251,9 @@ HRESULT STDMETHODCALLTYPE OnCaptureStateBlock(IDirect3DStateBlock9* block) {
     if(dev)dev->Release();
     return realCaptureStateBlock(block);
   }
+  if(hulkpc::sm3::DriverStateScope::Active(dev)){
+    const HRESULT hr=realCaptureStateBlock(block);dev->Release();return hr;
+  }
   if(dev)RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realCaptureStateBlock(block);
   if(dev) {ResumeSamplerEnhancements(dev);dev->Release();}
@@ -1258,6 +1265,9 @@ HRESULT STDMETHODCALLTYPE OnApplyStateBlock(IDirect3DStateBlock9* block) {
   if(FAILED(block->GetDevice(&dev))) {
     if(dev)dev->Release();
     return realApplyStateBlock(block);
+  }
+  if(hulkpc::sm3::DriverStateScope::Active(dev)){
+    const HRESULT hr=realApplyStateBlock(block);dev->Release();return hr;
   }
   if(dev)RestoreSamplerRequestsForBlock(dev);
   const HRESULT hr=realApplyStateBlock(block);
@@ -1677,6 +1687,7 @@ struct ScopedFontViewport {
 HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
                                   UINT start,UINT count) {
   if(!realDraw)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realDraw(dev,type,start,count);
   ScopedFontViewport font(dev);
   ScopedSceneProjection scene(dev);
   const HRESULT hr=realDraw(dev,type,start,count);font.Observe(hr);scene.Observe(hr);return hr;
@@ -1684,6 +1695,7 @@ HRESULT STDMETHODCALLTYPE OnDraw(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
 HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
           INT base,UINT min,UINT vertices,UINT start,UINT count) {
   if(!realDrawIndexed)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realDrawIndexed(dev,type,base,min,vertices,start,count);
   if(hulkpc::sm3::originaldraw::Enabled()){
     const auto caller=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress()));
     bool ready=false;
@@ -1701,6 +1713,7 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexed(IDirect3DDevice9* dev,D3DPRIMITIVETYPE t
 HRESULT STDMETHODCALLTYPE OnDrawUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE type,
                                     UINT primitives,const void* vertices,UINT stride) {
   if(!realDrawUP)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realDrawUP(dev,type,primitives,vertices,stride);
   ScopedFontViewport font(dev,ShaderRectEligible(dev,type,primitives,vertices,stride));
   if(font.Active()) {
     const HRESULT hr=realDrawUP(dev,type,primitives,vertices,stride);
@@ -1726,6 +1739,7 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE
     UINT minVertex,UINT vertexCount,UINT primitives,const void* indices,
     D3DFORMAT format,const void* vertices,UINT stride) {
   if(!realDrawIndexedUP)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realDrawIndexedUP(dev,type,minVertex,vertexCount,primitives,indices,format,vertices,stride);
   const bool rect=minVertex==0 && indices &&
       (format==D3DFMT_INDEX16 || format==D3DFMT_INDEX32) &&
       ShaderRectEligible(dev,type,primitives,vertices,stride,vertexCount,indices,
@@ -1757,6 +1771,7 @@ HRESULT STDMETHODCALLTYPE OnDrawIndexedUP(IDirect3DDevice9* dev,D3DPRIMITIVETYPE
 HRESULT STDMETHODCALLTYPE OnSetTexture(IDirect3DDevice9* dev,DWORD stage,
                                        IDirect3DBaseTexture9* texture) {
   if(!realSetTexture)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realSetTexture(dev,stage,texture);
   const HRESULT hr=realSetTexture(dev,stage,texture);
   if(SUCCEEDED(hr) && stage<16 && realSampler && FilteringHooksReady(dev)) {
     bool point=false,linear=false,restoreMaximum=false;
@@ -1882,6 +1897,7 @@ bool IsFilterableSourceTexture(IDirect3DBaseTexture9* texture) {
 HRESULT STDMETHODCALLTYPE OnSampler(IDirect3DDevice9* dev,DWORD sampler,
                                     D3DSAMPLERSTATETYPE type,DWORD value) {
   if(!realSampler)return D3DERR_INVALIDCALL;
+  if(hulkpc::sm3::DriverStateScope::Active(dev))return realSampler(dev,sampler,type,value);
   if(!FilteringHooksReady(dev))return realSampler(dev,sampler,type,value);
   // An explicit engine MAX request supersedes any saved AF restoration.
   if(type==D3DSAMP_MAXANISOTROPY && sampler<16) {

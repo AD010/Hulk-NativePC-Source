@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "Sm3VertexBank.h"
 #include "Sm3DrawTransaction.h"
+#include "Sm3DriverStateScope.h"
 #include <bitset>
 #include <span>
 #include <vector>
@@ -131,6 +132,9 @@ HRESULT ExecuteBoundPass(IDirect3DDevice9* d,IDirect3DVertexShader9* vs,IDirect3
     drawAttempted=false;restored=false;
     if(!d||!vs||!ps){restored=true;return E_POINTER;}
     HRESULT hr=ValidateBindings(ops,in);if(FAILED(hr)){restored=true;return hr;}
+    // Keep the real snapshot, temporary bindings, submission and
+    // restoration isolated from all original-PC enhancement hooks.
+    DriverStateScope driverScope(d);
     IDirect3DStateBlock9* state=nullptr;
     hr=d->CreateStateBlock(D3DSBT_ALL,&state);
     if(FAILED(hr)||!state){if(state)state->Release();restored=true;return FAILED(hr)?hr:E_FAIL;}

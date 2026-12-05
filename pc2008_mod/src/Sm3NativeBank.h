@@ -383,6 +383,7 @@ public:
         Slot s;s.index=index;s.touched=++tick_;
         s.readsKnown=ReadSm3FloatUses(std::span<const DWORD>(code),p->stage,s.reads);
         HRESULT hr;
+        DriverStateScope driverScope(dev);
         if(p->stage==1){IDirect3DVertexShader9* v=nullptr;hr=dev->CreateVertexShader(code.data(),&v);s.vs.reset(v);}
         else{IDirect3DPixelShader9* v=nullptr;hr=dev->CreatePixelShader(code.data(),&v);s.ps.reset(v);}
         if(FAILED(hr)||(!s.vs&&!s.ps))return FAILED(hr)?hr:E_FAIL;
@@ -402,6 +403,7 @@ public:
         Slot slot;slot.index=index;slot.touched=++tick_;
         slot.readsKnown=ReadSm3FloatUses(std::span<const DWORD>(row.code),2,slot.reads);
         IDirect3DPixelShader9* ps=nullptr;
+        DriverStateScope driverScope(dev);
         const HRESULT hr=dev->CreatePixelShader(row.code.data(),&ps);
         slot.ps.reset(ps);
         if(FAILED(hr)||!slot.ps)return FAILED(hr)?hr:E_FAIL;
