@@ -10,3 +10,8 @@ Use the existing source tests and one manual Release workflow. Do not dispatch
 a build without owner approval. Keep original game data and captures private.
 Implement the next missing runtime link, not another status-only report.
 Distinguish source tests, compiled Windows tests, and real gameplay evidence.
+
+For PC2008 read pc2008_mod/docs/PC2008_RESUME.md before any file or source work.
+For matching/decompilation read native_port/analysis/DECOMP_RESUME.md.
+Restore only missing authenticated files from the latest private checkpoint;
+update durable resume pointers and inventory at each material milestone.
