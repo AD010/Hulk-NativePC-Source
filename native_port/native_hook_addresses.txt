@@ -197,3 +197,6 @@
 82688038
 # Original ERTexture indirect relocation callback, registered by 82C112E8.
 82687E58
+
+# Original ERTexture destructor called by its virtual deleting wrapper.
+826896A8

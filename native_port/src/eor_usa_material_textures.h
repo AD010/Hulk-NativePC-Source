@@ -130,14 +130,14 @@ inline std::optional<OriginalTextureOwner> ReadOriginalTextureOwner(
 // object with different resource hashes are ambiguous, never select one.
 class OriginalTextureOwnerCache {
  public:
-  void Reset() noexcept {owners_.clear();base_=nullptr;}
+  void Reset() noexcept {owners_.clear();assets_.clear();base_=nullptr;}
   void Remember(const OriginalTextureOwner& owner,ReadGuestBytes read,void* user) noexcept {
     if(!read || !user || !owner.asset || !owner.hash || !owner.xdk)return;
     const auto current=ReadOriginalTextureOwner(owner.asset,owner.xdk,read,user);
     if(!current || *current!=owner)return;
     // Guest VAs and resource hashes are not observation evidence in a
     // different mapped guest address space. Match the other source histories.
-    if(base_!=user) {owners_.clear();base_=user;}
+    if(base_!=user) {Reset();base_=user;}
     auto it=owners_.find(owner.xdk);
     if(it==owners_.end()) {
       if(owners_.size()>=8192u)return;
@@ -154,8 +154,32 @@ class OriginalTextureOwnerCache {
     // without another observed material setter. Find always revalidates.
     if(std::find(live.begin(),live.end(),owner)!=live.end())return;
     if(live.size()>=8u) {entry.saturated=true;return;}
-    try {live.push_back(owner);}
-    catch(...) {entry.saturated=true;}
+    // Record the reverse link before publishing a new observation. A
+    // failed allocation must not leave an untracked live owner.
+    try {
+      auto& bounds=assets_[owner.asset];
+      if(std::find(bounds.begin(),bounds.end(),owner.xdk)==bounds.end())
+        bounds.push_back(owner.xdk);
+      live.push_back(owner);
+    } catch(...) {entry.saturated=true;}
+  }
+  // Called only at an observed original ERTexture destruction boundary,
+  // not on a temporary unload or an active-mip switch. Retire all exact
+  // observations of this object, including temporarily inactive ones.
+  void ForgetDestroyedAsset(uint32_t asset,void* user) noexcept {
+    if(!user || base_!=user || !asset)return;
+    const auto links=assets_.find(asset);
+    if(links==assets_.end())return;
+    for(const auto bound:links->second) {
+      const auto it=owners_.find(bound);
+      if(it==owners_.end())continue;
+      auto& entry=it->second;
+      std::erase_if(entry.live,[asset](const OriginalTextureOwner& old){return old.asset==asset;});
+      // Saturation means some observations were not recorded. Destruction
+      // of one known owner cannot make such an address safe to recover.
+      if(entry.live.empty() && !entry.saturated)owners_.erase(it);
+    }
+    assets_.erase(links);
   }
   std::optional<OriginalTextureOwner> Find(uint32_t bound,ReadGuestBytes read,void* user) const noexcept {
     if(!read || !user || base_!=user)return {};
@@ -182,6 +206,7 @@ class OriginalTextureOwnerCache {
   struct Entry {std::vector<OriginalTextureOwner> live;bool saturated=false;};
   void* base_=nullptr;
   std::map<uint32_t,Entry> owners_;
+  std::map<uint32_t,std::vector<uint32_t>> assets_;
 };
 // Source lifecycle witness: observe the currently published ERTexture
 // wrapper after the original load or synchronous mip transition returns.

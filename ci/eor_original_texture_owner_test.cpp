@@ -174,6 +174,47 @@ int main() {
     Memory different=p;assert(!cache.Find(next,Read,&different));
   }
 
+  // A destroyed asset may be reconstructed with identical guest words.
+  // Old evidence must not reappear unless the new lifetime is observed.
+  {
+    Memory p; OriginalTextureOwnerCache cache;
+    constexpr uint32_t asset=32u,peer=256u,wrapper=384u,other=448u;
+    constexpr uint32_t bound=0xf4142000u,next=0xf4144000u;
+    Write(p,asset,0x82070CB8u);Write(p,asset+12,1u);Write(p,asset+20,wrapper);
+    Write(p,wrapper+24,bound);RememberOriginalTextureAsset(asset,cache,Read,&p);
+    Write(p,wrapper+24,next);RememberOriginalTextureAsset(asset,cache,Read,&p);
+    Write(p,peer,0x82070CB8u);Write(p,peer+12,2u);Write(p,peer+20,other);
+    Write(p,other+24,next);RememberOriginalTextureAsset(peer,cache,Read,&p);
+    assert(!cache.Find(next,Read,&p));
+    Memory different=p;cache.ForgetDestroyedAsset(asset,&different);
+    assert(!cache.Find(next,Read,&p));
+    cache.ForgetDestroyedAsset(asset,&p);
+    Write(p,asset,0u); // source destruction completes
+    assert(cache.Find(next,Read,&p)->asset==peer);
+    Write(p,asset,0x82070CB8u);Write(p,wrapper+24,bound);
+    assert(!cache.Find(bound,Read,&p));
+    RememberOriginalTextureAsset(asset,cache,Read,&p);
+    assert(cache.Find(bound,Read,&p)->asset==asset);
+    cache.ForgetDestroyedAsset(asset,&p);cache.ForgetDestroyedAsset(asset,&p);
+    // More than the entire cache capacity can be used sequentially.
+    for(uint32_t i=0;i<9000u;++i) {
+      const uint32_t address=0xe0000000u+4u*i;
+      Write(p,wrapper+24,address);RememberOriginalTextureAsset(asset,cache,Read,&p);
+      const auto current=cache.Find(address,Read,&p);assert(current && current->asset==asset);
+      cache.ForgetDestroyedAsset(asset,&p);assert(!cache.Find(address,Read,&p));
+    }
+    // More than eight identities at one address saturates the entry.
+    // Forgetting an owner cannot recover observations we failed to retain.
+    Write(p,wrapper+24,bound);
+    for(uint32_t i=1;i<=9u;++i) {
+      Write(p,asset+12,i);RememberOriginalTextureAsset(asset,cache,Read,&p);
+    }
+    assert(!cache.Find(bound,Read,&p));cache.ForgetDestroyedAsset(asset,&p);
+    RememberOriginalTextureAsset(asset,cache,Read,&p);assert(!cache.Find(bound,Read,&p));
+    cache.Reset();RememberOriginalTextureAsset(asset,cache,Read,&p);
+    assert(cache.Find(bound,Read,&p));
+  }
+
   // Source material binds independent of the pass's state-write mask.
   // Both live object identities must match, not just the sampler slot.
   Memory row;

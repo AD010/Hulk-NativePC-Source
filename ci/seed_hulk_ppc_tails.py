@@ -37,6 +37,8 @@ PINNED_SOURCE_HOOKS = frozenset((
     0x82688E98, 0x82688980, 0x82688B00, 0x82688038,
     # Indirect original texture relocation callback, registered by 82C112E8.
     0x82687E58,
+    # ERTexture original destructor, not temporary mip unloading.
+    0x826896A8,
     0x82338A00, 0x82338A18, 0x82885FF8, 0x82886428,
     # Original camera-speed VM methods, pinned in eor_original_camera_speed.h.
     0x82339C18, 0x82339C90, 0x82338AE8, 0x82338B20,

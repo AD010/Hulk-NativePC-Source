@@ -2311,6 +2311,15 @@ void FinishOriginalEorTextureRelocation(OriginalTextureRelocation witness,
   RememberOriginalTextureRelocation(witness,g_original_texture_owners,ReadGuest,base);
 }
 
+// Exact original ERTexture destructor body 826896A8, called from
+// 82689EB0 before the optional allocation release. Do not dereference
+// a destroyed resource or retain its inactive observations.
+void ForgetOriginalEorTextureDestruction(uint32_t asset,uint8_t* base) noexcept {
+  if(!base || !asset)return;
+  std::lock_guard lock(g_mutex);
+  g_original_texture_owners.ForgetDestroyedAsset(asset,base);
+}
+
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {
