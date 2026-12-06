@@ -14,7 +14,7 @@ template<class Reader>
 bool ReadAppliedPhysicsCommand(Reader&& read,std::span<const uint8_t> packet,
                                uint32_t expectedModel,PhysicsHandleWitness& out){
     PhysicsCommand command;
-    if(!DecodePhysicsCommandPacket(packet,command)||command.kind==PhysicsCommandKind::Release)return false;
+    if(!DecodePhysicsCommandPacket(packet,command)||(command.kind!=PhysicsCommandKind::Create&&command.kind!=PhysicsCommandKind::Replace&&command.kind!=PhysicsCommandKind::Matrix))return false;
     const bool model=(command.handle&0xff00u)==0x200u;
     if(model?expectedModel<0x10000u:expectedModel!=0)return false;
     auto capture=[&](PhysicsHandleWitness& w){

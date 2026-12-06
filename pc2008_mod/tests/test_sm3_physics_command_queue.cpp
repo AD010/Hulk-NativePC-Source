@@ -50,5 +50,22 @@ int main(){
     assert(DecodePhysicsCommandSegment(bad,out)&&out.commands==saved);
     std::vector<uint8_t> empty(8);assert(DecodePhysicsCommandSegment(empty,out)&&out.commands.empty()&&!out.rotatesBuffer);
     empty[4]=1;assert(DecodePhysicsCommandSegment(empty,out)&&out.commands.empty()&&out.rotatesBuffer);
+    // The three additional type-3 writers have no matrix payload.
+    std::vector<uint8_t> extra;
+    Packet(extra,0x586fad,0x10,h3);Packet(extra,0x58ba36,0x18,h3);Packet(extra,0x58ba7c,0x10,h3);
+    Word(extra,0);Word(extra,0);
+    assert(DecodePhysicsCommandSegment(extra,out)&&out.commands.size()==3&&!out.rotatesBuffer);
+    assert(out.commands[0].kind==PhysicsCommandKind::SetResource9c&&out.commands[0].auxiliaryCount==1);
+    assert(out.commands[1].kind==PhysicsCommandKind::SetPair&&out.commands[1].auxiliaryCount==3);
+    assert(out.commands[2].kind==PhysicsCommandKind::SetScalar&&out.commands[2].auxiliaryCount==1);
+    for(const auto& c:out.commands)assert(!c.recordWordCount&&c.matrix==PhysicsObjectMatrix{});
+    const auto old=out.commands;unsigned extraRejected=0;
+    auto fail=[&](std::span<const uint8_t> in){assert(!DecodePhysicsCommandSegment(in,out)&&out.commands==old);++extraRejected;};
+    for(size_t i=0;i<extra.size();++i)fail(std::span<const uint8_t>(extra).first(i));
+    for(size_t off:{0u,16u,40u}){auto x=extra;x[off+9]=2;fail(x);x=extra;SetWord(x,off+4,12);fail(x);}
+    for(size_t off:{32u,36u,52u}){auto x=extra;SetWord(x,off,0x7fc00000u);fail(x);}
+    auto opaque=extra;SetWord(opaque,12,0x7fc00000u);SetWord(opaque,28,0x7fc00000u);
+    assert(DecodePhysicsCommandSegment(opaque,out)&&out.commands[0].auxiliary[0]==0x7fc00000u&&out.commands[1].auxiliary[0]==0x7fc00000u);
+    std::cout<<"3 auxiliary commands; "<<extraRejected<<" invalid auxiliary segments\n";
     std::cout<<"8 commands; "<<rejected<<" rejected segments; 2 terminators\n";
 }

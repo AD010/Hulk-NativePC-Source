@@ -1,0 +1,69 @@
+#pragma once
+#include "Sm3PhysicsHandleWitness.h"
+
+namespace hulkpc::sm3 {
+// 58c157 dispatches subtype from record+f0. With flag 100h, subtype 4
+// enters 588a04. That route reads the model at +c0 and byte-sized group
+// selectors at +c4/+c5, takes the default material table when +9c is null,
+// and passes record+40 as transform only when +e8 is null. 588aeb calls
+// 5c3bbf with the exact surface/mesh pointers and transform.
+// Caller must observe THAT call on the original render thread with a
+// synchronized pool and authenticated retail code. This helper neither
+// installs a hook nor establishes a lifetime across observations.
+struct PhysicsSelectedGroupCall {
+    uint32_t caller{},handle{},record{},group{},meshOrdinal{},surface{},mesh{},transform{};
+};
+struct PhysicsSelectedGroupWitness {
+    PhysicsHandleWitness pool{};
+    uint32_t model{},group{},meshOrdinal{},surface{},mesh{},material{},table{},ordinal{};
+    bool operator==(const PhysicsSelectedGroupWitness&)const noexcept=default;
+};
+template<class Reader>
+bool ReadPhysicsSelectedGroupRoute(Reader&& read,const PhysicsSelectedGroupCall& c,
+                                   PhysicsSelectedGroupWitness& out){
+    if(c.caller!=0x588af0u||(c.handle&0xff00u)!=0x300u)return false;
+    auto at=[&](uint32_t base,uint64_t off,void* dst,size_t n){
+        return base>=0x10000u&&off<=0xffffffffu-base&&n&&n-1<=0xffffffffu-base-off&&
+               read(base+static_cast<uint32_t>(off),dst,n);
+    };
+    auto word=[&](uint32_t b,uint64_t o,uint32_t& v){return at(b,o,&v,4);};
+    auto array=[&](uint32_t b,uint64_t o,unsigned max,uint32_t& data,uint32_t& count){
+        std::array<uint32_t,3> h{};
+        if(!at(b,o,h.data(),sizeof(h))||!h[1]||h[1]>h[2]||h[2]>max)return false;
+        if(h[0]&1u)data=h[0]&~1u;else if(!word(h[0],0,data))return false;
+        count=h[1];return data>=0x10000u&&!(data&3u);
+    };
+    auto capture=[&](PhysicsSelectedGroupWitness& w){
+        if(!ReadPhysicsHandleWitness(read,c.handle,w.pool)||w.pool.record!=c.record||
+           c.transform!=w.pool.record+0x40u)return false;
+        uint32_t subtype=0,matOverride=0,transformOverride=0,vt=0,groups=0,groupCount=0;
+        uint16_t flags=0;uint8_t count=0;
+        if(!at(c.record,0x80,&flags,2)||!(flags&0x100u)||
+           !word(c.record,0xf0,subtype)||subtype!=4||
+           !word(c.record,0x9c,matOverride)||matOverride||
+           !word(c.record,0xe8,transformOverride)||transformOverride||
+           !word(c.record,0xc0,w.model)||!word(w.model,0,vt)||vt!=0x007fd078u||
+           !array(w.model,0x200,10000,groups,groupCount)||
+           !at(c.record,0xc4,&count,1)||!count||count>35)return false;
+        // Bound the inline selector list by the next independently used
+        // word at e8. Reject repeated selectors as an extra bridge policy.
+        std::array<uint8_t,35> ids{};std::bitset<256> selected;
+        if(!at(c.record,0xc5,ids.data(),count))return false;
+        for(unsigned i=0;i<count;++i){if(ids[i]>=groupCount||selected.test(ids[i]))return false;selected.set(ids[i]);}
+        if(c.group>=256||!selected.test(c.group))return false;
+        uint32_t meshes=0,meshCount=0,surfaces=0,surfaceCount=0;
+        if(!array(groups,uint64_t(c.group)*0x38,10000,meshes,meshCount)||c.meshOrdinal>=meshCount||
+           !word(w.model,0x2c0,w.table)||!word(w.table,0,vt)||vt!=0x007fadb8u||
+           !array(w.table,8,1024,surfaces,surfaceCount))return false;
+        std::array<uint32_t,3> entry{};
+        if(!at(meshes,uint64_t(c.meshOrdinal)*0xc,entry.data(),sizeof(entry))||entry[0]!=c.mesh||entry[2]>=surfaceCount||
+           !word(c.mesh,0,vt)||vt!=0x008021a8u||
+           !word(surfaces,uint64_t(entry[2])*4,w.surface)||w.surface!=c.surface||
+           !word(w.surface,0,vt)||vt!=0x007fccdcu||!word(w.surface,0xc,w.material)||w.material<0x10000u)return false;
+        w.group=c.group;w.meshOrdinal=c.meshOrdinal;w.mesh=c.mesh;w.ordinal=entry[2];return true;
+    };
+    PhysicsSelectedGroupWitness a{},b{};
+    if(!capture(a)||!capture(b)||a!=b)return false;
+    out=a;return true;
+}
+}

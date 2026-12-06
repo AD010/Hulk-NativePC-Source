@@ -9,9 +9,9 @@ namespace hulkpc::sm3 {
 // [0,flag] and submits a segment; 5c2ea2 advances by size and stops
 // at callback==0. 5c4677 signals the distinct render fence (5c4b6f).
 // The stream can contain many unrelated callbacks. This decoder accepts
-// only eight witnessed type-2/3 lifetime and update commands. It is
+// only eleven witnessed type-2/3 lifetime and update commands. It is
 // not an executor and does not authorize waiting or invoking pointers.
-enum class PhysicsCommandKind : uint8_t { Create, Release, Matrix, Replace };
+enum class PhysicsCommandKind : uint8_t { Create, Release, Matrix, Replace, SetResource9c, SetPair, SetScalar };
 struct PhysicsCommand {
     PhysicsCommandKind kind{};
     uint32_t callback{},handle{};
@@ -20,6 +20,8 @@ struct PhysicsCommand {
     std::array<uint32_t,48> recordWords{};
     unsigned recordWordCount{};
     PhysicsObjectMatrix matrix{};
+    std::array<uint32_t,3> auxiliary{};
+    unsigned auxiliaryCount{};
     bool operator==(const PhysicsCommand&)const noexcept=default;
 };
 struct PhysicsCommandSegment {
@@ -46,6 +48,9 @@ inline bool DecodePhysicsCommandPacket(std::span<const uint8_t> bytes,PhysicsCom
     case 0x589215u:expected=0x0c;type=3;c.kind=PhysicsCommandKind::Release;break;
     case 0x58908fu:expected=0x4c;type=2;c.kind=PhysicsCommandKind::Matrix;break;
     case 0x58ba03u:expected=0x4c;type=3;c.kind=PhysicsCommandKind::Matrix;break;
+    case 0x586fadu:expected=0x10;type=3;c.kind=PhysicsCommandKind::SetResource9c;c.auxiliaryCount=1;break;
+    case 0x58ba36u:expected=0x18;type=3;c.kind=PhysicsCommandKind::SetPair;c.auxiliaryCount=3;break;
+    case 0x58ba7cu:expected=0x10;type=3;c.kind=PhysicsCommandKind::SetScalar;c.auxiliaryCount=1;break;
     default:return false;
     }
     if(size!=expected||size!=bytes.size())return false;
@@ -56,7 +61,13 @@ inline bool DecodePhysicsCommandPacket(std::span<const uint8_t> bytes,PhysicsCom
         c.recordWordCount=type==2?18u:48u;
         for(unsigned i=0;i<c.recordWordCount;++i)c.recordWords[i]=PhysicsQueueWord(bytes,start+4*i);
     }
-    if(c.kind!=PhysicsCommandKind::Release){
+    if(c.auxiliaryCount){
+        for(unsigned i=0;i<c.auxiliaryCount;++i)c.auxiliary[i]=PhysicsQueueWord(bytes,12+4*i);
+        // Resource word and pair index are not floats.
+        if(c.kind==PhysicsCommandKind::SetPair&&
+           (!std::isfinite(std::bit_cast<float>(c.auxiliary[1]))||!std::isfinite(std::bit_cast<float>(c.auxiliary[2]))))return false;
+        if(c.kind==PhysicsCommandKind::SetScalar&&!std::isfinite(std::bit_cast<float>(c.auxiliary[0])))return false;
+    }else if(c.kind!=PhysicsCommandKind::Release){
         // In type 2 the first copied word is the model resource pointer.
         // Type 3 begins with the matrix, remaining fields are opaque.
         const unsigned start=c.kind==PhysicsCommandKind::Matrix?12u:16u;

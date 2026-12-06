@@ -1,5 +1,6 @@
 #include "Sm3PhysicsHandleWitness.h"
 #include "Sm3PhysicsCommandResult.h"
+#include "Sm3PhysicsSelectedGroupRoute.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -61,11 +62,57 @@ static unsigned TestApplied(Fixture f){
     assert(!ReadAppliedPhysicsCommand([&](uint32_t a,void* d,size_t n){return f.read(a,d,n);},release,owner,none));++count;
     return count;
 }
+static unsigned TestSelected(Fixture f){
+    constexpr uint32_t model=0x60000,groups=0x61000,meshes=0x62000,table=0x63000,surfaces=0x64000,mesh=0x65000,surface=0x66000,material=0x67000;
+    f.put(f.record+0x80,uint16_t(0x100));f.put(f.record+0xf0,uint32_t(4));
+    f.put(f.record+0x9c,uint32_t(0));f.put(f.record+0xe8,uint32_t(0));f.put(f.record+0xc0,model);
+    f.put(f.record+0xc4,uint8_t(2));f.put(f.record+0xc5,uint8_t(1));f.put(f.record+0xc6,uint8_t(0));
+    auto array=[&](uint32_t addr,uint32_t ptr,uint32_t count){f.put(addr,ptr);f.put(addr+4,count);f.put(addr+8,count);};
+    f.put(model,uint32_t(0x007fd078));array(model+0x200,groups|1,2);
+    array(groups+0x38,meshes|1,1);f.put(model+0x2c0,table);f.put(table,uint32_t(0x007fadb8));
+    array(table+8,surfaces|1,1);f.put(surfaces,surface);f.put(meshes,mesh);f.put(meshes+4,uint32_t(0));f.put(meshes+8,uint32_t(0));
+    f.put(mesh,uint32_t(0x008021a8));f.put(surface,uint32_t(0x007fccdc));f.put(surface+0xc,material);
+    const PhysicsSelectedGroupCall c{0x588af0,f.handle,f.record,1,0,surface,mesh,f.record+0x40};
+    PhysicsSelectedGroupWitness out;
+    auto check=[&](const Fixture& v,const PhysicsSelectedGroupCall& call){return ReadPhysicsSelectedGroupRoute([&](uint32_t a,void* d,size_t n){return v.read(a,d,n);},call,out);};
+    assert(check(f,c)&&out.model==model&&out.mesh==mesh&&out.surface==surface&&out.material==material&&out.table==table&&out.group==1&&out.ordinal==0);
+    const auto saved=out;unsigned rejected=0;
+    auto reject=[&](auto mutate){auto bad=f;auto call=c;mutate(bad,call);assert(!check(bad,call)&&out==saved);++rejected;};
+    reject([](auto&,auto& call){call.caller=0x588af1;});
+    reject([](auto&,auto& call){call.record+=4;});
+    reject([](auto&,auto& call){call.handle^=0x100;});
+    reject([](auto&,auto& call){call.transform+=4;});
+    reject([](auto&,auto& call){call.group=2;});
+    reject([](auto&,auto& call){call.meshOrdinal=1;});
+    reject([](auto&,auto& call){call.mesh+=4;});
+    reject([](auto&,auto& call){call.surface+=4;});
+    reject([](auto& v,auto&){v.put(v.record+0x80,uint16_t(0));});
+    reject([](auto& v,auto&){v.put(v.record+0xf0,uint32_t(3));});
+    reject([](auto& v,auto&){v.put(v.record+0xe8,uint32_t(0x68000));});
+    reject([](auto& v,auto&){v.put(v.record+0x9c,uint32_t(0x68000));});
+    reject([](auto& v,auto&){v.put(v.record+0xc4,uint8_t(0));});
+    reject([](auto& v,auto&){v.put(v.record+0xc4,uint8_t(36));});
+    reject([](auto& v,auto&){v.put(v.record+0xc6,uint8_t(1));});
+    reject([](auto& v,auto&){v.put(v.record+0xc6,uint8_t(2));});
+    reject([](auto& v,auto&){v.put(model,uint32_t(0));});
+    reject([](auto& v,auto&){v.put(model+0x204,uint32_t(3));});
+    reject([](auto& v,auto&){v.put(meshes+8,uint32_t(1));});
+    reject([](auto& v,auto&){v.put(table,uint32_t(0));});
+    reject([](auto& v,auto&){v.put(surface+0xc,uint32_t(0));});
+    reject([](auto& v,auto&){v.put(mesh,uint32_t(0));});
+    reject([](auto& v,auto&){v.bytes.erase(v.record+0xc6);});
+    auto indirect=f;indirect.put(model+0x200,uint32_t(0x69000));indirect.put(0x69000u,groups);
+    assert(check(indirect,c)&&out==saved);
+    unsigned hits=0;
+    assert(!ReadPhysicsSelectedGroupRoute([&](uint32_t a,void* d,size_t n){if(!f.read(a,d,n))return false;if(n==4&&a==surface+0xc&&++hits==2){uint32_t changed=material+4;std::memcpy(d,&changed,4);}return true;},c,out)&&out==saved);++rejected;
+    return rejected;
+}
 int main(){
-    unsigned rejected=0,appliedRejected=0;
+    unsigned rejected=0,appliedRejected=0,selectedRejected=0;
     for(unsigned type:{2u,3u})for(unsigned mode:{0u,1u}){
         const Fixture original(type,mode);PhysicsHandleWitness w;
         appliedRejected+=TestApplied(original);
+        if(type==3)selectedRejected+=TestSelected(original);
         assert(original.capture(w));assert(w.record==original.record&&w.stride==original.stride&&w.matrixOffset==original.offset);
         for(unsigned i=0;i<16;++i)assert(w.matrix[i]==std::bit_cast<uint32_t>(float(i)));
         const auto saved=w;
@@ -93,5 +140,5 @@ int main(){
         // Different second capture must not overwrite previously valid output.
         unsigned reads=0;assert(!ReadPhysicsHandleWitness([&](uint32_t a,void* d,size_t n){if(!original.read(a,d,n))return false;if(a==original.record+original.offset&&++reads==2)static_cast<uint8_t*>(d)[0]^=1;return true;},original.handle,w)&&w==saved);++rejected;
     }
-    std::cout<<"4 pool configurations; "<<rejected<<" rejected mutations; 12 applied command cases; "<<appliedRejected<<" applied-result rejections\n";
+    std::cout<<"4 pool configurations; "<<rejected<<" rejected mutations; 12 applied command cases; "<<appliedRejected<<" applied-result rejections; "<<selectedRejected<<" selected-group rejections\n";
 }
