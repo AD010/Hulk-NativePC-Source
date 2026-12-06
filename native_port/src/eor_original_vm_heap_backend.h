@@ -13,9 +13,10 @@ namespace hulk::eor::source_fields {
 // RecoverPageRange selects the verified range/reclaim bodies instead of
 // external witnesses. Pool sweep/release and lock imports remain boundaries.
 // No host ABI or thread-safety claim.
-template<class Ops, bool RecoverPageRange = false, bool RecoverSmallPool = false> class OriginalVmHeapArenaBackend {
+template<class Ops, bool RecoverPageRange = false, bool RecoverSmallPool = false, bool RetainActivePool = false> class OriginalVmHeapArenaBackend {
   Ops& ops_;
   std::uint32_t raw_manager_;
+  bool pool_acquiring_=false;
  public:
   explicit OriginalVmHeapArenaBackend(Ops& ops,std::uint32_t raw_manager):ops_(ops),raw_manager_(raw_manager){}
   std::uint32_t ReadWord(std::uint32_t a){return ops_.ReadWord(a);}
@@ -33,10 +34,24 @@ template<class Ops, bool RecoverPageRange = false, bool RecoverSmallPool = false
   }
   std::uint32_t ResolveVmPoolManager(){return ops_.ResolveVmPoolManager();}
   // Explicit research entrypoints, not a replacement of live guest calls.
-  std::uint32_t AcquireSmallPool(std::uint32_t n,std::uint32_t bucket){return AcquireOriginalVmPoolBlock(ResolveVmPoolManager(),n,bucket,*this);}
+  std::uint32_t AcquireSmallPool(std::uint32_t n,std::uint32_t bucket){
+    // Opt-in host policy: nested reclaim must not retire the active cached
+    // record. Source-faithful default remains unchanged. This guard is for
+    // serialized callers, not a thread-safe native allocator.
+    if constexpr(RetainActivePool){
+      struct Scope{bool& flag;bool prior;~Scope(){flag=prior;}} scope{pool_acquiring_,pool_acquiring_};
+      pool_acquiring_=true;
+      return AcquireOriginalVmPoolBlock(ResolveVmPoolManager(),n,bucket,*this);
+    }else return AcquireOriginalVmPoolBlock(ResolveVmPoolManager(),n,bucket,*this);
+  }
   void ReleaseSmallPool(std::uint32_t p,std::uint32_t n,std::uint32_t bucket){ReleaseOriginalVmPoolBlock(ResolveVmPoolManager(),p,n,bucket,*this);}
   void SweepVmSmallPool(std::uint32_t h,std::uint32_t p){
-    if constexpr(RecoverSmallPool)SweepOriginalVmSmallPool(ResolveVmPoolManager(),p,*this);
+    if constexpr(RecoverSmallPool){
+      if constexpr(RetainActivePool){
+        if(pool_acquiring_){SweepOriginalVmSmallPool<true>(ResolveVmPoolManager(),p,*this);return;}
+      }
+      SweepOriginalVmSmallPool(ResolveVmPoolManager(),p,*this);
+    }
     else ops_.SweepVmSmallPool(h,p);
   }
   void ReclaimHeap(std::uint32_t h,std::uint32_t a,std::uint32_t b){
