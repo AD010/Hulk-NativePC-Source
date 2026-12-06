@@ -15,6 +15,42 @@ template<typename F> void Reject(F f) {
 }
 int main() {
   {
+    // Differential test against the exact former full-image traversal.
+    // Include R8 groups crossing a tile row, packed origins, partial
+    // macro tiles, and all supported bytes-per-block.
+    using namespace hulk::eor::xdk;
+    uint32_t seed=0x81c7a521u;
+    const auto next=[&](){seed=seed*1664525u+1013904223u;return seed;};
+    for(uint32_t bpb:{1u,4u,8u,16u})for(unsigned i=0;i<2048;++i) {
+      RuntimePixelLayout p{};
+      p.block=1;p.bpb=bpb;p.pitch=32u*(1u+next()%9u);
+      p.origin_x=next()%p.pitch;p.origin_y=next()%64u;
+      p.width=1u+next()%(p.pitch-p.origin_x);p.height=1u+next()%97u;
+      uint64_t expected=0;
+      for(uint32_t y=0;y<p.height;++y)for(uint32_t x=0;x<p.width;++x)
+        expected=std::max(expected,OriginalTiled2DOffset(
+            x+p.origin_x,y+p.origin_y,p.pitch,p.bpb)+p.bpb);
+      assert(RuntimePixelTiledEnd(p)==expected);
+    }
+    RuntimePixelDecodeCache cache;
+    const std::array<uint32_t,6> row{0x08004802,0x0fdca086,0x000003ff,0x00280c14,3,0x200};
+    std::vector<std::byte> raw(4096,std::byte{7});
+    const auto read=[&](uint32_t address,std::byte* out,size_t size) {
+      if(address!=0x0fdca000u || size!=raw.size())return false;
+      std::copy(raw.begin(),raw.end(),out);return true;
+    };
+    const auto first=CaptureRuntimePixelImage(1u,row,read,raw.size(),&cache);
+    assert(first && CaptureRuntimePixelImage(1u,row,read,raw.size(),&cache)==first);
+    raw.back()=std::byte{19};
+    const auto changed=CaptureRuntimePixelImage(1u,row,read,raw.size(),&cache);
+    assert(changed && changed!=first && changed->pixels[4092]==std::byte{19});
+    assert(first->pixels[4092]==std::byte{7});
+    const auto other=CaptureRuntimePixelImage(2u,row,read,raw.size(),&cache);
+    assert(other && other!=changed);
+    const auto fail=[](uint32_t,std::byte*,size_t){return false;};
+    assert(!CaptureRuntimePixelImage(2u,row,fail,raw.size(),&cache));
+  }
+  {
     // Exact scalar/dispatch comparison, including unaligned pointers, tails
     // and untouched bytes. On the portable compiler this tests the fallback.
     std::array<std::byte,1088> input{},expected{},output{};

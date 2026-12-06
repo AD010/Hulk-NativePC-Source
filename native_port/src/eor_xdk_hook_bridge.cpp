@@ -2786,6 +2786,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                      live.original_texture_guest_objects[slot]) &&
                  (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
                 static RuntimePixelFrameCache images;
+                static RuntimePixelDecodeCache decoded;
                 static RuntimePixelReadBudget reads;
                 const auto epoch=g_collector.NextFrameSequence();
                 images.Begin(epoch);reads.Begin(epoch);
@@ -2794,7 +2795,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     [&](uint32_t address,std::byte* data,size_t size){
                       return (!frontend_quad || reads.Charge(size)) &&
                           ReadOriginalPhysical(guest_base,address,data,size);
-                    },frontend_quad ? std::min<size_t>(16u<<20,reads.Remaining()) : size_t{16u<<20});
+                    },frontend_quad ? std::min<size_t>(16u<<20,reads.Remaining()) : size_t{16u<<20},&decoded);
                 draw.original_runtime_pixel_images[slot]=images.Adopt(std::move(image));
               }
             }

@@ -114,9 +114,52 @@ template<uint32_t Lane> inline void CopyRuntimeLinearRow(const std::byte* src,
     for(;i<bytes;++i)dst[i]=src[i^Lane];
   }
 }
+// Exact upper byte bound of the touched blocks, without traversing the
+// entire image. In OriginalTiled2DOffset the high address bits are v>>8,
+// where v=(macro_index*64+inner)<<log2(bpb), 0<=inner<64.
+// Earlier macro groups cannot exceed the last group's high bits.
+// R8 shares a group across four macro tiles; 4/8/16-byte blocks use
+// only the last macro tile. Evaluate its actual touched coordinates,
+// including a partially filled tile and the packed-base origin.
+inline uint64_t RuntimePixelTiledEnd(const RuntimePixelLayout& p) {
+  const uint32_t w=(p.width+p.block-1u)/p.block,h=(p.height+p.block-1u)/p.block;
+  const uint32_t last_x=p.origin_x+w-1u,last_y=p.origin_y+h-1u;
+  const uint32_t pitch_tiles=p.pitch/32u;
+  const uint32_t last=(last_y/32u)*pitch_tiles+last_x/32u;
+  const uint32_t first=p.bpb==1u?(last&~3u):last;
+  uint64_t end=0;
+  for(uint32_t tile=first;tile<=last;++tile) {
+    const uint32_t x=(tile%pitch_tiles)*32u,y=(tile/pitch_tiles)*32u;
+    const uint32_t x0=std::max(x,p.origin_x),x1=std::min(x+31u,last_x);
+    const uint32_t y0=std::max(y,p.origin_y),y1=std::min(y+31u,last_y);
+    if(x0>x1 || y0>y1)continue;
+    for(uint32_t sy=y0;sy<=y1;++sy)
+      for(uint32_t sx=x0;sx<=x1;++sx)
+        end=std::max(end,textures::OriginalTiled2DOffset(sx,sy,p.pitch,p.bpb)+p.bpb);
+  }
+  return end;
+}
+// One bounded decoded-image entry. Raw bytes, owner and ALL fetch words
+// must match; the cache never substitutes a stale image on failed reads.
+// Retain this across Present epochs to avoid decoding unchanged UI art.
+class RuntimePixelDecodeCache {
+ public:
+  std::shared_ptr<const RuntimePixelImage> Find(uint32_t owner,
+      const std::array<uint32_t,6>& fetch,const std::vector<std::byte>& raw) const noexcept {
+    if(image_ && image_->guest_object==owner && image_->fetch==fetch && raw_==raw)return image_;
+    return {};
+  }
+  void Remember(std::vector<std::byte> raw,std::shared_ptr<const RuntimePixelImage> image) noexcept {
+    raw_=std::move(raw);image_=std::move(image);
+  }
+ private:
+  std::vector<std::byte> raw_;
+  std::shared_ptr<const RuntimePixelImage> image_;
+};
 template<class ReadPhysical>
 std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
-    uint32_t owner,const std::array<uint32_t,6>& fetch,ReadPhysical read,size_t budget) {
+    uint32_t owner,const std::array<uint32_t,6>& fetch,ReadPhysical read,size_t budget,
+    RuntimePixelDecodeCache* decoded=nullptr) {
   const auto p=DecodeRuntimePixelLayout(fetch);
   if(!owner || !p)return {};
   const auto w=(p->width+p->block-1u)/p->block,h=(p->height+p->block-1u)/p->block;
@@ -128,17 +171,14 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
     return p->tiled?textures::OriginalTiled2DOffset(sx,sy,p->pitch,p->bpb):
         (uint64_t(sy)*p->pitch+sx)*p->bpb;
   };
-  uint64_t end=0;
-  if(p->tiled) {
-    for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x)
-      end=std::max(end,offset(x,y)+p->bpb);
-  } else end=offset(w-1u,h-1u)+p->bpb;
+  uint64_t end=p->tiled?RuntimePixelTiledEnd(*p):offset(w-1u,h-1u)+p->bpb;
   // Read only actual touched byte lanes, never the rounded-up storage
   // height, whose padding may extend into an uncommitted physical page.
   if(p->endian_xor)end=(end+3u)&~uint64_t(3u);
   if(!end || end>max_image || end>budget || uint64_t(p->address)+end>0x20000000ull)return {};
   std::vector<std::byte> source(static_cast<size_t>(end));
   if(!read(p->address,source.data(),source.size()))return {};
+  if(decoded)if(auto known=decoded->Find(owner,fetch,source))return known;
   auto image=std::make_shared<RuntimePixelImage>();
   image->guest_object=owner;image->format=p->format;image->width=p->width;image->height=p->height;
   image->row_pitch=w*p->bpb;image->fetch=fetch;image->pixels.resize(static_cast<size_t>(size));
@@ -157,6 +197,7 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
       case 3u:rows.template operator()<3u>();break;
       default:return {};
     }
+    if(decoded)decoded->Remember(std::move(source),image);
     return image;
   }
   for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
@@ -173,6 +214,7 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
       image->pixels[static_cast<size_t>(to+b)]=source[static_cast<size_t>(lane)];
     }
   }
+  if(decoded)decoded->Remember(std::move(source),image);
   return image;
 }
 // Bound physical reads as well as retained images. A repeated texture
