@@ -1,4 +1,5 @@
 #include "Sm3PhysicsHandleWitness.h"
+#include "Sm3PhysicsCommandResult.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -23,10 +24,48 @@ struct Fixture {
     }
     bool capture(PhysicsHandleWitness& w)const{return ReadPhysicsHandleWitness([&](uint32_t a,void* d,size_t n){return read(a,d,n);},handle,w);}
 };
+static void Word(std::vector<uint8_t>& b,uint32_t w){for(unsigned i=0;i<4;++i)b.push_back(uint8_t(w>>(8*i)));}
+static unsigned TestApplied(Fixture f){
+    const bool model=f.type==2;
+    const uint32_t owner=model?0x60000u:0u;
+    const unsigned base=model?0x38u:0x40u,words=model?18u:48u;
+    std::array<uint32_t,48> copied{};
+    for(unsigned j=0;j<words;++j)copied[j]=0x10101010u+j;
+    if(model){copied[0]=owner;f.put(owner,uint32_t(0x007fd078));}
+    for(unsigned j=0;j<16;++j)copied[(model?1u:0u)+j]=std::bit_cast<uint32_t>(float(j));
+    for(unsigned j=0;j<words;++j)f.put(f.record+base+4*j,copied[j]);
+    unsigned count=0;
+    for(unsigned kind=0;kind<3;++kind){
+        std::vector<uint8_t> packet;
+        const uint32_t callback=model?(kind==0?0x58774e:kind==1?0x589059:0x58908f):
+                                     (kind==0?0x5890c5:kind==1?0x58b9d0:0x58ba03);
+        Word(packet,callback);Word(packet,kind==2?0x4c:model?0x54:0xd0);Word(packet,f.handle);
+        if(kind==2){for(unsigned j=0;j<16;++j)Word(packet,copied[(model?1u:0u)+j]);}
+        else{if(!model)Word(packet,0xdeadbeefu);for(unsigned j=0;j<words;++j)Word(packet,copied[j]);}
+        PhysicsHandleWitness out;
+        auto check=[&](const Fixture& v,uint32_t id){return ReadAppliedPhysicsCommand(
+            [&](uint32_t a,void* d,size_t n){return v.read(a,d,n);},packet,id,out);};
+        assert(check(f,owner));const auto saved=out;
+        assert(!check(f,model?owner+4:0x60000u)&&out==saved);++count;
+        auto bad=f;bad.put(bad.record+bad.offset,uint32_t(0x3f800000));
+        assert(!check(bad,owner)&&out==saved);++count;
+        bad=f;bad.put(bad.record+0xc,uint32_t(0));
+        assert(!check(bad,owner)&&out==saved);++count;
+        if(kind!=2){bad=f;bad.put(bad.record+base+(words-1)*4,uint32_t(0));
+            assert(!check(bad,owner)&&out==saved);++count;}
+        if(model){bad=f;bad.put(owner,uint32_t(0));assert(!check(bad,owner)&&out==saved);++count;}
+        packet.pop_back();assert(!check(f,owner)&&out==saved);++count;
+    }
+    std::vector<uint8_t> release;Word(release,model?0x586f0d:0x589215);Word(release,0xc);Word(release,f.handle);
+    PhysicsHandleWitness none;
+    assert(!ReadAppliedPhysicsCommand([&](uint32_t a,void* d,size_t n){return f.read(a,d,n);},release,owner,none));++count;
+    return count;
+}
 int main(){
-    unsigned rejected=0;
+    unsigned rejected=0,appliedRejected=0;
     for(unsigned type:{2u,3u})for(unsigned mode:{0u,1u}){
         const Fixture original(type,mode);PhysicsHandleWitness w;
+        appliedRejected+=TestApplied(original);
         assert(original.capture(w));assert(w.record==original.record&&w.stride==original.stride&&w.matrixOffset==original.offset);
         for(unsigned i=0;i<16;++i)assert(w.matrix[i]==std::bit_cast<uint32_t>(float(i)));
         const auto saved=w;
@@ -54,5 +93,5 @@ int main(){
         // Different second capture must not overwrite previously valid output.
         unsigned reads=0;assert(!ReadPhysicsHandleWitness([&](uint32_t a,void* d,size_t n){if(!original.read(a,d,n))return false;if(a==original.record+original.offset&&++reads==2)static_cast<uint8_t*>(d)[0]^=1;return true;},original.handle,w)&&w==saved);++rejected;
     }
-    std::cout<<"4 pool configurations; "<<rejected<<" rejected mutations\n";
+    std::cout<<"4 pool configurations; "<<rejected<<" rejected mutations; 12 applied command cases; "<<appliedRejected<<" applied-result rejections\n";
 }
