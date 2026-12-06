@@ -1009,6 +1009,17 @@ int main() {
     grid.extents={{1u,{1280,720}},{2u,{640,360}},{3u,{640,360}},{4u,{320,180}}};
     grid.sample_counts={{1u,1u},{2u,4u},{3u,4u},{4u,1u}};
     grid.color_sample_relayouts.emplace(2u,1u);
+    // A Resolve of the 4x half-screen surface has one sample, but must
+    // retain the same physical width/height as the actual source image.
+    grid.colors={1u,2u,3u,4u};
+    grid.resolves={5u,6u,7u};
+    grid.extents.emplace(5u,xdk::OriginalSurfaceExtent{640,360});
+    grid.extents.emplace(6u,xdk::OriginalSurfaceExtent{640,360});
+    grid.extents.emplace(7u,xdk::OriginalSurfaceExtent{640,360});
+    grid.sample_counts.emplace(5u,1u);
+    grid.sample_counts.emplace(6u,1u);
+    grid.sample_counts.emplace(7u,1u);
+    grid.color_resolve_sources={{5u,{2u}},{6u,{3u}},{7u,{2u,3u}}};
     native::FrameGeometry native_frame{};
     native_frame.original_guest={1280,720};
     native_frame.world={2560,1600};
@@ -1018,6 +1029,16 @@ int main() {
     assert(scaled.width==1280 && scaled.height==800);
     assert(independent.width==640 && independent.height==360);
     assert(quarter.width==320 && quarter.height==180);
+    const auto resolved=grid.HostExtent(5u,native_frame);
+    assert(resolved.width==1280 && resolved.height==800);
+    const auto unchanged=grid.HostExtent(6u,native_frame);
+    assert(unchanged.width==640 && unchanged.height==360);
+    const auto incompatible=grid.HostExtent(7u,native_frame);
+    assert(!incompatible.width && !incompatible.height);
+    auto original_size=native_frame;
+    original_size.world={1280,720};
+    const auto compatible=grid.HostExtent(7u,original_size);
+    assert(compatible.width==640 && compatible.height==360);
     gpu::OriginalClearCoverage clear;
     assert(!clear.Add({0,0,320,180},640,360));
     assert(clear.CoversMapped({0,0,640,400},640,360,scaled.width,scaled.height));
@@ -1026,6 +1047,8 @@ int main() {
     const auto invalid=grid.HostExtent(2u,native_frame);
     assert(!invalid.width && !invalid.height);
     assert(grid.HostExtent(3u,native_frame).width==640);
+    assert(!grid.HostExtent(5u,native_frame).width);
+    assert(grid.HostExtent(6u,native_frame).width==640);
   }
   // Explicit disabling of unused higher color slots cannot change RT0,
   // its initialization, or its subsequent Resolve.
