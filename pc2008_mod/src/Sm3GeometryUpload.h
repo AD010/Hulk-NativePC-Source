@@ -5,6 +5,7 @@
 #include "Sm3GeometryView.h"
 #include "Sm3GeometryCatalog.h"
 #include "Sm3PcBreakableResource.h"
+#include "Sm3SourceBreakableFooters.h"
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "ShaderContract.h"
 
@@ -136,6 +137,7 @@ class GeometryArchive {
     GeometryCatalog catalog_;
     SourceBreakableStageCatalog sourceStages_;
     SourceBreakableRecordBank sourceRecords_;
+    SourceBreakableFooterBank sourceFooters_;
 public:
     GeometryArchive()=default;
     GeometryArchive(const GeometryArchive&)=delete;
@@ -143,6 +145,7 @@ public:
     ~GeometryArchive(){Close();}
     void Close()noexcept{
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        sourceFooters_=SourceBreakableFooterBank{};
         sourceRecords_=SourceBreakableRecordBank{};
         sourceStages_=SourceBreakableStageCatalog{};
         catalog_=GeometryCatalog{};
@@ -213,6 +216,29 @@ public:
                 sourceRecords_,sourceStages_,catalog_,
                 [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);},
                 stage,rows);
+    }
+    // The footer bank supplies the original PC-endian serialized collision
+    // section; it does not instantiate the native model or Havok object.
+    bool OpenBreakableFooters(const std::filesystem::path& root){
+        if(file_==INVALID_HANDLE_VALUE||sourceStages_.Records().empty()||
+           !sourceFooters_.Rows().empty())return false;
+        std::vector<uint8_t> bytes;
+        if(!ReadPrivate(root/L"HSM3BFT1.bin",SourceBreakableFooterBankBytes,bytes))return false;
+        return sourceFooters_.Load(std::move(bytes),catalog_,
+            [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);});
+    }
+    // Both outputs refer to one independently observed source stage. The
+    // consumer must protect lifetimes and use the original native reader.
+    template<class Read>
+    bool ResolveObservedSourceFooter(Read&& read,uint32_t object,uint32_t loadedResource,
+        uint32_t loadedQd,uint32_t loadedRelative,std::span<const uint8_t> loadedBytes,
+        SourceBreakableStage& stage,std::span<const uint8_t>& footer)const{
+        SourceBreakableStage candidate{};
+        std::span<const GeometryCatalogRecord> meshes;
+        std::span<const uint8_t> selected;
+        if(!ResolveObservedSourceStage(read,object,loadedResource,loadedQd,loadedRelative,loadedBytes,candidate,meshes)||
+           !sourceFooters_.Resolve(candidate,selected))return false;
+        stage=candidate;footer=selected;return true;
     }
     bool ResolveSourceStage(uint32_t qd,uint32_t ordinal,std::span<const uint8_t> canonical,
                             SourceBreakableStage& stage,std::span<const GeometryCatalogRecord>& rows)const{
