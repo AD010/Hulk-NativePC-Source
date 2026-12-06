@@ -70,6 +70,31 @@ class DumpAnalysis(unittest.TestCase):
             self.assertEqual(report["logs"], {})
             self.assertEqual(report["rejected_frames"], {})
 
+    def test_loading_timeline(self):
+        commands = [{'index': i, 'kind': kind, 'draw': None,
+                     'gpr': [1, i, 0, 0, 0, 0, 0, 0]}
+                    for i, kind in enumerate((3, 4, 7, 8, 3, 4, 9))]
+        frame = {'draw_count': 0, 'command_count': 7, 'omitted_commands': 0,
+                 'failure': None, 'commands': commands}
+        report = {'status': {}, 'logs': {}, 'crash_metadata': {}, 'rejected_frames': {'case': frame}}
+        result = compact(report)['rejected_frames']['case']
+        self.assertEqual(result['loading_timeline'], commands)
+        self.assertTrue(result['loading_timeline_complete'])
+        self.assertEqual(result['focus'], [])
+        self.assertEqual(result['resolve_dependencies'], [])
+        frame['omitted_commands'] = 1
+        self.assertFalse(compact(report)['rejected_frames']['case']['loading_timeline_complete'])
+        frame['omitted_commands'] = 0
+        frame['commands'] = list(reversed(commands))
+        self.assertFalse(compact(report)['rejected_frames']['case']['loading_timeline_complete'])
+        frame['commands'] = [{'index': i, 'kind': 3, 'draw': None} for i in range(100)]
+        frame['command_count'] = 100
+        result = compact(report)['rejected_frames']['case']
+        self.assertEqual([c['index'] for c in result['loading_timeline']], list(range(32)) + list(range(68, 100)))
+        self.assertFalse(result['loading_timeline_complete'])
+        frame['draw_count'] = 1
+        self.assertNotIn('loading_timeline', compact(report)['rejected_frames']['case'])
+
     def test_compact_focus(self):
         frame = {'sequence': 78, 'reason': 'projection', 'failure': {'draw': 7},
                  'commands': [{'index': 1, 'draw': None},

@@ -5851,11 +5851,21 @@ PreparedEorMixedFrame PrepareOriginalMixedDraws(
     const Frame& exact,
     const VerifiedWorkerEorOwnerCatalog& catalog,
     const OfflineShaderPack& pack) {
-  if(!exact.sequence || exact.calls.empty() || !pack.shaders ||
+  if(!exact.sequence || !pack.shaders ||
      !pack.effects || !pack.reflection || !pack.virtual_ids ||
      !catalog.direct_gpu || catalog.gpu.get()!=catalog.direct_gpu.get())
     throw std::invalid_argument("Missing verified mixed EoR Vulkan source owner");
   PreparedEorMixedFrame output;
+  // A zero-Draw loading epoch is not a geometry batch. Permit it only
+  // on the live source + native executor route, which still performs
+  // original target graph and Clear/Resolve/Present preflight. Never
+  // pass an empty anonymous batch to the external catalogue path.
+  if(exact.calls.empty()) {
+    if(!catalog.prepare_live_original_draws || !catalog.accepts_live_source ||
+       !catalog.execute_original_frame || !ValidateOriginalCommandTimeline(exact))
+      throw std::invalid_argument("Missing verified mixed EoR Clear-only source owner");
+    return output;
+  }
   if(catalog.prepare_live_original_draws) {
     output.ordered=catalog.prepare_live_original_draws(exact,output.world);
     if(output.ordered.size()!=exact.calls.size())
@@ -6480,9 +6490,11 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
   // Full-frame replay cannot succeed when any Draw has an unresolved
   // program. The authenticated identity/AOT demand above remains intact.
   // Do not build target graphs, upload models or prepare GPU state for a
-  // frame already known to require the existing renderer.
+  // frame already known to require the existing renderer. A verified
+  // Clear/Resolve/Present-only epoch has no missing Draw snapshots;
+  // ValidateOriginalCommandTimeline and the native graph still gate it.
   if(built_in_source &&
-     (source_snapshot->calls.empty() || source_snapshot->dropped ||
+     (source_snapshot->dropped ||
       source_snapshot->dropped_commands ||
       !std::all_of(source_snapshot->calls.begin(),source_snapshot->calls.end(),
           [](const RawDraw& draw) {

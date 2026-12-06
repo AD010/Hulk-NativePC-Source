@@ -208,6 +208,16 @@ def compact(report):
         # Preserve the failed command with metadata, plus a small original
         # draw sample even when failure happened in material preparation.
         record['focus'] = focus[:2] or candidates[:1]
+        # Loading frames may contain no Draw, Clear or Resolve. Preserve
+        # their actual bounded chronology instead of an empty Draw focus.
+        # Completeness is metadata only, never permission to replay.
+        if frame.get('draw_count') == 0:
+            timeline = commands if len(commands) <= 64 else commands[:32] + commands[-32:]
+            record['loading_timeline'] = timeline
+            record['loading_timeline_complete'] = (
+                frame.get('omitted_commands') == 0 and
+                frame.get('command_count') == len(timeline) == len(commands) and
+                all(c.get('index') == i for i, c in enumerate(timeline)))
         # Preserve producer identity and exact copy rectangles even when
         # the failed Draw is far from the original shadow pass. Keep the
         # full fixed-state snapshots in the private ZIP, not this index.
