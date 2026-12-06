@@ -169,6 +169,11 @@ class TestHulkPcMenu(unittest.TestCase):
                       r"ClearPendingMouseInput\(\);\s*\}")
         self.assertRegex(inputcode, suppressed)
         self.assertRegex(window, r"if \(msg == WM_KILLFOCUS\)\s*NativeInputClearQueuedMenuPresses\(\);")
+        # An Escape queued before focus loss must not survive if the game
+        # observes no unfocused poll. Check the actual shared reset body.
+        clear = inputcode.split("void NativeInputClearQueuedMenuPresses() noexcept {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("g_pending_pause_press.store(false);", clear)
+        self.assertIn("g_pending_menu_presses.Clear();", clear)
         self.assertIn("hulk_guest_swap_fps_cap", menu)
         self.assertNotIn('"gpu_guest_fps_limit"', menu)
         self.assertIn("HULK/PC-GRAPHICS", menu)

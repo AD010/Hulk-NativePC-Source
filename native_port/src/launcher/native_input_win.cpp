@@ -242,6 +242,10 @@ void NativeInputConsumeEscape(bool consumed) {
 }
 bool NativeInputEnabled();
 void NativeInputClearQueuedMenuPresses() noexcept {
+  // Window focus can be lost and restored between two game polls.
+  // Expire Escape with the other menu edges at the actual Win32 boundary,
+  // not only when the game next observes an unfocused input sample.
+  g_pending_pause_press.store(false);
   g_pending_menu_presses.Clear();
 }
 void NativeInputQueueMenuKeyPress(uint32_t key) {
