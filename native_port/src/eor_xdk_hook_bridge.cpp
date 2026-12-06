@@ -648,6 +648,7 @@ bool ApplyFrontendExitDecision(const ui::FrontendExitDecision& decision,
     if(g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm) {
       if(decision.repaint && !PaintFrontendNotification(scratch,read)) {
         DiscardFrontendNotification(scratch,read);g_frontend_exit_state.Reset();
+        (void)PaintFrontendExit(scratch,read);
       }
       return decision.consume;
     }
@@ -920,7 +921,10 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
     if(!scratch.stack || !g_frontend_exit_view.Owned(read) ||
        !source_fields::OriginalFrontendExitStateAllowed(source_fields::ReadOriginalCommittedState(
-           root,[&](uint32_t a){return ui::WidgetWord(a,0,read);}))) {ForgetFrontendExit();return false;}
+           root,[&](uint32_t a){return ui::WidgetWord(a,0,read);}))) {
+      if(scratch.stack && g_frontend_notification.Object())DiscardFrontendNotification(scratch,read);
+      ForgetFrontendExit();return false;
+    }
     const std::array<uint32_t,2> lookup{root,context};
     const auto method=scratch.Invoke(0x825B9528u,lookup);
     if(!method || !*method || !scratch.BindOwner(context,root))return false;
@@ -998,7 +1002,12 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
      !source_fields::OriginalFrontendExitStateAllowed(source_fields::ReadOriginalCommittedState(
          g_frontend_exit_view.Owner(),[&](uint32_t a){return ui::WidgetWord(a,0,read);}))) {
     // A different committed state can retain the same original widgets.
-    // Do not overwrite its newly authored text with saved title text.
+    // Cancel only our independently witnessed notification; do not
+    // overwrite the new state's authored title text.
+    if(g_frontend_notification.Object()) {
+      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+      DiscardFrontendNotification(scratch,read);
+    }
     ForgetFrontendExit();return false;
   }
   // The title layout can finish its authored animation after StateEnter.
@@ -1026,11 +1035,14 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   // input edge. Never infer an acceptance from a vanished widget.
   if(g_frontend_notification.Object()) {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-    if(!g_frontend_notification.Owned(read)) {
-      g_frontend_notification={};g_frontend_exit_state.Reset();
-    } else if(scratch.stack && CompleteFrontendNotification(scratch,read,std::nullopt)) {
-      (void)PaintFrontendExit(scratch,read);g_frontend_exit_release=true;return true;
-    }
+    try {
+      if(!g_frontend_notification.Owned(read)) {
+        g_frontend_notification={};g_frontend_exit_state.Reset();
+        (void)PaintFrontendExit(scratch,read);
+      } else if(scratch.stack && CompleteFrontendNotification(scratch,read,std::nullopt)) {
+        (void)PaintFrontendExit(scratch,read);g_frontend_exit_release=true;return true;
+      }
+    } catch(...) {RestoreFrontendExit(scratch,read);return true;}
   }
   // No keyboard or mouse ownership before a visible title row exists.
   if(!g_frontend_exit_view.HasTitleRow())return false;
@@ -1117,30 +1129,6 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
           auto find=[&](uint32_t a,uint32_t sym){return api.Find(a,sym);};
           auto hidden=[&](uint32_t a){return scratch.Hidden(a,read);};
           if(api.Verified() && g_frontend_exit_view.TitleStillOwned(read)) {
-            if(modal) {
-              g_frontend_pointer.Reset();
-              const auto camera=ui::VerifyNativeUiProjectionAbi(read)?
-                ui::ReadOriginalUiCamera(g_frontend_exit_view.Owner(),read):std::nullopt;
-              if(camera) {
-                const auto no=ui::ReadOriginalUiTextBox(g_frontend_exit_view.BackText(),*camera,read);
-                const auto yes=ui::ReadOriginalUiTextBox(g_frontend_exit_view.AcceptText(),*camera,read);
-                if(no && yes && (no->right<=yes->left || yes->right<=no->left ||
-                    no->bottom<=yes->top || yes->bottom<=no->top)) {
-                  hulk::NativeInputSetMenuPointerActive(true);
-                  const auto hit=ui::HitNativeUiRows(std::array<ui::UiRect,2>{*no,*yes},p);
-                  if(hit && g_frontend_pointer_click)
-                    (void)ApplyFrontendExitDecision(g_frontend_exit_state.Key(
-                      *hit?ui::FrontendExitKey::Yes:ui::FrontendExitKey::No),scratch,read);
-                  else if(hit && moved && g_frontend_exit_state.Yes()!=(*hit==1))
-                    (void)ApplyFrontendExitDecision(g_frontend_exit_state.Key(
-                      *hit?ui::FrontendExitKey::Next:ui::FrontendExitKey::Previous),scratch,read);
-                  g_frontend_pointer_click=false;g_frontend_pointer_last=p;
-                  if(g_frontend_exit_state.Mode()!=ui::FrontendExitMode::Confirm)
-                    g_frontend_exit_release=true;
-                  return true;
-                }
-              }
-            } else {
               const auto rows=ui::OriginalFrontendHitRegions(g_frontend_exit_view,read,find);
               const auto selected=ui::OriginalFrontendSelection(g_frontend_exit_view.Owner(),find,hidden);
               if(rows && selected) {
@@ -1172,7 +1160,6 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
                 g_frontend_pointer_keys=menu_keys;g_frontend_pointer_owns=nav.owns;
                 return nav.owns || (keys&64u) || g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm;
               }
-            }
           }
           ResetFrontendPointer();
         } catch(...) {ResetFrontendPointer();}
