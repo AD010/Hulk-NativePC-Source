@@ -1,6 +1,8 @@
 #pragma once
 #include "Sm3OriginalDrawScope.h"
 #include "Sm3DrawSites.h"
+#include "Sm3RetailPacketShim.h"
+#include <cstdio>
 #include "Sm3ScreenRectRoute.h"
 #include <cmath>
 #include "Sm3NativeBank.h"
@@ -15,6 +17,8 @@ inline std::atomic<bool> enabled{false};
 inline std::atomic<bool> replacementEnabled{false};
 inline std::atomic<bool> screenRectInstalled{false};
 inline std::once_flag installOnce;
+inline std::atomic<unsigned> retailPacketAttempts{0};
+inline constexpr unsigned RetailPacketAttemptLimit=64;
 inline std::filesystem::path bankRoot;
 using GeometryFn=uint32_t (__thiscall*)(void*,void*);
 static uint32_t __stdcall CallGeometry(void* mesh,void* renderer,void* shader,void* item,void* lightBlock){
@@ -23,6 +27,26 @@ static uint32_t __stdcall CallGeometry(void* mesh,void* renderer,void* shader,vo
                              reinterpret_cast<uint32_t>(lightBlock)});
     return reinterpret_cast<GeometryFn>(0x005da7a5u)(mesh,renderer);
 }
+// Capture the original CALL frame before entering the geometry wrapper.
+// All arguments are forwarded unchanged even if observation fails.
+static uint32_t __stdcall CallGeometry2(void* mesh,void* renderer,void* shader,void* item,void* lightBlock,
+                                       uint32_t entryEsp,uint32_t frame,uint32_t iterator,uint32_t packet){
+    OriginalDrawContext context{reinterpret_cast<uint32_t>(mesh),reinterpret_cast<uint32_t>(renderer),
+                                reinterpret_cast<uint32_t>(shader),reinterpret_cast<uint32_t>(item),
+                                reinterpret_cast<uint32_t>(lightBlock)};
+    if(enabled.load(std::memory_order_acquire)&&
+       retailPacketAttempts.load(std::memory_order_relaxed)<RetailPacketAttemptLimit&&
+       retailPacketAttempts.fetch_add(1,std::memory_order_relaxed)<RetailPacketAttemptLimit){
+        originalstream::RestoreError restore;
+        context.retailPacketChecked=true;
+        auto read=[](uint32_t a,void* p,size_t n){SIZE_T done=0;return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(a)),p,n,&done)&&done==n;};
+        if(!ReadRetailPacketEntry(read,entryEsp,frame,iterator,packet,context.mesh,context.shader,context.retailPacket))
+            OutputDebugStringA("[HulkPC] retail packet entry rejected (original draw retained)\n");
+    }
+    OriginalDrawScope scope(context);
+    return reinterpret_cast<GeometryFn>(0x005da7a5u)(mesh,renderer);
+}
+static __declspec(naked) void DrawPacketShim2(){ HULKPC_RETAIL_PACKET_SHIM(CallGeometry2) }
 // The five-argument stdcall helper preserves the original renderer stack slot.
 // Group 2 pointer source is witnessed by the preceding original material call.
 // Original call 005d6f53: ECX=mesh, [ESP+4]=renderer, ESI=shader,
@@ -130,6 +154,26 @@ inline bool InstallScreenRectRoute(){
     DWORD ignored=0;const bool restored=VirtualProtect(site,8,protect,&ignored)!=FALSE;
     return ok&&flushed&&restored;
 }
+// In-memory code proof for the opt-in pre-shim packet observation.
+// Must run before installing any of the six original Draw patches.
+inline bool VerifyRetailPacketCode(){
+    struct Pin{uint32_t address,size;const wchar_t* sha;};
+    constexpr Pin pins[]={
+        {0x005d6f8d,120,L"b9af9a79d5e135913d9c12ae3b3ff525d18a09633af57270b20fab291e8f7fab"},
+        {0x005ea1c3,192,L"024c8d1df5f21f8c76c07d5e651dec6f347e7c85e2ea25786a6ef55d6d4ad4e4"},
+        {0x005c6412,100,L"35fce752414221ef33417923fcc35dc18237e30f6b1fc67e9c40d2cbd26ee83b"},
+        {0x005da7a5,69,L"112631e519ac4e1d0eab7b52bf7946d4aec21f73d1f53183f5d7125f3cd22ed7"},
+        {0x005deeda,163,L"203ac0b1833741ba62e632f1f57e526ea28dcdfcb15d462dd929060d0e4be6ff"}
+    };
+    for(const auto& pin:pins){
+        std::array<uint8_t,192> bytes{};
+        std::array<uint8_t,32> digest{};
+        SIZE_T got=0;
+        if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(pin.address),bytes.data(),pin.size,&got)||
+           got!=pin.size||!Digest(std::span<const uint8_t>(bytes.data(),pin.size),digest)||Hex(digest)!=pin.sha)return false;
+    }
+    return true;
+}
 // Caller has already authenticated the complete original on-disk HULK.EXE.
 inline bool Install(const wchar_t* ini){
     if(!ini)return false;
@@ -137,7 +181,8 @@ inline bool Install(const wchar_t* ini){
     const bool requestCapture=!lifetimeReady&&GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1;
     const bool requestReplace=!lifetimeReady&&GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)==1;
     const unsigned directGeneration=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
-    if(!lifetimeReady&&!requestCapture&&(!requestReplace||directGeneration>=11))return false;
+    const bool requestPacketCapture=GetPrivateProfileIntW(L"Graphics",L"ExperimentalRetailPacketCapture",0,ini)==1;
+    if(!lifetimeReady&&!requestCapture&&!requestPacketCapture&&(!requestReplace||directGeneration>=11))return false;
     std::call_once(installOnce,[&]{
         if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return;
         for(size_t i=0;i<DrawSites.size();++i){
@@ -156,12 +201,14 @@ inline bool Install(const wchar_t* ini){
                     check.OpenMaterialSources(bankRoot/L"HSM3MAT1.bin")&&check.OpenOriginalGlobalReader();
             }catch(...){shaderReady=false;}
         }
-        if(!lifetimeReady&&!requestCapture&&!shaderReady)return;
+        const bool packetReady=requestPacketCapture&&VerifyRetailPacketCode();
+        if(requestPacketCapture&&!packetReady)OutputDebugStringA("[HulkPC] retail packet code identity rejected\n");
+        if(!lifetimeReady&&!requestCapture&&!shaderReady&&!packetReady)return;
         HMODULE module=nullptr;
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                               reinterpret_cast<LPCWSTR>(&DrawShim),&module))return;
         using Shim=void(*)();
-        const std::array<Shim,6> shims{&DrawShim,&DrawShim2,&DrawShim34,&DrawShim34,&DrawShim5,&DrawShim6};
+        const std::array<Shim,6> shims{&DrawShim,packetReady?&DrawPacketShim2:&DrawShim2,&DrawShim34,&DrawShim34,&DrawShim5,&DrawShim6};
         // Initialization occurs before the first D3D9 API creation. If a
         // publication fails, any installed routes remain pass-through;
         // replacement is enabled only after all six sites have succeeded.
@@ -180,7 +227,7 @@ inline bool Install(const wchar_t* ini){
         const auto modes=SelectOriginalDrawModes(requestCapture,requestReplace,ownerReady,shaderReady,directGeneration);
         if(modes.replace)screenRectInstalled.store(InstallScreenRectRoute(),std::memory_order_release);
         replacementEnabled.store(modes.replace,std::memory_order_release);
-        enabled.store(modes.Any()||lifetimeReady,std::memory_order_release);
+        enabled.store(modes.Any()||lifetimeReady||packetReady,std::memory_order_release);
     });
     return enabled.load(std::memory_order_acquire);
 }
@@ -306,6 +353,19 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
         OriginalDrawGeometry geometry;
         if(!ReadOriginalDrawGeometry(read,ctx,reinterpret_cast<uint32_t>(dev),vertices,triangles,geometry)||
            !VerifyBoundGeometry(dev,geometry))return false;
+        if(ctx.retailPacketChecked){
+            originalstream::RestoreError restore;
+            if(!VerifyRetailPacketEntry(read,ctx.retailPacket,ctx.mesh,ctx.renderer,ctx.shader,ctx.item,
+                                        ctx.lightBlock,reinterpret_cast<uint32_t>(dev),vertices,triangles)){
+                OutputDebugStringA("[HulkPC] retail packet Draw association rejected (original draw retained)\n");
+                return false;
+            }
+            char message[256]{};
+            std::snprintf(message,sizeof(message),
+                "[HulkPC] retail packet Draw association mesh=%08x material=%08x effect=%08x key=%08x vertices=%u triangles=%u (diagnostic)\n",
+                ctx.mesh,ctx.item,ctx.retailPacket.effect,ctx.retailPacket.entry[0],vertices,triangles);
+            OutputDebugStringA(message);
+        }
         originalstream::Observe(ctx.mesh,ctx.item,ctx.shader,triangles,vertices);
         originalowner::Observe(ctx,triangles,dev);
         // Capture-only never opens shader programs, changes state or submits a draw.

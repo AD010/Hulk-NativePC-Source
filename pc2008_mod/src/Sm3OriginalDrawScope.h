@@ -4,10 +4,16 @@
 #include <array>
 #include <limits>
 #include "Sm3PcDescriptorLayout.h"
+#include "Sm3RetailPacketEntry.h"
 #include "Sm3OriginalFactoryWitness.h"
 
 namespace hulkpc::sm3 {
-struct OriginalDrawContext {uint32_t mesh,renderer,shader,item,lightBlock{};};
+struct OriginalDrawContext {
+    uint32_t mesh,renderer,shader,item,lightBlock{};
+    // By value, not a pointer into another shim's lifetime.
+    bool retailPacketChecked{};
+    RetailPacketEntry retailPacket{};
+};
 // Only live for the original geometry consumer; nested scopes restore the
 // enclosing context. A draw may consume a context at most once.
 class OriginalDrawScope {
