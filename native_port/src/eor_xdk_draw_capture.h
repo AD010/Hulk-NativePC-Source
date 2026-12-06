@@ -214,6 +214,11 @@ std::optional<UsaVertexStreamBinding> ReadUsaVertexStreamBinding(
 // Per-Present immutable snapshots. Re-read at EVERY Draw: object/address
 // equality does not prove unchanged vertices. Only byte equality permits
 // reuse. Caller serializes Capture/Reset with the original frame collector.
+struct OriginalGuestBufferCaptureStats {
+  uint64_t compare_requests=0,compare_bytes=0,read_requests=0,read_bytes=0;
+  uint64_t reuse_hits=0,published_versions=0;
+  uint32_t max_request_bytes=0;
+};
 class OriginalGuestBufferSnapshots {
  public:
   using CompareBytes=std::optional<bool> (*)(void*,uint32_t,const std::byte*,size_t) noexcept;
@@ -225,6 +230,7 @@ class OriginalGuestBufferSnapshots {
   void Reset() noexcept;
   // Preserve a bounded previous-frame working set; admission is still exact.
   void BeginFrame() noexcept;
+  OriginalGuestBufferCaptureStats Stats() const noexcept {return stats_;}
   size_t RetainedBytes() const noexcept {
     size_t live=retained_bytes_;
     for(const auto& [owner,bytes]:retired_)if(owner.expired())live-=bytes;
@@ -234,6 +240,7 @@ class OriginalGuestBufferSnapshots {
   void ReclaimExpiredVersions() noexcept;
   size_t budget_=0,retained_bytes_=0;
   CompareBytes compare_=nullptr;
+  OriginalGuestBufferCaptureStats stats_{};
   using SnapshotMap=std::map<std::tuple<uint32_t,uint32_t,uint32_t>,
            std::shared_ptr<const OriginalGuestBufferBytes>>;
   SnapshotMap latest_,previous_;

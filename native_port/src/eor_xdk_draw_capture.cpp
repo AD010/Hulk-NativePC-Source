@@ -80,6 +80,7 @@ OriginalGuestBufferSnapshots::Capture(
   if(!object || !address || !reader || bytes<6 || bytes>(8u<<20) ||
      bytes>budget_ || uint64_t(address)+bytes>uint64_t(UINT32_MAX)+1u)
     return {};
+  stats_.max_request_bytes=std::max(stats_.max_request_bytes,bytes);
   const auto key=std::make_tuple(object,address,bytes);
   const auto prior=latest_.find(key);
   // A brand new allocation cannot reuse any retained version. Do not
@@ -95,11 +96,13 @@ OriginalGuestBufferSnapshots::Capture(
   if(prior==latest_.end() && compare_) {
     const auto old=previous_.find(key);
     if(old!=previous_.end()) {
+      ++stats_.compare_requests;stats_.compare_bytes+=bytes;
       const auto equal=compare_(reader_state,address,old->second->bytes.data(),bytes);
       if(!equal) {previous_.erase(old);return {};}
       if(*equal) {
         auto inserted=latest_.insert(previous_.extract(old));
         retained_bytes_+=bytes;
+        ++stats_.reuse_hits;
         return inserted.position->second;
       }
       previous_.erase(old);
@@ -108,15 +111,18 @@ OriginalGuestBufferSnapshots::Capture(
   // Compare committed guest pages directly to the immutable prior
   // revision. A failed comparison must never accept an older snapshot.
   if(prior!=latest_.end() && compare_) {
+    ++stats_.compare_requests;stats_.compare_bytes+=bytes;
     const auto equal=compare_(reader_state,address,prior->second->bytes.data(),bytes);
     if(!equal)return {};
-    if(*equal)return prior->second;
+    if(*equal){++stats_.reuse_hits;return prior->second;}
   }
   scratch_.resize(bytes);
   // Failed/partial reads cannot fall back to an older cached revision.
+  ++stats_.read_requests;stats_.read_bytes+=bytes;
   if(!reader(reader_state,address,scratch_.data(),bytes))return {};
-  if(prior!=latest_.end() && prior->second->bytes==scratch_)
-    return prior->second;
+  if(prior!=latest_.end() && prior->second->bytes==scratch_) {
+    ++stats_.reuse_hits;return prior->second;
+  }
   // Charge only LIVE immutable versions. A dynamic Xbox vertex/index
   // allocation can be rewritten hundreds of times during one Present.
   // Once its preceding version is no longer referenced by ANY captured
@@ -150,9 +156,11 @@ OriginalGuestBufferSnapshots::Capture(
     prior->second=next;
   } else latest_.emplace(key,next);
   retained_bytes_=retained_bytes_-recyclable+bytes;
+  ++stats_.published_versions;
   return next;
 }
 void OriginalGuestBufferSnapshots::BeginFrame() noexcept {
+  stats_={};
   // Cache only one prior epoch, and retain at most 16 MiB extra on
   // low-memory systems. Earlier queued Draws own their own revisions.
   previous_.clear();
@@ -171,6 +179,7 @@ void OriginalGuestBufferSnapshots::BeginFrame() noexcept {
   scratch_.clear();
 }
 void OriginalGuestBufferSnapshots::Reset() noexcept {
+  stats_={};
   previous_.clear();
   latest_.clear();
   retired_.clear();

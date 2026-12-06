@@ -3156,6 +3156,7 @@ void FinishOriginalPresent() {
   bool profile_report=false;
   uint64_t draw_ns=0,command_ns=0;
   std::array<uint64_t,5> phase_ns{};
+  OriginalGuestBufferCaptureStats buffer_stats{};
   double present_gap_ms=0;
   {
     std::lock_guard lock(g_mutex);
@@ -3175,6 +3176,7 @@ void FinishOriginalPresent() {
     heavy_skipped=g_frame_heavy_capture_skipped;
     g_frame_heavy_capture_skipped=0;
     g_frame_shader_complete=true;
+    buffer_stats=g_original_buffers.Stats();
     g_original_buffers.BeginFrame();
     g_original_glyph_buffers.Reset();
     if(callsite_ledger)g_callsite_evidence.Observe(frame);
@@ -3369,6 +3371,10 @@ void FinishOriginalPresent() {
     REXLOG_INFO("[HULK/EOR-DRAW-PHASES] frame={} source_ms={:.3f} lock_ms={:.3f} identity_ms={:.3f} registers_images_ms={:.3f} geometry_ms={:.3f}",
         profile_sequence,double(phase_ns[0])/1000000.0,double(phase_ns[1])/1000000.0,
         double(phase_ns[2])/1000000.0,double(phase_ns[3])/1000000.0,double(phase_ns[4])/1000000.0);
+    REXLOG_INFO("[HULK/EOR-GEOMETRY-BUFFERS] frame={} compare_requests={} compare_requested_bytes={} read_requests={} read_requested_bytes={} reuse_hits={} new_versions={} max_request_bytes={}",
+        profile_sequence,buffer_stats.compare_requests,buffer_stats.compare_bytes,
+        buffer_stats.read_requests,buffer_stats.read_bytes,buffer_stats.reuse_hits,
+        buffer_stats.published_versions,buffer_stats.max_request_bytes);
   }
 }
 bool InstallOriginalShaderCaptureIndex(
@@ -5228,6 +5234,24 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
               static_cast<unsigned>(failed.kind),effect?effect->effect_hash:0u,
               effect?effect->pass_index:0u,live?live->original_vs_guest_object:0u,
               live?live->original_ps_guest_object:0u,target_witness.rt0);
+          if(live && !live->original_rt0_guest_object) {
+            const auto* fixed=failed.observed_shader_constants && failed.observed_shader_constants->fixed_graphics_state ?
+                &*failed.observed_shader_constants->fixed_graphics_state:nullptr;
+            const auto reg=[&](uint32_t id)->uint64_t {
+              if(fixed)if(const auto v=fixed->ReadOriginalXenosRegister(id))return *v;
+              return uint64_t(UINT32_MAX)+1u;
+            };
+            const auto slot=[&](size_t i)->uint32_t {
+              return live->original_color_attachments?(*live->original_color_attachments)[i].guest_object:0u;
+            };
+            REXLOG_WARN("[HULK/EOR-DETACHED-TARGET] frame={} draw={} stage={} full_slots={} rt0={:08X} rt1={:08X} rt2={:08X} rt3={:08X} dsv={:08X} depth_extent={}x{} mask={:X} depth_control={:X} color_control={:X} surface_info={:X} depth_info={:X}",
+                frame->sequence,target_witness.draw,static_cast<unsigned>(failed.original_pixel_stage),
+                bool(live->original_color_attachments),slot(0),slot(1),slot(2),slot(3),
+                live->original_depth_guest_object,
+                live->original_depth_extent?live->original_depth_extent->width:0u,
+                live->original_depth_extent?live->original_depth_extent->height:0u,
+                reg(0x2104u),reg(0x2200u),reg(0x2202u),reg(0x2000u),reg(0x2002u));
+          }
         }
         ReportRejected(frame->sequence,detail.c_str(),frame.get(),&target_witness);
         return;

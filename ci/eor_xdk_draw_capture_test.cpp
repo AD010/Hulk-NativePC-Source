@@ -315,15 +315,25 @@ void CheckBufferSnapshots() {
   OriginalGuestBufferSnapshots direct(2*bytes,compare);
   const auto direct_first=direct.Capture(object,address,bytes,ReadFake,&guest);
   assert(direct_first);
+  assert(direct.Stats().read_requests==1 && direct.Stats().read_bytes==bytes &&
+         direct.Stats().published_versions==1);
   assert(direct.Capture(object,address,bytes,no_read,&guest)==direct_first);
+  assert(direct.Stats().compare_requests==1 && direct.Stats().compare_bytes==bytes &&
+         direct.Stats().reuse_hits==1 && direct.Stats().max_request_bytes==bytes &&
+         direct.Stats().read_requests==1);
   W(guest,address,0x76543210u);
   const auto changed=direct.Capture(object,address,bytes,ReadFake,&guest);
   assert(changed && changed!=direct_first && changed->bytes[0]==std::byte{0x76});
   assert(direct_first->bytes[0]==std::byte{0x99});
+  assert(direct.Stats().compare_requests==2 && direct.Stats().read_requests==2 &&
+         direct.Stats().published_versions==2);
   direct.BeginFrame();
   assert(direct.RetainedBytes()==0);
+  assert(direct.Stats().compare_requests==0 && direct.Stats().read_bytes==0);
   const auto next_frame=direct.Capture(object,address,bytes,no_read,&guest);
   assert(next_frame==changed && direct.RetainedBytes()==bytes);
+  assert(direct.Stats().compare_requests==1 && direct.Stats().reuse_hits==1 &&
+         direct.Stats().read_requests==0);
   direct.BeginFrame();
   W(guest,address,0x11223344u);
   const auto next_generation=direct.Capture(object,address,bytes,ReadFake,&guest);
