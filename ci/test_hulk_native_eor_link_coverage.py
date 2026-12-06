@@ -983,7 +983,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         # triggers; normal Release remains manual after the marker is consumed.
         prefix, manual = guard.split("github.event_name", 1)
         manual = "github.event_name" + manual
-        request = "Owner-requested one-time Windows Release 2026-12-06 retry 360"
+        request = "Owner-requested one-time Windows Release 2026-12-06 retry 363"
         armed = (prefix + "((" + manual + ") || (github.event_name == 'push' && "
                  "github.event.head_commit.message == '" + request + "'))")
         guards = [line for line in job.splitlines() if line.startswith("    if:")]
@@ -1044,7 +1044,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_owner_requested_release_marker_is_narrow_and_cloud_off(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         manual = "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'"
-        request = "Owner-requested one-time Windows Release 2026-12-06 retry 360"
+        request = "Owner-requested one-time Windows Release 2026-12-06 retry 363"
         marker = "    paths: ['ci/hulk-release-request-2026-11-30.txt']"
         if request not in workflow:
             workflow = workflow.replace("  workflow_dispatch:\n",
@@ -1454,6 +1454,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         body=bridge.split("bool CompleteFrontendNotification(",1)[1].split("void ForgetFrontendExit()",1)[0]
         self.assertLess(body.index("g_frontend_notification.Owned(read)"),body.index("kNotificationAccept"))
         self.assertLess(body.index("OriginalNotificationMayDeliver(*reply)"),body.index("hulk::GameWindowRequestClose()"))
+        self.assertLess(body.index("kNotificationCommitResponse"),body.index("OriginalNotificationCommitted(*reply,result)"))
+        self.assertLess(body.index("OriginalNotificationCommitted(*reply,result)"),body.index("hulk::GameWindowRequestClose()"))
+        generator=(ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
+        self.assertIn("pinned |= SOURCE_EOR_PC_MENU_CALLS | SOURCE_EOR_NOTIFICATION_CALLS",generator)
         self.assertLess(body.index("hulk::GameWindowRequestClose()"),body.index("kNotificationUpdate"))
         opening=bridge.split("bool OpenFrontendNotification(",1)[1].split("bool CompleteFrontendNotification(",1)[0]
         self.assertLess(opening.index("kNotificationCreate"),opening.index("PaintFrontendNotification(scratch,read)"))
