@@ -2,12 +2,13 @@
 #include "eor_original_vm_expression_dispatch.h"
 #include "eor_original_vm_resource_expression.h"
 #include "eor_original_vm_float_ops.h"
+#include "eor_original_vm_instance_reference.h"
 
 namespace hulk::eor::source_fields {
 // Native diagnostic snapshot. Prefix is an original literal address;
 // position is the source cursor at which the diagnostic was generated.
-// Null/this use a separate unsupported marker until their class/owner
-// lifecycle is verified. No substitution with a base reference.
+// Unsupported marks an unavailable literal factory; instance resolution
+// remains separate from construction.
 struct OriginalVmLiteralDiagnostic {
   std::uint32_t prefix=0,position=0;
   OriginalVmLiteralKind unsupported=OriginalVmLiteralKind::None;
@@ -40,7 +41,11 @@ template<class ValueOps,class ObserverOps,class Destroy> class GuardedVmLiteralD
   U CreateVmKeyword(K kind){
     if(kind==K::False||kind==K::True){const auto v=CreateOriginalVmByteValue(values_);if(v)values_.WriteByte(v+12u,kind==K::True?1u:0u);return v;}
     if(kind==K::Nothing)return CreateOriginalVmReferenceValue(values_);
-    if(kind==K::Null||kind==K::This)diagnostic_.unsupported=kind;
+    if(kind==K::Null||kind==K::This){
+      const auto v=CreateGuardedVmInstanceReference(kind==K::This,values_);
+      if(!v&&kind==K::This&&!ReadWord(0x82ed2de8u))diagnostic_.unsupported=kind;
+      return v;
+    }
     return 0u;
   }
   bool TryVmNumericToken(K kind,U& p,U& bits){
