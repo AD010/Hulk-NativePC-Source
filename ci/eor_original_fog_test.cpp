@@ -1,4 +1,27 @@
+// Simulate the Windows SDK near/far compatibility macros in every toolchain.
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#ifndef near
+#define near
+#define HULK_TEST_DEFINED_NEAR
+#endif
+#ifndef far
+#define far
+#define HULK_TEST_DEFINED_FAR
+#endif
 #include "../native_port/src/eor_original_fog.h"
+#ifdef HULK_TEST_DEFINED_NEAR
+#undef near
+#undef HULK_TEST_DEFINED_NEAR
+#endif
+#ifdef HULK_TEST_DEFINED_FAR
+#undef far
+#undef HULK_TEST_DEFINED_FAR
+#endif
 #include <cstdlib>
 #include <limits>
 using namespace hulk::eor::world;
