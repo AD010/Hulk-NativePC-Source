@@ -41,7 +41,7 @@ static void unit(){
     auto hash=[](std::span<const uint8_t>,std::array<uint8_t,32>&){return false;};
     assert(originals.Find(123).empty()&&!originals.Load({},catalog,geometry,hash));
     SourceBreakableStage output{};std::span<const GeometryCatalogRecord> rows;
-    assert(!ResolveObservedPcSourceStage(w,resource,123,{},originals,catalog,geometry,hash,output,rows));
+    assert(!ResolveObservedPcSourceStage(w,resource,123,0x20,{},originals,catalog,geometry,hash,output,rows));
 }
 #ifdef HULK_STAGE_OPENSSL_TEST
 static std::vector<uint8_t> read(const char* path){
@@ -76,7 +76,7 @@ static void corpus(const char* gixPath,const char* stagePath,const char* canonic
                 PcBreakableResourceWitness w{};assert(ObservePcBreakableResource(m,object,w));
                 SourceBreakableStage selected{};std::span<const GeometryCatalogRecord> rows;
                 auto check=[&](uint32_t owner,uint32_t key,std::span<const uint8_t> bytes){
-                    return ResolveObservedPcSourceStage(w,owner,key,bytes,originals,catalog,geometry,hash,selected,rows);
+                    return ResolveObservedPcSourceStage(w,owner,key,0x20,bytes,originals,catalog,geometry,hash,selected,rows);
                 };
                 assert(check(resource,r.qd,raw)&&selected.model==original.model&&rows.data()==expected.data());++total;
                 assert(check(resource,r.qd,actual)==same);
@@ -85,6 +85,7 @@ static void corpus(const char* gixPath,const char* stagePath,const char* canonic
                 auto mutated=std::vector<uint8_t>(raw.begin(),raw.end());mutated.back()^=1;
                 assert(!check(resource,r.qd,mutated));++rejected;
                 ++w.stage.count;assert(!check(resource,r.qd,raw));--w.stage.count;++rejected;
+                w.relative^=4;assert(!check(resource,r.qd,raw));w.relative^=4;++rejected;
                 w.stage.field18^=1;assert(!check(resource,r.qd,raw));w.stage.field18^=1;++rejected;
                 w.stage.field1c^=1;assert(!check(resource,r.qd,raw));w.stage.field1c^=1;++rejected;
                 w.stage.model^=1;assert(!check(resource,r.qd,raw));w.stage.model^=1;++rejected;
@@ -93,7 +94,7 @@ static void corpus(const char* gixPath,const char* stagePath,const char* canonic
         }
         pos+=r.bytes;
     }
-    assert(pos==canonical.size()&&genPos==gen.size()&&total==3418&&rejected==23926);
+    assert(pos==canonical.size()&&genPos==gen.size()&&total==3418&&rejected==27344);
     assert(exact==228&&nonexact==156&&missing==434);
     std::cout<<"canonical records=818 observations="<<total<<" rejected="<<rejected
              <<" gen17 exact="<<exact<<" different="<<nonexact<<" missing="<<missing<<'\n';
