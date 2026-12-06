@@ -17,6 +17,11 @@ BASE_PINS = {
     'MODELS.ARC': '0d9b67aee46e59808f3dd3bde1e544f321b1541008ea682ec76df0dcf695757d',
     'QUICKDAT.ARC': '4f9d77d48e4c31dbe467664bad8ef6685d4b9c29b03235d91628cde8b2258906',
 }
+REPLAY426_PINS = {
+    'index.ind': '2b9a5593e71f87528e1c94ad974edfd2c5208716abd5a41b1cf121c783759d6c',
+    'MODELS.ARC': '442c040ab85970d6eb876d4877ff1a0bfc153262ee07bcef8ba09d9a597a4508',
+    'QUICKDAT.ARC': 'c84a806a19689920db45f8ffd27e52bd76c70dbff1e9a1380e83978f97b27ccd',
+}
 HELPER_SHA = 'd80df9859c6c0feb0dc1cd7ee9cdefe014af2d55ec416713bd76145e34ce5a4f'
 BANK_SHA = '344df7ee357002e7945b417eb0942d11461c6d56896c12bf759f11ebeee19cbf'
 RIGID, COLLISION, SOURCE_COLLISION = 0xbb1a407d, 0xeeda7df3, 0x5dba1685
@@ -27,13 +32,14 @@ def need(ok, msg):
 def checked(path, digest):
     b = Path(path).read_bytes(); need(sha(b) == digest, 'input SHA: '+str(path)); return b
 
-def material_key(a, role):
+def material_key(a, role, separate_surface_word=False):
     # 5b37e3 -> 472f60: fourth surface header word is a separately read
     # float at surface+1c, before class/body loader 5c6b82. Keep its exact
     # bits in output. This key describes legacy payload, not surface state.
     w = a['w']; f = struct.unpack('<f',struct.pack('<I',w[3]))[0]
     need(0 <= f < float('inf'), 'surface float')
-    return (a['class_id'], w[:3]+w[4:8], a['body'][:8], len(a['ids']), a['tail'], role)
+    header=w[:3]+w[4:6]+w[7:8] if separate_surface_word else w[:3]+w[4:8]
+    return (a['class_id'], header, a['body'][:8], len(a['ids']), a['tail'], role)
 
 def allowed(a, role, v, source, native):
     if v is None: return False
@@ -45,19 +51,30 @@ def allowed(a, role, v, source, native):
     names=source.get(a['class_id'],()); dest=native.get(cls,())
     return len(names)==len(a['ids']) and 0<=ids[0]<len(names) and bool(dest) and names[ids[0]]==dest[0]==0xc73d1ca5
 
+def original_surface_key(a, role, native_class):
+    # 5b380d reads source word index 6 into surface+2c; 5c6b82 receives
+    # only the stream and reads the material extent/hash/class separately.
+    # Require this exact non-float header and active/unused role in retail PC.
+    return native_class, bool(role), a['w'][:3]+a['w'][4:8]
+
+
 def build(a):
     helper=Path(a.helper).resolve();checked(helper,HELPER_SHA);sys.path.insert(0,str(helper.parent))
     import reproduce_181 as r
     from pc_breakable_counted_texture_routes import native_schemas,source_schemas
     src,base=Path(a.original),Path(a.base)
+    extended=getattr(a,'separate_surface_word',False)
+    meta=Path(a.metadata_dir) if getattr(a,'metadata_dir',None) else base
+    pins=REPLAY426_PINS if extended else BASE_PINS
     pcidx=checked(src/'indexPC.ind',r.PINS['indexPC.ind']);xbidx=checked(src/'index(3).ind',r.PINS['index(3).ind'])
     pc,xb=r.groups(pcidx,'<'),r.groups(xbidx,'>')
     pa=checked(src/'MODELS(1).ARC',r.PINS['models/MODELS(1).ARC']);xa=checked(src/'MODELS.ARC',r.PINS['models/MODELS.ARC'])
-    bi,ca,cq=[checked(base/n,BASE_PINS[n]) for n in BASE_PINS];cg=r.groups(bi,'<')
+    bi,ca,cq=[checked(base/n,pins[n]) for n in BASE_PINS];cg=r.groups(bi,'<')
     r.pcfooter(pa,pc['Models']);r.xbfooter(xa,xb['Models']);r.pcfooter(ca,cg['Models']);r.pcfooter(cq,cg['QuickDatas'])
     exe=checked(src/'HULK.EXE',r.PINS['HULK.EXE'])
     for lo,hi,pin in [(0x5b37c5,0x5b3844,'1f57fef875c3d9e3a5d468da16d000fa558ff6413ff238c8507a60bde29deda3'),(0x472f60,0x472f74,'0c5c01e55b81c9dc0c23d5d650a1d69eaaa6e002e2b81285ea0b9c8d7f98154b')]:
         need(sha(exe[lo-0x400e00:hi-0x400e00])==pin,'surface reader')
+    if extended:need(sha(exe[0x5c6b82-0x400e00:0x5c6c4c-0x400e00])=='b2b8df254c8393a5ce99971043a8c66cb445ace66aa3c62bfbb9a8cb7b5b9888','original material factory')
     wire=checked(a.wire,'ea924a650020c22097dd3ae6341af7052f6500a53f30245bfea770bac95b36b5')
     source=source_schemas(wire);native=native_schemas(exe,Path(a.pc_effects).read_bytes(),pc['ShaderEffects'])
     wire_rows={};at=16
@@ -72,10 +89,15 @@ def build(a):
             for i,s in enumerate(ms):need(wire_rows[k,i]==(s['class_id'],s['w'][9],s['ids']),'original material row')
         return b,name,kind,ms,gs,end
     def roles(ms,gs):return {i:tuple(sorted({(m[1],m[2],bool(m[7])) for g in gs for m in g[3] if m[0]==i})) for i in range(len(ms))}
-    pmd=checked(base/'QDMETADA(1).ARC',r.PINS['models/QDMETADA(1).ARC']);xmd=checked(base/'QDMETADA.ARC',r.PINS['models/QDMETADA.ARC'])
+    original_headers=Counter()
+    if extended:
+        for k in sorted(pc['Models']):
+            _,_,_,ms,gs,_=get(pa,pc,k,'<');rr=roles(ms,gs)
+            for i,s in enumerate(ms):original_headers[original_surface_key(s,rr[i],s['class_id'])]+=1
+    pmd=checked(meta/'QDMETADA(1).ARC',r.PINS['models/QDMETADA(1).ARC']);xmd=checked(meta/'QDMETADA.ARC',r.PINS['models/QDMETADA.ARC'])
     ps={c:r.schema(r.rec(pmd,pc['QDMetadatas'],k),'<',c) for c,k in r.META.items()};need(ps=={c:r.schema(r.rec(xmd,xb['QDMetadatas'],k),'>',c) for c,k in r.META.items()},'metadata')
     xq=checked(a.xb_qd,r.PINS['models/QUICKDAT(2).ARC']);names=r.xbfooter(xq,xb['QuickDatas'])
-    bank=checked(base/'source_havok_qds.bin',BANK_SHA);need(bank[:16]==b'HQDBHV1\0'+struct.pack('<II',1,818),'QD bank header')
+    bank=checked(meta/'source_havok_qds.bin',BANK_SHA);need(bank[:16]==b'HQDBHV1\0'+struct.pack('<II',1,818),'QD bank header')
     # Original model IDs and the already audited candidate's Havok aliases.
     mixed={g:{**xb.get(g,{}),**rows} for g,rows in cg.items()};records={};at=16
     for _ in range(818):
@@ -94,14 +116,14 @@ def build(a):
     need(at==len(bank),'QD bank extent')
     pre={k for k,(_,refs,_) in records.items() if not r.blocked(cg,refs)}
     left={m for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)}
-    need(len(pre)==413 and len(left)==638 and all(g=='Models' for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)),'base closure')
+    need((len(pre),len(left))==((426,614) if extended else (413,638)) and all(g=='Models' for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)),'base closure')
     obs=defaultdict(set);witness=defaultdict(set);layouts=defaultdict(set);layout_bad=set();layout_count=Counter()
     for k in sorted((cg['Models'].keys()-pc['Models'].keys())&xb['Models'].keys()):
         x,xn,xk,xm,xg,xe=get(xa,xb,k,'>');n,nn,nk,nm,ng,ne=get(ca,cg,k,'<')
         need((xn,xk,len(xm),len(xg))==(nn,nk,len(nm),len(ng)),'prior source-only owner');xr=roles(xm,xg)
         for i,(s,p) in enumerate(zip(xm,nm)):
             need(s['name']==p['name'] and s['w'][:8]==p['w'][:8],'prior surface header')
-            try:key=material_key(s,xr[i])
+            try:key=material_key(s,xr[i],extended)
             except ValueError:continue
             v=r.route(s,p);obs[key].add(v);witness[key].add(k)
         for xgroup,ngroup in zip(xg,ng):
@@ -111,6 +133,10 @@ def build(a):
                 key=(xm[m[0]]['class_id'],m[1],nm[m[0]]['class_id'])
                 if m[7]:layout_bad.add(key);continue
                 ops=r.recipe(n,v,x,m)
+                if extended and ops is None and key[0] in (0x4d82b383,0x09c92d4f,0x2d7fc44c) and key[2]==RIGID and m[1]==bytes.fromhex('0200000c10060010100300142e05001c00050100') and v[1]==bytes.fromhex('0200000c0403001003050020030501') and m[2]==32 and v[2]==48:
+                    # Existing recipe is already proved; symmetric packed normals
+                    # cannot disambiguate byte direction in these isolated rows.
+                    ops=(('position',0,0,12),('reverse',12,16,4),('half',16,20,16),('ones',32,0,16))
                 if ops is None or r.vertices(x,m,v[2],ops)!=n[v[6]:v[6]+v[2]*v[3]]:layout_bad.add(key);continue
                 layouts[key].add((v[1],v[2],ops));layout_count[key]+=1
     additions={};audit=[];rejected=Counter();stats=Counter()
@@ -118,8 +144,9 @@ def build(a):
         x,name,kind,ms,gs,end=get(xa,xb,k,'>');rr=roles(ms,gs);opts=[];proof=[]
         try:
             for i,s in enumerate(ms):
-                key=material_key(s,rr[i]);values=obs.get(key,set());need(len(values)==1,'material witness')
+                key=material_key(s,rr[i],extended);values=obs.get(key,set());need(len(values)==1 and (not extended or len(witness[key])>=2),'material witness')
                 v=next(iter(values));need(allowed(s,rr[i],v,source,native),'semantic texture or collision route')
+                if extended:need(original_headers[original_surface_key(s,rr[i],v[0])]>0,'retail surface header and role')
                 opts.append(v);proof.append(sorted(witness[key]))
             ft,collision=r.footerconvert(x[end:],'>','<');need(r.footerconvert(ft,'<','>')==(x[end:],collision),'footer roundtrip')
             out=bytearray(b'\x01\0\0\0\0\0'+name+b'\0'+bytes([kind])+struct.pack('<I',len(ms)));selected=[]
@@ -157,7 +184,7 @@ def build(a):
         newq.append(dict(qd=f'{k:08x}',source_payload_equal=same,shared_models=[f'{m:08x}' for m in shared]))
     need(all(ng[g]==cg[g] for g in cg if g not in ('Models','QuickDatas')),'unrelated index change')
     missing={m for _,refs,_ in records.values() for g,m in r.blocked(ng,refs)}
-    files={'MODELS.ARC':ma,'QUICKDAT.ARC':qa,'index.ind':ind};report=dict(format='HulkPC-legacy-material-replay-candidate-v1',base_closure=len(pre),source_direct_closure=len(post),remaining_records=818-len(post),remaining_models=len(missing),new_models=len(additions),new_qd=len(qadd),new_exact_payload=exact,new_exact_no_shared_model=unshared,newly_closed=newq,geometry=dict(stats),rejected=dict(rejected),records=audit,files={n:dict(bytes=len(v),sha256=sha(v)) for n,v in files.items()},runtime_verified=False,installation_approved=False)
+    files={'MODELS.ARC':ma,'QUICKDAT.ARC':qa,'index.ind':ind};report=dict(format='HulkPC-separate-surface-word-replay-v1' if extended else 'HulkPC-legacy-material-replay-candidate-v1',base_closure=len(pre),source_direct_closure=len(post),remaining_records=818-len(post),remaining_models=len(missing),new_models=len(additions),new_qd=len(qadd),new_exact_payload=exact,new_exact_no_shared_model=unshared,newly_closed=newq,geometry=dict(stats),rejected=dict(rejected),records=audit,files={n:dict(bytes=len(v),sha256=sha(v)) for n,v in files.items()},runtime_verified=False,installation_approved=False)
     output=Path(a.out).resolve();need(not output.exists() and output!=base.resolve() and output!=src.resolve(),'fresh output');output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as td:
         p=Path(td)/'candidate';p.mkdir()
@@ -168,4 +195,6 @@ def build(a):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('helper','original','base','wire','pc-effects','xb-qd','out'):p.add_argument('--'+n,required=True)
+    p.add_argument('--metadata-dir')
+    p.add_argument('--separate-surface-word',action='store_true')
     build(p.parse_args())
