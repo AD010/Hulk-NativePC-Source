@@ -5681,6 +5681,8 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
   std::shared_ptr<const aot::OriginalVirtualShaderIdentity> identities;
   std::shared_ptr<const aot::EffectCatalog> catalog;
   std::shared_ptr<const aot::ShaderBank> shaders;
+  std::vector<std::pair<uint32_t,uint32_t>> requested;
+  std::filesystem::path demand_path;
   {
     std::lock_guard lock(g_mutex);
     // A complete authenticated bank needs no more disk-backed AOT hints.
@@ -5691,9 +5693,16 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
     identities=g_original_shader_capture_index;
     catalog=g_original_effect_capture_catalog;
     if(g_offline_shader_pack)shaders=g_offline_shader_pack->shaders;
+    demand_path=g_original_shader_aot_demand_path;
+    // The set contains only requests successfully flushed to disk.
+    // Take one sorted contiguous snapshot, not a lock or tree copy per Draw.
+    requested.assign(g_original_shader_aot_requests.begin(),g_original_shader_aot_requests.end());
   }
   if(!identities || !catalog)return;
   std::set<std::pair<uint32_t,uint32_t>> observed;
+  const auto already_requested=[&](const std::pair<uint32_t,uint32_t>& key) {
+    return observed.contains(key) || std::binary_search(requested.begin(),requested.end(),key);
+  };
   for(size_t ordinal=0;ordinal<snapshot.calls.size();++ordinal) {
     const auto& draw=snapshot.calls[ordinal];
     if(IsOriginalVertexOnlyStage(draw.original_pixel_stage) &&
@@ -5705,7 +5714,8 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
             witness.original_xdk_shader_guest_object,aot::Stage::Vertex,
             snapshot.sequence,static_cast<uint32_t>(ordinal));
         if(vs&&(!shaders||!shaders->Find(*vs,aot::Stage::Vertex)))
-          if(const auto hint=catalog->CompilationPassForVertex(*vs))
+          if(const auto hint=catalog->CompilationPassForVertex(*vs);
+             hint && !already_requested({hint->effect_hash,hint->pass_index}))
             observed.emplace(hint->effect_hash,hint->pass_index);
       }
       continue; // compilation hint only; no invented original PS or pass
@@ -5718,6 +5728,10 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
     // must survive even without a full matrix/geometry snapshot.
     const auto& effect=*draw.observed_live_eor_effect_pass;
     if(!effect.effect_hash || effect.pass_index==UINT32_MAX || ordinal>UINT32_MAX)continue;
+    // An exact effect/pass already queued for offline compilation cannot
+    // generate another request. Skip duplicate source hashing ONLY here;
+    // native Draw validation still independently checks its live witnesses.
+    if(already_requested({effect.effect_hash,effect.pass_index}))continue;
     const auto& v=*draw.observed_live_vertex_shader_header;
     const auto& p=*draw.observed_live_pixel_shader_header;
     const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*identities,v,
@@ -5733,7 +5747,7 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
   }
   if(observed.empty())return;
     std::lock_guard lock(g_mutex);
-    if(g_original_shader_aot_demand_path.empty() ||
+    if(g_original_shader_aot_demand_path!=demand_path ||
        identities!=g_original_shader_capture_index || catalog!=g_original_effect_capture_catalog)return;
     std::vector<std::pair<uint32_t,uint32_t>> unseen;
     for(const auto& item:observed)
