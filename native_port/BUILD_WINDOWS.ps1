@@ -295,26 +295,52 @@ try {
     $CompilerLauncherArgs = @("-DCMAKE_C_COMPILER_LAUNCHER=$env:HULK_SCCACHE_EXE",
       "-DCMAKE_CXX_COMPILER_LAUNCHER=$env:HULK_SCCACHE_EXE")
   }
-  $SdkConfigArgs = @('--preset', 'win-amd64', "-DHULK_EOR_EMBEDDED_GUEST_SYNC=$EmbeddedSync",
+  $BuildDir = Join-Path $Source 'out\build\win-amd64-release'
+  $SdkInstall = Join-Path $Sdk 'out\install\win-amd64'
+  $SdkConfigArgs = @("-DHULK_EOR_EMBEDDED_GUEST_SYNC=$EmbeddedSync",
     "-DCMAKE_C_FLAGS=$CpuBaseline", "-DCMAKE_CXX_FLAGS=$CpuBaseline",
     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
   if ($NativeXLink) {
-    # Windows ReXGlue defaults to D3D12; enable the real Vulkan backend instead.
+    # Single-config Ninja in the final game binary tree. The later
+    # configure adds game targets; the SDK objects are not moved or copied.
+    $SdkConfigArgs = @('--preset', 'win-amd64-release',
+      '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF',
+      '-DHULK_SDK_BOOTSTRAP_ONLY=ON', "-DREXSDK_DIR=$Sdk") + $SdkConfigArgs
     $SdkConfigArgs += @('-DREXGLUE_USE_VULKAN=ON', '-DREXGLUE_USE_D3D12=OFF',
       '-DSDL_RENDER=ON', '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
+    $SdkConfigArgs += $CompilerLauncherArgs
+    Invoke-Checked 'cmake' $SdkConfigArgs $Source
+    $SdkCompileDb = Join-Path $BuildDir 'compile_commands.json'
+  } else {
+    # Retain the explicit legacy installed-SDK build path.
+    $SdkConfigArgs = @('--preset', 'win-amd64') + $SdkConfigArgs + $CompilerLauncherArgs
+    Invoke-Checked 'cmake' $SdkConfigArgs $Sdk
+    $SdkCompileDb = Join-Path $Sdk 'out/build/win-amd64/compile_commands.json'
   }
-  $SdkConfigArgs += $CompilerLauncherArgs
-  Invoke-Checked 'cmake' $SdkConfigArgs $Sdk
   if ($EmbeddedGuestSync) {
     $SyncAudit = Join-Path (Split-Path $Source -Parent) 'ci/audit_hulk_embedded_sync_graph.py'
     Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_audit_hulk_embedded_sync_graph.py')) $Source
-    Invoke-Checked 'python' @($SyncAudit, (Join-Path $Sdk 'out/build/win-amd64/compile_commands.json'), $Sdk) $Source
+    Invoke-Checked 'python' @($SyncAudit, $SdkCompileDb, $Sdk) $Source
   }
-  Invoke-Checked 'python' @($CpuAudit, (Join-Path $Sdk 'out/build/win-amd64/compile_commands.json'), $Sdk) $Source
-  Invoke-Checked 'cmake' @('--build', 'out/build/win-amd64', '--config', 'Release', '--target', 'install', '--parallel') $Sdk
-  $SdkInstall = Join-Path $Sdk 'out\install\win-amd64'
-  $Codegen = Join-Path $SdkInstall 'bin\rexglue.exe'
-  if (-not (Test-Path $Codegen)) { throw "SDK install did not produce $Codegen" }
+  Invoke-Checked 'python' @($CpuAudit, $SdkCompileDb, $Sdk) $Source
+  if ($NativeXLink) {
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'rexglue', '--parallel') $Source
+    $ToolLocation = Join-Path $BuildDir 'hulk-bootstrap-codegen.txt'
+    $Codegen = (Get-Content -LiteralPath $ToolLocation -Raw).Trim()
+    if (-not [IO.Path]::IsPathRooted($Codegen) -or
+        -not [IO.Path]::GetFullPath($Codegen).StartsWith(
+          ([IO.Path]::GetFullPath($Sdk).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar),
+          [StringComparison]::OrdinalIgnoreCase)) {
+      throw 'Codegen target is not inside the pinned SDK checkout'
+    }
+    $SdkRuntimeDir = Split-Path -Parent $Codegen
+    Write-Host '[HULK/BUILD] SDK Codegen and game share one Ninja graph'
+  } else {
+    Invoke-Checked 'cmake' @('--build', 'out/build/win-amd64', '--config', 'Release', '--target', 'install', '--parallel') $Sdk
+    $SdkRuntimeDir = Join-Path $SdkInstall 'bin'
+    $Codegen = Join-Path $SdkRuntimeDir 'rexglue.exe'
+  }
+  if (-not (Test-Path -LiteralPath $Codegen -PathType Leaf)) { throw "SDK build did not produce $Codegen" }
   # Only real PPC code from the downloaded XEX is acceptable; no native stubs.
   $PpcTool = Join-Path (Split-Path $Source -Parent) 'ci/repair_hulk_startup.py'
   $XexSha256 = (Get-FileHash -LiteralPath $LocalXex -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -656,8 +682,8 @@ try {
   Invoke-Checked 'cmake' @('--build', $TestDir, '--parallel') $Source
   Invoke-Checked 'ctest' @('--test-dir', $TestDir, '--output-on-failure') $Source
 
-  $BuildDir = Join-Path $Source 'out\build\win-amd64-release'
   $cmakeArgs = @('--preset', 'win-amd64-release', '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF',
+    '-DHULK_SDK_BOOTSTRAP_ONLY=OFF',
     "-DHULK_PREPARED_CODEGEN=$PreparedCodegen")
   # Explicit read-only debug instrumentation (OFF by default).
   if ($Pm4Probe) { $cmakeArgs += '-DHULK_XDK_PM4_PROBE=ON' }
@@ -768,7 +794,13 @@ try {
     Invoke-Checked 'python' @($RectPreflight, '--exe', (Join-Path $BuildDir 'hulk_cloud_vulkan_pixel_test.exe'),
       '--pack', $RectPack, '--log', $RectLog) $Source
   }
-  Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source
+  if ($NativeXLink) {
+    # Include the SDK's actual runtime/plugin staging target, not ALL
+    # unrelated SDK tools or samples.
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'incredible_hulk_stage_dlls', '--parallel') $Source
+  } else {
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source
+  }
   $exe = Join-Path $BuildDir 'incredible_hulk.exe'
   if (-not (Test-Path $exe)) { throw "Build exited without producing $exe" }
   $Deliver = Join-Path $Source 'out\HULK_NATIVE_PC_TEST'
@@ -778,7 +810,7 @@ try {
   $RuntimeDlls = @('rexruntime.dll')
   if (-not $EmbeddedGuestSync) { $RuntimeDlls += 'rexgpu-xenos.dll' }
   foreach ($dll in $RuntimeDlls) {
-    $candidates = @((Join-Path $BuildDir $dll), (Join-Path $SdkInstall "bin\$dll"))
+    $candidates = @((Join-Path $BuildDir $dll), (Join-Path $SdkRuntimeDir $dll))
     $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $found) { throw "Missing runtime DLL: $dll; check SDK installation" }
     Copy-Item $found $Deliver -Force

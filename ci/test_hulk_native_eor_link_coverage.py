@@ -938,6 +938,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source"))
         self.assertIn("python ci/verify_hulk_release.py artifacts/Hulk-NativePC-Vulkan.zip",workflow)
 
+    def test_native_sdk_bootstrap_reuses_final_ninja_graph(self):
+        build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        cmake = TARGET.read_text(encoding="utf-8")
+        self.assertEqual(build.count("$BuildDir = Join-Path $Source 'out\\build\\win-amd64-release'"), 1)
+        self.assertIn("'-DHULK_SDK_BOOTSTRAP_ONLY=ON'", build)
+        self.assertIn("'-DHULK_SDK_BOOTSTRAP_ONLY=OFF'", build)
+        self.assertIn("'--target', 'rexglue', '--parallel') $Source", build)
+        self.assertIn("'--target', 'incredible_hulk_stage_dlls', '--parallel') $Source", build)
+        self.assertIn("add_subdirectory(\"\${REXSDK_DIR}\" rexglue-sdk)".replace("\\$", "$"), cmake)
+        self.assertIn('CONTENT "$<TARGET_FILE:rexglue>"', cmake)
+        self.assertLess(build.index("'-DHULK_SDK_BOOTSTRAP_ONLY=ON'"),
+                        build.index("'-DHULK_SDK_BOOTSTRAP_ONLY=OFF'"))
+        self.assertIn("(Join-Path $SdkRuntimeDir $dll)", build)
+
     def test_release_preflight_compiles_actual_integration_objects_before_full_ppc(self):
         build=(ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
         stage=build.split("$targetLines = @(& ninja -C $BuildDir -t targets all)",1)[1]

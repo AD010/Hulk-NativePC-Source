@@ -14,6 +14,20 @@ set(HULK_VERSION 0.0.1)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Bootstrap only the pinned SDK/tool in the SAME binary tree used by the
+# final game. Its target names and object paths are identical to the
+# generated glue's add_subdirectory(REXSDK_DIR rexglue-sdk).
+option(HULK_SDK_BOOTSTRAP_ONLY "Prepare Codegen in the final game Ninja graph" OFF)
+if(HULK_SDK_BOOTSTRAP_ONLY)
+    if(NOT WIN32 OR NOT REXSDK_DIR OR NOT EXISTS "${REXSDK_DIR}/RECOMP.md")
+        message(FATAL_ERROR "SDK bootstrap requires the pinned Windows source SDK")
+    endif()
+    add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/hulk-bootstrap-codegen.txt"
+        CONTENT "$<TARGET_FILE:rexglue>")
+    return()
+endif()
+
 # Explicit, local-only native FMOD Ex compatibility executable. No vendor
 # DLL/header is downloaded, packaged, or required by the normal Release.
 set(HULK_FMOD_EX_SDK_INCLUDE_DIR "" CACHE PATH
