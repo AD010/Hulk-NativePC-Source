@@ -1,5 +1,6 @@
 #pragma once
 #include "Sm3BoneMatrixArray.h"
+#include "Sm3SkeletonRig.h"
 #include <algorithm>
 
 namespace hulkpc::sm3 {
@@ -71,4 +72,14 @@ bool TransferSourceCurrentBones(uint32_t mesh,const Palette& pc,const Witness& w
     std::copy_n(nextValid.begin()+layout.current,2*BoneArraySlots,valid.begin()+layout.current);
     return true;
 }
+// Use this gate when the caller has authenticated the actual PC and source
+// skeleton resources. The skeleton keys come from the owner, not the model ID.
+template<class Palette,class Witness,class Run>
+bool TransferSourceCurrentBonesForRig(const ExactSkeletonRig& rig,uint32_t pcSkeleton,uint32_t sourceSkeleton,
+    uint32_t mesh,const Palette& pc,const Witness& witness,std::span<const uint16_t> source,
+    const BoneArrayLayout& layout,std::span<const Run> runs,std::span<BoneSlot> slots,std::span<uint8_t> valid)noexcept {
+    return rig.Matches(pcSkeleton,sourceSkeleton,source)&&
+        TransferSourceCurrentBones(mesh,pc,witness,source,layout,runs,slots,valid);
+}
+
 }
