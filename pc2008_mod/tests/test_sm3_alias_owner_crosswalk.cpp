@@ -37,8 +37,10 @@ static void corpus(char** argv){
     GeometryCatalog g;AuthoredMaterialCatalog m;
     assert(g.Parse(geo,GeometryBankBytes)&&m.Parse(mat));
     AliasOwnerCrosswalk c;assert(c.Load(bank,g,m,digest));
-    const bool expanded=bank.size()==AliasOwnerGenerations[1].Bytes();
-    const size_t models=expanded?750:697,meshes=expanded?3043:2806;
+    const AliasOwnerGeneration* generation=nullptr;
+    for(const auto& candidate:AliasOwnerGenerations)if(bank.size()==candidate.Bytes())generation=&candidate;
+    assert(generation);
+    const size_t models=generation->models,meshes=generation->meshes;
     assert(c.Models().size()==models&&c.Rows().size()==meshes);
     std::map<uint32_t,std::span<const uint8_t>> payloads;
     for(size_t pos=0;pos<fixtures.size();){
