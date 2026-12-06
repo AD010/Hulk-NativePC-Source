@@ -6,6 +6,7 @@
 #include "eor_original_vm_resource_expression.h"
 #include "eor_original_vm_literal_domain.h"
 #include "eor_original_vm_instance_copy.h"
+#include "eor_original_vm_instance_archive.h"
 #include "eor_original_vm_integer_formatter.h"
 #include "eor_original_vm_floating_literal.h"
 #include <array>
@@ -96,6 +97,11 @@ template<class Ops> class OriginalVmSerializedHeap {
   }
   U ConvertInstanceReference(U p,U type){
     std::lock_guard lock(mutex_);return ConvertGuardedVmInstanceReference(p,type,values_);
+  }
+  // Already decoded source words, not arbitrary archive bytes. The caller
+  // must keep the span immutable during import; no external owner is bound.
+  U CreateInstanceFromArchiveWords(std::span<const U> words){
+    std::lock_guard lock(mutex_);return CreateGuardedVmInstanceFromArchiveWords(words,values_);
   }
   U CreateByte(U value){
     std::lock_guard lock(mutex_);
