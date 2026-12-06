@@ -3,6 +3,7 @@
 #include "eor_original_vm_integer_value.h"
 #include "eor_original_vm_vector_ops.h"
 #include "eor_original_vm_reference_conversion.h"
+#include "eor_original_vm_integer_formatter.h"
 #include <array>
 #include <mutex>
 #include <optional>
@@ -127,6 +128,24 @@ template<class Ops> class OriginalVmSerializedHeap {
     std::lock_guard lock(mutex_);
     if(!p||values_.ReadWord(p)!=0x82072db8u||values_.ReadWord(p+16u))return std::nullopt;
     return std::array<U,2>{values_.ReadWord(p+12u),values_.ReadWord(p+20u)};
+  }
+  // Only the two verified integer/reference formatter literals. Caller
+  // supplies 36 writable nonaliasing bytes, exclusive to the domain.
+  // Guarded allocation is deliberate; no external virtual callbacks.
+  U ConvertIntegerReferenceToString(U p,U format_scratch){
+    std::lock_guard lock(mutex_);
+    if(!p)return 0u;
+    const auto type=values_.ReadWord(p);
+    if(type!=0x82000498u&&(type!=0x82001cf8u||values_.ReadWord(p+16u)))return 0u;
+    OriginalVmFormatCall call;
+    if(!BuildOriginalVmFormatCall(type==0x82000498u?0x826b3230u:0x826c6c98u,p,call,ops_))return 0u;
+    const U buffer=format_scratch+20u;std::int32_t length=0;
+    if(!FormatOriginalVmIntegerLiteral(buffer,16u,call,format_scratch,length,ops_)||length<0||length>=16)return 0u;
+    const auto out=values_.AllocateVmValue(16u,16u);
+    if(!out)return 0u;
+    InitializeOriginalVmStringValue(out,0u,values_);
+    if(values_.TryAssignString(out+12u,buffer,static_cast<U>(length)))return out;
+    DeleteOriginalVmStringValue(out,1u,values_);return 0u;
   }
   U ConvertByte(U p,U type){
     std::lock_guard lock(mutex_);
