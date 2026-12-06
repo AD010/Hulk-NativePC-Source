@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Extend the pinned 413 candidate using exact prior legacy material payloads.
+Requires the preserved private reproduce_181.py helper (not game extraction).
+No claim of Xbox shader equivalence or game validation; never installs files.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+from collections import Counter, defaultdict
+
+BASE_PINS = {
+    'index.ind': '8e90c46c522a009bc2731fa86183b106aee5f6eb2dd0934942f2ff4754bf9142',
+    'MODELS.ARC': '0d9b67aee46e59808f3dd3bde1e544f321b1541008ea682ec76df0dcf695757d',
+    'QUICKDAT.ARC': '4f9d77d48e4c31dbe467664bad8ef6685d4b9c29b03235d91628cde8b2258906',
+}
+HELPER_SHA = 'd80df9859c6c0feb0dc1cd7ee9cdefe014af2d55ec416713bd76145e34ce5a4f'
+BANK_SHA = '344df7ee357002e7945b417eb0942d11461c6d56896c12bf759f11ebeee19cbf'
+RIGID, COLLISION, SOURCE_COLLISION = 0xbb1a407d, 0xeeda7df3, 0x5dba1685
+
+def sha(b): return hashlib.sha256(b).hexdigest()
+def need(ok, msg):
+    if not ok: raise ValueError(msg)
+def checked(path, digest):
+    b = Path(path).read_bytes(); need(sha(b) == digest, 'input SHA: '+str(path)); return b
+
+def material_key(a, role):
+    # 5b37e3 -> 472f60: fourth surface header word is a separately read
+    # float at surface+1c, before class/body loader 5c6b82. Keep its exact
+    # bits in output. This key describes legacy payload, not surface state.
+    w = a['w']; f = struct.unpack('<f',struct.pack('<I',w[3]))[0]
+    need(0 <= f < float('inf'), 'surface float')
+    return (a['class_id'], w[:3]+w[4:8], a['body'][:8], len(a['ids']), a['tail'], role)
+
+def allowed(a, role, v, source, native):
+    if v is None: return False
+    cls, ids, extra, tail = v
+    if extra is not None or len(tail)!=49: return False
+    if cls == COLLISION:
+        return a['class_id']==SOURCE_COLLISION and not role and not ids and not a['ids']
+    if cls != RIGID or not role or len(ids)!=1: return False
+    names=source.get(a['class_id'],()); dest=native.get(cls,())
+    return len(names)==len(a['ids']) and 0<=ids[0]<len(names) and bool(dest) and names[ids[0]]==dest[0]==0xc73d1ca5
+
+def build(a):
+    helper=Path(a.helper).resolve();checked(helper,HELPER_SHA);sys.path.insert(0,str(helper.parent))
+    import reproduce_181 as r
+    from pc_breakable_counted_texture_routes import native_schemas,source_schemas
+    src,base=Path(a.original),Path(a.base)
+    pcidx=checked(src/'indexPC.ind',r.PINS['indexPC.ind']);xbidx=checked(src/'index(3).ind',r.PINS['index(3).ind'])
+    pc,xb=r.groups(pcidx,'<'),r.groups(xbidx,'>')
+    pa=checked(src/'MODELS(1).ARC',r.PINS['models/MODELS(1).ARC']);xa=checked(src/'MODELS.ARC',r.PINS['models/MODELS.ARC'])
+    bi,ca,cq=[checked(base/n,BASE_PINS[n]) for n in BASE_PINS];cg=r.groups(bi,'<')
+    r.pcfooter(pa,pc['Models']);r.xbfooter(xa,xb['Models']);r.pcfooter(ca,cg['Models']);r.pcfooter(cq,cg['QuickDatas'])
+    exe=checked(src/'HULK.EXE',r.PINS['HULK.EXE'])
+    for lo,hi,pin in [(0x5b37c5,0x5b3844,'1f57fef875c3d9e3a5d468da16d000fa558ff6413ff238c8507a60bde29deda3'),(0x472f60,0x472f74,'0c5c01e55b81c9dc0c23d5d650a1d69eaaa6e002e2b81285ea0b9c8d7f98154b')]:
+        need(sha(exe[lo-0x400e00:hi-0x400e00])==pin,'surface reader')
+    wire=checked(a.wire,'ea924a650020c22097dd3ae6341af7052f6500a53f30245bfea770bac95b36b5')
+    source=source_schemas(wire);native=native_schemas(exe,Path(a.pc_effects).read_bytes(),pc['ShaderEffects'])
+    wire_rows={};at=16
+    while at<len(wire):
+        m,i,c,e,k,slots,h0,h1,n,nt=struct.unpack_from('<10I',wire,at);at+=40
+        fs=[struct.unpack_from('<9I',wire,at+j*36) for j in range(n)];at+=36*n
+        wire_rows[m,i]=(c,k,tuple(f[5] for f in fs if f[1]==1))
+    need(len(wire_rows)==11622,'source material census')
+    def get(raw,g,k,e):
+        b=r.rec(raw,g['Models'],k);name,kind,p,ms=r.surfaces(b,k,e,g['Textures']);end,gs=r.meshes(b,p,e,ms)
+        if e=='>':
+            for i,s in enumerate(ms):need(wire_rows[k,i]==(s['class_id'],s['w'][9],s['ids']),'original material row')
+        return b,name,kind,ms,gs,end
+    def roles(ms,gs):return {i:tuple(sorted({(m[1],m[2],bool(m[7])) for g in gs for m in g[3] if m[0]==i})) for i in range(len(ms))}
+    pmd=checked(base/'QDMETADA(1).ARC',r.PINS['models/QDMETADA(1).ARC']);xmd=checked(base/'QDMETADA.ARC',r.PINS['models/QDMETADA.ARC'])
+    ps={c:r.schema(r.rec(pmd,pc['QDMetadatas'],k),'<',c) for c,k in r.META.items()};need(ps=={c:r.schema(r.rec(xmd,xb['QDMetadatas'],k),'>',c) for c,k in r.META.items()},'metadata')
+    xq=checked(a.xb_qd,r.PINS['models/QUICKDAT(2).ARC']);names=r.xbfooter(xq,xb['QuickDatas'])
+    bank=checked(base/'source_havok_qds.bin',BANK_SHA);need(bank[:16]==b'HQDBHV1\0'+struct.pack('<II',1,818),'QD bank header')
+    # Original model IDs and the already audited candidate's Havok aliases.
+    mixed={g:{**xb.get(g,{}),**rows} for g,rows in cg.items()};records={};at=16
+    for _ in range(818):
+        k,n=struct.unpack_from('<II',bank,at);at+=8;payload=bank[at:at+n];at+=n
+        converted,refs,counts=r.qconvert(payload,'<','>',mixed,ps)
+        orig=r.rec(xq,xb['QuickDatas'],k);original_le,orig_refs,orig_counts=r.qconvert(orig,'>','<',xb,ps)
+        # Authenticate that existing Havok remap changed only the permitted stage fields.
+        h,d,fix,string=r.envelope(orig,'>');changed=set()
+        for pos,tag in fix.items():
+            if string(tag)==r.PREFIX+b'Stage':changed.add(72+pos+48)
+        need(len(payload)==len(original_le) and counts==orig_counts,'source QD extent')
+        check=bytearray(original_le)
+        for p in changed:check[p:p+4]=payload[p:p+4]
+        need(bytes(check)==payload and r.qconvert(converted,'>','<',mixed,ps)==(payload,refs,counts),'source QD remap')
+        need(k not in records,'duplicate QD');records[k]=(payload,refs,counts)
+    need(at==len(bank),'QD bank extent')
+    pre={k for k,(_,refs,_) in records.items() if not r.blocked(cg,refs)}
+    left={m for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)}
+    need(len(pre)==413 and len(left)==638 and all(g=='Models' for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)),'base closure')
+    obs=defaultdict(set);witness=defaultdict(set);layouts=defaultdict(set);layout_bad=set();layout_count=Counter()
+    for k in sorted((cg['Models'].keys()-pc['Models'].keys())&xb['Models'].keys()):
+        x,xn,xk,xm,xg,xe=get(xa,xb,k,'>');n,nn,nk,nm,ng,ne=get(ca,cg,k,'<')
+        need((xn,xk,len(xm),len(xg))==(nn,nk,len(nm),len(ng)),'prior source-only owner');xr=roles(xm,xg)
+        for i,(s,p) in enumerate(zip(xm,nm)):
+            need(s['name']==p['name'] and s['w'][:8]==p['w'][:8],'prior surface header')
+            try:key=material_key(s,xr[i])
+            except ValueError:continue
+            v=r.route(s,p);obs[key].add(v);witness[key].add(k)
+        for xgroup,ngroup in zip(xg,ng):
+            need(xgroup[:3]==ngroup[:3] and len(xgroup[3])==len(ngroup[3]),'prior group')
+            for m,v in zip(xgroup[3],ngroup[3]):
+                need(m[0]==v[0] and m[7]==v[7] and r.topology(x,m,'>')==r.topology(n,v,'<'),'prior topology')
+                key=(xm[m[0]]['class_id'],m[1],nm[m[0]]['class_id'])
+                if m[7]:layout_bad.add(key);continue
+                ops=r.recipe(n,v,x,m)
+                if ops is None or r.vertices(x,m,v[2],ops)!=n[v[6]:v[6]+v[2]*v[3]]:layout_bad.add(key);continue
+                layouts[key].add((v[1],v[2],ops));layout_count[key]+=1
+    additions={};audit=[];rejected=Counter();stats=Counter()
+    for k in sorted(left):
+        x,name,kind,ms,gs,end=get(xa,xb,k,'>');rr=roles(ms,gs);opts=[];proof=[]
+        try:
+            for i,s in enumerate(ms):
+                key=material_key(s,rr[i]);values=obs.get(key,set());need(len(values)==1,'material witness')
+                v=next(iter(values));need(allowed(s,rr[i],v,source,native),'semantic texture or collision route')
+                opts.append(v);proof.append(sorted(witness[key]))
+            ft,collision=r.footerconvert(x[end:],'>','<');need(r.footerconvert(ft,'<','>')==(x[end:],collision),'footer roundtrip')
+            out=bytearray(b'\x01\0\0\0\0\0'+name+b'\0'+bytes([kind])+struct.pack('<I',len(ms)));selected=[]
+            for s,(cls,ids,extra,tail) in zip(ms,opts):
+                tex=tuple(s['ids'][i] for i in ids);need(all(t in cg['Textures'] for t in tex),'target texture')
+                body=struct.pack('<II',cls,len(tex))+struct.pack('<%dI'%len(tex),*tex)+bytes(4)+tail
+                out.extend(s['name']+b'\0'+struct.pack('<10I',*s['w'][:8],len(body)-4,r.zlib.crc32(body))+body);selected.append((cls,tex,bytes(4)+tail))
+            out.extend(struct.pack('<fI',1.,len(gs)));vertices=[];counts=Counter()
+            for gid,bounds,aux,mm in gs:
+                out.extend(struct.pack('<i6fIB',gid,*bounds,0,len(aux))+struct.pack('<%dI'%len(aux),*aux)+struct.pack('<I',len(mm)))
+                for m in mm:
+                    mi,decl,stride,nv,ni,ib,vb,pal=m;key=(ms[mi]['class_id'],decl,opts[mi][0]);choices=layouts.get(key,set())
+                    need(not pal and len(choices)==1 and key not in layout_bad and layout_count[key]>=2,'vertex route')
+                    nd,ns,ops=next(iter(choices));need(r.np.array_equal(r.lanes(x,m,'>','f4',1,stride-4)[:,0],r.np.arange(nv)%16384),'ordinal lane')
+                    v=r.vertices(x,m,ns,ops);idx=r.np.frombuffer(x,dtype='>u2',count=ni,offset=ib).astype('<u2')
+                    out.extend(struct.pack('<I3B',mi,(len(nd)+1)//4,ns,0)+nd+struct.pack('<II',ni,nv)+idx.tobytes()+v+bytes(6));vertices.append(v);counts.update(meshes=1,vertices=nv,indices=ni)
+            out.extend(ft);payload=bytes(out);nn,nk,at,nm=r.surfaces(payload,k,'<',cg['Textures']);ne,ng=r.meshes(payload,at,'<',nm)
+            need((nn,nk,len(nm),len(ng))==(name,kind,len(ms),len(gs)) and payload[ne:]==ft,'native readback')
+            for s,p,v in zip(ms,nm,selected):need(s['name']==p['name'] and s['w'][:8]==p['w'][:8] and (p['class_id'],p['ids'],p['tail'])==v,'native material readback')
+            i=0
+            for xgroup,ngroup in zip(gs,ng):
+                need(xgroup[:3]==ngroup[:3] and len(xgroup[3])==len(ngroup[3]),'native group readback')
+                for m,v in zip(xgroup[3],ngroup[3]):
+                    need(m[0]==v[0] and m[7]==v[7] and r.topology(x,m,'>')==r.topology(payload,v,'<') and payload[v[6]:v[6]+v[2]*v[3]]==vertices[i],'native mesh readback');i+=1
+        except (ValueError,struct.error) as err:rejected[str(err)]+=1;continue
+        additions[k]=(name,payload);stats.update(counts);audit.append(dict(model=f'{k:08x}',name=name.decode(),source_sha256=sha(x),native_sha256=sha(payload),witnesses=proof,geometry=dict(counts)))
+    ma,new_models=r.append(ca,cg['Models'],additions);ng=dict(cg);ng['Models']=new_models
+    post={k for k,(_,refs,_) in records.items() if not r.blocked(ng,refs)};newly=post-pre
+    qadd={k:(names[k],records[k][0]) for k in sorted(newly) if k not in cg['QuickDatas']};qa,ng['QuickDatas']=r.append(cq,cg['QuickDatas'],qadd);ind=r.packidx(ng)
+    exact=0;unshared=0;newq=[]
+    for k in sorted(post):
+        payload,refs,counts=records[k];n=r.rec(qa,ng['QuickDatas'],k);x,rr,ct=r.qconvert(n,'<','>',ng,ps);need(r.qconvert(x,'>','<',ng,ps)==(n,rr,ct),'native QD roundtrip')
+        if k not in newly:continue
+        same=payload==n;shared=sorted(m for g,m in refs if g=='Models' and m in pc['Models']);exact+=same;unshared+=same and not shared
+        newq.append(dict(qd=f'{k:08x}',source_payload_equal=same,shared_models=[f'{m:08x}' for m in shared]))
+    need(all(ng[g]==cg[g] for g in cg if g not in ('Models','QuickDatas')),'unrelated index change')
+    missing={m for _,refs,_ in records.values() for g,m in r.blocked(ng,refs)}
+    files={'MODELS.ARC':ma,'QUICKDAT.ARC':qa,'index.ind':ind};report=dict(format='HulkPC-legacy-material-replay-candidate-v1',base_closure=len(pre),source_direct_closure=len(post),remaining_records=818-len(post),remaining_models=len(missing),new_models=len(additions),new_qd=len(qadd),new_exact_payload=exact,new_exact_no_shared_model=unshared,newly_closed=newq,geometry=dict(stats),rejected=dict(rejected),records=audit,files={n:dict(bytes=len(v),sha256=sha(v)) for n,v in files.items()},runtime_verified=False,installation_approved=False)
+    output=Path(a.out).resolve();need(not output.exists() and output!=base.resolve() and output!=src.resolve(),'fresh output');output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as td:
+        p=Path(td)/'candidate';p.mkdir()
+        for n,b in files.items():(p/n).write_bytes(b)
+        (p/'report.json').write_text(json.dumps(report,indent=2)+'\n');p.rename(output)
+    print(json.dumps({k:v for k,v in report.items() if k!='records'},indent=2));return report
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for n in ('helper','original','base','wire','pc-effects','xb-qd','out'):p.add_argument('--'+n,required=True)
+    build(p.parse_args())
