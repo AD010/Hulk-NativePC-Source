@@ -68,16 +68,16 @@ public:
 
 // loadedBytes must be captured from the original loader before relocation,
 // not obtained from the canonical source bank. loadedResource and loadedQd
-// must identify that same allocation and its lifetime. The resource owner
+// plus loadedRelative must identify that same allocation, root offset and lifetime. The resource owner
 // witness alone does not prove content, especially for legacy PC QD aliases.
 template<class Hash>
 bool ResolveObservedPcSourceStage(const PcBreakableResourceWitness& w,
-    uint32_t loadedResource,uint32_t loadedQd,std::span<const uint8_t> loadedBytes,
+    uint32_t loadedResource,uint32_t loadedQd,uint32_t loadedRelative,std::span<const uint8_t> loadedBytes,
     const SourceBreakableRecordBank& originals,const SourceBreakableStageCatalog& catalog,
     const GeometryCatalog& geometry,Hash&& hash,SourceBreakableStage& output,
     std::span<const GeometryCatalogRecord>& meshes){
     if(!w.stage.object||!w.stage.resource||w.stage.resource!=loadedResource||
-       !w.qd||w.qd!=loadedQd)return false;
+       !w.qd||w.qd!=loadedQd||w.relative!=loadedRelative)return false;
     const auto* r=catalog.Find(w.qd);
     const auto expected=originals.Find(w.qd);
     if(!r||w.stage.count!=r->count||expected.empty()||loadedBytes.size()!=expected.size()||
