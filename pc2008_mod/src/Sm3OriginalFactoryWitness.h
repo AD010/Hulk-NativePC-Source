@@ -6,11 +6,14 @@
 namespace hulkpc::sm3 {
 // Retail factory 005979FD -> 00597982 sets instance vtable and +2C.
 // 005C6CD8 sets factory +0C type, +10 mode, +18 case-sensitive class CRC.
-// The six registered classes below use factory vtable 007FBA68.
+// The registered classes below use factory vtable 007FBA68.
+// 0059708E..005970A5 registers ELastGenRigidPunchOutShader / LowPunchOut
+// using EBX=0x81 (00596D41), mode 7 and the same 005C5EAE constructor.
 struct OriginalFactorySpec {uint32_t classId,type,mode;};
-inline constexpr std::array<OriginalFactorySpec,6> OriginalFactorySpecs{{
+inline constexpr std::array<OriginalFactorySpec,7> OriginalFactorySpecs{{
     {0xbb1a407du,0x81,7},{0x80b5ae7bu,0x8a,7},{0x54893704u,0x201,3},
-    {0x1e91b48au,0x202,3},{0x61d217b2u,0x81,7},{0xa9d2b907u,0x201,3}
+    {0x1e91b48au,0x202,3},{0x61d217b2u,0x81,7},{0xa9d2b907u,0x201,3},
+    {0x9849a260u,0x81,7}
 }};
 inline constexpr std::array<uint8_t,14> OriginalTaggedGetterCode{{
     0x8b,0x41,0x34,0xa8,0x01,0x74,0x04,0x83,0xe0,0xfe,0xc3,0x8b,0x00,0xc3
