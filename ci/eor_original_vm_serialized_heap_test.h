@@ -34,7 +34,7 @@ inline void TestOriginalVmSerializedHeap(){
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
-  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
+  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82ed2ea0u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
   ops.globals[0x82ed2ac0u]=1u;
   const char yes[]="true",no[]="false";
   for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
@@ -54,6 +54,9 @@ inline void TestOriginalVmSerializedHeap(){
   constexpr U vector_text=0x5160u;
   const char vector_data[]="[1,-2,.5,4]";
   for(U i=0;i<sizeof vector_data;++i)ops.WriteByte(vector_text+i,static_cast<unsigned char>(vector_data[i]));
+  constexpr U reference_text=0x5180u;
+  const char reference_data[]="'foo-bar'";
+  for(U i=0;i<sizeof reference_data;++i)ops.WriteByte(reference_text+i,static_cast<unsigned char>(reference_data[i]));
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
   constexpr U workers=6u,rounds=128u;
@@ -62,6 +65,10 @@ inline void TestOriginalVmSerializedHeap(){
     ++ready;while(!start.load())std::this_thread::yield();
     for(U i=0;i<rounds;++i){
       const U v=(worker*31u+i)&255u;
+      const U reference=domain.CreateReference(v);check(reference&&domain.ReadReference(reference)==v);
+      check(domain.ParseReference(reference,reference_text,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
+      check(!domain.ParseReference(reference,invalid,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
+      check(domain.DestroyValue(reference));
       for(bool four:{false,true}){
         const U vector=domain.CreateVector(four);check(vector!=0u);
         const std::array<U,4> expected{0x3f800000u,0xc0000000u,0x3f000000u,four?0x40800000u:0u};
@@ -104,7 +111,7 @@ inline void TestOriginalVmSerializedHeap(){
   for(auto& thread:threads)thread.join();
   sweeper.join();domain.Reclaim();
   check(iterations==workers*rounds&&reclaims==rounds);
-  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2e38u)&&!ops.ReadWord(0x82ed3de4u));
+  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2e38u)&&!ops.ReadWord(0x82ed3de4u)&&!ops.ReadWord(0x82ed2ea0u));
   check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
   check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
 }
