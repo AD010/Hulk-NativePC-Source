@@ -95,6 +95,10 @@ struct OriginalNativeTargetGraph {
   }
   std::map<uint32_t,uint32_t> sample_counts;
   std::set<uint32_t> partial_msaa_sources;
+  // Every intermediate color Resolve retains its observed source owner(s).
+  // Its single-sample image must inherit the source's physical grid, not
+  // independently select the original low-resolution extent.
+  std::map<uint32_t,std::set<uint32_t>> color_resolve_sources;
   // Depth copies are independent single-sample snapshots, not color images.
   std::map<uint32_t,uint32_t> depth_resolves; // destination -> first verified source epoch
   std::set<std::pair<uint32_t,uint32_t>> additional_depth_resolve_sources;
@@ -165,9 +169,26 @@ struct OriginalNativeTargetGraph {
     const auto source=SourceExtent(id,frame.original_guest);
     if(source.width==frame.original_guest.width && source.height==frame.original_guest.height)
       return frame.world;
-    const auto mapped=MapOriginalOffscreenSampleGrid({source.width,source.height},
-        {frame.original_guest.width,frame.original_guest.height},
-        {frame.world.width,frame.world.height},RelayoutParticipant(id),Samples(id,0));
+    const auto map_owner=[&](uint32_t owner) {
+      return MapOriginalOffscreenSampleGrid({source.width,source.height},
+          {frame.original_guest.width,frame.original_guest.height},
+          {frame.world.width,frame.world.height},RelayoutParticipant(owner),Samples(owner,0));
+    };
+    const auto resolved=color_resolve_sources.find(id);
+    if(resolved!=color_resolve_sources.end()) {
+      if(resolved->second.empty())return {};
+      std::optional<NativeSampleGrid> inherited;
+      for(uint32_t owner:resolved->second) {
+        const auto extent=extents.find(owner);
+        if(extent==extents.end() || extent->second.width!=source.width ||
+           extent->second.height!=source.height || !HasColor(owner))return {};
+        const auto mapped=map_owner(owner);
+        if(!mapped || (inherited && *inherited!=*mapped))return {};
+        inherited=mapped;
+      }
+      return {inherited->width,inherited->height};
+    }
+    const auto mapped=map_owner(id);
     return mapped?native::Size{mapped->width,mapped->height}:native::Size{};
   }
   NativeColorFormat ColorFormat(uint32_t id,NativeColorFormat fallback) const noexcept {
@@ -1881,6 +1902,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           graph.final_color=source_color;graph.front_buffer=dest;final_resolved=true;
         } else {
           resolve_destinations.insert(dest);
+          graph.color_resolve_sources[dest].insert(source_color);
           if(full || (!completed_resolves.contains(dest) &&
              RecordOriginalResolveCoverage(resolve_coverage[dest],*region,extent.width,extent.height))) {
             completed_resolves.insert(dest);resolve_coverage.erase(dest);
