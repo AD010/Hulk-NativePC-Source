@@ -59,6 +59,7 @@
 #include "eor_original_vm_string_storage_test.h"
 #include "eor_original_vm_value_mutation_test.h"
 #include "eor_original_vm_arena_search_test.h"
+#include "eor_original_vm_arena_blocks_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -126,6 +127,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmStringStorage();
   TestOriginalVmValueMutation();
   TestOriginalVmArenaSearch();
+  TestOriginalVmArenaBlocks();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
