@@ -206,22 +206,22 @@ int main(){
   PcMenuVisual frame;
   auto capture=[&](const PcMenuVisual& v){frame=v;return true;};
   std::string written_key;
-  unsigned writes=0,exits=0;
+  unsigned writes=0;
   auto save=[&](std::string_view key,std::string_view){
     written_key=key;++writes;return PcMenuCommitResult{true,false};
   };
   auto event=[&](PcEvent e){
-    return menu.Handle(owner,row,e,true,capture,read,save,[&](){++exits;return true;});
+    return menu.Handle(owner,row,e,true,capture,read,save);
   };
   Check(menu.Enter(owner,row,capture));
-  Check(event(PcEvent::Select)&&frame.count==6&&frame.rows[0]=="> Display");
+  Check(event(PcEvent::Select)&&frame.count==5&&frame.rows[0]=="> Display");
   Check(event(PcEvent::Select)&&frame.title.starts_with("Display ")&&writes==0);
   Check(frame.rows[0].find("Display Mode")!=std::string::npos);
   Check(event(PcEvent::Increase)&&written_key=="display_mode"&&writes==1);
   Check(frame.rows[0].find("(restart)")!=std::string::npos);
   Check(menu.HasOpenPage());
-  Check(menu.Escape(owner,row,capture,[&](){++exits;return true;}) &&
-        frame.rows[0]=="> Display" && writes==1 && exits==0);
+  Check(menu.Escape(owner,row,capture) &&
+        frame.rows[0]=="> Display" && writes==1);
   Check(event(PcEvent::Down)&&frame.rows[1]=="> Graphics");
   Check(event(PcEvent::Select)&&frame.title.starts_with("Graphics ")&&writes==1);
   Check(event(PcEvent::Back));
@@ -230,15 +230,10 @@ int main(){
   Check(event(PcEvent::Down)&&frame.rows[4]=="> Enhancements");
   Check(event(PcEvent::Select)&&frame.title.starts_with("Enhancements ")&&writes==1);
   Check(event(PcEvent::Back));
-  Check(event(PcEvent::Down)&&frame.rows[5]=="> Exit to Windows");
-  Check(event(PcEvent::Select)&&frame.title=="Exit to Windows?"&&exits==0);
-  Check(menu.Escape(owner,row,capture,[&](){++exits;return true;}) &&
-        frame.rows[5]=="> Exit to Windows" && exits==0);
-  Check(event(PcEvent::Select)&&frame.title=="Exit to Windows?");
-  Check(event(PcEvent::Select)&&exits==0); // default No
-  Check(event(PcEvent::Select)&&frame.title=="Exit to Windows?");
-  Check(event(PcEvent::Down)&&event(PcEvent::Select)&&exits==1);
-  Check(!menu.Owns(owner,row));
+  Check(event(PcEvent::Down)&&frame.count==5&&frame.rows[0]=="> Display");
+  Check(event(PcEvent::Up)&&frame.rows[4]=="> Enhancements");
+  Check(menu.Escape(owner,row,capture)&&!menu.HasOpenPage()&&menu.Owns(owner,row));
+  Check(writes==1);
 
   // A deferred setting can be applied by the retail engine while the
   // page is closed. Reconcile actual values on reopening, without
@@ -292,7 +287,7 @@ int main(){
     return PcMenuCommitResult{true,false};
   };
   auto display_event=[&](PcEvent e,const std::function<std::string(std::string_view,bool)>& modes){
-    return menu.Handle(owner,row,e,true,capture,read_display,save_mode,{},modes,
+    return menu.Handle(owner,row,e,true,capture,read_display,save_mode,modes,
       [&](std::string_view value){
         const auto size=hulk::display::ParseHostSize(value);
         return size && resize.PendingSize(size->width,size->height);
@@ -399,15 +394,19 @@ int main(){
   Check(menu.Handle(owner,row,PcEvent::Select,true,capture,bad_read,save));
   Check(!menu.Owns(owner,row));
 
-  // Unavailable exit restores category navigation; no trapped dialog.
+  // Every cycle through Settings categories is closed over the five
+  // settings pages. Escape returns to the native entry, never to a quit
+  // dialog, including after repeated page re-entry.
   Check(menu.Enter(owner,row,capture));
-  auto failed_exit=[&](PcEvent e){
-    return menu.Handle(owner,row,e,true,capture,read,save,[](){return false;});
-  };
-  Check(failed_exit(PcEvent::Select));
-  Check(failed_exit(PcEvent::Up));
-  Check(failed_exit(PcEvent::Select));
-  Check(failed_exit(PcEvent::Down));
-  Check(failed_exit(PcEvent::Select)&&frame.count==6&&frame.rows[5]=="> Exit to Windows");
+  Check(no_exit(PcEvent::Select));
+  const auto before_navigation=writes;
+  for(size_t i=0;i<100u;++i) {
+    Check(no_exit(PcEvent::Down));
+    Check(frame.count==kPcSettingsCategories.size());
+    for(size_t j=0;j<frame.count;++j)
+      Check(frame.rows[j].find("Exit")==std::string::npos);
+  }
+  Check(writes==before_navigation);
+  Check(menu.Escape(owner,row,capture)&&!menu.HasOpenPage());
   Check(menu.Owns(owner,row));
 }

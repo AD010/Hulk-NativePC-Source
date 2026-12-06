@@ -1396,6 +1396,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         settings_escape=bridge.split("bool TickOriginalPcSettingsEscape(",1)[1].split("void RetryOriginalPcSettingsEntry(",1)[0]
         self.assertIn("g_original_pc_storage_menu.Escape(root,row,paint);",settings_escape)
         self.assertNotIn("GameWindowRequestClose()",settings_escape)
+        settings_model=(ROOT / "native_port/src/eor_original_pc_menu.h").read_text()
+        self.assertNotIn("request_exit",settings_model)
+        self.assertNotIn("PcSettingsSection::Exit",settings_model)
+        self.assertNotIn("Exit to Windows",settings_model)
         tick=bridge.split("bool TickOriginalFrontendExit(",1)[1].split("const auto down=",1)[0]
         self.assertIn("OriginalFrontendExitStateAllowed",tick)
         self.assertIn("ReadOriginalCommittedState",tick)

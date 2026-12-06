@@ -1162,7 +1162,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
             if(result.persisted && key=="window_size")
               (void)hulk::GameWindowQueueResolution(value);
             return result;
-          },{}, // Exit belongs exclusively to the original SinglePlayer title state.
+          }, // Exit belongs exclusively to the original SinglePlayer title state.
           [](std::string_view current,bool forward) {
             return hulk::GameWindowNextResolution(current,forward);
           },[](std::string_view value) {

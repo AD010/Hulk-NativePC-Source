@@ -3,7 +3,6 @@
 // console storage row supplies layout, focus and native text rendering.
 #include "eor_original_pc_page_view.h"
 #include "eor_original_vm_context.h"
-#include "eor_exit_confirmation.h"
 #include "eor_pc_settings_focus.h"
 #include "native_pc_menu_rows.h"
 #include <charconv>
@@ -100,22 +99,18 @@ std::optional<PcSettingsEvent> CapturePcSettingsEvent(uint32_t root,uint32_t con
 inline constexpr std::string_view kPcEntryText="PC Settings";
 // Menu-driving bindings are editable, but apply only after restart.
 // Gameplay-only bindings, camera, display and graphics remain editable.
-enum class PcSettingsSection { Entry, Categories, Graphics, Controls, Audio, Exit, Display, Enhancements };
+enum class PcSettingsSection { Entry, Categories, Graphics, Controls, Audio, Display, Enhancements };
 // Keep names, dispatch and wraparound in one table. The stock EoR view
 // has seven authenticated row slots; do not invent additional widgets.
 struct PcSettingsCategory { PcSettingsSection section; std::string_view name; };
-inline constexpr std::array<PcSettingsCategory,6> kPcSettingsCategories{{
+inline constexpr std::array<PcSettingsCategory,5> kPcSettingsCategories{{
   {PcSettingsSection::Display,"Display"},
   {PcSettingsSection::Graphics,"Graphics"},
   {PcSettingsSection::Controls,"Controls"},
   {PcSettingsSection::Audio,"Audio"},
-  {PcSettingsSection::Enhancements,"Enhancements"},
-  {PcSettingsSection::Exit,"Exit to Windows"}
+  {PcSettingsSection::Enhancements,"Enhancements"}
 }};
 static_assert(kPcSettingsCategories.size()<=kNativePcPageRows);
-inline constexpr size_t PcCategoryCount(bool can_exit) noexcept {
-  return kPcSettingsCategories.size()-(can_exit?0u:1u);
-}
 inline constexpr std::string_view PcCategoryName(PcSettingsSection section) noexcept {
   for(const auto& category:kPcSettingsCategories)
     if(category.section==section)return category.name;
@@ -288,7 +283,7 @@ class PcSettingsEscapeEdges {
 // freshly authenticated native row visibility and selector focus.
 class OriginalPcStorageMenu {
  public:
-  void Leave() noexcept {owner_=row_=0;section_=PcSettingsSection::Entry;cursor_=category_=0;exit_.Reset();}
+  void Leave() noexcept {owner_=row_=0;section_=PcSettingsSection::Entry;cursor_=category_=0;}
   bool Owns(uint32_t owner,uint32_t row) const noexcept {
     return owner_ && row_ && owner_==owner && row_==row;
   }
@@ -296,14 +291,12 @@ class OriginalPcStorageMenu {
     return owner_ && row_ && section_!=PcSettingsSection::Entry;
   }
   template<class Paint>
-  bool Escape(uint32_t owner,uint32_t row,Paint& paint,
-              const std::function<bool()>& request_exit={}) {
+  bool Escape(uint32_t owner,uint32_t row,Paint& paint) {
     if(!HasOpenPage() || !Owns(owner,row))return false;
     // Back changes only navigation, never a setting or the exit choice.
     return Handle(owner,row,PcEvent::Back,true,paint,
         [](std::string_view){return std::string{};},
-        [](std::string_view,std::string_view){return options::PcMenuCommitResult{};},
-        request_exit);
+        [](std::string_view,std::string_view){return options::PcMenuCommitResult{};});
   }
   // A native shortcut poll can observe an actual selector losing focus
   // before the retail VM sends its next navigation event. Restore the
@@ -324,7 +317,6 @@ class OriginalPcStorageMenu {
   template<class Paint,class ReadValue,class Commit>
   bool Handle(uint32_t owner,uint32_t row,PcEvent event,bool focused,
       Paint&& paint,ReadValue&& read_value,Commit&& commit,
-      const std::function<bool()>& request_exit={},
       const std::function<std::string(std::string_view,bool)>& next_resolution={},
       const std::function<bool(std::string_view)>& resolution_pending={}) {
     if(!Owns(owner,row))return false;
@@ -340,31 +332,20 @@ class OriginalPcStorageMenu {
       if(section_!=PcSettingsSection::Entry) {
         // Never let a retail action run against a partially restored page.
         if(!PaintPcMenuEntry(paint,kPcEntryText))return failed_pc_paint();
-        section_=PcSettingsSection::Entry;cursor_=category_=0;exit_.Reset();
+        section_=PcSettingsSection::Entry;cursor_=category_=0;
       }
       return false;
     }
     const auto show_categories=[&]() {
       PcMenuVisual frame;
       frame.title="PC Settings";
-      frame.count=PcCategoryCount(bool(request_exit));
+      frame.count=kPcSettingsCategories.size();
       category_%=frame.count;
       frame.compact=frame.title+": "+std::string(kPcSettingsCategories[category_].name)+" (Select)";
       for(size_t i=0;i<frame.count;++i)
         frame.rows[i]=(i==category_?"> ":"  ")+std::string(kPcSettingsCategories[i].name);
       if(PaintPcMenuVisual(paint,frame))return true;
       return failed_pc_paint();
-    };
-    const auto show_exit=[&]() {
-      PcMenuVisual frame;
-      frame.title="Exit to Windows?";
-      frame.count=3;
-      frame.rows[0]=frame.title;
-      frame.rows[1]=exit_.Yes()?"  No - return":"> No - return";
-      frame.rows[2]=exit_.Yes()?"> Yes - exit to Windows":"  Yes - exit to Windows";
-      frame.compact=frame.title+(exit_.Yes()?" Yes":" No")+" (Select / Left / Right)";
-      if(PaintPcMenuVisual(paint,frame))return true;
-      return failed_pc_paint(); // consumed PC event; never dispatch original storage action
     };
     if(section_==PcSettingsSection::Entry) {
       if(event!=PcEvent::Select)return false;
@@ -379,27 +360,8 @@ class OriginalPcStorageMenu {
       section_=PcSettingsSection::Categories;cursor_=0;
       return show_categories();
     }
-    if(section_==PcSettingsSection::Exit) {
-      auto input=PcExitInput::None;
-      if(event==PcEvent::Select)input=PcExitInput::Select;
-      else if(event==PcEvent::Up || event==PcEvent::Down ||
-              event==PcEvent::Increase || event==PcEvent::Decrease)input=PcExitInput::Toggle;
-      const auto result=exit_.Handle(input);
-      if(result==PcExitResult::Cancel) {
-        exit_.Reset();section_=PcSettingsSection::Categories;
-        (void)show_categories();return true;
-      }
-      if(result==PcExitResult::Confirm) {
-        if(request_exit && request_exit()){Leave();return true;}
-        exit_.Reset();
-        // Restore the category list, not a hidden confirmation session.
-        section_=PcSettingsSection::Categories;
-        return show_categories();
-      }
-      return show_exit();
-    }
     if(section_==PcSettingsSection::Categories) {
-      const size_t count=PcCategoryCount(bool(request_exit));
+      const size_t count=kPcSettingsCategories.size();
       category_%=count;
       if(event==PcEvent::Up || event==PcEvent::Down) {
         category_=(category_+(event==PcEvent::Up?count-1u:1u))%count;
@@ -407,9 +369,6 @@ class OriginalPcStorageMenu {
       }
       if(event!=PcEvent::Select)return true;
       const auto next=kPcSettingsCategories[category_].section;
-      if(next==PcSettingsSection::Exit) {
-        exit_.Reset();section_=next;return show_exit();
-      }
       section_=next;cursor_=0;
       // Opening a page must not modify its first setting.
       event=PcEvent::None;
@@ -499,7 +458,6 @@ class OriginalPcStorageMenu {
   }
  private:
   uint32_t owner_=0,row_=0;PcSettingsSection section_=PcSettingsSection::Entry;size_t cursor_=0,category_=0;
-  PcExitConfirmation exit_;
   std::map<std::string,std::string,std::less<>> pending_;
 };
 } // namespace hulk::eor::ui
