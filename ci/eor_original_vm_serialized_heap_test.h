@@ -87,6 +87,13 @@ inline void TestOriginalVmSerializedHeap(){
     ++ready;while(!start.load())std::this_thread::yield();
     for(U i=0;i<rounds;++i){
       const U v=(worker*31u+i)&255u;
+      check(!domain.CreateResourceDescriptor(reference_text,invalid));
+      const U descriptor=domain.CreateResourceDescriptor(reference_text,category_text);
+      check(descriptor&&domain.ReadResourceDescriptor(descriptor)==std::pair<std::string,U>{"'foo-bar'",5u});
+      check(domain.ReleaseResourceDescriptor(descriptor));
+      const U empty_descriptor=domain.CreateResourceDescriptor(0u,category_text);
+      check(empty_descriptor&&domain.ReadResourceDescriptor(empty_descriptor)==std::pair<std::string,U>{"",5u});
+      check(domain.ReleaseResourceDescriptor(empty_descriptor));
       check(!domain.CreateResourceReference(v,invalid));
       const U resource=domain.CreateResourceReference(v,category_text);check(resource&&domain.ReadDerivedReference(resource)==std::array<U,2>{v,5u});
       check(domain.ReadResourceCategoryNames(resource)==std::array<std::string,2>{"model","Models"});
