@@ -43,6 +43,7 @@
 #include "eor_anim_pool_lifecycle_test.h"
 #include "eor_anim_pool_imports_test.h"
 #include "eor_anim_native_auxiliary_refs_test.h"
+#include "eor_anim_heap_dispatch_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -94,6 +95,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAnimationPoolLifecycle();
   TestOriginalAnimationPoolImports();
   TestNativeAnimationAuxiliaryReferences();
+  TestOriginalAnimationHeapDispatch();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
