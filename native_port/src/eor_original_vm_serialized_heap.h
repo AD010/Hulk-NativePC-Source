@@ -4,6 +4,7 @@
 #include "eor_original_vm_vector_ops.h"
 #include "eor_original_vm_reference_conversion.h"
 #include "eor_original_vm_integer_formatter.h"
+#include "eor_original_vm_floating_literal.h"
 #include <array>
 #include <mutex>
 #include <optional>
@@ -141,6 +142,26 @@ template<class Ops> class OriginalVmSerializedHeap {
     if(!BuildOriginalVmFormatCall(type==0x82000498u?0x826b3230u:0x826c6c98u,p,call,ops_))return 0u;
     const U buffer=format_scratch+20u;std::int32_t length=0;
     if(!FormatOriginalVmIntegerLiteral(buffer,16u,call,format_scratch,length,ops_)||length<0||length>=16)return 0u;
+    const auto out=values_.AllocateVmValue(16u,16u);
+    if(!out)return 0u;
+    InitializeOriginalVmStringValue(out,0u,values_);
+    if(values_.TryAssignString(out+12u,buffer,static_cast<U>(length)))return out;
+    DeleteOriginalVmStringValue(out,1u,values_);return 0u;
+  }
+  // Exact float/vector VM literals. Caller provides 618 writable bytes
+  // of nonaliasing scratch, exclusive to this domain. Ops must implement
+  // the verified fixed-format memory/locale contract. Guarded allocation,
+  // no external virtual callbacks or original runtime replacement.
+  U ConvertFloatingToString(U p,U format_scratch){
+    std::lock_guard lock(mutex_);
+    if(!p)return 0u;
+    const auto type=values_.ReadWord(p);
+    const U method=type==0x82000430u?0x826b2cd0u:type==0x82000ed8u?0x826c4180u:type==0x820735f0u?0x826edff8u:0u;
+    if(!method)return 0u;
+    OriginalVmFormatCall call;
+    if(!BuildOriginalVmFormatCall(method,p,call,ops_))return 0u;
+    const U buffer=format_scratch+426u;std::int32_t length=0;
+    if(!FormatOriginalVmFloatingLiteral(buffer,192u,call,format_scratch,length,ops_)||length<0||length>=192)return 0u;
     const auto out=values_.AllocateVmValue(16u,16u);
     if(!out)return 0u;
     InitializeOriginalVmStringValue(out,0u,values_);
