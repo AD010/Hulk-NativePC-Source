@@ -270,6 +270,7 @@ REX_EXTERN(sub_8234B108);
 REX_EXTERN(sub_8234B200);
 REX_EXTERN(sub_8234B310);
 REX_EXTERN(sub_8234B350);
+REX_EXTERN(sub_8234B048);
 REX_EXTERN(sub_8234B400);
 REX_EXTERN(sub_8234B2B8);
 namespace {
@@ -311,6 +312,7 @@ struct PcMenuGuestScratch {
       case ui::kNotificationInitialize:fn=&sub_8234B200;break;
       case ui::kNotificationAccept:fn=&sub_8234B310;break;
       case ui::kNotificationDecline:fn=&sub_8234B350;break;
+      case ui::kNotificationCommitResponse:fn=&sub_8234B048;break;
       case ui::kNotificationUpdate:fn=&sub_8234B400;break;
       case ui::kNotificationDestroy:fn=&sub_8234B2B8;break;
       default:return {};
@@ -596,10 +598,16 @@ bool CompleteFrontendNotification(PcMenuGuestScratch& scratch,Read& read,
   }
   if(!reply || !ui::OriginalNotificationMayDeliver(*reply))return false;
   if(explicit_accept && reply->result!=(*explicit_accept?0u:1u))return false;
-  // Original 8234B048 sets completion flags before its callback; update
-  // owns the actual native cleanup. This host request has a null PPC
-  // callback, so only the verified response zero is allowed to close Win32.
-  if(reply->result==0u) {
+  // Commit using the original one-shot callback guard before dispatching
+  // the PC-only host response. The guest callback is deliberately null.
+  const uint32_t result=reply->result;
+  const std::array<uint32_t,1> args{object};
+  if(!scratch.Invoke(ui::kNotificationCommitResponse,args) ||
+      !g_frontend_notification.Owned(read))return false;
+  reply=ui::ReadOriginalNotificationReply(object,read);
+  if(!reply || !ui::OriginalNotificationCommitted(*reply,result))return false;
+  // Original update owns cleanup after the committed response.
+  if(result==0u) {
     if(hulk::GameWindowRequestClose())
       REXLOG_INFO("[HULK/FRONTEND-EXIT] confirmed Windows close");
     else REXLOG_WARN("[HULK/FRONTEND-EXIT] window close unavailable");
