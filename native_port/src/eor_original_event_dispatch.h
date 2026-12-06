@@ -44,7 +44,9 @@ template<class Ops> std::uint32_t QueryOriginalEvent(std::uint32_t owner,
   return ops.ExecuteEventMethod(interpreter,method,event);
 }
 // USA 825BAAD4..825BAB18: notification skips disabled owners and
-// releases the returned VM value (including null) before returning 1.
+// calls the release routine unconditionally before returning 1. The lower
+// 826B2028 body requires a nonnull valid VM object; null in a mocked call
+// trace is not evidence that the real release tolerates null.
 template<class Ops> std::uint32_t NotifyOriginalEvent(std::uint32_t owner,
     std::uint32_t event,Ops& ops) {
   if(ops.ReadWord(owner+16u)&0x20000000u)return 0u;
