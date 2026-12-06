@@ -25,10 +25,13 @@ inline void TestOriginalVmHeapArenaBackend() {
     void ReleaseVmDescriptorPool(U,U,U){std::abort();}
     void PrepareVmHeapRelocations(U h){Check(h==0x1000u&&lock44==1u);++prepared;}
     void FinishVmHeapRelocations(U h){Check(h==0x1000u&&!lock44&&!lock72);++finished;}
+    void CallVmRelocationFinalizer(U f){Check(f==0x87654321u&&!lock44&&!lock72);++finished;}
     void CallVmRelocation(U f,U d){Check(f==0x12345678u&&lock44==1u&&ReadHalf(d+10u)==1u&&ReadWord(d)<0x9000u);++callbacks;}
-  } ops;
+  };
   const auto check=Ops::Check;
   constexpr U h=0x1000u,a=h+4u,scratch=0x2000u,descriptors=0x3100u;
+  for(bool recovered:{false,true}){
+  Ops ops;
   OriginalVmHeapArenaBackend<Ops> heap(ops,h);
   InitializeOriginalVmArena(a,0x4000u,0x6000u,ops);
   const U first=SearchOriginalVmArena(a,4096u,4u,0u,0u,true,heap);check(first!=0u);
@@ -45,9 +48,15 @@ inline void TestOriginalVmHeapArenaBackend() {
   for(U i=0;i<8u;i+=2u)heap.Release(h,tokens[i]);
   for(U i=0;i<4u;++i)ops.WriteWord(0x3000u+4u*i,tokens[2u*i+1u]);
   ops.WriteWord(h+188u,0x3000u);
-  CompactOriginalVmHeap(h,ops);check(ops.prepared==1u&&ops.finished==1u&&ops.callbacks==4u);
+  if(recovered){
+    ops.WriteWord(h+184u,descriptors);ops.WriteWord(h+232u,0x3200u);
+    ops.WriteWord(0x3200u,0x87654321u);ops.WriteWord(0x3208u,0u);
+    CompactOriginalVmHeap<true>(h,ops);
+  }else CompactOriginalVmHeap(h,ops);
+  check(ops.prepared==(recovered?0u:1u)&&ops.finished==1u&&ops.callbacks==4u);
   for(U i=1;i<8u;i+=2u){const U p=ops.ReadWord(tokens[i]);check(p<original[i]&&(p&15u)==0u);for(U j=0;j<64u;++j)check(ops.ReadByte(p+j)==((i*64u+j)&255u));heap.Release(h,tokens[i]);}
   check(ops.ReadWord(h+228u)==0u&&!ops.lock44&&!ops.lock72);
   check(heap.AllocateVmRaw(0x7ffffff0u,4u,0u,0u)==0u&&ops.reclaims==1u);
   check(ops.ReadWord(a)==ops.ReadWord(a+4u)&&ops.ReadWord(a)==ops.ReadWord(a+8u));
+  }
 }
