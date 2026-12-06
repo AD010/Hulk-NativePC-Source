@@ -1,5 +1,6 @@
 #pragma once
 #include "Sm3GeometryView.h"
+#include "Sm3SkinningContract.h"
 #include <algorithm>
 #include <tuple>
 #include <utility>
@@ -67,6 +68,13 @@ inline bool MatchesGeometryRecord(const GeometryCatalogRecord& r,std::span<const
     if(bytes.size()!=r.bytes||!ParseGeometry(bytes,g)||g.model!=r.model||g.sourceOffset!=r.sourceOffset||
        g.source!=r.source||g.vertexCount!=r.vertices||g.indexCount!=r.indices||g.stride!=r.stride||
        g.attributeCount!=r.attributes)return false;
+    unsigned weight=NoSkinLane,index=NoSkinLane;
+    for(unsigned i=0;i<g.attributeCount;++i){
+        const auto& a=g.attributes[i];
+        if(a.usage==1)weight=a.offset;
+        if(a.usage==2)index=a.offset;
+    }
+    if(CheckSourceSkinning(g.vertices,g.vertexCount,g.stride,r.paletteCount,weight,index)==SourceSkinning::Invalid)return false;
     out=g;return true;
 }
 }
