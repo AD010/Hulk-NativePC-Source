@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_original_vm_value_heap.h"
+#include "eor_original_vm_integer_value.h"
 #include <mutex>
 #include <optional>
 #include <string>
@@ -26,12 +27,13 @@ class OriginalVmSerializedHeapLocks {
 template<class Ops> class OriginalVmSerializedHeap {
   using U=std::uint32_t;
   std::mutex mutex_;
+  Ops& ops_;
   U manager_;
   OriginalVmHeapArenaBackend<Ops,true,true,true> heap_;
   OriginalVmValueHeap<Ops,decltype(heap_)> values_;
  public:
   OriginalVmSerializedHeap(Ops& ops,U manager,U scratch)
-      :manager_(manager),heap_(ops,manager),values_(ops,heap_,manager,scratch){}
+      :ops_(ops),manager_(manager),heap_(ops,manager),values_(ops,heap_,manager,scratch){}
   OriginalVmSerializedHeap(const OriginalVmSerializedHeap&)=delete;
   OriginalVmSerializedHeap& operator=(const OriginalVmSerializedHeap&)=delete;
   U CreateByte(U value){
@@ -39,6 +41,19 @@ template<class Ops> class OriginalVmSerializedHeap {
     const auto p=CreateOriginalVmByteValue(values_);
     if(p)values_.WriteByte(p+12u,value);
     return p;
+  }
+  U CreateInteger(U value){
+    std::lock_guard lock(mutex_);
+    const auto p=CreateOriginalVmIntegerValue(values_);
+    if(p)values_.WriteWord(p+12u,value);
+    return p;
+  }
+  // Unobserved values only; 12 writable scratch bytes and a NUL-terminated
+  // input must be valid, nonaliasing and exclusive to this domain.
+  bool ParseInteger(U p,U text,U parse_scratch){
+    std::lock_guard lock(mutex_);
+    return p&&text&&values_.ReadWord(p)==0x82000498u&&!values_.ReadWord(p+8u)&&
+      ParseOriginalVmIntegerValue(p,text,parse_scratch,ops_);
   }
   U ConvertByte(U p,U type){
     std::lock_guard lock(mutex_);
