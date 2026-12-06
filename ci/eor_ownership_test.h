@@ -71,6 +71,7 @@
 #include "eor_original_vm_pool_shutdown_test.h"
 #include "eor_original_vm_heap_region_test.h"
 #include "eor_original_vm_value_heap_test.h"
+#include "eor_original_vm_serialized_heap_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -150,6 +151,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmPoolShutdown();
   TestOriginalVmHeapRegion();
   TestOriginalVmValueHeap();
+  TestOriginalVmSerializedHeap();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
