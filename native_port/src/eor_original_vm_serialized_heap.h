@@ -5,6 +5,7 @@
 #include "eor_original_vm_resource_descriptor.h"
 #include "eor_original_vm_resource_expression.h"
 #include "eor_original_vm_literal_domain.h"
+#include "eor_original_vm_instance_copy.h"
 #include "eor_original_vm_integer_formatter.h"
 #include "eor_original_vm_floating_literal.h"
 #include <array>
@@ -92,6 +93,9 @@ template<class Ops> class OriginalVmSerializedHeap {
     std::lock_guard lock(mutex_);if(!p||values_.ReadWord(p)!=0x82072898u||values_.ReadWord(p+12u))return std::nullopt;
     std::vector<U> result;for(auto node=values_.ReadWord(p+20u);node;node=values_.ReadWord(node+8u))result.push_back(values_.ReadWord(node));
     std::reverse(result.begin(),result.end());return result;
+  }
+  U ConvertInstanceReference(U p,U type){
+    std::lock_guard lock(mutex_);return ConvertGuardedVmInstanceReference(p,type,values_);
   }
   U CreateByte(U value){
     std::lock_guard lock(mutex_);
