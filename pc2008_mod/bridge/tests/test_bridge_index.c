@@ -18,6 +18,16 @@ static size_t fixture(unsigned char *p){
  }
  put(p+212,(uint32_t)at);put(p+at,1000);return at+4;
 }
+static void check_names(const HbGroup *g){
+ const size_t lengths[]={0,1,239,240,241};
+ for(size_t i=0;i<sizeof(lengths)/sizeof(lengths[0]);++i){
+  unsigned char f[288]={0};size_t length=lengths[i];
+  put(f,1);put(f+4,123);put(f+8,4);put(f+12,28);
+  memset(f+16,'A',length);memset(f+17+length,0x5a,8);
+  size_t size=(25+length+31)&~(size_t)31;
+  assert(HbArcDirectory(g,32,(uint32_t)(32+size),f,size)==(length>0&&length<=240));
+ }
+}
 int main(void){
  unsigned char p[2048]={0},q[2048]={0},footer[32]={0};HbGroup a[26],b[26];
  size_t n=fixture(p);memcpy(q,p,n);
@@ -32,6 +42,7 @@ int main(void){
  assert(!HbIndexCompatible(a,b,8192u));
  put(footer,1);put(footer+4,123);put(footer+8,4);put(footer+12,28);footer[16]='x';
  assert(HbArcDirectory(a+6,32,64,footer,32));
+ check_names(a+6);
  footer[4]^=1;assert(!HbArcDirectory(a+6,32,64,footer,32));footer[4]^=1;
  assert(!HbArcDirectory(a+6,32,64,footer,31));
  ((unsigned char*)HbProps(b,0))[0]^=1;assert(!HbIndexCompatible(a,b,1));

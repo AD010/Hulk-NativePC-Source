@@ -156,7 +156,8 @@ def parse_arc_footer(arc:bytes, entries:dict):
         if at+12>len(arc):raise ValueError('Truncated EoR ARC entry')
         key,offset,size=struct.unpack_from('<III',arc,at)
         at+=12
-        end=arc.find(b'\0',at,min(len(arc),at+240))
+        # The 240-byte name limit excludes its terminating NUL (find end is exclusive).
+        end=arc.find(b'\0',at,min(len(arc),at+241))
         if end<at+1:raise ValueError('Malformed original ARC resource name')
         name=arc[at:end]
         at=end+1

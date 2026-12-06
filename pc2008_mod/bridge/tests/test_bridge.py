@@ -19,6 +19,25 @@ def sample_shader(version):
                        0x02000001,0x800f0000,0xa0e40000,0xffff)
 
 class BridgeTests(unittest.TestCase):
+    def test_arc_name_boundary(self):
+        entries={1:(4,1,0)}
+        directory=5
+        prefix=struct.pack('<I',directory)+b'X'
+        stamp=bytes(range(1,9))
+        for length in (1,239,240):
+            with self.subTest(length=length):
+                names={1:(b'A'*length,stamp)}
+                footer=bridge.pack_arc_footer(entries,names,directory)
+                self.assertEqual(bridge.parse_arc_footer(prefix+footer,entries),(directory,names))
+        for length in (0,241):
+            with self.subTest(length=length):
+                name=b'A'*length
+                with self.assertRaises(ValueError):
+                    bridge.pack_arc_footer(entries,{1:(name,stamp)},directory)
+                raw=prefix+struct.pack('<IIII',1,1,4,1)+name+b'\0'+stamp
+                raw+=b'\0'*(-len(raw)%32)
+                with self.assertRaisesRegex(ValueError,'Malformed original ARC resource name'):
+                    bridge.parse_arc_footer(raw,entries)
     def test_pc_index_group_roundtrip(self):
         entries=[(name,{}) for name in GROUPS]
         sample=bridge.pack_index(entries)
