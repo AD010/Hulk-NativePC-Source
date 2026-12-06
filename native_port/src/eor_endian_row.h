@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include "eor_host_cpu_features.h"
 #if (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__))
 #include <immintrin.h>
 #define HULK_ENDIAN_ROW_AVX2 1
@@ -18,8 +19,9 @@ inline void SwapEndianScalar(std::byte* dst,const std::byte* src,size_t bytes) n
 }
 inline bool EndianRowHasAvx2() noexcept {
 #if HULK_ENDIAN_ROW_AVX2
-  // Compiler CPU feature probe includes OS support for extended vector state.
-  static const bool supported=__builtin_cpu_supports("avx2");
+  // Explicit host CPUID/XGETBV avoids __cpu_model from compiler-rt.
+  // The OS must enable both XMM and YMM state before the AVX2 path.
+  static const bool supported=cpu::DetectUsableAvx2();
   return supported;
 #else
   return false;

@@ -14,6 +14,16 @@ template<typename F> void Reject(F f) {
 }
 }
 int main() {
+  // Exhaust all feature-bit combinations before issuing any AVX2 instruction.
+  // A missing OSXSAVE bit, disabled YMM state or an absent leaf 7 must
+  // select the scalar path even when another feature bit is advertised.
+  for(unsigned max=0;max<9;++max)
+    for(unsigned flags=0;flags<8;++flags)
+      for(unsigned xcr0=0;xcr0<8;++xcr0)
+        for(unsigned avx2=0;avx2<2;++avx2)
+          assert(hulk::eor::cpu::HasUsableAvx2(max,flags<<26,xcr0,avx2<<5)==
+              (max>=7 && flags==7 && (xcr0&6)==6 && avx2));
+
   {
     // Differential test against the exact former full-image traversal.
     // Include R8 groups crossing a tile row, packed origins, partial
