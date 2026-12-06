@@ -195,3 +195,5 @@
 82688B00
 # ERTexture streaming completion publishes the active wrapper at 826880FC.
 82688038
+# Original ERTexture indirect relocation callback, registered by 82C112E8.
+82687E58

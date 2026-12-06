@@ -198,6 +198,41 @@ inline void RememberOriginalTextureAsset(uint32_t asset,OriginalTextureOwnerCach
   const auto bound=MaterialWord(word.data());
   if(bound)cache.Remember({asset,wrapper,bound,hash},read,user);
 }
+// USA 82687E58: relocation callback receives a handle, not ERTexture.
+// The original loads handle+4 before the callback and writes wrapper
+// at asset+88, fields +32 and +24. Observe only if that wrapper is
+// currently active (asset+20); no inference for inactive mip storage.
+struct OriginalTextureRelocation {
+  uint32_t asset=0,wrapper=0;
+};
+inline OriginalTextureRelocation CaptureOriginalTextureRelocation(
+    uint32_t handle,ReadGuestBytes read,void* user) noexcept {
+  std::array<std::byte,4> word{};
+  if(!read || !user || !handle || uint64_t(handle)+8u>(uint64_t{1}<<32) ||
+     !read(user,handle+4u,word.data(),word.size()))return {};
+  const auto asset=MaterialWord(word.data());
+  if(!asset || uint64_t(asset)+92u>(uint64_t{1}<<32) ||
+     !read(user,asset,word.data(),word.size()) || MaterialWord(word.data())!=0x82070CB8u ||
+     !read(user,asset+88u,word.data(),word.size()))return {};
+  const auto wrapper=MaterialWord(word.data());
+  if(!wrapper || uint64_t(wrapper)+36u>(uint64_t{1}<<32))return {};
+  return {asset,wrapper};
+}
+inline void RememberOriginalTextureRelocation(OriginalTextureRelocation relocation,
+    OriginalTextureOwnerCache& cache,ReadGuestBytes read,void* user) noexcept {
+  std::array<std::byte,4> word{};
+  if(!read || !user || !relocation.asset || !relocation.wrapper ||
+     uint64_t(relocation.asset)+92u>(uint64_t{1}<<32) ||
+     !read(user,relocation.asset+88u,word.data(),word.size()) ||
+     MaterialWord(word.data())!=relocation.wrapper ||
+     !read(user,relocation.asset+20u,word.data(),word.size()) ||
+     MaterialWord(word.data())!=relocation.wrapper ||
+     uint64_t(relocation.wrapper)+36u>(uint64_t{1}<<32) ||
+     !read(user,relocation.wrapper+24u,word.data(),word.size()))return;
+  const auto bound=MaterialWord(word.data());
+  if(const auto owner=ReadOriginalTextureOwner(relocation.asset,bound,read,user);
+     owner && owner->wrapper==relocation.wrapper)cache.Remember(*owner,read,user);
+}
 // Original particle parameter preparation uses wrappers, not the normal
 // item material descriptor. Learn the actual asset -> wrapper -> XDK
 // chain here; Find() still validates the current Draw's bound object.

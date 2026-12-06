@@ -129,6 +129,51 @@ int main() {
     Write(other,276,0u);assert(cache.Find(bound,Read,&other));
   }
 
+  // Original relocation receives an indirect handle; its +4 need not
+  // survive call-through. Never register an inactive streaming wrapper.
+  {
+    Memory p; OriginalTextureOwnerCache cache;
+    constexpr uint32_t asset=32u,handle=256u,wrapper=384u,other=448u;
+    constexpr uint32_t old=0xf4142000u,next=0xf4144000u,hash=0x12345678u;
+    Write(p,asset,0x82070CB8u);Write(p,asset+12,hash);
+    Write(p,asset+20,wrapper);Write(p,asset+88,wrapper);
+    Write(p,wrapper+24,old);Write(p,handle+4,asset);
+    RememberOriginalTextureAsset(asset,cache,Read,&p);
+    assert(cache.Find(old,Read,&p));
+    auto witness=CaptureOriginalTextureRelocation(handle,Read,&p);
+    assert(witness.asset==asset && witness.wrapper==wrapper);
+    Write(p,handle+4,0u);Write(p,wrapper+24,next);
+    assert(!cache.Find(old,Read,&p) && !cache.Find(next,Read,&p));
+    RememberOriginalTextureRelocation(witness,cache,Read,&p);
+    assert((cache.Find(next,Read,&p)==OriginalTextureOwner{asset,wrapper,next,hash}));
+    cache.Reset();Write(p,asset+20,other);Write(p,other+24,old);
+    RememberOriginalTextureRelocation(witness,cache,Read,&p);
+    assert(!cache.Find(next,Read,&p) && !cache.Find(old,Read,&p));
+    Write(p,asset+20,wrapper);Write(p,asset+88,other);
+    RememberOriginalTextureRelocation(witness,cache,Read,&p);
+    assert(!cache.Find(next,Read,&p));
+    Write(p,asset+88,wrapper);Write(p,asset,0u);
+    RememberOriginalTextureRelocation(witness,cache,Read,&p);
+    assert(!cache.Find(next,Read,&p));
+    Write(p,asset,0x82070CB8u);Write(p,asset+12,0u);
+    RememberOriginalTextureRelocation(witness,cache,Read,&p);
+    assert(!cache.Find(next,Read,&p));
+    Write(p,asset+12,hash);Write(p,handle+4,asset);
+    Write(p,asset+88,0xfffffff0u);
+    assert(!CaptureOriginalTextureRelocation(handle,Read,&p).asset);
+    Write(p,asset+88,wrapper);
+    assert(!CaptureOriginalTextureRelocation(0xfffffffcu,Read,&p).asset);
+    assert(!CaptureOriginalTextureRelocation(handle,nullptr,&p).asset);
+    assert(!CaptureOriginalTextureRelocation(handle,Read,nullptr).asset);
+    Write(p,handle+4,0xfffffff0u);
+    assert(!CaptureOriginalTextureRelocation(handle,Read,&p).asset);
+    RememberOriginalTextureRelocation({0xfffffff0u,wrapper},cache,Read,&p);
+    RememberOriginalTextureRelocation({asset,0xfffffff0u},cache,Read,&p);
+    RememberOriginalTextureRelocation(witness,cache,Read,&p);
+    assert(cache.Find(next,Read,&p));
+    Memory different=p;assert(!cache.Find(next,Read,&different));
+  }
+
   // Source material binds independent of the pass's state-write mask.
   // Both live object identities must match, not just the sampler slot.
   Memory row;

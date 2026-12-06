@@ -2299,6 +2299,18 @@ void ObserveOriginalEorTextureLifecycle(uint32_t method,uint32_t asset,
   RememberOriginalTextureAsset(asset,g_original_texture_owners,ReadGuest,base);
 }
 
+OriginalTextureRelocation CaptureOriginalEorTextureRelocation(uint32_t handle,
+    uint8_t* base) noexcept {
+  if(!CaptureEnabled() || !base)return {};
+  return CaptureOriginalTextureRelocation(handle,ReadGuest,base);
+}
+void FinishOriginalEorTextureRelocation(OriginalTextureRelocation witness,
+    uint8_t* base) noexcept {
+  if(!CaptureEnabled() || !base || !witness.asset)return;
+  std::lock_guard lock(g_mutex);
+  RememberOriginalTextureRelocation(witness,g_original_texture_owners,ReadGuest,base);
+}
+
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {

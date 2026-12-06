@@ -81,6 +81,10 @@ void ObserveOriginalEorShaderPass(
 // Original ERTexture post-call witness; never changes PPC registers.
 void ObserveOriginalEorTextureLifecycle(uint32_t method,uint32_t asset,
     uint8_t* base) noexcept;
+OriginalTextureRelocation CaptureOriginalEorTextureRelocation(uint32_t handle,
+    uint8_t* base) noexcept;
+void FinishOriginalEorTextureRelocation(OriginalTextureRelocation witness,
+    uint8_t* base) noexcept;
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept;
