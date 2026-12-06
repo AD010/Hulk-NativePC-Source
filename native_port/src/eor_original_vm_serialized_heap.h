@@ -1,0 +1,98 @@
+#pragma once
+#include "eor_original_vm_value_heap.h"
+#include <mutex>
+#include <optional>
+#include <string>
+
+namespace hulk::eor::source_fields {
+// Opt-in native lock policy for a single serialized domain. Original
+// +44/+72 acquisition order differs between initialization and page
+// growth. Map all logical locks to one recursive mutex instead of
+// reproducing that inversion with separate host mutexes. The original
+// address/timeout call trace is unchanged at the Ops boundary; this
+// does not implement the original independent lock ABI.
+class OriginalVmSerializedHeapLocks {
+  std::recursive_mutex mutex_;
+ public:
+  void LockVmHeap(std::uint32_t,std::uint32_t){mutex_.lock();}
+  void UnlockVmHeap(std::uint32_t){mutex_.unlock();}
+};
+// Host policy, not a matching implementation of XDK locks. One domain
+// must exclusively own the initialized, enabled manager, pool singleton,
+// scratch and address-space operations for its entire lifetime. Callers
+// own live value tokens; no concurrent use after destruction, no direct
+// writes or reentrant external callbacks. All recovered operations execute
+// under the same host mutex, including allocation, reads and reclamation.
+template<class Ops> class OriginalVmSerializedHeap {
+  using U=std::uint32_t;
+  std::mutex mutex_;
+  U manager_;
+  OriginalVmHeapArenaBackend<Ops,true,true,true> heap_;
+  OriginalVmValueHeap<Ops,decltype(heap_)> values_;
+ public:
+  OriginalVmSerializedHeap(Ops& ops,U manager,U scratch)
+      :manager_(manager),heap_(ops,manager),values_(ops,heap_,manager,scratch){}
+  OriginalVmSerializedHeap(const OriginalVmSerializedHeap&)=delete;
+  OriginalVmSerializedHeap& operator=(const OriginalVmSerializedHeap&)=delete;
+  U CreateByte(U value){
+    std::lock_guard lock(mutex_);
+    const auto p=CreateOriginalVmByteValue(values_);
+    if(p)values_.WriteByte(p+12u,value);
+    return p;
+  }
+  U ConvertByte(U p,U type){
+    std::lock_guard lock(mutex_);
+    return p?values_.ConvertKnownByteGuarded(p,type):0u;
+  }
+  U CreateString(U text,U length){
+    std::lock_guard lock(mutex_);
+    const auto p=values_.AllocateVmValue(16u,16u);
+    if(!p)return 0u;
+    InitializeOriginalVmStringValue(p,0u,values_);
+    if(values_.TryAssignString(p+12u,text,length))return p;
+    DeleteOriginalVmStringValue(p,1u,values_);return 0u;
+  }
+  bool SetString(U p,U text,U length){
+    std::lock_guard lock(mutex_);
+    return p&&values_.ReadWord(p)==0x820272b8u&&values_.TryAssignString(p+12u,text,length);
+  }
+  std::optional<U> ReadScalar(U p){
+    std::lock_guard lock(mutex_);
+    if(!p)return std::nullopt;
+    const auto type=values_.ReadWord(p);
+    if(type==0x82000500u)return values_.ReadByte(p+12u);
+    if(type==0x82000498u)return values_.ReadWord(p+12u);
+    return std::nullopt;
+  }
+  // Return an owned host snapshot, never an address into movable storage.
+  // With the enabled manager, odd string tokens are exactly 4096-byte
+  // raw page requests (including general-heap fallback). Other tokens
+  // resolve to pool payloads or managed physical blocks.
+  std::optional<std::string> ReadString(U p){
+    std::lock_guard lock(mutex_);
+    if(!p||values_.ReadWord(p)!=0x820272b8u)return std::nullopt;
+    const auto token=values_.ReadWord(p+12u);
+    if(token==kOriginalEmptyString)return std::string{};
+    if(!token)return std::nullopt;
+    const auto address=ResolveOriginalVmString(token,values_);
+    U capacity=0u;
+    if(token&2u){const auto size=values_.ReadHalf(token-2u);if(size<2u)return std::nullopt;capacity=size-2u;}
+    else if(token&1u)capacity=4096u;
+    else capacity=OriginalVmPayloadSize(address,values_);
+    std::string result;
+    for(U i=0;i<capacity;++i){const auto c=values_.ReadByte(address+i);if(!c)return result;result.push_back(static_cast<char>(c));}
+    return std::nullopt;
+  }
+  // Exclusive, unobserved values only; reference/observer lifetime is
+  // still the caller's responsibility. No arbitrary/stale token guarantee.
+  bool DestroyValue(U p){
+    std::lock_guard lock(mutex_);
+    if(!p||values_.ReadWord(p+4u)!=1u||values_.ReadWord(p+8u))return false;
+    const auto type=values_.ReadWord(p);
+    if(type==0x820272b8u){DeleteOriginalVmStringValue(p,1u,values_);return true;}
+    if(type!=0x82000500u&&type!=0x82000498u)return false;
+    DestroyOriginalVmScalarValue(p,type==0x82000500u,values_);values_.ReleaseVmValue(p,16u,16u);return true;
+  }
+  void Reclaim(){std::lock_guard lock(mutex_);heap_.ReclaimHeap(manager_,1u,1u);}
+};
+} // namespace hulk::eor::source_fields
