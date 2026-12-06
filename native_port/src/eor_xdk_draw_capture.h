@@ -3,6 +3,7 @@
 #pragma once
 #include <compare>
 #include "eor_xdk_guest_constants.h"
+#include "eor_engine_geometry_submission.h"
 #include "eor_xenos_topology.h"
 #include "eor_usa_material_textures.h"
 #include "eor_material_sampled_archive_keys.h"
@@ -917,39 +918,32 @@ inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOw
                      call.kind==Kind::DrawIndexedVertices;
   if(!quad && !indexed)return {};
   const uint32_t geometry=quad?r30:r31,engine=quad?r31:r30;
-  const auto word=[&](uint32_t base,uint32_t offset)->std::optional<uint32_t>{
+  const auto word=[&](uint32_t address)->std::optional<uint32_t>{
     std::array<std::byte,4> bytes{};
-    if(!base || uint64_t(base)+offset+4u>(uint64_t{1}<<32) ||
-       !read(user,base+offset,bytes.data(),bytes.size()))return {};
+    if(!read(user,address,bytes.data(),bytes.size()))return {};
     return MaterialWord(bytes.data());
   };
-  const auto device=word(engine,0u);
-  const auto decl=word(geometry,quad?0xc30u:0x84u);
-  const uint32_t vb_offset=quad?0xc58u:0x60u;
-  if(uint64_t(geometry)+vb_offset>UINT32_MAX)return {};
-  const auto vertex=geometry+vb_offset;
+  const auto prepared=native::PrepareEngineGeometrySubmission(
+      quad?native::EngineGeometryKind::ScreenStrip:
+           native::EngineGeometryKind::IndexedTriangles,geometry,engine,word);
+  if(!prepared)return {};
   const auto& live=*call.observed_vs_matrices;
-  if(!device || !*device || *device!=call.gpr[0] ||
-     live.original_guest_device!=*device || !decl || !*decl ||
-     *decl!=live.original_vertex_declaration_guest_object ||
-     vertex!=live.original_vertex_buffer_guest_objects[0])return {};
-  OriginalGeometryWrapperOwner owner{geometry,engine,*device,vertex,0,*decl,quad};
+  // Transitional XDK observation verifies the independent engine geometry
+  // contract. It does not derive its fields from hardware register state.
+  if(prepared->device!=call.gpr[0] ||
+     live.original_guest_device!=prepared->device ||
+     prepared->declaration!=live.original_vertex_declaration_guest_object ||
+     prepared->vertex!=live.original_vertex_buffer_guest_objects[0])return {};
   if(quad) {
-    // 8268BFD0 passes two triangles, Xenos strip topology 6; the wrapper
-    // converts these to four vertices via the original topology table.
-    if(call.gpr[1]!=6u || call.gpr[2]!=0u || call.gpr[3]!=4u)return {};
+    if(call.gpr[1]!=6u || call.gpr[2]!=0u ||
+       call.gpr[3]!=prepared->count)return {};
   } else {
-    // 8266768C loads geometry+16, divides by 3, and passes triangle
-    // count; 82676288 multiplies by three for XDK indexed count.
-    if(uint64_t(geometry)+0x30u>UINT32_MAX)return {};
-    const auto count=word(geometry,16u);
-    owner.index=geometry+0x30u;
-    if(!count || !*count || *count>INT32_MAX || *count%3u ||
-       call.gpr[1]!=4u || call.gpr[2] || call.gpr[3] ||
-       call.gpr[4]!=*count ||
-       owner.index!=live.original_index_buffer_guest_object)return {};
+    if(call.gpr[1]!=4u || call.gpr[2] || call.gpr[3] ||
+       call.gpr[4]!=prepared->count ||
+       prepared->index!=live.original_index_buffer_guest_object)return {};
   }
-  return owner;
+  return OriginalGeometryWrapperOwner{prepared->geometry,prepared->engine,
+      prepared->device,prepared->vertex,prepared->index,prepared->declaration,quad};
 }
 inline bool OriginalGeometryWrapperHasValidParent(const RawDraw& call) noexcept {
   if(!call.original_engine_shader_method)return true;

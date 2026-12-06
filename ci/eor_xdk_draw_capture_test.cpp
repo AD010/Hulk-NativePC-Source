@@ -502,6 +502,17 @@ int main() {
     live.original_vertex_buffer_guest_objects[0]=0x160;
     live.original_index_buffer_guest_object=0x130;
     W(mem,0x300,0x500);W(mem,0x184,0x900);W(mem,0x110,12);
+    // Independent EoR parameters can be produced before any XDK Draw.
+    // The production adapter below must agree with this source-only result.
+    const auto read=[&](uint32_t address)->std::optional<uint32_t>{
+      std::array<std::byte,4> bytes{};
+      if(!ReadFake(&mem,address,bytes.data(),bytes.size()))return {};
+      return MaterialWord(bytes.data());
+    };
+    const auto engine=hulk::eor::native::PrepareEngineGeometrySubmission(
+        hulk::eor::native::EngineGeometryKind::IndexedTriangles,0x100,0x300,read);
+    assert(engine && engine->count==12 && engine->index==0x130 &&
+           engine->vertex==0x160 && engine->declaration==0x900);
     const auto binding=ReadOriginalGeometryWrapperOwner(wrapper,0x300,0x100,ReadFake,&mem);
     assert(binding && binding->geometry==0x100 && binding->index==0x130);
     W(mem,0x110,15);
