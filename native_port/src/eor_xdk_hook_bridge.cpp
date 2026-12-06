@@ -1100,8 +1100,20 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
         // Some retail StateEnter paths are already executing before the
         // host session exists. Recover on the next authenticated UI event,
         // without stealing focus or consuming the original Back action.
-        if(!g_original_pc_storage_menu.Owns(event->root,row->object)) {
-          if(event->event==ui::PcEvent::Back)return false;
+        const auto& installed=g_pc_settings_shortcut;
+        const bool session_live=g_original_pc_storage_menu.Owns(event->root,row->object) &&
+            installed.base==base && installed.root.id.object==event->root &&
+            installed.row.id.object==row->object &&
+            ui::OriginalPcOwnerStillOwned(installed.root,read) &&
+            ui::OriginalPcOwnerStillOwned(installed.row,read);
+        if(!session_live) {
+          if(event->event==ui::PcEvent::Back) {
+            // Back belongs to the real page, never to a recycled PC
+            // session. Drop the logical cursor and let the retail VM run.
+            g_original_pc_storage_menu.Leave();
+            g_pc_settings_shortcut={};g_pc_settings_escape_edges.Reset();
+            return false;
+          }
           // A retail root can be destroyed/replaced without delivering its
           // StateEnter through our wrapper. A stale expanded-page flag
           // must not permanently block the first real PC settings event.
@@ -1116,6 +1128,17 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           if(!g_original_pc_storage_menu.Enter(event->root,row->object,paint))
             return false;
           RememberOriginalPcSettingsShortcut(base,event->root,*row,read);
+        }
+        // The preceding authenticated setter may synchronously replace
+        // the row. Never consume another UI action using only its address.
+        if(g_pc_settings_shortcut.base!=base ||
+           g_pc_settings_shortcut.root.id.object!=event->root ||
+           g_pc_settings_shortcut.row.id.object!=row->object ||
+           !ui::OriginalPcOwnerStillOwned(g_pc_settings_shortcut.root,read) ||
+           !ui::OriginalPcOwnerStillOwned(g_pc_settings_shortcut.row,read)) {
+          g_original_pc_storage_menu.Leave();
+          g_pc_settings_shortcut={};g_pc_settings_escape_edges.Reset();
+          return reject("PC settings owner changed during entry");
         }
         const auto selector=api.Find(row->object,ui::kSelectorChild);
         const bool focused=ui::ClassifyPcSettingsFocus(row_hidden,

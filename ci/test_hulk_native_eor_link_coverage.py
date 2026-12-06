@@ -1408,6 +1408,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",observe)
         self.assertIn("OriginalPcOwnerStillOwned(installed.row,read)",observe)
         self.assertIn("if(owner && !installed_live",observe)
+        dispatch=bridge.split("void DispatchOriginalPcMenu(",1)[1].split("CaptureOriginalCameraMenuOption(",1)[0]
+        self.assertIn("const bool session_live=g_original_pc_storage_menu.Owns(event->root,row->object)",dispatch)
+        self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",dispatch)
+        self.assertIn("OriginalPcOwnerStillOwned(installed.row,read)",dispatch)
+        self.assertLess(dispatch.index("PC settings owner changed during entry"),dispatch.index("g_original_pc_storage_menu.Handle("))
         retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
         self.assertIn("installed.base==base",retry)
         self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",retry)
