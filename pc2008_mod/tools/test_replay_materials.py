@@ -1,5 +1,6 @@
 import unittest
 from stage_pc_breakable_replay_materials import material_key,original_surface_key,allowed,RIGID,COLLISION,SOURCE_COLLISION
+from pc_breakable_specular_replay import SpecularReplay
 class TestReplay(unittest.TestCase):
  def setUp(self):
   self.s={'class_id':0x4d82b383,'w':(0,0,0xffffffff,0x3f800000,0,1,0,0,0,0,0),'ids':(10,20),'body':b'header00', 'tail':b'parameters'}
@@ -35,4 +36,31 @@ class TestReplay(unittest.TestCase):
  def test_collision(self):
   s={**self.s,'class_id':SOURCE_COLLISION,'ids':()};v=(COLLISION,(),None,bytes(49))
   self.assertTrue(allowed(s,(),v,{},{}));self.assertFalse(allowed(s,self.role,v,{},{}));self.assertFalse(allowed({**s,'ids':(1,)},(),v,{},{}));self.assertFalse(allowed(self.s,(),v,{},{}))
+class TestSpecularReplay(unittest.TestCase):
+ def setUp(self):
+  class Projection:
+   def verify(self,m,i,a):return a.get('authenticated',False)
+  self.s={'authenticated':True,'name':b'Metal','class_id':0x4d82b383,'w':(0,0,0xffffffff,0x3f800000,0,1,0,0,0,0,0),'ids':(10,20),'body':b'header00','tail':b'a'}
+  self.p={**self.s,'class_id':RIGID,'ids':(10,),'tail':bytes(53)}
+  self.role=((b'decl',32,False),);self.native={RIGID:(0xc73d1ca5,)};self.source={0x4d82b383:(0xc73d1ca5,0xb70c80a5)}
+  self.r=SpecularReplay(Projection(),self.source,self.native,allowed)
+ def add(self,m,tail=b'a',**kw):
+  self.r.observe(m,0,{**self.s,'tail':tail,**kw},self.p,self.role,self.role)
+ def select(self,**kw):return self.r.select(100,0,{**self.s,**kw},self.role)
+ def test_distinct_owners_and_values(self):
+  self.add(1);self.add(1,b'b');self.add(2);self.assertIsNone(self.select());self.add(3,b'b')
+  self.assertEqual(self.select(),((RIGID,(0,),None,bytes(49)),[1,2,3]))
+  self.assertIsNone(self.select(authenticated=False));self.assertIsNone(self.select(body=b'header01'))
+ def test_same_tail_rejected(self):
+  for m in (1,2,3):self.add(m)
+  self.assertIsNone(self.select())
+ def test_conflict_and_header(self):
+  self.add(1);self.add(2,b'b');self.add(3)
+  self.assertIsNotNone(self.select())
+  w=list(self.s['w']);w[4]=1
+  self.assertIsNone(self.select(w=tuple(w)))
+  self.r.observe(4,0,self.s,{**self.p,'name':b'Other'},self.role,self.role)
+  self.assertEqual(self.select()[1],[1,2,3])
+  self.r.observe(4,0,self.s,{**self.p,'ids':(20,)},self.role,self.role)
+  self.assertIsNone(self.select())
 if __name__=='__main__':unittest.main()

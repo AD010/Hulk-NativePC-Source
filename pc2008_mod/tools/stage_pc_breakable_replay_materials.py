@@ -22,6 +22,11 @@ REPLAY426_PINS = {
     'MODELS.ARC': '442c040ab85970d6eb876d4877ff1a0bfc153262ee07bcef8ba09d9a597a4508',
     'QUICKDAT.ARC': 'c84a806a19689920db45f8ffd27e52bd76c70dbff1e9a1380e83978f97b27ccd',
 }
+REPLAY431_PINS = {
+    'index.ind': 'fb8ac3a59ce4ae611aaeea00149383cd82f8d1925be33edefd4ac837b3dab6e4',
+    'MODELS.ARC': 'ad63d621e3964181e6ecc90659ac43745072fc490536251c2ee97ec851443954',
+    'QUICKDAT.ARC': '30ec10ed02c99029a2603ca34acab178acd6be782d954c1454a8dda2eae27d0d',
+}
 HELPER_SHA = 'd80df9859c6c0feb0dc1cd7ee9cdefe014af2d55ec416713bd76145e34ce5a4f'
 BANK_SHA = '344df7ee357002e7945b417eb0942d11461c6d56896c12bf759f11ebeee19cbf'
 RIGID, COLLISION, SOURCE_COLLISION = 0xbb1a407d, 0xeeda7df3, 0x5dba1685
@@ -63,9 +68,10 @@ def build(a):
     import reproduce_181 as r
     from pc_breakable_counted_texture_routes import native_schemas,source_schemas
     src,base=Path(a.original),Path(a.base)
-    extended=getattr(a,'separate_surface_word',False)
+    specular=getattr(a,'specular_replay',False)
+    extended=getattr(a,'separate_surface_word',False) or specular
     meta=Path(a.metadata_dir) if getattr(a,'metadata_dir',None) else base
-    pins=REPLAY426_PINS if extended else BASE_PINS
+    pins=REPLAY431_PINS if specular else REPLAY426_PINS if extended else BASE_PINS
     pcidx=checked(src/'indexPC.ind',r.PINS['indexPC.ind']);xbidx=checked(src/'index(3).ind',r.PINS['index(3).ind'])
     pc,xb=r.groups(pcidx,'<'),r.groups(xbidx,'>')
     pa=checked(src/'MODELS(1).ARC',r.PINS['models/MODELS(1).ARC']);xa=checked(src/'MODELS.ARC',r.PINS['models/MODELS.ARC'])
@@ -90,10 +96,21 @@ def build(a):
         return b,name,kind,ms,gs,end
     def roles(ms,gs):return {i:tuple(sorted({(m[1],m[2],bool(m[7])) for g in gs for m in g[3] if m[0]==i})) for i in range(len(ms))}
     original_headers=Counter()
+    spec=None
+    if specular:
+        from pc_breakable_specular_projection import SpecularProjection,EFFECTS
+        from pc_breakable_specular_replay import SpecularReplay
+        effects=checked(src/'SHADEREF.ARC','c335e0ad39be455e34dcf6e02dfbcac74d17184c6a39ceb38411cf9be42e89dd')
+        projection=SpecularProjection(exe,r.rec(Path(a.pc_effects).read_bytes(),pc['ShaderEffects'],0x81d1f366),{v[0]:r.rec(effects,xb['ShaderEffects'],v[0]) for v in EFFECTS.values()},wire)
+        spec=SpecularReplay(projection,source,native,allowed)
     if extended:
         for k in sorted(pc['Models']):
             _,_,_,ms,gs,_=get(pa,pc,k,'<');rr=roles(ms,gs)
             for i,s in enumerate(ms):original_headers[original_surface_key(s,rr[i],s['class_id'])]+=1
+            if spec is not None and k in xb['Models']:
+                _,_,_,xm,xg,_=get(xa,xb,k,'>');xr=roles(xm,xg)
+                for i,s in enumerate(xm):
+                    for j,p in enumerate(ms):spec.observe(k,i,s,p,xr[i],rr[j])
     pmd=checked(meta/'QDMETADA(1).ARC',r.PINS['models/QDMETADA(1).ARC']);xmd=checked(meta/'QDMETADA.ARC',r.PINS['models/QDMETADA.ARC'])
     ps={c:r.schema(r.rec(pmd,pc['QDMetadatas'],k),'<',c) for c,k in r.META.items()};need(ps=={c:r.schema(r.rec(xmd,xb['QDMetadatas'],k),'>',c) for c,k in r.META.items()},'metadata')
     xq=checked(a.xb_qd,r.PINS['models/QUICKDAT(2).ARC']);names=r.xbfooter(xq,xb['QuickDatas'])
@@ -116,7 +133,7 @@ def build(a):
     need(at==len(bank),'QD bank extent')
     pre={k for k,(_,refs,_) in records.items() if not r.blocked(cg,refs)}
     left={m for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)}
-    need((len(pre),len(left))==((426,614) if extended else (413,638)) and all(g=='Models' for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)),'base closure')
+    need((len(pre),len(left))==((431,608) if specular else (426,614) if extended else (413,638)) and all(g=='Models' for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)),'base closure')
     obs=defaultdict(set);witness=defaultdict(set);layouts=defaultdict(set);layout_bad=set();layout_count=Counter()
     for k in sorted((cg['Models'].keys()-pc['Models'].keys())&xb['Models'].keys()):
         x,xn,xk,xm,xg,xe=get(xa,xb,k,'>');n,nn,nk,nm,ng,ne=get(ca,cg,k,'<')
@@ -141,13 +158,17 @@ def build(a):
                 layouts[key].add((v[1],v[2],ops));layout_count[key]+=1
     additions={};audit=[];rejected=Counter();stats=Counter()
     for k in sorted(left):
-        x,name,kind,ms,gs,end=get(xa,xb,k,'>');rr=roles(ms,gs);opts=[];proof=[]
+        x,name,kind,ms,gs,end=get(xa,xb,k,'>');rr=roles(ms,gs);opts=[];proof=[];modes=[]
         try:
             for i,s in enumerate(ms):
-                key=material_key(s,rr[i],extended);values=obs.get(key,set());need(len(values)==1 and (not extended or len(witness[key])>=2),'material witness')
-                v=next(iter(values));need(allowed(s,rr[i],v,source,native),'semantic texture or collision route')
+                key=material_key(s,rr[i],extended);values=obs.get(key,set());exact=len(values)==1 and (not extended or len(witness[key])>=2)
+                if spec is not None and (not exact or not allowed(s,rr[i],next(iter(values)),source,native)):
+                    candidate=spec.select(k,i,s,rr[i]);need(candidate is not None,'original specular witness');v,owners=candidate;mode='retail-specular'
+                else:
+                    need(exact,'material witness');v=next(iter(values));owners=sorted(witness[key]);mode='exact'
+                need(allowed(s,rr[i],v,source,native),'semantic texture or collision route')
                 if extended:need(original_headers[original_surface_key(s,rr[i],v[0])]>0,'retail surface header and role')
-                opts.append(v);proof.append(sorted(witness[key]))
+                opts.append(v);proof.append(owners);modes.append(mode)
             ft,collision=r.footerconvert(x[end:],'>','<');need(r.footerconvert(ft,'<','>')==(x[end:],collision),'footer roundtrip')
             out=bytearray(b'\x01\0\0\0\0\0'+name+b'\0'+bytes([kind])+struct.pack('<I',len(ms)));selected=[]
             for s,(cls,ids,extra,tail) in zip(ms,opts):
@@ -173,6 +194,7 @@ def build(a):
                     need(m[0]==v[0] and m[7]==v[7] and r.topology(x,m,'>')==r.topology(payload,v,'<') and payload[v[6]:v[6]+v[2]*v[3]]==vertices[i],'native mesh readback');i+=1
         except (ValueError,struct.error) as err:rejected[str(err)]+=1;continue
         additions[k]=(name,payload);stats.update(counts);audit.append(dict(model=f'{k:08x}',name=name.decode(),source_sha256=sha(x),native_sha256=sha(payload),witnesses=proof,geometry=dict(counts)))
+        if specular:audit[-1]['material_modes']=modes
     ma,new_models=r.append(ca,cg['Models'],additions);ng=dict(cg);ng['Models']=new_models
     post={k for k,(_,refs,_) in records.items() if not r.blocked(ng,refs)};newly=post-pre
     qadd={k:(names[k],records[k][0]) for k in sorted(newly) if k not in cg['QuickDatas']};qa,ng['QuickDatas']=r.append(cq,cg['QuickDatas'],qadd);ind=r.packidx(ng)
@@ -184,7 +206,7 @@ def build(a):
         newq.append(dict(qd=f'{k:08x}',source_payload_equal=same,shared_models=[f'{m:08x}' for m in shared]))
     need(all(ng[g]==cg[g] for g in cg if g not in ('Models','QuickDatas')),'unrelated index change')
     missing={m for _,refs,_ in records.values() for g,m in r.blocked(ng,refs)}
-    files={'MODELS.ARC':ma,'QUICKDAT.ARC':qa,'index.ind':ind};report=dict(format='HulkPC-separate-surface-word-replay-v1' if extended else 'HulkPC-legacy-material-replay-candidate-v1',base_closure=len(pre),source_direct_closure=len(post),remaining_records=818-len(post),remaining_models=len(missing),new_models=len(additions),new_qd=len(qadd),new_exact_payload=exact,new_exact_no_shared_model=unshared,newly_closed=newq,geometry=dict(stats),rejected=dict(rejected),records=audit,files={n:dict(bytes=len(v),sha256=sha(v)) for n,v in files.items()},runtime_verified=False,installation_approved=False)
+    files={'MODELS.ARC':ma,'QUICKDAT.ARC':qa,'index.ind':ind};report=dict(format='HulkPC-retail-specular-replay-v1' if specular else 'HulkPC-separate-surface-word-replay-v1' if extended else 'HulkPC-legacy-material-replay-candidate-v1',base_closure=len(pre),source_direct_closure=len(post),remaining_records=818-len(post),remaining_models=len(missing),new_models=len(additions),new_qd=len(qadd),new_exact_payload=exact,new_exact_no_shared_model=unshared,newly_closed=newq,geometry=dict(stats),rejected=dict(rejected),records=audit,files={n:dict(bytes=len(v),sha256=sha(v)) for n,v in files.items()},runtime_verified=False,installation_approved=False)
     output=Path(a.out).resolve();need(not output.exists() and output!=base.resolve() and output!=src.resolve(),'fresh output');output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as td:
         p=Path(td)/'candidate';p.mkdir()
@@ -197,4 +219,5 @@ if __name__=='__main__':
     for n in ('helper','original','base','wire','pc-effects','xb-qd','out'):p.add_argument('--'+n,required=True)
     p.add_argument('--metadata-dir')
     p.add_argument('--separate-surface-word',action='store_true')
+    p.add_argument('--specular-replay',action='store_true')
     build(p.parse_args())

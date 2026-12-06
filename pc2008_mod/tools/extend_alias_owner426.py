@@ -33,6 +33,13 @@ PINS431 = {**PINS,
     'models':'ad63d621e3964181e6ecc90659ac43745072fc490536251c2ee97ec851443954',
     'bank':'c5df62109162fc51157156c0c353ba8d13d2ed53ef0b6deb21d82be88ffca25c',
 }
+PINS433 = {**PINS,
+    'base_index':'fb8ac3a59ce4ae611aaeea00149383cd82f8d1925be33edefd4ac837b3dab6e4',
+    'base_models':'ad63d621e3964181e6ecc90659ac43745072fc490536251c2ee97ec851443954',
+    'index':'06545f1ffbbde0af2b85d9b2cbf1ff1f7198e5280cf1f787af7010f0c23b9706',
+    'models':'ad399fc79867a032b600b0d29fdef420ca85bc16bbe215f7d4b79e4639d1abf2',
+    'bank':'535c109ad0fd9378a109becda0ce37c729a8c411adbcb55cfde2315f8aea5095',
+}
 def need(ok, why):
     if not ok: raise ValueError(why)
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -55,10 +62,11 @@ def pack_bank(models,rows):
     need(parse_bank(b)==(models,rows),'bank roundtrip');return b
 
 def build(args):
+    latest=getattr(args,'candidate433',False)
     extended=getattr(args,'candidate431',False)
-    pins=PINS431 if extended else PINS
-    expected={'models':6,'meshes':23,'vertices':1028,'indices':1848} if extended else {'models':24,'meshes':77,'vertices':10247,'indices':20610}
-    previous=(774,3120) if extended else (750,3043)
+    pins=PINS433 if latest else PINS431 if extended else PINS
+    expected={'models':2,'meshes':3,'vertices':86,'indices':240} if latest else {'models':6,'meshes':23,'vertices':1028,'indices':1848} if extended else {'models':24,'meshes':77,'vertices':10247,'indices':20610}
+    previous=(780,3143) if latest else (774,3120) if extended else (750,3043)
     helper=Path(args.helper).resolve();need(sha(helper.read_bytes())==PINS['helper'],'helper identity');sys.path.insert(0,str(helper.parent))
     import reproduce_181 as r
     raw={key:Path(getattr(args,key)).read_bytes() for key in pins if key!='helper'}
@@ -123,4 +131,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for k in (*PINS,'out'):p.add_argument('--'+k.replace('_','-'),required=True)
     p.add_argument('--candidate431',action='store_true')
+    p.add_argument('--candidate433',action='store_true')
     build(p.parse_args())
