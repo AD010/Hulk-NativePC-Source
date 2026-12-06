@@ -168,6 +168,34 @@ template<class Ops> class OriginalVmSerializedHeap {
   }
   // Original path assignment, restricted to ownerless/unobserved live
   // reference objects. Stable NUL-terminated text; null uses empty text.
+  // Native owner policy: caller provides a dedicated 12-byte list, initializes
+  // once, and exclusively owns it until clear. Never pass its entries to
+  // value destruction or the original polymorphic-list destructor.
+  bool InitializeResourceDescriptorList(U list){
+    std::lock_guard lock(mutex_);if(!list)return false;
+    InitializeOriginalVmPointerList(list,values_);return true;
+  }
+  U ParseOwnedResourceExpression(U cursor,U scratch,U capacity,U list,U slot){
+    std::lock_guard lock(mutex_);
+    return ParseGuardedVmOwnedResourceExpression(cursor,scratch,capacity,list,slot,values_,ops_);
+  }
+  std::optional<U> ResourceDescriptorListCount(U list){
+    std::lock_guard lock(mutex_);if(!list)return std::nullopt;
+    return values_.ReadWord(list+4u);
+  }
+  std::optional<std::pair<std::string,U>> ReadResourceDescriptorListEntry(U list,U index){
+    std::lock_guard lock(mutex_);
+    if(!list||index>=values_.ReadWord(list+4u))return std::nullopt;
+    const auto base=ResolveOriginalVmPointerListToken(values_.ReadWord(list),values_);
+    const auto p=values_.ReadWord(base+4u*index);if(!p)return std::nullopt;
+    const auto category=values_.ReadWord(p+4u);if(category>=kOriginalVmResourceCategoryCount)return std::nullopt;
+    auto text=ReadStringToken(values_.ReadWord(p));if(!text)return std::nullopt;
+    return std::pair<std::string,U>{std::move(*text),category};
+  }
+  bool ClearResourceDescriptorList(U list){
+    std::lock_guard lock(mutex_);if(!list)return false;
+    ClearGuardedVmResourceDescriptorList(list,values_);return true;
+  }
   U ParseResourceExpression(U cursor,U scratch,U capacity){
     std::lock_guard lock(mutex_);
     return ParseGuardedVmResourceExpression(cursor,scratch,capacity,values_,ops_);
