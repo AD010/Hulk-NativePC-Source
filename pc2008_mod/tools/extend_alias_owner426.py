@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Incrementally extend the authenticated 413 owner bank to candidate 426.
+Requires the preserved original archives and reproduce_181 helper. No installation.
+The old DATASETS audit remains applicable only to the identical prior DATASETS bytes:
+all pre-existing index records are unchanged and new model/QD IDs were absent.
+"""
+import argparse
+from pathlib import Path
+import hashlib
+import struct
+import sys
+import json
+import re
+from collections import Counter
+
+PINS = {
+    'helper':'d80df9859c6c0feb0dc1cd7ee9cdefe014af2d55ec416713bd76145e34ce5a4f',
+    'base_index':'8e90c46c522a009bc2731fa86183b106aee5f6eb2dd0934942f2ff4754bf9142',
+    'base_models':'0d9b67aee46e59808f3dd3bde1e544f321b1541008ea682ec76df0dcf695757d',
+    'index':'2b9a5593e71f87528e1c94ad974edfd2c5208716abd5a41b1cf121c783759d6c',
+    'models':'442c040ab85970d6eb876d4877ff1a0bfc153262ee07bcef8ba09d9a597a4508',
+    'bank':'00ad4236012d539ac34c9b30645b45e8b9a0b673e91e061c1360c4117a70eab3',
+    'pc_index':'3309ac7650c53c7bf64f797f962f6c5961c33774718347a2a0999fc04b04a33a',
+    'xb_index':'ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d',
+    'xb_models':'dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c',
+    'geometry':'ea23cbad5b91f9c687db793d91beabb5cbb252cd3f79ea97f090f358fff55b92',
+    'materials':'ea924a650020c22097dd3ae6341af7052f6500a53f30245bfea770bac95b36b5',
+}
+def need(ok, why):
+    if not ok: raise ValueError(why)
+def sha(b): return hashlib.sha256(b).hexdigest()
+def parse_bank(b):
+    need(len(b)>=24 and b[:8]==b'HSM3AOW1','owner header')
+    version,n,m,z=struct.unpack_from('<4I',b,8)
+    need(version==1 and not z and n<=10000 and m<=100000 and len(b)==24+76*n+56*m,'owner extent')
+    models={};rows={};pos=24;last=0;counts={};sources=set()
+    for _ in range(n):
+        row=b[pos:pos+76];k,s,c=struct.unpack_from('<3I',row);pos+=76
+        need(k>last and s and s not in sources and c,'model ordering/identity');last=k;sources.add(s);models[k]=row;counts[k]=c
+    last=(-1,-1,-1);seen=Counter()
+    for _ in range(m):
+        row=b[pos:pos+56];r=struct.unpack('<14I',row);pos+=56;k,s,gi,mi=r[:4];key=(k,gi,mi)
+        need(key>last and k in models and s==struct.unpack_from('<I',models[k],4)[0],'mesh ordering/owner');last=key;rows[key]=row;seen[k]+=1
+    need(dict(seen)==counts,'owner count');return models,rows
+
+def pack_bank(models,rows):
+    b=struct.pack('<8s4I',b'HSM3AOW1',1,len(models),len(rows),0)+b''.join(models[k] for k in sorted(models))+b''.join(rows[k] for k in sorted(rows))
+    need(parse_bank(b)==(models,rows),'bank roundtrip');return b
+
+def build(args):
+    helper=Path(args.helper).resolve();need(sha(helper.read_bytes())==PINS['helper'],'helper identity');sys.path.insert(0,str(helper.parent))
+    import reproduce_181 as r
+    raw={key:Path(getattr(args,key)).read_bytes() for key in PINS if key!='helper'}
+    need(all(sha(raw[k])==PINS[k] for k in raw),'input identity')
+    pc=r.groups(raw['pc_index'],'<');xb=r.groups(raw['xb_index'],'>');old=r.groups(raw['base_index'],'<');new=r.groups(raw['index'],'<')
+    need(old.keys()==new.keys() and all(old[k]==new[k] for k in old if k not in ('Models','QuickDatas')),'unrelated index changes')
+    for group in ('Models','QuickDatas'):
+        need(all(new[group].get(k)==v for k,v in old[group].items()),'old index row changed')
+    delta=set(new['Models'])-set(old['Models']);need(len(delta)==24 and not(delta&pc['Models'].keys()) and delta<=xb['Models'].keys(),'new model namespace')
+    oa,na,xa=raw['base_models'],raw['models'],raw['xb_models'];end,_=r.pcfooter(oa,old['Models']);r.pcfooter(na,new['Models']);r.xbfooter(xa,xb['Models']);need(oa[4:end]==na[4:end],'old payload changed')
+    models,rows=parse_bank(raw['bank']);need((len(models),len(rows))==(750,3043),'previous owner census');before=(models.copy(),rows.copy())
+    known_sources=set()
+    for k,v in models.items():
+        source=struct.unpack_from('<I',v,4)[0];known_sources.add(source)
+        need(hashlib.sha256(r.rec(na,new['Models'],k)).digest()==v[44:76] and hashlib.sha256(r.rec(xa,xb['Models'],source)).digest()==v[12:44],'old owner payload identity')
+    need(not(delta&known_sources),'duplicate source owner')
+    geo={};gix=raw['geometry'];need(len(gix)==24+17143*184,'geometry extent')
+    for at in range(24,len(gix),184):
+        v=struct.unpack_from('<12IQ',gix,at);need(v[:3] not in geo,'duplicate geometry');geo[v[:3]]=(v,gix[at+56:at+88],struct.unpack_from('<32H',gix,at+120))
+    mat={};wire=raw['materials'];at=16
+    while at<len(wire):
+        k,s,c,e,key,slots,h0,h1,n,nt=struct.unpack_from('<10I',wire,at);at+=40
+        need((k,s) not in mat and nt<=n<=slots<=512 and at+36*n<=len(wire),'material extent')
+        fields=[struct.unpack_from('<9I',wire,at+36*j) for j in range(n)];at+=36*n
+        mat[k,s]=(c,e,key,tuple(f[5] for f in fields if f[1]==1))
+    need(at==len(wire) and len(mat)==11622,'material census')
+    stats=Counter()
+    for k in sorted(delta):
+        pr=r.rec(na,new['Models'],k);xr=r.rec(xa,xb['Models'],k);pn,pk,pat,ps=r.surfaces(pr,k,'<',new['Textures']);xn,xk,xat,xs=r.surfaces(xr,k,'>',xb['Textures']);pe,pg=r.meshes(pr,pat,'<',ps);xe,xg=r.meshes(xr,xat,'>',xs)
+        need((pn,pk,len(ps),len(pg))==(xn,xk,len(xs),len(xg)),'model identity')
+        need(r.footerconvert(pr[pe:],'<','>')[0]==xr[xe:],'collision footer')
+        for p,x in zip(ps,xs):need(p['name']==x['name'] and p['w'][:8]==x['w'][:8],'surface header')
+        sd,nd=hashlib.sha256(xr).digest(),hashlib.sha256(pr).digest();local=[]
+        for gi,(a,b) in enumerate(zip(pg,xg)):
+            need(a[:3]==b[:3] and len(a[3])==len(b[3]),'group identity')
+            for mi,(pm,xm) in enumerate(zip(a[3],b[3])):
+                need(pm[0]==xm[0] and pm[3:5]==xm[3:5] and pm[7]==xm[7]==() and r.topology(pr,pm,'<')==r.topology(xr,xm,'>'),'mesh identity')
+                s=pm[0];p,x=ps[s],xs[s];need(bool(re.fullmatch(rb'[A-Za-z_][A-Za-z0-9_]*',p['name'])),'surface name')
+                g,d,pal=geo[k,gi,mi];need(g[3:5]==(s,x['class_id']) and g[6:8]==xm[3:5] and d==sd and not g[11],'source geometry identity')
+                c,e,key,tex=mat[k,s];need((c,key,tex)==(x['class_id'],x['w'][9],x['ids']),'source material identity')
+                need(p['class_id']==0xbb1a407d and pm[2]==48 and pm[4]%3==0 and 3<=pm[3]<=65535 and 3<=pm[4]<=65535,'native geometry contract')
+                # Use the pinned earlier layout recipe, including byte-reversal even
+                # for palindromic normal words that cannot distinguish both directions.
+                need(xm[1]==bytes.fromhex('0200000c10060010100300142e05001c00050100') and pm[1]==bytes.fromhex('0200000c0403001003050020030501') and xm[2]==32,'witnessed declarations')
+                ops=(('position',0,0,12),('reverse',12,16,4),('half',16,20,16),('ones',32,0,16))
+                need(r.vertices(xr,xm,pm[2],ops)==pr[pm[6]:pm[6]+pm[2]*pm[3]],'native vertex lane identity')
+                row=struct.pack('<14I',k,k,gi,mi,s,r.zlib.crc32(p['name'].upper()),p['w'][9],p['class_id'],key,c,e,pm[3],pm[4],0)
+                need((k,gi,mi) not in rows,'duplicate owner');rows[k,gi,mi]=row;local.append(row);stats.update(meshes=1,vertices=pm[3],indices=pm[4])
+        need(local,'empty new model');models[k]=struct.pack('<3I',k,k,len(local))+sd+nd;stats['models']+=1
+    need(stats=={'models':24,'meshes':77,'vertices':10247,'indices':20610},'delta census')
+    need(all(models[k]==v for k,v in before[0].items()) and all(rows[k]==v for k,v in before[1].items()),'old owner changed')
+    data=pack_bank(models,rows);need(len(models)==774 and len(rows)==3120,'expanded owner census')
+    # A new ID cannot occur in a valid prior embedded record: the pinned
+    # old index and prior dataset parser require every ID to be present.
+    # This is conditional on using the SAME previously audited DATASETS,
+    # not a new audit or permission to install arbitrary archives.
+    report=dict(models=len(models),mesh_rows=len(rows),preserved_models=len(before[0]),preserved_mesh_rows=len(before[1]),added=dict(stats),bank_bytes=len(data),bank_sha256=sha(data),dataset_reaudit=False,requires_prior_dataset_sha256='f4bc67de604e3ac263be6a66be94a98e890e45268bbef5546340a2662792755f',runtime_verified=False,replacement_enabled=False)
+    out=Path(args.out);out.mkdir(parents=True,exist_ok=False);(out/'HSM3AOW1.bin').write_bytes(data);(out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+    print(json.dumps(report,indent=2))
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in (*PINS,'out'):p.add_argument('--'+k.replace('_','-'),required=True)
+    build(p.parse_args())
