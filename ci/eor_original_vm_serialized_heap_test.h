@@ -30,6 +30,7 @@ inline void TestOriginalVmSerializedHeap(){
     void UnlockVmHeap(U a){if(a==0x20f4u){Check(small>0u);--small;}else if(a==0x102cu){Check(lock44==1u);--lock44;}else{Check(a==0x1048u&&lock72==1u);--lock72;}locks.UnlockVmHeap(a);}
     void ReleaseVmDescriptorPool(U,U,U){++foreign;}
     void CallVmStringFormatter(U,U,U,U){std::abort();}
+    void CallVmValueObserver(U,U,U){std::abort();}
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
@@ -43,6 +44,10 @@ inline void TestOriginalVmSerializedHeap(){
   ops.WriteWord(m+216u,0xffffffffu);ops.WriteWord(m+232u,28u);ops.WriteByte(h,1u);
   OriginalVmSerializedHeap domain(ops,h,scratch);
   for(U j=0;j<4096u;++j)ops.WriteByte(text+j,'A'+j%26u);
+  constexpr U numeric=0x5100u,invalid=0x5120u,parse_scratch=0x3200u;
+  const char number[]="-4294967297",bad[]="123a";
+  for(U i=0;i<sizeof number;++i)ops.WriteByte(numeric+i,static_cast<unsigned char>(number[i]));
+  for(U i=0;i<sizeof bad;++i)ops.WriteByte(invalid+i,static_cast<unsigned char>(bad[i]));
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
   constexpr U workers=6u,rounds=128u;
@@ -51,6 +56,10 @@ inline void TestOriginalVmSerializedHeap(){
     ++ready;while(!start.load())std::this_thread::yield();
     for(U i=0;i<rounds;++i){
       const U v=(worker*31u+i)&255u;
+      const U parsed=domain.CreateInteger(v);check(parsed&&domain.ReadScalar(parsed)==v);
+      check(domain.ParseInteger(parsed,numeric,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
+      check(!domain.ParseInteger(parsed,invalid,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
+      check(domain.DestroyValue(parsed));
       const U b=domain.CreateByte(v);check(b&&domain.ReadScalar(b)==v);
       const U integer=domain.ConvertByte(b,'i');check(integer&&domain.ReadScalar(integer)==v);
       const U boolean=domain.ConvertByte(b,'s');check(boolean&&domain.ReadString(boolean)==(v?"true":"false"));
