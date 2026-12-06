@@ -31,7 +31,7 @@ bool ReadPhysicsHandleWitness(Reader&& read,uint32_t handle,PhysicsHandleWitness
            !at(w.manager,0x7b8,&config,4)||config!=w.front||!at(w.front,4,&id,4)||id!=managerId||
            !at(w.front,0x34+4u*type,&configured,4)||!at(w.front,0x10+2u*type,&cap,2)||
            !cap||configured!=cap||index>=cap||!at(w.front,0x18+4u*type,&frontList,4)||
-           !at(w.front,0x28+2u*type,&head,2)||!at(w.front,0x4c+4u*type,&active,4)||active>cap||
+           !at(w.front,0x28+2u*type,&head,2)||!at(w.front,0x4c+4u*type,&active,4)||active>=cap||
            !at(w.manager,0xad0,&mode,1)||!at(w.front,0x48,&frontMode,1)||mode!=frontMode||
            !at(w.manager,0x96c+4u*type,&w.pool,4)||!at(w.manager,0x97c+4u*type,&backHead,4))return false;
         w.capacity=cap;w.stride=type==2?0x80u:mode?0x1d0u:0x110u;w.matrixOffset=type==2?0x3cu:0x40u;
@@ -44,7 +44,7 @@ bool ReadPhysicsHandleWitness(Reader&& read,uint32_t handle,PhysicsHandleWitness
             frontFree.set(head);++freeCount;
             if(!at(frontList,2u*head,&head,2))return false;
         }
-        if(freeCount+active!=cap||frontFree.test(index))return false;
+        if(!freeCount||freeCount+active!=cap||frontFree.test(index))return false;
         auto tag=[&](uint32_t record,unsigned i){uint32_t v=0;
             return at(record,0xc,&v,4)&&v==(uint32_t(i)<<16|type<<8|managerId);};
         while(backHead){
@@ -56,6 +56,7 @@ bool ReadPhysicsHandleWitness(Reader&& read,uint32_t handle,PhysicsHandleWitness
             backFree.set(i);
             if(!at(backHead,4,&backHead,4))return false;
         }
+        // 58cceb refuses to pop the terminal free index (next >= capacity).
         // Queued allocations/releases may separate the two lists. Reject
         // divergence rather than reading a slot still awaiting its command.
         if(frontFree!=backFree)return false;

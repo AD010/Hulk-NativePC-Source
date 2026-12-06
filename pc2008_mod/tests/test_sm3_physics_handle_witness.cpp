@@ -30,6 +30,16 @@ int main(){
         assert(original.capture(w));assert(w.record==original.record&&w.stride==original.stride&&w.matrixOffset==original.offset);
         for(unsigned i=0;i<16;++i)assert(w.matrix[i]==std::bit_cast<uint32_t>(float(i)));
         const auto saved=w;
+        // The terminal free slot remains reserved by 58cceb.
+        auto terminal=original;
+        terminal.put(terminal.front+0x28+2*type,uint16_t(4));
+        terminal.put(terminal.front+0x4c+4*type,uint32_t(4));
+        terminal.put(terminal.manager+0x97c+4*type,terminal.pool+4*terminal.stride);
+        assert(terminal.capture(w));
+        terminal.put(terminal.front+0x28+2*type,uint16_t(0xffff));
+        terminal.put(terminal.front+0x4c+4*type,uint32_t(5));
+        terminal.put(terminal.manager+0x97c+4*type,uint32_t(0));
+        assert(!terminal.capture(w)&&w==saved);++rejected;
         auto bad=[&](auto mutate){auto f=original;mutate(f);assert(!f.capture(w)&&w==saved);++rejected;};
         bad([](auto& f){f.handle=0xffffffffu;});bad([](auto& f){f.handle=(f.handle&~255u)|10u;});
         bad([](auto& f){f.handle=(f.handle&~0xff00u)|0x100u;});bad([](auto& f){f.handle=(f.handle&0xffffu)|(f.cap<<16);});
