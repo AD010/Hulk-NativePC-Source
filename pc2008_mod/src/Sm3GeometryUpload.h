@@ -204,12 +204,12 @@ public:
     // This is not an active original Draw hook.
     template<class Read>
     bool ResolveObservedSourceStage(Read&& read,uint32_t object,uint32_t loadedResource,
-        uint32_t loadedQd,std::span<const uint8_t> loadedBytes,
+        uint32_t loadedQd,uint32_t loadedRelative,std::span<const uint8_t> loadedBytes,
         SourceBreakableStage& stage,std::span<const GeometryCatalogRecord>& rows)const{
         if(file_==INVALID_HANDLE_VALUE)return false;
         PcBreakableResourceWitness w{};
         return ObservePcBreakableResource(read,object,w)&&
-            ResolveObservedPcSourceStage(w,loadedResource,loadedQd,loadedBytes,
+            ResolveObservedPcSourceStage(w,loadedResource,loadedQd,loadedRelative,loadedBytes,
                 sourceRecords_,sourceStages_,catalog_,
                 [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);},
                 stage,rows);
