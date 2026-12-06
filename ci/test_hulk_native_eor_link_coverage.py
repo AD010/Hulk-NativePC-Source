@@ -147,7 +147,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
 
     def test_private_build_model_adapter_links_its_dependents(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        match = re.search(r"\$modelAssetsArgs\s*=\s*@\((.*?)\)\s*\n\s*&\s*cl\.exe\s+@modelAssetsArgs", workflow, re.S)
+        match = re.search(r"\$modelAssetsArgs\s*=\s*@\((.*?)\)\s*\n\s*(?:&\s*cl\.exe|Invoke-HulkRegressionCl)\s+@modelAssetsArgs", workflow, re.S)
         self.assertIsNotNone(match, "Original model Windows command changed")
         args = match.group(1)
         for source in (
@@ -160,7 +160,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         ):
             self.assertIn(source, args,
                           f"Model adapter test cannot link original dependency: {source}")
-        aot = re.search(r"\$aotDrawArgs\s*=\s*@\((.*?)\)\s*\n\s*&\s*cl\.exe\s+@aotDrawArgs", workflow, re.S)
+        aot = re.search(r"\$aotDrawArgs\s*=\s*@\((.*?)\)\s*\n\s*(?:&\s*cl\.exe|Invoke-HulkRegressionCl)\s+@aotDrawArgs", workflow, re.S)
         self.assertIsNotNone(aot)
         for source in ("eor_xdk_draw_capture.cpp",
                        "eor_verified_sampler_bindings.cpp",
