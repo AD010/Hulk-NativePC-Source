@@ -460,6 +460,19 @@ HRESULT ExecuteAuthoredMaterialFromArchive(NativeShaderBank& bank,WorldTextureAr
             return D3DERR_INVALIDCALL;
         textures[slot]=w.input;
     }
+    // Cross-group coherence must use the actual acquired material objects,
+    // not resolver tokens or a second copy of the claimed native identity.
+    if(ownedSourceTextures&&!VerifyOwnedMaterialTextureCoherence(bank.SourceTextureSlots(),
+        bank.Materials(),*m,ordinal,*ownedSourceTextures,externalWitnesses,
+        [&](unsigned slot,IDirect3DBaseTexture9*& actual){
+            if(slot>=textures.size()||!textures[slot].valid||!textures[slot].texture)return false;
+            actual=textures[slot].texture;return true;
+        },
+        [&](uint32_t id,uint32_t& mode){
+            WorldSourceSign sign;
+            if(!archive.SourceSign(id,sign))return false;
+            mode=static_cast<uint32_t>(sign);return true;
+        }))return D3DERR_INVALIDCALL;
     otherTextures[1].slots=std::span<const TextureInput>(textures);
     PassInputs in=additional;
     if(!ApplyMaterialTextures(bank.Materials(),effect,ordinal,otherTextures,in))return D3DERR_INVALIDCALL;

@@ -150,8 +150,14 @@ public:
     // Explicit caller-owned resolver result, never a resource ID cast to a pointer.
     // Other binding writes revoke the authored identity.
     bool SetResolvedAuthoredOwner(uint32_t encoded,uint32_t id,uint32_t token)noexcept{
-        if(layout_.group!=1||(encoded>>16)!=0x2a||!id||!token||!SetOwner(encoded,token))return false;
-        authoredIds_[encoded&1023u]=id;return true;
+        if(layout_.group!=1||(encoded>>16)!=0x2a||!id||!token||!Get(encoded))return false;
+        const auto slot=encoded&1023u;
+        // A single owner reference cannot denote two different serialized
+        // resource IDs within this source-owned block. Check before writing.
+        for(size_t i=0;i<words_.size();++i)
+            if(i!=slot&&authoredIds_[i]&&words_[i].owner==token&&authoredIds_[i]!=id)return false;
+        if(!SetOwner(encoded,token))return false;
+        authoredIds_[slot]=id;return true;
     }
     uint32_t AuthoredId(uint32_t encoded)const noexcept{
         const auto* s=Get(encoded);
