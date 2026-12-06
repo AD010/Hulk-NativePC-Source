@@ -220,6 +220,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertIn(source, aot,
                           f"AOT draw test cannot link dependency: {source}")
 
+    def test_win32_vulkan_present_header_has_no_guest_dependency(self):
+        root = ROOT / "native_port/src"
+        seen = set()
+        pending = [root / "eor_win32_vulkan_host.h"]
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            source = path.read_text(encoding="utf-8")
+            for include in re.findall(r'(?m)^\s*#\s*include\s*"([^"]+)"', source):
+                pending.append(path.parent / include)
+        self.assertEqual({p.name for p in seen},
+                         {"eor_win32_vulkan_host.h", "eor_native_present_contract.h"})
+        frame = (root / "eor_native_frame.h").read_text(encoding="utf-8")
+        self.assertIn('#include "eor_native_present_contract.h"', frame)
+        self.assertNotIn("constexpr bool HasFullNativeCompositePixels(", frame)
+        self.assertNotIn("struct Size {", frame)
+
     def test_host_vulkan_present_avoids_redundant_fullscreen_clear(self):
         host = (ROOT / "native_port" / "src" /
                 "eor_diligent_host_output.cpp").read_text(encoding="utf-8")

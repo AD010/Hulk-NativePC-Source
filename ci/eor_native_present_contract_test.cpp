@@ -1,8 +1,22 @@
+#include "../native_port/src/eor_win32_vulkan_host.h"
 #include "../native_port/src/eor_native_present_contract.h"
 #include <cassert>
 #include <limits>
+#include <type_traits>
 #include "../native_port/src/eor_hdr10_reference.h"
 using namespace hulk::eor::gpu;
+// The real Win32 Vulkan owner exposes a host-only contract; a native
+// physical image needs no guest register or XDK Draw type to be presented.
+static_assert(std::is_same_v<decltype(&EorWin32VulkanHost::CompositeOriginalColor),
+    bool (EorWin32VulkanHost::*)(Diligent::ITextureView*,hulk::eor::native::Rect,
+                               hulk::eor::native::Size,bool) noexcept>);
+using hulk::eor::native::HasFullNativeCompositePixels;
+using hulk::eor::native::HasExactNativeCompositePixels;
+static_assert(HasFullNativeCompositePixels({2560,1600},{0,0,2560,1600},{2560,1600}));
+static_assert(HasFullNativeCompositePixels({3840,2160},{0,0,3840,2160},{3840,2160}));
+static_assert(!HasFullNativeCompositePixels({1280,720},{0,0,2560,1600},{2560,1600}));
+static_assert(!HasFullNativeCompositePixels({2560,1440},{0,80,2560,1440},{2560,1600}));
+static_assert(!HasExactNativeCompositePixels({2,1},{UINT32_MAX,0,2,1},{UINT32_MAX,1}));
 int main() {
   const NativeColorSurface native{2560,1600,87,87,1,1,1,true,false};
   const NativeColorSurface back{2560,1600,87,87,1,1,1,false,true};

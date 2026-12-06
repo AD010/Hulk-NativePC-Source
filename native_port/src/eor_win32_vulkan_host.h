@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include "eor_native_frame.h"
+#include "eor_native_present_contract.h"
 
 namespace Diligent {
 struct IRenderDevice;
