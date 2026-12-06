@@ -25,6 +25,7 @@ inline void TestOriginalVmSerializedHeap(){
     void WriteWord(U a,U v){WriteHalf(a,v>>16);WriteHalf(a+2u,v);}
     void ZeroMemory(U a,U n){Check(a>=0x1000u&&a<=bytes.size()&&n<=bytes.size()-a);std::fill_n(bytes.begin()+a,n,0u);}
     void MoveVmArenaBytes(U d,U s,U n){std::vector<U> copy;for(U i=0;i<n;++i)copy.push_back(ReadByte(s+i));for(U i=0;i<n;++i)WriteByte(d+i,copy[i]);}
+    U VmFormatErrnoAddress(){return 0x3400u;}
     U ResolveVmPoolManager(){return 0x2000u;}
     void LockVmHeap(U a,U t){locks.LockVmHeap(a,t);if(a==0x20f4u){Check(t==0u||t==0xffffffffu);++small;}else if(a==0x102cu){Check(!lock44&&(t==0xffffffffu||(t==0u&&lock72)));++lock44;}else{Check(a==0x1048u&&!lock72&&t==0xffffffffu);++lock72;}}
     void UnlockVmHeap(U a){if(a==0x20f4u){Check(small>0u);--small;}else if(a==0x102cu){Check(lock44==1u);--lock44;}else{Check(a==0x1048u&&lock72==1u);--lock72;}locks.UnlockVmHeap(a);}
@@ -74,6 +75,8 @@ inline void TestOriginalVmSerializedHeap(){
       check(domain.ReadReference(rr)==0x126de0dau&&domain.ReadDerivedReference(rd)==std::array<U,2>{0x126de0dau,0u});
       check(!domain.ConvertReferenceNumeric(reference,'s')&&!domain.ConvertReferenceNumeric(0u,'b'));
       check(domain.DestroyValue(rd)&&domain.DestroyValue(rr)&&domain.DestroyValue(ri)&&domain.DestroyValue(rb));
+      const U rs=domain.ConvertIntegerReferenceToString(reference,0x3300u);
+      check(rs&&domain.ReadString(rs)=="crc[0x126de0da]"&&domain.DestroyValue(rs));
       check(domain.DestroyValue(reference));
       for(bool four:{false,true}){
         const U vector=domain.CreateVector(four);check(vector!=0u);
@@ -82,6 +85,7 @@ inline void TestOriginalVmSerializedHeap(){
         check(!domain.ParseVector(vector,invalid,parse_scratch)&&domain.ReadVectorBits(vector)==expected);
         check(domain.DestroyValue(vector));
       }
+      check(!domain.ConvertIntegerReferenceToString(0u,0x3300u));
       const U floating=domain.CreateFloatBits(0x80000000u);check(floating&&domain.ReadFloatBits(floating)==0x80000000u);
       check(domain.ParseFloat(floating,floating_text,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
       check(!domain.ParseFloat(floating,invalid,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
@@ -95,6 +99,8 @@ inline void TestOriginalVmSerializedHeap(){
       const U parsed=domain.CreateInteger(v);check(parsed&&domain.ReadScalar(parsed)==v);
       check(domain.ParseInteger(parsed,numeric,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
       check(!domain.ParseInteger(parsed,invalid,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
+      const U is=domain.ConvertIntegerReferenceToString(parsed,0x3300u);
+      check(is&&domain.ReadString(is)=="-1"&&domain.DestroyValue(is));
       check(domain.DestroyValue(parsed));
       const U b=domain.CreateByte(v);check(b&&domain.ReadScalar(b)==v);
       const U integer=domain.ConvertByte(b,'i');check(integer&&domain.ReadScalar(integer)==v);
