@@ -1,0 +1,61 @@
+#pragma once
+#include "eor_anim_heap_dispatch.h"
+#include "eor_original_vm_arena_resize.h"
+#include "eor_original_vm_managed_heap.h"
+
+namespace hulk::eor::source_fields {
+// Connect original raw and page dispatch (826BA6A8/826B9DA8) to
+// actual arena search/free/extension, then to managed heap dispatch.
+// raw_manager identifies original 82ED2CC8 in the source address space.
+// Initial page-range creation, reclamation, pool release and lock imports
+// remain caller-owned boundaries; no host ABI or thread-safety claim.
+template<class Ops> class OriginalVmHeapArenaBackend {
+  Ops& ops_;
+  std::uint32_t raw_manager_;
+ public:
+  explicit OriginalVmHeapArenaBackend(Ops& ops,std::uint32_t raw_manager):ops_(ops),raw_manager_(raw_manager){}
+  std::uint32_t ReadWord(std::uint32_t a){return ops_.ReadWord(a);}
+  std::uint32_t ReadByte(std::uint32_t a){return ops_.ReadByte(a);}
+  void WriteWord(std::uint32_t a,std::uint32_t v){ops_.WriteWord(a,v);}
+  void WriteHalf(std::uint32_t a,std::uint32_t v){ops_.WriteHalf(a,v);}
+  void LockVmHeap(std::uint32_t a,std::uint32_t t){ops_.LockVmHeap(a,t);}
+  void UnlockVmHeap(std::uint32_t a){ops_.UnlockVmHeap(a);}
+  void LockPool(std::uint32_t a,std::uint32_t t){LockVmHeap(a,t);}
+  void UnlockPool(std::uint32_t a){UnlockVmHeap(a);}
+  std::uint32_t InitializeHeapPageRange(std::uint32_t h,std::uint32_t n){return ops_.InitializeHeapPageRange(h,n);}
+  void ReclaimHeap(std::uint32_t h,std::uint32_t a,std::uint32_t b){ops_.ReclaimHeap(h,a,b);}
+  void ReleaseVmDescriptorPool(std::uint32_t d,std::uint32_t n,std::uint32_t b){ops_.ReleaseVmDescriptorPool(d,n,b);}
+  std::uint32_t CarveVmArenaBlock(std::uint32_t a,std::uint32_t p,std::uint32_t n,std::uint32_t node,std::uint32_t m){return CarveOriginalVmArenaBlock(a,p,n,node,m,ops_);}
+  std::uint32_t CarveHeapPage(std::uint32_t a,std::uint32_t p,std::uint32_t n){return ExtendOriginalVmArenaBlockBackward(a,p,n,ops_);}
+  std::uint32_t AllocateGeneralHeap(std::uint32_t a,std::uint32_t n,std::uint32_t al,std::uint32_t m,std::uint32_t e){return SearchOriginalVmArena(a,n,al,m,e,false,*this);}
+  std::uint32_t ReleaseGeneralHeap(std::uint32_t a,std::uint32_t p){return ReleaseOriginalVmArenaBlock(a,p,ops_);}
+  std::uint32_t AllocateVmRaw(std::uint32_t n,std::uint32_t a,std::uint32_t m,std::uint32_t e){return shared_anim::AllocateOriginalHeapDispatch(raw_manager_,n,a,m,e,*this);}
+  void ReleaseVmRawAllocation(std::uint32_t p){(void)shared_anim::ReleaseOriginalHeapDispatch(raw_manager_,p,*this);}
+  std::uint32_t Allocate(std::uint32_t manager,std::uint32_t first,std::uint32_t second,std::uint32_t n,std::uint32_t al,std::uint32_t m,std::uint32_t e,std::uint32_t scratch){return OriginalVmManagedHeap<OriginalVmHeapArenaBackend>(*this).Allocate(manager,first,second,n,al,m,e,scratch);}
+  void Release(std::uint32_t manager,std::uint32_t token){OriginalVmManagedHeap<OriginalVmHeapArenaBackend>(*this).Release(manager,token);}
+};
+// USA 826BBBD4..826BBC90: after the original sorted-descriptor
+// preparation, relocate each live block and publish changed addresses.
+// Preserve callback index and order; callbacks and preparation/finalization
+// retain original external ABI. Descriptor array must remain valid.
+template<class Ops> void CompactOriginalVmHeap(std::uint32_t manager,Ops& ops) {
+  if(ops.ReadByte(0x82ed2ac0u))ops.LockVmHeap(manager+44u,0xffffffffu);
+  ops.PrepareVmHeapRelocations(manager);
+  const auto count=ops.ReadWord(manager+228u);
+  auto current=ops.ReadWord(manager+188u);
+  const auto end=current+4u*count;
+  while(current<end) {
+    const auto descriptor=ops.ReadWord(current);
+    const auto alignment=ops.ReadHalf(descriptor+8u);
+    const auto dest=RealignOriginalVmArenaBlock(manager+4u,ops.ReadWord(descriptor),alignment,ops);
+    if(dest!=ops.ReadWord(descriptor)) {
+      const auto index=ops.ReadHalf(descriptor+10u);
+      ops.WriteWord(descriptor,dest);
+      if(index)ops.CallVmRelocation(ops.ReadWord(0x82ed2ac8u+4u*index),descriptor);
+    }
+    current+=4u;
+  }
+  if(ops.ReadByte(0x82ed2ac0u))ops.UnlockVmHeap(manager+44u);
+  ops.FinishVmHeapRelocations(manager);
+}
+} // namespace hulk::eor::source_fields
