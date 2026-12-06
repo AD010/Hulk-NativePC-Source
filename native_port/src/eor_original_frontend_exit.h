@@ -166,7 +166,17 @@ std::optional<size_t> OriginalFrontendSelection(uint32_t root,Find& find,Hidden&
     const auto choice=find(root,WidgetSymbol(choices[i]));
     if(!choice || choice->parent!=root || choice->definition!=kFrontendChoiceDefinition)return {};
     const auto selector=find(choice->object,WidgetSymbol("WidgetSelector"));
-    if(!selector || selector->parent!=choice->object)return {};
+    const auto label=find(choice->object,WidgetSymbol("MenuTextTitle"));
+    if(!selector || selector->parent!=choice->object || !label ||
+       label->parent!=choice->object || label->definition!=kTextTemplate)return {};
+    const auto label_hidden=hidden(label->object);
+    if(!label_hidden)return {};
+    // Offline title menus explicitly hide OnlineChoice. A retained
+    // selector inside that invisible row is not an active menu choice.
+    if(*label_hidden) {
+      if(i==1u)continue;
+      return {};
+    }
     const auto visibility=hidden(selector->object);
     if(!visibility)return {};
     if(!*visibility){active=i;++count;}
@@ -188,14 +198,19 @@ std::optional<std::array<UiRect,5>> OriginalFrontendHitRegions(
      !VerifyNativeUiProjectionAbi(read))return {};
   const auto camera=ReadOriginalUiCamera(view.Owner(),read);
   if(!camera)return {};
-  std::array<UiRowAnchor,5> rows{};
+  std::array<std::optional<UiRowAnchor>,5> rows{};
   for(size_t i=0;i<kOriginalFrontendChoices.size();++i) {
     const auto choice=find(view.Owner(),WidgetSymbol(kOriginalFrontendChoices[i]));
     if(!choice || choice->parent!=view.Owner() ||
        choice->definition!=kFrontendTitleRowDefinition)return {};
     const auto label=find(choice->object,WidgetSymbol("MenuTextTitle"));
-    if(!label || label->parent!=choice->object || label->definition!=kTextTemplate ||
-       ReadOriginalPcTextHidden(label->object,read)!=std::optional<bool>{false})return {};
+    if(!label || label->parent!=choice->object || label->definition!=kTextTemplate)return {};
+    const auto hidden=ReadOriginalPcTextHidden(label->object,read);
+    if(!hidden)return {};
+    if(*hidden) {
+      if(i==1u)continue;
+      return {};
+    }
     const auto anchor=ReadOriginalUiRow(label->object,*camera,read);
     if(!anchor)return {};
     rows[i]=*anchor;
@@ -203,6 +218,6 @@ std::optional<std::array<UiRect,5>> OriginalFrontendHitRegions(
   const auto exit=ReadOriginalUiRow(view.TitleText(),*camera,read);
   if(!exit || ReadOriginalPcTextHidden(view.TitleText(),read)!=std::optional<bool>{false})return {};
   rows.back()=*exit;
-  return BuildNativeUiHitRegions(rows);
+  return BuildVisibleFrontendHitRegions(rows);
 }
 } // namespace hulk::eor::ui

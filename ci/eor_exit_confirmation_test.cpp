@@ -70,6 +70,21 @@ static void CheckNativeMenuGeometry(){
   auto regions=BuildNativeUiHitRegions(rows);
   assert(regions && HitNativeUiRows(*regions,{0.2f,0.54f})==4u);
   assert(!HitNativeUiRows(*regions,{0.7f,0.54f}));
+  std::array<std::optional<UiRowAnchor>,5> visible{};
+  for(size_t i=0;i<rows.size();++i)visible[i]=rows[i];
+  assert(BuildVisibleFrontendHitRegions(visible).has_value());
+  visible[1].reset();
+  const auto offline=BuildVisibleFrontendHitRegions(visible);
+  assert(offline);
+  assert(!(*offline)[1].Contains({0.2f,0.36f}));
+  assert(HitNativeUiRows(*offline,{0.2f,0.30f})==0u);
+  assert(HitNativeUiRows(*offline,{0.2f,0.42f})==2u);
+  assert(HitNativeUiRows(*offline,{0.2f,0.48f})==3u);
+  assert(HitNativeUiRows(*offline,{0.2f,0.54f})==4u);
+  for(size_t i:{0u,2u,3u,4u}) {
+    auto missing=visible;missing[i].reset();
+    assert(!BuildVisibleFrontendHitRegions(missing));
+  }
   auto bad=rows;bad[3].center_y=bad[2].center_y;
   assert(!BuildNativeUiHitRegions(bad));
   const auto pointer=NormalizeNativeUiPointer(1280,800,0,80,2560,1440);

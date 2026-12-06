@@ -148,6 +148,22 @@ std::optional<std::array<UiRect,N>> BuildNativeUiHitRegions(
   }
   return result;
 }
+// Preserve the original logical row IDs when the retail page hides a
+// platform-specific choice. Empty rectangles never participate in hit tests.
+inline std::optional<std::array<UiRect,5>> BuildVisibleFrontendHitRegions(
+    const std::array<std::optional<UiRowAnchor>,5>& rows) noexcept {
+  // Only OnlineChoice (logical row 1) is optional. Missing any other
+  // authored row is a transition or an unverified layout, not absence.
+  if(!rows[0] || !rows[2] || !rows[3] || !rows[4])return {};
+  if(rows[1]) {
+    const std::array<UiRowAnchor,5> all{*rows[0],*rows[1],*rows[2],*rows[3],*rows[4]};
+    return BuildNativeUiHitRegions(all);
+  }
+  const std::array<UiRowAnchor,4> visible{*rows[0],*rows[2],*rows[3],*rows[4]};
+  const auto regions=BuildNativeUiHitRegions(visible);
+  if(!regions)return {};
+  return std::array<UiRect,5>{(*regions)[0],UiRect{},(*regions)[1],(*regions)[2],(*regions)[3]};
+}
 // Confirmation buttons use their own projected text transforms, not
 // a screen-wide click or guessed half-screen split.
 template<class Read>
