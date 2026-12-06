@@ -301,6 +301,25 @@ void CheckBufferSnapshots() {
   assert(buffers.RetainedBytes()==0);
   const auto recovered=buffers.Capture(object,address,bytes,ReadFake,&guest);
   assert(recovered && recovered->bytes[0]==std::byte{0x99});
+  // Direct live comparison skips the scratch reader on unchanged bytes.
+  // A changed or unreadable allocation must not reuse a stale version.
+  const auto compare=[](void* state,uint32_t at,const std::byte* expected,size_t n) noexcept -> std::optional<bool> {
+    std::array<std::byte,12> live{};
+    if(n!=live.size() || !ReadFake(state,at,live.data(),n))return {};
+    return std::equal(live.begin(),live.end(),expected);
+  };
+  OriginalGuestBufferSnapshots direct(2*bytes,compare);
+  const auto direct_first=direct.Capture(object,address,bytes,ReadFake,&guest);
+  assert(direct_first);
+  assert(direct.Capture(object,address,bytes,no_read,&guest)==direct_first);
+  W(guest,address,0x76543210u);
+  const auto changed=direct.Capture(object,address,bytes,ReadFake,&guest);
+  assert(changed && changed!=direct_first && changed->bytes[0]==std::byte{0x76});
+  assert(direct_first->bytes[0]==std::byte{0x99});
+  const auto inaccessible=[](void*,uint32_t,const std::byte*,size_t) noexcept -> std::optional<bool> {return {};};
+  OriginalGuestBufferSnapshots denied(2*bytes,inaccessible);
+  assert(denied.Capture(object,address,bytes,ReadFake,&guest));
+  assert(!denied.Capture(object,address,bytes,no_read,&guest));
   // GPU streaming revisions must not exhaust the per-Present capture
   // budget once no original Draw owns their previous immutable contents.
   // The only owner of each prior revision is then the cache itself.

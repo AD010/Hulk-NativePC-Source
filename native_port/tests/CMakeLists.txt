@@ -134,6 +134,8 @@ add_test(NAME original_resolve_reuse COMMAND hulk_original_resolve_reuse_test)
 add_executable(hulk_immutable_buffer_cache_test ../../ci/eor_immutable_buffer_cache_test.cpp)
 target_compile_features(hulk_immutable_buffer_cache_test PRIVATE cxx_std_20)
 add_test(NAME immutable_buffer_cache COMMAND hulk_immutable_buffer_cache_test)
+add_executable(hulk_guest_memory_range_test ../../ci/eor_guest_memory_range_test.cpp)
+add_test(NAME guest_memory_range_and_resident_permissions COMMAND hulk_guest_memory_range_test)
 
 # The actual original EFontShader DrawVertices / DrawIndexedVertices source
 # can supply native float4 vertex streams when its current XDK declaration,

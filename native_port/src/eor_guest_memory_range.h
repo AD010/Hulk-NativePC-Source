@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -60,7 +61,7 @@ inline bool ResidentGuestPagesReadable(uintptr_t address,size_t length) noexcept
   using Query=BOOL (WINAPI*)(HANDLE,PVOID,DWORD);
   static const Query query=[]() noexcept -> Query {
     const auto module=GetModuleHandleW(L"kernel32.dll");
-    return module?reinterpret_cast<Query>(GetProcAddress(module,"K32QueryWorkingSetEx")):nullptr;
+    return module?std::bit_cast<Query>(GetProcAddress(module,"K32QueryWorkingSetEx")):nullptr;
   }();
   static const uintptr_t page=[]() noexcept -> uintptr_t {
     SYSTEM_INFO info{};GetSystemInfo(&info);return info.dwPageSize;
