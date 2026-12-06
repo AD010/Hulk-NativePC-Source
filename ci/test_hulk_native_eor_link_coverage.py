@@ -1393,10 +1393,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("if(hulk::GameWindowRequestClose())",bridge)
         settings=bridge.split("void DispatchOriginalPcMenu(",1)[1].split("CaptureOriginalCameraMenuOption(",1)[0]
         self.assertNotIn("GameWindowRequestClose()",settings)
+        settings_escape=bridge.split("bool TickOriginalPcSettingsEscape(",1)[1].split("void RetryOriginalPcSettingsEntry(",1)[0]
+        self.assertIn("g_original_pc_storage_menu.Escape(root,row,paint);",settings_escape)
+        self.assertNotIn("GameWindowRequestClose()",settings_escape)
         tick=bridge.split("bool TickOriginalFrontendExit(",1)[1].split("const auto down=",1)[0]
         self.assertIn("OriginalFrontendExitStateAllowed",tick)
         self.assertIn("ReadOriginalCommittedState",tick)
         self.assertIn("actual->size()==label.size()",bridge)
+
+    def test_settings_recovery_checks_live_session_not_only_reused_address(self):
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        observe=bridge.split("void ObserveOriginalEorVmState_r(",1)[1].split("static void ReadOriginalPassAtSource(",1)[0]
+        self.assertIn("g_original_pc_storage_menu.Owns(page.object,installed.row.id.object)",observe)
+        self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",observe)
+        self.assertIn("OriginalPcOwnerStillOwned(installed.row,read)",observe)
+        self.assertIn("if(owner && !installed_live",observe)
+        retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
+        self.assertIn("installed.base==base",retry)
+        self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",retry)
+        self.assertIn("OriginalPcOwnerStillOwned(installed.row,read)",retry)
 
     def test_native_frontend_exit_retries_title_without_duplicate_creation(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()

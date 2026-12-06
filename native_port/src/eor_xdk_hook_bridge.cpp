@@ -634,7 +634,9 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
     const bool queued=hulk::NativeInputTakeQueuedPausePress();
     const auto decision=g_pc_settings_escape_edges.Poll(true,focused,held,queued);
     if(decision.back)
-      (void)g_original_pc_storage_menu.Escape(root,row,paint,[] {return hulk::GameWindowRequestClose();});
+      // Settings navigation has no desktop-exit permission, including
+      // the Escape shortcut's category repaint.
+      (void)g_original_pc_storage_menu.Escape(root,row,paint);
     return decision.consume;
   } catch(...) {
     return unowned_press();
@@ -647,7 +649,12 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
   const auto now=GetTickCount64();
   const auto root=candidate.owner.id.object;
   const auto flags=ui::WidgetWord(root,16,read);
-  if(candidate.base!=base || now>candidate.expires ||
+  if(now>candidate.expires) {
+    REXLOG_WARN("[HULK/ORIGINAL-PC-MENU] native settings recovery expired root=0x{:08X} required_state=0x{:08X}",
+                root,candidate.required_state.value_or(0u));
+    candidate={};return;
+  }
+  if(candidate.base!=base ||
      !ui::OriginalPcOwnerStillOwned(candidate.owner,read) ||
      !flags || (*flags&0x20000000u)) {
     candidate={};return;
@@ -669,7 +676,11 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
      scratch.Hidden(row->object,read)==std::optional<bool>{true})return;
   // A deferred retry of an already installed entry must not restore and
   // hide the page the player is currently navigating.
-  if(g_original_pc_storage_menu.Owns(root,row->object)){candidate={};return;}
+  const auto& installed=g_pc_settings_shortcut;
+  if(g_original_pc_storage_menu.Owns(root,row->object) && installed.base==base &&
+     installed.root.id.object==root && installed.row.id.object==row->object &&
+     ui::OriginalPcOwnerStillOwned(installed.root,read) &&
+     ui::OriginalPcOwnerStillOwned(installed.row,read)) {candidate={};return;}
   if(g_original_pc_page_view.Active()) {
     auto paint=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
     auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
@@ -1618,7 +1629,16 @@ void ObserveOriginalEorVmState_r(
       };
       const auto id=ui::ReadOriginalWidget(page.object,read);
       const auto owner=id?ui::CaptureOriginalPcOwner(*id,read):std::nullopt;
-      if(owner && g_pc_settings_shortcut.root.id.object!=page.object &&
+      // Retail can reenter Settings using the same root address after Back,
+      // or recycle both the root and StorageOption. Address equality is not
+      // an installed page: require the live session and both ownership pins.
+      const auto& installed=g_pc_settings_shortcut;
+      const bool installed_live=installed.base==original_guest_base &&
+          installed.root.id.object==page.object &&
+          g_original_pc_storage_menu.Owns(page.object,installed.row.id.object) &&
+          ui::OriginalPcOwnerStillOwned(installed.root,read) &&
+          ui::OriginalPcOwnerStillOwned(installed.row,read);
+      if(owner && !installed_live &&
          (!g_pending_pc_settings.base || g_pending_pc_settings.owner.id.object!=page.object ||
           g_pending_pc_settings.required_state!=requested)) {
         const auto now=GetTickCount64();
