@@ -1,9 +1,48 @@
 #include "../native_port/src/eor_exit_confirmation.h"
 #include "../native_port/src/eor_frontend_exit_state.h"
+#include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/eor_native_menu_geometry.h"
 #include "../native_port/src/eor_frontend_pointer_navigation.h"
 #include <cassert>
 using namespace hulk::eor::ui;
+static void CheckOriginalNotificationRequestAndReply(){
+  constexpr uint32_t object=0x1000u;
+  std::array<uint8_t,0x160> storage{};
+  auto word=[&](uint32_t off,uint32_t value){
+    for(unsigned i=0;i<4u;++i)storage[off+i]=uint8_t(value>>(24u-i*8u));
+  };
+  auto read=[&](uint32_t address,uint8_t* bytes,size_t size) {
+    if(address<object || uint64_t(address-object)+size>storage.size())return false;
+    std::copy_n(storage.data()+address-object,size,bytes);return true;
+  };
+  constexpr auto request=OriginalNotificationRequest::DesktopExit();
+  static_assert(request.words==std::array<uint32_t,8>{0,1,0,0x6d795cc6u,0,0,0,0});
+  for(uint32_t i=0;i<8;++i)word(kNotificationRequestOffset+i*4u,request.words[i]);
+  assert(OriginalNotificationRequestMatches(object,request,read));
+  // The native manager copies the links too, but they are not identity.
+  word(kNotificationRequestOffset+24u,0x1234u);
+  assert(OriginalNotificationRequestMatches(object,request,read));
+  for(uint32_t i=0;i<6u;++i) {
+    word(kNotificationRequestOffset+i*4u,request.words[i]^1u);
+    assert(!OriginalNotificationRequestMatches(object,request,read));
+    word(kNotificationRequestOffset+i*4u,request.words[i]);
+  }
+  for(uint32_t result=0;result<65536u;++result) {
+    word(kNotificationResultOffset,result);
+    for(unsigned flags=0;flags<8u;++flags) {
+      storage[kNotificationFlagsOffset]=uint8_t(flags&1u);
+      storage[kNotificationFlagsOffset+1]=uint8_t((flags>>1)&1u);
+      storage[kNotificationFlagsOffset+2]=uint8_t((flags>>2)&1u);
+      const auto reply=ReadOriginalNotificationReply(object,read);
+      assert(reply && reply->result==result);
+      assert(OriginalNotificationMayDeliver(*reply)==(result<=1u && flags==1u));
+    }
+  }
+  storage[kNotificationFlagsOffset]=2u;
+  assert(!ReadOriginalNotificationReply(object,read));
+  assert(!ReadOriginalNotificationReply(0u,read));
+  assert(!ReadOriginalNotificationReply(0xffffff00u,read));
+}
 static void CheckFrontendExit(){
   static_assert(static_cast<uint32_t>(OriginalPcQuitResult::Accept)==0u);
   static_assert(static_cast<uint32_t>(OriginalPcQuitResult::Cancel)==1u);
@@ -140,6 +179,7 @@ static void CheckPointerNavigation(){
   assert(!s.HoverExit(false));assert(!s.Key(FrontendExitKey::No).close);
 }
 int main(){
+  CheckOriginalNotificationRequestAndReply();
   CheckPointerNavigation();
   CheckFrontendExit();
   CheckNativeMenuGeometry();
