@@ -85,6 +85,7 @@
 #include "eor_original_vm_decimal_format_test.h"
 #include "eor_original_vm_extended_decimal_test.h"
 #include "eor_original_vm_finite_decimal_test.h"
+#include "eor_original_vm_finite_scale_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -178,6 +179,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmDecimalFormat();
   TestOriginalVmExtendedDecimal();
   TestOriginalVmFiniteDecimal();
+  TestOriginalVmFiniteScale();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
