@@ -40,6 +40,13 @@ PINS433 = {**PINS,
     'models':'ad399fc79867a032b600b0d29fdef420ca85bc16bbe215f7d4b79e4639d1abf2',
     'bank':'535c109ad0fd9378a109becda0ce37c729a8c411adbcb55cfde2315f8aea5095',
 }
+PINS447 = {**PINS,
+    'base_index':'06545f1ffbbde0af2b85d9b2cbf1ff1f7198e5280cf1f787af7010f0c23b9706',
+    'base_models':'ad399fc79867a032b600b0d29fdef420ca85bc16bbe215f7d4b79e4639d1abf2',
+    'index':'310873047f90fcc6ba034437ac534266a6c843da0526a74e942886d1693ca0f8',
+    'models':'0940e365ebf6defb0c18b1ca8fe13fc304a57f9bf3fcb5d3128dfc824724908c',
+    'bank':'0afc388a25fd21f53cfa8badb1bae3e72a94ab7becd4fe344052fc3885b6a202',
+}
 def need(ok, why):
     if not ok: raise ValueError(why)
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -62,11 +69,12 @@ def pack_bank(models,rows):
     need(parse_bank(b)==(models,rows),'bank roundtrip');return b
 
 def build(args):
+    collision=getattr(args,'candidate447',False)
     latest=getattr(args,'candidate433',False)
     extended=getattr(args,'candidate431',False)
-    pins=PINS433 if latest else PINS431 if extended else PINS
-    expected={'models':2,'meshes':3,'vertices':86,'indices':240} if latest else {'models':6,'meshes':23,'vertices':1028,'indices':1848} if extended else {'models':24,'meshes':77,'vertices':10247,'indices':20610}
-    previous=(780,3143) if latest else (774,3120) if extended else (750,3043)
+    pins=PINS447 if collision else PINS433 if latest else PINS431 if extended else PINS
+    expected={'models':22,'meshes':119,'vertices':10809,'indices':21138} if collision else {'models':2,'meshes':3,'vertices':86,'indices':240} if latest else {'models':6,'meshes':23,'vertices':1028,'indices':1848} if extended else {'models':24,'meshes':77,'vertices':10247,'indices':20610}
+    previous=(782,3146) if collision else (780,3143) if latest else (774,3120) if extended else (750,3043)
     helper=Path(args.helper).resolve();need(sha(helper.read_bytes())==PINS['helper'],'helper identity');sys.path.insert(0,str(helper.parent))
     import reproduce_181 as r
     raw={key:Path(getattr(args,key)).read_bytes() for key in pins if key!='helper'}
@@ -132,4 +140,5 @@ if __name__=='__main__':
     for k in (*PINS,'out'):p.add_argument('--'+k.replace('_','-'),required=True)
     p.add_argument('--candidate431',action='store_true')
     p.add_argument('--candidate433',action='store_true')
+    p.add_argument('--candidate447',action='store_true')
     build(p.parse_args())

@@ -63,4 +63,25 @@ class TestSpecularReplay(unittest.TestCase):
   self.assertEqual(self.select()[1],[1,2,3])
   self.r.observe(4,0,self.s,{**self.p,'ids':(20,)},self.role,self.role)
   self.assertIsNone(self.select())
+from pc_breakable_collision_replay import select_replay
+from pc_breakable_collision_inactive_uv import ROUTES,TAIL_A
+from pc_breakable_collision_header_routes import SOURCE_COLLISION_BODY
+class TestCollisionReplay(unittest.TestCase):
+ def setUp(self):
+  self.s={'class_id':SOURCE_COLLISION,'body':SOURCE_COLLISION_BODY,'ids':(),'tail':b''}
+  self.owners={1,2};self.a=(COLLISION,(),None,TAIL_A)
+ def test_two_inactive_bodies(self):
+  self.assertEqual(select_replay(self.s,(),set(ROUTES),self.owners,set(ROUTES)),self.a)
+  self.assertIsNone(select_replay(self.s,(),set(ROUTES),{1},set(ROUTES)))
+  self.assertIsNone(select_replay(self.s,(),set(ROUTES),self.owners,set()))
+  self.assertIsNone(select_replay(self.s,(),set(ROUTES),self.owners,{None}))
+ def test_scope(self):
+  for s,r in [(self.s,('visible',)),({**self.s,'body':b'bad'},()),({**self.s,'ids':(1,)},()),({**self.s,'tail':b'x'},()),({**self.s,'class_id':RIGID},())]:
+   self.assertIsNone(select_replay(s,r,set(ROUTES),self.owners,set(ROUTES)))
+ def test_unique_visible_route_and_veto(self):
+  a=(RIGID,(0,),None,bytes(49));b=(RIGID,(1,),None,bytes(49))
+  self.assertEqual(select_replay({},('visible',),{a},self.owners,{a}),a)
+  self.assertEqual(select_replay({},('visible',),{a},self.owners,set()),a)
+  self.assertIsNone(select_replay({},('visible',),{a},self.owners,{a,b}))
+  self.assertIsNone(select_replay({},('visible',),{a,None},self.owners,set()))
 if __name__=='__main__':unittest.main()
