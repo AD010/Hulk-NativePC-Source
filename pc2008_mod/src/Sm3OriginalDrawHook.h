@@ -5,6 +5,7 @@
 #include <cmath>
 #include "Sm3NativeBank.h"
 #include "Sm3OriginalModelOwnerHook.h"
+#include "Sm3OriginalModelStreamCapture.h"
 #include <atomic>
 #include <mutex>
 
@@ -132,10 +133,11 @@ inline bool InstallScreenRectRoute(){
 // Caller has already authenticated the complete original on-disk HULK.EXE.
 inline bool Install(const wchar_t* ini){
     if(!ini)return false;
-    const bool requestCapture=GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1;
-    const bool requestReplace=GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)==1;
+    const bool lifetimeReady=originalstream::LifetimeEnabled();
+    const bool requestCapture=!lifetimeReady&&GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1;
+    const bool requestReplace=!lifetimeReady&&GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)==1;
     const unsigned directGeneration=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
-    if(!requestCapture&&(!requestReplace||directGeneration>=11))return false;
+    if(!lifetimeReady&&!requestCapture&&(!requestReplace||directGeneration>=11))return false;
     std::call_once(installOnce,[&]{
         if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return;
         for(size_t i=0;i<DrawSites.size();++i){
@@ -154,7 +156,7 @@ inline bool Install(const wchar_t* ini){
                     check.OpenMaterialSources(bankRoot/L"HSM3MAT1.bin")&&check.OpenOriginalGlobalReader();
             }catch(...){shaderReady=false;}
         }
-        if(!requestCapture&&!shaderReady)return;
+        if(!lifetimeReady&&!requestCapture&&!shaderReady)return;
         HMODULE module=nullptr;
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                               reinterpret_cast<LPCWSTR>(&DrawShim),&module))return;
@@ -178,7 +180,7 @@ inline bool Install(const wchar_t* ini){
         const auto modes=SelectOriginalDrawModes(requestCapture,requestReplace,ownerReady,shaderReady,directGeneration);
         if(modes.replace)screenRectInstalled.store(InstallScreenRectRoute(),std::memory_order_release);
         replacementEnabled.store(modes.replace,std::memory_order_release);
-        enabled.store(modes.Any(),std::memory_order_release);
+        enabled.store(modes.Any()||lifetimeReady,std::memory_order_release);
     });
     return enabled.load(std::memory_order_acquire);
 }
@@ -304,6 +306,7 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
         OriginalDrawGeometry geometry;
         if(!ReadOriginalDrawGeometry(read,ctx,reinterpret_cast<uint32_t>(dev),vertices,triangles,geometry)||
            !VerifyBoundGeometry(dev,geometry))return false;
+        originalstream::Observe(ctx.mesh,ctx.item,ctx.shader,triangles,vertices);
         originalowner::Observe(ctx,triangles,dev);
         // Capture-only never opens shader programs, changes state or submits a draw.
         if(!ReplacementEnabled())return false;

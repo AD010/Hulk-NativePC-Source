@@ -1,5 +1,6 @@
 #pragma once
 #include "Sm3OriginalModelReadTrace.h"
+#include "Sm3OriginalModelLifetime.h"
 #include "Sm3AliasOwnerCrosswalk.h"
 #include "Sm3NativeBank.h"
 #include <atomic>
@@ -9,12 +10,17 @@
 
 namespace hulkpc::sm3::originalstream {
 #if defined(_MSC_VER) && defined(_M_IX86)
-// Experimental, capture only. These three original vtable entries are
-// authenticated before any publication. Native calls always run exactly once.
-// No ARC reread, replacement draw, or retained game pointer is authorized.
+// Experimental, capture only. Original code and slots are authenticated
+// before publication. Native calls run exactly once. The optional lifetime
+// registry retains only verified records and invalidates witnessed owners
+// before cleanup/reload. No ARC reread or replacement Draw is authorized.
 inline std::atomic<bool> enabled{false};
 inline std::once_flag once;
 inline AliasOwnerCrosswalk owners;
+inline std::atomic<bool> lifetimeEnabled{false};
+inline std::mutex lifetimeMutex;
+inline OriginalModelLifetime lifetime;
+inline bool LifetimeEnabled()noexcept{return lifetimeEnabled.load(std::memory_order_acquire);}
 inline thread_local OriginalModelReadTrace* current=nullptr;
 using ReadFn=uint32_t(__thiscall*)(void*,void*,uint32_t);
 using TellFn=uint32_t(__thiscall*)(void*);
@@ -53,6 +59,54 @@ struct ErrorState {
     void Restore()const noexcept {errno=crt;SetLastError(win32);}
 };
 struct RestoreError {ErrorState state;~RestoreError(){state.Restore();}};
+// The registry lock is shared by capture, draw observation and both
+// invalidation paths. No native Draw is issued while it is held.
+inline void ForgetModel(void* self)noexcept{
+    if(!LifetimeEnabled())return;
+    try{std::lock_guard lock(lifetimeMutex);lifetime.Forget(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(self)));}
+    catch(...){lifetimeEnabled.store(false,std::memory_order_release);}
+}
+using ReloadFn=uint32_t(__thiscall*)(void*,void*);
+static uint32_t __fastcall Reload(void* self,void*,void* stream){
+    const ErrorState entry;ForgetModel(self);entry.Restore();
+    return reinterpret_cast<ReloadFn>(uintptr_t(0x005b3706u))(self,stream);
+}
+// Covers the allocator's direct destructor callback 005B349E as well
+// as the scalar deleting destructor and secondary-base thunks.
+using CleanupFn=void(__thiscall*)(void*);
+static void __fastcall BeforeCleanup(void* self,void*){
+    const ErrorState entry;ForgetModel(self);entry.Restore();
+    reinterpret_cast<CleanupFn>(uintptr_t(0x005b3317u))(self);
+}
+inline void Remember(std::span<const uint8_t> record,std::span<const OriginalModelMeshOwner> rows)noexcept{
+    if(!LifetimeEnabled())return;
+    try{std::lock_guard lock(lifetimeMutex);
+        if(LifetimeEnabled())lifetime.Register(owners,record,rows,[](auto b,auto& d){return Digest(b,d);});
+    }catch(...){lifetimeEnabled.store(false,std::memory_order_release);}
+}
+// Only called from the authenticated original Draw scope, AFTER the D3D9
+// descriptor/COM binding checks. Output is a value copy; no pointer escapes.
+inline void Observe(uint32_t mesh,uint32_t item,uint32_t shader,uint32_t triangles,uint32_t vertices)noexcept{
+    if(!LifetimeEnabled())return;
+    const RestoreError error{};
+    try{
+        AliasOwnerMesh source{};
+        {
+            std::lock_guard lock(lifetimeMutex);
+            if(!LifetimeEnabled())return;
+            auto reader=&Read;
+            if(!lifetime.Observe(owners,reader,[](auto b,auto& d){return Digest(b,d);},
+                [](auto& r,uint32_t i,uint32_t s,uint32_t cls){OriginalFactoryWitness w{};return ReadOriginalFactoryWitness(r,i,s,cls,w);},
+                mesh,item,shader,triangles,vertices,source))return;
+        }
+        char message[224]{};
+        std::snprintf(message,sizeof(message),"[SM3] verified loaded draw owner native=%08x source=%08x group=%u mesh=%u material=%08x effect=%08x (capture only)\n",
+            static_cast<unsigned>(source.native),static_cast<unsigned>(source.source),static_cast<unsigned>(source.group),
+            static_cast<unsigned>(source.mesh),static_cast<unsigned>(source.sourceKey),static_cast<unsigned>(source.effect));
+        OutputDebugStringA(message);
+    }catch(...){lifetimeEnabled.store(false,std::memory_order_release);}
+}
+
 inline uint32_t ReadThrough(void* stream,void* dst,uint32_t requested,bool stringRead){
     auto* trace=current;
     const auto original=reinterpret_cast<ReadFn>(uintptr_t(stringRead?0x60fb10u:0x60fac0u));
@@ -118,6 +172,7 @@ static uint32_t __fastcall Load(void* self,void*,void* raw,uint32_t length){
         std::vector<OriginalModelMeshOwner> rows;
         if(!inspect.Capture(model,rows)||rows.size()!=matched->count)return model;
         for(const auto& row:rows)if(row.modelId!=matched->native||!owners.Find(row,row.materialObject)||!inspect.Verify(row))return model;
+        Remember(loaded,rows);
         sink(loaded,rows);
     }catch(...){/* Diagnostic failures never change the original return. */}
     return model;
@@ -129,11 +184,45 @@ inline bool ReplaceSlot(uint32_t addr,uint32_t expected,void* replacement)noexce
     DWORD ignored=0;return VirtualProtect(const_cast<void**>(slot),sizeof(void*),protection,&ignored)!=FALSE&&changed;
 }
 inline bool CodeMatches(uint32_t address,size_t count,const wchar_t* expected){
-    std::array<uint8_t,96> bytes{};std::array<uint8_t,32> hash{};
+    std::array<uint8_t,512> bytes{};std::array<uint8_t,32> hash{};
     return count<=bytes.size()&&Read(address,bytes.data(),count)&&Digest(std::span<const uint8_t>(bytes).first(count),hash)&&Hex(hash)==expected;
+}
+inline bool InstallLifetime(){
+    struct Pin{uint32_t va;size_t n;const wchar_t* hash;};
+    constexpr Pin pins[]={
+        {0x5b33d3,140,L"023c2c7dd0953155eaa9674595016beef10917aaf1450ea67e9b3f00d2d921df"},
+        {0x5b3317,89,L"927dfea7227758d9998f8ac6275c40471f4945ea8839f024db9f99958f8b50dc"},
+        {0x5b349e,9,L"18c290730ecb5eec60c2d4ec6ddeaad964d8b1ed1ed14cde9411dd9e68fc9e16"},
+        {0x5b34a7,40,L"e4215056cc254c147ab1bea79a31a1ba5ea5c2c70b5d1ea3e8e8680ef92abcfa"},
+        {0x5b3706,30,L"b5e5c98d19cb00edb64068a9644a172fc961aea662e5e7d2797222c4de194ec4"},
+        {0x583c94,361,L"03332534ce5feb1dbfeec7e1a76af1dc8a39dac8f437818500d9ff28f0a301ba"},
+        {0x5b3301,22,L"c801e0573f51f887a2225890e07146422f6ecb3c44e7c98150925a804afe4efd"},
+        {0x5fcc80,55,L"bc6b95973063dcd6517199bb787e411a796cd87c41ef58f909a513832dfda6fe"},
+        {0x5fd600,78,L"3a61338740bfaa2f421afa51c2a48e3722b4046a87507337a7215d7ad0a4ea8f"},
+        {0x58379b,83,L"ec4bbf63f97fe9b2cc3e24adf21d6b61b7326eeabb2674e72e780d4889e17fb4"}};
+    for(const auto& p:pins)if(!CodeMatches(p.va,p.n,p.hash))return false;
+    uint32_t loader=0;
+    if(!Word(0x7fd078u,0x1c,loader)||loader!=0x5b3706u)return false;
+    std::array<uint8_t,8> patch{},original{};
+    if(!Read(ModelCleanupBlock,original.data(),original.size())||original!=ModelCleanupOriginal||
+       !ModelCleanupPatch(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&BeforeCleanup)),patch))return false;
+    auto* site=reinterpret_cast<unsigned char*>(uintptr_t(ModelCleanupBlock));
+    LONG64 before=0,after=0;std::memcpy(&before,original.data(),8);std::memcpy(&after,patch.data(),8);
+    DWORD protection=0;
+    if(!VirtualProtect(site,8,PAGE_EXECUTE_READWRITE,&protection))return false;
+    const bool ok=InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(site),after,before)==before;
+    const bool flushed=ok&&FlushInstructionCache(GetCurrentProcess(),site,8)!=FALSE;
+    DWORD ignored=0;const bool restored=VirtualProtect(site,8,protection,&ignored)!=FALSE;
+    if(!ok||!flushed||!restored)return false;
+    return ReplaceSlot(0x7fd094u,0x5b3706u,reinterpret_cast<void*>(&Reload));
 }
 inline bool Install(const wchar_t* ini,Sink observer=&Report){
     if(!ini||!observer||GetPrivateProfileIntW(L"Graphics",L"ExperimentalOriginalModelStreamCapture",0,ini)!=1)return false;
+    const bool requestLifetime=GetPrivateProfileIntW(L"Graphics",L"ExperimentalOriginalModelLifetimeCapture",0,ini)==1;
+    // The legacy owner hook also replaces the loader slot. Never compete
+    // with it or enable a replacement renderer in this new capture mode.
+    if(requestLifetime&&(GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1||
+        GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)==1))return false;
     std::call_once(once,[&]{try{
         if(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))!=0x400000u)return;
         std::array<wchar_t,32768> exe{};const auto n=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
@@ -171,16 +260,19 @@ inline bool Install(const wchar_t* ini,Sink observer=&Report){
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&Load),&module))return;
         sink=observer;
+        if(requestLifetime&&!InstallLifetime())return;
         // Publish the manager hook last. On partial failure all published
         // stream callbacks still call their original target unchanged.
         if(!ReplaceSlot(0x8059acu,0x60fb10u,reinterpret_cast<void*>(&ReadString))||
            !ReplaceSlot(0x8059b4u,0x60fac0u,reinterpret_cast<void*>(&ReadBytes))||
            !ReplaceSlot(0x7fb09cu,0x583328u,reinterpret_cast<void*>(&Load)))return;
+        lifetimeEnabled.store(requestLifetime,std::memory_order_release);
         enabled.store(true,std::memory_order_release);
     }catch(...){}});
     return enabled.load(std::memory_order_acquire);
 }
 #else
 inline bool Install(const wchar_t*){return false;}
+inline bool LifetimeEnabled()noexcept{return false;}
 #endif
 }
