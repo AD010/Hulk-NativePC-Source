@@ -30,12 +30,16 @@ inline std::optional<uint16_t> ReadUsaPassSamplerSlots(
   if(!count)return uint16_t{0};
   const uint64_t begin=uint64_t(table)+uint64_t(first)*4u;
   if(!read || !table || begin+uint64_t(count)*4u>(uint64_t{1}<<32))return {};
+  // Read consecutive records in one guarded operation. The original
+  // sparse-reader fallback still checks each exact sampler record.
+  std::array<std::byte,255u*4u> records;
+  const bool bulk=read(base,static_cast<uint32_t>(begin),records.data(),count*4u);
   uint16_t mask=0;
   for(uint32_t i=0;i<count;++i) {
     std::array<std::byte,4> record{};
-    if(!read(base,static_cast<uint32_t>(begin+uint64_t(i)*4u),
+    if(!bulk && !read(base,static_cast<uint32_t>(begin+uint64_t(i)*4u),
              record.data(),record.size()))return {};
-    const uint32_t slot=std::to_integer<uint8_t>(record[0])&0x7fu;
+    const uint32_t slot=std::to_integer<uint8_t>(bulk?records[i*4u]:record[0])&0x7fu;
     if(slot>=16u)return {};
     mask|=uint16_t(1u)<<slot;
   }
