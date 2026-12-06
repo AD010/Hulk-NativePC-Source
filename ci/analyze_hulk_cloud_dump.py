@@ -14,6 +14,38 @@ REJECT = re.compile(r'frame=(\d+) not presented: (.*)')
 FRONTEND = re.compile(r'\[HULK/QA-FRONTEND(?:-OWNER)?\] (?:mode|state)=(title|confirm|entered|left)\b')
 MISSING_INTRO = re.compile(r'\[NtCreateFile\] FAILED:.*[\\/](SEGA|EOR|MARVEL|CRI)\.USM.*\b0xc000000f\b', re.I)
 
+VM_FRONTEND_REQUEST = re.compile(
+    r'\[HULK/EOR-VM-STATE-R\] calls=(\d+) original_native=0x8264C798\b.*?'
+    r'vm_state_before=(0x[0-9A-Fa-f]{8}) vm_state_requested=(0x[0-9A-Fa-f]{8}) '
+    r'complete_ppc_source_chain=(true|false); owner_page=UIWidget_FrontendMenu '
+    r'owner_object=(0x[0-9A-Fa-f]{8}) owner_definition=(0x[0-9A-Fa-f]{8}) '
+    r'owner_key=(0x[0-9A-Fa-f]{8});')
+
+
+def frontend_request_summary(data):
+    """Bounded pre-call observations; a request does not prove a transition."""
+    first = []
+    last = collections.deque(maxlen=16)
+    count = 0
+    title_requests = 0
+    for number, line in enumerate(data.splitlines(), 1):
+        match = VM_FRONTEND_REQUEST.search(line)
+        if not match:
+            continue
+        calls, before, requested, complete, owner, definition, key = match.groups()
+        event = {'line': number, 'call': int(calls), 'before': before,
+                 'requested': requested, 'complete_chain': complete == 'true',
+                 'owner': owner, 'definition': definition, 'key': key}
+        count += 1
+        if event['complete_chain'] and int(requested, 16) == 0x1697A118:
+            title_requests += 1
+        if len(first) < 16:
+            first.append(event)
+        else:
+            last.append(event)
+    return {'count': count, 'complete_title_requests': title_requests,
+            'omitted': count - len(first) - len(last), 'events': first + list(last)}
+
 
 def log_summary(data):
     reasons = collections.Counter()
@@ -46,7 +78,8 @@ def log_summary(data):
             record({'line': number, 'kind': 'intro_file_missing', 'movie': match[1].upper()})
     return {'rejections': dict(reasons), 'first_frame': first,
             'startup_event_count': event_count, 'startup_events_omitted': event_count - len(head) - len(tail),
-            'startup_events': head + list(tail)}
+            'startup_events': head + list(tail),
+            'frontend_state_requests': frontend_request_summary(data)}
 
 
 def gfx_info(data):

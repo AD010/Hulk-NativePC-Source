@@ -30,6 +30,28 @@ class DumpAnalysis(unittest.TestCase):
         self.assertEqual(r['first_frame'], {'Unsupported original scalar color space': 84})
         self.assertEqual(r['startup_events_omitted'], 0)
 
+    def test_frontend_vm_requests_are_bounded_and_not_commits(self):
+        line = ('[HULK/EOR-VM-STATE-R] calls={} original_native=0x8264C798 '
+                'guest_LR=0x825EA100 VM_r3=0x40001000 frame=0x40002000 '
+                'input_owner=0x40003000 output_owner=0x40004000 '
+                'vm_state_before=0x00000000 vm_state_requested=0x1697A118 '
+                'complete_ppc_source_chain=true; owner_page=UIWidget_FrontendMenu '
+                'owner_object=0x40005000 owner_definition=0x82012340 '
+                'owner_key=0x01020304; not native Pause Settings event')
+        lines = [line.format(i) for i in range(50)]
+        lines.append(line.format(50).replace('chain=true', 'chain=false'))
+        lines.append(line.format(51).replace('1697A118', '00000001'))
+        lines.append(line.format(52).replace('UIWidget_FrontendMenu', 'UIPage_Pause_Settings'))
+        lines.append(line.format(53).replace('8264C798', '8264C79C'))
+        summary = log_summary('\n'.join(lines))
+        r = summary['frontend_state_requests']
+        self.assertEqual((r['count'], r['complete_title_requests'], r['omitted']), (52, 50, 20))
+        self.assertEqual([e['call'] for e in r['events']], list(range(16)) + list(range(36, 52)))
+        self.assertFalse(r['events'][-2]['complete_chain'])
+        self.assertEqual(r['events'][-1]['requested'], '0x00000001')
+        self.assertEqual(log_summary('')['frontend_state_requests']['events'], [])
+        self.assertEqual(summary['startup_events'], [])
+
     def test_bounded_startup_events(self):
         r = log_summary('\n'.join(f'frame={i} not presented: target' for i in range(100)))
         self.assertEqual(r['startup_event_count'], 100)
