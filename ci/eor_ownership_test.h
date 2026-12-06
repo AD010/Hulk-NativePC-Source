@@ -56,6 +56,7 @@
 #include "eor_original_vm_association_walk_test.h"
 #include "eor_original_vm_typed_values_test.h"
 #include "eor_original_vm_value_conversion_test.h"
+#include "eor_original_vm_string_storage_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -120,6 +121,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmAssociationWalk();
   TestOriginalVmTypedValues();
   TestOriginalVmValueConversion();
+  TestOriginalVmStringStorage();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
