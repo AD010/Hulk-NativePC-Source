@@ -4,7 +4,7 @@
 #include "eor_original_vm_managed_heap.h"
 #include "eor_original_vm_page_range.h"
 #include "eor_original_vm_descriptor_sort.h"
-#include "eor_original_vm_pool_sweep.h"
+#include "eor_original_vm_pool_lifecycle.h"
 
 namespace hulk::eor::source_fields {
 // Connect original raw and page dispatch (826BA6A8/826B9DA8) to
@@ -21,6 +21,7 @@ template<class Ops, bool RecoverPageRange = false, bool RecoverSmallPool = false
   std::uint32_t ReadWord(std::uint32_t a){return ops_.ReadWord(a);}
   std::uint32_t ReadByte(std::uint32_t a){return ops_.ReadByte(a);}
   void WriteWord(std::uint32_t a,std::uint32_t v){ops_.WriteWord(a,v);}
+  void WriteByte(std::uint32_t a,std::uint32_t v){ops_.WriteByte(a,v);}
   void WriteHalf(std::uint32_t a,std::uint32_t v){ops_.WriteHalf(a,v);}
   void LockVmHeap(std::uint32_t a,std::uint32_t t){ops_.LockVmHeap(a,t);}
   void UnlockVmHeap(std::uint32_t a){ops_.UnlockVmHeap(a);}
@@ -31,6 +32,9 @@ template<class Ops, bool RecoverPageRange = false, bool RecoverSmallPool = false
     else return ops_.InitializeHeapPageRange(h,n);
   }
   std::uint32_t ResolveVmPoolManager(){return ops_.ResolveVmPoolManager();}
+  // Explicit research entrypoints, not a replacement of live guest calls.
+  std::uint32_t AcquireSmallPool(std::uint32_t n,std::uint32_t bucket){return AcquireOriginalVmPoolBlock(ResolveVmPoolManager(),n,bucket,*this);}
+  void ReleaseSmallPool(std::uint32_t p,std::uint32_t n,std::uint32_t bucket){ReleaseOriginalVmPoolBlock(ResolveVmPoolManager(),p,n,bucket,*this);}
   void SweepVmSmallPool(std::uint32_t h,std::uint32_t p){
     if constexpr(RecoverSmallPool)SweepOriginalVmSmallPool(ResolveVmPoolManager(),p,*this);
     else ops_.SweepVmSmallPool(h,p);
