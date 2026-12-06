@@ -84,6 +84,10 @@ inline void TestOriginalVmSerializedHeap(){
   constexpr U path_text=0x51c0u;
   const char path_data[]="C:/art/foo-bar.model";
   for(U i=0;i<sizeof path_data;++i)ops.WriteByte(path_text+i,static_cast<unsigned char>(path_data[i]));
+  constexpr U expression=0x5200u,expression_cursor=0x5300u;
+  const char expression_data[]=" 'C:/art/foo-bar.model' As MoDeL;";
+  for(U i=0;i<sizeof expression_data;++i)ops.WriteByte(expression+i,static_cast<unsigned char>(expression_data[i]));
+  // Cursor is per-worker; scratch is shared only through the domain lock.
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
   constexpr U workers=6u,rounds=128u;
@@ -92,6 +96,11 @@ inline void TestOriginalVmSerializedHeap(){
     ++ready;while(!start.load())std::this_thread::yield();
     for(U i=0;i<rounds;++i){
       const U v=(worker*31u+i)&255u;
+      const U cursor=expression_cursor+4u*worker;ops.WriteWord(cursor,expression);
+      check(!domain.ParseResourceExpression(cursor,0x5400u,2u)&&ops.ReadWord(cursor)==expression);
+      const U parsed_resource=domain.ParseResourceExpression(cursor,0x5400u,128u);
+      check(parsed_resource&&domain.ReadDerivedReference(parsed_resource)==std::array<U,2>{0x126de0dau,5u});
+      check(ops.ReadWord(cursor)==expression+sizeof expression_data-2u&&domain.DestroyValue(parsed_resource));
       check(!domain.CreateResourceDescriptor(reference_text,invalid));
       const U descriptor=domain.CreateResourceDescriptor(reference_text,category_text);
       check(descriptor&&domain.ReadResourceDescriptor(descriptor)==std::pair<std::string,U>{"'foo-bar'",5u});
