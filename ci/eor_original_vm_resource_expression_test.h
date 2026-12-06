@@ -35,7 +35,17 @@ inline void TestOriginalVmResourceExpression(){
   const std::vector<U> lifecycle{1,8,8,3,0x2000,13,1,24,24,4,0x6000,32,32,2,0x2000,8,8};
   check(!ParseGuardedVmResourceExpression(cursor,scratch,128u,ops,ops)&&ops.ReadWord(cursor)==text&&ops.calls==lifecycle);
   check(!ops.ReadWord(0x82ed2ea0u)&&!ops.ReadWord(0x82ed3130u));
+  // Original external-list path consumes the descriptor even when the
+  // value factory failed. Test the transfer boundary separately.
+  ops.calls.clear();U retained=0u;
+  check(!ParseGuardedVmResourceExpressionWithTransfer(cursor,scratch,128u,ops,ops,[&](U d){retained=d;return true;})&&retained==0x2000u&&ops.ReadWord(cursor)==text);
+  check((ops.calls==std::vector<U>{1,8,8,3,0x2000,13,1,24,24})&&!ops.ReadWord(0x82ed2ea0u)&&!ops.ReadWord(0x82ed3130u));
+  ReleaseOriginalVmResourceDescriptor(retained,ops);check(ops.calls==lifecycle);
   ops.fail_value=false;ops.calls.clear();
+  check(!ParseGuardedVmResourceExpressionWithTransfer(cursor,scratch,128u,ops,ops,[](U){return false;})&&ops.ReadWord(cursor)==text);
+  check(!ops.ReadWord(0x82ed2ea0u)&&!ops.ReadWord(0x82ed3130u));
+  auto rollback=lifecycle;rollback.insert(rollback.end(),{2,0x3000,24,24});check(ops.calls==rollback);
+  ops.calls.clear();
   check(ParseGuardedVmResourceExpression(cursor,scratch,128u,ops,ops)==0x3000u&&ops.ReadWord(cursor)==r.end&&ops.calls==lifecycle);
   check(ops.ReadWord(0x300cu)==0x126de0dau&&ops.ReadWord(0x3014u)==0u&&ops.ReadWord(0x82ed2ea0u)==1u&&ops.ReadWord(0x82ed3130u)==1u);
   input("NOTHING as model trailing");check(ParseGuardedVmResourceExpression(cursor,scratch,128u,ops,ops)==0x3000u&&!ops.ReadWord(0x300cu)&&ops.ReadByte(ops.ReadWord(cursor))==' ');
