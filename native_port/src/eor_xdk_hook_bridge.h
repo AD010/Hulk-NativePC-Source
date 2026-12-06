@@ -78,6 +78,9 @@ void ObserveOriginalEorShaderPass(
 // 12-byte source material descriptor. Read-only invocation capture,
 // verified against current Decal shader's original BE32(this+48).
 // Never claim this is a ShaderEffects hash/pass or invoke the game twice.
+// Original ERTexture post-call witness; never changes PPC registers.
+void ObserveOriginalEorTextureLifecycle(uint32_t method,uint32_t asset,
+    uint8_t* base) noexcept;
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept;

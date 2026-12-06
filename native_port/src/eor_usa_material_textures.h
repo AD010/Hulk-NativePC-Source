@@ -125,7 +125,7 @@ inline std::optional<OriginalTextureOwner> ReadOriginalTextureOwner(
      MaterialWord(object.data())!=bound)return {};
   return OriginalTextureOwner{asset,wrapper,bound,hash};
 }
-// Only previously observed real material bindings can seed this table.
+// Only original lifecycle or real material observations can seed this table.
 // Revalidate on lookup. Distinct live ERTexture owners for the same XDK
 // object with different resource hashes are ambiguous, never select one.
 class OriginalTextureOwnerCache {
@@ -183,6 +183,21 @@ class OriginalTextureOwnerCache {
   void* base_=nullptr;
   std::map<uint32_t,Entry> owners_;
 };
+// Source lifecycle witness: observe the currently published ERTexture
+// wrapper after the original load or synchronous mip transition returns.
+// No inferred archive identity; Find still revalidates at the exact Draw.
+inline void RememberOriginalTextureAsset(uint32_t asset,OriginalTextureOwnerCache& cache,
+    ReadGuestBytes read,void* user) noexcept {
+  std::array<std::byte,24> data{};
+  std::array<std::byte,4> word{};
+  if(!read || !user || !asset || uint64_t(asset)+data.size()>(uint64_t{1}<<32) ||
+     !read(user,asset,data.data(),data.size()) || MaterialWord(data.data())!=0x82070CB8u)return;
+  const auto hash=MaterialWord(data.data()+12),wrapper=MaterialWord(data.data()+20);
+  if(!hash || !wrapper || uint64_t(wrapper)+28u>(uint64_t{1}<<32) ||
+     !read(user,wrapper+24u,word.data(),word.size()))return;
+  const auto bound=MaterialWord(word.data());
+  if(bound)cache.Remember({asset,wrapper,bound,hash},read,user);
+}
 // Original particle parameter preparation uses wrappers, not the normal
 // item material descriptor. Learn the actual asset -> wrapper -> XDK
 // chain here; Find() still validates the current Draw's bound object.

@@ -188,3 +188,8 @@
 826B46B0
 # Original USA Particle2 ERTexture parameter setter (not XDK).
 82640930
+
+# Original ERTexture load and synchronous mip switch, post-call owner witness.
+82688E98
+82688980
+82688B00

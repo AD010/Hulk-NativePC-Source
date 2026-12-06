@@ -96,6 +96,39 @@ int main() {
     Write(p,472,0);assert(!cache.Find(bound,Read,&p));
   }
 
+  // Lifecycle regression: load and a real active-wrapper replacement.
+  // All memory is synthetic except the run350 XDK binding address.
+  {
+    Memory p; OriginalTextureOwnerCache cache;
+    constexpr uint32_t asset=32u,old_wrapper=128u,new_wrapper=384u,bound=0xf4142000u,next=0xf4144000u,hash=0x12345678u;
+    Write(p,asset,0x82070CB8u);Write(p,asset+12,hash);
+    RememberOriginalTextureAsset(asset,cache,Read,&p);assert(!cache.Find(bound,Read,&p));
+    Write(p,asset+20,old_wrapper);Write(p,old_wrapper+24,bound);
+    RememberOriginalTextureAsset(asset,cache,Read,&p);
+    assert((cache.Find(bound,Read,&p)==OriginalTextureOwner{asset,old_wrapper,bound,hash}));
+    Write(p,asset+20,new_wrapper);Write(p,new_wrapper+24,next);
+    assert(!cache.Find(bound,Read,&p)&&!cache.Find(next,Read,&p));
+    RememberOriginalTextureAsset(asset,cache,Read,&p);
+    assert((cache.Find(next,Read,&p)==OriginalTextureOwner{asset,new_wrapper,next,hash}));
+    Write(p,asset+20,0u);assert(!cache.Find(next,Read,&p));
+    Write(p,asset+20,old_wrapper);assert(cache.Find(bound,Read,&p));
+    Memory other=p;assert(!cache.Find(bound,Read,&other));
+    Write(other,asset,0u);RememberOriginalTextureAsset(asset,cache,Read,&other);
+    assert(!cache.Find(bound,Read,&other));
+    Write(other,asset,0x82070CB8u);Write(other,asset+12,0u);
+    RememberOriginalTextureAsset(asset,cache,Read,&other);assert(!cache.Find(bound,Read,&other));
+    Write(other,asset+12,hash);Write(other,asset+20,0xfffffff0u);
+    RememberOriginalTextureAsset(asset,cache,Read,&other);assert(!cache.Find(bound,Read,&other));
+    RememberOriginalTextureAsset(0xfffffff0u,cache,Read,&other);
+    RememberOriginalTextureAsset(asset,cache,nullptr,&other);
+    RememberOriginalTextureAsset(asset,cache,Read,nullptr);
+    Write(other,asset+20,old_wrapper);RememberOriginalTextureAsset(asset,cache,Read,&other);
+    assert(cache.Find(bound,Read,&other)&&!cache.Find(bound,Read,&p));
+    Write(other,256,0x82070CB8u);Write(other,268,0x87654321u);Write(other,276,448u);Write(other,472,bound);
+    RememberOriginalTextureAsset(256u,cache,Read,&other);assert(!cache.Find(bound,Read,&other));
+    Write(other,276,0u);assert(cache.Find(bound,Read,&other));
+  }
+
   // Source material binds independent of the pass's state-write mask.
   // Both live object identities must match, not just the sampler slot.
   Memory row;

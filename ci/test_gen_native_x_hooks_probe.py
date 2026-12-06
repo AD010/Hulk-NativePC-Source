@@ -187,7 +187,7 @@ from unittest.mock import patch
 import hashlib
 expected_hooks = {0x82338A00,0x82338A18,0x82885FF8,0x82886428,
                   0x82339C18,0x82339C90,0x82338AE8,0x82338B20,0x82738B58,
-                  0x825BAAC8,0x825BAC08,0x82667648,0x826676C0,0x82841DB0,0x825E7668,0x825EA070,0x82676328,0x826B45B8,0x826B46B0,0x82640930}
+                  0x825BAAC8,0x825BAC08,0x82667648,0x826676C0,0x82841DB0,0x825E7668,0x825EA070,0x82676328,0x826B45B8,0x826B46B0,0x82640930,0x82688E98,0x82688980,0x82688B00}
 # Direct original widget routines must have codegen bodies but must not
 # become XDK hooks. Seed them automatically from the menu dispatcher.
 menu_calls = {0x825B8270,0x825BDEE0,0x825B9528,0x825B9D98,0x8271D340,0x8271AA60}
@@ -201,6 +201,12 @@ for address in ("826B45B8","826B46B0"):
     assert f"HULK_EOR_SAVE_CRC_HOOK({address})" in cpp
     assert f"HULK_NATIVE_X_HOOK({address}," not in cpp
 assert "TryNativeEorSaveCrc(0x##addr,ctx,base)" in cpp
+for address in ("82688E98","82688980","82688B00"):
+    assert f"HULK_EOR_TEXTURE_LIFECYCLE_HOOK({address})" in cpp
+    assert f"HULK_NATIVE_X_HOOK({address}," not in cpp
+lifecycle = cpp[cpp.index("#define HULK_EOR_TEXTURE_LIFECYCLE_HOOK"):cpp.index("#define HULK_EOR_RENDER_ITEM_TRACE_HOOK")]
+assert lifecycle.index("const auto asset=ctx.r3.u32") < lifecycle.index("__imp__sub_##addr(ctx,base)") < lifecycle.index("ObserveOriginalEorTextureLifecycle")
+assert "native_x_renderer::detail::Enter" not in lifecycle
 assert "HULK_EOR_MATERIAL_TRACE_HOOK(82640930)" in cpp
 assert "HULK_NATIVE_X_HOOK(82640930," not in cpp
 assert "HULK_EOR_FOG_RENDER_HOOK(825E7668)" in cpp
