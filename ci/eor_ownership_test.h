@@ -80,6 +80,7 @@
 #include "eor_original_vm_reference_ops_test.h"
 #include "eor_original_vm_reference_conversion_test.h"
 #include "eor_original_vm_formatter_contract_test.h"
+#include "eor_original_vm_formatter_stream_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -168,6 +169,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmReferenceOps();
   TestOriginalVmReferenceConversion();
   TestOriginalVmFormatterContract();
+  TestOriginalVmFormatterStream();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
