@@ -3073,7 +3073,7 @@ void FinishOriginalPresent() {
     heavy_skipped=g_frame_heavy_capture_skipped;
     g_frame_heavy_capture_skipped=0;
     g_frame_shader_complete=true;
-    g_original_buffers.Reset();
+    g_original_buffers.BeginFrame();
     g_original_glyph_buffers.Reset();
     g_callsite_evidence.Observe(frame);
     // This independent original PPC telemetry also works with the

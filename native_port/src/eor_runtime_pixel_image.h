@@ -254,7 +254,7 @@ class RuntimePixelFrameCache {
       return {};
     const Key key{image->guest_object,image->fetch};
     const auto old=latest_.find(key);
-    if(old!=latest_.end() && old->second->pixels==image->pixels)return old->second;
+    if(old!=latest_.end() && (old->second==image || old->second->pixels==image->pixels))return old->second;
     if(image->pixels.size()>budget_-used_ ||
        (old==latest_.end() && latest_.size()>=1024u))return {};
     latest_.insert_or_assign(key,image);

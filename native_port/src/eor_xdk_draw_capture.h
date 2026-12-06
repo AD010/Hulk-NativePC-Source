@@ -232,6 +232,8 @@ class OriginalGuestBufferSnapshots {
       uint32_t object,uint32_t address,uint32_t bytes,
       ReadGuestBytes reader,void* reader_state);
   void Reset() noexcept;
+  // Preserve a bounded previous-frame working set; admission is still exact.
+  void BeginFrame() noexcept;
   size_t RetainedBytes() const noexcept {
     size_t live=retained_bytes_;
     for(const auto& [owner,bytes]:retired_)if(owner.expired())live-=bytes;
@@ -241,8 +243,9 @@ class OriginalGuestBufferSnapshots {
   void ReclaimExpiredVersions() noexcept;
   size_t budget_=0,retained_bytes_=0;
   CompareBytes compare_=nullptr;
-  std::map<std::tuple<uint32_t,uint32_t,uint32_t>,
-           std::shared_ptr<const OriginalGuestBufferBytes>> latest_;
+  using SnapshotMap=std::map<std::tuple<uint32_t,uint32_t,uint32_t>,
+           std::shared_ptr<const OriginalGuestBufferBytes>>;
+  SnapshotMap latest_,previous_;
   // Old revisions may outlive their cache entry via an immutable Draw.
   // Weak ownership lets us recover their budget once the last Draw releases.
   std::vector<std::pair<std::weak_ptr<const OriginalGuestBufferBytes>,size_t>> retired_;

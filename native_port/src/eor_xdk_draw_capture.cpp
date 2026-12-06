@@ -136,6 +136,22 @@ OriginalGuestBufferSnapshots::Capture(
     ReclaimExpiredVersions();
     if(!ReclaimUnusedSnapshotEntries(latest_,prior,retained_bytes_,budget_,bytes))return {};
   }
+  // Recover the previous Present's immutable version only after a full
+  // live byte comparison. Node transfer allocates and copies no payload.
+  // Budget admission above is identical to any new current-frame owner.
+  if(prior==latest_.end() && compare_) {
+    const auto old=previous_.find(key);
+    if(old!=previous_.end()) {
+      const auto equal=compare_(reader_state,address,old->second->bytes.data(),bytes);
+      if(!equal) {previous_.erase(old);return {};}
+      if(*equal) {
+        auto inserted=latest_.insert(previous_.extract(old));
+        retained_bytes_+=bytes;
+        return inserted.position->second;
+      }
+      previous_.erase(old);
+    }
+  }
   // Compare committed guest pages directly to the immutable prior
   // revision. A failed comparison must never accept an older snapshot.
   if(prior!=latest_.end() && compare_) {
@@ -183,7 +199,26 @@ OriginalGuestBufferSnapshots::Capture(
   retained_bytes_=retained_bytes_-recyclable+bytes;
   return next;
 }
+void OriginalGuestBufferSnapshots::BeginFrame() noexcept {
+  // Cache only one prior epoch, and retain at most 16 MiB extra on
+  // low-memory systems. Earlier queued Draws own their own revisions.
+  previous_.clear();
+  if(compare_) {
+    previous_.swap(latest_);
+    size_t remaining=std::min<size_t>(budget_,16u<<20);
+    for(auto it=previous_.begin();it!=previous_.end();) {
+      const auto bytes=it->second->bytes.size();
+      if(bytes>remaining)it=previous_.erase(it);
+      else {remaining-=bytes;++it;}
+    }
+  }
+  latest_.clear();
+  retired_.clear();
+  retained_bytes_=0;
+  scratch_.clear();
+}
 void OriginalGuestBufferSnapshots::Reset() noexcept {
+  previous_.clear();
   latest_.clear();
   retired_.clear();
   retained_bytes_=0;

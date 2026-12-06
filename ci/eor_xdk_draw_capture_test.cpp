@@ -316,6 +316,20 @@ void CheckBufferSnapshots() {
   const auto changed=direct.Capture(object,address,bytes,ReadFake,&guest);
   assert(changed && changed!=direct_first && changed->bytes[0]==std::byte{0x76});
   assert(direct_first->bytes[0]==std::byte{0x99});
+  direct.BeginFrame();
+  assert(direct.RetainedBytes()==0);
+  const auto next_frame=direct.Capture(object,address,bytes,no_read,&guest);
+  assert(next_frame==changed && direct.RetainedBytes()==bytes);
+  direct.BeginFrame();
+  W(guest,address,0x11223344u);
+  const auto next_generation=direct.Capture(object,address,bytes,ReadFake,&guest);
+  assert(next_generation && next_generation!=next_frame &&
+      next_generation->bytes[0]==std::byte{0x11});
+  assert(next_frame->bytes[0]==std::byte{0x76});
+  direct.BeginFrame();
+  direct.Reset();
+  const auto must_read=direct.Capture(object,address,bytes,ReadFake,&guest);
+  assert(must_read && must_read!=next_generation);
   const auto inaccessible=[](void*,uint32_t,const std::byte*,size_t) noexcept -> std::optional<bool> {return {};};
   OriginalGuestBufferSnapshots denied(2*bytes,inaccessible);
   assert(denied.Capture(object,address,bytes,ReadFake,&guest));
