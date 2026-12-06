@@ -1,0 +1,98 @@
+#pragma once
+// Explicit native-model/source-model identity. A projected PC material is
+// not the original Xbox shader. No original draw activation here.
+#include "Sm3OriginalModelOwner.h"
+#include "Sm3GeometryCatalog.h"
+#include "Sm3AuthoredMaterialCatalog.h"
+#include <algorithm>
+#include <set>
+#include <tuple>
+namespace hulkpc::sm3 {
+inline constexpr size_t AliasOwnerModelCount=697,AliasOwnerMeshCount=2806;
+inline constexpr size_t AliasOwnerBankBytes=24+AliasOwnerModelCount*76+AliasOwnerMeshCount*56;
+inline constexpr wchar_t AliasOwnerBankSha[]=L"ae17c6e427a7618692154d5ff01fbe70ce1867af926b1956d6088a25de5059a4";
+struct AliasOwnerModel {
+    uint32_t native{},source{},count{};
+    std::array<uint8_t,32> sourceDigest{},nativeDigest{};
+};
+struct AliasOwnerMesh {
+    uint32_t native{},source{},group{},mesh{},surface{},nameHash{},pcKey{},pcClass{},sourceKey{},sourceClass{},effect{},vertices{},indices{},paletteCount{};
+    auto Key()const noexcept{return std::tuple{native,group,mesh};}
+    bool operator==(const AliasOwnerMesh&)const noexcept=default;
+};
+class AliasOwnerCrosswalk {
+    std::vector<AliasOwnerModel> models_;
+    std::vector<AliasOwnerMesh> rows_;
+public:
+    const auto& Models()const noexcept{return models_;}
+    const auto& Rows()const noexcept{return rows_;}
+    const AliasOwnerModel* Model(uint32_t id)const noexcept{
+        const auto i=std::lower_bound(models_.begin(),models_.end(),id,[](const auto& r,uint32_t k){return r.native<k;});
+        return i!=models_.end()&&i->native==id?&*i:nullptr;
+    }
+    template<class Digest>
+    bool Load(std::span<const uint8_t> bytes,const GeometryCatalog& geometry,
+              const AuthoredMaterialCatalog& materials,Digest&& digest){
+        std::array<uint8_t,32> hash{};
+        constexpr std::array<uint8_t,32> pin{{0xae,0x17,0xc6,0xe4,0x27,0xa7,0x61,0x86,0x92,0x15,0x4d,0x5f,0xf0,0x1f,0xbe,0x70,0xce,0x18,0x67,0xaf,0x92,0x6b,0x19,0x56,0xd6,0x08,0x8a,0x25,0xde,0x50,0x59,0xa4}};
+        if(bytes.size()!=AliasOwnerBankBytes||!digest(bytes,hash)||hash!=pin||std::memcmp(bytes.data(),"HSM3AOW1",8)||
+           GeoU32(bytes.data()+8)!=1||GeoU32(bytes.data()+12)!=AliasOwnerModelCount||
+           GeoU32(bytes.data()+16)!=AliasOwnerMeshCount||GeoU32(bytes.data()+20)!=0)return false;
+        AliasOwnerCrosswalk next;next.models_.reserve(AliasOwnerModelCount);next.rows_.reserve(AliasOwnerMeshCount);
+        size_t pos=24,total=0;unsigned aliases=0;
+        std::set<uint32_t> sources;
+        for(size_t i=0;i<AliasOwnerModelCount;++i,pos+=76){
+            const auto* p=bytes.data()+pos;AliasOwnerModel r{GeoU32(p),GeoU32(p+4),GeoU32(p+8),{}, {}};
+            std::copy_n(p+12,32,r.sourceDigest.begin());std::copy_n(p+44,32,r.nativeDigest.begin());
+            if(!r.native||!r.source||!r.count||r.count>AliasOwnerMeshCount-total||
+               (!next.models_.empty()&&next.models_.back().native>=r.native)||!sources.insert(r.source).second)return false;
+            if(r.native!=r.source){
+                constexpr char hex[]="0123456789abcdef";
+                std::string name="hulkpc_xbmodel_";
+                for(unsigned j=8;j;--j)name.push_back(hex[(r.source>>(4*(j-1)))&15]);
+                if(OriginalModelNameCrc(name)!=r.native)return false;
+                ++aliases;
+            }
+            total+=r.count;next.models_.push_back(r);
+        }
+        if(total!=AliasOwnerMeshCount||aliases!=120)return false;
+        size_t model=0,seen=0;unsigned aliasMeshes=0;
+        for(size_t i=0;i<AliasOwnerMeshCount;++i,pos+=56){
+            const auto* p=bytes.data()+pos;
+            AliasOwnerMesh r{GeoU32(p),GeoU32(p+4),GeoU32(p+8),GeoU32(p+12),GeoU32(p+16),GeoU32(p+20),GeoU32(p+24),GeoU32(p+28),GeoU32(p+32),GeoU32(p+36),GeoU32(p+40),GeoU32(p+44),GeoU32(p+48),GeoU32(p+52)};
+            const auto& m=next.models_[model];
+            if(r.native!=m.native||r.source!=m.source||r.group>=10000||r.mesh>=10000||r.surface>=1024||
+               !r.nameHash||!r.pcKey||!r.pcClass||!r.sourceKey||!r.sourceClass||!r.effect||r.vertices<3||r.vertices>65535||
+               !r.indices||r.indices>65535||r.indices%3||r.paletteCount||(!next.rows_.empty()&&next.rows_.back().Key()>=r.Key()))return false;
+            const auto* g=geometry.Find(r.source,r.group,r.mesh);const auto* s=materials.Find(r.source,r.surface);
+            if(!g||!s||g->source!=m.sourceDigest||g->surface!=r.surface||g->classId!=r.sourceClass||g->vertices!=r.vertices||
+               g->indices!=r.indices||g->paletteCount!=r.paletteCount||s->classId!=r.sourceClass||s->effect!=r.effect||s->key!=r.sourceKey)return false;
+            aliasMeshes+=r.native!=r.source;next.rows_.push_back(r);
+            if(++seen==m.count){++model;seen=0;}
+        }
+        if(pos!=bytes.size()||model!=AliasOwnerModelCount||seen||aliasMeshes!=535)return false;
+        *this=std::move(next);return true;
+    }
+    const AliasOwnerMesh* Find(const OriginalModelMeshOwner& owner,uint32_t item)const noexcept{
+        if(!owner.model||!owner.mesh||!owner.surface||!item||item!=owner.materialObject)return nullptr;
+        const auto key=std::tuple{owner.modelId,owner.group,owner.meshOrdinal};
+        const auto i=std::lower_bound(rows_.begin(),rows_.end(),key,[](const auto& r,auto k){return r.Key()<k;});
+        if(i==rows_.end()||i->Key()!=key||i->surface!=owner.surfaceOrdinal||i->nameHash!=owner.surfaceNameHash||
+           i->vertices!=owner.vertices||i->indices/3!=owner.triangles)return nullptr;
+        return &*i;
+    }
+    // The caller must retain the exact serialized record consumed by the
+    // original loader (not reread a different archive entry with the same ID),
+    // and protect the original model/material lifetime on the render thread.
+    template<class Read,class Digest,class FactoryCheck>
+    const AliasOwnerMesh* Resolve(Read& read,Digest&& digest,FactoryCheck&& check,
+        const OriginalModelMeshOwner& owner,uint32_t item,uint32_t shader,std::span<const uint8_t> loaded)const{
+        const auto* row=Find(owner,item);const auto* model=Model(owner.modelId);
+        std::array<uint8_t,32> hash{};
+        if(!row||!model||loaded.empty()||!digest(loaded,hash)||hash!=model->nativeDigest)return nullptr;
+        OriginalModelReader<Read> reader(read);
+        if(!reader.Verify(owner)||!check(read,item,shader,row->pcClass)||!reader.Verify(owner))return nullptr;
+        return row;
+    }
+};
+}
