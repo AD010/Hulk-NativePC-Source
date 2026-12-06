@@ -1,6 +1,7 @@
 #include "Sm3PhysicsHandleWitness.h"
 #include "Sm3PhysicsCommandResult.h"
 #include "Sm3PhysicsSelectedGroupRoute.h"
+#include "Sm3PhysicsSelectedMainCall.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -105,9 +106,43 @@ static unsigned TestSelected(Fixture f){
     assert(check(indirect,c)&&out==saved);
     unsigned hits=0;
     assert(!ReadPhysicsSelectedGroupRoute([&](uint32_t a,void* d,size_t n){if(!f.read(a,d,n))return false;if(n==4&&a==surface+0xc&&++hits==2){uint32_t changed=material+4;std::memcpy(d,&changed,4);}return true;},c,out)&&out==saved);++rejected;
+    // The primary submission has its own call ABI, an arena copy of
+    // the matrix, and does not require the outline flag.
+    static constexpr uint32_t frame=0x71000,stack=frame-0x58,transform=0x72000;
+    auto main=f;
+    main.put(main.record+0x80,uint16_t(0));
+    for(unsigned i=0;i<16;++i)main.put(transform+4*i,std::bit_cast<uint32_t>(float(i)));
+    for(unsigned i=0;i<3;++i)main.put(main.record+0x28+4*i,std::bit_cast<uint32_t>(float(i+1)));
+    const std::array<uint32_t,9> locals{0x3f800000,0x40000000,0x40400000,2,groups+0x38,model,table+8,transform,0};
+    const std::array<uint32_t,10> args{0x587d89,surface,mesh,0x3f800000,transform,transform,frame-0x24,0x20,0,1};
+    for(unsigned i=0;i<locals.size();++i)main.put(frame-0x24+4*i,locals[i]);
+    for(unsigned i=0;i<args.size();++i)main.put(stack+4*i,args[i]);
+    main.put(frame+4,uint32_t(0x58c1b6));main.put(frame+8,uint32_t(0));main.put(frame+0xc,args[7]);
+    main.put(frame+0x10,args[3]);main.put(frame+0x14,args[9]);
+    auto entry=[&](const Fixture& v,uint32_t sp=0x71000u-0x58u,uint32_t bp=0x71000u){return ReadPhysicsSelectedMainCall(
+        [&](uint32_t a,void* d,size_t n){return v.read(a,d,n);},sp,bp,v.record,out);};
+    assert(entry(main)&&!out.outline&&out.model==model&&out.group==1&&out.groupAddress==groups+0x38&&out.mesh==mesh);
+    const auto mainSaved=out;
+    for(unsigned i=0;i<args.size();++i){auto bad=main;bad.put(stack+4*i,uint32_t(0xffffffff));assert(!entry(bad)&&out==mainSaved);++rejected;}
+    for(unsigned i=0;i<locals.size();++i){auto bad=main;bad.put(frame-0x24+4*i,uint32_t(0xffffffff));assert(!entry(bad)&&out==mainSaved);++rejected;}
+    for(unsigned i=1;i<6;++i){auto bad=main;bad.put(frame+4*i,uint32_t(0xffffffff));assert(!entry(bad)&&out==mainSaved);++rejected;}
+    auto bad=main;bad.put(transform+4,uint32_t(0));assert(!entry(bad)&&out==mainSaved);++rejected;
+    assert(!entry(main,stack+4,frame)&&out==mainSaved);++rejected;
+    bad=main;bad.put(stack+16,main.record+0x40);bad.put(stack+20,main.record+0x40);bad.put(frame-8,main.record+0x40);
+    assert(!entry(bad)&&out==mainSaved);++rejected;
     return rejected;
 }
 int main(){
+    std::array<uint8_t,8> patch{};
+    for(uint32_t target:{0x10000u,0x5c3d59u,0x90000000u,0xffffffffu}){
+        assert(BuildPhysicsMainPatch(target,patch));
+        assert(patch[0]==0&&patch[1]==0xe9&&patch[6]==0x90&&patch[7]==0x90);
+        uint32_t displacement=0;for(unsigned j=0;j<4;++j)displacement|=uint32_t(patch[2+j])<<(8*j);
+        assert(PhysicsMainPatchBlock+6+displacement==target);
+    }
+    const auto savedPatch=patch;
+    for(unsigned i=0;i<8;++i)assert(!BuildPhysicsMainPatch(PhysicsMainPatchBlock+i,patch)&&patch==savedPatch);
+    assert(!BuildPhysicsMainPatch(0xffff,patch)&&patch==savedPatch);
     unsigned rejected=0,appliedRejected=0,selectedRejected=0;
     for(unsigned type:{2u,3u})for(unsigned mode:{0u,1u}){
         const Fixture original(type,mode);PhysicsHandleWitness w;
