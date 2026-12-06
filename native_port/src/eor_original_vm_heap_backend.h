@@ -4,6 +4,7 @@
 #include "eor_original_vm_managed_heap.h"
 #include "eor_original_vm_page_range.h"
 #include "eor_original_vm_descriptor_sort.h"
+#include "eor_original_vm_pool_sweep.h"
 
 namespace hulk::eor::source_fields {
 // Connect original raw and page dispatch (826BA6A8/826B9DA8) to
@@ -12,7 +13,7 @@ namespace hulk::eor::source_fields {
 // RecoverPageRange selects the verified range/reclaim bodies instead of
 // external witnesses. Pool sweep/release and lock imports remain boundaries.
 // No host ABI or thread-safety claim.
-template<class Ops, bool RecoverPageRange = false> class OriginalVmHeapArenaBackend {
+template<class Ops, bool RecoverPageRange = false, bool RecoverSmallPool = false> class OriginalVmHeapArenaBackend {
   Ops& ops_;
   std::uint32_t raw_manager_;
  public:
@@ -29,7 +30,11 @@ template<class Ops, bool RecoverPageRange = false> class OriginalVmHeapArenaBack
     if constexpr(RecoverPageRange)return InitializeOriginalVmHeapPageRange(h,n,ops_);
     else return ops_.InitializeHeapPageRange(h,n);
   }
-  void SweepVmSmallPool(std::uint32_t h,std::uint32_t p){ops_.SweepVmSmallPool(h,p);}
+  std::uint32_t ResolveVmPoolManager(){return ops_.ResolveVmPoolManager();}
+  void SweepVmSmallPool(std::uint32_t h,std::uint32_t p){
+    if constexpr(RecoverSmallPool)SweepOriginalVmSmallPool(ResolveVmPoolManager(),p,*this);
+    else ops_.SweepVmSmallPool(h,p);
+  }
   void ReclaimHeap(std::uint32_t h,std::uint32_t a,std::uint32_t b){
     if constexpr(RecoverPageRange)ReclaimOriginalVmHeapPages(h,a,b,*this);
     else ops_.ReclaimHeap(h,a,b);
