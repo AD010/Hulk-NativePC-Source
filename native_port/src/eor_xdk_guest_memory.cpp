@@ -63,17 +63,18 @@ bool VisitReadableGuestRanges(void* state,uint32_t address,size_t length,Visit&&
   for(size_t n=0;n<range->count;++n) {
     auto cursor=range->parts[n].address;
     auto remaining=range->parts[n].size;
+    // Most shader/material/device reads touch one or two resident pages.
+    // Query those exact pages without scanning the rest of the guest arena.
+    if(memory::ResidentGuestPagesReadable(cursor,remaining)) {
+      if(!visit(reinterpret_cast<const void*>(cursor),remaining))return false;
+      continue;
+    }
     while(remaining) {
       MEMORY_BASIC_INFORMATION info{};
       if(VirtualQuery(reinterpret_cast<const void*>(cursor),&info,
                       sizeof(info))!=sizeof(info) ||
-         info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD))
+         info.State!=MEM_COMMIT || !memory::IsReadableHostProtection(info.Protect))
         return false;
-      const DWORD protection=info.Protect & 0xffu;
-      if(protection!=PAGE_READONLY && protection!=PAGE_READWRITE &&
-         protection!=PAGE_WRITECOPY && protection!=PAGE_EXECUTE_READ &&
-         protection!=PAGE_EXECUTE_READWRITE &&
-         protection!=PAGE_EXECUTE_WRITECOPY)return false;
       const uintptr_t region=uintptr_t(info.BaseAddress);
       if(info.RegionSize>UINTPTR_MAX-region)return false;
       const uintptr_t end=region+info.RegionSize;

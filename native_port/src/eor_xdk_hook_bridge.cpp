@@ -166,6 +166,20 @@ struct EorHookCost {
   std::atomic<uint64_t> ns{0};
 };
 EorHookCost g_draw_hook_cost,g_command_hook_cost;
+// Disjoint producer phases, measured without per-Draw logging.
+std::array<EorHookCost,5> g_draw_phase_cost;
+struct EorDrawPhaseTimer {
+  EorProfileClock::time_point start=EorProfileClock::now();
+  size_t phase=0;
+  void Next() noexcept {
+    if(phase>=g_draw_phase_cost.size())return;
+    const auto now=EorProfileClock::now();
+    const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-start).count();
+    if(elapsed>0)g_draw_phase_cost[phase].ns.fetch_add(static_cast<uint64_t>(elapsed),std::memory_order_relaxed);
+    start=now;++phase;
+  }
+  ~EorDrawPhaseTimer() noexcept {Next();}
+};
 struct EorHookTimer {
   EorHookCost& cost;
   EorProfileClock::time_point start=EorProfileClock::now();
@@ -2360,6 +2374,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     uint8_t* guest_base) {
   if (!CaptureEnabled()) return;
   const EorHookTimer profile{g_draw_hook_cost};
+  EorDrawPhaseTimer phases;
   RawDraw draw{
       kind, guest, static_cast<uint32_t>(ctx.lr),
       {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32,
@@ -2606,7 +2621,9 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     }
   }
   // Keep buffer revisions and their Draw in the same Present epoch.
+  phases.Next(); // source device, material and wrapper reads
   std::lock_guard lock(g_mutex);
+  phases.Next(); // producer contention with consumer
   // Learn authentic material texture ownership before shader admission.
   // An otherwise incomplete frame still contains useful exact ERTexture
   // bindings from the Draws whose material owner was actually observed.
@@ -2658,6 +2675,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     bool(draw.observed_live_eor_effect_pass));
     }
   }
+  phases.Next(); // shader identity and owner resolution
   // Keep observing later genuine shader/material identities after the first
   // gap, but do not repeatedly copy full guest registers and mesh allocations
   // for an already unpresentable frame. Explicit mesh research can still
@@ -2793,6 +2811,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     (void)RecoverUsaFontAtlasOwner(draw,g_original_texture_owners,ReadGuest,guest_base);
     draw.original_font_fetch=CaptureUsaFontFetchAtDraw(draw,ReadGuest,guest_base);
   }
+  phases.Next(); // constants, fetches and runtime pixel snapshots
   // Only a requested direct Vulkan render performs byte-exact guest
   // resource capture; diagnostics-only XDK observer is unaffected.
   // EndVertices still belongs to the command timeline even when a previous
@@ -3033,6 +3052,7 @@ void FinishOriginalPresent() {
   uint32_t heavy_skipped=0;
   bool profile_report=false;
   uint64_t draw_ns=0,command_ns=0;
+  std::array<uint64_t,5> phase_ns{};
   double present_gap_ms=0;
   {
     std::lock_guard lock(g_mutex);
@@ -3042,6 +3062,8 @@ void FinishOriginalPresent() {
     g_profile_last_present=profile_start;
     draw_ns=g_draw_hook_cost.ns.exchange(0,std::memory_order_relaxed);
     command_ns=g_command_hook_cost.ns.exchange(0,std::memory_order_relaxed);
+    for(size_t i=0;i<phase_ns.size();++i)
+      phase_ns[i]=g_draw_phase_cost[i].ns.exchange(0,std::memory_order_relaxed);
     const bool slow=present_gap_ms>=250.0 || draw_ns>=50000000u || command_ns>=50000000u;
     profile_report=frame.sequence<=10u || frame.sequence%120u==0u ||
         (slow && (g_profile_last_report==EorProfileClock::time_point{} ||
@@ -3241,6 +3263,9 @@ void FinishOriginalPresent() {
     REXLOG_INFO("[HULK/EOR-PRODUCER-TIME] frame={} guest_present_gap_ms={:.3f} draw_hook_sum_ms={:.3f} command_hook_sum_ms={:.3f} finish_publish_ms={:.3f} draws={} commands={} heavy_skipped={}",
         profile_sequence,present_gap_ms,double(draw_ns)/1000000.0,
         double(command_ns)/1000000.0,finish_ms,profile_draws,profile_commands,heavy_skipped);
+    REXLOG_INFO("[HULK/EOR-DRAW-PHASES] frame={} source_ms={:.3f} lock_ms={:.3f} identity_ms={:.3f} registers_images_ms={:.3f} geometry_ms={:.3f}",
+        profile_sequence,double(phase_ns[0])/1000000.0,double(phase_ns[1])/1000000.0,
+        double(phase_ns[2])/1000000.0,double(phase_ns[3])/1000000.0,double(phase_ns[4])/1000000.0);
   }
 }
 bool InstallOriginalShaderCaptureIndex(

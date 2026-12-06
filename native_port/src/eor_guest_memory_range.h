@@ -34,3 +34,53 @@ constexpr uint32_t BigEndianWordForLittleHost(uint32_t value) noexcept {
       ((value&0x0000ff00u)<<8)|((value&0x000000ffu)<<24);
 }
 }
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+namespace hulk::eor::xdk::memory {
+// QueryWorkingSetEx reports the protection of specific resident pages,
+// unlike VirtualQuery which scans a potentially enormous contiguous region.
+// No persistent permission cache: check each page on every read. On cold,
+// unknown, guarded or inaccessible pages the caller MUST use VirtualQuery.
+// https://learn.microsoft.com/windows/win32/api/psapi/ns-psapi-psapi_working_set_ex_block
+inline bool IsReadableHostProtection(DWORD protect) noexcept {
+  if(protect&PAGE_GUARD)return false;
+  switch(protect&0xffu) {
+    case PAGE_READONLY: case PAGE_READWRITE: case PAGE_WRITECOPY:
+    case PAGE_EXECUTE_READ: case PAGE_EXECUTE_READWRITE:
+    case PAGE_EXECUTE_WRITECOPY:return true;
+    default:return false;
+  }
+}
+inline bool ResidentGuestPagesReadable(uintptr_t address,size_t length) noexcept {
+  using Query=BOOL (WINAPI*)(HANDLE,PVOID,DWORD);
+  static const Query query=[]() noexcept -> Query {
+    const auto module=GetModuleHandleW(L"kernel32.dll");
+    return module?reinterpret_cast<Query>(GetProcAddress(module,"K32QueryWorkingSetEx")):nullptr;
+  }();
+  static const uintptr_t page=[]() noexcept -> uintptr_t {
+    SYSTEM_INFO info{};GetSystemInfo(&info);return info.dwPageSize;
+  }();
+  if(!query || !page || (page&(page-1u)) || !length ||
+      length-1u>UINTPTR_MAX-address)return false;
+  const auto first=address&~(page-1u),last=(address+length-1u)&~(page-1u);
+  const auto count=(last-first)/page+1u;
+  // Large VB/IB regions use the existing contiguous-region walk instead
+  // of creating a working-set entry for every physical memory page.
+  std::array<PSAPI_WORKING_SET_EX_INFORMATION,4> pages{};
+  if(count>pages.size())return false;
+  for(size_t i=0;i<count;++i)pages[i].VirtualAddress=reinterpret_cast<void*>(first+i*page);
+  if(!query(GetCurrentProcess(),pages.data(),static_cast<DWORD>(count*sizeof(pages[0]))))return false;
+  for(size_t i=0;i<count;++i) {
+    const auto& attributes=pages[i].VirtualAttributes;
+    if(!attributes.Valid || !IsReadableHostProtection(static_cast<DWORD>(attributes.Win32Protection)))
+      return false;
+  }
+  return true;
+}
+} // namespace hulk::eor::xdk::memory
+#endif

@@ -23,4 +23,32 @@ int main(){
   Check(BigEndianWordForLittleHost(0x3c888889u)==0x8988883cu);
   Check(BigEndianWordForLittleHost(0x01234567u)==0x67452301u);
   Check(BigEndianWordForLittleHost(BigEndianWordForLittleHost(0x12345678u))==0x12345678u);
+#ifdef _WIN32
+  Check(IsReadableHostProtection(PAGE_READWRITE));
+  Check(IsReadableHostProtection(PAGE_EXECUTE_READ));
+  Check(!IsReadableHostProtection(PAGE_NOACCESS));
+  Check(!IsReadableHostProtection(PAGE_EXECUTE));
+  Check(!IsReadableHostProtection(PAGE_READWRITE|PAGE_GUARD));
+  SYSTEM_INFO si{};GetSystemInfo(&si);
+  const size_t page=si.dwPageSize;
+  auto* p=static_cast<volatile unsigned char*>(VirtualAlloc(nullptr,page*3,
+      MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+  Check(p!=nullptr);
+  p[0]=1;p[page]=2;p[2*page]=3;
+  const auto start=reinterpret_cast<uintptr_t>(p);
+  DWORD old=0;
+  // Warm pages are a fast-path candidate, but trimming by the OS is
+  // allowed. The actual protection changes MUST never be admitted.
+  (void)ResidentGuestPagesReadable(start,page*3);
+  Check(VirtualProtect(const_cast<unsigned char*>(p)+page,page,PAGE_NOACCESS,&old)!=0);
+  Check(!ResidentGuestPagesReadable(start+page-1,2));
+  Check(!ResidentGuestPagesReadable(start+page,1));
+  Check(VirtualProtect(const_cast<unsigned char*>(p)+page,page,PAGE_READWRITE|PAGE_GUARD,&old)!=0);
+  Check(!ResidentGuestPagesReadable(start+page,1));
+  MEMORY_BASIC_INFORMATION info{};
+  Check(VirtualQuery(const_cast<unsigned char*>(p)+page,&info,sizeof(info))==sizeof(info));
+  Check((info.Protect&PAGE_GUARD)!=0);
+  Check(!ResidentGuestPagesReadable(UINTPTR_MAX-1,4));
+  Check(VirtualFree(const_cast<unsigned char*>(p),0,MEM_RELEASE)!=0);
+#endif
 }
