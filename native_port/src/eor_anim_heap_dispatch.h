@@ -12,19 +12,44 @@ template<class Ops> void ReturnOriginalHeapPage(std::uint32_t heap,std::uint32_t
   ops.WriteWord(heap+112u,page);
   if(ops.ReadByte(OriginalHeapLockFlag))ops.UnlockPool(heap+72u);
 }
-// 826BA514..826BA5D4: retain the source lock addresses, including the
-// heap+44 unlock on the empty locked route. Do not execute this as a
-// native mutex protocol: its lower replenishment contract is unverified.
+// USA 826B9B64..826B9BD4. Both original 826D5628 calls return 1
+// unconditionally after entering a critical section, so the alternate
+// retry arm is unreachable for these exact imports. No native deadlock
+// freedom claim: reproduce the original lock order only in the witness.
+template<class Ops> void AcquireOriginalHeapLockPair(std::uint32_t heap,Ops& ops) {
+  if(!ops.ReadByte(OriginalHeapLockFlag))return;
+  ops.LockPool(heap+72u,0xffffffffu);
+  ops.LockPool(heap+44u,0u);
+}
+// USA 826B9AD8..826B9B40: create initial pages or carve one more
+// from the lower heap. Both lower allocator operations remain external.
+template<class Ops> std::uint32_t GrowOriginalHeapPage(std::uint32_t heap,Ops& ops) {
+  const auto boundary=ops.ReadWord(heap+116u);
+  if(!boundary)return ops.InitializeHeapPageRange(heap,1u);
+  const auto page=ops.CarveHeapPage(heap+4u,boundary,4096u);
+  if(!page)return 0u;
+  ops.WriteWord(page,ops.ReadWord(heap+112u));
+  const auto bytes=ops.ReadWord(heap+100u)+4096u;
+  const auto count=ops.ReadWord(heap+104u)+1u;
+  ops.WriteWord(heap+112u,page);
+  ops.WriteWord(heap+116u,page);
+  ops.WriteWord(heap+100u,bytes);
+  ops.WriteWord(heap+104u,count);
+  return 1u;
+}
+// 826BA514..826BA5D4: on the empty locked route acquire both locks
+// through 826B9B58, then grow under their protection. The lower backing
+// allocator and source lock behavior still require integration proof.
 template<class Ops> std::uint32_t TakeOriginalHeapPage(std::uint32_t heap,Ops& ops) {
   const bool locked=ops.ReadByte(OriginalHeapLockFlag)!=0u;
   if(locked)ops.LockPool(heap+72u,0xffffffffu);
   if(!ops.ReadWord(heap+112u)) {
     if(locked) {
       ops.UnlockPool(heap+72u);
-      ops.ReplenishHeapPages(heap);
-      if(!ops.ReadWord(heap+112u))ops.ReplenishHeapPagesFallback(heap);
-      ops.UnlockPool(heap+44u); // actual call 826D5650, not enter
-    } else ops.ReplenishHeapPagesFallback(heap);
+      AcquireOriginalHeapLockPair(heap,ops);
+      if(!ops.ReadWord(heap+112u))(void)GrowOriginalHeapPage(heap,ops);
+      ops.UnlockPool(heap+44u);
+    } else (void)GrowOriginalHeapPage(heap,ops);
   }
   const auto page=ops.ReadWord(heap+112u);
   if(page)ops.WriteWord(heap+112u,ops.ReadWord(page));
