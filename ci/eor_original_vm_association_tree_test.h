@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_original_vm_association_mutation.h"
 #include "eor_ordered_table_insert.h"
+#include "eor_original_vm_association_tree_lifecycle.h"
 #include <array>
 #include <cstdlib>
 #include <map>
@@ -47,7 +48,9 @@ inline void TestOriginalVmAssociationTrees() {
         Check(a<0x100000u);auto& t=tables.at(a&~31u);const U off=a&31u;
         if(off==16u){t.observers=v;return;}
         Check(v==0u && (off==0u || off==4u || off==8u || off==12u));
-        Check(ReadWord(a)==0u);return;
+        if(off%8u==0u)t.trees[off/8u].head=nullptr;
+        else t.trees[off/8u].root=nullptr;
+        return;
       }
       words.at(a)=v;
     }
@@ -56,7 +59,11 @@ inline void TestOriginalVmAssociationTrees() {
       const U p=next_table;next_table+=32u;Check(tables.try_emplace(p).second);return p;
     }
     U InsertAssociationTree(U a,U k,U v,U flag) {
-      Check(flag==1u);const U p=next_node;next_node+=32u;
+      return InsertOriginalAssociationTree(a,k,v,flag,*this);
+    }
+    U InsertAssociationNode(U a,U hint,U k,U v) {
+      Check(Address(Tree(a).SearchHint(k))==hint);
+      const U p=next_node;next_node+=32u;
       auto [i,ok]=nodes.try_emplace(p);Check(ok);i->second.address=p;
       Tree(a).Insert(i->second,k,v);return p;
     }
@@ -64,7 +71,12 @@ inline void TestOriginalVmAssociationTrees() {
     void DestroyAssociationTable(U a,U flag) {
       const auto& t=tables.at(a);Check(flag==1u && !t.observers);
       for(const auto& tree:t.trees)Check(!tree.head && !tree.root);
-      Check(tables.erase(a)==1u);
+      Check(DestroyOriginalAssociationTable(a,flag,*this)==a);
+    }
+    void ReleaseAssociationStorage(U p,U a,U b) {
+      Check(a==b);
+      if(a==28u)Check(nodes.erase(p)==1u);
+      else {Check(a==20u);Check(tables.erase(p)==1u);}
     }
   } ops;
   const auto check=Ops::Check;
@@ -115,6 +127,18 @@ inline void TestOriginalVmAssociationTrees() {
     }
     check(actual==want && all_nodes.size()==ops.nodes.size() && all_tables.size()==ops.tables.size());
   };
+  // The original wrapper tests only the low byte, and the destructor
+  // clears both trees even when its deallocation bit is not set.
+  const U isolated=ops.AllocateAssociationTable(20u,20u);
+  check(ops.InsertAssociationTree(isolated,0xffffffffu,1u,0u)!=0u);
+  check(ops.InsertAssociationTree(isolated,0xffffffffu,2u,0x100u)==0u);
+  check(ops.InsertAssociationTree(isolated,0xffffffffu,3u,0x101u)!=0u);
+  check(ops.InsertAssociationTree(isolated+8u,0u,4u,0u)!=0u);
+  ops.WriteWord(isolated+16u,0x1234u);
+  check(DestroyOriginalAssociationTable(isolated,2u,ops)==isolated);
+  check(ops.nodes.empty() && !ops.ReadWord(isolated) && !ops.ReadWord(isolated+4u));
+  check(!ops.ReadWord(isolated+8u) && !ops.ReadWord(isolated+12u) && ops.ReadWord(isolated+16u)==0x1234u);
+  check(DestroyOriginalAssociationTable(isolated,1u,ops)==isolated && ops.tables.empty());
   // Explicit duplicate/promotion and observer repair on a live nonempty table.
   add(first,2u,first+step);add(first,2u,first+step);add(first,3u,first+step);verify();
   const U table=ops.ReadWord(first+4u);
