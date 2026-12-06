@@ -74,6 +74,7 @@
 #include "eor_original_vm_serialized_heap_test.h"
 #include "eor_original_vm_integer_value_test.h"
 #include "eor_original_vm_numeric_reference_test.h"
+#include "eor_original_vm_float_ops_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -156,6 +157,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmSerializedHeap();
   TestOriginalVmIntegerValue();
   TestOriginalVmNumericReference();
+  TestOriginalVmFloatOps();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
