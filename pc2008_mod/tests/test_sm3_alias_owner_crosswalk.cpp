@@ -37,13 +37,15 @@ static void corpus(char** argv){
     GeometryCatalog g;AuthoredMaterialCatalog m;
     assert(g.Parse(geo,GeometryBankBytes)&&m.Parse(mat));
     AliasOwnerCrosswalk c;assert(c.Load(bank,g,m,digest));
-    assert(c.Models().size()==697&&c.Rows().size()==2806);
+    const bool expanded=bank.size()==AliasOwnerGenerations[1].Bytes();
+    const size_t models=expanded?750:697,meshes=expanded?3043:2806;
+    assert(c.Models().size()==models&&c.Rows().size()==meshes);
     std::map<uint32_t,std::span<const uint8_t>> payloads;
     for(size_t pos=0;pos<fixtures.size();){
         assert(fixtures.size()-pos>=8);const uint32_t id=GeoU32(fixtures.data()+pos),n=GeoU32(fixtures.data()+pos+4);pos+=8;
         assert(n&&n<=fixtures.size()-pos&&payloads.emplace(id,std::span<const uint8_t>(fixtures).subspan(pos,n)).second);pos+=n;
     }
-    assert(payloads.size()==697);
+    assert(payloads.size()==models);
     unsigned ok=0,negative=0,aliases=0;
     for(const auto& row:c.Rows()){
         constexpr uint32_t a=0x10000,t=0x20000,gbase=0x30000,meshRows=0x100000,
@@ -70,11 +72,11 @@ static void corpus(char** argv){
         mem.u(mesh+0x10,row.indices+3);assert(!c.Resolve(mem,digest,check,owner,material,shader,loaded));++negative;
     }
     for(size_t offset:{size_t(0),size_t(8),size_t(24),size_t(24+44),bank.size()-1}){
-        bank[offset]^=1;assert(!c.Load(bank,g,m,digest));bank[offset]^=1;assert(c.Rows().size()==2806);++negative;
+        bank[offset]^=1;assert(!c.Load(bank,g,m,digest));bank[offset]^=1;assert(c.Rows().size()==meshes);++negative;
     }
     GeometryCatalog missing;assert(!c.Load(bank,missing,m,digest));++negative;
     AuthoredMaterialCatalog noMaterials;assert(!c.Load(bank,g,noMaterials,digest));++negative;
-    assert(aliases==535&&ok==2806);std::cout<<"owners="<<ok<<" alias_meshes="<<aliases<<" rejected="<<negative<<'\n';
+    assert(aliases==535&&ok==meshes);std::cout<<"owners="<<ok<<" alias_meshes="<<aliases<<" rejected="<<negative<<'\n';
 }
 #endif
 int main(int argc,char** argv){

@@ -8,9 +8,18 @@
 #include <set>
 #include <tuple>
 namespace hulkpc::sm3 {
-inline constexpr size_t AliasOwnerModelCount=697,AliasOwnerMeshCount=2806;
-inline constexpr size_t AliasOwnerBankBytes=24+AliasOwnerModelCount*76+AliasOwnerMeshCount*56;
-inline constexpr wchar_t AliasOwnerBankSha[]=L"ae17c6e427a7618692154d5ff01fbe70ce1867af926b1956d6088a25de5059a4";
+// Only these audited, content-addressed candidate generations are accepted.
+// The old 389-candidate remains usable; the current 413-candidate adds 53 models.
+struct AliasOwnerGeneration {
+    size_t models,meshes;
+    std::array<uint8_t,32> digest;
+    constexpr size_t Bytes()const noexcept{return 24+models*76+meshes*56;}
+};
+inline constexpr AliasOwnerGeneration AliasOwnerGenerations[]={
+    {697,2806,{0xae,0x17,0xc6,0xe4,0x27,0xa7,0x61,0x86,0x92,0x15,0x4d,0x5f,0xf0,0x1f,0xbe,0x70,0xce,0x18,0x67,0xaf,0x92,0x6b,0x19,0x56,0xd6,0x08,0x8a,0x25,0xde,0x50,0x59,0xa4}},
+    {750,3043,{0x00,0xad,0x42,0x36,0x01,0x2d,0x53,0x9a,0xc3,0x4c,0x9b,0x30,0x64,0x5b,0x45,0xe8,0xb9,0xa0,0xb6,0x73,0xe9,0x1e,0x06,0x1c,0x13,0x60,0xc4,0x11,0x7a,0x70,0xea,0xb3}}
+};
+inline constexpr size_t AliasOwnerBankBytes=AliasOwnerGenerations[1].Bytes();
 struct AliasOwnerModel {
     uint32_t native{},source{},count{};
     std::array<uint8_t,32> sourceDigest{},nativeDigest{};
@@ -34,17 +43,21 @@ public:
     bool Load(std::span<const uint8_t> bytes,const GeometryCatalog& geometry,
               const AuthoredMaterialCatalog& materials,Digest&& digest){
         std::array<uint8_t,32> hash{};
-        constexpr std::array<uint8_t,32> pin{{0xae,0x17,0xc6,0xe4,0x27,0xa7,0x61,0x86,0x92,0x15,0x4d,0x5f,0xf0,0x1f,0xbe,0x70,0xce,0x18,0x67,0xaf,0x92,0x6b,0x19,0x56,0xd6,0x08,0x8a,0x25,0xde,0x50,0x59,0xa4}};
-        if(bytes.size()!=AliasOwnerBankBytes||!digest(bytes,hash)||hash!=pin||std::memcmp(bytes.data(),"HSM3AOW1",8)||
-           GeoU32(bytes.data()+8)!=1||GeoU32(bytes.data()+12)!=AliasOwnerModelCount||
-           GeoU32(bytes.data()+16)!=AliasOwnerMeshCount||GeoU32(bytes.data()+20)!=0)return false;
-        AliasOwnerCrosswalk next;next.models_.reserve(AliasOwnerModelCount);next.rows_.reserve(AliasOwnerMeshCount);
+        const AliasOwnerGeneration* generation=nullptr;
+        if(bytes.size()<24||bytes.size()>AliasOwnerBankBytes||!digest(bytes,hash))return false;
+        for(const auto& g:AliasOwnerGenerations)
+            if(bytes.size()==g.Bytes()&&hash==g.digest){generation=&g;break;}
+        if(!generation||std::memcmp(bytes.data(),"HSM3AOW1",8)||
+           GeoU32(bytes.data()+8)!=1||GeoU32(bytes.data()+12)!=generation->models||
+           GeoU32(bytes.data()+16)!=generation->meshes||GeoU32(bytes.data()+20)!=0)return false;
+        const auto modelCount=generation->models,meshCount=generation->meshes;
+        AliasOwnerCrosswalk next;next.models_.reserve(modelCount);next.rows_.reserve(meshCount);
         size_t pos=24,total=0;unsigned aliases=0;
         std::set<uint32_t> sources;
-        for(size_t i=0;i<AliasOwnerModelCount;++i,pos+=76){
+        for(size_t i=0;i<modelCount;++i,pos+=76){
             const auto* p=bytes.data()+pos;AliasOwnerModel r{GeoU32(p),GeoU32(p+4),GeoU32(p+8),{}, {}};
             std::copy_n(p+12,32,r.sourceDigest.begin());std::copy_n(p+44,32,r.nativeDigest.begin());
-            if(!r.native||!r.source||!r.count||r.count>AliasOwnerMeshCount-total||
+            if(!r.native||!r.source||!r.count||r.count>meshCount-total||
                (!next.models_.empty()&&next.models_.back().native>=r.native)||!sources.insert(r.source).second)return false;
             if(r.native!=r.source){
                 constexpr char hex[]="0123456789abcdef";
@@ -55,9 +68,9 @@ public:
             }
             total+=r.count;next.models_.push_back(r);
         }
-        if(total!=AliasOwnerMeshCount||aliases!=120)return false;
+        if(total!=meshCount||aliases!=120)return false;
         size_t model=0,seen=0;unsigned aliasMeshes=0;
-        for(size_t i=0;i<AliasOwnerMeshCount;++i,pos+=56){
+        for(size_t i=0;i<meshCount;++i,pos+=56){
             const auto* p=bytes.data()+pos;
             AliasOwnerMesh r{GeoU32(p),GeoU32(p+4),GeoU32(p+8),GeoU32(p+12),GeoU32(p+16),GeoU32(p+20),GeoU32(p+24),GeoU32(p+28),GeoU32(p+32),GeoU32(p+36),GeoU32(p+40),GeoU32(p+44),GeoU32(p+48),GeoU32(p+52)};
             const auto& m=next.models_[model];
@@ -70,7 +83,7 @@ public:
             aliasMeshes+=r.native!=r.source;next.rows_.push_back(r);
             if(++seen==m.count){++model;seen=0;}
         }
-        if(pos!=bytes.size()||model!=AliasOwnerModelCount||seen||aliasMeshes!=535)return false;
+        if(pos!=bytes.size()||model!=modelCount||seen||aliasMeshes!=535)return false;
         *this=std::move(next);return true;
     }
     const AliasOwnerMesh* Find(const OriginalModelMeshOwner& owner,uint32_t item)const noexcept{

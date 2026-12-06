@@ -155,8 +155,9 @@ static void corpus(int argc,char** argv){
         registry.Forget(a);registry.Forget(a);assert(!observe(first,first.materialObject,fs,first.triangles,first.vertices));++negative;
         assert(!registry.Models()&&!registry.Meshes()&&!registry.Bytes());
     }
-    assert(loads==697&&ok==2806&&aliases==535&&bytes==16325738);
-    if(testTechniques){assert(techniqueOk==8418&&matched==5548&&unmatched==2870);std::cout<<techniqueOk<<" lifetime technique observations; "<<techniqueNegative<<" additional rejection cases; "<<matched<<" matched labels; "<<unmatched<<" unmatched\n";}
+    const bool expanded=bank.size()==AliasOwnerGenerations[1].Bytes();
+    assert(loads==(expanded?750u:697u)&&ok==(expanded?3043u:2806u)&&aliases==535&&bytes==(expanded?18056152u:16325738u));
+    if(testTechniques){assert(techniqueOk==(expanded?9129u:8418u)&&matched==(expanded?6022u:5548u)&&unmatched==(expanded?3107u:2870u));std::cout<<techniqueOk<<" lifetime technique observations; "<<techniqueNegative<<" additional rejection cases; "<<matched<<" matched labels; "<<unmatched<<" unmatched\n";}
     std::cout<<loads<<" authenticated model records; "<<bytes<<" bytes; "<<ok<<" unique observed source meshes; "<<aliases<<" alias meshes; "<<negative<<" rejection cases\n";
 }
 #endif

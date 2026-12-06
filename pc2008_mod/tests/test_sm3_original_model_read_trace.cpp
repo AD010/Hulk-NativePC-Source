@@ -71,7 +71,7 @@ static void corpus(char** argv){
         assert(t.Begin(file,base,n)&&readPart(t,b,0,6));assert(!readPart(t,b,6,nameLen,true,uint32_t(nameLen-1)));++rejected;
         total+=n;++models;
     }
-    assert(models==697&&seen.size()==c.Models().size());std::cout<<"models="<<models<<" bytes="<<total<<" complete_simulations="<<accepted<<" rejections="<<rejected<<'\n';
+    assert(models==(bank.size()==AliasOwnerGenerations[1].Bytes()?750u:697u)&&seen.size()==c.Models().size());std::cout<<"models="<<models<<" bytes="<<total<<" complete_simulations="<<accepted<<" rejections="<<rejected<<'\n';
 }
 #endif
 int main(int argc,char** argv){unit();
