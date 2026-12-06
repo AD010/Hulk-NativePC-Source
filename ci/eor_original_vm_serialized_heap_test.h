@@ -87,6 +87,13 @@ inline void TestOriginalVmSerializedHeap(){
   constexpr U expression=0x5200u,expression_cursor=0x5300u;
   const char expression_data[]=" 'C:/art/foo-bar.model' As MoDeL;";
   for(U i=0;i<sizeof expression_data;++i)ops.WriteByte(expression+i,static_cast<unsigned char>(expression_data[i]));
+  constexpr U literals_text=0x5900u,invalid_literals=0x5a00u,this_literal=0x5a40u;
+  const char literals_data[]="true, -42, .5, \"abc\", 'foo-bar', nothing, 'C:/art/foo-bar.model' as model;";
+  const char invalid_data[]="false, null";
+  const char this_data[]="this";
+  for(U i=0;i<sizeof literals_data;++i)ops.WriteByte(literals_text+i,static_cast<unsigned char>(literals_data[i]));
+  for(U i=0;i<sizeof invalid_data;++i)ops.WriteByte(invalid_literals+i,static_cast<unsigned char>(invalid_data[i]));
+  for(U i=0;i<sizeof this_data;++i)ops.WriteByte(this_literal+i,static_cast<unsigned char>(this_data[i]));
   // Cursor is per-worker; scratch is shared only through the domain lock.
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
@@ -113,6 +120,29 @@ inline void TestOriginalVmSerializedHeap(){
       check(!domain.ReadResourceDescriptorListEntry(list,3u));
       check(domain.ClearResourceDescriptorList(list)&&domain.ResourceDescriptorListCount(list)==0u);
       check(domain.ClearResourceDescriptorList(list));
+      const U literals=0x5700u+12u*worker;
+      check(domain.InitializeLiteralList(literals));
+      OriginalVmLiteralDiagnostic diagnostic;
+      ops.WriteWord(cursor,literals_text);
+      check(domain.ParseLiteralList(literals,cursor,0x5800u,128u,list,diagnostic));
+      check(!diagnostic.prefix&&diagnostic.unsupported==OriginalVmLiteralKind::None&&ops.ReadByte(ops.ReadWord(cursor))==';');
+      check(domain.ReadScalar(domain.ReadLiteralListEntry(literals,0u))==1u);
+      check(domain.ReadScalar(domain.ReadLiteralListEntry(literals,1u))==0xffffffd6u);
+      check(domain.ReadFloatBits(domain.ReadLiteralListEntry(literals,2u))==0x3f000000u);
+      check(domain.ReadString(domain.ReadLiteralListEntry(literals,3u))=="abc");
+      check(domain.ReadReference(domain.ReadLiteralListEntry(literals,4u))==0x126de0dau);
+      check(domain.ReadReference(domain.ReadLiteralListEntry(literals,5u))==0u);
+      check(domain.ReadDerivedReference(domain.ReadLiteralListEntry(literals,6u))==std::array<U,2>{0x126de0dau,5u});
+      check(!domain.ReadLiteralListEntry(literals,7u));
+      check(domain.ResourceDescriptorListCount(list)==1u);
+      ops.WriteWord(cursor,invalid_literals);
+      check(!domain.ParseLiteralList(literals,cursor,0x5800u,128u,list,diagnostic));
+      check(diagnostic.unsupported==OriginalVmLiteralKind::Null&&ops.ReadWord(cursor)==invalid_literals&&!domain.ReadLiteralListEntry(literals,0u));
+      check(domain.ReadResourceDescriptorListEntry(list,0u)==std::pair<std::string,U>{"C:/art/foo-bar.model",5u});
+      check(domain.ClearResourceDescriptorList(list)&&domain.ClearLiteralList(literals));
+      ops.WriteWord(cursor,this_literal);
+      check(!domain.ParseLiteral(cursor,0x5800u,128u,0u,diagnostic)&&diagnostic.unsupported==OriginalVmLiteralKind::This&&ops.ReadWord(cursor)==this_literal);
+
       check(!domain.CreateResourceDescriptor(reference_text,invalid));
       const U descriptor=domain.CreateResourceDescriptor(reference_text,category_text);
       check(descriptor&&domain.ReadResourceDescriptor(descriptor)==std::pair<std::string,U>{"'foo-bar'",5u});
