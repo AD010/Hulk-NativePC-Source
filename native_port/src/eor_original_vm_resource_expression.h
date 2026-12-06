@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_original_vm_resource_descriptor.h"
 #include "eor_original_vm_resource_path.h"
+#include "eor_original_vm_pointer_list.h"
 
 namespace hulk::eor::source_fields {
 // USA 826EC3F8..826EC5DC: quoted path or case-insensitive nothing,
@@ -31,12 +32,14 @@ template<class Ops> bool ScanOriginalVmResourceExpression(std::uint32_t text,Ori
   if(r.category_length>=100u)return false;
   r.end=r.category+r.category_length;result=r;return true;
 }
-// Guarded ownerless 826EC3F8 composition. Private original temporary
-// allocation is replaced with caller scratch; descriptor and value use
-// recovered pools. On failure the cursor stays unchanged and an acquired
-// descriptor is released. External descriptor-list ownership is excluded.
+// Guarded 826EC3F8 composition. Private original temporary allocation
+// is replaced with caller scratch; descriptor and value use recovered
+// pools. The cursor stays unchanged on failure.
 // Caller supplies stable NUL-terminated input and nonaliasing scratch.
-template<class Ops,class ObserverOps> std::uint32_t ParseGuardedVmResourceExpression(std::uint32_t cursor,std::uint32_t scratch,std::uint32_t capacity,Ops& ops,ObserverOps& observer_ops){
+// Transfer callback consumes the descriptor only on true; it is invoked
+// even if allocating the value failed, matching original ownership timing.
+// Failed transfer rolls back both fresh objects (no external callbacks).
+template<class Ops,class ObserverOps,class Transfer> std::uint32_t ParseGuardedVmResourceExpressionWithTransfer(std::uint32_t cursor,std::uint32_t scratch,std::uint32_t capacity,Ops& ops,ObserverOps& observer_ops,Transfer transfer){
   if(!cursor||!scratch)return 0u;
   const auto text=ops.ReadWord(cursor);if(!text)return 0u;
   OriginalVmResourceExpression r;
@@ -52,8 +55,35 @@ template<class Ops,class ObserverOps> std::uint32_t ParseGuardedVmResourceExpres
   if(!descriptor)return 0u;
   const auto p=ops.AllocateVmValue(24u,24u);
   if(p)InitializeOriginalVmDerivedReference(p,0u,ops.ReadWord(descriptor+4u),ops);
-  ReleaseOriginalVmResourceDescriptor(descriptor,ops);
+  if(!transfer(descriptor)){
+    ReleaseOriginalVmResourceDescriptor(descriptor,ops);
+    if(p){
+      // Original derived/base destructor's ownerless branch.
+      ops.WriteWord(p,0x82072db8u);ops.WriteWord(0x82ed3130u,ops.ReadWord(0x82ed3130u)-1u);
+      ops.WriteWord(p,0x82001cf8u);ops.WriteWord(0x82ed2ea0u,ops.ReadWord(0x82ed2ea0u)-1u);
+      ops.WriteWord(p,0x82001288u);ops.ReleaseVmValue(p,24u,24u);
+    }
+    return 0u;
+  }
   if(!p)return 0u;
   SetOriginalVmReferencePath(p,scratch,observer_ops);ops.WriteWord(cursor,r.end);return p;
+}
+template<class Ops,class ObserverOps> std::uint32_t ParseGuardedVmResourceExpression(std::uint32_t cursor,std::uint32_t scratch,std::uint32_t capacity,Ops& ops,ObserverOps& observer_ops){
+  return ParseGuardedVmResourceExpressionWithTransfer(cursor,scratch,capacity,ops,observer_ops,[&](std::uint32_t descriptor){ReleaseOriginalVmResourceDescriptor(descriptor,ops);return true;});
+}
+// Explicit host-owned descriptor list. Its element destruction is NOT
+// the polymorphic 826EC130 routine. The list and its elements are live,
+// uniquely owned, initialized and disjoint from input, cursor and scratch.
+// The extra four-byte slot holds the append source during list growth.
+template<class Ops,class ObserverOps> std::uint32_t ParseGuardedVmOwnedResourceExpression(std::uint32_t cursor,std::uint32_t scratch,std::uint32_t capacity,std::uint32_t list,std::uint32_t slot,Ops& ops,ObserverOps& observer_ops){
+  if(!list||!slot)return 0u;
+  return ParseGuardedVmResourceExpressionWithTransfer(cursor,scratch,capacity,ops,observer_ops,[&](std::uint32_t descriptor){
+    ops.WriteWord(slot,descriptor);return InsertOriginalVmPointerList(list,slot,ops.ReadWord(list+4u),1u,ops);
+  });
+}
+template<class Ops> void ClearGuardedVmResourceDescriptorList(std::uint32_t list,Ops& ops){
+  const auto base=ResolveOriginalVmPointerListToken(ops.ReadWord(list),ops),n=ops.ReadWord(list+4u);
+  for(std::uint32_t i=0;i<n;++i){const auto descriptor=ops.ReadWord(base+4u*i);if(descriptor)ReleaseOriginalVmResourceDescriptor(descriptor,ops);}
+  ResizeOriginalVmPointerList(list,0u,0u,ops);
 }
 } // namespace hulk::eor::source_fields
