@@ -959,9 +959,28 @@ class NativeEorLinkCoverage(unittest.TestCase):
         guard = ("    if: github.repository == 'AD010/Hulk-NativePC-Source' && "
                  "github.ref == 'refs/heads/main' && "
                  "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'")
-        self.assertIn(guard, job.splitlines())
-        self.assertIn("          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}",
-                      job.splitlines())
+        # A manually requested remote launch may temporarily arm exactly this
+        # marker-only push. Reject arbitrary commits, branches, and broad push
+        # triggers; normal Release remains manual after the marker is consumed.
+        prefix, manual = guard.split("github.event_name", 1)
+        manual = "github.event_name" + manual
+        request = "Owner-requested one-time Windows Release 2026-12-06 retry 359"
+        armed = (prefix + "((" + manual + ") || (github.event_name == 'push' && "
+                 "github.event.head_commit.message == '" + request + "'))")
+        guards = [line for line in job.splitlines() if line.startswith("    if:")]
+        self.assertEqual(len(guards), 1)
+        self.assertIn(guards[0], (guard, armed))
+        if guards[0] == armed:
+            trigger = ("  push:\n    branches: [main]\n"
+                       "    paths: ['ci/hulk-release-request-2026-11-30.txt']\n")
+            self.assertIn(trigger, workflow.split("jobs:", 1)[0])
+            self.assertEqual(len(re.findall(r"(?m)^  push:", workflow)), 1)
+            self.assertIn("      HULK_EMBEDDED_SYNC_QA: ${{ inputs.embedded_guest_sync || false }}",
+                          job.splitlines())
+            cloud_env = "          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test || false }}"
+        else:
+            cloud_env = "          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}"
+        self.assertIn(cloud_env, job.splitlines())
         for name, condition in (
             ("Prepare optional owner-only full game data for cloud visual test",
              "inputs.cloud_visual_test"),
@@ -986,7 +1005,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         native = self.assert_native_release_cloud_policy(workflow)
         # Reproduce #337 without dispatching another Release. An unrelated
         # PC-only trigger/job must leave the native job's contract unchanged.
-        temporary = workflow.replace("on:\n", "on:\n  push:\n    branches: [main]\n", 1)
+        temporary = workflow if re.search(r"(?m)^  push:", workflow) else workflow.replace(
+            "on:\n", "on:\n  push:\n    branches: [main]\n", 1)
         temporary += ("\n  pc2008_temporary_regression:\n"
                       "    if: github.event_name == 'push'\n"
                       "    runs-on: windows-2022\n")
@@ -996,9 +1016,33 @@ class NativeEorLinkCoverage(unittest.TestCase):
         for broken in (
             workflow.replace("github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'",
                              "github.event_name == 'push' && inputs.target == 'xbox_nativepc'", 1),
-            workflow.replace("HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}",
-                             "HULK_RELEASE_CLOUD_QA: ${{ true }}", 1),
+            re.sub(r"HULK_RELEASE_CLOUD_QA: \$\{\{ inputs\.cloud_visual_test(?: \|\| false)? \}\}",
+                   "HULK_RELEASE_CLOUD_QA: ${{ true }}", workflow, count=1),
         ):
+            with self.assertRaises(AssertionError):
+                self.assert_native_release_cloud_policy(broken)
+
+    def test_owner_requested_release_marker_is_narrow_and_cloud_off(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        manual = "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'"
+        request = "Owner-requested one-time Windows Release 2026-12-06 retry 359"
+        marker = "    paths: ['ci/hulk-release-request-2026-11-30.txt']"
+        if request not in workflow:
+            workflow = workflow.replace("  workflow_dispatch:\n",
+                                        "  push:\n    branches: [main]\n" + marker + "\n  workflow_dispatch:\n", 1)
+            workflow = workflow.replace(manual, "((" + manual + ") || (github.event_name == 'push' && "
+                                        "github.event.head_commit.message == '" + request + "'))", 1)
+            workflow = workflow.replace("inputs.embedded_guest_sync }}", "inputs.embedded_guest_sync || false }}", 1)
+            workflow = workflow.replace("inputs.cloud_visual_test }}", "inputs.cloud_visual_test || false }}", 1)
+        self.assert_native_release_cloud_policy(workflow)
+        for broken in (
+            workflow.replace(marker, "    paths: ['**']", 1),
+            workflow.replace("branches: [main]", "branches: ['**']", 1),
+            workflow.replace("github.event.head_commit.message == '" + request + "'", "true", 1),
+            workflow.replace("inputs.cloud_visual_test || false", "true", 1),
+            workflow.replace("inputs.embedded_guest_sync || false", "true", 1),
+        ):
+            self.assertNotEqual(broken, workflow)
             with self.assertRaises(AssertionError):
                 self.assert_native_release_cloud_policy(broken)
 
