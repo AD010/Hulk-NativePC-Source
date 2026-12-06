@@ -2,13 +2,14 @@
 #include "eor_original_vm_value_heap.h"
 #include "eor_original_vm_integer_value.h"
 #include "eor_original_vm_vector_ops.h"
-#include "eor_original_vm_resource_reference.h"
+#include "eor_original_vm_resource_descriptor.h"
 #include "eor_original_vm_integer_formatter.h"
 #include "eor_original_vm_floating_literal.h"
 #include <array>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace hulk::eor::source_fields {
 // Opt-in native lock policy for a single serialized domain. Original
@@ -36,6 +37,18 @@ template<class Ops> class OriginalVmSerializedHeap {
   U manager_;
   OriginalVmHeapArenaBackend<Ops,true,true,true> heap_;
   OriginalVmValueHeap<Ops,decltype(heap_)> values_;
+  std::optional<std::string> ReadStringToken(U token){
+    if(token==kOriginalEmptyString)return std::string{};
+    if(!token)return std::nullopt;
+    const auto address=ResolveOriginalVmString(token,values_);
+    U capacity=0u;
+    if(token&2u){const auto size=values_.ReadHalf(token-2u);if(size<2u)return std::nullopt;capacity=size-2u;}
+    else if(token&1u)capacity=4096u;
+    else capacity=OriginalVmPayloadSize(address,values_);
+    std::string result;
+    for(U i=0;i<capacity;++i){const auto c=values_.ReadByte(address+i);if(!c)return result;result.push_back(static_cast<char>(c));}
+    return std::nullopt;
+  }
  public:
   OriginalVmSerializedHeap(Ops& ops,U manager,U scratch)
       :ops_(ops),manager_(manager),heap_(ops,manager),values_(ops,heap_,manager,scratch){}
@@ -113,6 +126,26 @@ template<class Ops> class OriginalVmSerializedHeap {
   }
   // Host factory: reject unknown names before allocating, preserve the
   // original category and identifier fields. Name is stable/readable.
+  // Standalone descriptor tokens must not be passed to value methods.
+  // Caller owns the live token exclusively until ReleaseResourceDescriptor.
+  U CreateResourceDescriptor(U text,U category){
+    std::lock_guard lock(mutex_);
+    return CreateGuardedVmResourceDescriptor(text,category,values_);
+  }
+  std::optional<std::pair<std::string,U>> ReadResourceDescriptor(U p){
+    std::lock_guard lock(mutex_);
+    if(!p)return std::nullopt;
+    const auto category=values_.ReadWord(p+4u);
+    if(category>=kOriginalVmResourceCategoryCount)return std::nullopt;
+    auto text=ReadStringToken(values_.ReadWord(p));
+    if(!text)return std::nullopt;
+    return std::pair<std::string,U>{std::move(*text),category};
+  }
+  bool ReleaseResourceDescriptor(U p){
+    std::lock_guard lock(mutex_);
+    if(!p)return false;
+    ReleaseOriginalVmResourceDescriptor(p,values_);return true;
+  }
   U CreateResourceReference(U id,U category_name){
     std::lock_guard lock(mutex_);
     if(!category_name)return 0u;
@@ -224,17 +257,7 @@ template<class Ops> class OriginalVmSerializedHeap {
   std::optional<std::string> ReadString(U p){
     std::lock_guard lock(mutex_);
     if(!p||values_.ReadWord(p)!=0x820272b8u)return std::nullopt;
-    const auto token=values_.ReadWord(p+12u);
-    if(token==kOriginalEmptyString)return std::string{};
-    if(!token)return std::nullopt;
-    const auto address=ResolveOriginalVmString(token,values_);
-    U capacity=0u;
-    if(token&2u){const auto size=values_.ReadHalf(token-2u);if(size<2u)return std::nullopt;capacity=size-2u;}
-    else if(token&1u)capacity=4096u;
-    else capacity=OriginalVmPayloadSize(address,values_);
-    std::string result;
-    for(U i=0;i<capacity;++i){const auto c=values_.ReadByte(address+i);if(!c)return result;result.push_back(static_cast<char>(c));}
-    return std::nullopt;
+    return ReadStringToken(values_.ReadWord(p+12u));
   }
   // Exclusive, unobserved values only; reference/observer lifetime is
   // still the caller's responsibility. No arbitrary/stale token guarantee.
