@@ -93,6 +93,7 @@
 #include "eor_original_vm_resource_expression_test.h"
 #include "eor_original_vm_pointer_list_test.h"
 #include "eor_original_vm_expression_dispatch_test.h"
+#include "eor_original_vm_instance_reference_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -194,6 +195,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmResourceExpression();
   TestOriginalVmPointerList();
   TestOriginalVmExpressionDispatch();
+  TestOriginalVmInstanceReference();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
