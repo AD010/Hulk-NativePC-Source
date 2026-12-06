@@ -1671,11 +1671,26 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         draw.index("++position_"),
                         "Rejected source chronology must not consume a paired Draw")
 
+    def test_msvc_shared_regression_objects_preserve_independent_tests(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        step = workflow.split("      - name: Compile and run native EoR Windows C++ regressions\n", 1)[1].split("\n      - name:", 1)[0]
+        helper = (ROOT / "ci/hulk_msvc_regression_objects.ps1").read_text(encoding="utf-8")
+        self.assertIn(". ./ci/hulk_msvc_regression_objects.ps1", step)
+        self.assertGreaterEqual(step.count("Invoke-HulkRegressionCl "), 50)
+        self.assertNotIn("& cl.exe ", step)
+        self.assertIn("if (-not $canReuse)", helper)
+        self.assertIn("& $script:HulkRegressionCl @original", helper)
+        self.assertIn("& $script:HulkRegressionCl @flags /c $source", helper)
+        self.assertIn("if ($rc -ne 0)", helper)
+        self.assertIn("& $script:HulkRegressionCl @link", helper)
+        self.assertIn("$global:LASTEXITCODE = $LASTEXITCODE", helper)
+        self.assertIn("$cppFailures.Count -gt 0", step)
+
     def test_decoded_original_mesh_attribute_link_dependencies(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         for call in workflow.split("'native_port/src/eor_native_mesh_upload.cpp',")[1:]:
             self.assertIn("'native_port/src/eor_native_attributes.cpp',",
-                          call.split("& cl.exe", 1)[0])
+                          re.split(r"& cl\.exe|Invoke-HulkRegressionCl", call, maxsplit=1)[0])
         native = (ROOT / "native_port" / "src" /
                   "eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
         upload = (ROOT / "native_port" / "src" /
