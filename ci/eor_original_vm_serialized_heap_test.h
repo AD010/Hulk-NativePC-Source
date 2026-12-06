@@ -34,7 +34,7 @@ inline void TestOriginalVmSerializedHeap(){
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
-  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
+  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
   ops.globals[0x82ed2ac0u]=1u;
   const char yes[]="true",no[]="false";
   for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
@@ -62,6 +62,12 @@ inline void TestOriginalVmSerializedHeap(){
       const U floating=domain.CreateFloatBits(0x80000000u);check(floating&&domain.ReadFloatBits(floating)==0x80000000u);
       check(domain.ParseFloat(floating,floating_text,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
       check(!domain.ParseFloat(floating,invalid,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
+      const U vi=domain.ConvertFloatNumeric(floating,'i'),vb=domain.ConvertFloatNumeric(floating,'b');
+      const U v3=domain.ConvertFloatNumeric(floating,'v'),v4=domain.ConvertFloatNumeric(floating,'w');
+      check(vi&&vb&&v3&&v4&&domain.ReadScalar(vi)==0u&&domain.ReadScalar(vb)==1u);
+      check(domain.ReadVectorBits(v3)==std::array<U,4>{0xbe000000u,0xbe000000u,0xbe000000u,0u});
+      check(domain.ReadVectorBits(v4)==std::array<U,4>{0xbe000000u,0xbe000000u,0xbe000000u,0xbe000000u});
+      check(domain.DestroyValue(v4)&&domain.DestroyValue(v3)&&domain.DestroyValue(vb)&&domain.DestroyValue(vi));
       check(domain.DestroyValue(floating));
       const U parsed=domain.CreateInteger(v);check(parsed&&domain.ReadScalar(parsed)==v);
       check(domain.ParseInteger(parsed,numeric,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
@@ -88,7 +94,7 @@ inline void TestOriginalVmSerializedHeap(){
   for(auto& thread:threads)thread.join();
   sweeper.join();domain.Reclaim();
   check(iterations==workers*rounds&&reclaims==rounds);
-  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u));
+  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2e38u)&&!ops.ReadWord(0x82ed3de4u));
   check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
   check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
 }
