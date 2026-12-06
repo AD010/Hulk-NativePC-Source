@@ -41,6 +41,8 @@ inline void TestOriginalVmSerializedHeap(){
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
   for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82ed2ea0u,0x82ed3130u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
   ops.globals[0x82ed2ac0u]=1u;
+  for(U i=0;i<4u;++i)ops.globals[0x82e30c60u+i]=0u;
+  ops.WriteWord(0x82e30c60u,0x8200246du);ops.globals[0x8200246du]=0u;
   const char yes[]="true",no[]="false";
   for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
   for(U i=0;i<sizeof no;++i)ops.globals[0x820474f4u+i]=static_cast<U>(no[i]);
@@ -79,6 +81,9 @@ inline void TestOriginalVmSerializedHeap(){
   constexpr U category_text=0x51a0u;
   const char category_data[]="MoDeL";
   for(U i=0;i<sizeof category_data;++i)ops.WriteByte(category_text+i,static_cast<unsigned char>(category_data[i]));
+  constexpr U path_text=0x51c0u;
+  const char path_data[]="C:/art/foo-bar.model";
+  for(U i=0;i<sizeof path_data;++i)ops.WriteByte(path_text+i,static_cast<unsigned char>(path_data[i]));
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
   constexpr U workers=6u,rounds=128u;
@@ -97,12 +102,16 @@ inline void TestOriginalVmSerializedHeap(){
       check(!domain.CreateResourceReference(v,invalid));
       const U resource=domain.CreateResourceReference(v,category_text);check(resource&&domain.ReadDerivedReference(resource)==std::array<U,2>{v,5u});
       check(domain.ReadResourceCategoryNames(resource)==std::array<std::string,2>{"model","Models"});
+      check(domain.SetReferencePath(resource,path_text)&&domain.ReadDerivedReference(resource)==std::array<U,2>{0x126de0dau,5u});
+      check(domain.SetReferencePath(resource,0u)&&domain.ReadDerivedReference(resource)==std::array<U,2>{0u,5u});
       check(domain.ParseReference(resource,reference_text,parse_scratch)&&domain.ReadDerivedReference(resource)==std::array<U,2>{0x126de0dau,5u});
       check(!domain.ParseReference(resource,invalid,parse_scratch)&&domain.ReadDerivedReference(resource)==std::array<U,2>{0x126de0dau,5u});
       const U resource_int=domain.ConvertReferenceNumeric(resource,'i'),resource_string=domain.ConvertIntegerReferenceToString(resource,0x3300u);
       check(resource_int&&resource_string&&domain.ReadScalar(resource_int)==0x126de0dau&&domain.ReadString(resource_string)=="crc[0x126de0da]");
       check(domain.DestroyValue(resource_int)&&domain.DestroyValue(resource_string)&&domain.DestroyValue(resource));
       const U reference=domain.CreateReference(v);check(reference&&domain.ReadReference(reference)==v);
+      check(domain.SetReferencePath(reference,path_text)&&domain.ReadReference(reference)==0x126de0dau);
+      check(!domain.SetReferencePath(0u,path_text));
       check(domain.ParseReference(reference,reference_text,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
       check(!domain.ParseReference(reference,invalid,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
       const U rb=domain.ConvertReferenceNumeric(reference,'b'),ri=domain.ConvertReferenceNumeric(reference,'i');
