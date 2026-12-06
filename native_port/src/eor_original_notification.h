@@ -15,6 +15,7 @@ inline constexpr uint32_t kNotificationCreate=0x8234b108u;
 inline constexpr uint32_t kNotificationInitialize=0x8234b200u;
 inline constexpr uint32_t kNotificationAccept=0x8234b310u;
 inline constexpr uint32_t kNotificationDecline=0x8234b350u;
+inline constexpr uint32_t kNotificationCommitResponse=0x8234b048u;
 inline constexpr uint32_t kNotificationUpdate=0x8234b400u;
 inline constexpr uint32_t kNotificationDestroy=0x8234b2b8u;
 inline constexpr uint32_t kNotificationEnqueue=0x8234b568u;
@@ -35,7 +36,7 @@ inline constexpr std::array<WidgetCodePin,9> kNotificationPins{{
   {kNotificationDecline,60,0x7a2137874b3948eull},
   {kNotificationUpdate,280,0x53c937f5a795fecbull},
   {kNotificationDestroy,84,0xefb0eea646d600f1ull},
-  {0x8234b048u,64,0x195fbf2ee6a3278full},
+  {kNotificationCommitResponse,64,0x195fbf2ee6a3278full},
   {kNotificationEnqueue,224,0x494dea90b91fd690ull},
 }};
 template<class Read>
@@ -145,5 +146,8 @@ struct OriginalNotificationOwner {
 // The native Win32 callback must only run for this owned explicit response.
 inline constexpr bool OriginalNotificationMayDeliver(const OriginalNotificationReply& reply) noexcept {
   return reply.responded && !reply.callback_called && !reply.closing && reply.result<=1u;
+}
+inline constexpr bool OriginalNotificationCommitted(const OriginalNotificationReply& reply,uint32_t result) noexcept {
+  return result<=1u && reply.result==result && reply.responded && reply.closing && reply.callback_called;
 }
 } // namespace hulk::eor::ui
