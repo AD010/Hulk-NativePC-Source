@@ -718,12 +718,13 @@ bool InstallOriginalFrontendExit(PPCContext& ctx,uint8_t* base,uint32_t root,Rea
       if(!g_frontend_exit_view.Capture(root,read,find))return false;
       g_pending_frontend_exit={};
       g_frontend_exit_base=base;g_frontend_exit_state.Reset();g_frontend_exit_edges.Reset();
-      // The footer remains a temporary fallback, not a permanent
-      // replacement for the independently authored title row.
+      // While the real title row is pending, leave the authored footer
+      // and original input untouched. The retry below owns this session.
       if(!TryAttachOriginalFrontendTitle(scratch,root,read)) {
         const auto now=GetTickCount64();
         g_frontend_title_retry_until=now+3000u;
         g_frontend_title_retry_next=now+100u;
+        return true;
       }
       if(!PaintFrontendExit(scratch,read))return false;
       REXLOG_INFO("[HULK/FRONTEND-EXIT] original SinglePlayer title text installed root=0x{:08X} recovered={}",root,recovering);
@@ -770,7 +771,8 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);RestoreFrontendExit(scratch,read);
     return false; // preserve the original return object and state transition
   }
-  if(direct_method)return false; // never synthesize a reference-counted VM result
+  if(direct_method || !g_frontend_exit_view.HasTitleRow())return false;
+  // Never synthesize a reference-counted VM result or select an invisible row.
   try {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
     if(!scratch.stack || !g_frontend_exit_view.Owned(read) ||
@@ -856,8 +858,8 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     // Do not overwrite its newly authored text with saved title text.
     ForgetFrontendExit();return false;
   }
-  // The title layout can finish its authored animation after the first
-  // successful footer installation. Retry only within this live owner,
+  // The title layout can finish its authored animation after StateEnter.
+  // Retry only within this live owner,
   // at a bounded cadence, and never while the confirmation is active.
   if(g_frontend_title_retry_until && !g_frontend_exit_view.HasTitleRow()) {
     const auto now=GetTickCount64();
@@ -877,6 +879,8 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
       }
     }
   }
+  // No keyboard or mouse ownership before a visible title row exists.
+  if(!g_frontend_exit_view.HasTitleRow())return false;
   const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
   const bool modal=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm;
   uint32_t keys=0;
