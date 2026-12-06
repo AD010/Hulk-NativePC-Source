@@ -2,6 +2,7 @@
 #include "Sm3PhysicsCommandResult.h"
 #include "Sm3PhysicsSelectedGroupRoute.h"
 #include "Sm3PhysicsSelectedMainCall.h"
+#include "Sm3SourceOutline.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -106,6 +107,30 @@ static unsigned TestSelected(Fixture f){
     assert(check(indirect,c)&&out==saved);
     unsigned hits=0;
     assert(!ReadPhysicsSelectedGroupRoute([&](uint32_t a,void* d,size_t n){if(!f.read(a,d,n))return false;if(n==4&&a==surface+0xc&&++hits==2){uint32_t changed=material+4;std::memcpy(d,&changed,4);}return true;},c,out)&&out==saved);++rejected;
+    // Outline scalar and color are distinct native fields, not a float4 scale.
+    auto outlined=f;const OutlineSlot color{0x80000000u,0x3f800000u,0x3f000000u,0xbf800000u};
+    for(unsigned i=0;i<4;++i)outlined.put(outlined.record+0xb0+4*i,color[i]);
+    const uint32_t scale=0x3e800000u;outlined.put(outlined.record+0xa0,scale);
+    OriginalOutlineValues ov;
+    auto observe=[&](const Fixture& v,const PhysicsSelectedGroupCall& call,uint32_t ptr,uint32_t sc){
+        return ReadOriginalOutlineValues([&](uint32_t a,void* d,size_t n){return v.read(a,d,n);},call,ptr,sc,ov);
+    };
+    assert(observe(outlined,c,outlined.record+0xb0,scale)&&ov.color==color&&ov.scale==scale);
+    const auto oldOutline=ov;
+    assert(!observe(outlined,c,outlined.record+0xb4,scale)&&ov==oldOutline);++rejected;
+    assert(!observe(outlined,c,outlined.record+0xb0,scale+1)&&ov==oldOutline);++rejected;
+    auto mainCall=c;mainCall.caller=0x587d89;
+    assert(!observe(outlined,mainCall,outlined.record+0xb0,scale)&&ov==oldOutline);++rejected;
+    auto broken=outlined;broken.put(broken.record+0xb4,uint32_t(0x7f800000));
+    assert(!observe(broken,c,broken.record+0xb0,scale)&&ov==oldOutline);++rejected;
+    broken=outlined;broken.put(broken.record+0xa0,uint32_t(0x7fc00000));
+    assert(!observe(broken,c,broken.record+0xb0,0x7fc00000)&&ov==oldOutline);++rejected;
+    unsigned captures=0;
+    assert(!ReadOriginalOutlineValues([&](uint32_t a,void* d,size_t n){
+        if(!outlined.read(a,d,n))return false;
+        if(a==outlined.record+0xb0&&n==16&&++captures==2)static_cast<uint8_t*>(d)[0]^=1;
+        return true;
+    },c,outlined.record+0xb0,scale,ov)&&ov==oldOutline);++rejected;
     // The primary submission has its own call ABI, an arena copy of
     // the matrix, and does not require the outline flag.
     static constexpr uint32_t frame=0x71000,stack=frame-0x58,transform=0x72000;
