@@ -3,6 +3,7 @@
 // If a verified camera layout is supplied, mouse deltas update guest yaw/pitch directly.
 // Otherwise, the original right-stick fallback remains for playability.
 #include "native_input_map.h"
+#include "native_menu_press_latch.h"
 #include "native_mouse_rearm.h"
 #include "eor_native_ui_prompts.h"
 #include "native_pc_bindings.h"
@@ -122,6 +123,7 @@ std::atomic<uint64_t> g_menu_pointer_until{0};
 std::atomic<bool> g_host_escape{false};
 // Retain a short physical Escape tap until the next game input poll.
 std::atomic<bool> g_pending_pause_press{false};
+input::MenuPressLatch g_pending_menu_presses;
 std::atomic<int32_t> g_dx{0}, g_dy{0};
 #if defined(HULK_DEV_TOOLS)
 std::atomic<uint32_t> g_raw_messages{0}, g_stick_motion_polls{0};
@@ -157,26 +159,33 @@ void ObserveSuppressedMouseButtons() noexcept {
   g_mouse_rearm.Accept(input::MouseMiddle,Down(VK_MBUTTON),false);
 }
 
-bool BindTokenDown(std::string_view token) {
-  if (token.empty()) return false;
+int KeyboardBindingVk(std::string_view token) {
   if (token.size() == 1) {
     const char ch = char(std::toupper(static_cast<unsigned char>(token.front())));
-    if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) return Down(ch);
+    if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) return ch;
   }
   const auto is = [&](std::string_view key) {
     return options::KeyNameEquals(token,key);
   };
-  if (is("Space")) return Down(VK_SPACE);
-  if (is("Enter") || is("Return")) return Down(VK_RETURN);
-  if (is("Tab")) return Down(VK_TAB);
-  if (is("Shift")) return Down(VK_SHIFT);
-  if (is("Ctrl") || is("Control")) return Down(VK_CONTROL);
-  if (is("Alt")) return Down(VK_MENU);
+  if (is("Space")) return VK_SPACE;
+  if (is("Enter") || is("Return")) return VK_RETURN;
+  if (is("Tab")) return VK_TAB;
+  if (is("Shift")) return VK_SHIFT;
+  if (is("Ctrl") || is("Control")) return VK_CONTROL;
+  if (is("Alt")) return VK_MENU;
+  if (is("Up")) return VK_UP;
+  if (is("Down")) return VK_DOWN;
+  if (is("Left")) return VK_LEFT;
+  if (is("Right")) return VK_RIGHT;
+  return 0;
+}
+bool BindTokenDown(std::string_view token) {
+  if (token.empty()) return false;
+  if (const int vk=KeyboardBindingVk(token)) return Down(vk);
   if (options::IsEscapeKey(token)) return !g_host_escape && !Down(VK_MENU) && Down(VK_ESCAPE);
-  if (is("Up")) return Down(VK_UP);
-  if (is("Down")) return Down(VK_DOWN);
-  if (is("Left")) return Down(VK_LEFT);
-  if (is("Right")) return Down(VK_RIGHT);
+  const auto is = [&](std::string_view key) {
+    return options::KeyNameEquals(token,key);
+  };
   // Capture is a property of the physical mouse, not of the original
   // action slot. A rebind to a keyboard key must remain usable with F8
   // capture released; a rebind to a mouse button must not leak menu clicks.
@@ -232,6 +241,24 @@ void NativeInputConsumeEscape(bool consumed) {
   g_pending_pause_press.store(false);
 }
 bool NativeInputEnabled();
+void NativeInputClearQueuedMenuPresses() noexcept {
+  g_pending_menu_presses.Clear();
+}
+void NativeInputQueueMenuKeyPress(uint32_t key) {
+#ifdef _WIN32
+  if (!NativeInputEnabled() || !HostWindowAcceptsInput() || PcMenuIsOpen() ||
+      key == 0 || key > 255u || Down(VK_MENU)) return;
+  const auto matches=[&](std::string_view token) {
+    return KeyboardBindingVk(token)==static_cast<int>(key);
+  };
+  uint32_t actions=0;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_start),matches)) actions|=input::Enter;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_confirm),matches)) actions|=input::Space;
+  if (actions) g_pending_menu_presses.Queue(actions);
+#else
+  (void)key;
+#endif
+}
 void NativeInputQueuePausePress() {
 #ifdef _WIN32
   if(NativeInputEnabled() && HostWindowAcceptsInput() && !PcMenuIsOpen() &&
@@ -276,7 +303,7 @@ void NativeInputAttachWindow(void* window) {
   // that real policy now so the first frontend frame uses PC artwork.
   eor::ui::PublishPcPromptInput(NativeInputOwnsSlotZero());
   if (!NativeInputEnabled()) return;
-  g_game_window = hwnd;
+  if(g_game_window.exchange(hwnd)!=hwnd) g_pending_menu_presses.Clear();
   RAWINPUTDEVICE device{};
   device.usUsagePage = 0x01;
   device.usUsage = 0x02; // mouse
@@ -431,6 +458,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   if (user != 0 || !state) return false;
   if (!NativeInputEnabled()) {
     g_pending_pause_press.store(false);
+    g_pending_menu_presses.Clear();
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -439,6 +467,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   // Do not override a physical controller unless the user opts in explicitly.
   if (real_pad_connected && !REXCVAR_GET(hulk_native_mnk_force)) {
     g_pending_pause_press.store(false);
+    g_pending_menu_presses.Clear();
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -448,6 +477,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   input::Frame f{};
   if(neutral) {
     g_pending_pause_press.store(false);
+    g_pending_menu_presses.Clear();
 #ifdef _WIN32
     ObserveSuppressedMouseButtons();
 #endif
@@ -535,6 +565,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     add(REXCVAR_GET(hulk_bind_lt), input::Shift);
     add(REXCVAR_GET(hulk_bind_rt), input::Ctrl);
     add(REXCVAR_GET(hulk_bind_start), input::Enter);
+    f.keys |= g_pending_menu_presses.Take();
     const bool queued_pause=g_pending_pause_press.exchange(false);
     const bool held_pause=BindTokenDown("Esc") && !NativeInputUsesEscape();
     if (held_pause || (queued_pause && !g_host_escape.load() &&
@@ -603,6 +634,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     // Do not replay a short Escape, look delta or wheel pulse after
     // opening F10 or changing foreground window.
     g_pending_pause_press.store(false);
+    g_pending_menu_presses.Clear();
     ClearPendingMouseInput();
   }
 #endif

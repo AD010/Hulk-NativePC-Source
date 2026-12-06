@@ -1,4 +1,5 @@
 #include "../src/launcher/native_input_map.h"
+#include "../src/launcher/native_menu_press_latch.h"
 #include "../src/launcher/native_mouse_rearm.h"
 #include <array>
 #include <cstdlib>
@@ -10,6 +11,29 @@ static int16_t be(const std::array<uint8_t,16>& s, int at) {
  return static_cast<int16_t>((s[at]<<8)|s[at+1]);
 }
 int main() {
+ // Start/Confirm taps survive a poll gap, but only for one poll.
+ MenuPressLatch presses;
+ CHECK(presses.Take()==0);
+ presses.Queue(Enter);
+ CHECK(presses.Take()==Enter && presses.Take()==0);
+ presses.Queue(Space);
+ presses.Queue(Space);
+ CHECK(presses.Take()==Space && presses.Take()==0);
+ presses.Queue(Enter);
+ presses.Queue(Space);
+ Frame pending{};
+ pending.keys=presses.Take();
+ std::array<uint8_t,16> pending_state{};
+ ApplyFrame(pending,pending_state.data());
+ CHECK(be(pending_state,4)==0x1010);
+ pending.keys=Space;
+ presses.Queue(Space);
+ pending.keys|=presses.Take();
+ ApplyFrame(pending,pending_state.data());
+ CHECK(be(pending_state,4)==0x1000);
+ presses.Queue(Enter);
+ presses.Clear();
+ CHECK(presses.Take()==0);
  // No menu-owned motion or wheel impulse can be queued for gameplay.
  for(unsigned flags=0;flags<8;++flags) {
    const bool capture=(flags&1)!=0,host=(flags&2)!=0,original=(flags&4)!=0;
