@@ -151,6 +151,11 @@ inline void TestOriginalVmSerializedHeap(){
       check(self_copy&&self_ref&&self_bool&&domain.ReadInstancePath(self_copy)==std::vector<U>{this_id}&&domain.ReadReference(self_ref)==this_id&&domain.ReadScalar(self_bool)==0u);
       check(domain.DestroyValue(self)&&domain.ReadInstancePath(self_copy)==std::vector<U>{this_id});
       check(domain.DestroyValue(self_copy)&&domain.DestroyValue(self_ref)&&domain.DestroyValue(self_bool));
+      const std::array<U,5> archive_words{0x12345678u,3u,this_id,0u,42u};
+      check(!domain.CreateInstanceFromArchiveWords(std::span<const U>{archive_words}.first(4u)));
+      const U imported=domain.CreateInstanceFromArchiveWords(archive_words);
+      check(imported&&domain.ReadInstancePath(imported)==std::vector<U>{42u,0u,this_id}&&ops.ReadWord(imported+16u)==0x12345678u);
+      check(domain.DestroyValue(imported));
 
       check(!domain.CreateResourceDescriptor(reference_text,invalid));
       const U descriptor=domain.CreateResourceDescriptor(reference_text,category_text);
