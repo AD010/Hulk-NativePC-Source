@@ -580,6 +580,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("catalog->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps)",demand)
         self.assertIn("!shaders->Find(*vs,aot::Stage::Vertex)",demand)
         self.assertIn("!shaders->Find(*ps,aot::Stage::Pixel)",demand)
+        self.assertIn("requested.assign(g_original_shader_aot_requests.begin(),g_original_shader_aot_requests.end());",demand)
+        self.assertIn("std::binary_search(requested.begin(),requested.end(),key)",demand)
+        pair=demand.split("const auto& effect=*draw.observed_live_eor_effect_pass;",1)[1]
+        self.assertLess(pair.index("if(already_requested({effect.effect_hash,effect.pass_index}))continue;"),
+                        pair.index("ResolveOriginalLiveXdkShaderSource("))
+        self.assertLess(pair.index("catalog->HasPair("),pair.index("observed.emplace("))
+        self.assertLess(demand.index("private_file.flush();"),
+                        demand.index("g_original_shader_aot_requests.insert(item);"))
+        self.assertIn("if(!private_file)return;",demand.split("private_file.flush();",1)[1])
+        self.assertIn("g_original_shader_aot_demand_path!=demand_path",demand)
         drain=hook.split("void Drain() noexcept",1)[1].split("bool presented_",1)[0]
         self.assertIn("if(latest->dropped || latest->dropped_commands)",drain)
         self.assertIn("!ValidateOriginalCommandTimeline(*frame)",drain)
