@@ -1449,11 +1449,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read)",tick)
         self.assertIn("PaintFrontendExit(scratch,read)",tick)
 
-    def test_confirmed_pc_exit_callback_precedes_title_repaint(self):
+    def test_confirmed_pc_exit_uses_real_notification_response_before_cleanup(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
-        body=bridge.split("bool ApplyFrontendExitDecision(",1)[1].split("bool TryAttachOriginalFrontendTitle(",1)[0]
-        self.assertLess(body.index("if(decision.close)"),body.index("if(decision.repaint"))
-        self.assertLess(body.index("hulk::GameWindowRequestClose()"),body.index("RestoreFrontendExit(scratch,read)"))
+        body=bridge.split("bool CompleteFrontendNotification(",1)[1].split("void ForgetFrontendExit()",1)[0]
+        self.assertLess(body.index("g_frontend_notification.Owned(read)"),body.index("kNotificationAccept"))
+        self.assertLess(body.index("OriginalNotificationMayDeliver(*reply)"),body.index("hulk::GameWindowRequestClose()"))
+        self.assertLess(body.index("hulk::GameWindowRequestClose()"),body.index("kNotificationUpdate"))
+        opening=bridge.split("bool OpenFrontendNotification(",1)[1].split("bool CompleteFrontendNotification(",1)[0]
+        self.assertLess(opening.index("kNotificationCreate"),opening.index("PaintFrontendNotification(scratch,read)"))
+        self.assertLess(opening.index("PaintFrontendNotification(scratch,read)"),opening.index("kNotificationInitialize"))
+        self.assertIn("VerifyOriginalNotificationAbi(read)",opening)
+        self.assertIn("kNotificationQueue",opening)
+        view=(ROOT / "native_port/src/eor_original_frontend_exit.h").read_text()
+        self.assertNotIn("Exit to Windows?",view)
+        self.assertNotIn("No (N / Esc)",view)
 
     def test_frontend_exit_never_owns_input_before_independent_title_exists(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
