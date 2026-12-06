@@ -20,6 +20,8 @@ inline AliasOwnerCrosswalk owners;
 inline std::atomic<bool> lifetimeEnabled{false};
 inline std::mutex lifetimeMutex;
 inline OriginalModelLifetime lifetime;
+inline OriginalTechniqueCatalog techniques;
+inline std::atomic<bool> techniqueEnabled{false};
 inline bool LifetimeEnabled()noexcept{return lifetimeEnabled.load(std::memory_order_acquire);}
 inline thread_local OriginalModelReadTrace* current=nullptr;
 using ReadFn=uint32_t(__thiscall*)(void*,void*,uint32_t);
@@ -90,6 +92,35 @@ inline void Observe(uint32_t mesh,uint32_t item,uint32_t shader,uint32_t triangl
     if(!LifetimeEnabled())return;
     const RestoreError error{};
     try{
+        if(techniqueEnabled.load(std::memory_order_acquire)){
+            OriginalTechniqueObservation result{};
+            {
+                // The native manager may already hold its lock while calling
+                // a loader. Never wait for either lock on this path.
+                std::unique_lock guard(lifetimeMutex,std::try_to_lock);
+                if(!guard.owns_lock()||!LifetimeEnabled())return;
+                uint32_t vt=0;
+                if(!Word(0x877860u,0,vt)||vt!=0x7fb084u)return;
+                static_assert(sizeof(CRITICAL_SECTION)==24);
+                auto* critical=reinterpret_cast<CRITICAL_SECTION*>(uintptr_t(0x877864u));
+                auto reader=&Read;
+                if(!WithModelManagerSnapshot([&]{return TryEnterCriticalSection(critical)!=FALSE;},
+                    [&]()noexcept{LeaveCriticalSection(critical);},[&]{
+                    return Word(0x877860u,0,vt)&&vt==0x7fb084u&&
+                        lifetime.ObserveTechnique(owners,techniques,reader,[](auto b,auto& d){return Digest(b,d);},
+                            mesh,item,shader,triangles,vertices,result);
+                    }))return;
+            }
+            // The native lock and registry mutex are released before logging
+            // or the original draw. No reference count or render state change.
+            char message[256]{};
+            std::snprintf(message,sizeof(message),"[SM3] native=%08x source=%08x group=%u mesh=%u PC effect=%08x pass=%u label=%08x source effect=%08x role=%u (capture only; 4294967295=unmatched)\n",
+                static_cast<unsigned>(result.source.native),static_cast<unsigned>(result.source.source),
+                static_cast<unsigned>(result.source.group),static_cast<unsigned>(result.source.mesh),
+                static_cast<unsigned>(result.pcEffect),static_cast<unsigned>(result.pcOrdinal),
+                static_cast<unsigned>(result.nameCrc),static_cast<unsigned>(result.source.effect),static_cast<unsigned>(result.sourceOrdinal));
+            OutputDebugStringA(message);return;
+        }
         AliasOwnerMesh source{};
         {
             std::lock_guard lock(lifetimeMutex);
@@ -187,6 +218,37 @@ inline bool CodeMatches(uint32_t address,size_t count,const wchar_t* expected){
     std::array<uint8_t,512> bytes{};std::array<uint8_t,32> hash{};
     return count<=bytes.size()&&Read(address,bytes.data(),count)&&Digest(std::span<const uint8_t>(bytes).first(count),hash)&&Hex(hash)==expected;
 }
+// These are the original manager lock constructor, acquire/release,
+// reference-count paths, and the native effect header/technique readers.
+// Verify code and actual imported API identities, not merely offsets.
+inline bool VerifyTechniqueCaptureCode(){
+    struct Pin{uint32_t va;size_t n;const wchar_t* hash;};
+    constexpr Pin pins[]={
+        {0x5a384b,107,L"ca0c3e086f4096140a700b7eea757e38e55f1b9f3a46a9691e97472afb5d5aa7"},
+        {0x5a361c,128,L"5d8c972d871dc0bb71fa4fed385a4af8500478e2ff162d35435005c284c18ef1"},
+        {0x5a3b93,60,L"1ccf7a6832c0a32baca824ead58fe1785ae71755f10118c9fe51329f74dd944c"},
+        {0x5a3bcf,275,L"9c18e23dc10785e41cbf436640a31ad3e0cb17cc25ab2a62d3cdf0d40c2548dd"},
+        {0x5a48ef,262,L"9056c2951ee13bc04583989bf9e34326c1381c88a5c26707cef945ac90fd2d81"},
+        {0x5a428a,45,L"bdbc55798aa44f84a21b87eac1ede3a03609d5db48afd3cd2d3307f2321ce2c3"},
+        {0x5a4e23,32,L"e2701272f3afda348f51643292ecd1abb9d8fc7230d389eaba143e67ac6bab70"},
+        {0x5fc630,21,L"58c3c3e74afcfb82fb895c2bc44b609e15435fe4dbf29b02f18aecc2821b156e"},
+        {0x5834bb,17,L"10bd28471f21fcdbebcf2af29d739eef318c781e2b9d2a5ba98cb1cb32115d42"},
+        {0x610360,14,L"c68bb02ea2b9e9e2059c361204befec7ef1c02542068fedefeccade485c5319f"},
+        {0x610370,8,L"c1c2e1471ee0a8ad8fa848fcefd0dba31ef1fb1c8bcc657636a539be067c47c4"},
+        {0x610380,12,L"726f7240db28951c6e3b289390c64f7c735669fa6c25d32f7d7babd26856e56d"},
+        {0x610390,10,L"078bfd2aa30ccbebf024b45845e1e32a085638f03148b84d25fdea57662c2b12"},
+        {0x5832cd,33,L"4f464e2875f6570fef2dfc610e34dd504915e853e923826f5da7083f9a0696cc"},
+        {0x58367e,74,L"3ebf30baba62a395b8e01f1d57dd700d843154ba53a7ea56d979647ec336850f"},
+        {0x58d3b9,4,L"3a03b20c65cf6f6bfb456b862a080b241d9c7c4c104baae730b4ecac1b03e1a3"}};
+    for(const auto& p:pins)if(!CodeMatches(p.va,p.n,p.hash))return false;
+    const HMODULE kernel=GetModuleHandleW(L"kernel32.dll");if(!kernel)return false;
+    struct Import{uint32_t slot;const char* name;};
+    constexpr Import imports[]={{0x7cc178u,"InitializeCriticalSection"},{0x7cc1ccu,"LeaveCriticalSection"},
+        {0x7cc1d0u,"EnterCriticalSection"},{0x7cc1d4u,"TryEnterCriticalSection"},{0x7cc1dcu,"DeleteCriticalSection"}};
+    for(const auto& i:imports){uint32_t actual=0;const auto proc=GetProcAddress(kernel,i.name);
+        if(!proc||!Word(i.slot,0,actual)||actual!=reinterpret_cast<uintptr_t>(proc))return false;}
+    return true;
+}
 inline bool InstallLifetime(){
     struct Pin{uint32_t va;size_t n;const wchar_t* hash;};
     constexpr Pin pins[]={
@@ -219,6 +281,8 @@ inline bool InstallLifetime(){
 inline bool Install(const wchar_t* ini,Sink observer=&Report){
     if(!ini||!observer||GetPrivateProfileIntW(L"Graphics",L"ExperimentalOriginalModelStreamCapture",0,ini)!=1)return false;
     const bool requestLifetime=GetPrivateProfileIntW(L"Graphics",L"ExperimentalOriginalModelLifetimeCapture",0,ini)==1;
+    const bool requestTechnique=GetPrivateProfileIntW(L"Graphics",L"ExperimentalOriginalTechniqueCapture",0,ini)==1;
+    if(requestTechnique&&!requestLifetime)return false;
     // The legacy owner hook also replaces the loader slot. Never compete
     // with it or enable a replacement renderer in this new capture mode.
     if(requestLifetime&&(GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1||
@@ -259,6 +323,13 @@ inline bool Install(const wchar_t* ini,Sink observer=&Report){
         HMODULE module=nullptr;
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&Load),&module))return;
+        if(requestTechnique){
+            MaterialRuns runs;
+            if(!VerifyTechniqueCaptureCode()||!ReadPrivate(root/L"HSM3MAT1.bin",832432,bytes)||bytes.size()!=832432||
+               !Digest(bytes,hash)||Hex(hash)!=L"d33534af3c22f7b5bf1e7ccf3484570725ff6ff8fca00986d87ce9c70fb00c92"||!runs.Parse(bytes)||
+               !ReadPrivate(root/L"HSM3TEC1.bin",OriginalTechniqueBankBytes,bytes)||!Digest(bytes,hash)||Hex(hash)!=OriginalTechniqueBankSha||
+               !techniques.Parse(bytes,runs))return;
+        }
         sink=observer;
         if(requestLifetime&&!InstallLifetime())return;
         // Publish the manager hook last. On partial failure all published
@@ -266,6 +337,7 @@ inline bool Install(const wchar_t* ini,Sink observer=&Report){
         if(!ReplaceSlot(0x8059acu,0x60fb10u,reinterpret_cast<void*>(&ReadString))||
            !ReplaceSlot(0x8059b4u,0x60fac0u,reinterpret_cast<void*>(&ReadBytes))||
            !ReplaceSlot(0x7fb09cu,0x583328u,reinterpret_cast<void*>(&Load)))return;
+        techniqueEnabled.store(requestTechnique,std::memory_order_release);
         lifetimeEnabled.store(requestLifetime,std::memory_order_release);
         enabled.store(true,std::memory_order_release);
     }catch(...){}});

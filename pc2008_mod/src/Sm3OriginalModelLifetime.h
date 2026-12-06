@@ -1,6 +1,7 @@
 #pragma once
 #include "Sm3AliasOwnerCrosswalk.h"
 #include "Sm3OriginalFactoryWitness.h"
+#include "Sm3OriginalTechniqueCatalog.h"
 #include <map>
 #include <iterator>
 #include <set>
@@ -55,6 +56,19 @@ bool ModelPublicationMatches(Read& read,uint32_t model,uint32_t id){
 // External caller serializes every operation with the same mutex used by
 // reload/cleanup invalidation. Never invoke this across a native draw or
 // retain game pointers outside that guard. Stores only authenticated bytes.
+struct OriginalTechniqueObservation {
+    AliasOwnerMesh source{};
+    uint32_t pcEffect{},pcOrdinal{},nameCrc{},sourceOrdinal{0xffffffffu};
+    bool operator==(const OriginalTechniqueObservation&)const noexcept=default;
+};
+// Nonblocking acquisition: no native call runs with only a guessed owner.
+// Release even if the bounded observation throws. Never enclose D3D9 calls.
+template<class TryLock,class Unlock,class Inspect>
+bool WithModelManagerSnapshot(TryLock&& tryLock,Unlock&& unlock,Inspect&& inspect){
+    if(!tryLock())return false;
+    struct Guard {decltype(unlock)& release;~Guard(){release();}} guard{unlock};
+    return inspect();
+}
 class OriginalModelLifetime {
     struct Entry {
         std::vector<uint8_t> record;
@@ -120,13 +134,45 @@ public:
         if(range.first==range.second||std::next(range.first)!=range.second)return false;
         const auto link=range.first->second;
         auto p=entries_.find(link.model);
-        if(p==entries_.end()||link.ordinal>=p->second.rows.size()||p->second.reported[link.ordinal])return false;
+        if(p==entries_.end()||link.ordinal>=p->second.rows.size()||(p->second.reported[link.ordinal]&1u))return false;
         auto& e=p->second;const auto& row=e.rows[link.ordinal];
         if(row.mesh!=mesh||row.triangles!=triangles||row.vertices!=vertices||
            !ModelPublicationMatches(read,row.model,row.modelId))return false;
         const auto* source=bank.Resolve(read,digest,factory,row,item,shader,e.record);
         if(!source||!ModelPublicationMatches(read,row.model,row.modelId))return false;
-        output=*source;e.reported[link.ordinal]=1;return true;
+        output=*source;e.reported[link.ordinal]|=1;return true;
+    }
+    // Caller holds the registry mutex and native manager critical section.
+    // Return only value identities. A matching label is not render proof.
+    template<class Read,class Digest>
+    bool ObserveTechnique(const AliasOwnerCrosswalk& bank,const OriginalTechniqueCatalog& techniques,
+        Read& read,Digest&& digest,uint32_t mesh,uint32_t item,uint32_t shader,uint32_t triangles,
+        uint32_t vertices,OriginalTechniqueObservation& output){
+        const auto range=mesh_.equal_range(mesh);
+        if(range.first==range.second||std::next(range.first)!=range.second)return false;
+        const auto link=range.first->second;
+        auto p=entries_.find(link.model);
+        if(p==entries_.end()||link.ordinal>=p->second.rows.size())return false;
+        auto& e=p->second;const auto& row=e.rows[link.ordinal];
+        uint32_t refs=0;
+        auto published=[&]{return ModelPublicationMatches(read,row.model,row.modelId)&&
+            OriginalReadWord(read,row.model,0x10,refs)&&refs&&refs<0x80000000u;};
+        if(row.mesh!=mesh||row.triangles!=triangles||row.vertices!=vertices||!published())return false;
+        const auto* identity=bank.Find(row,item);if(!identity)return false;
+        const auto* native=techniques.NativeClass(identity->pcClass);
+        if(!native||native->rows.size()!=3)return false;
+        OriginalFactoryWitness before{},after{};OriginalTechniqueSnapshot a{},b{};
+        if(!ReadOriginalFactoryWitness(read,item,shader,identity->pcClass,before)||
+           !ReadOriginalTechnique(read,*native,before.effect,a)||a.ordinal>=3)return false;
+        const uint8_t bit=static_cast<uint8_t>(2u<<a.ordinal);
+        if(e.reported[link.ordinal]&bit)return false;
+        const auto* source=bank.Resolve(read,digest,[](auto& r,uint32_t i,uint32_t s,uint32_t cls){
+            OriginalFactoryWitness w{};return ReadOriginalFactoryWitness(r,i,s,cls,w);},row,item,shader,e.record);
+        if(!source||!ReadOriginalFactoryWitness(read,item,shader,source->pcClass,after)||before!=after||
+           !ReadOriginalTechnique(read,*native,after.effect,b)||a!=b||!published())return false;
+        OriginalTechniqueObservation result{*source,a.id,a.ordinal,a.nameCrc,0xffffffffu};
+        techniques.SameLabel(a.id,a.ordinal,source->effect,result.sourceOrdinal);
+        output=result;e.reported[link.ordinal]|=bit;return true;
     }
 };
 // Original aligned block [005B33F0,005B33F8) contains the last three
