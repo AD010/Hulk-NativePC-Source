@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_original_virtual_shader_identity.h"
+#include "eor_exact_shader_digest_test.h"
 #include <array>
 #include <cassert>
 #include <cstring>
@@ -46,6 +47,7 @@ void Reject(const std::function<void()>& run) {
   assert(failed);
 }
 int main() {
+  TestExactShaderDigest();
   const std::array<uint8_t,3> abc{'a','b','c'};
   constexpr Digest abc_sha{
       0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,
