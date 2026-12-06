@@ -63,6 +63,7 @@
 #include "eor_original_vm_managed_heap_test.h"
 #include "eor_original_vm_arena_resize_test.h"
 #include "eor_original_vm_heap_backend_test.h"
+#include "eor_original_vm_page_range_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -134,6 +135,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmManagedHeap();
   TestOriginalVmArenaResize();
   TestOriginalVmHeapArenaBackend();
+  TestOriginalVmPageRange();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
