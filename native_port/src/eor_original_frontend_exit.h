@@ -157,23 +157,14 @@ class OriginalFrontendExitView {
           set_text(accept_.id.object,yes) &&
           set_hidden(accept_.id.object,false);
       }
-      return set_text(back_.id.object,wide("Exit (Esc)")) &&
-        set_hidden(back_.id.object,false) &&
+      // A standalone title row must not replace the authored footer.
+      return set_text(back_.id.object,back_.text) &&
+        set_hidden(back_.id.object,back_.hidden) &&
         set_text(accept_.id.object,accept_.text) &&
         set_hidden(accept_.id.object,accept_.hidden);
     }
-    const auto b=wide(mode==FrontendExitMode::Confirm?"Exit to Windows?":
-      mode==FrontendExitMode::Selected?"> Exit to Windows (Esc)":"Exit to Windows (Esc)");
-    auto a=accept_.text;bool hidden=accept_.hidden;
-    if(mode==FrontendExitMode::Selected){a=wide("Select to confirm");hidden=false;}
-    if(mode==FrontendExitMode::Confirm) {
-      a=wide(state.Yes()?"No / > Yes  (Y / N / Esc)":"> No / Yes  (Y / N / Esc)");
-      hidden=false;
-    }
-    return set_text(back_.id.object,b) &&
-      set_hidden(back_.id.object,false) &&
-      set_text(accept_.id.object,a) &&
-      set_hidden(accept_.id.object,hidden);
+    // Do not fall back to painting an Exit choice in the footer.
+    return false;
   }
  private:
   OriginalPcOwnerWitness root_{},title_row_{};
