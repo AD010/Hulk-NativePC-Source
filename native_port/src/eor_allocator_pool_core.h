@@ -26,7 +26,7 @@ struct Pool {
     }
     ++live;return page+4096u-count*stride;
   }
-  // USA 826E5788. Partition the slab list by the highest 4 KiB-aligned
+  // USA 826E5788. Partition the slab list by the highest non-4 KiB-aligned
   // page, classify free blocks by owning page, then release wholly free
   // pages and rebuild the two lists in original traversal order.
   template<class Backend> void Trim(Backend& b) {
@@ -37,32 +37,32 @@ struct Pool {
     }
     std::uint32_t highest=0;
     for(auto p=pages;p;p=b.ReadWord(p)){
-      if(!(p&4095u) && p>highest)highest=p;
+      if((p&4095u) && p>highest)highest=p;
       b.WriteWord(p+4,0);
     }
     const auto cutoff=highest+4096u;
-    std::uint32_t low=0,high=0,high_tail=0;
+    std::uint32_t low=0,high=0,low_tail=0;
     for(auto p=pages;p;){
       const auto next=b.ReadWord(p);
-      if(p<cutoff){b.WriteWord(p,low);low=p;}
-      else{b.WriteWord(p,high);if(!high_tail)high_tail=p;high=p;}
+      if(p<cutoff){b.WriteWord(p,low);if(!low_tail)low_tail=p;low=p;}
+      else{b.WriteWord(p,high);high=p;}
       p=next;
     }
     for(auto p=free_head;p;){
       const auto next=b.ReadWord(p);
       auto owner=p&~4095u;
-      if(p>=cutoff){
-        owner=high;
+      if(p<cutoff){
+        owner=low;
         while(owner && (p<owner || p>=owner+4096u))owner=b.ReadWord(owner);
       }
       assert(owner); // invalid pool lists violate original preconditions
       b.WriteWord(p,b.ReadWord(owner+4));b.WriteWord(owner+4,p);
       p=next;
     }
-    if(high_tail){b.WriteWord(high_tail,low);low=high;}
+    if(low_tail){b.WriteWord(low_tail,high);high=low;}
     free_head=0;pages=0;
     const auto capacity=4088u/stride;
-    for(auto p=low;p;){
+    for(auto p=high;p;){
       const auto next=b.ReadWord(p);auto block=b.ReadWord(p+4);
       std::uint32_t n=0;for(auto q=block;q;q=b.ReadWord(q))++n;
       if(n==capacity)b.Free(p);
