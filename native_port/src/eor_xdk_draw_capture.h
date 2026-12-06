@@ -3,6 +3,7 @@
 #pragma once
 #include <compare>
 #include "eor_xdk_guest_constants.h"
+#include "eor_engine_vertex_declaration.h"
 #include "eor_engine_geometry_submission.h"
 #include "eor_xenos_topology.h"
 #include "eor_usa_material_textures.h"
@@ -192,20 +193,9 @@ struct UsaIndexBufferBinding {
 };
 std::optional<UsaIndexBufferBinding> ReadUsaIndexBufferBinding(
     uint32_t object,ReadGuestBytes read,void* state) noexcept;
-struct UsaVertexElement {
-  uint16_t stream=0,byte_offset=0;
-  uint32_t original_packed_type=0,original_packed_usage=0;
-  auto operator<=>(const UsaVertexElement&) const = default;
-};
-struct UsaVertexDeclaration {
-  uint32_t object=0;
-  uint16_t streams=0;
-  bool font_main_elements=false;
-  // The complete original XDK declaration, not merely a mask of streams.
-  // A source EoR model's 4-byte mesh semantics can be compared with the
-  // actual live guest element offsets before native vertex buffer binding.
-  std::vector<UsaVertexElement> elements;
-};
+// Compatibility names for the independent engine source-data types.
+using UsaVertexElement=native::EngineVertexElement;
+using UsaVertexDeclaration=native::EngineVertexDeclaration;
 std::optional<UsaVertexDeclaration> ReadUsaVertexDeclaration(
     uint32_t object,ReadGuestBytes read,void* state) noexcept;
 struct UsaVertexStreamBinding {

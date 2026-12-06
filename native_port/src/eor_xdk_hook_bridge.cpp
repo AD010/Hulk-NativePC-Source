@@ -2980,8 +2980,15 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // and turn a valid real DrawIndexed into a missing source IB.
       {
         draw.captured_vertex_bindings=true;
-        draw.vertex_declaration=ReadUsaVertexDeclaration(
-            state.original_vertex_declaration_guest_object,ReadGuest,guest_base);
+        // Authenticated EoR geometry owns its declaration independently
+        // of the device shadow. Other original draws retain the observer.
+        const auto declaration_owner=draw.original_geometry_wrapper ?
+            draw.original_geometry_wrapper->declaration :
+            state.original_vertex_declaration_guest_object;
+        draw.vertex_declaration=native::ReadEngineVertexDeclaration(
+            declaration_owner,[&](uint32_t address,std::byte* data,size_t size){
+              return ReadGuest(guest_base,address,data,size);
+            });
         const auto capture_stream=[&](uint32_t slot) {
           const uint32_t object=state.original_vertex_buffer_guest_objects[slot];
           auto& binding=draw.vertex_bindings[slot];

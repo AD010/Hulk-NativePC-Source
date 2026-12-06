@@ -2,6 +2,7 @@
 #include "../native_port/src/eor_clip_coverage.h"
 #include "eor_rectlist_post_vs_test.h"
 #include "eor_engine_index_allocation_test.h"
+#include "eor_engine_vertex_declaration_test.h"
 #include "eor_rectlist_fullscreen_test.h"
 #include "eor_rectlist_general_test.h"
 #include "eor_rectlist_vertex_only_test.h"
@@ -491,6 +492,7 @@ int main() {
   CheckBoundVertexWindow();
   CheckIndexDmaFormats();
   hulk::eor::tests::TestEngineIndexAllocation();
+  hulk::eor::tests::TestEngineVertexDeclaration();
   // The source-defined geometry wrapper preserves the outer call LR.
   // These guest-memory fixtures exercise its exact buffer owner fields.
   {

@@ -34,39 +34,9 @@ std::optional<uint32_t> UsaIndexBufferBinding::Read(
 }
 std::optional<UsaVertexDeclaration> ReadUsaVertexDeclaration(
     uint32_t object,ReadGuestBytes read,void* state) noexcept {
-  // USA 82871188 reads the element count at +24 and walks the entries
-  // at +52. The creator at 82870C40 writes stream/offset as two BE16s,
-  // followed by type and method/usage/index. The count excludes the terminator.
-  constexpr size_t max_elements=64,entry_bytes=12;
-  if(!object || !read || uint64_t(object)+52>(uint64_t{1}<<32))return {};
-  std::array<std::byte,4> count_bytes{};
-  if(!read(state,object+24,count_bytes.data(),count_bytes.size()))return {};
-  const auto count=SourceWord(count_bytes.data());
-  if(!count || count>max_elements ||
-     uint64_t(object)+52+count*entry_bytes>(uint64_t{1}<<32))return {};
-  std::array<std::byte,max_elements*entry_bytes> raw;
-  if(!read(state,object+52,raw.data(),count*entry_bytes))return {};
-  constexpr std::array<uint32_t,9> font{
-      0,0x2A23B9,0, 12,0x182886,0xA0000, 16,0x2C23A5,0x50000};
-  UsaVertexDeclaration declaration{object,0,count==3};
-  // This reader is noexcept. Allocation pressure must reject the source
-  // declaration rather than terminate the game in the original Draw hook.
-  try {declaration.elements.reserve(count);}catch(const std::bad_alloc&){return {};}
-  for(uint32_t i=0;i<count;++i) {
-    const auto* entry=raw.data()+i*entry_bytes;
-    const uint32_t stream_offset=SourceWord(entry);
-    const uint32_t stream=stream_offset>>16;
-    if(stream>=16)return {};
-    declaration.elements.push_back(UsaVertexElement{
-        static_cast<uint16_t>(stream),
-        static_cast<uint16_t>(stream_offset),
-        SourceWord(entry+4),SourceWord(entry+8)});
-    declaration.streams|=static_cast<uint16_t>(1u<<stream);
-    if(declaration.font_main_elements)
-      for(size_t word=0;word<3;++word)
-        if(SourceWord(entry+word*4)!=font[i*3+word])declaration.font_main_elements=false;
-  }
-  return declaration;
+  if(!read)return {};
+  return native::ReadEngineVertexDeclaration(object,
+      [&](uint32_t address,std::byte* data,size_t size){return read(state,address,data,size);});
 }
 std::optional<UsaVertexStreamBinding> ReadUsaVertexStreamBinding(
     uint32_t device,uint32_t slot,uint32_t object,ReadGuestBytes read,void* state) noexcept {
