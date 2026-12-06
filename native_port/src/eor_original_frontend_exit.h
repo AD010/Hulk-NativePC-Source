@@ -79,9 +79,13 @@ class OriginalFrontendExitView {
     title_row_=*owner;title_text_=*text;return true;
   }
   template<class Read>
-  bool Owned(Read& read,bool enabled=true) const {
+  bool RootStillOwned(Read& read,bool enabled=true) const {
     return Owner() && IsOriginalFrontendMenu(Owner(),read,enabled) &&
-      OriginalPcOwnerStillOwned(root_,read) &&
+      OriginalPcOwnerStillOwned(root_,read);
+  }
+  template<class Read>
+  bool Owned(Read& read,bool enabled=true) const {
+    return RootStillOwned(read,enabled) &&
       OriginalPcTextSlotStillOwned(back_,read) && OriginalPcTextSlotStillOwned(accept_,read);
   }
   template<class Read,class Find>
@@ -101,44 +105,62 @@ class OriginalFrontendExitView {
   template<class Read,class Paint,class Hide>
   bool Restore(Read& read,Paint& paint,Hide& hide) {
     if(!Owner())return true;
-    if(!Owned(read,false) || !VerifyOriginalPcPageTextAbi(read))return false;
+    if(!RootStillOwned(read,false)){Discard();return true;}
+    if(!VerifyOriginalPcPageTextAbi(read))return false;
     bool ok=true;
+    // Original setters invoke engine callbacks synchronously. The same
+    // owner thread can replace a sibling, title row or entire root while
+    // restoring another slot. Revalidate both before and after each write.
+    const auto restore=[&](const OriginalPcTextSlot& slot,bool hidden,auto&& owned) {
+      if(!owned())return;
+      const bool painted=WriteStillOwnedPcWidget(owned,[&]{
+        return PaintOriginalPcTextIfChanged(slot.id.object,slot.text,read,paint);});
+      const bool visibility=WriteStillOwnedPcWidget(owned,[&]{
+        return hide(slot.id.object,hidden);});
+      if(!OriginalPcNativePageView::RestoreSlotComplete(owned(),painted && visibility))ok=false;
+    };
     if(HasTitleRow()) {
-      if(TitleStillOwned(read)) {
-        if(!hide(title_text_.id.object,true))ok=false;
-        if(!PaintOriginalPcTextIfChanged(title_text_.id.object,title_text_.text,read,paint))ok=false;
-      } else ok=false;
+      const auto owned=[&]{return RootStillOwned(read,false) && TitleStillOwned(read);};
+      restore(title_text_,true,owned);
     }
     for(const auto* slot:{&back_,&accept_}) {
-      if(!PaintOriginalPcTextIfChanged(slot->id.object,slot->text,read,paint))ok=false;
-      if(!hide(slot->id.object,slot->hidden))ok=false;
+      const auto owned=[&]{return RootStillOwned(read,false) && OriginalPcTextSlotStillOwned(*slot,read);};
+      restore(*slot,slot->hidden,owned);
     }
-    if(ok)Discard();
-    return ok;
+    if(ok || !RootStillOwned(read,false)){Discard();return true;}
+    return false;
   }
   template<class Read,class Paint,class Hide>
   bool Show(const FrontendExitState& state,Read& read,Paint& paint,Hide& hide) {
     if(!Owned(read) || !VerifyOriginalPcPageTextAbi(read))return false;
     const auto wide=[](std::string_view s){return std::vector<uint16_t>(s.begin(),s.end());};
     const auto mode=state.Mode();
+    const auto owned=[&]{return Owned(read) && (!HasTitleRow() || TitleStillOwned(read));};
+    const auto set_text=[&](uint32_t object,const std::vector<uint16_t>& text) {
+      return WriteStillOwnedPcWidget(owned,[&]{
+        return PaintOriginalPcTextIfChanged(object,text,read,paint);});
+    };
+    const auto set_hidden=[&](uint32_t object,bool hidden) {
+      return WriteStillOwnedPcWidget(owned,[&]{return hide(object,hidden);});
+    };
     if(HasTitleRow()) {
       if(!TitleStillOwned(read))return false;
       const auto text=wide(mode==FrontendExitMode::Confirm?"Exit to Windows?":
         mode==FrontendExitMode::Selected?"> Exit":"Exit");
       const auto no=wide(state.Yes()?"No (N / Esc)":"> No (N / Esc)");
       const auto yes=wide(state.Yes()?"> Yes (Y / Enter)":"Yes (Y / Enter)");
-      if(!PaintOriginalPcTextIfChanged(title_text_.id.object,text,read,paint) ||
-         !hide(title_text_.id.object,false))return false;
+      if(!set_text(title_text_.id.object,text) ||
+         !set_hidden(title_text_.id.object,false))return false;
       if(mode==FrontendExitMode::Confirm) {
-        return PaintOriginalPcTextIfChanged(back_.id.object,no,read,paint) &&
-          hide(back_.id.object,false) &&
-          PaintOriginalPcTextIfChanged(accept_.id.object,yes,read,paint) &&
-          hide(accept_.id.object,false);
+        return set_text(back_.id.object,no) &&
+          set_hidden(back_.id.object,false) &&
+          set_text(accept_.id.object,yes) &&
+          set_hidden(accept_.id.object,false);
       }
-      return PaintOriginalPcTextIfChanged(back_.id.object,wide("Exit (Esc)"),read,paint) &&
-        hide(back_.id.object,false) &&
-        PaintOriginalPcTextIfChanged(accept_.id.object,accept_.text,read,paint) &&
-        hide(accept_.id.object,accept_.hidden);
+      return set_text(back_.id.object,wide("Exit (Esc)")) &&
+        set_hidden(back_.id.object,false) &&
+        set_text(accept_.id.object,accept_.text) &&
+        set_hidden(accept_.id.object,accept_.hidden);
     }
     const auto b=wide(mode==FrontendExitMode::Confirm?"Exit to Windows?":
       mode==FrontendExitMode::Selected?"> Exit to Windows (Esc)":"Exit to Windows (Esc)");
@@ -148,10 +170,10 @@ class OriginalFrontendExitView {
       a=wide(state.Yes()?"No / > Yes  (Y / N / Esc)":"> No / Yes  (Y / N / Esc)");
       hidden=false;
     }
-    return PaintOriginalPcTextIfChanged(back_.id.object,b,read,paint) &&
-      hide(back_.id.object,false) &&
-      PaintOriginalPcTextIfChanged(accept_.id.object,a,read,paint) &&
-      hide(accept_.id.object,hidden);
+    return set_text(back_.id.object,b) &&
+      set_hidden(back_.id.object,false) &&
+      set_text(accept_.id.object,a) &&
+      set_hidden(accept_.id.object,hidden);
   }
  private:
   OriginalPcOwnerWitness root_{},title_row_{};

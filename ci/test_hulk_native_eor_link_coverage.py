@@ -1418,6 +1418,19 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",retry)
         self.assertIn("OriginalPcOwnerStillOwned(installed.row,read)",retry)
 
+    def test_frontend_exit_revalidates_owner_across_reentrant_widget_setters(self):
+        view=(ROOT / "native_port/src/eor_original_frontend_exit.h").read_text()
+        restore=view.split("bool Restore(Read&",1)[1].split("bool Show(",1)[0]
+        self.assertIn("RootStillOwned(read,false)",restore)
+        self.assertIn("OriginalPcTextSlotStillOwned(*slot,read)",restore)
+        self.assertIn("WriteStillOwnedPcWidget(owned,",restore)
+        self.assertIn("RestoreSlotComplete(owned(),painted && visibility)",restore)
+        show=view.split("bool Show(",1)[1].split(" private:",1)[0]
+        self.assertIn("Owned(read) && (!HasTitleRow() || TitleStillOwned(read))",show)
+        self.assertEqual(show.count("WriteStillOwnedPcWidget(owned,"),2)
+        body=show.split("if(HasTitleRow()) {",1)[1]
+        self.assertNotIn("PaintOriginalPcTextIfChanged(",body)
+        self.assertNotIn("hide(",body)
     def test_native_frontend_exit_retries_title_without_duplicate_creation(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         attach=bridge.split("bool TryAttachOriginalFrontendTitle(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
