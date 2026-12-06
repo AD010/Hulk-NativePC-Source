@@ -90,11 +90,18 @@ class OriginalClearCoverage {
   // No per-query heap allocation in the native target planner/executor.
   static bool CoversRectangles(Rect r,std::span<const Rect> rectangles) noexcept {
     if(r[0]==r[2] || r[1]==r[3])return true;
-    if(rectangles.size()>kMaxRectangles)return false;
+    if(rectangles.empty() || rectangles.size()>kMaxRectangles)return false;
+    // A single retained rectangle can prove an entire partial clear or
+    // resolve query directly. No edge sorting or interval sweep is needed.
+    const auto contains=[&r](const Rect& a) noexcept {
+      return a[0]<=r[0] && a[1]<=r[1] && a[2]>=r[2] && a[3]>=r[3];
+    };
+    if(rectangles.size()==1)return contains(rectangles.front());
     std::array<int32_t,2+2*kMaxRectangles> edges{};
     size_t edge_count=2;
     edges[0]=r[1];edges[1]=r[3];
     for(const auto& a:rectangles){
+      if(contains(a))return true;
       if(a[1]>r[1] && a[1]<r[3])edges[edge_count++]=a[1];
       if(a[3]>r[1] && a[3]<r[3])edges[edge_count++]=a[3];
     }
