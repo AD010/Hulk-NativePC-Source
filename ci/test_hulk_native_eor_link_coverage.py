@@ -1212,16 +1212,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read)",tick)
         self.assertIn("PaintFrontendExit(scratch,read)",tick)
 
-    def test_private_release_delivery_requires_full_game_qa(self):
+    def test_optional_cloud_input_cannot_block_compiled_candidate_delivery(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         names = (
             "Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)",
             "Verify source-free output ZIP",
             "Assemble versioned private game ZIP for cloud verification",
+            "Deliver verified compiled candidate ZIP before optional cloud QA, PRIVATE only",
             "Prepare optional owner-only full game data for cloud visual test",
             "Verify original cloud game input before gameplay QA",
             "Free cloud Vulkan visual smoke test (not a Release certification)",
-            "Deliver game ZIP after successful full-game Vulkan QA, PRIVATE only",
             "Save cloud visual diagnostics privately",
         )
         positions = []
@@ -1232,10 +1232,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
         package = workflow[positions[2]:positions[3]]
-        prepare = workflow[positions[3]:positions[4]]
-        verify = workflow[positions[4]:positions[5]]
-        smoke = workflow[positions[5]:positions[6]]
-        delivery = workflow[positions[6]:positions[7]]
+        delivery = workflow[positions[3]:positions[4]]
+        prepare = workflow[positions[4]:positions[5]]
+        verify = workflow[positions[5]:positions[6]]
+        smoke = workflow[positions[6]:positions[7]]
 
         self.assertNotIn("gh release upload", package)
         self.assertIn("continue-on-error: true", prepare)
@@ -1246,8 +1246,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertNotIn("continue-on-error: true", smoke)
         self.assertNotIn("continue-on-error: true", delivery)
 
-        # Require every gate in a conjunction; an OR or a missing gate
-        # must not permit release of a host-only or failed game candidate.
+        # Package validation and private publication are required.
+        # No optional cloud input, GPU result or skipped QA may gate delivery.
         guards = re.findall(r"(?m)^        if: \$\{\{ (.+) \}\}[ \t]*$", delivery)
         self.assertEqual(len(guards), 1)
         self.assertCountEqual(
@@ -1255,15 +1255,15 @@ class NativeEorLinkCoverage(unittest.TestCase):
             [
                 "success()",
                 "!inputs.embedded_guest_sync",
-                "inputs.cloud_visual_test",
                 "steps.package_private_release.outcome == 'success'",
-                "steps.cloud_input_verify.outcome == 'success'",
-                "steps.cloud_visual.outcome == 'success'",
             ],
         )
         self.assertIn("gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud", delivery)
         self.assertIn("ci/stage_hulk_private_eor_pack.py --verify-final $versioned", delivery)
+        self.assertIn("gh api repos/AD010/hulk-cloud --jq '.private'", delivery)
+        self.assertIn("Compiled candidate only;", delivery)
         self.assertLess(delivery.index("--verify-final $versioned"), delivery.index("gh release upload"))
+        self.assertLess(delivery.index("Private candidate destination could not be verified"), delivery.index("gh release upload"))
         self.assertNotIn("--clobber", delivery)
 
         script = (ROOT / "ci/run_hulk_cloud_visual.ps1").read_text(encoding="utf-8")
