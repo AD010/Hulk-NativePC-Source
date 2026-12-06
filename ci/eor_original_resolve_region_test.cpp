@@ -1,10 +1,12 @@
 #include "../native_port/src/eor_original_resolve_region.h"
 #include "../native_port/src/eor_original_clear_coverage.h"
+#include "eor_native_target_coverage_test.h"
 #include <cassert>
 #include <random>
 #include <iostream>
 using namespace hulk::eor::xdk;
 int main(){
+  hulk::eor::tests::TestNativeTargetCoverageQueries();
   OriginalResolveRegion full{{0,0,1280,720},{0,0}};
   auto f=MapOriginalResolveRegion(full,1280,720,1280,720,2560,1600,2560,1600);
   assert(f && f->IsFull(2560,1600));

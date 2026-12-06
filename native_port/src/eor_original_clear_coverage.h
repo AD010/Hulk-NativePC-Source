@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace hulk::eor::gpu {
@@ -46,34 +47,68 @@ class OriginalClearCoverage {
     }
     // Limit worst-case planner work after removing redundant regions.
     // A later original full clear can still establish initialization.
-    if(rectangles_.size()>=64u)return false;
+    if(rectangles_.size()>=kMaxRectangles)return false;
     rectangles_.push_back(r);
     if(!Covers(Rect{0,0,int32_t(width),int32_t(height)},width,height))return false;
     complete_=true;rectangles_.clear();return true;
   }
   // Prove coverage of the region actually consumed, not its bounding box
   // or the entire allocation. Dimensions must match the original owner.
-  bool Covers(Rect r,uint32_t width,uint32_t height) const {
-    if(!width || !height || width!=width_ || height!=height_ ||
-       r[0]<0 || r[1]<0 || r[2]<r[0] || r[3]<r[1] ||
-       uint32_t(r[2])>width || uint32_t(r[3])>height)return false;
-    if(complete_ || r[0]==r[2] || r[1]==r[3])return true;
-    std::vector<int32_t> edges{r[1],r[3]};
-    for(const auto& a:rectangles_){
-      if(a[1]>r[1] && a[1]<r[3])edges.push_back(a[1]);
-      if(a[3]>r[1] && a[3]<r[3])edges.push_back(a[3]);
+  bool Covers(Rect r,uint32_t width,uint32_t height) const noexcept {
+    if(width!=width_ || height!=height_ || !ValidQuery(r,width,height))return false;
+    return complete_ || CoversRectangles(r,rectangles_);
+  }
+  // Map actual recorded Clear rectangles onto the same physical
+  // texel-centre lattice as the Vulkan Clear implementation. This is
+  // a query only; it never credits Draws or enlarges source coverage.
+  bool CoversMapped(Rect r,uint32_t source_width,uint32_t source_height,
+                    uint32_t host_width,uint32_t host_height) const noexcept {
+    if(!source_width || !source_height || source_width!=width_ ||
+       source_height!=height_ || host_width>16384u || host_height>16384u ||
+       !ValidQuery(r,host_width,host_height))return false;
+    if(complete_)return true;
+    std::array<Rect,kMaxRectangles> mapped{};
+    size_t count=0;
+    for(const auto& source:rectangles_) {
+      Rect physical{};
+      for(size_t axis=0;axis<4;++axis)
+        physical[axis]=xdk::MapOriginalTexelEdge(source[axis],
+            axis%2?source_height:source_width,axis%2?host_height:host_width);
+      if(physical[0]<physical[2] && physical[1]<physical[3])
+        mapped[count++]=physical;
     }
-    std::sort(edges.begin(),edges.end());
-    edges.erase(std::unique(edges.begin(),edges.end()),edges.end());
-    std::vector<std::array<int32_t,2>> intervals;
-    intervals.reserve(rectangles_.size());
-    for(size_t i=1;i<edges.size();++i) {
-      intervals.clear();
-      for(const auto& a:rectangles_)
-        if(a[1]<=edges[i-1] && a[3]>=edges[i])intervals.push_back({a[0],a[2]});
-      std::sort(intervals.begin(),intervals.end());
+    return CoversRectangles(r,std::span<const Rect>(mapped.data(),count));
+  }
+ private:
+  static constexpr size_t kMaxRectangles=64u;
+  static bool ValidQuery(Rect r,uint32_t width,uint32_t height) noexcept {
+    return width && height && r[0]>=0 && r[1]>=0 && r[2]>=r[0] && r[3]>=r[1] &&
+        uint32_t(r[2])<=width && uint32_t(r[3])<=height;
+  }
+  // At most two Y edges and one interval per retained rectangle. All
+  // scratch storage is bounded by the ledger's existing hard limit.
+  // No per-query heap allocation in the native target planner/executor.
+  static bool CoversRectangles(Rect r,std::span<const Rect> rectangles) noexcept {
+    if(r[0]==r[2] || r[1]==r[3])return true;
+    if(rectangles.size()>kMaxRectangles)return false;
+    std::array<int32_t,2+2*kMaxRectangles> edges{};
+    size_t edge_count=2;
+    edges[0]=r[1];edges[1]=r[3];
+    for(const auto& a:rectangles){
+      if(a[1]>r[1] && a[1]<r[3])edges[edge_count++]=a[1];
+      if(a[3]>r[1] && a[3]<r[3])edges[edge_count++]=a[3];
+    }
+    std::sort(edges.begin(),edges.begin()+edge_count);
+    const auto unique_end=std::unique(edges.begin(),edges.begin()+edge_count);
+    std::array<std::array<int32_t,2>,kMaxRectangles> intervals{};
+    for(auto y=edges.begin()+1;y!=unique_end;++y) {
+      size_t count=0;
+      for(const auto& a:rectangles)
+        if(a[1]<=*(y-1) && a[3]>=*y)intervals[count++]={a[0],a[2]};
+      std::sort(intervals.begin(),intervals.begin()+count);
       int32_t end=r[0];
-      for(const auto& a:intervals) {
+      for(size_t i=0;i<count;++i) {
+        const auto& a=intervals[i];
         if(a[0]>end)break;
         end=std::max(end,a[1]);
         if(end>=r[2])break;
@@ -82,29 +117,6 @@ class OriginalClearCoverage {
     }
     return true;
   }
-  // Map actual recorded Clear rectangles onto the same physical
-  // texel-centre lattice as the Vulkan Clear implementation. This is
-  // a query only; it never credits Draws or enlarges source coverage.
-  bool CoversMapped(Rect r,uint32_t source_width,uint32_t source_height,
-                    uint32_t host_width,uint32_t host_height) const {
-    if(!source_width || !source_height || source_width!=width_ ||
-       source_height!=height_ || !host_width || !host_height ||
-       host_width>16384u || host_height>16384u)return false;
-    OriginalClearCoverage mapped;
-    mapped.width_=host_width;mapped.height_=host_height;
-    mapped.complete_=complete_;
-    mapped.rectangles_.reserve(rectangles_.size());
-    for(const auto& source:rectangles_) {
-      Rect physical{};
-      for(size_t axis=0;axis<4;++axis)
-        physical[axis]=xdk::MapOriginalTexelEdge(source[axis],
-            axis%2?source_height:source_width,axis%2?host_height:host_width);
-      if(physical[0]<physical[2] && physical[1]<physical[3])
-        mapped.rectangles_.push_back(physical);
-    }
-    return mapped.Covers(r,host_width,host_height);
-  }
- private:
   uint32_t width_=0,height_=0;
   bool complete_=false;
   std::vector<Rect> rectangles_;
