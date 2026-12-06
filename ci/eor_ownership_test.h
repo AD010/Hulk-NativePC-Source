@@ -66,6 +66,7 @@
 #include "eor_original_vm_page_range_test.h"
 #include "eor_original_vm_descriptor_sort_test.h"
 #include "eor_original_vm_pool_sweep_test.h"
+#include "eor_original_vm_pool_compat_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -140,6 +141,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmPageRange();
   TestOriginalVmDescriptorSort();
   TestOriginalVmPoolSweep();
+  TestOriginalVmPoolCompatibility();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
