@@ -1,7 +1,8 @@
 #pragma once
 #include "eor_original_vm_value_heap.h"
 #include "eor_original_vm_integer_value.h"
-#include "eor_original_vm_float_ops.h"
+#include "eor_original_vm_vector_value.h"
+#include <array>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -72,6 +73,21 @@ template<class Ops> class OriginalVmSerializedHeap {
     if(!p||values_.ReadWord(p)!=0x82000430u)return std::nullopt;
     return values_.ReadWord(p+12u);
   }
+  U ConvertFloatNumeric(U p,U type){
+    std::lock_guard lock(mutex_);
+    return p&&values_.ReadWord(p)==0x82000430u?ConvertOriginalVmFloatNumeric<true>(p,type,values_):0u;
+  }
+  // Snapshot only; no pointer into movable source storage is returned.
+  std::optional<std::array<U,4>> ReadVectorBits(U p){
+    std::lock_guard lock(mutex_);
+    if(!p)return std::nullopt;
+    const auto type=values_.ReadWord(p);
+    if(type!=0x82000ed8u&&type!=0x820735f0u)return std::nullopt;
+    const bool four=type==0x820735f0u;
+    std::array<U,4> result{};
+    for(U i=0;i<(four?4u:3u);++i)result[i]=values_.ReadWord(p+(four?16u:12u)+4u*i);
+    return result;
+  }
   U ConvertByte(U p,U type){
     std::lock_guard lock(mutex_);
     return p?values_.ConvertKnownByteGuarded(p,type):0u;
@@ -123,6 +139,10 @@ template<class Ops> class OriginalVmSerializedHeap {
     const auto type=values_.ReadWord(p);
     if(type==0x820272b8u){DeleteOriginalVmStringValue(p,1u,values_);return true;}
     if(type==0x82000430u){DestroyOriginalVmFloatValue(p,values_);values_.ReleaseVmValue(p,16u,16u);return true;}
+    if(type==0x82000ed8u||type==0x820735f0u){
+      const bool four=type==0x820735f0u;const U size=four?32u:24u;
+      DestroyOriginalVmVectorValue(p,four,values_);values_.ReleaseVmValue(p,size,size);return true;
+    }
     if(type!=0x82000500u&&type!=0x82000498u)return false;
     DestroyOriginalVmScalarValue(p,type==0x82000500u,values_);values_.ReleaseVmValue(p,16u,16u);return true;
   }
