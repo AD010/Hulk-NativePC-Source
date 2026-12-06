@@ -1449,6 +1449,23 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TryAttachOriginalFrontendTitle(scratch,g_frontend_exit_view.Owner(),read)",tick)
         self.assertIn("PaintFrontendExit(scratch,read)",tick)
 
+    def test_frontend_exit_never_owns_input_before_independent_title_exists(self):
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        install=bridge.split("bool InstallOriginalFrontendExit(",1)[1].split("bool DispatchFrontendExit(",1)[0]
+        pending=install.split("if(!TryAttachOriginalFrontendTitle(scratch,root,read))",1)[1].split("if(!PaintFrontendExit",1)[0]
+        self.assertIn("return true;",pending)
+        dispatch=bridge.split("bool DispatchFrontendExit(",1)[1].split("bool TickOriginalFrontendExit(",1)[0]
+        self.assertIn("if(direct_method || !g_frontend_exit_view.HasTitleRow())return false;",dispatch)
+        tick=bridge.split("bool TickOriginalFrontendExit(",1)[1]
+        self.assertLess(tick.index("if(!g_frontend_exit_view.HasTitleRow())return false;"),
+                        tick.index("const auto down="))
+        view=(ROOT / "native_port/src/eor_original_frontend_exit.h").read_text()
+        show=view.split("bool Show(",1)[1].split(" private:",1)[0]
+        self.assertNotIn("Exit to Windows (Esc)",show)
+        self.assertNotIn("Exit (Esc)",show)
+        self.assertIn("set_text(back_.id.object,back_.text)",show)
+        self.assertIn("set_hidden(back_.id.object,back_.hidden)",show)
+
     def test_optional_cloud_input_cannot_block_compiled_candidate_delivery(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         names = (
