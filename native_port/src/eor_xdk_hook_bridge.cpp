@@ -2,6 +2,7 @@
 // Never writes guest memory, never bypasses the original NativeX or Xenos.
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
+#include "eor_engine_material_pass.h"
 #include "eor_engine_index_allocation.h"
 #include "eor_xdk_guest_memory.h"
 #include "eor_vm_scalar_frame.h"
@@ -1659,51 +1660,21 @@ static void ReadOriginalPassAtSource(
   // material context passed to 0x825F84C0. It is not XDK device.
   const auto material_ctx=read32(scope.original_shader_instance_guest+48u);
   if(!material_ctx || *material_ctx!=material_argument)return;
-  const auto records=read32(*material_ctx+112u);
-  const auto vstable=read32(*material_ctx+124u);
-  const auto pstable=read32(*material_ctx+136u);
-  if(!records || !vstable || !pstable ||
-     !*records || !*vstable || !*pstable)return;
-  const uint64_t start=uint64_t(*records)+
-      uint64_t(state_index-1u)*92u;
-  if(start>UINT32_MAX-91u)return;
-  // The original material pass selector 0x825F84C0 reads byte
-  // slot indexes at original 92-byte state record +84 (VS), +85 (PS),
-  // multiplying each by 8 and reading the stage table entry's first
-  // BE32 guest shader object ID. This is independently confirmed by
-  // 0x82675C70/0x82675D20 and XDK 0x82874390/0x82874090.
-  // Read the actual original 92-byte shader-state record starting at
-  // +80 (BE16 sampler table index), +84/+85 VS/PS stage indexes,
-  // +87 count of 4-byte original sampler-state records. Only original
-  // source data is read; no host bindings or textures are invented.
-  std::array<std::byte,92> original_state{};
-  if(!ReadGuest(original_guest_base,static_cast<uint32_t>(start),
-                original_state.data(),original_state.size()))return;
-  const auto* shader_slots=original_state.data()+80u;
-  const uint32_t vs_index=std::to_integer<uint8_t>(shader_slots[4]);
-  const uint32_t ps_index=std::to_integer<uint8_t>(shader_slots[5]);
-  const uint64_t vs_entry=uint64_t(*vstable)+8u*vs_index;
-  const uint64_t ps_entry=uint64_t(*pstable)+8u*ps_index;
-  if(vs_entry>UINT32_MAX-4u || ps_entry>UINT32_MAX-4u)return;
-  const auto bound_vs=read32(static_cast<uint32_t>(vs_entry));
-  const auto bound_ps=read32(static_cast<uint32_t>(ps_entry));
-  if(!bound_vs || !bound_ps || !*bound_vs || !*bound_ps)return;
-  scope.original_pass_material_context_guest=*material_ctx;
-  scope.original_pass_state_one_based=state_index;
-  scope.original_pass_vertex_handle_entry_guest=static_cast<uint32_t>(vs_entry);
-  scope.original_pass_pixel_handle_entry_guest=static_cast<uint32_t>(ps_entry);
-  scope.original_pass_vs_xdk_guest_object=*bound_vs;
-  scope.original_pass_ps_xdk_guest_object=*bound_ps;
-  scope.original_pass_state_record=original_state;
+  const auto pass=native::ReadEngineMaterialPass(*material_ctx,state_index,
+      [&](uint32_t address,std::byte* data,size_t size){
+        return ReadGuest(original_guest_base,address,data,size);
+      });
+  if(!pass)return;
+  scope.original_pass_material_context_guest=pass->context;
+  scope.original_pass_state_one_based=pass->state;
+  scope.original_pass_vertex_handle_entry_guest=pass->vertex_entry;
+  scope.original_pass_pixel_handle_entry_guest=pass->pixel_entry;
+  scope.original_pass_vs_xdk_guest_object=pass->vertex_object;
+  scope.original_pass_ps_xdk_guest_object=pass->pixel_object;
+  scope.original_pass_state_record=pass->record;
   scope.original_pass_state_record_captured=true;
-  const uint32_t active_sampler_records=
-      std::to_integer<uint8_t>(shader_slots[7]);
-  const uint32_t first=(uint32_t(std::to_integer<uint8_t>(shader_slots[0]))<<8) |
-      uint32_t(std::to_integer<uint8_t>(shader_slots[1]));
-  const auto sampler_table=active_sampler_records?read32(*material_ctx+196u):std::nullopt;
-  if(const auto mask=ReadUsaPassSamplerSlots(sampler_table.value_or(0u),first,
-          active_sampler_records,ReadGuest,original_guest_base)) {
-    scope.original_pass_sampler_slot_mask=*mask;
+  if(pass->sampler_write_mask) {
+    scope.original_pass_sampler_slot_mask=*pass->sampler_write_mask;
     scope.original_pass_sampler_slots_verified=true;
   }
   // Only the later real XDK Draw's captured device shadow, not the
