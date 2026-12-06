@@ -2,6 +2,7 @@
 #include "eor_original_vm_value_heap.h"
 #include "eor_original_vm_integer_value.h"
 #include "eor_original_vm_vector_ops.h"
+#include "eor_original_vm_reference_ops.h"
 #include <array>
 #include <mutex>
 #include <optional>
@@ -100,6 +101,24 @@ template<class Ops> class OriginalVmSerializedHeap {
     for(U i=0;i<(four?4u:3u);++i)result[i]=values_.ReadWord(p+(four?16u:12u)+4u*i);
     return result;
   }
+  // Only ownerless reference values are exposed by this host domain.
+  // Existing owner callbacks/lifetime are not made safe by serialization.
+  U CreateReference(U id){
+    std::lock_guard lock(mutex_);
+    const auto p=CreateOriginalVmReferenceValue(values_);
+    if(p)values_.WriteWord(p+12u,id);
+    return p;
+  }
+  bool ParseReference(U p,U text,U parse_scratch){
+    std::lock_guard lock(mutex_);
+    return p&&text&&values_.ReadWord(p)==0x82001cf8u&&!values_.ReadWord(p+8u)&&!values_.ReadWord(p+16u)&&
+      ParseOriginalVmReferenceValue(p,text,parse_scratch,ops_);
+  }
+  std::optional<U> ReadReference(U p){
+    std::lock_guard lock(mutex_);
+    if(!p||values_.ReadWord(p)!=0x82001cf8u||values_.ReadWord(p+16u))return std::nullopt;
+    return values_.ReadWord(p+12u);
+  }
   U ConvertByte(U p,U type){
     std::lock_guard lock(mutex_);
     return p?values_.ConvertKnownByteGuarded(p,type):0u;
@@ -154,6 +173,15 @@ template<class Ops> class OriginalVmSerializedHeap {
     if(type==0x82000ed8u||type==0x820735f0u){
       const bool four=type==0x820735f0u;const U size=four?32u:24u;
       DestroyOriginalVmVectorValue(p,four,values_);values_.ReleaseVmValue(p,size,size);return true;
+    }
+    if(type==0x82001cf8u){
+      if(values_.ReadWord(p+16u))return false;
+      // Ownerless destructor is the original no-callback branch. Keep
+      // this explicit to avoid requiring an external owner ABI in Ops.
+      values_.WriteWord(p,0x82001cf8u);
+      values_.WriteWord(0x82ed2ea0u,values_.ReadWord(0x82ed2ea0u)-1u);
+      values_.WriteWord(p,0x82001288u);
+      values_.ReleaseVmValue(p,20u,20u);return true;
     }
     if(type!=0x82000500u&&type!=0x82000498u)return false;
     DestroyOriginalVmScalarValue(p,type==0x82000500u,values_);values_.ReleaseVmValue(p,16u,16u);return true;
