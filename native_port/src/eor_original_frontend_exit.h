@@ -36,7 +36,9 @@ bool IsOriginalFrontendMenu(uint32_t root,Read& read,bool require_enabled=true) 
 template<class Read>
 FrontendEvent CaptureOriginalFrontendEvent(uint32_t root,uint32_t context,Read& read) {
   const auto symbol=WidgetWord(context,0,read);
-  if(!symbol || !WidgetWord(context,20,read))return FrontendEvent::None;
+  const auto flags=WidgetWord(root,16,read);
+  if(!symbol || !flags || !source_fields::OriginalVmMethodCallbackAllowed(*flags) ||
+     !WidgetWord(context,20,read))return FrontendEvent::None;
   const auto event=OriginalFrontendEvent(*symbol);
   if(event==FrontendEvent::None ||
      !IsOriginalFrontendMenu(root,read,event!=FrontendEvent::Leave) ||

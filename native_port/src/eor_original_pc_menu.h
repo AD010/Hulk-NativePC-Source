@@ -2,6 +2,7 @@
 // PC-only settings in an existing genuine EoR MenuItemTxt. The original
 // console storage row supplies layout, focus and native text rendering.
 #include "eor_original_pc_page_view.h"
+#include "eor_original_vm_context.h"
 #include "eor_exit_confirmation.h"
 #include "eor_pc_settings_focus.h"
 #include "native_pc_menu_rows.h"
@@ -63,7 +64,12 @@ template<class Read>
 std::optional<PcSettingsEvent> CapturePcSettingsEvent(uint32_t root,uint32_t context,Read& read) {
   // 825BAAC8 refuses a disabled owner (PPC bit 2).
   const auto flags=WidgetWord(root,16,read);
-  if(!flags || (*flags&0x20000000u) || !WidgetWord(context,20,read))return {};
+  // 825EA140 may suppress the actual method despite a nonzero result.
+  // Decline PC interception on this pre-call evidence; the original
+  // wrapper still runs unchanged. This is not post-call execution proof.
+  if(!flags || (*flags&0x20000000u) ||
+     !source_fields::OriginalVmMethodCallbackAllowed(*flags) ||
+     !WidgetWord(context,20,read))return {};
   const auto symbol=WidgetWord(context,0,read);
   if(!symbol)return {};
   const auto event=OriginalSettingsEvent(*symbol);
