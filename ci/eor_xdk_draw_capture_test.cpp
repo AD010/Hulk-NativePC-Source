@@ -4,6 +4,7 @@
 #include "eor_engine_index_allocation_test.h"
 #include "eor_engine_vertex_declaration_test.h"
 #include "eor_engine_material_pass_test.h"
+#include "eor_engine_material_textures_test.h"
 #include "eor_rectlist_fullscreen_test.h"
 #include "eor_rectlist_general_test.h"
 #include "eor_rectlist_vertex_only_test.h"
@@ -495,6 +496,7 @@ int main() {
   hulk::eor::tests::TestEngineIndexAllocation();
   hulk::eor::tests::TestEngineVertexDeclaration();
   hulk::eor::tests::TestEngineMaterialPass();
+  hulk::eor::tests::TestEngineMaterialTextures();
   // The source-defined geometry wrapper preserves the outer call LR.
   // These guest-memory fixtures exercise its exact buffer owner fields.
   {
