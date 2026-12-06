@@ -1,4 +1,5 @@
 #pragma once
+#include "eor_endian_row.h"
 // Capture the actual bytes of a CPU-produced, single-level original
 // 2D XDK texture that has no archive hash (e.g. a frontend image).
 // No synthetic texture, guessed archive identity, or emulated GPU view.
@@ -99,9 +100,16 @@ template<uint32_t Lane> inline void CopyRuntimeLinearRow(const std::byte* src,
     std::copy_n(src,bytes,dst);
   } else {
     size_t i=0;
-    for(;i+4u<=bytes;i+=4u) {
-      dst[i]=src[i+(0u^Lane)];dst[i+1u]=src[i+(1u^Lane)];
-      dst[i+2u]=src[i+(2u^Lane)];dst[i+3u]=src[i+(3u^Lane)];
+    if constexpr(Lane==1u || Lane==3u) {
+      // Full endian words only; the final partial word keeps the original
+      // padded-source, unpadded-destination semantics.
+      i=bytes&~size_t(3u);
+      textures::SwapEndianRow<Lane==1u?2u:4u>(dst,src,i);
+    } else {
+      for(;i+4u<=bytes;i+=4u) {
+        dst[i]=src[i+(0u^Lane)];dst[i+1u]=src[i+(1u^Lane)];
+        dst[i+2u]=src[i+(2u^Lane)];dst[i+3u]=src[i+(3u^Lane)];
+      }
     }
     for(;i<bytes;++i)dst[i]=src[i^Lane];
   }

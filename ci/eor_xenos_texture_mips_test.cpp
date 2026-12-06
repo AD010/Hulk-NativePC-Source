@@ -15,6 +15,42 @@ template<typename F> void Reject(F f) {
 }
 int main() {
   {
+    // Exact scalar/dispatch comparison, including unaligned pointers, tails
+    // and untouched bytes. On the portable compiler this tests the fallback.
+    std::array<std::byte,1088> input{},expected{},output{};
+    for(size_t i=0;i<input.size();++i)input[i]=std::byte((i*19+i/7)%256);
+    const auto compare=[&]<unsigned Word>() {
+      for(size_t a=0;a<16;++a)for(size_t b=0;b<16;++b)
+        for(size_t n=0;n<=1024;n+=Word) {
+          expected.fill(std::byte{0xdd});output=expected;
+          SwapEndianScalar<Word>(expected.data()+a,input.data()+b,n);
+          SwapEndianRow<Word>(output.data()+a,input.data()+b,n);
+          assert(output==expected);
+        }
+    };
+    compare.template operator()<2>();
+    compare.template operator()<4>();
+    for(size_t n=0;n<=1024;++n) {
+      output.fill(std::byte{0xdd});
+      hulk::eor::xdk::CopyRuntimeLinearRow<3>(input.data(),output.data()+1,n);
+      for(size_t i=0;i<n;++i)assert(output[i+1]==input[i^3u]);
+      assert(output[0]==std::byte{0xdd} && output[n+1]==std::byte{0xdd});
+    }
+    SourceMipLayout row;
+    row.width=41;row.height=3;row.storage_pitch_blocks=64;row.storage_height_blocks=5;
+    row.source_x_blocks=7;row.source_y_blocks=1;row.tiling=XenosTileMode::Linear;
+    std::vector<std::byte> raw(64u*5u*4u);
+    for(size_t i=0;i<raw.size();++i)raw[i]=std::byte((i*17u+i/9u)&255u);
+    for(auto endian:{XenosDataEndian::NoSwap,XenosDataEndian::Swap16,XenosDataEndian::Swap32}) {
+      row.endian=endian;
+      const auto result=PrepareExplicitOriginalMips(XenosTextureFormat::RGBA8,
+          std::span(&row,1),raw,{});
+      const unsigned lane=endian==XenosDataEndian::NoSwap?0u:endian==XenosDataEndian::Swap16?1u:3u;
+      for(size_t y=0;y<3;++y)for(size_t i=0;i<41u*4u;++i)
+        assert(result.mips[0].blocks[y*41u*4u+i]==raw[((y+1u)*64u+7u)*4u+(i^lane)]);
+    }
+  }
+  {
     using hulk::eor::xdk::IsOriginalRuntime1DRow;
     constexpr std::array<uint32_t,6> row{0x08004802,0x0fdca086,0x000003ff,0x00280c14,3,0x200};
     static_assert(IsOriginalRuntime1DRow(row));

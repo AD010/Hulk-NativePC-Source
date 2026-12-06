@@ -1,5 +1,6 @@
 #include "eor_xenos_texture_mips.h"
 #include "eor_texture_format_info.h"
+#include "eor_endian_row.h"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -14,13 +15,12 @@ void ConvertEndian(std::byte* output,const std::byte* input,
   }
   if(e==XenosDataEndian::Swap16) {
     if(count%2) throw std::invalid_argument("Xenos endian/byte count mismatch");
-    for(uint32_t i=0;i<count;i+=2){output[i]=input[i+1];output[i+1]=input[i];}
+    SwapEndianRow<2>(output,input,count);
     return;
   }
   if(e==XenosDataEndian::Swap32) {
     if(count%4) throw std::invalid_argument("Xenos endian/byte count mismatch");
-    for(uint32_t i=0;i<count;i+=4)for(uint32_t j=0;j<4;++j)
-      output[i+j]=input[i+3-j];
+    SwapEndianRow<4>(output,input,count);
     return;
   }
   throw std::invalid_argument("Unknown original Xenos texture fetch endian");
@@ -109,6 +109,22 @@ PreparedHostImage PrepareExplicitOriginalMips(
     dst.width=m.width;dst.height=m.height;
     dst.row_pitch_bytes=blocks_x*info.bytes_per_block;
     dst.blocks.resize(static_cast<size_t>(output_count));
+    if(m.tiling==XenosTileMode::Linear) {
+      // Preserve the per-block validation (R8 may not request word swaps).
+      if((m.endian==XenosDataEndian::Swap16 && info.bytes_per_block%2u) ||
+         (m.endian==XenosDataEndian::Swap32 && info.bytes_per_block%4u))
+        throw std::invalid_argument("Xenos endian/byte count mismatch");
+      for(uint32_t y=0;y<blocks_y;++y) {
+        const uint64_t address=(uint64_t(m.source_y_blocks+y)*m.storage_pitch_blocks+
+            m.source_x_blocks)*info.bytes_per_block;
+        if(address>source_storage_bytes || dst.row_pitch_bytes>source_storage_bytes-address)
+          throw std::invalid_argument("Original Xenos linear row escapes its own mip allocation");
+        ConvertEndian(dst.blocks.data()+size_t(y)*dst.row_pitch_bytes,
+            src.data()+static_cast<size_t>(m.source_offset+address),dst.row_pitch_bytes,m.endian);
+      }
+      image.mips.push_back(std::move(dst));
+      continue;
+    }
     for(uint32_t y=0;y<blocks_y;++y) {
       for(uint32_t x=0;x<blocks_x;++x) {
         const uint32_t sx=m.source_x_blocks+x,sy=m.source_y_blocks+y;
