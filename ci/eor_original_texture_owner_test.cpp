@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_usa_material_textures.h"
+#include "eor_engine_texture_identity_test.h"
 #include "../native_port/src/eor_material_sampled_archive_keys.h"
 #include "../native_port/src/eor_live_pass_selector.h"
 #include <cassert>
@@ -14,6 +15,7 @@ void Write(Memory& m,uint32_t at,uint32_t v) {
   for(unsigned i=0;i<4;++i)m.bytes[at+i]=std::byte(v>>(24u-8u*i));
 }
 int main() {
+  hulk::eor::tests::TestEngineTextureIdentity();
   {
     Memory m;
     auto make=[&](uint32_t asset,uint32_t wrapper,uint32_t hash,uint32_t bound) {
@@ -38,6 +40,10 @@ int main() {
     auto b=ReadOriginalTextureOwner(256,512,Read,&m);
     assert(b);c.Remember(*b,Read,&m);assert(c.Find(512,Read,&m)==b);
     Write(m,152,512);c.Remember(*a,Read,&m);assert(!c.Find(512,Read,&m));
+    // An unreadable competing owner is not proof of its disappearance.
+    // A malformed active wrapper cannot authorize the other archive hash.
+    Write(m,52,0xfffffff0u);assert(!c.Find(512,Read,&m));
+    Write(m,52,128u);assert(!c.Find(512,Read,&m));
     Write(m,152,516);assert(c.Find(512,Read,&m)==b);
     c.Remember(*b,Read,&m);
     Write(m,152,512);assert(!c.Find(512,Read,&m));

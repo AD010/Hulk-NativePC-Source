@@ -2,6 +2,7 @@
 #include "eor_xdk_guest_constants.h"
 #include "eor_engine_material_pass.h"
 #include "eor_engine_material_textures.h"
+#include "eor_engine_texture_identity.h"
 #include "eor_particle_texture_assets.h"
 #include <algorithm>
 #include <map>
@@ -106,15 +107,13 @@ struct OriginalTextureOwner {
 using OriginalTextureOwners=std::array<OriginalTextureOwner,16>;
 inline std::optional<OriginalTextureOwner> ReadOriginalTextureOwner(
     uint32_t asset,uint32_t bound,ReadGuestBytes read,void* user) noexcept {
-  std::array<std::byte,24> data{};
-  std::array<std::byte,4> object{};
-  if(!read || !asset || !bound || uint64_t(asset)+data.size()>(uint64_t{1}<<32) ||
-     !read(user,asset,data.data(),data.size()) || MaterialWord(data.data())!=0x82070CB8u)return {};
-  const auto wrapper=MaterialWord(data.data()+20),hash=MaterialWord(data.data()+12);
-  if(!hash || !wrapper || uint64_t(wrapper)+28u>(uint64_t{1}<<32) ||
-     !read(user,wrapper+24u,object.data(),object.size()) ||
-     MaterialWord(object.data())!=bound)return {};
-  return OriginalTextureOwner{asset,wrapper,bound,hash};
+  if(!read || !bound)return {};
+  const auto current=native::ObserveEngineTexture(asset,
+      [&](uint32_t address,std::byte* data,size_t size){return read(user,address,data,size);});
+  const auto& identity=current.identity;
+  if(current.status!=native::EngineTextureStatus::Active ||
+     identity.resource!=bound || !identity.hash)return {};
+  return OriginalTextureOwner{identity.asset,identity.wrapper,identity.resource,identity.hash};
 }
 // Only original lifecycle or real material observations can seed this table.
 // Revalidate on lookup. Distinct live ERTexture owners for the same XDK
@@ -143,7 +142,8 @@ class OriginalTextureOwnerCache {
     auto& live=entry.live;
     // Keep inactive witnesses too: an older owner can become live again
     // without another observed material setter. Find always revalidates.
-    if(std::find(live.begin(),live.end(),owner)!=live.end())return;
+    const native::EngineTextureIdentity identity{owner.asset,owner.wrapper,owner.xdk,owner.hash};
+    if(std::find(live.begin(),live.end(),identity)!=live.end())return;
     if(live.size()>=8u) {entry.saturated=true;return;}
     // Record the reverse link before publishing a new observation. A
     // failed allocation must not leave an untracked live owner.
@@ -151,7 +151,7 @@ class OriginalTextureOwnerCache {
       auto& bounds=assets_[owner.asset];
       if(std::find(bounds.begin(),bounds.end(),owner.xdk)==bounds.end())
         bounds.push_back(owner.xdk);
-      live.push_back(owner);
+      live.push_back(identity);
     } catch(...) {entry.saturated=true;}
   }
   // Called only at an observed original ERTexture destruction boundary,
@@ -165,7 +165,7 @@ class OriginalTextureOwnerCache {
       const auto it=owners_.find(bound);
       if(it==owners_.end())continue;
       auto& entry=it->second;
-      std::erase_if(entry.live,[asset](const OriginalTextureOwner& old){return old.asset==asset;});
+      std::erase_if(entry.live,[asset](const native::EngineTextureIdentity& old){return old.asset==asset;});
       // Saturation means some observations were not recorded. Destruction
       // of one known owner cannot make such an address safe to recover.
       if(entry.live.empty() && !entry.saturated)owners_.erase(it);
@@ -176,25 +176,15 @@ class OriginalTextureOwnerCache {
     if(!read || !user || base_!=user)return {};
     const auto it=owners_.find(bound);
     if(it==owners_.end() || it->second.saturated)return {};
-    std::optional<OriginalTextureOwner> found;
-    for(const auto& old:it->second.live) {
-      const auto current=ReadOriginalTextureOwner(old.asset,bound,read,user);
-      if(!current)continue;
-      // A still-bound asset can change its hash or wrapper in place.
-      // Do not ignore an unobserved current identity and falsely make a
-      // different owner unique. A newly observed exact identity can
-      // supersede an older witness for this same asset.
-      if(std::find(it->second.live.begin(),it->second.live.end(),*current)==
-         it->second.live.end())return {};
-      if(found && found->hash!=current->hash)return {};
-      found=current;
-    }
-    return found;
+    const auto found=native::FindObservedEngineTexture(bound,it->second.live,
+        [&](uint32_t address,std::byte* data,size_t size){return read(user,address,data,size);});
+    if(!found)return {};
+    return OriginalTextureOwner{found->asset,found->wrapper,found->resource,found->hash};
   }
  private:
   // On allocation failure or unbounded aliasing fail closed until Reset:
   // a missing owner must never make a conflicting resource appear unique.
-  struct Entry {std::vector<OriginalTextureOwner> live;bool saturated=false;};
+  struct Entry {std::vector<native::EngineTextureIdentity> live;bool saturated=false;};
   void* base_=nullptr;
   std::map<uint32_t,Entry> owners_;
   std::map<uint32_t,std::vector<uint32_t>> assets_;
@@ -204,15 +194,12 @@ class OriginalTextureOwnerCache {
 // No inferred archive identity; Find still revalidates at the exact Draw.
 inline void RememberOriginalTextureAsset(uint32_t asset,OriginalTextureOwnerCache& cache,
     ReadGuestBytes read,void* user) noexcept {
-  std::array<std::byte,24> data{};
-  std::array<std::byte,4> word{};
-  if(!read || !user || !asset || uint64_t(asset)+data.size()>(uint64_t{1}<<32) ||
-     !read(user,asset,data.data(),data.size()) || MaterialWord(data.data())!=0x82070CB8u)return;
-  const auto hash=MaterialWord(data.data()+12),wrapper=MaterialWord(data.data()+20);
-  if(!hash || !wrapper || uint64_t(wrapper)+28u>(uint64_t{1}<<32) ||
-     !read(user,wrapper+24u,word.data(),word.size()))return;
-  const auto bound=MaterialWord(word.data());
-  if(bound)cache.Remember({asset,wrapper,bound,hash},read,user);
+  if(!read || !user)return;
+  const auto current=native::ObserveEngineTexture(asset,
+      [&](uint32_t address,std::byte* data,size_t size){return read(user,address,data,size);});
+  const auto& identity=current.identity;
+  if(current.status==native::EngineTextureStatus::Active && identity.hash)
+    cache.Remember({identity.asset,identity.wrapper,identity.resource,identity.hash},read,user);
 }
 // USA 82687E58: relocation callback receives a handle, not ERTexture.
 // The original loads handle+4 before the callback and writes wrapper
@@ -257,17 +244,8 @@ inline void RememberOriginalParticleTextureOwners(uint32_t particle,
   if(!read)return;
   const auto candidates=ReadOriginalParticleTextureAssets(particle,
       [&](uint32_t at,std::byte* bytes,size_t n){return read(user,at,bytes,n);});
-  std::array<std::byte,4> word{};
-  for(const auto asset:candidates) {
-    if(!asset || asset>UINT32_MAX-23u ||
-       !read(user,asset+20u,word.data(),word.size()))continue;
-    const auto wrapper=MaterialWord(word.data());
-    if(!wrapper || wrapper>UINT32_MAX-27u ||
-       !read(user,wrapper+24u,word.data(),word.size()))continue;
-    const auto bound=MaterialWord(word.data());
-    if(const auto verified=ReadOriginalTextureOwner(asset,bound,read,user))
-      cache.Remember(*verified,read,user);
-  }
+  for(const auto asset:candidates)
+    RememberOriginalTextureAsset(asset,cache,read,user);
 }
 // 0x825F8A50 passes descriptor[0] and descriptor[2] to 0x825F87B0.
 inline UsaAppliedMaterial ReadUsaAppliedMaterial(uint32_t context, uint32_t descriptor,
