@@ -947,7 +947,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         guest = (root / "eor_xdk_guest_memory.cpp").read_text(encoding="utf-8")
         bridge = (root / "eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
         for unit in ("eor_diligent_backend_timeline.cpp",
-                     "eor_diligent_backend_materials.cpp", "eor_xdk_guest_memory.cpp"):
+                     "eor_diligent_backend_materials.cpp", "eor_xdk_guest_memory.cpp",
+                     "eor_xdk_fmod_bridge.cpp"):
             self.assertIn("src/" + unit, cmake)
             self.assertNotIn('#include "' + unit + '"', original + bridge)
         self.assertNotIn("bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(", original)
@@ -956,6 +957,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertNotIn("bool ReadGuest(", bridge)
         self.assertIn("bool ReadGuest(", guest)
         self.assertIn("NativeSaveCrcRoute(method,ctx.lr", guest)
+        audio = (root / "eor_xdk_fmod_bridge.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("g_native_fmod_", bridge)
+        self.assertIn("void HulkOriginalPcmActivity(uint32_t activity) noexcept", audio)
+        self.assertIn("void FinishOriginalFmodUpdate(", audio)
+        self.assertIn("std::lock_guard lock(g_native_fmod_mutex)", audio)
 
     def test_native_sdk_bootstrap_reuses_final_ninja_graph(self):
         build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")

@@ -467,6 +467,7 @@ if(HULK_WITH_NATIVE_X)
     endif()
     target_sources(incredible_hulk PRIVATE src/eor_xdk_hook_bridge.cpp
         src/eor_xdk_guest_memory.cpp
+        src/eor_xdk_fmod_bridge.cpp
         "${_hulk_hooks}")
     if(HULK_NATIVE_GPU_HOOK_PROBE)
         target_sources(incredible_hulk PRIVATE src/native_gpu_hook_probe.cpp)
