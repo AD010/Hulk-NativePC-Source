@@ -36,6 +36,8 @@ static void CheckOriginalNotificationRequestAndReply(){
       const auto reply=ReadOriginalNotificationReply(object,read);
       assert(reply && reply->result==result);
       assert(OriginalNotificationMayDeliver(*reply)==(result<=1u && flags==1u));
+      assert(OriginalNotificationCommitted(*reply,0u)==(result==0u && flags==7u));
+      assert(OriginalNotificationCommitted(*reply,1u)==(result==1u && flags==7u));
     }
   }
   storage[kNotificationFlagsOffset]=2u;
