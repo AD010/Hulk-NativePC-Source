@@ -66,6 +66,8 @@ template<class Ops, bool RecoverPageRange = false, bool RecoverSmallPool = false
   std::uint32_t AllocateVmRaw(std::uint32_t n,std::uint32_t a,std::uint32_t m,std::uint32_t e){return shared_anim::AllocateOriginalHeapDispatch(raw_manager_,n,a,m,e,*this);}
   void ReleaseVmRawAllocation(std::uint32_t p){(void)shared_anim::ReleaseOriginalHeapDispatch(raw_manager_,p,*this);}
   std::uint32_t Allocate(std::uint32_t manager,std::uint32_t first,std::uint32_t second,std::uint32_t n,std::uint32_t al,std::uint32_t m,std::uint32_t e,std::uint32_t scratch){return OriginalVmManagedHeap<OriginalVmHeapArenaBackend>(*this).Allocate(manager,first,second,n,al,m,e,scratch);}
+  // Explicit opt-in for a validated descriptor table and serialized calls.
+  std::uint32_t AllocateGuarded(std::uint32_t manager,std::uint32_t first,std::uint32_t second,std::uint32_t n,std::uint32_t al,std::uint32_t m,std::uint32_t e,std::uint32_t scratch){return OriginalVmManagedHeap<OriginalVmHeapArenaBackend>(*this).AllocateGuarded(manager,first,second,n,al,m,e,scratch);}
   void Release(std::uint32_t manager,std::uint32_t token){OriginalVmManagedHeap<OriginalVmHeapArenaBackend>(*this).Release(manager,token);}
 };
 // USA 826BBBD4..826BBC90: after the original sorted-descriptor
