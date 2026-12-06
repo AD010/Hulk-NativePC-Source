@@ -51,6 +51,9 @@ inline void TestOriginalVmSerializedHeap(){
   constexpr U floating_text=0x5140u;
   const char fractional[]="-.125F";
   for(U i=0;i<sizeof fractional;++i)ops.WriteByte(floating_text+i,static_cast<unsigned char>(fractional[i]));
+  constexpr U vector_text=0x5160u;
+  const char vector_data[]="[1,-2,.5,4]";
+  for(U i=0;i<sizeof vector_data;++i)ops.WriteByte(vector_text+i,static_cast<unsigned char>(vector_data[i]));
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
   constexpr U workers=6u,rounds=128u;
@@ -59,6 +62,13 @@ inline void TestOriginalVmSerializedHeap(){
     ++ready;while(!start.load())std::this_thread::yield();
     for(U i=0;i<rounds;++i){
       const U v=(worker*31u+i)&255u;
+      for(bool four:{false,true}){
+        const U vector=domain.CreateVector(four);check(vector!=0u);
+        const std::array<U,4> expected{0x3f800000u,0xc0000000u,0x3f000000u,four?0x40800000u:0u};
+        check(domain.ParseVector(vector,vector_text,parse_scratch)&&domain.ReadVectorBits(vector)==expected);
+        check(!domain.ParseVector(vector,invalid,parse_scratch)&&domain.ReadVectorBits(vector)==expected);
+        check(domain.DestroyValue(vector));
+      }
       const U floating=domain.CreateFloatBits(0x80000000u);check(floating&&domain.ReadFloatBits(floating)==0x80000000u);
       check(domain.ParseFloat(floating,floating_text,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
       check(!domain.ParseFloat(floating,invalid,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
