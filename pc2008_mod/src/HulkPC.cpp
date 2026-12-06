@@ -21,6 +21,7 @@
 #include "ParticleMaterialHook.h"
 #include "PixelShaderCache.h"
 #include "Sm3OriginalDrawHook.h"
+#include "Sm3OriginalModelStreamCapture.h"
 #include "Sm3DriverStateScope.h"
 #include <algorithm>
 #include <atomic>
@@ -693,6 +694,8 @@ void TryInstallTextureCache() noexcept {
 }
 void TryInstallSharedSM3() noexcept {
   try {
+    if(hulkpc::sm3::originalstream::Install(ini))
+      Log("[SM3] Original model stream capture installed (diagnostic only)\r\n");
     if(hulkpc::sm3::originaldraw::Install(ini))
       Log("[SM3] Original draw scope installed; replacement=%u\r\n",
           unsigned(hulkpc::sm3::originaldraw::ReplacementEnabled()));
