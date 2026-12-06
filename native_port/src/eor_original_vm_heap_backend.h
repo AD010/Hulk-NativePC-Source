@@ -3,6 +3,7 @@
 #include "eor_original_vm_arena_resize.h"
 #include "eor_original_vm_managed_heap.h"
 #include "eor_original_vm_page_range.h"
+#include "eor_original_vm_descriptor_sort.h"
 
 namespace hulk::eor::source_fields {
 // Connect original raw and page dispatch (826BA6A8/826B9DA8) to
@@ -47,9 +48,10 @@ template<class Ops, bool RecoverPageRange = false> class OriginalVmHeapArenaBack
 // preparation, relocate each live block and publish changed addresses.
 // Preserve callback index and order; callbacks and preparation/finalization
 // retain original external ABI. Descriptor array must remain valid.
-template<class Ops> void CompactOriginalVmHeap(std::uint32_t manager,Ops& ops) {
+template<bool RecoverRelocationLists = false,class Ops> void CompactOriginalVmHeap(std::uint32_t manager,Ops& ops) {
   if(ops.ReadByte(0x82ed2ac0u))ops.LockVmHeap(manager+44u,0xffffffffu);
-  ops.PrepareVmHeapRelocations(manager);
+  if constexpr(RecoverRelocationLists)PrepareOriginalVmHeapRelocations(manager,ops);
+  else ops.PrepareVmHeapRelocations(manager);
   const auto count=ops.ReadWord(manager+228u);
   auto current=ops.ReadWord(manager+188u);
   const auto end=current+4u*count;
@@ -65,6 +67,7 @@ template<class Ops> void CompactOriginalVmHeap(std::uint32_t manager,Ops& ops) {
     current+=4u;
   }
   if(ops.ReadByte(0x82ed2ac0u))ops.UnlockVmHeap(manager+44u);
-  ops.FinishVmHeapRelocations(manager);
+  if constexpr(RecoverRelocationLists)FinishOriginalVmHeapRelocations(manager,ops);
+  else ops.FinishVmHeapRelocations(manager);
 }
 } // namespace hulk::eor::source_fields
