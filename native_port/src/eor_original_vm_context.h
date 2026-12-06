@@ -55,7 +55,7 @@ template<class Ops> void PopOriginalVmFrame(std::uint32_t vm,Ops& ops) {
 // USA 825EABA4..825EABFC: source singleton publication, NOT a
 // thread-safe native singleton. Initialization and exit registration
 // remain original ABI boundaries.
-template<class Ops> std::uint32_t AcquireOriginalEventInterpreter(Ops& ops) {
+template<class Ops,class Initialize> std::uint32_t AcquireOriginalEventInterpreterWithInitializer(Ops& ops,Initialize&& initialize) {
   constexpr std::uint32_t published=0x82e68628u,vm=0x82e68630u;
   constexpr std::uint32_t guard=0x82e6b31cu,mark=0x82e6b318u;
   if(const auto existing=ops.ReadWord(published))return existing;
@@ -63,11 +63,14 @@ template<class Ops> std::uint32_t AcquireOriginalEventInterpreter(Ops& ops) {
   ops.WriteByte(mark,1u);
   if(!(flags&1u)) {
     ops.WriteWord(guard,flags|1u);
-    ops.InitializeInterpreter(vm);
+    initialize(vm);
     ops.RegisterInterpreterShutdown(0x82cc02a8u);
   }
   ops.WriteWord(published,vm);
   return vm;
+}
+template<class Ops> std::uint32_t AcquireOriginalEventInterpreter(Ops& ops) {
+  return AcquireOriginalEventInterpreterWithInitializer(ops,[&](std::uint32_t vm){ops.InitializeInterpreter(vm);});
 }
 // USA 825EA07C..825EA1AC (825EA1B8 tail thunk). The method callback
 // and typed result factory remain original ABI boundaries. A valid
