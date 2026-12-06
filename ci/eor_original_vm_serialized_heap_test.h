@@ -34,7 +34,7 @@ inline void TestOriginalVmSerializedHeap(){
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
-  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82ed2ea0u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
+  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82ed2ea0u,0x82ed3130u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
   ops.globals[0x82ed2ac0u]=1u;
   const char yes[]="true",no[]="false";
   for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
@@ -68,6 +68,12 @@ inline void TestOriginalVmSerializedHeap(){
       const U reference=domain.CreateReference(v);check(reference&&domain.ReadReference(reference)==v);
       check(domain.ParseReference(reference,reference_text,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
       check(!domain.ParseReference(reference,invalid,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
+      const U rb=domain.ConvertReferenceNumeric(reference,'b'),ri=domain.ConvertReferenceNumeric(reference,'i');
+      const U rr=domain.ConvertReferenceNumeric(reference,'r'),rd=domain.ConvertReferenceNumeric(reference,'d');
+      check(rb&&ri&&rr&&rd&&domain.ReadScalar(rb)==1u&&domain.ReadScalar(ri)==0x126de0dau);
+      check(domain.ReadReference(rr)==0x126de0dau&&domain.ReadDerivedReference(rd)==std::array<U,2>{0x126de0dau,0u});
+      check(!domain.ConvertReferenceNumeric(reference,'s')&&!domain.ConvertReferenceNumeric(0u,'b'));
+      check(domain.DestroyValue(rd)&&domain.DestroyValue(rr)&&domain.DestroyValue(ri)&&domain.DestroyValue(rb));
       check(domain.DestroyValue(reference));
       for(bool four:{false,true}){
         const U vector=domain.CreateVector(four);check(vector!=0u);
@@ -111,7 +117,7 @@ inline void TestOriginalVmSerializedHeap(){
   for(auto& thread:threads)thread.join();
   sweeper.join();domain.Reclaim();
   check(iterations==workers*rounds&&reclaims==rounds);
-  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2e38u)&&!ops.ReadWord(0x82ed3de4u)&&!ops.ReadWord(0x82ed2ea0u));
+  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2e38u)&&!ops.ReadWord(0x82ed3de4u)&&!ops.ReadWord(0x82ed2ea0u)&&!ops.ReadWord(0x82ed3130u));
   check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
   check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
 }
