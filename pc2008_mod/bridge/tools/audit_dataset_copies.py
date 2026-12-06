@@ -72,9 +72,11 @@ def directory(data, expected_count):
         pos = stop+9
     return out
 
-def verify_catalog(m, dataset, textures):
+def verify_catalog(m, dataset, textures, *, revalidate=False):
     for label, data in [('dataset', dataset), ('textures', textures)]:
-        require(len(data) == m[label+'_file_bytes'] and hashlib.sha256(data).hexdigest() == m[label+'_sha256'], label+' source identity')
+        require(len(data) == m[label+'_file_bytes'], label+' source size')
+        if not revalidate:
+            require(hashlib.sha256(data).hexdigest() == m[label+'_sha256'], label+' source identity')
     parents = directory(dataset, m['dataset_directory_entries'])
     standalone = directory(textures, m['textures_directory_entries'])
     copies = collections.defaultdict(list)
@@ -94,6 +96,15 @@ def verify_catalog(m, dataset, textures):
     require(all(a[1] <= b[0] for a,b in zip(intervals,intervals[1:])), 'overlapping TXFL copies')
     require(len(intervals) == m['exact_match_instances'] and len(copies) == m['distinct_matched_texture_names'], 'map census')
     require(set(copies) == {v[0] for v in standalone.values()}, 'incomplete texture coverage')
+    # A different archive identity may be used only in the explicit
+    # read-only revalidation mode, after every exact byte/owner check
+    # above AND a complete scan for omitted embedded TXFL markers.
+    if revalidate:
+        cursor = 0
+        for at, _ in intervals:
+            require(dataset.find(b'TXFL', cursor) == at, 'missing or extra TXFL marker')
+            cursor = at+4
+        require(dataset.find(b'TXFL', cursor) == -1, 'extra TXFL marker')
     return copies
 
 def audit_staged(copies, world, dataset):
@@ -120,11 +131,15 @@ def main():
     for name in ('toolkit', 'dataset', 'textures'):
         p.add_argument(name, type=Path)
     p.add_argument('--world', type=Path)
+    p.add_argument('--revalidate-map', action='store_true', help='Require full byte and marker census even for a different source hash; no archive writes')
     a = p.parse_args()
     m = toolkit_map(a.toolkit)
     with a.dataset.open('rb') as d, a.textures.open('rb') as t, mmap.mmap(d.fileno(), 0, access=mmap.ACCESS_READ) as ds, mmap.mmap(t.fileno(), 0, access=mmap.ACCESS_READ) as tx:
-        copies = verify_catalog(m, ds, tx)
-        report = {'verified_source_texture_ids': len(copies), 'verified_embedded_copies': sum(map(len,copies.values())), 'live_game_verified': False}
+        copies = verify_catalog(m, ds, tx, revalidate=a.revalidate_map)
+        actual = {'dataset': hashlib.sha256(ds).hexdigest(), 'textures': hashlib.sha256(tx).hexdigest()}
+        report = {'verified_source_texture_ids': len(copies), 'verified_embedded_copies': sum(map(len,copies.values())),
+                  'source_sha256': actual, 'toolkit_source_sha256_matches': all(actual[k] == m[k+'_sha256'] for k in actual),
+                  'complete_marker_scan': a.revalidate_map, 'live_game_verified': False}
         if a.world:
             report['staged'] = audit_staged(copies, a.world, ds)
         print(json.dumps(report, indent=2))
