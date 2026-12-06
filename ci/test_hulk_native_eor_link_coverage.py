@@ -553,6 +553,23 @@ class NativeEorLinkCoverage(unittest.TestCase):
                        "original target contract incomplete", "incomplete original GPU source"):
             self.assertIn(reason,drain)
 
+    def test_native_present_skips_cumulative_callsite_research_by_default(self):
+        hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        producer=hook.split("void FinishOriginalPresent() {",1)[1].split("bool InstallOriginalShaderCaptureIndex(",1)[0]
+        self.assertIn("REXCVAR_DEFINE_BOOL(hulk_eor_xdk_callsite_ledger, false",hook)
+        self.assertIn("const bool callsite_ledger=!REXCVAR_GET(hulk_eor_vulkan_replay) ||",producer)
+        self.assertIn("REXCVAR_GET(hulk_eor_xdk_callsite_ledger);",producer)
+        self.assertIn("if(callsite_ledger)g_callsite_evidence.Observe(frame);",producer)
+        self.assertIn("if(callsite_ledger && (frame.sequence<=5 || frame.sequence%600==0))",producer)
+        self.assertIn("const auto sample = callsite_ledger ? std::find_if",producer)
+        self.assertEqual(producer.count("ValidateOriginalCommandTimeline(frame)"),1)
+        self.assertIn("complete_timeline=coverage.complete_xdk_timeline=",producer)
+        self.assertIn("g_original_source_coverage=coverage;",producer)
+        self.assertLess(producer.index("ValidateOriginalCommandTimeline(frame)"),
+                        producer.index("g_frames_for_native.Publish(std::move(frame))"))
+        drain=hook.split("void Drain() noexcept",1)[1].split("bool presented_",1)[0]
+        self.assertIn("!ValidateOriginalCommandTimeline(*frame)",drain)
+
     def test_source_shader_demand_survives_mailbox_overwrite(self):
         hook=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         producer=hook.split("void FinishOriginalPresent() {",1)[1].split("bool InstallOriginalShaderCaptureIndex(",1)[0]
