@@ -4,7 +4,7 @@
 #include "Sm3NativeBank.h"
 #include "Sm3GeometryView.h"
 #include "Sm3GeometryCatalog.h"
-#include "Sm3SourceBreakableStages.h"
+#include "Sm3PcBreakableResource.h"
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "ShaderContract.h"
 
@@ -135,6 +135,7 @@ class GeometryArchive {
     HANDLE file_=INVALID_HANDLE_VALUE;
     GeometryCatalog catalog_;
     SourceBreakableStageCatalog sourceStages_;
+    SourceBreakableRecordBank sourceRecords_;
 public:
     GeometryArchive()=default;
     GeometryArchive(const GeometryArchive&)=delete;
@@ -142,6 +143,7 @@ public:
     ~GeometryArchive(){Close();}
     void Close()noexcept{
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        sourceRecords_=SourceBreakableRecordBank{};
         sourceStages_=SourceBreakableStageCatalog{};
         catalog_=GeometryCatalog{};
     }
@@ -186,6 +188,31 @@ public:
            !Digest(bytes,digest)||Hex(digest)!=SourceBreakableCatalogSha||
            !candidate.Parse(bytes,catalog_))return false;
         sourceStages_=std::move(candidate);return true;
+    }
+    // Optional private original record stream. Never use it in place of
+    // a capture of the actual game's serialized resource.
+    bool OpenBreakableSourceRecords(const std::filesystem::path& root){
+        if(file_==INVALID_HANDLE_VALUE||sourceStages_.Records().empty())return false;
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> digest{};
+        if(!ReadPrivate(root/L"canonical_qds.bin",SourceBreakableCanonicalBytes,bytes)||
+           !Digest(bytes,digest)||Hex(digest)!=SourceBreakableCanonicalSha)return false;
+        return sourceRecords_.Load(std::move(bytes),sourceStages_,catalog_,
+            [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);});
+    }
+    // Caller supplies the independently captured pre-relocation load and
+    // protects game-object/resource lifetimes for the entire observation.
+    // This is not an active original Draw hook.
+    template<class Read>
+    bool ResolveObservedSourceStage(Read&& read,uint32_t object,uint32_t loadedResource,
+        uint32_t loadedQd,std::span<const uint8_t> loadedBytes,
+        SourceBreakableStage& stage,std::span<const GeometryCatalogRecord>& rows)const{
+        if(file_==INVALID_HANDLE_VALUE)return false;
+        PcBreakableResourceWitness w{};
+        return ObservePcBreakableResource(read,object,w)&&
+            ResolveObservedPcSourceStage(w,loadedResource,loadedQd,loadedBytes,
+                sourceRecords_,sourceStages_,catalog_,
+                [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);},
+                stage,rows);
     }
     bool ResolveSourceStage(uint32_t qd,uint32_t ordinal,std::span<const uint8_t> canonical,
                             SourceBreakableStage& stage,std::span<const GeometryCatalogRecord>& rows)const{
