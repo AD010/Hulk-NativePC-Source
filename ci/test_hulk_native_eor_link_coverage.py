@@ -145,27 +145,65 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertIn("target_link_libraries(incredible_hulk PRIVATE " + ("hulk_native_core " if lib.endswith("resources") else "") + lib, cmake)
         self.assertNotRegex(cmake, r"target_link_libraries\(hulk_native_core[^\n]*(?:rex::|native_x_renderer)")
 
+    @staticmethod
+    def regression_sources(workflow, variable):
+        # Match the exact adjacent array and invocation, never another
+        # test's arguments or a commented-out command.
+        name = re.escape(variable)
+        pattern = (rf"^[ \t]*\${name}[ \t]*=[ \t]*@\(([^)]*)\)[ \t]*\r?\n"
+                   rf"[ \t]*(?:&[ \t]*cl\.exe|Invoke-HulkRegressionCl)[ \t]+@{name}[ \t]*\r?$")
+        matches = re.findall(pattern, workflow, re.M)
+        if len(matches) != 1:
+            raise ValueError(f"Expected exactly one compile command for {variable}")
+        return {token.strip()[1:-1] for token in matches[0].split(',')
+                if re.fullmatch(r"'(?:native_port/src|ci)/[A-Za-z0-9_/]+\.cpp'", token.strip())}
+
+    def test_regression_sources_reject_wrong_command_or_partial_path(self):
+        fixture = ("  $args = @('/nologo', '/std:c++20',\n"
+                   "            'native_port/src/example.cpp', 'ci/example_test.cpp')\n"
+                   "  Invoke-HulkRegressionCl @args\n")
+        expected = {'native_port/src/example.cpp', 'ci/example_test.cpp'}
+        for source in (fixture, fixture.replace('Invoke-HulkRegressionCl', '& cl.exe'),
+                       fixture.replace('\n', '\r\n')):
+            self.assertEqual(self.regression_sources(source, 'args'), expected)
+        for source in (fixture.replace(' @args\n', ' @other\n'), fixture + fixture,
+                       fixture.replace('  Invoke-HulkRegressionCl @args',
+                                       '  # Invoke-HulkRegressionCl @args'),
+                       fixture.replace('  Invoke-HulkRegressionCl @args',
+                                       "  $other = @('native_port/src/other.cpp')\n"
+                                       '  Invoke-HulkRegressionCl @args')):
+            with self.assertRaises(ValueError):
+                self.regression_sources(source, 'args')
+        self.assertNotIn('native_port/src/example.cpp', self.regression_sources(
+            fixture.replace('native_port/src/example.cpp', 'native_port/src/example.cpp.bak'), 'args'))
+
     def test_private_build_model_adapter_links_its_dependents(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        match = re.search(r"\$modelAssetsArgs\s*=\s*@\((.*?)\)\s*\n\s*(?:&\s*cl\.exe|Invoke-HulkRegressionCl)\s+@modelAssetsArgs", workflow, re.S)
-        self.assertIsNotNone(match, "Original model Windows command changed")
-        args = match.group(1)
+        model = self.regression_sources(workflow, "modelAssetsArgs")
         for source in (
-            "eor_original_model_assets.cpp",
-            "eor_model_surface_materials.cpp",
-            "eor_native_mesh_geometry.cpp",
-            "eor_model_surfaces.cpp",
-            "eor_model_resource.cpp",
-            "eor_archive.cpp",
+            "native_port/src/eor_archive.cpp",
+            "native_port/src/eor_model_resource.cpp",
+            "native_port/src/eor_model_material_refs.cpp",
+            "native_port/src/eor_model_surfaces.cpp",
+            "native_port/src/eor_model_surface_materials.cpp",
+            "native_port/src/eor_native_attributes.cpp",
+            "native_port/src/eor_native_mesh_geometry.cpp",
+            "native_port/src/eor_original_model_assets.cpp",
+            "ci/eor_original_model_assets_test.cpp",
         ):
-            self.assertIn(source, args,
+            self.assertIn(source, model,
                           f"Model adapter test cannot link original dependency: {source}")
-        aot = re.search(r"\$aotDrawArgs\s*=\s*@\((.*?)\)\s*\n\s*(?:&\s*cl\.exe|Invoke-HulkRegressionCl)\s+@aotDrawArgs", workflow, re.S)
-        self.assertIsNotNone(aot)
-        for source in ("eor_xdk_draw_capture.cpp",
-                       "eor_verified_sampler_bindings.cpp",
-                       "eor_spirv_texture_bindings.cpp"):
-            self.assertIn(source, aot.group(1),
+        aot = self.regression_sources(workflow, "aotDrawArgs")
+        for source in (
+            "native_port/src/eor_native_frame.cpp",
+            "native_port/src/eor_spirv_bank.cpp",
+            "native_port/src/eor_xdk_draw_capture.cpp",
+            "native_port/src/eor_verified_sampler_bindings.cpp",
+            "native_port/src/eor_spirv_texture_bindings.cpp",
+            "native_port/src/eor_aot_draw_bridge.cpp",
+            "ci/eor_aot_draw_bridge_test.cpp",
+        ):
+            self.assertIn(source, aot,
                           f"AOT draw test cannot link dependency: {source}")
 
     def test_host_vulkan_present_avoids_redundant_fullscreen_clear(self):
