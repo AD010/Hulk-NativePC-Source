@@ -19,6 +19,13 @@ uint32_t ReadBig32(std::span<const std::byte> bytes,size_t off) {
           uint32_t(std::to_integer<uint8_t>(bytes[off+3]));
 }
 }
+bool HasOriginalPackedBCResident(std::span<const std::byte> lfxt) noexcept {
+  if(lfxt.size()<52u)return false;
+  const auto footer=lfxt.last(52);
+  const auto format=ReadBig32(footer,32);
+  return (format==18u || format==19u || format==20u) &&
+      ReadBig32(footer,44)!=0u;
+}
 std::optional<OriginalStreamLink> FindVerifiedOriginalTexStream(
     std::span<const std::byte> raw, uint32_t texture_hash, const Index& index) {
   if(index.byte_order()!=ByteOrder::Big ||
@@ -55,6 +62,17 @@ std::optional<OriginalStreamLink> FindVerifiedOriginalTexStream(
      stream->size>kMaxStreamSize || stream->offset<4)
     throw std::invalid_argument("Unsafe indexed Xbox TexStreams payload");
   const size_t base=end+1;
+  if(HasOriginalPackedBCResident(raw)) {
+    if(raw.size()-base<17u)throw std::invalid_argument("Truncated packed LFXT header");
+    const auto n=ReadBig32(raw,base+13);
+    if(n<2u || n>14u)throw std::invalid_argument("Invalid packed LFXT mip count");
+    const size_t flag=base+17u+4u*n;
+    if(flag>raw.size() || raw.size()-flag<10u ||
+       raw[flag]!=std::byte{1} || ReadBig32(raw,flag+1)!=stream_hash ||
+       ReadBig32(raw,flag+5)!=0u)
+      throw std::invalid_argument("Invalid original packed LFXT stream link");
+    return OriginalStreamLink{texture_hash,stream_hash,*stream,flag+1u};
+  }
   bool found=false;
   size_t matching=0;
   for(size_t relative: {size_t(34),size_t(22)}) {
@@ -89,7 +107,9 @@ std::optional<OriginalLfxtInlineSection> FindOriginalLfxtInlineSection(
   if(!original_hash || ResourceHash(name)!=original_hash)
     throw std::invalid_argument("USA original LFXT resource name/hash mismatch");
   const size_t start=name_end+1;
-  const size_t end=std::min(bytes.size()-8,start+128);
+  // Packed resident mip-size words precede the stream table; the maximum
+  // supported combined 14-level chain can place the suffix at +131.
+  const size_t end=std::min(bytes.size()-8,start+(HasOriginalPackedBCResident(bytes)?136u:128u));
   std::optional<OriginalLfxtInlineSection> matched;
   for(size_t at=start;at<=end;++at) {
     const uint64_t outer=ReadBig32(bytes,at);

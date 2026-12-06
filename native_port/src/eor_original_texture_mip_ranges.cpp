@@ -20,6 +20,53 @@ void ValidateOriginalMipPayloadRanges(
      plan.levels.size()!=layouts.size() || layouts.size()>14)
     throw std::invalid_argument("Original USA LFXT mip plan missing/format-family mismatch");
   const bool streamed=plan.levels.front().from_stream_archive;
+  if(streamed) {
+    const auto first=std::find_if(layouts.begin(),layouts.end(),
+        [](const auto& l){return !l.from_stream_archive;});
+    const auto count=static_cast<size_t>(first-layouts.begin());
+    const auto tail=layouts.subspan(count);
+    // Shared storage or a non-zero tile origin distinguishes a packed
+    // resident tail from the ordinary independent-level stream layout.
+    bool packed=false;
+    for(size_t i=0;i<tail.size();++i)
+      if(tail[i].source_x_blocks || tail[i].source_y_blocks ||
+         (i && tail[i].source_offset==tail[i-1].source_offset))packed=true;
+    if(packed) {
+      if(!count || tail.size()<2u || info.pixels_per_block!=4u ||
+         stream.size()<56u || tail.front().width!=plan.resident_width ||
+         tail.front().height!=plan.resident_height)
+        throw std::invalid_argument("Invalid original packed streamed BC chain");
+      (void)ValidateOriginalTexStreamEnvelope(stream);
+      const uint64_t end=stream.size()-52u;
+      uint64_t cursor=4u;
+      const auto width=layouts.front().width,height=layouts.front().height;
+      if(!width || !height || width>8192u || height>8192u)
+        throw std::invalid_argument("Invalid packed stream dimensions");
+      for(size_t i=0;i<layouts.size();++i) {
+        const auto& l=layouts[i];const auto& p=plan.levels[i];
+        const auto w=std::max(1u,width>>i),h=std::max(1u,height>>i);
+        if(l.width!=w || l.height!=h || p.width!=w || p.height!=h ||
+           l.from_stream_archive!=(i<count) || p.from_stream_archive!=(i<count))
+          throw std::invalid_argument("Packed stream mip order or extent mismatch");
+        if(i>=count)continue;
+        const auto pb=Round32((uint64_t(w)+3u)/4u);
+        const auto ph=Round32((uint64_t(h)+3u)/4u);
+        const auto size=pb*ph*info.bytes_per_block;
+        if(l.storage_pitch_blocks!=pb || l.storage_height_blocks!=ph ||
+           l.source_x_blocks || l.source_y_blocks ||
+           l.tiling!=XenosTileMode::Tiled2D || l.endian!=XenosDataEndian::NoSwap ||
+           l.source_offset!=cursor || p.aligned_storage_bytes!=size ||
+           cursor>end || size>end-cursor)
+          throw std::invalid_argument("Packed high mip allocation invalid");
+        cursor+=size;
+      }
+      if(cursor!=end)throw std::invalid_argument("Packed stream allocation extent mismatch");
+      OriginalLfxtMipPlan resident=plan;
+      resident.levels.erase(resident.levels.begin(),resident.levels.begin()+static_cast<std::ptrdiff_t>(count));
+      ValidateOriginalMipPayloadRanges(lfxt,{},section,resident,format,tail);
+      return;
+    }
+  }
   if(!streamed && layouts.size()>1) {
     // A standalone packed BC tail may share a physical allocation. Prove
     // every used compressed block is distinct, the allocation union is

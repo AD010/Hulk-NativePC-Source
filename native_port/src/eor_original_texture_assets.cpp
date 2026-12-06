@@ -59,7 +59,8 @@ std::optional<OriginalTexture> OriginalXboxTextureAssets::LoadHash(uint32_t hash
     if(result.original_stream && result.original_inline_section)
       result.original_stream_table=ParseOriginalLfxtStreamTable(
           result.original_bytes,*result.original_stream);
-    if(result.original_inline_section && result.original_stream_table)
+    const bool packed=result.original_stream && HasOriginalPackedBCResident(result.original_bytes);
+    if(!packed && result.original_inline_section && result.original_stream_table)
       result.original_mip_plan=ReconstructOriginalLfxtMipPlan(
           result.original_bytes,hash,*result.original_inline_section,
           *result.original_stream_table);
@@ -67,14 +68,25 @@ std::optional<OriginalTexture> OriginalXboxTextureAssets::LoadHash(uint32_t hash
       result.original_stream_bytes = ReadOriginalTexStream(
           stream_archive_,*result.original_stream);
     if (result.pinned_usa_index && result.original_inline_section &&
-        result.original_stream_table && result.original_mip_plan &&
-        !result.original_stream_bytes.empty()) {
-      result.verified_gpu_mips=DecodeOriginalXboxGpuMips(
-          result.original_bytes,result.original_stream_bytes,
-          *result.original_inline_section,*result.original_stream_table,
-          *result.original_mip_plan);
-      if(result.verified_gpu_mips)
-        result.original_mip_plan->absolute_source_offsets_proven=true;
+        result.original_stream_table && !result.original_stream_bytes.empty()) {
+      if(packed) {
+        // A failed packed decode must not fall back to an allocation-count
+        // chain: that silently drops original authored mip levels.
+        if(auto decoded=DecodeOriginalPackedStreamMips(
+            result.original_bytes,result.original_stream_bytes,hash,
+            *result.original_inline_section,*result.original_stream,
+            *result.original_stream_table)) {
+          result.original_mip_plan=std::move(decoded->first);
+          result.verified_gpu_mips=std::move(decoded->second);
+        }
+      } else if(result.original_mip_plan) {
+        result.verified_gpu_mips=DecodeOriginalXboxGpuMips(
+            result.original_bytes,result.original_stream_bytes,
+            *result.original_inline_section,*result.original_stream_table,
+            *result.original_mip_plan);
+        if(result.verified_gpu_mips)
+          result.original_mip_plan->absolute_source_offsets_proven=true;
+      }
     }
   }
   if (result.pinned_usa_index && !result.original_stream && result.original_inline_section) {

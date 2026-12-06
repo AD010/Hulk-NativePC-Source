@@ -1,5 +1,7 @@
 #include "../native_port/src/eor_original_texture_gpu_layout.h"
 #include <cassert>
+#include <algorithm>
+#include <cmath>
 #include <bit>
 #include "../native_port/src/eor_original_texture_mip_ranges.h"
 #include <cstring>
@@ -156,8 +158,87 @@ void CheckPackedStandaloneBC() {
   Put32(bytes,footer+48,0xa00u);
   Put32(bytes,base+13,4u);assert(!decode());
 }
+void CheckPackedStreamedBC3() {
+  // Run 352 active dimensions and 4 December source catalog for
+  // building_brick15a_ds: 512x256, 7 authored levels, 64x32 suffix.
+  // Synthetic tagged blocks verify the recovered layout, not actual art.
+  constexpr char name[]="building_brick15a_ds";
+  constexpr uint32_t rw=64,rh=32,n=4,count=3,extent=32768;
+  constexpr size_t base=4+sizeof(name),flag=base+17+4*n,
+      outer=flag+10+8*count,begin=outer+8;
+  constexpr uint32_t high_sizes[]{131072u,32768u,16384u};
+  std::vector<std::byte> lfxt(begin+extent+52u);
+  std::vector<std::byte> stream(4u+high_sizes[0]+high_sizes[1]+high_sizes[2]+52u);
+  std::memcpy(lfxt.data(),"LFXT",4);std::memcpy(lfxt.data()+4,name,sizeof(name));
+  const auto hash=hulk::eor::ResourceHash(name);
+  const auto stream_hash=hulk::eor::ResourceHash("building_brick15a_ds_STREAM");
+  assert(hash==0x7c34ccd9u);
+  Put32(lfxt,base+1,rw);Put32(lfxt,base+5,rh);
+  Put32(lfxt,base+9,std::bit_cast<uint32_t>(std::sqrt(float(rw*rh))));
+  Put32(lfxt,base+13,n);
+  lfxt[flag]=std::byte{1};Put32(lfxt,flag+1,stream_hash);
+  lfxt[flag+9]=std::byte{count};
+  OriginalLfxtStreamTable table{};
+  table.original_count_offset=flag+9;table.original_entries_offset=flag+10;
+  uint32_t cursor=4;
+  for(uint32_t i=0;i<count;++i) {
+    const uint32_t w=512u>>i,h=256u>>i;
+    const float metric=std::sqrt(float(w*h));
+    Put32(lfxt,flag+10+8*i,high_sizes[i]);
+    Put32(lfxt,flag+14+8*i,std::bit_cast<uint32_t>(metric));
+    table.levels.push_back({high_sizes[i],metric});
+    table.summed_source_bytes+=high_sizes[i];
+    std::fill_n(stream.begin()+cursor,high_sizes[i],std::byte(i+1u));
+    cursor+=high_sizes[i];
+  }
+  Put32(lfxt,outer,extent+56);Put32(lfxt,outer+4,extent+52);
+  Trailer(lfxt,0x14,rw,rh);
+  const auto footer=begin+extent;
+  Put32(lfxt,footer+28,0x810000feu);Put32(lfxt,footer+44,3u<<6);
+  Put32(lfxt,footer+48,0x4a00u);
+  Put32(stream,0,static_cast<uint32_t>(stream.size()-4u));
+  Trailer(stream,0x14,512,256);
+  const auto sf=stream.size()-52u;
+  Put32(stream,sf+28,0x840000feu);Put32(stream,sf+44,2u<<6);
+  Put32(stream,sf+48,0x20a00u);
+  std::fill_n(lfxt.begin()+begin,16384u,std::byte{4});
+  constexpr uint32_t ys[]{4u,2u,1u};
+  for(uint32_t i=1;i<n;++i)
+    for(uint32_t y=0;y<(rh>>i)/4u;++y)
+      for(uint32_t x=0;x<(rw>>i)/4u;++x) {
+        const auto at=begin+16384u+OriginalTiled2DOffset(x,ys[i-1]+y,32u,16u);
+        for(uint32_t k=0;k<16u;++k)lfxt[at+k]=std::byte(4u+i);
+      }
+  const auto section=FindOriginalLfxtInlineSection(lfxt,hash);assert(section);
+  OriginalStreamLink link{hash,stream_hash,
+      {stream_hash,4u,static_cast<uint32_t>(stream.size()),0u},flag+1u};
+  const auto parsed=ParseOriginalLfxtStreamTable(lfxt,link);
+  assert(parsed && parsed->levels.size()==count);
+  auto decode=[&]{return DecodeOriginalPackedStreamMips(lfxt,stream,hash,*section,link,table);};
+  const auto old=ReconstructOriginalLfxtMipPlan(lfxt,hash,*section,table);
+  assert(old && old->levels.size()==5u);
+  const auto decoded=decode();assert(decoded && decoded->second.layouts.size()==7u);
+  const auto& plan=decoded->first;const auto& gpu=decoded->second;
+  assert(plan.absolute_source_offsets_proven && gpu.format==XenosTextureFormat::BC3);
+  auto image=PrepareExplicitOriginalMips(gpu.format,gpu.layouts,lfxt,stream);
+  assert(image.mips.size()==7u);
+  for(uint32_t i=0;i<7u;++i) {
+    const auto& mip=image.mips[i];
+    assert(mip.width==(512u>>i) && mip.height==(256u>>i));
+    assert(std::all_of(mip.blocks.begin(),mip.blocks.end(),
+      [i](std::byte b){return b==std::byte(i+1u);}));
+  }
+  auto overlap=gpu.layouts;overlap[5].source_y_blocks=4u;
+  Reject([&]{ValidateOriginalMipPayloadRanges(lfxt,stream,*section,plan,gpu.format,overlap);});
+  auto gap=gpu.layouts;gap[1].source_offset+=16u;
+  Reject([&]{ValidateOriginalMipPayloadRanges(lfxt,stream,*section,plan,gpu.format,gap);});
+  Put32(stream,sf+48,0xa00u);assert(!decode());Put32(stream,sf+48,0x20a00u);
+  Put32(lfxt,flag+5,1u);assert(!decode());Put32(lfxt,flag+5,0u);
+  Put32(lfxt,footer+44,2u<<6);assert(!decode());
+}
 } // namespace
 int main() {
+  CheckPackedStreamedBC3();
   CheckStandalone();
   CheckPackedStandaloneBC();
   // GPU descriptor fixture coverage: DXT1 (0x12), DXT4_5 (0x14),

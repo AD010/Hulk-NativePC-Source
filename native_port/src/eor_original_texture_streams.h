@@ -11,6 +11,8 @@
 #include <span>
 #include <vector>
 namespace hulk::eor::textures {
+// Original BC descriptor has an authored packed resident mip tail.
+bool HasOriginalPackedBCResident(std::span<const std::byte> lfxt) noexcept;
 struct OriginalStreamLink {
   uint32_t original_texture_hash=0;
   uint32_t original_stream_hash=0;

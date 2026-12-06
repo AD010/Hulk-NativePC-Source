@@ -56,8 +56,8 @@ uint32_t PaddedBlocks(uint32_t texels, uint32_t block) {
 // decoder. Retain the original compressed blocks and exact source offsets;
 // do not import a Direct3D9 DDS or synthesize missing lower levels.
 std::optional<std::pair<OriginalLfxtMipPlan,VerifiedOriginalXboxGpuMipChain>>
-DecodePackedStandaloneBC(std::span<const std::byte> lfxt,
-    const OriginalLfxtInlineSection& section,size_t base) {
+DecodePackedResidentBC(std::span<const std::byte> lfxt,
+    const OriginalLfxtInlineSection& section,size_t base,bool streamed) {
   XenosTextureFormat format=XenosTextureFormat::Unknown;
   uint32_t w=0,h=0;
   if(!KnownDescriptor(lfxt,format,w,h))return {};
@@ -73,9 +73,9 @@ DecodePackedStandaloneBC(std::span<const std::byte> lfxt,
      (word5&4095u)!=0xa00u || (word0&3u)!=2u || !(word0>>31) ||
      BE32(lfxt,base+1)!=w || BE32(lfxt,base+5)!=h ||
      std::to_integer<uint8_t>(lfxt[base])>1u)return {};
-  const auto outer=base+18u+4u*n;
-  if(section.outer_length_field_offset!=outer || outer>=lfxt.size() ||
-     lfxt[outer-1]!=std::byte{0})return {};
+  const auto flag=base+17u+4u*n;
+  if(flag>=lfxt.size() || lfxt[flag]!=(streamed?std::byte{1}:std::byte{0}) ||
+     (!streamed && section.outer_length_field_offset!=flag+1u))return {};
   const auto metric=std::bit_cast<float>(BE32(lfxt,base+9));
   const auto expected=std::sqrt(double(w)*h);
   if(!std::isfinite(metric) || std::abs(double(metric)-expected)>
@@ -180,7 +180,7 @@ DecodeOriginalStandaloneMip(std::span<const std::byte> lfxt, uint32_t original_h
   // Multi-level standalone BC resources use packed tail coordinates,
   // unlike the ordinary single allocation with an explicit byte count.
   if(BE32(lfxt,base+13)>1u)
-    return DecodePackedStandaloneBC(lfxt,section,base);
+    return DecodePackedResidentBC(lfxt,section,base,false);
   if (verified->outer_length_field_offset!=base+22 || lfxt[base+21]!=std::byte{0} ||
       BE32(lfxt,base+13)!=1) return std::nullopt;
   const uint64_t payload=section.inline_data_bytes-kDescriptorBytes;
@@ -213,6 +213,102 @@ DecodeOriginalStandaloneMip(std::span<const std::byte> lfxt, uint32_t original_h
   VerifiedOriginalXboxGpuMipChain gpu{format,{level}};
   ValidateOriginalMipPayloadRanges(lfxt,{},section,plan,format,gpu.layouts);
   return std::pair{std::move(plan),std::move(gpu)};
+}
+std::optional<std::pair<OriginalLfxtMipPlan,VerifiedOriginalXboxGpuMipChain>>
+DecodeOriginalPackedStreamMips(std::span<const std::byte> lfxt,
+    std::span<const std::byte> stream,uint32_t original_hash,
+    const OriginalLfxtInlineSection& section,const OriginalStreamLink& link,
+    const OriginalLfxtStreamTable& table) {
+  // Port the authenticated packed_bc_streams.py layout, not its DDS
+  // serialization: preserve every compressed block and original ARC offset.
+  if(!HasOriginalPackedBCResident(lfxt) || stream.size()<56u ||
+     stream.size()>(64u<<20) || link.original_texture_hash!=original_hash ||
+     !link.original_stream_hash || link.indexed_stream.hash!=link.original_stream_hash ||
+     link.indexed_stream.reserved || link.indexed_stream.size!=stream.size())return {};
+  const auto verified=FindOriginalLfxtInlineSection(lfxt,original_hash);
+  if(!verified || verified->outer_length_field_offset!=section.outer_length_field_offset ||
+     verified->inner_length_field_offset!=section.inner_length_field_offset ||
+     verified->inline_data_offset!=section.inline_data_offset ||
+     verified->inline_data_bytes!=section.inline_data_bytes ||
+     section.inline_data_bytes<=kDescriptorBytes)return {};
+  const auto end=std::find(lfxt.begin()+4,lfxt.end(),std::byte{0});
+  const size_t base=static_cast<size_t>(end-lfxt.begin())+1;
+  if(base>lfxt.size() || lfxt.size()-base<17u)return {};
+  const auto n=BE32(lfxt,base+13);
+  if(n<2u || n>14u)return {};
+  const size_t flag=base+17u+4u*n;
+  const size_t count=table.levels.size();
+  if(!count || count>13u || count+n>14u ||
+     flag>lfxt.size() || lfxt.size()-flag<10u ||
+     lfxt[flag]!=std::byte{1} ||
+     link.original_stream_hash_offset!=flag+1u ||
+     BE32(lfxt,flag+1)!=link.original_stream_hash ||
+     BE32(lfxt,flag+5)!=0u ||
+     std::to_integer<size_t>(lfxt[flag+9])!=count ||
+     table.original_count_offset!=flag+9u ||
+     table.original_entries_offset!=flag+10u ||
+     section.outer_length_field_offset!=flag+10u+8u*count)return {};
+  const auto* name=reinterpret_cast<const char*>(lfxt.data()+4);
+  if(ResourceHash(std::string(name,static_cast<size_t>(end-lfxt.begin())-4u)+"_STREAM")
+       !=link.original_stream_hash)return {};
+  auto resident=DecodePackedResidentBC(lfxt,section,base,true);
+  if(!resident || resident->second.layouts.size()!=n)return {};
+  auto& plan=resident->first;
+  auto& gpu=resident->second;
+  XenosTextureFormat sf=XenosTextureFormat::Unknown;
+  uint32_t sw=0,sh=0;
+  const uint64_t full_w=uint64_t(plan.resident_width)<<count;
+  const uint64_t full_h=uint64_t(plan.resident_height)<<count;
+  if(full_w>8192u || full_h>8192u ||
+     !KnownDescriptor(stream,sf,sw,sh) || sf!=gpu.format ||
+     full_w!=sw || full_h!=sh ||
+     count+n>static_cast<size_t>(std::bit_width(std::max(sw,sh))))return {};
+  (void)ValidateOriginalTexStreamEnvelope(stream);
+  const auto info=GetTextureBlockInfo(sf);
+  const auto stream_footer=stream.last(kDescriptorBytes);
+  const auto resident_footer=lfxt.last(kDescriptorBytes);
+  const auto word0=BE32(stream_footer,28);
+  const auto pitch=PaddedBlocks(sw,4u),rows=PaddedBlocks(sh,4u);
+  const uint64_t allocation=uint64_t(pitch)*rows*info.bytes_per_block;
+  if((word0&1023u)!=(BE32(resident_footer,28)&1023u) || !(word0>>31) ||
+     ((word0>>22)&511u)*32u!=pitch*4u ||
+     BE32(stream_footer,44)!=uint32_t((count-1u)<<6) ||
+     BE32(stream_footer,48)!=uint32_t(((count>1u?allocation/4096u:0u)<<12)|0xa00u))return {};
+  std::vector<OriginalLfxtMipLevel> high;
+  std::vector<SourceMipLayout> layouts;
+  high.reserve(count+n);layouts.reserve(count+n);
+  const uint64_t stream_end=stream.size()-kDescriptorBytes;
+  uint64_t cursor=4u;
+  for(size_t i=0;i<count;++i) {
+    const uint32_t w=sw>>i,h=sh>>i;
+    const auto pb=PaddedBlocks(w,4u),ph=PaddedBlocks(h,4u);
+    const uint64_t bytes=uint64_t(pb)*ph*info.bytes_per_block;
+    const auto& entry=table.levels[i];
+    const size_t at=flag+10u+8u*i;
+    const double metric=std::sqrt(double(w)*h);
+    if(!bytes || bytes>UINT32_MAX || bytes%4096u ||
+       bytes!=entry.source_aligned_bytes || BE32(lfxt,at)!=bytes ||
+       BE32(lfxt,at+4)!=std::bit_cast<uint32_t>(entry.original_level_metric) ||
+       !std::isfinite(entry.original_level_metric) ||
+       std::abs(double(entry.original_level_metric)-metric)>std::max(0.01,metric*0.00002) ||
+       cursor>stream_end || bytes>stream_end-cursor)return {};
+    SourceMipLayout l{};
+    l.width=w;l.height=h;l.source_offset=cursor;l.from_stream_archive=true;
+    l.storage_pitch_blocks=pb;l.storage_height_blocks=ph;
+    l.tiling=XenosTileMode::Tiled2D;l.endian=XenosDataEndian::NoSwap;
+    layouts.push_back(l);
+    high.push_back({w,h,static_cast<uint32_t>(bytes),true});
+    cursor+=bytes;
+  }
+  if(cursor!=stream_end || cursor-4u!=table.summed_source_bytes)return {};
+  high.insert(high.end(),plan.levels.begin(),plan.levels.end());
+  layouts.insert(layouts.end(),gpu.layouts.begin(),gpu.layouts.end());
+  plan.levels=std::move(high);
+  gpu.layouts=std::move(layouts);
+  try {
+    ValidateOriginalMipPayloadRanges(lfxt,stream,section,plan,gpu.format,gpu.layouts);
+  } catch(const std::invalid_argument&) {return {};}
+  return resident;
 }
 std::optional<VerifiedOriginalXboxGpuMipChain> DecodeOriginalXboxGpuMips(
     std::span<const std::byte> lfxt,std::span<const std::byte> stream,
