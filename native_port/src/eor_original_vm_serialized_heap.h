@@ -3,6 +3,7 @@
 #include "eor_original_vm_integer_value.h"
 #include "eor_original_vm_vector_ops.h"
 #include "eor_original_vm_resource_descriptor.h"
+#include "eor_original_vm_resource_path.h"
 #include "eor_original_vm_integer_formatter.h"
 #include "eor_original_vm_floating_literal.h"
 #include <array>
@@ -164,6 +165,15 @@ template<class Ops> class OriginalVmSerializedHeap {
       if(j==32u)return std::nullopt;
     }
     return result;
+  }
+  // Original path assignment, restricted to ownerless/unobserved live
+  // reference objects. Stable NUL-terminated text; null uses empty text.
+  bool SetReferencePath(U p,U text){
+    std::lock_guard lock(mutex_);
+    if(!p)return false;
+    const auto type=values_.ReadWord(p);
+    if((type!=0x82001cf8u&&type!=0x82072db8u)||values_.ReadWord(p+8u)||values_.ReadWord(p+16u))return false;
+    SetOriginalVmReferencePath(p,text,ops_);return true;
   }
   bool ParseReference(U p,U text,U parse_scratch){
     std::lock_guard lock(mutex_);
