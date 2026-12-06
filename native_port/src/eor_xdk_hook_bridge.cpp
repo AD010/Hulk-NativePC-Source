@@ -211,11 +211,11 @@ std::shared_ptr<const aot::OriginalVirtualShaderIdentity>
     g_original_shader_capture_index;
 std::shared_ptr<const aot::EffectCatalog>
     g_original_effect_capture_catalog;
-OriginalGuestBufferSnapshots g_original_buffers; // guarded by g_mutex
+OriginalGuestBufferSnapshots g_original_buffers{64u<<20,CompareGuestBytes}; // guarded by g_mutex
 // Inline font batches are transient and have a separate, bounded budget.
 // Large world VB/IB allocations must not consume the original menu/HUD
 // glyph payload budget before EndVertices executes near the end of a frame.
-OriginalGuestBufferSnapshots g_original_glyph_buffers{8u<<20}; // guarded by g_mutex
+OriginalGuestBufferSnapshots g_original_glyph_buffers{8u<<20,CompareGuestBytes}; // guarded by g_mutex
 // The actual guest EoR shader method and its inner XDK Draw execute on
 // the SAME generated PPC thread. A fixed TLS stack retains the source
 // method scope without allocations, guest writes or global frame races.

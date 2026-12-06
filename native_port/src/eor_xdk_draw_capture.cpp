@@ -136,6 +136,13 @@ OriginalGuestBufferSnapshots::Capture(
     ReclaimExpiredVersions();
     if(!ReclaimUnusedSnapshotEntries(latest_,prior,retained_bytes_,budget_,bytes))return {};
   }
+  // Compare committed guest pages directly to the immutable prior
+  // revision. A failed comparison must never accept an older snapshot.
+  if(prior!=latest_.end() && compare_) {
+    const auto equal=compare_(reader_state,address,prior->second->bytes.data(),bytes);
+    if(!equal)return {};
+    if(*equal)return prior->second;
+  }
   scratch_.resize(bytes);
   // Failed/partial reads cannot fall back to an older cached revision.
   if(!reader(reader_state,address,scratch_.data(),bytes))return {};

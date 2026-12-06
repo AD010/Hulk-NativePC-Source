@@ -225,8 +225,9 @@ std::optional<UsaVertexStreamBinding> ReadUsaVertexStreamBinding(
 // reuse. Caller serializes Capture/Reset with the original frame collector.
 class OriginalGuestBufferSnapshots {
  public:
-  explicit OriginalGuestBufferSnapshots(size_t budget=64u<<20)
-      : budget_(budget) {}
+  using CompareBytes=std::optional<bool> (*)(void*,uint32_t,const std::byte*,size_t) noexcept;
+  explicit OriginalGuestBufferSnapshots(size_t budget=64u<<20,CompareBytes compare=nullptr)
+      : budget_(budget),compare_(compare) {}
   std::shared_ptr<const OriginalGuestBufferBytes> Capture(
       uint32_t object,uint32_t address,uint32_t bytes,
       ReadGuestBytes reader,void* reader_state);
@@ -239,6 +240,7 @@ class OriginalGuestBufferSnapshots {
  private:
   void ReclaimExpiredVersions() noexcept;
   size_t budget_=0,retained_bytes_=0;
+  CompareBytes compare_=nullptr;
   std::map<std::tuple<uint32_t,uint32_t,uint32_t>,
            std::shared_ptr<const OriginalGuestBufferBytes>> latest_;
   // Old revisions may outlive their cache entry via an immutable Draw.

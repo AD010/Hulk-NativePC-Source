@@ -27,6 +27,16 @@ bool CopyReadableGuestBytes(void* output,const void* source,size_t count) noexce
   std::memcpy(output,source,count);return true;
 #endif
 }
+static int CompareReadableGuestBytes(const void* source,const void* expected,size_t count) noexcept {
+#if defined(_MSC_VER)
+  __try {return std::memcmp(source,expected,count)==0?1:0;}
+  __except(GetExceptionCode()==EXCEPTION_ACCESS_VIOLATION ||
+           GetExceptionCode()==EXCEPTION_IN_PAGE_ERROR ?
+           EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH) {return -1;}
+#else
+  return std::memcmp(source,expected,count)==0?1:0;
+#endif
+}
 bool CompareExchangeGuestWord(uintptr_t address,uint32_t expected,uint32_t replacement) noexcept {
   if(address&3u)return false;
   const LONG before=std::bit_cast<LONG>(memory::BigEndianWordForLittleHost(expected));
@@ -42,12 +52,12 @@ bool CompareExchangeGuestWord(uintptr_t address,uint32_t expected,uint32_t repla
 #endif
 }
 #endif
-bool ReadGuest(void* state,uint32_t address,std::byte* output,size_t length) noexcept {
 #ifdef _WIN32
-  if(!state || !output)return false;
+namespace {
+template<class Visit>
+bool VisitReadableGuestRanges(void* state,uint32_t address,size_t length,Visit&& visit) noexcept {
   const auto range=memory::PlanGuestMemoryRange(reinterpret_cast<uintptr_t>(state),address,length);
   if(!range)return false;
-  auto* destination=output;
   // A source allocation may cross the split at E0000000. The two host
   // mappings differ by a page; do not copy across the unmapped gap.
   for(size_t n=0;n<range->count;++n) {
@@ -69,17 +79,44 @@ bool ReadGuest(void* state,uint32_t address,std::byte* output,size_t length) noe
       const uintptr_t end=region+info.RegionSize;
       if(cursor<region || cursor>=end)return false;
       const auto chunk=std::min<size_t>(remaining,end-cursor);
-      if(!CopyReadableGuestBytes(destination,reinterpret_cast<const void*>(cursor),chunk))
-        return false;
-      destination+=chunk;
+      if(!visit(reinterpret_cast<const void*>(cursor),chunk))return false;
       remaining-=chunk;
       cursor+=chunk;
     }
   }
   return true;
+}
+} // namespace
+#endif
+bool ReadGuest(void* state,uint32_t address,std::byte* output,size_t length) noexcept {
+#ifdef _WIN32
+  if(!state || !output)return false;
+  return VisitReadableGuestRanges(state,address,length,[&](const void* source,size_t chunk) {
+    if(!CopyReadableGuestBytes(output,source,chunk))return false;
+    output+=chunk;
+    return true;
+  });
 #else
   (void)state;(void)address;(void)output;(void)length;
   return false;
+#endif
+}
+std::optional<bool> CompareGuestBytes(void* state,uint32_t address,const std::byte* expected,size_t length) noexcept {
+#ifdef _WIN32
+  if(!state || !expected)return {};
+  bool equal=true;
+  const bool readable=VisitReadableGuestRanges(state,address,length,[&](const void* source,size_t chunk) {
+    const int result=CompareReadableGuestBytes(source,expected,chunk);
+    if(result<0)return false;
+    equal=equal && result==1;
+    expected+=chunk;
+    return true;
+  });
+  if(!readable)return {};
+  return equal;
+#else
+  (void)state;(void)address;(void)expected;(void)length;
+  return {};
 #endif
 }
 // Pinned SDK's xmemory.cpp maps physical RAM at virtual_membase + 4 GiB.
