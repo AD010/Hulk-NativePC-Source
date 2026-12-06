@@ -88,6 +88,36 @@ bool OriginalNotificationRequestMatches(uint32_t object,const OriginalNotificati
     if(WidgetWord(object,kNotificationRequestOffset+i*4u,read)!=request.words[i])return false;
   return true;
 }
+// The original 8234AF38 resolves Brief via native RTTI and calls
+// 8271D4B0, which tail-calls 8271D340 for its UTF-16 string. The latter
+// reads/writes the inherited string at +496 even on the variable-int class.
+template<class Read>
+std::optional<std::vector<uint16_t>> ReadOriginalNotificationBrief(uint32_t object,Read& read) {
+  const auto id=ReadOriginalWidget(object,read);
+  if(!id || id->symbol!=kNotificationBrief || id->definition!=0x595598dcu ||
+      WidgetWord(object,0,read)!=kOriginalPcTextVariableIntVtable)return {};
+  const auto tagged=WidgetWord(object,496,read);
+  if(!tagged)return {};
+  std::vector<uint16_t> text;
+  if(!*tagged)return text;
+  uint32_t ptr=*tagged&~1u;
+  if(!(*tagged&1u)) {
+    const auto data=WidgetWord(*tagged,0,read);
+    if(!data || !*data)return {};
+    ptr=*data;
+  }
+  if(!ptr || (ptr&1u))return {};
+  for(uint32_t i=0;i<=255u;++i) {
+    if(uint64_t(ptr)+2u*i>UINT32_MAX-1u)return {};
+    std::array<uint8_t,2> bytes{};
+    if(!read(ptr+2u*i,bytes.data(),bytes.size()))return {};
+    const auto unit=uint16_t(uint16_t(bytes[0])<<8|bytes[1]);
+    if(!unit)return text;
+    if(i==255u)return {};
+    text.push_back(unit);
+  }
+  return {};
+}
 struct OriginalNotificationOwner {
   OriginalPcOwnerWitness root{};
   OriginalPcOwnerWitness brief{};
