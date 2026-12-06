@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_original_state_transition.h"
 #include "eor_original_shader_array.h"
+#include "eor_original_committed_state.h"
 #include <cstdlib>
 #include <map>
 #include <vector>
@@ -31,6 +32,18 @@ inline void TestOriginalStateShaderArrays() {
   check(TransitionOriginalStateWitness(owner,2u,0u,scratch,ops)==1u);
   check((ops.events==std::vector<U>{0x29c05d30u,0x5850eb22u,0x5c71a331u}));
   check(ops.m.at(0x3018u)==1u && ops.m.at(0x3118u)==2u && ops.m.at(scratch+144u)==owner);
+  const auto read=[&](U a)->std::optional<U>{
+    const auto it=ops.m.find(a);if(it==ops.m.end())return {};return it->second;
+  };
+  check(ReadOriginalCommittedState(owner,read)==2u);
+  ops.m[owner+124u]=0u;check(!ReadOriginalCommittedState(owner,read));
+  ops.m[owner+124u]=0xfffffff0u;check(!ReadOriginalCommittedState(owner,read));
+  check(!ReadOriginalCommittedState(0xffffffc0u,read));
+  ops.m[owner+124u]=0x3100u;
+  std::optional<U> required=2u;
+  MergeOriginalStateRecoveryRequirement(required,2u);check(required==2u);
+  MergeOriginalStateRecoveryRequirement(required,{});check(!required);
+  MergeOriginalStateRecoveryRequirement(required,2u);check(!required);
   ops.m[owner+8u]=0x10000u;
   constexpr U dest=0x10000u+1024u*16u;
   for(U i=0;i<8u;++i)ops.m[dest+4u*i]=0xdeadbeefu;

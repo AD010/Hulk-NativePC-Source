@@ -9,6 +9,7 @@
 #include "eor_original_archive_layout.h"
 #include "eor_original_pause_vm.h"
 #include "eor_original_menu_shader_fields.h"
+#include "eor_original_committed_state.h"
 #include "eor_native_ui_prompts.h"
 #include "eor_original_pc_menu.h"
 #include "eor_original_frontend_exit.h"
@@ -564,23 +565,28 @@ struct PendingFrontendExit {
   uint8_t* base=nullptr;
   ui::OriginalPcOwnerWitness owner{};
   uint64_t expires=0,next=0;
+  std::optional<uint32_t> required_state;
 };
 thread_local PendingFrontendExit g_pending_frontend_exit;
 // An original StateEnter can finish before its authored title widgets
 // exist. Retain only a verified live owner, not a guest context pointer
 // or a fabricated menu event. Retry on the real input/VM thread.
 template<class Read>
-void QueueOriginalFrontendExit(uint8_t* base,uint32_t root,Read& read) {
+void QueueOriginalFrontendExit(uint8_t* base,uint32_t root,Read& read,
+    std::optional<uint32_t> required_state=std::nullopt) {
   if(!base || !ui::IsOriginalFrontendMenu(root,read,false))return;
   const auto id=ui::ReadOriginalWidget(root,read);
   if(!id)return;
   const auto owner=ui::CaptureOriginalPcOwner(*id,read);
   if(!owner)return;
   const auto now=GetTickCount64();
-  const auto& pending=g_pending_frontend_exit;
+  auto& pending=g_pending_frontend_exit;
   if(pending.base==base && pending.owner.id.object==root &&
-     ui::OriginalPcOwnerStillOwned(pending.owner,read))return;
-  g_pending_frontend_exit={base,*owner,now+5000u,now+50u};
+     ui::OriginalPcOwnerStillOwned(pending.owner,read)) {
+    hulk::eor::source_fields::MergeOriginalStateRecoveryRequirement(pending.required_state,required_state);
+    return;
+  }
+  g_pending_frontend_exit={base,*owner,now+5000u,now+50u,required_state};
 }
 thread_local uint64_t g_frontend_title_retry_until=0,g_frontend_title_retry_next=0;
 thread_local bool g_frontend_exit_release=false;
@@ -927,6 +933,12 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
        !ui::OriginalPcOwnerStillOwned(candidate.owner,read))candidate={};
     else if(now>=candidate.next) {
       candidate.next=now+50u;
+      // The source transition reports 1 even on a veto. A speculative
+      // state_r request must wait for the actual committed resource state.
+      if(candidate.required_state &&
+         hulk::eor::source_fields::ReadOriginalCommittedState(candidate.owner.id.object,
+             [&](uint32_t a){return ui::WidgetWord(a,0,read);})!=candidate.required_state)
+        return false;
       const auto retry=candidate;
       try {
         PcDispatchScope scope;
@@ -2139,7 +2151,7 @@ void ObserveOriginalEorVmState_r(
         const auto read=[&](uint32_t a,uint8_t* bytes,size_t n) {
           return ReadGuest(original_guest_base,a,reinterpret_cast<std::byte*>(bytes),n);
         };
-        QueueOriginalFrontendExit(original_guest_base,page.object,read);
+        QueueOriginalFrontendExit(original_guest_base,page.object,read,*requested);
       } else if(g_pending_frontend_exit.base==original_guest_base &&
                 g_pending_frontend_exit.owner.id.object==page.object &&
                 *requested!=0x1697A118u)g_pending_frontend_exit={};
