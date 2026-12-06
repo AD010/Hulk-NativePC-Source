@@ -1,7 +1,7 @@
 #pragma once
 #include "eor_original_vm_value_heap.h"
 #include "eor_original_vm_integer_value.h"
-#include "eor_original_vm_vector_value.h"
+#include "eor_original_vm_vector_ops.h"
 #include <array>
 #include <mutex>
 #include <optional>
@@ -76,6 +76,18 @@ template<class Ops> class OriginalVmSerializedHeap {
   U ConvertFloatNumeric(U p,U type){
     std::lock_guard lock(mutex_);
     return p&&values_.ReadWord(p)==0x82000430u?ConvertOriginalVmFloatNumeric<true>(p,type,values_):0u;
+  }
+  U CreateVector(bool four){
+    std::lock_guard lock(mutex_);
+    return CreateOriginalVmVectorValue(four,values_);
+  }
+  // Unobserved values only; 28 writable scratch bytes, nonaliasing.
+  bool ParseVector(U p,U text,U parse_scratch){
+    std::lock_guard lock(mutex_);
+    if(!p||!text||values_.ReadWord(p+8u))return false;
+    const auto type=values_.ReadWord(p);
+    if(type!=0x82000ed8u&&type!=0x820735f0u)return false;
+    return ParseOriginalVmVectorValue(p,text,type==0x820735f0u,parse_scratch,ops_);
   }
   // Snapshot only; no pointer into movable source storage is returned.
   std::optional<std::array<U,4>> ReadVectorBits(U p){
