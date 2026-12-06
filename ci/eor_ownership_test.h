@@ -53,6 +53,7 @@
 #include "eor_original_vm_association_nodes_test.h"
 #include "eor_original_vm_association_mutation_test.h"
 #include "eor_original_vm_association_tree_test.h"
+#include "eor_original_vm_association_walk_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -114,6 +115,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmAssociationNodes();
   TestOriginalVmAssociationMutation();
   TestOriginalVmAssociationTrees();
+  TestOriginalVmAssociationWalk();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
