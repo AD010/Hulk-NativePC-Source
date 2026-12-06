@@ -4,7 +4,7 @@
 using namespace hulkpc::sm3;
 int main(){
     unsigned checked=0;
-    for(unsigned c=8;c<=16;++c){
+    for(unsigned c=8;c<=17;++c){
         OwnerGeneration g{};assert(SelectOwnerGeneration(c<10,c>=10,c,g));
         if(c>=12)assert(g.indexBytes>383216u);
         if(c>=10)assert(WorldTextureIndexReadLimit(true,c)==g.indexBytes);
@@ -23,6 +23,6 @@ int main(){
         }
     }
     assert(WorldTextureIndexReadLimit(false,0)==381664u);
-    assert(!WorldTextureIndexReadLimit(true,0)&&!WorldTextureIndexReadLimit(true,17)&&!WorldTextureIndexReadLimit(false,15));
+    assert(!WorldTextureIndexReadLimit(true,0)&&!WorldTextureIndexReadLimit(true,18)&&!WorldTextureIndexReadLimit(false,15));
     std::cout<<checked<<" generation combinations; exact file limits and invalid identities rejected\n";
 }

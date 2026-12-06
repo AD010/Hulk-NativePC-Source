@@ -32,7 +32,7 @@ def check_delta(original, replacement):
 
 
 def profile(src, dst, generation=10, capture=False):
-    common.need(generation in (10, 11, 12, 13, 14, 15, 16) and (not capture or generation >= 11), 'invalid capture generation')
+    common.need(generation in (10, 11, 12, 13, 14, 15, 16, 17) and (not capture or generation >= 11), 'invalid capture generation')
     config = configparser.ConfigParser(interpolation=None, strict=True)
     config.optionxform = str
     with src.open(encoding='utf-8-sig') as f:
@@ -137,7 +137,7 @@ if __name__ == '__main__':
     for n in ('source', 'original-index', 'candidate', 'output'): p.add_argument('--' + n, type=Path, required=True)
     p.add_argument('--geometry', type=Path)
     p.add_argument('--stage-pair', type=Path, help='Exact private destruction resource overlay; other archives remain Category 10')
-    p.add_argument('--destruction-generation', type=int, choices=(10, 11, 12, 13, 14, 15, 16),
+    p.add_argument('--destruction-generation', type=int, choices=(10, 11, 12, 13, 14, 15, 16, 17),
                    help='Explicit overlay generation (default 11 with --stage-pair, otherwise 10)')
     p.add_argument('--owner-banks', type=Path, help='Exact WIR2 and selected owner bank; observation only')
     print(json.dumps(stage(**vars(p.parse_args())), indent=2))
