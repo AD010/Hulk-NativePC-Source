@@ -19,6 +19,22 @@ inline constexpr FrontendEvent OriginalFrontendEvent(uint32_t symbol) noexcept {
 enum class FrontendExitMode : uint8_t { Idle, Selected, Confirm };
 enum class FrontendBoundary : uint8_t { None, First, Last };
 enum class FrontendExitKey : uint8_t { None, Escape, Yes, No, Select, Previous, Next };
+// Original PC HULK.EXE (SHA256 6d71e479...b233):
+// 004D9D50 submits (0,1,F0C1B7AA,6D795CC6,004D8F40,0,0).
+// 004DDC10 creates a 0x24-byte request; 004DD7D0 selects the
+// UIWidget_Notification template ADC7B280 for request argument 1.
+// 004DD8E0 records response 0, 004DD920 records response 1 for type 0.
+// 004DDAB0 sets the completion guard before invoking callback(result,context).
+// 004D8F40 calls USER32 PostQuitMessage(0) iff result == 0.
+// The title adapter below maps PC input to these recovered result codes;
+// it does not claim to implement the original notification widget lifecycle.
+inline constexpr uint32_t kOriginalPcQuitTextId=0xf0c1b7aau;
+inline constexpr uint32_t kOriginalPcQuitTextGroup=0x6d795cc6u;
+inline constexpr uint32_t kOriginalPcQuitNotificationDefinition=0xadc7b280u;
+enum class OriginalPcQuitResult : uint32_t { Accept=0u, Cancel=1u };
+inline constexpr bool OriginalPcQuitCallbackRequestsExit(uint32_t result) noexcept {
+  return result==0u;
+}
 struct FrontendExitDecision { bool consume=false, repaint=false, close=false; };
 class FrontendExitState {
  public:
@@ -73,8 +89,9 @@ class FrontendExitState {
       yes_=key==FrontendExitKey::Next;return {true,true,false};
     }
     if(key==FrontendExitKey::Yes || key==FrontendExitKey::No || key==FrontendExitKey::Select) {
-      const bool close=key==FrontendExitKey::Yes || (key==FrontendExitKey::Select && yes_);
-      Reset();return {true,true,close};
+      const auto result=(key==FrontendExitKey::Yes || (key==FrontendExitKey::Select && yes_)) ?
+          OriginalPcQuitResult::Accept : OriginalPcQuitResult::Cancel;
+      Reset();return {true,true,OriginalPcQuitCallbackRequestsExit(static_cast<uint32_t>(result))};
     }
     return {};
   }
