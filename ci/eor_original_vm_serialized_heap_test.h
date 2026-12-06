@@ -39,7 +39,7 @@ inline void TestOriginalVmSerializedHeap(){
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
-  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82ed2ea0u,0x82ed3130u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
+  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2e38u,0x82ed3de4u,0x82ed2ea0u,0x82ed3130u,0x82ed2de4u,0x82ed2de8u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
   ops.globals[0x82ed2ac0u]=1u;
   for(U i=0;i<4u;++i)ops.globals[0x82e30c60u+i]=0u;
   ops.WriteWord(0x82e30c60u,0x8200246du);ops.globals[0x8200246du]=0u;
@@ -64,6 +64,10 @@ inline void TestOriginalVmSerializedHeap(){
   InitializeOriginalVmHeapRegion(h,base,0x300040u,1u,ops);
   ops.WriteWord(m+216u,0xffffffffu);ops.WriteWord(m+232u,28u);ops.WriteByte(h,1u);
   OriginalVmSerializedHeap domain(ops,h,scratch);
+  const char self_name[]="this";
+  for(U i=0;i<sizeof self_name;++i)ops.globals[0x820728e8u+i]=static_cast<U>(self_name[i]);
+  domain.InitializeInstanceIdentifiers();
+  const U this_id=ops.ReadWord(0x82ed2de8u);check(this_id!=0u);
   for(U j=0;j<4096u;++j)ops.WriteByte(text+j,'A'+j%26u);
   constexpr U numeric=0x5100u,invalid=0x5120u,parse_scratch=0x3200u;
   const char number[]="-4294967297",bad[]="123a";
@@ -89,7 +93,7 @@ inline void TestOriginalVmSerializedHeap(){
   for(U i=0;i<sizeof expression_data;++i)ops.WriteByte(expression+i,static_cast<unsigned char>(expression_data[i]));
   constexpr U literals_text=0x5900u,invalid_literals=0x5a00u,this_literal=0x5a40u;
   const char literals_data[]="true, -42, .5, \"abc\", 'foo-bar', nothing, 'C:/art/foo-bar.model' as model;";
-  const char invalid_data[]="false, null";
+  const char invalid_data[]="false, null, !";
   const char this_data[]="this";
   for(U i=0;i<sizeof literals_data;++i)ops.WriteByte(literals_text+i,static_cast<unsigned char>(literals_data[i]));
   for(U i=0;i<sizeof invalid_data;++i)ops.WriteByte(invalid_literals+i,static_cast<unsigned char>(invalid_data[i]));
@@ -137,11 +141,12 @@ inline void TestOriginalVmSerializedHeap(){
       check(domain.ResourceDescriptorListCount(list)==1u);
       ops.WriteWord(cursor,invalid_literals);
       check(!domain.ParseLiteralList(literals,cursor,0x5800u,128u,list,diagnostic));
-      check(diagnostic.unsupported==OriginalVmLiteralKind::Null&&ops.ReadWord(cursor)==invalid_literals&&!domain.ReadLiteralListEntry(literals,0u));
+      check(diagnostic.prefix==0x82073414u&&diagnostic.unsupported==OriginalVmLiteralKind::None&&ops.ReadWord(cursor)==invalid_literals&&!domain.ReadLiteralListEntry(literals,0u));
       check(domain.ReadResourceDescriptorListEntry(list,0u)==std::pair<std::string,U>{"C:/art/foo-bar.model",5u});
       check(domain.ClearResourceDescriptorList(list)&&domain.ClearLiteralList(literals));
       ops.WriteWord(cursor,this_literal);
-      check(!domain.ParseLiteral(cursor,0x5800u,128u,0u,diagnostic)&&diagnostic.unsupported==OriginalVmLiteralKind::This&&ops.ReadWord(cursor)==this_literal);
+      const U self=domain.ParseLiteral(cursor,0x5800u,128u,0u,diagnostic);
+      check(self&&domain.ReadInstancePath(self)==std::vector<U>{this_id}&&ops.ReadWord(cursor)==this_literal+4u&&domain.DestroyValue(self));
 
       check(!domain.CreateResourceDescriptor(reference_text,invalid));
       const U descriptor=domain.CreateResourceDescriptor(reference_text,category_text);
@@ -224,7 +229,7 @@ inline void TestOriginalVmSerializedHeap(){
   for(auto& thread:threads)thread.join();
   sweeper.join();domain.Reclaim();
   check(iterations==workers*rounds&&reclaims==rounds);
-  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2e38u)&&!ops.ReadWord(0x82ed3de4u)&&!ops.ReadWord(0x82ed2ea0u)&&!ops.ReadWord(0x82ed3130u));
+  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2e38u)&&!ops.ReadWord(0x82ed3de4u)&&!ops.ReadWord(0x82ed2ea0u)&&!ops.ReadWord(0x82ed3130u)&&!ops.ReadWord(0x82ed2de4u));
   check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
   check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
 }
