@@ -49,6 +49,15 @@ inline void TestOriginalVmSerializedHeap(){
   const std::array<const char*,4> special{"1#QNAN","1#INF","1#IND","1#SNAN"};
   const std::array<U,4> special_addr{0x8207f98cu,0x8207f994u,0x8207f99cu,0x8207f9a4u};
   for(U i=0;i<4u;++i)for(U j=0;;++j){const auto c=static_cast<unsigned char>(special[i][j]);ops.globals[special_addr[i]+j]=c;if(!c)break;}
+  constexpr std::array<const char*,15> resource_names{"resource","action","animation","font","havok","model","movie","navMesh","object","particleEffect","quickData","skeleton","sound","texture","tonemapcurve"};
+  constexpr std::array<const char*,15> resource_groups{"Unknown","Actions","Animations","Fonts","Havoks","Models","Movies","NavMeshes","Objects","PclEffects","QuickDatas","Skeletons","Sounds","Textures","ToneMapCurves"};
+  for(U i=0;i<15u;++i){
+    const U a=0x82090000u+i*64u,b=a+32u;
+    for(U j=0;j<4u;++j){ops.globals[0x82e315dcu+4u*i+j]=0u;ops.globals[0x82e315a0u+4u*i+j]=0u;}
+    ops.WriteWord(0x82e315dcu+4u*i,a);ops.WriteWord(0x82e315a0u+4u*i,b);
+    for(U j=0;;++j){const auto c=static_cast<unsigned char>(resource_names[i][j]);ops.globals[a+j]=c;if(!c)break;}
+    for(U j=0;;++j){const auto c=static_cast<unsigned char>(resource_groups[i][j]);ops.globals[b+j]=c;if(!c)break;}
+  }
   ops.WriteWord(0x82000534u,0x826b36a0u);
   InitializeOriginalVmHeapRegion(h,base,0x300040u,1u,ops);
   ops.WriteWord(m+216u,0xffffffffu);ops.WriteWord(m+232u,28u);ops.WriteByte(h,1u);
@@ -67,6 +76,9 @@ inline void TestOriginalVmSerializedHeap(){
   constexpr U reference_text=0x5180u;
   const char reference_data[]="'foo-bar'";
   for(U i=0;i<sizeof reference_data;++i)ops.WriteByte(reference_text+i,static_cast<unsigned char>(reference_data[i]));
+  constexpr U category_text=0x51a0u;
+  const char category_data[]="MoDeL";
+  for(U i=0;i<sizeof category_data;++i)ops.WriteByte(category_text+i,static_cast<unsigned char>(category_data[i]));
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
   constexpr U workers=6u,rounds=128u;
@@ -75,6 +87,14 @@ inline void TestOriginalVmSerializedHeap(){
     ++ready;while(!start.load())std::this_thread::yield();
     for(U i=0;i<rounds;++i){
       const U v=(worker*31u+i)&255u;
+      check(!domain.CreateResourceReference(v,invalid));
+      const U resource=domain.CreateResourceReference(v,category_text);check(resource&&domain.ReadDerivedReference(resource)==std::array<U,2>{v,5u});
+      check(domain.ReadResourceCategoryNames(resource)==std::array<std::string,2>{"model","Models"});
+      check(domain.ParseReference(resource,reference_text,parse_scratch)&&domain.ReadDerivedReference(resource)==std::array<U,2>{0x126de0dau,5u});
+      check(!domain.ParseReference(resource,invalid,parse_scratch)&&domain.ReadDerivedReference(resource)==std::array<U,2>{0x126de0dau,5u});
+      const U resource_int=domain.ConvertReferenceNumeric(resource,'i'),resource_string=domain.ConvertIntegerReferenceToString(resource,0x3300u);
+      check(resource_int&&resource_string&&domain.ReadScalar(resource_int)==0x126de0dau&&domain.ReadString(resource_string)=="crc[0x126de0da]");
+      check(domain.DestroyValue(resource_int)&&domain.DestroyValue(resource_string)&&domain.DestroyValue(resource));
       const U reference=domain.CreateReference(v);check(reference&&domain.ReadReference(reference)==v);
       check(domain.ParseReference(reference,reference_text,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
       check(!domain.ParseReference(reference,invalid,parse_scratch)&&domain.ReadReference(reference)==0x126de0dau);
