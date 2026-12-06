@@ -32,6 +32,11 @@ REPLAY433_PINS = {
     'MODELS.ARC': 'ad399fc79867a032b600b0d29fdef420ca85bc16bbe215f7d4b79e4639d1abf2',
     'QUICKDAT.ARC': '1b4846e0503d94f10b02b7bcb7e9cb6c0bd8fac7a187202825d0d4b1415ed5d3',
 }
+SHARED447_PINS = {
+    'index.ind': '2ef59bcbf482b23b908ad8f8306486045b16abeac585ba92e5676d6c4ad05565',
+    'MODELS.ARC': '0940e365ebf6defb0c18b1ca8fe13fc304a57f9bf3fcb5d3128dfc824724908c',
+    'QUICKDAT.ARC': 'f82a63aa8ee403ceb715b9ffc1f95d76f3d09b5290e84c093c64ca6e08c6f6ae',
+}
 HELPER_SHA = 'd80df9859c6c0feb0dc1cd7ee9cdefe014af2d55ec416713bd76145e34ce5a4f'
 BANK_SHA = '344df7ee357002e7945b417eb0942d11461c6d56896c12bf759f11ebeee19cbf'
 RIGID, COLLISION, SOURCE_COLLISION = 0xbb1a407d, 0xeeda7df3, 0x5dba1685
@@ -73,15 +78,16 @@ def build(a):
     import reproduce_181 as r
     from pc_breakable_counted_texture_routes import native_schemas,source_schemas
     src,base=Path(a.original),Path(a.base)
-    collision_replay=getattr(a,'collision_replay',False)
+    shared=getattr(a,'shared447',False)
+    collision_replay=getattr(a,'collision_replay',False) or shared
     specular=getattr(a,'specular_replay',False)
     extended=getattr(a,'separate_surface_word',False) or specular or collision_replay
     meta=Path(a.metadata_dir) if getattr(a,'metadata_dir',None) else base
-    pins=REPLAY433_PINS if collision_replay else REPLAY431_PINS if specular else REPLAY426_PINS if extended else BASE_PINS
+    pins=SHARED447_PINS if shared else REPLAY433_PINS if collision_replay else REPLAY431_PINS if specular else REPLAY426_PINS if extended else BASE_PINS
     pcidx=checked(src/'indexPC.ind',r.PINS['indexPC.ind']);xbidx=checked(src/'index(3).ind',r.PINS['index(3).ind'])
     pc,xb=r.groups(pcidx,'<'),r.groups(xbidx,'>')
     pa=checked(src/'MODELS(1).ARC',r.PINS['models/MODELS(1).ARC']);xa=checked(src/'MODELS.ARC',r.PINS['models/MODELS.ARC'])
-    bi,ca,cq=[checked(base/n,pins[n]) for n in BASE_PINS];cg=r.groups(bi,'<')
+    bi,ca,cq=[checked(Path(a.models) if shared and n=='MODELS.ARC' else base/n,pins[n]) for n in BASE_PINS];cg=r.groups(bi,'<')
     r.pcfooter(pa,pc['Models']);r.xbfooter(xa,xb['Models']);r.pcfooter(ca,cg['Models']);r.pcfooter(cq,cg['QuickDatas'])
     exe=checked(src/'HULK.EXE',r.PINS['HULK.EXE'])
     for lo,hi,pin in [(0x5b37c5,0x5b3844,'1f57fef875c3d9e3a5d468da16d000fa558ff6413ff238c8507a60bde29deda3'),(0x472f60,0x472f74,'0c5c01e55b81c9dc0c23d5d650a1d69eaaa6e002e2b81285ea0b9c8d7f98154b')]:
@@ -149,7 +155,19 @@ def build(a):
     need(at==len(bank),'QD bank extent')
     pre={k for k,(_,refs,_) in records.items() if not r.blocked(cg,refs)}
     left={m for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)}
-    need((len(pre),len(left))==((433,606) if collision_replay else (431,608) if specular else (426,614) if extended else (413,638)) and all(g=='Models' for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)),'base closure')
+    need((len(pre),len(left))==((447,584) if shared else (433,606) if collision_replay else (431,608) if specular else (426,614) if extended else (413,638)) and all(g=='Models' for _,refs,_ in records.values() for g,m in r.blocked(cg,refs)),'base closure')
+    prior_aliases={}
+    if shared:
+        from pc_breakable_model_binding import rekey_model,authenticate_model_binding
+        need(authenticate_model_binding(exe),'original model binding')
+        alias_records=json.loads(checked(a.model_aliases,'0b58824cf05c9e109e80c211ef1ba25320cb6c0fb70626214da32054373ceb82'))['records']
+        prior_aliases={int(t['id'],16):int(t['alias'],16) for t in alias_records}
+        need(len(prior_aliases)==len(alias_records)==len(set(prior_aliases.values()))==122,'prior model alias count')
+        for t in alias_records:
+            i,j=int(t['id'],16),int(t['alias'],16)
+            need(sha(r.rec(xa,xb['Models'],i))==t['source_sha256'] and sha(r.rec(ca,cg['Models'],j))==t['alias_sha256'],'prior model alias identity')
+        left={m for k in pre for g,m in records[k][1] if g=='Models' and m in pc['Models'] and m not in prior_aliases}
+        need(len(left)==125,'missing shared model census')
     obs=defaultdict(set);witness=defaultdict(set);layouts=defaultdict(set);layout_bad=set();layout_count=Counter()
     for k in sorted((cg['Models'].keys()-pc['Models'].keys())&xb['Models'].keys()):
         x,xn,xk,xm,xg,xe=get(xa,xb,k,'>');n,nn,nk,nm,ng,ne=get(ca,cg,k,'<')
@@ -214,7 +232,16 @@ def build(a):
                 for m,v in zip(xgroup[3],ngroup[3]):
                     need(m[0]==v[0] and m[7]==v[7] and r.topology(x,m,'>')==r.topology(payload,v,'<') and payload[v[6]:v[6]+v[2]*v[3]]==vertices[i],'native mesh readback');i+=1
         except (ValueError,struct.error) as err:rejected[str(err)]+=1;continue
-        additions[k]=(name,payload);stats.update(counts);audit.append(dict(model=f'{k:08x}',name=name.decode(),source_sha256=sha(x),native_sha256=sha(payload),witnesses=proof,geometry=dict(counts)))
+        if shared:
+            alias_name=f'hulkpc_xbmodel_{k:08x}'.encode()
+            alias,alias_payload=rekey_model(payload,k,alias_name)
+            need(alias not in cg['Models'] and alias not in xb['Models'] and alias not in additions,'alias namespace')
+            restored=alias_payload[:6]+name+b'\0'+alias_payload[alias_payload.index(0,6)+1:]
+            need(restored==payload,'alias inverse identity')
+            additions[alias]=(alias_name,alias_payload)
+        else:additions[k]=(name,payload)
+        stats.update(counts);audit.append(dict(model=f'{k:08x}',name=name.decode(),source_sha256=sha(x),native_sha256=sha(payload),witnesses=proof,geometry=dict(counts)))
+        if shared:audit[-1].update(alias=f'{alias:08x}',alias_sha256=sha(alias_payload))
         if specular or collision_replay:audit[-1]['material_modes']=modes
     ma,new_models=r.append(ca,cg['Models'],additions);ng=dict(cg);ng['Models']=new_models
     post={k for k,(_,refs,_) in records.items() if not r.blocked(ng,refs)};newly=post-pre
@@ -228,6 +255,13 @@ def build(a):
     need(all(ng[g]==cg[g] for g in cg if g not in ('Models','QuickDatas')),'unrelated index change')
     missing={m for _,refs,_ in records.values() for g,m in r.blocked(ng,refs)}
     files={'MODELS.ARC':ma,'QUICKDAT.ARC':qa,'index.ind':ind};report=dict(format='HulkPC-inactive-collision-replay-v1' if collision_replay else 'HulkPC-retail-specular-replay-v1' if specular else 'HulkPC-separate-surface-word-replay-v1' if extended else 'HulkPC-legacy-material-replay-candidate-v1',base_closure=len(pre),source_direct_closure=len(post),remaining_records=818-len(post),remaining_models=len(missing),new_models=len(additions),new_qd=len(qadd),new_exact_payload=exact,new_exact_no_shared_model=unshared,newly_closed=newq,geometry=dict(stats),rejected=dict(rejected),records=audit,files={n:dict(bytes=len(v),sha256=sha(v)) for n,v in files.items()},runtime_verified=False,installation_approved=False)
+    if shared:
+        maps={**prior_aliases,**{int(t['model'],16):int(t['alias'],16) for t in audit}}
+        def missing_shared(k,aliases):return {m for g,m in records[k][1] if g=='Models' and m in pc['Models'] and m not in aliases}
+        before={k for k in pre if not missing_shared(k,prior_aliases)}
+        after={k for k in post if not missing_shared(k,maps)}
+        need(len(before)==354 and post==pre and qa==cq,'shared mode base binding')
+        report.update(format='HulkPC-shared447-alias-candidate-v1',prior_bindable=len(before),new_bindable=len(after),newly_bindable_qds=[f'{k:08x}' for k in sorted(after-before)],remaining_shared_aliases=len(set().union(*(missing_shared(k,maps) for k in post))))
     output=Path(a.out).resolve();need(not output.exists() and output!=base.resolve() and output!=src.resolve(),'fresh output');output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as td:
         p=Path(td)/'candidate';p.mkdir()
@@ -242,4 +276,7 @@ if __name__=='__main__':
     p.add_argument('--separate-surface-word',action='store_true')
     p.add_argument('--specular-replay',action='store_true')
     p.add_argument('--collision-replay',action='store_true')
+    p.add_argument('--shared447',action='store_true')
+    p.add_argument('--models')
+    p.add_argument('--model-aliases')
     build(p.parse_args())

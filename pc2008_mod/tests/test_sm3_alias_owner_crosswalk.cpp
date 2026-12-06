@@ -78,7 +78,7 @@ static void corpus(char** argv){
     }
     GeometryCatalog missing;assert(!c.Load(bank,missing,m,digest));++negative;
     AuthoredMaterialCatalog noMaterials;assert(!c.Load(bank,g,noMaterials,digest));++negative;
-    assert(aliases==535&&ok==meshes);std::cout<<"owners="<<ok<<" alias_meshes="<<aliases<<" rejected="<<negative<<'\n';
+    assert(aliases==generation->aliasMeshes&&ok==meshes);std::cout<<"owners="<<ok<<" alias_meshes="<<aliases<<" rejected="<<negative<<'\n';
 }
 #endif
 int main(int argc,char** argv){
