@@ -1,2 +1,8 @@
 Owner-requested private run 236 diagnostics extraction only; corrected literal workflow insertion.
 Base: 7f0b47172c6bae9fdbd4711858310b1b003c02de
+
+Owner-requested one-time Windows x64 Release, 2026-12-06.
+Base: 893111ea6881e0d35847885850d37001a61f6a83
+Target: xbox_nativepc
+Cloud visual test: false
+Embedded guest sync: false
