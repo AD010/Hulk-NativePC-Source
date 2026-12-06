@@ -4723,7 +4723,15 @@ struct AutomaticEorOwner {
       if(contract.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal))) {
         runtime_required.insert(ordinal);continue;
       }
-      if(IsOriginalRuntimeRectDraw(call) || (call.observed_vs_matrices &&
+      // The private #361 capture establishes the LIVE XDK skin lane ABI.
+      // Until the archive-to-live skin byte order has its own proof, do
+      // not replace that stream with separately decoded archive geometry.
+      const bool skinned=call.vertex_declaration && std::any_of(
+          call.vertex_declaration->elements.begin(),call.vertex_declaration->elements.end(),
+          [](const auto& e){return e.original_packed_type==0x1a2286u &&
+              ((e.original_packed_usage>>16)&255u)==2u &&
+              ((e.original_packed_usage>>8)&255u)==0u;});
+      if(skinned || IsOriginalRuntimeRectDraw(call) || (call.observed_vs_matrices &&
           HasOriginalDepthOnlyFramebuffer(*call.observed_vs_matrices))) {runtime_required.insert(ordinal);continue;}
       if(call.kind==Kind::EndVertices) {
         if(call.inline_vertices)runtime_required.insert(ordinal);

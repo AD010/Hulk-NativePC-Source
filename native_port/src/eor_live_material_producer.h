@@ -651,7 +651,11 @@ inline std::optional<model::VerifiedAttributeLayout> RuntimeAttribute(
     case 0x2a23b9u:n=3;break;
     case 0x1a23a6u:n=4;break;
     case 0x182886u:n=4;encoding=E::BigArgb8;break;
-    case 0x1a2286u:n=4;encoding=E::UInt8;break;
+    case 0x1a2286u:
+      n=4;
+      encoding=((e.original_packed_usage>>16)&255u)==2u &&
+               ((e.original_packed_usage>>8)&255u)==0u ? E::XdkBlendIndicesUInt8x4 : E::UInt8;
+      break;
     case 0x1a2086u:n=4;encoding=E::UNorm8;break;
     case 0x1a2186u:n=4;encoding=E::SNorm8;break;
     case 0x2c2359u:n=2;encoding=E::BigSInt16;break;
@@ -757,7 +761,7 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
     if(!format || (input.uint_bits && input.location!=1u &&
         input.location!=2u && input.location!=9u) ||
        (input.location==9u && (!input.uint_bits ||
-          format->encoding!=model::AttributeEncoding::UInt8)))
+          format->encoding!=model::AttributeEncoding::XdkBlendIndicesUInt8x4)))
       throw std::invalid_argument("Unsupported transient scalar vertex format");
     if(input.uint_bits && input.location!=9u && !VerifiedRuntimeNormalTangentBits(
         input.location,input.components,element->original_packed_type,format->components,

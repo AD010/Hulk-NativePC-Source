@@ -29,6 +29,22 @@ NativeIndexedMesh Mesh() {
 }
 int main(){
  {
+   // #361 RDC: bone index 5 landed in w although the only weight
+   // was x=1.  Do not change the byte order of unrelated UINT8 inputs.
+   std::vector<std::byte> stream;
+   U32(stream,0xff000000u);U32(stream,0x00000005u);
+   U32(stream,0x238b0031u);U32(stream,0x1c001a0bu);
+   const auto weights=DecodeVerifiedAttributeBytes(stream,8,2,{0,4,AttributeEncoding::UNorm8});
+   const auto bones=DecodeVerifiedAttributeBytes(stream,8,2,{4,4,AttributeEncoding::XdkBlendIndicesUInt8x4});
+   const auto generic=DecodeVerifiedAttributeBytes(stream,8,2,{4,4,AttributeEncoding::UInt8});
+   assert((weights[0]==HostAttribute{1.f,0.f,0.f,0.f}));
+   assert((bones[0]==HostAttribute{5.f,0.f,0.f,0.f}));
+   assert((bones[1]==HostAttribute{11.f,26.f,0.f,28.f}));
+   assert((generic[0]==HostAttribute{0.f,0.f,0.f,5.f}));
+   assert((generic[1]==HostAttribute{28.f,0.f,26.f,11.f}));
+   Reject([&]{(void)DecodeVerifiedAttributeBytes(stream,8,2,{4,3,AttributeEncoding::XdkBlendIndicesUInt8x4});});
+ }
+ {
    NativeIndexedMesh source;
    source.original_vertex_stride=16;
    source.original_attribute_count=2;

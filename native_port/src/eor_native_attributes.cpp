@@ -21,7 +21,8 @@ uint32_t ComponentBytes(AttributeEncoding e) {
     case AttributeEncoding::BigArgb8:
     case AttributeEncoding::UNorm8:
     case AttributeEncoding::SNorm8:
-    case AttributeEncoding::UInt8:return 1;
+    case AttributeEncoding::UInt8:
+    case AttributeEncoding::XdkBlendIndicesUInt8x4:return 1;
   }
   throw std::invalid_argument("Unknown verified EoR vertex attribute encoding");
 }
@@ -59,7 +60,8 @@ float Convert(const std::byte* p, AttributeEncoding e) {
       const int32_t signedValue=(raw&0x80)?raw-0x100:raw;
       return std::max(-1.f,float(signedValue)/127.f);
     }
-    case AttributeEncoding::UInt8:return float(std::to_integer<uint8_t>(*p));
+    case AttributeEncoding::UInt8:
+    case AttributeEncoding::XdkBlendIndicesUInt8x4:return float(std::to_integer<uint8_t>(*p));
     case AttributeEncoding::BigUInt16:return float(Read16(p));
     case AttributeEncoding::BigSInt16: {
       const auto v=Read16(p);return float((v&0x8000u)?int32_t(v)-65536:int32_t(v));
@@ -155,7 +157,8 @@ std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
                     layout.encoding==AttributeEncoding::BigSNorm10_10_10;
   if(stride<4 || stride>192 || stride%4 ||
      !layout.components || layout.components>4 ||
-     (layout.encoding==AttributeEncoding::BigArgb8 && layout.components!=4) ||
+     ((layout.encoding==AttributeEncoding::BigArgb8 ||
+       layout.encoding==AttributeEncoding::XdkBlendIndicesUInt8x4) && layout.components!=4) ||
      layout.original_byte_offset>stride ||
      (packed ? (layout.components!=3 || bytes>stride-layout.original_byte_offset) :
       uint32_t(layout.components)*bytes>stride-layout.original_byte_offset) ||
@@ -183,7 +186,12 @@ std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
     for(uint32_t c=0;c<layout.components;++c) {
       // A big-endian D3DCOLOR word is A,R,G,B in memory. The XDK
       // declaration fetch presents R,G,B,A to the shader.
-      const uint32_t component=layout.encoding==AttributeEncoding::BigArgb8 ? (c+1u)%4u : c;
+      // Build 361, private 12.rdc: the captured uint4 index lanes are
+      // reversed relative to their paired UNORM8 weights. All seven
+      // independent live skin streams agree (6027 vertices; six nontrivial).
+      // Fix the exact XDK skin semantic, not arbitrary UBYTE4 data.
+      const uint32_t component=layout.encoding==AttributeEncoding::BigArgb8 ? (c+1u)%4u :
+          layout.encoding==AttributeEncoding::XdkBlendIndicesUInt8x4 ? 3u-c : c;
       const float v=Convert(p+component*bytes,layout.encoding);
       if(!std::isfinite(v))
         throw std::invalid_argument("Nonfinite original EoR vertex attribute");
