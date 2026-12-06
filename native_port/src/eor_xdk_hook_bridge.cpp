@@ -242,7 +242,7 @@ thread_local uint8_t g_source_shader_method_depth=0;
 thread_local uint32_t g_source_shader_rejected_nesting=0;
 // A nested shader or completed render item may change device bindings.
 thread_local UsaAppliedMaterial g_applied_item_material{};
-thread_local std::optional<native::EngineGeometrySubmission> g_engine_geometry_entry;
+thread_local std::optional<native::EngineGeometryEntry> g_engine_geometry_entry;
 thread_local uint8_t* g_engine_geometry_base=nullptr;
 // Keep the actual last pass/descriptor setter arguments independently of
 // the optional virtual-method scope. AOT can call the inline font wrapper
@@ -1929,18 +1929,17 @@ ScopedOriginalEorRenderItem::ScopedOriginalEorRenderItem(
     g_engine_geometry_entry.reset();
     g_engine_geometry_base=nullptr;
     if(original_guest_base && CaptureEnabled()) {
-      const auto read=[&](uint32_t address)->std::optional<uint32_t>{
-        std::array<std::byte,4> bytes{};
-        if(!ReadGuest(original_guest_base,address,bytes.data(),bytes.size()))return {};
-        return MaterialWord(bytes.data());
-      };
       const auto kind=original_method_guest==0x82667648u?
           native::EngineGeometryKind::IndexedTriangles:
           original_method_guest==0x826676c0u?native::EngineGeometryKind::Points:
           native::EngineGeometryKind::ScreenStrip;
-      g_engine_geometry_entry=native::PrepareEngineGeometrySubmission(
-          kind,original_ctx.r3.u32,original_ctx.r4.u32,read);
-      if(g_engine_geometry_entry)g_engine_geometry_base=original_guest_base;
+      // Keep identity only. The original declaration setter can replace
+      // the declaration object during the call (826623B8).
+      if(original_ctx.r3.u32 && original_ctx.r4.u32) {
+        g_engine_geometry_entry=native::EngineGeometryEntry{
+            kind,original_ctx.r3.u32,original_ctx.r4.u32};
+        g_engine_geometry_base=original_guest_base;
+      }
     }
   }
   if(!CaptureEnabled() || !g_source_shader_method_depth ||
@@ -2628,28 +2627,41 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     if(image.base!=guest_base) {
       image={guest_base,false,false,false};
       const auto fingerprint=[&](uint32_t addr,size_t size,uint64_t expected) {
-        std::array<std::byte,120> bytes{};
+        std::array<std::byte,256> bytes{};
         if(size>bytes.size() || !ReadGuest(guest_base,addr,bytes.data(),size))return false;
         uint64_t hash=0xcbf29ce484222325ull;
         for(size_t i=0;i<size;++i)
           hash=(hash^std::to_integer<uint8_t>(bytes[i]))*0x100000001b3ull;
         return hash==expected;
       };
-      image.indexed=fingerprint(0x82667648u,0x78u,0x3dd4ad253a230bdfull) &&
+      const bool stream_contract=
+          fingerprint(0x826761d8u,0x58u,0xd99919991d9ed1e7ull) &&
+          fingerprint(0x82676230u,0x54u,0x5a14ce47e528bc39ull) &&
+          fingerprint(0x826623b8u,0xb0u,0x0bcf4d49a2900eefull) &&
+          fingerprint(0x8287e650u,0xf8u,0xd3c54fb668c66375ull);
+      const bool index_contract=fingerprint(0x82676190u,0x44u,0xb737e464a23a3ef2ull);
+      image.indexed=stream_contract && index_contract &&
+                    fingerprint(0x82667648u,0x78u,0x3dd4ad253a230bdfull) &&
                     fingerprint(0x82676288u,0x34u,0x24259fb7d422584dull);
-      image.quad=fingerprint(0x8268bf98u,0x64u,0x44d4d951bb925d7full) &&
+      image.quad=stream_contract && fingerprint(0x8268bf98u,0x64u,0x44d4d951bb925d7full) &&
                  fingerprint(0x826762c0u,0x28u,0x03f51a528c7ae7400ull);
-      image.points=fingerprint(0x826676c0u,0x70u,0x849996e1c3529135ull) &&
+      image.points=stream_contract && index_contract && fingerprint(0x826676c0u,0x70u,0x849996e1c3529135ull) &&
                    fingerprint(0x826762c0u,0x28u,0x03f51a528c7ae7400ull);
     }
     if((draw.lr==0x826676A8u && image.indexed) ||
        (draw.lr==0x8268BFE4u && image.quad) ||
        (draw.lr==0x82667718u && image.points)) {
-      // Source body fingerprints above authenticate the entry snapshot.
-      // Do not reconstruct geometry from callee-saved r30/r31 at Draw.
-      if(g_engine_geometry_entry && g_engine_geometry_base==guest_base)
-        draw.original_geometry_wrapper=ValidateEngineGeometrySubmission(
-            draw,*g_engine_geometry_entry);
+      // Resolve the authentic engine binding after its setters run, not
+      // at entry: lazy declaration realization may replace the pointer.
+      if(g_engine_geometry_entry && g_engine_geometry_base==guest_base) {
+        const auto word=[&](uint32_t address)->std::optional<uint32_t>{
+          std::array<std::byte,4> bytes{};
+          if(!ReadGuest(guest_base,address,bytes.data(),bytes.size()))return {};
+          return MaterialWord(bytes.data());
+        };
+        const auto prepared=native::ReadBoundEngineGeometry(*g_engine_geometry_entry,word);
+        if(prepared)draw.original_geometry_wrapper=ValidateEngineGeometrySubmission(draw,*prepared);
+      }
       // An incomplete optional parent must not poison a real Draw that
       // has independently verified geometry. Remove ONLY the failed
       // attribution; do not remove the Draw or promote any shader or
@@ -2966,7 +2978,24 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
         const auto capture_stream=[&](uint32_t slot) {
           const uint32_t object=state.original_vertex_buffer_guest_objects[slot];
           auto& binding=draw.vertex_bindings[slot];
-          binding=ReadUsaVertexStreamBinding(state.original_guest_device,slot,object,ReadGuest,guest_base);
+          // These three source-proven EoR methods bind stream 0 at offset
+          // zero. Native preparation uses their actual resource allocation
+          // and engine stride without decoding device vertex fetch registers.
+          if(slot==0 && draw.original_geometry_wrapper &&
+             draw.original_geometry_wrapper->vertex_stride) {
+            const auto& owner=*draw.original_geometry_wrapper;
+            const auto word=[&](uint32_t address)->std::optional<uint32_t>{
+              std::array<std::byte,4> bytes{};
+              if(!ReadGuest(guest_base,address,bytes.data(),bytes.size()))return {};
+              return MaterialWord(bytes.data());
+            };
+            if(owner.vertex==object)
+              if(const auto native_buffer=native::ReadEngineVertexAllocation(
+                    owner.vertex,owner.vertex_stride,word))
+                binding=UsaVertexStreamBinding{native_buffer->object,native_buffer->address,
+                    native_buffer->bytes,0u,native_buffer->bytes,native_buffer->stride};
+          } else binding=ReadUsaVertexStreamBinding(
+              state.original_guest_device,slot,object,ReadGuest,guest_base);
           if(binding)draw.source_vertex_streams[slot]=g_original_buffers.Capture(object,
               binding->allocation_address,binding->allocation_bytes,ReadGuest,guest_base);
         };

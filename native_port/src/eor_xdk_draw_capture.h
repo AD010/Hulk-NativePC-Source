@@ -653,6 +653,7 @@ struct OriginalGeometryWrapperOwner {
   bool screen_quad=false;
   bool point_list=false;
   uint32_t element_count=0;
+  uint32_t vertex_stride=0;
 };
 struct RawDraw {
   Kind kind{};
@@ -943,7 +944,7 @@ inline std::optional<OriginalGeometryWrapperOwner> ValidateEngineGeometrySubmiss
   }
   return OriginalGeometryWrapperOwner{prepared.geometry,prepared.engine,
       prepared.device,prepared.vertex,prepared.index,prepared.declaration,
-      quad,points,prepared.count};
+      quad,points,prepared.count,prepared.vertex_stride};
 }
 inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOwner(
     const RawDraw& call,uint32_t r30,uint32_t r31,ReadGuestBytes read,void* user) noexcept {

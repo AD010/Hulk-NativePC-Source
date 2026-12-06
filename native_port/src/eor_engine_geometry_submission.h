@@ -10,6 +10,13 @@ enum class EngineGeometryKind : uint8_t { IndexedTriangles, ScreenStrip, Points 
 struct EngineGeometrySubmission {
   EngineGeometryKind kind;
   uint32_t geometry, engine, device, vertex, index, declaration, count;
+  uint32_t vertex_stride=0;
+};
+// Method entry retains only identity: declaration lazy realization can replace
+// the actual object before Draw (826761D8 calls 826623B8).
+struct EngineGeometryEntry {
+  EngineGeometryKind kind;
+  uint32_t geometry, engine;
 };
 // ReadWord(address) returns an optional decoded original 32-bit field.
 // Reject corrupt/empty geometry; original signed divide-by-three truncation
@@ -44,5 +51,44 @@ PrepareEngineGeometrySubmission(EngineGeometryKind kind, uint32_t geometry,
     out.count=*count;
   }
   return out;
+}
+// The original engine setters publish the declaration wrapper at engine+12
+// (8267620C), stream-0 wrapper at +16 (82676278), index wrapper at +20
+// (826761B8), and byte stride at +24 (82676214). Read after those setters.
+template<class ReadWord> inline std::optional<EngineGeometrySubmission>
+ReadBoundEngineGeometry(const EngineGeometryEntry& entry,ReadWord read) noexcept {
+  auto out=PrepareEngineGeometrySubmission(entry.kind,entry.geometry,entry.engine,read);
+  if(!out || uint64_t(entry.engine)+28u>(uint64_t{1}<<32))return {};
+  const bool quad=entry.kind==EngineGeometryKind::ScreenStrip;
+  const auto declaration=entry.geometry+(quad?0xc30u:0x84u);
+  if(uint64_t(declaration)+8u>(uint64_t{1}<<32))return {};
+  const auto vertex=entry.geometry+(quad?0xc50u:0x58u);
+  const auto bound_decl=read(entry.engine+12u),bound_vertex=read(entry.engine+16u);
+  const auto stride=read(entry.engine+24u),decl_stride=read(declaration+4u);
+  if(!bound_decl || *bound_decl!=declaration || !bound_vertex || *bound_vertex!=vertex ||
+     !stride || !decl_stride || *stride!=*decl_stride || !*stride ||
+     *stride>1020u || *stride%4u)return {};
+  if(!quad) {
+    const auto bound_index=read(entry.engine+20u);
+    if(!bound_index || *bound_index!=entry.geometry+0x24u)return {};
+  }
+  out->vertex_stride=*stride;
+  return out;
+}
+struct EngineVertexAllocation {
+  uint32_t object, address, bytes, stride;
+};
+// 82676230 binds stream 0 with byte offset zero and engine+24 stride.
+// Decode only the original resource's allocation metadata, not device
+// fetch registers. This is a source-data adapter, not Xenos execution.
+template<class ReadWord> inline std::optional<EngineVertexAllocation>
+ReadEngineVertexAllocation(uint32_t object,uint32_t stride,ReadWord read) noexcept {
+  if(!object || !stride || stride>1020u || stride%4u ||
+     uint64_t(object)+32u>(uint64_t{1}<<32))return {};
+  const auto tagged=read(object+24u),size=read(object+28u);
+  if(!tagged || !size || (*tagged&3u)!=3u)return {};
+  const auto address=*tagged&~3u,bytes=*size&0x03fffffcu;
+  if(!address || !bytes || uint64_t(address)+bytes>(uint64_t{1}<<32))return {};
+  return EngineVertexAllocation{object,address,bytes,stride};
 }
 } // namespace hulk::eor::native

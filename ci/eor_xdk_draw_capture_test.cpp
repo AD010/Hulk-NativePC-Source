@@ -513,7 +513,21 @@ int main() {
         hulk::eor::native::EngineGeometryKind::IndexedTriangles,0x100,0x300,read);
     assert(engine && engine->count==12 && engine->index==0x130 &&
            engine->vertex==0x160 && engine->declaration==0x900);
-    const auto from_entry=ValidateEngineGeometrySubmission(wrapper,*engine);
+    // Entry identity must survive a declaration object's lazy realization.
+    using hulk::eor::native::EngineGeometryEntry;
+    using hulk::eor::native::EngineGeometryKind;
+    const EngineGeometryEntry entry{EngineGeometryKind::IndexedTriangles,0x100,0x300};
+    W(mem,0x184,0);assert(!hulk::eor::native::ReadBoundEngineGeometry(entry,read));
+    W(mem,0x184,0x900);W(mem,0x188,32);
+    W(mem,0x30c,0x184);W(mem,0x310,0x158);
+    W(mem,0x314,0x124);W(mem,0x318,32);
+    const auto bound=hulk::eor::native::ReadBoundEngineGeometry(entry,read);
+    assert(bound && bound->vertex_stride==32 && bound->declaration==0x900);
+    W(mem,0x178,0x2003);W(mem,0x17c,0x100);
+    const auto allocation=hulk::eor::native::ReadEngineVertexAllocation(bound->vertex,bound->vertex_stride,read);
+    assert(allocation && allocation->address==0x2000 && allocation->bytes==0x100 && allocation->stride==32);
+    W(mem,0x318,36);assert(!hulk::eor::native::ReadBoundEngineGeometry(entry,read));W(mem,0x318,32);
+    const auto from_entry=ValidateEngineGeometrySubmission(wrapper,*bound);
     assert(from_entry && from_entry->element_count==12 && from_entry->index==0x130);
     wrapper.gpr[4]=15;
     assert(!ValidateEngineGeometrySubmission(wrapper,*engine));
