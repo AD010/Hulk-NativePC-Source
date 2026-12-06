@@ -1390,7 +1390,12 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("if(NOT HULK_EOR_ONLY)\n    target_sources(incredible_hulk PRIVATE src/pc_menu.cpp)",TARGET.read_text())
         self.assertIn("PcDebugOverlayEnabled() && key_down && wp == VK_F10",window)
         self.assertIn("PostMessageW(hwnd,WM_CLOSE,0,0)",window)
-        self.assertIn("return hulk::GameWindowRequestClose();",bridge)
+        self.assertIn("if(hulk::GameWindowRequestClose())",bridge)
+        settings=bridge.split("void DispatchOriginalPcMenu(",1)[1].split("CaptureOriginalCameraMenuOption(",1)[0]
+        self.assertNotIn("GameWindowRequestClose()",settings)
+        tick=bridge.split("bool TickOriginalFrontendExit(",1)[1].split("const auto down=",1)[0]
+        self.assertIn("OriginalFrontendExitStateAllowed",tick)
+        self.assertIn("ReadOriginalCommittedState",tick)
         self.assertIn("actual->size()==label.size()",bridge)
 
     def test_native_frontend_exit_retries_title_without_duplicate_creation(self):
