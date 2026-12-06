@@ -30,3 +30,8 @@ Base: 57f7f684bd20b6780c9d61ef9bee09c4f7dfe6e6
 Target: xbox_nativepc
 Cloud visual test: false
 Embedded guest sync: false
+
+Owner-requested Windows Release retry 363.
+Target: xbox_nativepc
+Cloud visual test: false
+Embedded guest sync: false
