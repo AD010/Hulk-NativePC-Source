@@ -135,6 +135,9 @@ add_executable(hulk_immutable_buffer_cache_test ../../ci/eor_immutable_buffer_ca
 target_compile_features(hulk_immutable_buffer_cache_test PRIVATE cxx_std_20)
 add_test(NAME immutable_buffer_cache COMMAND hulk_immutable_buffer_cache_test)
 add_executable(hulk_guest_memory_range_test ../../ci/eor_guest_memory_range_test.cpp)
+# The Windows memory-range header uses std::optional and std::bit_cast.
+# clang++ defaults to C++14 on this runner; require C++20 explicitly.
+target_compile_features(hulk_guest_memory_range_test PRIVATE cxx_std_20)
 add_test(NAME guest_memory_range_and_resident_permissions COMMAND hulk_guest_memory_range_test)
 
 # The actual original EFontShader DrawVertices / DrawIndexedVertices source
