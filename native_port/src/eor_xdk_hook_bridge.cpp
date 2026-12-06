@@ -14,6 +14,7 @@
 #include "eor_native_ui_prompts.h"
 #include "eor_original_pc_menu.h"
 #include "eor_original_frontend_exit.h"
+#include "eor_original_notification.h"
 #include "eor_frontend_pointer_navigation.h"
 #include "launcher/native_input_map.h"
 #include "eor_original_item_draw_owner.h"
@@ -265,6 +266,12 @@ REX_EXTERN(sub_825B9528);
 REX_EXTERN(sub_825B9D98);
 REX_EXTERN(sub_8271D340);
 REX_EXTERN(sub_8271AA60);
+REX_EXTERN(sub_8234B108);
+REX_EXTERN(sub_8234B200);
+REX_EXTERN(sub_8234B310);
+REX_EXTERN(sub_8234B350);
+REX_EXTERN(sub_8234B400);
+REX_EXTERN(sub_8234B2B8);
 namespace {
 #ifdef _WIN32
 struct PcMenuGuestScratch {
@@ -300,6 +307,12 @@ struct PcMenuGuestScratch {
       case 0x825B9D98u:fn=&sub_825B9D98;break;
       case 0x8271D340u:fn=&sub_8271D340;break;
       case 0x8271AA60u:fn=&sub_8271AA60;break;
+      case ui::kNotificationCreate:fn=&sub_8234B108;break;
+      case ui::kNotificationInitialize:fn=&sub_8234B200;break;
+      case ui::kNotificationAccept:fn=&sub_8234B310;break;
+      case ui::kNotificationDecline:fn=&sub_8234B350;break;
+      case ui::kNotificationUpdate:fn=&sub_8234B400;break;
+      case ui::kNotificationDestroy:fn=&sub_8234B2B8;break;
       default:return {};
     }
     PPCContext child=original;
@@ -363,6 +376,25 @@ struct PcMenuGuestScratch {
     const std::array<uint32_t,2> args{object,stack-640u};
     if(!Invoke(0x8271D340u,args))return false;
     const auto actual=ui::ReadOriginalPcText(object,read);
+    return actual && std::equal(label.begin(),label.end(),actual->begin(),actual->end());
+  }
+  uint32_t WriteNotificationRequest(const ui::OriginalNotificationRequest& request) {
+    if(!stack)return 0;
+    const uint32_t address=stack-768u;
+    auto* dst=reinterpret_cast<uint8_t*>(uintptr_t(base)+address);
+    for(size_t i=0;i<request.words.size();++i)
+      for(unsigned j=0;j<4u;++j)dst[i*4u+j]=uint8_t(request.words[i]>>(24u-j*8u));
+    return address;
+  }
+  template<class Read>
+  bool PaintNotificationBrief(uint32_t object,std::span<const uint16_t> label,Read& read) {
+    if(!stack || label.size()>255u || !ui::ReadOriginalNotificationBrief(object,read) ||
+       std::find(label.begin(),label.end(),0u)!=label.end())return false;
+    for(size_t i=0;i<label.size();++i){text[2*i]=uint8_t(label[i]>>8);text[2*i+1]=uint8_t(label[i]);}
+    text[2*label.size()]=text[2*label.size()+1]=0;
+    const std::array<uint32_t,2> args{object,stack-640u};
+    if(!Invoke(0x8271D340u,args))return false;
+    const auto actual=ui::ReadOriginalNotificationBrief(object,read);
     return actual && std::equal(label.begin(),label.end(),actual->begin(),actual->end());
   }
   template<class Read>
@@ -432,6 +464,7 @@ thread_local PendingOriginalPcSettings g_pending_pc_settings;
 thread_local bool g_pc_menu_dispatching=false;
 thread_local ui::OriginalFrontendExitView g_frontend_exit_view;
 thread_local ui::FrontendExitState g_frontend_exit_state;
+thread_local ui::OriginalNotificationOwner g_frontend_notification;
 thread_local ui::FrontendExitEdges g_frontend_exit_edges;
 thread_local uint8_t* g_frontend_exit_base=nullptr;
 struct PendingFrontendExit {
@@ -481,15 +514,113 @@ struct PcDispatchScope {
   PcDispatchScope(){g_pc_menu_dispatching=true;}
   ~PcDispatchScope(){g_pc_menu_dispatching=false;}
 };
+// The original manager owns allocation, instance creation, committed
+// state, input callbacks and release. Never write its globals or invent
+// a guest callback pointer to host code.
+template<class Read>
+void DiscardFrontendNotification(PcMenuGuestScratch& scratch,Read& read) {
+  if(scratch.stack && g_frontend_notification.RootOwned(read))
+    (void)scratch.Invoke(ui::kNotificationDestroy,std::span<const uint32_t>{});
+  g_frontend_notification={};
+}
+template<class Read>
+bool PaintFrontendNotification(PcMenuGuestScratch& scratch,Read& read) {
+  if(!g_frontend_notification.Owned(read))return false;
+  // The exact PC text key is absent in USA. Translate the owner's PC
+  // prompt to English while retaining its original UI_Notify markup;
+  // brackets indicate the existing host keyboard selection.
+  const std::string_view text=g_frontend_exit_state.Yes()?
+    "Are you sure you want to exit? <br><br><cmd group=UI_Notify command=NotifyAccept_z > [YES]<br><cmd group=UI_Notify command=NotifyDecline_z > NO":
+    "Are you sure you want to exit? <br><br><cmd group=UI_Notify command=NotifyAccept_z > YES<br><cmd group=UI_Notify command=NotifyDecline_z > [NO]";
+  const std::vector<uint16_t> wide(text.begin(),text.end());
+  return scratch.PaintNotificationBrief(g_frontend_notification.brief.id.object,wide,read) &&
+      g_frontend_notification.Owned(read);
+}
+template<class Read>
+bool OpenFrontendNotification(PcMenuGuestScratch& scratch,Read& read) {
+  if(!scratch.stack || g_frontend_notification.Object() ||
+     !ui::VerifyOriginalNotificationAbi(read) ||
+     ui::WidgetWord(ui::kNotificationActive,0,read)!=0u ||
+     ui::WidgetWord(ui::kNotificationQueue,0,read)!=0u)return false;
+  const auto manager=ui::WidgetWord(ui::kNotificationUiManager,0,read);
+  if(!manager || !*manager)return false;
+  const auto request=ui::OriginalNotificationRequest::DesktopExit();
+  const uint32_t address=scratch.WriteNotificationRequest(request);
+  if(!address)return false;
+  // Original 8234B400 calls Create then Initialize for the head request.
+  // With an empty original queue we take that same synchronous path;
+  // paint the PC-only text between them so StateEnter sizes the background.
+  const std::array<uint32_t,1> create{address};
+  if(scratch.Invoke(ui::kNotificationCreate,create)!=1u)return false;
+  const auto active=ui::WidgetWord(ui::kNotificationActive,0,read);
+  const auto id=active?ui::ReadOriginalWidget(*active,read):std::nullopt;
+  if(!id || id->definition!=ui::kNotificationDefinition ||
+     id->symbol!=ui::WidgetSymbol("Notification_Box") ||
+     ui::WidgetWord(id->object,0,read)!=ui::kNotificationVtable)return false;
+  const auto owner=ui::CaptureOriginalPcOwner(*id,read);
+  if(!owner)return false;
+  g_frontend_notification.root=*owner;
+  const auto fail=[&](){DiscardFrontendNotification(scratch,read);return false;};
+  auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+  ui::OriginalWidgetApi api(read,invoke,true);
+  if(!api.Verified())return fail();
+  const auto brief=api.Find(id->object,ui::kNotificationBrief);
+  const auto witness=brief?ui::CaptureOriginalPcOwner(*brief,read):std::nullopt;
+  if(!witness)return fail();
+  g_frontend_notification.brief=*witness;
+  if(!PaintFrontendNotification(scratch,read))return fail();
+  // Restore request bytes independently of any native text scratch use.
+  if(scratch.WriteNotificationRequest(request)!=address)return fail();
+  const std::array<uint32_t,2> initialize{id->object,address};
+  if(!scratch.Invoke(ui::kNotificationInitialize,initialize))return fail();
+  g_frontend_notification.initialized=true;
+  if(!g_frontend_notification.Owned(read))return fail();
+  const auto reply=ui::ReadOriginalNotificationReply(id->object,read);
+  if(!reply || reply->responded || reply->closing || reply->callback_called)return fail();
+  REXLOG_INFO("[HULK/FRONTEND-EXIT] original EIUINotification initialized owner=0x{:08X}",id->object);
+  if(std::getenv("HULK_QA_CAPTURE_DIR"))
+    REXLOG_INFO("[HULK/QA-FRONTEND] mode=confirm yes={}",g_frontend_exit_state.Yes());
+  return true;
+}
+template<class Read>
+bool CompleteFrontendNotification(PcMenuGuestScratch& scratch,Read& read,
+    std::optional<bool> explicit_accept) {
+  if(!g_frontend_notification.initialized || !g_frontend_notification.Owned(read))return false;
+  const uint32_t object=g_frontend_notification.Object();
+  auto reply=ui::ReadOriginalNotificationReply(object,read);
+  if(!reply)return false;
+  if(explicit_accept && !reply->responded) {
+    if(!scratch.Invoke(*explicit_accept?ui::kNotificationAccept:ui::kNotificationDecline,
+        std::span<const uint32_t>{}) || !g_frontend_notification.Owned(read))return false;
+    reply=ui::ReadOriginalNotificationReply(object,read);
+  }
+  if(!reply || !ui::OriginalNotificationMayDeliver(*reply))return false;
+  if(explicit_accept && reply->result!=(*explicit_accept?0u:1u))return false;
+  // Original 8234B048 sets completion flags before its callback; update
+  // owns the actual native cleanup. This host request has a null PPC
+  // callback, so only the verified response zero is allowed to close Win32.
+  if(reply->result==0u) {
+    if(hulk::GameWindowRequestClose())
+      REXLOG_INFO("[HULK/FRONTEND-EXIT] confirmed Windows close");
+    else REXLOG_WARN("[HULK/FRONTEND-EXIT] window close unavailable");
+  }
+  (void)scratch.Invoke(ui::kNotificationUpdate,std::span<const uint32_t>{});
+  g_frontend_notification={};
+  g_frontend_exit_state.Reset();
+  return true;
+}
 void ForgetFrontendExit() noexcept {
   g_pending_frontend_exit={};
   g_frontend_title_retry_until=g_frontend_title_retry_next=0;
   g_frontend_exit_view.Discard();g_frontend_exit_state.Reset();
+  g_frontend_notification={};
   g_frontend_exit_edges.Reset();g_frontend_exit_base=nullptr;g_frontend_exit_release=false;
   ResetFrontendPointer();
 }
 template<class Read>
 void RestoreFrontendExit(PcMenuGuestScratch& scratch,Read& read) {
+  if(g_frontend_notification.Object())
+    DiscardFrontendNotification(scratch,read);
   auto paint=[&](uint32_t object,std::span<const uint16_t> v){return scratch.PaintWide(object,v,read);};
   auto hide=[&](uint32_t object,bool value){return scratch.SetTextHidden(object,value,read);};
   if(scratch.stack)try{(void)g_frontend_exit_view.Restore(read,paint,hide);}catch(...){}
@@ -513,16 +644,25 @@ bool PaintFrontendExit(PcMenuGuestScratch& scratch,Read& read) {
 template<class Read>
 bool ApplyFrontendExitDecision(const ui::FrontendExitDecision& decision,
     PcMenuGuestScratch& scratch,Read& read) {
-  // Original 004DDAB0/004DD6D0 commit the response and invoke its
-  // callback before destroying the dialog. Repainting title widgets
-  // must not veto a confirmed response after the state has consumed it.
-  if(decision.close) {
-    if(hulk::GameWindowRequestClose()) {
-      REXLOG_INFO("[HULK/FRONTEND-EXIT] confirmed Windows close");
-      RestoreFrontendExit(scratch,read);
-      return true;
+  if(g_frontend_notification.Object()) {
+    if(g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm) {
+      if(decision.repaint && !PaintFrontendNotification(scratch,read)) {
+        DiscardFrontendNotification(scratch,read);g_frontend_exit_state.Reset();
+      }
+      return decision.consume;
     }
-    REXLOG_WARN("[HULK/FRONTEND-EXIT] window close unavailable");
+    if(!CompleteFrontendNotification(scratch,read,decision.close)) {
+      DiscardFrontendNotification(scratch,read);g_frontend_exit_state.Reset();
+    }
+    (void)PaintFrontendExit(scratch,read);
+    return true;
+  }
+  if(g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm) {
+    if(!OpenFrontendNotification(scratch,read)) {
+      REXLOG_WARN("[HULK/FRONTEND-EXIT] original Notification unavailable; no footer fallback");
+      g_frontend_exit_state.Reset();(void)PaintFrontendExit(scratch,read);
+    }
+    return decision.consume;
   }
   if(decision.repaint && !PaintFrontendExit(scratch,read))return true;
   return decision.consume;
@@ -882,6 +1022,16 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
       }
     }
   }
+  // Observe only the owned original modal, before processing another
+  // input edge. Never infer an acceptance from a vanished widget.
+  if(g_frontend_notification.Object()) {
+    PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+    if(!g_frontend_notification.Owned(read)) {
+      g_frontend_notification={};g_frontend_exit_state.Reset();
+    } else if(scratch.stack && CompleteFrontendNotification(scratch,read,std::nullopt)) {
+      (void)PaintFrontendExit(scratch,read);g_frontend_exit_release=true;return true;
+    }
+  }
   // No keyboard or mouse ownership before a visible title row exists.
   if(!g_frontend_exit_view.HasTitleRow())return false;
   const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
@@ -910,6 +1060,7 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     if(modal && keyboard_allowed)return true;
     if(modal && !keyboard_allowed) {
       PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+      DiscardFrontendNotification(scratch,read);
       g_frontend_exit_state.Reset();
       try{(void)PaintFrontendExit(scratch,read);}catch(...){RestoreFrontendExit(scratch,read);}
     }
@@ -938,6 +1089,11 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     float kx=0,ky=0;
     if(hulk::GameWindowNativeMenuPointer(kx,ky))
       g_frontend_pointer_last=ui::UiPoint{kx,ky};
+  }
+  // The actual Notification uses inline UI_Notify commands, not the
+  // title footer hit boxes. Do not treat unrelated footer clicks as Yes.
+  if(key==ui::FrontendExitKey::None && modal) {
+    ResetFrontendPointer();return true;
   }
   if(key==ui::FrontendExitKey::None && !(keys&63u) &&
       g_frontend_exit_view.HasTitleRow()) {
