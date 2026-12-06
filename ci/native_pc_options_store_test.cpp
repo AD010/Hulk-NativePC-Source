@@ -483,9 +483,9 @@ int main() try {
     };
     auto event=[&](PcEvent ev){return menu.Handle(10,20,ev,true,paint,read,action);};
     Expect(menu.Enter(10,20,paint) && event(PcEvent::Select) && visual.title=="PC Settings" &&
-           visual.count==PcCategoryCount(false),"Original categories unavailable");
+           visual.count==kPcSettingsCategories.size(),"Original categories unavailable");
     // Select what the player actually sees rather than assuming fixed category
-    // offsets. A new settings page must not break unrelated audio/exit tests.
+    // offsets. A new settings page must not break unrelated audio tests.
     const auto select_category=[&](std::string_view name,const auto& send) {
       Expect(visual.title=="PC Settings" && visual.count>0 && visual.count<=visual.rows.size(),
              "Original category list unavailable");
@@ -542,28 +542,21 @@ int main() try {
            "Live Havok scheduler switch should not require restart");
     Expect(event(PcEvent::Back) && visual.title=="PC Settings" &&
            event(PcEvent::Back) && visual.count==0,"Original settings page failed to return");
-    unsigned exits=0;
-    auto exit_event=[&](PcEvent ev,bool focused=true) {
-      return menu.Handle(10,20,ev,focused,paint,read,action,[&]{++exits;return true;});
-    };
-    Expect(exit_event(PcEvent::Select) && visual.count==PcCategoryCount(true),
-           "Original Exit category unavailable");
-    select_category("Exit to Windows",exit_event);
-    Expect(visual.title.find("Exit to Windows?")!=std::string::npos && exits==0,
-           "Original menu must display confirmation without exiting");
-    Expect(exit_event(PcEvent::Back) && exits==0 && visual.title=="PC Settings",
-           "Original exit cancellation failed");
-    // The default selection is deliberately No. Selecting it must return
-    // to PC Settings without closing; confirmation requires explicit Yes.
-    select_category("Exit to Windows",exit_event);
-    Expect(exit_event(PcEvent::Select) &&
-           exits==0 && menu.Owns(10,20) && visual.title=="PC Settings",
-           "Original default No must cancel without exiting");
-    select_category("Exit to Windows",exit_event);
-    Expect(exit_event(PcEvent::Down) &&
-           visual.compact.find(" Yes ")!=std::string::npos &&
-           exit_event(PcEvent::Select) && exits==1 && !menu.Owns(10,20),
-           "Original focused confirmation must request one native close");
+    // Settings owns only navigation; quitting belongs to the original main menu.
+    Expect(event(PcEvent::Select) && visual.title=="PC Settings" &&
+           visual.count==kPcSettingsCategories.size() && visual.count==5,
+           "Settings must expose exactly five categories");
+    for (const auto& category:kPcSettingsCategories) {
+      Expect(std::none_of(visual.rows.begin(),visual.rows.end(),[](const auto& row){
+        return row.find("Exit to Windows")!=std::string::npos;
+      }),"Settings must not expose the retired exit action");
+      select_category(category.name,event);
+      Expect(visual.title.starts_with(category.name) &&
+             event(PcEvent::Back) && visual.title=="PC Settings",
+             "Repeated category navigation failed");
+    }
+    Expect(event(PcEvent::Back) && visual.count==0 && Read(config)==audio_text,
+           "Settings navigation must return without modifying preferences");
   }
   {
     const auto* fog=hulk::options::FindPcMenuRow("hulk_original_fog_distance_multiplier");
