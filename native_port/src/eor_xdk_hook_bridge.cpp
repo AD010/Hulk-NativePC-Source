@@ -8,6 +8,7 @@
 #include "eor_pass_ledger.h"
 #include "eor_original_archive_layout.h"
 #include "eor_original_pause_vm.h"
+#include "eor_original_menu_shader_fields.h"
 #include "eor_native_ui_prompts.h"
 #include "eor_original_pc_menu.h"
 #include "eor_original_frontend_exit.h"
@@ -2126,17 +2127,23 @@ void ObserveOriginalEorVmState_r(
       page.page==vm::PausePage::FrontendMenu?"UIWidget_FrontendMenu":
       "PAGE-OWNER UNKNOWN";
 #ifdef _WIN32
-  // Queue only the real title owner from the authenticated interpreter.
-  // state_r itself is a shared getter, not an Enter event. The next input
-  // poll must separately verify the live title widgets before attaching.
+  // state_r requests a transition on frame->input+20, which need not
+  // be the interpreter context owner. Never attach title UI based only
+  // on a matching context. This pre-call observation does not prove that
+  // 825BB3A8 accepted the transition; live widgets are verified separately.
   if(!g_pc_menu_dispatching && page.page==vm::PausePage::FrontendMenu && requested) {
-    if(*requested==0x1697A118u && !g_frontend_exit_view.Owner()) {
-      const auto read=[&](uint32_t a,uint8_t* bytes,size_t n) {
-        return ReadGuest(original_guest_base,a,reinterpret_cast<std::byte*>(bytes),n);
-      };
-      QueueOriginalFrontendExit(original_guest_base,page.object,read);
-    } else if(g_pending_frontend_exit.owner.id.object==page.object &&
-              *requested!=0x1697A118u)g_pending_frontend_exit={};
+    const auto request=hulk::eor::source_fields::ReadOriginalStateRequest(original_ctx.r3.u32,read32);
+    if(request && request->requested==*requested &&
+       hulk::eor::source_fields::StateRequestTargetsOwner(*request,page.object)) {
+      if(*requested==0x1697A118u && !g_frontend_exit_view.Owner()) {
+        const auto read=[&](uint32_t a,uint8_t* bytes,size_t n) {
+          return ReadGuest(original_guest_base,a,reinterpret_cast<std::byte*>(bytes),n);
+        };
+        QueueOriginalFrontendExit(original_guest_base,page.object,read);
+      } else if(g_pending_frontend_exit.base==original_guest_base &&
+                g_pending_frontend_exit.owner.id.object==page.object &&
+                *requested!=0x1697A118u)g_pending_frontend_exit={};
+    }
   }
 #endif
   static std::atomic<uint64_t> calls{0};
