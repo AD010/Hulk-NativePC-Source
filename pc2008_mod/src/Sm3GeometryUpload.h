@@ -4,6 +4,7 @@
 #include "Sm3NativeBank.h"
 #include "Sm3GeometryView.h"
 #include "Sm3GeometryCatalog.h"
+#include "Sm3SourceBreakableStages.h"
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "ShaderContract.h"
 
@@ -133,6 +134,7 @@ public:
 class GeometryArchive {
     HANDLE file_=INVALID_HANDLE_VALUE;
     GeometryCatalog catalog_;
+    SourceBreakableStageCatalog sourceStages_;
 public:
     GeometryArchive()=default;
     GeometryArchive(const GeometryArchive&)=delete;
@@ -140,6 +142,7 @@ public:
     ~GeometryArchive(){Close();}
     void Close()noexcept{
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        sourceStages_=SourceBreakableStageCatalog{};
         catalog_=GeometryCatalog{};
     }
     bool Open(const std::filesystem::path& root,const AuthoredMaterialCatalog& materials){
@@ -170,6 +173,44 @@ public:
         if(!SetFilePointerEx(file_,at,nullptr,FILE_BEGIN)||!ReadFile(file_,bytes.data(),row.bytes,&got)||
            got!=row.bytes||!Digest(bytes,digest)||digest!=row.payload||!MatchesGeometryRecord(row,bytes,view))return false;
         output=std::move(bytes);return true;
+    }
+    // Explicit source-only path. The input must be the original canonical
+    // pre-relocation record, not an existing PC instance or an inferred ID.
+    // Caller still proves actual stage/group/mesh selection, material/pass,
+    // shader and render-state ownership. No original game Draw hook here.
+    bool OpenBreakableStages(const std::filesystem::path& root){
+        if(file_==INVALID_HANDLE_VALUE||!sourceStages_.Records().empty())return false;
+        std::vector<uint8_t> bytes;std::array<uint8_t,32> digest{};
+        SourceBreakableStageCatalog candidate;
+        if(!ReadPrivate(root/L"HSM3BST1.bin",SourceBreakableCatalogBytes,bytes)||
+           !Digest(bytes,digest)||Hex(digest)!=SourceBreakableCatalogSha||
+           !candidate.Parse(bytes,catalog_))return false;
+        sourceStages_=std::move(candidate);return true;
+    }
+    bool ResolveSourceStage(uint32_t qd,uint32_t ordinal,std::span<const uint8_t> canonical,
+                            SourceBreakableStage& stage,std::span<const GeometryCatalogRecord>& rows)const{
+        if(file_==INVALID_HANDLE_VALUE)return false;
+        return sourceStages_.Resolve(qd,ordinal,canonical,catalog_,
+            [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);},stage,rows);
+    }
+    HRESULT UploadSourceRigid(IDirect3DDevice9* dev,uint32_t qd,uint32_t ordinal,
+        std::span<const uint8_t> canonical,uint32_t expectedModel,uint32_t group,uint32_t mesh,
+        uint32_t surface,uint32_t classId,uint32_t key,uint32_t effect,const AuthoredMaterialCatalog& materials,
+        std::span<const DWORD> vs,bool ordinalWitness,NativeGeometry& geometry,GeometryIdentity& output){
+        if(!dev)return E_POINTER;
+        SourceBreakableStage stage;std::span<const GeometryCatalogRecord> rows;
+        if(!expectedModel||!ResolveSourceStage(qd,ordinal,canonical,stage,rows)||
+           stage.model!=expectedModel)return D3DERR_INVALIDCALL;
+        const auto* r=Find(expectedModel,group,mesh);
+        const auto* m=materials.Find(expectedModel,surface);
+        if(!r||!m||!std::any_of(rows.begin(),rows.end(),[&](const auto& row){return &row==r;})||
+           r->source!=stage.sourceModel||r->paletteCount||r->surface!=surface||r->classId!=classId||
+           m->classId!=classId||m->key!=key||m->effect!=effect)return D3DERR_INVALIDCALL;
+        std::vector<uint8_t> bytes;if(!ReadRecord(*r,bytes))return D3DERR_INVALIDCALL;
+        GeometryIdentity id{r->model,r->sourceOffset,r->source,r->payload};
+        const HRESULT hr=geometry.Upload(dev,bytes,id,vs,ordinalWitness);
+        if(SUCCEEDED(hr))output=id;
+        return hr;
     }
     // Rigid source geometry can be uploaded only when the exact previously
     // authenticated PC/USA mesh pair selects this source ordinal and material.
