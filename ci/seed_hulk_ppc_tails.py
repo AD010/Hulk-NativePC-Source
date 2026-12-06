@@ -34,7 +34,7 @@ PINNED_SOURCE_HOOKS = frozenset((
     # Particle2 ERTexture wrapper ownership, original 80-byte shader data.
     0x82640930,
     # Original ERTexture load / synchronous active-mip transitions (post-call).
-    0x82688E98, 0x82688980, 0x82688B00,
+    0x82688E98, 0x82688980, 0x82688B00, 0x82688038,
     0x82338A00, 0x82338A18, 0x82885FF8, 0x82886428,
     # Original camera-speed VM methods, pinned in eor_original_camera_speed.h.
     0x82339C18, 0x82339C90, 0x82338AE8, 0x82338B20,

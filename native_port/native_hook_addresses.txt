@@ -193,3 +193,5 @@
 82688E98
 82688980
 82688B00
+# ERTexture streaming completion publishes the active wrapper at 826880FC.
+82688038

@@ -26,7 +26,7 @@ SOURCE_EOR_SAVE_EXTENT = {"8230D200"}
 # Original Particle2 parameter preparation; original body and XEX are pinned.
 SOURCE_EOR_PARTICLE_TEXTURE_METHODS = {"82640930"}
 # Original ERTexture load and mip changes publish the active wrapper after entry.
-SOURCE_EOR_TEXTURE_LIFECYCLE = {"82688E98", "82688980", "82688B00"}
+SOURCE_EOR_TEXTURE_LIFECYCLE = {"82688E98", "82688980", "82688B00", "82688038"}
 # Optional scalar leaves, discovered in the actual generated sources.
 # Unlike required render hooks, absent/duplicate scalar symbols do not
 # prevent a Release: the original VM continues using its original bodies.

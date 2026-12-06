@@ -2288,13 +2288,13 @@ void ObserveOriginalEorShaderPass(
   }
 }
 
-// Original ERTexture load and synchronous active-mip changes publish
+// Original ERTexture load, active-mip changes and streaming commit publish
 // the actual wrapper at +20. Observe AFTER call-through, using entry r3;
 // the original method may overwrite r3 with a status.
 void ObserveOriginalEorTextureLifecycle(uint32_t method,uint32_t asset,
     uint8_t* base) noexcept {
   if(!CaptureEnabled() || !base ||
-     (method!=0x82688E98u && method!=0x82688980u && method!=0x82688B00u))return;
+     (method!=0x82688E98u && method!=0x82688980u && method!=0x82688B00u && method!=0x82688038u))return;
   std::lock_guard lock(g_mutex);
   RememberOriginalTextureAsset(asset,g_original_texture_owners,ReadGuest,base);
 }
