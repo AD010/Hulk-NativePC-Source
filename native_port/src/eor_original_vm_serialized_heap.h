@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_original_vm_value_heap.h"
 #include "eor_original_vm_integer_value.h"
+#include "eor_original_vm_float_ops.h"
 #include <mutex>
 #include <optional>
 #include <string>
@@ -55,6 +56,22 @@ template<class Ops> class OriginalVmSerializedHeap {
     return p&&text&&values_.ReadWord(p)==0x82000498u&&!values_.ReadWord(p+8u)&&
       ParseOriginalVmIntegerValue(p,text,parse_scratch,ops_);
   }
+  U CreateFloatBits(U bits){
+    std::lock_guard lock(mutex_);
+    const auto p=CreateOriginalVmFloatValue(values_);
+    if(p)values_.WriteWord(p+12u,bits);
+    return p;
+  }
+  bool ParseFloat(U p,U text,U parse_scratch){
+    std::lock_guard lock(mutex_);
+    return p&&text&&values_.ReadWord(p)==0x82000430u&&!values_.ReadWord(p+8u)&&
+      ParseOriginalVmFloatValue(p,text,parse_scratch,ops_);
+  }
+  std::optional<U> ReadFloatBits(U p){
+    std::lock_guard lock(mutex_);
+    if(!p||values_.ReadWord(p)!=0x82000430u)return std::nullopt;
+    return values_.ReadWord(p+12u);
+  }
   U ConvertByte(U p,U type){
     std::lock_guard lock(mutex_);
     return p?values_.ConvertKnownByteGuarded(p,type):0u;
@@ -105,6 +122,7 @@ template<class Ops> class OriginalVmSerializedHeap {
     if(!p||values_.ReadWord(p+4u)!=1u||values_.ReadWord(p+8u))return false;
     const auto type=values_.ReadWord(p);
     if(type==0x820272b8u){DeleteOriginalVmStringValue(p,1u,values_);return true;}
+    if(type==0x82000430u){DestroyOriginalVmFloatValue(p,values_);values_.ReleaseVmValue(p,16u,16u);return true;}
     if(type!=0x82000500u&&type!=0x82000498u)return false;
     DestroyOriginalVmScalarValue(p,type==0x82000500u,values_);values_.ReleaseVmValue(p,16u,16u);return true;
   }
