@@ -120,6 +120,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(gate.index(proof), gate.index("IdentifyLiveScalarProjection("))
         self.assertIn("contract.format.full_color_overwrites.Contains(frame.sequence,ordinal)", source)
 
+    def test_standalone_input_tests_require_explicit_cpp_standard(self):
+        # BUILD_WINDOWS configures native_port/tests as a separate CMake
+        # project. It does not inherit the production CMAKE_CXX_STANDARD.
+        # clang++ on Windows used its default C++14 for the new memory
+        # range target, rejecting std::optional and std::bit_cast.
+        cmake = (ROOT / "native_port/tests/CMakeLists.txt").read_text(encoding="utf-8")
+        targets = re.findall(r"(?m)^\s*add_executable\(\s*(hulk_\w+)", cmake)
+        self.assertGreaterEqual(len(targets), 12)
+        for target in targets:
+            with self.subTest(target=target):
+                self.assertRegex(cmake, r"(?m)^\s*target_compile_features\(\s*" +
+                                 re.escape(target) + r"\s+PRIVATE\s+cxx_std_(?:20|23|26)\s*\)")
+        self.assertIn("target_compile_features(hulk_guest_memory_range_test PRIVATE cxx_std_20)", cmake)
+
     def test_every_eor_native_implementation_linked(self):
         cmake = TARGET.read_text(encoding="utf-8")
         sources = sorted((ROOT / "native_port" / "src").glob("eor_*.cpp"))
