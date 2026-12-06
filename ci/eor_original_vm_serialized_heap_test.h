@@ -1,0 +1,78 @@
+#pragma once
+#include "eor_original_vm_serialized_heap.h"
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <vector>
+#include <atomic>
+#include <thread>
+#include <array>
+
+inline void TestOriginalVmSerializedHeap(){
+  using namespace hulk::eor::source_fields;
+  using U=std::uint32_t;
+  struct Ops{
+    std::vector<unsigned char> bytes=std::vector<unsigned char>(0x400000u);
+    std::map<U,U> globals;
+    U lock44=0,lock72=0,small=0,foreign=0;
+    OriginalVmSerializedHeapLocks locks;
+    static void Check(bool b){if(!b)std::abort();}
+    U ReadByte(U a){if(a>=0x82000000u)return globals.at(a);Check(a>=0x1000u&&a<bytes.size());return bytes[a];}
+    U ReadHalf(U a){return (ReadByte(a)<<8)|ReadByte(a+1u);}
+    U ReadWord(U a){return (ReadHalf(a)<<16)|ReadHalf(a+2u);}
+    void WriteByte(U a,U v){if(a>=0x82000000u){globals.at(a)=v&255u;return;}Check(a>=0x1000u&&a<bytes.size());bytes[a]=static_cast<unsigned char>(v);}
+    void WriteHalf(U a,U v){WriteByte(a,v>>8);WriteByte(a+1u,v);}
+    void WriteWord(U a,U v){WriteHalf(a,v>>16);WriteHalf(a+2u,v);}
+    void ZeroMemory(U a,U n){Check(a>=0x1000u&&a<=bytes.size()&&n<=bytes.size()-a);std::fill_n(bytes.begin()+a,n,0u);}
+    void MoveVmArenaBytes(U d,U s,U n){std::vector<U> copy;for(U i=0;i<n;++i)copy.push_back(ReadByte(s+i));for(U i=0;i<n;++i)WriteByte(d+i,copy[i]);}
+    U ResolveVmPoolManager(){return 0x2000u;}
+    void LockVmHeap(U a,U t){locks.LockVmHeap(a,t);if(a==0x20f4u){Check(t==0u||t==0xffffffffu);++small;}else if(a==0x102cu){Check(!lock44&&(t==0xffffffffu||(t==0u&&lock72)));++lock44;}else{Check(a==0x1048u&&!lock72&&t==0xffffffffu);++lock72;}}
+    void UnlockVmHeap(U a){if(a==0x20f4u){Check(small>0u);--small;}else if(a==0x102cu){Check(lock44==1u);--lock44;}else{Check(a==0x1048u&&lock72==1u);--lock72;}locks.UnlockVmHeap(a);}
+    void ReleaseVmDescriptorPool(U,U,U){++foreign;}
+    void CallVmStringFormatter(U,U,U,U){std::abort();}
+  } ops;
+  const auto check=Ops::Check;
+  constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
+  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
+  ops.globals[0x82ed2ac0u]=1u;
+  const char yes[]="true",no[]="false";
+  for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
+  for(U i=0;i<sizeof no;++i)ops.globals[0x820474f4u+i]=static_cast<U>(no[i]);
+  ops.WriteWord(0x82000534u,0x826b36a0u);
+  InitializeOriginalVmHeapRegion(h,base,0x300040u,1u,ops);
+  ops.WriteWord(m+216u,0xffffffffu);ops.WriteWord(m+232u,28u);ops.WriteByte(h,1u);
+  OriginalVmSerializedHeap domain(ops,h,scratch);
+  for(U j=0;j<4096u;++j)ops.WriteByte(text+j,'A'+j%26u);
+  std::atomic<bool> start{false};
+  std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
+  constexpr U workers=6u,rounds=128u;
+  std::array<std::thread,workers> threads;
+  for(U worker=0;worker<workers;++worker)threads[worker]=std::thread([&,worker]{
+    ++ready;while(!start.load())std::this_thread::yield();
+    for(U i=0;i<rounds;++i){
+      const U v=(worker*31u+i)&255u;
+      const U b=domain.CreateByte(v);check(b&&domain.ReadScalar(b)==v);
+      const U integer=domain.ConvertByte(b,'i');check(integer&&domain.ReadScalar(integer)==v);
+      const U boolean=domain.ConvertByte(b,'s');check(boolean&&domain.ReadString(boolean)==(v?"true":"false"));
+      const U n=std::array<U,7>{0u,1u,125u,126u,160u,4095u,4096u}[(worker+i)%7u];
+      const U s=domain.CreateString(text,n);check(s!=0u);
+      std::string expected;for(U j=0;j<n;++j)expected.push_back(static_cast<char>('A'+j%26u));
+      check(domain.ReadString(s)==expected&&!domain.ReadScalar(s));
+      check(!domain.SetString(s,text,0x10000000u)&&domain.ReadString(s)==expected);
+      check(domain.SetString(s,text,7u)&&domain.ReadString(s)=="ABCDEFG");
+      check(domain.DestroyValue(s)&&domain.DestroyValue(boolean)&&domain.DestroyValue(integer)&&domain.DestroyValue(b));
+      ++iterations;
+    }
+  });
+  std::thread sweeper([&]{++ready;while(!start.load())std::this_thread::yield();
+    for(U i=0;i<rounds;++i){domain.Reclaim();++reclaims;std::this_thread::yield();}
+  });
+  while(ready.load()!=workers+1u)std::this_thread::yield();
+  start=true;
+  for(auto& thread:threads)thread.join();
+  sweeper.join();domain.Reclaim();
+  check(iterations==workers*rounds&&reclaims==rounds);
+  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u));
+  check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
+  check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
+}
