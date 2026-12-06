@@ -156,6 +156,8 @@ function(hulk_add_eor_native_gpu_target)
         src/eor_diligent_spirv_shaders.cpp
         src/eor_diligent_original_pipeline.cpp
         src/eor_diligent_aot_backend.cpp
+        src/eor_diligent_backend_materials.cpp
+        src/eor_diligent_backend_timeline.cpp
         src/eor_diligent_texture_residency.cpp)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -464,6 +466,7 @@ if(HULK_WITH_NATIVE_X)
         target_sources(incredible_hulk PRIVATE src/native_x_hulk_profile.cpp src/native_x_renderer_hulk.cpp)
     endif()
     target_sources(incredible_hulk PRIVATE src/eor_xdk_hook_bridge.cpp
+        src/eor_xdk_guest_memory.cpp
         "${_hulk_hooks}")
     if(HULK_NATIVE_GPU_HOOK_PROBE)
         target_sources(incredible_hulk PRIVATE src/native_gpu_hook_probe.cpp)

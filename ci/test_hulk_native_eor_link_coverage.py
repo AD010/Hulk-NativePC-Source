@@ -262,8 +262,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_original_material_owners_are_indexed_for_live_vulkan_draws(self):
         backend = (ROOT / "native_port" / "src" /
                    "eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
-        constructor = backend.split("struct DiligentEorDirectBackend::State {", 1)[1]
-        constructor = constructor.split("DiligentEorDirectBackend::DiligentEorDirectBackend(", 1)[0]
+        state = (ROOT / "native_port/src/eor_diligent_backend_state.h").read_text(encoding="utf-8")
+        constructor = state.split("struct DiligentEorDirectBackend::State {", 1)[1]
         self.assertIn("material_lookup.emplace(key,&original)", constructor)
         self.assertIn("std::map<MaterialKey,const NativeEorPassResources*> material_lookup", constructor)
         preflight = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1]
@@ -937,6 +937,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'hulk_cloud_vulkan_probe', '--parallel', '4') $Source"),
                         build.index("Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source"))
         self.assertIn("python ci/verify_hulk_release.py artifacts/Hulk-NativePC-Vulkan.zip",workflow)
+
+    def test_renderer_units_are_linked_without_including_cpp(self):
+        cmake = TARGET.read_text(encoding="utf-8")
+        root = ROOT / "native_port/src"
+        original = (root / "eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
+        timeline = (root / "eor_diligent_backend_timeline.cpp").read_text(encoding="utf-8")
+        materials = (root / "eor_diligent_backend_materials.cpp").read_text(encoding="utf-8")
+        guest = (root / "eor_xdk_guest_memory.cpp").read_text(encoding="utf-8")
+        bridge = (root / "eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        for unit in ("eor_diligent_backend_timeline.cpp",
+                     "eor_diligent_backend_materials.cpp", "eor_xdk_guest_memory.cpp"):
+            self.assertIn("src/" + unit, cmake)
+            self.assertNotIn('#include "' + unit + '"', original + bridge)
+        self.assertNotIn("bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(", original)
+        self.assertIn("bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(", timeline)
+        self.assertIn("PositionOnlyDrawBuffersFromOriginalModels(", materials)
+        self.assertNotIn("bool ReadGuest(", bridge)
+        self.assertIn("bool ReadGuest(", guest)
+        self.assertIn("NativeSaveCrcRoute(method,ctx.lr", guest)
 
     def test_native_sdk_bootstrap_reuses_final_ninja_graph(self):
         build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
@@ -1615,7 +1634,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
 
     def test_native_eor_dense_constants_keep_exact_frame_ordinal(self):
         backend = (ROOT / "native_port/src/eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
-        self.assertIn("std::vector<PackedConstants> packed_constants;", backend)
+        state = (ROOT / "native_port/src/eor_diligent_backend_state.h").read_text(encoding="utf-8")
+        self.assertIn("std::vector<PackedConstants> packed_constants;", state)
         prepare = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1]
         prepare = prepare.split("bool DiligentEorDirectBackend::BeginScene(", 1)[0]
         self.assertIn("d.source_ordinal!=next_original_ordinal", prepare)
@@ -1635,7 +1655,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_native_eor_one_present_attempt_per_source_frame(self):
         backend = (ROOT / "native_port" / "src" /
                    "eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
-        self.assertIn("bool composite_attempted=false;", backend)
+        state = (ROOT / "native_port/src/eor_diligent_backend_state.h").read_text(encoding="utf-8")
+        self.assertIn("bool composite_attempted=false;", state)
         for name, end in (("BeginScene", "AbortScene"),
                           ("AbortScene", "BindOriginalSurface")):
             segment = backend.split(
@@ -1706,7 +1727,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertIn("'native_port/src/eor_native_attributes.cpp',",
                           re.split(r"& cl\.exe|Invoke-HulkRegressionCl", call, maxsplit=1)[0])
         native = (ROOT / "native_port" / "src" /
-                  "eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
+                  "eor_diligent_backend_materials.cpp").read_text(encoding="utf-8")
         upload = (ROOT / "native_port" / "src" /
                   "eor_native_mesh_upload.cpp").read_text(encoding="utf-8")
         self.assertIn("mesh.decoded_attribute_buffers", native)
