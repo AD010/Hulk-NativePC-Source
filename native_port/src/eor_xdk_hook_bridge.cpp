@@ -97,6 +97,8 @@ REXCVAR_DEFINE_BOOL(hulk_eor_xdk_capture, false, "Hulk/Diagnostics",
 // without enabling a second Vulkan renderer or guessing material owners.
 REXCVAR_DEFINE_BOOL(hulk_eor_xdk_source_mesh_capture, false, "Hulk/Diagnostics",
                     "Read-only original XDK VB/IB bytes; 64 MiB frame cap");
+REXCVAR_DEFINE_BOOL(hulk_eor_xdk_callsite_ledger, false, "Hulk/Diagnostics",
+                    "Collect cumulative PPC callsite research statistics during native replay");
 REXCVAR_DEFINE_BOOL(hulk_eor_pass_ledger, false, "Hulk/Diagnostics",
                     "Summarize observed command segments at sampled rejected frames; no GPU timing");
 REXCVAR_DEFINE_BOOL(hulk_eor_vulkan_replay, false, "Hulk/Diagnostics",
@@ -3048,6 +3050,11 @@ void FinishOriginalPresent() {
   if (!CaptureEnabled()) return;
   const auto profile_start=EorProfileClock::now();
   Frame frame;
+  // Observer-only mode remains a research tool. The retail native path
+  // must not build a cumulative PPC caller database on every Present.
+  const bool callsite_ledger=!REXCVAR_GET(hulk_eor_vulkan_replay) ||
+      REXCVAR_GET(hulk_eor_xdk_callsite_ledger);
+  bool complete_timeline=false;
   std::vector<CallsiteEvidenceRecord> hot;
   uint64_t untracked=0;
   uint32_t heavy_skipped=0;
@@ -3075,7 +3082,7 @@ void FinishOriginalPresent() {
     g_frame_shader_complete=true;
     g_original_buffers.BeginFrame();
     g_original_glyph_buffers.Reset();
-    g_callsite_evidence.Observe(frame);
+    if(callsite_ledger)g_callsite_evidence.Observe(frame);
     // This independent original PPC telemetry also works with the
     // compatibility Xenos renderer and NO compiled SPIR-V shader bank.
     // Compute once per real Present, not on every ImGui refresh. A late
@@ -3083,7 +3090,7 @@ void FinishOriginalPresent() {
     OriginalEorSourceCoverage coverage{};
     coverage.original_frame_sequence=frame.sequence;
     coverage.original_xdk_draws=static_cast<uint32_t>(frame.calls.size());
-    coverage.complete_xdk_timeline=
+    complete_timeline=coverage.complete_xdk_timeline=
         !frame.dropped && !frame.dropped_commands &&
         ValidateOriginalCommandTimeline(frame);
     for(const auto& draw:frame.calls) {
@@ -3107,7 +3114,7 @@ void FinishOriginalPresent() {
         ++coverage.original_effect_passes;
     }
     g_original_source_coverage=coverage;
-    if(frame.sequence<=5 || frame.sequence%600==0) {
+    if(callsite_ledger && (frame.sequence<=5 || frame.sequence%600==0)) {
       hot=g_callsite_evidence.HotCallsites(8);
       untracked=g_callsite_evidence.UntrackedCalls();
     }
@@ -3186,7 +3193,7 @@ void FinishOriginalPresent() {
                 "source model hash/texture fetch identity remains unverified",
                 frame.sequence,indexed,verts,up,frame.dropped,
                 frame.commands.size(),frame.dropped_commands,
-                ValidateOriginalCommandTimeline(frame),
+                complete_timeline,
                 original_shader_parented,original_font_draws,
                 decal_original_geometry_verified,
                 decal_original_material_descriptor_verified,
@@ -3224,10 +3231,10 @@ void FinishOriginalPresent() {
     // Representative REAL PPC arguments, not invented engine structure
     // offsets. One sample per reported frame is enough for an ABI oracle.
     // Never log original game memory, shader contents or raw GPU buffers.
-    const auto sample = std::find_if(frame.calls.begin(), frame.calls.end(),
+    const auto sample = callsite_ledger ? std::find_if(frame.calls.begin(), frame.calls.end(),
         [](const RawDraw& call) {
           return call.kind == Kind::DrawIndexedVertices;
-        });
+        }) : frame.calls.end();
     if (sample != frame.calls.end()) {
       const auto& r = sample->gpr;
       REXLOG_INFO("[HULK/EOR-XDK-ABI] indexed_fn=0x{:08X} LR=0x{:08X}"
