@@ -42,6 +42,27 @@ inline void TestNativeTargetCoverageQueries() {
       }
     }
   }
+  // Exhaustively check the containment fast path and the union fallback
+  // on a noninteger host lattice. Overlapping L-shaped tiles must not
+  // authorize their uncovered bounding-box corners.
+  OriginalClearCoverage partial;
+  constexpr std::array<Rect,2> tiles{{{1,1,6,3},{3,2,5,7}}};
+  for(size_t step=0;step<tiles.size();++step) {
+    check(!partial.Add(tiles[step],8,8));
+    for(int32_t y=0;y<11;++y)for(int32_t x=0;x<13;++x)
+      for(int32_t bottom=y+1;bottom<=11;++bottom)
+        for(int32_t right=x+1;right<=13;++right) {
+          bool expected=true;
+          for(int32_t py=y;py<bottom && expected;++py)
+            for(int32_t px=x;px<right && expected;++px) {
+              bool covered=false;
+              for(size_t i=0;i<=step && !covered;++i)
+                covered=inside(px,py,tiles[i],8,8,13,11);
+              expected=covered;
+            }
+          check(partial.CoversMapped({x,y,right,bottom},8,8,13,11)==expected);++cases;
+        }
+  }
   // Exercise the full bounded ledger: 64 separated one-pixel rectangles.
   OriginalClearCoverage full_ledger;
   for(int32_t y=0;y<16;y+=2)for(int32_t x=0;x<16;x+=2)
