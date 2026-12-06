@@ -2,6 +2,7 @@
 #include "eor_original_vm_arena_blocks.h"
 #include "eor_original_vm_arena_search.h"
 #include "eor_original_vm_value_mutation.h"
+#include "eor_original_vm_heap_region.h"
 
 namespace hulk::eor::source_fields {
 // Compose 826BA798/826B9FA0 with the recovered 826CE6A8/826CE460.
@@ -25,6 +26,11 @@ template<class Ops> class OriginalVmManagedHeap {
   std::uint32_t Allocate(std::uint32_t manager,std::uint32_t first,std::uint32_t second,
       std::uint32_t size,std::uint32_t alignment,std::uint32_t metadata,std::uint32_t extra,std::uint32_t scratch){
     return AllocateOriginalVmHeapToken(manager,first,second,size,alignment,metadata,extra,scratch,*this);
+  }
+  // Explicit non-matching failure policy; original Allocate stays intact.
+  std::uint32_t AllocateGuarded(std::uint32_t manager,std::uint32_t first,std::uint32_t second,
+      std::uint32_t size,std::uint32_t alignment,std::uint32_t metadata,std::uint32_t extra,std::uint32_t scratch){
+    return AllocateGuardedVmHeapToken(manager,first,second,size,alignment,metadata,extra,scratch,*this);
   }
   void Release(std::uint32_t manager,std::uint32_t token){ReleaseOriginalVmHeapToken(manager,token,*this);}
 };
