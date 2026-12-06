@@ -2,7 +2,7 @@
 #include "eor_original_vm_value_heap.h"
 #include "eor_original_vm_integer_value.h"
 #include "eor_original_vm_vector_ops.h"
-#include "eor_original_vm_reference_conversion.h"
+#include "eor_original_vm_resource_reference.h"
 #include "eor_original_vm_integer_formatter.h"
 #include "eor_original_vm_floating_literal.h"
 #include <array>
@@ -111,9 +111,32 @@ template<class Ops> class OriginalVmSerializedHeap {
     if(p)values_.WriteWord(p+12u,id);
     return p;
   }
+  // Host factory: reject unknown names before allocating, preserve the
+  // original category and identifier fields. Name is stable/readable.
+  U CreateResourceReference(U id,U category_name){
+    std::lock_guard lock(mutex_);
+    if(!category_name)return 0u;
+    const auto category=FindOriginalVmResourceCategory(category_name,ops_);
+    if(category>=kOriginalVmResourceCategoryCount)return 0u;
+    const auto p=values_.AllocateVmValue(24u,24u);
+    return p?InitializeOriginalVmDerivedReference(p,id,category,values_):0u;
+  }
+  std::optional<std::array<std::string,2>> ReadResourceCategoryNames(U p){
+    std::lock_guard lock(mutex_);
+    if(!p||values_.ReadWord(p)!=0x82072db8u||values_.ReadWord(p+16u)||values_.ReadWord(p+20u)>=kOriginalVmResourceCategoryCount)return std::nullopt;
+    const std::array<U,2> addresses{OriginalVmResourceTypeName(p,values_),OriginalVmResourceGroupName(p,values_)};
+    std::array<std::string,2> result;
+    for(U i=0;i<2u;++i){
+      U j=0;for(;j<32u;++j){const auto c=values_.ReadByte(addresses[i]+j);if(!c)break;result[i].push_back(static_cast<char>(c));}
+      if(j==32u)return std::nullopt;
+    }
+    return result;
+  }
   bool ParseReference(U p,U text,U parse_scratch){
     std::lock_guard lock(mutex_);
-    return p&&text&&values_.ReadWord(p)==0x82001cf8u&&!values_.ReadWord(p+8u)&&!values_.ReadWord(p+16u)&&
+    if(!p||!text)return false;
+    const auto type=values_.ReadWord(p);
+    return (type==0x82001cf8u||type==0x82072db8u)&&!values_.ReadWord(p+8u)&&!values_.ReadWord(p+16u)&&
       ParseOriginalVmReferenceValue(p,text,parse_scratch,ops_);
   }
   std::optional<U> ReadReference(U p){
@@ -123,7 +146,9 @@ template<class Ops> class OriginalVmSerializedHeap {
   }
   U ConvertReferenceNumeric(U p,U type){
     std::lock_guard lock(mutex_);
-    return p&&values_.ReadWord(p)==0x82001cf8u&&!values_.ReadWord(p+16u)?ConvertOriginalVmReferenceNumeric(p,type,values_):0u;
+    if(!p)return 0u;
+    const auto vtable=values_.ReadWord(p);
+    return (vtable==0x82001cf8u||vtable==0x82072db8u)&&!values_.ReadWord(p+16u)?ConvertOriginalVmReferenceNumeric(p,type,values_):0u;
   }
   std::optional<std::array<U,2>> ReadDerivedReference(U p){
     std::lock_guard lock(mutex_);
@@ -137,7 +162,7 @@ template<class Ops> class OriginalVmSerializedHeap {
     std::lock_guard lock(mutex_);
     if(!p)return 0u;
     const auto type=values_.ReadWord(p);
-    if(type!=0x82000498u&&(type!=0x82001cf8u||values_.ReadWord(p+16u)))return 0u;
+    if(type!=0x82000498u&&((type!=0x82001cf8u&&type!=0x82072db8u)||values_.ReadWord(p+16u)))return 0u;
     OriginalVmFormatCall call;
     if(!BuildOriginalVmFormatCall(type==0x82000498u?0x826b3230u:0x826c6c98u,p,call,ops_))return 0u;
     const U buffer=format_scratch+20u;std::int32_t length=0;
