@@ -14,10 +14,16 @@ bool ReadPhysicsSelectedMainCall(Reader&& read,uint32_t stack,uint32_t frame,uin
                read(base+static_cast<uint32_t>(off),dest,n);
     };
     auto word=[&](uint32_t b,uint64_t o,uint32_t& v){return at(b,o,&v,4);};
-    auto capture=[&](PhysicsSelectedGroupWitness& w){
-        // Native stack has 10 words: return and nine thiscall arguments.
+    struct Snapshot {
+        PhysicsSelectedGroupWitness group{};
         std::array<uint32_t,10> args{};
         std::array<uint32_t,9> locals{};
+        bool operator==(const Snapshot&)const noexcept=default;
+    };
+    auto capture=[&](Snapshot& s){
+        auto& w=s.group;
+        // Native stack has 10 words: return and nine thiscall arguments.
+        auto& args=s.args;auto& locals=s.locals;
         uint32_t handle=0,model=0,parent=0,ordinal=0,flags=0,multiplier=0,extra=0;
         uint8_t count=0,group=0;
         if(frame<0x10058u||stack!=frame-0x58u||!at(stack,0,args.data(),sizeof(args))||args[0]!=0x587d89u||
@@ -36,11 +42,11 @@ bool ReadPhysicsSelectedMainCall(Reader&& read,uint32_t stack,uint32_t frame,uin
         if(!at(record,0x28,center.data(),sizeof(center)))return false;
         for(unsigned i=0;i<3;++i)if(center[i]!=locals[i]||!std::isfinite(std::bit_cast<float>(center[i])))return false;
         const PhysicsSelectedGroupCall call{args[0],handle,record,group,ordinal,args[1],args[2],args[4]};
-        return ReadPhysicsSelectedGroupRoute(read,call,w)&&!w.outline&&w.model==model&&w.groupAddress==locals[4]&&w.table+8u==locals[6];
+        return ReadPhysicsSelectedGroupRoute(read,call,w)&&!w.outline&&w.model==model&&w.groupAddress==locals[4]&&w.table+8u==locals[6]&&w.selectorCount==count&&w.selectors[locals[8]]==group;
     };
-    PhysicsSelectedGroupWitness a{},b{};
+    Snapshot a{},b{};
     if(!capture(a)||!capture(b)||a!=b)return false;
-    out=a;return true;
+    out=a.group;return true;
 }
 // The preceding RET ends at 5c3d60. Preserve its immediate high byte;
 // atomically replace the seven bytes of 5c3d61's entry through PUSH EBX.

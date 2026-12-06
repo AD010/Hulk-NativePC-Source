@@ -104,7 +104,36 @@ static unsigned TestSelected(Fixture f){
     reject([](auto& v,auto&){v.put(mesh,uint32_t(0));});
     reject([](auto& v,auto&){v.bytes.erase(v.record+0xc6);});
     auto indirect=f;indirect.put(model+0x200,uint32_t(0x69000));indirect.put(0x69000u,groups);
-    assert(check(indirect,c)&&out==saved);
+    auto expectedIndirect=saved;expectedIndirect.arrays[0].encoded=0x69000;
+    assert(check(indirect,c)&&out==expectedIndirect);
+    assert(check(f,c)&&out==saved);
+    // Each mutation is valid in isolation and keeps the selected pointers
+    // unchanged. It must not compare equal to the original snapshot.
+    const auto race=[&](uint32_t address,size_t size,auto modify){
+        unsigned reads=0;
+        assert(!ReadPhysicsSelectedGroupRoute([&](uint32_t a,void* d,size_t n){
+            if(!f.read(a,d,n))return false;
+            if(a==address&&n==size&&++reads==2)modify(static_cast<uint8_t*>(d));
+            return true;
+        },c,out)&&out==saved);++rejected;
+    };
+    for(auto address:{model+0x200,groups+0x38,table+8}){
+        race(address,12,[](uint8_t* d){++d[8];}); // capacity changes, same count
+        race(address,12,[](uint8_t* d){++d[4];++d[8];}); // count changes, selected entry remains
+    }
+    race(meshes,12,[](uint8_t* d){d[4]^=1;}); // opaque mesh entry word
+    race(f.record+0xc5,2,[](uint8_t* d){std::swap(d[0],d[1]);});
+    race(f.record+0x80,2,[](uint8_t* d){d[0]^=1;});
+    auto wide=f;wide.put(table+8,uint32_t(0xfffffffdu));wide.put(table+16,uint32_t(2));wide.put(0xfffffffcu,surface);
+    assert(!check(wide,c)&&out==saved);++rejected;
+    // Different tagged allocation handles resolving to the same data are
+    // not a stable owner snapshot.
+    auto switching=f;switching.put(0x69000u,groups);unsigned arrayReads=0;
+    assert(!ReadPhysicsSelectedGroupRoute([&](uint32_t a,void* d,size_t n){
+        if(!switching.read(a,d,n))return false;
+        if(a==model+0x200&&n==12&&++arrayReads==2){uint32_t ptr=0x69000;std::memcpy(d,&ptr,4);}
+        return true;
+    },c,out)&&out==saved);++rejected;
     unsigned hits=0;
     assert(!ReadPhysicsSelectedGroupRoute([&](uint32_t a,void* d,size_t n){if(!f.read(a,d,n))return false;if(n==4&&a==surface+0xc&&++hits==2){uint32_t changed=material+4;std::memcpy(d,&changed,4);}return true;},c,out)&&out==saved);++rejected;
     // Outline scalar and color are distinct native fields, not a float4 scale.
@@ -148,6 +177,17 @@ static unsigned TestSelected(Fixture f){
         [&](uint32_t a,void* d,size_t n){return v.read(a,d,n);},sp,bp,v.record,out);};
     assert(entry(main)&&!out.outline&&out.model==model&&out.group==1&&out.groupAddress==groups+0x38&&out.mesh==mesh);
     const auto mainSaved=out;
+    // Both copies of an argument change coherently between captures; the
+    // chosen mesh remains identical. A complete call snapshot must differ.
+    for(unsigned lane:{3u,7u,9u}){
+        unsigned stackReads=0;const unsigned offset=lane==3?0x10:lane==7?0xc:0x14;
+        assert(!ReadPhysicsSelectedMainCall([&](uint32_t a,void* d,size_t n){
+            if(!main.read(a,d,n))return false;
+            if(a==stack&&n==40){++stackReads;if(stackReads==2)static_cast<uint8_t*>(d)[4*lane]^=1;}
+            if(stackReads==2&&a==frame+offset&&n==4)static_cast<uint8_t*>(d)[0]^=1;
+            return true;
+        },stack,frame,main.record,out)&&out==mainSaved);++rejected;
+    }
     for(unsigned i=0;i<args.size();++i){auto bad=main;bad.put(stack+4*i,uint32_t(0xffffffff));assert(!entry(bad)&&out==mainSaved);++rejected;}
     for(unsigned i=0;i<locals.size();++i){auto bad=main;bad.put(frame-0x24+4*i,uint32_t(0xffffffff));assert(!entry(bad)&&out==mainSaved);++rejected;}
     for(unsigned i=1;i<6;++i){auto bad=main;bad.put(frame+4*i,uint32_t(0xffffffff));assert(!entry(bad)&&out==mainSaved);++rejected;}

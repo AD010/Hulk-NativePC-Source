@@ -15,11 +15,24 @@ namespace hulkpc::sm3 {
 struct PhysicsSelectedGroupCall {
     uint32_t caller{},handle{},record{},group{},meshOrdinal{},surface{},mesh{},transform{};
 };
+// Retail resize functions 5b34eb (0x38), 5b2fe5 (0xc), 5f61d3 (4)
+// establish the three-word header: tagged allocation, count, capacity.
+// The matching accessors 5e60ce, 5dd67c, 59aead decode bit 0.
+// Keep the raw allocation identity as well as the resolved data address.
+struct PhysicsGroupArraySnapshot {
+    uint32_t encoded{},count{},capacity{},data{};
+    bool operator==(const PhysicsGroupArraySnapshot&)const noexcept=default;
+};
 struct PhysicsSelectedGroupWitness {
     PhysicsHandleWitness pool{};
     uint32_t model{},group{},meshOrdinal{},surface{},mesh{},material{},table{},ordinal{};
     uint32_t groupAddress{};
     bool outline{};
+    std::array<PhysicsGroupArraySnapshot,3> arrays{};
+    std::array<uint32_t,3> meshEntry{};
+    std::array<uint8_t,35> selectors{};
+    uint8_t selectorCount{};
+    uint16_t flags{};
     bool operator==(const PhysicsSelectedGroupWitness&)const noexcept=default;
 };
 template<class Reader>
@@ -32,11 +45,16 @@ bool ReadPhysicsSelectedGroupRoute(Reader&& read,const PhysicsSelectedGroupCall&
                read(base+static_cast<uint32_t>(off),dst,n);
     };
     auto word=[&](uint32_t b,uint64_t o,uint32_t& v){return at(b,o,&v,4);};
-    auto array=[&](uint32_t b,uint64_t o,unsigned max,uint32_t& data,uint32_t& count){
+    auto array=[&](uint32_t b,uint64_t o,unsigned max,uint32_t stride,PhysicsGroupArraySnapshot& dst){
         std::array<uint32_t,3> h{};
         if(!at(b,o,h.data(),sizeof(h))||!h[1]||h[1]>h[2]||h[2]>max)return false;
-        if(h[0]&1u)data=h[0]&~1u;else if(!word(h[0],0,data))return false;
-        count=h[1];return data>=0x10000u&&!(data&3u);
+        PhysicsGroupArraySnapshot v{h[0],h[1],h[2],0};
+        if(v.encoded&1u)v.data=v.encoded&~1u;
+        else if(!word(v.encoded,0,v.data))return false;
+        // Count and capacity refer to elements, not byte lengths. Bound the
+        // full claimed allocation, not merely the chosen element.
+        if(v.data<0x10000u||(v.data&3u)||uint64_t(v.capacity)*stride>0x100000000ull-v.data)return false;
+        dst=v;return true;
     };
     auto capture=[&](PhysicsSelectedGroupWitness& w){
         if(!ReadPhysicsHandleWitness(read,c.handle,w.pool)||w.pool.record!=c.record)return false;
@@ -46,29 +64,30 @@ bool ReadPhysicsSelectedGroupRoute(Reader&& read,const PhysicsSelectedGroupCall&
             PhysicsObjectMatrix copy{};
             if(c.transform==w.pool.record+0x40u||!at(c.transform,0,copy.data(),sizeof(copy))||copy!=w.pool.matrix)return false;
         }
-        uint32_t subtype=0,matOverride=0,transformOverride=0,vt=0,groups=0,groupCount=0;
+        uint32_t subtype=0,matOverride=0,transformOverride=0,vt=0;
         uint16_t flags=0;uint8_t count=0;
         if(!at(c.record,0x80,&flags,2)||(outline&&!(flags&0x100u))||
            !word(c.record,0xf0,subtype)||subtype!=4||
            !word(c.record,0x9c,matOverride)||matOverride||
            !word(c.record,0xe8,transformOverride)||transformOverride||
            !word(c.record,0xc0,w.model)||!word(w.model,0,vt)||vt!=0x007fd078u||
-           !array(w.model,0x200,10000,groups,groupCount)||
+           !array(w.model,0x200,10000,0x38,w.arrays[0])||
            !at(c.record,0xc4,&count,1)||!count||count>35)return false;
         // Bound the inline selector list by the next independently used
         // word at e8. Reject repeated selectors as an extra bridge policy.
-        std::array<uint8_t,35> ids{};std::bitset<256> selected;
-        if(!at(c.record,0xc5,ids.data(),count))return false;
-        for(unsigned i=0;i<count;++i){if(ids[i]>=groupCount||selected.test(ids[i]))return false;selected.set(ids[i]);}
+        std::bitset<256> selected;
+        w.flags=flags;w.selectorCount=count;
+        if(!at(c.record,0xc5,w.selectors.data(),count))return false;
+        for(unsigned i=0;i<count;++i){if(w.selectors[i]>=w.arrays[0].count||selected.test(w.selectors[i]))return false;selected.set(w.selectors[i]);}
         if(c.group>=256||!selected.test(c.group))return false;
-        uint32_t meshes=0,meshCount=0,surfaces=0,surfaceCount=0;
-        if(!array(groups,uint64_t(c.group)*0x38,10000,meshes,meshCount)||c.meshOrdinal>=meshCount||
+        const auto groups=w.arrays[0].data;
+        if(!array(groups,uint64_t(c.group)*0x38,10000,0xc,w.arrays[1])||c.meshOrdinal>=w.arrays[1].count||
            !word(w.model,0x2c0,w.table)||!word(w.table,0,vt)||vt!=0x007fadb8u||
-           !array(w.table,8,1024,surfaces,surfaceCount))return false;
-        std::array<uint32_t,3> entry{};
-        if(!at(meshes,uint64_t(c.meshOrdinal)*0xc,entry.data(),sizeof(entry))||entry[0]!=c.mesh||entry[2]>=surfaceCount||
+           !array(w.table,8,1024,4,w.arrays[2]))return false;
+        auto& entry=w.meshEntry;
+        if(!at(w.arrays[1].data,uint64_t(c.meshOrdinal)*0xc,entry.data(),sizeof(entry))||entry[0]!=c.mesh||entry[2]>=w.arrays[2].count||
            !word(c.mesh,0,vt)||vt!=0x008021a8u||
-           !word(surfaces,uint64_t(entry[2])*4,w.surface)||w.surface!=c.surface||
+           !word(w.arrays[2].data,uint64_t(entry[2])*4,w.surface)||w.surface!=c.surface||
            !word(w.surface,0,vt)||vt!=0x007fccdcu||!word(w.surface,0xc,w.material)||w.material<0x10000u)return false;
         w.groupAddress=groups+c.group*0x38u;
         w.group=c.group;w.meshOrdinal=c.meshOrdinal;w.mesh=c.mesh;w.ordinal=entry[2];return true;
