@@ -4,7 +4,7 @@
 #include "Sm3NativeBank.h"
 #include "Sm3GeometryView.h"
 #include "Sm3GeometryCatalog.h"
-#include "Sm3PcBreakableResource.h"
+#include "Sm3PcRelocatedBreakable.h"
 #include "Sm3SourceBreakableFooters.h"
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "ShaderContract.h"
@@ -217,6 +217,26 @@ public:
                 [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);},
                 stage,rows);
     }
+    // Verify the actual loaded and relocated payload without a stream hook.
+    // Game thread, stable resource/model lifetimes and active mesh ownership
+    // are still required; a serialized header identity is not inferred.
+    template<class Read>
+    bool ResolveRelocatedSourceStage(Read&& read,uint32_t object,
+        SourceBreakableStage& stage,std::span<const GeometryCatalogRecord>& rows)const{
+        if(file_==INVALID_HANDLE_VALUE)return false;
+        return ResolveRelocatedPcSourceStage(read,object,sourceRecords_,sourceStages_,catalog_,
+            [](std::span<const uint8_t> b,std::array<uint8_t,32>& d){return Digest(b,d);},stage,rows);
+    }
+    template<class Read>
+    bool ResolveRelocatedSourceFooter(Read&& read,uint32_t object,
+        SourceBreakableStage& stage,std::span<const uint8_t>& footer)const{
+        SourceBreakableStage candidate{};
+        std::span<const GeometryCatalogRecord> rows;
+        std::span<const uint8_t> selected;
+        if(!ResolveRelocatedSourceStage(read,object,candidate,rows)||
+           !sourceFooters_.Resolve(candidate,selected))return false;
+        stage=candidate;footer=selected;return true;
+    }
     // The footer bank supplies the original PC-endian serialized collision
     // section; it does not instantiate the native model or Havok object.
     bool OpenBreakableFooters(const std::filesystem::path& root){
@@ -254,6 +274,26 @@ public:
         SourceBreakableStage stage;std::span<const GeometryCatalogRecord> rows;
         if(!expectedModel||!ResolveSourceStage(qd,ordinal,canonical,stage,rows)||
            stage.model!=expectedModel)return D3DERR_INVALIDCALL;
+        return UploadResolvedSourceRigid(dev,stage,rows,expectedModel,group,mesh,surface,classId,key,effect,
+                                         materials,vs,ordinalWitness,geometry,output);
+    }
+    template<class Read>
+    HRESULT UploadRelocatedSourceRigid(IDirect3DDevice9* dev,Read&& read,uint32_t object,
+        uint32_t expectedModel,uint32_t group,uint32_t mesh,uint32_t surface,uint32_t classId,uint32_t key,
+        uint32_t effect,const AuthoredMaterialCatalog& materials,std::span<const DWORD> vs,
+        bool ordinalWitness,NativeGeometry& geometry,GeometryIdentity& output){
+        if(!dev)return E_POINTER;
+        SourceBreakableStage stage{};std::span<const GeometryCatalogRecord> rows;
+        if(!ResolveRelocatedSourceStage(read,object,stage,rows)||stage.model!=expectedModel)return D3DERR_INVALIDCALL;
+        return UploadResolvedSourceRigid(dev,stage,rows,expectedModel,group,mesh,surface,classId,key,effect,
+                                         materials,vs,ordinalWitness,geometry,output);
+    }
+private:
+    HRESULT UploadResolvedSourceRigid(IDirect3DDevice9* dev,const SourceBreakableStage& stage,
+        std::span<const GeometryCatalogRecord> rows,uint32_t expectedModel,uint32_t group,uint32_t mesh,
+        uint32_t surface,uint32_t classId,uint32_t key,uint32_t effect,const AuthoredMaterialCatalog& materials,
+        std::span<const DWORD> vs,bool ordinalWitness,NativeGeometry& geometry,GeometryIdentity& output){
+        if(!dev||!expectedModel||stage.model!=expectedModel)return D3DERR_INVALIDCALL;
         const auto* r=Find(expectedModel,group,mesh);
         const auto* m=materials.Find(expectedModel,surface);
         if(!r||!m||!std::any_of(rows.begin(),rows.end(),[&](const auto& row){return &row==r;})||
@@ -265,6 +305,7 @@ public:
         if(SUCCEEDED(hr))output=id;
         return hr;
     }
+public:
     // Rigid source geometry can be uploaded only when the exact previously
     // authenticated PC/USA mesh pair selects this source ordinal and material.
     // Skinned records retain their palette in the index but need a separate
