@@ -328,8 +328,19 @@ try {
   if ($PrivateInitialDataExport) {
     $env:HULK_PRIVATE_INITIAL_DATA_SOURCE_SHA256 = $XexSha256
   }
+  $CodegenCache = Join-Path (Split-Path $Source -Parent) 'ci/private_codegen_cache.py'
+  $ReuseCodegen = $false
+  $CacheCodegen = $env:GITHUB_ACTIONS -eq 'true' -and $env:HULK_CODEGEN_CACHE_OUTPUT -and -not $PrivateInitialDataExport
+  if ($CacheCodegen -and $env:HULK_CODEGEN_CACHE_INPUT -and
+      (Test-Path -LiteralPath $env:HULK_CODEGEN_CACHE_INPUT -PathType Leaf)) {
+    & python $CodegenCache restore $Source $Codegen $env:HULK_CODEGEN_CACHE_INPUT
+    $ReuseCodegen = $LASTEXITCODE -eq 0
+    if (-not $ReuseCodegen) { Write-Host '[HULK/CODEGEN-CACHE] Cache miss; regenerating verified input' }
+  }
   try {
-    Invoke-Checked $Codegen @('codegen', (Join-Path $Source 'incredible_hulk_manifest.toml')) $Source
+    if (-not $ReuseCodegen) {
+      Invoke-Checked $Codegen @('codegen', (Join-Path $Source 'incredible_hulk_manifest.toml')) $Source
+    }
   } finally {
     # Do not rerun the export from a later automatic Ninja codegen invocation.
     if ($PrivateInitialDataExport) {
@@ -362,6 +373,17 @@ try {
   if (-not (Test-Path (Join-Path $Source 'generated\default\sources.cmake'))) {
     throw 'Codegen did not produce generated/default/sources.cmake; aborting before CMake configure.'
   }
+
+  if ($CacheCodegen -and -not $ReuseCodegen) {
+    & python $CodegenCache pack $Source $Codegen $env:HULK_CODEGEN_CACHE_OUTPUT
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Codegen cache write failed; continuing verified build' }
+  }
+  # Codegen has already completed and passed the real PPC and glue checks.
+  # Avoid Ninja's fresh build-log/depfile rule from invoking it again in
+  # this exact prepared build. Keep normal automatic generation for other
+  # direct CMake users (the generated glue is not edited on disk).
+  $PreparedCodegen = $true
+  Invoke-Checked 'python' @($CodegenCache, 'guard', $Source, $Codegen) $Source
 
   # Capture exact PPC instructions after codegen, from the SHA-pinned USA XEX.
   # This is an evidence-only developer report: NO guessed XDK signatures/hooks.
@@ -635,7 +657,8 @@ try {
   Invoke-Checked 'ctest' @('--test-dir', $TestDir, '--output-on-failure') $Source
 
   $BuildDir = Join-Path $Source 'out\build\win-amd64-release'
-  $cmakeArgs = @('--preset', 'win-amd64-release', '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF')
+  $cmakeArgs = @('--preset', 'win-amd64-release', '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF',
+    "-DHULK_PREPARED_CODEGEN=$PreparedCodegen")
   # Explicit read-only debug instrumentation (OFF by default).
   if ($Pm4Probe) { $cmakeArgs += '-DHULK_XDK_PM4_PROBE=ON' }
   else { $cmakeArgs += '-DHULK_XDK_PM4_PROBE=OFF' }

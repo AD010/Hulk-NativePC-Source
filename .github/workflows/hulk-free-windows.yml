@@ -35,9 +35,9 @@ on:
         type: boolean
         default: false
       cloud_visual_test:
-        description: 'Free CPU Vulkan smoke test (SwiftShader; no hardware FPS/HDR claims)'
+        description: 'Optional deep cloud graphics diagnostics (OFF by default; slow, use local RenderDoc instead)'
         type: boolean
-        default: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -83,6 +83,8 @@ jobs:
           Write-Host "[HULK/PREFLIGHT-PS] Parsed $($scripts.Count) tracked scripts"
           python ci/private_compiler_cache.py self-test
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler cache transport regression failed' }
+          python ci/private_codegen_cache.py self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Private Codegen transport regression failed' }
           python ci/verify_hulk_release.py --config-only native_port/incredible_hulk.toml
           if ($LASTEXITCODE -ne 0) { throw 'Actual Release TOML validation failed before private download' }
           python ci/test_verify_hulk_release.py
@@ -1058,6 +1060,31 @@ jobs:
             'SCCACHE_IGNORE_SERVER_IO_ERROR=1'
           ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           Write-Host '[HULK/CACHE] Private disk launcher configured'
+      - name: Restore private PPC Codegen candidate
+        id: private_codegen_restore
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private Codegen token missing' }
+          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
+          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Codegen destination is not verified private' }
+          $scratch = Join-Path $env:RUNNER_TEMP 'hulk-private-codegen'
+          New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+          $mode = if ($env:HULK_EMBEDDED_SYNC_QA -eq 'true') { 'embedded' } else { 'retail' }
+          $asset = "Hulk-Private-Codegen-v1-win64-$mode.zip"
+          $archive = Join-Path $scratch $asset
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $asset --dir $scratch *> $null
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+            Write-Host '[HULK/CODEGEN-CACHE] Cold cache'
+          }
+          @("HULK_CODEGEN_CACHE_INPUT=$archive",
+            "HULK_CODEGEN_CACHE_OUTPUT=$(Join-Path $scratch 'next.zip')",
+            "HULK_CODEGEN_CACHE_ASSET=$asset") | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
@@ -1189,6 +1216,25 @@ jobs:
           Write-Host "ZIP SHA256: $digest"
           Write-Host 'Previous private Hulk-NativePC-Vulkan.zip remains unchanged.'
           Write-Host 'No public downloadable game artifact or guest PPC sources were uploaded.'
+      - name: Retain verified PPC Codegen privately for next build
+        if: ${{ !cancelled() && steps.private_codegen_restore.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN -or -not $env:HULK_CODEGEN_CACHE_OUTPUT -or -not (Test-Path -LiteralPath $env:HULK_CODEGEN_CACHE_OUTPUT -PathType Leaf)) { exit 0 }
+          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
+          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Codegen destination is not verified private' }
+          if ($env:HULK_CODEGEN_CACHE_ASSET -notmatch '^Hulk-Private-Codegen-v1-win64-(retail|embedded)[.]zip$') { throw 'Invalid Codegen asset name' }
+          $archive = Join-Path (Split-Path -Parent $env:HULK_CODEGEN_CACHE_OUTPUT) $env:HULK_CODEGEN_CACHE_ASSET
+          Move-Item -LiteralPath $env:HULK_CODEGEN_CACHE_OUTPUT -Destination $archive -Force
+          gh release upload hulk-ci-input-on-publish $archive --repo AD010/hulk-cloud --clobber *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'Private Codegen cache upload failed' }
+          Write-Host '[HULK/CODEGEN-CACHE] Verified generated source retained privately'
+          Remove-Item -LiteralPath $archive -Force
       - name: Prepare optional owner-only full game data for cloud visual test
         id: cloud_input_prepare
         if: inputs.cloud_visual_test
@@ -1332,8 +1378,8 @@ jobs:
           Write-Host '[HULK/CACHE] Private compiler cache saved for next build'
           Remove-Item -LiteralPath $archive -Force
       # Intentionally NO actions/upload-artifact, NO actions/cache and NO public release.
-      # Original XEX, generated source and game data stay on the ephemeral runner.
-      # Content-addressed compiler results are retained only in the private cache.
+      # Original XEX and game data stay on the ephemeral runner.
+      # Generated source and compiler results may be retained ONLY in hulk-cloud.
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
