@@ -2,14 +2,16 @@
 #include "eor_anim_heap_dispatch.h"
 #include "eor_original_vm_arena_resize.h"
 #include "eor_original_vm_managed_heap.h"
+#include "eor_original_vm_page_range.h"
 
 namespace hulk::eor::source_fields {
 // Connect original raw and page dispatch (826BA6A8/826B9DA8) to
 // actual arena search/free/extension, then to managed heap dispatch.
 // raw_manager identifies original 82ED2CC8 in the source address space.
-// Initial page-range creation, reclamation, pool release and lock imports
-// remain caller-owned boundaries; no host ABI or thread-safety claim.
-template<class Ops> class OriginalVmHeapArenaBackend {
+// RecoverPageRange selects the verified range/reclaim bodies instead of
+// external witnesses. Pool sweep/release and lock imports remain boundaries.
+// No host ABI or thread-safety claim.
+template<class Ops, bool RecoverPageRange = false> class OriginalVmHeapArenaBackend {
   Ops& ops_;
   std::uint32_t raw_manager_;
  public:
@@ -22,8 +24,15 @@ template<class Ops> class OriginalVmHeapArenaBackend {
   void UnlockVmHeap(std::uint32_t a){ops_.UnlockVmHeap(a);}
   void LockPool(std::uint32_t a,std::uint32_t t){LockVmHeap(a,t);}
   void UnlockPool(std::uint32_t a){UnlockVmHeap(a);}
-  std::uint32_t InitializeHeapPageRange(std::uint32_t h,std::uint32_t n){return ops_.InitializeHeapPageRange(h,n);}
-  void ReclaimHeap(std::uint32_t h,std::uint32_t a,std::uint32_t b){ops_.ReclaimHeap(h,a,b);}
+  std::uint32_t InitializeHeapPageRange(std::uint32_t h,std::uint32_t n){
+    if constexpr(RecoverPageRange)return InitializeOriginalVmHeapPageRange(h,n,ops_);
+    else return ops_.InitializeHeapPageRange(h,n);
+  }
+  void SweepVmSmallPool(std::uint32_t h,std::uint32_t p){ops_.SweepVmSmallPool(h,p);}
+  void ReclaimHeap(std::uint32_t h,std::uint32_t a,std::uint32_t b){
+    if constexpr(RecoverPageRange)ReclaimOriginalVmHeapPages(h,a,b,*this);
+    else ops_.ReclaimHeap(h,a,b);
+  }
   void ReleaseVmDescriptorPool(std::uint32_t d,std::uint32_t n,std::uint32_t b){ops_.ReleaseVmDescriptorPool(d,n,b);}
   std::uint32_t CarveVmArenaBlock(std::uint32_t a,std::uint32_t p,std::uint32_t n,std::uint32_t node,std::uint32_t m){return CarveOriginalVmArenaBlock(a,p,n,node,m,ops_);}
   std::uint32_t CarveHeapPage(std::uint32_t a,std::uint32_t p,std::uint32_t n){return ExtendOriginalVmArenaBlockBackward(a,p,n,ops_);}
