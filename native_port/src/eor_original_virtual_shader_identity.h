@@ -151,6 +151,8 @@ struct OriginalLiveXdkShaderHeaderWitness {
 // establish archive ownership from the SHA-256 of the complete virtual bytes.
 using ReadOriginalGuestShaderBytes=bool (*)(
     void*,uint32_t,std::byte*,size_t);
+using CompareOriginalGuestShaderBytes=std::optional<bool> (*)(
+    void*,uint32_t,const std::byte*,size_t) noexcept;
 std::optional<OriginalLiveXdkShaderHeaderWitness>
 ObserveOriginalBoundXdkShader(
     const OriginalVirtualShaderIdentity& identities,
@@ -169,11 +171,13 @@ bool SelectJointOriginalLiveAliasPair(
 std::optional<OriginalPixelSamplerControls> CaptureOriginalPixelSamplerControls(
     const OriginalLiveXdkShaderHeaderWitness& witness,const Digest& original_source,
     ReadOriginalGuestShaderBytes read,void* state,OriginalPixelSamplerCache& cache,
-    const OriginalVirtualShaderIdentity* identities=nullptr);
+    const OriginalVirtualShaderIdentity* identities=nullptr,
+    CompareOriginalGuestShaderBytes compare=nullptr);
 std::optional<OriginalVertexSamplerControls> CaptureOriginalVertexSamplerControls(
     const OriginalLiveXdkShaderHeaderWitness& witness,const Digest& original_source,
     ReadOriginalGuestShaderBytes read,void* state,OriginalVertexSamplerCache& cache,
-    const OriginalVirtualShaderIdentity* identities=nullptr);
+    const OriginalVirtualShaderIdentity* identities=nullptr,
+    CompareOriginalGuestShaderBytes compare=nullptr);
 // Decode the actual source digest from an original, byte-exact live
 // ShaderContainer header, only if object/header pointer ABI and the
 // exact original XDK Present ordinal are independently authenticated.

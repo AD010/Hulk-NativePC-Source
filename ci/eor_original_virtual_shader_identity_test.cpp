@@ -309,6 +309,26 @@ int main() {
   assert(!sampling());
   put(guest,bound_ps+24,code_address);
   assert(sampling());
+  // A cached program needs just the live pointer read and one exact
+  // comparison. Reject changes, inaccessible code, and changed metadata.
+  const auto pointer_only=[](void* user,uint32_t where,std::byte* out,size_t n)->bool {
+    if(n!=4u || where!=0x2000u+24u)return false;
+    const auto& bytes=*static_cast<const std::vector<uint8_t>*>(user);
+    std::memcpy(out,bytes.data()+where,n);return true;
+  };
+  const auto compare=[](void* user,uint32_t where,const std::byte* expected,size_t n) noexcept -> std::optional<bool> {
+    const auto& bytes=*static_cast<const std::vector<uint8_t>*>(user);
+    if(uint64_t(where)+n>bytes.size())return {};
+    return std::memcmp(bytes.data()+where,expected,n)==0;
+  };
+  auto fast=[&] {
+    return CaptureOriginalPixelSamplerControls(witness,source,pointer_only,&guest,cache,nullptr,compare);
+  };
+  assert(fast() && fast()->point_slots==8u);
+  guest[code_address+35]^=1u;assert(!fast());
+  guest[code_address+35]^=1u;
+  put(guest,bound_ps+24,0x4000u);assert(!fast());
+  put(guest,bound_ps+24,code_address);assert(fast());
   auto original=blob;
   blob[0]='X';Write(p,blob);
   Reject([&] {bank.Load(p);}); assert(bank.size()==2);

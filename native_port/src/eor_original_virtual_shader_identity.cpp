@@ -524,7 +524,7 @@ std::optional<OriginalVertexSamplerControls> ReadOriginalVertexSamplerControls(
 std::optional<OriginalVertexSamplerControls> CaptureOriginalVertexSamplerControls(
     const OriginalLiveXdkShaderHeaderWitness& witness,const Digest& source,
     ReadOriginalGuestShaderBytes read,void* state,OriginalVertexSamplerCache& cache,
-    const OriginalVirtualShaderIdentity* identities) {
+    const OriginalVirtualShaderIdentity* identities,CompareOriginalGuestShaderBytes compare) {
   const auto& header=witness.exact_original_guest_virtual_header;
   const uint32_t object=witness.original_xdk_shader_guest_object;
   if(!read || !witness.original_object_to_header_abi_verified || header.size()<36 ||
@@ -561,12 +561,20 @@ std::optional<OriginalVertexSamplerControls> CaptureOriginalVertexSamplerControl
     const auto& saved=known->second.container;
     if(saved.size()!=header.size()+size ||
        !std::equal(header.begin(),header.end(),saved.begin()))return {};
-    std::array<uint8_t,1024> chunk;
-    for(uint32_t offset=0;offset<size;) {
-      const auto n=std::min<uint32_t>(size-offset,static_cast<uint32_t>(chunk.size()));
-      if(!read(state,gpu_address+offset,reinterpret_cast<std::byte*>(chunk.data()),n) ||
-         !std::equal(chunk.begin(),chunk.begin()+n,saved.begin()+header.size()+offset))return {};
-      offset+=n;
+    // Already authenticated at first use. The live runtime verifies the
+    // complete physical span directly, without copying 1 KiB chunks
+    // through a temporary and querying Windows permissions for each.
+    if(compare) {
+      if(!compare(state,gpu_address,
+          reinterpret_cast<const std::byte*>(saved.data()+header.size()),size).value_or(false))return {};
+    } else {
+      std::array<uint8_t,1024> chunk;
+      for(uint32_t offset=0;offset<size;) {
+        const auto n=std::min<uint32_t>(size-offset,static_cast<uint32_t>(chunk.size()));
+        if(!read(state,gpu_address+offset,reinterpret_cast<std::byte*>(chunk.data()),n) ||
+           !std::equal(chunk.begin(),chunk.begin()+n,saved.begin()+header.size()+offset))return {};
+        offset+=n;
+      }
     }
     return known->second.controls;
   }
@@ -639,7 +647,7 @@ std::optional<OriginalPixelSamplerControls> ReadOriginalPixelSamplerControls(
 std::optional<OriginalPixelSamplerControls> CaptureOriginalPixelSamplerControls(
     const OriginalLiveXdkShaderHeaderWitness& witness,const Digest& source,
     ReadOriginalGuestShaderBytes read,void* state,OriginalPixelSamplerCache& cache,
-    const OriginalVirtualShaderIdentity* identities) {
+    const OriginalVirtualShaderIdentity* identities,CompareOriginalGuestShaderBytes compare) {
   const auto& header=witness.exact_original_guest_virtual_header;
   const uint32_t object=witness.original_xdk_shader_guest_object;
   if(!read || !witness.original_object_to_header_abi_verified || header.size()<36 ||
@@ -678,12 +686,20 @@ std::optional<OriginalPixelSamplerControls> CaptureOriginalPixelSamplerControls(
     const auto& saved=known->second.container;
     if(saved.size()!=header.size()+size ||
        !std::equal(header.begin(),header.end(),saved.begin()))return {};
-    std::array<uint8_t,1024> chunk;
-    for(uint32_t offset=0;offset<size;) {
-      const auto n=std::min<uint32_t>(size-offset,static_cast<uint32_t>(chunk.size()));
-      if(!read(state,gpu_address+offset,reinterpret_cast<std::byte*>(chunk.data()),n) ||
-         !std::equal(chunk.begin(),chunk.begin()+n,saved.begin()+header.size()+offset))return {};
-      offset+=n;
+    // Already authenticated at first use. The live runtime verifies the
+    // complete physical span directly, without copying 1 KiB chunks
+    // through a temporary and querying Windows permissions for each.
+    if(compare) {
+      if(!compare(state,gpu_address,
+          reinterpret_cast<const std::byte*>(saved.data()+header.size()),size).value_or(false))return {};
+    } else {
+      std::array<uint8_t,1024> chunk;
+      for(uint32_t offset=0;offset<size;) {
+        const auto n=std::min<uint32_t>(size-offset,static_cast<uint32_t>(chunk.size()));
+        if(!read(state,gpu_address+offset,reinterpret_cast<std::byte*>(chunk.data()),n) ||
+           !std::equal(chunk.begin(),chunk.begin()+n,saved.begin()+header.size()+offset))return {};
+        offset+=n;
+      }
     }
     return known->second.controls;
   }

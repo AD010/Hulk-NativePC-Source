@@ -2741,7 +2741,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
               sources,*vertex,draw.observed_vs_matrices->original_vs_guest_object,
               aot::Stage::Vertex,g_collector.NextFrameSequence(),g_collector.NextDrawOrdinal())) {
           vertex->vertex_sampling=aot::CaptureOriginalVertexSamplerControls(
-              *vertex,*sha,ReadGuest,guest_base,g_vertex_sampling,&sources);
+              *vertex,*sha,ReadGuest,guest_base,g_vertex_sampling,&sources,CompareGuestBytes);
           if(vertex->vertex_sampling)
             for(uint32_t slot=0;slot<4u;++slot) {
               if(!(vertex->vertex_sampling->sampled_slots&(1u<<slot)))continue;
@@ -2759,7 +2759,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
               sources,*pixel,draw.observed_vs_matrices->original_ps_guest_object,
               aot::Stage::Pixel,g_collector.NextFrameSequence(),g_collector.NextDrawOrdinal())) {
           pixel->pixel_sampling=aot::CaptureOriginalPixelSamplerControls(
-              *pixel,*sha,ReadGuest,guest_base,g_pixel_sampling,&sources);
+              *pixel,*sha,ReadGuest,guest_base,g_pixel_sampling,&sources,CompareGuestBytes);
           if(pixel->pixel_sampling) {
             const auto& live=*draw.observed_vs_matrices;
             for(uint32_t slot=0;slot<16u;++slot) {
