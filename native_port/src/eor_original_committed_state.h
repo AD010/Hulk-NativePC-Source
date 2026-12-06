@@ -13,6 +13,20 @@ template<class ReadWord> std::optional<std::uint32_t> ReadOriginalCommittedState
   if(!resource || !*resource || std::uint64_t(*resource)+24u>0xfffffffcu)return {};
   return read(*resource+24u);
 }
+// Shared SinglePlayer state from both original PC and USA Xbox scripts.
+// A still-live FrontendMenu object can also own non-title states.
+inline constexpr std::uint32_t kOriginalSinglePlayerFrontendState=0x1697a118u;
+inline constexpr bool OriginalFrontendExitStateAllowed(
+    std::optional<std::uint32_t> committed) noexcept {
+  return committed && *committed==kOriginalSinglePlayerFrontendState;
+}
+// A pending state_r request is not an accepted StateEnter. Never install
+// settings into a different state, even if its object and resource survive.
+inline constexpr bool OriginalSettingsRecoveryStateAllowed(
+    std::optional<std::uint32_t> required,
+    std::optional<std::uint32_t> committed) noexcept {
+  return !required || (committed && *committed==*required);
+}
 // A real StateEnter removes the speculative request requirement. A
 // later pre-call state_r observation must not downgrade that evidence.
 inline void MergeOriginalStateRecoveryRequirement(std::optional<std::uint32_t>& existing,

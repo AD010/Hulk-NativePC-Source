@@ -1,3 +1,4 @@
+#include "../native_port/src/eor_original_committed_state.h"
 #include "../native_port/src/eor_original_pc_menu.h"
 #include "../native_port/src/native_resize_request.h"
 #include <cstdlib>
@@ -82,6 +83,21 @@ static void CheckWidgetCallbackOwnership(){
   Check(WriteStillOwnedPcWidget(owned,write) && calls==3u);
 }
 int main(){
+  {
+    using namespace hulk::eor::source_fields;
+    for(unsigned i=0;i<65536;++i) {
+      const auto state=kOriginalSinglePlayerFrontendState^i;
+      Check(OriginalFrontendExitStateAllowed(state)==(i==0));
+      Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,state)==(state==0xc6d19eaeu));
+      Check(OriginalSettingsRecoveryStateAllowed(std::nullopt,state));
+    }
+    Check(!OriginalFrontendExitStateAllowed(std::nullopt));
+    Check(!OriginalFrontendExitStateAllowed(0x20792e8eu));
+    Check(!OriginalFrontendExitStateAllowed(0xd21c2964u));
+    Check(!OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,std::nullopt));
+    Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,0xc6d19eaeu));
+    Check(OriginalSettingsRecoveryStateAllowed(std::nullopt,std::nullopt));
+  }
   CheckWidgetCallbackOwnership();
   CheckNativeOwnerWitness();
   CheckNativeTextUpdate();

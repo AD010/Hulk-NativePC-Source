@@ -426,6 +426,7 @@ struct PendingOriginalPcSettings {
   uint8_t* base=nullptr;
   ui::OriginalPcOwnerWitness owner{};
   uint64_t expires=0,next=0;
+  std::optional<uint32_t> required_state;
 };
 thread_local PendingOriginalPcSettings g_pending_pc_settings;
 thread_local bool g_pc_menu_dispatching=false;
@@ -655,6 +656,8 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
     g_original_pc_page_view.Discard();
   if(now<candidate.next)return;
   candidate.next=now+100u;
+  if(!source_fields::OriginalSettingsRecoveryStateAllowed(candidate.required_state,
+      source_fields::ReadOriginalCommittedState(root,[&](uint32_t a){return ui::WidgetWord(a,0,read);})))return;
   PcDispatchScope scope;
   PcMenuGuestScratch scratch(ctx,base);
   if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return;
@@ -682,7 +685,8 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
 template<class Read>
 bool InstallOriginalFrontendExit(PPCContext& ctx,uint8_t* base,uint32_t root,Read& read,bool recovering) {
   PcMenuGuestScratch scratch(ctx,base);
-  if(!scratch.stack)return false;
+  if(!scratch.stack || !source_fields::OriginalFrontendExitStateAllowed(
+      source_fields::ReadOriginalCommittedState(root,[&](uint32_t a){return ui::WidgetWord(a,0,read);})))return false;
       auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
       ui::OriginalWidgetApi api(read,invoke,true);
       auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
@@ -755,7 +759,9 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
   if(direct_method)return false; // never synthesize a reference-counted VM result
   try {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-    if(!scratch.stack || !g_frontend_exit_view.Owned(read)){ForgetFrontendExit();return false;}
+    if(!scratch.stack || !g_frontend_exit_view.Owned(read) ||
+       !source_fields::OriginalFrontendExitStateAllowed(source_fields::ReadOriginalCommittedState(
+           root,[&](uint32_t a){return ui::WidgetWord(a,0,read);}))) {ForgetFrontendExit();return false;}
     const std::array<uint32_t,2> lookup{root,context};
     const auto method=scratch.Invoke(0x825B9528u,lookup);
     if(!method || !*method || !scratch.BindOwner(context,root))return false;
@@ -829,7 +835,13 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     }
   }
   if(g_frontend_exit_base!=base || !g_frontend_exit_view.Owner())return false;
-  if(!g_frontend_exit_view.Owned(read)){ForgetFrontendExit();return false;}
+  if(!g_frontend_exit_view.Owned(read) ||
+     !source_fields::OriginalFrontendExitStateAllowed(source_fields::ReadOriginalCommittedState(
+         g_frontend_exit_view.Owner(),[&](uint32_t a){return ui::WidgetWord(a,0,read);}))) {
+    // A different committed state can retain the same original widgets.
+    // Do not overwrite its newly authored text with saved title text.
+    ForgetFrontendExit();return false;
+  }
   // The title layout can finish its authored animation after the first
   // successful footer installation. Retry only within this live owner,
   // at a bounded cadence, and never while the confirmation is active.
@@ -1111,7 +1123,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
             if(result.persisted && key=="window_size")
               (void)hulk::GameWindowQueueResolution(value);
             return result;
-          },[] {return hulk::GameWindowRequestClose();},
+          },{}, // Exit belongs exclusively to the original SinglePlayer title state.
           [](std::string_view current,bool forward) {
             return hulk::GameWindowNextResolution(current,forward);
           },[](std::string_view value) {
@@ -1594,18 +1606,38 @@ void ObserveOriginalEorVmState_r(
   // be the interpreter context owner. Never attach title UI based only
   // on a matching context. This pre-call observation does not prove that
   // 825BB3A8 accepted the transition; live widgets are verified separately.
+  // The owner's 361 log reaches the actual FrontendSettings state_r,
+  // without a corresponding intercepted StateEnter. Use the same live
+  // owner and committed-resource proof as the title recovery path.
+  if(!g_pc_menu_dispatching && vm::IsOriginalSettingsRoot(page.page) && requested && *requested) {
+    const auto request=source_fields::ReadOriginalStateRequest(original_ctx.r3.u32,read32);
+    if(request && request->requested==*requested &&
+       source_fields::StateRequestTargetsOwner(*request,page.object)) {
+      const auto read=[&](uint32_t a,uint8_t* bytes,size_t n) {
+        return ReadGuest(original_guest_base,a,reinterpret_cast<std::byte*>(bytes),n);
+      };
+      const auto id=ui::ReadOriginalWidget(page.object,read);
+      const auto owner=id?ui::CaptureOriginalPcOwner(*id,read):std::nullopt;
+      if(owner && g_pc_settings_shortcut.root.id.object!=page.object &&
+         (!g_pending_pc_settings.base || g_pending_pc_settings.owner.id.object!=page.object ||
+          g_pending_pc_settings.required_state!=requested)) {
+        const auto now=GetTickCount64();
+        g_pending_pc_settings={original_guest_base,*owner,now+5000u,now+50u,*requested};
+      }
+    }
+  }
   if(!g_pc_menu_dispatching && page.page==vm::PausePage::FrontendMenu && requested) {
     const auto request=hulk::eor::source_fields::ReadOriginalStateRequest(original_ctx.r3.u32,read32);
     if(request && request->requested==*requested &&
        hulk::eor::source_fields::StateRequestTargetsOwner(*request,page.object)) {
-      if(*requested==0x1697A118u && !g_frontend_exit_view.Owner()) {
+      if(*requested==source_fields::kOriginalSinglePlayerFrontendState && !g_frontend_exit_view.Owner()) {
         const auto read=[&](uint32_t a,uint8_t* bytes,size_t n) {
           return ReadGuest(original_guest_base,a,reinterpret_cast<std::byte*>(bytes),n);
         };
         QueueOriginalFrontendExit(original_guest_base,page.object,read,*requested);
       } else if(g_pending_frontend_exit.base==original_guest_base &&
                 g_pending_frontend_exit.owner.id.object==page.object &&
-                *requested!=0x1697A118u)g_pending_frontend_exit={};
+                *requested!=source_fields::kOriginalSinglePlayerFrontendState)g_pending_frontend_exit={};
     }
   }
 #endif
