@@ -11,6 +11,8 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
+#include <algorithm>
 #include <utility>
 
 namespace hulk::eor::source_fields {
@@ -71,6 +73,10 @@ template<class Ops> class OriginalVmSerializedHeap {
       values_.WriteWord(p,0x82001288u);
       const U size=derived?24u:20u;values_.ReleaseVmValue(p,size,size);return true;
     }
+    if(type==0x82072898u){
+      if(values_.ReadWord(p+12u))return false;
+      DeleteOriginalVmInstanceReference(p,1u,values_,[](auto,auto,auto){});return true;
+    }
     if(type!=0x82000500u&&type!=0x82000498u)return false;
     DestroyOriginalVmScalarValue(p,type==0x82000500u,values_);values_.ReleaseVmValue(p,16u,16u);return true;
   }
@@ -79,6 +85,14 @@ template<class Ops> class OriginalVmSerializedHeap {
       :ops_(ops),manager_(manager),heap_(ops,manager),values_(ops,heap_,manager,scratch){}
   OriginalVmSerializedHeap(const OriginalVmSerializedHeap&)=delete;
   OriginalVmSerializedHeap& operator=(const OriginalVmSerializedHeap&)=delete;
+  // Explicit startup operation; caller supplies original readable literal
+  // and writable globals. No resolved instance/owner is synthesized.
+  void InitializeInstanceIdentifiers(){std::lock_guard lock(mutex_);InitializeOriginalVmThisIdentifier(values_);}
+  std::optional<std::vector<U>> ReadInstancePath(U p){
+    std::lock_guard lock(mutex_);if(!p||values_.ReadWord(p)!=0x82072898u||values_.ReadWord(p+12u))return std::nullopt;
+    std::vector<U> result;for(auto node=values_.ReadWord(p+20u);node;node=values_.ReadWord(node+8u))result.push_back(values_.ReadWord(node));
+    std::reverse(result.begin(),result.end());return result;
+  }
   U CreateByte(U value){
     std::lock_guard lock(mutex_);
     const auto p=CreateOriginalVmByteValue(values_);
