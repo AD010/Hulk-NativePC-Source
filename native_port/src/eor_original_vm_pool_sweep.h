@@ -82,10 +82,10 @@ template<class Ops> void TrimOriginalVmPoolManager(std::uint32_t manager,Ops& op
 }
 // USA 826B2928. The lock wrapper 826D5628 enters the critical section
 // and returns 1; low-byte input selects timeout 0 or -1.
-template<class Ops> void SweepOriginalVmSmallPool(std::uint32_t manager,std::uint32_t flag,Ops& ops){
+template<bool RetainCached = false,class Ops> void SweepOriginalVmSmallPool(std::uint32_t manager,std::uint32_t flag,Ops& ops){
   const auto lock=manager+244u;
   ops.LockVmHeap(lock,(flag&255u)?0u:0xffffffffu);
-  ops.WriteWord(manager+212u,0u);ops.WriteWord(manager+216u,0xffffffffu);
+  if constexpr(!RetainCached){ops.WriteWord(manager+212u,0u);ops.WriteWord(manager+216u,0xffffffffu);}
   TrimOriginalVmPoolManager(manager,ops);
   ops.UnlockVmHeap(lock);
 }
