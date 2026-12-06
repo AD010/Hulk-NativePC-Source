@@ -1,5 +1,7 @@
 #pragma once
 #include "eor_original_vm_value_heap.h"
+#include "eor_original_vm_numeric_reference.h"
+#include "eor_original_vm_integer_value.h"
 #include <algorithm>
 #include <cstdlib>
 #include <map>
@@ -26,10 +28,11 @@ inline void TestOriginalVmValueHeap(){
     void UnlockVmHeap(U a){if(a==0x20f4u){Check(small>0u);--small;}else if(a==0x102cu){Check(lock44==1u);--lock44;}else{Check(a==0x1048u&&lock72==1u);--lock72;}}
     void ReleaseVmDescriptorPool(U,U,U){++foreign;}
     void CallVmStringFormatter(U,U,U,U){std::abort();}
+    void CallVmOwnedRelease(U,U){std::abort();}
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,convert=0x3100u,slot=0x3300u,text=0x4000u,base=0x8000u;
-  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
+  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82ed2ea0u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
   ops.globals[0x82ed2ac0u]=1u;
   const char yes[]="true",no[]="false";
   for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
@@ -54,6 +57,22 @@ inline void TestOriginalVmValueHeap(){
   }
   check(!values.ConvertKnownByteGuarded(b,'x'));
   DestroyOriginalVmScalarValue(b,true,values);values.ReleaseVmValue(b,16u,16u);check(!ops.ReadWord(0x82ed29f8u));
+  // Numeric objects use the actual recovered 16- and 20-byte pool classes.
+  const U integer=CreateOriginalVmIntegerValue(values);check(integer!=0u);
+  for(U input:{0u,1u,0xffffffffu,0x80000000u,0x7fffffffu,16777217u,16777219u}){
+    ops.WriteWord(integer+12u,input);
+    const U boolean=ConvertOriginalVmIntegerValue<true>(integer,'b',convert,values);
+    const U floating=ConvertOriginalVmIntegerValue<true>(integer,'f',convert,values);
+    const U reference=ConvertOriginalVmIntegerValue<true>(integer,'r',convert,values);
+    check(boolean&&floating&&reference&&ops.ReadWord(reference)==0x82001cf8u);
+    check(ops.ReadByte(boolean+12u)==(input!=0u)&&ops.ReadWord(reference+12u)==input&&!ops.ReadWord(reference+16u));
+    check(ops.ReadWord(floating+12u)==std::bit_cast<U>(static_cast<float>(std::bit_cast<std::int32_t>(input))));
+    DestroyOriginalVmScalarValue(boolean,true,values);values.ReleaseVmValue(boolean,16u,16u);
+    DestroyOriginalVmFloatValue(floating,values);values.ReleaseVmValue(floating,16u,16u);
+    DestroyOriginalVmReferenceValue(reference,ops);values.ReleaseVmValue(reference,20u,20u);
+    check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed2990u)&&!ops.ReadWord(0x82ed2ea0u));
+  }
+  DestroyOriginalVmScalarValue(integer,false,values);values.ReleaseVmValue(integer,16u,16u);
   ops.WriteWord(slot,kOriginalEmptyString);
   for(U j=0;j<4096u;++j)ops.WriteByte(text+j,1u+j%251u);
   for(U n:{1u,7u,125u,126u,160u,4095u,4096u}){
