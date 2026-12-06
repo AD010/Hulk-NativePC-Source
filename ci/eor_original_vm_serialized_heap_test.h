@@ -101,6 +101,18 @@ inline void TestOriginalVmSerializedHeap(){
       const U parsed_resource=domain.ParseResourceExpression(cursor,0x5400u,128u);
       check(parsed_resource&&domain.ReadDerivedReference(parsed_resource)==std::array<U,2>{0x126de0dau,5u});
       check(ops.ReadWord(cursor)==expression+sizeof expression_data-2u&&domain.DestroyValue(parsed_resource));
+      const U list=0x5500u+12u*worker;
+      check(domain.InitializeResourceDescriptorList(list));
+      for(U j=0;j<3u;++j){
+        ops.WriteWord(cursor,expression);
+        const U owned=domain.ParseOwnedResourceExpression(cursor,0x5400u,128u,list,0x5600u);
+        check(owned&&domain.ReadDerivedReference(owned)==std::array<U,2>{0x126de0dau,5u});
+        check(domain.DestroyValue(owned)&&domain.ResourceDescriptorListCount(list)==j+1u);
+        check(domain.ReadResourceDescriptorListEntry(list,j)==std::pair<std::string,U>{"C:/art/foo-bar.model",5u});
+      }
+      check(!domain.ReadResourceDescriptorListEntry(list,3u));
+      check(domain.ClearResourceDescriptorList(list)&&domain.ResourceDescriptorListCount(list)==0u);
+      check(domain.ClearResourceDescriptorList(list));
       check(!domain.CreateResourceDescriptor(reference_text,invalid));
       const U descriptor=domain.CreateResourceDescriptor(reference_text,category_text);
       check(descriptor&&domain.ReadResourceDescriptor(descriptor)==std::pair<std::string,U>{"'foo-bar'",5u});
