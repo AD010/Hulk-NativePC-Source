@@ -129,6 +129,10 @@ class ScopedOriginalEorRenderItem final {
   ScopedOriginalEorRenderItem& operator=(
       const ScopedOriginalEorRenderItem&)=delete;
  private:
+  // Independent geometry entry ownership also works without a shader parent.
+  std::optional<native::EngineGeometrySubmission> previous_geometry_;
+  uint8_t* previous_geometry_base_=nullptr;
+  bool geometry_entered_=false;
   bool touched_=false;
   uint8_t shader_source_depth_=0;
   uint32_t owning_shader_instance_=0;

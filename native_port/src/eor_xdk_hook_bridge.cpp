@@ -242,6 +242,8 @@ thread_local uint8_t g_source_shader_method_depth=0;
 thread_local uint32_t g_source_shader_rejected_nesting=0;
 // A nested shader or completed render item may change device bindings.
 thread_local UsaAppliedMaterial g_applied_item_material{};
+thread_local std::optional<native::EngineGeometrySubmission> g_engine_geometry_entry;
+thread_local uint8_t* g_engine_geometry_base=nullptr;
 // Keep the actual last pass/descriptor setter arguments independently of
 // the optional virtual-method scope. AOT can call the inline font wrapper
 // outside that scope. Re-read all source records at the actual Draw.
@@ -1917,6 +1919,30 @@ ScopedOriginalEorRenderItem::ScopedOriginalEorRenderItem(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {
   const bool actual_draw=IsUsaItemDrawEntry(original_method_guest);
+  // All three original entrypoints take geometry in r3 and engine in r4.
+  // This is separate from parent-material observation and survives no parent.
+  if(original_method_guest==0x82667648u || original_method_guest==0x826676c0u ||
+     original_method_guest==0x8268bf98u) {
+    geometry_entered_=true;
+    previous_geometry_=g_engine_geometry_entry;
+    previous_geometry_base_=g_engine_geometry_base;
+    g_engine_geometry_entry.reset();
+    g_engine_geometry_base=nullptr;
+    if(original_guest_base && CaptureEnabled()) {
+      const auto read=[&](uint32_t address)->std::optional<uint32_t>{
+        std::array<std::byte,4> bytes{};
+        if(!ReadGuest(original_guest_base,address,bytes.data(),bytes.size()))return {};
+        return MaterialWord(bytes.data());
+      };
+      const auto kind=original_method_guest==0x82667648u?
+          native::EngineGeometryKind::IndexedTriangles:
+          original_method_guest==0x826676c0u?native::EngineGeometryKind::Points:
+          native::EngineGeometryKind::ScreenStrip;
+      g_engine_geometry_entry=native::PrepareEngineGeometrySubmission(
+          kind,original_ctx.r3.u32,original_ctx.r4.u32,read);
+      if(g_engine_geometry_entry)g_engine_geometry_base=original_guest_base;
+    }
+  }
   if(!CaptureEnabled() || !g_source_shader_method_depth ||
      g_source_shader_rejected_nesting ||
      (!actual_draw && !ProvenUsaEorRenderItemMethodEntry(original_method_guest)))
@@ -2045,6 +2071,10 @@ ScopedOriginalEorRenderItem::ScopedOriginalEorRenderItem(
   }
 }
 ScopedOriginalEorRenderItem::~ScopedOriginalEorRenderItem() noexcept {
+  if(geometry_entered_) {
+    g_engine_geometry_entry=previous_geometry_;
+    g_engine_geometry_base=previous_geometry_base_;
+  }
   if(!touched_)return;
   // Nested item invocations are permitted, but only restore into the
   // EXACT original source shader frame. Never revive stale pointers
@@ -2615,8 +2645,11 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     if((draw.lr==0x826676A8u && image.indexed) ||
        (draw.lr==0x8268BFE4u && image.quad) ||
        (draw.lr==0x82667718u && image.points)) {
-      draw.original_geometry_wrapper=ReadOriginalGeometryWrapperOwner(
-          draw,ctx.r30.u32,ctx.r31.u32,ReadGuest,guest_base);
+      // Source body fingerprints above authenticate the entry snapshot.
+      // Do not reconstruct geometry from callee-saved r30/r31 at Draw.
+      if(g_engine_geometry_entry && g_engine_geometry_base==guest_base)
+        draw.original_geometry_wrapper=ValidateEngineGeometrySubmission(
+            draw,*g_engine_geometry_entry);
       // An incomplete optional parent must not poison a real Draw that
       // has independently verified geometry. Remove ONLY the failed
       // attribution; do not remove the Draw or promote any shader or

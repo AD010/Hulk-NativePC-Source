@@ -45,7 +45,7 @@ PINNED_SOURCE_HOOKS = frozenset((
     # Havok scheduler's actual floor helper, pinned at LR 0x8261187C.
     0x82738B58,
     # Real mesh submission after original per-item virtual preparation.
-    0x82667648, 0x826676C0,
+    0x82667648, 0x826676C0, 0x8268BF98,
     # Original FMOD EventSystem::update, pinned USA code and vtable.
     0x82841DB0,
     # Temporary atmosphere render-state builder, pinned in eor_original_fog.h.

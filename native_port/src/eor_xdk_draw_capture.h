@@ -911,6 +911,40 @@ inline bool HasOriginalLiveSampledPixelSlots(const RawDraw& call,uint16_t sample
 // callee-saved register owners and hardware device bindings. The actual
 // vertex declaration, buffers, shaders and texture proof are still
 // required for a native submission.
+// Verify an engine-entry snapshot against the transitional Draw observer.
+inline std::optional<OriginalGeometryWrapperOwner> ValidateEngineGeometrySubmission(
+    const RawDraw& call,const native::EngineGeometrySubmission& prepared) noexcept {
+  if(!call.observed_vs_matrices || !prepared.geometry || !prepared.engine ||
+     !prepared.device || !prepared.vertex || !prepared.declaration || !prepared.count)return {};
+  const bool quad=prepared.kind==native::EngineGeometryKind::ScreenStrip;
+  const bool points=prepared.kind==native::EngineGeometryKind::Points;
+  if(quad || points) {
+    if(call.function!=0x8288DF30u || call.kind!=Kind::DrawVertices ||
+       call.lr!=(quad?0x8268BFE4u:0x82667718u) || prepared.index ||
+       (quad && prepared.count!=4u))return {};
+  } else if(prepared.kind!=native::EngineGeometryKind::IndexedTriangles ||
+            call.function!=0x8288E318u || call.lr!=0x826676A8u ||
+            call.kind!=Kind::DrawIndexedVertices || !prepared.index ||
+            prepared.count%3u || prepared.count>INT32_MAX)return {};
+  const auto& live=*call.observed_vs_matrices;
+  // Transitional XDK observation verifies the independent engine geometry
+  // contract. It does not derive its fields from hardware register state.
+  if(prepared.device!=call.gpr[0] ||
+     live.original_guest_device!=prepared.device ||
+     prepared.declaration!=live.original_vertex_declaration_guest_object ||
+     prepared.vertex!=live.original_vertex_buffer_guest_objects[0])return {};
+  if(quad || points) {
+    if(call.gpr[1]!=(quad?6u:1u) || call.gpr[2]!=0u ||
+       call.gpr[3]!=prepared.count)return {};
+  } else {
+    if(call.gpr[1]!=4u || call.gpr[2] || call.gpr[3] ||
+       call.gpr[4]!=prepared.count ||
+       prepared.index!=live.original_index_buffer_guest_object)return {};
+  }
+  return OriginalGeometryWrapperOwner{prepared.geometry,prepared.engine,
+      prepared.device,prepared.vertex,prepared.index,prepared.declaration,
+      quad,points,prepared.count};
+}
 inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOwner(
     const RawDraw& call,uint32_t r30,uint32_t r31,ReadGuestBytes read,void* user) noexcept {
   if(!read || !r30 || !r31 || !call.observed_vs_matrices)return {};
@@ -932,25 +966,9 @@ inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOw
            points?native::EngineGeometryKind::Points:
                   native::EngineGeometryKind::IndexedTriangles,geometry,engine,word);
   if(!prepared)return {};
-  const auto& live=*call.observed_vs_matrices;
-  // Transitional XDK observation verifies the independent engine geometry
-  // contract. It does not derive its fields from hardware register state.
-  if(prepared->device!=call.gpr[0] ||
-     live.original_guest_device!=prepared->device ||
-     prepared->declaration!=live.original_vertex_declaration_guest_object ||
-     prepared->vertex!=live.original_vertex_buffer_guest_objects[0])return {};
-  if(quad || points) {
-    if(call.gpr[1]!=(quad?6u:1u) || call.gpr[2]!=0u ||
-       call.gpr[3]!=prepared->count)return {};
-  } else {
-    if(call.gpr[1]!=4u || call.gpr[2] || call.gpr[3] ||
-       call.gpr[4]!=prepared->count ||
-       prepared->index!=live.original_index_buffer_guest_object)return {};
-  }
-  return OriginalGeometryWrapperOwner{prepared->geometry,prepared->engine,
-      prepared->device,prepared->vertex,prepared->index,prepared->declaration,
-      quad,points,prepared->count};
+  return ValidateEngineGeometrySubmission(call,*prepared);
 }
+
 inline bool OriginalGeometryWrapperHasValidParent(const RawDraw& call) noexcept {
   if(!call.original_engine_shader_method)return true;
   const auto& owner=*call.original_engine_shader_method;

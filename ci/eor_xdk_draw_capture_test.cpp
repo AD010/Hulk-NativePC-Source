@@ -513,6 +513,11 @@ int main() {
         hulk::eor::native::EngineGeometryKind::IndexedTriangles,0x100,0x300,read);
     assert(engine && engine->count==12 && engine->index==0x130 &&
            engine->vertex==0x160 && engine->declaration==0x900);
+    const auto from_entry=ValidateEngineGeometrySubmission(wrapper,*engine);
+    assert(from_entry && from_entry->element_count==12 && from_entry->index==0x130);
+    wrapper.gpr[4]=15;
+    assert(!ValidateEngineGeometrySubmission(wrapper,*engine));
+    wrapper.gpr[4]=12;
     const auto binding=ReadOriginalGeometryWrapperOwner(wrapper,0x300,0x100,ReadFake,&mem);
     assert(binding && binding->geometry==0x100 && binding->index==0x130 &&
            binding->element_count==12 && !binding->point_list);
