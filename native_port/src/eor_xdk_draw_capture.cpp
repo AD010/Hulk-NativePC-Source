@@ -1,5 +1,6 @@
 #include "eor_xdk_draw_capture.h"
 #include "eor_snapshot_budget.h"
+#include "eor_engine_index_allocation.h"
 #include <bit>
 #include <stdexcept>
 #include <algorithm>
@@ -21,33 +22,15 @@ std::optional<UsaIndexBufferBinding> ReadUsaIndexBufferBinding(
   if(!read(state,object,header.data(),header.size()))return {};
   // USA DrawIndexedVertices: r22 = device+12436; 8288E5CC..E654 uses
   // flag bit 31 for startIndex*2 or *4, and bits 29..30 for VGT_DMA_SIZE.
-  const uint32_t flags=SourceWord(header.data()),width=(flags>>31)?4u:2u;
-  const uint32_t address=SourceWord(header.data()+24),bytes=SourceWord(header.data()+28);
-  if(!address || address%width || !bytes || bytes%width ||
-     uint64_t(address)+bytes>(uint64_t{1}<<32))return {};
-  return UsaIndexBufferBinding{object,address,bytes,width,(flags>>29)&3u};
+  const auto allocation=native::DecodeEngineIndexAllocation(object,
+      SourceWord(header.data()),SourceWord(header.data()+24),SourceWord(header.data()+28));
+  if(!allocation)return {};
+  return UsaIndexBufferBinding{allocation->object,allocation->address,allocation->bytes,
+                               allocation->element_bytes,allocation->endian};
 }
 std::optional<uint32_t> UsaIndexBufferBinding::Read(
     std::span<const std::byte> raw,uint32_t index) const noexcept {
-  if((element_bytes!=2 && element_bytes!=4) || endian>=4 || bytes!=raw.size() ||
-     !address || address%element_bytes || bytes%element_bytes ||
-     uint64_t(address)+bytes>(uint64_t{1}<<32) ||
-     index>=bytes/element_bytes)return {};
-  const uint64_t at=uint64_t(address)+uint64_t(index)*element_bytes;
-  // Every index is naturally aligned. DMA endian modes permute bytes
-  // inside a DWORD; for 16-bit elements they can also exchange lanes.
-  // Validate the complete physical element once, then decode from a
-  // contiguous window rather than repeating bounds checks per byte.
-  const uint32_t mode=ByteXor(), mask=element_bytes-1u;
-  const uint64_t physical=at^(mode&~mask);
-  if(physical<address || physical-address>bytes-element_bytes)return {};
-  const auto* p=raw.data()+size_t(physical-address);
-  const uint32_t lane=mode&mask;
-  const uint32_t low=std::to_integer<uint32_t>(p[lane]) |
-      (std::to_integer<uint32_t>(p[1u^lane])<<8);
-  if(element_bytes==2u)return low;
-  return low | (std::to_integer<uint32_t>(p[2u^lane])<<16) |
-      (std::to_integer<uint32_t>(p[3u^lane])<<24);
+  return native::ReadEngineIndex({object,address,bytes,element_bytes,endian},raw,index);
 }
 std::optional<UsaVertexDeclaration> ReadUsaVertexDeclaration(
     uint32_t object,ReadGuestBytes read,void* state) noexcept {

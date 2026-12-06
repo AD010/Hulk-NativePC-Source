@@ -2,6 +2,7 @@
 // Never writes guest memory, never bypasses the original NativeX or Xenos.
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
+#include "eor_engine_index_allocation.h"
 #include "eor_xdk_guest_memory.h"
 #include "eor_vm_scalar_frame.h"
 #include "eor_pass_ledger.h"
@@ -2106,9 +2107,15 @@ ScopedOriginalEorRenderItem::~ScopedOriginalEorRenderItem() noexcept {
 // allocation byte length at +28 (both PPC big endian). This capture NEVER
 // trusts the address without the checked ReadGuest, nor logs game bytes.
 std::shared_ptr<const OriginalGuestBufferBytes> SourceIndexBuffer(
-    uint32_t object,void* guest_base,std::optional<UsaIndexBufferBinding>& binding) {
+    uint32_t object,void* guest_base,std::optional<UsaIndexBufferBinding>& binding,
+    const IndexedXdkCall* requested=nullptr) {
   binding=ReadUsaIndexBufferBinding(object,ReadGuest,guest_base);
   if(!binding)return {};
+  // Reject an impossible native source interval before allocating/copying
+  // the resource. Explicit diagnostic capture remains unchanged.
+  if(requested && !native::EngineIndexRangeFits(
+      {binding->object,binding->address,binding->bytes,binding->element_bytes,binding->endian},
+      requested->first_index,requested->index_count))return {};
   return g_original_buffers.Capture(object,binding->address,binding->bytes,ReadGuest,guest_base);
 }
 
@@ -3005,8 +3012,18 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
         // Observer-only mesh research retains its original all-stream path.
         const uint16_t streams=draw.vertex_declaration ? draw.vertex_declaration->streams :
             (replay ? uint16_t{0} : UINT16_MAX);
-        if(kind==Kind::DrawIndexedVertices && (!replay || draw.vertex_declaration))
-          draw.source_ib=SourceIndexBuffer(state.original_index_buffer_guest_object,guest_base,draw.index_binding);
+        if(kind==Kind::DrawIndexedVertices && (!replay || draw.vertex_declaration)) {
+          // For authenticated EoR geometry the index resource belongs to
+          // the engine object. Other original draws retain the observer.
+          const uint32_t index_owner=draw.original_geometry_wrapper &&
+              draw.original_geometry_wrapper->index ?
+              draw.original_geometry_wrapper->index:state.original_index_buffer_guest_object;
+          const bool strict=replay && !diagnostic_mesh;
+          const auto requested=strict?DecodeOriginalIndexedXdkCall(draw):std::nullopt;
+          if(!strict || requested)
+            draw.source_ib=SourceIndexBuffer(index_owner,guest_base,draw.index_binding,
+                requested?&*requested:nullptr);
+        }
         // The index interval is mandatory for every indexed replay path.
         // A rejected interval cannot be rescued by copying vertex streams.
         // Explicit diagnostics still retain their original capture behavior.
