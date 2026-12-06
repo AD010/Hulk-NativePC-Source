@@ -34,7 +34,7 @@ inline void TestOriginalVmSerializedHeap(){
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,m=0x2000u,scratch=0x3000u,text=0x4000u,base=0x8000u;
-  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
+  for(U a:{0x82ed31b8u,0x82ed29f8u,0x82ed29c4u,0x82ed3614u,0x82ed2990u,0x82000534u})for(U i=0;i<4u;++i)ops.globals[a+i]=0u;
   ops.globals[0x82ed2ac0u]=1u;
   const char yes[]="true",no[]="false";
   for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
@@ -48,6 +48,9 @@ inline void TestOriginalVmSerializedHeap(){
   const char number[]="-4294967297",bad[]="123a";
   for(U i=0;i<sizeof number;++i)ops.WriteByte(numeric+i,static_cast<unsigned char>(number[i]));
   for(U i=0;i<sizeof bad;++i)ops.WriteByte(invalid+i,static_cast<unsigned char>(bad[i]));
+  constexpr U floating_text=0x5140u;
+  const char fractional[]="-.125F";
+  for(U i=0;i<sizeof fractional;++i)ops.WriteByte(floating_text+i,static_cast<unsigned char>(fractional[i]));
   std::atomic<bool> start{false};
   std::atomic<U> ready{0u},iterations{0u},reclaims{0u};
   constexpr U workers=6u,rounds=128u;
@@ -56,6 +59,10 @@ inline void TestOriginalVmSerializedHeap(){
     ++ready;while(!start.load())std::this_thread::yield();
     for(U i=0;i<rounds;++i){
       const U v=(worker*31u+i)&255u;
+      const U floating=domain.CreateFloatBits(0x80000000u);check(floating&&domain.ReadFloatBits(floating)==0x80000000u);
+      check(domain.ParseFloat(floating,floating_text,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
+      check(!domain.ParseFloat(floating,invalid,parse_scratch)&&domain.ReadFloatBits(floating)==0xbe000000u);
+      check(domain.DestroyValue(floating));
       const U parsed=domain.CreateInteger(v);check(parsed&&domain.ReadScalar(parsed)==v);
       check(domain.ParseInteger(parsed,numeric,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
       check(!domain.ParseInteger(parsed,invalid,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
@@ -81,7 +88,7 @@ inline void TestOriginalVmSerializedHeap(){
   for(auto& thread:threads)thread.join();
   sweeper.join();domain.Reclaim();
   check(iterations==workers*rounds&&reclaims==rounds);
-  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u));
+  check(!ops.ReadWord(0x82ed29f8u)&&!ops.ReadWord(0x82ed29c4u)&&!ops.ReadWord(0x82ed3614u)&&!ops.ReadWord(0x82ed2990u));
   check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
   check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
 }
