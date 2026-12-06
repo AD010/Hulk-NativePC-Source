@@ -11,9 +11,9 @@ inline constexpr uint32_t kFogRenderCopyA=1712u,kFogRenderCopyB=1920u;
 struct FogRange {uint32_t near_bits=0,far_bits=0;bool operator==(const FogRange&)const noexcept=default;};
 inline std::optional<FogRange> ScaleOriginalFogCopies(FogRange source,FogRange a,FogRange b,int scale) noexcept {
   if(scale<=1||scale>4||source!=a||source!=b)return {};
-  const float near=std::bit_cast<float>(source.near_bits),far=std::bit_cast<float>(source.far_bits);
-  if(!std::isfinite(near)||!std::isfinite(far)||near<0.f||far<=near||far>1.e7f)return {};
-  return FogRange{std::bit_cast<uint32_t>(near*float(scale)),std::bit_cast<uint32_t>(far*float(scale))};
+  const float near_distance=std::bit_cast<float>(source.near_bits),far_distance=std::bit_cast<float>(source.far_bits);
+  if(!std::isfinite(near_distance)||!std::isfinite(far_distance)||near_distance<0.f||far_distance<=near_distance||far_distance>1.e7f)return {};
+  return FogRange{std::bit_cast<uint32_t>(near_distance*float(scale)),std::bit_cast<uint32_t>(far_distance*float(scale))};
 }
 // Only the three source callsites building a temporary render state on
 // their own stack are authorized. No persistent atmosphere/physics writes.
