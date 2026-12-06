@@ -26,6 +26,10 @@ inline void TestOriginalVmSerializedHeap(){
     void ZeroMemory(U a,U n){Check(a>=0x1000u&&a<=bytes.size()&&n<=bytes.size()-a);std::fill_n(bytes.begin()+a,n,0u);}
     void MoveVmArenaBytes(U d,U s,U n){std::vector<U> copy;for(U i=0;i<n;++i)copy.push_back(ReadByte(s+i));for(U i=0;i<n;++i)WriteByte(d+i,copy[i]);}
     U VmFormatErrnoAddress(){return 0x3400u;}
+    void VmFormatInvalidParameter(){std::abort();}
+    void MoveVmFormatBytes(U d,U s,U n){MoveVmArenaBytes(d,s,n);}
+    void FillVmFormatBytes(U d,U v,U n){for(U i=0;i<n;++i)WriteByte(d+i,v);}
+    void CopyVmFormatSpecial(U d,U n,U s){Check(n==22u);for(U i=0;i<n;++i){const auto c=ReadByte(s+i);WriteByte(d+i,c);if(!c)return;}std::abort();}
     U ResolveVmPoolManager(){return 0x2000u;}
     void LockVmHeap(U a,U t){locks.LockVmHeap(a,t);if(a==0x20f4u){Check(t==0u||t==0xffffffffu);++small;}else if(a==0x102cu){Check(!lock44&&(t==0xffffffffu||(t==0u&&lock72)));++lock44;}else{Check(a==0x1048u&&!lock72&&t==0xffffffffu);++lock72;}}
     void UnlockVmHeap(U a){if(a==0x20f4u){Check(small>0u);--small;}else if(a==0x102cu){Check(lock44==1u);--lock44;}else{Check(a==0x1048u&&lock72==1u);--lock72;}locks.UnlockVmHeap(a);}
@@ -40,6 +44,11 @@ inline void TestOriginalVmSerializedHeap(){
   const char yes[]="true",no[]="false";
   for(U i=0;i<sizeof yes;++i)ops.globals[0x82000654u+i]=static_cast<U>(yes[i]);
   for(U i=0;i<sizeof no;++i)ops.globals[0x820474f4u+i]=static_cast<U>(no[i]);
+  for(U i=0;i<4u;++i)ops.globals[0x82e33254u+i]=0u;
+  ops.WriteWord(0x82e33254u,0x3800u);ops.WriteWord(0x3800u,0x3810u);ops.WriteByte(0x3810u,46u);
+  const std::array<const char*,4> special{"1#QNAN","1#INF","1#IND","1#SNAN"};
+  const std::array<U,4> special_addr{0x8207f98cu,0x8207f994u,0x8207f99cu,0x8207f9a4u};
+  for(U i=0;i<4u;++i)for(U j=0;;++j){const auto c=static_cast<unsigned char>(special[i][j]);ops.globals[special_addr[i]+j]=c;if(!c)break;}
   ops.WriteWord(0x82000534u,0x826b36a0u);
   InitializeOriginalVmHeapRegion(h,base,0x300040u,1u,ops);
   ops.WriteWord(m+216u,0xffffffffu);ops.WriteWord(m+232u,28u);ops.WriteByte(h,1u);
@@ -83,6 +92,8 @@ inline void TestOriginalVmSerializedHeap(){
         const std::array<U,4> expected{0x3f800000u,0xc0000000u,0x3f000000u,four?0x40800000u:0u};
         check(domain.ParseVector(vector,vector_text,parse_scratch)&&domain.ReadVectorBits(vector)==expected);
         check(!domain.ParseVector(vector,invalid,parse_scratch)&&domain.ReadVectorBits(vector)==expected);
+        const U vs=domain.ConvertFloatingToString(vector,0x3500u);
+        check(vs&&domain.ReadString(vs)==(four?"[1.00, -2.00, 0.50, 4.00]":"[1.00, -2.00, 0.50]")&&domain.DestroyValue(vs));
         check(domain.DestroyValue(vector));
       }
       check(!domain.ConvertIntegerReferenceToString(0u,0x3300u));
@@ -95,6 +106,9 @@ inline void TestOriginalVmSerializedHeap(){
       check(domain.ReadVectorBits(v3)==std::array<U,4>{0xbe000000u,0xbe000000u,0xbe000000u,0u});
       check(domain.ReadVectorBits(v4)==std::array<U,4>{0xbe000000u,0xbe000000u,0xbe000000u,0xbe000000u});
       check(domain.DestroyValue(v4)&&domain.DestroyValue(v3)&&domain.DestroyValue(vb)&&domain.DestroyValue(vi));
+      const U fs=domain.ConvertFloatingToString(floating,0x3500u);
+      check(fs&&domain.ReadString(fs)=="-0.125"&&domain.DestroyValue(fs));
+      check(!domain.ConvertFloatingToString(0u,0x3500u));
       check(domain.DestroyValue(floating));
       const U parsed=domain.CreateInteger(v);check(parsed&&domain.ReadScalar(parsed)==v);
       check(domain.ParseInteger(parsed,numeric,parse_scratch)&&domain.ReadScalar(parsed)==0xffffffffu);
