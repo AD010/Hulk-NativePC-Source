@@ -88,6 +88,7 @@
 #include "eor_original_vm_finite_scale_test.h"
 #include "eor_original_vm_fixed_formatter_test.h"
 #include "eor_original_vm_resource_reference_test.h"
+#include "eor_original_vm_resource_descriptor_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -184,6 +185,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmFiniteScale();
   TestOriginalVmFixedFormatter();
   TestOriginalVmResourceReference();
+  TestOriginalVmResourceDescriptor();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
