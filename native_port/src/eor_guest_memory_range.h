@@ -70,18 +70,37 @@ inline bool ResidentGuestPagesReadable(uintptr_t address,size_t length) noexcept
       length-1u>UINTPTR_MAX-address)return false;
   const auto first=address&~(page-1u),last=(address+length-1u)&~(page-1u);
   const auto count=(last-first)/page+1u;
-  // Large VB/IB regions use the existing contiguous-region walk instead
-  // of creating a working-set entry for every physical memory page.
-  std::array<PSAPI_WORKING_SET_EX_INFORMATION,4> pages{};
-  if(count>pages.size())return false;
-  for(size_t i=0;i<count;++i)pages[i].VirtualAddress=reinterpret_cast<void*>(first+i*page);
-  if(!query(GetCurrentProcess(),pages.data(),static_cast<DWORD>(count*sizeof(pages[0]))))return false;
-  for(size_t i=0;i<count;++i) {
-    const auto& attributes=pages[i].VirtualAttributes;
-    if(!attributes.Valid || !IsReadableHostProtection(static_cast<DWORD>(attributes.Win32Protection)))
-      return false;
+  // #361 geometry capture dominated the original Draw hook. A large VB
+  // previously forced VirtualQuery to walk the full contiguous guest
+  // reservation on every comparison. Query only the pages touched by
+  // this allocation, in bounded batches. No persistent protection cache:
+  // cold/unknown/guarded pages still take the original checked fallback.
+  const auto checked=[&](auto& pages) noexcept {
+    for(size_t base=0;base<count;) {
+      const size_t n=(count-base<pages.size())?count-base:pages.size();
+      for(size_t i=0;i<n;++i) {
+        pages[i].VirtualAddress=reinterpret_cast<void*>(first+(base+i)*page);
+        pages[i].VirtualAttributes.Flags=0;
+      }
+      if(!query(GetCurrentProcess(),pages.data(),static_cast<DWORD>(n*sizeof(pages[0]))))return false;
+      for(size_t i=0;i<n;++i) {
+        const auto& attributes=pages[i].VirtualAttributes;
+        if(!attributes.Valid || !IsReadableHostProtection(static_cast<DWORD>(attributes.Win32Protection)))
+          return false;
+      }
+      base+=n;
+    }
+    return true;
+  };
+  if(count<=4u) {
+    std::array<PSAPI_WORKING_SET_EX_INFORMATION,4> pages{};
+    return checked(pages);
   }
-  return true;
+  // All original guest buffer snapshots are bounded at 8 MiB. Avoid
+  // unbounded page queries for unrelated large memory research requests.
+  if(length>(8u<<20))return false;
+  std::array<PSAPI_WORKING_SET_EX_INFORMATION,256> pages{};
+  return checked(pages);
 }
 } // namespace hulk::eor::xdk::memory
 #endif

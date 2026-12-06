@@ -107,9 +107,14 @@ std::optional<bool> CompareGuestBytes(void* state,uint32_t address,const std::by
   if(!state || !expected)return {};
   bool equal=true;
   const bool readable=VisitReadableGuestRanges(state,address,length,[&](const void* source,size_t chunk) {
-    const int result=CompareReadableGuestBytes(source,expected,chunk);
-    if(result<0)return false;
-    equal=equal && result==1;
+    // After a mismatch the caller needs a fresh full read, not more
+    // comparisons. Keep the remainder's page-protection validation in
+    // VisitReadableGuestRanges and preserve the inaccessible result.
+    if(equal) {
+      const int result=CompareReadableGuestBytes(source,expected,chunk);
+      if(result<0)return false;
+      equal=result==1;
+    }
     expected+=chunk;
     return true;
   });

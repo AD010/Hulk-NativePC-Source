@@ -50,5 +50,20 @@ int main(){
   Check((info.Protect&PAGE_GUARD)!=0);
   Check(!ResidentGuestPagesReadable(UINTPTR_MAX-1,4));
   Check(VirtualFree(const_cast<unsigned char*>(p),0,MEM_RELEASE)!=0);
+  // Exercise both sides of a 256-page batch boundary. A guard in a
+  // later batch must not be admitted based on the earlier readable one.
+  auto* large=static_cast<volatile unsigned char*>(VirtualAlloc(nullptr,page*260,
+      MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+  Check(large!=nullptr);
+  for(size_t i=0;i<260;++i)large[page*i]=static_cast<unsigned char>(i);
+  const auto large_start=reinterpret_cast<uintptr_t>(large);
+  (void)ResidentGuestPagesReadable(large_start,page*260);
+  Check(VirtualProtect(const_cast<unsigned char*>(large)+page*257,page,PAGE_NOACCESS,&old)!=0);
+  Check(!ResidentGuestPagesReadable(large_start,page*260));
+  Check(VirtualProtect(const_cast<unsigned char*>(large)+page*257,page,PAGE_READWRITE|PAGE_GUARD,&old)!=0);
+  Check(!ResidentGuestPagesReadable(large_start,page*260));
+  Check(VirtualQuery(const_cast<unsigned char*>(large)+page*257,&info,sizeof(info))==sizeof(info));
+  Check((info.Protect&PAGE_GUARD)!=0);
+  Check(VirtualFree(const_cast<unsigned char*>(large),0,MEM_RELEASE)!=0);
 #endif
 }
