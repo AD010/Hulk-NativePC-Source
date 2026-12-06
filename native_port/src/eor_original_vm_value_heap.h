@@ -27,6 +27,10 @@ template<class Ops,class Heap> class OriginalVmValueHeap {
   void ReleaseVmStringPool(std::uint32_t p,std::uint32_t n,std::uint32_t b){ReleaseVmValue(p,n,b);}
   std::uint32_t AllocateVmStringHeap(std::uint32_t f,std::uint32_t s,std::uint32_t n){return heap_.Allocate(manager_,f,s,n,4u,0u,0u,scratch_);}
   void ReleaseVmStringHeap(std::uint32_t p){heap_.Release(manager_,p);}
+  // 826BB4A0: metadata arguments zero and four-byte alignment.
+  // Guarded allocation for pointer-list growth.
+  std::uint32_t AllocateVmPointerListStorage(std::uint32_t n){return heap_.AllocateGuarded(manager_,0u,0u,n,4u,0u,0u,scratch_);}
+  void ReleaseVmPointerListStorage(std::uint32_t p){heap_.Release(manager_,p);}
   void CopyVmStringBytes(std::uint32_t d,std::uint32_t s,std::uint32_t n){for(std::uint32_t i=0;i<n;++i)WriteByte(d+i,ReadByte(s+i));}
   void AssignVmStringStorage(std::uint32_t slot,std::uint32_t text,std::uint32_t length){AssignOriginalVmStringStorage(slot,text,length,*this);}
   void CallVmStringFormatter(std::uint32_t method,std::uint32_t value,std::uint32_t buffer,std::uint32_t limit){
