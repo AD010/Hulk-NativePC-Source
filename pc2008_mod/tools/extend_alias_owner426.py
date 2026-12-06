@@ -26,6 +26,13 @@ PINS = {
     'geometry':'ea23cbad5b91f9c687db793d91beabb5cbb252cd3f79ea97f090f358fff55b92',
     'materials':'ea924a650020c22097dd3ae6341af7052f6500a53f30245bfea770bac95b36b5',
 }
+PINS431 = {**PINS,
+    'base_index':'2b9a5593e71f87528e1c94ad974edfd2c5208716abd5a41b1cf121c783759d6c',
+    'base_models':'442c040ab85970d6eb876d4877ff1a0bfc153262ee07bcef8ba09d9a597a4508',
+    'index':'fb8ac3a59ce4ae611aaeea00149383cd82f8d1925be33edefd4ac837b3dab6e4',
+    'models':'ad63d621e3964181e6ecc90659ac43745072fc490536251c2ee97ec851443954',
+    'bank':'c5df62109162fc51157156c0c353ba8d13d2ed53ef0b6deb21d82be88ffca25c',
+}
 def need(ok, why):
     if not ok: raise ValueError(why)
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -48,17 +55,21 @@ def pack_bank(models,rows):
     need(parse_bank(b)==(models,rows),'bank roundtrip');return b
 
 def build(args):
+    extended=getattr(args,'candidate431',False)
+    pins=PINS431 if extended else PINS
+    expected={'models':6,'meshes':23,'vertices':1028,'indices':1848} if extended else {'models':24,'meshes':77,'vertices':10247,'indices':20610}
+    previous=(774,3120) if extended else (750,3043)
     helper=Path(args.helper).resolve();need(sha(helper.read_bytes())==PINS['helper'],'helper identity');sys.path.insert(0,str(helper.parent))
     import reproduce_181 as r
-    raw={key:Path(getattr(args,key)).read_bytes() for key in PINS if key!='helper'}
-    need(all(sha(raw[k])==PINS[k] for k in raw),'input identity')
+    raw={key:Path(getattr(args,key)).read_bytes() for key in pins if key!='helper'}
+    need(all(sha(raw[k])==pins[k] for k in raw),'input identity')
     pc=r.groups(raw['pc_index'],'<');xb=r.groups(raw['xb_index'],'>');old=r.groups(raw['base_index'],'<');new=r.groups(raw['index'],'<')
     need(old.keys()==new.keys() and all(old[k]==new[k] for k in old if k not in ('Models','QuickDatas')),'unrelated index changes')
     for group in ('Models','QuickDatas'):
         need(all(new[group].get(k)==v for k,v in old[group].items()),'old index row changed')
-    delta=set(new['Models'])-set(old['Models']);need(len(delta)==24 and not(delta&pc['Models'].keys()) and delta<=xb['Models'].keys(),'new model namespace')
+    delta=set(new['Models'])-set(old['Models']);need(len(delta)==expected['models'] and not(delta&pc['Models'].keys()) and delta<=xb['Models'].keys(),'new model namespace')
     oa,na,xa=raw['base_models'],raw['models'],raw['xb_models'];end,_=r.pcfooter(oa,old['Models']);r.pcfooter(na,new['Models']);r.xbfooter(xa,xb['Models']);need(oa[4:end]==na[4:end],'old payload changed')
-    models,rows=parse_bank(raw['bank']);need((len(models),len(rows))==(750,3043),'previous owner census');before=(models.copy(),rows.copy())
+    models,rows=parse_bank(raw['bank']);need((len(models),len(rows))==previous,'previous owner census');before=(models.copy(),rows.copy())
     known_sources=set()
     for k,v in models.items():
         source=struct.unpack_from('<I',v,4)[0];known_sources.add(source)
@@ -97,9 +108,9 @@ def build(args):
                 row=struct.pack('<14I',k,k,gi,mi,s,r.zlib.crc32(p['name'].upper()),p['w'][9],p['class_id'],key,c,e,pm[3],pm[4],0)
                 need((k,gi,mi) not in rows,'duplicate owner');rows[k,gi,mi]=row;local.append(row);stats.update(meshes=1,vertices=pm[3],indices=pm[4])
         need(local,'empty new model');models[k]=struct.pack('<3I',k,k,len(local))+sd+nd;stats['models']+=1
-    need(stats=={'models':24,'meshes':77,'vertices':10247,'indices':20610},'delta census')
+    need(stats==expected,'delta census')
     need(all(models[k]==v for k,v in before[0].items()) and all(rows[k]==v for k,v in before[1].items()),'old owner changed')
-    data=pack_bank(models,rows);need(len(models)==774 and len(rows)==3120,'expanded owner census')
+    data=pack_bank(models,rows);need(len(models)==previous[0]+expected['models'] and len(rows)==previous[1]+expected['meshes'],'expanded owner census')
     # A new ID cannot occur in a valid prior embedded record: the pinned
     # old index and prior dataset parser require every ID to be present.
     # This is conditional on using the SAME previously audited DATASETS,
@@ -111,4 +122,5 @@ def build(args):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for k in (*PINS,'out'):p.add_argument('--'+k.replace('_','-'),required=True)
+    p.add_argument('--candidate431',action='store_true')
     build(p.parse_args())
