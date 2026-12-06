@@ -651,6 +651,8 @@ inline constexpr bool IsUsaLensFlarePointLayout(uint32_t primitive,
 struct OriginalGeometryWrapperOwner {
   uint32_t geometry=0,engine=0,device=0,vertex=0,index=0,declaration=0;
   bool screen_quad=false;
+  bool point_list=false;
+  uint32_t element_count=0;
 };
 struct RawDraw {
   Kind kind{};
@@ -916,7 +918,9 @@ inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOw
                   call.kind==Kind::DrawVertices;
   const bool indexed=call.function==0x8288E318u && call.lr==0x826676A8u &&
                      call.kind==Kind::DrawIndexedVertices;
-  if(!quad && !indexed)return {};
+  const bool points=call.function==0x8288DF30u && call.lr==0x82667718u &&
+                    call.kind==Kind::DrawVertices;
+  if(!quad && !indexed && !points)return {};
   const uint32_t geometry=quad?r30:r31,engine=quad?r31:r30;
   const auto word=[&](uint32_t address)->std::optional<uint32_t>{
     std::array<std::byte,4> bytes{};
@@ -925,7 +929,8 @@ inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOw
   };
   const auto prepared=native::PrepareEngineGeometrySubmission(
       quad?native::EngineGeometryKind::ScreenStrip:
-           native::EngineGeometryKind::IndexedTriangles,geometry,engine,word);
+           points?native::EngineGeometryKind::Points:
+                  native::EngineGeometryKind::IndexedTriangles,geometry,engine,word);
   if(!prepared)return {};
   const auto& live=*call.observed_vs_matrices;
   // Transitional XDK observation verifies the independent engine geometry
@@ -934,8 +939,8 @@ inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOw
      live.original_guest_device!=prepared->device ||
      prepared->declaration!=live.original_vertex_declaration_guest_object ||
      prepared->vertex!=live.original_vertex_buffer_guest_objects[0])return {};
-  if(quad) {
-    if(call.gpr[1]!=6u || call.gpr[2]!=0u ||
+  if(quad || points) {
+    if(call.gpr[1]!=(quad?6u:1u) || call.gpr[2]!=0u ||
        call.gpr[3]!=prepared->count)return {};
   } else {
     if(call.gpr[1]!=4u || call.gpr[2] || call.gpr[3] ||
@@ -943,7 +948,8 @@ inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOw
        prepared->index!=live.original_index_buffer_guest_object)return {};
   }
   return OriginalGeometryWrapperOwner{prepared->geometry,prepared->engine,
-      prepared->device,prepared->vertex,prepared->index,prepared->declaration,quad};
+      prepared->device,prepared->vertex,prepared->index,prepared->declaration,
+      quad,points,prepared->count};
 }
 inline bool OriginalGeometryWrapperHasValidParent(const RawDraw& call) noexcept {
   if(!call.original_engine_shader_method)return true;
@@ -1347,9 +1353,12 @@ inline std::optional<uint32_t> VerifiedRuntimeIndexCount(
   }
   if(primitive==1u) {
     if(!IsOriginalRuntimePointDraw(call))return {};
-    const uint32_t elements=call.kind==Kind::EndVertices ?
-        call.inline_vertices->vertex_count : call.gpr[3];
-    return count==elements ? std::optional<uint32_t>{count}:std::nullopt;
+    if(call.kind==Kind::EndVertices)
+      return count==call.inline_vertices->vertex_count ?
+          std::optional<uint32_t>{count}:std::nullopt;
+    const auto decoded=DecodeOriginalVerticesXdkCall(call);
+    return decoded && count==decoded->vertex_count ?
+        std::optional<uint32_t>{count}:std::nullopt;
   }
   if(primitive==kOriginalLineList || primitive==kOriginalLineStrip) {
     if(!IsOriginalRuntimeLineDraw(call) ||

@@ -307,6 +307,15 @@ std::optional<IndexedXdkCall> DecodeOriginalIndexedXdkCall(const RawDraw& call) 
      call.lr<0x82000000u || call.lr>=0x84000000u || (call.lr&3u) ||
      uint64_t(call.gpr[3])+call.gpr[4]>UINT32_MAX)
     return std::nullopt;
+  // Source engine ownership supplies the actual count on the recovered
+  // 82667648 path. Keep the XDK arguments only as a transitional cross-check.
+  if(const auto& e=call.original_geometry_wrapper;e && e->element_count) {
+    if(e->screen_quad || e->point_list || !e->index ||
+       call.lr!=0x826676A8u || e->device!=call.gpr[0] ||
+       call.gpr[1]!=4u || call.gpr[2] || call.gpr[3] ||
+       e->element_count!=call.gpr[4])return {};
+    return IndexedXdkCall{call.function,call.lr,e->device,4u,0u,e->element_count,0};
+  }
   return IndexedXdkCall{call.function,call.lr,call.gpr[0],call.gpr[1],
                         call.gpr[3],call.gpr[4],
                         std::bit_cast<int32_t>(call.gpr[2])};
@@ -317,6 +326,14 @@ std::optional<VerticesXdkCall> DecodeOriginalVerticesXdkCall(const RawDraw& call
      call.lr<0x82000000u || call.lr>=0x84000000u || (call.lr&3u) ||
      uint64_t(call.gpr[2])+call.gpr[3]>UINT32_MAX)
     return std::nullopt;
+  if(const auto& e=call.original_geometry_wrapper;e && e->element_count) {
+    if(e->screen_quad==e->point_list || e->index ||
+       call.lr!=(e->screen_quad?0x8268BFE4u:0x82667718u) ||
+       e->device!=call.gpr[0] || call.gpr[1]!=(e->screen_quad?6u:1u) ||
+       call.gpr[2] || e->element_count!=call.gpr[3])return {};
+    return VerticesXdkCall{call.function,call.lr,e->device,
+                           e->screen_quad?6u:1u,0u,e->element_count};
+  }
   return VerticesXdkCall{call.function,call.lr,call.gpr[0],call.gpr[1],
                          call.gpr[2],call.gpr[3]};
 }

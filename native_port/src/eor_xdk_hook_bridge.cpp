@@ -2588,15 +2588,15 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           ReadGuest,guest_base,&draw.original_pixel_texture_owners);
     }
   }
-  // Two dominant USA callsites have a source-defined geometry owner even
+  // Three source-defined USA geometry callsites have an engine owner even
   // when a virtual material method was not active. Validate the original
   // caller AND the wrapper's tail branch once per immutable guest image.
   if(draw.observed_vs_matrices &&
-     (draw.lr==0x826676A8u || draw.lr==0x8268BFE4u)) {
-    struct SourceImage {uint8_t* base=nullptr;bool indexed=false,quad=false;};
+     (draw.lr==0x826676A8u || draw.lr==0x8268BFE4u || draw.lr==0x82667718u)) {
+    struct SourceImage {uint8_t* base=nullptr;bool indexed=false,quad=false,points=false;};
     static thread_local SourceImage image;
     if(image.base!=guest_base) {
-      image={guest_base,false,false};
+      image={guest_base,false,false,false};
       const auto fingerprint=[&](uint32_t addr,size_t size,uint64_t expected) {
         std::array<std::byte,120> bytes{};
         if(size>bytes.size() || !ReadGuest(guest_base,addr,bytes.data(),size))return false;
@@ -2609,16 +2609,22 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     fingerprint(0x82676288u,0x34u,0x24259fb7d422584dull);
       image.quad=fingerprint(0x8268bf98u,0x64u,0x44d4d951bb925d7full) &&
                  fingerprint(0x826762c0u,0x28u,0x03f51a528c7ae7400ull);
+      image.points=fingerprint(0x826676c0u,0x70u,0x849996e1c3529135ull) &&
+                   fingerprint(0x826762c0u,0x28u,0x03f51a528c7ae7400ull);
     }
     if((draw.lr==0x826676A8u && image.indexed) ||
-       (draw.lr==0x8268BFE4u && image.quad)) {
+       (draw.lr==0x8268BFE4u && image.quad) ||
+       (draw.lr==0x82667718u && image.points)) {
       draw.original_geometry_wrapper=ReadOriginalGeometryWrapperOwner(
           draw,ctx.r30.u32,ctx.r31.u32,ReadGuest,guest_base);
       // An incomplete optional parent must not poison a real Draw that
       // has independently verified geometry. Remove ONLY the failed
       // attribution; do not remove the Draw or promote any shader or
       // texture. The direct runtime path still requires exact resources.
-      if(draw.original_geometry_wrapper && !OriginalGeometryWrapperHasValidParent(draw))
+      // Point ownership is newly recovered. Preserve its original parent
+      // attribution until an actual live source frame confirms the new route.
+      if(draw.original_geometry_wrapper && !draw.original_geometry_wrapper->point_list &&
+         !OriginalGeometryWrapperHasValidParent(draw))
         draw.original_engine_shader_method.reset();
     }
   }

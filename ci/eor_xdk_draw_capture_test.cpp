@@ -514,11 +514,34 @@ int main() {
     assert(engine && engine->count==12 && engine->index==0x130 &&
            engine->vertex==0x160 && engine->declaration==0x900);
     const auto binding=ReadOriginalGeometryWrapperOwner(wrapper,0x300,0x100,ReadFake,&mem);
-    assert(binding && binding->geometry==0x100 && binding->index==0x130);
+    assert(binding && binding->geometry==0x100 && binding->index==0x130 &&
+           binding->element_count==12 && !binding->point_list);
+    wrapper.original_geometry_wrapper=binding;
+    assert(DecodeOriginalIndexedXdkCall(wrapper)->index_count==12);
+    wrapper.gpr[4]=15;
+    assert(!DecodeOriginalIndexedXdkCall(wrapper));
+    wrapper.gpr[4]=12;
+    wrapper.original_geometry_wrapper.reset();
     W(mem,0x110,15);
     assert(!ReadOriginalGeometryWrapperOwner(wrapper,0x300,0x100,ReadFake,&mem));
     W(mem,0x110,12);
     live.original_vertex_buffer_guest_objects[0]=0x164;
+    assert(!ReadOriginalGeometryWrapperOwner(wrapper,0x300,0x100,ReadFake,&mem));
+    // 826676C0 uses the same declaration/VB fields but count at +12.
+    // The old index buffer may remain bound; points never consume it.
+    live.original_vertex_buffer_guest_objects[0]=0x160;
+    W(mem,0x10c,7);
+    wrapper.kind=Kind::DrawVertices;wrapper.function=0x8288DF30u;
+    wrapper.lr=0x82667718u;wrapper.gpr={0x500,1,0,7,0,0,0,0};
+    const auto points=ReadOriginalGeometryWrapperOwner(wrapper,0x300,0x100,ReadFake,&mem);
+    assert(points && points->point_list && !points->screen_quad &&
+           !points->index && points->element_count==7);
+    wrapper.original_geometry_wrapper=points;
+    assert(DecodeOriginalVerticesXdkCall(wrapper)->vertex_count==7);
+    assert(VerifiedRuntimeIndexCount(wrapper,1,7)==7u);
+    wrapper.gpr[3]=8;
+    assert(!DecodeOriginalVerticesXdkCall(wrapper));
+    assert(!VerifiedRuntimeIndexCount(wrapper,1,8));
     assert(!ReadOriginalGeometryWrapperOwner(wrapper,0x300,0x100,ReadFake,&mem));
   }
   // SHA-pinned USA PPC AOT verified one direct bl into DrawVertices and
