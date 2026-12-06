@@ -5,7 +5,7 @@
 #include "Sm3GeometryView.h"
 #include "Sm3GeometryCatalog.h"
 #include "Sm3PcRelocatedBreakable.h"
-#include "Sm3SourceBreakableFooters.h"
+#include "Sm3SourceBreakableSubmodels.h"
 #include "Sm3OriginalMeshCrosswalk.h"
 #include "ShaderContract.h"
 
@@ -236,6 +236,20 @@ public:
         if(!ResolveRelocatedSourceStage(read,object,candidate,rows)||
            !sourceFooters_.Resolve(candidate,selected))return false;
         stage=candidate;footer=selected;return true;
+    }
+    // Resolve main/disabled submodel ordinals only for the actual native
+    // model with the same resource key and original submodel ID table.
+    // Caller retains the object/model and owns the game-thread lifetime.
+    // Not an active geometry replacement or visibility decision.
+    template<class Read>
+    bool ResolveRelocatedSourceSubmodels(Read&& read,uint32_t object,uint32_t nativeModel,
+        SourceBreakableStage& stage,SourceBreakableSubmodels& submodels)const{
+        SourceBreakableStage candidate{};std::span<const GeometryCatalogRecord> meshes;
+        std::span<const uint8_t> footer;SourceBreakableSubmodels selected{};
+        if(!ResolveRelocatedSourceStage(read,object,candidate,meshes)||
+           !sourceFooters_.Resolve(candidate,footer)||
+           !ResolvePcBreakableSubmodels(read,nativeModel,candidate,footer,meshes,selected))return false;
+        stage=candidate;submodels=selected;return true;
     }
     // The footer bank supplies the original PC-endian serialized collision
     // section; it does not instantiate the native model or Havok object.
