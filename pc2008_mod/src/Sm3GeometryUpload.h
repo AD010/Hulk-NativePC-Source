@@ -7,6 +7,8 @@
 #include "Sm3PcRelocatedBreakable.h"
 #include "Sm3SourceBreakableSubmodels.h"
 #include "Sm3OriginalMeshCrosswalk.h"
+#include "Sm3AliasOwnerCrosswalk.h"
+#include "Sm3OriginalFactoryWitness.h"
 #include "ShaderContract.h"
 
 namespace hulkpc::sm3 {
@@ -138,6 +140,7 @@ class GeometryArchive {
     SourceBreakableStageCatalog sourceStages_;
     SourceBreakableRecordBank sourceRecords_;
     SourceBreakableFooterBank sourceFooters_;
+    AliasOwnerCrosswalk aliasOwners_;
 public:
     GeometryArchive()=default;
     GeometryArchive(const GeometryArchive&)=delete;
@@ -145,6 +148,7 @@ public:
     ~GeometryArchive(){Close();}
     void Close()noexcept{
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        aliasOwners_=AliasOwnerCrosswalk{};
         sourceFooters_=SourceBreakableFooterBank{};
         sourceRecords_=SourceBreakableRecordBank{};
         sourceStages_=SourceBreakableStageCatalog{};
@@ -178,6 +182,41 @@ public:
         if(!SetFilePointerEx(file_,at,nullptr,FILE_BEGIN)||!ReadFile(file_,bytes.data(),row.bytes,&got)||
            got!=row.bytes||!Digest(bytes,digest)||digest!=row.payload||!MatchesGeometryRecord(row,bytes,view))return false;
         output=std::move(bytes);return true;
+    }
+    // Separate source and native IDs for independently converted model
+    // variants. Does not publish a game hook or select a shader pass.
+    bool OpenAliasOwners(const std::filesystem::path& root,const AuthoredMaterialCatalog& materials){
+        if(file_==INVALID_HANDLE_VALUE||!aliasOwners_.Rows().empty())return false;
+        std::vector<uint8_t> bytes;
+        return ReadPrivate(root/L"HSM3AOW1.bin",AliasOwnerBankBytes,bytes)&&
+            aliasOwners_.Load(bytes,catalog_,materials,[](auto b,auto& d){return Digest(b,d);});
+    }
+    // Caller authenticates the original executable, retains the exact model
+    // stream consumed by the loader and protects its live ownership. The
+    // returned source ID/key/effect, not the native alias ID, must select
+    // the source shader/material in ExecuteAuthoredMaterialFromArchive.
+    template<class Read>
+    HRESULT UploadAliasRigid(IDirect3DDevice9* dev,Read& read,const OriginalModelMeshOwner& owner,
+        uint32_t item,uint32_t shader,std::span<const uint8_t> loadedModel,
+        const AuthoredMaterialCatalog& materials,std::span<const DWORD> vs,bool ordinalWitness,
+        NativeGeometry& geometry,GeometryIdentity& output,AliasOwnerMesh& resolved){
+        if(!dev)return E_POINTER;
+        const auto* pair=aliasOwners_.Resolve(read,[](auto b,auto& d){return Digest(b,d);},
+            [](auto& reader,uint32_t i,uint32_t s,uint32_t cls){
+                OriginalFactoryWitness witness{};
+                return ReadOriginalFactoryWitness(reader,i,s,cls,witness);
+            },owner,item,shader,loadedModel);
+        if(!pair)return D3DERR_INVALIDCALL;
+        const auto* r=Find(pair->source,pair->group,pair->mesh);
+        const auto* m=materials.Find(pair->source,pair->surface);
+        if(!r||!m||r->paletteCount||r->surface!=pair->surface||r->classId!=pair->sourceClass||
+           r->vertices!=pair->vertices||r->indices!=pair->indices||m->classId!=pair->sourceClass||
+           m->key!=pair->sourceKey||m->effect!=pair->effect)return D3DERR_INVALIDCALL;
+        std::vector<uint8_t> bytes;if(!ReadRecord(*r,bytes))return D3DERR_INVALIDCALL;
+        const GeometryIdentity id{r->model,r->sourceOffset,r->source,r->payload};
+        const HRESULT hr=geometry.Upload(dev,bytes,id,vs,ordinalWitness);
+        if(SUCCEEDED(hr)){output=id;resolved=*pair;}
+        return hr;
     }
     // Explicit source-only path. The input must be the original canonical
     // pre-relocation record, not an existing PC instance or an inferred ID.
