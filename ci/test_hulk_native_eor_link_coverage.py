@@ -1695,6 +1695,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
         self.assertIn("OriginalPcOwnerStillOwned(candidate.owner,read)",retry)
         self.assertIn("now>candidate.expires",retry)
+        self.assertLess(retry.index("if(candidate.base!=base)"),retry.index("OriginalPcOwnerStillOwned(candidate.owner,read)"))
+        self.assertLess(retry.index("if(now<candidate.next)return;"),retry.index("OriginalPcOwnerStillOwned(candidate.owner,read)"))
+        self.assertIn("if(!flags || (*flags&0x20000000u))return;",retry)
         self.assertIn("g_original_pc_page_view.Active()",retry)
         self.assertIn("VerifySettingsEventAbi(read)",retry)
         self.assertIn("g_original_pc_storage_menu.Enter(root,row->object,paint)",retry)

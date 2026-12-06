@@ -648,21 +648,24 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
   if(!candidate.base)return;
   const auto now=GetTickCount64();
   const auto root=candidate.owner.id.object;
-  const auto flags=ui::WidgetWord(root,16,read);
   if(now>candidate.expires) {
     REXLOG_WARN("[HULK/ORIGINAL-PC-MENU] native settings recovery expired root=0x{:08X} required_state=0x{:08X}",
                 root,candidate.required_state.value_or(0u));
     candidate={};return;
   }
-  if(candidate.base!=base ||
-     !ui::OriginalPcOwnerStillOwned(candidate.owner,read) ||
-     !flags || (*flags&0x20000000u)) {
-    candidate={};return;
-  }
-  if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
-    g_original_pc_page_view.Discard();
+  if(candidate.base!=base) {candidate={};return;}
   if(now<candidate.next)return;
   candidate.next=now+100u;
+  if(!ui::OriginalPcOwnerStillOwned(candidate.owner,read)) {
+    candidate={};return;
+  }
+  // StateEnter/state_r may precede the original page's enable animation.
+  // A verified but disabled owner is not a destroyed owner. Preserve
+  // the original deadline and retry only after the genuine flag clears.
+  const auto flags=ui::WidgetWord(root,16,read);
+  if(!flags || (*flags&0x20000000u))return;
+  if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
+    g_original_pc_page_view.Discard();
   if(!source_fields::OriginalSettingsRecoveryStateAllowed(candidate.required_state,
       source_fields::ReadOriginalCommittedState(root,[&](uint32_t a){return ui::WidgetWord(a,0,read);})))return;
   PcDispatchScope scope;

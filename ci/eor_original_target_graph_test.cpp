@@ -464,6 +464,37 @@ int main() {
     assert(!OriginalFixedPipelineStateKey(moved,1));
     assert(!OriginalFixedPipelineStateKey(state,0));
     assert(!OriginalFixedPipelineStateKey(state,5));
+    // The detached RT0 path must also support a fixed-state PSO variant.
+    // Retain exact depth/stencil and alpha state, ignore absent color.
+    auto detached=state;
+    detached.original_register_values[16u+4u]=0u;
+    constexpr size_t depth_control=16u+21u+5u;
+    constexpr size_t color_control=depth_control+2u;
+    detached.original_register_values[depth_control]=0x12u;
+    detached.original_register_values[color_control]=0u;
+    const auto depth_key=OriginalFixedPipelineStateKey(detached,0);
+    assert(depth_key && (*depth_key)[17]==0u);
+    auto depth_changed=detached;
+    depth_changed.original_register_values[1]=0xffffffffu;
+    depth_changed.original_register_values[blend]=0xffffffffu;
+    assert(OriginalFixedPipelineStateKey(depth_changed,0)==depth_key);
+    depth_changed=detached;
+    depth_changed.original_register_values[depth_control]=0x22u;
+    assert(OriginalFixedPipelineStateKey(depth_changed,0)!=depth_key);
+    depth_changed=detached;
+    depth_changed.original_register_values[color_control]=8u;
+    assert(OriginalFixedPipelineStateKey(depth_changed,0)!=depth_key);
+    depth_changed.original_register_values[color_control]=0x10u;
+    assert(!OriginalFixedPipelineStateKey(depth_changed,0));
+    depth_changed=detached;
+    depth_changed.original_register_values[2]|=1u<<16u;
+    assert(!OriginalFixedPipelineStateKey(depth_changed,0));
+    depth_changed=detached;
+    depth_changed.original_register_values[depth_control]=0u;
+    assert(!OriginalFixedPipelineStateKey(depth_changed,0));
+    depth_changed=detached;
+    depth_changed.original_register_values[16u+4u]=1u;
+    assert(!OriginalFixedPipelineStateKey(depth_changed,0));
     constexpr size_t raster=16u+21u+5u+5u;
     constexpr size_t bias=16u+21u+5u+12u+21u+38u;
     auto rect=state;

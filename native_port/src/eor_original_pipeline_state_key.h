@@ -29,7 +29,7 @@ static_assert(EffectiveVariantStencilMask(0u,0xffffffffu,false)==0u);
 // shader blend constants are set independently on each Draw.
 inline std::optional<std::array<uint32_t,20>> OriginalFixedPipelineStateKey(
     const OriginalXdkFixedGraphicsState& source,uint32_t count,bool original_rect_list=false) noexcept {
-  if(!source.original_guest_device || !count || count>4u)return {};
+  if(!source.original_guest_device || count>4u)return {};
   constexpr std::array<uint32_t,11> registers{
       0x2000u,0x2001u,0x2002u,0x2104u,0x210cu,0x210du,0x2200u,0x2201u,0x2202u,0x2204u,0x2205u};
   std::array<uint32_t,20> key{};
@@ -39,6 +39,14 @@ inline std::optional<std::array<uint32_t,20>> OriginalFixedPipelineStateKey(
     key[i]=*value;
   }
   if(key[3]&~0xffffu)return {};
+  if(!count) {
+    // Match the detached D24S8 depth/stencil PSO admission rule. A
+    // zero-color pass still needs its real depth/alpha/raster state.
+    // Do not alias a color-writing or float24 pass to this variant.
+    if(key[3] || !(key[6]&3u) || (key[2]&(1u<<16u)) || (key[8]&0x10u))return {};
+    key[1]=0; // unbound color format
+    key[7]=0; // unbound color blend equation
+  }
   key[3]&=(1u<<(4u*count))-1u;
   // The native PSO derives sample count from RB_SURFACE_INFO, never
   // pitch or original EDRAM addresses. Depth format retains its bit;
