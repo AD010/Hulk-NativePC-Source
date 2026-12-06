@@ -81,6 +81,8 @@ jobs:
             throw 'PowerShell source syntax preflight failed'
           }
           Write-Host "[HULK/PREFLIGHT-PS] Parsed $($scripts.Count) tracked scripts"
+          python ci/private_compiler_cache.py self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Private compiler cache transport regression failed' }
           python ci/verify_hulk_release.py --config-only native_port/incredible_hulk.toml
           if ($LASTEXITCODE -ne 0) { throw 'Actual Release TOML validation failed before private download' }
           python ci/test_verify_hulk_release.py
@@ -1006,6 +1008,56 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Guest PPC hook preflight failed' }
           python ci/patch_codegen_retry.py native_port/BUILD_WINDOWS.ps1
           if ($LASTEXITCODE -ne 0) { throw 'PPC codegen recovery patch failed' }
+      - name: Restore private content-addressed Windows compiler cache
+        id: private_compiler_cache_setup
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private cache token missing' }
+          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
+          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Cache destination is not verified private' }
+          $scratch = Join-Path $env:RUNNER_TEMP 'hulk-private-compiler-cache'
+          New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+          $toolZip = Join-Path $scratch 'sccache-tool.zip'
+          $toolUrl = 'https://github.com/mozilla/sccache/releases/download/v0.10.0/sccache-v0.10.0-x86_64-pc-windows-msvc.zip'
+          Invoke-WebRequest -Uri $toolUrl -OutFile $toolZip -TimeoutSec 120
+          if ((Get-FileHash -LiteralPath $toolZip -Algorithm SHA256).Hash -ne '6D8823B5C13E0DBA776D88C537229256ECB2F01A1D775B507FD141CB55D30578') { throw 'Pinned sccache SHA256 mismatch' }
+          $toolDir = Join-Path $scratch 'tool'
+          Expand-Archive -LiteralPath $toolZip -DestinationPath $toolDir
+          $executables = @(Get-ChildItem -LiteralPath $toolDir -Filter sccache.exe -File -Recurse)
+          if ($executables.Count -ne 1) { throw 'Unexpected sccache tool inventory' }
+          $cacheDir = Join-Path $scratch 'disk'
+          $mode = if ($env:HULK_EMBEDDED_SYNC_QA -eq 'true') { 'embedded' } else { 'retail' }
+          $asset = "Hulk-Private-Sccache-v1-win64-$mode.zip"
+          $archive = Join-Path $scratch $asset
+          # Only the private transport step has the repository credential.
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $asset --dir $scratch *> $null
+          if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf)) {
+            python ci/private_compiler_cache.py restore $cacheDir $archive
+            if ($LASTEXITCODE -ne 0) {
+              if (Test-Path -LiteralPath $cacheDir) { Remove-Item -LiteralPath $cacheDir -Recurse -Force }
+              Write-Warning 'Invalid compiler cache; using an empty cache'
+            }
+          } else { Write-Host '[HULK/CACHE] Cold cache; normal compilation' }
+          if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+          $conf = Join-Path $scratch 'local-only.toml'
+          Set-Content -LiteralPath $conf -Value '# Private disk cache only' -Encoding ascii
+          # Never use the GitHub Actions cache service for generated game objects.
+          @(
+            "HULK_SCCACHE_EXE=$($executables[0].FullName)"
+            "HULK_SCCACHE_ASSET=$asset"
+            "SCCACHE_DIR=$cacheDir"
+            "SCCACHE_CONF=$conf"
+            'SCCACHE_CACHE_SIZE=768M'
+            'SCCACHE_GHA_ENABLED=false'
+            'SCCACHE_DIRECT=false'
+            'SCCACHE_IGNORE_SERVER_IO_ERROR=1'
+          ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Host '[HULK/CACHE] Private disk launcher configured'
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
@@ -1018,8 +1070,23 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'hulk-compiler-private.log'
           $syncArgs = @()
           if ($env:HULK_EMBEDDED_SYNC_QA -eq 'true') { $syncArgs += '-EmbeddedGuestSync' }
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot "$env:GITHUB_WORKSPACE/native_port/game" -EorNative @syncArgs *> $log
-          $rc = $LASTEXITCODE
+          # Do not start the cache server in a credential-bearing transport step.
+          if ($env:HULK_SCCACHE_EXE) {
+            & $env:HULK_SCCACHE_EXE --start-server *> $null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning 'Compiler cache unavailable; falling back to direct compilation'
+              Remove-Item Env:HULK_SCCACHE_EXE
+            }
+          }
+          try {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot "$env:GITHUB_WORKSPACE/native_port/game" -EorNative @syncArgs *> $log
+            $rc = $LASTEXITCODE
+          } finally {
+            if ($env:HULK_SCCACHE_EXE) {
+              & $env:HULK_SCCACHE_EXE --show-stats
+              & $env:HULK_SCCACHE_EXE --stop-server *> $null
+            }
+          }
           New-Item -ItemType Directory -Force -Path native_port/out | Out-Null
           Copy-Item -LiteralPath $log -Destination native_port/out/hulk-compiler-private.log -Force
           if ($rc -ne 0) {
@@ -1241,8 +1308,32 @@ jobs:
           gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { Write-Host 'Could not upload diagnostics to private release' }
           else { Write-Host 'Saved compiler diagnostics to private hulk-cloud release' }
+
+      - name: Save bounded compiler cache to private release only
+        if: ${{ !cancelled() && steps.private_compiler_cache_setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN -or -not $env:HULK_SCCACHE_ASSET -or -not $env:SCCACHE_DIR) { exit 0 }
+          if (-not (Test-Path -LiteralPath $env:SCCACHE_DIR -PathType Container)) { exit 0 }
+          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
+          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Cache destination is not verified private' }
+          if ($env:HULK_SCCACHE_ASSET -notmatch '^Hulk-Private-Sccache-v1-win64-(retail|embedded)[.]zip$') { throw 'Invalid compiler cache asset name' }
+          $archive = Join-Path $env:RUNNER_TEMP $env:HULK_SCCACHE_ASSET
+          python ci/private_compiler_cache.py pack $env:SCCACHE_DIR $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Compiler cache serialization failed; previous asset retained' }
+          # Only this bounded disposable cache is replaceable; game ZIPs are not.
+          gh release upload hulk-ci-input-on-publish $archive --repo AD010/hulk-cloud --clobber *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'Private compiler cache upload failed' }
+          Write-Host '[HULK/CACHE] Private compiler cache saved for next build'
+          Remove-Item -LiteralPath $archive -Force
       # Intentionally NO actions/upload-artifact, NO actions/cache and NO public release.
-      # Generated PPC and proprietary input exist only in this ephemeral runner.
+      # Original XEX, generated source and game data stay on the ephemeral runner.
+      # Content-addressed compiler results are retained only in the private cache.
       # No branch deletion or source modification after publication.
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate

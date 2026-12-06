@@ -285,6 +285,16 @@ try {
   $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
   $CpuAudit = Join-Path (Split-Path $Source -Parent) 'ci/audit_hulk_cpu_baseline.py'
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_audit_hulk_cpu_baseline.py')) $Source
+  # The optional private disk compiler cache is content-addressed, not
+  # a reused CMake tree. Every configure, source audit and test still runs.
+  $CompilerLauncherArgs = @()
+  if ($env:HULK_SCCACHE_EXE) {
+    if (-not (Test-Path -LiteralPath $env:HULK_SCCACHE_EXE -PathType Leaf)) {
+      throw 'Configured private compiler launcher missing'
+    }
+    $CompilerLauncherArgs = @("-DCMAKE_C_COMPILER_LAUNCHER=$env:HULK_SCCACHE_EXE",
+      "-DCMAKE_CXX_COMPILER_LAUNCHER=$env:HULK_SCCACHE_EXE")
+  }
   $SdkConfigArgs = @('--preset', 'win-amd64', "-DHULK_EOR_EMBEDDED_GUEST_SYNC=$EmbeddedSync",
     "-DCMAKE_C_FLAGS=$CpuBaseline", "-DCMAKE_CXX_FLAGS=$CpuBaseline",
     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
@@ -293,6 +303,7 @@ try {
     $SdkConfigArgs += @('-DREXGLUE_USE_VULKAN=ON', '-DREXGLUE_USE_D3D12=OFF',
       '-DSDL_RENDER=ON', '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
   }
+  $SdkConfigArgs += $CompilerLauncherArgs
   Invoke-Checked 'cmake' $SdkConfigArgs $Sdk
   if ($EmbeddedGuestSync) {
     $SyncAudit = Join-Path (Split-Path $Source -Parent) 'ci/audit_hulk_embedded_sync_graph.py'
@@ -617,9 +628,9 @@ try {
   # Compile and run standalone input tests before the larger game build.
   $TestDir = Join-Path $Source 'out\input-tests'
   $RequireNativeProfile = if ($NativeXLink -and $LegacyRendererQA) { 'ON' } else { 'OFF' }
-  Invoke-Checked 'cmake' @('-S', (Join-Path $Source 'tests'), '-B', $TestDir, '-G', 'Ninja',
+  Invoke-Checked 'cmake' (@('-S', (Join-Path $Source 'tests'), '-B', $TestDir, '-G', 'Ninja',
     '-DCMAKE_CXX_COMPILER=clang++', '-DCMAKE_BUILD_TYPE=Release',
-    "-DHULK_REQUIRE_NATIVE_PROFILE_TEST=$RequireNativeProfile") $Source
+    "-DHULK_REQUIRE_NATIVE_PROFILE_TEST=$RequireNativeProfile") + $CompilerLauncherArgs) $Source
   Invoke-Checked 'cmake' @('--build', $TestDir, '--parallel') $Source
   Invoke-Checked 'ctest' @('--test-dir', $TestDir, '--output-on-failure') $Source
 
@@ -650,6 +661,7 @@ try {
   } else {
     $cmakeArgs += @("-DCMAKE_PREFIX_PATH=$SdkInstall", '-DHULK_WITH_NATIVE_X=OFF', '-DHULK_EOR_ONLY=OFF', '-DHULK_EOR_EMBEDDED_GUEST_SYNC=OFF')
   }
+  $cmakeArgs += $CompilerLauncherArgs
   Invoke-Checked 'cmake' $cmakeArgs $Source
   Invoke-Checked 'python' @($CpuAudit, (Join-Path $BuildDir 'compile_commands.json'), $Source) $Source
   # Compile the actual hand-written game integration first, with exactly
