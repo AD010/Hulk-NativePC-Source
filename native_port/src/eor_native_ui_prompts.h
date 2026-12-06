@@ -105,12 +105,13 @@ inline std::string PromptLabel(std::string_view token) {
   for(auto& c:label)if(c>='a' && c<='z')c=char(c-'a'+'A');
   return label;
 }
-// The PC retail archive contains a composite WASD image, not four
-// independently interchangeable keys. Use it only for this exact mapping.
+// Both original PC composite images are in HEORPCU1. Match the exact
+// four-key mapping; custom arrangements use generated individual keycaps.
 inline std::string_view KnownPcDirectionalPromptAsset(
     const std::array<std::string_view,4>& tokens) noexcept {
-  return tokens==std::array<std::string_view,4>{"W","A","S","D"} ?
-      "ui_key_wasd_da" : std::string_view{};
+  if(tokens==std::array<std::string_view,4>{"W","A","S","D"})return "ui_key_wasd_da";
+  if(tokens==std::array<std::string_view,4>{"Up","Left","Down","Right"})return "ui_key_cursorkeys_da";
+  return {};
 }
 inline std::string_view KnownPcPromptAsset(std::string_view token) noexcept {
   // These names are actual retail PC archive entries, not invented hashes.
