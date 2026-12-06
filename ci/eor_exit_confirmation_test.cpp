@@ -5,6 +5,14 @@
 #include <cassert>
 using namespace hulk::eor::ui;
 static void CheckFrontendExit(){
+  static_assert(static_cast<uint32_t>(OriginalPcQuitResult::Accept)==0u);
+  static_assert(static_cast<uint32_t>(OriginalPcQuitResult::Cancel)==1u);
+  static_assert(kOriginalPcQuitNotificationDefinition==0xadc7b280u);
+  static_assert(kOriginalPcQuitTextId==0xf0c1b7aau);
+  static_assert(kOriginalPcQuitTextGroup==0x6d795cc6u);
+  for(uint32_t response=0;response<65536u;++response)
+    assert(OriginalPcQuitCallbackRequestsExit(response)==(response==0u));
+  assert(!OriginalPcQuitCallbackRequestsExit(0xffffffffu));
   static_assert(OriginalFrontendEvent(0xb519fdd6u)==FrontendEvent::Enter);
   static_assert(OriginalFrontendEvent(0xb138b5c5u)==FrontendEvent::Leave);
   static_assert(OriginalFrontendEvent(0x5bc5b62bu)==FrontendEvent::None); // PC-only QuitGame_z
