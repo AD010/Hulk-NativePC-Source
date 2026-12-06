@@ -513,15 +513,18 @@ bool PaintFrontendExit(PcMenuGuestScratch& scratch,Read& read) {
 template<class Read>
 bool ApplyFrontendExitDecision(const ui::FrontendExitDecision& decision,
     PcMenuGuestScratch& scratch,Read& read) {
-  if(decision.repaint && !PaintFrontendExit(scratch,read))return true;
+  // Original 004DDAB0/004DD6D0 commit the response and invoke its
+  // callback before destroying the dialog. Repainting title widgets
+  // must not veto a confirmed response after the state has consumed it.
   if(decision.close) {
-    // Only the explicit Yes decision can reach this path. A failed
-    // PostMessage leaves the normal title screen usable.
     if(hulk::GameWindowRequestClose()) {
       REXLOG_INFO("[HULK/FRONTEND-EXIT] confirmed Windows close");
       RestoreFrontendExit(scratch,read);
-    } else REXLOG_WARN("[HULK/FRONTEND-EXIT] window close unavailable");
+      return true;
+    }
+    REXLOG_WARN("[HULK/FRONTEND-EXIT] window close unavailable");
   }
+  if(decision.repaint && !PaintFrontendExit(scratch,read))return true;
   return decision.consume;
 }
 template<class Read>
