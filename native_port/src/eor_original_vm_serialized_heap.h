@@ -4,6 +4,7 @@
 #include "eor_original_vm_vector_ops.h"
 #include "eor_original_vm_resource_descriptor.h"
 #include "eor_original_vm_resource_expression.h"
+#include "eor_original_vm_literal_domain.h"
 #include "eor_original_vm_integer_formatter.h"
 #include "eor_original_vm_floating_literal.h"
 #include <array>
@@ -49,6 +50,29 @@ template<class Ops> class OriginalVmSerializedHeap {
     std::string result;
     for(U i=0;i<capacity;++i){const auto c=values_.ReadByte(address+i);if(!c)return result;result.push_back(static_cast<char>(c));}
     return std::nullopt;
+  }
+  bool DestroyValueUnlocked(U p){
+    if(!p||values_.ReadWord(p+4u)!=1u||values_.ReadWord(p+8u))return false;
+    const auto type=values_.ReadWord(p);
+    if(type==0x820272b8u){DeleteOriginalVmStringValue(p,1u,values_);return true;}
+    if(type==0x82000430u){DestroyOriginalVmFloatValue(p,values_);values_.ReleaseVmValue(p,16u,16u);return true;}
+    if(type==0x82000ed8u||type==0x820735f0u){
+      const bool four=type==0x820735f0u;const U size=four?32u:24u;
+      DestroyOriginalVmVectorValue(p,four,values_);values_.ReleaseVmValue(p,size,size);return true;
+    }
+    if(type==0x82001cf8u||type==0x82072db8u){
+      if(values_.ReadWord(p+16u))return false;
+      // Ownerless destructor is the original no-callback branch. Keep
+      // this explicit to avoid requiring an external owner ABI in Ops.
+      const bool derived=type==0x82072db8u;
+      if(derived){values_.WriteWord(p,type);values_.WriteWord(0x82ed3130u,values_.ReadWord(0x82ed3130u)-1u);}
+      values_.WriteWord(p,0x82001cf8u);
+      values_.WriteWord(0x82ed2ea0u,values_.ReadWord(0x82ed2ea0u)-1u);
+      values_.WriteWord(p,0x82001288u);
+      const U size=derived?24u:20u;values_.ReleaseVmValue(p,size,size);return true;
+    }
+    if(type!=0x82000500u&&type!=0x82000498u)return false;
+    DestroyOriginalVmScalarValue(p,type==0x82000500u,values_);values_.ReleaseVmValue(p,16u,16u);return true;
   }
  public:
   OriginalVmSerializedHeap(Ops& ops,U manager,U scratch)
@@ -303,29 +327,32 @@ template<class Ops> class OriginalVmSerializedHeap {
   }
   // Exclusive, unobserved values only; reference/observer lifetime is
   // still the caller's responsibility. No arbitrary/stale token guarantee.
-  bool DestroyValue(U p){
-    std::lock_guard lock(mutex_);
-    if(!p||values_.ReadWord(p+4u)!=1u||values_.ReadWord(p+8u))return false;
-    const auto type=values_.ReadWord(p);
-    if(type==0x820272b8u){DeleteOriginalVmStringValue(p,1u,values_);return true;}
-    if(type==0x82000430u){DestroyOriginalVmFloatValue(p,values_);values_.ReleaseVmValue(p,16u,16u);return true;}
-    if(type==0x82000ed8u||type==0x820735f0u){
-      const bool four=type==0x820735f0u;const U size=four?32u:24u;
-      DestroyOriginalVmVectorValue(p,four,values_);values_.ReleaseVmValue(p,size,size);return true;
-    }
-    if(type==0x82001cf8u||type==0x82072db8u){
-      if(values_.ReadWord(p+16u))return false;
-      // Ownerless destructor is the original no-callback branch. Keep
-      // this explicit to avoid requiring an external owner ABI in Ops.
-      const bool derived=type==0x82072db8u;
-      if(derived){values_.WriteWord(p,type);values_.WriteWord(0x82ed3130u,values_.ReadWord(0x82ed3130u)-1u);}
-      values_.WriteWord(p,0x82001cf8u);
-      values_.WriteWord(0x82ed2ea0u,values_.ReadWord(0x82ed2ea0u)-1u);
-      values_.WriteWord(p,0x82001288u);
-      const U size=derived?24u:20u;values_.ReleaseVmValue(p,size,size);return true;
-    }
-    if(type!=0x82000500u&&type!=0x82000498u)return false;
-    DestroyOriginalVmScalarValue(p,type==0x82000500u,values_);values_.ReleaseVmValue(p,16u,16u);return true;
+  bool DestroyValue(U p){std::lock_guard lock(mutex_);return DestroyValueUnlocked(p);}
+  // Caller supplies exclusive initialized list/cursor and >=16 writable
+  // nonaliasing scratch bytes. Optional owner is a separate descriptor
+  // list; descriptor retention on later list failure is intentional.
+  bool InitializeLiteralList(U list){std::lock_guard lock(mutex_);if(!list)return false;InitializeOriginalVmPointerList(list,values_);return true;}
+  U ParseLiteral(U cursor,U scratch,U capacity,U owner,OriginalVmLiteralDiagnostic& diagnostic){
+    std::lock_guard lock(mutex_);diagnostic={};if(!cursor||!scratch||capacity<16u||!values_.ReadWord(cursor))return 0u;
+    GuardedVmLiteralDomain adapter(values_,ops_,[&](U p){DestroyValueUnlocked(p);},scratch,capacity,diagnostic);
+    return DispatchOriginalVmLiteral(cursor,0u,owner,adapter);
+  }
+  bool ParseLiteralList(U list,U cursor,U scratch,U capacity,U owner,OriginalVmLiteralDiagnostic& diagnostic){
+    std::lock_guard lock(mutex_);diagnostic={};if(!list||!cursor||!scratch||capacity<16u||!values_.ReadWord(cursor)||list==owner)return false;
+    GuardedVmLiteralDomain adapter(values_,ops_,[&](U p){DestroyValueUnlocked(p);},scratch,capacity,diagnostic);
+    return ParseOriginalVmExpressionList(list,cursor,0u,owner,adapter);
+  }
+  // Borrowed token: caller must keep the exclusively owned list alive,
+  // and never independently destroy an entry. No stale-token guarantee.
+  U ReadLiteralListEntry(U list,U index){
+    std::lock_guard lock(mutex_);if(!list||index>=values_.ReadWord(list+4u))return 0u;
+    return values_.ReadWord(ResolveOriginalVmPointerListToken(values_.ReadWord(list),values_)+4u*index);
+  }
+  bool ClearLiteralList(U list){
+    std::lock_guard lock(mutex_);if(!list)return false;
+    const auto base=ResolveOriginalVmPointerListToken(values_.ReadWord(list),values_),n=values_.ReadWord(list+4u);
+    for(U i=0;i<n;++i){const auto p=values_.ReadWord(base+4u*i);if(p)DestroyValueUnlocked(p);}
+    return ResizeOriginalVmPointerList(list,0u,0u,values_);
   }
   void Reclaim(){std::lock_guard lock(mutex_);heap_.ReclaimHeap(manager_,1u,1u);}
 };
