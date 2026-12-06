@@ -36,6 +36,7 @@ extern "C" rex::system::IGraphicsSystem* hulk_create_embedded_guest_sync();
 
 namespace hulk {
 void InstallCrashReport();  // crash_report.cpp
+const char* BuildSourceRevision() noexcept; // main.cpp owns the revision macro
 #if defined(HULK_NATIVE_X_LINKED)
 #if defined(HULK_EOR_ONLY)
 bool EorInitialize(rex::system::IGraphicsSystem* graphics, rex::ui::Window* window,
@@ -64,9 +65,7 @@ class IncredibleHulkApp : public rex::ReXApp {
   // ReXGlue's Xenos plugin supplies GPU command synchronization and fences.
   // When NativeXRenderer validates the Hulk profile, Vulkan owns host drawing.
   void OnPreSetup(rex::RuntimeConfig& config) override {
-#ifdef HULK_SOURCE_REVISION
-    REXLOG_INFO("[HULK/BUILD] source={}",HULK_SOURCE_REVISION);
-#endif
+    REXLOG_INFO("[HULK/BUILD] source={}",hulk::BuildSourceRevision());
 #ifdef _WIN32
     // Capture startup exceptions before the SDK constructs the runtime.
     // OnPostSetup reinstalls the filter after SDK exception initialization.

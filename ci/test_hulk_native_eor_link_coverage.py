@@ -963,6 +963,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("void FinishOriginalFmodUpdate(", audio)
         self.assertIn("std::lock_guard lock(g_native_fmod_mutex)", audio)
 
+    def test_commit_metadata_does_not_invalidate_all_game_objects(self):
+        cmake = TARGET.read_text(encoding="utf-8")
+        app = (ROOT / "native_port/src/incredible_hulk_app.h").read_text(encoding="utf-8")
+        main = (ROOT / "native_port/src/main.cpp").read_text(encoding="utf-8")
+        build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("target_compile_definitions(incredible_hulk PRIVATE HULK_SOURCE_REVISION", cmake)
+        self.assertIn("set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS", cmake)
+        self.assertIn("HULK_SOURCE_REVISION", main)
+        self.assertNotIn("#ifdef HULK_SOURCE_REVISION", app)
+        self.assertIn("hulk::BuildSourceRevision()", app)
+        self.assertIn("$env:SOURCE_DATE_EPOCH = $SdkSourceEpoch", build)
+        self.assertLess(build.index("$env:SOURCE_DATE_EPOCH = $SdkSourceEpoch"),
+                        build.index("$SdkConfigArgs ="))
+
     def test_native_sdk_bootstrap_reuses_final_ninja_graph(self):
         build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
         cmake = TARGET.read_text(encoding="utf-8")

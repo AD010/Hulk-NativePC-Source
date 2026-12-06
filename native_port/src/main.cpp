@@ -4,6 +4,16 @@
 
 #include "incredible_hulk_app.h"
 
+namespace hulk {
+const char* BuildSourceRevision() noexcept {
+#ifdef HULK_SOURCE_REVISION
+  return HULK_SOURCE_REVISION;
+#else
+  return "unknown";
+#endif
+}
+}
+
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)
 #include "eor_native_startup.h"
 #include <rex/ui/window.h>

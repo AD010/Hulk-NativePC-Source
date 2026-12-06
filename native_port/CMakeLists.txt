@@ -548,7 +548,10 @@ if(NOT _hulk_revision_result EQUAL 0 OR NOT _hulk_revision_length EQUAL 40 OR
    NOT _hulk_source_revision MATCHES "^[0-9a-f]+$")
     set(_hulk_source_revision "unknown")
 endif()
-target_compile_definitions(incredible_hulk PRIVATE HULK_SOURCE_REVISION="${_hulk_source_revision}")
+# Only main.cpp owns the source identity. Applying the changing SHA to
+# every game source invalidated otherwise identical objects every commit.
+set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    HULK_SOURCE_REVISION="${_hulk_source_revision}")
 string(REPLACE "." "," HULK_VERSION_COMMAS "${HULK_VERSION}")
 target_compile_definitions(incredible_hulk PRIVATE
     HULK_VERSION="${HULK_VERSION}" HULK_VERSION_COMMAS=${HULK_VERSION_COMMAS},0

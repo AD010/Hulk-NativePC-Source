@@ -177,6 +177,15 @@ try {
     throw "Unreviewed ReXGlue SDK $ActualSdkSha; expected $SdkCommit. Use a fresh sdk-src."
   }
   Invoke-Checked 'git' @('-C', $Sdk, 'submodule', 'update', '--init', '--recursive') $Source
+  # CMake's SDK version.h includes a configure-time timestamp. The
+  # identical pinned SDK must not change its compiler inputs between the
+  # bootstrap/full configure or between otherwise identical CI builds.
+  # Use the pinned SDK commit epoch, not a new arbitrary wall clock.
+  $SdkSourceEpoch = (& git -C $Sdk show -s --format=%ct $SdkCommit).Trim()
+  if ($LASTEXITCODE -ne 0 -or $SdkSourceEpoch -notmatch '^[0-9]{10,}$') {
+    throw 'Unable to establish pinned SDK source epoch'
+  }
+  $env:SOURCE_DATE_EPOCH = $SdkSourceEpoch
   # Official v0.11 PPC semantics; source-checked, ABI-preserving backport.
   $SdkBackportTest = Join-Path (Split-Path $Source -Parent) 'ci/test_patch_sdk_upstream_v011_ppc.py'
   $SdkBackport = Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_upstream_v011_ppc.py'
