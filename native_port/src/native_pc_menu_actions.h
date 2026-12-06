@@ -6,6 +6,7 @@
 #include "native_pc_bindings.h"
 #include "native_audio_options.h"
 #include "native_resolution.h"
+#include "native_display_mode.h"
 
 namespace hulk::options {
 struct PcMenuCommitResult {
@@ -41,6 +42,7 @@ template<class Apply>
 PcMenuCommitResult CommitLivePcMenuValue(std::string_view key,std::string_view value,Apply&& apply) {
   // Windows native storage is mandatory, not a player-adjustable mode.
   if(key=="hulk_native_pc_saves")return {};
+  if(key=="display_mode")return {SaveLiveDisplayMode(value),false};
   if(key=="window_size") {
     const auto size=display::ParseHostSize(value);
     return size?PcMenuCommitResult{SaveLiveWindowSize(size->width,size->height),false}:

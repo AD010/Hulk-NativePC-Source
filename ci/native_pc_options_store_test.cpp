@@ -432,6 +432,29 @@ int main() try {
         failing_setter,[&](std::string_view,std::string_view){++called;return true;});
     Expect(!failed_persist.persisted && called==0,"Failed persistence reached live setter");
   }
+  {
+    using hulk::display::HostDisplayModeName;
+    using hulk::display::ParseHostDisplayMode;
+    for(const auto mode:{"Windowed","Borderless","Exclusive"}) {
+      const auto flags=ParseHostDisplayMode(mode);
+      Expect(flags.has_value(),"Display mode parser rejected supported choice");
+      const auto f=flags->fullscreen?"true":"false";
+      const auto e=flags->exclusive?"true":"false";
+      Expect(HostDisplayModeName(f,e)==mode,"Display mode flags failed roundtrip");
+      const auto result=hulk::options::CommitOriginalPcMenuValue("display_mode",mode,apply);
+      Expect(result.RestartRequired() && live_calls==1,"Display mode must apply only on restart");
+      const auto saved=Read(config);
+      Expect(saved.find(std::string("fullscreen = ")+f)!=std::string::npos &&
+             saved.find(std::string("fullscreen_exclusive = ")+e)!=std::string::npos &&
+             saved.find("display_mode =")==std::string::npos,"Display mode was not saved as two real flags");
+    }
+    const auto before=Read(config);
+    Expect(!hulk::options::CommitOriginalPcMenuValue("display_mode","invalid",apply).persisted &&
+           Read(config)==before && live_calls==1,"Invalid display mode modified config");
+    Expect(HostDisplayModeName("false","true")=="Windowed" &&
+           HostDisplayModeName("1","0")=="Borderless" &&
+           HostDisplayModeName("unknown","false").empty(),"Display flag observation mismatch");
+  }
   Expect(hulk::options::SaveLiveWindowSize(2560,1600),"Shared native resolution save failed");
   const auto persisted=Read(config);
   Expect(persisted.find("window_width = 2560")!=std::string::npos &&

@@ -5,6 +5,7 @@
 #include "native_audio_options.h"
 #include "native_pc_bindings.h"
 #include "native_resolution.h"
+#include "native_display_mode.h"
 
 #include <array>
 #include <charconv>
@@ -317,6 +318,19 @@ bool SaveLiveWindowSize(uint32_t width,uint32_t height) noexcept {
     std::filesystem::path path;
     { std::lock_guard lock(g_live_path_mutex); path=g_live_config_path; }
     return SaveWindowSize(path,width,height);
+  } catch (...) {return false;}
+}
+bool SaveLiveDisplayMode(std::string_view mode) noexcept {
+  try {
+    const auto flags=display::ParseHostDisplayMode(mode);
+    if(!flags)return false;
+    std::filesystem::path path;
+    { std::lock_guard lock(g_live_path_mutex); path=g_live_config_path; }
+    const std::array<Setting,2> pair{{
+        {"fullscreen",flags->fullscreen?"true":"false"},
+        {"fullscreen_exclusive",flags->exclusive?"true":"false"}
+    }};
+    return SaveSettings(path,pair);
   } catch (...) {return false;}
 }
 bool SaveLiveSourceMeshCapture(bool enabled) noexcept {

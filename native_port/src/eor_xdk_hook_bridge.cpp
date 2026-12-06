@@ -1119,6 +1119,8 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
             selector?scratch.Hidden(selector->object,read):std::nullopt,true)==ui::PcSettingsFocus::Owned;
         return g_original_pc_storage_menu.Handle(event->root,row->object,event->event,focused,
           paint,[](std::string_view key){
+            if(key=="display_mode")return std::string(display::HostDisplayModeName(
+                rex::cvar::GetFlagByName("fullscreen"),rex::cvar::GetFlagByName("fullscreen_exclusive")));
             if(key=="window_size") {
               const auto w=rex::cvar::Query<int32_t>("window_width");
               const auto h=rex::cvar::Query<int32_t>("window_height");

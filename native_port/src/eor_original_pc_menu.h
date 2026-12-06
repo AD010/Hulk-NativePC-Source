@@ -128,6 +128,7 @@ inline bool PcStorageRowOption(const options::PcMenuRow& row,PcSettingsSection s
   // Native EoR uses physical host targets, not NativeX render scales,
   // compatibility presentation filters or compatibility post-AA.
   if(std::string_view(row.key).starts_with("native_x_renderer_"))return false;
+  if(std::string_view(row.key)=="fullscreen" || std::string_view(row.key)=="fullscreen_exclusive")return false;
   const bool editable=row.kind==K::Choice || row.kind==K::Number || row.kind==K::WindowSize;
   if(!editable)return false;
   if(section==PcSettingsSection::Display)return row.section==S::Display;

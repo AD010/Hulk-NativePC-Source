@@ -18,6 +18,7 @@ struct PcMenuRow {
   std::string_view choices; // delimiter-separated internal values, not localization IDs
 };
 inline constexpr PcMenuRow kPcMenuRows[] = {
+  {"Display Mode","display_mode",PcMenuSection::Display,PcMenuRowKind::Choice,"Windowed|Borderless|Exclusive"},
   {"Fullscreen","fullscreen",PcMenuSection::Display,PcMenuRowKind::Choice,"false|true"},
   {"Window resolution","window_size",PcMenuSection::Display,PcMenuRowKind::WindowSize,""},
   {"Frame rate limit","hulk_guest_swap_fps_cap",PcMenuSection::Display,PcMenuRowKind::Choice,"30|60|90|120|144|165|240|0"},

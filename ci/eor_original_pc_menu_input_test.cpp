@@ -168,7 +168,7 @@ int main(){
     if(!v.count){++restores;return true;}
     return !reject;
   };
-  auto read=[](std::string_view){return std::string("false");};
+  auto read=[](std::string_view key){return std::string(key=="display_mode"?"Windowed":"false");};
   auto commit=[&](std::string_view,std::string_view){
     ++saves;return hulk::options::PcMenuCommitResult{save_ok,save_ok};
   };
@@ -199,7 +199,8 @@ int main(){
       if(PcStorageRowOption(r,category.section))++count;
     const bool hidden=r.section==PcMenuSection::Developer ||
       r.kind==PcMenuRowKind::Exit ||
-      std::string_view(r.key).starts_with("native_x_renderer_");
+      std::string_view(r.key).starts_with("native_x_renderer_") ||
+      std::string_view(r.key)=="fullscreen" || std::string_view(r.key)=="fullscreen_exclusive";
     Check(count==(hidden?0u:1u));
   }
   PcMenuVisual frame;
@@ -215,8 +216,8 @@ int main(){
   Check(menu.Enter(owner,row,capture));
   Check(event(PcEvent::Select)&&frame.count==6&&frame.rows[0]=="> Display");
   Check(event(PcEvent::Select)&&frame.title.starts_with("Display ")&&writes==0);
-  Check(frame.rows[0].find("Fullscreen")!=std::string::npos);
-  Check(event(PcEvent::Increase)&&written_key=="fullscreen"&&writes==1);
+  Check(frame.rows[0].find("Display Mode")!=std::string::npos);
+  Check(event(PcEvent::Increase)&&written_key=="display_mode"&&writes==1);
   Check(frame.rows[0].find("(restart)")!=std::string::npos);
   Check(menu.HasOpenPage());
   Check(menu.Escape(owner,row,capture,[&](){++exits;return true;}) &&
@@ -245,11 +246,11 @@ int main(){
   Check(menu.Enter(owner,row,capture));
   auto observed_fullscreen=[&](PcEvent e) {
     return menu.Handle(owner,row,e,true,capture,[](std::string_view key){
-      return std::string(key=="fullscreen"?"true":"false");
+      return std::string(key=="display_mode"?"Borderless":"false");
     },save);
   };
   Check(observed_fullscreen(PcEvent::Select)&&observed_fullscreen(PcEvent::Select));
-  Check(frame.rows[0].find("Fullscreen = On")!=std::string::npos &&
+  Check(frame.rows[0].find("Display Mode = Borderless")!=std::string::npos &&
         frame.rows[0].find("(restart)")==std::string::npos && writes==1);
   // Edit a mixed mouse/keyboard action through the original Controls
   // page. Both alternates must survive forward/backward navigation.
@@ -360,7 +361,12 @@ int main(){
   Check(PcStorageDisplayValue(*subtitles,"0")=="Off");
   Check(PcStorageDisplayValue(*subtitles,"1")=="On");
   const auto* fullscreen_mode=FindPcMenuRow("fullscreen_exclusive");
-  Check(fullscreen_mode && PcStorageRowOption(*fullscreen_mode,PcSettingsSection::Display));
+  Check(fullscreen_mode && !PcStorageRowOption(*fullscreen_mode,PcSettingsSection::Display));
+  const auto* mode=FindPcMenuRow("display_mode");
+  Check(mode && PcStorageRowOption(*mode,PcSettingsSection::Display));
+  Check(PcStorageNextValue(*mode,"Windowed",true)=="Borderless");
+  Check(PcStorageNextValue(*mode,"Borderless",true)=="Exclusive");
+  Check(PcStorageNextValue(*mode,"Exclusive",true)=="Windowed");
   Check(PcStorageDisplayValue(*fullscreen_mode,"true")=="Exclusive");
   Check(PcStorageDisplayValue(*fullscreen_mode,"false")=="Borderless");
   Check(PcStorageDisplayValue(*FindPcMenuRow("fullscreen"),"true")=="On");
