@@ -145,18 +145,11 @@ class OriginalFrontendExitView {
     };
     if(HasTitleRow()) {
       if(!TitleStillOwned(read))return false;
-      const auto text=wide(mode==FrontendExitMode::Confirm?"Exit to Windows?":
-        mode==FrontendExitMode::Selected?"> Exit":"Exit");
-      const auto no=wide(state.Yes()?"No (N / Esc)":"> No (N / Esc)");
-      const auto yes=wide(state.Yes()?"> Yes (Y / Enter)":"Yes (Y / Enter)");
+      // Confirmation belongs exclusively to the original
+      // EIUINotification. The authored title and footer remain intact.
+      const auto text=wide(mode==FrontendExitMode::Selected?"> Exit":"Exit");
       if(!set_text(title_text_.id.object,text) ||
          !set_hidden(title_text_.id.object,false))return false;
-      if(mode==FrontendExitMode::Confirm) {
-        return set_text(back_.id.object,no) &&
-          set_hidden(back_.id.object,false) &&
-          set_text(accept_.id.object,yes) &&
-          set_hidden(accept_.id.object,false);
-      }
       // A standalone title row must not replace the authored footer.
       return set_text(back_.id.object,back_.text) &&
         set_hidden(back_.id.object,back_.hidden) &&
