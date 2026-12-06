@@ -52,6 +52,31 @@ Frame Source() {
 }
 int main() {
   {
+    // RT0-null does not imply PS-null. Preserve the real bound program,
+    // but reject sparse upper color attachments and nonzero write masks.
+    auto live=State(0u,1280u,720u);
+    live.original_color_extent.reset();
+    live.original_vs_guest_object=4u;
+    live.original_ps_guest_object=8u;
+    live.original_depth_guest_object=12u;
+    live.original_depth_extent=OriginalSurfaceExtent{1280u,720u};
+    live.original_color_attachments.emplace();
+    assert(HasOriginalDepthOnlyFramebuffer(live));
+    assert(!HasOriginalDepthOnlyAttachments(live));
+    assert(OriginalDrawRasterExtent(live)==live.original_depth_extent);
+    assert(gpu::OriginalDrawColorAttachmentCount(live,0u)==0u);
+    assert(gpu::EffectiveOriginalColorWriteMask(live,0u)==0u);
+    assert(!gpu::OriginalDrawColorAttachmentCount(live,15u));
+    (*live.original_color_attachments)[1].guest_object=16u;
+    assert(!HasOriginalDepthOnlyFramebuffer(live));
+    assert(!gpu::OriginalDrawColorAttachmentCount(live,0u));
+    (*live.original_color_attachments)[1]={};
+    live.original_ps_guest_object=0u;
+    assert(HasOriginalDepthOnlyAttachments(live));
+    live.original_color_attachments.reset();
+    assert(!HasOriginalDepthOnlyFramebuffer(live));
+  }
+  {
     // Same wrapper and extent do not imply the same native allocation:
     // an explicit rebind can change pitch, tile base or format.
     const auto make=[](uint32_t reg_index,uint32_t value,bool rebind) {

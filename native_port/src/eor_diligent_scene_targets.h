@@ -213,6 +213,7 @@ inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand&
 inline std::optional<uint32_t> EffectiveOriginalColorWriteMask(
     const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
   if(mask&~0xffffu)return {};
+  if(xdk::HasOriginalDepthOnlyFramebuffer(live))return mask?std::nullopt:std::optional<uint32_t>{0u};
   if(!live.original_color_attachments)return mask;
   const auto& colors=*live.original_color_attachments;
   if(!live.original_rt0_guest_object ||
@@ -247,7 +248,7 @@ inline bool VerifiedOriginalColorAttachmentPrefix(
 }
 inline std::optional<uint32_t> OriginalDrawColorAttachmentCount(
     const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
-  if(!mask && xdk::HasOriginalDepthOnlyAttachments(live))return 0u;
+  if(!mask && xdk::HasOriginalDepthOnlyFramebuffer(live))return 0u;
   const auto effective=EffectiveOriginalColorWriteMask(live,mask);
   if(!effective)return {};
   if(!live.original_color_attachments)return 1u;
@@ -524,7 +525,7 @@ struct VerifiedSceneFormat {
 // promote this format decoder alone to a permitted Vulkan Present.
 inline bool OriginalDrawDepthAttachment(const OriginalNativeTargetGraph& graph,
     const xdk::OriginalVsMatrices& live) noexcept {
-  if(graph.active() && xdk::HasOriginalDepthOnlyAttachments(live)) {
+  if(graph.active() && xdk::HasOriginalDepthOnlyFramebuffer(live)) {
     const auto id=live.original_depth_guest_object;
     const auto size=graph.extents.find(id);
     return graph.HasDepthImage(id) && size!=graph.extents.end() &&
@@ -1008,7 +1009,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     surface_failure=nullptr;
     if(!state.original_rt0_guest_object) {
       const bool operation=draw ?
-          (xdk::HasOriginalDepthOnlyAttachments(state) && xdk::MatchesOriginalVertexOnlyFixedState(*draw)) :
+          xdk::MatchesOriginalDetachedDepthDraw(*draw) :
           (clear_flags && !(clear_flags&~0x30u));
       if(!operation || !depth_consumed ||
          !state.original_guest_device || fixed.original_guest_device!=state.original_guest_device ||
@@ -1488,7 +1489,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     if(cmd.draw_ordinal!=UINT32_MAX) {
       const auto& draw=source.calls[cmd.draw_ordinal];
       const auto& gpu=*draw.observed_vs_matrices;
-      if(final_resolved || (!active_color && !xdk::HasOriginalDepthOnlyAttachments(gpu)) || !active_depth ||
+      if(final_resolved || (!active_color && !xdk::HasOriginalDepthOnlyFramebuffer(gpu)) || !active_depth ||
          active_color!=gpu.original_rt0_guest_object ||
          *active_depth!=gpu.original_depth_guest_object ||
          (*active_depth && !depth_owners.contains(*active_depth)))return reject("Draw target chronology");
@@ -1919,7 +1920,7 @@ inline bool MatchesVerifiedOriginalXdkDrawTargets(
   return format.original_screen.exact_guest_to_native_targets_verified &&
          observed.original_guest_device==format.original_screen.guest_device &&
          (graph.HasColor(observed.original_rt0_guest_object) ||
-          (vertex_only && depth_bound && xdk::HasOriginalDepthOnlyAttachments(observed))) &&
+          (depth_bound && xdk::HasOriginalDepthOnlyFramebuffer(observed))) &&
          graph.HasDepth(observed.original_depth_guest_object) &&
          OriginalDrawDepthAttachment(graph,observed)==depth_bound &&
          observed.original_vertex_declaration_guest_object &&

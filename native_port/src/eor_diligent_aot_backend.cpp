@@ -62,8 +62,7 @@ float RectDepthBiasScale(const VerifiedOriginalGraphicsPass& pass,
     const VerifiedSceneFormat& format,const native::FrameGeometry& frame) {
   if(!pass.original_rect_list || pass.exact_render_state.RasterizerDesc.SlopeScaledDepthBias==0.f)return 1.f;
   uint32_t owner=pass.original_color_owner;
-  if(pass.original_vertex_only && xdk::HasOriginalDepthOnlyAttachments(pass.original_vertex_only->live))
-    owner=pass.original_vertex_only->live.original_depth_guest_object;
+  if(pass.original_detached_depth_owner)owner=pass.original_detached_depth_owner;
   const auto source=format.original_graph.SourceExtent(owner,frame.original_guest);
   auto host=format.original_graph.active()?format.original_graph.HostExtent(owner,frame):frame.world;
   if(frame.widescreen_camera && pass.original_view_space==VerifiedOriginalViewSpace::OriginalAspectHud) {
@@ -181,14 +180,13 @@ static void ValidateSourceOriginalMaterialPass(
   if(owner.pipeline.original_runtime_draw_verified!=bool(owner.pipeline.original_runtime_frame))
     throw std::invalid_argument("Original runtime material has no matching source frame");
   const auto target=owner.pipeline.original_color_owner;
-  const auto& vertex_only=owner.pipeline.original_vertex_only;
-  const bool depth_only=!target && vertex_only && formats.original_graph.active() &&
-      xdk::HasOriginalDepthOnlyAttachments(vertex_only->live) &&
-      OriginalDrawDepthAttachment(formats.original_graph,vertex_only->live);
+  const auto detached=owner.pipeline.original_detached_depth_owner;
+  const bool depth_only=!target && detached && formats.original_graph.active() &&
+      owner.pipeline.original_runtime_draw_verified && formats.original_graph.HasDepthImage(detached);
   if(formats.original_graph.active() && !formats.original_graph.HasColor(target) && !depth_only)
     throw std::invalid_argument("Original material target owner absent from graph");
   const auto native_color=formats.original_graph.ColorFormat(target,formats.color);
-  const auto samples=formats.original_graph.Samples(depth_only ? vertex_only->live.original_depth_guest_object : target,frame.samples);
+  const auto samples=formats.original_graph.Samples(depth_only ? detached : target,frame.samples);
   const Diligent::TEXTURE_FORMAT color =
       native_color==NativeColorFormat::Rgba8 ?
           Diligent::TEX_FORMAT_RGBA8_UNORM :
@@ -916,6 +914,9 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
                         pass.original_vertex_shader_sha256,pass.original_pixel_shader_sha256))) ||
      !MatchesVerifiedOriginalXdkDrawTargets(live,s.format,!pass.original_depth_unbound,
                                             bool(pass.original_vertex_only)) ||
+     (pass.original_detached_depth_owner &&
+      (!xdk::MatchesOriginalDetachedDepthDraw(call) ||
+       pass.original_detached_depth_owner!=live.original_depth_guest_object)) ||
      pass.exact_host_input_layout.size()!=cpu.layout.size() ||
      !std::all_of(cpu.indices.begin(),cpu.indices.end(),[&](uint32_t i){return i<cpu.vertex_count;}))
     throw std::invalid_argument("Transient Draw source/PSO mismatch");
@@ -1147,7 +1148,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       witness.phase="raster window and fixed graphics state";
       State::PackedConstants packed;
       const auto& live=*d.guest_vs_matrices;
-      const auto target=xdk::HasOriginalDepthOnlyAttachments(live) ?
+      const auto target=xdk::HasOriginalDepthOnlyFramebuffer(live) ?
           live.original_depth_guest_object : live.original_rt0_guest_object;
       const auto source_extent=s.format.original_graph.SourceExtent(target,s.frame.original_guest);
       const auto host_extent=s.format.original_graph.active() ?
@@ -1212,7 +1213,9 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       // Draw independently owns the actual attachment set and PSO state.
       const auto mask=live_state.ReadOriginalXenosRegister(0x2104u);
       const auto count=mask ? OriginalDrawColorAttachmentCount(*d.guest_vs_matrices,*mask) : std::nullopt;
-      if(!count || (!*count && (!d.original_vertex_only || pass.original_depth_unbound)))return false;
+      if(!count || (!*count && (pass.original_depth_unbound ||
+          !pass.original_detached_depth_owner || pass.original_detached_depth_owner!=live.original_depth_guest_object ||
+          !xdk::HasOriginalDepthOnlyFramebuffer(live))))return false;
       auto attachments=pass.exact_render_state;
       attachments.NumRenderTargets=static_cast<Diligent::Uint8>(*count);
       std::array<uint32_t,4> mrt_owners{};
@@ -1889,7 +1892,8 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
         return false;
       native_mrt_bound=true;
     } else if(!graphics.NumRenderTargets) {
-      if(!draw.original_vertex_only || !draw.guest_vs_matrices ||
+      if(!draw.guest_vs_matrices || !s.selected->pipeline.original_detached_depth_owner ||
+         s.selected->pipeline.original_detached_depth_owner!=draw.guest_vs_matrices->original_depth_guest_object ||
          !s.scene.BindOriginalDepthOnlyDrawTarget(*draw.guest_vs_matrices,graphics))
         return false;
     } else if(!s.scene.EnsureOriginalSingleDrawTarget())return false;

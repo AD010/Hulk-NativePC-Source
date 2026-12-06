@@ -4723,7 +4723,8 @@ struct AutomaticEorOwner {
       if(contract.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal))) {
         runtime_required.insert(ordinal);continue;
       }
-      if(IsOriginalRuntimeRectDraw(call)) {runtime_required.insert(ordinal);continue;}
+      if(IsOriginalRuntimeRectDraw(call) || (call.observed_vs_matrices &&
+          HasOriginalDepthOnlyFramebuffer(*call.observed_vs_matrices))) {runtime_required.insert(ordinal);continue;}
       if(call.kind==Kind::EndVertices) {
         if(call.inline_vertices)runtime_required.insert(ordinal);
         continue;

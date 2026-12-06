@@ -56,9 +56,9 @@ struct OriginalVsMatrices {
 };
 // An unreadable RTV or an outstanding upper-slot binding cannot establish
 // a depth-only framebuffer. Require the complete original four-slot shadow.
-inline bool HasOriginalDepthOnlyAttachments(const OriginalVsMatrices& live) noexcept {
+inline bool HasOriginalDepthOnlyFramebuffer(const OriginalVsMatrices& live) noexcept {
   if(!live.original_guest_device || !live.original_vs_guest_object ||
-     live.original_ps_guest_object || live.original_rt0_guest_object ||
+     live.original_rt0_guest_object ||
      live.original_color_extent || !live.original_depth_guest_object ||
      !live.original_depth_extent || !live.original_depth_extent->width ||
      !live.original_depth_extent->height || !live.original_color_attachments)return false;
@@ -66,9 +66,12 @@ inline bool HasOriginalDepthOnlyAttachments(const OriginalVsMatrices& live) noex
     if(slot.guest_object || slot.extent)return false;
   return true;
 }
+inline bool HasOriginalDepthOnlyAttachments(const OriginalVsMatrices& live) noexcept {
+  return !live.original_ps_guest_object && HasOriginalDepthOnlyFramebuffer(live);
+}
 inline const std::optional<OriginalSurfaceExtent>& OriginalDrawRasterExtent(
     const OriginalVsMatrices& live) noexcept {
-  return HasOriginalDepthOnlyAttachments(live) ? live.original_depth_extent : live.original_color_extent;
+  return HasOriginalDepthOnlyFramebuffer(live) ? live.original_depth_extent : live.original_color_extent;
 }
 // Read only the two source-proven shader object bindings for an epoch
 // that is already ineligible for native replay. This is not a matrix,

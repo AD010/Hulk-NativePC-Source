@@ -162,7 +162,7 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     return {};
   if(!source_proven_attachments.NumRenderTargets) {
     const auto mask=source.ReadOriginalXenosRegister(0x2104u);
-    if(!mask || *mask || !(*depth&3u) || (*color&0x18u) ||
+    if(!mask || *mask || !(*depth&3u) || (*color&0x10u) ||
        source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT)return {};
     for(const auto format:source_proven_attachments.RTVFormats)
       if(format!=TEX_FORMAT_UNKNOWN)return {};
@@ -347,7 +347,11 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
       state.RasterizerDesc.DepthBias!=0 ||
       state.RasterizerDesc.SlopeScaledDepthBias!=0.f))
     throw std::invalid_argument("20e4 shader requires matching sample mode, source-proven float depth and no unhandled bias");
-  if(state.NumRenderTargets==0 || state.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
+  if((state.NumRenderTargets==0)!=bool(pass.original_detached_depth_owner) ||
+     (!state.NumRenderTargets && (!pass.original_runtime_draw_verified || pass.original_color_owner ||
+      pass.original_depth_unbound || state.DSVFormat!=Diligent::TEX_FORMAT_D24_UNORM_S8_UINT ||
+      (!state.DepthStencilDesc.DepthEnable && !state.DepthStencilDesc.StencilEnable))) ||
+     state.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
      (pass.original_depth_unbound!=(state.DSVFormat==Diligent::TEX_FORMAT_UNKNOWN)) ||
      (pass.original_depth_unbound &&
       (state.DepthStencilDesc.DepthEnable || state.DepthStencilDesc.DepthWriteEnable ||

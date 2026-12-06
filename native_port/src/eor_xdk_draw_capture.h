@@ -742,6 +742,27 @@ inline bool MatchesOriginalVertexOnlyFixedState(const RawDraw& draw) noexcept {
       ClassifyOriginalPixelStage(live.original_vs_guest_object,live.original_ps_guest_object,
           live.original_depth_guest_object,*mask,*depth,*color)==draw.original_pixel_stage;
 }
+// A bound PS can perform discard/alpha test/depth output without any
+// color attachment. Never replace it with a vertex-only pipeline.
+// Admit only the exact captured VS/PS effect, zero color mask and D24S8.
+inline bool MatchesOriginalDetachedDepthDraw(const RawDraw& draw) noexcept {
+  if(!draw.observed_vs_matrices || !draw.observed_shader_constants ||
+     !draw.observed_shader_constants->fixed_graphics_state)return false;
+  const auto& live=*draw.observed_vs_matrices;
+  const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
+  if(!HasOriginalDepthOnlyFramebuffer(live) ||
+     live.original_guest_device!=draw.gpr[0] ||
+     fixed.original_guest_device!=live.original_guest_device)return false;
+  if(!live.original_ps_guest_object)return MatchesOriginalVertexOnlyFixedState(draw);
+  if(draw.original_pixel_stage!=OriginalPixelStageKind::BoundProgram ||
+     !draw.observed_live_vertex_shader_header || !draw.observed_live_pixel_shader_header ||
+     !draw.observed_live_eor_effect_pass)return false;
+  const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
+  const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
+  const auto encoding=fixed.ReadOriginalXenosRegister(0x2002u);
+  return mask && !*mask && depth && (*depth&3u) &&
+         encoding && !(*encoding&(1u<<16u));
+}
 inline bool HasOriginalDrawProgram(const RawDraw& draw) noexcept {
   return draw.observed_live_vertex_shader_header &&
       ((draw.observed_live_pixel_shader_header && draw.observed_live_eor_effect_pass) ||

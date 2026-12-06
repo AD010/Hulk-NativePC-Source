@@ -85,7 +85,8 @@ inline bool SupportsOriginalRt0WriteMask(uint32_t mask,const Blob& pixel) {
                            HasOnlyRt0FragmentOutputs(pixel.spirv));
 }
 inline bool SupportsOriginalColorWriteMask(uint32_t mask,const Blob& pixel,uint32_t attachment_count) {
-  if(pixel.stage!=Stage::Pixel || !attachment_count || attachment_count>4u || (mask&~0xffffu))return false;
+  if(pixel.stage!=Stage::Pixel || attachment_count>4u || (mask&~0xffffu))return false;
+  if(!attachment_count)return !mask && SupportsOriginalScalarFragmentInterface(pixel);
   if(attachment_count==1u)return SupportsOriginalRt0WriteMask(mask,pixel);
   const auto outputs=pixel.fragment_output_mask ? pixel.fragment_output_mask :
       OriginalFragmentOutputMask(pixel.spirv);

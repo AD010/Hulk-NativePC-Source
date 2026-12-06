@@ -297,8 +297,9 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   const auto count=mask ? OriginalDrawColorAttachmentCount(*call.observed_vs_matrices,*mask) : std::nullopt;
   if(!count)throw std::invalid_argument("Original scalar MRT selection unavailable");
   if(!*count) {
-    if(!xdk::MatchesOriginalVertexOnlyFixedState(call) || pass.original_depth_unbound)
-      throw std::invalid_argument("Original detached depth draw lacks its DSV or vertex-only state");
+    if(!xdk::MatchesOriginalDetachedDepthDraw(call) || pass.original_depth_unbound)
+      throw std::invalid_argument("Original detached depth draw lacks its verified program or DSV");
+    pass.original_detached_depth_owner=call.observed_vs_matrices->original_depth_guest_object;
     state.NumRenderTargets=0;
     state.RTVFormats[0]=TEX_FORMAT_UNKNOWN;
   }

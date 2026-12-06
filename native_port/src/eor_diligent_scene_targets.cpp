@@ -961,7 +961,7 @@ bool DiligentSceneTargets::BindOriginalDepthOnlyDrawTarget(
   if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound ||
      !state_->formats.original_screen.exact_guest_to_native_targets_verified ||
      !state_->formats.original_graph.active() ||
-     !xdk::HasOriginalDepthOnlyAttachments(live) ||
+     !xdk::HasOriginalDepthOnlyFramebuffer(live) ||
      live.original_guest_device!=state_->formats.original_screen.guest_device ||
      state_->active_color || state_->color ||
      live.original_depth_guest_object!=state_->active_depth ||
