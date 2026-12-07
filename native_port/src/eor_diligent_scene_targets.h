@@ -119,12 +119,18 @@ struct OriginalNativeTargetGraph {
   // A verified first bind may consume the complete preceding attachment
   // through a different sample layout. These are copies, not aliases.
   std::map<uint32_t,uint32_t> color_sample_relayouts,depth_sample_relayouts;
+  // Physical grid equivalence of authenticated simultaneous 4x attachments.
+  // These owners share the screen lattice but do not imply a copy/alias.
+  std::set<uint32_t> native_sample_grid_owners;
   // Only fully initialized source stencil may authorize its own transfer.
   std::set<uint32_t> stencil_sample_relayouts;
   bool RelayoutParticipant(uint32_t id) const noexcept {
     const auto contains=[id](const auto& m){return m.contains(id) ||
         std::any_of(m.begin(),m.end(),[id](const auto& e){return e.second==id;});};
     return contains(color_sample_relayouts) || contains(depth_sample_relayouts);
+  }
+  bool SharesNativeSampleGrid(uint32_t id) const noexcept {
+    return RelayoutParticipant(id) || native_sample_grid_owners.contains(id);
   }
   uint32_t ColorBacking(uint32_t id) const noexcept {
     const auto it=identical_color_backing.find(id);
@@ -172,7 +178,7 @@ struct OriginalNativeTargetGraph {
     const auto map_owner=[&](uint32_t owner) {
       return MapOriginalOffscreenSampleGrid({source.width,source.height},
           {frame.original_guest.width,frame.original_guest.height},
-          {frame.world.width,frame.world.height},RelayoutParticipant(owner),Samples(owner,0));
+          {frame.world.width,frame.world.height},SharesNativeSampleGrid(owner),Samples(owner,0));
     };
     const auto resolved=color_resolve_sources.find(id);
     if(resolved!=color_resolve_sources.end()) {
@@ -203,6 +209,12 @@ struct OriginalNativeTargetGraph {
     const auto cs=sample_counts.find(color),ds=sample_counts.find(depth);
     return c!=extents.end() && d!=extents.end() && c->second==d->second &&
            cs!=sample_counts.end() && ds!=sample_counts.end() && cs->second==ds->second;
+  }
+  bool HasCompatibleNativeDepthImage(uint32_t color,uint32_t depth,
+      const native::FrameGeometry& frame) const noexcept {
+    if(!HasColor(color) || !HasCompatibleDepthImage(color,depth))return false;
+    const auto c=HostExtent(color,frame),d=HostExtent(depth,frame);
+    return c.width && c.height && c.width==d.width && c.height==d.height;
   }
   bool HasResolve(uint32_t id) const noexcept {
     return std::binary_search(resolves.begin(),resolves.end(),id);
@@ -475,6 +487,9 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
      !check_relayouts(graph.depth_sample_relayouts,true))return false;
   for(const auto id:graph.stencil_sample_relayouts)
     if(!graph.depth_sample_relayouts.contains(id))return false;
+  for(const auto id:graph.native_sample_grid_owners)
+    if((!graph.HasColor(id) && !graph.HasDepthImage(id)) || graph.Samples(id,0)!=4u ||
+       !graph.extents.contains(id))return false;
   for(auto id:graph.colors) {
     const auto backing=graph.ColorBacking(id);
     if(backing!=id) {
@@ -1401,6 +1416,54 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     }
   };
   observe_relayouts();
+  // Build the complete native allocation equivalence before chronological
+  // coverage checks. A proven 4x screen relayout can later be used with
+  // another DSV or MRT slot. Equal dimensions alone do not authorize
+  // scaling an independent shadow/post target.
+  std::set<std::pair<uint32_t,uint32_t>> paired_grids;
+  const auto link_grid=[&](uint32_t a,uint32_t b) {
+    if(!a || !b || a==b || graph.Samples(a,0)!=4u || graph.Samples(b,0)!=4u)return;
+    const auto x=graph.extents.find(a),y=graph.extents.find(b);
+    if(x==graph.extents.end() || y==graph.extents.end() || x->second!=y->second)return;
+    paired_grids.emplace(std::min(a,b),std::max(a,b));
+  };
+  uint32_t bound_color=graph.first_color,bound_depth=graph.first_depth;
+  for(const auto& event:source.commands) {
+    if(event.kind==xdk::CommandKind::Resolve && event.gpr[3]==front)break;
+    if(event.kind==xdk::CommandKind::SetRenderTarget && event.gpr[1]==0u)bound_color=event.gpr[2];
+    if(event.kind==xdk::CommandKind::SetDepthStencilSurface)bound_depth=event.gpr[1];
+    if(event.draw_ordinal!=UINT32_MAX) {
+      const auto& draw=source.calls[event.draw_ordinal];
+      const auto& live=*draw.observed_vs_matrices;
+      const auto& fixed=*draw.observed_shader_constants->fixed_graphics_state;
+      const auto rt=live.original_rt0_guest_object,ds=live.original_depth_guest_object;
+      // The original draw and independently collected storage witness
+      // establish a compatible framebuffer even when its depth test is off.
+      if(graph.HasColor(rt) && graph.HasCompatibleDepthImage(rt,ds))link_grid(rt,ds);
+      const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
+      if(mask) {
+        const auto count=OriginalDrawColorAttachmentCount(live,*mask);
+        if(count && *count>1u)
+          for(uint32_t slot=1;slot<*count;++slot) {
+            const auto id=(*live.original_color_attachments)[slot].guest_object;
+            if(graph.HasColor(rt) && graph.HasColor(id))link_grid(rt,id);
+          }
+      }
+    } else if(event.kind==xdk::CommandKind::ClearF && event.captured_clear &&
+              (event.captured_clear->flags&0x30u)) {
+      const auto* live=event.captured_clear_targets.get();
+      const auto rt=live?live->original_rt0_guest_object:bound_color;
+      const auto ds=live?live->original_depth_guest_object:bound_depth;
+      if(graph.HasColor(rt) && graph.HasCompatibleDepthImage(rt,ds))link_grid(rt,ds);
+    }
+  }
+  for(auto id:graph.colors)
+    if(graph.Samples(id,0)==4u && graph.RelayoutParticipant(id))
+      graph.native_sample_grid_owners.insert(id);
+  for(auto id:graph.depths)
+    if(graph.Samples(id,0)==4u && graph.RelayoutParticipant(id))
+      graph.native_sample_grid_owners.insert(id);
+  PropagateNativeSampleGridOwners(graph.native_sample_grid_owners,paired_grids);
   uint32_t active_color=graph.first_color;
   std::optional<uint32_t> active_depth=graph.first_depth;
   // Do not infer a binding backwards across an explicit earlier rebind.
