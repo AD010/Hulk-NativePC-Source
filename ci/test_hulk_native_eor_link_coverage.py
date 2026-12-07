@@ -31,6 +31,28 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_r8_retains_original_one_byte_texels_and_replicated_mip_views(self):
+        root = ROOT / "native_port/src"
+        upload = (root / "eor_diligent_xenos_textures.cpp").read_text()
+        residency = (root / "eor_diligent_texture_residency.cpp").read_text()
+        sampler = (root / "eor_diligent_material_textures.cpp").read_text()
+        self.assertIn("return Diligent::TEX_FORMAT_R8_UNORM;", upload)
+        self.assertIn("if(format_host==Diligent::TEX_FORMAT_R8_UNORM && !out.InitializeReplicatedR8View())", upload)
+        self.assertIn("case 2:format=TEX_FORMAT_R8_UNORM;break;", residency)
+        self.assertIn("if(format==TEX_FORMAT_R8_UNORM && !result.InitializeReplicatedR8View())", residency)
+        self.assertNotIn("mip.blocks.size()*4u", upload)
+        self.assertNotIn("image.pixels.size()*4u", residency)
+        full = upload[upload.index("bool UploadedEorTexture::InitializeReplicatedR8View()"):
+                      upload.index("UploadedEorTexture UploadExplicitOriginalTexture(")]
+        self.assertIn("ReplicateOriginalR8(desc);", full)
+        self.assertIn("if(r8)ReplicateOriginalR8(desc);", full)
+        self.assertIn("MatchesReplicatedOriginalR8(fresh.RawPtr(),host_texture.RawPtr(),0,original_mip_levels)", full)
+        self.assertIn("MatchesReplicatedOriginalR8(fresh.RawPtr(),host_texture.RawPtr(),base,count)", full)
+        for channel in "GBA":
+            self.assertIn(f"swizzle.{channel}==TEXTURE_COMPONENT_SWIZZLE_R", upload)
+        self.assertIn("format==2 && image.Format==TEX_FORMAT_R8_UNORM", sampler)
+        self.assertIn("texture.SRV()==texture.replicated_r8_srv.RawPtr()", sampler)
+
     def test_xma_loop_request_uses_original_twelve_byte_layout(self):
         source = XMA_LOOP_LAYOUT + "\n" + XMA_LOOP_OLD
         result = patch_xma_loop(source)
