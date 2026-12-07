@@ -112,9 +112,26 @@ class ForwardingBackend final : public native::Backend {
     // The complete source/material provenance gate still precedes Begin.
     const size_t first=source_ && progress_.first_preflight_draws ?
         (std::min)(progress_.first_preflight_draws,draws_.size()) : draws_.size();
-    const bool prepared=draws_.empty() ?
-        (source_ && target_.PreflightOriginalClearOnlyScene(*source_)) :
-        target_.PreflightOriginalScene(draws_.first(first));
+    bool prepared=false;
+    size_t admitted=first;
+    if(progress_.initial_clear_prefix) {
+      if(!source_ || draws_.empty() || progress_.first_preflight_draws ||
+         progress_.initial_clear_prefix>=source_->commands.size())
+        throw std::invalid_argument("Invalid initial native clear prefix");
+      xdk::Frame prefix{};
+      prefix.sequence=source_->sequence;
+      prefix.native_prefix_epoch=source_->native_prefix_epoch;
+      prefix.commands.assign(source_->commands.begin(),
+          source_->commands.begin()+progress_.initial_clear_prefix);
+      if(!xdk::ValidateOriginalOpenCommandTimeline(prefix))
+        throw std::invalid_argument("Initial native clear prefix includes invalid commands or Draws");
+      prepared=target_.PreflightOriginalOpenClearPrefix(prefix);
+      admitted=0;
+    } else {
+      prepared=draws_.empty() ?
+          (source_ && target_.PreflightOriginalClearOnlyScene(*source_)) :
+          target_.PreflightOriginalScene(draws_.first(first));
+    }
     if(!prepared) {
       const auto* detail=draws_.empty()?nullptr:target_.LastOriginalPreflightFailure();
       throw std::runtime_error(detail && *detail?detail:
@@ -123,7 +140,7 @@ class ForwardingBackend final : public native::Backend {
     // Only NOW can the original source begin altering host color/depth.
     // A shader/owner/PSO rejection before this point must retain NativeX.
     // Mark before delegating: a failing driver bind may already touch RTs.
-    preflight_end_=first;
+    preflight_end_=admitted;
     target_begin_attempted_=true;
     if(scene_begin_attempted_)*scene_begin_attempted_=true;
     return target_.BeginScene(size,samples);

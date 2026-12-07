@@ -44,6 +44,8 @@ struct Backend final:ShaderBindingBackend {
   }
   unsigned preflights=0,append_preflights=0;
   bool refuse_append=false;
+  bool accept_open_clear=false;
+  unsigned open_clear_preflights=0;
   std::vector<size_t> admitted_sizes;
   bool PreflightOriginalScene(std::span<const BoundIndexedDraw> draws) override {
     ++preflights;admitted_sizes.push_back(draws.size());
@@ -55,6 +57,11 @@ struct Backend final:ShaderBindingBackend {
     return !refuse_append && begin==1 && draw==first && !draws.empty() &&
         draws.front().draw.source_frame==frame &&
         draws.front().draw.source_ordinal==first;
+  }
+  bool PreflightOriginalOpenClearPrefix(const xdk::Frame& source) override {
+    ++open_clear_preflights;
+    return accept_open_clear && source.calls.empty() && !begin && !draw &&
+           xdk::ValidateOriginalOpenCommandTimeline(source);
   }
   bool PreflightOriginalClearOnlyScene(const xdk::Frame& source) override {
     ++preflights;
@@ -563,6 +570,31 @@ int main(){
   assert(refused_continuation && bad_continuation.begin==1 && bad_continuation.draw==1 &&
          bad_continuation.append_preflights==1 && bad_continuation.abort==1 &&
          !bad_continuation.resolve && !bad_continuation.composite);
+  // Future Draw preflight must wait until the initial Clear records.
+  Backend clear_first;clear_first.accept_original_timeline=true;
+  clear_first.accept_open_clear=true;
+  NativeReplayProgress clear_progress{};clear_progress.initial_clear_prefix=2;
+  ReplayAotScene(geometry,ordered,shaders,effects,reflection,clear_first,
+      &orderedSource,nullptr,clear_progress);
+  assert(clear_first.open_clear_preflights==1 && clear_first.preflights==0 &&
+         clear_first.append_preflights==1 && clear_first.begin==1 &&
+         clear_first.draw==2 && clear_first.composite==1 && !clear_first.abort &&
+         clear_first.original_gpu_commands==orderedBackend.original_gpu_commands);
+  Backend bad_initial;bad_initial.accept_original_timeline=true;
+  bool refused_initial=false;
+  try {ReplayAotScene(geometry,ordered,shaders,effects,reflection,bad_initial,
+      &orderedSource,nullptr,clear_progress);}
+  catch(const std::runtime_error&) {refused_initial=true;}
+  assert(refused_initial && bad_initial.open_clear_preflights==1 &&
+         !bad_initial.begin && !bad_initial.draw && !bad_initial.abort);
+  clear_progress.initial_clear_prefix=3; // includes the first Draw
+  Backend invalid_prefix;invalid_prefix.accept_original_timeline=true;
+  invalid_prefix.accept_open_clear=true;
+  bool refused_prefix=false;
+  try {ReplayAotScene(geometry,ordered,shaders,effects,reflection,invalid_prefix,
+      &orderedSource,nullptr,clear_progress);}
+  catch(const std::invalid_argument&) {refused_prefix=true;}
+  assert(refused_prefix && !invalid_prefix.open_clear_preflights && !invalid_prefix.begin);
   // The second Draw can be authenticated as an absolute source segment
   // without fabricating a leading Draw or supplying any Present command.
   const auto second_source=std::span<const xdk::RawDraw>(orderedSource.calls).subspan(1);

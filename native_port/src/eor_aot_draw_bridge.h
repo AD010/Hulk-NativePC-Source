@@ -191,6 +191,8 @@ class ShaderBindingBackend : public native::Backend {
   // Explicit opt-in for real clear-only epochs. Generic/legacy
   // backends cannot turn an empty batch into a successful frame.
   virtual bool PreflightOriginalClearOnlyScene(const xdk::Frame&) {return false;}
+  // An independently verified non-presentable initial Clear-only prefix.
+  virtual bool PreflightOriginalOpenClearPrefix(const xdk::Frame&) {return false;}
   // Optional bounded, source-only detail for the last rejected preflight.
   virtual const char* LastOriginalPreflightFailure() const noexcept {return nullptr;}
   // Full independent presentation must honor the ORIGINAL PPC XDK GPU
@@ -263,6 +265,7 @@ struct NativeReplayProgress {
   void* state=nullptr;
   void (*prefix_recorded)(void*,size_t)=nullptr;
   size_t first_preflight_draws=0; // 0: ordinary complete-frame preflight
+  size_t initial_clear_prefix=0; // explicit zero-Draw open scene
   void Record(size_t prefix) const {if(prefix_recorded)prefix_recorded(state,prefix);}
 };
 // Verify an immutable, absolutely numbered Draw segment without requiring

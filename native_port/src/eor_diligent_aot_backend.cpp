@@ -1070,6 +1070,28 @@ bool DiligentEorDirectBackend::PreflightOriginalClearOnlyScene(const xdk::Frame&
   s.frame_preflight_ready=true;
   return true;
 }
+bool DiligentEorDirectBackend::PreflightOriginalOpenClearPrefix(const xdk::Frame& source) {
+  if(!state_)return false;
+  auto& s=*state_;
+  if(s.scene_open || !s.armed_open_replay)return false;
+  s.preflight_failure[0]=0;
+  s.frame_preflight_ready=false;
+  s.packed_constants.clear();
+  const auto& armed=*s.armed_open_replay;
+  if(!source.sequence || source.sequence<=s.last_composited_frame ||
+     source.sequence!=armed.sequence || armed.draws || !source.calls.empty() ||
+     source.commands.size()!=armed.commands ||
+     !xdk::ValidateOriginalOpenCommandTimeline(source))return false;
+  // The closed-frame format is not evidence for initial open storage.
+  const auto verified=PlanOriginalNativeTargetPrefix(source,armed.device,armed.front,
+      armed.logical_screen,armed.physical,nullptr,&s.format.full_color_overwrites);
+  if(!verified || verified->graph!=armed.graph ||
+     verified->commands!=armed.commands || verified->draws)return false;
+  s.first_draw_depth_bound=armed.graph.first_depth!=0u;
+  s.prepared_frame=source.sequence;
+  s.frame_preflight_ready=true;
+  return true;
+}
 const char* DiligentEorDirectBackend::LastOriginalPreflightFailure() const noexcept {
   return state_?state_->preflight_failure.data():nullptr;
 }
