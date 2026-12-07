@@ -95,9 +95,11 @@ class ForwardingBackend final : public native::Backend {
   ForwardingBackend(std::span<const BoundIndexedDraw> draws,
                     const ShaderBank& bank,const ReflectionBank& reflection,
                     ShaderBindingBackend& target,const xdk::Frame* source,
-                    bool* scene_begin_attempted,NativeReplayProgress progress)
+                    bool* scene_begin_attempted,NativeReplayProgress progress,
+                    size_t first_command=0,uint32_t first_draw=0,bool open_source=false)
       :draws_(draws),bank_(bank),reflection_(reflection),
-       target_(target),source_(source),scene_begin_attempted_(scene_begin_attempted),progress_(progress){}
+       target_(target),source_(source),scene_begin_attempted_(scene_begin_attempted),
+       progress_(progress),first_draw_(first_draw),open_source_(open_source),cursor_(first_command){}
   bool HasVerifiedClearOnlyScene() const override {
     return draws_.empty() && source_ && source_->calls.empty() &&
            xdk::ValidateOriginalCommandTimeline(*source_) &&
@@ -194,6 +196,17 @@ class ForwardingBackend final : public native::Backend {
     RecordPrefix();
     return true;
   }
+  bool ReplayOpenTail() {
+    if(!open_source_ || !source_ || position_!=draws_.size())return false;
+    const auto& events=source_->commands;
+    while(cursor_<events.size()) {
+      const auto& event=events[cursor_++];
+      if(event.draw_ordinal!=UINT32_MAX || event.kind==xdk::CommandKind::Present ||
+         !target_.ReplayOriginalXdkCommand(event))return false;
+      RecordNonDraw(event);
+    }
+    return true;
+  }
   bool ResolveScene(native::Size size) override {
     if(position_!=draws_.size())
       throw std::logic_error("Incomplete source shader-paired Draw sequence");
@@ -238,7 +251,7 @@ class ForwardingBackend final : public native::Backend {
  private:
   void RecordPrefix() {if(source_ && !terminal_copy_pending_)progress_.Record(cursor_);}
   void RecordNonDraw(const xdk::RawCommand& event) {
-    if(event.kind==xdk::CommandKind::Resolve && source_ &&
+    if(!open_source_ && event.kind==xdk::CommandKind::Resolve && source_ &&
        event.gpr[3]==source_->commands.back().gpr[1])terminal_copy_pending_=true;
     RecordPrefix();
   }
@@ -248,10 +261,10 @@ class ForwardingBackend final : public native::Backend {
     while(cursor_<events.size()) {
       const auto& event=events[cursor_++];
       if(event.draw_ordinal!=UINT32_MAX) {
-        return event.draw_ordinal==position_ &&
+        return uint64_t(event.draw_ordinal)==uint64_t(first_draw_)+position_ &&
                draw.source_frame==source_->sequence &&
                draw.source_ordinal==event.draw_ordinal &&
-               position_<source_->calls.size();
+               event.draw_ordinal<source_->calls.size();
       }
       // The actual XDK render-target/clear/resolve commands cannot vanish
       // when the original Draw list is converted to host indexed geometry.
@@ -270,6 +283,8 @@ class ForwardingBackend final : public native::Backend {
   bool* scene_begin_attempted_=nullptr;
   bool target_begin_attempted_=false,terminal_copy_pending_=false;
   NativeReplayProgress progress_;
+  uint32_t first_draw_=0;
+  bool open_source_=false;
   size_t position_=0,cursor_=0;
 };}
 
@@ -485,6 +500,54 @@ std::vector<native::IndexedDraw> ValidateOriginalAotDrawSegment(
     const ReflectionBank& reflection) {
   if(!source_frame)throw std::invalid_argument("Missing original Draw segment frame");
   return ValidateAotDrawBatch(source_frame,first_ordinal,original_draws,draws,bank,effects,reflection);
+}
+void RecordOriginalAotOpenPrefix(const native::FrameGeometry& frame,
+    std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
+    const EffectCatalog& effects,const ReflectionBank& reflection,
+    ShaderBindingBackend& backend,const xdk::Frame& source,bool* began) {
+  if(began)*began=false;
+  if(draws.empty() || !xdk::ValidateOriginalOpenCommandTimeline(source))
+    throw std::invalid_argument("Invalid live native Draw prefix");
+  const auto commands=ValidateOriginalAotDrawSegment(source.sequence,0,source.calls,
+      draws,bank,effects,reflection);
+  native::ValidateNativeSceneBatch(frame,commands,false);
+  for(const auto& event:source.commands)
+    if(event.draw_ordinal==UINT32_MAX && !backend.CanReplayOriginalXdkCommand(event))
+      throw std::invalid_argument("Unsupported native open source command");
+  ForwardingBackend forward(draws,bank,reflection,backend,&source,began,{},0,0,true);
+  if(!forward.BeginScene(frame.world,frame.samples))
+    throw std::runtime_error("Cannot begin live native scene");
+  for(const auto& draw:commands)
+    if(!forward.DrawIndexed(draw))throw std::runtime_error("Native open Draw failed");
+  if(!forward.ReplayOpenTail())throw std::runtime_error("Native open command tail failed");
+}
+void FinishOriginalAotSuffix(const native::FrameGeometry& frame,
+    std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
+    const EffectCatalog& effects,const ReflectionBank& reflection,
+    ShaderBindingBackend& backend,const xdk::Frame& source,
+    size_t first_command,uint32_t first_draw) {
+  if(!xdk::ValidateOriginalCommandTimeline(source) ||
+     !backend.CanReplayOriginalXdkTimeline(source) || !first_command ||
+     first_command>=source.commands.size() || first_draw>source.calls.size())
+    throw std::invalid_argument("Invalid live native closing source");
+  size_t counted=0;
+  for(size_t i=0;i<first_command;++i) {
+    const auto& event=source.commands[i];
+    if(event.draw_ordinal!=UINT32_MAX)++counted;
+    if(event.kind==xdk::CommandKind::Present ||
+       (event.kind==xdk::CommandKind::Resolve &&
+        event.gpr[3]==source.commands.back().gpr[1]))
+      throw std::invalid_argument("Live prefix crossed terminal source boundary");
+  }
+  if(counted!=first_draw)throw std::invalid_argument("Native suffix ordinal mismatch");
+  const auto commands=ValidateOriginalAotDrawSegment(source.sequence,first_draw,
+      std::span<const xdk::RawDraw>(source.calls).subspan(first_draw),draws,bank,effects,reflection);
+  native::ValidateNativeSceneBatch(frame,commands,true);
+  ForwardingBackend forward(draws,bank,reflection,backend,&source,nullptr,{},first_command,first_draw);
+  for(const auto& draw:commands)
+    if(!forward.DrawIndexed(draw))throw std::runtime_error("Native suffix Draw failed");
+  if(!forward.ResolveScene(frame.world) || !forward.Composite(frame.composite,frame.backbuffer))
+    throw std::runtime_error("Native suffix Resolve/Composite failed");
 }
 void ReplayAotScene(const native::FrameGeometry& frame,
                     std::span<const BoundIndexedDraw> draws,

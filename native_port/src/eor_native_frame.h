@@ -114,6 +114,8 @@ class Backend {
 // Does not fabricate EoR commands. Empty draws need a verified real
 // Clear/Resolve timeline, not a synthetic frame or anonymous batch.
 // Throws on missing shader/geometry IDs or invalid pass states.
+void ValidateNativeSceneBatch(const FrameGeometry& frame,
+                       std::span<const IndexedDraw> draws,bool allow_empty);
 void ReplayNativeScene(const FrameGeometry& frame,
                        std::span<const IndexedDraw> draws, Backend& backend);
 } // namespace hulk::eor::native
