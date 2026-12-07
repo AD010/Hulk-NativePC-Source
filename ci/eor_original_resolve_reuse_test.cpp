@@ -3,7 +3,66 @@
 #include <map>
 using hulk::eor::gpu::OriginalResolveReuse;
 static void Check(bool v){if(!v)std::abort();}
+static void TestExactRegions(){
+  using Region=OriginalResolveReuse::Region;
+  using Key=std::optional<Region>;
+  const Region a{0,0,1024,1024,0,0},b{0,0,1024,1024,1024,0};
+  OriginalResolveReuse cache,depth;
+  cache.ColorWritten(1);
+  cache.ResolvedExact(1,2,a);
+  Check(cache.CanReuseExact(1,2,a));
+  Check(!cache.CanReuseExact(1,2,b) && !cache.CanReuse(1,2,true));
+  Check(!depth.CanReuseExact(1,2,a));
+  depth.ColorWritten(1);depth.ResolvedExact(1,2,b);
+  cache.ColorWritten(1);
+  Check(!cache.CanReuseExact(1,2,a) && depth.CanReuseExact(1,2,b));
+  cache.ResolvedExact(1,2,a);cache.ColorWritten(2);
+  Check(!cache.CanReuseExact(1,2,a));
+  cache.ResolvedExact(1,2,b);cache.Resolved(1,2,false);
+  Check(!cache.CanReuseExact(1,2,b));
+  cache.ResolvedExact(1,2,a);cache.Resolved(1,2,true);
+  Check(!cache.CanReuseExact(1,2,a) && cache.CanReuse(1,2,true));
+  cache.ResolvedExact(1,1,a);
+  Check(!cache.CanReuseExact(1,1,a) && !cache.CanReuse(1,2,true));
+  cache.Reset();Check(!cache.CanReuseExact(1,2,a));
+  // Unbounded independent reference: test both bounded and overflowing
+  // owner sets, overlapping copies, unknown partial writes and resets.
+  for(uint32_t width:{16u,80u}){
+    cache.Reset();
+    uint32_t rng=0xd9b05143u;
+    const auto next=[&](){rng=rng*1664525u+1013904223u;return rng>>8;};
+    std::map<uint32_t,uint64_t> writes;
+    struct Snapshot {uint32_t source;uint64_t from,to;Key region;};
+    std::map<uint32_t,Snapshot> snapshots;
+    for(unsigned i=0;i<200000u;++i){
+      const uint32_t src=1u+next()%width,dst=1u+next()%width;
+      const uint32_t op=next()%8u;
+      const uint32_t region_id=next()%5u;
+      Key key;
+      if(region_id)key=Region{0,0,16,16,int32_t(region_id*16u),0};
+      if(op==0){cache.ColorWritten(src);++writes[src];}
+      else if(op==1 || op==2){
+        const auto before=writes[src];
+        cache.ResolvedExact(src,dst,key);++writes[dst];
+        if(before && src!=dst)snapshots.insert_or_assign(dst,Snapshot{src,before,writes[dst],key});
+        else snapshots.erase(dst);
+      } else if(op==3){cache.Resolved(src,dst,false);++writes[dst];snapshots.erase(dst);}
+      else if(op==4){cache.ColorWritten(dst);++writes[dst];}
+      else if(op==5 && i%257u==0u){cache.Reset();writes.clear();snapshots.clear();}
+      else {
+        const auto at=snapshots.find(dst);
+        const bool expected=src!=dst && writes[src] && at!=snapshots.end() &&
+            at->second.source==src && at->second.from==writes[src] &&
+            at->second.to==writes[dst] && at->second.region==key;
+        const bool actual=cache.CanReuseExact(src,dst,key);
+        Check(!actual || expected);
+        if(width==16u)Check(actual==expected);
+      }
+    }
+  }
+}
 int main(){
+  TestExactRegions();
   OriginalResolveReuse cache;
   Check(!cache.CanReuse(1,2,true));
   cache.ColorWritten(1);cache.Resolved(1,2,true);Check(cache.CanReuse(1,2,true));
