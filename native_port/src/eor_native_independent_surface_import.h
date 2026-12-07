@@ -9,9 +9,10 @@ namespace hulk::eor::gpu {
 // The normal native graph still independently verifies formats, raster,
 // texture ownership, Draws and Resolve rectangles. If this proof fails,
 // the transitional original-content handoff importer remains necessary.
-inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
+namespace detail {
+inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
+    uint32_t device,uint32_t front,bool open) {
   if(source.commands.empty())return false;
-  const auto device=source.commands.back().gpr[0],front=source.commands.back().gpr[1];
   if(!device || !front)return false;
   std::set<uint32_t> owners;
   // Reject direct sampling of any live attachment identity. Only the
@@ -82,13 +83,25 @@ inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
            !c.gpr[3] || owners.contains(c.gpr[3]) || !epochs.Resolve(c.gpr[1]))return false;
         if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;
         if(c.gpr[3]==front) {
-          if(c.gpr[1]!=0u)return false;
+          if(open || c.gpr[1]!=0u)return false;
           terminal=true;
         }
         break;
       default:return false; // tiled and unobserved operations need the importer
     }
   }
-  return false;
+  return open && !terminal;
+}
+} // namespace detail
+inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
+  if(source.commands.empty())return false;
+  return detail::HasIndependentOriginalSurfaceEpochsImpl(source,
+      source.commands.back().gpr[0],source.commands.back().gpr[1],false);
+}
+// The screen identity must come from an independent source contract.
+// Open proof never grants terminal Resolve/Present authority.
+inline bool HasIndependentOriginalOpenSurfaceEpochs(const xdk::Frame& source,
+    uint32_t device,uint32_t front) {
+  return detail::HasIndependentOriginalSurfaceEpochsImpl(source,device,front,true);
 }
 } // namespace hulk::eor::gpu
