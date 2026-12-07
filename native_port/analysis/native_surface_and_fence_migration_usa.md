@@ -476,3 +476,47 @@ clears, a missing column and changed extent. The new full graph tests
 are not yet executed in Windows or the complete source checkout.
 This broadens the EDRAM-independent path, not proof of all image
 lifetimes or removal of the original timing owner.
+
+
+### 2026-12-08 — sealed source completion authority
+
+Continuation of main 524a02f8b9ace538e5ca4b9ef9a268d5670e9c50.
+The previous live FinishLive path stopped issuing additional source labels
+on a final prefix mismatch, but Completed/CompletedWriteback could still
+return older labels from the same fence generation. A successful GPU fence
+does not repair a contradicted source identity.
+
+The production executor now validates the entire sealed prefix through
+NativeSegmentSyncGeneration::ValidateSealedPrefix. An inconsistent submitted
+prefix revokes the source-authority latch, including existing completed
+labels, without poisoning the separate GPU resource lifetime fence. An
+aborted live frame with already submitted checkpoints also revokes source
+authority. A subsequent context/scene replacement cannot restore it.
+An invalid not-yet-submitted boundary list with no matching ledger records
+does not revoke otherwise valid authority. This is deliberately fail-closed
+until an authenticated guest-service reset exists. It does not change the
+physical memory-write, IRQ, or ring ownership, and it is not a transaction
+lock for a future physical writer.
+
+The exact baseline header Git blob 82ff338aed67a40fa7afe271891e091fb304b6ad
+was reconstructed locally and hash-checked. Modified local and remote
+header blob 7f837e35ba59cee687c29898ddf7bb14f0ffc1af matches. A focused
+test of the new function passed 240000 cases each under GCC and Clang
+C++20, -Wall -Wextra -Werror -pedantic, no AVX/AVX2, ASan/UBSan: 12
+final-prefix conditions, before and after fence observation, including
+ticket rollover, address/cursor/segment changes, lost writeback metadata,
+wrong frame/device, and unexpected/truncated checkpoints. The same new
+test body is integrated into ci/eor_native_segment_completion_test.cpp.
+The entire Windows regression and game binary have not been built or run
+in this pass. Existing manual Release workflow remains unchanged.
+
+Pinned SDK 4348a344eb86ae456e1ccf7d393085d720cc6ce6 was re-read:
+UpdateWritePointer captures a submission tag before publishing its index,
+ExecutePrimaryBuffer tracks primary ring positions and passes the current
+tag into indirect execution; the read-pointer writeback uses passed_tag_.
+SetSignalGateTagged remains a void observer/gate, not a physical write
+replacement. No gate was installed on incomplete source-tag evidence.
+Next requirement: corroborate the original issue identity at the actual
+ring submission, then transfer exclusive write and dispatch ownership with
+a recovery/commit exclusion protocol and a cancellable pre-Present progress
+path. Do not declare PM4, IRQ, EDRAM or Xenos fully retired.
