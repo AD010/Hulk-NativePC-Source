@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace hulk::eor::gpu {
@@ -30,6 +31,17 @@ class NativeGpuCompletionQueue final {
     entry.frame=frame;entry.signal=0;entry.owners.swap(owners);
     ++count_;
     return true;
+  }
+  // A live frame may already have submitted a prefix. Append strong
+  // owners to that same uncommitted reservation before recording suffix.
+  bool AppendOwners(uint64_t frame,Owners& owners) noexcept {
+    if(!count_ || Back().frame!=frame || Back().signal)return false;
+    auto& retained=Back().owners;
+    if(owners.size()>retained.max_size()-retained.size())return false;
+    try {retained.reserve(retained.size()+owners.size());}
+    catch(...) {return false;}
+    for(auto& owner:owners)retained.push_back(std::move(owner));
+    owners.clear();return true;
   }
   bool CommitFence(uint64_t signal) noexcept {
     if(!count_ || Back().signal || !signal || signal!=NextSignal())return false;

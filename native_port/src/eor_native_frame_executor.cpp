@@ -28,6 +28,10 @@ struct EorNativeFrameExecutor::State {
   NativeSegmentCompletion segment_completion;
   uint64_t last_submitted_frame=0;
   bool completion_failed=false;
+  uint64_t live_sequence=0;
+  size_t live_commands=0;
+  uint32_t live_draws=0;
+  std::shared_ptr<const uint8_t> live_epoch;
   bool last_used_open_replay=false;
   std::array<char,768> failure{};
   void SetFailure(const char* message) noexcept {
@@ -86,7 +90,7 @@ const char* EorNativeFrameExecutor::LastFailure() const noexcept {
   return state_?state_->failure.data():"Native frame executor not allocated";
 }
 void EorNativeFrameExecutor::RetireCompleted() noexcept {
-  if(!state_ || !state_->backend)return;
+  if(!state_ || !state_->backend || state_->live_sequence)return;
   if(state_->segment_fence) {
     try {state_->segment_completion.Observe(state_->segment_fence->GetCompletedValue());}
     catch(...) {} // no source ticket is completed by an exception
@@ -100,12 +104,108 @@ void EorNativeFrameExecutor::RetireCompleted() noexcept {
     // A lost Vulkan device cannot authorize early freeing of GPU buffers.
   }
 }
+bool EorNativeFrameExecutor::HasLivePrefix() const noexcept {
+  return state_ && state_->live_sequence;
+}
+bool EorNativeFrameExecutor::CanBeginLivePrefix() noexcept {
+  RetireCompleted();
+  return state_ && !state_->completion_failed && !state_->live_sequence &&
+      state_->host && state_->device && state_->context && state_->swapchain &&
+      state_->backend && state_->shaders && state_->effects && state_->reflection &&
+      state_->fence && state_->pending.NextSignal() && !state_->pending.Full() &&
+      state_->host->Device()==state_->device &&
+      state_->host->Context()==state_->context &&
+      state_->host->SwapChain()==state_->swapchain &&
+      state_->backend->UsesNativeHostGpu(state_->device,state_->context);
+}
+bool EorNativeFrameExecutor::BeginLivePrefix(const native::FrameGeometry& frame,
+    std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& prefix,
+    std::vector<std::shared_ptr<const void>> retained) noexcept {
+  if(!CanBeginLivePrefix() || !prefix.native_prefix_epoch ||
+     prefix.sequence<=state_->last_submitted_frame || draws.empty() ||
+     draws.size()!=prefix.calls.size() || draws.size()>UINT32_MAX ||
+     !xdk::ValidateOriginalOpenCommandTimeline(prefix))return false;
+  try {
+    const auto& swap=state_->swapchain->GetDesc();
+    if(swap.Width!=frame.backbuffer.width || swap.Height!=frame.backbuffer.height ||
+       !state_->pending.Reserve(prefix.sequence,retained))return false;
+    state_->live_sequence=prefix.sequence;
+    state_->live_commands=prefix.commands.size();
+    state_->live_draws=static_cast<uint32_t>(draws.size());
+    state_->live_epoch=prefix.native_prefix_epoch;
+    aot::RecordOriginalAotOpenPrefix(frame,draws,*state_->shaders,*state_->effects,
+        *state_->reflection,*state_->backend,prefix);
+    if(!state_->backend->SuspendForRecordedSegment())
+      throw std::runtime_error("Cannot suspend live Vulkan prefix");
+    state_->context->Flush();
+    if(!state_->backend->ResumeAfterRecordedSegment())
+      throw std::runtime_error("Cannot resume live Vulkan prefix");
+    return true;
+  } catch(const std::exception& e) {state_->SetFailure(e.what());}
+    catch(...) {state_->SetFailure("Native live prefix recording failed");}
+  (void)AbortLivePrefix();
+  return false;
+}
+bool EorNativeFrameExecutor::AbortLivePrefix() noexcept {
+  if(!state_)return true;
+  if(!state_->live_sequence)return !state_->completion_failed;
+  // No live path can publish a guest ticket or Present before sealing.
+  // A rejected prefix is not a finished source frame.
+  state_->backend->AbortScene();
+  try {
+    state_->context->Flush();state_->context->WaitForIdle();
+    const auto last=state_->pending.RetireAfterIdle();
+    if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
+    state_->live_epoch.reset();state_->live_sequence=0;
+    state_->live_commands=state_->live_draws=0;
+    return true;
+  } catch(...) {
+    state_->completion_failed=true;
+    state_->SetFailure("Cannot retire live Vulkan prefix; device recovery required");
+    return false;
+  }
+}
+NativeFrameSubmission EorNativeFrameExecutor::FinishLivePrefix(
+    const native::FrameGeometry& frame,std::span<const aot::BoundIndexedDraw> draws,
+    const xdk::Frame& source,std::vector<std::shared_ptr<const void>> retained) noexcept {
+  if(!HasLivePrefix() || state_->completion_failed)return NativeFrameSubmission::FailedAfterGpu;
+  try {
+    if(source.sequence!=state_->live_sequence || !source.native_prefix_epoch ||
+       source.native_prefix_epoch!=state_->live_epoch ||
+       source.commands.size()<=state_->live_commands || source.calls.size()<state_->live_draws ||
+       draws.size()!=source.calls.size()-state_->live_draws ||
+       !xdk::ValidateOriginalCommandTimeline(source) ||
+       !state_->pending.AppendOwners(source.sequence,retained))
+      throw std::invalid_argument("Native live suffix identity or ownership mismatch");
+    if(!state_->backend->PreflightOriginalDrawBatch(draws,state_->live_draws)) {
+      const auto* detail=state_->backend->LastOriginalPreflightFailure();
+      throw std::runtime_error(detail && *detail?detail:"Native suffix PSO preflight failed");
+    }
+    aot::FinishOriginalAotSuffix(frame,draws,*state_->shaders,*state_->effects,
+        *state_->reflection,*state_->backend,source,state_->live_commands,state_->live_draws);
+    // The actual Composite has now been attempted. Never retry this frame.
+    state_->last_submitted_frame=source.sequence;
+    const auto signal=state_->pending.NextSignal();
+    state_->context->EnqueueSignal(state_->fence,signal);
+    if(!state_->pending.CommitFence(signal))throw std::runtime_error("Live suffix fence identity mismatch");
+    state_->context->Flush();
+    state_->live_epoch.reset();state_->live_sequence=0;
+    state_->live_commands=state_->live_draws=0;
+    RetireCompleted();
+    return NativeFrameSubmission::Submitted;
+  } catch(const std::exception& e) {state_->SetFailure(e.what());}
+    catch(...) {state_->SetFailure("Native live suffix recording failed");}
+  state_->last_submitted_frame=source.sequence;
+  (void)AbortLivePrefix();
+  return NativeFrameSubmission::FailedAfterGpu;
+}
 NativeFrameSubmission EorNativeFrameExecutor::Submit(
     const native::FrameGeometry& physical_frame,
     std::span<const aot::BoundIndexedDraw> draws,
     const xdk::Frame& source,
     std::vector<std::shared_ptr<const void>> retained) noexcept {
   if(state_) {state_->SetFailure("");state_->last_used_open_replay=false;}
+  if(HasLivePrefix())return NativeFrameSubmission::FailedAfterGpu;
   bool began_gpu=false;
   // A previous GPU failure is NOT proof that this new source frame was
   // submitted. Release only the never-submitted current epoch, including
@@ -344,6 +444,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
 }
 void EorNativeFrameExecutor::Shutdown() noexcept {
   if(!state_)return;
+  if(HasLivePrefix())(void)AbortLivePrefix();
   if(!state_->pending.Empty()) {
     try {
       auto* context=state_->context;
