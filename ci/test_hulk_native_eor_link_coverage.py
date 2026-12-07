@@ -1659,7 +1659,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         view=(ROOT / "native_port/src/eor_original_pc_page_view.h").read_text()
         show=view.split("bool Show(uint32_t owner,",1)[1].split(" private:",1)[0]
         self.assertIn("if(Active() && !slots_owned())",show)
-        self.assertIn("else if(!RestoreOwned(read,paint,hide))return false;",show)
+        self.assertIn('else if(!RestoreOwned(read,paint,hide))return Fail("previous page restore failed");',show)
+        self.assertIn('if(!slots_owned())return Fail("captured page ownership changed");',show)
+        fail=view.split("bool Fail(const char* reason",1)[1].split("\n  }",1)[0]
+        self.assertIn("last_failure_=reason;",fail)
+        self.assertIn("return false;",fail)
         self.assertLess(show.index("RestoreOwned(read,paint,hide)"),show.index("Capture(owner,read,find)"))
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
