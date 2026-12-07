@@ -28,12 +28,14 @@ def pinned(path, digest):
     return data
 
 
-def decode(stages, owners):
+def decode(stages, owners, *, allow_historical=False):
     need(len(stages) == 24 + 818*80 + 1709*64 and
          stages[:24] == b'HSM3BST1' + struct.pack('<4I', 1, 818, 1709, 0), 'stage header')
     gen = OWNER_GENERATIONS.get(hashlib.sha256(owners).hexdigest())
     need(gen is not None, 'unknown owner generation')
-    model_count, mesh_count, _ = gen
+    model_count, mesh_count, generation = gen
+    need(generation == 360 or allow_historical,
+         'historical owner generation; recover latest bank instead of repeating old work')
     need(len(owners) == 24 + model_count*76 + mesh_count*56 and
          owners[:24] == b'HSM3AOW1' + struct.pack('<4I', 1, model_count, mesh_count, 0), 'owner header')
     identities = {}
@@ -159,6 +161,7 @@ def main():
     p.add_argument('--owners', type=Path)
     p.add_argument('--geometry', type=Path)
     p.add_argument('--wire', type=Path)
+    p.add_argument('--allow-historical', action='store_true', help='explicit defect investigation only; not current progress')
     p.add_argument('--self-test', action='store_true')
     a = p.parse_args()
     if a.self_test:
@@ -169,7 +172,7 @@ def main():
     if bool(a.geometry) != bool(a.wire):
         p.error('--geometry and --wire must be provided together')
     stages, owners = pinned(a.stages, STAGE_SHA), a.owners.read_bytes()
-    graph, known = decode(stages, owners)
+    graph, known = decode(stages, owners, allow_historical=a.allow_historical)
     result = rank(graph, known)
     result['owner_sha256'] = hashlib.sha256(owners).hexdigest()
     result['owner_models'] = OWNER_GENERATIONS[result['owner_sha256']][0]
