@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 // Execute a complete source-verified original EoR frame on an exclusively
 // owned native Win32 Vulkan device/swapchain. No XEX, ReXGlue, NativeX, Xenos
 // register interpreter, EDRAM or guest presentation is required by this API.
@@ -48,6 +49,8 @@ class EorNativeFrameExecutor final {
   // transient font/debris buffers just because the source frame advanced.
   // Valid until the next Submit or Shutdown; render thread only.
   const char* LastFailure() const noexcept;
+  // Host completion of an exact source-labelled native prefix, not guest writeback.
+  std::optional<bool> CompletedSourceSegment(uint64_t frame,uint32_t device,uint32_t ticket) noexcept;
   void RetireCompleted() noexcept;
   void Shutdown() noexcept;
  private:
