@@ -30,13 +30,15 @@ namespace hulk::eor::xdk {
 // Observe source ticket generation without writing original GPU state.
 class OriginalNativeSourceScope {
  public:
-  OriginalNativeSourceScope() noexcept;
+  explicit OriginalNativeSourceScope(bool active=true) noexcept;
   ~OriginalNativeSourceScope() noexcept;
   OriginalNativeSourceScope(const OriginalNativeSourceScope&)=delete;
   OriginalNativeSourceScope& operator=(const OriginalNativeSourceScope&)=delete;
+ private:
+  bool active_=false;
 };
 struct OriginalFenceIssueObservation {
-  uint64_t frame=0;
+  uint64_t frame=0,activity=0;
   gpu::NativeSegmentBoundary boundary{};
 };
 OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept;
