@@ -31,6 +31,29 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_resolve_reuse_tracks_all_packed_depth_writes(self):
+        root = ROOT / "native_port/src"
+        state = (root / "eor_diligent_backend_state.h").read_text()
+        timeline = (root / "eor_diligent_backend_timeline.cpp").read_text()
+        backend = (root / "eor_diligent_aot_backend.cpp").read_text()
+        self.assertIn("OriginalResolveReuse resolve_reuse,depth_resolve_reuse;", state)
+        self.assertIn("s.depth_resolve_reuse.Reset();", backend)
+        draw = backend[backend.index("bool DiligentEorDirectBackend::DrawIndexed("):]
+        self.assertLess(draw.index("s.context->DrawIndexed(command);"),
+                        draw.index("s.depth_resolve_reuse.ColorWritten(s.scene.ActiveOriginalDepth());"))
+        self.assertIn("graphics.DepthStencilDesc.DepthEnable && graphics.DepthStencilDesc.DepthWriteEnable", draw)
+        self.assertIn("graphics.DepthStencilDesc.StencilEnable", draw)
+        self.assertIn("if(s.format.original_graph.depth_sample_relayouts.contains(id))", timeline)
+        self.assertIn("if(operation.clear.flags&0x30u)s.depth_resolve_reuse.ColorWritten(s.scene.ActiveOriginalDepth());", timeline)
+        self.assertIn("if(cmd.captured_clear->flags&0x30u)s.depth_resolve_reuse.ColorWritten(s.scene.ActiveOriginalDepth());", timeline)
+        self.assertIn("s.scene.IntermediatePackedDepthTexture(dest)", timeline)
+        self.assertIn("s.scene.IntermediateColorSRV(dest,view)", timeline)
+        self.assertLess(timeline.index("if(!s.scene.ResolveOriginalDepthIntermediate(dest,*id,region))return false;"),
+                        timeline.index("s.depth_resolve_reuse.ResolvedExact(*id,dest,exact);"))
+        workflow = WORKFLOW.read_text()
+        for test in ("eor_original_resolve_reuse_test.cpp", "eor_native_sample_relayout_test.cpp"):
+            self.assertIn("ci/" + test, workflow)
+
     def test_native_r8_retains_original_one_byte_texels_and_replicated_mip_views(self):
         root = ROOT / "native_port/src"
         upload = (root / "eor_diligent_xenos_textures.cpp").read_text()
