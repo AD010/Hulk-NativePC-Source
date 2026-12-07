@@ -57,6 +57,7 @@ struct OriginalPcTextSlot {
   uint32_t resource=0,vtable=0;
   bool hidden=false;
   std::vector<uint16_t> text;
+  bool text_readable=false;
 };
 inline bool IsOriginalPcTextType(uint32_t definition,uint32_t vtable) noexcept {
   return (definition==kTextTemplate && vtable==kOriginalPcTextVtable) ||
@@ -117,8 +118,8 @@ std::optional<OriginalPcTextSlot> CaptureOriginalPcTextSlot(
   OriginalPcTextSlot out{id,*resource,*vtable,*hidden,{}};
   if(label || id.definition==kTextTemplate) {
     auto text=ReadOriginalPcText(id.object,read);
-    if(!text)return {};
-    out.text=std::move(*text);
+    if(!text && label)return {};
+    if(text) {out.text=std::move(*text);out.text_readable=true;}
   }
   return out;
 }
@@ -174,7 +175,7 @@ class OriginalPcNativePageView {
     return Active() && WidgetWord(owner_,124,read)==resource_ &&
         OriginalPcOwnerStillOwned(root_,read);
   }
-  void Discard() noexcept {owner_=resource_=0;root_={};groups_={};rows_={};labels_={};values_={};}
+  void Discard() noexcept {owner_=resource_=0;root_={};groups_={};rows_={};labels_={};values_={};value_modified_={};}
   // A removed/recreated native row has no original text left for this
   // session to restore. Only failures writing still-owned objects should
   // keep the old view active and block the next page.
@@ -202,9 +203,10 @@ class OriginalPcNativePageView {
         if(!RestoreSlotComplete(label_owned(),painted && visibility))ok=false;
       }
       if(value_owned()) {
-        const bool painted=v.id.definition!=kTextTemplate ||
+        const bool painted=!value_modified_[i] ||
             WriteStillOwnedPcWidget(value_owned,[&]{
               return PaintOriginalPcTextIfChanged(v.id.object,v.text,read,paint);});
+        if(painted)value_modified_[i]=false;
         const bool restored=WriteStillOwnedPcWidget(value_owned,[&]{
           return hide(v.id.object,v.hidden);});
         if(!RestoreSlotComplete(value_owned(),painted && restored))ok=false;
@@ -234,7 +236,8 @@ class OriginalPcNativePageView {
     std::array<NativePcRowText,kNativePcPageRows> text;
     for(size_t i=0;i<frame.count;++i) {
       auto prepared=PrepareNativePcRowText(frame.rows[i],frame.labels[i],frame.values[i],
-          values_[i].id.definition==kTextTemplate && values_[i].vtable==kOriginalPcTextVtable);
+          values_[i].text_readable && values_[i].id.definition==kTextTemplate &&
+          values_[i].vtable==kOriginalPcTextVtable);
       if(!prepared)return false;
       text[i]=std::move(*prepared);
     }
@@ -244,7 +247,11 @@ class OriginalPcNativePageView {
         const auto value_owned=[&]{return SlotStillOwned(i,false,read);};
         const bool separate=i<frame.count && text[i].separate_value;
         if((separate && !WriteStillOwnedPcWidget(value_owned,[&]{
-               return PaintOriginalPcTextIfChanged(values_[i].id.object,text[i].value,read,paint);})) ||
+               auto write_value=[&](uint32_t object,const std::vector<uint16_t>& desired) {
+                 // Record before the original setter, including a partial failure.
+                 value_modified_[i]=true;return paint(object,desired);
+               };
+               return PaintOriginalPcTextIfChanged(values_[i].id.object,text[i].value,read,write_value);})) ||
            !WriteStillOwnedPcWidget(value_owned,[&]{return hide(values_[i].id.object,!separate);}) ||
            (i<frame.count && !WriteStillOwnedPcWidget(label_owned,[&]{
                return PaintOriginalPcTextIfChanged(labels_[i].id.object,text[i].label,read,paint);})) ||
@@ -314,5 +321,6 @@ class OriginalPcNativePageView {
   std::array<OriginalPcOwnerWitness,2> groups_{};
   std::array<OriginalPcOwnerWitness,kNativePcPageRows> rows_{};
   std::array<OriginalPcTextSlot,kNativePcPageRows> labels_{},values_{};
+  std::array<bool,kNativePcPageRows> value_modified_{};
 };
 } // namespace hulk::eor::ui
