@@ -722,6 +722,11 @@ int main() {
     assert(depth_only && depth_only->graph.active() && depth_only->graph.colors.empty() &&
            depth_only->graph.HasDepthImage(8u) && depth_only->graph.HasDepthResolve(12u) &&
            !depth_only->graph.final_color);
+    const auto no_front=gpu::PlanOriginalNativeTargetPrefix(
+        shadow_prefix,1u,0u,{1280,720},{2560,1600});
+    assert(no_front && !no_front->front && gpu::IsFrontAgnosticOpenDepthPlan(*no_front) &&
+           no_front->graph==depth_only->graph);
+    assert(!gpu::PlanOriginalNativeTargetPrefix(open,1u,0u,{1280,720},{2560,1600}));
     auto shadow_geometry=native::FrameGeometry{};
     shadow_geometry.world={2560,1600};shadow_geometry.original_guest={1280,720};
     assert(gpu::OriginalTargetGraphFitsBudget(depth_only->graph,shadow_geometry,
@@ -731,6 +736,14 @@ int main() {
     const auto color_later=gpu::PlanOriginalNativeTargetPrefix(
         shadow_open,1u,5u,{1280,720},{2560,1600});
     assert(color_later && gpu::CanExtendOriginalOpenTargetStorage(*depth_only,*color_later));
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*no_front,*color_later));
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*color_later,*no_front));
+    auto bad_front=*color_later;bad_front.front=12u;
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*no_front,bad_front));
+    bad_front=*color_later;bad_front.front=8u;
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*no_front,bad_front));
+    bad_front=*color_later;bad_front.front=0u;
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*no_front,bad_front));
     auto shadow_closed=gpu::PlanOriginalNativeTargets(shadow_full,1280,720);
     assert(shadow_closed && gpu::CanSealOriginalOpenTargetStorage(*color_later,
         shadow_closed->format.original_graph));

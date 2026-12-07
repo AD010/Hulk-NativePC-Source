@@ -889,7 +889,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
     return reject("invalid requested extent");
   if(open) {
     if(!width || !height || width>8192u || height>8192u || !physical.width ||
-       !open->device || !open->front ||
+       !open->device ||
        !xdk::ValidateOriginalOpenCommandTimeline(source))
       return reject("invalid open prefix or independent screen identity");
   } else if(!xdk::ValidateOriginalCommandTimeline(source))return reject("invalid command timeline");
@@ -1229,7 +1229,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   if((graph.first_depth && !depth_owners.contains(graph.first_depth)) ||
      !output.samples || (colors.empty() && (!open || depths.empty())) ||
      colors.size()>kMaxOriginalColorTargets || depth_owners.size()>kMaxOriginalDepthTargets)return {};
-  if(!front || colors.contains(front) || depth_owners.contains(front) ||
+  if((!front && (!open || !colors.empty())) || colors.contains(front) || depth_owners.contains(front) ||
      (open && screen.guest_device!=open->device))return {};
   // All physical Draw/Clear owners are now known; later chronology uses
   // this immutable set to split original multi-color clears safely.
@@ -1879,6 +1879,17 @@ struct OriginalOpenTargetPlan {
   uint32_t device=0,front=0;
   native::Size logical_screen{},physical{};
 };
+// A front-agnostic prefix owns only independently initialized depth
+// surfaces and depth snapshots, never a guessed presentation resource.
+inline bool IsFrontAgnosticOpenDepthPlan(const OriginalOpenTargetPlan& plan) noexcept {
+  const auto& g=plan.graph;
+  if(plan.front || g.first_color || g.final_color || g.front_buffer ||
+     !g.colors.empty() || g.depths.empty() || !g.color_formats.empty() ||
+     !g.unused_color_bindings.empty() || !g.unused_upper_color_bindings.empty() ||
+     !g.color_resolve_sources.empty())return false;
+  for(auto id:g.resolves)if(!g.HasDepthResolve(id))return false;
+  return true;
+}
 inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
     const xdk::Frame& source,uint32_t device,uint32_t front,
     native::Size logical_screen,native::Size physical,
@@ -1887,8 +1898,10 @@ inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
   auto plan=target_planning_detail::Plan(source,logical_screen.width,logical_screen.height,
       rejection,overwrites,witness,physical,target_planning_detail::OpenScreen{device,front});
   if(!plan)return {};
-  return OriginalOpenTargetPlan{std::move(plan->format.original_graph),source.sequence,
+  OriginalOpenTargetPlan result{std::move(plan->format.original_graph),source.sequence,
       source.commands.size(),source.calls.size(),device,front,logical_screen,physical};
+  if(!front && !IsFrontAgnosticOpenDepthPlan(result))return {};
+  return result;
 }
 // Existing VkImage allocations must never change extent, sample count,
 // encoding, backing identity or resource kind across admitted deltas.
@@ -1898,12 +1911,19 @@ inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
 inline bool CanExtendOriginalOpenTargetStorage(const OriginalOpenTargetPlan& prior,
     const OriginalOpenTargetPlan& next) noexcept {
   if(!prior.sequence || prior.sequence!=next.sequence ||
-     !prior.device || prior.device!=next.device || !prior.front || prior.front!=next.front ||
+     !prior.device || prior.device!=next.device ||
+     (prior.front ? prior.front!=next.front : !IsFrontAgnosticOpenDepthPlan(prior)) ||
+     (!next.front && !IsFrontAgnosticOpenDepthPlan(next)) ||
      prior.logical_screen.width!=next.logical_screen.width ||
      prior.logical_screen.height!=next.logical_screen.height ||
      prior.physical.width!=next.physical.width || prior.physical.height!=next.physical.height ||
      next.commands<prior.commands || next.draws<prior.draws)return false;
   const auto& a=prior.graph;const auto& b=next.graph;
+  // Once learned, the terminal owner cannot alias any existing depth
+  // image, logical binding, or snapshot in the already admitted graph.
+  if(next.front && (a.HasDepth(next.front) || a.HasResolve(next.front) ||
+       b.HasDepth(next.front) || b.HasColor(next.front) || b.HasResolve(next.front) ||
+       b.unused_color_bindings.contains(next.front)))return false;
   native::FrameGeometry frame{};frame.original_guest=prior.logical_screen;frame.world=prior.physical;
   if(!OriginalTargetGraphFitsBudget(a,frame,kMaxOriginalSceneImageBytes,true) ||
      !OriginalTargetGraphFitsBudget(b,frame,kMaxOriginalSceneImageBytes,true) ||
@@ -2012,7 +2032,9 @@ inline std::optional<OriginalSegmentedReplayPlan> PlanOriginalSegmentedReplay(
     first.sequence=source.sequence;
     first.commands.assign(source.commands.begin(),source.commands.begin()+i+1);
     first.calls.assign(source.calls.begin(),source.calls.begin()+ordinal);
-    auto initial=PlanOriginalNativeTargetPrefix(first,screen.guest_device,screen.guest_front_buffer,
+    auto initial=PlanOriginalNativeTargetPrefix(first,screen.guest_device,0u,
+        physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
+    if(!initial)initial=PlanOriginalNativeTargetPrefix(first,screen.guest_device,screen.guest_front_buffer,
         physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
     if(initial && initial->graph!=extended->graph &&
        CanExtendOriginalOpenTargetStorage(*initial,*extended)) {

@@ -13,7 +13,8 @@ namespace detail {
 inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
     uint32_t device,uint32_t front,bool open) {
   if(source.commands.empty())return false;
-  if(!device || !front)return false;
+  if(!device || (!front && !open))return false;
+  const bool depth_only=open && !front;
   std::set<uint32_t> owners;
   // Reject direct sampling of any live attachment identity. Only the
   // independently resolved texture may carry content between these passes.
@@ -29,7 +30,8 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
   if(owners.contains(front))return false;
   NativeIndependentSurfaceEpochs epochs;
   const auto observe=[&](const xdk::OriginalVsMatrices& live) {
-    if(live.original_guest_device!=device || !live.original_color_attachments)return false;
+    if(live.original_guest_device!=device || !live.original_color_attachments ||
+       (depth_only && live.original_rt0_guest_object))return false;
     const auto& a=*live.original_color_attachments;
     if(a[0].guest_object!=live.original_rt0_guest_object)return false;
     for(size_t i=1;i<a.size();++i)if(a[i].guest_object)return false;
@@ -59,7 +61,8 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
     }
     switch(c.kind) {
       case xdk::CommandKind::SetRenderTarget:
-        if(c.gpr[1]>3u || (c.gpr[1] && c.gpr[2]))return false;
+        if(c.gpr[1]>3u || (c.gpr[1] && c.gpr[2]) ||
+           (depth_only && c.gpr[2]))return false;
         if(!c.gpr[1])epochs.BindColor(c.gpr[2]);
         break;
       case xdk::CommandKind::SetDepthStencilSurface:
@@ -79,11 +82,12 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
              !xdk::IsOriginalFullTargetClear(clear,live.original_depth_extent->width,
                                                 live.original_depth_extent->height))return false;
         }
-        if(!epochs.FullClear(clear.flags))return false;
+        if((depth_only && (clear.flags&1u)) || !epochs.FullClear(clear.flags))return false;
         break;
       }
       case xdk::CommandKind::Resolve:
-        if(!c.captured_resolve_targets || !observe(*c.captured_resolve_targets) ||
+        if((depth_only && c.gpr[1]!=4u) ||
+           !c.captured_resolve_targets || !observe(*c.captured_resolve_targets) ||
            !c.gpr[3] || owners.contains(c.gpr[3]) || !epochs.Resolve(c.gpr[1]))return false;
         if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;
         if(c.gpr[3]==front) {
@@ -102,7 +106,9 @@ inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
   return detail::HasIndependentOriginalSurfaceEpochsImpl(source,
       source.commands.back().gpr[0],source.commands.back().gpr[1],false);
 }
-// The screen identity must come from an independent source contract.
+// A nonzero front must come from an independent source contract. Zero
+// is allowed solely for detached depth-only prefixes; no color target
+// selection, clear or Resolve can be admitted until front is known.
 // Open proof never grants terminal Resolve/Present authority.
 inline bool HasIndependentOriginalOpenSurfaceEpochs(const xdk::Frame& source,
     uint32_t device,uint32_t front) {

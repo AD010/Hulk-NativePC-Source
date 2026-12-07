@@ -526,7 +526,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
 }
 bool DiligentSceneTargets::PrepareOpen(const native::FrameGeometry& frame,
                                       OriginalOpenTargetPlan plan) {
-  if(!plan.sequence || !plan.device || !plan.front || !plan.commands ||
+  if(!plan.sequence || !plan.device || !plan.commands ||
+     (!plan.front && !IsFrontAgnosticOpenDepthPlan(plan)) ||
      !Same(frame.world,plan.physical) || !Same(frame.original_guest,plan.logical_screen) ||
      !native::HasFullNativeCompositePixels(frame.world,frame.composite,frame.backbuffer) ||
      !OriginalTargetGraphFitsBudget(plan.graph,frame,kMaxOriginalSceneImageBytes,true))
