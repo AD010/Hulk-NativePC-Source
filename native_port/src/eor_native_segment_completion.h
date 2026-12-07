@@ -176,11 +176,27 @@ struct NativeSegmentSyncGeneration {
   bool failed=false;
   bool signal_pending=false;
   uint64_t flushed_signal=0;
-  const OriginalSegmentAuthority* const authority;
-  NativeSegmentSyncGeneration(Device* d,Context* c,const OriginalSegmentAuthority* source=nullptr)
+  bool source_invalidated=false;
+  OriginalSegmentAuthority* const authority;
+  NativeSegmentSyncGeneration(Device* d,Context* c,OriginalSegmentAuthority* source=nullptr)
       :device(d),context(c),authority(source) {}
   bool HasSourceAuthority() const noexcept {
-    return !failed && (!authority || authority->Valid());
+    return !failed && !source_invalidated && (!authority || authority->Valid());
+  }
+  // A contradicted or abandoned live prefix cannot authorize guest signals,
+  // even if its Vulkan fence completed. Preserve the independent resource
+  // retirement fence and prevent a new scene/device from restoring authority.
+  void InvalidateSource() noexcept {
+    source_invalidated=true;
+    if(authority)authority->Revoke();
+  }
+  bool ValidateSealedPrefix(uint64_t frame,std::span<const NativeSegmentBoundary> marks,
+      size_t command_count,uint32_t device_id,size_t submitted_count) noexcept {
+    if(!HasSourceAuthority())return false;
+    const bool matches=completion.MatchesSubmittedPrefix(frame,marks,submitted_count);
+    if(matches && ValidNativeSegmentBoundaries(marks,command_count,device_id))return true;
+    if(submitted_count || !matches)InvalidateSource();
+    return false;
   }
   bool Matches(Device* d,Context* c) const noexcept {
     return d && c && device==d && context==c;
