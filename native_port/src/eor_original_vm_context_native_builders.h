@@ -1,0 +1,34 @@
+#pragma once
+#include "eor_original_vm_context_leaf_builders.h"
+#include "eor_original_vm_context_game_builders.h"
+
+namespace hulk::eor::source_fields {
+// Dispatch only authenticated original method identities (record thunk or
+// resolved body). False means unsupported, with no memory access. Callers
+// must not treat false as successful materialization. Virtual calls in
+// GetWeaponType retain the explicit owner/weapon ABI of checkpoint 98.
+template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std::uint32_t frame,Ops& ops){
+  switch(method){
+    case 0x82187260u: case 0x821fc6d8u:
+    case 0x8218cad0u: case 0x821fca90u:
+    case 0x82158fa0u: case 0x821fce10u:
+    case 0x821448f0u: case 0x821fd0e0u:
+    case 0x82131810u: case 0x821fdfb8u:
+    case 0x82152570u: case 0x8220a720u:
+    case 0x82128560u: case 0x8220af60u:
+    case 0x82115a00u: case 0x8220b780u:
+    case 0x821452f0u: case 0x8220be20u:
+    case 0x82147e60u: case 0x8221e200u:
+    case 0x8211a850u: case 0x8221f820u:
+    case 0x8218ab80u: case 0x8221fb40u:
+    case 0x8215c450u: case 0x822203c8u:
+    case 0x82129ef0u: case 0x82220e68u:
+    case 0x821646d0u: case 0x82220e88u:
+    case 0x8214b7e0u: case 0x822218e8u:
+      BuildOriginalContextIsTargeting(frame,ops);return true;
+    case 0x82143680u: case 0x821fc6f8u:
+      BuildOriginalContextGetWeaponType(frame,ops);return true;
+    default:return TryBuildOriginalContextLeaf(method,frame,ops);
+  }
+}
+} // namespace hulk::eor::source_fields
