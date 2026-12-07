@@ -251,10 +251,19 @@ class ShaderBindingBackend : public native::Backend {
     return BindOfflineShaders(vertex.spirv,pixel.spirv);
   }
 };
+// Notification of a successfully recorded native prefix. The callback
+// executes on the graphics thread. Terminal Resolve is notified only
+// after its real physical operation, and Present only after Composite.
+struct NativeReplayProgress {
+  void* state=nullptr;
+  void (*prefix_recorded)(void*,size_t)=nullptr;
+  void Record(size_t prefix) const {if(prefix_recorded)prefix_recorded(state,prefix);}
+};
 void ReplayAotScene(const native::FrameGeometry& frame,
                     std::span<const BoundIndexedDraw> draws,
                     const ShaderBank& bank, const EffectCatalog& effects,
                     const ReflectionBank& reflection, ShaderBindingBackend& backend,
                     const xdk::Frame* exact_original_timeline=nullptr,
-                    bool* scene_begin_attempted=nullptr);
+                    bool* scene_begin_attempted=nullptr,
+                    NativeReplayProgress progress={});
 }  // namespace hulk::eor::aot
