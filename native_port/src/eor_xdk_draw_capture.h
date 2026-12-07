@@ -11,6 +11,7 @@
 #include "eor_runtime_pixel_image.h"
 #include "eor_original_resolve_region.h"
 #include "eor_original_resolve_destination.h"
+#include "eor_original_engine_screen.h"
 #include "eor_original_virtual_shader_identity.h"
 #include "eor_original_font_source.h"
 #include "eor_native_segment_completion.h"
@@ -132,7 +133,27 @@ struct RawCommand {
   // Actual r6 texture header at Resolve entry, not a later sampler's view.
   // Missing witness cannot authorize an otherwise unproved destination.
   std::optional<OriginalResolveDestination> captured_resolve_destination{};
+  // Source engine initialization dimensions, not a terminal front owner.
+  std::optional<OriginalEngineScreen> captured_engine_screen{};
 };
+// A prefix can authorize an early logical screen extent only when its
+// independently captured engine/device witness remains consistent.
+// Missing or conflicting evidence leaves the complete-frame path intact.
+inline std::optional<OriginalEngineScreen> CapturedOriginalEngineScreen(
+    std::span<const RawCommand> commands) noexcept {
+  std::optional<OriginalEngineScreen> screen;
+  for(const auto& c:commands) {
+    if(c.kind!=CommandKind::ClearF && c.kind!=CommandKind::Resolve)continue;
+    if(!c.captured_engine_screen)return {};
+    const auto& live=*c.captured_engine_screen;
+    if(!live.owner || (live.owner&3u) || !live.device || (live.device&3u) ||
+       live.device!=c.gpr[0] || !live.width || !live.height ||
+       live.width>8192u || live.height>8192u || (screen && *screen!=live))return {};
+    screen=live;
+  }
+  if(screen)for(const auto& c:commands)if(c.gpr[0]!=screen->device)return {};
+  return screen;
+}
 std::optional<OriginalResolveRegion> CaptureOriginalColorResolveRegion(
     const std::array<uint32_t,8>& gpr,ReadGuestBytes read,void* state) noexcept;
 // Simple original XDK color Resolve selectors 0..3, with no sample

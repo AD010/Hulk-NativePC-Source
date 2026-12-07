@@ -3391,6 +3391,15 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
                    {ctx.r3.u32,ctx.r4.u32,ctx.r5.u32,ctx.r6.u32,
                     ctx.r7.u32,ctx.r8.u32,ctx.r9.u32,ctx.r10.u32},
                    UINT32_MAX};
+  // The engine publishes the logical screen at actual device creation.
+  // Capture only at Clear/Resolve, not thousands of Draws, and retain
+  // the original device ownership witness in the immutable FIFO entry.
+  if(REXCVAR_GET(hulk_eor_vulkan_replay) &&
+     (kind==CommandKind::ClearF || kind==CommandKind::Resolve))
+    event.captured_engine_screen=ReadOriginalEngineScreen(event.gpr[0],
+        [guest_base](uint32_t address,std::byte* out,size_t size) noexcept {
+          return ReadGuest(guest_base,address,out,size);
+        });
   // Copy original guest data while ClearF's pointers still refer to
   // the actual command arguments. No guest memory writes or RT guessing.
   if(kind==CommandKind::ClearF) {

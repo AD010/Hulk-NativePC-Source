@@ -745,6 +745,20 @@ int main() {
     auto undecided_color_resolve=independent;undecided_color_resolve.commands.pop_back();
     assert(!gpu::HasIndependentOriginalOpenSurfaceEpochs(undecided_color_resolve,1u,0u));
     assert(!gpu::PlanOriginalNativeTargetPrefix(undecided_color_resolve,1u,0u,{1280,720},{2560,1600}));
+    // Source-proven screen dimensions are captured at Clear/Resolve;
+    // no terminal commands or manually supplied logical size are needed.
+    auto early_screen=shadow_prefix;
+    for(auto& cmd:early_screen.commands)
+      if(cmd.kind==CommandKind::ClearF || cmd.kind==CommandKind::Resolve)
+        cmd.captured_engine_screen=OriginalEngineScreen{0x10000u,1u,1280u,720u};
+    const auto captured_screen_plan=gpu::PlanCapturedOriginalNativeTargetPrefix(
+        early_screen,0u,{2560,1600});
+    assert(captured_screen_plan && captured_screen_plan->graph==no_front->graph &&
+           captured_screen_plan->logical_screen.width==1280u);
+    early_screen.commands[3].captured_engine_screen->width=640u;
+    assert(!gpu::PlanCapturedOriginalNativeTargetPrefix(early_screen,0u,{2560,1600}));
+    early_screen.commands[3].captured_engine_screen.reset();
+    assert(!gpu::PlanCapturedOriginalNativeTargetPrefix(early_screen,0u,{2560,1600}));
     auto shadow_geometry=native::FrameGeometry{};
     shadow_geometry.world={2560,1600};shadow_geometry.original_guest={1280,720};
     assert(gpu::OriginalTargetGraphFitsBudget(depth_only->graph,shadow_geometry,

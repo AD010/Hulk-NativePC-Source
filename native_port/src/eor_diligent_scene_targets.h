@@ -1923,6 +1923,21 @@ inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
   if(!front && !IsFrontAgnosticOpenPlan(result))return {};
   return result;
 }
+// Live-source entry point: no terminal dimensions or previous frame
+// required. Unknown front remains a strictly non-presentable prefix.
+inline std::optional<OriginalOpenTargetPlan> PlanCapturedOriginalNativeTargetPrefix(
+    const xdk::Frame& source,uint32_t front,native::Size physical,
+    const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr,
+    OriginalTargetFailureWitness* witness=nullptr) {
+  const auto screen=xdk::CapturedOriginalEngineScreen(source.commands);
+  if(!screen) {
+    if(rejection)*rejection="original engine screen identity not observed";
+    if(witness){*witness={};witness->phase="engine screen identity";}
+    return {};
+  }
+  return PlanOriginalNativeTargetPrefix(source,screen->device,front,
+      {screen->width,screen->height},physical,rejection,overwrites,witness);
+}
 // Existing VkImage allocations must never change extent, sample count,
 // encoding, backing identity or resource kind across admitted deltas.
 // New logical selections are allowed, including a formerly unused depth
@@ -2053,8 +2068,18 @@ inline std::optional<OriginalSegmentedReplayPlan> PlanOriginalSegmentedReplay(
     first.sequence=source.sequence;
     first.commands.assign(source.commands.begin(),source.commands.begin()+i+1);
     first.calls.assign(source.calls.begin(),source.calls.begin()+ordinal);
-    auto initial=PlanOriginalNativeTargetPrefix(first,screen.guest_device,0u,
-        physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
+    // If the real producer already captured the engine's screen, consume
+    // it rather than deriving the first stage's size from final Resolve.
+    // Historical fixtures may omit this witness; they keep the explicit
+    // complete-source diagnostic route, never a live-prefix authority.
+    const auto early_screen=xdk::CapturedOriginalEngineScreen(first.commands);
+    if(early_screen && (early_screen->device!=screen.guest_device ||
+       early_screen->width!=physical.original_guest.width ||
+       early_screen->height!=physical.original_guest.height))continue;
+    auto initial=early_screen ?
+        PlanCapturedOriginalNativeTargetPrefix(first,0u,physical.world,nullptr,&verified.full_color_overwrites) :
+        PlanOriginalNativeTargetPrefix(first,screen.guest_device,0u,
+            physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
     if(!initial)initial=PlanOriginalNativeTargetPrefix(first,screen.guest_device,screen.guest_front_buffer,
         physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
     if(initial && initial->graph!=extended->graph &&
