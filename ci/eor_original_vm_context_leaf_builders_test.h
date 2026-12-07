@@ -1,0 +1,38 @@
+#pragma once
+#include "eor_original_vm_context_leaf_builders.h"
+#include <array>
+#include <cstdlib>
+#include <vector>
+
+inline void TestOriginalVmContextLeafBuilders(){
+  using U=std::uint32_t;using namespace hulk::eor::source_fields;
+  struct Ops{
+    std::array<unsigned char,0x8000> mem{};
+    std::vector<std::array<U,3>> writes;
+    U ReadByte(U a){return mem.at(a);}
+    U ReadWord(U a){U v=0;for(U i=0;i<4u;++i)v=(v<<8u)|ReadByte(a+i);return v;}
+    void WriteByte(U a,U v){mem.at(a)=static_cast<unsigned char>(v);writes.push_back({1u,a,v&255u});}
+    void WriteWord(U a,U v){for(U i=0;i<4u;++i)mem.at(a+i)=static_cast<unsigned char>(v>>((3u-i)*8u));writes.push_back({4u,a,v});}
+  } ops;
+  const auto check=[](bool b){if(!b)std::abort();};
+  constexpr U f=0x1000u,o=0x2000u,a=0x4000u,args=0x5000u,value=0x6000u,state=0x7000u;
+  ops.WriteWord(f,args);ops.WriteWord(f+4u,a);ops.WriteWord(f+8u,state);ops.WriteWord(f+12u,o);ops.WriteWord(args,value);
+  for(U v=0;v<256u;++v){
+    ops.WriteByte(o+969u,v);ops.WriteByte(o+976u,v);ops.WriteByte(o+1210u,v);ops.WriteWord(a+12u,0x11223344u);
+    check(TryBuildOriginalContextLeaf(0x8216c280u,f,ops)&&ops.ReadWord(a+12u)==((v<<24u)|0x223344u));
+    check(TryBuildOriginalContextLeaf(0x823d3dd8u,f,ops)&&ops.ReadByte(a+12u)==((v>>5u)&1u));
+    check(TryBuildOriginalContextLeaf(0x82401458u,f,ops)&&ops.ReadByte(a+12u)==(v>>7u));
+    ops.WriteWord(o+1216u,v);ops.writes.clear();
+    check(TryBuildOriginalContextLeaf(0x82187130u,f,ops));
+    check(ops.writes==std::vector<std::array<U,3>>{{1u,a+12u,0u},{1u,a+12u,v==0u?1u:0u}});
+    ops.WriteByte(value+12u,v);check(TryBuildOriginalContextLeaf(0x82430e08u,f,ops)&&ops.ReadByte(state+70u)==v);
+    check(TryBuildOriginalContextLeaf(0x82149fb0u,f,ops)&&ops.ReadByte(o+1580u)==v);
+  }
+  ops.WriteWord(value+12u,0xc0200000u);check(TryBuildOriginalContextLeaf(0x821516f0u,f,ops)&&ops.ReadWord(o+1584u)==0xc0200000u);
+  ops.WriteWord(o+80u,0x40400000u);ops.WriteWord(o+84u,0x40800000u);ops.WriteWord(o+88u,0u);
+  ops.WriteWord(o+1420u,0u);ops.WriteWord(o+1424u,0u);ops.WriteWord(o+1428u,0u);
+  check(TryBuildOriginalContextLeaf(0x824153a0u,f,ops)&&ops.ReadWord(a+12u)==0x41c80000u);
+  const auto before=ops.mem;ops.writes.clear();
+  check(TryBuildOriginalContextLeaf(0x82459da0u,0u,ops)&&ops.writes.empty()&&ops.mem==before);
+  check(!TryBuildOriginalContextLeaf(0xffffffffu,0u,ops)&&ops.writes.empty()&&ops.mem==before);
+}
