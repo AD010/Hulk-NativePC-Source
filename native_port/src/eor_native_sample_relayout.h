@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <set>
+#include <utility>
 
 namespace hulk::eor::gpu {
 // The original 32-bit color/depth surface has a pitch measured in pixels;
@@ -43,6 +45,24 @@ inline constexpr std::optional<NativeSampleGrid> MapOriginalOffscreenSampleGrid(
     return NativeSampleGrid{physical.width/2u,physical.height/2u};
   }
   return source;
+}
+// Native allocation closure for source-proven simultaneous attachment
+// grids. Pairs are admitted only after equal original extent and sample
+// count were independently verified. No EDRAM tile or GPU register is
+// consulted by this closure. An unrelated offscreen image remains native
+// at its authored size, even if its dimensions happen to match.
+inline void PropagateNativeSampleGridOwners(
+    std::set<uint32_t>& owners,
+    const std::set<std::pair<uint32_t,uint32_t>>& paired) {
+  bool changed;
+  do {
+    changed=false;
+    for(const auto& [a,b]:paired) {
+      if(!a || !b)continue;
+      if(owners.contains(a))changed=owners.insert(b).second || changed;
+      if(owners.contains(b))changed=owners.insert(a).second || changed;
+    }
+  } while(changed);
 }
 struct NativeSampleAddress {uint32_t x,y,sample;};
 inline constexpr NativeSampleAddress SingleToFourSource(
