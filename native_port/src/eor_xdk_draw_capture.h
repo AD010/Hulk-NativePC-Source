@@ -1521,6 +1521,9 @@ class FrameCapture {
          !it->gpr[5] && !it->gpr[6])return true;
     return false;
   }
+  bool HasRecordedPresent() const noexcept {
+    return std::any_of(commands_.begin(),commands_.end(),[](const auto& c){return c.kind==CommandKind::Present;});
+  }
   uint32_t NextCommandPrefix() const noexcept {return static_cast<uint32_t>(commands_.size());}
   // A Resolve/Present boundary must be transferred immediately even if
   // the ordinary Draw batch is short. Nested source scopes still have
