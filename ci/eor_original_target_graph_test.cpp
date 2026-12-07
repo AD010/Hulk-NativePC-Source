@@ -760,8 +760,14 @@ int main() {
     assert(!gpu::CanExtendOriginalOpenTargetStorage(*no_front,bad_front));
     bad_front=*color_later;bad_front.front=8u;
     assert(!gpu::CanExtendOriginalOpenTargetStorage(*no_front,bad_front));
-    bad_front=*color_later;bad_front.front=0u;
-    assert(!gpu::CanExtendOriginalOpenTargetStorage(*no_front,bad_front));
+    // The new front-agnostic rule permits independently initialized
+    // color storage as well as the earlier detached depth-only prefix.
+    const auto shadow_color_no_front=gpu::PlanOriginalNativeTargetPrefix(
+        shadow_open,1u,0u,{1280,720},{2560,1600});
+    assert(shadow_color_no_front && shadow_color_no_front->graph==color_later->graph);
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*no_front,*shadow_color_no_front));
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*shadow_color_no_front,*color_later));
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*color_later,*shadow_color_no_front));
     auto shadow_closed=gpu::PlanOriginalNativeTargets(shadow_full,1280,720);
     assert(shadow_closed && gpu::CanSealOriginalOpenTargetStorage(*color_later,
         shadow_closed->format.original_graph));
