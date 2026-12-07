@@ -10,11 +10,16 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
   if(!state_)return false;
   const auto& s=*state_;
   const auto& original=s.format.original_screen;
-  if(!original.exact_guest_to_native_targets_verified ||
-     !original.guest_device || !original.guest_rt0 ||
-     (!original.guest_depth && s.format.depth!=NativeDepthFormat::None) || !original.guest_front_buffer ||
+  const bool open=s.live_prefix_scene && !original.final_resolve_to_front_buffer_verified;
+  if(!original.exact_guest_to_native_targets_verified || !original.guest_device ||
+     (!open && (!original.guest_rt0 ||
+       (!original.guest_depth && s.format.depth!=NativeDepthFormat::None) || !original.guest_front_buffer)) ||
+     (open && (!s.format.original_graph.active() || original.guest_front_buffer)) ||
      cmd.gpr[0]!=original.guest_device)
     return false;
+  if(open && (cmd.kind==xdk::CommandKind::Present ||
+       cmd.kind==xdk::CommandKind::BeginTiling || cmd.kind==xdk::CommandKind::EndTiling ||
+       (cmd.kind==xdk::CommandKind::Resolve && !s.format.original_graph.HasResolve(cmd.gpr[3]))))return false;
   switch(cmd.kind) {
     case xdk::CommandKind::SetRenderTarget:
       if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))return true;
@@ -263,6 +268,7 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
     const xdk::RawCommand& cmd) {
   if(!state_)return false;
   auto& s=*state_;
+  if(s.live_staging)return false;
   // The final native Resolve is physically deferred to ResolveScene.
   // Keep its actual color attachment selected even if guest state has
   // moved on. These commands were checked by the full source timeline.

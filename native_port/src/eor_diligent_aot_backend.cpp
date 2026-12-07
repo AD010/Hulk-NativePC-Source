@@ -457,7 +457,7 @@ bool DiligentEorDirectBackend::UsesNativeHostGpu(
 std::size_t DiligentEorDirectBackend::AdoptVerifiedOriginalMaterialPasses(
     std::span<const VerifiedNativeMaterialPass> original_passes,
     DiligentOriginalTextureResidency& residency) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready)
+  if(!state_ || (state_->scene_open && !state_->live_staging) || state_->frame_preflight_ready)
     throw std::invalid_argument(
         "Source EoR material cannot change during Vulkan GPU scene");
   if(original_passes.empty())return 0;
@@ -531,7 +531,7 @@ DiligentEorDirectBackend::OriginalModelUploader() noexcept {
 }
 std::size_t DiligentEorDirectBackend::AdoptVerifiedResidentWorldMeshes(
     std::span<const model::UploadedOriginalModel* const> residents) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready)
+  if(!state_ || (state_->scene_open && !state_->live_staging) || state_->frame_preflight_ready)
     throw std::invalid_argument(
         "Original EoR world meshes cannot change inside a GPU scene");
   if(residents.empty())return 0;
@@ -678,8 +678,9 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
     uint64_t frame,uint32_t ordinal,
     uint32_t original_font_resource_hash,uint32_t surface_ordinal,
     const aot::OriginalVirtualShaderIdentity& shader_identity) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready ||
+  if(!state_ || (state_->scene_open && !state_->live_staging) || state_->frame_preflight_ready ||
      !frame || ordinal==UINT32_MAX ||
+     (state_->live_staging && frame!=state_->prepared_frame) ||
      !original_font_resource_hash || surface_ordinal==UINT32_MAX ||
      !call.observed_vs_matrices || !call.observed_shader_constants ||
      !call.observed_live_vertex_shader_header ||
@@ -860,8 +861,9 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
     const xdk::RawDraw& call,uint64_t frame,uint32_t ordinal,
     const VerifiedNativeMaterialPass& material,const DecodedRuntimeGeometry& cpu,
     DiligentOriginalTextureResidency& textures) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready ||
+  if(!state_ || (state_->scene_open && !state_->live_staging) || state_->frame_preflight_ready ||
      !frame || ordinal==UINT32_MAX || !call.observed_vs_matrices ||
+     (state_->live_staging && frame!=state_->prepared_frame) ||
      !call.observed_shader_constants ||
      (!call.observed_live_eor_effect_pass && !xdk::IsVerifiedVertexOnlyDraw(call)) ||
      !material.original_pipeline.original_runtime_draw_verified ||
@@ -1105,13 +1107,17 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
   if(append) {
     if(!s.scene_open || s.finished || s.source_resolve_recorded ||
        !frame || frame!=s.prepared_frame || first!=s.packed_constants.size() ||
-       first!=s.recorded_draws)return false;
+       first!=s.recorded_draws || (s.live_prefix_scene && !s.live_staging))return false;
   } else {
     if(s.scene_open || first || frame)return false;
     s.frame_preflight_ready=false;
     s.packed_constants.clear();
   }
-  if(draws.empty() || draws.size()>uint64_t(UINT32_MAX)-first)return false;
+  if(draws.empty()) {
+    if(!append || !s.live_prefix_scene || !s.live_staging)return false;
+    s.live_staging=false;witness.complete=true;return true;
+  }
+  if(draws.size()>uint64_t(UINT32_MAX)-first)return false;
   std::vector<State::PackedConstants> prepared_constants;
   try {
     prepared_constants.reserve(draws.size());
@@ -1621,6 +1627,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
     try {
       for(auto& packed:prepared_constants)s.packed_constants.push_back(std::move(packed));
     } catch(...) {return false;}
+    if(s.live_prefix_scene)s.live_staging=false;
   } else {
     s.packed_constants=std::move(prepared_constants);
     s.first_draw_depth_bound=draws.front().draw.guest_vs_matrices->original_depth_guest_object!=0;
@@ -1629,6 +1636,39 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
   }
   witness.complete=true;
   return true;
+}
+bool DiligentEorDirectBackend::ConfigureLivePrefix(
+    VerifiedSceneFormat format,OriginalOpenTargetPlan plan) {
+  auto& s=*state_;
+  if(s.scene_open || s.frame_preflight_ready || s.armed_open_replay ||
+     s.live_prefix_scene || plan.sequence<=s.last_composited_frame ||
+     !plan.sequence || !plan.commands || !plan.draws ||
+     !IsFrontAgnosticOpenPlan(plan) || plan.graph!=format.original_graph ||
+     !format.original_screen.exact_guest_to_native_targets_verified ||
+     format.original_screen.guest_device!=plan.device ||
+     format.original_screen.final_resolve_to_front_buffer_verified ||
+     format.original_screen.guest_front_buffer ||
+     !Same(plan.physical,s.frame.world) ||
+     !Same(plan.logical_screen,s.frame.original_guest))return false;
+  s.format=std::move(format);
+  if(!ArmOpenReplay(std::move(plan)))return false;
+  s.live_prefix_scene=true;return true;
+}
+bool DiligentEorDirectBackend::SealLivePrefix(const xdk::Frame& source,
+    VerifiedSceneFormat complete,const OriginalOpenTargetPlan& extended) {
+  auto& s=*state_;
+  if(!s.scene_open || !s.live_prefix_scene || s.live_staging || s.finished ||
+     s.source_resolve_recorded || source.sequence!=s.prepared_frame ||
+     extended.sequence!=s.prepared_frame ||
+     !complete.original_screen.final_resolve_to_front_buffer_verified ||
+     !CanSealOriginalOpenTargetStorage(extended,complete.original_graph))return false;
+  if(!s.scene.PrepareOpen(s.frame,extended) ||
+     !s.scene.SealOpen(s.frame,source,&complete.full_color_overwrites))return false;
+  s.format=std::move(complete);
+  if(!CanReplayOriginalXdkTimeline(source))return false;
+  // No Draw can run while suffix staging is open. Existing captured
+  // constants remain indexed by absolute ordinal.
+  s.live_staging=true;return true;
 }
 std::optional<OriginalSegmentedReplayPlan> DiligentEorDirectBackend::PlanOpenReplay(
     const xdk::Frame& source) const {
@@ -1696,6 +1736,7 @@ void DiligentEorDirectBackend::AbortScene() noexcept {
   s.scene.AbortScene();
   s.active={};
   s.selected=nullptr;s.scene_open=s.finished=false;
+  s.live_prefix_scene=s.live_staging=false;
   s.frame_preflight_ready=false;
   s.packed_constants.clear();
   s.source_timeline_active=false;
@@ -1839,7 +1880,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
   const bool source_bindings_ready =
       s.constants_ready && s.program_ready && s.textures_ready;
   s.constants_ready=s.program_ready=s.textures_ready=false;
-  if(!s.scene_open || s.finished || !s.selected || !source_bindings_ready ||
+  if(!s.scene_open || s.live_staging || s.finished || !s.selected || !source_bindings_ready ||
      !s.active.pipeline ||
      !s.active.bindings || !draw.index_count || !draw.vertex_buffer ||
      !draw.index_buffer || s.meshes.KindOf(draw.index_buffer)!=2)
@@ -2053,6 +2094,7 @@ bool DiligentEorDirectBackend::Composite(native::Rect dest,native::Size output) 
      s.prepared_frame>s.last_composited_frame)
     s.last_composited_frame=s.prepared_frame;
   s.active={};s.selected=nullptr;s.scene_open=false;
+  s.live_prefix_scene=s.live_staging=false;
   s.requested_model=0;s.requested_surface=UINT32_MAX;s.surface_ready=false;
   // Periodic driver-cache checkpoint after an actual native source Present,
   // never during Draw/preflight. A failed cache write cannot reject a frame.

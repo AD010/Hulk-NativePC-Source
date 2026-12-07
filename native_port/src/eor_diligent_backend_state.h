@@ -259,6 +259,7 @@ struct DiligentEorDirectBackend::State {
   size_t recorded_draws=0; // advance only after actual successful DrawIndexed
   std::array<char,512> preflight_failure{};
   std::optional<OriginalOpenTargetPlan> armed_open_replay;
+  bool live_prefix_scene=false,live_staging=false;
   bool frame_preflight_ready=false;
   bool first_draw_depth_bound=false;
   uint64_t prepared_frame=0,last_composited_frame=0;
