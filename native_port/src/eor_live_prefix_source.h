@@ -26,9 +26,15 @@ class LivePrefixSource final {
     }
     try {
       frame_.sequence=r.frame;frame_.native_prefix_epoch=delta.native_prefix_epoch;
-      frame_.commands.insert(frame_.commands.end(),std::make_move_iterator(delta.commands.begin()),
+      // The first accepted chunk already owns its immutable vectors.
+      // Transfer storage wholesale, rather than allocating and moving every
+      // captured Draw again. The same holds for the first Draw after a
+      // Clear-only prefix. Nonempty vectors keep their exact append order.
+      if(frame_.commands.empty())frame_.commands.swap(delta.commands);
+      else frame_.commands.insert(frame_.commands.end(),std::make_move_iterator(delta.commands.begin()),
                              std::make_move_iterator(delta.commands.end()));
-      frame_.calls.insert(frame_.calls.end(),std::make_move_iterator(delta.calls.begin()),
+      if(frame_.calls.empty())frame_.calls.swap(delta.calls);
+      else frame_.calls.insert(frame_.calls.end(),std::make_move_iterator(delta.calls.begin()),
                           std::make_move_iterator(delta.calls.end()));
       return true;
     } catch(...) {Reject();return false;}
