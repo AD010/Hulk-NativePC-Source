@@ -1890,14 +1890,20 @@ inline bool IsFrontAgnosticOpenDepthPlan(const OriginalOpenTargetPlan& plan) noe
   for(auto id:g.resolves)if(!g.HasDepthResolve(id))return false;
   return true;
 }
-// No color Resolve has been classified while the presentation identity is
-// unknown. Logical attachment identities are still tracked, and the
-// later terminal owner must not alias any of them.
+// The source planner admitted only independent lifetimes and nonterminal
+// copies. A front-agnostic graph still owns actual color/depth snapshots;
+// the later front must not alias any of them.
 inline bool IsFrontAgnosticOpenPlan(const OriginalOpenTargetPlan& plan) noexcept {
   const auto& g=plan.graph;
-  if(plan.front || g.final_color || g.front_buffer || !g.active() ||
-     !g.color_resolve_sources.empty())return false;
-  for(auto id:g.resolves)if(!g.HasDepthResolve(id))return false;
+  if(plan.front || g.final_color || g.front_buffer || !g.active())return false;
+  for(auto id:g.resolves) {
+    const bool depth=g.HasDepthResolve(id);
+    const auto color=g.color_resolve_sources.find(id);
+    if(depth==(color!=g.color_resolve_sources.end()))return false;
+    if(!depth && color->second.empty())return false;
+  }
+  for(const auto& [id,owners]:g.color_resolve_sources)
+    if(!g.HasResolve(id) || owners.empty())return false;
   return true;
 }
 inline bool ConflictsWithOpenFrontOwner(const OriginalNativeTargetGraph& g,

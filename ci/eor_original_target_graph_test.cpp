@@ -745,6 +745,35 @@ int main() {
     auto undecided_color_resolve=independent;undecided_color_resolve.commands.pop_back();
     assert(!gpu::HasIndependentOriginalOpenSurfaceEpochs(undecided_color_resolve,1u,0u));
     assert(!gpu::PlanOriginalNativeTargetPrefix(undecided_color_resolve,1u,0u,{1280,720},{2560,1600}));
+    // Target selection alone is legal after terminal copy and cannot
+    // authorize a nonterminal image. Actual later Clear can.
+    auto intermediate=independent;
+    auto earlier=shared_resolve;earlier.gpr[3]=16u;
+    intermediate.commands.insert(intermediate.commands.end()-2,earlier);
+    auto ambiguous=intermediate;
+    ambiguous.commands.resize(ambiguous.commands.size()-2);
+    assert(!gpu::HasIndependentOriginalOpenSurfaceEpochs(ambiguous,1u,0u));
+    ambiguous.commands.push_back({CommandKind::SetRenderTarget,0x8287F2C0u,
+        0x8263A000u,{1u,0u,4u}});
+    assert(!gpu::HasIndependentOriginalOpenSurfaceEpochs(ambiguous,1u,0u));
+    intermediate.commands.insert(intermediate.commands.end()-2,complete_second_clear);
+    assert(gpu::HasIndependentOriginalSurfaceEpochs(intermediate));
+    auto nonterminal=intermediate;
+    nonterminal.commands.resize(nonterminal.commands.size()-2);
+    assert(gpu::HasIndependentOriginalOpenSurfaceEpochs(nonterminal,1u,0u));
+    const auto intermediate_open=gpu::PlanOriginalNativeTargetPrefix(
+        nonterminal,1u,0u,{1280,720},{2560,1600});
+    const auto intermediate_closed=gpu::PlanOriginalNativeTargets(
+        intermediate,1280,720,nullptr,nullptr,nullptr,{2560,1600});
+    assert(intermediate_open && intermediate_closed &&
+           gpu::IsFrontAgnosticOpenPlan(*intermediate_open) &&
+           intermediate_open->graph.HasResolve(16u) &&
+           !intermediate_open->graph.HasDepthResolve(16u));
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*color_no_front,*intermediate_open));
+    assert(gpu::CanSealOriginalOpenTargetStorage(*intermediate_open,
+        intermediate_closed->format.original_graph));
+    auto aliased_front=intermediate_closed->format.original_graph;aliased_front.front_buffer=16u;
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*intermediate_open,aliased_front));
     // Source-proven screen dimensions are captured at Clear/Resolve;
     // no terminal commands or manually supplied logical size are needed.
     auto early_screen=shadow_prefix;

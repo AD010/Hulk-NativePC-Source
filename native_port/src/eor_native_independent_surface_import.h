@@ -15,6 +15,17 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
   if(source.commands.empty())return false;
   if(!device || (!front && !open))return false;
   const bool front_unknown=open && !front;
+  // The authenticated closed timeline permits only target selections
+  // and Present after its terminal Resolve. Therefore an earlier color
+  // Resolve followed by real raster work cannot be terminal. Keep the
+  // last ambiguous Resolve buffered until later work or front identity
+  // arrives. No previous frame or inferred pointer is consulted.
+  size_t last_raster_work=0;
+  if(front_unknown)for(size_t i=0;i<source.commands.size();++i) {
+    const auto& event=source.commands[i];
+    if(event.draw_ordinal!=UINT32_MAX || event.kind==xdk::CommandKind::ClearF ||
+       event.kind==xdk::CommandKind::Resolve)last_raster_work=i+1u;
+  }
   std::set<uint32_t> owners;
   // Reject direct sampling of any live attachment identity. Only the
   // independently resolved texture may carry content between these passes.
@@ -84,10 +95,10 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
         break;
       }
       case xdk::CommandKind::Resolve:
-        // With an unknown front owner, a color Resolve might be terminal.
-        // Do not guess its meaning. Depth Resolve and independent Draw/Clear
-        // work do not require that identity.
-        if((front_unknown && c.gpr[1]!=4u) ||
+        // A later actual Draw/Clear/Resolve disproves terminal status.
+        // Target selections alone never suffice, and the eventual front
+        // must remain disjoint from these intermediate image identities.
+        if((front_unknown && c.gpr[1]!=4u && i+1u>=last_raster_work) ||
            !c.captured_resolve_targets || !observe(*c.captured_resolve_targets) ||
            !c.gpr[3] || owners.contains(c.gpr[3]) || !epochs.Resolve(c.gpr[1]))return false;
         if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;
@@ -109,7 +120,8 @@ inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
 }
 // A nonzero front must come from an independent source contract. Zero
 // permits independently initialized color/depth surfaces and depth Resolve.
-// Color Resolve must wait until the actual front owner is established.
+// Color Resolve needs either an actual front owner or a subsequent
+// authenticated raster operation which proves that this copy is not final.
 // Open proof never grants terminal Resolve/Present authority.
 inline bool HasIndependentOriginalOpenSurfaceEpochs(const xdk::Frame& source,
     uint32_t device,uint32_t front) {
