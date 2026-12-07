@@ -776,7 +776,8 @@ void FrameCapture::RecordCommand(const RawCommand& command) {
   try {commands_.push_back(command);}
   catch(const std::bad_alloc&) {++dropped_commands_;}
 }
-bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
+namespace {
+bool ValidateOriginalTimelineImpl(const Frame& frame,bool open) noexcept {
   if(!frame.sequence || frame.dropped || frame.dropped_commands ||
      frame.commands.empty())
     return false;
@@ -791,7 +792,7 @@ bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
     if(event.kind==CommandKind::Resolve && event.gpr[3] &&
        event.gpr[3]==frame.commands.back().gpr[1])has_front_resolve=true;
     if(event.kind==CommandKind::Present) {
-      if(event.function!=KnownUsaCommandAddress(event.kind) ||
+      if(open || event.function!=KnownUsaCommandAddress(event.kind) ||
          event.draw_ordinal!=UINT32_MAX ||
          i+1!=frame.commands.size())return false;
       presented=true;
@@ -850,8 +851,19 @@ bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
   // Real loading/fade epochs can contain only captured ClearF and
   // Resolve. Structural admission does not establish pixel contents:
   // the independent graph must still prove every owner and full clear.
-  return presented && next_draw==frame.calls.size() &&
-      (!frame.calls.empty() || (has_color_clear && has_front_resolve));
+  return next_draw==frame.calls.size() &&
+      (open ? !presented : presented &&
+          (!frame.calls.empty() || (has_color_clear && has_front_resolve)));
+}
+} // namespace
+bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
+  return ValidateOriginalTimelineImpl(frame,false);
+}
+bool ValidateOriginalOpenCommandTimeline(const Frame& frame) noexcept {
+  // An open cumulative prefix has the same authentic Draw and ClearF
+  // requirements, but must not contain a terminal Present. No final
+  // Resolve or drawable screen content is inferred from acceptance.
+  return ValidateOriginalTimelineImpl(frame,true);
 }
 bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
     const CapturedNativePrefix& prefix) noexcept {
