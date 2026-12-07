@@ -1595,6 +1595,30 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
   witness.complete=true;
   return true;
 }
+bool DiligentEorDirectBackend::ArmOpenReplay(OriginalOpenTargetPlan plan) {
+  auto& s=*state_;
+  if(s.scene_open || s.armed_open_replay || !plan.sequence ||
+     plan.device!=s.format.original_screen.guest_device ||
+     plan.front!=s.format.original_screen.guest_front_buffer ||
+     !Same(plan.physical,s.frame.world) ||
+     !Same(plan.logical_screen,s.frame.original_guest))return false;
+  s.armed_open_replay=std::move(plan);
+  return true;
+}
+void DiligentEorDirectBackend::ClearArmedOpenReplay() noexcept {
+  if(state_)state_->armed_open_replay.reset();
+}
+bool DiligentEorDirectBackend::ExtendOpenReplay(const OriginalOpenTargetPlan& plan) {
+  auto& s=*state_;
+  return s.scene_open && !s.finished && !s.source_resolve_recorded &&
+      plan.sequence==s.prepared_frame && s.scene.PrepareOpen(s.frame,plan);
+}
+bool DiligentEorDirectBackend::SealOpenReplay(const xdk::Frame& source) {
+  auto& s=*state_;
+  return s.scene_open && !s.finished && !s.source_resolve_recorded &&
+      source.sequence==s.prepared_frame &&
+      s.scene.SealOpen(s.frame,source,&s.format.full_color_overwrites);
+}
 bool DiligentEorDirectBackend::BeginScene(native::Size world,uint32_t samples) {
   auto& s=*state_;
   if(s.scene_open || !s.frame_preflight_ready ||
@@ -1602,7 +1626,12 @@ bool DiligentEorDirectBackend::BeginScene(native::Size world,uint32_t samples) {
     return false;
   // Consume the provenance gate before touching any Vulkan render targets.
   s.frame_preflight_ready=false;
-  if(!s.scene.Prepare(s.frame,s.format) || !s.scene.BeginScene())return false;
+  auto armed=std::move(s.armed_open_replay);
+  s.armed_open_replay.reset();
+  if(armed && armed->sequence!=s.prepared_frame)return false;
+  const bool prepared=armed?s.scene.PrepareOpen(s.frame,std::move(*armed)):
+                            s.scene.Prepare(s.frame,s.format);
+  if(!prepared || !s.scene.BeginScene())return false;
   if(!s.format.original_graph.active() && !s.scene.SetDepthBound(s.first_draw_depth_bound)) {
     s.scene.AbortScene();return false;
   }
@@ -1620,6 +1649,7 @@ bool DiligentEorDirectBackend::BeginScene(native::Size world,uint32_t samples) {
 void DiligentEorDirectBackend::AbortScene() noexcept {
   if(!state_)return;
   auto& s=*state_;
+  s.armed_open_replay.reset();
   s.scene.AbortScene();
   s.active={};
   s.selected=nullptr;s.scene_open=s.finished=false;
