@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 #include <utility>
+#include "Sm3PreparedBreakableAnimations.h"
 
 namespace hulkpc::sm3 {
 // Exact, private, audited generation. Canonical records are ordered by QD
@@ -134,6 +135,18 @@ public:
             if((!fi&&f->second!=native)||(!ri&&r->second!=s.sourceModel))return false;
             PhysicsBankPut(result,72+size_t(s.offset)+44,native);
         }
+        output.swap(result);return true;
+    }
+    // Full model, physical and animation composition. The resource provider
+    // must return the exact native animation bytes, not just resolve an ID.
+    // The legacy Compose remains useful for physical-only offline proofs.
+    template<class ModelAuthority,class AnimationProvider,class Hash>
+    bool ComposeWithAnimations(uint32_t qd,ModelAuthority&& authorize,
+        AnimationProvider&& animations,Hash&& hash,std::vector<uint8_t>& output)const {
+        std::vector<uint8_t> result;
+        if(!Compose(qd,std::forward<ModelAuthority>(authorize),result)||
+           !ApplyPreparedBreakableAnimations(qd,Canonical(qd),result,
+               std::forward<AnimationProvider>(animations),std::forward<Hash>(hash)))return false;
         output.swap(result);return true;
     }
 };
