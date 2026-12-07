@@ -9,6 +9,7 @@
 #include <array>
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 #include <exception>
 #include <stdexcept>
 #include <utility>
@@ -27,6 +28,7 @@ struct EorNativeFrameExecutor::State {
   NativeSegmentCompletion segment_completion;
   uint64_t last_submitted_frame=0;
   bool completion_failed=false;
+  bool last_used_open_replay=false;
   std::array<char,768> failure{};
   void SetFailure(const char* message) noexcept {
     const auto n=(std::min)(std::strlen(message),failure.size()-1);
@@ -77,6 +79,9 @@ std::optional<bool> EorNativeFrameExecutor::CompletedSourceSegment(
   if(!state_ || !state_->segment_fence)return {};
   return state_->segment_completion.Completed(frame,device,ticket);
 }
+bool EorNativeFrameExecutor::LastUsedOpenReplay() const noexcept {
+  return state_ && state_->last_used_open_replay;
+}
 const char* EorNativeFrameExecutor::LastFailure() const noexcept {
   return state_?state_->failure.data():"Native frame executor not allocated";
 }
@@ -100,7 +105,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
     std::span<const aot::BoundIndexedDraw> draws,
     const xdk::Frame& source,
     std::vector<std::shared_ptr<const void>> retained) noexcept {
-  if(state_)state_->SetFailure("");
+  if(state_) {state_->SetFailure("");state_->last_used_open_replay=false;}
   bool began_gpu=false;
   // A previous GPU failure is NOT proof that this new source frame was
   // submitted. Release only the never-submitted current epoch, including
@@ -189,6 +194,23 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
   if(!state_->pending.Reserve(source.sequence,retained))
     return reject("Native GPU ownership reservation failed");
   try {
+    // Diagnostic migration mode. The ordinary complete-frame renderer
+    // remains the default until real Windows/Vulkan regression evidence.
+    // Do not infer a live front-buffer owner from the previous frame.
+    std::optional<OriginalSegmentedReplayPlan> open;
+    struct OpenArmGuard {
+      DiligentEorDirectBackend& backend;
+      ~OpenArmGuard() noexcept {backend.ClearArmedOpenReplay();}
+    } open_arm{*state_->backend};
+    if(const char* mode=std::getenv("HULK_EOR_SEGMENTED_REPLAY");
+       mode && std::strcmp(mode,"1")==0) {
+      const auto verified=PlanOriginalNativeTargets(source,
+          frame.original_guest.width,frame.original_guest.height,
+          nullptr,nullptr,nullptr,frame.world);
+      if(verified && verified->samples==frame.samples)
+        open=PlanOriginalSegmentedReplay(source,frame,verified->format);
+      if(open && !state_->backend->ArmOpenReplay(open->initial))open.reset();
+    }
     // Replay can emit several native queue submissions without depending
     // on the original packet stream. Only source-authenticated standalone
     // ticket prefixes are eligible; nested/ambiguous issues remain on the
@@ -197,8 +219,25 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       State* state;
       const xdk::Frame& source;
       std::span<const NativeSegmentBoundary> marks;
+      const OriginalSegmentedReplayPlan* open=nullptr;
       size_t next=0,committed=0;
+      bool extended=false,sealed=false;
       void Recorded(size_t prefix) {
+        if(open) {
+          if(!extended && prefix>=open->initial.commands) {
+            if(prefix!=open->initial.commands ||
+               !state->backend->ExtendOpenReplay(open->extended))
+              throw std::runtime_error("Native open scene extension failed");
+            extended=true;
+          }
+          if(!sealed && prefix>=open->extended.commands) {
+            if(!extended || prefix!=open->extended.commands ||
+               !state->backend->SealOpenReplay(source))
+              throw std::runtime_error("Native open scene terminal sealing failed");
+            sealed=true;
+          }
+        }
+        if(!state->segment_fence || marks.empty())return;
         while(next<marks.size() && marks[next].prefix<=prefix)++next;
         if(next==committed || !prefix || prefix>source.commands.size())return;
         const auto& last=source.commands[prefix-1];
@@ -227,15 +266,19 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
           state->segment_completion.Observe(state->segment_fence->GetCompletedValue());
         }
       }
-    } segments{state_.get(),source,source.native_segment_boundaries};
+    } segments{state_.get(),source,source.native_segment_boundaries,open?&*open:nullptr};
+    if(!state_->segment_fence || !ValidNativeSegmentBoundaries(
+        segments.marks,source.commands.size(),source.commands.back().gpr[0]))
+      segments.marks={};
     aot::NativeReplayProgress progress{};
-    if(state_->segment_fence && !segments.marks.empty() &&
-       ValidNativeSegmentBoundaries(segments.marks,source.commands.size(),source.commands.back().gpr[0]))
+    if(open || !segments.marks.empty())
       progress={&segments,[](void* opaque,size_t prefix) {
         static_cast<SegmentSubmission*>(opaque)->Recorded(prefix);
       }};
     aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
         *state_->reflection,*state_->backend,&source,&began_gpu,progress);
+    if(open && (!segments.extended || !segments.sealed))
+      throw std::runtime_error("Native open scene replay did not reach both source boundaries");
     auto* context=state_->context;
     if(state_->fence && state_->pending.NextSignal()) {
       const uint64_t signal=state_->pending.NextSignal();
@@ -255,6 +298,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
     }
     state_->last_submitted_frame=source.sequence;
+    state_->last_used_open_replay=bool(open);
     return NativeFrameSubmission::Submitted;
   } catch (...) {
     // Preserve the original Draw/binding failure before cleanup changes
