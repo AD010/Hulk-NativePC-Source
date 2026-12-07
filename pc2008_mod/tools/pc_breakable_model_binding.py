@@ -59,9 +59,11 @@ def remap_model_stages(payload,aliases,source_groups,target_groups,schemas,conve
     return bytes(out),changes
 
 
-def bind_dataset_aliases(raw,key,old_index,new_index,replacements,additions):
+def bind_dataset_aliases(raw,key,old_index,new_index,replacements,additions,*,allow_rig_aliases=False):
     """Update exact old embedded QDs, append required model/Havok aliases.
 
+    Skeleton/animation aliases are explicitly opt-in for independently
+    authenticated rig/animation projections. This is not live rig authority.
     Only existing group envelopes may be extended. additions maps (group,id)
     to exact native bytes supplied by the authenticated caller. Existing
     payloads and their relative order are preserved, including old PC models
@@ -69,7 +71,9 @@ def bind_dataset_aliases(raw,key,old_index,new_index,replacements,additions):
     """
     old_rows=parse_dataset(raw,old_index,key)
     existing={(g,k) for g,k,*_ in old_rows}
-    require(all(g in ('Models','Havoks') and k in new_index[g] and (g,k) not in existing
+    require(isinstance(allow_rig_aliases,bool),'explicit rig alias policy')
+    allowed=('Models','Havoks','Skeletons','Animations') if allow_rig_aliases else ('Models','Havoks')
+    require(all(g in allowed and g in new_index and g in old_index and k in new_index[g] and (g,k) not in existing
                 and data and new_index[g][k][1]==len(data) and (k not in old_index[g] or old_index[g][k]==new_index[g][k]) for (g,k),data in additions.items()),'new embedded alias extent/identity')
     # parse_dataset already validates all names, groups and record extents.
     at=13;end=raw.index(b'\0',at)+1;out=bytearray(raw[:end]);at=end
