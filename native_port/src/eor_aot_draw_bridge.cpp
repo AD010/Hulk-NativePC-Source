@@ -95,9 +95,9 @@ class ForwardingBackend final : public native::Backend {
   ForwardingBackend(std::span<const BoundIndexedDraw> draws,
                     const ShaderBank& bank,const ReflectionBank& reflection,
                     ShaderBindingBackend& target,const xdk::Frame* source,
-                    bool* scene_begin_attempted)
+                    bool* scene_begin_attempted,NativeReplayProgress progress)
       :draws_(draws),bank_(bank),reflection_(reflection),
-       target_(target),source_(source),scene_begin_attempted_(scene_begin_attempted){}
+       target_(target),source_(source),scene_begin_attempted_(scene_begin_attempted),progress_(progress){}
   bool HasVerifiedClearOnlyScene() const override {
     return draws_.empty() && source_ && source_->calls.empty() &&
            xdk::ValidateOriginalCommandTimeline(*source_) &&
@@ -177,6 +177,7 @@ class ForwardingBackend final : public native::Backend {
         return reject("BindOriginalVertexOnlyProgram");
       if(!target_.BindOriginalSamplers(pair.original_samplers) || !target_.DrawIndexed(draw))
         return reject("VertexOnlyDrawIndexed");
+      RecordPrefix();
       return true;
     }
     if(!target_.BindOriginalEffect(pair.effect_hash,pair.pass_index))
@@ -190,6 +191,7 @@ class ForwardingBackend final : public native::Backend {
       return reject("BindOriginalSamplers");
     if(!target_.DrawIndexed(draw))
       return reject("DrawIndexed");
+    RecordPrefix();
     return true;
   }
   bool ResolveScene(native::Size size) override {
@@ -202,12 +204,16 @@ class ForwardingBackend final : public native::Backend {
         if(event.draw_ordinal!=UINT32_MAX ||
            !target_.ReplayOriginalXdkCommand(event))
           return false;
+        RecordNonDraw(event);
       }
       if(cursor_+1!=events.size() ||
          events[cursor_].kind!=xdk::CommandKind::Present)
         return false;
     }
-    return target_.ResolveScene(size);
+    if(!target_.ResolveScene(size))return false;
+    terminal_copy_pending_=false;
+    RecordPrefix();
+    return true;
   }
   bool Composite(native::Rect rect,native::Size size) override {
     if(position_!=draws_.size())
@@ -225,9 +231,17 @@ class ForwardingBackend final : public native::Backend {
         return false;
       ++cursor_;
     }
-    return target_.Composite(rect,size);
+    if(!target_.Composite(rect,size))return false;
+    RecordPrefix();
+    return true;
   }
  private:
+  void RecordPrefix() {if(source_ && !terminal_copy_pending_)progress_.Record(cursor_);}
+  void RecordNonDraw(const xdk::RawCommand& event) {
+    if(event.kind==xdk::CommandKind::Resolve && source_ &&
+       event.gpr[3]==source_->commands.back().gpr[1])terminal_copy_pending_=true;
+    RecordPrefix();
+  }
   bool ReplayBeforeDraw(const native::IndexedDraw& draw) {
     if(!source_)return true;
     const auto& events=source_->commands;
@@ -244,6 +258,7 @@ class ForwardingBackend final : public native::Backend {
       if(event.kind==xdk::CommandKind::Present ||
          !target_.ReplayOriginalXdkCommand(event))
         return false;
+      RecordNonDraw(event);
     }
     return false;
   }
@@ -253,7 +268,8 @@ class ForwardingBackend final : public native::Backend {
   ShaderBindingBackend& target_;
   const xdk::Frame* source_=nullptr;
   bool* scene_begin_attempted_=nullptr;
-  bool target_begin_attempted_=false;
+  bool target_begin_attempted_=false,terminal_copy_pending_=false;
+  NativeReplayProgress progress_;
   size_t position_=0,cursor_=0;
 };}
 
@@ -308,7 +324,7 @@ void ReplayAotScene(const native::FrameGeometry& frame,
                     const ReflectionBank& reflection,
                     ShaderBindingBackend& backend,
                     const xdk::Frame* exact_original_timeline,
-                    bool* scene_begin_attempted) {
+                    bool* scene_begin_attempted,NativeReplayProgress progress) {
   if(scene_begin_attempted)*scene_begin_attempted=false;
   if (effects.EffectCount() == 0 ||
       effects.ShaderCount() != bank.expected())
@@ -505,7 +521,7 @@ void ReplayAotScene(const native::FrameGeometry& frame,
   // The forwarding BeginScene performs PSO preparation only after the
   // native frame/Draw validation has passed, but before any target bind.
   ForwardingBackend forward(draws,bank,reflection,backend,
-                            exact_original_timeline,scene_begin_attempted);
+                            exact_original_timeline,scene_begin_attempted,progress);
   native::ReplayNativeScene(frame,commands,forward);
 }
 }  // namespace hulk::eor::aot
