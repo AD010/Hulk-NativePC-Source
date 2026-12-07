@@ -5802,6 +5802,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       const auto result=owner->native_executor->Submit(
           owner->contract.output,draws,*frame,std::move(retained));
       profile.Mark(5);
+      if(result==gpu::NativeFrameSubmission::Submitted &&
+         owner->native_executor->LastUsedOpenReplay() &&
+         (!presented_ || frame->sequence%120u==0u))
+        REXLOG_INFO("[HULK/EOR-OPEN-REPLAY] frame={} draws={} expanded=true sealed=true presented=true source_complete=true",
+            frame->sequence,draws.size());
       staged=result==gpu::NativeFrameSubmission::IncompleteSource;
       if(result!=gpu::NativeFrameSubmission::Submitted) {
         const auto* detail=owner->native_executor->LastFailure();
