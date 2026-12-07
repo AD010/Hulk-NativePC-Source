@@ -45,6 +45,7 @@
 #include "eor_original_affine_ui.h"
 #include "eor_resource_generation.h"
 #include "eor_native_prefix_prefetch.h"
+#include "eor_live_prefix_source.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
 #include "eor_qa_rejected_frame.h"
@@ -5482,6 +5483,249 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
 #if defined(HULK_EOR_ONLY)
   gpu::NativePrefixPrefetchBudget prefix_prefetch_;
   bool prefix_bootstrap_attempted_=false;
+  gpu::LivePrefixSource<Frame,CapturedNativePrefix,FrameCapture::kMaxCommands,
+      FrameCapture::kMaxDraws> live_source_;
+  std::optional<CapturedNativePrefixQueue::Entry> deferred_live_chunk_;
+  std::vector<gpu::NativeSegmentBoundary> live_marks_;
+  size_t live_sent_marks_=0;
+  uint64_t live_attempted_through_=0,live_skip_through_=0;
+  size_t live_pre_present_submissions_=0,live_pre_present_draws_=0;
+  uint32_t live_perspective_=0,live_archive_models_=0;
+  bool live_fatal_=false;
+  static bool LiveFifoEnabled() noexcept {
+    static const bool enabled=[] {
+      const char* mode=std::getenv("HULK_EOR_LIVE_FIFO");
+      return mode && std::strcmp(mode,"1")==0;
+    }();
+    return enabled;
+  }
+  uint64_t ActiveLiveFrame() const noexcept {
+    return owner && owner->native_executor?owner->native_executor->LiveFrame():0;
+  }
+  void ResetLiveSource() noexcept {
+    live_source_.Reset();live_marks_.clear();live_sent_marks_=0;
+    live_pre_present_submissions_=live_pre_present_draws_=0;
+    live_perspective_=live_archive_models_=0;
+  }
+  void RejectLiveOwner(uint64_t sequence,const char* reason,bool touched) noexcept {
+    // A partially submitted source epoch must NEVER be replayed as a
+    // second complete frame. Preserve resources if device recovery fails.
+    if(touched || ActiveLiveFrame())live_skip_through_=(std::max)(live_skip_through_,sequence);
+    live_attempted_through_=(std::max)(live_attempted_through_,sequence);
+    ReportRejected(sequence,reason);
+    if(owner && owner->native_executor) {
+      auto& executor=*owner->native_executor;
+      if(!executor.AbortLive() || executor.CompletionFailed()) {
+        live_fatal_=true;return;
+      }
+      owner->backend->DiscardUnsubmittedOriginalFontDraws(sequence);
+    }
+    owner.reset();
+    ResetLiveSource();
+  }
+  void SignalLiveMarks() noexcept {
+    const auto sequence=ActiveLiveFrame();
+    if(!sequence || live_source_.Sequence()!=sequence ||
+       live_sent_marks_>=live_marks_.size())return;
+    auto& executor=*owner->native_executor;
+    size_t end=live_sent_marks_;
+    while(end<live_marks_.size() &&
+          live_marks_[end].prefix<=executor.LiveRecordedCommands())++end;
+    if(end==live_sent_marks_)return;
+    if(executor.SubmitLiveCheckpoints(sequence,
+        std::span<const gpu::NativeSegmentBoundary>(live_marks_).subspan(live_sent_marks_,end-live_sent_marks_)))
+      live_sent_marks_=end;
+    else if(!executor.LiveFrame())
+      RejectLiveOwner(sequence,"live native checkpoint submission failed",true);
+  }
+  bool AppendLiveSource(const Frame& source,uint32_t front=0) noexcept {
+    const auto sequence=source.sequence;
+    const bool continuation=ActiveLiveFrame()==sequence;
+    if(live_fatal_ || !sequence || sequence<=live_skip_through_ ||
+       (!continuation && (ActiveLiveFrame() || sequence<=live_attempted_through_ || front)))return false;
+    bool owns_attempt=continuation;
+    try {
+      if(!host || !host->Device() || !host->Context() || !host->SwapChain() ||
+         !ValidateOriginalOpenCommandTimeline(source) ||
+         std::find_if_not(source.calls.begin(),source.calls.end(),HasRequiredReplaySnapshot)!=source.calls.end())
+        return false;
+      std::optional<OfflineShaderPack> current;
+      {
+        std::lock_guard lock(g_mutex);
+        if(retired)return false;
+        current=g_offline_shader_pack;
+      }
+      const auto* pack=continuation?&owner->pack:(current?&*current:nullptr);
+      if(!pack || !pack->shaders || !pack->effects || !pack->reflection ||
+         !pack->samplers || !pack->virtual_ids)return false;
+      if(continuation) {
+        if(!owner->SameWorkerHandles()) {
+          RejectLiveOwner(sequence,"live native device changed",true);return false;
+        }
+        if(source.commands.size()==owner->native_executor->LiveRecordedCommands())
+          return source.calls.size()==owner->native_executor->LiveRecordedDraws();
+      } else if(!host->ResizeToClient())return false;
+      const auto& swap=host->SwapChain()->GetDesc();
+      const native::Size physical{swap.Width,swap.Height};
+      const auto plan=OriginalOpenTargetContract(source,physical,*pack,front,
+          continuation?owner->contract.output.samples:0u);
+      // An undecidable Resolve or an as-yet-uninitialized graph can become
+      // admissible when the next authentic source delta arrives.
+      if(!plan)return false;
+      size_t first=0;
+      if(!continuation) {
+        live_attempted_through_=sequence;
+        const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
+            resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
+            resources && resources->MatchesShaderPack(*pack));
+        owner.reset();
+        owns_attempt=true;
+        if(update==gpu::NativeResourceUpdate::Recreate) {
+          resources.reset();
+          resources=std::make_shared<AutomaticEorResources>(host->Device(),*pack,archives,root,candidate);
+        } else if(update==gpu::NativeResourceUpdate::ReplaceShaderPack) {
+          resources->shaders.Clear();resources->pack=*pack;
+        }
+        owner=std::make_unique<AutomaticEorOwner>(
+            OriginalFrameGpu{nullptr,host.get()},resources,plan->contract,plan->plan);
+        AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
+      } else {
+        first=owner->native_executor->LiveRecordedDraws();
+        if(!owner->backend->ExtendLiveOpenReplay(source,plan->plan,plan->contract.format.full_color_overwrites))
+          throw std::runtime_error("Live target graph extension rejected");
+        owner->contract=plan->contract;
+      }
+      std::vector<std::shared_ptr<const model::UploadedOriginalModel>> models;
+      auto draws=owner->Prepare(source,models,nullptr,first,continuation);
+      uint32_t perspective=0,archive_models=0;
+      const auto guest=owner->contract.output.original_guest;
+      if(guest.width && guest.height) {
+        const auto aspect=double(guest.width)/guest.height;
+        for(const auto& item:draws) {
+          if(item.original_dynamic_font_draw || !item.draw.index_count ||
+             item.original_point_list || item.original_line_list || item.original_rect_list ||
+             item.draw.original_vertex_only || !item.draw.guest_shader_constants)continue;
+          const auto* vertex=owner->pack.shaders->Find(item.vertex_source_sha256,aot::Stage::Vertex);
+          const auto* reflected=owner->pack.reflection->Find(item.vertex_source_sha256,aot::Stage::Vertex);
+          if(!vertex || !reflected || !aot::IdentifyLiveScalarProjection(*vertex,*reflected,
+              *item.draw.guest_shader_constants,aspect))continue;
+          ++perspective;
+          if(!item.original_runtime_draw && item.original_model_hash &&
+             item.original_mesh_header_offset!=SIZE_MAX)++archive_models;
+        }
+      }
+      bool cancelled=false;
+      {
+        std::lock_guard lock(g_mutex);cancelled=retired;
+      }
+      if(cancelled)throw std::runtime_error("Live native session retired");
+      std::vector<std::shared_ptr<const void>> retained(models.begin(),models.end());
+      const auto result=owner->native_executor->AppendLivePrefix(
+          owner->contract.output,draws,source,std::move(retained));
+      if(result!=gpu::NativePrefixSubmission::Recorded) {
+        RejectLiveOwner(sequence,owner->native_executor->LastFailure(),
+            continuation || result==gpu::NativePrefixSubmission::FailedAfterGpu);
+        return false;
+      }
+      live_perspective_+=perspective;live_archive_models_+=archive_models;
+      {
+        std::lock_guard lock(g_mutex);
+        if(g_collector.NextFrameSequence()==sequence && !g_collector.HasRecordedPresent()) {
+          ++live_pre_present_submissions_;live_pre_present_draws_+=draws.size();
+        }
+      }
+      SignalLiveMarks();
+      return ActiveLiveFrame()==sequence;
+    } catch(const std::exception& e) {
+      if(owns_attempt)RejectLiveOwner(sequence,e.what(),continuation);
+      return false;
+    } catch(...) {
+      if(owns_attempt)RejectLiveOwner(sequence,"live source staging exception",continuation);
+      return false;
+    }
+  }
+  void ConsumeLiveChunk(CapturedNativePrefixQueue::Entry& chunk) noexcept {
+    if(!LiveFifoEnabled() || live_fatal_ || chunk.range.frame<=live_skip_through_)return;
+    const auto sequence=chunk.range.frame;
+    if(live_source_.Sequence()!=sequence) {
+      if(ActiveLiveFrame())return;
+      ResetLiveSource();
+    }
+    if(chunk.checkpoint) {
+      if(live_source_.Sequence()!=sequence || live_marks_.size()>=gpu::NativeSegmentCompletion::Capacity)return;
+      try {
+        live_marks_.push_back(*chunk.checkpoint);
+        if(!gpu::ValidNativeSegmentBoundaries(live_marks_,UINT32_MAX,live_marks_.front().device)) {
+          live_marks_.pop_back();return;
+        }
+        SignalLiveMarks();
+      } catch(...) {}
+      return;
+    }
+    if(!live_source_.Append(chunk.range,std::move(chunk.payload))) {
+      if(ActiveLiveFrame()==sequence)RejectLiveOwner(sequence,"live FIFO delta discontinuity",true);
+      return;
+    }
+    const auto* source=live_source_.Source();
+    if(!source || source->commands.back().kind==CommandKind::Present)return;
+    bool still_open=false;
+    try {
+      std::lock_guard lock(g_mutex);
+      still_open=!retired && g_collector.NextFrameSequence()==sequence &&
+          !g_collector.HasRecordedPresent() && !g_frames_for_native.Peek();
+    } catch(...) {}
+    if(ActiveLiveFrame()==sequence || still_open)AppendLiveSource(*source);
+  }
+  void FinishLiveSource(const std::shared_ptr<const Frame>& source) noexcept {
+    const auto sequence=source->sequence;
+    try {
+      if(!live_source_.Extends(*source) || !ValidateOriginalCommandTimeline(*source) ||
+         NormalizeOriginalSurfaceEpochs(source)!=source)
+        throw std::runtime_error("Live source final epoch or surface identity changed");
+      const auto physical=owner->contract.output.backbuffer;
+      const auto closed=OriginalTargetContract(*source,physical,owner->pack);
+      if(!closed)throw std::runtime_error("Live terminal graph not independently proven");
+      const auto front=source->commands.back().gpr[1];
+      const auto terminal=std::find_if(source->commands.begin(),source->commands.end(),
+          [front](const auto& c){return c.kind==CommandKind::Resolve && c.gpr[3]==front;});
+      const auto count=static_cast<size_t>(terminal-source->commands.begin());
+      const auto recorded=owner->native_executor->LiveRecordedCommands();
+      if(terminal==source->commands.end() || count<recorded)
+        throw std::runtime_error("Live terminal Resolve overlaps recorded commands");
+      if(count>recorded) {
+        Frame prefix=*source;
+        prefix.commands.resize(count);
+        if(!AppendLiveSource(prefix,front)) {
+          if(ActiveLiveFrame())RejectLiveOwner(sequence,"live final prefix admission failed",true);
+          return;
+        }
+      }
+      if(host->BeginCloudFrameEvidence(sequence))
+        host->SetCloudFrameEvidence(live_perspective_,live_archive_models_);
+      const auto result=owner->native_executor->FinishLive(*source,closed->format.full_color_overwrites);
+      if(result!=gpu::NativeFrameSubmission::Submitted) {
+        RejectLiveOwner(sequence,owner->native_executor->LastFailure(),true);return;
+      }
+      owner->contract=*closed;
+      live_skip_through_=(std::max)(live_skip_through_,sequence);
+      last_rejection_.clear();
+      {
+        std::lock_guard lock(g_mutex);
+        if(!retired)hulk::GameWindowPublishNativeViewport(physical.width,physical.height,
+            closed->output.original_guest.width,closed->output.original_guest.height);
+      }
+      try {
+        if(!presented_ || sequence%120u==0u)
+          REXLOG_INFO("[HULK/EOR-LIVE-FIFO] frame={} commands={} draws={} pre_present_submissions={} pre_present_draws={} presented=true",
+              sequence,source->commands.size(),source->calls.size(),
+              live_pre_present_submissions_,live_pre_present_draws_);
+      } catch(...) {}
+      presented_=true;
+      ResetLiveSource();
+    } catch(const std::exception& e) {RejectLiveOwner(sequence,e.what(),true);}
+      catch(...) {RejectLiveOwner(sequence,"live source finalization exception",true);}
+  }
+
   // Use the immutable source shader identities in a received prefix to
   // create available native modules before the complete frame arrives.
   // Never derive pipeline state or admit a Draw from this speculative work.
@@ -5620,7 +5864,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
 #if defined(HULK_EOR_ONLY)
       // A bounded Drain may leave entries accepted during this pass.
       // Re-arm even without another source Draw or ticket notification.
-      more=more || !g_native_prefixes.Empty();
+      more=more || !g_native_prefixes.Empty() || bool(deferred_live_chunk_);
 #endif
       if(more && !retired)NotifyLocked();
     } catch (...) {}
@@ -5652,9 +5896,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       try {
         std::lock_guard lock(g_mutex);
         if(retired)return;
-        chunk=g_native_prefixes.Take();
+        if(deferred_live_chunk_) {chunk=std::move(deferred_live_chunk_);deferred_live_chunk_.reset();}
+        else chunk=g_native_prefixes.Take();
       } catch(...) {return;}
       if(!chunk)break;
+      if(ActiveLiveFrame() && chunk->range.frame>ActiveLiveFrame()) {
+        deferred_live_chunk_=std::move(chunk);break;
+      }
       if(chunk->checkpoint) {
         // The exclusive owner now receives exact standalone source labels
         // in FIFO order, including multiple labels at the same prefix.
@@ -5668,6 +5916,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
               REXLOG_INFO("[HULK/EOR-NATIVE-TICKET] frame={} device={:08X} ticket={:08X} command_prefix={} source_received=true gpu_completed=false",
                   chunk->range.frame,mark.device,mark.ticket,mark.prefix);
           } catch(...) {}
+          ConsumeLiveChunk(*chunk);
         }
         continue;
       }
@@ -5683,12 +5932,15 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
             std::lock_guard lock(g_mutex);
             waiting_for_present=!retired && !g_frames_for_native.Peek();
           } catch(...) {waiting_for_present=false;}
-          if(waiting_for_present) {
+          if(waiting_for_present && !ActiveLiveFrame() && !live_fatal_) {
             PrefetchNativePrefix(chunk->range.frame,chunk->payload.calls);
             PrewarmNativePrefixShaders(chunk->range.frame,chunk->range.draw_begin,
                 chunk->payload.calls,shader_attempts);
           }
         }
+        ConsumeLiveChunk(*chunk);
+      } else if(ActiveLiveFrame()==chunk->range.frame && ActiveLiveFrame()) {
+        RejectLiveOwner(chunk->range.frame,"invalid live FIFO payload",true);
       }
     }
 #endif
@@ -5698,13 +5950,26 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       const auto latest=g_frames_for_native.Peek();
       if(latest) {
         if(latest->dropped || latest->dropped_commands) {
-          ReportRejected(latest->sequence,"dropped original commands");
-          return;
+          frame=latest;
+        } else {
+          frame=g_frames_for_native.ClaimLatestIndependentIfSequence(latest->sequence);
+          if(!frame)ReportRejected(latest->sequence,"source frame not independently claimable");
         }
-        frame=g_frames_for_native.ClaimLatestIndependentIfSequence(latest->sequence);
-        if(!frame)ReportRejected(latest->sequence,"source frame not independently claimable");
       }
     } catch (...) {return;}
+#if defined(HULK_EOR_ONLY)
+    if(live_fatal_)return;
+    if(const auto active=ActiveLiveFrame()) {
+      if(frame && frame->sequence==active) {FinishLiveSource(frame);return;}
+      if((frame && frame->sequence>active) || (!frame && deferred_live_chunk_))
+        RejectLiveOwner(active,"live source Present superseded",true);
+      else return;
+    }
+    if(live_fatal_ || (frame && frame->sequence<=live_skip_through_))return;
+#endif
+    if(frame && (frame->dropped || frame->dropped_commands)) {
+      ReportRejected(frame->sequence,"dropped original commands");return;
+    }
     if(!frame) {
 #if defined(HULK_EOR_ONLY)
       // Upload only on this existing GPU owner thread, with the same
