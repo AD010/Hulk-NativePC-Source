@@ -34,7 +34,7 @@ def build(root,original,rig,out):
       'Havoks':(p/'HAVOKS.ARC','3ce309eb6bdc81c05b6133497af0ffeaa62c5ba7a94e3405d4195202cb60a224',p/'HAVOKS(1).ARC','56311212d509fd2b38366f6aa5756e4efeb081015dff898212d04cce3677fca8',root/'HAVOKS.ARC','f25922c1d3b1128d23e01724c535cbbaeec02035d6ea6464af90bc76cb3cd1f8',base,'hulkpc_xbphys_'),
       'HavokMopps':(p/'HAVOKMOP.ARC','d83dfe00cdf38a2518afafc1d7029bfd3085bddf6739ebd17aea2e4a51c2523d',p/'HAVOKMOP(1).ARC','0ea4b1d6f9f97eac0f3f3558d8315460d14a34d2bbed01f04a9bd962f802920a',p/'variants/HAVOKMOP.ARC','d7a9a3b701d448369e4bfdd13c78732f9ba61ee6edb346f42caa402f2a217146',var,'hulkpc_xbmopp_'),
       'Skeletons':(rig/'SKELETON.ARC','4b2c6d1c4989744cce4eff39f63343f982a38718e71b7d2dec9b4e4136e24a02',rig/'SKELETON(1).ARC','f6b95d9e66b65b80a3a5bf3f8bd13d2f28739f832ebd0533ab97a46ef0b373ae',p/'variants/SKELETON.ARC','2a4905e49d640d1b4e6f54e053d19e0b8c32befbe9e0d507f1262a8b298642d2',var,'hulkpc_xbskel_')}
-    maps={};summary={};union={g:dict(rows) for g,rows in xb.items()}
+    resource_rows=[];maps={};summary={};union={g:dict(rows) for g,rows in xb.items()}
     for cat,(pp,ph,xp,xh,tp,th,tg,prefix) in configs.items():
         a,b,c=read(pp,ph),read(xp,xh),read(tp,th);pr,xr,tr=pc[cat],xb[cat],tg[cat]
         r.pcfooter(a,pr);r.xbfooter(b,xr);r.pcfooter(c,tr)
@@ -63,6 +63,8 @@ def build(root,original,rig,out):
                 else:target=r.zlib.crc32(name.upper());decoded=sk.decode(native,'<',k);payload=sk.encode((name,*decoded[1:]),'<')
                 need(target not in pr and target not in xr,'alias collision');aliases+=1
             need(r.rec(c,tr,target)==payload,'target physics bytes');mapping[k]=target
+            group={'Skeletons':0,'HavokMopps':1,'Havoks':2}[cat]
+            resource_rows.append((group,k,target,len(source),len(payload),hashlib.sha256(source).digest(),hashlib.sha256(payload).digest()))
         need(len(set(mapping.values()))==len(mapping),'duplicate physical target')
         maps[cat]=mapping;union[cat]=dict(tr)
         summary[cat]={'pc_preserved':len(pr),'source_verified':len(xr),'aliases':aliases,'target_records':len(tr)}
@@ -107,6 +109,10 @@ def build(root,original,rig,out):
     need(len(rows)==818 and counts=={'stages':1709,'stages_with_havok':1621,'Havoks_remaps':312,'Skeletons_remaps':6} and refs_count=={'Havoks':1621,'Skeletons':13,'HavokMopps':1},'source QD census')
     need(changed==['310d77d0','7cc5d6db','c2d51ebb','e4e4a46e','f9118df6','fa51a475'],'skeleton remap census')
     out.mkdir(parents=True,exist_ok=False);(out/'HQDPHY1.bin').write_bytes(output)
+    resource_rows.sort();need(len(resource_rows)==2719,'physics resource catalog count')
+    resource_catalog=struct.pack('<8s4I',b'HPHYRES1',1,2719,84,0)+b''.join(struct.pack('<5I32s32s',*row) for row in resource_rows)
+    (out/'HPHYRES1.bin').write_bytes(resource_catalog)
+    print('HPHYRES1',len(resource_catalog),sha(resource_catalog),flush=True)
     report={'format':'HulkPC-exact-physics-source-bank-v1','physics':summary,'quickdata':len(rows),'counts':dict(counts),'physical_reference_occurrences':dict(refs_count),'changed_from_havok_only':changed,'bank_sha256':sha(output),'bank_bytes':len(output),'rows':rows,'runtime_verified':False,'installation_approved':False}
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:v for k,v in report.items() if k!='rows'},indent=2),flush=True)
 
