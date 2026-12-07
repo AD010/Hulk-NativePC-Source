@@ -84,7 +84,7 @@ static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
     throw std::invalid_argument("Runtime pixel image capture inconsistent");
   TEXTURE_FORMAT format=TEX_FORMAT_UNKNOWN;
   switch(image.format) {
-    case 2:format=TEX_FORMAT_RGBA8_UNORM;break;
+    case 2:format=TEX_FORMAT_R8_UNORM;break;
     case 6:format=(image.fetch[3]&0x7ffffu)==0xd10u ? TEX_FORMAT_RGBA8_UNORM : TEX_FORMAT_BGRA8_UNORM;break;
     case 18:format=TEX_FORMAT_BC1_UNORM;break;
     case 19:format=TEX_FORMAT_BC2_UNORM;break;
@@ -95,12 +95,9 @@ static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
   std::vector<std::byte> expanded;
   TextureSubResData initial{};
   initial.pData=image.pixels.data();initial.Stride=image.row_pitch;
-  if(image.format==2u) {
-    expanded.resize(image.pixels.size()*4u);
-    for(size_t i=0;i<image.pixels.size();++i)
-      std::fill_n(expanded.data()+i*4u,4,image.pixels[i]);
-    initial.pData=expanded.data();initial.Stride=image.width*4u;
-  } else if(xdk::RuntimePixelOpaqueAlpha(image)) {
+  // Original format 2 remains one byte per texel. The exact RRRR
+  // shader view is created after allocation, just like archive R8.
+  if(xdk::RuntimePixelOpaqueAlpha(image)) {
     expanded=xdk::PrepareRuntimeOpaqueAlpha(image);
     if(expanded.size()!=image.pixels.size())
       throw std::invalid_argument("Invalid original opaque-alpha runtime image");
@@ -118,6 +115,8 @@ static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
   result.original_runtime_fetch=image.fetch;result.original_mip_levels=1;
   result.view_kind=view;
   device->CreateTexture(desc,&data,&result.host_texture);
+  if(format==TEX_FORMAT_R8_UNORM && !result.InitializeReplicatedR8View())
+    throw std::runtime_error("Native runtime R8 replicated view unavailable");
   if(!result.host_texture || !result.SRV())
     throw std::runtime_error("Cannot upload captured original runtime pixels");
   return std::make_shared<const UploadedEorTexture>(std::move(result));
