@@ -7,6 +7,7 @@
 #include "eor_original_target_storage.h"
 #include "eor_original_clear_coverage.h"
 #include "eor_native_sample_relayout.h"
+#include "eor_original_surface_backing.h"
 #include "eor_xdk_draw_capture.h"
 #include "eor_rectlist_raster_policy.h"
 #include <array>
@@ -883,15 +884,15 @@ inline std::optional<std::pair<uint32_t,uint32_t>> OriginalTerminalColorHandoff(
     const auto size=*s.original_color_extent;
     if(!pitch || !color || !size.width || !size.height || size.width>8192u || size.height>8192u ||
        (*pitch&0x3fffu)<size.width || ((*pitch>>16u)&3u) || ((*color>>16u)&15u))return {};
-    const uint32_t tiles=(((*pitch&0x3fffu)+79u)/80u)*((size.height+15u)/16u);
-    if(!tiles || (*color&0x7ffu)+tiles>2048u)return {};
+    if(!Original32BitSampleRange(*pitch&0x3fffu,size.height,1u,*color&0x7ffu))return {};
     return Layout{*pitch,*color,size.width,size.height};
   };
   const auto expected=layout(live,fixed);
   const uint32_t dest=live.original_rt0_guest_object;
   if(!expected || terminal->captured_resolve_color_owner!=dest)return {};
-  const uint32_t base=(*expected)[1]&0x7ffu;
-  const uint32_t end=base+((((*expected)[0]&0x3fffu)+79u)/80u)*(((*expected)[3]+15u)/16u);
+  const auto color_range=Original32BitSampleRange((*expected)[0]&0x3fffu,
+      (*expected)[3],1u,(*expected)[1]&0x7ffu);
+  if(!color_range)return {};
   const auto depth_disjoint=[&](const xdk::OriginalVsMatrices& s,
                                 const xdk::OriginalXdkFixedGraphicsState& f) {
     if(!s.original_depth_guest_object || !s.original_depth_extent)return false;
@@ -900,9 +901,8 @@ inline std::optional<std::pair<uint32_t,uint32_t>> OriginalTerminalColorHandoff(
     const auto size=*s.original_depth_extent;
     if(!pitch || !depth || !size.width || !size.height || size.width>8192u || size.height>8192u ||
        (*pitch&0x3fffu)<size.width || ((*pitch>>16u)&3u) || ((*depth>>16u)&1u))return false;
-    const uint32_t lo=*depth&0x7ffu;
-    const uint32_t hi=lo+(((*pitch&0x3fffu)+79u)/80u)*((size.height+15u)/16u);
-    return hi<=2048u && (hi<=base || end<=lo);
+    const auto range=Original32BitSampleRange(*pitch&0x3fffu,size.height,1u,*depth&0x7ffu);
+    return range && range->Disjoint(*color_range);
   };
   // Do not globally alias an owner that was used earlier in this frame.
   // The only newly shared owner is the terminal, read-only wrapper.
@@ -1009,7 +1009,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   };
   std::vector<DeferredDepth> deferred_depth;
   std::map<uint32_t,std::array<uint32_t,4>> backing_witnesses;
-  std::vector<std::pair<uint32_t,uint32_t>> depth_tile_ranges;
+  std::vector<OriginalSampleRange> depth_source_ranges;
   bool backing_complete=true,resolve_backing_observed=false;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
     if(!id || !size.width || !size.height || size.width>8192u || size.height>8192u)return false;
@@ -1141,9 +1141,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const auto color_info=fixed.ReadOriginalXenosRegister(0x2001u);
     const auto depth_info=fixed.ReadOriginalXenosRegister(0x2002u);
     const auto pitch=*surface&0x3fffu;
-    const auto tile_count=((pitch+79u)/80u)*((extent.height+15u)/16u);
+    const auto color_range=color_info?
+        Original32BitSampleRange(pitch,extent.height,1u,*color_info&0x7ffu):std::nullopt;
     if(format->samples!=1u || format->format.color!=NativeColorFormat::Rgba8 ||
-       !color_info || !tile_count || (*color_info&0x7ffu)+tile_count>2048u ||
+       !color_range ||
        !state.original_color_attachments || (clear_flags&0xeu))backing_complete=false;
     else {
       const auto& attachments=*state.original_color_attachments;
@@ -1155,10 +1156,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto [it,inserted]=backing_witnesses.emplace(state.original_rt0_guest_object,layout);
       if(!inserted && it->second!=layout)backing_complete=false;
       if(depth_consumed) {
-        if(!depth_info || !state.original_depth_extent ||
-           *state.original_depth_extent!=extent || (*depth_info&0x7ffu)+tile_count>2048u)
+        const auto depth_range=depth_info?
+            Original32BitSampleRange(pitch,extent.height,1u,*depth_info&0x7ffu):std::nullopt;
+        if(!depth_range || !state.original_depth_extent || *state.original_depth_extent!=extent)
           backing_complete=false;
-        else depth_tile_ranges.emplace_back(*depth_info&0x7ffu,(*depth_info&0x7ffu)+tile_count);
+        else depth_source_ranges.push_back(*depth_range);
       }
     }
     if(draw || (clear_flags&0xeu)) {
@@ -1301,12 +1303,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   if(resolve_backing_observed && backing_complete && colors.size()>1u &&
      backing_witnesses.size()==colors.size()) {
     const auto& common=backing_witnesses.begin()->second;
-    const uint32_t base=common[1]&0x7ffu;
-    const uint32_t end=base+(((common[0]&0x3fffu)+79u)/80u)*((common[3]+15u)/16u);
-    bool exact=std::all_of(backing_witnesses.begin(),backing_witnesses.end(),
+    const auto color_range=Original32BitSampleRange(common[0]&0x3fffu,common[3],1u,common[1]&0x7ffu);
+    bool exact=color_range && std::all_of(backing_witnesses.begin(),backing_witnesses.end(),
         [&](const auto& entry){return entry.second==common;});
-    for(const auto& [lo,hi]:depth_tile_ranges)
-      if(lo<end && base<hi)exact=false;
+    if(color_range)for(const auto& depth_range:depth_source_ranges)
+      if(!depth_range.Disjoint(*color_range))exact=false;
     if(exact)for(const auto id:colors)
       if(id!=*colors.begin())graph.identical_color_backing.emplace(id,*colors.begin());
   }
@@ -1399,11 +1400,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const auto samples=1u<<((*surface>>16u)&3u);
       if(samples!=1u && samples!=4u)return {};
       const auto pitch=*surface&0x3fffu;
-      const auto scale=samples==4u?2u:1u;
-      const auto tiles=((uint64_t(pitch)*scale+79u)/80u)*((uint64_t(size.height)*scale+15u)/16u);
       const auto c=*color&0x7ffu,d=*depth&0x7ffu;
-      if(!tiles || uint64_t(c)+tiles>2048u || uint64_t(d)+tiles>2048u ||
-         !(uint64_t(c)+tiles<=d || uint64_t(d)+tiles<=c))return {};
+      const auto color_range=Original32BitSampleRange(pitch,size.height,samples,c);
+      const auto depth_range=Original32BitSampleRange(pitch,size.height,samples,d);
+      if(!color_range || !depth_range || !color_range->Disjoint(*depth_range))return {};
       return Layouts{{size.width,size.height,pitch,samples,c},{size.width,size.height,pitch,samples,d}};
     };
     for(size_t i=0;i<source.commands.size();++i) {
