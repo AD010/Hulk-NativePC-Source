@@ -13,9 +13,11 @@
 
 namespace hulk::eor::gpu {
 class DiligentEorDirectBackend;
+struct OriginalFullColorOverwrites;
 enum class NativeFrameSubmission : uint8_t {
   IncompleteSource, Submitted, FailedAfterGpu
 };
+enum class NativePrefixSubmission : uint8_t { IncompleteSource, Recorded, FailedAfterGpu };
 class EorNativeFrameExecutor final {
  public:
   EorNativeFrameExecutor(
@@ -44,6 +46,20 @@ class EorNativeFrameExecutor final {
       std::span<const aot::BoundIndexedDraw> ordered_draws,
       const xdk::Frame& source,
       std::vector<std::shared_ptr<const void>> retained_owners={}) noexcept;
+
+  // Record and flush only the new Draws of an independently admitted
+  // cumulative source prefix. No physical Present occurs here.
+  NativePrefixSubmission AppendLivePrefix(const native::FrameGeometry& frame,
+      std::span<const aot::BoundIndexedDraw> new_draws,const xdk::Frame& prefix,
+      std::vector<std::shared_ptr<const void>> retained={}) noexcept;
+  bool SubmitLiveCheckpoints(uint64_t frame,std::span<const NativeSegmentBoundary> marks) noexcept;
+  NativeFrameSubmission FinishLive(const xdk::Frame& source,
+      const OriginalFullColorOverwrites& overwrites) noexcept;
+  bool AbortLive() noexcept;
+  uint64_t LiveFrame() const noexcept;
+  size_t LiveRecordedCommands() const noexcept;
+  size_t LiveRecordedDraws() const noexcept;
+  bool CompletionFailed() const noexcept;
 
   // Poll on the same native Vulkan render thread as Submit; never retire
   // transient font/debris buffers just because the source frame advanced.
