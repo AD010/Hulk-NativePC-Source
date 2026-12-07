@@ -23,7 +23,8 @@ struct EorNativeFrameExecutor::State {
   const aot::ShaderBank* shaders=nullptr;
   const aot::EffectCatalog* effects=nullptr;
   const aot::ReflectionBank* reflection=nullptr;
-  Diligent::RefCntAutoPtr<Diligent::IFence> fence;
+  Diligent::RefCntAutoPtr<Diligent::IFence> fence,segment_fence;
+  NativeSegmentCompletion segment_completion;
   uint64_t last_submitted_frame=0;
   bool completion_failed=false;
   std::array<char,768> failure{};
@@ -60,6 +61,9 @@ EorNativeFrameExecutor::EorNativeFrameExecutor(
       // fall back to real WaitForIdle; do not silently disable all Draws.
       try {device->CreateFence(desc,&state->fence);}
       catch (...) {state->fence.Release();}
+      desc.Name="Native EoR verified source segment completion";
+      try {device->CreateFence(desc,&state->segment_fence);}
+      catch (...) {state->segment_fence.Release();}
     }
     state_=std::move(state);
   } catch (...) {
@@ -67,11 +71,22 @@ EorNativeFrameExecutor::EorNativeFrameExecutor(
   }
 }
 EorNativeFrameExecutor::~EorNativeFrameExecutor() noexcept {Shutdown();}
+std::optional<bool> EorNativeFrameExecutor::CompletedSourceSegment(
+    uint64_t frame,uint32_t device,uint32_t ticket) noexcept {
+  RetireCompleted();
+  if(!state_ || !state_->segment_fence)return {};
+  return state_->segment_completion.Completed(frame,device,ticket);
+}
 const char* EorNativeFrameExecutor::LastFailure() const noexcept {
   return state_?state_->failure.data():"Native frame executor not allocated";
 }
 void EorNativeFrameExecutor::RetireCompleted() noexcept {
-  if(!state_ || !state_->fence || !state_->backend)return;
+  if(!state_ || !state_->backend)return;
+  if(state_->segment_fence) {
+    try {state_->segment_completion.Observe(state_->segment_fence->GetCompletedValue());}
+    catch(...) {} // no source ticket is completed by an exception
+  }
+  if(!state_->fence)return;
   try {
     const uint64_t done=state_->fence->GetCompletedValue();
     const auto last=state_->pending.RetireThrough(done);
@@ -174,8 +189,53 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
   if(!state_->pending.Reserve(source.sequence,retained))
     return reject("Native GPU ownership reservation failed");
   try {
+    // Replay can emit several native queue submissions without depending
+    // on the original packet stream. Only source-authenticated standalone
+    // ticket prefixes are eligible; nested/ambiguous issues remain on the
+    // original synchronization service until source streaming is migrated.
+    struct SegmentSubmission {
+      State* state;
+      const xdk::Frame& source;
+      std::span<const NativeSegmentBoundary> marks;
+      size_t next=0,committed=0;
+      void Recorded(size_t prefix) {
+        while(next<marks.size() && marks[next].prefix<=prefix)++next;
+        if(next==committed || !prefix || prefix>source.commands.size())return;
+        const auto& last=source.commands[prefix-1];
+        const bool final=prefix==source.commands.size();
+        const bool intermediate=last.kind==xdk::CommandKind::Resolve &&
+            last.gpr[3]!=source.commands.back().gpr[1];
+        // Flush only after an actual completed native intermediate copy,
+        // outside an explicit render pass. DrawIndexed rebinds its PSO
+        // and all shader resources after the context reset. Other prefix
+        // records are coalesced into the next safe submission boundary.
+        if(!final && !intermediate)return;
+        const auto batch=marks.subspan(committed,next-committed);
+        state->segment_completion.Observe(state->segment_fence->GetCompletedValue());
+        if(!state->segment_completion.CanRecordBatch(source.sequence,batch)) {
+          // A saturated ledger cannot claim completion. Skip its labels;
+          // do not stall or invalidate an otherwise correct native frame.
+          committed=next;return;
+        }
+        const auto signal=state->segment_completion.NextSignal();
+        state->context->EnqueueSignal(state->segment_fence,signal);
+        if(!state->segment_completion.RecordSubmittedBatch(source.sequence,batch,signal))
+          throw std::runtime_error("Native segment fence identity invariant failed");
+        committed=next;
+        if(intermediate) {
+          state->context->Flush();
+          state->segment_completion.Observe(state->segment_fence->GetCompletedValue());
+        }
+      }
+    } segments{state_.get(),source,source.native_segment_boundaries};
+    aot::NativeReplayProgress progress{};
+    if(state_->segment_fence && !segments.marks.empty() &&
+       ValidNativeSegmentBoundaries(segments.marks,source.commands.size(),source.commands.back().gpr[0]))
+      progress={&segments,[](void* opaque,size_t prefix) {
+        static_cast<SegmentSubmission*>(opaque)->Recorded(prefix);
+      }};
     aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
-        *state_->reflection,*state_->backend,&source,&began_gpu);
+        *state_->reflection,*state_->backend,&source,&began_gpu,progress);
     auto* context=state_->context;
     if(state_->fence && state_->pending.NextSignal()) {
       const uint64_t signal=state_->pending.NextSignal();
