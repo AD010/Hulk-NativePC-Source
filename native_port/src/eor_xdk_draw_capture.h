@@ -12,6 +12,7 @@
 #include "eor_original_resolve_region.h"
 #include "eor_original_virtual_shader_identity.h"
 #include "eor_original_font_source.h"
+#include "eor_native_segment_completion.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -1413,6 +1414,8 @@ struct Frame {
   // historical diagnostics. Required for future independent presentation.
   std::vector<RawCommand> commands;
   uint32_t dropped_commands = 0;
+  // Optional authentic standalone ticket issues, in original command-prefix order.
+  std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries;
 };
 // A complete native frame must include EXACTLY the recorded Draw subsequence
 // and one terminal Present; discarded commands invalidate the full scene.
@@ -1479,6 +1482,8 @@ class FrameCapture {
          !it->gpr[5] && !it->gpr[6])return true;
     return false;
   }
+  uint32_t NextCommandPrefix() const noexcept {return static_cast<uint32_t>(commands_.size());}
+  void RecordNativeSegmentBoundary(uint64_t frame,gpu::NativeSegmentBoundary mark) noexcept;
   void Record(RawDraw call);
   void RecordCommand(const RawCommand& command);
   Frame Finish();
@@ -1489,6 +1494,8 @@ class FrameCapture {
   uint32_t dropped_commands_ = 0;
   std::vector<RawDraw> calls_;
   std::vector<RawCommand> commands_;
+  std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries_;
+  bool native_segments_invalid_=false;
 };
 // Read-only source-proven guest callsite frequency and ABI variability.
 // An LR identifies a callsite lead, NOT an original engine method or layout.
