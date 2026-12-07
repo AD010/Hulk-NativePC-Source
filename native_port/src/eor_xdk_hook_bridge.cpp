@@ -2433,6 +2433,21 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) no
        g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
     PublishNativePrefixLocked(true);
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+    // A standalone ticket can label commands already transferred by the
+    // periodic producer. Publish the label even when no new Draw exists.
+    // This event only proves original issue, not native GPU completion.
+    if(g_notify_exclusive_frame && REXCVAR_GET(hulk_eor_vulkan_replay) &&
+       g_native_prefixes.Frame()==issue.frame && g_native_prefixes.Active(issue.frame)) {
+      if(!g_collector.HasRecordedNativeSegmentBoundary(issue.boundary) ||
+         g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity) {
+        g_native_prefixes.Invalidate(issue.frame);
+      } else if(g_native_prefixes.PushCheckpoint(issue.frame,issue.boundary,{})==
+                gpu::NativePrefixAdmission::Accepted) {
+        g_notify_exclusive_frame();
+      }
+    }
+#endif
   } catch(...) {}
 }
 std::optional<DeliveredFrame> TakeCompletedPpcFrame() {
@@ -5460,6 +5475,22 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         chunk=g_native_prefixes.Take();
       } catch(...) {return;}
       if(!chunk)break;
+      if(chunk->checkpoint) {
+        // The exclusive owner now receives exact standalone source labels
+        // in FIFO order, including multiple labels at the same prefix.
+        // Until incremental GPU recording exists, never signal completion.
+        const auto& mark=*chunk->checkpoint;
+        if(chunk->range.frame && !chunk->range.command_count && !chunk->range.draw_count &&
+           chunk->payload.commands.empty() && chunk->payload.calls.empty() &&
+           mark.device && mark.prefix && mark.prefix==chunk->range.command_begin) {
+          try {
+            if(chunk->range.frame<=10u || chunk->range.frame%120u==0u)
+              REXLOG_INFO("[HULK/EOR-NATIVE-TICKET] frame={} device={:08X} ticket={:08X} command_prefix={} source_received=true gpu_completed=false",
+                  chunk->range.frame,mark.device,mark.ticket,mark.prefix);
+          } catch(...) {}
+        }
+        continue;
+      }
       if(ValidateCapturedNativePrefix(chunk->range,chunk->payload))
         RecordObservedOriginalAotPairDemand(chunk->range.frame,chunk->payload.calls,
             chunk->range.draw_begin);
