@@ -112,8 +112,7 @@ FrameGeometry PlanFrame(const FrameSetup& s) {
           s.original_guest};
 }
 
-void ReplayNativeScene(const FrameGeometry& frame,
-                       std::span<const IndexedDraw> draws, Backend& backend) {
+void ValidateNativeSceneGeometry(const FrameGeometry& frame) {
   Check(frame.world);
   Check(frame.backbuffer);
   Check(frame.original_guest);
@@ -124,8 +123,6 @@ void ReplayNativeScene(const FrameGeometry& frame,
     throw std::invalid_argument("Unsafe native EoR viewport pixel budget");
   if (!frame.direct_engine_path_ready)
     throw std::logic_error("Native EoR draw and shader path not verified");
-  if (draws.empty() && !backend.HasVerifiedClearOnlyScene())
-    throw std::logic_error("No real EoR draw or verified Clear-only timeline captured");
   if (frame.samples != 1 && frame.samples != 2 &&
       frame.samples != 4 && frame.samples != 8)
     throw std::invalid_argument("Unsupported native MSAA sample count");
@@ -136,6 +133,8 @@ void ReplayNativeScene(const FrameGeometry& frame,
       uint64_t(frame.backbuffer.width) * frame.original_guest.height !=
       uint64_t(frame.backbuffer.height) * frame.original_guest.width)
     throw std::invalid_argument("Unverified USA camera aspect conversion");
+}
+void ValidateNativeIndexedDraws(std::span<const IndexedDraw> draws) {
   // HULK/EOR-PREFLIGHT: validate the ENTIRE command batch before beginning
   // a host GPU scene. Previously, a bad draw late in a frame threw AFTER
   // BeginScene and earlier draws, leaving a partially submitted render pass
@@ -146,6 +145,13 @@ void ReplayNativeScene(const FrameGeometry& frame,
         uint64_t(draw.first_index) + draw.index_count > UINT32_MAX)
       throw std::invalid_argument("Incomplete actual EoR geometry/shader submission");
   }
+}
+void ReplayNativeScene(const FrameGeometry& frame,
+                       std::span<const IndexedDraw> draws, Backend& backend) {
+  ValidateNativeSceneGeometry(frame);
+  if(draws.empty() && !backend.HasVerifiedClearOnlyScene())
+    throw std::logic_error("No real EoR draw or verified Clear-only timeline captured");
+  ValidateNativeIndexedDraws(draws);
   // Keep the complete-frame preflight above. The native execution itself
   // is now an explicit open scene with ordered recording and a separate
   // terminal operation; a segment boundary must not reopen attachments.

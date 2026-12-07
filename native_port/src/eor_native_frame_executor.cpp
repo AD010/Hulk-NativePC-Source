@@ -288,13 +288,32 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       progress={&segments,[](void* opaque,size_t prefix) {
         static_cast<SegmentSubmission*>(opaque)->Recorded(prefix);
       }};
-    // Open the real Clear-only prefix without preparing any future Draw.
-    if(open && open->initial.draws<draws.size()) {
-      if(open->initial.draws)progress.first_preflight_draws=open->initial.draws;
-      else progress.initial_clear_prefix=open->initial.commands;
+    // Use the append-only recorder for a genuine captured epoch. The
+    // diagnostic producer still owns a complete source here; Append itself
+    // neither receives nor consults its future terminal command.
+    if(open && source.native_prefix_epoch && open->extended.draws==draws.size()) {
+      aot::OriginalOpenAotRecorder recording(frame,source.sequence,source.commands.back().gpr[0],
+          source.commands.back().gpr[1],source.native_prefix_epoch,*state_->shaders,
+          *state_->effects,*state_->reflection,*state_->backend,&began_gpu,progress);
+      xdk::Frame prefix{};prefix.sequence=source.sequence;
+      prefix.native_prefix_epoch=source.native_prefix_epoch;
+      const auto append=[&](const OriginalOpenTargetPlan& plan) {
+        const auto first=prefix.calls.size();
+        prefix.commands.insert(prefix.commands.end(),source.commands.begin()+prefix.commands.size(),
+            source.commands.begin()+plan.commands);
+        prefix.calls.insert(prefix.calls.end(),source.calls.begin()+first,source.calls.begin()+plan.draws);
+        recording.Append(prefix,draws.subspan(first,plan.draws-first));
+      };
+      append(open->initial);append(open->extended);
+      recording.Finish(source);
+    } else {
+      if(open && open->initial.draws<draws.size()) {
+        if(open->initial.draws)progress.first_preflight_draws=open->initial.draws;
+        else progress.initial_clear_prefix=open->initial.commands;
+      }
+      aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
+          *state_->reflection,*state_->backend,&source,&began_gpu,progress);
     }
-    aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
-        *state_->reflection,*state_->backend,&source,&began_gpu,progress);
     if(open && (!segments.extended || !segments.sealed))
       throw std::runtime_error("Native open scene replay did not reach both source boundaries");
     auto* context=state_->context;

@@ -95,9 +95,11 @@ class ForwardingBackend final : public native::Backend {
   ForwardingBackend(std::span<const BoundIndexedDraw> draws,
                     const ShaderBank& bank,const ReflectionBank& reflection,
                     ShaderBindingBackend& target,const xdk::Frame* source,
-                    bool* scene_begin_attempted,NativeReplayProgress progress)
+                    bool* scene_begin_attempted,NativeReplayProgress progress,
+                    bool already_prepared=false)
       :draws_(draws),bank_(bank),reflection_(reflection),
-       target_(target),source_(source),scene_begin_attempted_(scene_begin_attempted),progress_(progress){}
+       target_(target),source_(source),scene_begin_attempted_(scene_begin_attempted),progress_(progress),
+       preflight_end_(already_prepared?draws.size():0u){}
   bool HasVerifiedClearOnlyScene() const override {
     return draws_.empty() && source_ && source_->calls.empty() &&
            xdk::ValidateOriginalCommandTimeline(*source_) &&
@@ -521,6 +523,116 @@ std::vector<native::IndexedDraw> ValidateOriginalAotDrawSegment(
     const ReflectionBank& reflection) {
   if(!source_frame)throw std::invalid_argument("Missing original Draw segment frame");
   return ValidateAotDrawBatch(source_frame,first_ordinal,original_draws,draws,bank,effects,reflection);
+}
+OriginalOpenAotRecorder::OriginalOpenAotRecorder(native::FrameGeometry frame,uint64_t sequence,
+    uint32_t device,uint32_t front,std::shared_ptr<const uint8_t> epoch,
+    const ShaderBank& bank,const EffectCatalog& effects,const ReflectionBank& reflection,
+    ShaderBindingBackend& backend,bool* attempted,NativeReplayProgress progress)
+    :frame_(frame),sequence_(sequence),device_(device),front_(front),epoch_(std::move(epoch)),
+     bank_(bank),effects_(effects),reflection_(reflection),backend_(backend),
+     attempted_(attempted),progress_(progress) {
+  if(attempted_)*attempted_=false;
+  native::ValidateNativeSceneGeometry(frame_);
+  if(!sequence_ || !device_ || !epoch_)
+    throw std::invalid_argument("Missing immutable original source epoch");
+}
+OriginalOpenAotRecorder::~OriginalOpenAotRecorder() noexcept {Abort();}
+void OriginalOpenAotRecorder::Abort() noexcept {
+  if(finished_ || failed_)return;
+  failed_=true;
+  if(begun_)backend_.AbortScene();
+}
+void OriginalOpenAotRecorder::CheckEpoch(const xdk::Frame& source) const {
+  if(finished_ || failed_ || source.sequence!=sequence_ ||
+     source.native_prefix_epoch!=epoch_ || source.dropped || source.dropped_commands ||
+     source.commands.size()>xdk::FrameCapture::kMaxCommands ||
+     source.calls.size()>xdk::FrameCapture::kMaxDraws ||
+     source.commands.size()<=commands_ || source.calls.size()<draws_)
+    throw std::invalid_argument("Noncontiguous immutable original source epoch");
+}
+void OriginalOpenAotRecorder::Append(const xdk::Frame& prefix,
+    std::span<const BoundIndexedDraw> new_draws) {
+  try {
+    CheckEpoch(prefix);
+    if(!xdk::ValidateOriginalOpenCommandTimeline(prefix) ||
+       prefix.calls.size()-draws_!=new_draws.size())
+      throw std::invalid_argument("Invalid original open Draw range");
+    const auto checked=ValidateOriginalAotDrawSegment(sequence_,static_cast<uint32_t>(draws_),
+        std::span<const xdk::RawDraw>(prefix.calls).subspan(draws_),new_draws,
+        bank_,effects_,reflection_);
+    native::ValidateNativeIndexedDraws(checked);
+    const auto events=std::span<const xdk::RawCommand>(prefix.commands).subspan(commands_);
+    for(const auto& event:events) {
+      if(event.gpr[0]!=device_ ||
+         (event.kind==xdk::CommandKind::Resolve &&
+          (front_ ? event.gpr[3]==front_ : event.gpr[1]!=4u)) ||
+         (event.draw_ordinal==UINT32_MAX && !backend_.CanReplayOriginalXdkCommand(event)))
+        throw std::invalid_argument("Unsupported open source command or undecided terminal copy");
+    }
+    if(!begun_) {
+      const bool admitted=new_draws.empty() ?
+          backend_.PreflightOriginalOpenClearPrefix(prefix) :
+          backend_.PreflightOriginalScene(new_draws);
+      if(!admitted)throw std::runtime_error("Initial native source preflight failed");
+      begun_=true;
+      if(attempted_)*attempted_=true;
+      if(!backend_.BeginScene(frame_.world,frame_.samples))
+        throw std::runtime_error("Native source BeginScene failed");
+    } else if(!new_draws.empty() && !backend_.AppendOriginalScenePreflight(
+          sequence_,static_cast<uint32_t>(draws_),new_draws))
+      throw std::runtime_error("Native source continuation preflight failed");
+    // Reuse the SAME verified Draw/shader binding implementation as ordinary
+    // replay, but give it only this already preflighted batch. The open
+    // recorder, not the legacy full-frame adapter, owns command chronology.
+    ForwardingBackend batch(new_draws,bank_,reflection_,backend_,nullptr,nullptr,{},true);
+    size_t local=0;
+    for(const auto& event:events) {
+      if(event.draw_ordinal!=UINT32_MAX) {
+        if(event.draw_ordinal!=draws_ || local>=checked.size() ||
+           !batch.DrawIndexed(checked[local]))
+          throw std::runtime_error("Native open source Draw failed");
+        ++local;++draws_;
+      } else if(!backend_.ReplayOriginalXdkCommand(event))
+        throw std::runtime_error("Native open source state command failed");
+      progress_.Record(++commands_);
+    }
+    if(local!=checked.size())throw std::logic_error("Incomplete native open Draw batch");
+  } catch(...) {Abort();throw;}
+}
+void OriginalOpenAotRecorder::Finish(const xdk::Frame& complete) {
+  try {
+    CheckEpoch(complete);
+    if(!begun_ || complete.calls.size()!=draws_ ||
+       !xdk::ValidateOriginalCommandTimeline(complete) ||
+       !backend_.CanReplayOriginalXdkTimeline(complete))
+      throw std::invalid_argument("Unverified native terminal epoch");
+    const auto tail=std::span<const xdk::RawCommand>(complete.commands).subspan(commands_);
+    const auto front=tail.back().gpr[1];
+    if(!front || (front_ && front!=front_) || tail.size()<2u ||
+       tail.front().kind!=xdk::CommandKind::Resolve || tail.front().gpr[3]!=front)
+      throw std::invalid_argument("Native source terminal Resolve not observed");
+    for(size_t i=0;i<tail.size();++i) {
+      const auto& event=tail[i];
+      const bool selection=i && i+1u<tail.size();
+      if(event.gpr[0]!=device_ || event.draw_ordinal!=UINT32_MAX ||
+         (selection ? (!xdk::IsOriginalTerminalTargetSelection(event.kind,event.gpr[1]) ||
+                        !backend_.CanReplayOriginalXdkTerminalSelection(event)) :
+                       !backend_.CanReplayOriginalXdkCommand(event)))
+        throw std::invalid_argument("Unsupported native terminal source command");
+    }
+    for(size_t i=0;i+1u<tail.size();++i) {
+      if(!backend_.ReplayOriginalXdkCommand(tail[i]))
+        throw std::runtime_error("Native terminal state failed");
+      ++commands_;
+    }
+    if(!backend_.ResolveScene(frame_.world))throw std::runtime_error("Native terminal Resolve failed");
+    progress_.Record(commands_);
+    if(!backend_.ReplayOriginalXdkCommand(tail.back()) ||
+       !backend_.Composite(frame_.composite,frame_.backbuffer))
+      throw std::runtime_error("Native terminal Present failed");
+    ++commands_;finished_=true;
+    progress_.Record(commands_);
+  } catch(...) {Abort();throw;}
 }
 void ReplayAotScene(const native::FrameGeometry& frame,
                     std::span<const BoundIndexedDraw> draws,

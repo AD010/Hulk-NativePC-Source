@@ -595,6 +595,48 @@ int main(){
       &orderedSource,nullptr,clear_progress);}
   catch(const std::invalid_argument&) {refused_prefix=true;}
   assert(refused_prefix && !invalid_prefix.open_clear_preflights && !invalid_prefix.begin);
+  // Independent source prefixes can issue Draws without access to a
+  // completed timeline, while final Resolve and Present are separate.
+  {
+    auto complete=orderedSource;
+    complete.native_prefix_epoch=std::make_shared<const uint8_t>(0);
+    complete.commands[4].gpr[3]=present.gpr[1];
+    xdk::Frame prefix{};prefix.sequence=complete.sequence;
+    prefix.native_prefix_epoch=complete.native_prefix_epoch;
+    prefix.commands.assign(complete.commands.begin(),complete.commands.begin()+2);
+    Backend streamed;streamed.accept_original_timeline=true;streamed.accept_open_clear=true;
+    std::vector<size_t> recorded;
+    NativeReplayProgress progress{&recorded,[](void* p,size_t n){
+      static_cast<std::vector<size_t>*>(p)->push_back(n);
+    }};
+    OriginalOpenAotRecorder session(geometry,complete.sequence,real_call.gpr[0],0,
+        complete.native_prefix_epoch,shaders,effects,reflection,streamed,nullptr,progress);
+    session.Append(prefix,{});
+    assert(streamed.begin==1 && !streamed.draw && !streamed.resolve && !streamed.composite);
+    prefix.commands.push_back(complete.commands[2]);prefix.calls.push_back(complete.calls[0]);
+    session.Append(prefix,std::span<const BoundIndexedDraw>(ordered).first(1));
+    assert(streamed.draw==1 && !streamed.composite && recorded.size()==3);
+    prefix.commands.push_back(complete.commands[3]);prefix.calls.push_back(complete.calls[1]);
+    session.Append(prefix,std::span<const BoundIndexedDraw>(ordered).subspan(1));
+    assert(streamed.draw==2 && streamed.append_preflights==2 && !streamed.resolve);
+    session.Finish(complete);
+    assert(streamed.begin==1 && streamed.resolve==1 && streamed.composite==1 &&
+           !streamed.abort && recorded==std::vector<size_t>({1,2,3,4,5,6}));
+    bool duplicate=false;
+    try {session.Finish(complete);}catch(const std::invalid_argument&){duplicate=true;}
+    assert(duplicate && streamed.composite==1);
+    Backend rejected;rejected.accept_original_timeline=true;
+    OriginalOpenAotRecorder stale(geometry,complete.sequence,real_call.gpr[0],present.gpr[1],
+        complete.native_prefix_epoch,shaders,effects,reflection,rejected);
+    prefix.commands.resize(3);prefix.calls.resize(1);
+    stale.Append(prefix,std::span<const BoundIndexedDraw>(ordered).first(1));
+    prefix.commands.push_back(complete.commands[3]);prefix.calls.push_back(complete.calls[1]);
+    prefix.native_prefix_epoch=std::make_shared<const uint8_t>(0);
+    bool refused=false;
+    try {stale.Append(prefix,std::span<const BoundIndexedDraw>(ordered).subspan(1));}
+    catch(const std::invalid_argument&){refused=true;}
+    assert(refused && rejected.draw==1 && rejected.abort==1 && !rejected.composite);
+  }
   // The second Draw can be authenticated as an absolute source segment
   // without fabricating a leading Draw or supplying any Present command.
   const auto second_source=std::span<const xdk::RawDraw>(orderedSource.calls).subspan(1);

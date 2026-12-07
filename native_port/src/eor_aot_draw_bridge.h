@@ -277,6 +277,38 @@ std::vector<native::IndexedDraw> ValidateOriginalAotDrawSegment(
     std::span<const BoundIndexedDraw> draws,
     const ShaderBank& bank,const EffectCatalog& effects,
     const ReflectionBank& reflection);
+// A single owner-thread scene, driven by cumulative immutable source prefixes.
+// The caller owns the graph extension and all GPU resource lifetimes. Only
+// FrameCapture/LivePrefixSource-produced append-only epochs may be supplied.
+// No future Draw or Present is needed by Append. Failure aborts once.
+class OriginalOpenAotRecorder final {
+ public:
+  OriginalOpenAotRecorder(native::FrameGeometry frame,uint64_t sequence,uint32_t device,
+      uint32_t front,std::shared_ptr<const uint8_t> epoch,
+      const ShaderBank& bank,const EffectCatalog& effects,const ReflectionBank& reflection,
+      ShaderBindingBackend& backend,bool* scene_begin_attempted=nullptr,
+      NativeReplayProgress progress={});
+  ~OriginalOpenAotRecorder() noexcept;
+  OriginalOpenAotRecorder(const OriginalOpenAotRecorder&)=delete;
+  OriginalOpenAotRecorder& operator=(const OriginalOpenAotRecorder&)=delete;
+  void Append(const xdk::Frame& prefix,std::span<const BoundIndexedDraw> new_draws);
+  void Finish(const xdk::Frame& complete);
+ private:
+  void CheckEpoch(const xdk::Frame& source) const;
+  void Abort() noexcept;
+  native::FrameGeometry frame_;
+  uint64_t sequence_;
+  uint32_t device_,front_;
+  std::shared_ptr<const uint8_t> epoch_;
+  const ShaderBank& bank_;
+  const EffectCatalog& effects_;
+  const ReflectionBank& reflection_;
+  ShaderBindingBackend& backend_;
+  bool* attempted_;
+  NativeReplayProgress progress_;
+  size_t commands_=0,draws_=0;
+  bool begun_=false,finished_=false,failed_=false;
+};
 void ReplayAotScene(const native::FrameGeometry& frame,
                     std::span<const BoundIndexedDraw> draws,
                     const ShaderBank& bank, const EffectCatalog& effects,
