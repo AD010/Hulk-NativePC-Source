@@ -5,6 +5,7 @@
 #include "eor_original_vm_context_range_builders.h"
 #include "eor_original_vm_context_melee_builders.h"
 #include "eor_original_vm_context_attack_builders.h"
+#include "eor_original_vm_context_state_builders.h"
 
 namespace hulk::eor::source_fields {
 // Dispatch only authenticated original method identities (record thunk or
@@ -33,6 +34,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
     case 0x82143680u: case 0x821fc6f8u:
       BuildOriginalContextGetWeaponType(frame,ops);return true;
     default:
+      if(TryBuildOriginalContextState(method,frame,ops))return true;
       // A backend without these ABI capabilities must not report success
       // or execute an opaque original function as a substitute.
       if constexpr(requires(std::uint32_t a){ops.CallContextMeleeObject(a,a);ops.CallContextMeleeRadiusBits(a,a);}){
