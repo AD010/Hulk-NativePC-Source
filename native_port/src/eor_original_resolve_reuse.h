@@ -1,10 +1,11 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <optional>
 
 namespace hulk::eor::gpu {
-// A destination may reuse a full resolve only while both image contents
+// A destination may reuse an exact resolve only while both image contents
 // remain unchanged. A unique write epoch prevents an evicted identity
 // from resurrecting a cached resolve when it returns to the table.
 class OriginalResolveReuse {
@@ -89,6 +90,6 @@ class OriginalResolveReuse {
   std::array<Color,64> colors_{};
   std::array<Resolve,64> resolves_{};
   uint64_t epoch_=0;
-  unsigned next_resolve_=0;
+  std::size_t next_resolve_=0;
 };
 } // namespace hulk::eor::gpu
