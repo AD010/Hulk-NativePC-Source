@@ -1,0 +1,49 @@
+#pragma once
+#include "../native_port/src/eor_live_prefix_source.h"
+#include <cstdlib>
+#include <vector>
+
+inline void TestLivePrefixStorageTransfer() {
+  struct Value {
+    unsigned id=0;
+    unsigned* moves=nullptr;
+    Value(unsigned n,unsigned& counter):id(n),moves(&counter) {}
+    Value(const Value&)=delete;
+    Value& operator=(const Value&)=delete;
+    Value(Value&& x) noexcept:id(x.id),moves(x.moves) {++*moves;}
+    Value& operator=(Value&& x) noexcept {id=x.id;moves=x.moves;++*moves;return *this;}
+  };
+  struct Prefix {
+    std::vector<Value> commands,calls;
+    std::shared_ptr<const uint8_t> native_prefix_epoch;
+  };
+  struct Frame : Prefix {uint64_t sequence=0;unsigned dropped=0,dropped_commands=0;};
+  struct Range {uint64_t frame;size_t command_begin,draw_begin,command_count,draw_count;};
+  auto check=[](bool ok){if(!ok)std::abort();};
+  unsigned moves=0;
+  auto epoch=std::make_shared<const uint8_t>(0);
+  hulk::eor::gpu::LivePrefixSource<Frame,Prefix,8,4> source;
+  for(uint64_t frame=1;frame<=10000;++frame) {
+    Prefix first;first.native_prefix_epoch=epoch;
+    first.commands.reserve(8);first.commands.emplace_back(1,moves);
+    auto* first_data=first.commands.data();moves=0;
+    check(source.Append(Range{frame,0,0,1,0},std::move(first)));
+    check(source.Source() && source.Source()->commands.data()==first_data && moves==0);
+    Prefix draw;draw.native_prefix_epoch=epoch;
+    draw.commands.emplace_back(2,moves);draw.calls.reserve(4);draw.calls.emplace_back(12,moves);
+    auto* draw_data=draw.calls.data();moves=0;
+    check(source.Append(Range{frame,1,0,1,1},std::move(draw)));
+    check(source.Source()->calls.data()==draw_data && moves==1);
+    Prefix suffix;suffix.native_prefix_epoch=epoch;
+    suffix.commands.emplace_back(3,moves);suffix.calls.emplace_back(13,moves);moves=0;
+    check(source.Append(Range{frame,2,1,1,1},std::move(suffix)));
+    auto* open=source.Source();
+    check(open && open->commands.data()==first_data && open->calls.data()==draw_data && moves==2);
+    check(open->commands.size()==3 && open->calls.size()==2 && open->commands[0].id==1 &&
+          open->commands[1].id==2 && open->commands[2].id==3 && open->calls[0].id==12 && open->calls[1].id==13);
+    Prefix wrong;wrong.native_prefix_epoch=std::make_shared<const uint8_t>(0);
+    wrong.commands.emplace_back(4,moves);
+    check(!source.Append(Range{frame,3,2,1,0},std::move(wrong)) && !source.Source());
+    check(!source.Append(Range{frame,0,0,1,0},std::move(wrong)));
+  }
+}
