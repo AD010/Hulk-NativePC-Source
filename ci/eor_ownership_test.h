@@ -95,6 +95,7 @@
 #include "eor_original_vm_expression_dispatch_test.h"
 #include "eor_original_vm_instance_reference_test.h"
 #include "eor_original_vm_instance_queries_test.h"
+#include "eor_original_vm_context_arguments_test.h"
 #include "eor_original_vm_instance_copy_test.h"
 #include "eor_original_vm_instance_archive_test.h"
 #include "eor_original_owner_registry_test.h"
@@ -202,6 +203,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmExpressionDispatch();
   TestOriginalVmInstanceReference();
   TestOriginalVmInstanceQueries();
+  TestOriginalVmContextArguments();
   TestOriginalVmInstanceCopy();
   TestOriginalVmInstanceArchive();
   TestOriginalOwnerRegistry();
