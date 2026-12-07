@@ -57,13 +57,14 @@ int main(int argc,char** argv){
     AliasOwnerCrosswalk owners;assert(owners.Load(ownerBytes,geometry,materials,hash));
     PreparedPhysicsResourceCatalog resources;assert(resources.Load(catalogBytes,hash));
     auto models=entries(modelFixture,0),animations=entries(anim,0),graphs=entries(qds,0);
-    assert(models.size()==750&&animations.size()==5&&graphs.size()==393);
+    const bool generation402=graphs.size()==402;
+    assert(animations.size()==5&&(generation402?models.size()==764:(graphs.size()==393&&models.size()==750)));
     std::map<std::pair<PreparedPhysicsKind,uint32_t>,std::span<const uint8_t>> physics;
     for(size_t p=0;p<physicalFixture.size();){
         assert(physicalFixture.size()-p>=12);uint32_t kind=GeoU32(physicalFixture.data()+p),id=GeoU32(physicalFixture.data()+p+4),n=GeoU32(physicalFixture.data()+p+8);p+=12;
         assert(kind<=2&&n&&n<=physicalFixture.size()-p&&physics.emplace(std::pair{static_cast<PreparedPhysicsKind>(kind),id},std::span<const uint8_t>(physicalFixture).subspan(p,n)).second);p+=n;
     }
-    assert(physics.size()==745);
+    assert(physics.size()==(generation402?758u:745u));
     auto getModel=[&](uint32_t id){auto p=models.find(id);return p==models.end()?std::span<const uint8_t>{}:p->second;};
     auto getAnimation=[&](uint32_t id){auto p=animations.find(id);return p==animations.end()?std::span<const uint8_t>{}:p->second;};
     auto getPhysical=[&](PreparedPhysicsKind kind,uint32_t id){auto p=physics.find({kind,id});return p==physics.end()?std::span<const uint8_t>{}:p->second;};
@@ -92,6 +93,6 @@ int main(int argc,char** argv){
             mem.bytes[base]^=1;assert(!run(getPhysical,getModel,getAnimation,permit,rigOwners));unchanged();++negative;
         }
     }
-    assert(positive==1610&&rigStages>0);
+    assert(positive==(generation402?1646u:1610u)&&rigStages>0);
     std::cout<<"graphs="<<graphs.size()<<" stage_pointer_observations="<<positive<<" rig_stages="<<rigStages<<" meshless="<<meshless<<" null_models="<<emptyModels<<" negative="<<negative<<" physics_rejections="<<physicsRejections<<" model_rejections="<<modelRejections<<" animation_rejections="<<animationRejections<<" lifetime_or_rig_rejections="<<rigRejections<<"\n";
 }
