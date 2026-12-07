@@ -319,7 +319,8 @@ int main(int argc,char** argv) {
     const bool scroll=aot::AuthorizeScrollProjection(bank,effects,reflection);
     std::cout<<"[HULK/PRIVATE-PROJECTION] 35507B65 pass 1 verified position program="
              <<(scroll?"yes":"no")<<'\n';
-    if(scroll)effects.ForEachPair([&](uint32_t effect,uint32_t pass,
+    Require(scroll,"Run 041 scroll projection proof regressed");
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,
         const aot::Digest& vs,const aot::Digest&) {
       if(effect!=0x35507B65u || pass!=1u)return;
       const auto* vertex=bank.Find(vs,aot::Stage::Vertex);

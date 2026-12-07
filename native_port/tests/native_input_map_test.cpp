@@ -12,6 +12,34 @@ static int16_t be(const std::array<uint8_t,16>& s, int at) {
  return static_cast<int16_t>((s[at]<<8)|s[at+1]);
 }
 int main() {
+ // Default Escape delivers exactly one original Start pulse, including
+ // a physical release/repress occurring entirely between guest polls.
+ PauseKeyPulse pause;
+ CHECK(!pause.Poll(true,true,false)); // inherited hold on focus gain
+ CHECK(!pause.Poll(true,false,false));
+ CHECK(pause.Poll(true,true,true));
+ CHECK(!pause.Poll(true,true,false));
+ for(unsigned i=0;i<100u;++i)CHECK(!pause.Poll(true,true,false));
+ CHECK(pause.Poll(true,true,true)); // new physical keydown, no sampled release
+ CHECK(!pause.Poll(true,false,true)); // neutral between consecutive Start pulses
+ CHECK(pause.Poll(true,false,false)); // queued short tap preserved
+ CHECK(!pause.Poll(true,false,false));
+ pause.Reset(); // original Settings/Exit consumed the key
+ CHECK(!pause.Poll(true,true,false));
+ CHECK(!pause.Poll(true,false,false));
+ CHECK(pause.Poll(true,false,true));
+ CHECK(!pause.Poll(false,true,true)); // focus loss or host overlay
+ CHECK(!pause.Poll(true,true,false));
+ CHECK(!pause.Poll(true,false,false));
+ CHECK(pause.Poll(true,true,false)); // physical fallback after neutral
+ Frame pause_frame{};
+ pause_frame.keys=Enter;
+ std::array<uint8_t,16> pause_state{};
+ ApplyFrame(pause_frame,pause_state.data());
+ CHECK(be(pause_state,4)==0x0010);
+ pause_frame.keys=0;
+ ApplyFrame(pause_frame,pause_state.data());
+ CHECK(be(pause_state,4)==0);
  // Start/Confirm taps survive a poll gap, but only for one poll.
  MenuPressLatch presses;
  CHECK(presses.Take()==0);

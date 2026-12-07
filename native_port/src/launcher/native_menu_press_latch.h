@@ -13,4 +13,24 @@ class MenuPressLatch {
  private:
   std::atomic<uint32_t> pending_{0};
 };
+// Escape is a pause toggle, not a held movement button. The original
+// input consumer must observe a neutral Start sample between pulses even
+// when two physical presses and their release occur between guest polls.
+// Caller serializes Poll/Reset; the Win32 first-down queue is separate.
+class PauseKeyPulse {
+ public:
+  void Reset() noexcept {armed_=held_=pending_=release_sample_=false;}
+  bool Poll(bool allowed,bool held,bool queued) noexcept {
+    if(!allowed){Reset();return false;}
+    const bool edge=queued || (armed_ && held && !held_);
+    if(!held || queued)armed_=true;
+    held_=held;
+    pending_=pending_ || edge;
+    if(release_sample_){release_sample_=false;return false;}
+    if(!pending_)return false;
+    pending_=false;release_sample_=true;return true;
+  }
+ private:
+  bool armed_=false,held_=false,pending_=false,release_sample_=false;
+};
 }

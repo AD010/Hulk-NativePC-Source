@@ -124,6 +124,16 @@ std::atomic<bool> g_host_escape{false};
 // Retain a short physical Escape tap until the next game input poll.
 std::atomic<bool> g_pending_pause_press{false};
 input::MenuPressLatch g_pending_menu_presses;
+input::PauseKeyPulse g_escape_pause;
+std::mutex g_escape_pause_mutex;
+void ResetFallbackPause() {
+  std::lock_guard lock(g_escape_pause_mutex);
+  g_escape_pause.Reset();
+}
+bool PollFallbackPause(bool allowed,bool held,bool queued) {
+  std::lock_guard lock(g_escape_pause_mutex);
+  return g_escape_pause.Poll(allowed,held,queued);
+}
 std::atomic<int32_t> g_dx{0}, g_dy{0};
 #if defined(HULK_DEV_TOOLS)
 std::atomic<uint32_t> g_raw_messages{0}, g_stick_motion_polls{0};
@@ -239,6 +249,7 @@ void StorePacket(uint8_t* state, uint32_t packet) {
 void NativeInputConsumeEscape(bool consumed) {
   g_host_escape.store(consumed);
   g_pending_pause_press.store(false);
+  ResetFallbackPause();
 }
 bool NativeInputEnabled();
 void NativeInputClearQueuedMenuPresses() noexcept {
@@ -247,6 +258,7 @@ void NativeInputClearQueuedMenuPresses() noexcept {
   // not only when the game next observes an unfocused input sample.
   g_pending_pause_press.store(false);
   g_pending_menu_presses.Clear();
+  ResetFallbackPause();
 }
 void NativeInputQueueMenuKeyPress(uint32_t key) {
 #ifdef _WIN32
@@ -276,7 +288,7 @@ void NativeInputQueueMenuKeyPress(uint32_t key) {
 void NativeInputQueuePausePress() {
 #ifdef _WIN32
   if(NativeInputEnabled() && HostWindowAcceptsInput() && !PcMenuIsOpen() &&
-     !g_host_escape.load() && !NativeInputUsesEscape())
+     !g_host_escape.load() && !Down(VK_CONTROL) && !Down(VK_MENU) && !NativeInputUsesEscape())
     g_pending_pause_press.store(true);
 #endif
 }
@@ -471,6 +483,7 @@ bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected) {
 bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral,uint32_t menu_keys) {
   if (user != 0 || !state) return false;
   if (!NativeInputEnabled()) {
+    ResetFallbackPause();
     g_pending_pause_press.store(false);
     g_pending_menu_presses.Clear();
     eor::ui::PublishPcPromptInput(false);
@@ -480,6 +493,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   // Xam reports a connected pad and the previous bridge silently did nothing.
   // Do not override a physical controller unless the user opts in explicitly.
   if (real_pad_connected && !REXCVAR_GET(hulk_native_mnk_force)) {
+    ResetFallbackPause();
     g_pending_pause_press.store(false);
     g_pending_menu_presses.Clear();
     eor::ui::PublishPcPromptInput(false);
@@ -490,6 +504,9 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   eor::ui::PublishPcPromptInput(true);
   input::Frame f{};
   if(neutral) {
+    // An original UI owner consumed Escape. A held key must not become
+    // a second Start when that owner closes before the next input poll.
+    ResetFallbackPause();
     g_pending_pause_press.store(false);
     g_pending_menu_presses.Clear();
 #ifdef _WIN32
@@ -581,10 +598,10 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     add(REXCVAR_GET(hulk_bind_start), input::Enter);
     f.keys |= g_pending_menu_presses.Take();
     const bool queued_pause=g_pending_pause_press.exchange(false);
-    const bool held_pause=BindTokenDown("Esc") && !NativeInputUsesEscape();
-    if (held_pause || (queued_pause && !g_host_escape.load() &&
-                       !Down(VK_MENU) && !NativeInputUsesEscape()))
-      f.keys |= input::Enter; // original game Start/Pause, including the title screen
+    const bool allow_pause=!g_host_escape.load() && !Down(VK_MENU) &&
+                           !Down(VK_CONTROL) && !NativeInputUsesEscape();
+    if (PollFallbackPause(allow_pause,Down(VK_ESCAPE),queued_pause))
+      f.keys |= input::Enter; // one original Start/Pause pulse per physical Escape
     add(REXCVAR_GET(hulk_bind_select), input::Tab);
     // Resolve every configurable action regardless of its default device.
     // BindTokenDown gates actual mouse buttons, while keyboard alternatives
@@ -647,6 +664,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   } else {
     // Do not replay a short Escape, look delta or wheel pulse after
     // opening F10 or changing foreground window.
+    ResetFallbackPause();
     g_pending_pause_press.store(false);
     g_pending_menu_presses.Clear();
     ClearPendingMouseInput();
