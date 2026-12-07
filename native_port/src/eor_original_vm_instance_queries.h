@@ -43,4 +43,15 @@ inline constexpr std::uint32_t OriginalVmInstanceTypeTag(){return 112u;}
 template<class Ops> std::uint32_t OriginalVmInstanceMetadataWord12(Ops& ops){return ops.ReadWord(0x82ed2dc0u);}
 template<class Ops> std::uint32_t OriginalVmInstanceMetadataWord16(Ops& ops){return ops.ReadWord(0x82ed2dc4u);}
 template<class Ops> std::uint32_t OriginalVmInstanceMetadataHalf20(Ops& ops){return ops.ReadHalf(0x82ed2dc8u);}
+// USA 821B3768, absolute CTR thunk 82137E50. Confirmed by a call
+// preceding bound construction in 821B4728. This is a two-key resolver
+// for this particular caller context, not the general EInstance hierarchy.
+// The second key requires a nonnull live object at context+72; the original
+// dereferences it without a null check. Preserve the observed tail-call ABI.
+template<class Ops> std::uint32_t ResolveOriginalVmContextOwner(std::uint32_t context,std::uint32_t id,Ops& ops){
+  if(id==0xf24ba49fu)return ops.ReadWord(context+72u);
+  if(id!=0xde32e3deu)return 0u;
+  const auto owner=ops.ReadWord(context+72u);
+  return ops.CallContextOwnerLookup(ops.ReadWord(ops.ReadWord(owner)+408u),owner,id);
+}
 } // namespace hulk::eor::source_fields
