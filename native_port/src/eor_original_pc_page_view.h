@@ -164,6 +164,8 @@ bool WriteStillOwnedPcWidget(Owned&& owned,Write&& write) {
 class OriginalPcNativePageView {
  public:
   bool Active() const noexcept {return owner_!=0;}
+  const char* LastFailure() const noexcept {return last_failure_;}
+  size_t LastFailureSlot() const noexcept {return failure_slot_;}
   // When StateEnter changes roots, restore the old page through its own
   // authenticated identity, never through the newly entered page address.
   template<class Read,class Paint,class Hide>
@@ -217,7 +219,9 @@ class OriginalPcNativePageView {
   }
   template<class Read,class Find,class Paint,class Hide>
   bool Show(uint32_t owner,const PcMenuVisual& frame,Read& read,Find& find,Paint& paint,Hide& hide) {
-    if(!frame.count || frame.count>kNativePcPageRows || !VerifyOriginalPcPageTextAbi(read))return false;
+    last_failure_="none";failure_slot_=kNativePcPageRows;
+    if(!frame.count || frame.count>kNativePcPageRows)return Fail("invalid row count");
+    if(!VerifyOriginalPcPageTextAbi(read))return Fail("text ABI mismatch");
     // Retail may rebuild one row or switch roots during a display change.
     // Recover the page from the live tree rather than closing the PC menu.
     const auto slots_owned=[&](){
@@ -228,17 +232,17 @@ class OriginalPcNativePageView {
     };
     if(Active() && !slots_owned()) {
       if(!OwnerStillLive(read))Discard();
-      else if(!RestoreOwned(read,paint,hide))return false;
+      else if(!RestoreOwned(read,paint,hide))return Fail("previous page restore failed");
     }
     if(!Active() && !Capture(owner,read,find))return false;
-    if(!slots_owned())return false;
+    if(!slots_owned())return Fail("captured page ownership changed");
     // Prepare all strings before changing any native object.
     std::array<NativePcRowText,kNativePcPageRows> text;
     for(size_t i=0;i<frame.count;++i) {
       auto prepared=PrepareNativePcRowText(frame.rows[i],frame.labels[i],frame.values[i],
           values_[i].text_readable && values_[i].id.definition==kTextTemplate &&
           values_[i].vtable==kOriginalPcTextVtable);
-      if(!prepared)return false;
+      if(!prepared)return Fail("invalid row text",i);
       text[i]=std::move(*prepared);
     }
     try {
@@ -256,14 +260,17 @@ class OriginalPcNativePageView {
            (i<frame.count && !WriteStillOwnedPcWidget(label_owned,[&]{
                return PaintOriginalPcTextIfChanged(labels_[i].id.object,text[i].label,read,paint);})) ||
            !WriteStillOwnedPcWidget(label_owned,[&]{return hide(labels_[i].id.object,i>=frame.count);})) {
-          (void)Restore(owner,read,paint,hide);return false;
+          (void)Restore(owner,read,paint,hide);return Fail("native text or visibility setter rejected",i);
         }
       }
-    } catch(...) {(void)Restore(owner,read,paint,hide);return false;}
-    if(!slots_owned()) {(void)Restore(owner,read,paint,hide);return false;}
+    } catch(...) {(void)Restore(owner,read,paint,hide);return Fail("native page setter exception");}
+    if(!slots_owned()) {(void)Restore(owner,read,paint,hide);return Fail("page ownership changed during paint");}
     return true;
   }
  private:
+  bool Fail(const char* reason,size_t slot=kNativePcPageRows) noexcept {
+    last_failure_=reason;failure_slot_=slot;return false;
+  }
   template<class Read>
   bool SlotStillOwned(size_t i,bool label,Read& read) const {
     if(i>=kNativePcPageRows || !OwnerStillLive(read) ||
@@ -275,17 +282,18 @@ class OriginalPcNativePageView {
   template<class Read,class Find>
   bool Capture(uint32_t owner,Read& read,Find& find) {
     const auto root=ReadOriginalWidget(owner,read);
-    if(!root || (root->definition!=kSettingsDefinition && root->definition!=kFrontendSettingsDefinition))return false;
+    if(!root || (root->definition!=kSettingsDefinition && root->definition!=kFrontendSettingsDefinition))return Fail("settings root identity");
     const auto resource=WidgetWord(owner,124,read);
-    if(!resource || !*resource)return false;
+    if(!resource || !*resource)return Fail("settings root resource");
     const auto game=find(owner,WidgetSymbol("gameOptions"));
     const auto audio=find(owner,WidgetSymbol("audioOptions"));
-    if(!game || game->definition!=kGameSettingsDefinition || !audio || audio->definition!=0xDD663BE3u)return false;
-    if(game->parent!=owner || audio->parent!=owner)return false;
+    if(!game || game->definition!=kGameSettingsDefinition)return Fail("gameOptions identity");
+    if(!audio || audio->definition!=0xDD663BE3u)return Fail("audioOptions identity");
+    if(game->parent!=owner || audio->parent!=owner)return Fail("settings group ancestry");
     const auto root_witness=CaptureOriginalPcOwner(*root,read);
     const auto game_witness=CaptureOriginalPcOwner(*game,read);
     const auto audio_witness=CaptureOriginalPcOwner(*audio,read);
-    if(!root_witness || !game_witness || !audio_witness)return false;
+    if(!root_witness || !game_witness || !audio_witness)return Fail("settings group ownership");
     std::array<OriginalPcOwnerWitness,kNativePcPageRows> rows{};
     constexpr std::array<std::string_view,kNativePcPageRows> label_names{
       "InvXLookTxt","InvYLookTxt","VibrationTxt","MusicVolTxt","SFXVolTxt","DialogVolTxt","SubtitlesTxt"};
@@ -297,21 +305,23 @@ class OriginalPcNativePageView {
       const auto group=i<3u?game->object:audio->object;
       const auto row=find(group,WidgetSymbol(label_names[i]));
       const auto value=find(group,WidgetSymbol(value_names[i]));
-      if(!row || row->definition!=kMenuItemTemplate || row->parent!=group ||
-         !value || value->parent!=group)return false;
+      if(!row || row->definition!=kMenuItemTemplate || row->parent!=group)
+        return Fail("MenuItemTxt identity",i);
+      if(!value || value->parent!=group)return Fail("value identity",i);
       const auto row_witness=CaptureOriginalPcOwner(*row,read);
-      if(!row_witness)return false;
+      if(!row_witness)return Fail("MenuItemTxt ownership",i);
       rows[i]=*row_witness;
       const auto label=find(row->object,kTextChild);
-      if(!label || label->parent!=row->object)return false;
+      if(!label || label->parent!=row->object)return Fail("label identity",i);
       auto l=CaptureOriginalPcTextSlot(*label,true,read);
       auto v=CaptureOriginalPcTextSlot(*value,false,read);
-      if(!l || !v)return false;
+      if(!l)return Fail("label text ABI or storage",i);
+      if(!v)return Fail("value text ABI or visibility",i);
       objects[2*i]=l->id.object;objects[2*i+1]=v->id.object;
       labels[i]=std::move(*l);values[i]=std::move(*v);
     }
     std::sort(objects.begin(),objects.end());
-    if(std::adjacent_find(objects.begin(),objects.end())!=objects.end())return false;
+    if(std::adjacent_find(objects.begin(),objects.end())!=objects.end())return Fail("duplicate text object");
     root_=*root_witness;groups_={*game_witness,*audio_witness};rows_=rows;
     labels_=std::move(labels);values_=std::move(values);owner_=owner;resource_=*resource;
     return true;
@@ -322,5 +332,7 @@ class OriginalPcNativePageView {
   std::array<OriginalPcOwnerWitness,kNativePcPageRows> rows_{};
   std::array<OriginalPcTextSlot,kNativePcPageRows> labels_{},values_{};
   std::array<bool,kNativePcPageRows> value_modified_{};
+  const char* last_failure_="none";
+  size_t failure_slot_=kNativePcPageRows;
 };
 } // namespace hulk::eor::ui
