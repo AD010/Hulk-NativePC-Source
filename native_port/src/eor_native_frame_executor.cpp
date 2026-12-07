@@ -121,14 +121,21 @@ bool EorNativeFrameExecutor::CanBeginLivePrefix() noexcept {
 bool EorNativeFrameExecutor::BeginLivePrefix(const native::FrameGeometry& frame,
     std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& prefix,
     std::vector<std::shared_ptr<const void>> retained) noexcept {
+  if(state_)state_->SetFailure("");
   if(!CanBeginLivePrefix() || !prefix.native_prefix_epoch ||
      prefix.sequence<=state_->last_submitted_frame || draws.empty() ||
      draws.size()!=prefix.calls.size() || draws.size()>UINT32_MAX ||
-     !xdk::ValidateOriginalOpenCommandTimeline(prefix))return false;
+     !xdk::ValidateOriginalOpenCommandTimeline(prefix)) {
+    if(state_)state_->SetFailure("Live prefix admission rejected");
+    return false;
+  }
   try {
     const auto& swap=state_->swapchain->GetDesc();
     if(swap.Width!=frame.backbuffer.width || swap.Height!=frame.backbuffer.height ||
-       !state_->pending.Reserve(prefix.sequence,retained))return false;
+       !state_->pending.Reserve(prefix.sequence,retained)) {
+      state_->SetFailure("Live prefix swapchain extent or ownership reservation rejected");
+      return false;
+    }
     state_->live_sequence=prefix.sequence;
     state_->live_commands=prefix.commands.size();
     state_->live_draws=static_cast<uint32_t>(draws.size());

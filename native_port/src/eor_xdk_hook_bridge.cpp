@@ -5934,7 +5934,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         ReportRejected(frame->sequence,"original surface epoch rebind not proven",frame.get());
         return;
       }
-      const bool unchanged_source=frame==replay_frame;
+      [[maybe_unused]] const bool unchanged_source=frame==replay_frame;
       frame=replay_frame;
       const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection,&target_witness);
       if(!contract) {

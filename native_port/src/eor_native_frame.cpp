@@ -149,7 +149,7 @@ void ValidateNativeSceneBatch(const FrameGeometry& frame,
 }
 void ReplayNativeScene(const FrameGeometry& frame,
                        std::span<const IndexedDraw> draws, Backend& backend) {
-  ValidateNativeSceneBatch(frame,draws,backend.HasVerifiedClearOnlyScene());
+  ValidateNativeSceneBatch(frame,draws,draws.empty() && backend.HasVerifiedClearOnlyScene());
   // Keep the complete-frame preflight above. The native execution itself
   // is now an explicit open scene with ordered recording and a separate
   // terminal operation; a segment boundary must not reopen attachments.
