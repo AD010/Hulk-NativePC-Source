@@ -1937,7 +1937,28 @@ inline bool CanSealOriginalOpenTargetStorage(const OriginalOpenTargetPlan& open,
   if(!open.sequence || !open.device || !open.front ||
      complete.front_buffer!=open.front || !complete.HasColor(complete.final_color))
     return false;
+  const auto front=complete.front_buffer,final=complete.final_color;
+  // Plan() registers the terminal destination's metadata, but it is
+  // not an intermediate native texture. Validate that description
+  // against the chosen image before removing ONLY those three entries.
+  // Without this normalization every ordinary terminal Resolve made
+  // the previously admitted graph unequal even with unchanged VkImages.
+  if(complete.HasColor(front) || complete.HasDepthImage(front) ||
+     complete.HasResolve(front) || complete.HasDepthResolve(front))return false;
+  const auto front_extent=complete.extents.find(front);
+  const auto final_extent=complete.extents.find(final);
+  const auto front_format=complete.color_formats.find(front);
+  const auto final_format=complete.color_formats.find(final);
+  const auto front_samples=complete.sample_counts.find(front);
+  if(front_extent==complete.extents.end() || final_extent==complete.extents.end() ||
+     front_extent->second!=final_extent->second ||
+     front_format==complete.color_formats.end() || final_format==complete.color_formats.end() ||
+     front_format->second!=final_format->second ||
+     front_samples==complete.sample_counts.end() || front_samples->second!=1u)return false;
   auto storage=complete;
+  storage.extents.erase(front);
+  storage.color_formats.erase(front);
+  storage.sample_counts.erase(front);
   storage.final_color=storage.front_buffer=0;
   return storage==open.graph;
 }
