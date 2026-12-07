@@ -44,7 +44,18 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("if(!target_.ResolveScene(size))return false;", bridge)
         self.assertIn("terminal_copy_pending_=false;", bridge)
         self.assertIn("if(!target_.Composite(rect,size))return false;", bridge)
-        self.assertIn("if(!final && !intermediate)return;", executor)
+        self.assertIn("const bool exact_checkpoint=marks[next-1].prefix==prefix;", executor)
+        self.assertIn("const bool early=open && exact_checkpoint &&", executor)
+        self.assertIn("(recorded_draw || last.kind==xdk::CommandKind::ClearF);", executor)
+        self.assertIn("const bool submit_now=intermediate || early;", executor)
+        self.assertIn("if(!final && !submit_now)return;", executor)
+        self.assertLess(executor.index("if(restore && !state->backend->SuspendForRecordedSegment())"),
+                        executor.index("state->context->EnqueueSignal(state->segment_fence,signal)"))
+        recorded = executor.split("state->context->EnqueueSignal(state->segment_fence,signal)",1)[1]
+        self.assertLess(recorded.index("state->segment_completion.RecordSubmittedBatch("),
+                        recorded.index("state->context->Flush();"))
+        self.assertLess(recorded.index("state->context->Flush();"),
+                        recorded.index("state->backend->ResumeAfterRecordedSegment()"))
         self.assertLess(executor.index("state->context->EnqueueSignal(state->segment_fence,signal)"),
                         executor.index("state->segment_completion.RecordSubmittedBatch("))
         self.assertIn("state->segment_fence->GetCompletedValue()", executor)
@@ -55,7 +66,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         planner = (root / "eor_diligent_scene_targets.h").read_text()
         epochs = (root / "eor_original_surface_epochs.h").read_text()
         importer = (root / "eor_native_independent_surface_import.h").read_text()
-        self.assertIn("const bool independent_epochs=HasIndependentOriginalSurfaceEpochs(source);", planner)
+        self.assertIn("const bool independent_epochs=open ?", planner)
+        self.assertIn("HasIndependentOriginalOpenSurfaceEpochs(source,open->device,open->front) :", planner)
+        self.assertIn("HasIndependentOriginalSurfaceEpochs(source);", planner)
+        self.assertIn('if(open && !independent_epochs)return reject("open prefix lacks independent surface lifetimes");', planner)
         self.assertIn("if(!independent_epochs)shared_color_evidence.Observe(", planner)
         self.assertIn("if(!independent_epochs)graph.identical_color_backing=", planner)
         self.assertIn("if(!independent_epochs && graph.identical_color_backing.empty())", planner)
@@ -262,7 +276,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
         session=source.split("class ExclusiveEorSession",1)[1].split("g_exclusive_session;",1)[0]
         self.assertIn("void RetireLocked() noexcept {retired=true;pending=false;}",session)
-        self.assertIn("if(std::exchange(pending,false) && !retired)NotifyLocked();",session)
+        finish=session.split("void FinishDrain() noexcept",1)[1].split("void Drain() noexcept",1)[0]
+        self.assertLess(finish.index("bool more=std::exchange(pending,false);"),
+                        finish.index("more=more || !g_native_prefixes.Empty();"))
+        self.assertLess(finish.index("more=more || !g_native_prefixes.Empty();"),
+                        finish.index("if(more && !retired)NotifyLocked();"))
         drain=session.split("void Drain() noexcept",1)[1]
         self.assertLess(drain.index("if(retired)return;"),drain.index("ClaimLatestIndependentIfSequence("))
         self.assertLess(drain.index("if(cancelled)"),drain.index("native_executor->Submit("))
@@ -273,7 +291,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
 
     def test_fullscreen_overwrite_projection_reuses_exact_frame_proof(self):
         source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
-        gate = source.split("std::optional<AutomaticSceneContract> OriginalTargetContract(", 1)[1].split("bool SameAutomaticScene(", 1)[0]
+        gate = source.split("std::optional<AutomaticSceneContract> ProjectAutomaticSceneContract(", 1)[1].split("std::optional<AutomaticSceneContract> OriginalTargetContract(", 1)[0]
+        closed = source.split("std::optional<AutomaticSceneContract> OriginalTargetContract(", 1)[1].split("struct AutomaticOpenContract", 1)[0]
+        opened = source.split("std::optional<AutomaticOpenContract> OriginalOpenTargetContract(", 1)[1].split("bool SameAutomaticScene(", 1)[0]
+        self.assertLess(closed.index("if(!target) {"), closed.index("return ProjectAutomaticSceneContract("))
+        self.assertLess(opened.index("if(!plan) {"), opened.index("auto contract=ProjectAutomaticSceneContract("))
         proof = "result.format.full_color_overwrites.Contains(frame.sequence,static_cast<uint32_t>(ordinal))"
         self.assertEqual(gate.count(proof), 1)
         self.assertLess(gate.index("pack.effects->HasPair("), gate.index(proof))
@@ -445,21 +467,37 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_live_eor_draw_requires_original_frame_timeline(self):
         bridge = (ROOT / "native_port" / "src" /
                   "eor_aot_draw_bridge.cpp").read_text(encoding="utf-8")
-        self.assertIn("if(captured_source && !exact_original_timeline)", bridge)
-        self.assertIn("Live original EoR Draw requires exact XDK frame timeline", bridge)
+        batch = bridge.split("std::vector<native::IndexedDraw> ValidateAotDrawBatch(", 1)[1].split("} // namespace", 1)[0]
+        self.assertIn("value.draw.source_frame!=source_frame", batch)
+        self.assertIn("value.draw.source_ordinal!=expected_draw_ordinal", batch)
+        self.assertLess(batch.index("else if(value.draw.source_frame || value.draw.source_ordinal!=UINT32_MAX)"),
+                        batch.index("Live original EoR Draw requires exact XDK frame timeline"))
+        self.assertIn("if(!MatchesOriginalXdkDraw(original_draws[i],draws[i]))", batch)
+        segment = bridge.split("std::vector<native::IndexedDraw> ValidateOriginalAotDrawSegment(", 1)[1].split("OriginalOpenAotRecorder::OriginalOpenAotRecorder(", 1)[0]
+        self.assertIn("if(!source_frame)throw", segment)
+        self.assertIn("return ValidateAotDrawBatch(source_frame,first_ordinal,original_draws,draws,bank,effects,reflection);", segment)
         replay = bridge.split("void ReplayAotScene(", 1)[1]
-        self.assertLess(
-            replay.index("if(captured_source && !exact_original_timeline)"),
-            replay.index("native::ReplayNativeScene(frame,commands,forward)"),
-            "Missing live chronology must fail before native frame validation")
+        for validation in ("ValidateOriginalAotDrawSegment(exact_original_timeline->sequence,0,",
+                           "ValidateAotDrawBatch(0,0,{},draws,bank,effects,reflection)",
+                           "xdk::ValidateOriginalCommandTimeline(source)"):
+            self.assertLess(replay.index(validation),
+                            replay.index("native::ReplayNativeScene(frame,commands,forward)"))
         begin = bridge.split("bool BeginScene(native::Size size,uint32_t samples) override {", 1)[1]
         begin = begin.split("void AbortScene()", 1)[0]
-        self.assertLess(begin.index("target_.PreflightOriginalScene(draws_)"),
+        self.assertLess(begin.index("target_.PreflightOriginalScene(draws_.first(first))"),
                         begin.index("return target_.BeginScene(size,samples);"))
         native_frame = (ROOT / "native_port/src/eor_native_frame.cpp").read_text()
         native_replay = native_frame.split("void ReplayNativeScene(", 1)[1]
-        self.assertLess(native_replay.index("for (const auto& draw : draws)"),
-                        native_replay.index("backend.BeginScene(frame.world, frame.samples)"))
+        draw_validation = native_frame.split("void ValidateNativeIndexedDraws(", 1)[1].split("void ReplayNativeScene(", 1)[0]
+        self.assertIn("for (const auto& draw : draws)", draw_validation)
+        self.assertIn("throw std::invalid_argument", draw_validation)
+        self.assertLess(native_replay.index("ValidateNativeSceneGeometry(frame)"), native_replay.index("scene.Begin()"))
+        self.assertLess(native_replay.index("ValidateNativeIndexedDraws(draws)"), native_replay.index("scene.Begin()"))
+        self.assertLess(native_replay.index("scene.Begin()"), native_replay.index("scene.Append(0,draws)"))
+        submission = (ROOT / "native_port/src/eor_native_scene_submission.h").read_text()
+        self.assertIn("backend_.BeginScene(frame_.world,frame_.samples)", submission)
+        self.assertIn("if(first!=recorded_", submission)
+        self.assertIn("if(recorded_!=expected_draws)", submission)
         self.assertNotIn("backend.PreflightOriginalScene(draws)", replay)
 
     def test_original_sampler_bijection_rejected_before_gpu_begin(self):
@@ -885,13 +923,21 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_active_vulkan_scene_preflight_is_nondestructive(self):
         backend = (ROOT / "native_port" / "src" /
                    "eor_diligent_aot_backend.cpp").read_text(encoding="utf-8")
-        prepare = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1]
+        initial = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1].split("bool DiligentEorDirectBackend::AppendOriginalScenePreflight(", 1)[0]
+        append = backend.split("bool DiligentEorDirectBackend::AppendOriginalScenePreflight(", 1)[1].split("bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(", 1)[0]
+        self.assertIn("return PreflightOriginalDrawBatch(draws,0u,0u,false);", initial)
+        self.assertIn("return PreflightOriginalDrawBatch(draws,frame,first,true);", append)
+        prepare = backend.split("bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(", 1)[1]
         prepare = prepare.split("bool DiligentEorDirectBackend::BeginScene(", 1)[0]
-        self.assertRegex(prepare, r"if\s*\(s\.scene_open\)\s*return false;")
-        self.assertLess(prepare.index("if(s.scene_open)return false;"),
-                        prepare.index("s.frame_preflight_ready=false;"))
-        self.assertLess(prepare.index("if(s.scene_open)return false;"),
-                        prepare.index("s.packed_constants.clear();"))
+        initial_guard = "if(s.scene_open || first || frame)return false;"
+        self.assertLess(prepare.index(initial_guard), prepare.index("s.frame_preflight_ready=false;"))
+        self.assertLess(prepare.index(initial_guard), prepare.index("s.packed_constants.clear();"))
+        continuation = prepare.split("if(append) {", 1)[1].split("} else {", 1)[0]
+        self.assertIn("if(!s.scene_open || s.finished || s.source_resolve_recorded ||", continuation)
+        self.assertIn("!frame || frame!=s.prepared_frame || first!=s.packed_constants.size() ||", continuation)
+        self.assertIn("first!=s.recorded_draws)return false;", continuation)
+        self.assertNotIn("s.packed_constants.clear()", continuation)
+        self.assertNotIn("s.frame_preflight_ready=false", continuation)
 
     def test_indexed_source_windows_do_not_assume_triangle_aligned_start(self):
         # D3D triangle-list index COUNT must be divisible by three, not the
@@ -2007,8 +2053,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         replay = bridge.split("void ReplayAotScene(", 1)[1]
         self.assertLess(replay.index("if(scene_begin_attempted)*scene_begin_attempted=false;"),
                         replay.index("native::ReplayNativeScene(frame,commands,forward)"))
-        self.assertLess(begin.index("target_.PreflightOriginalScene(draws_)"),
+        for preflight in ("target_.PreflightOriginalScene(draws_.first(first))",
+                          "target_.PreflightOriginalOpenClearPrefix(prefix)",
+                          "target_.PreflightOriginalClearOnlyScene(*source_)"):
+            self.assertLess(begin.index(preflight), begin.index("if(!prepared)"))
+        self.assertLess(begin.index("if(!prepared)"),
                         begin.index("if(scene_begin_attempted_)*scene_begin_attempted_=true;"))
+        self.assertIn("throw std::runtime_error(detail && *detail?detail:", begin)
         worker = worker.split("bool ReplayNextVerifiedPpcFrame(", 1)[1]
         worker = worker.split("void CapturePpcDraw(", 1)[0]
         self.assertNotIn("if(reached_gpu)*reached_gpu=true;", worker)
@@ -2043,7 +2094,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         prepare = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1]
         prepare = prepare.split("bool DiligentEorDirectBackend::BeginScene(", 1)[0]
         self.assertIn("d.source_ordinal!=next_original_ordinal", prepare)
-        self.assertIn("d.source_ordinal!=prepared_constants.size()", prepare)
+        self.assertIn("d.source_ordinal!=size_t(first)+prepared_constants.size()", prepare)
+        self.assertIn("prepared_constants.at(item.draw.source_ordinal-first)", prepare)
+        self.assertIn("first!=s.packed_constants.size()", prepare)
+        self.assertIn("first!=s.recorded_draws", prepare)
+        self.assertIn("for(auto& packed:prepared_constants)s.packed_constants.push_back(std::move(packed));", prepare)
         self.assertIn("prepared_constants.reserve(draws.size())", prepare)
         self.assertIn("prepared_constants.push_back(std::move(packed));", prepare)
         self.assertIn("item.draw.source_frame!=captured_frame", prepare)
@@ -2280,7 +2335,17 @@ class NativeEorLinkCoverage(unittest.TestCase):
 
     def test_exclusive_target_plan_precedes_resource_generation(self):
         source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
-        drain=source.split("class ExclusiveEorSession",1)[1].split("void Start",1)[0]
+        session=source.split("class ExclusiveEorSession",1)[1].split("g_exclusive_session;",1)[0]
+        drain=session.split("void Drain() noexcept",1)[1]
+        prefix=session.split("void PrefetchNativePrefix(",1)[1].split("void SaveRejectedFrame(",1)[0]
+        # Speculative immutable archive bootstrap is separate from target admission.
+        bootstrap=prefix.index("std::make_shared<AutomaticEorResources>")
+        self.assertLess(prefix.index("if(prefix_bootstrap_attempted_ || owner)return;"),bootstrap)
+        self.assertLess(prefix.index("if(retired)return;"),bootstrap)
+        self.assertLess(prefix.index("prefix_bootstrap_attempted_=true;"),bootstrap)
+        self.assertNotIn("owner.reset()",prefix)
+        self.assertNotIn("native_executor->Submit(",prefix)
+        self.assertNotIn("std::make_unique<AutomaticEorOwner>",prefix)
         plan=drain.index("OriginalTargetContract(*frame,physical,*current,&target_rejection,&target_witness)")
         self.assertIn('original target contract incomplete: ',drain)
         self.assertIn("target_rejection?target_rejection:",drain)
