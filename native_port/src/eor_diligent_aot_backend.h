@@ -195,6 +195,7 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
 
   // Arm before AOT preflight, consume only in BeginScene; preflight
   // remains whole-frame and validates the exact full target contract.
+  std::optional<OriginalSegmentedReplayPlan> PlanOpenReplay(const xdk::Frame& source) const;
   bool ArmOpenReplay(OriginalOpenTargetPlan plan);
   void ClearArmedOpenReplay() noexcept;
   bool ExtendOpenReplay(const OriginalOpenTargetPlan& plan);
