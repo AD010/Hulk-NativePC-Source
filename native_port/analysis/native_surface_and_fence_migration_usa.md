@@ -53,3 +53,58 @@ for an unsubmitted frame would deadlock. The remaining native adapter
 must establish a segment-level ownership and completion contract
 before replacing those original call paths. No fake success/writeback
 is authorized by this document.
+
+## Native segment checkpoints and independent content epochs
+
+USA source fence issue 82885958–82885A40 (end exclusive), mapped
+instruction SHA-256:
+`87f3f1d12320205e6360d605f65c9f9e72329381db5407f82a838b10684dd241`.
+
+At 82885990 the source loads device+10908. At 8288599C and
+828859A4 it retains the original segment counter and cursor in
+device+13244 and device+13240. The source builds the two completion
+writes at 828859CC–82885A04. Under its explicit special condition,
+82885A28 and 82885A30 also perform CPU stores. At 82885A34–82885A38
+it advances the issued counter by two, including modular wraparound.
+This is not the same event as consuming the ring read pointer.
+
+The native path now captures only standalone, unchanged source
+command prefixes with a verified +2 ticket transition. An issue during
+an active Draw/Clear/Resolve/Present capture scope is not an exact
+prefix witness and is deliberately excluded. The optional generated
+wrapper requires the pinned USA XEX and unique translated body.
+
+The Vulkan replay forwards prefix progress only after successful
+recording. Deferred terminal Resolve is held until the physical
+ResolveScene succeeds, and Present until Composite succeeds. The
+executor uses a separate real CPU-waitable Diligent fence. Source
+ticket labels are coalesced into one signal per actual submission.
+Intermediate submission is restricted to a completed native Resolve
+boundary; no wait on the current frame is issued by the source hook.
+The pinned Diligent DeviceContext.h documents that EnqueueSignal does
+not itself flush and that Flush resets PSO and resource bindings.
+The current native DrawIndexed path explicitly sets its PSO and
+commits shader resources on each draw.
+
+A completed source-labelled native prefix is NOT a proof that all
+original GPU-side memory side effects, ring-consumption state or IRQ
+callbacks have occurred. The native ledger is not used to manufacture
+guest writeback. The original pre-Present blocking calls still need
+lossless streaming of the verified operations and a real callback
+ownership contract. The current completed-frame mailbox is not a
+lossless segment stream.
+
+The independent surface path recognizes frames in which all bound
+attachments are fully cleared before first consumption in each
+binding lifetime, and texture reads do not reference those attachment
+identities directly. The planner bypasses legacy content handoff
+inference in this case. Replay-local epochs also ignore pitch and
+backing placement for these proven independent lifetimes. A frame
+that actually inherits previous image contents across distinct
+original wrappers must still retain the transitional import proof.
+
+Portable tests of exact committed C++ headers:
+- 200,000 segment ledger transitions with independent reference.
+- 250,000 independent logical attachment lifetime transitions.
+Both passed clang++ C++20 with ASan/UBSan; full Win32 integration
+and GPU execution were not tested in the local container.
