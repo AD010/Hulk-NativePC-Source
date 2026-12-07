@@ -1,4 +1,5 @@
 #include "eor_native_frame.h"
+#include "eor_native_scene_submission.h"
 #include "native_resolution.h"
 #include <algorithm>
 #include <cmath>
@@ -145,33 +146,12 @@ void ReplayNativeScene(const FrameGeometry& frame,
         uint64_t(draw.first_index) + draw.index_count > UINT32_MAX)
       throw std::invalid_argument("Incomplete actual EoR geometry/shader submission");
   }
-  // Guarantee all-or-fail host pass semantics even if shader binding,
-  // Draw, same-size MSAA Resolve or output Composite fails or throws.
-  struct FrameRollback {
-    Backend& gpu;
-    bool committed = false;
-    ~FrameRollback() noexcept { if (!committed) gpu.AbortScene(); }
-  } rollback{backend};
-  if (!backend.BeginScene(frame.world, frame.samples))
-    throw std::runtime_error("Cannot allocate native scene attachments");
-  for (size_t batch_index=0;batch_index<draws.size();++batch_index) {
-    const auto& draw=draws[batch_index];
-    if (!backend.DrawIndexed(draw))
-      throw std::runtime_error(
-          "Native indexed draw submission failed at batch index " +
-          std::to_string(batch_index) + " (source frame " +
-          std::to_string(draw.source_frame) + ", ordinal " +
-          std::to_string(draw.source_ordinal) + ")");
-  }
-  // Physical MSAA Resolve: target is the same pixel size as the world.
-  // Do not blit to a 720p guest texture and then upscale the result.
-  // Always FINISH the host-native scene: even MSAA=1 must unbind
-  // color/depth render targets to make the scene SRV available for composite.
-  // At >1 samples the same operation performs the physical MSAA resolve.
-  if (!backend.ResolveScene(frame.world))
-    throw std::runtime_error("Native scene finish / MSAA resolve failed");
-  if (!backend.Composite(frame.composite, frame.backbuffer))
-    throw std::runtime_error("Native scene composite failed");
-  rollback.committed = true;
+  // Keep the complete-frame preflight above. The native execution itself
+  // is now an explicit open scene with ordered recording and a separate
+  // terminal operation; a segment boundary must not reopen attachments.
+  NativeSceneSubmission<FrameGeometry,IndexedDraw,Backend> scene(frame,backend);
+  scene.Begin();
+  scene.Append(0,draws);
+  scene.Finish(draws.size());
 }
 } // namespace hulk::eor::native
