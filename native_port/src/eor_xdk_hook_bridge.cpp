@@ -2352,8 +2352,7 @@ void PublishNativePrefixLocked(bool force) noexcept {
   if(g_source_scope_active.load())return;
   const auto activity=g_source_scope_activity.load();
   const auto begin=g_native_prefixes.Position();
-  const auto end=g_collector.NextCommandPrefix();
-  if(end<=begin.command || (!force && end-begin.command<64u))return;
+  if(!g_collector.NativePrefixReady(begin.command,force))return;
   try {
     auto payload=g_collector.SnapshotNativePrefix(begin);
     if(!payload) {g_native_prefixes.Invalidate(frame);return;}
@@ -5516,7 +5515,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     try {
       std::lock_guard lock(g_mutex);
       draining=false;
-      if(std::exchange(pending,false) && !retired)NotifyLocked();
+      bool more=std::exchange(pending,false);
+#if defined(HULK_EOR_ONLY)
+      // A bounded Drain may leave entries accepted during this pass.
+      // Re-arm even without another source Draw or ticket notification.
+      more=more || !g_native_prefixes.Empty();
+#endif
+      if(more && !retired)NotifyLocked();
     } catch (...) {}
   }
   void Drain() noexcept {
