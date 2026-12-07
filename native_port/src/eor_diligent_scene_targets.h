@@ -713,10 +713,7 @@ inline void ObserveOriginalDepthResolveExtent(uint32_t destination,uint32_t samp
 // do not observe the previous depth value. Stencil with a constant
 // comparison and independent operations likewise needs no old value.
 // Keep the existing initialization state: these are NOT full clears.
-inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
-  const uint32_t compare=(control>>4u)&7u;
-  return (control&2u) && compare!=0u && compare!=7u;
-}
+// OriginalDepthReadsPrior is shared with the independent lifetime proof.
 // Match the native PSO's source-proven triangle-list culling. Do not
 // infer winding or culling for points, unverified topology or invalid state.
 inline uint32_t OriginalStencilRasterFaces(const xdk::RawDraw& draw,
