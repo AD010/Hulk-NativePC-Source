@@ -10,7 +10,7 @@ inline void TestOriginalVmContextLeafBuilders(){
     std::array<unsigned char,0x8000> mem{};
     std::vector<std::array<U,3>> writes;
     U ReadByte(U a){return mem.at(a);}
-    U ReadWord(U a){U v=0;for(U i=0;i<4u;++i)v=(v<<8u)|ReadByte(a+i);return v;}
+    U ReadWord(U a){if(a==0x820005a0u)return 0u;if(a==0x82002414u)return 0x41a00000u;U v=0;for(U i=0;i<4u;++i)v=(v<<8u)|ReadByte(a+i);return v;}
     void WriteByte(U a,U v){mem.at(a)=static_cast<unsigned char>(v);writes.push_back({1u,a,v&255u});}
     void WriteWord(U a,U v){for(U i=0;i<4u;++i)mem.at(a+i)=static_cast<unsigned char>(v>>((3u-i)*8u));writes.push_back({4u,a,v});}
     U CallContextWeaponObject(U f,U p){if(f!=0x1234u||p!=0x7100u)std::abort();WriteWord(0x1004u,0x4100u);return 0x7200u;}
@@ -39,6 +39,31 @@ inline void TestOriginalVmContextLeafBuilders(){
   ops.WriteWord(o+1656u,0x7100u);ops.WriteWord(0x7100u,0x7400u);ops.WriteWord(0x7450u,0x1234u);ops.WriteWord(0x7200u,0x7500u);ops.WriteWord(0x7508u,0x5678u);
   ops.WriteWord(0x410cu,0xdeadbeefu);check(TryBuildOriginalContextNative(0x82143680u,f,ops));
   check(ops.ReadWord(a+12u)==0xe19aa417u&&ops.ReadWord(0x410cu)==0xe19aa417u&&ops.ReadWord(f+4u)==0x4100u);
+  // Original signed predicates are not interchangeable with nonzero tests.
+  ops.WriteWord(f+4u,a);
+  for(U n:{0u,1u,0x7fffffffu,0x80000000u,0xffffffffu}){
+    ops.WriteWord(o+1432u,n);ops.WriteWord(o+1444u,n);
+    check(TryBuildOriginalContextNative(0x82136ef0u,f,ops)&&ops.ReadByte(a+12u)==(n!=0u));
+    check(TryBuildOriginalContextNative(0x82151940u,f,ops)&&ops.ReadByte(a+12u)==(n!=0u&&n<=0x7fffffffu));
+    ops.WriteWord(o+1504u,0x3f800000u);ops.WriteWord(o+1508u,n);
+    check(TryBuildOriginalContextNative(0x82459da8u,f,ops)&&ops.ReadByte(a+12u)==(n!=0u&&n<=0x7fffffffu));
+    check(TryBuildOriginalContextNative(0x8245a3b8u,f,ops)&&ops.ReadByte(a+12u)==(n==0u||n>0x7fffffffu));
+    ops.WriteWord(o+1216u,n);check(TryBuildOriginalContextNative(0x821194b0u,f,ops)&&ops.ReadByte(a+12u)==(n==0u));
+  }
+  ops.WriteWord(o+1392u,0x80000000u);ops.WriteWord(o+1396u,1u);
+  check(TryBuildOriginalContextNative(0x824855a0u,f,ops)&&ops.ReadByte(a+12u)==1u);
+  ops.WriteWord(o+1460u,0u);ops.WriteWord(o+80u,0u);ops.WriteWord(o+88u,0u);ops.WriteWord(o+1232u,0u);
+  for(U x:{0x419fffffu,0x41a00000u,0x41a00001u}){
+    ops.WriteWord(o+1224u,x);
+    check(TryBuildOriginalContextNative(0x821828d0u,f,ops)&&ops.ReadByte(a+12u)==(x<0x41a00000u));
+  }
+  ops.WriteWord(o+1452u,0x12345678u);ops.WriteWord(o+1456u,0x87654321u);
+  ops.WriteWord(o+1516u,0xaabbccddu);ops.writes.clear();
+  check(TryBuildOriginalContextNative(0x82123350u,f,ops));
+  check(ops.writes==std::vector<std::array<U,3>>{{4u,o+1440u,0u},{4u,o+1444u,0u},{1u,o+1517u,0u},{4u,o+1448u,0x12345678u}});
+  check(ops.ReadWord(o+1516u)==0xaa00ccddu);ops.writes.clear();
+  check(TryBuildOriginalContextNative(0x82114e50u,f,ops));
+  check(ops.writes==std::vector<std::array<U,3>>{{4u,o+1440u,1u},{4u,o+1444u,0u},{1u,o+1517u,0u},{4u,o+1448u,0x87654321u}});
   const auto before=ops.mem;ops.writes.clear();
   check(TryBuildOriginalContextNative(0x82459da0u,0u,ops)&&ops.writes.empty()&&ops.mem==before);
   check(!TryBuildOriginalContextNative(0xffffffffu,0u,ops)&&ops.writes.empty()&&ops.mem==before);
