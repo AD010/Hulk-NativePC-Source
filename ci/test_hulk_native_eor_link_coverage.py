@@ -31,6 +31,19 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_gpu_completion_uses_only_host_fence_progress(self):
+        root = ROOT / "native_port/src"
+        queue = (root / "eor_native_gpu_completion_queue.h").read_text()
+        executor = (root / "eor_native_frame_executor.cpp").read_text()
+        self.assertIn("NativeGpuCompletionQueue pending;", executor)
+        self.assertIn("state_->pending.RetireThrough(done)", executor)
+        self.assertIn("state_->fence->GetCompletedValue()", executor)
+        self.assertIn("if(done>last_signal_ || done<observed_)return 0;", queue)
+        self.assertIn("state_->pending.CancelUnsubmitted(source.sequence)", executor)
+        self.assertLess(executor.index("context->EnqueueSignal(state_->fence,signal)"),
+                        executor.index("state_->pending.CommitFence(signal)"))
+        self.assertIn("ci/eor_native_gpu_completion_queue_test.cpp", WORKFLOW.read_text())
+
     def test_native_transfer_executor_is_linked_without_console_headers(self):
         root = ROOT / "native_port/src"
         adapter = (root / "eor_diligent_scene_targets.cpp").read_text()
@@ -729,7 +742,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("*snapshot,prepared.ordered,prepared.world",mixed)
         self.assertIn("state_->host && !state_->host->ResizeToClient()",executor)
         self.assertNotIn("->Present(",executor)
-        self.assertLess(executor.index("state_->pending.emplace_back()"),
+        self.assertLess(executor.index("state_->pending.Reserve(source.sequence,retained)"),
                         executor.index("aot::ReplayAotScene(frame,draws"))
         
     def test_original_archive_graphics_indices_include_real_texstreams(self):
