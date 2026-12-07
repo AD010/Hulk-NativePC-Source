@@ -5441,9 +5441,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
  private:
 #if defined(HULK_EOR_ONLY)
   gpu::NativePrefixPrefetchBudget prefix_prefetch_;
-  gpu::LivePrefixSource<Frame,CapturedNativePrefix> live_prefix_source_;
+  gpu::LivePrefixSource<Frame,CapturedNativePrefix,65536,8192> live_prefix_source_;
   std::optional<AutomaticSceneContract> live_prior_contract_;
   uint64_t live_attempted_sequence_=0;
+  size_t live_attempted_commands_=0,live_recorded_commands_=0,live_recorded_draws_=0;
   bool live_gpu_failed_=false;
   bool LiveEnabled() const noexcept {
     const char* mode=std::getenv("HULK_EOR_LIVE_PREFIX");
@@ -5462,15 +5463,26 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(sequence)owner->backend->DiscardUnsubmittedOriginalFontDraws(sequence);
       owner.reset(); // its provisional graph cannot become the next closed owner
     }
-    live_prior_contract_.reset();live_prefix_source_.Reset();return true;
+    live_prior_contract_.reset();live_prefix_source_.Reset();
+    live_recorded_commands_=live_recorded_draws_=0;return true;
   }
   void TryRecordLivePrefix() noexcept {
-    if(!LiveEnabled() || live_gpu_failed_ || LiveActive() || !owner ||
+    if(!LiveEnabled() || live_gpu_failed_ || !owner ||
        !owner->backend || !owner->native_executor || !resources ||
        owner->resources!=resources || !host || !host->Device() ||
        !host->SwapChain() || !host->Context() || !presented_)return;
     const auto* source=live_prefix_source_.Source();
-    if(!source || source->calls.empty() || source->sequence<=live_attempted_sequence_)return;
+    const bool append=LiveActive();
+    if(!source) {
+      if(append)CancelLivePrefix();
+      return;
+    }
+    if(source->calls.empty() || source->sequence<live_attempted_sequence_ ||
+       (source->sequence==live_attempted_sequence_ &&
+        source->commands.size()<=live_attempted_commands_))return;
+    if(append && (!live_prior_contract_ || source->sequence!=live_attempted_sequence_ ||
+       source->commands.size()<=live_recorded_commands_ ||
+       source->calls.size()<live_recorded_draws_))return;
     const auto sequence=source->sequence;
     // Current source dimensions are captured at the real engine owner.
     // The previous owner is used only as a PSO/allocation compatibility
@@ -5483,11 +5495,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         current=g_offline_shader_pack;
       }
       if(!current || !resources->MatchesArchiveDevice(host->Device(),root,candidate) ||
-         !resources->MatchesShaderPack(*current) || !owner->native_executor->CanBeginLivePrefix())return;
+         !resources->MatchesShaderPack(*current) ||
+         (!append && !owner->native_executor->CanBeginLivePrefix()))return;
       live_attempted_sequence_=sequence;
+      live_attempted_commands_=source->commands.size();
       if(!xdk::ValidateOriginalOpenCommandTimeline(*source) ||
          !std::all_of(source->calls.begin(),source->calls.end(),HasRequiredReplaySnapshot))return;
-      const auto& old=owner->contract;
+      const auto& old=append?*live_prior_contract_:owner->contract;
       const auto& swap=host->SwapChain()->GetDesc();
       const native::Size physical{swap.Width,swap.Height};
       if(old.output.backbuffer.width!=physical.width ||
@@ -5519,30 +5533,39 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       auto contract=OriginalProjectionContract(*source,physical,*current,std::move(format),
           plan->logical_screen,old.output.samples,true);
       if(!contract)return;
-      AutomaticSceneContract prior{};
-      prior.output=old.output;prior.format=old.format;
-      live_prior_contract_=std::move(prior);
-      if(!owner->backend->ConfigureLivePrefix(contract->format,std::move(*plan)))
-        throw std::runtime_error("Native live prefix graph configuration rejected");
+      if(!append) {
+        AutomaticSceneContract prior{};
+        prior.output=old.output;prior.format=old.format;
+        live_prior_contract_=std::move(prior);
+        if(!owner->backend->ConfigureLivePrefix(contract->format,std::move(*plan)))
+          throw std::runtime_error("Native live prefix graph configuration rejected");
+      } else if(!owner->backend->ExtendLivePrefix(contract->format,*plan))
+        throw std::runtime_error("Native live graph extension rejected");
       owner->contract=std::move(*contract);
       std::vector<std::shared_ptr<const model::UploadedOriginalModel>> models;
-      auto draws=owner->Prepare(*source,models);
-      bool source_still_open=false;
+      auto draws=owner->Prepare(*source,models,nullptr,live_recorded_draws_,!append);
+      bool source_still_open=false,cancelled=false;
       {
         std::lock_guard lock(g_mutex);
+        cancelled=retired;
         source_still_open=!retired && g_native_prefixes.Active(sequence) && !g_frames_for_native.Peek();
       }
-      if(!source_still_open) {CancelLivePrefix();return;}
+      if(cancelled || (!append && !source_still_open)) {CancelLivePrefix();return;}
       std::vector<std::shared_ptr<const void>> retained(models.begin(),models.end());
-      if(!owner->native_executor->BeginLivePrefix(owner->contract.output,draws,*source,std::move(retained)))
-        throw std::runtime_error(owner->native_executor->LastFailure());
+      const bool submitted=append ?
+          owner->native_executor->AppendLivePrefix(owner->contract.output,draws,*source,std::move(retained)) :
+          owner->native_executor->BeginLivePrefix(owner->contract.output,draws,*source,std::move(retained));
+      if(!submitted)throw std::runtime_error(owner->native_executor->LastFailure());
+      live_recorded_commands_=source->commands.size();
+      live_recorded_draws_=source->calls.size();
       bool before_present=false;
       {
         std::lock_guard lock(g_mutex);
         before_present=!retired && g_native_prefixes.Active(sequence) && !g_frames_for_native.Peek();
       }
-      REXLOG_INFO("[HULK/EOR-LIVE-FIFO] frame={} draws={} commands={} native_flush=true before_source_present={} guest_completion=false",
-          sequence,draws.size(),source->commands.size(),before_present);
+      if(sequence<=10u || sequence%120u==0u)
+        REXLOG_INFO("[HULK/EOR-LIVE-FIFO] frame={} delta_draws={} recorded_draws={} commands={} append={} native_flush=true before_source_present={} guest_completion=false",
+            sequence,draws.size(),live_recorded_draws_,live_recorded_commands_,append,before_present);
     } catch(const std::exception& e) {
       try {REXLOG_WARN("[HULK/EOR-LIVE-FIFO] rejected frame={} reason={}",sequence,e.what());}catch(...){}
       CancelLivePrefix();
@@ -5557,7 +5580,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     const auto* recorded=live_prefix_source_.Source();
     const auto front=complete.format.original_screen.guest_front_buffer;
     if(!recorded || !front || !source.native_prefix_epoch)return false;
-    for(size_t i=0;i<recorded->calls.size();++i)
+    for(size_t i=0;i<live_recorded_draws_;++i)
       if(complete.format.full_color_overwrites.Contains(source.sequence,static_cast<uint32_t>(i)))
         return false;
     size_t terminal=0,draws=0;
@@ -5566,7 +5589,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(event.kind==CommandKind::Resolve && event.gpr[3]==front)break;
       if(event.draw_ordinal!=UINT32_MAX)++draws;
     }
-    if(terminal<recorded->commands.size() || terminal>=source.commands.size() ||
+    if(terminal<live_recorded_commands_ || terminal>=source.commands.size() ||
        draws!=source.calls.size())return false;
     Frame before_terminal{};
     before_terminal.sequence=source.sequence;
@@ -5788,10 +5811,12 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
                 chunk->payload.calls,shader_attempts);
           }
         }
-        if(collect_live && !LiveActive() && chunk->range.frame>live_attempted_sequence_) {
-          if(chunk->payload.commands.back().kind!=CommandKind::Present)
-            live_prefix_source_.Append(chunk->range,std::move(chunk->payload));
-        }
+        if(collect_live &&
+           (LiveActive() ? chunk->range.frame==live_prefix_source_.Sequence() :
+                            chunk->range.frame>=live_attempted_sequence_) &&
+           !chunk->payload.commands.empty() &&
+           chunk->payload.commands.back().kind!=CommandKind::Present)
+          live_prefix_source_.Append(chunk->range,std::move(chunk->payload));
       }
     }
 #endif
@@ -5997,7 +6022,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
             TrySealLivePrefix(*frame,*contract,unchanged_source);
         if(!continue_live) {
           if(!CancelLivePrefix())return;
-        } else first_draw=live_prefix_source_.Source()->calls.size();
+        } else first_draw=live_recorded_draws_;
       }
 #endif
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
@@ -6079,6 +6104,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         owner->checked_sequence=frame->sequence;owner->checked_size=physical;
         owner->checked_accepts=true;owner->checked_rebuild=false;
         live_prior_contract_.reset();live_prefix_source_.Reset();
+        live_recorded_commands_=live_recorded_draws_=0;
         REXLOG_INFO("[HULK/EOR-LIVE-FIFO] frame={} prefix_draws={} suffix_draws={} sealed=true presented=true",
             frame->sequence,first_draw,draws.size());
       }
