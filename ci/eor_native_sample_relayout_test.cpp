@@ -18,6 +18,27 @@ int main() {
   wrong=small;wrong.samples=2;assert(!SameOriginalFourSampleRectangle(large,wrong));
   wrong=large;wrong.base_tile=2000;
   auto other=small;other.base_tile=2000;assert(!SameOriginalFourSampleRectangle(wrong,other));
+  // Source import only: compare against a tile enumeration oracle, not
+  // a native allocation constraint. Includes exact end-of-store ranges.
+  uint64_t cases=0;
+  for(uint32_t pitch:{1u,79u,80u,81u,640u,1280u,16383u})
+  for(uint32_t height:{1u,15u,16u,17u,360u,720u,8192u})
+  for(uint32_t samples:{1u,4u}) {
+    const uint32_t scale=samples==4u?2u:1u;
+    uint64_t count=0;
+    for(uint32_t row=0;row<height*scale;row+=16u)
+      for(uint32_t col=0;col<pitch*scale;col+=80u)++count;
+    for(uint32_t base=0;base<=2048u;++base) {
+    const auto range=Original32BitSampleRange(pitch,height,samples,base);
+    assert(bool(range)==(base<2048u && count<=2048u-base));
+    if(range)assert(range->first==base && range->end==base+count);
+    ++cases;
+    }
+  }
+  assert(cases==200802u);
+  assert(!Original32BitSampleRange(UINT32_MAX,UINT32_MAX,4u,0u));
+  assert(!Original32BitSampleRange(0u,720u,1u,0u));
+  assert(!Original32BitSampleRange(1280u,720u,2u,0u));
   const NativeSampleGrid screen{1280,720},half{640,360},quarter{320,180};
   const NativeSampleGrid native{2560,1600},native_half{1280,800};
   assert(MapOriginalOffscreenSampleGrid(half,screen,native,true,4u)==native_half);
