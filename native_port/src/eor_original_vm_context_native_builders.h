@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_original_vm_context_leaf_builders.h"
 #include "eor_original_vm_context_game_builders.h"
+#include "eor_original_vm_context_branch_builders.h"
 
 namespace hulk::eor::source_fields {
 // Dispatch only authenticated original method identities (record thunk or
@@ -28,7 +29,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
       BuildOriginalContextIsTargeting(frame,ops);return true;
     case 0x82143680u: case 0x821fc6f8u:
       BuildOriginalContextGetWeaponType(frame,ops);return true;
-    default:return TryBuildOriginalContextLeaf(method,frame,ops);
+    default:return TryBuildOriginalContextBranch(method,frame,ops)||TryBuildOriginalContextLeaf(method,frame,ops);
   }
 }
 } // namespace hulk::eor::source_fields
