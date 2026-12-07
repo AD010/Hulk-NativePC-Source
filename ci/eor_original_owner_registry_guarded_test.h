@@ -53,4 +53,37 @@ inline void TestOriginalOwnerRegistryGuarded(){
     check(actual.m==before&&actual.live==live&&actual.calls==calls);rejections+=3u;
   }
   check(successes==64u&&failures==154u&&rejections==192u);
+  // Slot reassignment: null->owner, owner->null, same owner (sole vs
+  // shared association), different owner (existing vs absent association).
+  U assignments=0u,assignment_failures=0u;
+  for(unsigned scenario=0;scenario<24u;++scenario){
+    Values original;
+    for(U p:{a,b,c}){original.m[p]=0x9000u;original.m[p+4u]=0u;}
+    original.m[slot]=0u;original.m[slot+4u]=0u;
+    OriginalOwnerRegistry seed(original,observer);
+    if(scenario&1u)seed.SetOwnerReference(slot,a);
+    if(scenario&2u)seed.SetOwnerReference(slot+4u,a);
+    if(scenario&4u)RegisterOriginalOwner(b,1u,c,seed);
+    const U owner=scenario<8u?0u:(scenario<16u?a:b);
+    original.calls=0;original.requests.clear();
+    Values expected=original;OriginalOwnerRegistry reference(expected,observer);
+    reference.SetOwnerReference(slot,owner);
+    for(U fail=1u;fail<=expected.calls;++fail){
+      Values actual=original;actual.fail=fail;OriginalOwnerRegistry registry(actual,observer);
+      check(!TrySetOriginalOwnerReference(slot,owner,registry));
+      check(actual.calls==fail&&actual.m==original.m&&actual.live==original.live);
+      ++assignment_failures;
+    }
+    Values actual=original;OriginalOwnerRegistry registry(actual,observer);
+    check(TrySetOriginalOwnerReference(slot,owner,registry));
+    check(actual.m==expected.m&&actual.live==expected.live&&actual.requests==expected.requests);
+    ++assignments;
+  }
+  check(assignments==24u&&assignment_failures==40u);
+  Values invalid;invalid.m={{a+4u,0u},{slot,a}};
+  OriginalOwnerRegistry registry(invalid,observer);
+  const auto before=invalid.m;
+  check(!TrySetOriginalOwnerReference(slot,b,registry));
+  check(!TrySetOriginalOwnerReference(0u,b,registry));
+  check(invalid.m==before&&invalid.calls==0u&&invalid.live.empty());
 }
