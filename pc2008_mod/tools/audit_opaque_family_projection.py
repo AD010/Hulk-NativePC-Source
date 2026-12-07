@@ -23,13 +23,13 @@ OPS = (('position', 0, 0, 12), ('reverse', 12, 16, 4),
 SIGNATURE = [['4d82b383', '37363679', 64, 5, False]]
 
 
-def audit(helper, index, models, stages, owners, geometry, wire):
+def audit(helper, index, models, stages, owners, geometry, wire, allow_historical=False):
     pinned(helper, HELPER_SHA)
     sys.path.insert(0, str(helper.resolve().parent))
     import reproduce_181 as r
     need(Path(r.__file__).resolve() == helper.resolve(), 'helper import identity')
     stages, owners = pinned(stages, STAGE_SHA), owners.read_bytes()
-    graph, known = decode(stages, owners)
+    graph, known = decode(stages, owners, allow_historical=allow_historical)
     family = [f for f in classify(graph, known, stages, pinned(geometry, GEO_SHA),
                                   pinned(wire, WIRE_SHA)) if f['signature'] == SIGNATURE]
     need(len(family) == 1, 'family identity')
@@ -76,6 +76,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('helper', 'index', 'models', 'stages', 'owners', 'geometry', 'wire'):
         p.add_argument('--'+name, type=Path, required=True)
+    p.add_argument('--allow-historical', action='store_true', help='explicit defect investigation only; not current progress')
     a = p.parse_args()
     print(json.dumps(audit(**vars(a)), indent=2))
 
