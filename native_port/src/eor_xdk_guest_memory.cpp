@@ -142,11 +142,20 @@ bool ReadOriginalPhysical(void* base,uint32_t address,std::byte* out,size_t size
 }
 
 bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
-  if(method!=0x82885bc0u || !base)return false;
-  const auto result=ReadOriginalFencePending(ctx.r3.u32,
-      [base](uint32_t address,std::byte* out,size_t size) noexcept {
-        return ReadGuest(base,address,out,size);
-      });
+  if(!base)return false;
+  const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
+    return ReadGuest(base,address,out,size);
+  };
+  if(method==0x82885c00u) {
+    // Void blocking API. Only the already-satisfied branch may bypass
+    // the original body; a pending ticket still owns its real wait.
+    const auto satisfied=ReadOriginalFenceWaitSatisfied(ctx.r3.u32,ctx.r4.u32,read);
+    return satisfied && *satisfied;
+  }
+  std::optional<bool> result;
+  if(method==0x82885bc0u)result=ReadOriginalFencePending(ctx.r3.u32,read);
+  else if(method==0x82886530u)
+    result=ReadOriginalFenceOutstandingWithoutKick(ctx.r3.u32,read);
   if(!result)return false;
   ctx.r3.u64=*result?1u:0u;
   return true;
