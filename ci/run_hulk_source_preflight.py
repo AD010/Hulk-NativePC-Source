@@ -58,13 +58,13 @@ def main():
         if not pwsh:
             raise ValueError('PowerShell 7 (pwsh) is required for the identical Windows Release gate')
         env = dict(os.environ)
-        # A child PowerShell process must run the same Python as this launcher.
+        # Prefer the Python installation used to launch this gate.
         env['PATH'] = str(Path(sys.executable).parent) + os.pathsep + env.get('PATH', '')
         with tempfile.TemporaryDirectory(prefix='hulk-source-gate-') as directory:
             for index, (name, script) in enumerate(scripts):
                 print('[HULK/SOURCE-GATE] ' + name, flush=True)
                 path = Path(directory) / f'preflight-{index}.ps1'
-                path.write_text("$ErrorActionPreference = 'Stop'\n" + script + '\nexit 0\n', encoding='utf-8')
+                path.write_text("$ErrorActionPreference = 'Stop'\n" + script + '\nif ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) { exit $LASTEXITCODE }\n', encoding='utf-8')
                 result = subprocess.run([pwsh, '-NoLogo', '-NoProfile', '-NonInteractive', '-File', str(path)], cwd=ROOT, env=env, check=False)
                 if result.returncode:
                     return result.returncode
