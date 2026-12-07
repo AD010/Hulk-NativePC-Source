@@ -31,6 +31,36 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_target_planner_consumes_only_imported_owner_relationships(self):
+        root = ROOT / "native_port/src"
+        planner = (root / "eor_diligent_scene_targets.h").read_text()
+        native_grid = (root / "eor_native_sample_relayout.h").read_text()
+        importer = (root / "eor_original_surface_handoff.h").read_text()
+        for token in ("Original32BitSampleRange", "OriginalSampleLayout",
+                      "base_tile", "backing_witnesses", "depth_source_ranges"):
+            self.assertNotIn(token, planner)
+            self.assertNotIn(token, native_grid)
+        self.assertIn("graph.identical_color_backing=shared_color_evidence.SharedOwners(colors);", planner)
+        self.assertIn("OriginalTerminalColorHandoff(source)", planner)
+        self.assertIn("ImportOriginalSampleHandoffs(source,screen.guest_device,colors,depths", planner)
+        self.assertIn("graph.color_sample_relayouts=std::move(handoffs.color);", planner)
+        self.assertIn("graph.depth_sample_relayouts=std::move(handoffs.depth);", planner)
+        self.assertIn("Original32BitSampleRange", importer)
+        self.assertNotIn("Diligent::", importer)
+
+    def test_native_fence_fast_paths_do_not_complete_pending_gpu_work(self):
+        root = ROOT / "native_port/src"
+        memory = (root / "eor_xdk_guest_memory.cpp").read_text()
+        fence = (root / "eor_original_fence_pending.h").read_text()
+        generator = (ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
+        self.assertIn('SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530"}', generator)
+        self.assertIn("return satisfied && *satisfied;", memory)
+        self.assertIn("if(!cursor || *cursor!=uint32_t(*start-4u))return {};", fence)
+        self.assertIn("if(!ticket)return true;", fence)
+        self.assertIn("ReadOriginalFenceOutstandingWithoutKick", memory)
+        self.assertIn("TryNativeEorFencePending(0x##addr,ctx,base)", generator)
+        self.assertIn("ci/eor_original_fence_pending_test.cpp", WORKFLOW.read_text())
+
     def test_native_logical_surface_description_is_consumed_by_target_planner(self):
         root = ROOT / "native_port/src"
         source = (root / "eor_original_surface_object.h").read_text()
