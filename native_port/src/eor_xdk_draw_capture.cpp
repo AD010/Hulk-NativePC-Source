@@ -888,6 +888,15 @@ bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
   }
   return draw==prefix.calls.size();
 }
+bool FrameCapture::NativePrefixReady(uint32_t first,bool force) const noexcept {
+  if(!HasCompletePrefix() || first>=commands_.size())return false;
+  if(force || commands_.size()-first>=64u)return true;
+  // Short ordinary Draw batches remain coalesced; an actual ordered
+  // Resolve boundary must not wait for an unrelated future Draw.
+  return std::any_of(commands_.begin()+first,commands_.end(),[](const RawCommand& c) {
+    return c.kind==CommandKind::Resolve || c.kind==CommandKind::Present;
+  });
+}
 std::optional<CapturedNativePrefix> FrameCapture::SnapshotNativePrefix(
     gpu::NativePrefixPosition begin) const {
   if(!HasCompletePrefix() || begin.command>=commands_.size() || begin.draw>calls_.size() ||
