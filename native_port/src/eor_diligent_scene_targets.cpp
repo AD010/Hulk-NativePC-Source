@@ -532,15 +532,7 @@ bool DiligentSceneTargets::PrepareOpen(const native::FrameGeometry& frame,
      !native::HasFullNativeCompositePixels(frame.world,frame.composite,frame.backbuffer) ||
      !OriginalTargetGraphFitsBudget(plan.graph,frame,kMaxOriginalSceneImageBytes,true))
     return false;
-  VerifiedSceneFormat format{};
-  format.original_graph=plan.graph;
-  format.color=plan.graph.colors.empty()?NativeColorFormat::Unknown:
-      plan.graph.ColorFormat(plan.graph.colors.front(),NativeColorFormat::Unknown);
-  format.depth=plan.graph.depths.empty()?NativeDepthFormat::None:NativeDepthFormat::D24S8;
-  format.original_color_format_verified=true;
-  format.original_depth_format_verified=true;
-  format.original_screen.guest_device=plan.device;
-  format.original_screen.exact_guest_to_native_targets_verified=true;
+  auto format=OriginalOpenSceneFormat(plan);
   // No terminal source identity, no resolved swapchain image.
   return PrepareImpl(frame,std::move(format),std::move(plan));
 }
@@ -876,7 +868,7 @@ bool DiligentSceneTargets::SealOpen(const native::FrameGeometry& frame,
     const xdk::Frame& source,const OriginalFullColorOverwrites* overwrites) {
   if(!state_ || !state_->open_plan || !state_->bound || !state_->prepared ||
      state_->mrt_bound || !Same(frame.world,state_->physical) ||
-     !Same(frame.original_guest,state_->original) || state_->samples!=frame.samples ||
+     !Same(frame.original_guest,state_->original) ||
      !frame.direct_engine_path_ready ||
      !native::HasFullNativeCompositePixels(frame.world,frame.composite,frame.backbuffer))
     return false;
@@ -905,7 +897,8 @@ bool DiligentSceneTargets::SealOpen(const native::FrameGeometry& frame,
     // introduces additional storage it must first extend the open graph.
     if(!CanSealOriginalOpenTargetStorage(open,graph))return false;
     const auto final=state_->colors.find(graph.final_color);
-    if(final==state_->colors.end() || !final->second)return false;
+    if(final==state_->colors.end() || !final->second ||
+       final->second->GetDesc().SampleCount!=frame.samples)return false;
     Diligent::RefCntAutoPtr<Diligent::ITexture> resolved;
     if(frame.samples==1u)resolved=final->second;
     else {
@@ -918,6 +911,10 @@ bool DiligentSceneTargets::SealOpen(const native::FrameGeometry& frame,
     if(!resolved || !resolved->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE))return false;
     state_->formats=std::move(format);
     state_->resolved=std::move(resolved);
+    // The first prefix cannot know final screen MSAA. All retained images
+    // already passed exact sample-count/storage checks above. Adopt the
+    // real final sample count only when that actual owner is sealed.
+    state_->samples=frame.samples;
     state_->open_plan.reset();
     // No attachment rebind, scene restart or Resolve here. The original
     // remaining commands must execute in order before ResolveScene().

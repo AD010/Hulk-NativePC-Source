@@ -912,16 +912,19 @@ static void VerifyOpenNativeTargets(IRenderDevice* device,IDeviceContext* contex
   const auto shadow=gpu::PlanOriginalNativeTargetPrefix(depth_first,1u,0u,screen,screen);
   const auto growth=gpu::PlanOriginalNativeTargetPrefix(depth_next,1u,5u,screen,screen);
   gpu::DiligentSceneTargets depth_scene(device,context);
+  // Open bookkeeping cannot be interpreted as the unknown final MSAA.
+  // The graph still allocates every real owner using its observed count.
+  auto open_frame=frame;open_frame.samples=4u;
   if(!shadow || !growth || shadow->front || !gpu::IsFrontAgnosticOpenDepthPlan(*shadow) ||
      !shadow->graph.colors.empty() ||
-     !depth_scene.PrepareOpen(frame,*shadow) || !depth_scene.BeginScene() ||
+     !depth_scene.PrepareOpen(open_frame,*shadow) || !depth_scene.BeginScene() ||
      depth_scene.ActiveOriginalColor()!=0u || depth_scene.ActiveOriginalDepth()!=8u ||
      !depth_scene.DepthBound() || depth_scene.ResolvedColorSRV() ||
      !depth_scene.ClearVerifiedOriginalXdk(*depth_clear.captured_clear,small) ||
      !depth_scene.ResolveOriginalDepthIntermediate(12u,8u))
     throw std::runtime_error("Depth-only open native shadow pass failed");
   RefCntAutoPtr<ITexture> shadow_image(depth_scene.IntermediatePackedDepthTexture(12u));
-  if(!shadow_image || !depth_scene.PrepareOpen(frame,*growth) ||
+  if(!shadow_image || !depth_scene.PrepareOpen(open_frame,*growth) ||
      depth_scene.IntermediatePackedDepthTexture(12u)!=shadow_image.RawPtr() ||
      !depth_scene.SetOriginalDepthTarget(0u) || !depth_scene.SetOriginalColorTarget(2u) ||
      !depth_scene.ClearVerifiedOriginalXdk(*red.captured_clear,small) ||

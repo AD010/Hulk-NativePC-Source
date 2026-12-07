@@ -1879,6 +1879,23 @@ struct OriginalOpenTargetPlan {
   uint32_t device=0,front=0;
   native::Size logical_screen{},physical{};
 };
+// Only the open graph describes storage. These defaults are used for
+// backend validation, never as proof of a future color or front buffer.
+// Every actual graph image carries its own format/sample count.
+inline VerifiedSceneFormat OriginalOpenSceneFormat(const OriginalOpenTargetPlan& plan,
+    const OriginalFullColorOverwrites* overwrites=nullptr) {
+  VerifiedSceneFormat format{};
+  format.original_graph=plan.graph;
+  format.color=plan.graph.colors.empty()?NativeColorFormat::Unknown:
+      plan.graph.ColorFormat(plan.graph.colors.front(),NativeColorFormat::Unknown);
+  format.depth=plan.graph.depths.empty()?NativeDepthFormat::None:NativeDepthFormat::D24S8;
+  format.original_color_format_verified=plan.graph.colors.empty() || format.color!=NativeColorFormat::Unknown;
+  format.original_depth_format_verified=true;
+  format.original_screen.guest_device=plan.device;
+  format.original_screen.exact_guest_to_native_targets_verified=true;
+  if(overwrites && overwrites->frame==plan.sequence)format.full_color_overwrites=*overwrites;
+  return format;
+}
 // A front-agnostic prefix owns only independently initialized depth
 // surfaces and depth snapshots, never a guessed presentation resource.
 inline bool IsFrontAgnosticOpenDepthPlan(const OriginalOpenTargetPlan& plan) noexcept {
