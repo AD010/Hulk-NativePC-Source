@@ -1595,6 +1595,12 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
   witness.complete=true;
   return true;
 }
+std::optional<OriginalSegmentedReplayPlan> DiligentEorDirectBackend::PlanOpenReplay(
+    const xdk::Frame& source) const {
+  const auto& s=*state_;
+  if(s.scene_open || s.armed_open_replay)return {};
+  return PlanOriginalSegmentedReplay(source,s.frame,s.format);
+}
 bool DiligentEorDirectBackend::ArmOpenReplay(OriginalOpenTargetPlan plan) {
   auto& s=*state_;
   if(s.scene_open || s.armed_open_replay || !plan.sequence ||
