@@ -576,6 +576,12 @@ jobs:
             & $nativeSurfaceObjectTest
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native logical surface object regression failed') }
           }
+          $nativePrefixQueueTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-prefix-queue-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativePrefixQueueTest" ci/eor_native_prefix_queue_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native prefix queue compile failed') } else {
+            & $nativePrefixQueueTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native prefix queue regression failed') }
+          }
           $nativeIndependentEpochTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-independent-epochs-test.exe'
           Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativeIndependentEpochTest" ci/eor_native_independent_surface_epochs_test.cpp
           if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native independent surface epochs compile failed') } else {
