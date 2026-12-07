@@ -201,4 +201,101 @@ class OriginalSharedColorEvidence {
   std::vector<OriginalSampleRange> depth_source_ranges;
   bool backing_complete=true,resolve_backing_observed=false;
 };
+  // #312: the source switches both single RT0 and DSV together, with
+  // explicit detach/bind pairs and no intermediate consuming command.
+  // Authorize native sample relayout ONLY for a never-before-bound owner,
+  // an exact source layout and two disjoint complete 32-bit sample ranges.
+  // The chronology below still proves the prior contents are initialized.
+struct OriginalSampleHandoffs {
+  std::map<uint32_t,uint32_t> color,depth;
+};
+template<class IsRgba8>
+OriginalSampleHandoffs ImportOriginalSampleHandoffs(const xdk::Frame& source,
+    uint32_t device,const std::set<uint32_t>& colors,const std::set<uint32_t>& depths,
+    IsRgba8&& rgba8) {
+  OriginalSampleHandoffs result;
+    std::set<uint32_t> seen_color,seen_depth;
+    const auto capture=[&](const xdk::RawCommand& event) {
+      using Snapshot=std::pair<const xdk::OriginalVsMatrices*,const xdk::OriginalXdkFixedGraphicsState*>;
+      if(event.draw_ordinal<source.calls.size()) {
+        const auto& d=source.calls[event.draw_ordinal];
+        return Snapshot{d.observed_vs_matrices?&*d.observed_vs_matrices:nullptr,
+            d.observed_shader_constants && d.observed_shader_constants->fixed_graphics_state?
+            &*d.observed_shader_constants->fixed_graphics_state:nullptr};
+      }
+      if(event.kind==xdk::CommandKind::ClearF)
+        return Snapshot{event.captured_clear_targets.get(),event.captured_clear_fixed.get()};
+      if(event.kind==xdk::CommandKind::Resolve && event.gpr[1]==0u)
+        return Snapshot{event.captured_resolve_targets.get(),event.captured_resolve_fixed.get()};
+      return Snapshot{};
+    };
+    using Layouts=std::pair<OriginalSampleLayout,OriginalSampleLayout>;
+    const auto layouts=[](const xdk::OriginalVsMatrices* v,const xdk::OriginalXdkFixedGraphicsState* f)
+        ->std::optional<Layouts> {
+      if(!v || !f || !v->original_guest_device || v->original_guest_device!=f->original_guest_device ||
+         !v->original_rt0_guest_object || !v->original_depth_guest_object ||
+         !v->original_color_extent || !v->original_depth_extent ||
+         v->original_color_extent!=v->original_depth_extent || !v->original_color_attachments)return {};
+      const auto& a=*v->original_color_attachments;
+      if(a[0].guest_object!=v->original_rt0_guest_object || a[0].extent!=v->original_color_extent)return {};
+      for(uint32_t j=1;j<4u;++j)if(a[j].guest_object)return {};
+      const auto surface=f->ReadOriginalXenosRegister(0x2000u);
+      const auto color=f->ReadOriginalXenosRegister(0x2001u);
+      const auto depth=f->ReadOriginalXenosRegister(0x2002u);
+      if(!surface || !color || !depth || ((*surface>>16u)&3u)>2u ||
+         ((*color>>16u)&15u))return {};
+      const auto size=*v->original_color_extent;
+      const auto samples=1u<<((*surface>>16u)&3u);
+      if(samples!=1u && samples!=4u)return {};
+      const auto pitch=*surface&0x3fffu;
+      const auto c=*color&0x7ffu,d=*depth&0x7ffu;
+      const auto color_range=Original32BitSampleRange(pitch,size.height,samples,c);
+      const auto depth_range=Original32BitSampleRange(pitch,size.height,samples,d);
+      if(!color_range || !depth_range || !color_range->Disjoint(*depth_range))return {};
+      return Layouts{{size.width,size.height,pitch,samples,c},{size.width,size.height,pitch,samples,d}};
+    };
+    for(size_t i=0;i<source.commands.size();++i) {
+      const auto& event=source.commands[i];
+      if(i && i+4u<source.commands.size() && event.kind==xdk::CommandKind::SetRenderTarget &&
+         event.gpr[1]==0u && event.gpr[2]==0u) {
+        const auto& cb=source.commands[i+1u];
+        const auto& du=source.commands[i+2u];
+        const auto& db=source.commands[i+3u];
+        if(cb.kind==xdk::CommandKind::SetRenderTarget && cb.gpr[1]==0u && cb.gpr[2] &&
+           du.kind==xdk::CommandKind::SetDepthStencilSurface && !du.gpr[1] &&
+           db.kind==xdk::CommandKind::SetDepthStencilSurface && db.gpr[1] &&
+           cb.gpr[0]==device && du.gpr[0]==device && db.gpr[0]==device &&
+           !seen_color.contains(cb.gpr[2]) && !seen_depth.contains(db.gpr[1])) {
+          const auto [old_v,old_f]=capture(source.commands[i-1u]);
+          const auto [new_v,new_f]=capture(source.commands[i+4u]);
+          const auto a=layouts(old_v,old_f),b=layouts(new_v,new_f);
+          if(a && b && old_v->original_guest_device==device &&
+             new_v->original_guest_device==device &&
+             new_v->original_rt0_guest_object==cb.gpr[2] &&
+             new_v->original_depth_guest_object==db.gpr[1] &&
+             old_v->original_rt0_guest_object!=cb.gpr[2] && old_v->original_depth_guest_object!=db.gpr[1] &&
+             colors.contains(old_v->original_rt0_guest_object) && colors.contains(cb.gpr[2]) &&
+             depths.contains(old_v->original_depth_guest_object) && depths.contains(db.gpr[1]) &&
+             rgba8(old_v->original_rt0_guest_object) &&
+             rgba8(cb.gpr[2]) &&
+             old_f->ReadOriginalXenosRegister(0x2001u)==new_f->ReadOriginalXenosRegister(0x2001u) &&
+             old_f->ReadOriginalXenosRegister(0x2002u)==new_f->ReadOriginalXenosRegister(0x2002u) &&
+             SameOriginalFourSampleRectangle(a->first,b->first) &&
+             SameOriginalFourSampleRectangle(a->second,b->second)) {
+            result.color.emplace(cb.gpr[2],old_v->original_rt0_guest_object);
+            result.depth.emplace(db.gpr[1],old_v->original_depth_guest_object);
+          }
+        }
+      }
+      if(event.kind==xdk::CommandKind::SetRenderTarget && event.gpr[1]==0u && event.gpr[2])
+        seen_color.insert(event.gpr[2]);
+      if(event.kind==xdk::CommandKind::SetDepthStencilSurface && event.gpr[1])
+        seen_depth.insert(event.gpr[1]);
+      if(const auto [v,f]=capture(event);v && f) {
+        if(v->original_rt0_guest_object)seen_color.insert(v->original_rt0_guest_object);
+        if(v->original_depth_guest_object)seen_depth.insert(v->original_depth_guest_object);
+      }
+    }
+  return result;
+}
 } // namespace hulk::eor::gpu
