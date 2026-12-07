@@ -554,3 +554,66 @@ associate submission tags with primary-ring indices, not unique original
 writeback command provenance. Actual issue-to-submission identity and
 exclusive ownership of both physical words must still be established.
 Do not replace these paths with an unconditional native acknowledgment.
+
+
+### 2026-12-08 — native guest memory delivery and independent constant depth tests
+
+Continuation of dfb5d89b17c5eebe4c2d6cb33294540618ed19f8.
+Re-read pinned SDK 4348a344eb86ae456e1ccf7d393085d720cc6ce6,
+command_processor.cpp blob a54d6d8f460cc8155e2dc93806c5872e75483f11:
+REG_TO_MEM, MEM_WRITE, COND_WRITE, primary read-pointer and scratch
+writeback. The synchronization-only branches now call the shared
+native guest memory service for actual load/store callbacks. Preserve
+all existing signal gates, register access order, unsigned conditional
+comparison against the unmasked reference, per-word sequence order,
+32-bit address wrap and the distinction between encoded addresses
+and unaligned raw byte addresses. The legacy host-rendering branches
+are unchanged. Memory::store and store_and_swap were cross-checked
+against include/rex/memory/utils.h. The command processor still owns
+delivery timing; this is not exclusive Vulkan completion ownership.
+
+Exact tested native guest signal header blob
+01f2cc86106326a2456969c8ec70df7c101377e7; local/remote match.
+GCC and Clang C++20 strict warnings, no AVX/AVX2, ASan/UBSan:
+1400000 new memory-delivery scenarios per compiler. Independent byte
+permutation and comparison truth-table oracles; actual SDK DLL not
+compiled. Identical new regression body (2894 bytes, FNV1a f20040d4)
+is inserted in the existing native segment CI test.
+Rechecked patch 7bfe0813dd40e0b6fb5d335e17454f42281144b7 against
+the exact pinned SDK text using an independent anchor simulation:
+eight replacements, five required gates, idempotence, 13 rejected
+anchor/gate mutations. This is not execution of the complete Python
+source gate or MSVC build.
+
+Opt-in hulk_eor_signal_witness adds bounded issue/execution witnesses.
+The authenticated issue hook logs both physical packet header addresses
+using SDK Memory::GetPhysicalAddress, only for the same virtual memory
+base and valid physical addresses. The actual SDK EVENT_WRITE_SHD path
+logs the physical executed packet, encoded destination and value after
+delivery. This allows exact runtime matching rather than matching a
+ticket number alone. The source mapping was checked in xmemory.cpp
+blob bc997342658d2e0a433972f0c6121b8ee124a81f. No game trace has been
+collected with this flag. Neither the trace nor the memory service
+switches the timing owner or activates TryCommitWriteback.
+
+EDRAM-independent admission now shares OriginalDepthReadsPrior with
+the existing final target graph. Depth NEVER/ALWAYS do not consume
+prior depth; an enabled depth test still requires a bound depth image.
+Stencil stays conservative, the partial-clear open-prefix barrier
+remains, and Draw does not credit full depth initialization. Resolve
+still requires proved full contents. Actual inherited backing/handoff
+paths and legacy synchronization remain unchanged. Local/remote
+modified header blob 110d9ae9f205c179ed1588c21434b876cb691e3a; original
+clear-coverage and Resolve region headers hash-verified against
+b81cd95bbe9c1a38840bb55c9003127617537b91 and
+d387b30a1db79b046900545889cae48356283f00. GCC and Clang, ASan/UBSan,
+strict warnings and no AVX/AVX2: 1024000 focused depth admission
+scenarios per compiler; matching test body added to the existing
+epoch regression. Full graph/Windows integration not yet run.
+
+Re-executed previously compiled sealed-prefix and ordered-writeback
+focused regressions on both compilers. No full Windows compilation,
+physical Vulkan game run, verified source-to-native completion trace,
+or exclusive physical writer/IRQ transfer in this pass. The sole manual
+Release workflow is unchanged. Do not claim complete EDRAM/PM4/IRQ/Xenos
+retirement.
