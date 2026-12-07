@@ -37,10 +37,17 @@ template<class Values> class OriginalOwnerRegistryStorage {
   U InsertRegistryEntry(U t,U k,U value,U allow){
     const auto hint=Hint(t,k);if(!(allow&255u)&&hint&&R(hint+20u)==k)return 0u;
     const auto n=AllocateRegistryStorage(28u,28u);if(!n)return 0u;
+    InsertPreparedRegistryEntry(t,k,value,n);return n;
+  }
+  // Host-only split for transactions that reserve all nodes before mutation.
+  // n is a fresh, aligned 28-byte allocation; caller owns it until insertion.
+  // Duplicates are accepted. No allocation or release occurs here.
+  void InsertPreparedRegistryEntry(U t,U k,U value,U n){
+    const auto hint=Hint(t,k);
     for(U i=0;i<20u;i+=4u)W(n+i,0u);
     W(n+20u,k);W(n+24u,value);
-    if(hint&&R(hint+20u)==k){Tag(n,2u);After(t,hint,n);return n;}
-    if(!hint){W(t+4u,n);Append(t,n);return n;}
+    if(hint&&R(hint+20u)==k){Tag(n,2u);After(t,hint,n);return;}
+    if(!hint){W(t+4u,n);Append(t,n);return;}
     const unsigned s=k>R(hint+20u);
     if(!s)Before(t,hint,n);
     else if(R(hint+16u)&&Tag(R(hint+16u))==2u){if(auto q=Successor(hint))Before(t,q,n);else Append(t,n);}
@@ -53,7 +60,7 @@ template<class Values> class OriginalOwnerRegistryStorage {
       if(Child(parent,1u-d)==p){Rotate(t,parent,d);p=parent;parent=Parent(p);}
       Tag(parent,0u);Tag(grand,1u);Rotate(t,grand,1u-d);break;
     }
-    Tag(R(t+4u),0u);return n;
+    Tag(R(t+4u),0u);
   }
   // 826B1050. Preserve duplicate promotion and detached node colour.
   void EraseRegistryEntry(U t,U n){
