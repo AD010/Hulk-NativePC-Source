@@ -13,6 +13,7 @@
 #include "eor_original_virtual_shader_identity.h"
 #include "eor_original_font_source.h"
 #include "eor_native_segment_completion.h"
+#include "eor_native_prefix_queue.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -1417,6 +1418,15 @@ struct Frame {
   // Optional authentic standalone ticket issues, in original command-prefix order.
   std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries;
 };
+// Immutable source command delta. It preserves absolute Draw ordinals,
+// including ranges captured before Present. It is never GPU completion.
+struct CapturedNativePrefix {
+  std::vector<RawDraw> calls;
+  std::vector<RawCommand> commands;
+};
+bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
+    const CapturedNativePrefix& prefix) noexcept;
+using CapturedNativePrefixQueue=gpu::NativePrefixQueue<CapturedNativePrefix>;
 // A complete native frame must include EXACTLY the recorded Draw subsequence
 // and one terminal Present; discarded commands invalidate the full scene.
 bool ValidateOriginalCommandTimeline(const Frame& original) noexcept;
@@ -1483,6 +1493,8 @@ class FrameCapture {
     return false;
   }
   uint32_t NextCommandPrefix() const noexcept {return static_cast<uint32_t>(commands_.size());}
+  bool HasCompletePrefix() const noexcept {return !dropped_ && !dropped_commands_;}
+  std::optional<CapturedNativePrefix> SnapshotNativePrefix(gpu::NativePrefixPosition begin) const;
   void RecordNativeSegmentBoundary(uint64_t frame,gpu::NativeSegmentBoundary mark) noexcept;
   void Record(RawDraw call);
   void RecordCommand(const RawCommand& command);
