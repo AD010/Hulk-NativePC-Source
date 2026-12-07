@@ -1049,6 +1049,28 @@ int main() {
     assert(grid.HostExtent(3u,native_frame).width==640);
     assert(!grid.HostExtent(5u,native_frame).width);
     assert(grid.HostExtent(6u,native_frame).width==640);
+    // A different half-size DSV and MRT image can share the original
+    // framebuffer. Merely matching 640x360/4x does not prove this:
+    // the source-observed pair closure must establish ownership.
+    native_frame.world={2560,1600};
+    grid.depths={8u,9u};
+    grid.extents.emplace(8u,xdk::OriginalSurfaceExtent{640,360});
+    grid.extents.emplace(9u,xdk::OriginalSurfaceExtent{640,360});
+    grid.sample_counts.emplace(8u,4u);
+    grid.sample_counts.emplace(9u,4u);
+    assert(grid.HasCompatibleDepthImage(2u,8u));
+    assert(!grid.HasCompatibleNativeDepthImage(2u,8u,native_frame));
+    grid.native_sample_grid_owners.insert(2u);
+    gpu::PropagateNativeSampleGridOwners(grid.native_sample_grid_owners,
+        {{2u,8u},{3u,8u}});
+    assert(grid.HasCompatibleNativeDepthImage(2u,8u,native_frame));
+    assert(grid.HasCompatibleNativeDepthImage(3u,8u,native_frame));
+    assert(!grid.HasCompatibleNativeDepthImage(2u,9u,native_frame));
+    assert(grid.HostExtent(9u,native_frame).width==640);
+    const auto joined_resolve=grid.HostExtent(7u,native_frame);
+    assert(joined_resolve.width==1280 && joined_resolve.height==800);
+    native_frame.world={2561,1600};
+    assert(!grid.HasCompatibleNativeDepthImage(2u,8u,native_frame));
   }
   // Explicit disabling of unused higher color slots cannot change RT0,
   // its initialization, or its subsequent Resolve.
