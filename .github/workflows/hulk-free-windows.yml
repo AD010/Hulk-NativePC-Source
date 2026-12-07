@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: ['qa/eor-independent-clear-20261207']
+    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -43,7 +46,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ github.ref == 'refs/heads/qa/eor-independent-clear-20261207' && 'hulk-eor-independent-clear-gate' || inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1442,23 +1445,76 @@ jobs:
       # Generated source and compiler results may be retained ONLY in hulk-cloud.
       # No branch deletion or source modification after publication.
   source_preflight:
-    name: NativePC source-only preflight
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'source_preflight'
+    name: NativePC independent partial Clear and guest signal source/MSVC gate (no Release)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/qa/eor-independent-clear-20261207' && github.event_name == 'push' && github.event.head_commit.message == 'One-time EoR independent clear source and MSVC gate'
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - name: Checkout exact preflight revision
+      - name: Checkout exact unmodified candidate workflow and source revision
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: 'd24227bfec7bf1e0977e1fee0b8fe7333cc2ad5d'
           persist-credentials: false
-      - name: Run canonical Release source gate without private downloads or C++ compilation
+      - name: Run canonical Release source gate without private downloads
         shell: pwsh
         run: |
           $actual = (git rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Preflight checkout differs from requested source SHA' }
+          if ($LASTEXITCODE -ne 0 -or $actual -ne 'd24227bfec7bf1e0977e1fee0b8fe7333cc2ad5d') { throw 'Preflight checkout differs from candidate SHA' }
           python ci/run_hulk_source_preflight.py
           if ($LASTEXITCODE -ne 0) { throw 'Canonical Release source gate failed' }
+      - name: Configure MSVC for candidate regression
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Compile and execute EoR candidate regressions with Release warnings
+        shell: pwsh
+        run: |
+          . ./ci/hulk_msvc_regression_objects.ps1
+          $cppFailures = [System.Collections.Generic.List[string]]::new()
+          $targetGraphTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-original-target-graph-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$targetGraphTest" native_port/src/eor_xdk_draw_capture.cpp native_port/src/eor_native_frame.cpp ci/eor_original_target_graph_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original Clear/Resolve target graph compile failed') } else {
+            & $targetGraphTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original Clear-only Resolve chronology regression failed') }
+          }
+          $nativeSurfaceObjectTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-surface-object-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativeSurfaceObjectTest" ci/eor_original_surface_object_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native logical surface object compile failed') } else {
+            & $nativeSurfaceObjectTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native logical surface object regression failed') }
+          }
+          $nativePrefixQueueTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-prefix-queue-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativePrefixQueueTest" ci/eor_native_prefix_queue_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native prefix queue compile failed') } else {
+            & $nativePrefixQueueTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native prefix queue regression failed') }
+          }
+          $nativeIndependentEpochTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-independent-epochs-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativeIndependentEpochTest" ci/eor_native_independent_surface_epochs_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native independent surface epochs compile failed') } else {
+            & $nativeIndependentEpochTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native independent surface epochs regression failed') }
+          }
+          $nativeSegmentCompletionTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-segment-completion-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativeSegmentCompletionTest" ci/eor_native_segment_completion_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native segment completion compile failed') } else {
+            & $nativeSegmentCompletionTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native segment completion regression failed') }
+          }
+          $nativeFencePendingTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-fence-pending-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativeFencePendingTest" ci/eor_original_fence_pending_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original native fence query compile failed') } else {
+            & $nativeFencePendingTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original native fence query regression failed') }
+          }
+          $input = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-input-test.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$input" native_port/tests/native_input_map_test.cpp native_port/src/launcher/native_input_map.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native input MSVC compile failed') } else {
+            & $input
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native input regression failed') }
+          }
+          if ($cppFailures.Count) { $cppFailures | ForEach-Object { Write-Host $_ }; throw 'EoR candidate MSVC regression failed' }
+          Write-Host '[HULK/EOR-CANDIDATE] all targeted Windows regressions passed'
   native_projection_probe:
     name: NativePC private projection and input verification (no Release)
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_projection_probe'
