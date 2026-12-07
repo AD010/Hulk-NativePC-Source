@@ -39,6 +39,21 @@ int main(){
     Check(!MatchesLogicalSurface(*d,owner,{1280,720},1u<<sample,encoding^1u,false));
     ++cases;
   }
+  // The same original wrapper may return to its earlier geometry but
+  // must acquire a fresh replay-local identity (A -> B -> A).
+  for(uint32_t index=1;index<=65536u;++index) {
+    const uint32_t replay=0xfffffffcu-4u*index;
+    const auto source=DecodeUsaSurfaceObject(owner,0,0,(1279u<<18u)|(719u<<3u));
+    auto desc=source;
+    Check(desc && RemapLogicalSurfaceOwner(desc,owner,replay));
+    Check(MatchesLogicalSurface(*desc,replay,{1280,720},1,0,false));
+    Check(source->owner==owner);
+    Check(!RemapLogicalSurfaceOwner(desc,owner,replay-4u));
+    Check(!RemapLogicalSurfaceOwner(desc,replay,0));
+    Check(desc->owner==replay);
+  }
+  std::optional<OriginalSurfaceObject> missing;
+  Check(RemapLogicalSurfaceOwner(missing,0,0));
   Reader reader;
   Write(reader,0,0x00020500u);Write(reader,4,0x000700ffu);
   Write(reader,12,(639u<<18u)|(359u<<3u));
