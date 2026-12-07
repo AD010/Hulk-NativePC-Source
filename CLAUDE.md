@@ -179,3 +179,24 @@ the applicable functional tests. The existing EoR runtime bank directory
 is a valid required resource directory. The latest release inventory is
 a current allowlist, not a prohibition on adding legitimate native
 libraries or resource folders as the implementation evolves.
+
+## Owner's mandatory reuse-first continuation rule — 2026-12-07
+
+Applies to both workstreams, all agents, parallel chats and future sessions.
+Before any new extraction, analysis, conversion, decompilation or tests,
+consult prior chat evidence available to the agent, actual main HEAD,
+private continuation manifests, existing Library/Drive/runner files and
+local workspace. Reuse the newest compatible verified output by its exact
+identity. A conversation limit is never a reason to reset progress.
+Do not redo a completed operation merely to acquire a fresh report.
+Restore already existing bytes, not regenerate them. Re-execution is
+permitted only for a concrete defect, changed dependency/ABI, invalidated
+evidence, or indispensable integration regression; record the reason and
+limit the scope to the affected part. If the newest bytes cannot be found,
+record the missing artifact and continue independent unfinished work;
+do not silently adopt an older generation as the current baseline.
+Persist newly produced research, scripts, reports, and private generated
+banks with SHA-256, exact generation, source commit and private storage
+locator before ending a session. Keep original assets and generated
+resource bytes out of public source. Never inflate progress with restored,
+repeated or historical work. Do not claim tests that were not executed.
