@@ -3,6 +3,7 @@
 // ShaderContainer, not by mutable guest pointers or legacy PM4 register IDs.
 // Does not create GPU PSOs until vertex layouts and descriptors are verified.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bitset>
@@ -62,13 +63,57 @@ struct Blob {
   // Never infer this property from effect name or matrix shape alone.
   bool scalar_verified_world_view_position=false;
 };
-// Only byte-for-byte identical executable words may inherit the audited
-// World c7..c10 / ViewProj c11..c14 program proof. The caller independently
-// checks the candidate's original reflection and effect/pass identity.
+// Compare every executable word, ID, decoration and reflection name.
+// Only standard source/line debug records are not part of execution.
+// In particular OpName/OpMemberName are NOT ignored: the host uses names
+// to bind the original constant-buffer ABI. No ID renumbering or opcode
+// normalization is authorized here.
+inline bool SamePositionExecutable(std::span<const uint32_t> a,
+                                   std::span<const uint32_t> b) noexcept {
+  if(a.size()<5u || b.size()<5u || a[0]!=0x07230203u ||
+     !std::equal(a.begin(),a.begin()+5,b.begin()))return false;
+  const auto next=[](std::span<const uint32_t>& tail,
+                     std::span<const uint32_t>& instruction) noexcept {
+    instruction={};
+    while(!tail.empty()) {
+      const uint32_t n=tail.front()>>16u,op=tail.front()&65535u;
+      if(!n || n>tail.size())return false;
+      const auto word=tail.first(n);
+      tail=tail.subspan(n);
+      switch(op) {
+        case 2u: case 4u: case 330u: // SourceContinued/SourceExtension/ModuleProcessed
+          if(n<2u)return false;
+          continue;
+        case 3u: // Source
+          if(n<3u)return false;
+          continue;
+        case 8u: // Line
+          if(n!=4u)return false;
+          continue;
+        case 317u: // NoLine
+          if(n!=1u)return false;
+          continue;
+        default: instruction=word;return true;
+      }
+    }
+    return true;
+  };
+  a=a.subspan(5);b=b.subspan(5);
+  bool executable=false;
+  for(;;) {
+    std::span<const uint32_t> x,y;
+    if(!next(a,x) || !next(b,y) || !std::equal(x.begin(),x.end(),y.begin(),y.end()))
+      return false;
+    if(x.empty())return executable;
+    executable=true;
+  }
+}
+// Inherit only an independently audited c7..c10/c11..c14 program.
+// The caller independently checks source reflection and effect identity.
 inline bool SameAuditedWorldViewProgram(const Blob& candidate,const Blob& audited) {
   return candidate.stage==Stage::Vertex && audited.stage==Stage::Vertex &&
-      audited.scalar_verified_world_view_position && !audited.spirv.empty() &&
-      candidate.spirv==audited.spirv;
+      audited.scalar_verified_world_view_position &&
+      SamePositionExecutable(candidate.spirv,audited.spirv);
 }
 bool SupportsOriginalUnitWClipProgram(const Blob& vertex);
 // Four bits per original color location; nullopt is an unsupported interface.

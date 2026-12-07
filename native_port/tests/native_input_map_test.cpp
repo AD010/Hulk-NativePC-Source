@@ -2,6 +2,7 @@
 #include "../src/launcher/native_menu_press_latch.h"
 #include "../src/launcher/native_mouse_rearm.h"
 #include <array>
+#include <utility>
 #include <cstdlib>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "FAIL: " #x << " at line " << __LINE__ << "\n"; std::exit(1); } } while (0)
@@ -31,6 +32,21 @@ int main() {
  pending.keys|=presses.Take();
  ApplyFrame(pending,pending_state.data());
  CHECK(be(pending_state,4)==0x1000);
+ // All short navigation/back/tab-switch taps use the existing guest ABI.
+ constexpr std::array<std::pair<uint32_t,uint16_t>,8> menu_taps{{
+   {Up,0x0001u},{Down,0x0002u},{Left,0x0004u},{Right,0x0008u},
+   {E,0x2000u},{MouseRight,0x2000u},{Q,0x0100u},{R,0x0200u}}};
+ for(const auto& [key,mask]:menu_taps) {
+   presses.Queue(key);
+   pending.keys=presses.Take();
+   ApplyFrame(pending,pending_state.data());
+   CHECK(static_cast<uint16_t>(be(pending_state,4))==mask);
+   pending.keys=presses.Take();
+   ApplyFrame(pending,pending_state.data());
+   CHECK(be(pending_state,4)==0);
+   presses.Queue(key);presses.Clear();
+   CHECK(presses.Take()==0);
+ }
  presses.Queue(Enter);
  presses.Clear();
  CHECK(presses.Take()==0);

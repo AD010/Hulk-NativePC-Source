@@ -258,6 +258,16 @@ void NativeInputQueueMenuKeyPress(uint32_t key) {
   uint32_t actions=0;
   if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_start),matches)) actions|=input::Enter;
   if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_confirm),matches)) actions|=input::Space;
+  // Preserve the same configurable actions as the held-state path.
+  // The original VM may poll after a complete physical arrow/back tap.
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_menu_up),matches)) actions|=input::Up;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_menu_down),matches)) actions|=input::Down;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_menu_left),matches)) actions|=input::Left;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_menu_right),matches)) actions|=input::Right;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_back),matches)) actions|=input::E;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_alt_back),matches)) actions|=input::MouseRight;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_lb),matches)) actions|=input::Q;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_rb),matches)) actions|=input::R;
   if (actions) g_pending_menu_presses.Queue(actions);
 #else
   (void)key;

@@ -299,6 +299,19 @@ int main(int argc,char** argv) {
     // Separate from the fixed historical 200-program census: an additional
     // original SHA may be authorized only when its exact private executable
     // and reflection match an independently audited position program.
+    // Report only semantic metadata, never original executable words.
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest& ps) {
+      if(effect!=0x35507B65u || pass!=1u)return;
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      const auto* r=reflection.Find(vs,aot::Stage::Vertex);
+      Require(v && r && bank.Find(ps,aot::Stage::Pixel),"Scroll original source pair missing");
+      const auto vp=r->view_projection;
+      const auto world=r->world;
+      std::cout<<"[HULK/PRIVATE-PROJECTION] scroll reflection world="<<world.index<<":"<<world.count
+               <<" view="<<vp.index<<":"<<vp.count<<" reads_view="<<aot::ScalarReadsOriginalMatrix(*v,vp)
+               <<" static_clip="<<aot::ScalarPreservesClipXYW(v->spirv)
+               <<" unit_w="<<aot::SupportsOriginalUnitWClipProgram(*v)<<'\n';
+    });
     const bool scroll=aot::AuthorizeScrollProjection(bank,effects,reflection);
     std::cout<<"[HULK/PRIVATE-PROJECTION] 35507B65 pass 1 identical audited program="
              <<(scroll?"yes":"no")<<'\n';

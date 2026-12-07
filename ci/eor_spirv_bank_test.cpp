@@ -42,10 +42,20 @@ void Bad(std::function<void()> f) {bool threw=false;try{f();}catch(const std::in
 int main() {
   {
     Blob candidate,audited;
-    candidate.spirv={0x07230203u,1u,2u};audited.spirv=candidate.spirv;
+    candidate.spirv={0x07230203u,0x10500u,0u,32u,0u,
+      (3u<<16)|14u,0u,1u,(5u<<16)|15u,0u,1u,0x6e69616du,0u};
+    audited.spirv=candidate.spirv;
     assert(!SameAuditedWorldViewProgram(candidate,audited));
     audited.scalar_verified_world_view_position=true;
     assert(SameAuditedWorldViewProgram(candidate,audited));
+    candidate.spirv.insert(candidate.spirv.begin()+5,{(3u<<16)|3u,2u,450u});
+    assert(SameAuditedWorldViewProgram(candidate,audited));
+    candidate.spirv.insert(candidate.spirv.begin()+5,{(3u<<16)|5u,1u,0x78u});
+    assert(!SameAuditedWorldViewProgram(candidate,audited));
+    candidate.spirv=audited.spirv;
+    candidate.spirv.push_back((4u<<16)|8u);
+    assert(!SameAuditedWorldViewProgram(candidate,audited));
+    candidate.spirv=audited.spirv;
     candidate.spirv.back()^=1u;
     assert(!SameAuditedWorldViewProgram(candidate,audited));
     candidate.spirv=audited.spirv;candidate.stage=Stage::Pixel;

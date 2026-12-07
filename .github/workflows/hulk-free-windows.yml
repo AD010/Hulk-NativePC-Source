@@ -15,6 +15,7 @@ on:
         options:
           - xbox_nativepc
           - source_preflight
+          - native_projection_probe
           - pc2008_asi
           - pc2008_sm3
           - pc2008_sm3_world_gamma
@@ -42,7 +43,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1458,6 +1459,60 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Preflight checkout differs from requested source SHA' }
           python ci/run_hulk_source_preflight.py
           if ($LASTEXITCODE -ne 0) { throw 'Canonical Release source gate failed' }
+  native_projection_probe:
+    name: NativePC private projection and input verification (no Release)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_projection_probe'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact probe revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure probe MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Verify actual source bank and original menu input without publishing a build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Probe source SHA mismatch' }
+          if (-not $env:GH_TOKEN) { throw 'Private bank token unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private source repository not verified' }
+          $work = Join-Path $env:RUNNER_TEMP 'hulk-native-projection-probe'
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          try {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $work
+            if ($LASTEXITCODE -ne 0) { throw 'Private shader pack download failed' }
+            $pack = Join-Path $work 'Hulk-EoR-Offline-USA.zip'
+            python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+            if ($LASTEXITCODE -ne 0) { throw 'Private bank authentication failed' }
+            Expand-Archive -LiteralPath $pack -DestinationPath (Join-Path $work 'banks')
+            $test = Join-Path $work 'projection.exe'
+            & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$test" native_port/src/eor_spirv_bank.cpp native_port/src/eor_spirv_texture_bindings.cpp ci/eor_private_projection_bank_test.cpp
+            if ($LASTEXITCODE -ne 0) { throw 'Projection MSVC compile failed' }
+            & $test (Join-Path $work 'banks/eor_offline')
+            if ($LASTEXITCODE -ne 0) { throw 'Projection regression failed' }
+            $menu = Join-Path $work 'menu.exe'
+            & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$menu" ci/eor_original_pc_menu_input_test.cpp
+            if ($LASTEXITCODE -ne 0) { throw 'Original menu MSVC compile failed' }
+            & $menu
+            if ($LASTEXITCODE -ne 0) { throw 'Original menu regression failed' }
+            $input = Join-Path $work 'input.exe'
+            & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$input" native_port/tests/native_input_map_test.cpp native_port/src/launcher/native_input_map.cpp
+            if ($LASTEXITCODE -ne 0) { throw 'Native input MSVC compile failed' }
+            & $input
+            if ($LASTEXITCODE -ne 0) { throw 'Native input regression failed' }
+            Write-Host '[HULK/PROBE] private bank and input regressions executed; inspect scroll proof result separately'
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+          }
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'
