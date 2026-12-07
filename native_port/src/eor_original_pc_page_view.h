@@ -3,6 +3,7 @@
 // Preserve the localized original text and value-widget visibility; never
 // mutate a new guest owner which happens to reuse an old object address.
 #include "eor_original_widget_api.h"
+#include "eor_pc_menu_row_text.h"
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -15,6 +16,8 @@ struct PcMenuVisual {
   std::string title,compact;
   std::array<std::string,kNativePcPageRows> rows{};
   size_t count=0;
+  // Optional separate fields for ordinary native value text slots.
+  std::array<std::string,kNativePcPageRows> labels{},values{};
 };
 template<class Paint>
 bool PaintPcMenuVisual(Paint& paint,const PcMenuVisual& view) {
@@ -112,7 +115,7 @@ std::optional<OriginalPcTextSlot> CaptureOriginalPcTextSlot(
      !IsOriginalPcTextType(id.definition,*vtable) ||
      (label && id.definition!=kTextTemplate))return {};
   OriginalPcTextSlot out{id,*resource,*vtable,*hidden,{}};
-  if(label) {
+  if(label || id.definition==kTextTemplate) {
     auto text=ReadOriginalPcText(id.object,read);
     if(!text)return {};
     out.text=std::move(*text);
@@ -199,9 +202,12 @@ class OriginalPcNativePageView {
         if(!RestoreSlotComplete(label_owned(),painted && visibility))ok=false;
       }
       if(value_owned()) {
+        const bool painted=v.id.definition!=kTextTemplate ||
+            WriteStillOwnedPcWidget(value_owned,[&]{
+              return PaintOriginalPcTextIfChanged(v.id.object,v.text,read,paint);});
         const bool restored=WriteStillOwnedPcWidget(value_owned,[&]{
           return hide(v.id.object,v.hidden);});
-        if(!RestoreSlotComplete(value_owned(),restored))ok=false;
+        if(!RestoreSlotComplete(value_owned(),painted && restored))ok=false;
       }
     }
     if(ok)Discard();
@@ -225,21 +231,23 @@ class OriginalPcNativePageView {
     if(!Active() && !Capture(owner,read,find))return false;
     if(!slots_owned())return false;
     // Prepare all strings before changing any native object.
-    std::array<std::vector<uint16_t>,kNativePcPageRows> text;
+    std::array<NativePcRowText,kNativePcPageRows> text;
     for(size_t i=0;i<frame.count;++i) {
-      if(frame.rows[i].empty() || frame.rows[i].size()>255u)return false;
-      for(unsigned char c:frame.rows[i]) {
-        if(c<32u || c>126u)return false;
-        text[i].push_back(c);
-      }
+      auto prepared=PrepareNativePcRowText(frame.rows[i],frame.labels[i],frame.values[i],
+          values_[i].id.definition==kTextTemplate && values_[i].vtable==kOriginalPcTextVtable);
+      if(!prepared)return false;
+      text[i]=std::move(*prepared);
     }
     try {
       for(size_t i=0;i<kNativePcPageRows;++i) {
         const auto label_owned=[&]{return SlotStillOwned(i,true,read);};
         const auto value_owned=[&]{return SlotStillOwned(i,false,read);};
-        if(!WriteStillOwnedPcWidget(value_owned,[&]{return hide(values_[i].id.object,true);}) ||
+        const bool separate=i<frame.count && text[i].separate_value;
+        if((separate && !WriteStillOwnedPcWidget(value_owned,[&]{
+               return PaintOriginalPcTextIfChanged(values_[i].id.object,text[i].value,read,paint);})) ||
+           !WriteStillOwnedPcWidget(value_owned,[&]{return hide(values_[i].id.object,!separate);}) ||
            (i<frame.count && !WriteStillOwnedPcWidget(label_owned,[&]{
-               return PaintOriginalPcTextIfChanged(labels_[i].id.object,text[i],read,paint);})) ||
+               return PaintOriginalPcTextIfChanged(labels_[i].id.object,text[i].label,read,paint);})) ||
            !WriteStillOwnedPcWidget(label_owned,[&]{return hide(labels_[i].id.object,i>=frame.count);})) {
           (void)Restore(owner,read,paint,hide);return false;
         }
