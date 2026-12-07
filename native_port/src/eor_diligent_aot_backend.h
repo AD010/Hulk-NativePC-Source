@@ -184,6 +184,11 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   bool PreflightOriginalScene(
       std::span<const aot::BoundIndexedDraw> draws) override;
   bool PreflightOriginalClearOnlyScene(const xdk::Frame& source) override;
+  bool ConfigureLivePrefix(VerifiedSceneFormat format,OriginalOpenTargetPlan plan);
+  bool SealLivePrefix(const xdk::Frame& source,VerifiedSceneFormat complete,
+      const OriginalOpenTargetPlan& extended);
+  bool PreflightOriginalDrawBatch(std::span<const aot::BoundIndexedDraw> draws,
+      uint32_t first_ordinal);
   const char* LastOriginalPreflightFailure() const noexcept override;
   bool CanReplayOriginalXdkTimeline(const xdk::Frame& source) const override;
   bool CanReplayOriginalXdkCommand(
