@@ -5,6 +5,7 @@
 #include "eor_engine_material_pass.h"
 #include "eor_engine_index_allocation.h"
 #include "eor_xdk_guest_memory.h"
+#include "eor_original_fence_pending.h"
 #include "eor_vm_scalar_frame.h"
 #include "eor_pass_ledger.h"
 #include "eor_original_archive_layout.h"
@@ -157,6 +158,10 @@ uint64_t g_last_incremental_spirv_poll=0; // guarded by g_mutex
 std::uintmax_t g_last_incremental_spirv_size=0; // guarded
 std::set<std::pair<uint32_t,uint32_t>> g_original_shader_aot_requests; // guarded
 FrameCapture g_collector;
+// Original Draw hooks capture at entry, not at actual GPU emission.
+// A ticket issued within such a scope cannot authenticate that prefix.
+std::atomic<uint64_t> g_source_scope_activity{0};
+std::atomic<uint32_t> g_source_scope_active{0};
 // Full native replay needs every original shader pair. Once a Draw in
 // this epoch is unresolvable, do not copy large VB/IB allocations for
 // later Draws which cannot possibly be submitted. Still observe identities.
@@ -2329,6 +2334,54 @@ std::shared_ptr<const OriginalGuestBufferBytes> SourceIndexBuffer(
 }
 
 bool CaptureEnabled() { return REXCVAR_GET(hulk_eor_xdk_capture); }
+OriginalNativeSourceScope::OriginalNativeSourceScope(bool active) noexcept
+    :active_(active && CaptureEnabled()) {
+  if(active_) {
+    g_source_scope_active.fetch_add(1);
+    g_source_scope_activity.fetch_add(1);
+  }
+}
+OriginalNativeSourceScope::~OriginalNativeSourceScope() noexcept {
+  if(active_) {
+    g_source_scope_activity.fetch_add(1);
+    g_source_scope_active.fetch_sub(1);
+  }
+}
+OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept {
+  if(!CaptureEnabled() || !base || !device || (device&3u) ||
+     uint64_t(device)+10912u>0x100000000ull ||
+     g_source_scope_active.load())return {};
+  try {
+    std::lock_guard lock(g_mutex);
+    const auto activity=g_source_scope_activity.load();
+    if(g_source_scope_active.load())return {};
+    const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
+      return ReadGuest(base,address,out,size);
+    };
+    const auto ticket=ReadOriginalFenceWord(device+10908u,read);
+    const auto prefix=g_collector.NextCommandPrefix();
+    if(!ticket || !prefix || g_source_scope_active.load() ||
+       g_source_scope_activity.load()!=activity)return {};
+    return {g_collector.NextFrameSequence(),activity,{device,*ticket,prefix}};
+  } catch(...) {return {};}
+}
+void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) noexcept {
+  if(!issue.frame || !base || !CaptureEnabled() || g_source_scope_active.load() ||
+     g_source_scope_activity.load()!=issue.activity)return;
+  try {
+    std::lock_guard lock(g_mutex);
+    if(g_collector.NextFrameSequence()!=issue.frame ||
+       g_collector.NextCommandPrefix()!=issue.boundary.prefix ||
+       g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
+    const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
+      return ReadGuest(base,address,out,size);
+    };
+    const auto issued=ReadOriginalFenceWord(issue.boundary.device+10908u,read);
+    if(!issued || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*issued) ||
+       g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
+    g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
+  } catch(...) {}
+}
 std::optional<DeliveredFrame> TakeCompletedPpcFrame() {
   std::lock_guard lock(g_mutex);
   return g_frames_for_native.Take();
