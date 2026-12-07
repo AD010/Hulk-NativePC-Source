@@ -96,6 +96,7 @@
 #include "eor_original_vm_instance_reference_test.h"
 #include "eor_original_vm_instance_copy_test.h"
 #include "eor_original_vm_instance_archive_test.h"
+#include "eor_original_owner_registry_test.h"
 #include "eor_anim_owner_update_test.h"
 #include "eor_anim_connected_update_test.h"
 #include <array>
@@ -200,6 +201,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmInstanceReference();
   TestOriginalVmInstanceCopy();
   TestOriginalVmInstanceArchive();
+  TestOriginalOwnerRegistry();
   TestOriginalAnimationOwnerUpdate();
   TestOriginalAnimationConnectedUpdate();
   using namespace hulk::eor;
