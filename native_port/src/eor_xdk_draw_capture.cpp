@@ -860,7 +860,10 @@ bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
      uint64_t(range.draw_begin)+range.draw_count>FrameCapture::kMaxDraws ||
      uint64_t(range.command_begin)+range.command_count>FrameCapture::kMaxCommands)return false;
   size_t draw=0;
+  bool terminal=false;
   for(const auto& cmd:prefix.commands) {
+    if(terminal)return false;
+    terminal=cmd.kind==CommandKind::Present;
     if(DrawKind(cmd.kind)) {
       if(draw>=prefix.calls.size() || cmd.draw_ordinal!=range.draw_begin+draw)return false;
       const auto& call=prefix.calls[draw++];
@@ -875,7 +878,8 @@ bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
 }
 std::optional<CapturedNativePrefix> FrameCapture::SnapshotNativePrefix(
     gpu::NativePrefixPosition begin) const {
-  if(!HasCompletePrefix() || begin.command>=commands_.size() || begin.draw>calls_.size())return {};
+  if(!HasCompletePrefix() || begin.command>=commands_.size() || begin.draw>calls_.size() ||
+     (begin.command && commands_[begin.command-1].kind==CommandKind::Present))return {};
   CapturedNativePrefix out;
   out.calls.assign(calls_.begin()+begin.draw,calls_.end());
   out.commands.assign(commands_.begin()+begin.command,commands_.end());
