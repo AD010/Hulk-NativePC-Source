@@ -40,6 +40,33 @@ inline void TestEngineIndexAllocation(){
  }
  CheckEngineIndex(!DecodeEngineIndexAllocation(0,0,4,4));
  CheckEngineIndex(!EngineIndexRangeFits({1,4,4,2,0},UINT32_MAX,2));
- std::cout<<values<<" element comparisons, "<<ranges<<" range comparisons\n";
+ // Independent byte encoding oracle for the single-origin native fast
+ // path. Test every possible index16 value and the full-width index32
+ // boundaries, both byte orders, unaligned spans and all corrupt lanes.
+ uint64_t linear=0;
+ for(uint32_t width:{2u,4u})for(bool big:{false,true}) {
+  for(uint32_t v=0;v<=65535u;++v) {
+   const std::array<uint32_t,2> expected{v,width==2u?65535u-v:0xffffffffu-v};
+   std::array<std::byte,9> encoded{};
+   const auto bytes=std::span(encoded).subspan(1,2u*width);
+   for(size_t i=0;i<expected.size();++i)
+    for(uint32_t j=0;j<width;++j)
+     bytes[i*width+j]=std::byte((expected[i]>>(8u*(big?width-j-1u:j)))&255u);
+   CheckEngineIndex(MatchesLinearEngineIndexWindow(bytes,expected,width,big));++linear;
+   for(auto& lane:bytes) {
+    lane^=std::byte{1};
+    CheckEngineIndex(!MatchesLinearEngineIndexWindow(bytes,expected,width,big));++linear;
+    lane^=std::byte{1};
+   }
+   CheckEngineIndex(!MatchesLinearEngineIndexWindow(bytes.first(bytes.size()-1),expected,width,big));++linear;
+  }
+ }
+ const std::array<std::byte,2> zero{};
+ const std::array<uint32_t,1> overflow{65536u};
+ CheckEngineIndex(!MatchesLinearEngineIndexWindow(zero,overflow,2u,false));
+ CheckEngineIndex(!MatchesLinearEngineIndexWindow(zero,overflow,0u,false));
+ CheckEngineIndex(!MatchesLinearEngineIndexWindow({}, {},2u,false));
+ std::cout<<values<<" element comparisons, "<<ranges<<" range comparisons, "
+          <<linear<<" exact linear index comparisons\n";
 }
 } // namespace hulk::eor::tests
