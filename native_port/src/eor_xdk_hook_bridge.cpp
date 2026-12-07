@@ -45,6 +45,7 @@
 #include "eor_original_affine_ui.h"
 #include "eor_resource_generation.h"
 #include "eor_native_prefix_prefetch.h"
+#include "eor_live_prefix_source.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
 #include "eor_qa_rejected_frame.h"
@@ -4496,32 +4497,19 @@ gpu::OriginalProjectionFailureDetails DescribeOriginalProjectionFailure(
   }
   return out;
 }
-std::optional<AutomaticSceneContract> OriginalTargetContract(
+std::optional<AutomaticSceneContract> OriginalProjectionContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
+    gpu::VerifiedSceneFormat format,native::Size source,uint32_t samples,bool open,
     const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<AutomaticSceneContract> {
     if(rejection)*rejection=reason;
     return {};
   };
-  const char* target_rejection=nullptr;
-  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness,backbuffer);
-  const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
-  if(!target && (reason=="Resolve requires initialized color target" ||
-                 reason=="Draw blends with uninitialized RT0")) {
-    const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
-    if(!overwrites.ordinals.empty())
-      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness,backbuffer);
-  }
-  if(!target) {
-    if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
-    return {};
-  }
+  if(!source.width || !source.height)return reject("projection: invalid logical screen");
   if(witness){*witness={};witness->phase="projection";}
   AutomaticSceneContract result{};
-  result.format=target->format;
-  const auto& graph=result.format.original_graph;
-  const auto source=graph.extents.at(graph.final_color);
+  result.format=std::move(format);
   const double source_aspect=double(source.width)/source.height;
   const bool aspect_change=uint64_t(backbuffer.width)*source.height!=
                            uint64_t(backbuffer.height)*source.width;
@@ -4633,14 +4621,37 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   setup.backbuffer=backbuffer;setup.original_guest={source.width,source.height};
   setup.engine_draw_hook_verified=true;
   setup.offline_shader_cache_verified=true;
-  setup.samples=target->samples;
+  setup.samples=samples;
   setup.projection_hook_verified=aspect_change;
   result.output=native::PlanFrame(setup);
   if(witness){witness->phase="output";witness->draw=UINT32_MAX;witness->rt0=0;witness->depth=0;}
   if(!result.output.direct_engine_path_ready)return reject("output: native frame setup incomplete");
-  if(!gpu::OriginalTargetGraphFitsBudget(result.format.original_graph,result.output))
+  if(!gpu::OriginalTargetGraphFitsBudget(result.format.original_graph,result.output,
+       gpu::kMaxOriginalSceneImageBytes,open))
     return reject("output: original target graph exceeds host budget");
   return result;
+}
+std::optional<AutomaticSceneContract> OriginalTargetContract(
+    const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
+    const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
+  if(rejection)*rejection=nullptr;
+  const char* target_rejection=nullptr;
+  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness,backbuffer);
+  const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
+  if(!target && (reason=="Resolve requires initialized color target" ||
+                 reason=="Draw blends with uninitialized RT0")) {
+    const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
+    if(!overwrites.ordinals.empty())
+      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness,backbuffer);
+  }
+  if(!target) {
+    if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
+    return {};
+  }
+  const auto& graph=target->format.original_graph;
+  const auto source=graph.extents.at(graph.final_color);
+  return OriginalProjectionContract(frame,backbuffer,pack,std::move(target->format),
+      {source.width,source.height},target->samples,false,rejection,witness);
 }
 bool SameAutomaticScene(const AutomaticSceneContract& a,
                         const AutomaticSceneContract& b) noexcept {
@@ -5030,7 +5041,9 @@ struct AutomaticEorOwner {
   }
   std::vector<aot::BoundIndexedDraw> Prepare(const Frame& frame,
       std::vector<std::shared_ptr<const model::UploadedOriginalModel>>& retained,
-      gpu::OriginalTargetFailureWitness* failure=nullptr) {
+      gpu::OriginalTargetFailureWitness* failure=nullptr,
+      size_t first_ordinal=0,bool capture_settings=true) {
+    if(first_ordinal>frame.calls.size())throw std::invalid_argument("Invalid native Draw preparation range");
     if(failure){*failure={};failure->phase="material preparation";}
     const auto mark_draw=[&](size_t ordinal,const char* phase) {
       if(!failure)return;
@@ -5054,10 +5067,10 @@ struct AutomaticEorOwner {
     const auto native_af=rex::cvar::Query<int32_t>("hulk_world_anisotropy");
     const int32_t encoded_af=native_af==16?5:native_af==8?4:native_af==4?3:
         native_af==2?2:native_af==1?1:-1;
-    if(!backend->SetHostPresentationOptions(encoded_af,std::move(pc_bindings)))
+    if(capture_settings && !backend->SetHostPresentationOptions(encoded_af,std::move(pc_bindings)))
       throw std::runtime_error("Native host settings cannot change during an active scene");
     std::vector<aot::BoundIndexedDraw> ordered;
-    ordered.reserve(frame.calls.size());
+    ordered.reserve(frame.calls.size()-first_ordinal);
     // Strong owners remain attached to this source frame until the
     // existing worker's Vulkan queue completion barrier.
     std::map<uint32_t,std::shared_ptr<const model::UploadedOriginalModel>> models;
@@ -5069,7 +5082,7 @@ struct AutomaticEorOwner {
     // Discover only source-proven texture candidates. Request ALL unique
     // original archive owners for the sampled texture set (bounded).
     // A unique match among an incomplete subset is not archive proof.
-    for(size_t ordinal=0;ordinal<frame.calls.size();++ordinal) {
+    for(size_t ordinal=first_ordinal;ordinal<frame.calls.size();++ordinal) {
       mark_draw(ordinal,"archive candidate preparation");
       const auto& call=frame.calls[ordinal];
       const auto& parent=call.original_engine_shader_method;
@@ -5143,7 +5156,7 @@ struct AutomaticEorOwner {
     }
     if(!borrowed.empty())backend->AdoptVerifiedResidentWorldMeshes(borrowed);
     native::FrameMeshLookup mesh_lookup(borrowed);
-    for(size_t i=0;i<frame.calls.size();++i) {
+    for(size_t i=first_ordinal;i<frame.calls.size();++i) {
       mark_draw(i,"native material and geometry preparation");
       const auto& call=frame.calls[i];
       const auto ordinal=static_cast<uint32_t>(i);
@@ -5419,6 +5432,143 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
  private:
 #if defined(HULK_EOR_ONLY)
   gpu::NativePrefixPrefetchBudget prefix_prefetch_;
+  gpu::LivePrefixSource<Frame,CapturedNativePrefix> live_prefix_source_;
+  std::optional<AutomaticSceneContract> live_prior_contract_;
+  uint64_t live_attempted_sequence_=0;
+  bool live_gpu_failed_=false;
+  bool LiveEnabled() const noexcept {
+    const char* mode=std::getenv("HULK_EOR_LIVE_PREFIX");
+    return mode && std::strcmp(mode,"1")==0;
+  }
+  bool LiveActive() const noexcept {
+    return owner && owner->native_executor && owner->native_executor->HasLivePrefix();
+  }
+  bool CancelLivePrefix() noexcept {
+    const auto sequence=live_prefix_source_.Sequence();
+    if(LiveActive() && !owner->native_executor->AbortLivePrefix()) {
+      live_gpu_failed_=true;return false;
+    }
+    if(owner && live_prior_contract_) {
+      owner->backend->AbortScene();
+      if(sequence)owner->backend->DiscardUnsubmittedOriginalFontDraws(sequence);
+      owner.reset(); // its provisional graph cannot become the next closed owner
+    }
+    live_prior_contract_.reset();live_prefix_source_.Reset();return true;
+  }
+  void TryRecordLivePrefix() noexcept {
+    if(!LiveEnabled() || live_gpu_failed_ || LiveActive() || !owner ||
+       !owner->backend || !owner->native_executor || !resources ||
+       owner->resources!=resources || !host || !host->Device() ||
+       !host->SwapChain() || !host->Context() || !presented_)return;
+    const auto* source=live_prefix_source_.Source();
+    if(!source || source->calls.empty() || source->sequence<=live_attempted_sequence_)return;
+    const auto sequence=source->sequence;
+    // The source is still open at admission. The prior screen extent is
+    // ONLY a provisional physical mapping for speculative native pixels.
+    // Never grant guest completion or Present from this hypothesis.
+    std::optional<OfflineShaderPack> current;
+    try {
+      {
+        std::lock_guard lock(g_mutex);
+        if(retired || !g_native_prefixes.Active(sequence) || g_frames_for_native.Peek())return;
+        current=g_offline_shader_pack;
+      }
+      if(!current || !resources->MatchesArchiveDevice(host->Device(),root,candidate) ||
+         !resources->MatchesShaderPack(*current) || !owner->native_executor->CanBeginLivePrefix())return;
+      live_attempted_sequence_=sequence;
+      if(!xdk::ValidateOriginalOpenCommandTimeline(*source) ||
+         !std::all_of(source->calls.begin(),source->calls.end(),HasRequiredReplaySnapshot))return;
+      const auto& old=owner->contract;
+      const auto& swap=host->SwapChain()->GetDesc();
+      const native::Size physical{swap.Width,swap.Height};
+      if(old.output.backbuffer.width!=physical.width ||
+         old.output.backbuffer.height!=physical.height ||
+         !old.format.original_screen.final_resolve_to_front_buffer_verified)return;
+      auto plan=gpu::PlanOriginalNativeTargetPrefix(*source,source->commands.front().gpr[0],0,
+          old.output.original_guest,physical);
+      if(!plan)return;
+      // Reuse the prior owner only when every provisional physical
+      // allocation is compatible with its existing immutable PSOs. The
+      // old front owner is NOT current source authority.
+      auto storage=*plan;
+      storage.graph=old.format.original_graph;
+      storage.front=storage.graph.front_buffer;
+      if(!storage.front)return;
+      storage.graph.extents.erase(storage.front);
+      storage.graph.color_formats.erase(storage.front);
+      storage.graph.sample_counts.erase(storage.front);
+      storage.graph.front_buffer=storage.graph.final_color=0;
+      if(!gpu::CanExtendOriginalOpenTargetStorage(*plan,storage))return;
+      gpu::VerifiedSceneFormat format{};
+      format.original_graph=plan->graph;
+      format.color=old.format.color;
+      format.depth=plan->graph.depths.empty()?gpu::NativeDepthFormat::None:gpu::NativeDepthFormat::D24S8;
+      format.original_color_format_verified=format.original_depth_format_verified=true;
+      format.original_screen.guest_device=plan->device;
+      format.original_screen.exact_guest_to_native_targets_verified=true;
+      auto contract=OriginalProjectionContract(*source,physical,*current,std::move(format),
+          old.output.original_guest,old.output.samples,true);
+      if(!contract)return;
+      AutomaticSceneContract prior{};
+      prior.output=old.output;prior.format=old.format;
+      live_prior_contract_=std::move(prior);
+      if(!owner->backend->ConfigureLivePrefix(contract->format,std::move(*plan)))
+        throw std::runtime_error("Native live prefix graph configuration rejected");
+      owner->contract=std::move(*contract);
+      std::vector<std::shared_ptr<const model::UploadedOriginalModel>> models;
+      auto draws=owner->Prepare(*source,models);
+      bool source_still_open=false;
+      {
+        std::lock_guard lock(g_mutex);
+        source_still_open=!retired && g_native_prefixes.Active(sequence) && !g_frames_for_native.Peek();
+      }
+      if(!source_still_open) {CancelLivePrefix();return;}
+      std::vector<std::shared_ptr<const void>> retained(models.begin(),models.end());
+      if(!owner->native_executor->BeginLivePrefix(owner->contract.output,draws,*source,std::move(retained)))
+        throw std::runtime_error(owner->native_executor->LastFailure());
+      bool before_present=false;
+      {
+        std::lock_guard lock(g_mutex);
+        before_present=!retired && g_native_prefixes.Active(sequence) && !g_frames_for_native.Peek();
+      }
+      REXLOG_INFO("[HULK/EOR-LIVE-FIFO] frame={} draws={} commands={} native_flush=true before_source_present={} guest_completion=false",
+          sequence,draws.size(),source->commands.size(),before_present);
+    } catch(const std::exception& e) {
+      try {REXLOG_WARN("[HULK/EOR-LIVE-FIFO] rejected frame={} reason={}",sequence,e.what());}catch(...){}
+      CancelLivePrefix();
+    } catch(...) {CancelLivePrefix();}
+  }
+  bool TrySealLivePrefix(const Frame& source,const AutomaticSceneContract& complete,
+      bool unchanged_source) {
+    if(!LiveActive() || !live_prior_contract_ || !unchanged_source ||
+       !live_prefix_source_.Extends(source) ||
+       !SameAutomaticScene(*live_prior_contract_,complete) ||
+       !gpu::HasIndependentOriginalSurfaceEpochs(source))return false;
+    const auto* recorded=live_prefix_source_.Source();
+    const auto front=complete.format.original_screen.guest_front_buffer;
+    if(!recorded || !front || !source.native_prefix_epoch)return false;
+    for(size_t i=0;i<recorded->calls.size();++i)
+      if(complete.format.full_color_overwrites.Contains(source.sequence,static_cast<uint32_t>(i)))
+        return false;
+    size_t terminal=0,draws=0;
+    for(;terminal<source.commands.size();++terminal) {
+      const auto& event=source.commands[terminal];
+      if(event.kind==CommandKind::Resolve && event.gpr[3]==front)break;
+      if(event.draw_ordinal!=UINT32_MAX)++draws;
+    }
+    if(terminal<recorded->commands.size() || terminal>=source.commands.size() ||
+       draws!=source.calls.size())return false;
+    Frame before_terminal{};
+    before_terminal.sequence=source.sequence;
+    before_terminal.calls=source.calls;
+    before_terminal.commands.assign(source.commands.begin(),source.commands.begin()+terminal);
+    const auto plan=gpu::PlanOriginalNativeTargetPrefix(before_terminal,
+        complete.format.original_screen.guest_device,front,complete.output.original_guest,
+        complete.output.world,nullptr,&complete.format.full_color_overwrites);
+    if(!plan || !owner->backend->SealLivePrefix(source,complete.format,*plan))return false;
+    owner->contract=complete;
+    return true;
+  }
   bool prefix_bootstrap_attempted_=false;
   // Use the immutable source shader identities in a received prefix to
   // create available native modules before the complete frame arrives.
@@ -5581,6 +5731,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     } catch (...) {return;}
 #if defined(HULK_EOR_ONLY)
     bool received_draw_prefix=false;
+    const bool collect_live=LiveEnabled() && !live_gpu_failed_;
     size_t shader_attempts=2; // bound driver waits per owner-thread Drain
     // A bounded FIFO drain on the existing exclusive native owner thread.
     // Shader demand and immutable model I/O can start before Present.
@@ -5621,11 +5772,15 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
             std::lock_guard lock(g_mutex);
             waiting_for_present=!retired && !g_frames_for_native.Peek();
           } catch(...) {waiting_for_present=false;}
-          if(waiting_for_present) {
+          if(waiting_for_present && !LiveActive()) {
             PrefetchNativePrefix(chunk->range.frame,chunk->payload.calls);
             PrewarmNativePrefixShaders(chunk->range.frame,chunk->range.draw_begin,
                 chunk->payload.calls,shader_attempts);
           }
+        }
+        if(collect_live && !LiveActive() && chunk->range.frame>live_attempted_sequence_) {
+          if(chunk->payload.commands.back().kind!=CommandKind::Present)
+            live_prefix_source_.Append(chunk->range,std::move(chunk->payload));
         }
       }
     }
@@ -5645,6 +5800,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     } catch (...) {return;}
     if(!frame) {
 #if defined(HULK_EOR_ONLY)
+      if(collect_live)TryRecordLivePrefix();
+      if(LiveActive() || live_gpu_failed_)return;
       // Upload only on this existing GPU owner thread, with the same
       // persistent uploader used by the complete-frame route. No Draw,
       // Resolve, ticket signal or physical Present is issued here.
@@ -5665,6 +5822,16 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
 #endif
       return;
     }
+#if defined(HULK_EOR_ONLY)
+    if(live_gpu_failed_)return;
+    struct LiveCloseGuard {
+      ExclusiveEorSession& session;
+      ~LiveCloseGuard() noexcept {
+        if(session.LiveActive() || session.live_prior_contract_)
+          session.CancelLivePrefix();
+      }
+    } live_close_guard{*this};
+#endif
     // Host replay timings include Vulkan driver waits, not just CPU work.
     // Each phase is measured even when admission throws or returns early.
     struct ReplayProfile {
@@ -5706,7 +5873,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         return;
       }
       RecordObservedOriginalAotPairDemand(*frame);
-      AdoptNewPrivateOriginalSpirvIfSafe(frame->sequence,host->Context());
+#if defined(HULK_EOR_ONLY)
+      if(!LiveActive())
+#endif
+        AdoptNewPrivateOriginalSpirvIfSafe(frame->sequence,host->Context());
       std::optional<OfflineShaderPack> current;
       {
         std::lock_guard lock(g_mutex);
@@ -5740,7 +5910,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         ReportRejected(frame->sequence,"native host device unavailable");
         return;
       }
-      if(!host->ResizeToClient()) {
+      if(
+#if defined(HULK_EOR_ONLY)
+         !LiveActive() &&
+#endif
+         !host->ResizeToClient()) {
         ReportRejected(frame->sequence,"host swapchain resize unavailable");
         return;
       }
@@ -5760,6 +5934,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         ReportRejected(frame->sequence,"original surface epoch rebind not proven",frame.get());
         return;
       }
+      const bool unchanged_source=frame==replay_frame;
       frame=replay_frame;
       const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection,&target_witness);
       if(!contract) {
@@ -5803,6 +5978,18 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         return;
       }
       profile.Mark(2);
+      bool continue_live=false;
+      size_t first_draw=0;
+#if defined(HULK_EOR_ONLY)
+      if(LiveActive()) {
+        continue_live=resources && resources->MatchesArchiveDevice(host->Device(),root,candidate) &&
+            resources->MatchesShaderPack(*current) &&
+            TrySealLivePrefix(*frame,*contract,unchanged_source);
+        if(!continue_live) {
+          if(!CancelLivePrefix())return;
+        } else first_draw=live_prefix_source_.Source()->calls.size();
+      }
+#endif
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
           resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
           resources && resources->MatchesShaderPack(*current));
@@ -5819,7 +6006,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         resources->shaders.Clear();
         resources->pack=*current;
       }
-      if(!owner || !owner->Accepts(*frame,physical,&*contract)) {
+      if(!continue_live && (!owner || !owner->Accepts(*frame,physical,&*contract))) {
         if(owner && !owner->checked_rebuild) {
           ReportRejected(frame->sequence,"existing target owner rejected source frame");
           return;
@@ -5832,10 +6019,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         return;
       }
       profile.Mark(3);
-      AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
+      if(!continue_live)AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
       std::vector<std::shared_ptr<const model::UploadedOriginalModel>> models;
       staged=true;
-      auto draws=owner->Prepare(*frame,models,&preparation_failure);
+      auto draws=owner->Prepare(*frame,models,&preparation_failure,first_draw,!continue_live);
       bool cancelled=false;
       {
         std::lock_guard lock(g_mutex);
@@ -5851,7 +6038,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // the actual resolved pixels to the submitted original draw epoch;
       // count archive meshes and live perspective matrices, not UI/movie
       // texture variety. These are evidence, not automatic scene labels.
-      if(host->BeginCloudFrameEvidence(frame->sequence)) {
+      if(!continue_live && host->BeginCloudFrameEvidence(frame->sequence)) {
         uint32_t perspective=0,archive_models=0;
         const auto guest=owner->contract.output.original_guest;
         if(guest.width && guest.height) {
@@ -5874,8 +6061,18 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       }
       std::vector<std::shared_ptr<const void>> retained(models.begin(),models.end());
       profile.Mark(4);
-      const auto result=owner->native_executor->Submit(
-          owner->contract.output,draws,*frame,std::move(retained));
+      const auto result=continue_live ?
+          owner->native_executor->FinishLivePrefix(owner->contract.output,draws,*frame,std::move(retained)) :
+          owner->native_executor->Submit(owner->contract.output,draws,*frame,std::move(retained));
+#if defined(HULK_EOR_ONLY)
+      if(continue_live && result==gpu::NativeFrameSubmission::Submitted) {
+        owner->checked_sequence=frame->sequence;owner->checked_size=physical;
+        owner->checked_accepts=true;owner->checked_rebuild=false;
+        live_prior_contract_.reset();live_prefix_source_.Reset();
+        REXLOG_INFO("[HULK/EOR-LIVE-FIFO] frame={} prefix_draws={} suffix_draws={} sealed=true presented=true",
+            frame->sequence,first_draw,draws.size());
+      }
+#endif
       profile.Mark(5);
       if(result==gpu::NativeFrameSubmission::Submitted &&
          owner->native_executor->LastUsedOpenReplay() &&
