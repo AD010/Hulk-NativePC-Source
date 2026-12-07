@@ -3837,6 +3837,9 @@ bool InstallVerifiedSourceShaderPackFromDirectory(
                     shaders->size(),shaders->expected(),effects->EffectCount(),effects->PairCount(),reflection->size(),samplers->ShaderCount(),virtual_ids->size());
         return false;
       }
+    const bool scroll_projection=aot::AuthorizeScrollProjection(*shaders,*effects,*reflection);
+    REXLOG_INFO("[HULK/EOR-SCROLL-PROJECTION] effect=35507B65 pass=1 identical_audited_program={}",
+                scroll_projection);
     const bool installed=InstallVerifiedSourceShaderPack(
         std::move(shaders),std::move(effects),std::move(reflection),
         std::move(samplers),std::move(virtual_ids));

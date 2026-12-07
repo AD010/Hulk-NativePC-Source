@@ -214,6 +214,20 @@ void ShaderBank::Load(const std::filesystem::path& path) {
   shaders_.swap(next); // Existing good shader bank survives a bad reload.
 }
 
+bool ShaderBank::AuthorizeIdenticalWorldViewPosition(const Digest& source) {
+  auto it=shaders_.find(source);
+  if(it==shaders_.end() || it->second.stage!=Stage::Vertex)return false;
+  auto& candidate=it->second;
+  if(candidate.scalar_verified_world_view_position)return true;
+  for(const auto& entry:shaders_) {
+    if(SameAuditedWorldViewProgram(candidate,entry.second)) {
+      candidate.scalar_verified_world_view_position=true;
+      return true;
+    }
+  }
+  return false;
+}
+
 const Blob* ShaderBank::Find(const Digest& sha, Stage stage) const {
   auto it = shaders_.find(sha);
   return it != shaders_.end() && it->second.stage == stage ? &it->second : nullptr;

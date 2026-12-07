@@ -296,6 +296,33 @@ int main(int argc,char** argv) {
             "Changed menu program used original position proof");
     std::cout<<"[HULK/PRIVATE-PROJECTION] Verified "<<matched.size()<<" original VS, "
              <<checks<<" native aspect cases\n";
+    // Separate from the fixed historical 200-program census: an additional
+    // original SHA may be authorized only when its exact private executable
+    // and reflection match an independently audited position program.
+    const bool scroll=aot::AuthorizeScrollProjection(bank,effects,reflection);
+    std::cout<<"[HULK/PRIVATE-PROJECTION] 35507B65 pass 1 identical audited program="
+             <<(scroll?"yes":"no")<<'\n';
+    if(scroll)effects.ForEachPair([&](uint32_t effect,uint32_t pass,
+        const aot::Digest& vs,const aot::Digest&) {
+      if(effect!=0x35507B65u || pass!=1u)return;
+      const auto* vertex=bank.Find(vs,aot::Stage::Vertex);
+      const auto* reflected=reflection.Find(vs,aot::Stage::Vertex);
+      Require(vertex && reflected,"Scroll position proof lost original pair");
+      xdk::OriginalShaderRegisters captured{};
+      captured.complete_float_banks=true;
+      captured.finite_vertex.fill(UINT64_MAX);
+      const std::array<float,16> matrix{1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1};
+      std::copy(matrix.begin(),matrix.end(),captured.vertex.begin()+44);
+      const auto proof=aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.);
+      Require(proof && proof->proof.original_clip_output_matrix_verified,
+              "Scroll position proof was not used by live projection");
+      const auto corrected=aot::AdaptLiveDirectScalarProjection(*vertex,*reflected,captured,
+          16./9.,2560u,1600u,11u,hulk::camera::ClipMatrixConvention::ColumnVector);
+      Require(corrected.size()==captured.vertex.size() && std::abs(corrected[49]-.9f)<1e-6f,
+              "Scroll aspect correction changed");
+      for(size_t i=0;i<corrected.size();++i)
+        if(i!=49u)Require(corrected[i]==captured.vertex[i],"Scroll changed an unrelated register");
+    });
     return 0;
   } catch(const std::exception&) {
     // Private data stays on the ephemeral runner. Do not propagate

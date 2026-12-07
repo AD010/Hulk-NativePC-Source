@@ -62,6 +62,14 @@ struct Blob {
   // Never infer this property from effect name or matrix shape alone.
   bool scalar_verified_world_view_position=false;
 };
+// Only byte-for-byte identical executable words may inherit the audited
+// World c7..c10 / ViewProj c11..c14 program proof. The caller independently
+// checks the candidate's original reflection and effect/pass identity.
+inline bool SameAuditedWorldViewProgram(const Blob& candidate,const Blob& audited) {
+  return candidate.stage==Stage::Vertex && audited.stage==Stage::Vertex &&
+      audited.scalar_verified_world_view_position && !audited.spirv.empty() &&
+      candidate.spirv==audited.spirv;
+}
 bool SupportsOriginalUnitWClipProgram(const Blob& vertex);
 // Four bits per original color location; nullopt is an unsupported interface.
 std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> words);
@@ -99,6 +107,8 @@ class ShaderBank {
   // Throws on corrupt payloads, duplicate keys, unsupported SPIR-V and tails.
   void Load(const std::filesystem::path& private_bank);
   const Blob* Find(const Digest& shader_sha256, Stage stage) const;
+  // Load-time only, before publishing an immutable bank to render workers.
+  bool AuthorizeIdenticalWorldViewPosition(const Digest& source);
   // Lazily analyze only shaders actually used by the game. Concurrent
   // readers share the same immutable result; a new bank has a new cache.
   std::shared_ptr<const std::vector<SpirvImageResource>> Images(

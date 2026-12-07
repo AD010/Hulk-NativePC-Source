@@ -41,6 +41,19 @@ void Write(const std::filesystem::path& p,const std::vector<uint8_t>& bytes){
 void Bad(std::function<void()> f) {bool threw=false;try{f();}catch(const std::invalid_argument&){threw=true;} assert(threw);}
 int main() {
   {
+    Blob candidate,audited;
+    candidate.spirv={0x07230203u,1u,2u};audited.spirv=candidate.spirv;
+    assert(!SameAuditedWorldViewProgram(candidate,audited));
+    audited.scalar_verified_world_view_position=true;
+    assert(SameAuditedWorldViewProgram(candidate,audited));
+    candidate.spirv.back()^=1u;
+    assert(!SameAuditedWorldViewProgram(candidate,audited));
+    candidate.spirv=audited.spirv;candidate.stage=Stage::Pixel;
+    assert(!SameAuditedWorldViewProgram(candidate,audited));
+    candidate.stage=Stage::Vertex;candidate.spirv.clear();audited.spirv.clear();
+    assert(!SameAuditedWorldViewProgram(candidate,audited));
+  }
+  {
     // Minimal sampled-image instruction shape: a texture-only fragment
     // program need not declare GLSL.std.450 or OpTypeBool itself.
     const std::vector<uint32_t> source{0x07230203u,0x10500u,0,32,0,
