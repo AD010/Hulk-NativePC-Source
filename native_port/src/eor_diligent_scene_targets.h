@@ -237,6 +237,9 @@ inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand&
   if(!size.width || !size.height || size.width>8192u || size.height>8192u ||
      !surface || !depth || ((*surface>>16u)&3u) ||
      (*surface&0x3fffu)<size.width)return {};
+  if(live.original_depth_description &&
+     !xdk::MatchesLogicalSurface(*live.original_depth_description,live.original_depth_guest_object,
+         size,1u,(*depth>>16u)&1u,true))return {};
   return live.original_depth_guest_object;
 }
 // RB_COLOR_MASK may retain write bits for an explicitly unbound slot.
@@ -587,9 +590,30 @@ ResolveOriginalXdkSurfaceFormats(
   const auto depth=registers.ReadOriginalXenosRegister(0x2002u);
   if(!surface || !color || !depth)return std::nullopt;
   const uint32_t msaa=(*surface>>16u)&3u;
-  const uint32_t color_code=(*color>>16u)&15u;
-  const uint32_t depth_code=(*depth>>16u)&1u;
   if(msaa>2u)return std::nullopt;
+  uint32_t color_code=(*color>>16u)&15u;
+  uint32_t depth_code=(*depth>>16u)&1u;
+  uint32_t samples=1u<<msaa;
+  // Native allocation is described by the resource object, not a
+  // console backing address. On the transitional import path compare
+  // its logical format/sample properties with the current draw shadow.
+  // Fixtures without captured objects retain the original decoder.
+  if(guest.original_color_attachments) {
+    const auto& rt0=(*guest.original_color_attachments)[0];
+    if(rt0.description) {
+      if(!guest.original_color_extent ||
+         !xdk::MatchesLogicalSurface(*rt0.description,guest.original_rt0_guest_object,
+             *guest.original_color_extent,samples,color_code,false))return std::nullopt;
+      samples=rt0.description->samples;
+      color_code=rt0.description->color_encoding;
+    }
+  }
+  if(depth_consumed && guest.original_depth_guest_object && guest.original_depth_description) {
+    if(!guest.original_depth_extent ||
+       !xdk::MatchesLogicalSurface(*guest.original_depth_description,guest.original_depth_guest_object,
+           *guest.original_depth_extent,samples,depth_code,true))return std::nullopt;
+    depth_code=guest.original_depth_description->depth_encoding;
+  }
   OriginalSourceTargetFormat result{};
   // Xbox original color format 1 is GAMMA, not RGBA8 linear.
   // 7 is true FP16x4; 0 is UNORM8x4. Other original Xenos formats
@@ -614,7 +638,7 @@ ResolveOriginalXdkSurfaceFormats(
   result.format.original_screen.guest_device=guest.original_guest_device;
   result.format.original_screen.guest_rt0=guest.original_rt0_guest_object;
   result.format.original_screen.guest_depth=guest.original_depth_guest_object;
-  result.samples=1u<<msaa;
+  result.samples=samples;
   // Deliberately do not set exact_guest_to_native_targets_verified,
   // final_resolve_to_front_buffer_verified or
   // original_tiling_has_no_host_aliases_verified.
@@ -1062,6 +1086,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           {extent.width,extent.height},{0,0,extent.width,extent.height})))
         return fail("original depth-only viewport or depth range invalid");
       const auto samples=1u<<((*surface>>16u)&3u);
+      if(state.original_depth_description &&
+         !xdk::MatchesLogicalSurface(*state.original_depth_description,state.original_depth_guest_object,
+             extent,samples,(*depth>>16u)&1u,true))
+        return fail("detached native depth description differs from source draw");
       if(!output.samples) {
         output.samples=samples;
         screen.guest_device=state.original_guest_device;
@@ -1142,6 +1170,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         const auto& a=(*state.original_color_attachments)[slot];
         const auto color=xdk::ReadOriginalColorSlotState(fixed,slot);
         if(!color || !a.extent)return fail("missing MRT format or extent");
+        if(a.description && !xdk::MatchesLogicalSurface(*a.description,a.guest_object,
+            *a.extent,format->samples,color->format,false))
+          return fail("MRT logical image description differs from source draw");
         const auto native_format=color->format==0u ? NativeColorFormat::Rgba8 :
             color->format==7u ? NativeColorFormat::Rgba16Float : NativeColorFormat::Unknown;
         if(native_format==NativeColorFormat::Unknown ||
@@ -1239,6 +1270,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
            !a.extent || !surface || !color || ((*surface>>16u)&3u)>2u ||
            (*surface&0x3fffu)<a.extent->width)
           return reject("upper color Resolve source layout");
+        if(a.description && !xdk::MatchesLogicalSurface(*a.description,a.guest_object,*a.extent,
+             1u<<((*surface>>16u)&3u),color->format,false))
+          return reject("upper color Resolve logical image description");
         const auto format=color->format==0u?NativeColorFormat::Rgba8:
             color->format==7u?NativeColorFormat::Rgba16Float:NativeColorFormat::Unknown;
         if(format==NativeColorFormat::Unknown ||
