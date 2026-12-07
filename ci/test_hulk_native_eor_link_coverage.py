@@ -75,8 +75,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("if(!independent_epochs && graph.identical_color_backing.empty())", planner)
         self.assertIn("if(!independent_epochs) {\n    auto handoffs=ImportOriginalSampleHandoffs(", planner)
         self.assertIn("independent?0u:(*info&0x7ffu)", epochs)
-        for token in ("Original32BitSampleRange", "base_tile", "ReadOriginalXenosRegister"):
+        # Logical lifetimes must not inspect EDRAM placement. The sole
+        # permitted fixed-state register is RB_DEPTHCONTROL: its test-enable
+        # bits tell which independently initialized depth/stencil aspects
+        # a Draw consumes, not where the console stored them.
+        for token in ("Original32BitSampleRange", "base_tile", "ImportOriginalSampleHandoffs"):
             self.assertNotIn(token, importer)
+        self.assertEqual(importer.count("ReadOriginalXenosRegister"), 1)
+        self.assertEqual(re.findall(r"ReadOriginalXenosRegister\(\s*(0x[0-9a-fA-F]+u)\s*\)", importer), ["0x2200u"])
+        self.assertIn("const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;", importer)
+        self.assertIn("if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;", importer)
+        logical = (root / "eor_native_independent_surface_epochs.h").read_text()
+        self.assertIn("(!(control&2u) || (depth_ && depth_ready_))", logical)
+        self.assertIn("(!(control&1u) || (depth_ && stencil_ready_))", logical)
+        self.assertIn("(!depth_ || (depth_ready_ && stencil_ready_))", logical)
         self.assertIn("ci/eor_native_independent_surface_epochs_test.cpp", WORKFLOW.read_text())
 
     def test_native_target_planner_consumes_only_imported_owner_relationships(self):
@@ -277,10 +289,17 @@ class NativeEorLinkCoverage(unittest.TestCase):
         session=source.split("class ExclusiveEorSession",1)[1].split("g_exclusive_session;",1)[0]
         self.assertIn("void RetireLocked() noexcept {retired=true;pending=false;}",session)
         finish=session.split("void FinishDrain() noexcept",1)[1].split("void Drain() noexcept",1)[0]
-        self.assertLess(finish.index("bool more=std::exchange(pending,false);"),
-                        finish.index("more=more || !g_native_prefixes.Empty();"))
-        self.assertLess(finish.index("more=more || !g_native_prefixes.Empty();"),
-                        finish.index("if(more && !retired)NotifyLocked();"))
+        # Both queued and deferred source segments may request another drain,
+        # but neither can re-arm an already retired exclusive session.
+        rearm = re.search(r"more\s*=\s*more\s*\|\|\s*!g_native_prefixes\.Empty\(\)\s*\|\|\s*bool\(deferred_live_chunk_\)\s*;", finish)
+        self.assertIsNotNone(rearm)
+        self.assertLess(finish.index("bool more=std::exchange(pending,false);"), rearm.start())
+        self.assertLess(rearm.end(), finish.index("if(more && !retired)NotifyLocked();"))
+        notify=session.split("void NotifyLocked() noexcept",1)[1].split("private:",1)[0]
+        self.assertLess(notify.index("if(retired)return;"),notify.index("if(!post("))
+        append=session.split("bool AppendLiveSource(",1)[1].split("owner->native_executor->AppendLivePrefix(",1)[0]
+        self.assertLess(append.index("cancelled=retired;"),
+                        append.index('if(cancelled)throw std::runtime_error("Live native session retired");'))
         drain=session.split("void Drain() noexcept",1)[1]
         self.assertLess(drain.index("if(retired)return;"),drain.index("ClaimLatestIndependentIfSequence("))
         self.assertLess(drain.index("if(cancelled)"),drain.index("native_executor->Submit("))
