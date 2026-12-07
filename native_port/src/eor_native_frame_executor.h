@@ -45,6 +45,20 @@ class EorNativeFrameExecutor final {
       const xdk::Frame& source,
       std::vector<std::shared_ptr<const void>> retained_owners={}) noexcept;
 
+  // Actual opt-in live prefix submission: no source ticket completion
+  // or swapchain Present until the full source is authenticated.
+  bool CanBeginLivePrefix() noexcept;
+  bool HasLivePrefix() const noexcept;
+  bool BeginLivePrefix(const native::FrameGeometry& physical_frame,
+      std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& prefix,
+      std::vector<std::shared_ptr<const void>> retained) noexcept;
+  NativeFrameSubmission FinishLivePrefix(const native::FrameGeometry& physical_frame,
+      std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& source,
+      std::vector<std::shared_ptr<const void>> retained) noexcept;
+  // A discarded, already recorded prefix must retire through a real
+  // idle barrier. False means no more rendering on this executor.
+  bool AbortLivePrefix() noexcept;
+
   // Poll on the same native Vulkan render thread as Submit; never retire
   // transient font/debris buffers just because the source frame advanced.
   // Valid until the next Submit or Shutdown; render thread only.
