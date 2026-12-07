@@ -535,6 +535,26 @@ int main(){
   orderedBackend.accept_original_timeline=true;
   ReplayAotScene(geometry,ordered,shaders,effects,reflection,orderedBackend,&orderedSource);
   assert(orderedBackend.begin==1 && orderedBackend.draw==2);
+  // The second Draw can be authenticated as an absolute source segment
+  // without fabricating a leading Draw or supplying any Present command.
+  const auto second_source=std::span<const xdk::RawDraw>(orderedSource.calls).subspan(1);
+  const auto second_host=std::span<const BoundIndexedDraw>(ordered).subspan(1);
+  const auto segment=ValidateOriginalAotDrawSegment(17,1,second_source,second_host,
+      shaders,effects,reflection);
+  assert(segment.size()==1 && segment[0].source_frame==17 && segment[0].source_ordinal==1);
+  auto RejectSegment=[&](uint64_t frame,uint32_t first,std::span<const xdk::RawDraw> source) {
+    bool refused=false;
+    try { (void)ValidateOriginalAotDrawSegment(frame,first,source,second_host,
+              shaders,effects,reflection); }
+    catch(const std::invalid_argument&) {refused=true;}
+    assert(refused);
+  };
+  RejectSegment(0,1,second_source);
+  RejectSegment(18,1,second_source);
+  RejectSegment(17,0,second_source);
+  RejectSegment(17,UINT32_MAX,second_source);
+  RejectSegment(17,1,{});
+
   auto RejectBeforeBegin=[&](std::vector<BoundIndexedDraw> broken) {
     Backend candidate;
     candidate.accept_original_timeline=true;
