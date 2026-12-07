@@ -329,3 +329,44 @@ concurrent Escape pulse change. Updated source checks to require the
 new synchronized pulse/reset, modifier guards and queue consumption;
 the same actual native input regression must run as well. No failed
 source test is disabled.
+
+### Recovery revokes source-completion authority
+
+The mapped USA image and original 828946A0..82894760 region were
+re-hashed: aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29
+and 7c4d4f0b97fbe89349cd1571d48b2d84230bc8fec8e4f679dd408021477d1100.
+The forced issued-2 recovery write must never authorize a source ticket
+from a previous queue generation. The new optional hook revokes a
+process-lifetime source authority latch BEFORE calling the authentic
+recovery body. If the recovery body is missing/ambiguous/occupied,
+the optional fence issue hook is not generated. The capture and native
+generation check the latch, including prior completed records and new
+device/scene generations. Recovery discards source metadata only; the
+separate real Vulkan resource-retirement fence remains authoritative.
+If recovery races with segment attachment suspension the executor
+restores attachments instead of enqueuing a new source label. No guest
+writeback is published. A future actual memory writer will additionally
+need a mutually exclusive recovery/commit protocol; the atomic latch
+alone is not permission to write guest memory.
+
+Exact modified portable source/test blobs
+82ff338aed67a40fa7afe271891e091fb304b6ad and
+46b09d6256913cfe77b7a99a0699d038b33c711c were compiled and executed
+locally with GCC and Clang C++20, strict warnings, ASan/UBSan, no AVX/AVX2:
+40000 recovery transitions per compiler, plus the existing 10000 owner
+changes, 800000 chronology appends and 200000 ledger transitions.
+This is not execution of the Windows hook or a concurrent GPU reset.
+
+Reviewed pinned ElGuslml/rexglue-sdk 4348a344eb86ae456e1ccf7d393085d720cc6ce6,
+src/graphics/command_processor.cpp blob a54d6d8f460cc8155e2dc93806c5872e75483f11:
+SetSignalGateTagged captures tags on ring write-pointer submission;
+PassSignalGate precedes read-pointer, scratch, memory, interrupt, swap
+and query signals. It is a void gate, not exclusive ownership transfer
+or a suppression hook. The consumer still executes memory writes and IRQ
+callbacks. Blocking the gate on a future Present is not valid for the
+nested original Kick. Do not install a global blocking gate without a
+source-tag-to-segment proof and a cancellable progress path.
+
+Actions 375 returned startup_failure with no jobs, so this additional
+candidate has not passed the full Windows source gate. Manual main
+workflow and prior verified source revision remain intact.

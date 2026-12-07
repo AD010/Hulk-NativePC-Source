@@ -89,6 +89,41 @@ static void TestSegmentGenerationLifetime(){
   }
   std::cout<<"10000 native segment generation owner replacements passed\n";
 }
+static void TestRecoveryRevokesSourceAuthority(){
+  struct Device {};struct Context {};
+  using Generation=NativeSegmentSyncGeneration<Device,Context,std::shared_ptr<uint64_t>>;
+  Device device,other;Context context;
+  const NativeSegmentBoundary mark{4,0xfffffffeu,3,OriginalFenceWritebackIdentity{0x10000u,1u,0x2000u}};
+  // Exercise recovery before enqueue, before Flush, before Observe and
+  // after a confirmed native completion. The actual queue/ledger does not
+  // become invalid just because the guest completion owner is revoked.
+  for(unsigned i=0;i<10000u;++i)for(unsigned point=0;point<4u;++point) {
+    OriginalSegmentAuthority authority;
+    Generation g(&device,&context,&authority);
+    if(point==0)authority.Revoke();
+    if(point!=0) {
+      Check(g.BeginSignal());
+      Check(g.completion.RecordSubmittedBatch(1,std::span(&mark,1),1));
+      if(point==1)authority.Revoke();
+      g.MarkFlushed();
+      if(point==2)authority.Revoke();
+      if(point==3) {
+        Check(g.Observe(1));Check(g.CompletedWriteback(1,4,mark.ticket)==mark);
+        authority.Revoke();
+      }
+    }
+    Check(!g.HasSourceAuthority() && !g.BeginSignal() && !g.Observe(1));
+    Check(!g.Completed(1,4,mark.ticket) && !g.CompletedWriteback(1,4,mark.ticket));
+    Check(!g.failed); // independent native rendering remains available
+    Check(g.completion.LastCompleted()==(point==3?1u:0u));
+    // Changing owner, device or context is not a guest recovery proof.
+    Generation next(&other,&context,&authority);
+    Check(!next.HasSourceAuthority() && !next.BeginSignal());
+    Check(!next.CompletedWriteback(1,4,mark.ticket));
+    authority.Revoke();Check(!authority.Valid());
+  }
+  std::cout<<"40000 original recovery authority transition cases passed\n";
+}
 static void TestTicketChronology(){
   // All adjacent deltas are valid under the old check, but the total
   // traverses an entire counter and repeats the same ticket in one frame.
@@ -150,6 +185,7 @@ static void TestTicketChronology(){
 }
 int main(){
   TestSegmentGenerationLifetime();
+  TestRecoveryRevokesSourceAuthority();
   TestTicketChronology();
   NativeSegmentCompletion q;
   const std::array<NativeSegmentBoundary,3> batch{{{4,0xfffffffeu,3},{4,0,3},{4,2,9}}};

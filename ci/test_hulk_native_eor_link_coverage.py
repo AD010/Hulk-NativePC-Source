@@ -80,6 +80,21 @@ class NativeEorLinkCoverage(unittest.TestCase):
         shutdown = executor.split("void EorNativeFrameExecutor::Shutdown()",1)[1]
         self.assertLess(shutdown.index("AbortUnflushedSignal();"), shutdown.index("state_.reset();"))
 
+    def test_original_recovery_revokes_source_completion_authority(self):
+        root = ROOT / "native_port/src"
+        executor = (root / "eor_native_frame_executor.cpp").read_text()
+        capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
+        generator = (ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
+        self.assertIn('SOURCE_EOR_FENCE_RECOVERY = {"828946A0"}', generator)
+        self.assertIn("fence_issue_hooks, fence_recovery_hooks = select_fence_authority_hooks(", generator)
+        recovery = generator.split("#define HULK_EOR_FENCE_RECOVERY_HOOK(addr)",1)[1].split("#endif",1)[0]
+        self.assertLess(recovery.index("g_original_segment_authority.Revoke();"), recovery.index("__imp__sub_##addr(ctx,base);"))
+        self.assertIn(":Base(device,context,&g_original_segment_authority)", executor)
+        self.assertIn("if(!segment_fence || !segment_sync->HasSourceAuthority())return false;", executor)
+        self.assertIn("return !g_original_segment_authority.Valid();", executor)
+        self.assertIn("if(!gpu::g_original_segment_authority.Valid())return;", capture)
+        self.assertIn("if(!gpu::g_original_segment_authority.Valid() || !issue.frame", capture)
+
     def test_native_independent_image_epochs_bypass_legacy_backing_import(self):
         root = ROOT / "native_port/src"
         planner = (root / "eor_diligent_scene_targets.h").read_text()

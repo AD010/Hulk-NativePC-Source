@@ -2422,7 +2422,7 @@ OriginalNativeSourceScope::~OriginalNativeSourceScope() noexcept {
   }
 }
 OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t packet,uint8_t* base) noexcept {
-  if(!CaptureEnabled() || !base || !device || (device&3u) ||
+  if(!gpu::g_original_segment_authority.Valid() || !CaptureEnabled() || !base || !device || (device&3u) ||
      uint64_t(device)+10912u>0x100000000ull ||
      g_source_scope_active.load())return {};
   try {
@@ -2444,7 +2444,7 @@ OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t p
   } catch(...) {return {};}
 }
 void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept {
-  if(!issue.frame || !base || !CaptureEnabled() || g_source_scope_active.load() ||
+  if(!gpu::g_original_segment_authority.Valid() || !issue.frame || !base || !CaptureEnabled() || g_source_scope_active.load() ||
      g_source_scope_activity.load()!=issue.activity)return;
   try {
     std::lock_guard lock(g_mutex);
@@ -2469,6 +2469,7 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned
          g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
       if(!confirmed)issue.boundary.writeback.reset();
     }
+    if(!gpu::g_original_segment_authority.Valid())return;
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
     PublishNativePrefixLocked(true);
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)

@@ -22,7 +22,8 @@ class NativeSegmentSync final : public NativeSegmentSyncGeneration<Diligent::IRe
   using Base=NativeSegmentSyncGeneration<Diligent::IRenderDevice,
       Diligent::IDeviceContext,Diligent::RefCntAutoPtr<Diligent::IFence>>;
  public:
-  using Base::Base;
+  NativeSegmentSync(Diligent::IRenderDevice* device,Diligent::IDeviceContext* context)
+      :Base(device,context,&g_original_segment_authority) {}
 };
 struct EorNativeFrameExecutor::State {
   EorWin32VulkanHost* host=nullptr;
@@ -60,7 +61,7 @@ struct EorNativeFrameExecutor::State {
     live_began_gpu=false;live_checkpoint_count=0;
   }
   bool PollSegmentFence() noexcept {
-    if(!segment_fence || segment_sync->failed)return false;
+    if(!segment_fence || !segment_sync->HasSourceAuthority())return false;
     try {return segment_sync->Observe(segment_fence->GetCompletedValue());}
     catch(...) {segment_sync->failed=true;return false;}
   }
@@ -71,8 +72,10 @@ struct EorNativeFrameExecutor::State {
   }
   void SignalLiveMarks(std::span<const NativeSegmentBoundary> marks) {
     const auto signal=segment_completion.NextSignal();
-    if(!segment_sync->BeginSignal())
+    if(!segment_sync->BeginSignal()) {
+      if(!g_original_segment_authority.Valid())return; // discard labels, not graphics
       throw std::runtime_error("Native segment fence cannot be enqueued twice before Flush");
+    }
     context->EnqueueSignal(segment_fence,signal);
     if(!segment_completion.RecordSubmittedBatch(live_sequence,marks,signal))
       throw std::runtime_error("Native live segment fence identity invariant failed");
@@ -238,7 +241,9 @@ bool EorNativeFrameExecutor::SubmitLiveCheckpoints(uint64_t frame,
   if(!state_ || state_->completion_failed || !frame || frame!=state_->live_sequence)return false;
   auto& s=*state_;
   try {
-    if(!s.CanSignalLiveMarks(marks,s.live_commands))return false;
+    // No completion claim: after source recovery these labels are no longer
+    // usable. Consume them without stopping an otherwise valid live scene.
+    if(!s.CanSignalLiveMarks(marks,s.live_commands))return !g_original_segment_authority.Valid();
     if(!s.backend->SuspendForRecordedSegment())throw std::runtime_error("Live ticket suspend failed");
     s.SignalLiveMarks(marks);
     s.context->Flush();
@@ -426,7 +431,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
             sealed=true;
           }
         }
-        if(!state->segment_fence || state->segment_sync->failed || marks.empty())return;
+        if(!state->segment_fence || !state->segment_sync->HasSourceAuthority() || marks.empty())return;
         while(next<marks.size() && marks[next].prefix<=prefix)++next;
         if(next==committed || !prefix || prefix>source.commands.size())return;
         const auto& last=source.commands[prefix-1];
@@ -461,8 +466,19 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         const bool restore=submit_now && !final;
         if(restore && !state->backend->SuspendForRecordedSegment())
           throw std::runtime_error("Native segment attachment suspend failed");
-        if(!state->segment_sync->BeginSignal())
+        if(!state->segment_sync->BeginSignal()) {
+          if(!g_original_segment_authority.Valid()) {
+            // Recovery raced with attachment suspension. Finish the real
+            // graphics transition but never enqueue a source fence label.
+            if(restore) {
+              state->context->Flush();
+              if(!state->backend->ResumeAfterRecordedSegment())
+                throw std::runtime_error("Native segment attachment restore failed after source recovery");
+            }
+            committed=next;return;
+          }
           throw std::runtime_error("Native segment fence cannot be enqueued twice before Flush");
+        }
         state->context->EnqueueSignal(state->segment_fence,signal);
         if(!state->segment_completion.RecordSubmittedBatch(source.sequence,batch,signal))
           throw std::runtime_error("Native segment fence identity invariant failed");
@@ -476,7 +492,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         }
       }
     } segments{state_.get(),source,source.native_segment_boundaries,open?&*open:nullptr};
-    if(!state_->segment_fence || state_->segment_sync->failed || !ValidNativeSegmentBoundaries(
+    if(!state_->segment_fence || !state_->segment_sync->HasSourceAuthority() || !ValidNativeSegmentBoundaries(
         segments.marks,source.commands.size(),source.commands.back().gpr[0]))
       segments.marks={};
     aot::NativeReplayProgress progress{};
