@@ -5,19 +5,16 @@
 #include "SwapChain.h"
 #include "Fence.h"
 #include "RefCntAutoPtr.hpp"
-#include <deque>
+#include "eor_native_gpu_completion_queue.h"
 #include <array>
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <stdexcept>
 #include <utility>
 
 namespace hulk::eor::gpu {
 struct EorNativeFrameExecutor::State {
-  struct Pending {
-    uint64_t value=0,source_frame=0;
-    std::vector<std::shared_ptr<const void>> owners;
-  };
   EorWin32VulkanHost* host=nullptr;
   Diligent::IRenderDevice* device=nullptr;
   Diligent::IDeviceContext* context=nullptr;
@@ -27,7 +24,6 @@ struct EorNativeFrameExecutor::State {
   const aot::EffectCatalog* effects=nullptr;
   const aot::ReflectionBank* reflection=nullptr;
   Diligent::RefCntAutoPtr<Diligent::IFence> fence;
-  uint64_t last_signal=0;
   uint64_t last_submitted_frame=0;
   bool completion_failed=false;
   std::array<char,768> failure{};
@@ -35,7 +31,7 @@ struct EorNativeFrameExecutor::State {
     const auto n=(std::min)(std::strlen(message),failure.size()-1);
     std::memcpy(failure.data(),message,n);failure[n]=0;
   }
-  std::deque<Pending> pending;
+  NativeGpuCompletionQueue pending;
 };
 EorNativeFrameExecutor::EorNativeFrameExecutor(
     EorWin32VulkanHost& host,DiligentEorDirectBackend& backend,
@@ -78,12 +74,7 @@ void EorNativeFrameExecutor::RetireCompleted() noexcept {
   if(!state_ || !state_->fence || !state_->backend)return;
   try {
     const uint64_t done=state_->fence->GetCompletedValue();
-    uint64_t last=0;
-    while(!state_->pending.empty() && state_->pending.front().value &&
-          state_->pending.front().value<=done) {
-      last=state_->pending.front().source_frame;
-      state_->pending.pop_front();
-    }
+    const auto last=state_->pending.RetireThrough(done);
     if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
   } catch (...) {
     // A lost Vulkan device cannot authorize early freeing of GPU buffers.
@@ -160,19 +151,17 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
   // Bound retained GPU ownership BEFORE admitting another scene. A failed
   // fence query must not turn every later source frame into another
   // retained allocation. Waiting here cannot partially submit this frame.
-  constexpr size_t kMaxPendingFrames=3;
-  if(state_->pending.size()>=kMaxPendingFrames) {
+  if(state_->pending.Full()) {
     try {
-      if(state_->fence && state_->pending.front().value) {
-        state_->fence->Wait(state_->pending.front().value);
+      if(state_->fence && state_->pending.FrontSignal()) {
+        state_->fence->Wait(state_->pending.FrontSignal());
         RetireCompleted();
       }
-      if(state_->pending.size()>=kMaxPendingFrames) {
+      if(state_->pending.Full()) {
         state_->context->Flush();
         state_->context->WaitForIdle();
-        const auto last=state_->pending.back().source_frame;
-        state_->backend->RetireCompletedOriginalFontDraws(last);
-        state_->pending.clear();
+        const auto last=state_->pending.RetireAfterIdle();
+        if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
       }
     } catch (...) {
       state_->completion_failed=true;
@@ -180,32 +169,30 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       return NativeFrameSubmission::FailedAfterGpu;
     }
   }
-  // Allocate the ownership record BEFORE ReplayAotScene can submit any GPU
-  // work. Moving owners into a temporary deque element after Draw can free
-  // them on allocation failure before the exception handler waits for idle.
-  try {state_->pending.emplace_back();}
-  catch (...) {return reject("Native GPU ownership allocation failed");}
-  auto& current=state_->pending.back();
-  current.source_frame=source.sequence;
-  current.owners.swap(retained); // nonthrowing; value=0 means not fenced yet
+  // Reserve the fixed native ownership record BEFORE ReplayAotScene.
+  // No allocation, ring parser or console progress is involved in this step.
+  if(!state_->pending.Reserve(source.sequence,retained))
+    return reject("Native GPU ownership reservation failed");
   try {
     aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
         *state_->reflection,*state_->backend,&source,&began_gpu);
     auto* context=state_->context;
-    if(state_->fence && state_->last_signal!=UINT64_MAX) {
-      const uint64_t signal=state_->last_signal+1;
+    if(state_->fence && state_->pending.NextSignal()) {
+      const uint64_t signal=state_->pending.NextSignal();
       context->EnqueueSignal(state_->fence,signal);
+      // Record after enqueue, before Flush. If Flush throws the recovery
+      // barrier still owns this exact reservation.
+      if(!state_->pending.CommitFence(signal))
+        throw std::runtime_error("Native GPU fence sequence invariant failed");
       context->Flush();
-      current.value=signal;
-      state_->last_signal=signal;
       RetireCompleted();
       // Admission already bounded outstanding owners before this Draw.
     } else {
       // No Vulkan fence available: retain all owners through completion.
       context->Flush();
       context->WaitForIdle();
-      state_->pending.clear();
-      state_->backend->RetireCompletedOriginalFontDraws(source.sequence);
+      const auto last=state_->pending.RetireAfterIdle();
+      if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
     }
     state_->last_submitted_frame=source.sequence;
     return NativeFrameSubmission::Submitted;
@@ -222,8 +209,8 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       try {
         auto* context=state_->context;
         context->Flush();context->WaitForIdle();
-        state_->pending.clear();
-        state_->backend->RetireCompletedOriginalFontDraws(source.sequence);
+        const auto last=state_->pending.RetireAfterIdle();
+        if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
       } catch (...) {
         // Retain unfenced owners, forbid further submissions on this
         // executor, and require host/device recovery before reuse.
@@ -231,20 +218,22 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       }
       return NativeFrameSubmission::FailedAfterGpu;
     }
-    state_->pending.pop_back(); // no GPU work consumed this record
+    if(!state_->pending.CancelUnsubmitted(source.sequence)) {
+      state_->completion_failed=true;
+      return NativeFrameSubmission::FailedAfterGpu;
+    } // no GPU work consumed this record
     return NativeFrameSubmission::IncompleteSource; // guard releases this epoch
   }
 }
 void EorNativeFrameExecutor::Shutdown() noexcept {
   if(!state_)return;
-  if(!state_->pending.empty()) {
+  if(!state_->pending.Empty()) {
     try {
       auto* context=state_->context;
       if(context) {
         context->Flush();context->WaitForIdle();
-        const auto last=state_->pending.back().source_frame;
-        state_->pending.clear();
-        state_->backend->RetireCompletedOriginalFontDraws(last);
+        const auto last=state_->pending.RetireAfterIdle();
+        if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
       }
     } catch (...) {}
   }
