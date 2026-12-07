@@ -442,12 +442,13 @@ class OriginalPcStorageMenu {
       const auto& r=*rows[start+i];
       const auto p=pending_.find(r.key);
       const bool active=start+i==cursor_;
-      frame.rows[i]=active?"> ":"  ";
-      frame.rows[i]+=r.label;frame.rows[i]+=" = ";
+      frame.labels[i]=active?"> ":"  ";
+      frame.labels[i]+=r.label;
       const std::string row_value=active?value:(p==pending_.end()?read_value(r.key):p->second);
-      frame.rows[i]+=PcStorageDisplayValue(r,row_value);
-      if(active && failed)frame.rows[i]+=" (save failed)";
-      else if(p!=pending_.end())frame.rows[i]+=pending_label(r.key,row_value);
+      frame.values[i]=PcStorageDisplayValue(r,row_value);
+      if(active && failed)frame.values[i]+=" (save failed)";
+      else if(p!=pending_.end())frame.values[i]+=pending_label(r.key,row_value);
+      frame.rows[i]=frame.labels[i]+" = "+frame.values[i];
     }
     if(PaintPcMenuVisual(paint,frame))return true;
     // The event belonged to the PC page even when no setting was saved.
