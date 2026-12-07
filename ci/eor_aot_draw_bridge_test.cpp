@@ -597,6 +597,43 @@ int main(){
          live.original_gpu_commands==orderedBackend.original_gpu_commands &&
          live.presentation_order==orderedBackend.presentation_order);
 
+  // Three actual source ranges: begin, append, append, then terminal
+  // Resolve/Present. Use the same Draw binder and compare the complete
+  // source chronology, not just the number of forwarding invocations.
+  auto triple=orderedSource;
+  triple.calls.push_back(real_call);
+  auto third_command=original_draw;third_command.draw_ordinal=2u;
+  triple.commands.insert(triple.commands.begin()+4,third_command);
+  auto third=another;third.draw.source_ordinal=2u;
+  std::vector<BoundIndexedDraw> triple_draws{captured,another,third};
+  Backend complete_three;complete_three.accept_original_timeline=true;
+  ReplayAotScene(geometry,triple_draws,shaders,effects,reflection,complete_three,&triple);
+  Backend streamed_three;streamed_three.accept_original_timeline=true;
+  RecordOriginalAotOpenPrefix(geometry,first_host,shaders,effects,reflection,
+                              streamed_three,liveSource);
+  auto middle=triple;middle.calls.resize(2u);middle.commands.resize(4u);
+  RecordOriginalAotOpenDelta(geometry,second_host,shaders,effects,reflection,
+                             streamed_three,middle,3u,1u);
+  assert(streamed_three.begin==1u && streamed_three.draw==2u &&
+         streamed_three.resolve==0u && streamed_three.composite==0u);
+  auto last_open=triple;last_open.commands.resize(5u);
+  const auto last_host=std::span<const BoundIndexedDraw>(triple_draws).subspan(2u);
+  bool bad_delta=false;
+  try {
+    RecordOriginalAotOpenDelta(geometry,last_host,shaders,effects,reflection,
+                               streamed_three,last_open,4u,1u);
+  } catch(const std::invalid_argument&) {bad_delta=true;}
+  assert(bad_delta && streamed_three.draw==2u);
+  RecordOriginalAotOpenDelta(geometry,last_host,shaders,effects,reflection,
+                             streamed_three,last_open,4u,2u);
+  assert(streamed_three.draw==3u && streamed_three.composite==0u);
+  FinishOriginalAotSuffix(geometry,{},shaders,effects,reflection,
+                          streamed_three,triple,5u,3u);
+  assert(streamed_three.begin==1u && streamed_three.draw==3u &&
+         streamed_three.resolve==1u && streamed_three.composite==1u &&
+         streamed_three.original_gpu_commands==complete_three.original_gpu_commands &&
+         streamed_three.presentation_order==complete_three.presentation_order);
+
   // A completed prefix may have no remaining Draws, only terminal commands.
   Backend terminal_only;
   terminal_only.accept_original_timeline=true;
