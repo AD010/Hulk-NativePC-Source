@@ -13,11 +13,13 @@
 #include "eor_original_vm_context_action_builders.h"
 #include "eor_original_vm_context_boss_range_builders.h"
 #include "eor_original_vm_context_damage_builders.h"
+#include "eor_original_vm_context_input_builders.h"
 
 namespace hulk::eor::source_fields {
 // Dispatch only authenticated original method identities (record thunk or
-// resolved body). False means unsupported, with no memory access. Callers
-// must not treat false as successful materialization. Virtual calls in
+// resolved body). Unknown methods and missing capabilities are rejected
+// before memory access. Input cast validation can reject after reading.
+// Callers must not treat false as successful materialization. Virtual calls in
 // GetWeaponType retain the explicit owner/weapon ABI of checkpoint 98.
 template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std::uint32_t frame,Ops& ops){
   switch(method){
@@ -46,6 +48,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
       if(TryBuildOriginalContextAction(method,frame,ops))return true;
       if(TryBuildOriginalContextBossRange(method,frame,ops))return true;
       if(TryBuildOriginalContextDamage(method,frame,ops))return true;
+      if(TryBuildOriginalContextInput(method,frame,ops))return true;
       if(TryBuildOriginalContextWallPickup(method,frame,ops))return true;
       if constexpr(requires(std::uint32_t a){ops.ReadHalf(a);ops.CallContextChatterSound(a,a,a,a,a,a,a,a);}){
         if(TryBuildOriginalContextChatter(method,frame,ops))return true;
