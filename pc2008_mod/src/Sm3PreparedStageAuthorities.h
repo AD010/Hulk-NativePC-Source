@@ -3,6 +3,8 @@
 #include "Sm3PreparedPhysicsResources.h"
 #include "Sm3AliasOwnerCrosswalk.h"
 #include "Sm3MeshlessModelAuthority.h"
+#include "Sm3PreparedRigOwner.h"
+#include "Sm3SkeletonRig.h"
 
 namespace hulkpc::sm3 {
 // A serialized model authority backed by a content-authenticated crosswalk.
@@ -53,5 +55,50 @@ bool ResolveAuthenticatedPreparedStage(Read&& read,uint32_t object,
         return VerifyPreparedModelRecord(owners,source,rows,model,hash,native);
     };
     return ResolvePreparedRelocatedStage(read,object,bank,catalog,geometry,hash,physics,modelCheck,output,meshes);
+}
+
+// Complete serialized route, without authorizing a live Draw or physics mutation.
+// The native providers must retain the exact loader-consumed bytes for live use.
+// The caller must hold the object, resource and rig lifetimes throughout;
+// rig() remains a mandatory external live ownership/lifetime proof.
+// A failed skinned-model proof never falls back to the rigid catalog.
+template<class Read,class Hash,class PhysicsProvider,class ModelProvider,class AnimationProvider,class RigAuthority>
+bool ResolveAuthenticatedPreparedStageWithAnimations(Read&& read,uint32_t object,
+    const PreparedBreakablePhysicsBank& bank,const SourceBreakableStageCatalog& catalog,
+    const GeometryCatalog& geometry,const PreparedPhysicsResourceCatalog& resources,
+    const AliasOwnerCrosswalk& owners,const PreparedRigOwnerCatalog& rigOwners,
+    Hash&& hash,PhysicsProvider&& physical,ModelProvider&& model,AnimationProvider&& animations,
+    RigAuthority&& rig,PreparedRelocatedStage& output,std::span<const GeometryCatalogRecord>& meshes){
+    size_t skeletonBones=0;
+    auto physics=[&](uint32_t qd,const PreparedPhysicsRoot& root,std::span<const PreparedPhysicsStage> stages){
+        // Decode the same authenticated serialized skeleton the provider returns,
+        // before another provider invocation can invalidate its span.
+        bool skeletonValid=!root.sourceSkeleton&&!root.targetSkeleton;
+        auto checked=[&](PreparedPhysicsKind kind,uint32_t target){
+            const auto bytes=physical(kind,target);
+            if(kind==PreparedPhysicsKind::Skeleton){
+                SkeletonRigState decoded;
+                skeletonValid=target==root.targetSkeleton&&
+                    resources.VerifyTarget(kind,root.sourceSkeleton,target,bytes,hash)&&
+                    DecodeSkeletonRig(bytes,SkeletonEndian::Little,target,decoded);
+                if(skeletonValid)skeletonBones=decoded.bones.size();
+            }
+            return bytes;
+        };
+        return resources.VerifyReferences(bank,qd,checked,hash)&&skeletonValid&&rig(qd,root,stages);
+    };
+    auto modelCheck=[&](uint32_t,uint32_t,const SourceBreakableStage& source,
+                        std::span<const GeometryCatalogRecord> rows,uint32_t& native){
+        const bool skinned=std::any_of(rows.begin(),rows.end(),[](const auto& g){return g.paletteCount!=0;});
+        if(!skinned)return VerifyPreparedModelRecord(owners,source,rows,model,hash,native);
+        if(!skeletonBones)return false;
+        for(const auto& g:rows){
+            if(g.paletteCount>g.palette.size())return false;
+            for(size_t j=0;j<g.paletteCount;++j)if(g.palette[j]>=skeletonBones)return false;
+        }
+        return rigOwners.Verify(source,rows,model,hash,native);
+    };
+    return ResolvePreparedRelocatedStageWithAnimations(read,object,bank,catalog,geometry,hash,
+        physics,modelCheck,animations,output,meshes);
 }
 }
