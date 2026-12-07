@@ -2545,6 +2545,8 @@ int main(int argc,char** argv) {
       // The Release runner executes each phase in a fresh process. A
       // failed or crashed phase cannot suppress the remaining readbacks.
       if(phase=="all" || phase=="scene") {
+        std::cout<<"[GPU PHASE] Open native scene image retention\n";
+        VerifyOpenNativeTargets(device,context);
         std::cout<<"[GPU PHASE] Float24 scene resolve\n";
         VerifyFloat24SceneResolve(device,context,shaders,bank,effects);
       }
