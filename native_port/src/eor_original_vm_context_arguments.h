@@ -63,6 +63,16 @@ template<class Ops> bool DecodeOriginalContextArgument(std::uint32_t context,std
   else return false;
   return true;
 }
+// USA 821B2A60/821B2890/821B26C0. Unlike the default constructors,
+// these initialize the payload before the derived vtable and count.
+// Byte writes preserve the other three bytes; float uses finite binary32.
+template<class Ops> std::uint32_t InitializeOriginalContextScalar(std::uint32_t p,std::uint32_t value,std::uint32_t tag,Ops& ops){
+  ops.WriteWord(p+8u,0u);ops.WriteWord(p,0x820725a8u);ops.WriteWord(p+4u,1u);
+  const auto vtable=tag==0u?0x82000500u:tag==2u?0x82000430u:0x82000498u;
+  const auto counter=tag==0u?0x82ed29f8u:tag==2u?0x82ed2990u:0x82ed29c4u;
+  if(tag==0u)ops.WriteByte(p+12u,value&255u);else ops.WriteWord(p+12u,value);
+  ops.WriteWord(p,vtable);ops.WriteWord(counter,ops.ReadWord(counter)+1u);return p;
+}
 // USA 821B4728. Convert records (24-byte stride) into an output list
 // with count at +0, pointer entries at +4. Input slot points to data
 // with signed count at data-4. No capacity check in original. For a
@@ -81,7 +91,7 @@ template<class Ops> void BuildOriginalContextArguments(std::uint32_t context,std
     if(tag==5u){const auto owner=ResolveOriginalVmContextOwner(context,ops.ReadWord(decoded),ops);p=ops.AllocateVmValue(24u,24u);if(p)p=ops.ConstructContextInstance(p,owner);}
     else if(tag==0u||tag==1u||tag==2u||tag==3u||tag==4u||tag==6u){
       p=ops.AllocateVmValue(16u,16u);
-      if(p){const auto d=ops.ReadWord(context+152u);if(tag==0u)p=ops.ConstructContextByte(p,ops.ReadByte(d));else if(tag==2u)p=ops.ConstructContextFloat(p,ops.ReadWord(d));else p=ops.ConstructContextInteger(p,ops.ReadWord(d));}
+      if(p){const auto d=ops.ReadWord(context+152u);p=InitializeOriginalContextScalar(p,tag==0u?ops.ReadByte(d):ops.ReadWord(d),tag,ops);}
     }else continue;
     const auto n=ops.ReadWord(output);ops.WriteWord(output+4u*(n+1u),p);ops.WriteWord(output,ops.ReadWord(output)+1u);
   }
