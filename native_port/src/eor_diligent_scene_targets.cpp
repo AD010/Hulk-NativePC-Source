@@ -81,6 +81,7 @@ struct DiligentSceneTargets::State {
                       Diligent::ITextureView* dsv,const VkClearRect& rect);
   native::Size physical{},original{};
   VerifiedSceneFormat formats{};
+  std::optional<OriginalOpenTargetPlan> open_plan;
   uint32_t samples=0;
   bool prepared=false, bound=false, depth_bound=false, ready=false;
   bool mrt_bound=false;
@@ -504,6 +505,7 @@ void DiligentSceneTargets::AbortScene() noexcept {
   state_->physical_mrt_count=0;
   state_->ready=false;
   state_->prepared=false;
+  state_->open_plan.reset();
   state_->completed_intermediates.clear();
   state_->intermediate_coverage.clear();
   state_->completed_color_relayouts.clear();state_->completed_depth_relayouts.clear();
@@ -520,9 +522,41 @@ void DiligentSceneTargets::Reset() noexcept {
 }
 bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
                                   VerifiedSceneFormat verified) {
-  // A nested Prepare must not invalidate an active render pass. In
-  // particular ResolveScene still needs the original prepared state.
-  if (state_->bound) return false;
+  return PrepareImpl(frame,std::move(verified),{});
+}
+bool DiligentSceneTargets::PrepareOpen(const native::FrameGeometry& frame,
+                                      OriginalOpenTargetPlan plan) {
+  if(!plan.sequence || !plan.device || !plan.front || !plan.commands ||
+     !Same(frame.world,plan.physical) || !Same(frame.original_guest,plan.logical_screen) ||
+     !native::HasFullNativeCompositePixels(frame.world,frame.composite,frame.backbuffer) ||
+     !OriginalTargetGraphFitsBudget(plan.graph,frame,kMaxOriginalSceneImageBytes,true))
+    return false;
+  VerifiedSceneFormat format{};
+  format.original_graph=plan.graph;
+  format.color=plan.graph.ColorFormat(plan.graph.colors.front(),NativeColorFormat::Unknown);
+  format.depth=plan.graph.depths.empty()?NativeDepthFormat::None:NativeDepthFormat::D24S8;
+  format.original_color_format_verified=true;
+  format.original_depth_format_verified=true;
+  format.original_screen.guest_device=plan.device;
+  format.original_screen.exact_guest_to_native_targets_verified=true;
+  // No terminal source identity, no resolved swapchain image.
+  return PrepareImpl(frame,std::move(format),std::move(plan));
+}
+bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
+    VerifiedSceneFormat verified,std::optional<OriginalOpenTargetPlan> open) {
+  const bool extending=state_->bound;
+  if(extending) {
+    if(!open || !state_->open_plan || state_->mrt_bound ||
+       !state_->prepared || !Same(state_->physical,frame.world) ||
+       !Same(state_->original,frame.original_guest) || state_->samples!=frame.samples ||
+       !CanExtendOriginalOpenTargetStorage(*state_->open_plan,*open))return false;
+    // A logical-only currently selected image must acquire storage at a
+    // verified binding boundary, not silently change its physical bind.
+    if((state_->active_color && !state_->color && open->graph.HasColor(state_->active_color)) ||
+       (state_->active_depth && !state_->depth && open->graph.HasDepthImage(state_->active_depth)))
+      return false;
+  } else {
+    state_->open_plan.reset();
   // Never allow BeginScene after Prepare fails or returns an old allocation.
   state_->prepared=false;
   state_->ready=false;
@@ -530,20 +564,22 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->completed_intermediates.clear();
   state_->intermediate_coverage.clear();
   state_->completed_color_relayouts.clear();state_->completed_depth_relayouts.clear();
+  }
   const auto& graph=verified.original_graph;
   if(graph.active() &&
      ((!graph.HasColor(graph.first_color) && !graph.HasUnusedColor(graph.first_color)) ||
-      !graph.HasColor(graph.final_color) ||
-      !graph.HasDepth(graph.first_depth) || graph.final_color!=verified.original_screen.guest_rt0 ||
-      graph.front_buffer!=verified.original_screen.guest_front_buffer ||
-      !OriginalTargetGraphFitsBudget(graph,frame)))
+      !graph.HasDepth(graph.first_depth) ||
+      (!open && (!graph.HasColor(graph.final_color) ||
+        graph.final_color!=verified.original_screen.guest_rt0 ||
+        graph.front_buffer!=verified.original_screen.guest_front_buffer)) ||
+      !OriginalTargetGraphFitsBudget(graph,frame,kMaxOriginalSceneImageBytes,bool(open))))
     return false;
   if(!frame.direct_engine_path_ready || !verified.original_color_format_verified ||
      !verified.original_depth_format_verified ||
      Color(verified.color)==Diligent::TEX_FORMAT_UNKNOWN ||
      (verified.depth==NativeDepthFormat::None ?
           (!verified.original_screen.exact_guest_to_native_targets_verified || !verified.original_screen.guest_device ||
-       !verified.original_screen.guest_rt0 || verified.original_screen.guest_depth) :
+       (!open && !verified.original_screen.guest_rt0) || verified.original_screen.guest_depth) :
           Depth(verified.depth)==Diligent::TEX_FORMAT_UNKNOWN) ||
      !frame.world.width || !frame.world.height || frame.world.width>16384 ||
      frame.world.height>16384 || !frame.backbuffer.width || !frame.backbuffer.height ||
@@ -557,10 +593,10 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   // The final attachment contract applies equally to cached and newly
   // allocated targets. A changed final owner must not bypass validation
   // merely because the other image allocations are reusable.
-  if(graph.active() && (!Same(graph.HostExtent(graph.final_color,frame),frame.world) ||
+  if(!open && graph.active() && (!Same(graph.HostExtent(graph.final_color,frame),frame.world) ||
        graph.Samples(graph.final_color,frame.samples)!=frame.samples ||
        graph.ColorFormat(graph.final_color,verified.color)!=verified.color))return false;
-  if(Same(state_->physical,frame.world) && Same(state_->original,frame.original_guest) && state_->samples==frame.samples &&
+  if(!open && Same(state_->physical,frame.world) && Same(state_->original,frame.original_guest) && state_->samples==frame.samples &&
      state_->formats.color==verified.color && state_->formats.depth==verified.depth &&
      // A rejected original depth-only frame can leave the logical RT0
      // detached while the complete owned color/depth image store survives.
@@ -616,6 +652,16 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     desc.Width=size.width;desc.Height=size.height;
   };
   try {
+    // Copy references only; existing VkImages and all initialized
+    // contents remain owned. A failed new allocation cannot replace them.
+    if(extending) {
+      new_colors=state_->colors;new_depths=state_->depths;
+      new_intermediates=state_->intermediates;
+      new_partial_msaa_scratch=state_->partial_msaa_scratch;
+      new_depth_resolve_views=state_->depth_resolve_views;
+      new_blue_first_views=state_->blue_first_views;
+      new_float24_decode_targets=state_->float24_decode_targets;
+    }
     // Some Vulkan implementations create handles for unsupported depth
     // formats. Validate the advertised attachment and sample count before
     // allocating any target, even if the first draw disables depth testing.
@@ -631,16 +677,18 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
           if(!supported(id,graph.Samples(id,0)))return false;
       } else if(!supported(0u,frame.samples))return false;
     }
-    if(graph.RelayoutParticipant(graph.final_color))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
-    state_->device->CreateTexture(desc,nullptr,&new_color);
-    if(!new_color || !new_color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
+    if(!open) {
+      if(graph.RelayoutParticipant(graph.final_color))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
+      state_->device->CreateTexture(desc,nullptr,&new_color);
+      if(!new_color || !new_color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
+    }
     if(graph.active()) {
-      new_colors.emplace(graph.final_color,new_color);
+      if(!open)new_colors.emplace(graph.final_color,new_color);
       for(uint32_t guest:graph.colors) {
-        if(guest==graph.final_color)continue;
+        if(new_colors.contains(guest))continue;
         // Independently proven same backing: distinct logical owners,
         // one ordinary host texture with the original contents retained.
-        if(graph.ColorBacking(guest)==graph.ColorBacking(graph.final_color)) {
+        if(!open && graph.ColorBacking(guest)==graph.ColorBacking(graph.final_color)) {
           if(!new_colors.emplace(guest,new_color).second)return false;
           continue;
         }
@@ -662,6 +710,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     // resolve. Diligent's whole-subresource Resolve goes to scratch;
     // CopyTexture then updates ONLY the original destination RECT.
     if(graph.active())for(uint32_t guest:graph.partial_msaa_sources) {
+      if(new_partial_msaa_scratch.contains(guest))continue;
       const auto source=new_colors.find(guest);
       if(source==new_colors.end() || source->second->GetDesc().SampleCount<=1)return false;
       auto scratch=source->second->GetDesc();
@@ -671,7 +720,21 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
       state_->device->CreateTexture(scratch,nullptr,&image);
       if(!image || !new_partial_msaa_scratch.emplace(guest,std::move(image)).second)return false;
     }
-    if(verified.depth!=NativeDepthFormat::None) {
+    if(open) {
+      for(auto id:graph.depths) {
+        if(new_depths.contains(id))continue;
+        desc.Name="EoR independent sequential host depth";
+        set_extent(id);desc.SampleCount=graph.Samples(id,0);
+        desc.Format=SelectPhysicalDepthAttachment(state_->device,
+            Depth(graph.DepthFormat(id,verified.depth)),desc.SampleCount);
+        if(desc.Format==Diligent::TEX_FORMAT_UNKNOWN)return false;
+        desc.BindFlags=Diligent::BIND_DEPTH_STENCIL;
+        Diligent::RefCntAutoPtr<Diligent::ITexture> depth;
+        state_->device->CreateTexture(desc,nullptr,&depth);
+        if(!depth || !depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) ||
+           !new_depths.emplace(id,std::move(depth)).second)return false;
+      }
+    } else if(verified.depth!=NativeDepthFormat::None) {
       desc.Name="EoR verified host depth";
       if(graph.active()) {
         if(graph.depths.empty())return false;
@@ -704,14 +767,14 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
         }
       }
     }
-    if(frame.samples!=1) {
+    if(!open && frame.samples!=1) {
       desc.Name="EoR resolved host scene color";
       desc.Width=frame.world.width;desc.Height=frame.world.height;
       desc.SampleCount=1;desc.Format=Color(verified.color);
       desc.BindFlags=Diligent::BIND_FLAGS(Diligent::BIND_RENDER_TARGET|Diligent::BIND_SHADER_RESOURCE);
       state_->device->CreateTexture(desc,nullptr,&new_resolved);
       if(!new_resolved || !new_resolved->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE))return false;
-    } else {
+    } else if(!open) {
       new_resolved=new_color;
       if(!new_resolved->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE))return false;
     }
@@ -728,6 +791,10 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
           if(dest==guest && new_depths.at(src)->GetDesc().Format!=desc.Format)return false;
         desc.BindFlags=depth?Diligent::BIND_FLAGS(Diligent::BIND_DEPTH_STENCIL|Diligent::BIND_SHADER_RESOURCE):
             Diligent::BIND_SHADER_RESOURCE;
+        if(const auto retained=new_intermediates.find(guest);retained!=new_intermediates.end()) {
+          if(!retained->second || retained->second->GetDesc().Format!=desc.Format)return false;
+          continue;
+        }
         Diligent::RefCntAutoPtr<Diligent::ITexture> target;
         state_->device->CreateTexture(desc,nullptr,&target);
         if(!target)return false;
@@ -773,10 +840,12 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
       }
     }
   } catch (...) {return false;}
-  state_->clear_frames.clear();
-  state_->color=std::move(new_color);
-  state_->depth=std::move(new_depth);
-  state_->resolved=std::move(new_resolved);
+  if(!extending) {
+    state_->clear_frames.clear();
+    state_->color=std::move(new_color);
+    state_->depth=std::move(new_depth);
+    state_->resolved=std::move(new_resolved);
+  }
   state_->colors=std::move(new_colors);
   state_->depths=std::move(new_depths);
   state_->depth_resolve_views=std::move(new_depth_resolve_views);
@@ -784,8 +853,8 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
   state_->blue_first_views=std::move(new_blue_first_views);
   state_->intermediates=std::move(new_intermediates);
   state_->partial_msaa_scratch=std::move(new_partial_msaa_scratch);
-  state_->active_color=state_->active_depth=0;
-  if(graph.active()) {
+  if(!extending)state_->active_color=state_->active_depth=0;
+  if(!extending && graph.active()) {
     state_->active_color=graph.first_color;state_->active_depth=graph.first_depth;
     if(graph.HasColor(graph.first_color))state_->color=state_->colors.at(graph.first_color);
       else state_->color.Release();
@@ -793,13 +862,15 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
     else state_->depth.Release();
   }
   state_->physical=frame.world;state_->original=frame.original_guest;
-  state_->formats=verified;
+  state_->formats=std::move(verified);
+  state_->open_plan=std::move(open);
   state_->samples=frame.samples;
   state_->prepared=true;
   return true;
 }
 bool DiligentSceneTargets::BeginScene() {
-  if (!state_ || !state_->prepared || state_->bound || !state_->resolved ||
+  if (!state_ || !state_->prepared || state_->bound ||
+      (!state_->resolved && !state_->open_plan) ||
       (!state_->color && !state_->formats.original_graph.active())) return false;
   state_->ready=false;
   try {
@@ -1305,7 +1376,8 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
   }
 }
 bool DiligentSceneTargets::ResolveScene() {
-  if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound || !state_->color || !state_->resolved)return false;
+  if(!state_ || state_->open_plan || !state_->prepared || !state_->bound ||
+     state_->mrt_bound || !state_->color || !state_->resolved)return false;
   const auto& graph=state_->formats.original_graph;
   if(graph.active() && state_->active_color!=graph.final_color)return false;
   try {
