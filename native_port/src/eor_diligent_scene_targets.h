@@ -1913,6 +1913,18 @@ inline bool CanExtendOriginalOpenTargetStorage(const OriginalOpenTargetPlan& pri
       return false;
   return true;
 }
+// Terminal selection may add a final owner, but cannot retroactively
+// change the native backing or any allocation in the admitted prefix.
+// The caller still verifies exact source chronology and physical frame.
+inline bool CanSealOriginalOpenTargetStorage(const OriginalOpenTargetPlan& open,
+    const OriginalNativeTargetGraph& complete) {
+  if(!open.sequence || !open.device || !open.front ||
+     complete.front_buffer!=open.front || !complete.HasColor(complete.final_color))
+    return false;
+  auto storage=complete;
+  storage.final_color=storage.front_buffer=0;
+  return storage==open.graph;
+}
 inline bool MatchesVerifiedOriginalXdkDrawTargets(
     const xdk::OriginalVsMatrices& observed,const VerifiedSceneFormat& format,
     bool depth_bound,bool vertex_only=false) noexcept {
