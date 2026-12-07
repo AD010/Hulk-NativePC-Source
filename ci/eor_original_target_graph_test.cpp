@@ -694,6 +694,49 @@ int main() {
     const auto initial=gpu::PlanOriginalNativeTargetPrefix(first,1u,5u,{1280,720},{2560,1600});
     assert(initial && initial->graph.HasColor(2u) && !initial->graph.HasColor(4u));
     assert(gpu::CanExtendOriginalOpenTargetStorage(*initial,*prefix));
+    // An authentic shadow pass precedes the first color allocation.
+    // Allocate only the DSV and its depth snapshot, never a dummy RTV.
+    auto shadow_clear=Clear(0u,1024u,1024u);
+    auto shadow_state=*shadow_clear.captured_clear_targets;
+    shadow_state.original_color_extent.reset();
+    shadow_state.original_color_attachments.emplace();
+    shadow_state.original_depth_guest_object=8u;
+    shadow_state.original_depth_extent=OriginalSurfaceExtent{1024u,1024u};
+    shadow_clear.gpr[1]=shadow_clear.captured_clear->flags=0x30u;
+    shadow_clear.captured_clear->has_color=false;
+    shadow_clear.captured_clear->depth=1.0f;
+    shadow_clear.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(shadow_state);
+    RawCommand shadow_resolve{CommandKind::Resolve,0x828897F8u,0x8263A014u,{1u,4u,0u,12u}};
+    shadow_resolve.captured_resolve_targets=shadow_clear.captured_clear_targets;
+    shadow_resolve.captured_resolve_fixed=shadow_clear.captured_clear_fixed;
+    shadow_resolve.captured_resolve_destination=OriginalResolveDestination{12u,1024u,1024u,22u};
+    auto shadow_full=independent;
+    shadow_full.commands.insert(shadow_full.commands.begin(),{
+        RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,0u,0u}},
+        RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,8u}},
+        shadow_clear,shadow_resolve,
+        RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,0u}}});
+    auto shadow_prefix=shadow_full;shadow_prefix.commands.resize(4u);
+    const auto depth_only=gpu::PlanOriginalNativeTargetPrefix(
+        shadow_prefix,1u,5u,{1280,720},{2560,1600});
+    assert(depth_only && depth_only->graph.active() && depth_only->graph.colors.empty() &&
+           depth_only->graph.HasDepthImage(8u) && depth_only->graph.HasDepthResolve(12u) &&
+           !depth_only->graph.final_color);
+    auto shadow_geometry=native::FrameGeometry{};
+    shadow_geometry.world={2560,1600};shadow_geometry.original_guest={1280,720};
+    assert(gpu::OriginalTargetGraphFitsBudget(depth_only->graph,shadow_geometry,
+        gpu::kMaxOriginalSceneImageBytes,true));
+    assert(!gpu::OriginalTargetGraphFitsBudget(depth_only->graph,shadow_geometry));
+    auto shadow_open=shadow_full;shadow_open.commands.resize(shadow_open.commands.size()-2);
+    const auto color_later=gpu::PlanOriginalNativeTargetPrefix(
+        shadow_open,1u,5u,{1280,720},{2560,1600});
+    assert(color_later && gpu::CanExtendOriginalOpenTargetStorage(*depth_only,*color_later));
+    auto shadow_closed=gpu::PlanOriginalNativeTargets(shadow_full,1280,720);
+    assert(shadow_closed && gpu::CanSealOriginalOpenTargetStorage(*color_later,
+        shadow_closed->format.original_graph));
+    shadow_prefix.commands[3].captured_resolve_destination.reset();
+    assert(!gpu::PlanOriginalNativeTargetPrefix(shadow_prefix,1u,5u,{1280,720},{2560,1600}));
+
     // A closing source Resolve can choose an existing final image but
     // cannot change allocations already used by preceding segments.
     assert(gpu::CanSealOriginalOpenTargetStorage(*prefix,independent_plan->format.original_graph));

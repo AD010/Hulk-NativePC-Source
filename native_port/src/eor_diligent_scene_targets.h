@@ -151,7 +151,9 @@ struct OriginalNativeTargetGraph {
   // require no Vulkan attachment; active MRT writes remain unsupported.
   std::set<std::pair<uint32_t,uint32_t>> unused_upper_color_bindings;
   bool operator==(const OriginalNativeTargetGraph&) const=default;
-  bool active() const noexcept {return !colors.empty();}
+  // A verified open shadow pass may own only depth images. The closed
+  // frame contract still separately requires a real final color.
+  bool active() const noexcept {return !colors.empty() || !depths.empty();}
   bool HasColor(uint32_t id) const noexcept {
     return std::binary_search(colors.begin(),colors.end(),id);
   }
@@ -1225,7 +1227,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   }
   for(auto id:depth_owners)if(colors.contains(id))return {};
   if((graph.first_depth && !depth_owners.contains(graph.first_depth)) ||
-     !output.samples || colors.empty() ||
+     !output.samples || (colors.empty() && (!open || depths.empty())) ||
      colors.size()>kMaxOriginalColorTargets || depth_owners.size()>kMaxOriginalDepthTargets)return {};
   if(!front || colors.contains(front) || depth_owners.contains(front) ||
      (open && screen.guest_device!=open->device))return {};

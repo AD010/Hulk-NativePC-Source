@@ -533,7 +533,8 @@ bool DiligentSceneTargets::PrepareOpen(const native::FrameGeometry& frame,
     return false;
   VerifiedSceneFormat format{};
   format.original_graph=plan.graph;
-  format.color=plan.graph.ColorFormat(plan.graph.colors.front(),NativeColorFormat::Unknown);
+  format.color=plan.graph.colors.empty()?NativeColorFormat::Unknown:
+      plan.graph.ColorFormat(plan.graph.colors.front(),NativeColorFormat::Unknown);
   format.depth=plan.graph.depths.empty()?NativeDepthFormat::None:NativeDepthFormat::D24S8;
   format.original_color_format_verified=true;
   format.original_depth_format_verified=true;
@@ -576,7 +577,9 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
     return false;
   if(!frame.direct_engine_path_ready || !verified.original_color_format_verified ||
      !verified.original_depth_format_verified ||
-     Color(verified.color)==Diligent::TEX_FORMAT_UNKNOWN ||
+     (Color(verified.color)==Diligent::TEX_FORMAT_UNKNOWN &&
+      !(open && graph.colors.empty() && !graph.depths.empty() &&
+        verified.color==NativeColorFormat::Unknown)) ||
      (verified.depth==NativeDepthFormat::None ?
           (!verified.original_screen.exact_guest_to_native_targets_verified || !verified.original_screen.guest_device ||
        (!open && !verified.original_screen.guest_rt0) || verified.original_screen.guest_depth) :
