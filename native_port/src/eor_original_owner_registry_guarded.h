@@ -42,4 +42,29 @@ template<class Registry> bool TryRegisterOriginalOwner(std::uint32_t owner,std::
   }
   return true;
 }
+// Guarded counterpart of 826B39B8. Slot must be disjoint from registry
+// storage, and its existing nonzero value must identify a live owner with
+// exactly one mode0 registration for this slot. New owner is live or zero.
+// Reserve before reset, including the association that same-owner reset
+// may destroy. Allocator caches and release timing intentionally differ.
+template<class Registry> bool TrySetOriginalOwnerReference(std::uint32_t slot,std::uint32_t owner,Registry& ops){
+  using U=std::uint32_t;
+  if(!slot)return false;
+  const U old=ops.ReadWord(slot);
+  U prior=0u,index=0u;
+  if(old&&!FindOriginalOwnerEntry(old,0u,slot,prior,index,ops))return false;
+  if(!owner){ops.ResetOwnerReference(slot);return true;}
+  auto a=ops.ReadWord(owner+4u);
+  const bool fresh=!a||(owner==old&&ops.ReadWord(a)==prior&&!ops.ReadWord(prior+16u));
+  if(fresh){a=ops.AllocateRegistryStorage(20u,20u);if(!a)return false;}
+  const auto p=ops.AllocateRegistryStorage(28u,28u);
+  if(!p){if(fresh)ops.ReleaseRegistryStorage(a,20u,20u);return false;}
+  const auto n=ops.AllocateRegistryStorage(28u,28u);
+  if(!n){ops.ReleaseRegistryStorage(p,28u,28u);if(fresh)ops.ReleaseRegistryStorage(a,20u,20u);return false;}
+  ops.ResetOwnerReference(slot);
+  if(fresh){for(U j=0;j<20u;j+=4u)ops.WriteWord(a+j,0u);ops.WriteWord(owner+4u,a);}
+  ops.InsertPreparedRegistryEntry(a,0u,slot,p);
+  ops.InsertPreparedRegistryEntry(a+8u,slot,p,n);
+  ops.WriteWord(slot,owner);return true;
+}
 } // namespace hulk::eor::source_fields
