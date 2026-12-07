@@ -31,6 +31,39 @@ class OfflineShaderTests(unittest.TestCase):
         weights = 'frac(texCoord * getTexture2DDimensions(texture) + offset - 0.5)'
         self.assertEqual(specialize_zero_texel_offset(weights), weights)
 
+    def test_resolve_level_zero_uses_per_stage_slot_extent(self):
+        from hulk_eor_vulkan_hlsl import lower_resolve_level_zero, native_resources
+        body = ('tfetch2DLevelZero(HulkTexture2D_s3, HulkSampler_s3, uv, float2(1,-2)); '
+                'tfetch2DLevelZero ( HulkTexture2D_s7, HulkSampler_s7, uv, float2(0,0)); '
+                'tfetch2D(HulkTexture2D_s3, HulkSampler_s3, uv, offset);')
+        for stage, name, binding in (('VS', 'HulkVertexResolveExtents', 3),
+                                      ('PS', 'HulkPixelResolveExtents', 4)):
+            lowered, decl = lower_resolve_level_zero(body, stage)
+            self.assertIn('HulkResolveLevelZero(3u, HulkTexture2D_s3,', lowered)
+            self.assertIn('HulkResolveLevelZero(7u, HulkTexture2D_s7,', lowered)
+            self.assertIn('tfetch2D(HulkTexture2D_s3,', lowered)
+            self.assertIn(f'{name} : register(b{binding}, space2)', decl[0])
+            self.assertIn('HulkResolveExtents[slot].xy', decl[1])
+            self.assertIn('image.GetDimensions(w,h)', decl[1])
+            self.assertIn('uv += offset / extent', decl[1])
+            self.assertIn('image.SampleLevel(state, uv, 0.0)', decl[1])
+            self.assertEqual(lower_resolve_level_zero(lowered, stage), (lowered, []))
+        source = (
+            'Texture2D<float4> g_Texture2DDescriptorHeap[] : register(t0, space0);\n'
+            'SamplerState g_SamplerDescriptorHeap[] : register(s0, space0);\n'
+            '#define Tex_Texture2DDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 12)\n'
+            '#define Tex_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 204)\n'
+            'struct PushConstants { uint placeholder; };\n'
+            '#define g_SpecConstants() g_SpecConstants\n'
+            'void main() { float4 c = tfetch2DLevelZero(Tex_Texture2DDescriptorIndex, '
+            'Tex_SamplerDescriptorIndex, float2(0,0), float2(1,1)); }')
+        lowered = native_resources(source, 'PS')
+        self.assertIn('HulkPixelResolveExtents : register(b4, space2)', lowered)
+        self.assertIn('HulkResolveLevelZero(3u, HulkTexture2D_s3, HulkSampler_s3,', lowered)
+        self.assertNotIn('DescriptorIndex', lowered)
+        ordinary = native_resources(source.replace('tfetch2DLevelZero(', 'tfetch2D('), 'PS')
+        self.assertNotIn('HulkPixelResolveExtents', ordinary)
+
     def test_relative_float_reads_guard_signed_final_address(self):
         from hulk_eor_vulkan_hlsl import native_resources
         for stage, shader, base, count in (
