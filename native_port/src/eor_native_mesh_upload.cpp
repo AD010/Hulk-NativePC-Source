@@ -129,7 +129,8 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
       slot=h;
     };
     receive(backend.UploadPositions(m.positions),o.position_buffer);
-    receive(backend.UploadOriginalVertexStream(m.original_vertex_stream),o.original_vertex_stream_buffer);
+    if(backend.RequiresOriginalVertexStreamUpload())
+      receive(backend.UploadOriginalVertexStream(m.original_vertex_stream),o.original_vertex_stream_buffer);
     receive(backend.UploadIndices(m.triangle_list_indices),o.index_buffer);
     for(size_t i=0;i<decoded[mesh_id].size();++i) {
       if(integer_slots[mesh_id][i]) {
