@@ -29,6 +29,20 @@ int main(){
   auto e=reserve(50);Check(q.RetireThrough(3)==30 && c.expired() && !e.expired());
   Check(q.RetireAfterIdle()==50 && e.expired() && q.Empty());
   Check(q.NextSignal()==4);
+  {
+    auto p=std::make_shared<uint64_t>(60);
+    std::weak_ptr<uint64_t> weak=p;
+    Q::Owners more{p};p.reset();
+    Check(!q.AppendOwners(60,more) && more.size()==1);
+    auto prefix=reserve(60);
+    Check(!q.AppendOwners(61,more) && more.size()==1);
+    Check(q.AppendOwners(60,more) && more.empty());
+    Check(!weak.expired() && !prefix.expired());
+    Check(q.RetireThrough(3)==0 && !weak.expired());
+    Check(q.CommitFence(4));
+    Check(!q.AppendOwners(60,more));
+    Check(q.RetireThrough(4)==60 && weak.expired() && prefix.expired());
+  }
   // Differentially compare to an independent queue over deterministic
   // mixed reserve, commit, cancel, fence, idle and malformed observations.
   Q test;
