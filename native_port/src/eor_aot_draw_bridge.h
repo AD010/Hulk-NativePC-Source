@@ -274,6 +274,19 @@ std::vector<native::IndexedDraw> ValidateOriginalAotDrawSegment(
     std::span<const BoundIndexedDraw> draws,
     const ShaderBank& bank,const EffectCatalog& effects,
     const ReflectionBank& reflection);
+// Actual recording into the existing native Vulkan scene. The first call
+// begins an authenticated open source prefix; the second consumes only
+// the suffix and performs the real Resolve/Composite. The caller retains
+// all GPU owners and aborts on exceptions; these functions never retry.
+void RecordOriginalAotOpenPrefix(const native::FrameGeometry& frame,
+    std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
+    const EffectCatalog& effects,const ReflectionBank& reflection,
+    ShaderBindingBackend& backend,const xdk::Frame& source,bool* began=nullptr);
+void FinishOriginalAotSuffix(const native::FrameGeometry& frame,
+    std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
+    const EffectCatalog& effects,const ReflectionBank& reflection,
+    ShaderBindingBackend& backend,const xdk::Frame& source,
+    size_t first_command,uint32_t first_draw);
 void ReplayAotScene(const native::FrameGeometry& frame,
                     std::span<const BoundIndexedDraw> draws,
                     const ShaderBank& bank, const EffectCatalog& effects,

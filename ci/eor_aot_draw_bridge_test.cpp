@@ -570,6 +570,52 @@ int main(){
   const auto segment=ValidateOriginalAotDrawSegment(17,1,second_source,second_host,
       shaders,effects,reflection);
   assert(segment.size()==1 && segment[0].source_frame==17 && segment[0].source_ordinal==1);
+  // Compare the actual AOT prefix/suffix forwarding path with one complete
+  // replay. No second BeginScene, repeated Draw, or early Composite is allowed.
+  auto liveSource=orderedSource;
+  liveSource.calls.resize(1);
+  liveSource.commands.resize(3);
+  const auto first_host=std::span<const BoundIndexedDraw>(ordered).first(1);
+  Backend live;
+  live.accept_original_timeline=true;
+  bool live_began=false;
+  RecordOriginalAotOpenPrefix(geometry,first_host,shaders,effects,reflection,
+                              live,liveSource,&live_began);
+  assert(live_began && live.begin==1 && live.draw==1 && live.resolve==0 &&
+         live.composite==0 && live.preflights==1 &&
+         live.original_gpu_commands.size()==2 && live.presentation_order.empty());
+  bool wrong_boundary=false;
+  try {
+    FinishOriginalAotSuffix(geometry,second_host,shaders,effects,reflection,
+                            live,orderedSource,3,0);
+  } catch(const std::invalid_argument&) {wrong_boundary=true;}
+  assert(wrong_boundary && live.draw==1 && live.resolve==0 && live.composite==0);
+  FinishOriginalAotSuffix(geometry,second_host,shaders,effects,reflection,
+                          live,orderedSource,3,1);
+  assert(live.begin==1 && live.draw==2 && live.resolve==1 && live.composite==1 &&
+         live.preflights==1 && live.abort==0 &&
+         live.original_gpu_commands==orderedBackend.original_gpu_commands &&
+         live.presentation_order==orderedBackend.presentation_order);
+
+  // A completed prefix may have no remaining Draws, only terminal commands.
+  Backend terminal_only;
+  terminal_only.accept_original_timeline=true;
+  RecordOriginalAotOpenPrefix(geometry,first_host,shaders,effects,reflection,
+                              terminal_only,liveSource,nullptr);
+  FinishOriginalAotSuffix(geometry,{},shaders,effects,reflection,
+                          terminal_only,source_frame,3,1);
+  assert(terminal_only.begin==1 && terminal_only.draw==1 &&
+         terminal_only.resolve==1 && terminal_only.composite==1);
+  Backend closed_prefix;
+  closed_prefix.accept_original_timeline=true;
+  bool closed_rejected=false;
+  live_began=true;
+  try {
+    RecordOriginalAotOpenPrefix(geometry,first_host,shaders,effects,reflection,
+                                closed_prefix,source_frame,&live_began);
+  } catch(const std::invalid_argument&) {closed_rejected=true;}
+  assert(closed_rejected && !live_began && closed_prefix.begin==0 &&
+         closed_prefix.draw==0 && closed_prefix.composite==0);
   auto RejectSegment=[&](uint64_t frame,uint32_t first,std::span<const xdk::RawDraw> source) {
     bool refused=false;
     try { (void)ValidateOriginalAotDrawSegment(frame,first,source,second_host,
