@@ -8,12 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Release target (Xbox NativePC, original PC x86 ASI, or private SM3 compiler probe)'
+        description: 'Manual target (source-only gate, Xbox NativePC, original PC x86 ASI, or private SM3 compiler probe)'
         required: true
         default: xbox_nativepc
         type: choice
         options:
           - xbox_nativepc
+          - source_preflight
           - pc2008_asi
           - pc2008_sm3
           - pc2008_sm3_world_gamma
@@ -41,7 +42,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -81,6 +82,8 @@ jobs:
             throw 'PowerShell source syntax preflight failed'
           }
           Write-Host "[HULK/PREFLIGHT-PS] Parsed $($scripts.Count) tracked scripts"
+          python ci/test_run_hulk_source_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'Canonical source gate launcher regression failed' }
           python ci/private_compiler_cache.py self-test
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler cache transport regression failed' }
           python ci/private_codegen_cache.py self-test
@@ -1437,6 +1440,24 @@ jobs:
       # Original XEX and game data stay on the ephemeral runner.
       # Generated source and compiler results may be retained ONLY in hulk-cloud.
       # No branch deletion or source modification after publication.
+  source_preflight:
+    name: NativePC source-only preflight
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'source_preflight'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact preflight revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run canonical Release source gate without private downloads or C++ compilation
+        shell: pwsh
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Preflight checkout differs from requested source SHA' }
+          python ci/run_hulk_source_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'Canonical Release source gate failed' }
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'
