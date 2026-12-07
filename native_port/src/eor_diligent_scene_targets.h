@@ -1925,6 +1925,62 @@ inline bool CanSealOriginalOpenTargetStorage(const OriginalOpenTargetPlan& open,
   storage.final_color=storage.front_buffer=0;
   return storage==open.graph;
 }
+// Conservative actual-GPU migration plan for an already authenticated
+// complete source. Never use it as proof that an earlier guest front
+// buffer or future source command was observable at capture time.
+// Each of the two open graphs is derived by the SAME source planner.
+struct OriginalSegmentedReplayPlan {
+  OriginalOpenTargetPlan initial,extended;
+};
+inline std::optional<OriginalSegmentedReplayPlan> PlanOriginalSegmentedReplay(
+    const xdk::Frame& source,const native::FrameGeometry& physical,
+    const VerifiedSceneFormat& verified) {
+  if(!xdk::ValidateOriginalCommandTimeline(source))return {};
+  const auto& graph=verified.original_graph;
+  const auto& screen=verified.original_screen;
+  if(!screen.exact_guest_to_native_targets_verified ||
+     !screen.final_resolve_to_front_buffer_verified ||
+     !screen.guest_device || !screen.guest_front_buffer ||
+     graph.front_buffer!=screen.guest_front_buffer ||
+     !HasIndependentOriginalSurfaceEpochs(source))return {};
+  // The full target/projection/material checks remain mandatory. Do not
+  // admit a prefix containing any terminal Resolve or Present.
+  size_t terminal=0,draws_before_terminal=0;
+  for(;terminal<source.commands.size();++terminal) {
+    const auto& c=source.commands[terminal];
+    if(c.kind==xdk::CommandKind::Resolve && c.gpr[3]==screen.guest_front_buffer)break;
+    if(c.draw_ordinal!=UINT32_MAX)++draws_before_terminal;
+  }
+  if(terminal<2u || terminal>=source.commands.size() ||
+     draws_before_terminal!=source.calls.size())return {};
+  xdk::Frame prefix{};
+  prefix.sequence=source.sequence;
+  prefix.calls.assign(source.calls.begin(),source.calls.end());
+  prefix.commands.assign(source.commands.begin(),source.commands.begin()+terminal);
+  auto extended=PlanOriginalNativeTargetPrefix(prefix,screen.guest_device,screen.guest_front_buffer,
+      physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
+  if(!extended || !CanSealOriginalOpenTargetStorage(*extended,graph))return {};
+  // Only one expansion on this first migration path. Try at most eight
+  // real completed Clear/Resolve boundaries; never split a Draw or guess
+  // a missing attachment's layout.
+  size_t ordinal=0,attempts=0;
+  for(size_t i=0;i+1<terminal;++i) {
+    const auto& c=source.commands[i];
+    if(c.draw_ordinal!=UINT32_MAX)++ordinal;
+    if(c.kind!=xdk::CommandKind::ClearF && c.kind!=xdk::CommandKind::Resolve)continue;
+    if(++attempts>8u)break;
+    xdk::Frame first{};
+    first.sequence=source.sequence;
+    first.commands.assign(source.commands.begin(),source.commands.begin()+i+1);
+    first.calls.assign(source.calls.begin(),source.calls.begin()+ordinal);
+    auto initial=PlanOriginalNativeTargetPrefix(first,screen.guest_device,screen.guest_front_buffer,
+        physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
+    if(initial && initial->graph!=extended->graph &&
+       CanExtendOriginalOpenTargetStorage(*initial,*extended))
+      return OriginalSegmentedReplayPlan{std::move(*initial),std::move(*extended)};
+  }
+  return {};
+}
 inline bool MatchesVerifiedOriginalXdkDrawTargets(
     const xdk::OriginalVsMatrices& observed,const VerifiedSceneFormat& format,
     bool depth_bound,bool vertex_only=false) noexcept {
