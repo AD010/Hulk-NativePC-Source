@@ -85,3 +85,16 @@ in this update. Restore them through the authorized existing runner.
 No new Windows or gameplay validation. The resource generation is
 complete; it does not mean all Xbox systems or 818 destruction records
 are working in the original PC game. Closure remains 162/818.
+
+## Superseding continuation baseline — 2026-12-07
+
+Read the latest private checkpoint before work, not the historical counts
+above. Latest documented destruction candidate: 818/818 offline physical
+dependency graphs, 447/818 direct resource chains, 360/818 source
+Model/Havok chains; source commit e1728e7658af, 812 visible owners / 3302
+meshes plus four meshless authorities. This is not live gameplay proof.
+The older 413 candidate and its 750-owner bank are historical only.
+Do not rerun historical frontier or projection audits as current progress.
+See the new mandatory reuse-first rule in CLAUDE.md. Use the existing
+private reports and identify the exact missing latest bytes before any
+targeted recovery. Keep Release workflow untouched.
