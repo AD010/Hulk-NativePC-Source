@@ -10,10 +10,12 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
   if(!state_)return false;
   const auto& s=*state_;
   const auto& original=s.format.original_screen;
-  if(!original.exact_guest_to_native_targets_verified ||
-     !original.guest_device || !original.guest_rt0 ||
-     (!original.guest_depth && s.format.depth!=NativeDepthFormat::None) || !original.guest_front_buffer ||
-     cmd.gpr[0]!=original.guest_device)
+  const bool open=bool(s.live_open_plan);
+  if(!original.exact_guest_to_native_targets_verified || !original.guest_device ||
+     cmd.gpr[0]!=original.guest_device ||
+     (open ? (!s.format.original_graph.active() || original.final_resolve_to_front_buffer_verified) :
+       (!original.guest_rt0 || (!original.guest_depth && s.format.depth!=NativeDepthFormat::None) ||
+        !original.guest_front_buffer)))
     return false;
   switch(cmd.kind) {
     case xdk::CommandKind::SetRenderTarget:
@@ -53,7 +55,9 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
         return cmd.gpr[1]<=3u && !cmd.gpr[5] && !cmd.gpr[6] &&
            (!cmd.gpr[1] || s.format.original_graph.HasColor(cmd.captured_resolve_color_owner)) &&
            ((!cmd.gpr[2] && !cmd.gpr[4]) || cmd.captured_resolve) &&
-           (cmd.gpr[3]==original.guest_front_buffer || s.format.original_graph.HasResolve(cmd.gpr[3]));
+           (open ? (cmd.gpr[3] && cmd.gpr[3]!=s.live_open_plan->front &&
+                    s.format.original_graph.HasResolve(cmd.gpr[3])) :
+                   (cmd.gpr[3]==original.guest_front_buffer || s.format.original_graph.HasResolve(cmd.gpr[3])));
       return original.final_resolve_to_front_buffer_verified &&
              (cmd.gpr[1]&7u)==0 &&
              (cmd.gpr[1]&0x300u)==0 &&
@@ -67,6 +71,11 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
     default:
       return false;
   }
+}
+bool DiligentEorDirectBackend::CanReplayVerifiedOpenColorResolve(const xdk::RawCommand& cmd) const {
+  return state_ && state_->live_open_plan && cmd.kind==xdk::CommandKind::Resolve &&
+      cmd.gpr[1]<4u && state_->format.original_graph.color_resolve_sources.contains(cmd.gpr[3]) &&
+      CanReplayOriginalXdkCommand(cmd);
 }
 bool DiligentEorDirectBackend::CanReplayOriginalXdkTerminalSelection(
     const xdk::RawCommand& cmd) const {
@@ -116,7 +125,7 @@ bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneForm
 }
 bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
     const xdk::Frame& source) const {
-  if(!state_ || !xdk::ValidateOriginalCommandTimeline(source))return false;
+  if(!state_ || state_->live_open_plan || !xdk::ValidateOriginalCommandTimeline(source))return false;
   if(state_->format.original_graph.active()) {
     const auto plan=PlanOriginalNativeTargets(source,state_->frame.original_guest.width,
         state_->frame.original_guest.height,nullptr,&state_->format.full_color_overwrites,

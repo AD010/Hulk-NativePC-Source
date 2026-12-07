@@ -123,7 +123,8 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
       std::vector<NativeEorPassResources> original_passes,
       std::vector<NativeEorDrawBuffers> decoded_draw_buffers,
       BindConstants bind_verified_original_constants,
-      CompositeOutput composite_native_scene);
+      CompositeOutput composite_native_scene,
+      std::optional<OriginalOpenTargetPlan> live_open=std::nullopt);
   DiligentEorDirectBackend(const DiligentEorDirectBackend&)=delete;
   DiligentEorDirectBackend& operator=(const DiligentEorDirectBackend&)=delete;
   ~DiligentEorDirectBackend() noexcept override;
@@ -204,6 +205,10 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   bool ArmOpenReplay(OriginalOpenTargetPlan plan);
   void ClearArmedOpenReplay() noexcept;
   bool ExtendOpenReplay(const OriginalOpenTargetPlan& plan);
+  bool ExtendLiveOpenReplay(const xdk::Frame& source,const OriginalOpenTargetPlan& plan,
+      const OriginalFullColorOverwrites& overwrites);
+  bool SealLiveOpenReplay(const xdk::Frame& source,const OriginalFullColorOverwrites& overwrites);
+  bool CanReplayVerifiedOpenColorResolve(const xdk::RawCommand& command) const override;
   bool SealOpenReplay(const xdk::Frame& source);
   bool BeginScene(native::Size world,uint32_t samples) override;
   void AbortScene() noexcept override;

@@ -364,7 +364,7 @@ DiligentEorDirectBackend::DiligentEorDirectBackend(
     const aot::EffectCatalog& effects,native::FrameGeometry frame,
     VerifiedSceneFormat formats,std::vector<NativeEorPassResources> passes,
     std::vector<NativeEorDrawBuffers> buffers,BindConstants constants,
-    CompositeOutput composite)
+    CompositeOutput composite,std::optional<OriginalOpenTargetPlan> live_open)
     :state_(device && context ? std::make_unique<State>(
         device,context,scene,meshes,shaders,bank,effects,frame,formats,
         std::move(passes),std::move(buffers),std::move(constants),
@@ -403,7 +403,23 @@ DiligentEorDirectBackend::DiligentEorDirectBackend(
           Diligent::TEX_FORMAT_D24_UNORM_S8_UINT :
       formats.depth==NativeDepthFormat::D32Float ?
           Diligent::TEX_FORMAT_D32_FLOAT : Diligent::TEX_FORMAT_UNKNOWN;
-  if(color==Diligent::TEX_FORMAT_UNKNOWN || (formats.depth==NativeDepthFormat::None ?
+  if(live_open) {
+    const auto expected=OriginalOpenSceneFormat(*live_open,&formats.full_color_overwrites);
+    if(!live_open->sequence || !live_open->commands || !live_open->device ||
+       live_open->front || !IsFrontAgnosticOpenPlan(*live_open) ||
+       !Same(live_open->physical,frame.world) || !Same(live_open->logical_screen,frame.original_guest) ||
+       !OriginalTargetGraphFitsBudget(live_open->graph,frame,kMaxOriginalSceneImageBytes,true) ||
+       formats.original_graph!=expected.original_graph ||
+       formats.color!=expected.color || formats.depth!=expected.depth ||
+       formats.original_screen.guest_device!=expected.original_screen.guest_device ||
+       !formats.original_screen.exact_guest_to_native_targets_verified ||
+       formats.original_screen.final_resolve_to_front_buffer_verified ||
+       formats.original_screen.guest_front_buffer || formats.original_screen.guest_rt0)
+      throw std::invalid_argument("Invalid independent live open scene format");
+    state_->live_open_plan=*live_open;
+    if(!ArmOpenReplay(std::move(*live_open)))
+      throw std::invalid_argument("Cannot arm independent live open scene");
+  } else if(color==Diligent::TEX_FORMAT_UNKNOWN || (formats.depth==NativeDepthFormat::None ?
       (!formats.original_screen.exact_guest_to_native_targets_verified || !formats.original_screen.guest_device ||
        !formats.original_screen.guest_rt0 || formats.original_screen.guest_depth) :
       depth==Diligent::TEX_FORMAT_UNKNOWN))
@@ -457,7 +473,8 @@ bool DiligentEorDirectBackend::UsesNativeHostGpu(
 std::size_t DiligentEorDirectBackend::AdoptVerifiedOriginalMaterialPasses(
     std::span<const VerifiedNativeMaterialPass> original_passes,
     DiligentOriginalTextureResidency& residency) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready)
+  if(!state_ || state_->frame_preflight_ready ||
+     (state_->scene_open && !state_->CanStageLiveResources()))
     throw std::invalid_argument(
         "Source EoR material cannot change during Vulkan GPU scene");
   if(original_passes.empty())return 0;
@@ -531,7 +548,8 @@ DiligentEorDirectBackend::OriginalModelUploader() noexcept {
 }
 std::size_t DiligentEorDirectBackend::AdoptVerifiedResidentWorldMeshes(
     std::span<const model::UploadedOriginalModel* const> residents) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready)
+  if(!state_ || state_->frame_preflight_ready ||
+     (state_->scene_open && !state_->CanStageLiveResources()))
     throw std::invalid_argument(
         "Original EoR world meshes cannot change inside a GPU scene");
   if(residents.empty())return 0;
@@ -678,7 +696,9 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
     uint64_t frame,uint32_t ordinal,
     uint32_t original_font_resource_hash,uint32_t surface_ordinal,
     const aot::OriginalVirtualShaderIdentity& shader_identity) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready ||
+  if(!state_ || state_->frame_preflight_ready ||
+     (state_->scene_open && !state_->CanStageLiveDraw(frame,ordinal)) ||
+     (state_->live_open_plan && (frame!=state_->live_open_plan->sequence || ordinal>=state_->live_open_plan->draws)) ||
      !frame || ordinal==UINT32_MAX ||
      !original_font_resource_hash || surface_ordinal==UINT32_MAX ||
      !call.observed_vs_matrices || !call.observed_shader_constants ||
@@ -860,7 +880,9 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
     const xdk::RawDraw& call,uint64_t frame,uint32_t ordinal,
     const VerifiedNativeMaterialPass& material,const DecodedRuntimeGeometry& cpu,
     DiligentOriginalTextureResidency& textures) {
-  if(!state_ || state_->scene_open || state_->frame_preflight_ready ||
+  if(!state_ || state_->frame_preflight_ready ||
+     (state_->scene_open && !state_->CanStageLiveDraw(frame,ordinal)) ||
+     (state_->live_open_plan && (frame!=state_->live_open_plan->sequence || ordinal>=state_->live_open_plan->draws)) ||
      !frame || ordinal==UINT32_MAX || !call.observed_vs_matrices ||
      !call.observed_shader_constants ||
      (!call.observed_live_eor_effect_pass && !xdk::IsVerifiedVertexOnlyDraw(call)) ||
@@ -1133,7 +1155,9 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
     s.frame_preflight_ready=false;
     s.packed_constants.clear();
   }
-  if(draws.empty() || draws.size()>uint64_t(UINT32_MAX)-first)return false;
+  if(draws.empty() || draws.size()>uint64_t(UINT32_MAX)-first ||
+     (s.live_open_plan && (size_t(first)+draws.size()!=s.live_open_plan->draws ||
+       (append && frame!=s.live_open_plan->sequence))))return false;
   std::vector<State::PackedConstants> prepared_constants;
   try {
     prepared_constants.reserve(draws.size());
@@ -1677,6 +1701,45 @@ bool DiligentEorDirectBackend::ExtendOpenReplay(const OriginalOpenTargetPlan& pl
   return s.scene_open && !s.finished && !s.source_resolve_recorded &&
       plan.sequence==s.prepared_frame && s.scene.PrepareOpen(s.frame,plan);
 }
+bool DiligentEorDirectBackend::ExtendLiveOpenReplay(const xdk::Frame& source,
+    const OriginalOpenTargetPlan& plan,const OriginalFullColorOverwrites& overwrites) {
+  if(!state_)return false;
+  auto& s=*state_;
+  if(!s.live_open_plan || !s.scene_open || s.finished || s.source_resolve_recorded ||
+     s.recorded_draws!=s.packed_constants.size() || s.recorded_draws!=s.live_open_plan->draws ||
+     source.sequence!=s.prepared_frame || plan.sequence!=source.sequence ||
+     plan.commands!=source.commands.size() || plan.draws!=source.calls.size() ||
+     plan.commands<=s.live_open_plan->commands ||
+     !CanExtendOriginalOpenTargetStorage(*s.live_open_plan,plan))return false;
+  const auto verified=PlanCapturedOriginalNativeTargetPrefix(source,plan.front,s.frame.world,nullptr,&overwrites);
+  if(!verified || verified->graph!=plan.graph || verified->device!=plan.device ||
+     !Same(verified->logical_screen,plan.logical_screen))return false;
+  auto next=OriginalOpenSceneFormat(plan,&overwrites);
+  auto saved=plan;
+  if(!s.scene.PrepareOpen(s.frame,plan))return false;
+  s.format=std::move(next);
+  s.live_open_plan=std::move(saved);
+  return true;
+}
+bool DiligentEorDirectBackend::SealLiveOpenReplay(const xdk::Frame& source,
+    const OriginalFullColorOverwrites& overwrites) {
+  if(!state_)return false;
+  auto& s=*state_;
+  if(!s.live_open_plan || !s.scene_open || s.finished || s.source_resolve_recorded ||
+     source.sequence!=s.prepared_frame || s.recorded_draws!=source.calls.size() ||
+     s.recorded_draws!=s.live_open_plan->draws ||
+     s.recorded_draws!=s.packed_constants.size())return false;
+  auto final=PlanOriginalNativeTargets(source,s.frame.original_guest.width,
+      s.frame.original_guest.height,nullptr,&overwrites,nullptr,s.frame.world);
+  if(!final || !CanSealOriginalOpenTargetStorage(*s.live_open_plan,final->format.original_graph))
+    return false;
+  auto frame=s.frame;frame.samples=final->samples;
+  if(!s.scene.SealOpen(frame,source,&overwrites))return false;
+  s.frame=frame;
+  s.format=std::move(final->format);
+  s.live_open_plan.reset();
+  return true;
+}
 bool DiligentEorDirectBackend::SealOpenReplay(const xdk::Frame& source) {
   auto& s=*state_;
   return s.scene_open && !s.finished && !s.source_resolve_recorded &&
@@ -1715,6 +1778,7 @@ void DiligentEorDirectBackend::AbortScene() noexcept {
   if(!state_)return;
   auto& s=*state_;
   s.armed_open_replay.reset();
+  s.live_open_plan.reset();
   s.scene.AbortScene();
   s.active={};
   s.selected=nullptr;s.scene_open=s.finished=false;
