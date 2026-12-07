@@ -1,11 +1,136 @@
 #include "../native_port/src/eor_native_segment_completion.h"
 #include "../native_port/src/eor_native_prefix_queue.h"
+#include "../native_port/src/eor_native_guest_signal_service.h"
 #include <cstdlib>
 #include <deque>
 #include <iostream>
 #include <vector>
+#include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeGuestSignalDelivery(){
+  uint32_t rng=0xb47f92e1u;
+  uint64_t cases=0;
+  const auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+  // Independent byte-index permutations; verify the actual stored host
+  // word, not just the numerical value before the byte-order conversion.
+  constexpr unsigned permutation[4][4]={{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1}};
+  for(unsigned i=0;i<100000u;++i)for(uint32_t endian=0;endian<4u;++endian)
+  for(bool counter:{false,true}) {
+    const uint32_t initiator=(next()&0x7fffffffu)|(counter?0x80000000u:0u);
+    const uint32_t address=(next()&~3u)|endian;
+    const uint32_t value=next(),initial_counter=next();
+    uint32_t live_counter=initial_counter;
+    unsigned stage=0;
+    uint32_t expected=0;
+    // WriteRegister is observable before the counter sample.
+    const uint32_t source=counter?initial_counter+1u:value;
+    for(unsigned b=0;b<4u;++b)
+      expected|=((source>>(permutation[endian][b]*8u))&0xffu)<<(b*8u);
+    DeliverNativeGuestCompletionWord({initiator,address,value},[&](uint32_t bits){
+      Check(stage++==0u && bits==(initiator&63u));++live_counter;
+    },[&](){Check(counter && stage++==1u);return live_counter;},
+    [&](uint32_t at,uint32_t word){
+      Check(stage++==(counter?2u:1u) && at==(address&~3u) && word==expected);
+    });
+    Check(stage==(counter?3u:2u));++cases;
+  }
+  // The original 82885958 sends cursor first, ticket last, with 8-in-32.
+  std::array<uint32_t,2> words{};
+  unsigned register_writes=0;
+  auto write_register=[&](uint32_t bits){Check(bits==3u);++register_writes;};
+  const auto no_counter=[](){Check(false);return 0u;};
+  auto store=[&](uint32_t at,uint32_t word){
+    Check(at==0x10000u || at==0x10004u);
+    words[(at-0x10000u)/4u]=word;
+    if(at==0x10000u)Check(words[1]==0x44332211u);
+  };
+  DeliverNativeGuestCompletionWord({3u,0x10006u,0x11223344u},write_register,no_counter,store);
+  Check(words[0]==0u && words[1]==0x44332211u);
+  DeliverNativeGuestCompletionWord({3u,0x10002u,0x12345678u},write_register,no_counter,store);
+  Check(words[0]==0x78563412u && register_writes==2u);
+  // Ascending original CPU callback order; all high bits are ignored.
+  for(uint32_t low=0;low<64u;++low)for(unsigned i=0;i<1000u;++i) {
+    const uint32_t mask=(next()&~63u)|low;
+    uint32_t seen=0,last=0;bool first=true;
+    DeliverNativeGuestInterruptMask(mask,[&](uint32_t source,uint32_t cpu){
+      Check(source==1u && cpu<6u && (first || cpu>last));
+      Check(!(seen&(1u<<cpu)));seen|=1u<<cpu;last=cpu;first=false;
+    });
+    Check(seen==low);++cases;
+  }
+  std::cout<<cases<<" typed native writeback and IRQ delivery cases passed\n";
+}
+static void TestOriginalSourceScopeEpoch(){
+  NativeSourceScopeEpoch scope;
+  const auto initial=scope.Read();
+  Check(initial.CanPublish(0) && !initial.CanPublish(1));
+  Check(scope.Enter(true)); // standalone original Kick
+  const auto kick=scope.Read();
+  Check(kick.CanPublish(1) && !kick.CanPublish(0));
+  Check(!scope.Matches(initial,1) && scope.Matches(kick,1));
+  Check(scope.Enter(true)); // nested NewSegment
+  Check(scope.Read().CanPublish(2) && !scope.Read().CanPublish(1));
+  Check(scope.Leave(true));
+  Check(!scope.Matches(kick,1)); // same depth is NOT same issue epoch
+  Check(scope.Enter(false)); // any unfinished source Draw blocks admission
+  Check(!scope.Read().CanPublish(1));
+  Check(scope.Leave(false));
+  const auto before_foreign=scope.Read();
+  std::atomic<unsigned> phase{0};
+  std::thread foreign([&](){
+    Check(!scope.Read().CanPublish(0));
+    Check(scope.Enter(true));
+    phase.store(1,std::memory_order_release);
+    while(phase.load(std::memory_order_acquire)!=2u)std::this_thread::yield();
+    Check(scope.Leave(true));
+    Check(scope.Enter(false));
+    phase.store(3,std::memory_order_release);
+    while(phase.load(std::memory_order_acquire)!=4u)std::this_thread::yield();
+    Check(scope.Leave(false));
+  });
+  while(phase.load(std::memory_order_acquire)!=1u)std::this_thread::yield();
+  Check(!scope.Read().CanPublish(1)); // a second producer is in Kick
+  phase.store(2,std::memory_order_release);
+  while(phase.load(std::memory_order_acquire)!=3u)std::this_thread::yield();
+  Check(!scope.Read().CanPublish(1)); // foreign incomplete Draw
+  phase.store(4,std::memory_order_release);
+  foreign.join();
+  Check(scope.Read().CanPublish(1) && !scope.Matches(before_foreign,1));
+  Check(scope.Leave(true) && scope.Read().CanPublish(0));
+  Check(!scope.Matches(initial,0));
+  // Reference counts for independently nested source calls across two
+  // logical producers, without relying on either producer's local depth.
+  uint32_t rng=0x93f761b2u,graphics=0,segments[2]{};
+  for(unsigned i=0;i<400000u;++i) {
+    rng=rng*1664525u+1013904223u;
+    const auto before=scope.Read();
+    const unsigned owner=(rng>>16u)&1u;
+    const bool segment=(rng&0x100u)!=0u;
+    auto& depth=segment?segments[owner]:graphics;
+    const bool enter=!depth || (depth<31u && (rng&0x800u));
+    Check(enter?scope.Enter(segment):scope.Leave(segment));
+    if(enter)++depth;else --depth;
+    const auto stamp=scope.Read();
+    Check(stamp!=before);
+    for(unsigned t=0;t<2u;++t) {
+      const bool allowed=!graphics && !segments[t^1u];
+      Check(stamp.CanPublish(segments[t])==allowed);
+      Check(scope.Matches(stamp,segments[t])==allowed);
+      Check(!scope.Matches(before,segments[t]));
+    }
+  }
+  while(graphics){Check(scope.Leave(false));--graphics;}
+  for(auto& count:segments)while(count){Check(scope.Leave(true));--count;}
+  Check(scope.Read().CanPublish(0));
+  NativeSourceScopeEpoch overflow;
+  for(uint32_t i=0;i<NativeSourceScopeEpoch::MaxDepth;++i)Check(overflow.Enter(true));
+  Check(!overflow.Enter(true) && !overflow.Read().CanPublish(NativeSourceScopeEpoch::MaxDepth));
+  Check(!overflow.Leave(true));
+  NativeSourceScopeEpoch underflow;
+  Check(!underflow.Leave(false) && !underflow.Read().CanPublish(0) && !underflow.Enter(false));
+  std::cout<<"400000 source scope transitions, nested Kick, foreign producer and epoch invalidation passed\n";
+}
 static void TestSegmentGenerationLifetime(){
   struct Device {};struct Context {};
   using Generation=NativeSegmentSyncGeneration<Device,Context,std::shared_ptr<uint64_t>>;
@@ -89,6 +214,41 @@ static void TestSegmentGenerationLifetime(){
   }
   std::cout<<"10000 native segment generation owner replacements passed\n";
 }
+static void TestRecoveryRevokesSourceAuthority(){
+  struct Device {};struct Context {};
+  using Generation=NativeSegmentSyncGeneration<Device,Context,std::shared_ptr<uint64_t>>;
+  Device device,other;Context context;
+  const NativeSegmentBoundary mark{4,0xfffffffeu,3,OriginalFenceWritebackIdentity{0x10000u,1u,0x2000u}};
+  // Exercise recovery before enqueue, before Flush, before Observe and
+  // after a confirmed native completion. The actual queue/ledger does not
+  // become invalid just because the guest completion owner is revoked.
+  for(unsigned i=0;i<10000u;++i)for(unsigned point=0;point<4u;++point) {
+    OriginalSegmentAuthority authority;
+    Generation g(&device,&context,&authority);
+    if(point==0)authority.Revoke();
+    if(point!=0) {
+      Check(g.BeginSignal());
+      Check(g.completion.RecordSubmittedBatch(1,std::span(&mark,1),1));
+      if(point==1)authority.Revoke();
+      g.MarkFlushed();
+      if(point==2)authority.Revoke();
+      if(point==3) {
+        Check(g.Observe(1));Check(g.CompletedWriteback(1,4,mark.ticket)==mark);
+        authority.Revoke();
+      }
+    }
+    Check(!g.HasSourceAuthority() && !g.BeginSignal() && !g.Observe(1));
+    Check(!g.Completed(1,4,mark.ticket) && !g.CompletedWriteback(1,4,mark.ticket));
+    Check(!g.failed); // independent native rendering remains available
+    Check(g.completion.LastCompleted()==(point==3?1u:0u));
+    // Changing owner, device or context is not a guest recovery proof.
+    Generation next(&other,&context,&authority);
+    Check(!next.HasSourceAuthority() && !next.BeginSignal());
+    Check(!next.CompletedWriteback(1,4,mark.ticket));
+    authority.Revoke();Check(!authority.Valid());
+  }
+  std::cout<<"40000 original recovery authority transition cases passed\n";
+}
 static void TestTicketChronology(){
   // All adjacent deltas are valid under the old check, but the total
   // traverses an entire counter and repeats the same ticket in one frame.
@@ -149,7 +309,10 @@ static void TestTicketChronology(){
   std::cout<<"100000 independent modular ticket chronology trials (800000 appends) passed\n";
 }
 int main(){
+  TestNativeGuestSignalDelivery();
+  TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
+  TestRecoveryRevokesSourceAuthority();
   TestTicketChronology();
   NativeSegmentCompletion q;
   const std::array<NativeSegmentBoundary,3> batch{{{4,0xfffffffeu,3},{4,0,3},{4,2,9}}};
