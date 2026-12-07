@@ -1920,6 +1920,12 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     const auto color_mask=regs.fixed_graphics_state ?
         regs.fixed_graphics_state->ReadOriginalXenosRegister(0x2104u) : std::nullopt;
     s.context->DrawIndexed(command);
+    // Packed depth snapshots include stencil bytes. A stencil-enabled
+    // draw is conservatively a write even if its chosen op is KEEP.
+    if(graphics.DSVFormat!=Diligent::TEX_FORMAT_UNKNOWN &&
+       ((graphics.DepthStencilDesc.DepthEnable && graphics.DepthStencilDesc.DepthWriteEnable) ||
+        graphics.DepthStencilDesc.StencilEnable))
+      s.depth_resolve_reuse.ColorWritten(s.scene.ActiveOriginalDepth());
     // A failed draw did not submit a color write. Reuse bookkeeping must
     // describe the actual native command stream, not an attempted one.
     // Track every actual written color owner, not only RT0. Each image
