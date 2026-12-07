@@ -697,6 +697,15 @@ int main() {
     // A closing source Resolve can choose an existing final image but
     // cannot change allocations already used by preceding segments.
     assert(gpu::CanSealOriginalOpenTargetStorage(*prefix,independent_plan->format.original_graph));
+    auto terminal_metadata=independent_plan->format.original_graph;
+    terminal_metadata.extents[5u]={640u,360u};
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*prefix,terminal_metadata));
+    terminal_metadata=independent_plan->format.original_graph;
+    terminal_metadata.sample_counts[5u]=4u;
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*prefix,terminal_metadata));
+    terminal_metadata=independent_plan->format.original_graph;
+    terminal_metadata.color_formats[5u]=gpu::NativeColorFormat::Rgba16Float;
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*prefix,terminal_metadata));
     auto bad_seal=independent_plan->format.original_graph;
     bad_seal.front_buffer=6u;
     assert(!gpu::CanSealOriginalOpenTargetStorage(*prefix,bad_seal));
@@ -880,6 +889,36 @@ int main() {
     assert(!gpu::SameOriginalTargetStorage(graph,single_source));
     assert(!gpu::SameOriginalTargetStorage(single_source,graph));
     assert(graph.extents.at(16)==(OriginalSurfaceExtent{2048,1024}));
+    // Resolve itself now supplies the original r6 allocation dimensions.
+    // Keep the later real shader's descriptor as an independent check.
+    auto captured=frame;
+    captured.commands[3].captured_resolve_destination=OriginalResolveDestination{16u,2048u,1024u,22u};
+    captured.commands[6].captured_resolve_destination=OriginalResolveDestination{16u,2048u,1024u,22u};
+    const auto direct=gpu::PlanOriginalNativeTargets(captured,1280,720);
+    assert(direct && direct->format.original_graph==graph);
+    auto wrong_destination=captured;
+    wrong_destination.commands[3].captured_resolve_destination->object=17u;
+    assert(!gpu::PlanOriginalNativeTargets(wrong_destination,1280,720));
+    wrong_destination=captured;
+    wrong_destination.commands[3].captured_resolve_destination->format=23u;
+    assert(!gpu::PlanOriginalNativeTargets(wrong_destination,1280,720));
+    wrong_destination=captured;
+    wrong_destination.commands[6].captured_resolve_destination->height=2048u;
+    assert(!gpu::PlanOriginalNativeTargets(wrong_destination,1280,720));
+    // No future Draw is needed to size the atlas, if its object is known.
+    // Clear-only source still needs its independently initialized terminal color.
+    auto clear_only=captured;
+    const auto draw_command=std::find_if(clear_only.commands.begin(),clear_only.commands.end(),
+        [](const RawCommand& c){return c.draw_ordinal==0u;});
+    assert(draw_command!=clear_only.commands.end());
+    clear_only.commands.erase(draw_command);
+    clear_only.calls.clear();
+    const auto no_future=gpu::PlanOriginalNativeTargets(clear_only,1280,720);
+    assert(no_future && no_future->format.original_graph.extents.at(16u)==
+           (OriginalSurfaceExtent{2048u,1024u}));
+    clear_only.commands[3].captured_resolve_destination.reset();
+    clear_only.commands[6].captured_resolve_destination.reset();
+    assert(!gpu::PlanOriginalNativeTargets(clear_only,1280,720));
     auto later=frame;
     const auto first_draw=std::find_if(later.commands.begin(),later.commands.end(),
         [](const RawCommand& cmd){return cmd.draw_ordinal==0u;});
