@@ -75,7 +75,7 @@ void ReplicateOriginalR8(Diligent::TextureViewDesc& desc) noexcept {
   desc.Swizzle={TEXTURE_COMPONENT_SWIZZLE_R,TEXTURE_COMPONENT_SWIZZLE_R,
                 TEXTURE_COMPONENT_SWIZZLE_R,TEXTURE_COMPONENT_SWIZZLE_R};
 }
-bool MatchesReplicatedOriginalR8(const Diligent::ITextureView* view,
+bool MatchesReplicatedOriginalR8(Diligent::ITextureView* view,
     const Diligent::ITexture* owner,uint32_t base,uint32_t count) noexcept {
   using namespace Diligent;
   if(!view || !owner || view->GetTexture()!=owner)return false;
