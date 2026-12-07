@@ -1941,6 +1941,10 @@ class DiligentSceneTargets {
   // SAME host frame geometry. Never substitutes a guest 1280x720 surface.
   bool Prepare(const native::FrameGeometry& frame,
                VerifiedSceneFormat verified);
+  // Allocate the first verified non-presentable prefix, then grow only
+  // its immutable image store while the scene remains bound. No terminal
+  // color or swapchain authority is manufactured by either operation.
+  bool PrepareOpen(const native::FrameGeometry& frame,OriginalOpenTargetPlan plan);
   bool SetDepthBound(bool bind);
   bool SetOriginalColorTarget(uint32_t guest);
   // Draw-only MRT scope: all images must already belong to the verified
@@ -1982,6 +1986,8 @@ class DiligentSceneTargets {
   void AbortScene() noexcept;
   void Reset() noexcept;
  private:
+  bool PrepareImpl(const native::FrameGeometry& frame,VerifiedSceneFormat verified,
+      std::optional<OriginalOpenTargetPlan> open);
   bool BindOriginalAttachments();
   struct State;
   std::unique_ptr<State> state_;
