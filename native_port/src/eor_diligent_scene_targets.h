@@ -1976,8 +1976,20 @@ inline std::optional<OriginalSegmentedReplayPlan> PlanOriginalSegmentedReplay(
     auto initial=PlanOriginalNativeTargetPrefix(first,screen.guest_device,screen.guest_front_buffer,
         physical.original_guest,physical.world,nullptr,&verified.full_color_overwrites);
     if(initial && initial->graph!=extended->graph &&
-       CanExtendOriginalOpenTargetStorage(*initial,*extended))
+       CanExtendOriginalOpenTargetStorage(*initial,*extended)) {
+      // Do not select a boundary at which an inactive logical binding
+      // becomes an actual image during expansion. The scene allocator
+      // intentionally refuses to change the currently bound image
+      // implicitly; the later source selection must own that transition.
+      const auto* live=c.kind==xdk::CommandKind::ClearF ?
+          c.captured_clear_targets.get():c.captured_resolve_targets.get();
+      if(!live)continue;
+      const auto rt=live->original_rt0_guest_object,ds=live->original_depth_guest_object;
+      if((rt && !initial->graph.HasColor(rt) && extended->graph.HasColor(rt)) ||
+         (ds && !initial->graph.HasDepthImage(ds) && extended->graph.HasDepthImage(ds)))
+        continue;
       return OriginalSegmentedReplayPlan{std::move(*initial),std::move(*extended)};
+    }
   }
   return {};
 }
