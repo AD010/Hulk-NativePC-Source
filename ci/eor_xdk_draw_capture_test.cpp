@@ -1110,6 +1110,14 @@ int main() {
     batch.RecordCommand({CommandKind::Present,0x82880778u,0x8263A018u,{3,0x1000u}});
     assert(batch.NativePrefixReady(66,false));
   }
+  {
+    FrameCapture batch;
+    batch.RecordCommand({CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{3,0,2}});
+    assert(!batch.NativePrefixReady(0,false));
+    batch.RecordCommand({CommandKind::ClearF,0x82888C40u,0x8263A014u,{3,1}});
+    assert(batch.NativePrefixReady(0,false));
+    assert(!batch.NativePrefixReady(1,false));
+  }
   capture.Record(a);
   auto initial_prefix=capture.SnapshotNativePrefix({0,0});
   assert(initial_prefix && initial_prefix->calls.size()==1 &&

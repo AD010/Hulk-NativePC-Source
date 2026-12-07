@@ -527,7 +527,7 @@ bool DiligentSceneTargets::Prepare(const native::FrameGeometry& frame,
 bool DiligentSceneTargets::PrepareOpen(const native::FrameGeometry& frame,
                                       OriginalOpenTargetPlan plan) {
   if(!plan.sequence || !plan.device || !plan.commands ||
-     (!plan.front && !IsFrontAgnosticOpenDepthPlan(plan)) ||
+     (!plan.front && !IsFrontAgnosticOpenPlan(plan)) ||
      !Same(frame.world,plan.physical) || !Same(frame.original_guest,plan.logical_screen) ||
      !native::HasFullNativeCompositePixels(frame.world,frame.composite,frame.backbuffer) ||
      !OriginalTargetGraphFitsBudget(plan.graph,frame,kMaxOriginalSceneImageBytes,true))
@@ -892,8 +892,9 @@ bool DiligentSceneTargets::SealOpen(const native::FrameGeometry& frame,
     const auto& graph=format.original_graph;
     if(!screen.exact_guest_to_native_targets_verified ||
        !screen.final_resolve_to_front_buffer_verified ||
-       screen.guest_device!=open.device || screen.guest_front_buffer!=open.front ||
-       graph.front_buffer!=open.front || screen.guest_rt0!=graph.final_color ||
+       screen.guest_device!=open.device ||
+       (open.front && screen.guest_front_buffer!=open.front) ||
+       graph.front_buffer!=screen.guest_front_buffer || screen.guest_rt0!=graph.final_color ||
        !OriginalTargetGraphFitsBudget(graph,frame) ||
        !Same(graph.HostExtent(graph.final_color,frame),frame.world) ||
        graph.Samples(graph.final_color,0)!=frame.samples ||

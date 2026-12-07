@@ -726,7 +726,25 @@ int main() {
         shadow_prefix,1u,0u,{1280,720},{2560,1600});
     assert(no_front && !no_front->front && gpu::IsFrontAgnosticOpenDepthPlan(*no_front) &&
            no_front->graph==depth_only->graph);
-    assert(!gpu::PlanOriginalNativeTargetPrefix(open,1u,0u,{1280,720},{2560,1600}));
+    const auto color_no_front=gpu::PlanOriginalNativeTargetPrefix(
+        open,1u,0u,{1280,720},{2560,1600});
+    const auto initial_no_front=gpu::PlanOriginalNativeTargetPrefix(
+        first,1u,0u,{1280,720},{2560,1600});
+    assert(color_no_front && initial_no_front &&
+           gpu::IsFrontAgnosticOpenPlan(*color_no_front) &&
+           color_no_front->graph==prefix->graph);
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*initial_no_front,*color_no_front));
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*color_no_front,*prefix));
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*prefix,*color_no_front));
+    assert(gpu::CanSealOriginalOpenTargetStorage(*color_no_front,independent_plan->format.original_graph));
+    auto wrong_color_front=*prefix;wrong_color_front.front=2u;
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*initial_no_front,wrong_color_front));
+    auto wrong_close=independent_plan->format.original_graph;
+    wrong_close.front_buffer=4u;
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*color_no_front,wrong_close));
+    auto undecided_color_resolve=independent;undecided_color_resolve.commands.pop_back();
+    assert(!gpu::HasIndependentOriginalOpenSurfaceEpochs(undecided_color_resolve,1u,0u));
+    assert(!gpu::PlanOriginalNativeTargetPrefix(undecided_color_resolve,1u,0u,{1280,720},{2560,1600}));
     auto shadow_geometry=native::FrameGeometry{};
     shadow_geometry.world={2560,1600};shadow_geometry.original_guest={1280,720};
     assert(gpu::OriginalTargetGraphFitsBudget(depth_only->graph,shadow_geometry,

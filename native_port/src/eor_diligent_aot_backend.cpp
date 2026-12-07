@@ -1618,7 +1618,7 @@ bool DiligentEorDirectBackend::ArmOpenReplay(OriginalOpenTargetPlan plan) {
   if(s.scene_open || s.armed_open_replay || !plan.sequence ||
      plan.device!=s.format.original_screen.guest_device ||
      (plan.front ? plan.front!=s.format.original_screen.guest_front_buffer :
-                   !IsFrontAgnosticOpenDepthPlan(plan)) ||
+                   !IsFrontAgnosticOpenPlan(plan)) ||
      !Same(plan.physical,s.frame.world) ||
      !Same(plan.logical_screen,s.frame.original_guest))return false;
   s.armed_open_replay=std::move(plan);

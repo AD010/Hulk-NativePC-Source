@@ -1229,7 +1229,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   if((graph.first_depth && !depth_owners.contains(graph.first_depth)) ||
      !output.samples || (colors.empty() && (!open || depths.empty())) ||
      colors.size()>kMaxOriginalColorTargets || depth_owners.size()>kMaxOriginalDepthTargets)return {};
-  if((!front && (!open || !colors.empty())) || colors.contains(front) || depth_owners.contains(front) ||
+  if((!front && !open) || colors.contains(front) || depth_owners.contains(front) ||
      (open && screen.guest_device!=open->device))return {};
   // All physical Draw/Clear owners are now known; later chronology uses
   // this immutable set to split original multi-color clears safely.
@@ -1890,6 +1890,26 @@ inline bool IsFrontAgnosticOpenDepthPlan(const OriginalOpenTargetPlan& plan) noe
   for(auto id:g.resolves)if(!g.HasDepthResolve(id))return false;
   return true;
 }
+// No color Resolve has been classified while the presentation identity is
+// unknown. Logical attachment identities are still tracked, and the
+// later terminal owner must not alias any of them.
+inline bool IsFrontAgnosticOpenPlan(const OriginalOpenTargetPlan& plan) noexcept {
+  const auto& g=plan.graph;
+  if(plan.front || g.final_color || g.front_buffer || !g.active() ||
+     !g.color_resolve_sources.empty())return false;
+  for(auto id:g.resolves)if(!g.HasDepthResolve(id))return false;
+  return true;
+}
+inline bool ConflictsWithOpenFrontOwner(const OriginalNativeTargetGraph& g,
+    uint32_t front) noexcept {
+  if(!front)return true;
+  if(g.HasColor(front) || g.HasDepth(front) || g.HasResolve(front) ||
+     g.unused_color_bindings.contains(front) || g.extents.contains(front) ||
+     g.sample_counts.contains(front) || g.color_formats.contains(front))return true;
+  for(const auto& [slot,id]:g.unused_upper_color_bindings)
+    if(id==front)return true;
+  return false;
+}
 inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
     const xdk::Frame& source,uint32_t device,uint32_t front,
     native::Size logical_screen,native::Size physical,
@@ -1900,7 +1920,7 @@ inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
   if(!plan)return {};
   OriginalOpenTargetPlan result{std::move(plan->format.original_graph),source.sequence,
       source.commands.size(),source.calls.size(),device,front,logical_screen,physical};
-  if(!front && !IsFrontAgnosticOpenDepthPlan(result))return {};
+  if(!front && !IsFrontAgnosticOpenPlan(result))return {};
   return result;
 }
 // Existing VkImage allocations must never change extent, sample count,
@@ -1912,18 +1932,17 @@ inline bool CanExtendOriginalOpenTargetStorage(const OriginalOpenTargetPlan& pri
     const OriginalOpenTargetPlan& next) noexcept {
   if(!prior.sequence || prior.sequence!=next.sequence ||
      !prior.device || prior.device!=next.device ||
-     (prior.front ? prior.front!=next.front : !IsFrontAgnosticOpenDepthPlan(prior)) ||
-     (!next.front && !IsFrontAgnosticOpenDepthPlan(next)) ||
+     (prior.front ? prior.front!=next.front : !IsFrontAgnosticOpenPlan(prior)) ||
+     (!next.front && !IsFrontAgnosticOpenPlan(next)) ||
      prior.logical_screen.width!=next.logical_screen.width ||
      prior.logical_screen.height!=next.logical_screen.height ||
      prior.physical.width!=next.physical.width || prior.physical.height!=next.physical.height ||
      next.commands<prior.commands || next.draws<prior.draws)return false;
   const auto& a=prior.graph;const auto& b=next.graph;
-  // Once learned, the terminal owner cannot alias any existing depth
-  // image, logical binding, or snapshot in the already admitted graph.
-  if(next.front && (a.HasDepth(next.front) || a.HasResolve(next.front) ||
-       b.HasDepth(next.front) || b.HasColor(next.front) || b.HasResolve(next.front) ||
-       b.unused_color_bindings.contains(next.front)))return false;
+  // Once learned, the terminal owner cannot alias any existing image,
+  // logical attachment or snapshot in either graph.
+  if(next.front && (ConflictsWithOpenFrontOwner(a,next.front) ||
+                   ConflictsWithOpenFrontOwner(b,next.front)))return false;
   native::FrameGeometry frame{};frame.original_guest=prior.logical_screen;frame.world=prior.physical;
   if(!OriginalTargetGraphFitsBudget(a,frame,kMaxOriginalSceneImageBytes,true) ||
      !OriginalTargetGraphFitsBudget(b,frame,kMaxOriginalSceneImageBytes,true) ||
@@ -1956,10 +1975,12 @@ inline bool CanExtendOriginalOpenTargetStorage(const OriginalOpenTargetPlan& pri
 // The caller still verifies exact source chronology and physical frame.
 inline bool CanSealOriginalOpenTargetStorage(const OriginalOpenTargetPlan& open,
     const OriginalNativeTargetGraph& complete) {
-  if(!open.sequence || !open.device || !open.front ||
-     complete.front_buffer!=open.front || !complete.HasColor(complete.final_color))
+  if(!open.sequence || !open.device || !complete.front_buffer ||
+     (open.front ? complete.front_buffer!=open.front : !IsFrontAgnosticOpenPlan(open)) ||
+     !complete.HasColor(complete.final_color))
     return false;
   const auto front=complete.front_buffer,final=complete.final_color;
+  if(ConflictsWithOpenFrontOwner(open.graph,front))return false;
   // Plan() registers the terminal destination's metadata, but it is
   // not an intermediate native texture. Validate that description
   // against the chosen image before removing ONLY those three entries.
