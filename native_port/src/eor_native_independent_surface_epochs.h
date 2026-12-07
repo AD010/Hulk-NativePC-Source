@@ -4,6 +4,12 @@
 #include <optional>
 
 namespace hulk::eor::gpu {
+// Shared with the final native target planner. NEVER and ALWAYS do not
+// read an old depth value; they never prove that the image was written.
+inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
+  const uint32_t compare=(control>>4u)&7u;
+  return (control&2u) && compare!=0u && compare!=7u;
+}
 // Logical native content epochs. A binding change starts an uninitialized
 // lifetime even if the original wrapper happens to reuse an address.
 // No source memory placement or hardware storage dimensions participate.
@@ -72,13 +78,13 @@ class NativeIndependentSurfaceEpochs final {
         (!depth_ || (depth_ready_ && stencil_ready_));
   }
   // RB_DEPTHCONTROL bit 1 enables depth and bit 0 enables stencil.
-  // Conservatively require full initialization of each enabled aspect;
-  // disabled tests cannot introduce a dependency on EDRAM contents.
+  // Only nonconstant depth comparisons read prior depth contents.
+  // Keep stencil conservative, and never credit Draw as a full clear.
   // The target graph still independently validates all Draw reads/writes.
   bool DrawWithTests(uint32_t control) const noexcept {
     return color_known_ && depth_known_ && (color_ || depth_) &&
         (!color_ || color_ready_) &&
-        (!(control&2u) || (depth_ && depth_ready_)) &&
+        (!(control&2u) || (depth_ && (!OriginalDepthReadsPrior(control) || depth_ready_))) &&
         (!(control&1u) || (depth_ && stencil_ready_));
   }
   bool Resolve(uint32_t selector) const noexcept {
