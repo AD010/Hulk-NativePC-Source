@@ -9,6 +9,7 @@ int main(){
   Check(!epochs.Draw() && !epochs.Resolve(0));
   Check(epochs.Observe(4,8));
   Check(epochs.FullClear(0x11u) && !epochs.Draw());
+  Check(epochs.Resolve(4) && epochs.DrawWithTests(2u) && !epochs.DrawWithTests(1u) && !epochs.DrawWithTests(3u));
   Check(epochs.FullClear(0x20u) && epochs.Draw());
   Check(epochs.Resolve(0) && epochs.Resolve(4));
   epochs.BindColor(12);Check(!epochs.Draw() && !epochs.Resolve(0));
@@ -17,6 +18,7 @@ int main(){
   Check(epochs.FullClear(1) && epochs.Draw());
   epochs.BindDepth(0);Check(epochs.Observe(4,0) && epochs.Draw());
   Check(!epochs.FullClear(0x10u) && !epochs.Resolve(4));
+  Check(epochs.DrawWithTests(0u) && !epochs.DrawWithTests(1u) && !epochs.DrawWithTests(2u));
   // Independent oracle tracks known binding and aspect bitsets. Exercise
   // invalid flags, inherited state, rebinds to the same owner and nulls.
   uint32_t rng=0x5d87ab16u;
@@ -47,8 +49,14 @@ int main(){
     const uint32_t needed=(color.value_or(0)?1u:0u)|(depth.value_or(0)?0x30u:0u);
     Check(actual.Draw()==bool(color && depth && needed && (ready&needed)==needed));
     Check(actual.Resolve(0)==bool(color.value_or(0) && (ready&1u)));
-    Check(actual.Resolve(4)==bool(depth.value_or(0) && (ready&0x30u)==0x30u));
+    Check(actual.Resolve(4)==bool(depth.value_or(0) && (ready&0x10u)));
+    for(uint32_t control=0;control<4u;++control){
+      const auto mask=(color.value_or(0)?1u:0u)|((control&2u)?0x10u:0u)|((control&1u)?0x20u:0u);
+      const bool expected=color && depth && (color.value_or(0)||depth.value_or(0)) &&
+          (!control || depth.value_or(0)) && (ready&mask)==mask;
+      Check(actual.DrawWithTests(control)==expected);
+    }
     Check(!actual.Resolve(1) && !actual.Resolve(3));
   }
-  std::cout<<"250000 native independent image epoch transitions passed\n";
+  std::cout<<"250000 native independent image epoch transitions and 1000000 aspect checks passed\n";
 }

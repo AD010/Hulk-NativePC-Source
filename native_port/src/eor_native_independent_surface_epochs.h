@@ -31,9 +31,21 @@ class NativeIndependentSurfaceEpochs final {
         (!color_ || color_ready_) &&
         (!depth_ || (depth_ready_ && stencil_ready_));
   }
+  // RB_DEPTHCONTROL bit 1 enables depth and bit 0 enables stencil.
+  // Conservatively require full initialization of each enabled aspect;
+  // disabled tests cannot introduce a dependency on EDRAM contents.
+  // The target graph still independently validates all Draw reads/writes.
+  bool DrawWithTests(uint32_t control) const noexcept {
+    return color_known_ && depth_known_ && (color_ || depth_) &&
+        (!color_ || color_ready_) &&
+        (!(control&2u) || (depth_ && depth_ready_)) &&
+        (!(control&1u) || (depth_ && stencil_ready_));
+  }
   bool Resolve(uint32_t selector) const noexcept {
     if(selector==0u)return color_known_ && color_ && color_ready_;
-    if(selector==4u)return depth_known_ && depth_ && depth_ready_ && stencil_ready_;
+    // Selector 4 is exposed by the native graph only as a depth SRV.
+    // Uninitialized stencil is not authorized for a subsequent test.
+    if(selector==4u)return depth_known_ && depth_ && depth_ready_;
     return false;
   }
   uint32_t Color() const noexcept {return color_;}

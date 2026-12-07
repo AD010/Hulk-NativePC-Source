@@ -47,7 +47,11 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
     if(c.draw_ordinal!=UINT32_MAX) {
       if(c.draw_ordinal>=source.calls.size())return false;
       const auto& d=source.calls[c.draw_ordinal];
-      if(!d.observed_vs_matrices || !observe(*d.observed_vs_matrices) || !epochs.Draw())return false;
+      if(!d.observed_vs_matrices || !observe(*d.observed_vs_matrices))return false;
+      const auto* fixed=d.observed_shader_constants && d.observed_shader_constants->fixed_graphics_state?
+          &*d.observed_shader_constants->fixed_graphics_state:nullptr;
+      const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;
+      if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;
       const auto& live=*d.observed_vs_matrices;
       for(auto id:live.original_texture_guest_objects)if(id && owners.contains(id))return false;
       for(auto id:live.original_vertex_texture_guest_objects)if(id && owners.contains(id))return false;
