@@ -2381,9 +2381,11 @@ OriginalNativeSourceScope::~OriginalNativeSourceScope() noexcept {
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)
     // Never publish a snapshot captured before an original call that
     // unwound, or while any nested/concurrent source operation is active.
+    const bool unwinding=std::uncaught_exceptions()!=exception_count_;
+    if(!unwinding && previous!=1u)return; // nested calls cannot publish
     try {
       std::lock_guard lock(g_mutex);
-      if(std::uncaught_exceptions()!=exception_count_) {
+      if(unwinding) {
         if(g_notify_exclusive_frame) {
           const auto frame=g_collector.NextFrameSequence();
           if(g_native_prefixes.Frame()!=frame)g_native_prefixes.Begin(frame);
@@ -3474,9 +3476,17 @@ void FinishOriginalPresent() {
     // Finish the transport epoch before the existing complete-frame
     // capture moves its vectors. No accepted prefix can disappear.
     PublishNativePrefixLocked(true);
-    if(g_native_prefixes.Frame()==g_collector.NextFrameSequence())
-      (void)g_native_prefixes.Close(g_collector.NextFrameSequence(),
+    if(g_native_prefixes.Frame()==g_collector.NextFrameSequence()) {
+      const auto sequence=g_collector.NextFrameSequence();
+      const auto position=g_native_prefixes.Position();
+      const bool complete=g_native_prefixes.Close(sequence,
           g_collector.NextCommandPrefix(),g_collector.NextDrawOrdinal());
+      if(sequence<=10u || sequence%120u==0u) {
+        REXLOG_INFO("[HULK/EOR-NATIVE-PREFIX] frame={} transferred_commands={}/{} transferred_draws={}/{} complete={} queued={}",
+            sequence,position.command,g_collector.NextCommandPrefix(),position.draw,
+            g_collector.NextDrawOrdinal(),complete,g_native_prefixes.Size());
+      }
+    }
 #endif
     frame = g_collector.Finish();
     if(g_profile_last_present!=EorProfileClock::time_point{})
