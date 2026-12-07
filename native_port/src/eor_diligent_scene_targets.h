@@ -859,10 +859,15 @@ struct OriginalTargetFailureWitness {
 };
 
 // A fixed rejection label never contains private resource addresses or data.
-inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
-    const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
-    const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr,
-    OriginalTargetFailureWitness* witness=nullptr,native::Size physical={}) {
+namespace target_planning_detail {
+// For an open prefix the logical screen must be known independently of
+// the pending Present. Never infer it from the last arbitrary command.
+struct OpenScreen {uint32_t device=0,front=0;};
+inline std::optional<OriginalSourceTargetFormat> Plan(
+    const xdk::Frame& source,uint32_t width,uint32_t height,
+    const char** rejection,const OriginalFullColorOverwrites* overwrites,
+    OriginalTargetFailureWitness* witness,native::Size physical,
+    std::optional<OpenScreen> open={}) {
   if(witness)*witness={};
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<OriginalSourceTargetFormat> {
@@ -876,7 +881,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   if(bool(width)!=bool(height) || bool(physical.width)!=bool(physical.height) ||
      (physical.width && !display::IsSupportedHostSize(physical.width,physical.height)))
     return reject("invalid requested extent");
-  if(!xdk::ValidateOriginalCommandTimeline(source))return reject("invalid command timeline");
+  if(open) {
+    if(!width || !height || width>8192u || height>8192u || !physical.width ||
+       !open->device || !open->front ||
+       !xdk::ValidateOriginalOpenCommandTimeline(source))
+      return reject("invalid open prefix or independent screen identity");
+  } else if(!xdk::ValidateOriginalCommandTimeline(source))return reject("invalid command timeline");
   OriginalSourceTargetFormat output{};
   if(overwrites && overwrites->frame==source.sequence)output.format.full_color_overwrites=*overwrites;
   auto& graph=output.format.original_graph;
@@ -887,7 +897,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     std::optional<xdk::OriginalSurfaceExtent> extent;
   };
   std::vector<DeferredDepth> deferred_depth;
-  const bool independent_epochs=HasIndependentOriginalSurfaceEpochs(source);
+  const bool independent_epochs=open ?
+      HasIndependentOriginalOpenSurfaceEpochs(source,open->device,open->front) :
+      HasIndependentOriginalSurfaceEpochs(source);
+  // The open path cannot depend on a future EDRAM handoff, terminal
+  // backing equivalence, or a later change of sample-grid ownership.
+  if(open && !independent_epochs)return reject("open prefix lacks independent surface lifetimes");
   OriginalSharedColorEvidence shared_color_evidence;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
     if(!id || !size.width || !size.height || size.width>8192u || size.height>8192u)return false;
@@ -1184,7 +1199,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // The original XDK can select and replace a depth surface between
   // two color operations without ever consuming it. Keep the actual
   // recorded selection, but do not allocate guessed native storage.
-  const auto front=source.commands.back().gpr[1];
+  const auto front=open?open->front:source.commands.back().gpr[1];
   for(const auto& cmd:source.commands) {
     // No depth binding after the terminal Resolve is consumed by this
     // frame. Do not add a next-frame attachment to its physical graph.
@@ -1199,7 +1214,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   if((graph.first_depth && !depth_owners.contains(graph.first_depth)) ||
      !output.samples || colors.empty() ||
      colors.size()>kMaxOriginalColorTargets || depth_owners.size()>kMaxOriginalDepthTargets)return {};
-  if(!front || colors.contains(front) || depth_owners.contains(front))return {};
+  if(!front || colors.contains(front) || depth_owners.contains(front) ||
+     (open && screen.guest_device!=open->device))return {};
   // All physical Draw/Clear owners are now known; later chronology uses
   // this immutable set to split original multi-color clears safely.
   graph.colors.assign(colors.begin(),colors.end());
@@ -1273,6 +1289,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // offscreen images retain their original size; a proven sample
   // relayout participant can instead inherit half the native screen.
   std::optional<xdk::OriginalSurfaceExtent> terminal_extent;
+  if(open)terminal_extent=xdk::OriginalSurfaceExtent{width,height};
   uint32_t terminal_rt0=active_color;
   for(const auto& cmd:source.commands) {
     if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0u)
@@ -1656,6 +1673,11 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
           const auto sampled_extent=graph.HasDepthResolve(dest) ?
               std::nullopt : observed_depth_destination(cmd,conflict);
           if(conflict)return reject("original depth Resolve destination fetch format or extent changed");
+          // A full source RECT alone does not establish the destination
+          // allocation for an open frame. Wait for an actual descriptor
+          // witness rather than guessing a smaller shadow atlas.
+          if(open && !sampled_extent && !graph.extents.contains(dest))
+            return reject("open depth Resolve destination extent not observed");
           auto dst=sampled_extent.value_or(src);
           if(graph.extents.contains(dest)) {
             if(sampled_extent && graph.extents.at(dest)!=*sampled_extent)
@@ -1770,6 +1792,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         if(!register_extent(dest,extent) || !register_samples(dest,1u) ||
            !register_color(dest,graph.color_formats.at(source_color)))return {};
         if(dest==front) {
+          if(open)return reject("terminal Resolve requires closing the open prefix");
           if(width && (extent.width!=width || extent.height!=height))return {};
           if(terminal_extent && extent!=*terminal_extent)return reject("terminal extent changed");
           graph.final_color=source_color;graph.front_buffer=dest;final_resolved=true;
@@ -1790,10 +1813,18 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     }
   }
   if(witness){*witness={};witness->phase="finalize";}
-  if(!final_resolved || resolve_destinations.size()>kMaxOriginalResolveTargets)return reject("missing final Resolve or target limit");
+  if((!open && !final_resolved) || (open && final_resolved) ||
+     resolve_destinations.size()>kMaxOriginalResolveTargets)
+    return reject("missing final Resolve or target limit");
   graph.colors.assign(colors.begin(),colors.end());
   graph.depths.assign(depths.begin(),depths.end());
   graph.resolves.assign(resolve_destinations.begin(),resolve_destinations.end());
+  if(open) {
+    // Keep the allocation plan and chronological proof, but deliberately
+    // leave every terminal/presentation authority unset.
+    if(witness){*witness={};witness->phase="accepted_open_prefix";}
+    return output;
+  }
   output.samples=graph.sample_counts.at(graph.final_color);
   output.format.color=graph.color_formats.at(graph.final_color);
   screen.guest_rt0=graph.final_color;
@@ -1805,6 +1836,32 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   output.format.original_depth_format_verified=true;
   if(witness){*witness={};witness->phase="accepted";}
   return output;
+}
+} // namespace target_planning_detail
+inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
+    const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
+    const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr,
+    OriginalTargetFailureWitness* witness=nullptr,native::Size physical={}) {
+  return target_planning_detail::Plan(source,width,height,rejection,overwrites,witness,physical);
+}
+// A separate non-presentable result cannot be mistaken for an accepted
+// complete frame. Source width/height and front must be independently
+// authenticated by the caller, not taken from an earlier arbitrary frame.
+struct OriginalOpenTargetPlan {
+  OriginalNativeTargetGraph graph;
+  uint64_t sequence=0;
+  size_t commands=0,draws=0;
+};
+inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
+    const xdk::Frame& source,uint32_t device,uint32_t front,
+    native::Size logical_screen,native::Size physical,
+    const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr,
+    OriginalTargetFailureWitness* witness=nullptr) {
+  auto plan=target_planning_detail::Plan(source,logical_screen.width,logical_screen.height,
+      rejection,overwrites,witness,physical,target_planning_detail::OpenScreen{device,front});
+  if(!plan)return {};
+  return OriginalOpenTargetPlan{std::move(plan->format.original_graph),source.sequence,
+      source.commands.size(),source.calls.size()};
 }
 inline bool MatchesVerifiedOriginalXdkDrawTargets(
     const xdk::OriginalVsMatrices& observed,const VerifiedSceneFormat& format,
