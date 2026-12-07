@@ -853,6 +853,37 @@ bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
   return presented && next_draw==frame.calls.size() &&
       (!frame.calls.empty() || (has_color_clear && has_front_resolve));
 }
+bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
+    const CapturedNativePrefix& prefix) noexcept {
+  if(!range.frame || !range.command_count ||
+     prefix.calls.size()!=range.draw_count || prefix.commands.size()!=range.command_count ||
+     uint64_t(range.draw_begin)+range.draw_count>FrameCapture::kMaxDraws ||
+     uint64_t(range.command_begin)+range.command_count>FrameCapture::kMaxCommands)return false;
+  size_t draw=0;
+  for(const auto& cmd:prefix.commands) {
+    if(DrawKind(cmd.kind)) {
+      if(draw>=prefix.calls.size() || cmd.draw_ordinal!=range.draw_begin+draw)return false;
+      const auto& call=prefix.calls[draw++];
+      const auto kind=ConvertDraw(call.kind);
+      if(!kind || *kind!=cmd.kind || !call.function ||
+         cmd.function!=call.function || cmd.lr!=call.lr || cmd.gpr!=call.gpr)return false;
+    } else if(cmd.draw_ordinal!=UINT32_MAX ||
+              !KnownUsaCommandAddress(cmd.kind) ||
+              cmd.function!=KnownUsaCommandAddress(cmd.kind))return false;
+  }
+  return draw==prefix.calls.size();
+}
+std::optional<CapturedNativePrefix> FrameCapture::SnapshotNativePrefix(
+    gpu::NativePrefixPosition begin) const {
+  if(!HasCompletePrefix() || begin.command>=commands_.size() || begin.draw>calls_.size())return {};
+  CapturedNativePrefix out;
+  out.calls.assign(calls_.begin()+begin.draw,calls_.end());
+  out.commands.assign(commands_.begin()+begin.command,commands_.end());
+  const gpu::NativePrefixRange range{NextFrameSequence(),begin.command,begin.draw,
+      static_cast<uint32_t>(out.commands.size()),static_cast<uint32_t>(out.calls.size())};
+  if(!ValidateCapturedNativePrefix(range,out))return {};
+  return out;
+}
 void FrameCapture::RecordNativeSegmentBoundary(uint64_t frame,gpu::NativeSegmentBoundary mark) noexcept {
   if(native_segments_invalid_ || frame!=NextFrameSequence())return;
   if(!mark.prefix || mark.prefix!=NextCommandPrefix() || !mark.device ||
