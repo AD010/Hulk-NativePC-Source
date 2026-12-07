@@ -54,9 +54,12 @@ int main() {
       for(size_t i=0;i<text.size();++i)a[1u+i/4u]|=uint32_t(static_cast<unsigned char>(text[i]))<<(8u*(i%4u));
       w.push_back((static_cast<uint32_t>(a.size()+1u)<<16u)|5u);w.insert(w.end(),a.begin(),a.end());
     };
-    name(100u,"HulkVertexConstants");emit(71u,{101u,11u,0u});
+    name(100u,"HulkVertexConstants");
+    emit(11u,{97u,0x4c534c47u,0x6474732eu,0x3035342eu,0u}); // GLSL.std.450
+    emit(71u,{101u,11u,0u});
     emit(22u,{1u,32u});emit(23u,{2u,1u,4u});emit(21u,{3u,32u,0u});
     emit(32u,{9u,2u,2u});emit(32u,{10u,3u,2u});emit(32u,{11u,1u,2u});
+    emit(43u,{1u,25u,0u});emit(43u,{1u,26u,0x3f800000u});
     emit(43u,{3u,20u,0u});emit(43u,{3u,21u,11u});emit(43u,{3u,22u,12u});
     emit(43u,{3u,23u,13u});emit(43u,{3u,24u,14u});
     emit(59u,{9u,100u,2u});emit(59u,{10u,101u,3u});emit(59u,{11u,102u,1u});
@@ -78,6 +81,15 @@ int main() {
     assert(!ProveScalarClipRowScaling(bad,11u));
     bad=w;bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store),{(5u<<16u)|133u,1u,110u,70u,70u});
     assert(!ProveScalarClipRowScaling(bad,11u));
+    // Only operations homogeneous in the actual row scale can be used.
+    auto homogeneous=w;const auto compose=store-7u;
+    const std::vector<uint32_t> max_zero{(7u<<16u)|12u,1u,90u,97u,40u,70u,25u};
+    homogeneous.insert(homogeneous.begin()+static_cast<std::ptrdiff_t>(compose),max_zero.begin(),max_zero.end());
+    homogeneous[compose+10u]=90u;
+    assert(ProveScalarClipRowScaling(homogeneous,11u));
+    homogeneous[compose+6u]=26u;
+    const auto bad_ext=ProveScalarClipRowScaling(homogeneous,11u);
+    assert(!bad_ext && bad_ext.opcode==12u && bad_ext.extended_opcode==40u);
     // OpUndef is a construction seed, never proof of an independent value.
     auto inserted=w;
     inserted.erase(inserted.begin()+static_cast<std::ptrdiff_t>(store),inserted.end());

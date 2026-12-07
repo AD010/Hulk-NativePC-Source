@@ -18,6 +18,7 @@ namespace hulk::eor::aot {
 struct ClipRowProof {
   const char* rejection=nullptr;
   uint32_t opcode=0;
+  uint32_t extended_opcode=0;
   explicit operator bool() const noexcept {return !rejection;}
 };
 inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,uint32_t first) {
@@ -102,7 +103,7 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
   for(size_t i=5;i<words.size();) {
     const uint32_t n=words[i]>>16u,op=words[i]&65535u;
     const auto w=words.subspan(i,n);i+=n;
-    const auto fail=[&](const char* why){return ClipRowProof{why,op};};
+    const auto fail=[&](const char* why){return ClipRowProof{why,op,op==12u && n>=5u?w[4]:0u};};
     if(op==54u){if(n!=5u || ++functions!=1u || ended)return fail("non-single entry function");in_function=true;continue;}
     if(op==56u){if(n!=1u || !in_function || !current || !terminated)return fail("invalid function end");in_function=false;ended=true;continue;}
     if(!in_function) {
@@ -247,6 +248,26 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
       if(op==148u){L v=L::Zero;for(auto x:a)v=add(v,x);a={v};}
       if(!put(w[2],w[1],std::move(a)))return fail("non-homogeneous arithmetic");
       continue;
+    }
+    // GLSL.std.450 component-wise homogeneous operations. Positive row
+    // scaling commutes with abs, min/max and clamp when every nonzero
+    // operand in the lane has the SAME scale. Never approve saturation
+    // against an independent nonzero constant or a differently scaled row.
+    if(op==12u && n>=6u && w[3]==glsl && glsl && width(w[1])) {
+      const auto ext=w[4];const auto len=width(w[1]);
+      if((ext==4u && n==6u) ||
+         ((ext==37u || ext==40u || ext==79u || ext==80u) && n==7u) ||
+         ((ext==43u || ext==81u) && n==8u)) {
+        auto v=get(w[5]);
+        if(v.size()!=len)return fail("unknown GLSL operand width");
+        for(size_t k=6u;k<n;++k) {
+          const auto operand=get(w[k]);
+          if(operand.size()!=len)return fail("GLSL operand width mismatch");
+          for(size_t j=0;j<len;++j)v[j]=add(v[j],operand[j]);
+        }
+        if(!put(w[2],w[1],std::move(v)))return fail("non-homogeneous GLSL operands");
+        continue;
+      }
     }
     if(op==12u && n==8u && w[3]==glsl && glsl && w[4]==50u && width(w[1])) {
       auto a=get(w[5]);const auto b=get(w[6]),c=get(w[7]);

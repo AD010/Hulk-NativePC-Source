@@ -267,12 +267,15 @@ class PcSettingsEscapeEdges {
       } else {armed_=false;down_=true;}
       return {false,consume};
     }
+    // A queued WM_KEYDOWN is already a new physical edge (not repeat).
+    // Even if release and next press both occurred between game polls,
+    // honor it exactly once. Focus loss discards the host queue separately.
     if(!armed_) {
-      if(!held && !queued)armed_=true;
+      if(queued || !held)armed_=true;
       down_=held;suppress_=held;
-      return {false,held||queued};
+      return {queued,held||queued};
     }
-    const bool back=!down_ && (held||queued);
+    const bool back=queued || (!down_ && held);
     down_=held;suppress_=held;
     return {back,held||queued};
   }

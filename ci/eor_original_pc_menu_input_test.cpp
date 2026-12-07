@@ -159,6 +159,22 @@ int main(){
   Check(!edge.back && edge.consume);
   Check(!escape.Poll(true,true,false,false).consume);
   Check(escape.Poll(true,true,false,true).back);
+  // Two physical keydowns may be separated by a release that the guest
+  // never sampled. The queued edge remains authoritative in either state.
+  escape.Reset();
+  edge=escape.Poll(true,true,false,true);
+  Check(edge.back && edge.consume);
+  Check(escape.Poll(true,true,true,true).back);
+  Check(escape.Poll(true,true,true,true).back);
+  Check(!escape.Poll(true,true,true,false).back);
+  Check(escape.Poll(false,true,true,false).consume);
+  Check(!escape.Poll(false,true,false,false).consume);
+  hulk::eor::ui::FrontendExitEdges title_edges;
+  Check(title_edges.Poll(0,true,true)==1u);
+  Check(title_edges.Poll(1,true,true)==1u);
+  Check(title_edges.Poll(1,true,false)==0u);
+  Check(title_edges.Poll(1,false,false)==0u);
+  Check(title_edges.Poll(1,true,false)==0u);
   // A replaced row is no longer ours to mutate. A failed write to a
   // surviving row must still keep restoration pending.
   static_assert(OriginalPcNativePageView::RestoreSlotComplete(false,false));

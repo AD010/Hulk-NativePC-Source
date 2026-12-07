@@ -308,7 +308,7 @@ int main(int argc,char** argv) {
       Require(v && r && bank.Find(ps,aot::Stage::Pixel),"Scroll original source pair missing");
       const auto rows=aot::ProveScalarClipRowScaling(v->spirv,11u);
       std::cout<<"[HULK/PRIVATE-PROJECTION] scroll dataflow="<<(rows?"proved":rows.rejection)
-               <<" opcode="<<rows.opcode<<'\n';
+               <<" opcode="<<rows.opcode<<" ext="<<rows.extended_opcode<<'\n';
       const auto vp=r->view_projection;
       const auto world=r->world;
       std::cout<<"[HULK/PRIVATE-PROJECTION] scroll reflection world="<<world.index<<":"<<world.count
