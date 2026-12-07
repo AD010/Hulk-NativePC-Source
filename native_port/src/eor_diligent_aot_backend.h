@@ -193,6 +193,12 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   bool ReplayOriginalXdkCommand(
       const xdk::RawCommand& command) override;
 
+  // Arm before AOT preflight, consume only in BeginScene; preflight
+  // remains whole-frame and validates the exact full target contract.
+  bool ArmOpenReplay(OriginalOpenTargetPlan plan);
+  void ClearArmedOpenReplay() noexcept;
+  bool ExtendOpenReplay(const OriginalOpenTargetPlan& plan);
+  bool SealOpenReplay(const xdk::Frame& source);
   bool BeginScene(native::Size world,uint32_t samples) override;
   void AbortScene() noexcept override;
   bool BindOriginalSurface(uint32_t model,uint32_t ordinal) override;
