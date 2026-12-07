@@ -938,6 +938,15 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
     const auto encoding=resolve.captured_resolve_fixed?resolve.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
     if(!encoding){conflict=true;return {};}
     const auto expected_format=((*encoding>>16u)&1u)?23u:22u;
+    if(const auto& live=resolve.captured_resolve_destination) {
+      if(live->object!=resolve.gpr[3] || live->format!=expected_format ||
+         !live->width || !live->height || live->width>8192u || live->height>8192u) {
+        conflict=true;return {};
+      }
+      found=xdk::OriginalSurfaceExtent{live->width,live->height};
+    }
+    // A live descriptor suffices for allocation in the open path. Later
+    // actual shader reads, when available, still verify format/extent.
     const auto first=static_cast<size_t>(&resolve-source.commands.data())+1u;
     for(size_t i=first;i<source.commands.size();++i) {
       const auto& cmd=source.commands[i];
@@ -1674,8 +1683,15 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           bool conflict=false;
           // The first copy to this destination validates all later VS/PS reads.
           // Subsequent tiles reuse that extent and still check their source and region.
-          const auto sampled_extent=graph.HasDepthResolve(dest) ?
-              std::nullopt : observed_depth_destination(cmd,conflict);
+          std::optional<xdk::OriginalSurfaceExtent> sampled_extent;
+          if(!graph.HasDepthResolve(dest))sampled_extent=observed_depth_destination(cmd,conflict);
+          else if(const auto& live=cmd.captured_resolve_destination) {
+            const auto expected_format=graph.float24_depth_owners.contains(*id)?23u:22u;
+            if(live->object!=dest || live->format!=expected_format ||
+               !live->width || !live->height || live->width>8192u || live->height>8192u)
+              conflict=true;
+            else sampled_extent=xdk::OriginalSurfaceExtent{live->width,live->height};
+          }
           if(conflict)return reject("original depth Resolve destination fetch format or extent changed");
           // A full source RECT alone does not establish the destination
           // allocation for an open frame. Wait for an actual descriptor
