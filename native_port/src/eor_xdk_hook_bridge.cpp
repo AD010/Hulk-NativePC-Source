@@ -737,7 +737,10 @@ bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
         ui::OriginalPcOwnerStillOwned(*text_owner,read);
   };
   const auto paint_header=[&](std::string_view label) {
-    return ui::WriteStillOwnedPcWidget(owned,[&] {return scratch.Paint(api,row,label);});
+    const auto desired=ui::NativePcMenuAscii(label);
+    return desired && ui::WriteStillOwnedPcWidget(owned,[&] {
+      return ui::PaintOriginalPcTextIfChanged(text_owner->id.object,*desired,read,paint_text);
+    });
   };
   if(!owned())return false;
   if(!frame.count) {
