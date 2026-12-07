@@ -44,6 +44,7 @@
 #include "eor_clip_coverage.h"
 #include "eor_original_affine_ui.h"
 #include "eor_resource_generation.h"
+#include "eor_native_prefix_prefetch.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
 #include "eor_qa_rejected_frame.h"
@@ -5407,6 +5408,67 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     } catch (...) {queued=false;}
   }
  private:
+#if defined(HULK_EOR_ONLY)
+  gpu::NativePrefixPrefetchBudget prefix_prefetch_;
+  bool prefix_bootstrap_attempted_=false;
+  // Immutable archive hints use the same provenance prerequisites as the
+  // existing mixed-worker prefetch. They are NOT a replacement for the
+  // full-frame target, live geometry, or material admission.
+  void PrefetchNativePrefix(uint64_t sequence,std::span<const RawDraw> calls) noexcept {
+    try {
+      if(!prefix_prefetch_.Begin(sequence) || !host || !host->Device())return;
+      std::vector<uint32_t> requests;
+      for(const auto& call:calls) {
+        if(prefix_prefetch_.Full())break;
+        const auto& shader=call.original_engine_shader_method;
+        if(!shader || !shader->original_shader_method_vtable_verified ||
+           !shader->original_pass_vs_ps_xdk_binding_verified ||
+           !shader->original_pass_sampler_slots_verified ||
+           !shader->original_pass_live_texture_objects_present ||
+           !call.observed_live_eor_effect_pass ||
+           !call.observed_live_vertex_shader_header ||
+           !call.observed_live_pixel_shader_header ||
+           !call.observed_live_pixel_shader_header->pixel_sampling ||
+           !call.observed_vs_matrices)continue;
+        const auto archive=SelectOriginalSampledArchiveKeys(call.original_pixel_texture_keys,
+            call.observed_live_pixel_shader_header->pixel_sampling->sampled_slots);
+        if(!archive)continue;
+        if(!resources) {
+          // Bootstrap immutable archive resources at most once from a
+          // validated source delta, not a fabricated target contract.
+          // Failure leaves the existing complete-frame retry path intact.
+          if(prefix_bootstrap_attempted_ || owner)return;
+          std::optional<OfflineShaderPack> current;
+          {
+            std::lock_guard lock(g_mutex);
+            if(retired)return;
+            current=g_offline_shader_pack;
+          }
+          if(!current || !current->shaders || !current->effects ||
+             !current->reflection || !current->samplers || !current->virtual_ids)return;
+          prefix_bootstrap_attempted_=true;
+          resources=std::make_shared<AutomaticEorResources>(
+              host->Device(),*current,archives,root,candidate);
+        }
+        // Never retire an existing device, resource generation or target
+        // owner because a speculative prefix arrived.
+        if(!resources->MatchesArchiveDevice(host->Device(),root,candidate))return;
+        if(!prefix_prefetch_.TryTextureSet(archive->mask,archive->keys))continue;
+        const auto candidates=resources->candidates->PrefetchLiveSurfaceCandidatesPage(
+            archive->keys,archive->mask,static_cast<size_t>(sequence/60u),12);
+        for(const auto& surface:candidates) {
+          if(prefix_prefetch_.Full())break;
+          const auto hash=surface.original_model_hash;
+          if(!resources->source_models->ResidentShared(hash) &&
+             prefix_prefetch_.TryModel(hash))requests.push_back(hash);
+        }
+      }
+      if(!requests.empty())resources->source_models->RequestSourceVerifiedModels(requests);
+    } catch(...) {
+      // Speculative I/O must not reject or authorize the actual Draw.
+    }
+  }
+#endif
   void SaveRejectedFrame(const Frame& frame,const char* reason,
       const gpu::OriginalTargetFailureWitness* witness) noexcept {
     try {
@@ -5464,8 +5526,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // Prefix tasks can arrive well before the original Present.
     } catch (...) {return;}
 #if defined(HULK_EOR_ONLY)
+    bool received_draw_prefix=false;
     // A bounded FIFO drain on the existing exclusive native owner thread.
-    // Shader-demand preparation can start without a complete frame.
+    // Shader demand and immutable model I/O can start before Present.
     // Do not hold the capture mutex while authenticating or writing hints.
     for(size_t i=0;i<128u;++i) {
       std::optional<CapturedNativePrefixQueue::Entry> chunk;
@@ -5491,24 +5554,42 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         }
         continue;
       }
-      if(ValidateCapturedNativePrefix(chunk->range,chunk->payload))
+      if(ValidateCapturedNativePrefix(chunk->range,chunk->payload)) {
         RecordObservedOriginalAotPairDemand(chunk->range.frame,chunk->payload.calls,
             chunk->range.draw_begin);
+        if(!chunk->payload.calls.empty()) {
+          received_draw_prefix=true;
+          PrefetchNativePrefix(chunk->range.frame,chunk->payload.calls);
+        }
+      }
     }
 #endif
     try {
       std::lock_guard lock(g_mutex);
       if(retired)return;
       const auto latest=g_frames_for_native.Peek();
-      if(!latest)return;
-      if(latest->dropped || latest->dropped_commands) {
-        ReportRejected(latest->sequence,"dropped original commands");
-        return;
+      if(latest) {
+        if(latest->dropped || latest->dropped_commands) {
+          ReportRejected(latest->sequence,"dropped original commands");
+          return;
+        }
+        frame=g_frames_for_native.ClaimLatestIndependentIfSequence(latest->sequence);
+        if(!frame)ReportRejected(latest->sequence,"source frame not independently claimable");
       }
-      frame=g_frames_for_native.ClaimLatestIndependentIfSequence(latest->sequence);
-      if(!frame)ReportRejected(latest->sequence,"source frame not independently claimable");
     } catch (...) {return;}
-    if(!frame)return;
+    if(!frame) {
+#if defined(HULK_EOR_ONLY)
+      // Upload only on this existing GPU owner thread, with the same
+      // persistent uploader used by the complete-frame route. No Draw,
+      // Resolve, ticket signal or physical Present is issued here.
+      if(received_draw_prefix && owner && resources && owner->resources==resources &&
+         owner->backend && host && resources->MatchesArchiveDevice(host->Device(),root,candidate)) {
+        try {AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);}
+        catch(...) {} // existing transactional upload publication retries
+      }
+#endif
+      return;
+    }
     // Host replay timings include Vulkan driver waits, not just CPU work.
     // Each phase is measured even when admission throws or returns early.
     struct ReplayProfile {
@@ -6418,8 +6499,8 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     session->root=root;
     session->candidate=candidate;
     session->archives=*paths;
-    // Defer GPU/archive resource construction until the first complete,
-    // independently claimable source frame passes its physical target plan.
+    // Immutable archive prefetch may start at a verified Draw delta.
+    // Scene targets and the executor still require the complete target plan.
     session->post=std::move(post);
     std::lock_guard lock(g_mutex);
     if(g_notify_exclusive_frame || !g_exclusive_session.expired())return false;
