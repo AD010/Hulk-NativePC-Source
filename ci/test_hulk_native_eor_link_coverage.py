@@ -31,6 +31,40 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_segment_fences_follow_actual_native_recording(self):
+        root = ROOT / "native_port/src"
+        bridge = (root / "eor_aot_draw_bridge.cpp").read_text()
+        executor = (root / "eor_native_frame_executor.cpp").read_text()
+        capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
+        generator = (ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
+        self.assertIn('SOURCE_EOR_FENCE_ISSUE = {"82885958"}', generator)
+        self.assertIn("gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*issued)", capture)
+        self.assertIn("g_source_scope_activity.load()!=issue.activity", capture)
+        self.assertIn("g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary)", capture)
+        self.assertIn("if(!target_.ResolveScene(size))return false;", bridge)
+        self.assertIn("terminal_copy_pending_=false;", bridge)
+        self.assertIn("if(!target_.Composite(rect,size))return false;", bridge)
+        self.assertIn("if(!final && !intermediate)return;", executor)
+        self.assertLess(executor.index("state->context->EnqueueSignal(state->segment_fence,signal)"),
+                        executor.index("state->segment_completion.RecordSubmittedBatch("))
+        self.assertIn("state->segment_fence->GetCompletedValue()", executor)
+        self.assertIn("ci/eor_native_segment_completion_test.cpp", WORKFLOW.read_text())
+
+    def test_native_independent_image_epochs_bypass_legacy_backing_import(self):
+        root = ROOT / "native_port/src"
+        planner = (root / "eor_diligent_scene_targets.h").read_text()
+        epochs = (root / "eor_original_surface_epochs.h").read_text()
+        importer = (root / "eor_native_independent_surface_import.h").read_text()
+        self.assertIn("const bool independent_epochs=HasIndependentOriginalSurfaceEpochs(source);", planner)
+        self.assertIn("if(!independent_epochs)shared_color_evidence.Observe(", planner)
+        self.assertIn("if(!independent_epochs)graph.identical_color_backing=", planner)
+        self.assertIn("if(!independent_epochs && graph.identical_color_backing.empty())", planner)
+        self.assertIn("if(!independent_epochs) {\n    auto handoffs=ImportOriginalSampleHandoffs(", planner)
+        self.assertIn("independent?0u:(*info&0x7ffu)", epochs)
+        for token in ("Original32BitSampleRange", "base_tile", "ReadOriginalXenosRegister"):
+            self.assertNotIn(token, importer)
+        self.assertIn("ci/eor_native_independent_surface_epochs_test.cpp", WORKFLOW.read_text())
+
     def test_native_target_planner_consumes_only_imported_owner_relationships(self):
         root = ROOT / "native_port/src"
         planner = (root / "eor_diligent_scene_targets.h").read_text()
