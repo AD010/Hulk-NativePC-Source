@@ -24,14 +24,14 @@ template<class Ops> std::uint32_t DispatchOriginalVmInstanceText(std::uint32_t p
   if(!owner)return ops.CallInstanceTextFallback(0x82739660u,output,0x82063514u,argument);
   const auto hook=ops.ReadWord(0x82ed2de0u);
   if(hook)return ops.CallInstanceTextHook(hook,p,output,argument,owner);
-  return ops.CallInstanceTextFallback(0x8273d2a8u,output,argument,0x82072888u);
+  return ops.CallInstanceTextFormat(0x8273d2a8u,output,argument,0x82072888u,owner);
 }
 // USA 825B8B20: concrete formatter installed into 82ED2DE0 by the
 // initialization path (store at 825BB048). Resolved values
 // format an empty string with "%s"; unresolved direct calls copy "null"
 // with a fixed count of five, not the caller's argument. No lookup occurs.
 template<class Ops> std::uint32_t DispatchOriginalVmInstalledInstanceText(std::uint32_t p,std::uint32_t output,std::uint32_t argument,Ops& ops){
-  if(ops.ReadWord(p+12u))return ops.CallInstanceTextFormatString(0x8273d2a8u,output,argument,0x82042fd0u,0x8200246du);
+  if(ops.ReadWord(p+12u))return ops.CallInstanceTextFormat(0x8273d2a8u,output,argument,0x82042fd0u,0x8200246du);
   return ops.CallInstanceTextFallback(0x82739660u,output,0x82063514u,5u);
 }
 // EAInstance metadata cluster (USA 826BC378/380/390/3A0/3B0/3D0/3E0).
