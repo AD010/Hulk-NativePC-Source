@@ -12,6 +12,7 @@
 #include "eor_original_vm_context_distance_builders.h"
 #include "eor_original_vm_context_action_builders.h"
 #include "eor_original_vm_context_boss_range_builders.h"
+#include "eor_original_vm_context_damage_builders.h"
 
 namespace hulk::eor::source_fields {
 // Dispatch only authenticated original method identities (record thunk or
@@ -44,6 +45,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
       if(TryBuildOriginalContextDistance(method,frame,ops))return true;
       if(TryBuildOriginalContextAction(method,frame,ops))return true;
       if(TryBuildOriginalContextBossRange(method,frame,ops))return true;
+      if(TryBuildOriginalContextDamage(method,frame,ops))return true;
       if(TryBuildOriginalContextWallPickup(method,frame,ops))return true;
       if constexpr(requires(std::uint32_t a){ops.ReadHalf(a);ops.CallContextChatterSound(a,a,a,a,a,a,a,a);}){
         if(TryBuildOriginalContextChatter(method,frame,ops))return true;
