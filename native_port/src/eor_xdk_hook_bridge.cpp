@@ -3418,6 +3418,16 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
   }
   if(kind==CommandKind::Resolve) {
     event.captured_resolve=CaptureOriginalColorResolveRegion(event.gpr,ReadGuest,guest_base);
+    // The original Resolve reads r6's destination texture header before
+    // any copy. Capture the independently allocated 2D depth image here,
+    // instead of waiting for a later shader to sample it.
+    if(event.captured_resolve && event.gpr[1]==4u &&
+       REXCVAR_GET(hulk_eor_vulkan_replay)) {
+      event.captured_resolve_destination=ReadOriginalResolveDestination(event.gpr[3],
+          [guest_base](uint32_t address,std::byte* out,size_t size) noexcept {
+            return ReadGuest(guest_base,address,out,size);
+          });
+    }
     if(event.captured_resolve && event.gpr[1]<=4u &&
        (event.gpr[1] || event.gpr[2] || event.gpr[4] || REXCVAR_GET(hulk_eor_vulkan_replay))) {
       if(auto state=CaptureUsaVsMatrices(event.gpr[0],ReadGuest,guest_base)) {
