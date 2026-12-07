@@ -1,4 +1,5 @@
 #include "eor_native_draw_geometry.h"
+#include "eor_engine_index_allocation.h"
 #include "eor_spirv_texture_bindings.h"
 #include <algorithm>
 #include <bit>
@@ -238,32 +239,46 @@ std::optional<ExactOriginalGuestMesh> IdentifyExactOriginalGuestMesh(
               (first_possible-index_origin)*index_bytes);
           const auto search_end=index_data.begin()+static_cast<std::ptrdiff_t>(
               (last_possible-index_origin+mesh.index_count)*index_bytes);
+          const bool single_origin=first_possible==last_possible;
+          const size_t encoded_size=size_t(mesh.index_count)*index_bytes;
           for(bool big:{true,false}) {
             if(required_width && big!=required_big)continue;
             std::vector<std::byte> encoded;
-            encoded.reserve(mesh.index_count*index_bytes);
-            bool valid=true;
-            for(const uint32_t index:mesh.host_indices) {
-              if(index_bytes==2u && index>UINT16_MAX) {
-                valid=false;break;
+            if(single_origin) {
+              // Full-mesh draws often prove the only possible index origin.
+              // Compare the complete original window directly, without
+              // allocating and then scanning a second encoded copy.
+              const auto window=index_data.subspan(
+                  size_t(first_possible-index_origin)*index_bytes,encoded_size);
+              if(!MatchesLinearEngineIndexWindow(window,mesh.host_indices,index_bytes,big))
+                continue;
+            } else {
+              encoded.reserve(encoded_size);
+              bool valid=true;
+              for(const uint32_t index:mesh.host_indices) {
+                if(index_bytes==2u && index>UINT16_MAX) {
+                  valid=false;break;
+                }
+                for(uint32_t byte=0;byte<index_bytes;++byte) {
+                  const uint32_t shift=8u*(big ?
+                      (index_bytes-1u-byte):byte);
+                  encoded.push_back(std::byte((index>>shift)&0xffu));
+                }
               }
-              for(uint32_t byte=0;byte<index_bytes;++byte) {
-                const uint32_t shift=8u*(big ?
-                    (index_bytes-1u-byte):byte);
-                encoded.push_back(std::byte((index>>shift)&0xffu));
-              }
+              if(!valid || encoded.empty() || encoded.size()>index_data.size())
+                continue;
             }
-            if(!valid || encoded.empty() || encoded.size()>index_data.size())
-              continue;
             using IbMatcher=decltype(std::boyer_moore_horspool_searcher(
                 encoded.begin(),encoded.end()));
             std::optional<IbMatcher> index_matcher;
             auto ib_from=search_begin;
             while(ib_from!=search_end) {
               const auto index_bytes_available=static_cast<size_t>(search_end-ib_from);
-              if(index_bytes_available<encoded.size())break;
+              if(index_bytes_available<encoded_size)break;
               auto found=search_end;
-              if(index_bytes_available==encoded.size()) {
+              if(single_origin) {
+                found=ib_from; // exact direct comparison already succeeded
+              } else if(index_bytes_available==encoded_size) {
                 if(std::equal(encoded.begin(),encoded.end(),ib_from))found=ib_from;
               } else {
                 if(!index_matcher)index_matcher.emplace(encoded.begin(),encoded.end());
