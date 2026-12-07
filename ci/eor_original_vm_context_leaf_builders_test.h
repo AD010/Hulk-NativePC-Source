@@ -1,5 +1,5 @@
 #pragma once
-#include "eor_original_vm_context_leaf_builders.h"
+#include "eor_original_vm_context_native_builders.h"
 #include <array>
 #include <cstdlib>
 #include <vector>
@@ -13,26 +13,33 @@ inline void TestOriginalVmContextLeafBuilders(){
     U ReadWord(U a){U v=0;for(U i=0;i<4u;++i)v=(v<<8u)|ReadByte(a+i);return v;}
     void WriteByte(U a,U v){mem.at(a)=static_cast<unsigned char>(v);writes.push_back({1u,a,v&255u});}
     void WriteWord(U a,U v){for(U i=0;i<4u;++i)mem.at(a+i)=static_cast<unsigned char>(v>>((3u-i)*8u));writes.push_back({4u,a,v});}
+    U CallContextWeaponObject(U f,U p){if(f!=0x1234u||p!=0x7100u)std::abort();WriteWord(0x1004u,0x4100u);return 0x7200u;}
+    U CallContextWeaponKind(U f,U p){if(f!=0x5678u||p!=0x7200u)std::abort();return 6u;}
   } ops;
   const auto check=[](bool b){if(!b)std::abort();};
   constexpr U f=0x1000u,o=0x2000u,a=0x4000u,args=0x5000u,value=0x6000u,state=0x7000u;
   ops.WriteWord(f,args);ops.WriteWord(f+4u,a);ops.WriteWord(f+8u,state);ops.WriteWord(f+12u,o);ops.WriteWord(args,value);
   for(U v=0;v<256u;++v){
     ops.WriteByte(o+969u,v);ops.WriteByte(o+976u,v);ops.WriteByte(o+1210u,v);ops.WriteWord(a+12u,0x11223344u);
-    check(TryBuildOriginalContextLeaf(0x8216c280u,f,ops)&&ops.ReadWord(a+12u)==((v<<24u)|0x223344u));
-    check(TryBuildOriginalContextLeaf(0x823d3dd8u,f,ops)&&ops.ReadByte(a+12u)==((v>>5u)&1u));
-    check(TryBuildOriginalContextLeaf(0x82401458u,f,ops)&&ops.ReadByte(a+12u)==(v>>7u));
+    check(TryBuildOriginalContextNative(0x8216c280u,f,ops)&&ops.ReadWord(a+12u)==((v<<24u)|0x223344u));
+    check(TryBuildOriginalContextNative(0x823d3dd8u,f,ops)&&ops.ReadByte(a+12u)==((v>>5u)&1u));
+    check(TryBuildOriginalContextNative(0x82401458u,f,ops)&&ops.ReadByte(a+12u)==(v>>7u));
     ops.WriteWord(o+1216u,v);ops.writes.clear();
-    check(TryBuildOriginalContextLeaf(0x82187130u,f,ops));
+    check(TryBuildOriginalContextNative(0x82187130u,f,ops));
     check(ops.writes==std::vector<std::array<U,3>>{{1u,a+12u,0u},{1u,a+12u,v==0u?1u:0u}});
-    ops.WriteByte(value+12u,v);check(TryBuildOriginalContextLeaf(0x82430e08u,f,ops)&&ops.ReadByte(state+70u)==v);
-    check(TryBuildOriginalContextLeaf(0x82149fb0u,f,ops)&&ops.ReadByte(o+1580u)==v);
+    ops.WriteByte(value+12u,v);check(TryBuildOriginalContextNative(0x82430e08u,f,ops)&&ops.ReadByte(state+70u)==v);
+    check(TryBuildOriginalContextNative(0x82149fb0u,f,ops)&&ops.ReadByte(o+1580u)==v);
   }
-  ops.WriteWord(value+12u,0xc0200000u);check(TryBuildOriginalContextLeaf(0x821516f0u,f,ops)&&ops.ReadWord(o+1584u)==0xc0200000u);
+  ops.WriteWord(value+12u,0xc0200000u);check(TryBuildOriginalContextNative(0x821516f0u,f,ops)&&ops.ReadWord(o+1584u)==0xc0200000u);
   ops.WriteWord(o+80u,0x40400000u);ops.WriteWord(o+84u,0x40800000u);ops.WriteWord(o+88u,0u);
   ops.WriteWord(o+1420u,0u);ops.WriteWord(o+1424u,0u);ops.WriteWord(o+1428u,0u);
-  check(TryBuildOriginalContextLeaf(0x824153a0u,f,ops)&&ops.ReadWord(a+12u)==0x41c80000u);
+  check(TryBuildOriginalContextNative(0x824153a0u,f,ops)&&ops.ReadWord(a+12u)==0x41c80000u);
+  ops.WriteWord(o+1408u,0u);check(TryBuildOriginalContextNative(0x82187260u,f,ops)&&!ops.ReadByte(a+12u));
+  ops.WriteWord(o+1408u,1u);check(TryBuildOriginalContextNative(0x821fc6d8u,f,ops)&&ops.ReadByte(a+12u)==1u);
+  ops.WriteWord(o+1656u,0x7100u);ops.WriteWord(0x7100u,0x7400u);ops.WriteWord(0x7450u,0x1234u);ops.WriteWord(0x7200u,0x7500u);ops.WriteWord(0x7508u,0x5678u);
+  ops.WriteWord(0x410cu,0xdeadbeefu);check(TryBuildOriginalContextNative(0x82143680u,f,ops));
+  check(ops.ReadWord(a+12u)==0xe19aa417u&&ops.ReadWord(0x410cu)==0xe19aa417u&&ops.ReadWord(f+4u)==0x4100u);
   const auto before=ops.mem;ops.writes.clear();
-  check(TryBuildOriginalContextLeaf(0x82459da0u,0u,ops)&&ops.writes.empty()&&ops.mem==before);
-  check(!TryBuildOriginalContextLeaf(0xffffffffu,0u,ops)&&ops.writes.empty()&&ops.mem==before);
+  check(TryBuildOriginalContextNative(0x82459da0u,0u,ops)&&ops.writes.empty()&&ops.mem==before);
+  check(!TryBuildOriginalContextNative(0xffffffffu,0u,ops)&&ops.writes.empty()&&ops.mem==before);
 }
