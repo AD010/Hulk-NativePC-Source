@@ -10,6 +10,7 @@
 #include "eor_material_sampled_archive_keys.h"
 #include "eor_runtime_pixel_image.h"
 #include "eor_original_resolve_region.h"
+#include "eor_original_resolve_destination.h"
 #include "eor_original_virtual_shader_identity.h"
 #include "eor_original_font_source.h"
 #include "eor_native_segment_completion.h"
@@ -128,6 +129,9 @@ struct RawCommand {
   // Resolve-only targets need independent source layout evidence too.
   std::shared_ptr<const OriginalVsMatrices> captured_resolve_targets;
   std::shared_ptr<const OriginalXdkFixedGraphicsState> captured_resolve_fixed;
+  // Actual r6 texture header at Resolve entry, not a later sampler's view.
+  // Missing witness cannot authorize an otherwise unproved destination.
+  std::optional<OriginalResolveDestination> captured_resolve_destination{};
 };
 std::optional<OriginalResolveRegion> CaptureOriginalColorResolveRegion(
     const std::array<uint32_t,8>& gpr,ReadGuestBytes read,void* state) noexcept;
