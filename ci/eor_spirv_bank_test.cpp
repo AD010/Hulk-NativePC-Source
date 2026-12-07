@@ -78,6 +78,24 @@ int main() {
     assert(!ProveScalarClipRowScaling(bad,11u));
     bad=w;bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store),{(5u<<16u)|133u,1u,110u,70u,70u});
     assert(!ProveScalarClipRowScaling(bad,11u));
+    // A real selection may merge position values as long as its condition
+    // and every other output are independent of the two scaled rows.
+    auto branch=w;branch.erase(branch.begin()+static_cast<std::ptrdiff_t>(store),branch.end());
+    const std::vector<uint32_t> cfg{
+      (3u<<16u)|247u,113u,0u,(4u<<16u)|250u,200u,111u,112u,
+      (2u<<16u)|248u,111u,(2u<<16u)|249u,113u,
+      (2u<<16u)|248u,112u,(2u<<16u)|249u,113u,
+      (2u<<16u)|248u,113u,(7u<<16u)|245u,2u,114u,80u,111u,80u,112u,
+      (3u<<16u)|62u,101u,114u,(1u<<16u)|253u,(1u<<16u)|56u};
+    branch.insert(branch.end(),cfg.begin(),cfg.end());
+    assert(ProveScalarClipRowScaling(branch,11u));
+    bad=branch;bad[store+4u]=70u;assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=branch;bad[store+10u]=104u;assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=branch;bad[store+25u]=60u;assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=branch;bad.erase(bad.begin()+static_cast<std::ptrdiff_t>(store+9u),
+                         bad.begin()+static_cast<std::ptrdiff_t>(store+11u));
+    bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store+9u),(1u<<16u)|253u);
+    assert(!ProveScalarClipRowScaling(bad,11u));
   }
   {
     Blob candidate,audited;

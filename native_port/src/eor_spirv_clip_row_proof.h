@@ -6,6 +6,7 @@
 // flow, non-position outputs, nonlinear operations and dynamic row indices.
 #include "eor_spirv_id_operands.h"
 #include "eor_spirv_literal_string.h"
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -85,14 +86,25 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
     for(const auto& v:values)if(!cleanv(v.second) && SpirvInstructionMayReferenceId(w,v.first))return false;
     return true;
   };
-  bool in_function=false,ended=false,returned=false;
-  unsigned functions=0,labels=0,stores=0;
+  // A forward-only structured CFG is sufficient for this scalar shader.
+  // Track all incoming predecessors before accepting a label. An edge to
+  // an already processed label (including loops) is never admitted.
+  bool in_function=false,ended=false,terminated=false,position_on_all_paths=false;
+  unsigned functions=0,stores=0,returns=0;
+  uint32_t current=0;
+  std::set<uint32_t> labels,merge_targets;
+  std::map<uint32_t,std::set<uint32_t>> predecessors;
+  std::map<uint32_t,bool> completed_position;
+  const auto edge=[&](uint32_t target){
+    if(!current || !target || labels.contains(target))return false;
+    predecessors[target].insert(current);return true;
+  };
   for(size_t i=5;i<words.size();) {
     const uint32_t n=words[i]>>16u,op=words[i]&65535u;
     const auto w=words.subspan(i,n);i+=n;
     const auto fail=[&](const char* why){return ClipRowProof{why,op};};
     if(op==54u){if(n!=5u || ++functions!=1u || ended)return fail("non-single entry function");in_function=true;continue;}
-    if(op==56u){if(n!=1u || !in_function || !returned)return fail("invalid function end");in_function=false;ended=true;continue;}
+    if(op==56u){if(n!=1u || !in_function || !current || !terminated)return fail("invalid function end");in_function=false;ended=true;continue;}
     if(!in_function) {
       if(op==44u && n>=4u && width(w[1])) {
         V v;for(size_t j=3;j<n;++j){const auto a=get(w[j]);v.insert(v.end(),a.begin(),a.end());}
@@ -101,9 +113,63 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
       continue;
     }
     if(op==8u || op==317u)continue;
-    if(op==248u){if(n!=2u || ++labels!=1u)return fail("non-linear control flow");continue;}
-    if(op==253u){if(n!=1u || returned)return fail("multiple returns");returned=true;continue;}
-    if(returned || op==55u || op==57u || (op>=245u && op<=255u))return fail("unsupported control flow");
+    if(op==248u) {
+      if(n!=2u || (current && !terminated) || !w[1] || labels.contains(w[1]))
+        return fail("invalid control-flow label");
+      current=w[1];terminated=false;position_on_all_paths=false;
+      if(!labels.empty()) {
+        const auto pred=predecessors.find(current);
+        if(pred==predecessors.end() || pred->second.empty())return fail("unreachable or non-forward block");
+        position_on_all_paths=true;
+        for(const auto from:pred->second) {
+          const auto prior=completed_position.find(from);
+          if(prior==completed_position.end())return fail("unfinished predecessor");
+          position_on_all_paths=position_on_all_paths && prior->second;
+        }
+      } else if(predecessors.contains(current))return fail("entry has predecessor");
+      labels.insert(current);continue;
+    }
+    if(!current || terminated)return fail("instruction outside active block");
+    if(op==247u) { // OpSelectionMerge: target label, SelectionControl
+      if(n!=3u || !w[1] || labels.contains(w[1]))return fail("invalid selection merge");
+      merge_targets.insert(w[1]);continue;
+    }
+    if(op==249u || op==250u) { // OpBranch / OpBranchConditional
+      if(op==249u) {
+        if(n!=2u || !edge(w[1]))return fail("backward or invalid branch");
+      } else {
+        if((n!=4u && n!=6u) || pointers.contains(w[1]) || w[1]==position ||
+           !cleanv(get(w[1])) || !edge(w[2]) || !edge(w[3]))
+          return fail("scaled condition or backward branch");
+      }
+      completed_position[current]=position_on_all_paths;terminated=true;continue;
+    }
+    if(op==253u) {
+      if(n!=1u || !position_on_all_paths)return fail("return without definite Position");
+      ++returns;completed_position[current]=true;terminated=true;continue;
+    }
+    if(op==245u) { // OpPhi: alternating value and predecessor label
+      if(n<5u || !(n&1u))return fail("invalid phi shape");
+      const auto pred=predecessors.find(current);
+      if(pred==predecessors.end())return fail("phi without predecessors");
+      std::set<uint32_t> incoming;
+      V result;
+      for(size_t j=3;j<n;j+=2u) {
+        if(!pred->second.contains(w[j+1u]) || !incoming.insert(w[j+1u]).second)
+          return fail("phi predecessor mismatch");
+        if(pointers.contains(w[j]) || w[j]==position)return fail("tracked pointer phi");
+        const auto v=get(w[j]);
+        if(width(w[1])) {
+          if(v.size()!=width(w[1]))return fail("unknown phi input");
+          if(result.empty())result=v;
+          else for(size_t lane=0;lane<v.size();++lane)result[lane]=add(result[lane],v[lane]);
+        } else if(!cleanv(v))return fail("scaled non-float phi");
+      }
+      if(incoming!=pred->second)return fail("incomplete phi");
+      if(width(w[1]) && !put(w[2],w[1],std::move(result)))return fail("non-homogeneous phi");
+      continue;
+    }
+    if(op==55u || op==57u || (op>=245u && op<=255u))return fail("unsupported control flow");
     if((op==65u || op==66u) && n>=5u && pointers.contains(w[3])) {
       auto p=pointers.at(w[3]);size_t j=4u;
       const auto index=[&](uint32_t& out){if(j>=n || !ints.contains(w[j]))return false;out=ints.at(w[j++]);return true;};
@@ -138,6 +204,7 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
       if(w[1]==position) {
         if(n!=3u || ++stores!=1u || v.size()!=4u || v[0]!=L::X || v[1]!=L::Y || !clean(v[2]) || !clean(v[3]))
           return fail("Position lanes not independently scalable");
+        position_on_all_paths=true;
       } else if(!cleanv(v))return fail("scaled value escapes Position");
       continue;
     }
@@ -200,8 +267,10 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
         (op>=109u && op<=124u) || (op>=126u && op<=148u) || op==169u;
     if(typed && n>=3u && width(w[1]))values[w[2]]=V(width(w[1]),L::Independent);
   }
-  if(!ended || in_function || functions!=1u || labels!=1u || stores!=1u)
+  if(!ended || in_function || functions!=1u || labels.empty() || stores!=1u || !returns)
     return {"incomplete Position proof",0u};
+  for(const auto& p:predecessors)if(!labels.contains(p.first))return {"unresolved branch target",0u};
+  for(const auto label:merge_targets)if(!labels.contains(label))return {"unresolved selection merge",0u};
   return {};
 }
 } // namespace hulk::eor::aot
