@@ -2,6 +2,7 @@
 #include "../native_port/src/eor_original_pc_menu.h"
 #include "../native_port/src/eor_original_frontend_exit.h"
 #include "../native_port/src/native_resize_request.h"
+#include "eor_pc_menu_row_text_test.h"
 #include <cstdlib>
 #include <map>
 using namespace hulk::eor::ui;
@@ -84,6 +85,7 @@ static void CheckWidgetCallbackOwnership(){
   Check(WriteStillOwnedPcWidget(owned,write) && calls==3u);
 }
 int main(){
+  TestNativePcRowText();
   {
     const std::array<uint16_t,4> exit_label{'E','x','i','t'};
     const std::array<uint16_t,6> selected_label{'>',' ','E','x','i','t'};
@@ -245,6 +247,7 @@ int main(){
   Check(event(PcEvent::Select)&&frame.count==5&&frame.rows[0]=="> Display");
   Check(event(PcEvent::Select)&&frame.title.starts_with("Display ")&&writes==0);
   Check(frame.rows[0].find("Display Mode")!=std::string::npos);
+  Check(frame.labels[0]=="> Display Mode" && frame.values[0]=="Windowed");
   Check(event(PcEvent::Increase)&&written_key=="display_mode"&&writes==1);
   Check(frame.rows[0].find("(restart)")!=std::string::npos);
   Check(menu.HasOpenPage());
