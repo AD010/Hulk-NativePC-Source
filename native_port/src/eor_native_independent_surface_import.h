@@ -40,6 +40,10 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
   }
   if(owners.contains(front))return false;
   NativeIndependentSurfaceEpochs epochs;
+  const auto extent=[](const std::optional<xdk::OriginalSurfaceExtent>& size) {
+    return size?NativeIndependentSurfaceEpochs::Extent{size->width,size->height}:
+        NativeIndependentSurfaceEpochs::Extent{};
+  };
   const auto observe=[&](const xdk::OriginalVsMatrices& live) {
     if(live.original_guest_device!=device || !live.original_color_attachments)return false;
     const auto& a=*live.original_color_attachments;
@@ -65,6 +69,9 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;
       if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;
       const auto& live=*d.observed_vs_matrices;
+      if(!epochs.MatchesClearExtents(extent(live.original_color_extent),
+          extent(live.original_depth_extent),epochs.Color()!=0u,
+          epochs.Depth()!=0u && (!control || (*control&3u))))return false;
       for(auto id:live.original_texture_guest_objects)if(id && owners.contains(id))return false;
       for(auto id:live.original_vertex_texture_guest_objects)if(id && owners.contains(id))return false;
       continue;
@@ -83,15 +90,21 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
         const auto& clear=*c.captured_clear;
         if(clear.flags&1u) {
           if(!live.original_color_extent ||
-             !xdk::IsOriginalFullTargetClear(clear,live.original_color_extent->width,
-                                                live.original_color_extent->height))return false;
+             !xdk::IsValidOriginalTargetClear(clear,live.original_color_extent->width,
+                                                 live.original_color_extent->height))return false;
         }
         if(clear.flags&0x30u) {
           if(!live.original_depth_extent ||
-             !xdk::IsOriginalFullTargetClear(clear,live.original_depth_extent->width,
-                                                live.original_depth_extent->height))return false;
+             !xdk::IsValidOriginalTargetClear(clear,live.original_depth_extent->width,
+                                                 live.original_depth_extent->height))return false;
         }
-        if(!epochs.FullClear(clear.flags))return false;
+        // The same exact logical texel union used by the target graph
+        // can prove independent initialization across adjacent ClearF
+        // operations. Never infer coverage of a different binding/aspect.
+        const auto region=clear.has_rect?
+            std::optional<NativeIndependentSurfaceEpochs::Rect>(clear.rect):std::nullopt;
+        if(!epochs.ClearRegion(clear.flags,region,extent(live.original_color_extent),
+            extent(live.original_depth_extent)))return false;
         break;
       }
       case xdk::CommandKind::Resolve:
@@ -102,6 +115,9 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
            !c.captured_resolve_targets || !observe(*c.captured_resolve_targets) ||
            !c.gpr[3] || owners.contains(c.gpr[3]) || !epochs.Resolve(c.gpr[1]))return false;
         if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;
+        if(!epochs.MatchesClearExtents(extent(c.captured_resolve_targets->original_color_extent),
+            extent(c.captured_resolve_targets->original_depth_extent),
+            c.gpr[1]==0u,c.gpr[1]==4u))return false;
         if(c.gpr[3]==front) {
           if(open || c.gpr[1]!=0u)return false;
           terminal=true;
@@ -110,7 +126,7 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       default:return false; // tiled and unobserved operations need the importer
     }
   }
-  return open && !terminal;
+  return open && !terminal && epochs.ReadyForOpenPrefix();
 }
 } // namespace detail
 inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {

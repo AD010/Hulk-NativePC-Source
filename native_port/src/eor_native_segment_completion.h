@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -147,6 +148,20 @@ class NativeSegmentCompletion final {
   uint64_t last_signal_=0,completed_=0,latest_frame_=0;
   NativeSegmentChronology chronology_;
 };
+// Original recovery 828946A0 may force the guest completion word to
+// issued-2 without native GPU completion. Once entered, the original
+// synchronization owner is no longer authenticated. This process-lifetime
+// latch revokes only source-label authority, not native rendering or the
+// separate GPU resource-lifetime fence. A scene/device replacement cannot
+// re-authorize it; a future explicit guest service reset needs its own proof.
+class OriginalSegmentAuthority final {
+ public:
+  bool Valid() const noexcept {return !revoked_.load(std::memory_order_acquire);}
+  void Revoke() noexcept {revoked_.store(true,std::memory_order_release);}
+ private:
+  std::atomic<bool> revoked_{false};
+};
+inline OriginalSegmentAuthority g_original_segment_authority;
 // A native fence and its monotonically numbered ledger are one generation.
 // Scene/attachment owners may be replaced within the same device/context
 // lifetime. The queue owner alone may acquire, observe or mutate this object.
@@ -161,7 +176,12 @@ struct NativeSegmentSyncGeneration {
   bool failed=false;
   bool signal_pending=false;
   uint64_t flushed_signal=0;
-  NativeSegmentSyncGeneration(Device* d,Context* c):device(d),context(c) {}
+  const OriginalSegmentAuthority* const authority;
+  NativeSegmentSyncGeneration(Device* d,Context* c,const OriginalSegmentAuthority* source=nullptr)
+      :device(d),context(c),authority(source) {}
+  bool HasSourceAuthority() const noexcept {
+    return !failed && (!authority || authority->Valid());
+  }
   bool Matches(Device* d,Context* c) const noexcept {
     return d && c && device==d && context==c;
   }
@@ -169,7 +189,7 @@ struct NativeSegmentSyncGeneration {
   // Flush. An exception with an outstanding signal poisons the generation;
   // an unrelated frame rejection after Flush does not.
   bool BeginSignal() noexcept {
-    if(failed || signal_pending)return false;
+    if(!HasSourceAuthority() || signal_pending)return false;
     signal_pending=true;return true;
   }
   void MarkFlushed() noexcept {
@@ -180,18 +200,20 @@ struct NativeSegmentSyncGeneration {
     if(signal_pending) {failed=true;signal_pending=false;}
   }
   bool Observe(uint64_t completed) noexcept {
-    if(failed)return false;
-    if(completed<=flushed_signal && completion.Observe(completed))return true;
+    if(!HasSourceAuthority())return false;
+    if(completed<=flushed_signal && completion.Observe(completed))return HasSourceAuthority();
     failed=true;return false;
   }
   std::optional<bool> Completed(uint64_t frame,uint32_t device_id,uint32_t ticket) const noexcept {
-    if(failed)return {};
-    return completion.Completed(frame,device_id,ticket);
+    if(!HasSourceAuthority())return {};
+    const auto result=completion.Completed(frame,device_id,ticket);
+    return HasSourceAuthority()?result:std::nullopt;
   }
   std::optional<NativeSegmentBoundary> CompletedWriteback(uint64_t frame,uint32_t device_id,
       uint32_t ticket) const noexcept {
-    if(failed)return {};
-    return completion.CompletedWriteback(frame,device_id,ticket);
+    if(!HasSourceAuthority())return {};
+    const auto result=completion.CompletedWriteback(frame,device_id,ticket);
+    return HasSourceAuthority()?result:std::nullopt;
   }
 };
 template<class Generation,class Device,class Context>

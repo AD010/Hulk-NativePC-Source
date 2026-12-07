@@ -4,7 +4,79 @@
 #include <optional>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestClearRegions(){
+  using E=NativeIndependentSurfaceEpochs;
+  const E::Extent color{8,8},depth{8,8},different{9,8};
+  E e;
+  Check(e.Observe(4,8));
+  // Neither overlapping areas nor the bounding box of an L shape suffice.
+  Check(e.ClearRegion(1u,E::Rect{0,0,8,4},color,depth));
+  Check(e.ClearRegion(1u,E::Rect{0,0,4,8},color,depth));
+  Check(!e.Resolve(0) && !e.ReadyForOpenPrefix());
+  Check(e.ClearRegion(1u,E::Rect{4,4,8,8},color,depth));
+  Check(e.Resolve(0) && e.ReadyForOpenPrefix());
+  Check(e.ClearRegion(0x10u,E::Rect{0,0,4,8},color,depth));
+  Check(!e.Resolve(4) && !e.ReadyForOpenPrefix());
+  Check(e.ClearRegion(0x20u,std::nullopt,color,depth));
+  Check(e.DrawWithTests(1u) && !e.DrawWithTests(2u));
+  Check(e.ClearRegion(0x10u,E::Rect{4,0,8,8},color,depth));
+  Check(e.Draw() && e.ReadyForOpenPrefix());
+  Check(!e.MatchesClearExtents(different,depth,true,false));
+  Check(e.MatchesClearExtents(color,different,true,false));
+  Check(!e.MatchesClearExtents(color,different,true,true));
+  Check(!e.ClearRegion(0x31u,std::nullopt,different,depth));
+  e.BindColor(4); // even an explicit same-address rebind starts a new lifetime
+  Check(!e.Resolve(0) && e.Resolve(4));
+  Check(e.ClearRegion(1u,std::nullopt,different,depth));
+  Check(e.Draw());
+  e.BindDepth(8);
+  Check(!e.Resolve(4) && e.Resolve(0));
+  // If a combined operation has an invalid depth rectangle, it must not
+  // credit color even though the rectangle is valid for that attachment.
+  e.BindColor(4);
+  Check(!e.ClearRegion(0x11u,E::Rect{0,0,8,8},color,{4,4}));
+  Check(!e.Resolve(0) && !e.Resolve(4));
+  // Independent per-texel bitmap oracle, not area sums or implementation reuse.
+  uint32_t rng=0x8ae472d1u;
+  const auto next=[&](){rng^=rng<<13u;rng^=rng>>17u;rng^=rng<<5u;return rng;};
+  constexpr uint32_t aspects[3]={1u,0x10u,0x20u};
+  uint64_t checks=0;
+  for(unsigned trial=0;trial<10000u;++trial) {
+    E actual;
+    Check(actual.Observe(4,8));
+    uint64_t coverage[3]{};
+    uint32_t touched=0;
+    for(unsigned i=0;i<40u;++i) {
+      const auto op=next()%16u;
+      if(op==0u) {actual.BindColor(4);coverage[0]=0;touched&=~1u;}
+      else if(op==1u) {actual.BindDepth(8);coverage[1]=coverage[2]=0;touched&=~0x30u;}
+      else {
+        const auto flags=aspects[next()%3u]|aspects[next()%3u];
+        const int32_t x=int32_t(next()%8u),y=int32_t(next()%8u);
+        const int32_t x2=x+1+int32_t(next()%uint32_t(8-x)),y2=y+1+int32_t(next()%uint32_t(8-y));
+        const bool full=(next()%16u)==0u;
+        const auto rect=full?std::optional<E::Rect>{}:std::optional<E::Rect>{E::Rect{x,y,x2,y2}};
+        Check(actual.ClearRegion(flags,rect,color,depth));
+        touched|=flags;
+        uint64_t bits=full?UINT64_MAX:0u;
+        if(!full)for(int32_t r=y;r<y2;++r)for(int32_t c=x;c<x2;++c)bits|=1ull<<unsigned(r*8+c);
+        for(unsigned a=0;a<3u;++a)if(flags&aspects[a])coverage[a]|=bits;
+      }
+      bool open_ready=true;
+      for(unsigned a=0;a<3u;++a)if((touched&aspects[a]) && coverage[a]!=UINT64_MAX)open_ready=false;
+      Check(actual.ReadyForOpenPrefix()==open_ready);
+      Check(actual.Resolve(0)==(coverage[0]==UINT64_MAX));
+      Check(actual.Resolve(4)==(coverage[1]==UINT64_MAX));
+      for(uint32_t control=0;control<4u;++control)
+        Check(actual.DrawWithTests(control)==(coverage[0]==UINT64_MAX &&
+            (!(control&2u) || coverage[1]==UINT64_MAX) && (!(control&1u) || coverage[2]==UINT64_MAX)));
+      ++checks;
+    }
+  }
+  std::cout<<checks<<" independent partial clear transitions and 2400000 aspect checks passed\n";
+}
 int main(){
+  TestClearRegions();
   NativeIndependentSurfaceEpochs epochs;
   Check(!epochs.Draw() && !epochs.Resolve(0));
   Check(epochs.Observe(4,8));

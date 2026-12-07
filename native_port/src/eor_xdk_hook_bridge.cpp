@@ -160,10 +160,11 @@ uint64_t g_last_incremental_spirv_poll=0; // guarded by g_mutex
 std::uintmax_t g_last_incremental_spirv_size=0; // guarded
 std::set<std::pair<uint32_t,uint32_t>> g_original_shader_aot_requests; // guarded
 FrameCapture g_collector;
-// Original Draw hooks capture at entry, not at actual GPU emission.
-// A ticket issued within such a scope cannot authenticate that prefix.
-std::atomic<uint64_t> g_source_scope_activity{0};
-std::atomic<uint32_t> g_source_scope_active{0};
+// Capture at entry requires all graphics scopes to finish. Standalone
+// Kick/NewSegment scopes carry no Draw/Clear/binding capture themselves.
+// Allow the actual producer's segment scope, never another thread's.
+gpu::NativeSourceScopeEpoch g_source_scopes;
+thread_local uint32_t g_source_local_segments=0;
 // Full native replay needs every original shader pair. Once a Draw in
 // this epoch is unresolvable, do not copy large VB/IB allocations for
 // later Draws which cannot possibly be submitted. Still observe identities.
@@ -2411,14 +2412,14 @@ void PublishNativePrefixLocked(bool force) noexcept {
   if(g_native_prefixes.Frame()!=frame && !g_native_prefixes.Begin(frame))return;
   if(!g_native_prefixes.Active(frame))return;
   if(!g_collector.HasCompletePrefix()) {g_native_prefixes.Invalidate(frame);return;}
-  if(g_source_scope_active.load())return;
-  const auto activity=g_source_scope_activity.load();
+  const auto activity=g_source_scopes.Read();
+  if(!activity.CanPublish(g_source_local_segments))return;
   const auto begin=g_native_prefixes.Position();
   if(!g_collector.NativePrefixReady(begin.command,force))return;
   try {
     auto payload=g_collector.SnapshotNativePrefix(begin);
     if(!payload) {g_native_prefixes.Invalidate(frame);return;}
-    if(g_source_scope_active.load() || g_source_scope_activity.load()!=activity)return;
+    if(!g_source_scopes.Matches(activity,g_source_local_segments))return;
     const gpu::NativePrefixRange range{frame,begin.command,begin.draw,
         static_cast<uint32_t>(payload->commands.size()),static_cast<uint32_t>(payload->calls.size())};
     if(g_native_prefixes.Push(range,std::move(*payload))==gpu::NativePrefixAdmission::Accepted)
@@ -2429,83 +2430,86 @@ void PublishNativePrefixLocked(bool force) noexcept {
 #endif
 }
 }
-OriginalNativeSourceScope::OriginalNativeSourceScope(bool active) noexcept
-    :active_(active && CaptureEnabled()),exception_count_(std::uncaught_exceptions()) {
+OriginalNativeSourceScope::OriginalNativeSourceScope(bool active,bool segment) noexcept
+    :active_(active && CaptureEnabled()),segment_(segment),exception_count_(std::uncaught_exceptions()) {
   if(active_) {
-    g_source_scope_active.fetch_add(1);
-    g_source_scope_activity.fetch_add(1);
+    active_=g_source_scopes.Enter(segment_);
+    if(active_ && segment_)++g_source_local_segments;
+    if(!active_)gpu::g_original_segment_authority.Revoke();
   }
 }
 OriginalNativeSourceScope::~OriginalNativeSourceScope() noexcept {
   if(active_) {
-    g_source_scope_activity.fetch_add(1);
-    const auto previous=g_source_scope_active.fetch_sub(1);
+    if(segment_)--g_source_local_segments;
+    const bool balanced=g_source_scopes.Leave(segment_);
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)
-    // Never publish a snapshot captured before an original call that
-    // unwound, or while any nested/concurrent source operation is active.
+    // A segment call can fail AFTER its nested issue has exported a label.
+    // Do not retain source authority over an unwound original command path.
     const bool unwinding=std::uncaught_exceptions()!=exception_count_;
-    if(!unwinding && previous!=1u)return; // nested calls cannot publish
+    if(unwinding || !balanced)gpu::g_original_segment_authority.Revoke();
+    if(!unwinding && balanced && !g_source_scopes.Read().CanPublish(g_source_local_segments))return;
     try {
       std::lock_guard lock(g_mutex);
-      if(unwinding) {
+      if(unwinding || !balanced) {
         if(g_notify_exclusive_frame) {
           const auto frame=g_collector.NextFrameSequence();
           if(g_native_prefixes.Frame()!=frame)g_native_prefixes.Begin(frame);
           g_native_prefixes.Invalidate(frame);
         }
-      } else if(previous==1u && !g_source_scope_active.load())
+      } else
         PublishNativePrefixLocked(false);
     } catch(...) {}
 #else
-    (void)previous;
+    (void)balanced;
 #endif
   }
 }
-OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept {
-  if(!CaptureEnabled() || !base || !device || (device&3u) ||
+OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t packet,uint64_t source_lr,uint8_t* base) noexcept {
+  if(!gpu::g_original_segment_authority.Valid() || !CaptureEnabled() || !base || !device || (device&3u) ||
      uint64_t(device)+10912u>0x100000000ull ||
-     g_source_scope_active.load())return {};
+     !g_source_scopes.Read().CanPublish(g_source_local_segments))return {};
   try {
     std::lock_guard lock(g_mutex);
-    const auto activity=g_source_scope_activity.load();
-    if(g_source_scope_active.load())return {};
+    const auto activity=g_source_scopes.Read();
+    if(!activity.CanPublish(g_source_local_segments) || !g_collector.HasCompletePrefix())return {};
     const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
       return ReadGuest(base,address,out,size);
     };
     const auto words=ReadOriginalFenceIssueWords(device,read);
-    const auto ticket=words?std::optional<uint32_t>(words->ticket):
-        ReadOriginalFenceWord(device+10908u,read);
     const auto prefix=g_collector.NextCommandPrefix();
-    if(!ticket || !prefix || g_source_scope_active.load() ||
-       g_source_scope_activity.load()!=activity)return {};
-    OriginalFenceIssueObservation issue{g_collector.NextFrameSequence(),activity,{device,*ticket,prefix}};
-    if(words)issue.boundary.writeback=words->writeback;
-    return issue;
+    // The sole direct original issue call is in segment commit 828862A0,
+    // not an arbitrary caller with a coincidentally equal counter.
+    if(!words || !OriginalFenceIssueCallMatches(source_lr,packet,*words) ||
+       !prefix || !g_source_scopes.Matches(activity,g_source_local_segments))return {};
+    return {g_collector.NextFrameSequence(),activity.value,
+        {device,words->ticket,prefix,words->writeback},packet};
   } catch(...) {return {};}
 }
-void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) noexcept {
-  if(!issue.frame || !base || !CaptureEnabled() || g_source_scope_active.load() ||
-     g_source_scope_activity.load()!=issue.activity)return;
+void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept {
+  if(!gpu::g_original_segment_authority.Valid() || !issue.frame || !base || !CaptureEnabled() ||
+     !g_source_scopes.Matches({issue.activity},g_source_local_segments))return;
   try {
     std::lock_guard lock(g_mutex);
     if(g_collector.NextFrameSequence()!=issue.frame ||
        g_collector.NextCommandPrefix()!=issue.boundary.prefix ||
-       g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
+       !g_collector.HasCompletePrefix() ||
+       !g_source_scopes.Matches({issue.activity},g_source_local_segments))return;
     const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
       return ReadGuest(base,address,out,size);
     };
     const auto issued=ReadOriginalFenceWord(issue.boundary.device+10908u,read);
     if(!issued || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*issued) ||
-       g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
-    if(issue.boundary.writeback) {
-      // Retain the two-word identity only when the original CPU stores
-      // corroborate it and the issued transition is still the same.
-      const bool confirmed=ConfirmOriginalFenceIssueWords(issue.boundary.device,*issue.boundary.writeback,read);
-      const auto after=ReadOriginalFenceWord(issue.boundary.device+10908u,read);
-      if(!after || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*after) ||
-         g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
-      if(!confirmed)issue.boundary.writeback.reset();
-    }
+       !g_source_scopes.Matches({issue.activity},g_source_local_segments))return;
+    // A mismatched/overwritten packet cannot authenticate even a label.
+    // Missing marks do not change the captured graphics command stream.
+    if(!issue.boundary.writeback)return;
+    const bool confirmed=ConfirmOriginalFenceIssueWords(issue.boundary.device,*issue.boundary.writeback,read) &&
+        ConfirmOriginalFenceIssuePacket({issue.boundary.ticket,*issue.boundary.writeback},
+            issue.packet_begin,returned,read);
+    const auto after=ReadOriginalFenceWord(issue.boundary.device+10908u,read);
+    if(!confirmed || !after || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*after) ||
+       !g_source_scopes.Matches({issue.activity},g_source_local_segments))return;
+    if(!gpu::g_original_segment_authority.Valid())return;
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
     PublishNativePrefixLocked(true);
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)
@@ -2515,7 +2519,7 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) no
     if(g_notify_exclusive_frame && REXCVAR_GET(hulk_eor_vulkan_replay) &&
        g_native_prefixes.Frame()==issue.frame && g_native_prefixes.Active(issue.frame)) {
       if(!g_collector.HasRecordedNativeSegmentBoundary(issue.boundary) ||
-         g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity) {
+         !g_source_scopes.Matches({issue.activity},g_source_local_segments)) {
         g_native_prefixes.Invalidate(issue.frame);
       } else if(g_native_prefixes.PushCheckpoint(issue.frame,issue.boundary,{})==
                 gpu::NativePrefixAdmission::Accepted) {
