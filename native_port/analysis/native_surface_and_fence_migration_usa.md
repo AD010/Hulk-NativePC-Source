@@ -258,3 +258,43 @@ runtime/font geometry staging, actual command replay from the received
 FIFO rather than a completed source timeline, and real guest-ticket
 handoff only after native submission. Do not disable original PM4,
 writeback, IRQ or Xenos service on the basis of these partial changes.
+
+## 2026-12-07 — independent allocation and watchdog leaf migration
+
+Reused the authenticated private mapped USA image SHA256
+aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29.
+The additional original PPC ranges (end exclusive) are:
+
+- 82885B20–82885BC0: 393d4c2c70e11d0b8ce23d9abbb245fbe1b11657c3a5cb6917fce3e15e8c199a.
+  The already-completed path returns before watchdog construction. Zero
+  is NOT a special case in this API. The pending path retains its owner.
+- 8287B230–8287B304: 6c79db9a7b4618666ee129338931eeab70b6eeaf01c82b2accdef67f0528050c.
+  Device pointer is watchdog+0, last completion +8, last progress clock
+  +12. Flag bit 1 at device+10941 stops the watchdog. It compares the
+  original thread clock at [r13+256]+88, completion through device+10896,
+  and thread ID at [r13+256]+332 (a distinct TLS read). A completion
+  change or owner-thread/reset condition writes the clock; elapsed
+  unsigned time >=5000 calls recovery. Only no-mutation returns migrate.
+- 828946A0–82894760: 7c4d4f0b97fbe89349cd1571d48b2d84230bc8fec8e4f679dd408021477d1100.
+  Calls 82894368 with device+13432 and zero arguments before testing
+  that field. On the allowed recovery branch it ORs device+10941 with
+  3, stores issued-2 at the completion pointer, clears device+11008,
+  and calls 82897648. The alternate path can trap. These are recovery
+  effects, NOT authentic native GPU fence observations. Do not
+  acknowledge native tickets by copying this forced completion word.
+
+The optional pinned codegen hooks now route the global wait and
+read-only watchdog leaves to the exact native C++ helpers. They never
+write guest memory, skip a pending wait, or suppress hardware recovery.
+The exact helper and test blobs 0097207abecac5bd2a0c876c76c8d7198c6584dd
+and c535f9b9ab545e5e7a4bbb196282f170193de1a6 passed GCC and Clang C++20
+strict warnings, ASan/UBSan, no AVX/AVX2: 640572 global wait and 5040
+watchdog cases per compiler in addition to the existing regressions.
+
+The native graph now omits the physical pitch admission check for
+color and depth images only when both independent initialization and
+the exact logical resource object are proved, including the depth-only
+open path and depth Resolve. Shadow sample/format agreement is still
+required; the legacy inherited-content path remains strict. New graph
+regressions cover zero pitch, descriptor mismatch and missing descriptor.
+No full guest synchronization ownership or game runtime claim is made.

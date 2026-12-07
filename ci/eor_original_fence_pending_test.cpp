@@ -215,6 +215,64 @@ int main(){
     test_poll(ticket,first,issued,completed);
     if(i%16u==0u)test_poll(ticket,ticket,issued,completed);
   }
+  uint64_t global_wait_cases=0;
+  const auto test_global_wait=[&](uint32_t ticket,uint32_t issued,uint32_t completed) {
+    const std::array<uint32_t,5> addr{0x83100adcu,slot,device+10896u,device+10908u,writeback};
+    const std::array<uint32_t,5> val{slot,device,writeback,issued,completed};
+    for(size_t fail=0;fail<=addr.size();++fail) {
+      size_t reads=0;
+      const auto result=ReadOriginalGlobalFenceWaitSatisfied(ticket,[&](uint32_t address,std::byte* out,size_t size) noexcept {
+        Check(reads<addr.size() && address==addr[reads] && size==4u);
+        const auto value=val[reads++];
+        if(reads==fail)return false;
+        for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
+        return true;
+      });
+      if(fail)Check(!result && reads==fail);
+      else Check(result && *result==!in_pending_interval(ticket,issued,completed) && reads==addr.size());
+      ++global_wait_cases;
+    }
+  };
+  for(auto ticket:edge)for(auto issued:edge)for(auto completed:edge)test_global_wait(ticket,issued,completed);
+  for(unsigned i=0;i<100000u;++i) {
+    const auto ticket=next(),issued=next(),completed=next();
+    test_global_wait(ticket,issued,completed);
+    if(i%16u==0u)test_global_wait(0u,issued,completed);
+  }
+  uint64_t watchdog_cases=0;
+  // Fixture models actual ordered loads and the original three writes,
+  // with distinct TLS pointers for time and thread ID. A path that would
+  // write anything or call recovery must be rejected by the read-only leaf.
+  constexpr uint32_t watchdog=0x40000u,tls=0x50000u,clock_thread=0x60000u,id_thread=0x70000u;
+  for(bool disabled:{false,true})for(bool changed:{false,true})
+  for(bool same_thread:{false,true})for(bool reset:{false,true})
+  for(uint32_t elapsed:{0u,1u,4999u,5000u,5001u,UINT32_MAX})for(auto now:edge) {
+    const std::array<uint32_t,12> addresses_watch{watchdog,device+10941u,tls+256u,
+        device+10896u,watchdog+8u,clock_thread+88u,writeback,tls+256u,
+        id_thread+332u,device+10888u,same_thread?device+11004u:watchdog+12u,watchdog+12u};
+    const std::array<uint32_t,12> values_watch{device,disabled?2u:0u,clock_thread,
+        writeback,5u,now,changed?6u:5u,id_thread,7u,same_thread?7u:8u,
+        same_thread?uint32_t(reset):uint32_t(now-elapsed),uint32_t(now-elapsed)};
+    const size_t n=disabled?2u:changed?7u:same_thread?(reset?11u:12u):11u;
+    const std::optional<bool> expected=disabled?std::optional<bool>(false):
+        changed||(same_thread&&reset)||elapsed>=5000u?std::nullopt:std::optional<bool>(true);
+    for(size_t fail=0;fail<=n;++fail) {
+      size_t reads=0;
+      const auto result=ReadOriginalGpuWatchdogNoMutation(watchdog,tls,
+          [&](uint32_t address,std::byte* out,size_t size) noexcept {
+            Check(reads<n && address==addresses_watch[reads] && size==(reads==1u?1u:4u));
+            const auto v=values_watch[reads++];
+            if(reads==fail)return false;
+            for(size_t j=0;j<size;++j)out[j]=std::byte((v>>(8u*(size-1u-j)))&255u);
+            return true;
+          });
+      if(fail)Check(!result && reads==fail);
+      else Check(result==expected && reads==n);
+      ++watchdog_cases;
+    }
+  }
+  std::cout<<watchdog_cases<<" read-only watchdog and timeout cases\n";
+  std::cout<<global_wait_cases<<" global watchdog-free wait cases\n";
   std::cout<<poll_cases<<" native no-Kick poll read-order and result cases\n";
   std::cout<<"1004096 native fence comparisons; 56 source read-order/failure cases; "
            <<checked<<" native wait/no-kick cases\n";

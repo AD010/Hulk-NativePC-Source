@@ -226,7 +226,8 @@ struct OriginalNativeTargetGraph {
 };
 // Original USA selector 4: single-sample packed depth snapshot. The exact
 // rectangle and destination POINT may name a shadow atlas subregion.
-inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand& cmd) noexcept {
+inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand& cmd,
+    bool independent_epochs=false) noexcept {
   if(cmd.kind!=xdk::CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[3] ||
      cmd.gpr[5] || cmd.gpr[6] ||
      ((cmd.gpr[2] || cmd.gpr[4]) && !cmd.captured_resolve) ||
@@ -239,8 +240,11 @@ inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand&
   const auto surface=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2000u);
   const auto depth=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u);
   if(!size.width || !size.height || size.width>8192u || size.height>8192u ||
-     !surface || !depth || ((*surface>>16u)&3u) ||
-     (*surface&0x3fffu)<size.width)return {};
+     !surface || !depth || ((*surface>>16u)&3u))return {};
+  const bool independent_storage=independent_epochs && live.original_depth_description &&
+      xdk::ReadIndependentLogicalSurfaceShape(*live.original_depth_description,
+          live.original_depth_guest_object,size,true,surface,depth).has_value();
+  if(!independent_storage && (*surface&0x3fffu)<size.width)return {};
   if(live.original_depth_description &&
      !xdk::MatchesLogicalSurface(*live.original_depth_description,live.original_depth_guest_object,
          size,1u,(*depth>>16u)&1u,true))return {};
@@ -987,8 +991,12 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
       const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
       const auto depth=fixed.ReadOriginalXenosRegister(0x2002u);
       const auto extent=*state.original_depth_extent;
+      const bool independent_storage=independent_epochs && state.original_depth_description &&
+          xdk::ReadIndependentLogicalSurfaceShape(*state.original_depth_description,
+              state.original_depth_guest_object,extent,true,surface,depth).has_value();
       if(!surface || !depth || ((*surface>>16u)&3u)>2u ||
-         (((*depth>>16u)&1u) && draw) || (*surface&0x3fffu)<extent.width)
+         (((*depth>>16u)&1u) && draw) ||
+         (!independent_storage && (*surface&0x3fffu)<extent.width))
         return fail("detached depth surface format, pitch or samples unsupported");
       if(draw && (!state.raster || !native::MapOriginalRasterWindow(*state.raster,
           {extent.width,extent.height},{0,0,extent.width,extent.height})))
@@ -1027,7 +1035,18 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
        !register_extent(state.original_rt0_guest_object,*state.original_color_extent))
       return fail("original color attachment extent unavailable or inconsistent");
     const auto extent=*state.original_color_extent;
-    if((*surface&0x3fffu)<extent.width)return fail("original surface pitch smaller than attachment");
+    // Independently initialized attachments allocate ordinary native
+    // images from the authentic wrapper. The console pitch only belongs
+    // to the legacy physical-content handoff proof, never native storage.
+    const auto& slots=state.original_color_attachments;
+    const bool independent_storage=independent_epochs && slots &&
+        (*slots)[0].guest_object==state.original_rt0_guest_object &&
+        (*slots)[0].extent==state.original_color_extent && (*slots)[0].description &&
+        xdk::ReadIndependentLogicalSurfaceShape(*(*slots)[0].description,
+            state.original_rt0_guest_object,extent,false,surface,
+            fixed.ReadOriginalXenosRegister(0x2001u)).has_value();
+    if(!independent_storage && (*surface&0x3fffu)<extent.width)
+      return fail("original surface pitch smaller than attachment");
     if(draw && (!state.raster ||
         !native::MapOriginalRasterWindow(*state.raster,{extent.width,extent.height},
                                                {0,0,extent.width,extent.height})))
@@ -1125,7 +1144,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
       if(cmd.gpr[1]==4u) {
         shared_color_evidence.Invalidate();
-        const auto id=OriginalDepthResolveSource(cmd);
+        const auto id=OriginalDepthResolveSource(cmd,independent_epochs);
         const auto encoding=cmd.captured_resolve_fixed?cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
         if(!id || !encoding || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
            !register_samples(*id,1u) || !register_depth(*id,((*encoding>>16u)&1u)?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8))return reject("unverified original depth Resolve surface or encoding");
@@ -1676,7 +1695,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
       case xdk::CommandKind::Resolve: {
         const auto dest=cmd.gpr[3];
         if(cmd.gpr[1]==4u) {
-          const auto id=OriginalDepthResolveSource(cmd);
+          const auto id=OriginalDepthResolveSource(cmd,independent_epochs);
           if(final_resolved || !id || !active_depth || *active_depth!=*id ||
              !depths.contains(*id) || dest==front || !dest ||
              colors.contains(dest) || depth_owners.contains(dest) || graph.color_formats.contains(dest))

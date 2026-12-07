@@ -27,7 +27,7 @@ SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
 SOURCE_EOR_SAVE_EXTENT = {"8230D200"}
 # Original USA fence leaves, optional until unique generated bodies exist.
 # Wait/poll hooks replace only proven branches that do not require Kick.
-SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530", "828865C8"}
+SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530", "828865C8", "82885B20", "8287B230"}
 SOURCE_EOR_FENCE_ISSUE = {"82885958"}
 # Original Particle2 parameter preparation; original body and XEX are pinned.
 SOURCE_EOR_PARTICLE_TEXTURE_METHODS = {"82640930"}

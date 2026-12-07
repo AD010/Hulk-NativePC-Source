@@ -99,6 +99,65 @@ std::optional<bool> ReadOriginalFenceWaitSatisfied(uint32_t device,uint32_t tick
   }
   return compare();
 }
+// USA 8287B230..8287B304, mapped PPC SHA256:
+// 6c79db9a7b4618666ee129338931eeab70b6eeaf01c82b2accdef67f0528050c.
+// The watchdog reads the real guest thread clock via r13+256 -> +88;
+// 828AB210 independently rereads that TLS pointer for thread ID +332.
+// Return only when the original path makes no state changes. Any clock
+// reset, completion change, timeout or recovery stays with the real owner.
+template<class Reader>
+std::optional<bool> ReadOriginalGpuWatchdogNoMutation(uint32_t watchdog,uint32_t tls,Reader&& read) noexcept {
+  if(!watchdog || (watchdog&3u) || uint64_t(watchdog)+16u>0x100000000ull)return {};
+  const auto device=ReadOriginalFenceWord(watchdog,read);
+  if(!device || !*device || (*device&3u) || uint64_t(*device)+11008u>0x100000000ull)return {};
+  std::byte flags{};
+  if(!read(*device+10941u,&flags,1u))return {};
+  if(std::to_integer<uint8_t>(flags)&2u)return false;
+  if(!tls || (tls&3u) || uint64_t(tls)+260u>0x100000000ull)return {};
+  const auto clock_thread=ReadOriginalFenceWord(tls+256u,read);
+  if(!clock_thread || !*clock_thread || uint64_t(*clock_thread)+92u>0x100000000ull)return {};
+  const auto pointer=ReadOriginalFenceWord(*device+10896u,read);
+  if(!pointer)return {};
+  const auto previous=ReadOriginalFenceWord(watchdog+8u,read);
+  if(!previous)return {};
+  const auto now=ReadOriginalFenceWord(*clock_thread+88u,read);
+  if(!now)return {};
+  const auto completed=ReadOriginalFenceWord(*pointer,read);
+  if(!completed || *completed!=*previous)return {};
+  const auto id_thread=ReadOriginalFenceWord(tls+256u,read);
+  if(!id_thread || !*id_thread || uint64_t(*id_thread)+336u>0x100000000ull)return {};
+  const auto id=ReadOriginalFenceWord(*id_thread+332u,read);
+  if(!id)return {};
+  const auto owner=ReadOriginalFenceWord(*device+10888u,read);
+  if(!owner)return {};
+  if(*owner==*id) {
+    const auto reset=ReadOriginalFenceWord(*device+11004u,read);
+    if(!reset || *reset)return {};
+  }
+  const auto start=ReadOriginalFenceWord(watchdog+12u,read);
+  if(!start || uint32_t(*now-*start)>=5000u)return {};
+  return true;
+}
+// USA 82885B20..82885BC0, mapped PPC SHA256:
+// 393d4c2c70e11d0b8ce23d9abbb245fbe1b11657c3a5cb6917fce3e15e8c199a.
+// Unlike 82885C00, zero is not a special case. Global device lookup
+// precedes the ordered completion-pointer/issued/completed reads.
+// Only the completed interval skips construction of the watchdog at
+// 82885B60 and destruction at 82885BA0. Keep the real blocking branch.
+template<class Reader>
+std::optional<bool> ReadOriginalGlobalFenceWaitSatisfied(uint32_t ticket,Reader&& read) noexcept {
+  const auto slot=ReadOriginalFenceWord(0x83100adcu,read);
+  if(!slot)return {};
+  const auto device=ReadOriginalFenceWord(*slot,read);
+  if(!device || !*device || uint64_t(*device)+10912u>0x100000000ull)return {};
+  const auto pointer=ReadOriginalFenceWord(*device+10896u,read);
+  if(!pointer)return {};
+  const auto issued=ReadOriginalFenceWord(*device+10908u,read);
+  if(!issued)return {};
+  const auto completed=ReadOriginalFenceWord(*pointer,read);
+  if(!completed)return {};
+  return uint32_t(*issued-ticket)>=uint32_t(*issued-*completed);
+}
 // USA 82886530..82886590: when the segment cursor is already at
 // start-4, the branch skips Kick. Only that no-kick path is native.
 // A nonempty segment must retain the real submission operation.
