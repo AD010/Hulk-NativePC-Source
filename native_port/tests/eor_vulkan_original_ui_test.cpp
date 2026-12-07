@@ -790,7 +790,7 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
 static void VerifyOpenNativeTargets(IRenderDevice* device,IDeviceContext* context) {
   namespace gpu=eor::gpu;
   namespace xdk=eor::xdk;
-  constexpr uint32_t w=64,h=32;
+  constexpr uint32_t w=320,h=200;
   const eor::native::Size screen{w,h},small{w/2,h/2};
   const eor::native::FrameGeometry frame{screen,screen,{0,0,w,h},1,false,true,screen};
   const auto make_state=[](uint32_t owner,eor::native::Size size) {
