@@ -1430,6 +1430,8 @@ using CapturedNativePrefixQueue=gpu::NativePrefixQueue<CapturedNativePrefix>;
 // A complete native frame must include EXACTLY the recorded Draw subsequence
 // and one terminal Present; discarded commands invalidate the full scene.
 bool ValidateOriginalCommandTimeline(const Frame& original) noexcept;
+// A cumulative source prefix starting at ordinal zero; never authorizes Present.
+bool ValidateOriginalOpenCommandTimeline(const Frame& original) noexcept;
 // Single-slot frame handoff for the native renderer. Never block guest
 // Present waiting for Vulkan; any overwritten frame is explicitly counted.
 struct DeliveredFrame {
