@@ -35,15 +35,29 @@ template<class Value> class ImmutableBufferCache {
     if(!Eligible(bytes))return;
     const auto key=MakeKey(kind,bytes);
     if(index_.contains(key))return; // collision: leave the verified entry intact
-    Entry entry{key,{bytes.begin(),bytes.end()},value};
-    entries_.push_front(std::move(entry));
-    try {index_.emplace(key,entries_.begin());}
-    catch (...) {entries_.pop_front();throw;}
-    used_+=bytes.size();
-    while(used_>budget_ || entries_.size()>max_entries_) {
-      auto& old=entries_.back();
-      used_-=old.bytes.size();index_.erase(old.key);entries_.pop_back();
+    Insert(key,bytes,value);
+  }
+  // The live mesh uploader owns an immutable payload through this call.
+  // Compute its key only once, including on a miss. The factory returns a
+  // nullable owner; a failed allocation never poisons the cache. Collisions
+  // still allocate independently and never replace the verified entry.
+  template<class Create>
+  Value FindOrCreate(uint32_t kind,std::span<const std::byte> bytes,Create&& create) {
+    if(!Eligible(bytes))return std::forward<Create>(create)();
+    const auto key=MakeKey(kind,bytes);
+    const auto found=index_.find(key);
+    if(found!=index_.end()) {
+      auto item=found->second;
+      if(std::equal(bytes.begin(),bytes.end(),item->bytes.begin())) {
+        entries_.splice(entries_.begin(),entries_,item);
+        return item->value;
+      }
+      return std::forward<Create>(create)();
     }
+    auto value=std::forward<Create>(create)();
+    if(value)try {Insert(key,bytes,value);}
+             catch (...) { /* cache is optional; retain the successful allocation */ }
+    return value;
   }
   size_t RetainedBytes() const noexcept {return used_;}
   size_t Size() const noexcept {return entries_.size();}
@@ -51,6 +65,18 @@ template<class Value> class ImmutableBufferCache {
  private:
   using Key=std::tuple<uint32_t,size_t,uint64_t>;
   struct Entry {Key key;std::vector<std::byte> bytes;Value value;};
+  void Insert(const Key& key,std::span<const std::byte> bytes,const Value& value) {
+    Entry entry{key,{bytes.begin(),bytes.end()},value};
+    entries_.push_front(std::move(entry));
+    try {
+      if(!index_.emplace(key,entries_.begin()).second) {entries_.pop_front();return;}
+    } catch (...) {entries_.pop_front();throw;}
+    used_+=bytes.size();
+    while(used_>budget_ || entries_.size()>max_entries_) {
+      auto& old=entries_.back();
+      used_-=old.bytes.size();index_.erase(old.key);entries_.pop_back();
+    }
+  }
   bool Eligible(std::span<const std::byte> bytes) const noexcept {
     return !bytes.empty() && max_entries_ && bytes.size()<=max_payload_ &&
            bytes.size()<=budget_ && budget_<=SIZE_MAX/2;

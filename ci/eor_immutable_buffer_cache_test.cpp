@@ -6,15 +6,46 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 using hulk::eor::gpu::ImmutableBufferCache;
 // Diligent's intrusive smart pointer exposes an overloaded operator&
  // that produces an out-parameter helper. A plain shared_ptr test cannot
  // reproduce that compilation error or catch destructive out-parameter use.
 struct OutParameterOwner {
   std::shared_ptr<int> value;
+  explicit operator bool() const noexcept {return bool(value);}
   int** operator&() noexcept {std::abort();}
 };
+static void TestSingleLookupAllocation() {
+  using Owner=OutParameterOwner;
+  std::array<std::byte,16> a{},b{},collision{};b[0]=std::byte{3};
+  constexpr uint64_t basis=0xcbf29ce484222325ull,prime=0x100000001b3ull;
+  const uint64_t w0=1,w1=(basis*prime)^((basis^w0)*prime);
+  std::memcpy(collision.data(),&w0,8);std::memcpy(collision.data()+8,&w1,8);
+  ImmutableBufferCache<Owner> cache(32,2,16);int creates=0;
+  const auto factory=[&]{return Owner{std::make_shared<int>(++creates)};};
+  const auto first=cache.FindOrCreate(2,a,factory);
+  assert(first && creates==1 && cache.RetainedBytes()==16);
+  assert(cache.FindOrCreate(2,a,factory).value==first.value && creates==1);
+  const auto other=cache.FindOrCreate(2,collision,factory);
+  assert(other.value!=first.value && creates==2 && cache.Size()==1);
+  assert(cache.FindOrCreate(2,a,factory).value==first.value && creates==2);
+  assert(!cache.FindOrCreate(2,b,[]{return Owner{};}) && cache.Size()==1);
+  try {cache.FindOrCreate(2,b,[]()->Owner{throw std::runtime_error("allocation");});assert(false);}catch(const std::runtime_error&){}
+  assert(cache.Size()==1 && cache.RetainedBytes()==16);
+  const auto second=cache.FindOrCreate(2,b,factory);
+  assert(second && creates==3 && cache.Size()==2);
+  assert(cache.FindOrCreate(2,a,factory).value==first.value);
+  auto third=cache.FindOrCreate(3,a,factory);
+  assert(third && third.value!=first.value && creates==4);
+  assert(!cache.Find(2,b) && cache.Size()==2 && cache.RetainedBytes()==32 && *second.value==3);
+  assert(cache.Find(2,a)->value==first.value);
+  cache.Clear();assert(cache.Size()==0 && cache.RetainedBytes()==0 && *first.value==1);
+  ImmutableBufferCache<Owner> disabled(0,0,0);
+  assert(disabled.FindOrCreate(2,a,factory) && disabled.Size()==0 && creates==5);
+}
 int main() {
+  TestSingleLookupAllocation();
   {
     ImmutableBufferCache<OutParameterOwner> gpu_cache(16,2,8);
     std::array<std::byte,8> bytes{};

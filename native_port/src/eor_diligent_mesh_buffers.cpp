@@ -64,20 +64,18 @@ uint64_t DiligentMeshUploadBackend::Create(const void* bytes, uint64_t length, u
   description.BindFlags = kind == 2 ? Diligent::BIND_INDEX_BUFFER : Diligent::BIND_VERTEX_BUFFER;
   const Diligent::BufferData initial{bytes,length};
   try {
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
     const auto payload=std::span<const std::byte>(
         static_cast<const std::byte*>(bytes),static_cast<size_t>(length));
     // Raw Xbox attribute buffers are deliberately not cached here.
     // Only identical immutable host buffers of the same kind may share
     // a native allocation; every Draw keeps its own source handle.
-    if(kind!=1u)
-      if(const auto* old=state_->immutable.Find(kind,payload))buffer=*old;
-    if(!buffer) {
+    const auto create=[&] {
+      Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
       state_->device->CreateBuffer(description,&initial,&buffer);
-      if(!buffer)return 0;
-      if(kind!=1u)try {state_->immutable.Remember(kind,payload,buffer);}
-                  catch (...) { /* cache is optional */ }
-    }
+      return buffer;
+    };
+    auto buffer=kind==1u?create():state_->immutable.FindOrCreate(kind,payload,create);
+    if(!buffer)return 0;
     const uint64_t handle=state_->next_handle;
     state_->live.emplace(handle,State::Entry{std::move(buffer),kind});
     ++state_->next_handle;
