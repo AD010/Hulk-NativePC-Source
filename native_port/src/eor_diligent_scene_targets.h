@@ -8,6 +8,7 @@
 #include "eor_original_clear_coverage.h"
 #include "eor_native_sample_relayout.h"
 #include "eor_original_surface_handoff.h"
+#include "eor_native_independent_surface_import.h"
 #include "eor_xdk_draw_capture.h"
 #include "eor_rectlist_raster_policy.h"
 #include <array>
@@ -886,6 +887,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     std::optional<xdk::OriginalSurfaceExtent> extent;
   };
   std::vector<DeferredDepth> deferred_depth;
+  const bool independent_epochs=HasIndependentOriginalSurfaceEpochs(source);
   OriginalSharedColorEvidence shared_color_evidence;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
     if(!id || !size.width || !size.height || size.width>8192u || size.height>8192u)return false;
@@ -1012,7 +1014,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        !register_color(state.original_rt0_guest_object,format->format.color))
       return fail("original color device/format/sample ownership changed");
     colors.insert(state.original_rt0_guest_object);
-    shared_color_evidence.Observe(state,fixed,format->samples,
+    if(!independent_epochs)shared_color_evidence.Observe(state,fixed,format->samples,
         format->format.color==NativeColorFormat::Rgba8,depth_consumed,clear_flags);
     if(draw || (clear_flags&0xeu)) {
       const auto count=draw ? OriginalDrawColorAttachmentCount(state,*mask) :
@@ -1151,9 +1153,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   }
   // Only a complete single-layout sequence with independently captured
   // Resolve storage can share its host image. Other layouts stay strict.
-  graph.identical_color_backing=shared_color_evidence.SharedOwners(colors);
+  if(!independent_epochs)graph.identical_color_backing=shared_color_evidence.SharedOwners(colors);
   // A mixed-size frame can still have a proven final-only color handoff.
-  if(graph.identical_color_backing.empty()) {
+  // A fully initialized native content epoch never inherits another image.
+  if(!independent_epochs && graph.identical_color_backing.empty()) {
     if(const auto handoff=OriginalTerminalColorHandoff(source);handoff &&
        colors.contains(handoff->first) && colors.contains(handoff->second))
       graph.identical_color_backing.emplace(handoff->first,handoff->second);
@@ -1201,10 +1204,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
   // this immutable set to split original multi-color clears safely.
   graph.colors.assign(colors.begin(),colors.end());
   graph.depths.assign(depths.begin(),depths.end());
-  auto handoffs=ImportOriginalSampleHandoffs(source,screen.guest_device,colors,depths,
-      [&](uint32_t id) {return graph.ColorFormat(id,NativeColorFormat::Unknown)==NativeColorFormat::Rgba8;});
-  graph.color_sample_relayouts=std::move(handoffs.color);
-  graph.depth_sample_relayouts=std::move(handoffs.depth);
+  if(!independent_epochs) {
+    auto handoffs=ImportOriginalSampleHandoffs(source,screen.guest_device,colors,depths,
+        [&](uint32_t id) {return graph.ColorFormat(id,NativeColorFormat::Unknown)==NativeColorFormat::Rgba8;});
+    graph.color_sample_relayouts=std::move(handoffs.color);
+    graph.depth_sample_relayouts=std::move(handoffs.depth);
+  }
   // Build the complete native allocation equivalence before chronological
   // coverage checks. A proven 4x screen relayout can later be used with
   // another DSV or MRT slot. Equal dimensions alone do not authorize
