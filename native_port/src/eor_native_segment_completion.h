@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <optional>
 #include <memory>
+#include <mutex>
+#include <type_traits>
 #include <span>
 
 namespace hulk::eor::gpu {
@@ -69,7 +71,7 @@ inline bool ValidNativeSegmentBoundaries(std::span<const NativeSegmentBoundary> 
 class NativeSegmentCompletion final {
  public:
   static constexpr size_t Capacity=256;
-  struct Record {uint64_t frame=0,signal=0;NativeSegmentBoundary boundary{};};
+  struct Record {uint64_t frame=0,signal=0;NativeSegmentBoundary boundary{};bool delivered=false;};
   uint64_t NextSignal() const noexcept {return last_signal_==UINT64_MAX?0:last_signal_+1u;}
   bool CanRecordBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
     if(!frame || marks.empty() || marks.size()>Capacity || !NextSignal())return false;
@@ -91,7 +93,12 @@ class NativeSegmentCompletion final {
     latest_frame_=frame;
     // CanRecordBatch already proved every append on an isolated copy.
     for(const auto& mark:marks)(void)chronology_.Append(mark,UINT32_MAX,marks.front().device);
-    while(size_+marks.size()>Capacity) {first_=(first_+1)%Capacity;--size_;}
+    while(size_+marks.size()>Capacity) {
+      // The observational ledger may retire completed labels, but an
+      // independent writer cannot skip an unconsumed original checkpoint.
+      if(!records_[first_].delivered)writeback_history_lost_=true;
+      first_=(first_+1)%Capacity;--size_;
+    }
     for(const auto& boundary:marks) {
       records_[(first_+size_)%Capacity]={frame,signal,boundary};
       ++size_;
@@ -125,6 +132,26 @@ class NativeSegmentCompletion final {
     }
     return {};
   }
+  // Queue-owner thread only. A future independent physical writer must
+  // also authenticate the expected boundary at actual source submission.
+  // Deliver exactly the oldest outstanding checkpoint after its real
+  // fence completes. False from the callback MUST mean no side effects;
+  // it must preflight both words before writing either and never throw.
+  // No skipping missing witnesses, duplicate deliveries or evicted labels.
+  template<class Commit>
+  bool TryCommitWriteback(uint64_t frame,const NativeSegmentBoundary& expected,Commit&& commit) noexcept {
+    static_assert(std::is_nothrow_invocable_r_v<bool,Commit&,const NativeSegmentBoundary&>);
+    if(writeback_history_lost_ || !expected.writeback || !expected.writeback->Valid())return false;
+    for(size_t i=0;i<size_;++i) {
+      auto& r=records_[(first_+i)%Capacity];
+      if(r.delivered)continue;
+      if(r.frame!=frame || r.boundary!=expected || r.signal>completed_)return false;
+      if(!commit(r.boundary))return false;
+      r.delivered=true;
+      return true;
+    }
+    return false;
+  }
   // A closed source epoch must extend every already submitted checkpoint,
   // not just contain the last ticket. This verifies labels, not GPU completion.
   // expected_count is owned by the live executor; missing/evicted records fail.
@@ -146,6 +173,7 @@ class NativeSegmentCompletion final {
   std::array<Record,Capacity> records_{};
   size_t first_=0,size_=0;
   uint64_t last_signal_=0,completed_=0,latest_frame_=0;
+  bool writeback_history_lost_=false;
   NativeSegmentChronology chronology_;
 };
 // Original recovery 828946A0 may force the guest completion word to
@@ -157,8 +185,21 @@ class NativeSegmentCompletion final {
 class OriginalSegmentAuthority final {
  public:
   bool Valid() const noexcept {return !revoked_.load(std::memory_order_acquire);}
-  void Revoke() noexcept {revoked_.store(true,std::memory_order_release);}
+  void Revoke() noexcept {
+    std::lock_guard lock(commit_mutex_);
+    revoked_.store(true,std::memory_order_release);
+  }
+  // The callback is a bounded, non-reentrant CPU memory transaction only.
+  // Never wait for GPU progress, dispatch guest IRQs or enter recovery
+  // while holding this lock. Recovery revokes before its original body.
+  template<class Commit>
+  bool TryCommit(Commit&& commit) noexcept {
+    static_assert(std::is_nothrow_invocable_r_v<bool,Commit&>);
+    std::lock_guard lock(commit_mutex_);
+    return Valid() && commit();
+  }
  private:
+  std::mutex commit_mutex_;
   std::atomic<bool> revoked_{false};
 };
 inline OriginalSegmentAuthority g_original_segment_authority;
@@ -197,6 +238,15 @@ struct NativeSegmentSyncGeneration {
     if(matches && ValidNativeSegmentBoundaries(marks,command_count,device_id))return true;
     if(submitted_count || !matches)InvalidateSource();
     return false;
+  }
+  // An exact source-submission witness is still required at the call site.
+  // This is the transaction boundary, not permission to seize PM4 ownership.
+  template<class Commit>
+  bool TryCommitWriteback(uint64_t frame,const NativeSegmentBoundary& expected,Commit&& commit) noexcept {
+    if(!authority || !HasSourceAuthority())return false;
+    return authority->TryCommit([&]() noexcept {
+      return HasSourceAuthority() && completion.TryCommitWriteback(frame,expected,commit);
+    });
   }
   bool Matches(Device* d,Context* c) const noexcept {
     return d && c && device==d && context==c;
