@@ -31,6 +31,31 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_transfer_executor_is_linked_without_console_headers(self):
+        root = ROOT / "native_port/src"
+        adapter = (root / "eor_diligent_scene_targets.cpp").read_text()
+        executor = (root / "eor_diligent_native_transfer.cpp").read_text()
+        for name in ("eor_native_image_transfer.h", "eor_diligent_native_transfer.h",
+                     "eor_diligent_native_transfer.cpp"):
+            content = (root / name).read_text()
+            includes = re.findall(r'^\s*#include\s*[<"]([^>"]+)[>"]', content, re.M)
+            self.assertFalse(any(re.search(r'rex/|xdk|xenos|pm4|edram|native_x_renderer', item, re.I)
+                                 for item in includes), name)
+        self.assertIn("src/eor_diligent_native_transfer.cpp", TARGET.read_text())
+        self.assertIn("ci/eor_native_image_transfer_test.cpp", WORKFLOW.read_text())
+        self.assertIn("context->ResolveTextureSubresource(", executor)
+        self.assertIn("context->CopyTexture(args);", executor)
+        self.assertIn("PlanNativeImageTransfer(TransferImage(source->GetDesc())", executor)
+        self.assertNotIn("state_->context->ResolveTextureSubresource(", adapter)
+        self.assertNotIn("state_->context->CopyTexture(args);", adapter)
+        for entry, end in (("ResolveOriginalIntermediate(", "ResolveOriginalDepthIntermediate("),
+                           ("ResolveOriginalDepthIntermediate(", "IntermediateColorSRV("),
+                           ("ResolveScene()", "ResolvedColorSRV()")):
+            body = adapter.split("DiligentSceneTargets::" + entry, 1)[1].split(
+                "DiligentSceneTargets::" + end, 1)[0]
+            self.assertIn("PlanNativeImageTransfer(", body)
+            self.assertIn("SubmitNativeImageTransfer(", body)
+
     def test_native_resolve_reuse_tracks_all_packed_depth_writes(self):
         root = ROOT / "native_port/src"
         state = (root / "eor_diligent_backend_state.h").read_text()
