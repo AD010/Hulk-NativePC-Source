@@ -1,4 +1,5 @@
 #include "eor_diligent_scene_targets.h"
+#include "eor_native_image_transfer.h"
 #include "eor_physical_depth_attachment.h"
 #include "eor_depth20e4.h"
 #include "eor_spirv_depth20e4_resolve.h"
@@ -41,6 +42,42 @@ Diligent::TEXTURE_FORMAT Depth(NativeDepthFormat format) {
   }
 }
 bool Same(native::Size a,native::Size b) { return a.width==b.width && a.height==b.height; }
+NativeTransferImage TransferImage(const Diligent::TextureDesc& desc) noexcept {
+  return {desc.Width,desc.Height,desc.SampleCount,static_cast<uint32_t>(desc.Format)};
+}
+// The Vulkan submission boundary accepts physical images/regions only.
+// Original texture rectangles and Xbox state are decoded before this call.
+bool SubmitNativeImageTransfer(Diligent::IDeviceContext* context,
+    Diligent::ITexture* source,Diligent::ITexture* destination,
+    Diligent::ITexture* scratch,const NativeImageTransfer& transfer) {
+  using namespace Diligent;
+  if(!context || !source || !destination || source==destination)return false;
+  if(transfer.UsesScratch() && (!scratch || scratch==source || scratch==destination ||
+     !NativeTransferScratchMatches(TransferImage(source->GetDesc()),TransferImage(scratch->GetDesc()))))
+    return false;
+  if(transfer.Resolves()) {
+    ResolveTextureSubresourceAttribs args{};
+    args.Format=source->GetDesc().Format;
+    args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    context->ResolveTextureSubresource(source,transfer.UsesScratch()?scratch:destination,args);
+  }
+  if(transfer.Copies()) {
+    CopyTextureAttribs args{};
+    args.pSrcTexture=transfer.UsesScratch()?scratch:source;args.pDstTexture=destination;
+    Box box{};
+    if(!transfer.whole_images) {
+      const auto& r=transfer.region.source;
+      box=Box{r[0],r[2],r[1],r[3]};
+      args.pSrcBox=&box;
+      args.DstX=transfer.region.destination[0];args.DstY=transfer.region.destination[1];
+    }
+    args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    context->CopyTexture(args);
+  }
+  return true;
+}
 }
 struct DiligentSceneTargets::State {
   State(Diligent::IRenderDevice* d,Diligent::IDeviceContext* c):device(d),context(c){}
@@ -1102,39 +1139,26 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     // A partial copy can initialize untouched destination texels.
     // Do not expose the SRV until the union covers all original texels.
   }
-  const bool partial=mapped && !mapped->IsFull(src.Width,src.Height);
-  Diligent::ITexture* copy_source=state_->color.RawPtr();
-  if(partial && src.SampleCount>1) {
+  const auto physical=mapped?MakeNativeTransferRegion(mapped->source,mapped->destination):std::nullopt;
+  if(mapped && !physical)return false;
+  const auto transfer=PlanNativeImageTransfer(TransferImage(src),TransferImage(dst),
+      physical,false,reuse_msaa_scratch);
+  if(!transfer || state_->color.RawPtr()==it->second.RawPtr())return false;
+  Diligent::ITexture* scratch_image=nullptr;
+  if(transfer->UsesScratch()) {
     const auto scratch=state_->partial_msaa_scratch.find(state_->active_color);
-    if(scratch==state_->partial_msaa_scratch.end() || !scratch->second)return false;
-    copy_source=scratch->second.RawPtr();
+    if(scratch==state_->partial_msaa_scratch.end() || !scratch->second ||
+       !NativeTransferScratchMatches(TransferImage(src),TransferImage(scratch->second->GetDesc())))return false;
+    scratch_image=scratch->second.RawPtr();
+    if(scratch_image==state_->color.RawPtr() || scratch_image==it->second.RawPtr())return false;
   }
   try {
     // Each original Resolve captures the active host color contents at
     // this exact chronology point. A separate texture remains readable
     // while the source RT is rebound for subsequent original draws.
     state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
-    if(src.SampleCount>1 && !(partial && reuse_msaa_scratch)) {
-      ResolveTextureSubresourceAttribs args{};
-      args.Format=src.Format;
-      args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-      args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-      state_->context->ResolveTextureSubresource(state_->color,partial?copy_source:it->second.RawPtr(),args);
-    }
-    if(src.SampleCount==1 || partial) {
-      CopyTextureAttribs args{};
-      args.pSrcTexture=copy_source;args.pDstTexture=it->second;
-      Box box{};
-      if(mapped && !mapped->IsFull(src.Width,src.Height)) {
-        const auto& r=mapped->source;
-        box=Box{uint32_t(r[0]),uint32_t(r[2]),uint32_t(r[1]),uint32_t(r[3])};
-        args.pSrcBox=&box;
-        args.DstX=uint32_t(mapped->destination[0]);args.DstY=uint32_t(mapped->destination[1]);
-      }
-      args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-      args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-      state_->context->CopyTexture(args);
-    }
+    if(!SubmitNativeImageTransfer(state_->context.RawPtr(),state_->color.RawPtr(),
+        it->second.RawPtr(),scratch_image,*transfer)) {AbortScene();return false;}
     if(!BindOriginalAttachments()) {AbortScene();return false;}
     const auto destination=state_->formats.original_graph.SourceExtent(guest,state_->original);
     if(!source_region || source_region->IsFull(destination.width,destination.height) ||
@@ -1146,7 +1170,7 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     }
     // Only an actual partial MSAA path populated (or reused) scratch.
     // A full mapped rectangle resolves directly to the destination.
-    if(msaa_scratch_ready)*msaa_scratch_ready=partial && src.SampleCount>1;
+    if(msaa_scratch_ready)*msaa_scratch_ready=transfer->UsesScratch();
     return true;
   } catch (...) {AbortScene();return false;}
 }
@@ -1173,10 +1197,12 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
       original_src.width,original_src.height,original_dst.width,original_dst.height,
       src.Width,src.Height,dst.Width,dst.Height);
   if(!mapped)return false;
+  const auto physical=MakeNativeTransferRegion(mapped->source,mapped->destination);
+  if(!physical)return false;
+  const auto transfer=PlanNativeImageTransfer(TransferImage(src),TransferImage(dst),physical,true);
+  if(!transfer)return false;
   try {
     state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
-    CopyTextureAttribs args{};
-    args.pSrcTexture=state_->depth;args.pDstTexture=it->second;
     const bool padded_atlas=graph.three_cascade_atlas_padding.contains(guest);
     if(padded_atlas && !state_->completed_intermediates.contains(guest) &&
        !state_->intermediate_coverage.contains(guest)) {
@@ -1192,16 +1218,8 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
           RESOURCE_STATE_DEPTH_WRITE,STATE_TRANSITION_FLAG_UPDATE_STATE};
       state_->context->TransitionResourceStates(1,&barrier);
     }
-    Box box{};
-    if(src.Width!=dst.Width || src.Height!=dst.Height || !mapped->IsFull(src.Width,src.Height)) {
-      const auto& r=mapped->source;
-      box=Box{uint32_t(r[0]),uint32_t(r[2]),uint32_t(r[1]),uint32_t(r[3])};
-      args.pSrcBox=&box;
-      args.DstX=uint32_t(mapped->destination[0]);args.DstY=uint32_t(mapped->destination[1]);
-    }
-    args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    state_->context->CopyTexture(args);
+    if(!SubmitNativeImageTransfer(state_->context.RawPtr(),state_->depth.RawPtr(),
+        it->second.RawPtr(),nullptr,*transfer)) {AbortScene();return false;}
     if(!state_->completed_intermediates.contains(guest)) {
       auto& coverage=state_->intermediate_coverage[guest];
       const bool full=RecordOriginalResolveCoverage(coverage,region,
@@ -1330,11 +1348,11 @@ bool DiligentSceneTargets::ResolveScene() {
     state_->bound=false;
     state_->physical_mrt_count=0;
     if(state_->samples>1) {
-      Diligent::ResolveTextureSubresourceAttribs args;
-      args.Format=Color(state_->formats.color);
-      args.SrcTextureTransitionMode=Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-      args.DstTextureTransitionMode=Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-      state_->context->ResolveTextureSubresource(state_->color,state_->resolved,args);
+      const auto transfer=PlanNativeImageTransfer(TransferImage(state_->color->GetDesc()),
+          TransferImage(state_->resolved->GetDesc()),std::nullopt,false);
+      if(!transfer || transfer->op!=NativeTransferOp::Resolve ||
+         !SubmitNativeImageTransfer(state_->context.RawPtr(),state_->color.RawPtr(),
+            state_->resolved.RawPtr(),nullptr,*transfer)) {AbortScene();return false;}
     }
     state_->ready=true;
     state_->prepared=false; // require fresh frame validation before next BeginScene
