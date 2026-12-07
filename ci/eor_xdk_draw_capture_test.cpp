@@ -1099,13 +1099,13 @@ int main() {
   auto initial_prefix=capture.SnapshotNativePrefix({0,0});
   assert(initial_prefix && initial_prefix->calls.size()==1 &&
          initial_prefix->commands.size()==1);
-  const gpu::NativePrefixRange initial_range{1,0,0,1,1};
+  const hulk::eor::gpu::NativePrefixRange initial_range{1,0,0,1,1};
   assert(ValidateCapturedNativePrefix(initial_range,*initial_prefix));
   capture.Record(b);
   auto next_prefix=capture.SnapshotNativePrefix({1,1});
   assert(next_prefix && next_prefix->calls.size()==1 &&
          next_prefix->commands.size()==1 && next_prefix->commands[0].draw_ordinal==1);
-  const gpu::NativePrefixRange next_range{1,1,1,1,1};
+  const hulk::eor::gpu::NativePrefixRange next_range{1,1,1,1,1};
   assert(ValidateCapturedNativePrefix(next_range,*next_prefix));
   auto corrupt_prefix=*next_prefix;
   corrupt_prefix.commands[0].draw_ordinal=0;
@@ -1118,8 +1118,8 @@ int main() {
   assert(initial_prefix->calls.size()==1 && initial_prefix->commands[0].draw_ordinal==0);
   CapturedNativePrefixQueue queue;
   assert(queue.Begin(1));
-  assert(queue.Push(initial_range,std::move(*initial_prefix))==gpu::NativePrefixAdmission::Accepted);
-  assert(queue.Push(next_range,std::move(*next_prefix))==gpu::NativePrefixAdmission::Accepted);
+  assert(queue.Push(initial_range,std::move(*initial_prefix))==hulk::eor::gpu::NativePrefixAdmission::Accepted);
+  assert(queue.Push(next_range,std::move(*next_prefix))==hulk::eor::gpu::NativePrefixAdmission::Accepted);
   assert(queue.Close(1,2,2));
   auto delivered_prefix=queue.Take();
   assert(delivered_prefix && delivered_prefix->range==initial_range &&
