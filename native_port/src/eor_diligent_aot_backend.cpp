@@ -1654,6 +1654,21 @@ bool DiligentEorDirectBackend::ConfigureLivePrefix(
   if(!ArmOpenReplay(std::move(plan)))return false;
   s.live_prefix_scene=true;return true;
 }
+bool DiligentEorDirectBackend::ExtendLivePrefix(
+    VerifiedSceneFormat format,const OriginalOpenTargetPlan& plan) {
+  auto& s=*state_;
+  if(!s.scene_open || !s.live_prefix_scene || s.live_staging || s.finished ||
+     s.source_resolve_recorded || plan.sequence!=s.prepared_frame ||
+     !IsFrontAgnosticOpenPlan(plan) || plan.draws<s.recorded_draws ||
+     s.recorded_draws!=s.packed_constants.size() ||
+     plan.graph!=format.original_graph ||
+     !format.original_screen.exact_guest_to_native_targets_verified ||
+     format.original_screen.guest_device!=plan.device ||
+     format.original_screen.final_resolve_to_front_buffer_verified ||
+     format.original_screen.guest_front_buffer ||
+     !s.scene.PrepareOpen(s.frame,plan))return false;
+  s.format=std::move(format);s.live_staging=true;return true;
+}
 bool DiligentEorDirectBackend::SealLivePrefix(const xdk::Frame& source,
     VerifiedSceneFormat complete,const OriginalOpenTargetPlan& extended) {
   auto& s=*state_;

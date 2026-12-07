@@ -282,6 +282,13 @@ void RecordOriginalAotOpenPrefix(const native::FrameGeometry& frame,
     std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
     const EffectCatalog& effects,const ReflectionBank& reflection,
     ShaderBindingBackend& backend,const xdk::Frame& source,bool* began=nullptr);
+// Record the next authenticated delta in an already open scene. The caller
+// has appended its exact PSO/constant range before this operation.
+void RecordOriginalAotOpenDelta(const native::FrameGeometry& frame,
+    std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
+    const EffectCatalog& effects,const ReflectionBank& reflection,
+    ShaderBindingBackend& backend,const xdk::Frame& source,
+    size_t first_command,uint32_t first_draw);
 void FinishOriginalAotSuffix(const native::FrameGeometry& frame,
     std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
     const EffectCatalog& effects,const ReflectionBank& reflection,

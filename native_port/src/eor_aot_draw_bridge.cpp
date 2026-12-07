@@ -541,6 +541,31 @@ void RecordOriginalAotOpenPrefix(const native::FrameGeometry& frame,
     if(!forward.DrawIndexed(draw))throw std::runtime_error("Native open Draw failed");
   if(!forward.ReplayOpenTail())throw std::runtime_error("Native open command tail failed");
 }
+void RecordOriginalAotOpenDelta(const native::FrameGeometry& frame,
+    std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
+    const EffectCatalog& effects,const ReflectionBank& reflection,
+    ShaderBindingBackend& backend,const xdk::Frame& source,
+    size_t first_command,uint32_t first_draw) {
+  if(!xdk::ValidateOriginalOpenCommandTimeline(source) || !first_command ||
+     first_command>=source.commands.size() || first_draw>source.calls.size())
+    throw std::invalid_argument("Invalid live native command delta");
+  size_t counted=0;
+  for(size_t i=0;i<first_command;++i)
+    if(source.commands[i].draw_ordinal!=UINT32_MAX)++counted;
+  if(counted!=first_draw)throw std::invalid_argument("Native delta ordinal mismatch");
+  const auto commands=ValidateOriginalAotDrawSegment(source.sequence,first_draw,
+      std::span<const xdk::RawDraw>(source.calls).subspan(first_draw),draws,bank,effects,reflection);
+  native::ValidateNativeSceneBatch(frame,commands,true);
+  for(size_t i=first_command;i<source.commands.size();++i) {
+    const auto& event=source.commands[i];
+    if(event.draw_ordinal==UINT32_MAX && !backend.CanReplayOriginalXdkCommand(event))
+      throw std::invalid_argument("Unsupported native open delta command");
+  }
+  ForwardingBackend forward(draws,bank,reflection,backend,&source,nullptr,{},first_command,first_draw,true);
+  for(const auto& draw:commands)
+    if(!forward.DrawIndexed(draw))throw std::runtime_error("Native delta Draw failed");
+  if(!forward.ReplayOpenTail())throw std::runtime_error("Native delta command tail failed");
+}
 void FinishOriginalAotSuffix(const native::FrameGeometry& frame,
     std::span<const BoundIndexedDraw> draws,const ShaderBank& bank,
     const EffectCatalog& effects,const ReflectionBank& reflection,

@@ -187,6 +187,7 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
       std::span<const aot::BoundIndexedDraw> draws) override;
   bool PreflightOriginalClearOnlyScene(const xdk::Frame& source) override;
   bool ConfigureLivePrefix(VerifiedSceneFormat format,OriginalOpenTargetPlan plan);
+  bool ExtendLivePrefix(VerifiedSceneFormat format,const OriginalOpenTargetPlan& plan);
   bool SealLivePrefix(const xdk::Frame& source,VerifiedSceneFormat complete,
       const OriginalOpenTargetPlan& extended);
   const char* LastOriginalPreflightFailure() const noexcept override;

@@ -153,6 +153,37 @@ bool EorNativeFrameExecutor::BeginLivePrefix(const native::FrameGeometry& frame,
   (void)AbortLivePrefix();
   return false;
 }
+bool EorNativeFrameExecutor::AppendLivePrefix(const native::FrameGeometry& frame,
+    std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& prefix,
+    std::vector<std::shared_ptr<const void>> retained) noexcept {
+  if(!HasLivePrefix() || state_->completion_failed)return false;
+  try {
+    if(prefix.sequence!=state_->live_sequence || !prefix.native_prefix_epoch ||
+       prefix.native_prefix_epoch!=state_->live_epoch ||
+       prefix.commands.size()<=state_->live_commands || prefix.calls.size()<state_->live_draws ||
+       prefix.calls.size()>UINT32_MAX || draws.size()!=prefix.calls.size()-state_->live_draws ||
+       !xdk::ValidateOriginalOpenCommandTimeline(prefix) ||
+       !state_->pending.AppendOwners(prefix.sequence,retained))
+      throw std::invalid_argument("Native live delta identity or ownership mismatch");
+    if(!state_->backend->AppendOriginalScenePreflight(prefix.sequence,state_->live_draws,draws)) {
+      const auto* detail=state_->backend->LastOriginalPreflightFailure();
+      throw std::runtime_error(detail && *detail?detail:"Native delta PSO preflight failed");
+    }
+    aot::RecordOriginalAotOpenDelta(frame,draws,*state_->shaders,*state_->effects,
+        *state_->reflection,*state_->backend,prefix,state_->live_commands,state_->live_draws);
+    if(!state_->backend->SuspendForRecordedSegment())
+      throw std::runtime_error("Cannot suspend live Vulkan delta");
+    state_->context->Flush();
+    if(!state_->backend->ResumeAfterRecordedSegment())
+      throw std::runtime_error("Cannot resume live Vulkan delta");
+    state_->live_commands=prefix.commands.size();
+    state_->live_draws=static_cast<uint32_t>(prefix.calls.size());
+    return true;
+  } catch(const std::exception& e) {state_->SetFailure(e.what());}
+    catch(...) {state_->SetFailure("Native live delta recording failed");}
+  (void)AbortLivePrefix();
+  return false;
+}
 bool EorNativeFrameExecutor::AbortLivePrefix() noexcept {
   if(!state_)return true;
   if(!state_->live_sequence)return !state_->completion_failed;

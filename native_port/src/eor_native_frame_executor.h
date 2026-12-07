@@ -52,6 +52,9 @@ class EorNativeFrameExecutor final {
   bool BeginLivePrefix(const native::FrameGeometry& physical_frame,
       std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& prefix,
       std::vector<std::shared_ptr<const void>> retained) noexcept;
+  bool AppendLivePrefix(const native::FrameGeometry& physical_frame,
+      std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& prefix,
+      std::vector<std::shared_ptr<const void>> retained) noexcept;
   NativeFrameSubmission FinishLivePrefix(const native::FrameGeometry& physical_frame,
       std::span<const aot::BoundIndexedDraw> draws,const xdk::Frame& source,
       std::vector<std::shared_ptr<const void>> retained) noexcept;
