@@ -1,6 +1,7 @@
 #include "eor_xdk_guest_memory.h"
 #include "eor_native_save_crc_route.h"
 #include "eor_native_save_extent.h"
+#include "eor_original_fence_pending.h"
 #include "eor_guest_memory_range.h"
 #include <rex/ppc/context.h>
 #include <algorithm>
@@ -138,6 +139,17 @@ bool ReadOriginalPhysical(void* base,uint32_t address,std::byte* out,size_t size
 #else
   (void)base;(void)address;(void)out;(void)size;return false;
 #endif
+}
+
+bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
+  if(method!=0x82885bc0u || !base)return false;
+  const auto result=ReadOriginalFencePending(ctx.r3.u32,
+      [base](uint32_t address,std::byte* out,size_t size) noexcept {
+        return ReadGuest(base,address,out,size);
+      });
+  if(!result)return false;
+  ctx.r3.u64=*result?1u:0u;
+  return true;
 }
 
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
