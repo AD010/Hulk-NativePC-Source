@@ -298,3 +298,34 @@ open path and depth Resolve. Shadow sample/format agreement is still
 required; the legacy inherited-content path remains strict. New graph
 regressions cover zero pitch, descriptor mismatch and missing descriptor.
 No full guest synchronization ownership or game runtime claim is made.
+
+### Authentic writeback command proof
+
+The original issue routine 82885958 constructs ten BE32 words at r4
+and returns r4+40. The two writes are cursor then ticket; the physical
+address transformation is the low 29 bits plus the E-segment 4096-byte
+adjustment, OR 2. The original explicit CPU recovery stores are in
+the reverse order and must not be mistaken for host fence completion.
+The native observer now confirms all ten words and the return pointer,
+in addition to the prior retained-field and +2 chronology witnesses.
+Only authenticated metadata crosses the Vulkan boundary. No original
+packet execution or physical allocation is required by the native
+ledger itself. A missing/overwritten packet removes only writeback
+identity, never invents a completion. The two exact helper/test blobs
+df7aa96a8ef94fc9d0ba9c9b6809e1b4773545c9 and
+b9be36a47d6745a37973520e52a2363715279908 passed GCC and Clang with
+ASan/UBSan and no AVX: 338504 new packet mutation/identity cases per
+compiler. The PM4 consumer is not yet retired.
+
+The recovery callee 82894368 uses register reader/writer callbacks,
+defaults at 82893EC8/82893ED8, reads multiple MMIO indices and emits
+diagnostics. 82897648 builds a 256-byte message and calls an optional
+global callback at slot+24 with type 84. A native timeout must retain
+failure notification and ownership; a synthetic successful writeback
+does not replace these operations.
+
+Gate 374 failed before MSVC on three stale menu assertions after the
+concurrent Escape pulse change. Updated source checks to require the
+new synchronized pulse/reset, modifier guards and queue consumption;
+the same actual native input regression must run as well. No failed
+source test is disabled.

@@ -94,6 +94,51 @@ int main(){
     }) && reads==1u);
   }
   Check(!ReadOriginalFenceIssueWords(0xffffd000u,[](uint32_t,std::byte*,size_t) noexcept {Check(false);return false;}));
+  uint64_t packet_cases=0;
+  const auto packet_test=[&](uint32_t address,uint32_t segment,uint32_t cursor,uint32_t ticket) {
+    constexpr uint32_t packet=0x60000u;
+    const auto physical=[](uint32_t va){
+      return ((va%0x20000000u)+(va>=0xe0000000u?4096u:0u))|2u;
+    };
+    const OriginalFenceIssueWords words{ticket,{address,segment,cursor}};
+    const std::array<uint32_t,10> expected{0xc0003b00u,32767u,0xc0025800u,3u,
+        physical(address+4u),cursor|(segment%4u),0xc0025800u,3u,physical(address),ticket};
+    std::array<std::byte,40> payload{};
+    for(size_t i=0;i<expected.size();++i)for(size_t j=0;j<4u;++j)
+      payload[i*4u+j]=std::byte((expected[i]>>(8u*(3u-j)))&255u);
+    const auto check=[&](uint32_t returned,bool readable,bool expected_valid) {
+      size_t reads=0;
+      const bool ok=ConfirmOriginalFenceIssuePacket(words,packet,returned,
+          [&](uint32_t at,std::byte* out,size_t size) noexcept {
+            Check(!reads++ && at==packet && size==payload.size());
+            if(!readable)return false;
+            for(size_t i=0;i<size;++i)out[i]=payload[i];
+            return true;
+          });
+      Check(ok==expected_valid && reads==(returned==packet+40u?1u:0u));
+      ++packet_cases;
+    };
+    check(packet+40u,true,true);
+    check(packet+36u,true,false);
+    check(packet+40u,false,false);
+    for(size_t i=0;i<payload.size();++i)for(unsigned bit=0;bit<8u;++bit) {
+      payload[i]^=std::byte(1u<<bit);check(packet+40u,true,false);
+      payload[i]^=std::byte(1u<<bit);
+    }
+  };
+  for(uint32_t address:{4u,0x1ffffffcu,0x20000000u,0xdffffffcu,0xe0000000u,0xfffffff8u})
+    for(auto ticket:edge)packet_test(address,0xffffffffu,0x12345678u,ticket);
+  for(unsigned i=0;i<1000u;++i) {
+    auto address=next()&0xfffffffcu;
+    if(!address || address==0xfffffffcu)address=4u;
+    const auto segment=next(),cursor=next(),ticket=next();
+    packet_test(address,segment,cursor,ticket);
+  }
+  const auto no_packet_read=[](uint32_t,std::byte*,size_t) noexcept {Check(false);return false;};
+  Check(!ConfirmOriginalFenceIssuePacket({2u,{writeback,0,0}},0xffffffe0u,8u,no_packet_read));
+  Check(!ConfirmOriginalFenceIssuePacket({2u,{writeback,0,0}},3u,43u,no_packet_read));
+  Check(!ConfirmOriginalFenceIssuePacket({2u,{0xfffffffcu,0,0}},4u,44u,no_packet_read));
+  std::cout<<packet_cases<<" original fence packet identity and mutation cases\n";
   std::cout<<issue_checks<<" source issue/writeback identity cases\n";
   uint64_t checked=0;
   // Model the four actual early return branches and the two calls

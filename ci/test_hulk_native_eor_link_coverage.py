@@ -135,6 +135,12 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn('SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530", "828865C8", "82885B20", "8287B230"}', generator)
         self.assertIn("ReadOriginalGlobalFenceWaitSatisfied(ctx.r3.u32,read)", memory)
         self.assertIn("ReadOriginalGpuWatchdogNoMutation(ctx.r3.u32,ctx.r13.u32,read)", memory)
+        capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
+        self.assertIn("BeginOriginalFenceIssue(ctx.r3.u32,ctx.r4.u32,base)", generator)
+        self.assertIn("EndOriginalFenceIssue(issue,ctx.r3.u32,base)", generator)
+        issue = capture.split("void EndOriginalFenceIssue(",1)[1].split("std::optional<DeliveredFrame>",1)[0]
+        self.assertLess(issue.index("ConfirmOriginalFenceIssuePacket("), issue.index("g_collector.RecordNativeSegmentBoundary("))
+        self.assertIn("if(!confirmed)issue.boundary.writeback.reset();", issue)
         self.assertIn("return satisfied && *satisfied;", memory)
         self.assertIn("if(!cursor || *cursor!=uint32_t(*start-4u))return {};", fence)
         self.assertIn("if(!ticket)return true;", fence)

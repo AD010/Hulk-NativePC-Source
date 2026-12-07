@@ -521,9 +521,9 @@ h += r"""
 #define HULK_EOR_FENCE_ISSUE_HOOK(addr) \
     REX_EXTERN(__imp__sub_##addr); \
     REX_HOOK_RAW(sub_##addr) { \
-        const auto issue=::hulk::eor::xdk::BeginOriginalFenceIssue(ctx.r3.u32,base); \
+        const auto issue=::hulk::eor::xdk::BeginOriginalFenceIssue(ctx.r3.u32,ctx.r4.u32,base); \
         __imp__sub_##addr(ctx,base); \
-        ::hulk::eor::xdk::EndOriginalFenceIssue(issue,base); \
+        ::hulk::eor::xdk::EndOriginalFenceIssue(issue,ctx.r3.u32,base); \
     }
 #endif
 """

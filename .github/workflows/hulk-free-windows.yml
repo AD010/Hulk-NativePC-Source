@@ -1445,21 +1445,21 @@ jobs:
       # Generated source and compiler results may be retained ONLY in hulk-cloud.
       # No branch deletion or source modification after publication.
   source_preflight:
-    name: NativePC watchdog and independent allocation source and MSVC gate (no Release)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/qa/eor-watchdog-pitch-20261207' && github.event_name == 'push' && github.event.head_commit.message == 'One-time EoR watchdog and independent allocation candidate gate'
+    name: NativePC watchdog writeback and independent allocation source and MSVC gate (no Release)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/qa/eor-watchdog-pitch-20261207' && github.event_name == 'push' && github.event.head_commit.message == 'One-time EoR watchdog writeback and independent allocation candidate gate'
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
       - name: Checkout exact unmodified candidate workflow and source revision
         uses: actions/checkout@v4
         with:
-          ref: 'd521a57c3ffddf1985724b2ac5bd2a6600fc9439'
+          ref: '45415baad0899a6df9d94f8db49010bde1e7e006'
           persist-credentials: false
       - name: Run canonical Release source gate without private downloads
         shell: pwsh
         run: |
           $actual = (git rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $actual -ne 'd521a57c3ffddf1985724b2ac5bd2a6600fc9439') { throw 'Preflight checkout differs from candidate SHA' }
+          if ($LASTEXITCODE -ne 0 -or $actual -ne '45415baad0899a6df9d94f8db49010bde1e7e006') { throw 'Preflight checkout differs from candidate SHA' }
           python ci/run_hulk_source_preflight.py
           if ($LASTEXITCODE -ne 0) { throw 'Canonical Release source gate failed' }
       - name: Configure MSVC for candidate regression
@@ -1506,6 +1506,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original native fence query compile failed') } else {
             & $nativeFencePendingTest
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original native fence query regression failed') }
+          }
+          $input = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-input-test.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$input" native_port/tests/native_input_map_test.cpp native_port/src/launcher/native_input_map.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native input MSVC compile failed') } else {
+            & $input
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native input regression failed') }
           }
           if ($cppFailures.Count) { $cppFailures | ForEach-Object { Write-Host $_ }; throw 'EoR candidate MSVC regression failed' }
           Write-Host '[HULK/EOR-CANDIDATE] all targeted Windows regressions passed'

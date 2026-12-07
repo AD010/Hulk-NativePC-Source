@@ -63,6 +63,30 @@ bool ConfirmOriginalFenceIssueWords(uint32_t device,const gpu::OriginalFenceWrit
   const auto pointer=ReadOriginalFenceWord(device+10896u,read);
   return pointer && *pointer==words.address;
 }
+// The USA issue method emits ten words at its incoming r4 and returns
+// r4+40. The GPU address is the low 29 bits plus the E0000000 alias
+// adjustment, exactly the srwi/addi/rlwinm/add at 82885988..C0 and
+// 828859D0..E4. Keep all physical packet details in this import check.
+constexpr uint32_t OriginalFencePacketAddress(uint32_t address) noexcept {
+  return ((address&0x1fffffffu)+((((address>>20u)+512u)&0x1000u)))|2u;
+}
+template<class Reader>
+bool ConfirmOriginalFenceIssuePacket(const OriginalFenceIssueWords& words,
+    uint32_t packet,uint32_t returned,Reader&& read) noexcept {
+  if(!packet || (packet&3u) || uint64_t(packet)+40u>UINT32_MAX ||
+     returned!=packet+40u || !words.writeback.Valid())return false;
+  std::array<std::byte,40> bytes{};
+  if(!read(packet,bytes.data(),bytes.size()))return false;
+  const std::array<uint32_t,10> expected{0xc0003b00u,0x7fffu,0xc0025800u,3u,
+      OriginalFencePacketAddress(words.writeback.address+4u),words.writeback.EncodedCursor(),
+      0xc0025800u,3u,OriginalFencePacketAddress(words.writeback.address),words.ticket};
+  for(size_t i=0;i<expected.size();++i) {
+    uint32_t actual=0;
+    for(size_t j=0;j<4u;++j)actual=(actual<<8u)|std::to_integer<uint8_t>(bytes[i*4u+j]);
+    if(actual!=expected[i])return false;
+  }
+  return true;
+}
 // USA 82885C00..82885CC4, mapped PPC SHA256:
 // 8c7682146c4d7626116da5c44705e7bf82d7a7f57aae047efd9f0ae63fdacac6.
 // Return true only for original side-effect-free returns, NOT necessarily

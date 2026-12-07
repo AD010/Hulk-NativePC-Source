@@ -2421,7 +2421,7 @@ OriginalNativeSourceScope::~OriginalNativeSourceScope() noexcept {
 #endif
   }
 }
-OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept {
+OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t packet,uint8_t* base) noexcept {
   if(!CaptureEnabled() || !base || !device || (device&3u) ||
      uint64_t(device)+10912u>0x100000000ull ||
      g_source_scope_active.load())return {};
@@ -2438,12 +2438,12 @@ OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* b
     const auto prefix=g_collector.NextCommandPrefix();
     if(!ticket || !prefix || g_source_scope_active.load() ||
        g_source_scope_activity.load()!=activity)return {};
-    OriginalFenceIssueObservation issue{g_collector.NextFrameSequence(),activity,{device,*ticket,prefix}};
+    OriginalFenceIssueObservation issue{g_collector.NextFrameSequence(),activity,{device,*ticket,prefix},packet};
     if(words)issue.boundary.writeback=words->writeback;
     return issue;
   } catch(...) {return {};}
 }
-void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) noexcept {
+void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept {
   if(!issue.frame || !base || !CaptureEnabled() || g_source_scope_active.load() ||
      g_source_scope_activity.load()!=issue.activity)return;
   try {
@@ -2458,9 +2458,12 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) no
     if(!issued || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*issued) ||
        g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
     if(issue.boundary.writeback) {
-      // Retain the two-word identity only when the original CPU stores
-      // corroborate it and the issued transition is still the same.
-      const bool confirmed=ConfirmOriginalFenceIssueWords(issue.boundary.device,*issue.boundary.writeback,read);
+      // Authenticate both CPU-retained fields and the exact original
+      // two-write command before exporting logical metadata. A transient
+      // packet that was already reused cannot authorize a native writeback.
+      const bool confirmed=ConfirmOriginalFenceIssueWords(issue.boundary.device,*issue.boundary.writeback,read) &&
+          ConfirmOriginalFenceIssuePacket({issue.boundary.ticket,*issue.boundary.writeback},
+              issue.packet_begin,returned,read);
       const auto after=ReadOriginalFenceWord(issue.boundary.device+10908u,read);
       if(!after || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*after) ||
          g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
