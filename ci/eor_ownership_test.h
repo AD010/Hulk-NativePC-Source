@@ -107,6 +107,7 @@
 #include "eor_original_vm_context_action_builders_test.h"
 #include "eor_original_vm_context_damage_builders_test.h"
 #include "eor_original_vm_context_damage_registry_test.h"
+#include "eor_original_vm_context_input_builders_test.h"
 #include "eor_original_vm_instance_copy_test.h"
 #include "eor_original_vm_instance_archive_test.h"
 #include "eor_original_owner_registry_test.h"
@@ -226,6 +227,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmContextActionBuilders();
   TestOriginalVmContextDamageBuilders();
   TestOriginalVmContextDamageRegistry();
+  TestOriginalVmContextInputBuilders();
   TestOriginalVmInstanceCopy();
   TestOriginalVmInstanceArchive();
   TestOriginalOwnerRegistry();
