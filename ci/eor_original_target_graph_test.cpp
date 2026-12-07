@@ -665,6 +665,20 @@ int main() {
     capture.RecordCommand(shared_resolve);
     capture.RecordCommand(RawCommand{CommandKind::Present,0x82880778u,0x8263A018u,{1,5}});
     auto shared_backing_frame=capture.Finish();
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(shared_backing_frame));
+    auto independent=shared_backing_frame;
+    auto complete_second_clear=shared_clear;
+    complete_second_clear.captured_clear_targets=shared_resolve.captured_resolve_targets;
+    independent.commands.insert(independent.commands.begin()+3,complete_second_clear);
+    assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    const auto independent_plan=gpu::PlanOriginalNativeTargets(independent,1280,720);
+    assert(independent_plan &&
+           independent_plan->format.original_graph.identical_color_backing.empty() &&
+           independent_plan->format.original_graph.ColorBacking(4u)==4u);
+    auto partial_second_clear=independent;
+    partial_second_clear.commands[3].captured_clear->has_rect=true;
+    partial_second_clear.commands[3].captured_clear->rect={0,0,640,360};
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(partial_second_clear));
     const auto shared_backing_plan=gpu::PlanOriginalNativeTargets(shared_backing_frame,1280,720);
     assert(shared_backing_plan);
     assert(shared_backing_plan->format.original_graph.ColorBacking(4u)==2u);
