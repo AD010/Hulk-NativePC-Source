@@ -675,6 +675,39 @@ int main() {
     assert(independent_plan &&
            independent_plan->format.original_graph.identical_color_backing.empty() &&
            independent_plan->format.original_graph.ColorBacking(4u)==4u);
+    // The actual independently cleared cloud fixture also proves its
+    // open graph BEFORE the terminal Resolve/Present. The screen size
+    // and front owner are supplied explicitly from this test fixture.
+    auto open=independent;
+    open.commands.resize(open.commands.size()-2);
+    assert(ValidateOriginalOpenCommandTimeline(open));
+    assert(!ValidateOriginalCommandTimeline(open));
+    const auto prefix=gpu::PlanOriginalNativeTargetPrefix(
+        open,1u,5u,{1280,720},{2560,1600});
+    assert(prefix && prefix->sequence==open.sequence &&
+           prefix->commands==open.commands.size() && prefix->draws==0);
+    assert(prefix->graph.HasColor(2u) && prefix->graph.HasColor(4u) &&
+           prefix->graph.identical_color_backing.empty() &&
+           !prefix->graph.final_color && !prefix->graph.front_buffer);
+    assert(!gpu::PlanOriginalNativeTargetPrefix(open,2u,5u,{1280,720},{2560,1600}));
+    assert(!gpu::PlanOriginalNativeTargetPrefix(open,1u,4u,{1280,720},{2560,1600}));
+    assert(!gpu::PlanOriginalNativeTargetPrefix(open,1u,5u,{0,720},{2560,1600}));
+    assert(!gpu::PlanOriginalNativeTargetPrefix(independent,1u,5u,{1280,720},{2560,1600}));
+    auto terminal_open=independent;
+    terminal_open.commands.pop_back();
+    assert(ValidateOriginalOpenCommandTimeline(terminal_open));
+    assert(!gpu::PlanOriginalNativeTargetPrefix(terminal_open,1u,5u,{1280,720},{2560,1600}));
+    auto incomplete=open;
+    incomplete.commands[3].captured_clear->has_rect=true;
+    incomplete.commands[3].captured_clear->rect={0,0,640,360};
+    assert(!gpu::PlanOriginalNativeTargetPrefix(incomplete,1u,5u,{1280,720},{2560,1600}));
+    auto lost=open;
+    lost.dropped_commands=1;
+    assert(!ValidateOriginalOpenCommandTimeline(lost));
+    assert(!gpu::PlanOriginalNativeTargetPrefix(lost,1u,5u,{1280,720},{2560,1600}));
+    auto malformed=open;
+    malformed.commands[3].captured_clear.reset();
+    assert(!ValidateOriginalOpenCommandTimeline(malformed));
     auto partial_second_clear=independent;
     partial_second_clear.commands[3].captured_clear->has_rect=true;
     partial_second_clear.commands[3].captured_clear->rect={0,0,640,360};
