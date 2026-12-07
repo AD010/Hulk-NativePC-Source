@@ -32,15 +32,28 @@ template<class Ops> bool TestOriginalContextOwnerClass(std::uint32_t owner,std::
   if(!owner)return false;
   return IsOriginalContextMetadataDerived(ops.CallContextMetadata(ops.ReadWord(ops.ReadWord(owner)+8u),owner),expected,ops);
 }
+// USA 826B4648: ASCII case fold only, not the identifier normalization
+// at 826B46B0. The signed byte participates in the table address; retain
+// source-width address arithmetic (including negative table offsets).
+// The caller provides the original initialized table and readable text.
+template<class Ops> std::uint32_t HashOriginalContextAttributeName(std::uint32_t text,Ops& ops){
+  std::uint32_t state=0xffffffffu;
+  for(auto c=ops.ReadByte(text);c;c=ops.ReadByte(++text)){
+    if(c>=97u&&c<=122u)c-=32u;
+    const auto signed_byte=c<128u?c:c-256u;
+    state=(state>>8u)^ops.ReadWord(0x82e30c68u+4u*((state&255u)^signed_byte));
+  }
+  return ~state;
+}
 // USA 821B2FB0: search linked registration groups and their 16-byte
-// null-name terminated records. CRC call is supplied by the caller.
+// null-name terminated records. Use the original case-fold-only CRC.
 // On miss the 16-byte result is untouched. Original source identities.
 template<class Ops> bool FindOriginalContextAttributeRecord(std::uint32_t key,std::uint32_t request,std::uint32_t result,Ops& ops){
   for(auto group=ops.ReadWord(0x82e51e3cu);group;group=ops.ReadWord(group+28u)){
     if(ops.ReadWord(group)!=key)continue;
     for(auto rec=ops.ReadWord(group+4u);;rec+=16u){
       const auto name=ops.ReadWord(rec);if(!name)break;
-      if(ops.HashContextName(name)!=ops.ReadWord(request))continue;
+      if(HashOriginalContextAttributeName(name,ops)!=ops.ReadWord(request))continue;
       const auto text=ops.ReadWord(rec+8u);ops.WriteWord(result+4u,text);
       std::uint32_t len=0;while(ops.ReadByte(text+len))++len;
       ops.WriteWord(result+8u,len);
