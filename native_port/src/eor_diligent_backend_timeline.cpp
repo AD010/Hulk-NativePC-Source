@@ -251,6 +251,14 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
   }
   return rt && depth && cleared && drew && resolved && !tiling;
 }
+bool DiligentEorDirectBackend::SuspendForRecordedSegment() {
+  return state_ && state_->scene_open && !state_->finished &&
+      !state_->source_resolve_recorded && state_->scene.SuspendForRecordedSegment();
+}
+bool DiligentEorDirectBackend::ResumeAfterRecordedSegment() {
+  return state_ && state_->scene_open && !state_->finished &&
+      !state_->source_resolve_recorded && state_->scene.ResumeAfterRecordedSegment();
+}
 bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
     const xdk::RawCommand& cmd) {
   if(!state_)return false;

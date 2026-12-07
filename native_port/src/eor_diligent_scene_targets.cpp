@@ -1136,6 +1136,24 @@ bool DiligentSceneTargets::EnsureOriginalSingleDrawTarget() {
   if(!BindOriginalAttachments()) {AbortScene();return false;}
   return true;
 }
+bool DiligentSceneTargets::SuspendForRecordedSegment() {
+  if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound ||
+     !state_->formats.original_graph.active())return false;
+  try {
+    // Actual attachment contents survive the implicit render-scope end.
+    // Physical MRT caching must not survive the command-buffer reset.
+    state_->context->SetRenderTargets(0,nullptr,nullptr,Diligent::RESOURCE_STATE_TRANSITION_MODE_NONE);
+    state_->physical_mrt_count=0;
+    return true;
+  } catch(...) {AbortScene();return false;}
+}
+bool DiligentSceneTargets::ResumeAfterRecordedSegment() {
+  if(!state_ || !state_->prepared || !state_->bound || state_->mrt_bound ||
+     !state_->formats.original_graph.active())return false;
+  // Rebind the exact logical RT0/DSV pair. The next Draw restores MRT,
+  // viewport, scissor, PSO, constants and descriptor state as usual.
+  return BindOriginalAttachments();
+}
 bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
   if(!state_ || !state_->bound || state_->mrt_bound || !state_->formats.original_graph.active())return false;
   if(state_->formats.original_graph.HasUnusedColor(guest)) {

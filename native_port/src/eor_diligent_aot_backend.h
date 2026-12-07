@@ -192,6 +192,8 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
       const xdk::RawCommand& command) const override;
   bool ReplayOriginalXdkCommand(
       const xdk::RawCommand& command) override;
+  bool SuspendForRecordedSegment();
+  bool ResumeAfterRecordedSegment();
 
   // Arm before AOT preflight, consume only in BeginScene; preflight
   // remains whole-frame and validates the exact full target contract.

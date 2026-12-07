@@ -2080,6 +2080,10 @@ class DiligentSceneTargets {
       const Diligent::GraphicsPipelineDesc& pipeline);
   bool RestoreOriginalDrawColorTargets();
   bool EnsureOriginalSingleDrawTarget();
+  // Close the implicit host render scope before a real queue submit,
+  // without dropping logical owners or clearing any attachment contents.
+  bool SuspendForRecordedSegment();
+  bool ResumeAfterRecordedSegment();
   native::Size ActiveHostExtent() const noexcept;
   uint32_t ActiveOriginalColor() const noexcept;
   uint32_t ActiveOriginalDepth() const noexcept;

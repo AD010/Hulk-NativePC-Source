@@ -240,11 +240,19 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         const bool final=prefix==source.commands.size();
         const bool intermediate=last.kind==xdk::CommandKind::Resolve &&
             last.gpr[3]!=source.commands.back().gpr[1];
-        // Flush only after an actual completed native intermediate copy,
-        // outside an explicit render pass. DrawIndexed rebinds its PSO
-        // and all shader resources after the context reset. Other prefix
-        // records are coalesced into the next safe submission boundary.
-        if(!final && !intermediate)return;
+        // The default path retains the established intermediate Resolve
+        // boundary. In the opt-in open replay, an exact source ticket can
+        // also close a completed Draw/Clear scope; the graph's logical
+        // attachments remain owned throughout this host queue submission.
+        const bool exact_checkpoint=marks[next-1].prefix==prefix;
+        const bool recorded_draw=last.kind==xdk::CommandKind::DrawVertices ||
+            last.kind==xdk::CommandKind::DrawIndexedVertices ||
+            last.kind==xdk::CommandKind::DrawVerticesUP ||
+            last.kind==xdk::CommandKind::EndVertices;
+        const bool early=open && exact_checkpoint &&
+            (recorded_draw || last.kind==xdk::CommandKind::ClearF);
+        const bool submit_now=intermediate || early;
+        if(!final && !submit_now)return;
         const auto batch=marks.subspan(committed,next-committed);
         state->segment_completion.Observe(state->segment_fence->GetCompletedValue());
         if(!state->segment_completion.CanRecordBatch(source.sequence,batch)) {
@@ -253,12 +261,17 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
           committed=next;return;
         }
         const auto signal=state->segment_completion.NextSignal();
+        const bool restore=open && submit_now && !final;
+        if(restore && !state->backend->SuspendForRecordedSegment())
+          throw std::runtime_error("Native segment attachment suspend failed");
         state->context->EnqueueSignal(state->segment_fence,signal);
         if(!state->segment_completion.RecordSubmittedBatch(source.sequence,batch,signal))
           throw std::runtime_error("Native segment fence identity invariant failed");
         committed=next;
-        if(intermediate) {
+        if(submit_now && !final) {
           state->context->Flush();
+          if(restore && !state->backend->ResumeAfterRecordedSegment())
+            throw std::runtime_error("Native segment attachment restore failed");
           state->segment_completion.Observe(state->segment_fence->GetCompletedValue());
         }
       }

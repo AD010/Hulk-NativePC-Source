@@ -5618,10 +5618,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
           // Prefer an already available complete frame to speculative
           // module compilation. Do not hold the capture lock in Vulkan.
           bool waiting_for_present=false;
-          if(shader_attempts) {
+          if(shader_attempts)try {
             std::lock_guard lock(g_mutex);
             waiting_for_present=!retired && !g_frames_for_native.Peek();
-          }
+          } catch(...) {waiting_for_present=false;}
           if(waiting_for_present)
             PrewarmNativePrefixShaders(chunk->range.frame,chunk->range.draw_begin,
                 chunk->payload.calls,shader_attempts);
