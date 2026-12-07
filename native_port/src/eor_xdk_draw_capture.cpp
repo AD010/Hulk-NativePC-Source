@@ -904,7 +904,7 @@ std::optional<CapturedNativePrefix> FrameCapture::SnapshotNativePrefix(
   if(!HasCompletePrefix() || begin.command>=commands_.size() || begin.draw>calls_.size() ||
      (begin.command && commands_[begin.command-1].kind==CommandKind::Present))return {};
   CapturedNativePrefix out;
-  if(!native_prefix_epoch_)native_prefix_epoch_=std::make_shared<const uint8_t>(0);
+  if(!native_prefix_epoch_)native_prefix_epoch_=std::make_shared<const uint8_t>(uint8_t{0});
   out.native_prefix_epoch=native_prefix_epoch_;
   out.calls.assign(calls_.begin()+begin.draw,calls_.end());
   out.commands.assign(commands_.begin()+begin.command,commands_.end());
