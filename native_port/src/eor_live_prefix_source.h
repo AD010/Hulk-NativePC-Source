@@ -1,0 +1,53 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <memory>
+#include <utility>
+
+namespace hulk::eor::gpu {
+// Owner-thread assembly of immutable source deltas. A shared epoch identity
+// is minted by FrameCapture, never from a guest address or a GPU fence.
+// Completing an epoch does not authorize GPU work or source-ticket signals.
+template<class Frame,class Prefix,std::size_t MaxCommands=512,std::size_t MaxDraws=256>
+class LivePrefixSource final {
+ public:
+  template<class Range>
+  bool Append(const Range& r,Prefix&& delta) noexcept {
+    if(!r.frame || r.frame<sequence_)return false;
+    if(r.frame>sequence_) {Reset();sequence_=r.frame;}
+    if(rejected_ || !delta.native_prefix_epoch || !r.command_count ||
+       r.command_begin!=frame_.commands.size() || r.draw_begin!=frame_.calls.size() ||
+       r.command_count!=delta.commands.size() || r.draw_count!=delta.calls.size() ||
+       r.draw_count>r.command_count || r.command_count>MaxCommands-frame_.commands.size() ||
+       r.draw_count>MaxDraws-frame_.calls.size() ||
+       (frame_.native_prefix_epoch && frame_.native_prefix_epoch!=delta.native_prefix_epoch)) {
+      Reject();return false;
+    }
+    try {
+      frame_.sequence=r.frame;frame_.native_prefix_epoch=delta.native_prefix_epoch;
+      frame_.commands.insert(frame_.commands.end(),std::make_move_iterator(delta.commands.begin()),
+                             std::make_move_iterator(delta.commands.end()));
+      frame_.calls.insert(frame_.calls.end(),std::make_move_iterator(delta.calls.begin()),
+                          std::make_move_iterator(delta.calls.end()));
+      return true;
+    } catch(...) {Reject();return false;}
+  }
+  const Frame* Source() const noexcept {
+    return !rejected_ && frame_.native_prefix_epoch && !frame_.commands.empty()?&frame_:nullptr;
+  }
+  bool Extends(const Frame& complete) const noexcept {
+    const auto* open=Source();
+    return open && !complete.dropped && !complete.dropped_commands &&
+        complete.sequence==open->sequence && complete.native_prefix_epoch==open->native_prefix_epoch &&
+        complete.commands.size()>=open->commands.size() && complete.calls.size()>=open->calls.size();
+  }
+  void Reject() noexcept {frame_=Frame{};rejected_=true;}
+  void Reset() noexcept {frame_=Frame{};sequence_=0;rejected_=false;}
+  uint64_t Sequence() const noexcept {return sequence_;}
+ private:
+  Frame frame_{};
+  uint64_t sequence_=0;
+  bool rejected_=false;
+};
+} // namespace hulk::eor::gpu

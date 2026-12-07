@@ -1421,12 +1421,14 @@ struct Frame {
   uint32_t dropped_commands = 0;
   // Optional authentic standalone ticket issues, in original command-prefix order.
   std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries;
+  std::shared_ptr<const uint8_t> native_prefix_epoch;
 };
 // Immutable source command delta. It preserves absolute Draw ordinals,
 // including ranges captured before Present. It is never GPU completion.
 struct CapturedNativePrefix {
   std::vector<RawDraw> calls;
   std::vector<RawCommand> commands;
+  std::shared_ptr<const uint8_t> native_prefix_epoch;
 };
 bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
     const CapturedNativePrefix& prefix) noexcept;
@@ -1522,6 +1524,7 @@ class FrameCapture {
   std::vector<RawCommand> commands_;
   std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries_;
   bool native_segments_invalid_=false;
+  mutable std::shared_ptr<const uint8_t> native_prefix_epoch_;
 };
 // Read-only source-proven guest callsite frequency and ABI variability.
 // An LR identifies a callsite lead, NOT an original engine method or layout.

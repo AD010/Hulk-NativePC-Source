@@ -904,6 +904,8 @@ std::optional<CapturedNativePrefix> FrameCapture::SnapshotNativePrefix(
   if(!HasCompletePrefix() || begin.command>=commands_.size() || begin.draw>calls_.size() ||
      (begin.command && commands_[begin.command-1].kind==CommandKind::Present))return {};
   CapturedNativePrefix out;
+  if(!native_prefix_epoch_)native_prefix_epoch_=std::make_shared<const uint8_t>(0);
+  out.native_prefix_epoch=native_prefix_epoch_;
   out.calls.assign(calls_.begin()+begin.draw,calls_.end());
   out.commands.assign(commands_.begin()+begin.command,commands_.end());
   const gpu::NativePrefixRange range{NextFrameSequence(),begin.command,begin.draw,
@@ -936,6 +938,7 @@ Frame FrameCapture::Finish() {
   out.calls.swap(calls_);
   out.commands.swap(commands_);
   out.native_segment_boundaries.swap(native_segment_boundaries_);
+  out.native_prefix_epoch=std::move(native_prefix_epoch_);
   native_segments_invalid_=false;
   dropped_=0;
   dropped_commands_=0;
@@ -955,6 +958,7 @@ void FrameCapture::Reset() {
   calls_.clear();
   commands_.clear();
   native_segment_boundaries_.clear();native_segments_invalid_=false;
+  native_prefix_epoch_.reset();
   dropped_=0;
   dropped_commands_=0;
 }

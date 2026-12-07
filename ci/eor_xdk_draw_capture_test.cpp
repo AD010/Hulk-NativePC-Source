@@ -1,3 +1,4 @@
+#include "../native_port/src/eor_live_prefix_source.h"
 #include "../native_port/src/eor_xdk_draw_capture.h"
 #include "../native_port/src/eor_clip_coverage.h"
 #include "eor_rectlist_post_vs_test.h"
@@ -1144,13 +1145,23 @@ int main() {
   assert(queue.Push(initial_range,std::move(*initial_prefix))==hulk::eor::gpu::NativePrefixAdmission::Accepted);
   assert(queue.Push(next_range,std::move(*next_prefix))==hulk::eor::gpu::NativePrefixAdmission::Accepted);
   assert(queue.Close(1,2,2));
+  hulk::eor::gpu::LivePrefixSource<Frame,CapturedNativePrefix> live_prefix;
   auto delivered_prefix=queue.Take();
   assert(delivered_prefix && delivered_prefix->range==initial_range &&
          delivered_prefix->payload.calls[0].function==a.function);
+  assert(live_prefix.Append(delivered_prefix->range,std::move(delivered_prefix->payload)));
   delivered_prefix=queue.Take();
   assert(delivered_prefix && delivered_prefix->range==next_range &&
          delivered_prefix->payload.calls[0].function==b.function && queue.Empty());
+  assert(live_prefix.Append(delivered_prefix->range,std::move(delivered_prefix->payload)));
   Frame first=capture.Finish();
+  assert(live_prefix.Extends(first));
+  auto other_epoch=first;other_epoch.native_prefix_epoch=std::make_shared<const uint8_t>(0);
+  assert(!live_prefix.Extends(other_epoch));
+  capture.Record(a);
+  auto reset_prefix=capture.SnapshotNativePrefix({0,0});
+  assert(reset_prefix && reset_prefix->native_prefix_epoch!=first.native_prefix_epoch);
+  capture.Reset();
   assert(first.sequence==1 && first.dropped==0);
   assert(first.calls.size()==2 && first.calls[0].function==0x8288E318u);
   assert(first.calls[1].gpr[7]==11);
