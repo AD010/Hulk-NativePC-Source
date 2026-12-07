@@ -4505,32 +4505,19 @@ gpu::OriginalProjectionFailureDetails DescribeOriginalProjectionFailure(
   }
   return out;
 }
-std::optional<AutomaticSceneContract> OriginalTargetContract(
+std::optional<AutomaticSceneContract> ProjectAutomaticSceneContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
-    const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
+    const gpu::OriginalSourceTargetFormat& target,xdk::OriginalSurfaceExtent source,
+    bool open,const char** rejection,gpu::OriginalTargetFailureWitness* witness) {
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<AutomaticSceneContract> {
     if(rejection)*rejection=reason;
     return {};
   };
-  const char* target_rejection=nullptr;
-  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness,backbuffer);
-  const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
-  if(!target && (reason=="Resolve requires initialized color target" ||
-                 reason=="Draw blends with uninitialized RT0")) {
-    const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
-    if(!overwrites.ordinals.empty())
-      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness,backbuffer);
-  }
-  if(!target) {
-    if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
-    return {};
-  }
   if(witness){*witness={};witness->phase="projection";}
   AutomaticSceneContract result{};
-  result.format=target->format;
+  result.format=target.format;
   const auto& graph=result.format.original_graph;
-  const auto source=graph.extents.at(graph.final_color);
   const double source_aspect=double(source.width)/source.height;
   const bool aspect_change=uint64_t(backbuffer.width)*source.height!=
                            uint64_t(backbuffer.height)*source.width;
@@ -4642,15 +4629,75 @@ std::optional<AutomaticSceneContract> OriginalTargetContract(
   setup.backbuffer=backbuffer;setup.original_guest={source.width,source.height};
   setup.engine_draw_hook_verified=true;
   setup.offline_shader_cache_verified=true;
-  setup.samples=target->samples;
+  setup.samples=target.samples;
   setup.projection_hook_verified=aspect_change;
   result.output=native::PlanFrame(setup);
   if(witness){witness->phase="output";witness->draw=UINT32_MAX;witness->rt0=0;witness->depth=0;}
   if(!result.output.direct_engine_path_ready)return reject("output: native frame setup incomplete");
-  if(!gpu::OriginalTargetGraphFitsBudget(result.format.original_graph,result.output))
+  if(!gpu::OriginalTargetGraphFitsBudget(result.format.original_graph,result.output,
+      gpu::kMaxOriginalSceneImageBytes,open))
     return reject("output: original target graph exceeds host budget");
   return result;
 }
+std::optional<AutomaticSceneContract> OriginalTargetContract(
+    const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
+    const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
+  if(rejection)*rejection=nullptr;
+  const auto reject=[&](const char* reason)->std::optional<AutomaticSceneContract> {
+    if(rejection)*rejection=reason;
+    return {};
+  };
+  const char* target_rejection=nullptr;
+  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness,backbuffer);
+  const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
+  if(!target && (reason=="Resolve requires initialized color target" ||
+                 reason=="Draw blends with uninitialized RT0")) {
+    const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
+    if(!overwrites.ordinals.empty())
+      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness,backbuffer);
+  }
+  if(!target) {
+    if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";
+    return {};
+  }
+  return ProjectAutomaticSceneContract(frame,backbuffer,pack,*target,
+      target->format.original_graph.extents.at(target->format.original_graph.final_color),
+      false,rejection,witness);
+}
+struct AutomaticOpenContract {
+  AutomaticSceneContract contract;
+  gpu::OriginalOpenTargetPlan plan;
+};
+std::optional<AutomaticOpenContract> OriginalOpenTargetContract(const Frame& frame,
+    native::Size backbuffer,const OfflineShaderPack& pack,uint32_t front,
+    uint32_t initial_samples=0,const char** rejection=nullptr) {
+  gpu::OriginalFullColorOverwrites overwrites;
+  const char* detail=nullptr;
+  auto plan=gpu::PlanCapturedOriginalNativeTargetPrefix(frame,front,backbuffer,&detail);
+  const auto reason=detail?std::string_view(detail):std::string_view{};
+  if(!plan && (reason=="Resolve requires initialized color target" ||
+               reason=="Draw blends with uninitialized RT0")) {
+    overwrites=ProveOriginalFullColorOverwrites(frame,pack);
+    if(!overwrites.ordinals.empty())
+      plan=gpu::PlanCapturedOriginalNativeTargetPrefix(frame,front,backbuffer,&detail,&overwrites);
+  }
+  if(!plan) {
+    if(rejection)*rejection=detail?detail:"open original target graph rejected";
+    return {};
+  }
+  const auto& g=plan->graph;
+  const auto first=g.colors.empty()?g.depths.front():g.colors.front();
+  // The open scene's initial bookkeeping sample count remains fixed
+  // until the actual terminal color is known. Every attachment uses
+  // the independently observed per-owner sample count, not this default.
+  const auto samples=initial_samples?initial_samples:g.Samples(first,0);
+  gpu::OriginalSourceTargetFormat target{gpu::OriginalOpenSceneFormat(*plan,&overwrites),samples};
+  auto contract=ProjectAutomaticSceneContract(frame,backbuffer,pack,target,
+      {plan->logical_screen.width,plan->logical_screen.height},true,rejection,nullptr);
+  if(!contract)return {};
+  return AutomaticOpenContract{std::move(*contract),std::move(*plan)};
+}
+
 bool SameAutomaticScene(const AutomaticSceneContract& a,
                         const AutomaticSceneContract& b) noexcept {
   const auto& x=a.format.original_screen;
@@ -4908,7 +4955,8 @@ struct AutomaticEorOwner {
   bool checked_accepts=false,checked_rebuild=false;
 
   AutomaticEorOwner(OriginalFrameGpu host,
-      std::shared_ptr<AutomaticEorResources> source,AutomaticSceneContract source_contract)
+      std::shared_ptr<AutomaticEorResources> source,AutomaticSceneContract source_contract,
+      std::optional<gpu::OriginalOpenTargetPlan> live_open=std::nullopt)
       :worker_host(host),owner_swapchain(host.swap_chain()),
        resources(std::move(source)),pack(resources->pack),contract(std::move(source_contract)),
        scene(host.device(),host.context()),meshes(resources->meshes),
@@ -4980,7 +5028,7 @@ struct AutomaticEorOwner {
         host.device(),host.context(),scene,meshes,shaders,*pack.shaders,*pack.effects,
         contract.output,contract.format,std::vector<gpu::NativeEorPassResources>{},
         std::vector<gpu::NativeEorDrawBuffers>{},std::move(bind),
-        std::move(composite));
+        std::move(composite),std::move(live_open));
 #ifdef _WIN32
     if(host.window)
       native_executor=std::make_unique<gpu::EorNativeFrameExecutor>(
@@ -5039,7 +5087,10 @@ struct AutomaticEorOwner {
   }
   std::vector<aot::BoundIndexedDraw> Prepare(const Frame& frame,
       std::vector<std::shared_ptr<const model::UploadedOriginalModel>>& retained,
-      gpu::OriginalTargetFailureWitness* failure=nullptr) {
+      gpu::OriginalTargetFailureWitness* failure=nullptr,size_t first_ordinal=0,
+      bool continuation=false) {
+    if(first_ordinal>frame.calls.size() || (!continuation && first_ordinal))
+      throw std::invalid_argument("Invalid original material staging range");
     if(failure){*failure={};failure->phase="material preparation";}
     const auto mark_draw=[&](size_t ordinal,const char* phase) {
       if(!failure)return;
@@ -5051,6 +5102,7 @@ struct AutomaticEorOwner {
         failure->depth=live.original_depth_guest_object;
       }
     };
+    if(!continuation) {
     std::map<std::string,std::string,std::less<>> pc_bindings;
     if(ui::PcPromptInputActive()) {
       for(const char* key:{"hulk_bind_confirm","hulk_bind_back","hulk_bind_primary",
@@ -5065,8 +5117,9 @@ struct AutomaticEorOwner {
         native_af==2?2:native_af==1?1:-1;
     if(!backend->SetHostPresentationOptions(encoded_af,std::move(pc_bindings)))
       throw std::runtime_error("Native host settings cannot change during an active scene");
+    }
     std::vector<aot::BoundIndexedDraw> ordered;
-    ordered.reserve(frame.calls.size());
+    ordered.reserve(frame.calls.size()-first_ordinal);
     // Strong owners remain attached to this source frame until the
     // existing worker's Vulkan queue completion barrier.
     std::map<uint32_t,std::shared_ptr<const model::UploadedOriginalModel>> models;
@@ -5078,7 +5131,7 @@ struct AutomaticEorOwner {
     // Discover only source-proven texture candidates. Request ALL unique
     // original archive owners for the sampled texture set (bounded).
     // A unique match among an incomplete subset is not archive proof.
-    for(size_t ordinal=0;ordinal<frame.calls.size();++ordinal) {
+    for(size_t ordinal=first_ordinal;ordinal<frame.calls.size();++ordinal) {
       mark_draw(ordinal,"archive candidate preparation");
       const auto& call=frame.calls[ordinal];
       const auto& parent=call.original_engine_shader_method;
@@ -5152,7 +5205,7 @@ struct AutomaticEorOwner {
     }
     if(!borrowed.empty())backend->AdoptVerifiedResidentWorldMeshes(borrowed);
     native::FrameMeshLookup mesh_lookup(borrowed);
-    for(size_t i=0;i<frame.calls.size();++i) {
+    for(size_t i=first_ordinal;i<frame.calls.size();++i) {
       mark_draw(i,"native material and geometry preparation");
       const auto& call=frame.calls[i];
       const auto ordinal=static_cast<uint32_t>(i);
