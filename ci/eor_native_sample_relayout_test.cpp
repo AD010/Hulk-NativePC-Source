@@ -28,6 +28,34 @@ int main() {
   assert(!MapOriginalOffscreenSampleGrid(half,screen,{2560,1601},true,4u));
   assert(!MapOriginalOffscreenSampleGrid(screen,screen,native,true,4u));
   assert(!MapOriginalOffscreenSampleGrid({},screen,native,true,4u));
+  // Exhaustively compare closure against independent reachability on
+  // every undirected graph of five vertices, for every seed set.
+  // IDs 1..5 are actual owners, 6 is unrelated, zero is invalid.
+  for(uint32_t edges=0;edges<1024u;++edges) {
+    std::set<std::pair<uint32_t,uint32_t>> pairs;
+    uint32_t bit=0;
+    for(uint32_t a=1;a<=5;++a)for(uint32_t b=a+1;b<=5;++b,++bit)
+      if(edges&(1u<<bit))pairs.emplace(a,b);
+    for(uint32_t seed=0;seed<32u;++seed) {
+      std::set<uint32_t> actual,expected;
+      for(uint32_t i=1;i<=5;++i)if(seed&(1u<<(i-1u))) {
+        actual.insert(i);expected.insert(i);
+      }
+      std::vector<uint32_t> stack(expected.begin(),expected.end());
+      while(!stack.empty()) {
+        const auto at=stack.back();stack.pop_back();
+        for(const auto& [a,b]:pairs) {
+          const auto next=a==at?b:b==at?a:0u;
+          if(next && expected.insert(next).second)stack.push_back(next);
+        }
+      }
+      auto invalid=pairs;invalid.emplace(0u,1u);invalid.emplace(0u,6u);
+      PropagateNativeSampleGridOwners(actual,invalid);
+      assert(actual==expected && !actual.contains(6u) && !actual.contains(0u));
+      PropagateNativeSampleGridOwners(actual,invalid);
+      assert(actual==expected);
+    }
+  }
   // Test EVERY sample of both source and two actual host extents.
   for(const auto w:{1280u,2560u}) {
     const uint32_t h=w==1280u?720u:1600u;
