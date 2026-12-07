@@ -50,6 +50,15 @@ inline std::optional<OriginalSurfaceObject> ReadUsaSurfaceObject(
   return DecodeUsaSurfaceObject(owner,OriginalSurfaceWord(bytes.data()),
       OriginalSurfaceWord(bytes.data()+4),OriginalSurfaceWord(bytes.data()+12));
 }
+// Only a verified replay-local resource epoch may change this identity.
+// The immutable source object is copied before calling this function.
+inline constexpr bool RemapLogicalSurfaceOwner(std::optional<OriginalSurfaceObject>& desc,
+    uint32_t raw,uint32_t replay) noexcept {
+  if(!desc)return true;
+  if(!raw || !replay || desc->owner!=raw)return false;
+  desc->owner=replay;
+  return true;
+}
 inline constexpr bool MatchesLogicalSurface(const OriginalSurfaceObject& source,
     uint32_t owner,OriginalSurfaceExtent extent,uint32_t samples,
     uint32_t encoding,bool depth) noexcept {
