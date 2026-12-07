@@ -204,3 +204,57 @@ support. The existing experimental executor mode still starts from
 a complete source frame. No original waits, PM4 writeback or IRQ
 ownership removed on incomplete evidence. Manual Release unchanged,
 no new Windows binary or real GPU regression result in this pass.
+
+## Incremental Draw preflight and early logical screen — 2026-12-07
+
+Production commit a69fe8d047a721c26d76e6bd28f83f265b73a25d:
+the opt-in staged EorNativeFrameExecutor route now preflights its initial
+Draw range before BeginScene, and admits the remaining PSO/constant range
+only after the preceding Draws actually recorded. The same existing
+source material/raster/geometry and Vulkan binding checks run for both
+ranges. Absolute frame/ordinal, prepared range and actually recorded
+range must agree; a failed continuation aborts and cannot retry Present.
+Normal complete-frame preflight remains unchanged by default. The
+existing AOT forwarding regression checks the exact same command order
+and one Begin/Resolve/Composite, and refusal after the first Draw.
+Windows integration not executed in this pass.
+
+Logical source screen recovery in bb04dd29f86b4592bca046567e8c576691f62030:
+reused mapped USA image SHA256
+aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29.
+The derived renderer constructor 8263ADB0..8263AE38 (exclusive),
+SHA256 7f3d4724f29eec44b4cbc69afe9ae035a2d000180eb4dcf889ba8e279aecf823,
+assigns vtable 8206B008, zeros +1216/+1220/+1224, and stores this
+in singleton 82E78710 at 8263AE0C.
+Initialization 8263AF08..8263B05C, SHA256
+21fc469c0dd0788e63c1e6c2b3737d30cda8d330b46cd22e6e498207b1fb1dee,
+stores r4/r5 width/height at 82E2D990/94 (8263AF34/38),
+sets +1216 to 1, and passes +1220 as device-output address.
+The +1224 texture is constructed from these same two dimensions
+at 8263AFAC and stored at 8263AFC0. The special Present caller
+8263B308..8263B35C SHA256
+7a50baae2578d0fd08d80f29dfdcf12af74418b5942713719a1aa418d8e823e3
+uses owner+1224 -> +16 -> +24 at both Resolve and Present.
+That path does NOT establish universal terminal texture ownership.
+
+The live ClearF/Resolve capture now reads the actual engine singleton,
+validates vtable, initialization state, and SAME current source device,
+and snapshots logical dimensions twice. The explicit capture-derived
+prefix planner does not need future terminal dimensions. It rejects
+missing or changed observations. The experimental replay uses this
+evidence for early allocation when it agrees with the completed source.
+No old frame's front pointer or guessed 720p extent is used.
+Exact blobs 1b203664e92665d974d23f28d41dc8acedf77cf7 (reader) and
+ae68c7ba57107a81e7f56dc040d674346086b922 (test) compiled with GCC and
+Clang, strict warnings, ASan/UBSan, no AVX/AVX2: 10000 deterministic
+valid observations per compiler plus wrong-device, bad-vtable, mutation,
+address-overflow and unreadable-region rejection. The graph integration
+fixture uses a separately aligned device identity (8bdd7977), not a
+weakened production guard. Actual runtime capture and graph/PSO/Vulkan
+integration still need Windows testing.
+
+Outstanding: live prefix owner construction, append-only material and
+runtime/font geometry staging, actual command replay from the received
+FIFO rather than a completed source timeline, and real guest-ticket
+handoff only after native submission. Do not disable original PM4,
+writeback, IRQ or Xenos service on the basis of these partial changes.
