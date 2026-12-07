@@ -1945,6 +1945,12 @@ class DiligentSceneTargets {
   // its immutable image store while the scene remains bound. No terminal
   // color or swapchain authority is manufactured by either operation.
   bool PrepareOpen(const native::FrameGeometry& frame,OriginalOpenTargetPlan plan);
+  // Seal only a complete authenticated source frame whose allocations
+  // are already owned by the open scene. The caller must have verified
+  // that the closed source extends the exact immutable recorded prefix.
+  // This does not replay the remaining commands or physically Present.
+  bool SealOpen(const native::FrameGeometry& frame,const xdk::Frame& source,
+      const OriginalFullColorOverwrites* overwrites=nullptr);
   bool SetDepthBound(bool bind);
   bool SetOriginalColorTarget(uint32_t guest);
   // Draw-only MRT scope: all images must already belong to the verified
