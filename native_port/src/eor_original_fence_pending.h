@@ -38,6 +38,15 @@ struct OriginalFenceIssueWords {
   uint32_t ticket=0;
   gpu::OriginalFenceWritebackIdentity writeback{};
 };
+// Exactly one direct BL to 82885958 was found in the mapped USA image:
+// 828863A8 in 828862A0. The caller forms r4 = device->cursor + 4 at
+// 828862B4..BC, then moves it to r4 at 828863A0. No wrapped pointer
+// or indirect/unknown callsite is authority to attach a native label.
+constexpr bool OriginalFenceIssueCallMatches(uint64_t lr,uint32_t packet,
+    const OriginalFenceIssueWords& words) noexcept {
+  return lr==0x828863acull && words.writeback.Valid() && packet && !(packet&3u) &&
+      uint64_t(words.writeback.cursor)+4u==packet && uint64_t(packet)+40u<=UINT32_MAX;
+}
 template<class Reader>
 std::optional<OriginalFenceIssueWords> ReadOriginalFenceIssueWords(uint32_t device,
     Reader&& read) noexcept {

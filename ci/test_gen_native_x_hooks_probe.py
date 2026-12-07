@@ -176,9 +176,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "HULK_EOR_HAVOK_CATCHUP_HOOK(82738B58)" in cpp
     assert "HULK_EOR_HAVOK_CATCHUP_HOOK(82611740)" not in cpp
     assert "HULK_NATIVE_X_HOOK(82738B58" not in cpp
-    for address in segment_roles:
+    for address, role in segment_roles.items():
         assert "HULK_NATIVE_X_HOOK(" + address + "," in cpp
         assert "case 0x" + address + "u: return true;" in cpp
+        assert "case 0x" + address + "u: return OriginalSourceCall::" + role + ";" in cpp
+        assert "case 0x" + address + "u: return native_x_renderer::Call::k" + role + ";" not in cpp
+    assert "role==::hulk::eor::xdk::OriginalSourceCall::KickSegment || role==::hulk::eor::xdk::OriginalSourceCall::NewSegment" in cpp
 # Seed preparation and actual hook generation must agree about new USA
 # entrypoints which did not exist in the old PE mapping. Failure here is
 # cheap, whereas discovering this drift on the private runner wastes a build.

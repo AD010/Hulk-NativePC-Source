@@ -370,3 +370,77 @@ source-tag-to-segment proof and a cancellable progress path.
 Actions 375 returned startup_failure with no jobs, so this additional
 candidate has not passed the full Windows source gate. Manual main
 workflow and prior verified source revision remain intact.
+
+### Source issue admission and segment-scope chronology
+
+Scanned aligned direct PPC branch instructions across the authenticated mapped USA
+image. 82885958 has one direct BL at 828863A8, LR 828863AC, inside 828862A0.
+The packet pointer is device+48 cursor plus four bytes (828862B4..BC).
+828862A0 is directly called at 828864B8 (Kick) and 828932C4 (alternate segment
+commit). Hash of mapped 828862A0..828865C4 range:
+903b5c6d08f2b194aeb5cf39dfa05431c9b6f76fd4f651a72a303e8de4f415d8.
+
+Correction to the initial scope hypothesis: prior CompiledSourceCall omitted both
+KickSegment and NewSegment, so standalone Kick was NOT counted as a graphics
+scope. The actual defect was missing segment concurrency accounting, while
+the intentional incomplete-Draw rejection was already correct. The new source
+role map includes those two roles only in the EoR source selector, not the
+legacy NativeX enum. A single CAS-based stamp tracks graphics depth,
+segment depth and activity, so a same-thread standalone segment can
+publish while an incomplete Draw or foreign segment cannot. No wrapped
+or reused issue epoch is accepted. The caller LR, cursor+4, original
+two-write packet and retained fields must all agree; no label-only
+fallback is accepted. Segment unwinding revokes source label authority.
+This is capture provenance, NOT ownership of the physical writes.
+
+Exact locally tested Git blobs a1444bd741c4c654509e39b6b90c4a099c968a30,
+cf9679693166a2ccda4f63d353cfe1698ee7b1d5,
+cd1cd0d2b4c4806278b2c8e5ccc03f618ce97ed7,
+04fe6ff822d0c163fcb7c8a2a8699873ef3ac3bd:
+GCC and Clang strict C++20, ASan/UBSan, no AVX/AVX2;
+400000 scope transitions and 600005 caller/cursor cases per compiler,
+plus all previous portable segment/fence regressions. Windows codegen
+and actual gameplay remain unverified.
+
+### Typed host completion write and IRQ delivery
+
+Pinned SDK 4348a344eb86ae456e1ccf7d393085d720cc6ce6, command_processor.cpp
+Git blob a54d6d8f460cc8155e2dc93806c5872e75483f11:
+EVENT_WRITE_SHD (0x58) reads initiator/address/value, writes VGT_EVENT_INITIATOR
+low six bits, then samples counter if bit 31 is set, otherwise uses value.
+It aligns the physical address and implements all four endian modes.
+INTERRUPT (0x54) reads the CPU mask, dispatches source 1 to CPUs 0..5 in
+ascending order; higher bits are ignored. GraphicsSystem::MarkVblank
+separately increments the counter and dispatches source 0, CPU 2.
+The new typed native header contains no PM4 reader, Xenos enum, Vulkan
+or register file dependency. Its injected SDK route executes the real
+write/dispatch callbacks for synchronization-only mode; legacy host
+rendering still follows the original implementation. The unchanged
+PassSignalGate precedes both routes. No synthetic success, no new
+blocking wait, no suppression of the other ring operations or vblank.
+
+The exact source anchor hashes (FNV-1a, byte lengths checked against the
+actual pinned SDK) are EVENT 951133d6f5b00aa4 (867), IRQ
+3570f5642be21912 (488), EVENT gate 3700be283c8e63dc (175), IRQ gate
+ffa0a4dfba94db37 (161), include 2a658d1f47e39450 (44).
+The native header, source patch and test blobs are
+3940f263a019f6c313bb720771da2cb11f50397e,
+75326642c45a59dbe90e912ff3b2b8fb43b29f1c,
+bec876fce25e3bbdbc8e35d058d260dbddd8ded9.
+GCC/Clang local strict C++20+ASan/UBSan+no AVX/AVX2: 864000
+typed delivery cases per compiler, including ordered two-word writes.
+The exact patched SDK handler bodies were compiled in a mock
+CommandProcessor with the pinned original swap semantics and actual
+callback tracing, 928000 native-vs-legacy equivalence cases per compiler.
+This does not compile the complete SDK or execute game GPU commands.
+Patch fixture validated idempotence and rejection of five source
+anchor drifts plus incompatible generated header, before any changes.
+
+The native service now owns the delivery algorithm, but the original
+ring still decides when to deliver. No proof of exclusive Vulkan
+completion ownership has yet been made. Remaining prerequisites:
+a verified issue-to-physical-submission tag association, a safe
+cancellable progress path for nested Draw/Kick, one actual writer
+per completion, independent guest callback scheduling and native
+recovery semantics. Other physical EDRAM-content inheritance paths
+remain unchanged. Full Windows preflight is still required.

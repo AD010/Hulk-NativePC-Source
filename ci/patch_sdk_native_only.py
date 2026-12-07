@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import patch_sdk_hulk_thread_probe as thread_probe
 import patch_sdk_hulk_world_stream_trace as stream_trace
+import patch_sdk_hulk_native_signals as native_signals
 
 def patch_sdk(path: Path) -> None:
     source = path.read_text(encoding="utf-8-sig")
@@ -317,6 +318,7 @@ def main() -> int:
         patch_sync_only_optional_features(sdk)
         patch_sync_only_shader_storage(sdk)
         patch_provider_free_eor_sync(sdk)
+        native_signals.patch(sdk)
         patch_presenter_ownership(sdk)
         patch_sdk(path)
         patch_native_input_factory(sdk)

@@ -22,6 +22,8 @@ from patch_sdk_native_only import (patch_presenter_ownership, patch_headless_pro
                                     patch_sync_only_shader_storage, patch_provider_free_eor_sync, remove_retired_developer_probes,
                                     patch_native_input_factory, patch_guest_memory_protection)
 
+import patch_sdk_hulk_native_signals as native_signals
+
 from patch_sdk_hulk_xaudio2_output import (patch_xma_loop, XMA_LOOP_LAYOUT,
                                            XMA_LOOP_OLD, XMA_LOOP_NEW)
 
@@ -39,7 +41,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         generator = (ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
         self.assertIn('SOURCE_EOR_FENCE_ISSUE = {"82885958"}', generator)
         self.assertIn("gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*issued)", capture)
-        self.assertIn("g_source_scope_activity.load()!=issue.activity", capture)
+        self.assertIn("g_source_scopes.Matches({issue.activity},g_source_local_segments)", capture)
+        self.assertIn("OriginalFenceIssueCallMatches(source_lr,packet,*words)", capture)
+        self.assertIn("role==::hulk::eor::xdk::OriginalSourceCall::KickSegment || role==::hulk::eor::xdk::OriginalSourceCall::NewSegment", generator)
+        self.assertIn("g_source_scopes.Enter(segment_)", capture)
+        self.assertIn("g_source_scopes.Leave(segment_)", capture)
         self.assertIn("g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary)", capture)
         self.assertIn("if(!target_.ResolveScene(size))return false;", bridge)
         self.assertIn("terminal_copy_pending_=false;", bridge)
@@ -151,11 +157,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("ReadOriginalGlobalFenceWaitSatisfied(ctx.r3.u32,read)", memory)
         self.assertIn("ReadOriginalGpuWatchdogNoMutation(ctx.r3.u32,ctx.r13.u32,read)", memory)
         capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
-        self.assertIn("BeginOriginalFenceIssue(ctx.r3.u32,ctx.r4.u32,base)", generator)
+        self.assertIn("BeginOriginalFenceIssue(ctx.r3.u32,ctx.r4.u32,ctx.lr,base)", generator)
         self.assertIn("EndOriginalFenceIssue(issue,ctx.r3.u32,base)", generator)
         issue = capture.split("void EndOriginalFenceIssue(",1)[1].split("std::optional<DeliveredFrame>",1)[0]
         self.assertLess(issue.index("ConfirmOriginalFenceIssuePacket("), issue.index("g_collector.RecordNativeSegmentBoundary("))
-        self.assertIn("if(!confirmed)issue.boundary.writeback.reset();", issue)
+        self.assertIn("if(!confirmed || !after || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*after)", issue)
         self.assertIn("return satisfied && *satisfied;", memory)
         self.assertIn("if(!cursor || *cursor!=uint32_t(*start-4u))return {};", fence)
         self.assertIn("if(!ticket)return true;", fence)
@@ -1480,6 +1486,45 @@ class NativeEorLinkCoverage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remove_retired_developer_probes(sdk)
             self.assertEqual(thread.read_text(), thread_original)
+
+    def test_native_guest_signal_delivery_preserves_sdk_order(self):
+        sig = native_signals
+        native = (ROOT / "native_port/src/eor_native_guest_signal_service.h").read_text()
+        for forbidden in ("RingBuffer", "xenos::", "PM4_EVENT_WRITE_SHD", "Diligent::"):
+            self.assertNotIn(forbidden, native)
+        self.assertLess(native.index("write_initiator(event.initiator"), native.index("read_counter():"))
+        self.assertLess(native.index("read_counter():"), native.index("store(event.encoded_address"))
+        self.assertIn("native_signals.patch(sdk)", (ROOT / "ci/patch_sdk_native_only.py").read_text())
+        self.assertIn("TestNativeGuestSignalDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            cpp = sdk / "src/graphics/command_processor.cpp"
+            header = sdk / "include/rex/graphics/hulk_native_guest_signal_service.h"
+            cpp.parent.mkdir(parents=True)
+            header.parent.mkdir(parents=True)
+            original = sig.INCLUDE + sig.EVENT + sig.IRQ + sig.EVENT_GATE + "\n" + sig.IRQ_GATE + "\n"
+            cpp.write_text(original, encoding="utf-8")
+            sig.patch(sdk)
+            result = cpp.read_text()
+            for required in (sig.NATIVE_INCLUDE, sig.NATIVE_EVENT, sig.NATIVE_IRQ, sig.EVENT_GATE, sig.IRQ_GATE):
+                self.assertEqual(result.count(required), 1)
+            self.assertEqual(header.read_bytes(), (ROOT / "native_port/src/eor_native_guest_signal_service.h").read_bytes())
+            sig.patch(sdk)
+            self.assertEqual(cpp.read_text(), result)
+            for anchor in (sig.EVENT_GATE, sig.IRQ_GATE, sig.EVENT, sig.IRQ, sig.INCLUDE):
+                mutated = original.replace(anchor, "// SDK source drift\n", 1)
+                cpp.write_text(mutated, encoding="utf-8")
+                header.unlink(missing_ok=True)
+                with self.assertRaises(ValueError):
+                    sig.patch(sdk)
+                self.assertEqual(cpp.read_text(), mutated)
+                self.assertFalse(header.exists())
+            cpp.write_text(original, encoding="utf-8")
+            header.write_text("unexpected native signal service", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                sig.patch(sdk)
+            self.assertEqual(cpp.read_text(), original)
+            self.assertEqual(header.read_text(), "unexpected native signal service")
 
     def test_provider_free_eor_keeps_existing_guest_command_processor(self):
         with tempfile.TemporaryDirectory() as directory:

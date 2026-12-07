@@ -94,6 +94,27 @@ int main(){
     }) && reads==1u);
   }
   Check(!ReadOriginalFenceIssueWords(0xffffd000u,[](uint32_t,std::byte*,size_t) noexcept {Check(false);return false;}));
+  uint64_t issue_call_cases=0;
+  for(unsigned i=0;i<100000u;++i) {
+    const uint32_t cursor=next()&~3u;
+    const OriginalFenceIssueWords words{next(),{writeback,next(),cursor}};
+    const uint32_t packet=cursor+4u;
+    const bool expected=cursor<=UINT32_MAX-44u;
+    Check(OriginalFenceIssueCallMatches(0x828863acull,packet,words)==expected);
+    Check(!OriginalFenceIssueCallMatches(0x828863a8ull,packet,words));
+    Check(!OriginalFenceIssueCallMatches(0x1828863acull,packet,words));
+    Check(!OriginalFenceIssueCallMatches(0x828863acull,packet+4u,words));
+    Check(!OriginalFenceIssueCallMatches(0x828863acull,packet+1u,words));
+    auto invalid=words;invalid.writeback.address=0u;
+    Check(!OriginalFenceIssueCallMatches(0x828863acull,packet,invalid));
+    issue_call_cases+=6u;
+  }
+  for(uint32_t cursor:{0u,4u,0xffffffd0u,0xffffffd4u,0xfffffffcu}) {
+    const OriginalFenceIssueWords words{0,{writeback,0,cursor}};
+    Check(OriginalFenceIssueCallMatches(0x828863acull,cursor+4u,words)==(cursor<=UINT32_MAX-44u));
+    ++issue_call_cases;
+  }
+  std::cout<<issue_call_cases<<" exact original issue caller/cursor cases\n";
   uint64_t packet_cases=0;
   const auto packet_test=[&](uint32_t address,uint32_t segment,uint32_t cursor,uint32_t ticket) {
     constexpr uint32_t packet=0x60000u;
