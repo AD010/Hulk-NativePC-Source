@@ -1,0 +1,94 @@
+#pragma once
+#include "eor_native_independent_surface_epochs.h"
+#include "eor_xdk_draw_capture.h"
+#include <algorithm>
+#include <set>
+
+namespace hulk::eor::gpu {
+// Fast path based solely on logical attachment identities and full writes.
+// The normal native graph still independently verifies formats, raster,
+// texture ownership, Draws and Resolve rectangles. If this proof fails,
+// the transitional original-content handoff importer remains necessary.
+inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
+  if(source.commands.empty())return false;
+  const auto device=source.commands.back().gpr[0],front=source.commands.back().gpr[1];
+  if(!device || !front)return false;
+  std::set<uint32_t> owners;
+  // Reject direct sampling of any live attachment identity. Only the
+  // independently resolved texture may carry content between these passes.
+  const auto collect=[&](const xdk::OriginalVsMatrices& live) {
+    if(live.original_rt0_guest_object)owners.insert(live.original_rt0_guest_object);
+    if(live.original_depth_guest_object)owners.insert(live.original_depth_guest_object);
+  };
+  for(const auto& d:source.calls)if(d.observed_vs_matrices)collect(*d.observed_vs_matrices);
+  for(const auto& c:source.commands) {
+    if(c.captured_clear_targets)collect(*c.captured_clear_targets);
+    if(c.captured_resolve_targets)collect(*c.captured_resolve_targets);
+  }
+  if(owners.contains(front))return false;
+  NativeIndependentSurfaceEpochs epochs;
+  const auto observe=[&](const xdk::OriginalVsMatrices& live) {
+    if(live.original_guest_device!=device || !live.original_color_attachments)return false;
+    const auto& a=*live.original_color_attachments;
+    if(a[0].guest_object!=live.original_rt0_guest_object)return false;
+    for(size_t i=1;i<a.size();++i)if(a[i].guest_object)return false;
+    return epochs.Observe(live.original_rt0_guest_object,live.original_depth_guest_object);
+  };
+  bool terminal=false;
+  for(size_t i=0;i<source.commands.size();++i) {
+    const auto& c=source.commands[i];
+    if(c.gpr[0]!=device)return false;
+    if(terminal) {
+      if(xdk::IsOriginalTerminalTargetSelection(c.kind,c.gpr[1]))continue;
+      return c.kind==xdk::CommandKind::Present && c.gpr[1]==front &&
+          i+1u==source.commands.size();
+    }
+    if(c.draw_ordinal!=UINT32_MAX) {
+      if(c.draw_ordinal>=source.calls.size())return false;
+      const auto& d=source.calls[c.draw_ordinal];
+      if(!d.observed_vs_matrices || !observe(*d.observed_vs_matrices) || !epochs.Draw())return false;
+      const auto& live=*d.observed_vs_matrices;
+      for(auto id:live.original_texture_guest_objects)if(id && owners.contains(id))return false;
+      for(auto id:live.original_vertex_texture_guest_objects)if(id && owners.contains(id))return false;
+      continue;
+    }
+    switch(c.kind) {
+      case xdk::CommandKind::SetRenderTarget:
+        if(c.gpr[1]>3u || (c.gpr[1] && c.gpr[2]))return false;
+        if(!c.gpr[1])epochs.BindColor(c.gpr[2]);
+        break;
+      case xdk::CommandKind::SetDepthStencilSurface:
+        epochs.BindDepth(c.gpr[1]);break;
+      case xdk::CommandKind::ClearF: {
+        if(!c.captured_clear || !c.captured_clear_targets ||
+           !observe(*c.captured_clear_targets))return false;
+        const auto& live=*c.captured_clear_targets;
+        const auto& clear=*c.captured_clear;
+        if(clear.flags&1u) {
+          if(!live.original_color_extent ||
+             !xdk::IsOriginalFullTargetClear(clear,live.original_color_extent->width,
+                                                live.original_color_extent->height))return false;
+        }
+        if(clear.flags&0x30u) {
+          if(!live.original_depth_extent ||
+             !xdk::IsOriginalFullTargetClear(clear,live.original_depth_extent->width,
+                                                live.original_depth_extent->height))return false;
+        }
+        if(!epochs.FullClear(clear.flags))return false;
+        break;
+      }
+      case xdk::CommandKind::Resolve:
+        if(!c.captured_resolve_targets || !observe(*c.captured_resolve_targets) ||
+           !c.gpr[3] || owners.contains(c.gpr[3]) || !epochs.Resolve(c.gpr[1]))return false;
+        if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;
+        if(c.gpr[3]==front) {
+          if(c.gpr[1]!=0u)return false;
+          terminal=true;
+        }
+        break;
+      default:return false; // tiled and unobserved operations need the importer
+    }
+  }
+  return false;
+}
+} // namespace hulk::eor::gpu
