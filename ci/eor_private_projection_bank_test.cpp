@@ -5,6 +5,7 @@
 #include "../native_port/src/eor_effect_catalog.h"
 #include "../native_port/src/eor_live_projection.h"
 #include "../native_port/src/eor_spirv_clip_position.h"
+#include "../native_port/src/eor_spirv_clip_row_proof.h"
 #include "../native_port/src/eor_spirv_full_color_write.h"
 #include "../native_port/src/eor_spirv_sample_depth20e4.h"
 #include "../native_port/src/eor_spirv_vertex_float_bits.h"
@@ -305,6 +306,9 @@ int main(int argc,char** argv) {
       const auto* v=bank.Find(vs,aot::Stage::Vertex);
       const auto* r=reflection.Find(vs,aot::Stage::Vertex);
       Require(v && r && bank.Find(ps,aot::Stage::Pixel),"Scroll original source pair missing");
+      const auto rows=aot::ProveScalarClipRowScaling(v->spirv,11u);
+      std::cout<<"[HULK/PRIVATE-PROJECTION] scroll dataflow="<<(rows?"proved":rows.rejection)
+               <<" opcode="<<rows.opcode<<'\n';
       const auto vp=r->view_projection;
       const auto world=r->world;
       std::cout<<"[HULK/PRIVATE-PROJECTION] scroll reflection world="<<world.index<<":"<<world.count
@@ -313,7 +317,7 @@ int main(int argc,char** argv) {
                <<" unit_w="<<aot::SupportsOriginalUnitWClipProgram(*v)<<'\n';
     });
     const bool scroll=aot::AuthorizeScrollProjection(bank,effects,reflection);
-    std::cout<<"[HULK/PRIVATE-PROJECTION] 35507B65 pass 1 identical audited program="
+    std::cout<<"[HULK/PRIVATE-PROJECTION] 35507B65 pass 1 verified position program="
              <<(scroll?"yes":"no")<<'\n';
     if(scroll)effects.ForEachPair([&](uint32_t effect,uint32_t pass,
         const aot::Digest& vs,const aot::Digest&) {

@@ -64,7 +64,8 @@ inline bool ScalarReadsOriginalMatrix(const Blob& shader,RegisterSpan range) {
 }
 // Run 041 rejected the authenticated 35507B65 pass 1. Its source SHA is
 // obtained from the original effect ledger, never a transient guest address.
-// If the private executable is different, retain the strict projection gate.
+// If neither exact equivalence nor the executable dataflow proves the
+// reflected clip rows, retain the strict projection gate.
 template<class Effects>
 bool AuthorizeScrollProjection(ShaderBank& bank,const Effects& effects,
     const ReflectionBank& reflection) {
@@ -78,7 +79,7 @@ bool AuthorizeScrollProjection(ShaderBank& bank,const Effects& effects,
        reflected->view_projection.index!=11u || reflected->view_projection.count!=4u ||
        !ScalarReadsOriginalMatrix(*vertex,reflected->world) ||
        !ScalarReadsOriginalMatrix(*vertex,reflected->view_projection))return;
-    verified=bank.AuthorizeIdenticalWorldViewPosition(vs);
+    verified=bank.AuthorizeVerifiedWorldViewPosition(vs);
   });
   return verified;
 }

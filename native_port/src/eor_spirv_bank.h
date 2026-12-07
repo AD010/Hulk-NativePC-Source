@@ -153,7 +153,7 @@ class ShaderBank {
   void Load(const std::filesystem::path& private_bank);
   const Blob* Find(const Digest& shader_sha256, Stage stage) const;
   // Load-time only, before publishing an immutable bank to render workers.
-  bool AuthorizeIdenticalWorldViewPosition(const Digest& source);
+  bool AuthorizeVerifiedWorldViewPosition(const Digest& source);
   // Lazily analyze only shaders actually used by the game. Concurrent
   // readers share the same immutable result; a new bank has a new cache.
   std::shared_ptr<const std::vector<SpirvImageResource>> Images(

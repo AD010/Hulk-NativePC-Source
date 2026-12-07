@@ -4,12 +4,15 @@
 #include "../native_port/src/eor_spirv_point_size.h"
 #include "../native_port/src/eor_spirv_static_registers.h"
 #include "../native_port/src/eor_spirv_clip_position.h"
+#include "../native_port/src/eor_spirv_clip_row_proof.h"
 #include "../native_port/src/eor_spirv_full_color_write.h"
 #include "../native_port/src/eor_spirv_cube_gamma.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
+#include <string_view>
 #include <stdexcept>
 #include <vector>
 using namespace hulk::eor::aot;
@@ -40,6 +43,42 @@ void Write(const std::filesystem::path& p,const std::vector<uint8_t>& bytes){
 }
 void Bad(std::function<void()> f) {bool threw=false;try{f();}catch(const std::invalid_argument&){threw=true;} assert(threw);}
 int main() {
+  {
+    // Synthetic SSA dataflow, never a dump of the private source.
+    std::vector<uint32_t> w{0x07230203u,0x10500u,0u,300u,0u};
+    const auto emit=[&](uint32_t op,std::initializer_list<uint32_t> v){
+      w.push_back((static_cast<uint32_t>(v.size()+1u)<<16u)|op);w.insert(w.end(),v);
+    };
+    const auto name=[&](uint32_t id,std::string_view text){
+      std::vector<uint32_t> a(1u+(text.size()+4u)/4u);a[0]=id;
+      for(size_t i=0;i<text.size();++i)a[1u+i/4u]|=uint32_t(static_cast<unsigned char>(text[i]))<<(8u*(i%4u));
+      w.push_back((static_cast<uint32_t>(a.size()+1u)<<16u)|5u);w.insert(w.end(),a.begin(),a.end());
+    };
+    name(100u,"HulkVertexConstants");emit(71u,{101u,11u,0u});
+    emit(22u,{1u,32u});emit(23u,{2u,1u,4u});emit(21u,{3u,32u,0u});
+    emit(32u,{9u,2u,2u});emit(32u,{10u,3u,2u});emit(32u,{11u,1u,2u});
+    emit(43u,{3u,20u,0u});emit(43u,{3u,21u,11u});emit(43u,{3u,22u,12u});
+    emit(43u,{3u,23u,13u});emit(43u,{3u,24u,14u});
+    emit(59u,{9u,100u,2u});emit(59u,{10u,101u,3u});emit(59u,{11u,102u,1u});
+    emit(54u,{99u,103u,0u,98u});emit(248u,{104u});emit(61u,{2u,40u,102u});
+    for(uint32_t i=0;i<4u;++i) {
+      emit(65u,{9u,50u+i,100u,20u,21u+i});emit(61u,{2u,60u+i,50u+i});
+      emit(148u,{1u,70u+i,60u+i,40u});
+    }
+    emit(80u,{2u,80u,70u,71u,72u,73u});
+    const auto store=w.size();emit(62u,{101u,80u});emit(253u,{});emit(56u,{});
+    assert(ProveScalarClipRowScaling(w,11u));
+    assert(!ProveScalarClipRowScaling(w,10u));
+    auto bad=w;bad[store-4u]=71u;assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=w;bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store),{(3u<<16u)|62u,110u,70u});
+    assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=w;bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store),{(2u<<16u)|249u,104u});
+    assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=w;bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store),{(5u<<16u)|65u,9u,110u,101u,20u});
+    assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=w;bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store),{(5u<<16u)|133u,1u,110u,70u,70u});
+    assert(!ProveScalarClipRowScaling(bad,11u));
+  }
   {
     Blob candidate,audited;
     candidate.spirv={0x07230203u,0x10500u,0u,32u,0u,

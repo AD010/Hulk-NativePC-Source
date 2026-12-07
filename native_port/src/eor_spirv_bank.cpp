@@ -1,5 +1,6 @@
 #include "eor_spirv_bank.h"
 #include "eor_verified_position_matrix.h"
+#include "eor_spirv_clip_row_proof.h"
 #include "eor_spirv_static_registers.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
@@ -214,7 +215,7 @@ void ShaderBank::Load(const std::filesystem::path& path) {
   shaders_.swap(next); // Existing good shader bank survives a bad reload.
 }
 
-bool ShaderBank::AuthorizeIdenticalWorldViewPosition(const Digest& source) {
+bool ShaderBank::AuthorizeVerifiedWorldViewPosition(const Digest& source) {
   auto it=shaders_.find(source);
   if(it==shaders_.end() || it->second.stage!=Stage::Vertex)return false;
   auto& candidate=it->second;
@@ -224,6 +225,12 @@ bool ShaderBank::AuthorizeIdenticalWorldViewPosition(const Digest& source) {
       candidate.scalar_verified_world_view_position=true;
       return true;
     }
+  }
+  // The only additional accepted program is proved on its own immutable
+  // instructions, not presumed identical to a different emissive shader.
+  if(ProveScalarClipRowScaling(candidate.spirv,11u)) {
+    candidate.scalar_verified_world_view_position=true;
+    return true;
   }
   return false;
 }

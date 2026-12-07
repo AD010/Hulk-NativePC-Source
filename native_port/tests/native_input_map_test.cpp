@@ -33,7 +33,7 @@ int main() {
  ApplyFrame(pending,pending_state.data());
  CHECK(be(pending_state,4)==0x1000);
  // All short navigation/back/tab-switch taps use the existing guest ABI.
- constexpr std::array<std::pair<uint32_t,uint16_t>,8> menu_taps{{
+ constexpr std::array<std::pair<uint32_t,uint32_t>,8> menu_taps{{
    {Up,0x0001u},{Down,0x0002u},{Left,0x0004u},{Right,0x0008u},
    {E,0x2000u},{MouseRight,0x2000u},{Q,0x0100u},{R,0x0200u}}};
  for(const auto& [key,mask]:menu_taps) {
