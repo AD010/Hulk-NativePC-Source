@@ -29,6 +29,10 @@ struct UploadedEorTexture {
   uint32_t original_mip_levels=0;
   OriginalTextureViewKind view_kind=OriginalTextureViewKind::Native2D;
   Diligent::RefCntAutoPtr<Diligent::ITexture> host_texture;
+  // R8 source sampling returns R,R,R,R. Keep the native single-channel
+  // allocation and expose that exact interpretation in every shader view.
+  Diligent::RefCntAutoPtr<Diligent::ITextureView> replicated_r8_srv;
+  bool InitializeReplicatedR8View();
   Diligent::ITextureView* SRV() const noexcept;
   // Original source texture is immutable. Retain each exact mip-suffix SRV
   // with its image instead of recreating a Vulkan image view per Draw.
