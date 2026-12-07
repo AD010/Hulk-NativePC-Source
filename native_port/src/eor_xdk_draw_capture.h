@@ -1522,7 +1522,8 @@ class FrameCapture {
     return false;
   }
   bool HasRecordedPresent() const noexcept {
-    return std::any_of(commands_.begin(),commands_.end(),[](const auto& c){return c.kind==CommandKind::Present;});
+    for(const auto& c:commands_)if(c.kind==CommandKind::Present)return true;
+    return false;
   }
   uint32_t NextCommandPrefix() const noexcept {return static_cast<uint32_t>(commands_.size());}
   // A Resolve/Present boundary must be transferred immediately even if
