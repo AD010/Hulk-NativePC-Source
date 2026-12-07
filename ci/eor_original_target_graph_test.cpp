@@ -722,6 +722,25 @@ int main() {
     assert(!gpu::CanExtendOriginalOpenTargetStorage(*initial,changed));
     native::FrameGeometry open_geometry{};
     open_geometry.world={2560,1600};open_geometry.original_guest={1280,720};
+    // Exercise the exact schedule now consumed by EorNativeFrameExecutor.
+    open_geometry.backbuffer=open_geometry.world;
+    open_geometry.composite={0,0,2560,1600};
+    open_geometry.samples=1u;
+    open_geometry.direct_engine_path_ready=true;
+    open_geometry.widescreen_camera=true;
+    const auto schedule=gpu::PlanOriginalSegmentedReplay(
+        independent,open_geometry,independent_plan->format);
+    assert(schedule && schedule->initial.commands==2u &&
+           schedule->extended.commands==open.commands.size() &&
+           schedule->initial.graph==initial->graph &&
+           schedule->extended.graph==prefix->graph);
+    auto unverified_screen=independent_plan->format;
+    unverified_screen.original_screen.final_resolve_to_front_buffer_verified=false;
+    assert(!gpu::PlanOriginalSegmentedReplay(independent,open_geometry,unverified_screen));
+    unverified_screen=independent_plan->format;
+    unverified_screen.original_screen.guest_front_buffer=6u;
+    assert(!gpu::PlanOriginalSegmentedReplay(independent,open_geometry,unverified_screen));
+    assert(!gpu::PlanOriginalSegmentedReplay(open,open_geometry,independent_plan->format));
     constexpr uint64_t open_bytes=uint64_t(2560)*1600*4u*2u;
     assert(gpu::OriginalTargetGraphFitsBudget(prefix->graph,open_geometry,open_bytes,true));
     assert(!gpu::OriginalTargetGraphFitsBudget(prefix->graph,open_geometry,open_bytes-1u,true));
