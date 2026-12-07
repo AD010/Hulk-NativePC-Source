@@ -140,3 +140,67 @@ inventory, not the complete Present producer or its upstream object
 ownership. Do not infer a rotating front buffer from the preceding frame.
 Do not remove console wait/writeback/IRQ service based on the opt-in
 replay mode or call recording a completed frame live source streaming.
+
+## Resolve destination ABI and short FIFO batches — 2026-12-07
+
+Reused the private checkpoint-04 mapped USA image, SHA256
+aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29.
+No new game extraction or public original bytes. The actual Resolve
+destination decode at 828898B0..82889928 (exclusive), region SHA256
+1782a992ad3f13c16d3b88f2e7570fb8d85ea3149468c376565a82009c4a2984,
+reads the r6 texture object: format at +32, size at +36, border at
++40, dimension at +48. For ordinary unbordered 2D the two 13-bit
+size fields are minus one and the format is the low six bits.
+Unsupported border/volume encodings are not inferred. This proof is
+now captured at the actual depth Resolve and consumed by native
+allocation planning, with subsequent sampled descriptors independently
+cross-checked when present. Multiple copies to the same destination
+must retain the same extent and depth encoding. Missing metadata still
+requires the existing proof; no fabricated shadow atlas is authorized.
+
+Exact new decoder/test blobs a683cedbe83cffb3d946c98c6057214dc6bf5c67
+and d86f0f24067e5425d2768da3fdb66c206db66350. GCC and Clang C++20
+strict warnings, no AVX/AVX2, ASan/UBSan pass the same 100000
+deterministic descriptor comparisons against the arithmetic transcription
+and guarded-read negative cases. Not an instruction-interpreter
+differential or GPU readback. New graph and capture integration tests
+are wired into existing tests but have not been run here.
+
+Direct Present calls in the mapped .text are 8263B358, 8263CE1C,
+82880E28 and 8289E810. At the first, device is loaded from owner+1220
+and front from the nested owner+1224 -> +16 -> +24 chain; the same
+destination is passed at preceding Resolve 8263B340.
+82880E28 instead loads the pointer from device+14828; 8289E810
+uses the address device+14844. The second direct call forwards its
+argument. These distinct paths rule out a universal early front
+pointer inferred from the preceding Present or just device+14828.
+The remaining producer ownership and early screen lifetime proof
+must be established before a live frame can safely select its front.
+
+Reviewed SaintsRow-XEXRecomp V2 9820fc9dee2c (December 6), current
+6e9a61099cd9 (December 7), and Xbox360XEXRecomp 84d59d8e8520.
+SDK 49bd10d0cbe6 implements a D3D12 list kick with real fence and
+rebind; b517e1e537f2 batches ordinary commands but flushes when
+a dependency requires progress. Adapted the latter ordering principle
+to Hulk's actual FrameCapture/ExclusiveEorSession: publish a short
+completed source prefix at Resolve or Present instead of waiting for
+64 commands, and re-arm the bounded drain when FIFO entries remain.
+No D3D12 code or other title's device layout imported. SDK
+2f0bdc5f886c is a layout change for XDK3529, not USA Hulk XDK6534.
+Neither this change nor the donor's multiple graphics APIs proves a
+Hulk native GPU completion or performance improvement.
+
+Fixed a previous open-to-sealed storage comparison defect: the full
+graph registers the nonallocated terminal destination's extent,
+format and sample count. Validate those metadata against the selected
+final color and remove only those records before comparing unchanged
+physical image storage. Added negative cases and FIFO readiness tests.
+
+Source commits include db9d676, 8d739d2, ab48622, 7eda03b, 427863d,
+ae4df11, a62a0b3, 9af2334, 64f058a, bade1c8, 5c3ac9d, f428b35.
+Live FIFO GPU Draw still requires incremental projection/material
+admission, a genuine early screen owner, and open depth-only graph
+support. The existing experimental executor mode still starts from
+a complete source frame. No original waits, PM4 writeback or IRQ
+ownership removed on incomplete evidence. Manual Release unchanged,
+no new Windows binary or real GPU regression result in this pass.
