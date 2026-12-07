@@ -908,10 +908,12 @@ static void VerifyOpenNativeTargets(IRenderDevice* device,IDeviceContext* contex
       xdk::RawCommand{xdk::CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,0u}}});
   auto depth_first=depth_full;depth_first.commands.resize(4u);
   auto depth_next=depth_full;depth_next.commands.resize(depth_next.commands.size()-2u);
-  const auto shadow=gpu::PlanOriginalNativeTargetPrefix(depth_first,1u,5u,screen,screen);
+  // No final front is supplied while the initial depth image is recorded.
+  const auto shadow=gpu::PlanOriginalNativeTargetPrefix(depth_first,1u,0u,screen,screen);
   const auto growth=gpu::PlanOriginalNativeTargetPrefix(depth_next,1u,5u,screen,screen);
   gpu::DiligentSceneTargets depth_scene(device,context);
-  if(!shadow || !growth || !shadow->graph.colors.empty() ||
+  if(!shadow || !growth || shadow->front || !gpu::IsFrontAgnosticOpenDepthPlan(*shadow) ||
+     !shadow->graph.colors.empty() ||
      !depth_scene.PrepareOpen(frame,*shadow) || !depth_scene.BeginScene() ||
      depth_scene.ActiveOriginalColor()!=0u || depth_scene.ActiveOriginalDepth()!=8u ||
      !depth_scene.DepthBound() || depth_scene.ResolvedColorSRV() ||
