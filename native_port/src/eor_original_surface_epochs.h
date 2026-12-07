@@ -7,6 +7,7 @@
 // captured source frame remain untouched. No synthetic identity is
 // passed back to guest memory or used to authorize an uninitialized image.
 #include "eor_xdk_draw_capture.h"
+#include "eor_native_independent_surface_import.h"
 #include <array>
 #include <map>
 #include <memory>
@@ -56,7 +57,7 @@ inline bool ObservesColorLayout(const RawCommand& command,size_t slot) noexcept 
   return command.kind!=CommandKind::Resolve || command.gpr[1]==slot;
 }
 inline std::optional<Shape> ReadShape(const Observation& observed,
-    const std::optional<OriginalSurfaceExtent>& extent,size_t slot) {
+    const std::optional<OriginalSurfaceExtent>& extent,size_t slot,bool independent) {
   if(!extent || !extent->width || !extent->height || !observed.fixed || slot>=5u)return {};
   constexpr std::array<uint32_t,5> registers{0x2001u,0x2003u,0x2004u,0x2005u,0x2002u};
   const auto surface=observed.fixed->ReadOriginalXenosRegister(0x2000u);
@@ -66,8 +67,10 @@ inline std::optional<Shape> ReadShape(const Observation& observed,
   // The wrapper address plus dimensions and sample count are insufficient:
   // a rebind may change the source pitch, base tile or encoding at the
   // same size. Record just physical layout fields, not blend/HiZ state.
-  return Shape{*extent,1u<<((*surface>>16u)&3u),*surface&0x3fffu,
-      *info&0x7ffu,(*info>>16u)&(depth?1u:15u),depth};
+  // A fully cleared independent logical lifetime has no inherited
+  // contents. Pitch and base placement cannot define its native identity.
+  return Shape{*extent,1u<<((*surface>>16u)&3u),independent?0u:(*surface&0x3fffu),
+      independent?0u:(*info&0x7ffu),(*info>>16u)&(depth?1u:15u),depth};
 }
 inline void Reserve(const OriginalVsMatrices& live,std::set<uint32_t>& used) {
   used.insert(live.original_rt0_guest_object);
@@ -83,6 +86,7 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
     std::shared_ptr<const Frame> source) {
   using namespace target_epochs;
   if(!source)return {};
+  const bool independent=gpu::HasIndependentOriginalSurfaceEpochs(*source);
   // Ordinary single-layout frames stay on the original zero-copy path.
   std::map<uint32_t,Shape> initial;
   bool changed=false;
@@ -92,7 +96,7 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
     const auto& live=*o.targets;
     const auto check=[&](size_t slot,uint32_t raw,const std::optional<OriginalSurfaceExtent>& extent) {
       if(!raw || (slot<4u && !ObservesColorLayout(command,slot)))return;
-      if(const auto shape=ReadShape(o,extent,slot)) {
+      if(const auto shape=ReadShape(o,extent,slot,independent)) {
         const auto [it,inserted]=initial.emplace(raw,*shape);
         if(!inserted && it->second!=*shape)changed=true;
       }
@@ -141,7 +145,7 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
         if(active[slot]==none)select(slot,raw);
         auto& b=bindings[active[slot]];
         if(b.raw!=raw)return false;
-        if(raw && consume)if(const auto shape=ReadShape(o,extent,slot)) {
+        if(raw && consume)if(const auto shape=ReadShape(o,extent,slot,independent)) {
           if(b.shape && *b.shape!=*shape)return false;
           b.shape=shape;
         }
