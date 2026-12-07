@@ -31,6 +31,20 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+    def test_native_logical_surface_description_is_consumed_by_target_planner(self):
+        root = ROOT / "native_port/src"
+        source = (root / "eor_original_surface_object.h").read_text()
+        capture = (root / "eor_xdk_guest_constants.h").read_text()
+        planner = (root / "eor_diligent_scene_targets.h").read_text()
+        self.assertIn("ReadUsaSurfaceObject(attachment.guest_object,reader,reader_state)", capture)
+        self.assertIn("ReadUsaSurfaceObject(result.original_depth_guest_object,reader,reader_state)", capture)
+        self.assertIn("samples=rt0.description->samples;", planner)
+        self.assertIn("color_code=rt0.description->color_encoding;", planner)
+        self.assertIn("depth_code=guest.original_depth_description->depth_encoding;", planner)
+        self.assertIn("MatchesLogicalSurface(*a.description", planner)
+        self.assertNotIn("base_tile", source)
+        self.assertIn("ci/eor_original_surface_object_test.cpp", WORKFLOW.read_text())
+
     def test_native_gpu_completion_uses_only_host_fence_progress(self):
         root = ROOT / "native_port/src"
         queue = (root / "eor_native_gpu_completion_queue.h").read_text()
