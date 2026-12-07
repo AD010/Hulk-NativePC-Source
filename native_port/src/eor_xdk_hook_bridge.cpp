@@ -716,6 +716,30 @@ bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
   auto find=[&](uint32_t p,uint32_t sym){return api.Find(p,sym);};
   auto paint_text=[&](uint32_t obj,std::span<const uint16_t> v){return scratch.PaintWide(obj,v,read);};
   auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
+  // Original setters can synchronously replace a page or its header.
+  // Pin the root, StorageOption row and text child before any mutation.
+  const auto root_id=ui::ReadOriginalWidget(root,read);
+  const auto row_id=ui::ReadOriginalWidget(row,read);
+  if(!root_id || !row_id || row_id->parent!=root ||
+     row_id->symbol!=ui::WidgetSymbol("StorageOption") ||
+     row_id->definition!=ui::kMenuItemTemplate ||
+     (root_id->definition!=ui::kSettingsDefinition &&
+      root_id->definition!=ui::kFrontendSettingsDefinition))return false;
+  const auto root_owner=ui::CaptureOriginalPcOwner(*root_id,read);
+  const auto row_owner=ui::CaptureOriginalPcOwner(*row_id,read);
+  const auto text_id=api.Find(row,ui::kTextChild);
+  if(!root_owner || !row_owner || !text_id || text_id->definition!=ui::kTextTemplate)return false;
+  const auto text_owner=ui::CaptureOriginalPcOwner(*text_id,read);
+  if(!text_owner)return false;
+  const auto owned=[&] {
+    return ui::OriginalPcOwnerStillOwned(*root_owner,read) &&
+        ui::OriginalPcOwnerStillOwned(*row_owner,read) &&
+        ui::OriginalPcOwnerStillOwned(*text_owner,read);
+  };
+  const auto paint_header=[&](std::string_view label) {
+    return ui::WriteStillOwnedPcWidget(owned,[&] {return scratch.Paint(api,row,label);});
+  };
+  if(!owned())return false;
   if(!frame.count) {
     if(g_original_pc_page_view.Active()) {
       if(!g_original_pc_page_view.OwnerStillLive(read))
@@ -723,14 +747,14 @@ bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
       else if(!g_original_pc_page_view.RestoreOwned(read,paint_text,hide))
         return false;
     }
-    return scratch.Paint(api,row,frame.title);
+    return paint_header(frame.title);
   }
   // Retire a prior root before switching to the next expanded
   // page. A destroyed old root cannot block current settings.
   if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
     g_original_pc_page_view.Discard();
   if(g_original_pc_page_view.Show(root,frame,read,find,paint_text,hide)) {
-    if(!scratch.Paint(api,row,frame.title))return false;
+    if(!paint_header(frame.title))return false;
     if(std::getenv("HULK_QA_CAPTURE_DIR"))
       REXLOG_INFO("[HULK/QA-PC-PAGE] title={} rows={}",frame.title,frame.count);
     return true;
@@ -739,7 +763,7 @@ bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
   // Keep the existing single-row PC interface when the live layout differs.
   if(g_original_pc_page_view.Active() &&
      !g_original_pc_page_view.RestoreOwned(read,paint_text,hide))return false;
-  return scratch.Paint(api,row,frame.compact);
+  return paint_header(frame.compact);
 }
 template<class Read>
 bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,Read& read) {
