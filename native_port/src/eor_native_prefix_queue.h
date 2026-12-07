@@ -23,7 +23,7 @@ class NativePrefixQueue final {
  public:
   struct Entry {NativePrefixRange range;Payload payload;};
   bool Begin(uint64_t frame) noexcept {
-    if(!frame || frame<=frame_)return false;
+    if(!frame || frame<=frame_ || (frame_ && !closed_))return false;
     frame_=frame;position_={};valid_=true;closed_=false;return true;
   }
   bool Active(uint64_t frame) const noexcept {return frame_==frame && valid_ && !closed_;}
