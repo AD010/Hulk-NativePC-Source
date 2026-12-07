@@ -1496,6 +1496,10 @@ class FrameCapture {
   bool HasCompletePrefix() const noexcept {return !dropped_ && !dropped_commands_;}
   std::optional<CapturedNativePrefix> SnapshotNativePrefix(gpu::NativePrefixPosition begin) const;
   void RecordNativeSegmentBoundary(uint64_t frame,gpu::NativeSegmentBoundary mark) noexcept;
+  bool HasRecordedNativeSegmentBoundary(gpu::NativeSegmentBoundary mark) const noexcept {
+    return !native_segments_invalid_ && !native_segment_boundaries_.empty() &&
+        native_segment_boundaries_.back()==mark;
+  }
   void Record(RawDraw call);
   void RecordCommand(const RawCommand& command);
   Frame Finish();
