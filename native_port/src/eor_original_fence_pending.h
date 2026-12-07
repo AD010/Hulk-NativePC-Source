@@ -37,8 +37,9 @@ std::optional<bool> ReadOriginalFencePending(uint32_t requested,Reader&& read) n
   if(!first)return {};
   if(requested==*first)return true;
   const auto address=word(*device+10896u);
+  if(!address)return {};
   const auto issued=word(*device+10908u);
-  if(!address || !issued)return {};
+  if(!issued)return {};
   const auto completed=word(*address);
   if(!completed)return {};
   return OriginalFencePending(requested,*first,*issued,*completed);
