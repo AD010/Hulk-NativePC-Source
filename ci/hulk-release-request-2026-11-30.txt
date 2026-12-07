@@ -35,3 +35,12 @@ Owner-requested Windows Release retry 363.
 Target: xbox_nativepc
 Cloud visual test: false
 Embedded guest sync: false
+
+Owner-requested integrated Windows x64 Release 2026-12-08.
+Base: 7fec66b81671bac9fa9059d43f0bb7df6b2e14e9
+Windows source/MSVC gate 379: success.
+Target: xbox_nativepc
+Cloud visual test: false
+Embedded guest sync: false
+Legacy exact request string retained for canonical one-shot policy.
+This is a build candidate, not gameplay certification.
