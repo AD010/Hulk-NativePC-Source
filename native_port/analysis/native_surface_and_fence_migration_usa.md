@@ -108,3 +108,35 @@ Portable tests of exact committed C++ headers:
 - 250,000 independent logical attachment lifetime transitions.
 Both passed clang++ C++20 with ASan/UBSan; full Win32 integration
 and GPU execution were not tested in the local container.
+
+## Open scene integration checkpoint — 2026-12-07
+
+Production code through 6301a1c28f7d7d25e2f8bf5b6ef42056dc11e8b7:
+the existing Windows EorNativeFrameExecutor can opt into the actual
+Diligent scene PrepareOpen/extension/SealOpen route using
+HULK_EOR_SEGMENTED_REPLAY=1. It plans two source-proven independent
+image sets from the already authenticated complete frame and advances
+them at recorded command boundaries. It retains the ordinary complete
+material/PSO admission and GPU owner fence. Unsupported schedules leave
+the ordinary path unchanged before BeginScene; a failed open recording
+is not retried after GPU side effects. A successful actual composite
+logs HULK/EOR-OPEN-REPLAY with source_complete=true.
+
+The existing Windows original target graph regression now checks the
+schedule and exact storage seal. The existing Vulkan pixel-test scene
+phase includes a real readback fixture retaining a prior intermediate
+image across a rejected and then accepted extension and checking every
+pixel of both the old and final image. These new tests have NOT yet been
+compiled or executed in this session. The sole manual Release workflow
+was not changed or dispatched; no new binary is available.
+
+This is not live FIFO submission before source Present. The original
+independent screen/front identity still requires source authentication
+before capture, and AutomaticEorOwner::Prepare still consumes the
+complete material/projection/target contract. The private existing
+Hulk-XDK6534-Evidence-42413651797 artifact (ID 13592665148, USA XEX
+SHA-256 as above) supplies only a limited instruction prefix/caller
+inventory, not the complete Present producer or its upstream object
+ownership. Do not infer a rotating front buffer from the preceding frame.
+Do not remove console wait/writeback/IRQ service based on the opt-in
+replay mode or call recording a completed frame live source streaming.
