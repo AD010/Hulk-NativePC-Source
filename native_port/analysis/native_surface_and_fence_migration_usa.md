@@ -520,3 +520,37 @@ Next requirement: corroborate the original issue identity at the actual
 ring submission, then transfer exclusive write and dispatch ownership with
 a recovery/commit exclusion protocol and a cancellable pre-Present progress
 path. Do not declare PM4, IRQ, EDRAM or Xenos fully retired.
+
+
+### 2026-12-08 — ordered writeback transaction and recovery exclusion
+
+Continued from bba3fa864915255c89d3f581b05bdaa50caf1b5f.
+The native segment ledger now exposes ordered, exactly-once writeback
+commit, requiring the complete immutable source boundary and an observed
+real fence. It refuses missing witnesses, out-of-order requests, duplicates
+and any history in which an undelivered checkpoint has been evicted.
+A failed callback may be retried only if it produced no side effects.
+The process-lifetime recovery authority serializes the bounded CPU
+transaction against Revoke, which the existing original recovery hook
+calls before its original body. The transaction callback must not wait
+for GPU progress, dispatch IRQs or reenter capture/recovery. This is a
+transaction primitive, not a complete source ownership transfer; no
+production physical memory callback has been switched to it.
+
+The locally tested modified header Git SHA dcb21b414585c66d64b13d642819db97bbc13cb4
+matches the remote commit c09962c63de1ce8c9103fdf6add0d1406c560eb9.
+GCC and Clang strict C++20, no AVX/AVX2, ASan/UBSan:
+10000 ordered writeback trials, 514 ledger retirement cases, one missing
+witness case and 1000 concurrent recovery trials per compiler. Repeated
+240000 prior sealed-prefix cases per compiler on the new header.
+The test callback simulates the memory transaction; it does not write
+game memory. The new test body is included in the existing CI regression
+(d2aa99419f5ceef597b7dc94408e90e2f8013233). Full MSVC and real Vulkan
+runtime tests are outstanding. No manual Release workflow changes.
+
+Re-read pinned SDK command_processor.cpp: EVENT_WRITE_SHD and INTERRUPT
+still run after PassSignalGate. UpdateWritePointer and TrackSubmissions
+associate submission tags with primary-ring indices, not unique original
+writeback command provenance. Actual issue-to-submission identity and
+exclusive ownership of both physical words must still be established.
+Do not replace these paths with an unconditional native acknowledgment.
