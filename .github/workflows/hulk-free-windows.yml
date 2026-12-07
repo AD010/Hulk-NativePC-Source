@@ -570,6 +570,12 @@ jobs:
             & $targetGraphTest
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Original Clear-only Resolve chronology regression failed') }
           }
+          $nativeSurfaceObjectTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-surface-object-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativeSurfaceObjectTest" ci/eor_original_surface_object_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native logical surface object compile failed') } else {
+            & $nativeSurfaceObjectTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native logical surface object regression failed') }
+          }
           $nativeCompletionTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-native-completion-test.exe'
           Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$nativeCompletionTest" ci/eor_native_gpu_completion_queue_test.cpp
           if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native GPU completion queue compile failed') } else {
