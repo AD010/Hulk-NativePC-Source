@@ -784,6 +784,109 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   std::cout<<"Native mixed RGBA16F 4x MSAA and RGBA8 1x sequential targets readback passed\n";
 }
 
+// Real offscreen Vulkan regression: grow a live native scene after a
+// resolved image exists, retain that actual GPU image and its pixels,
+// then seal the same scene without a second BeginScene.
+static void VerifyOpenNativeTargets(IRenderDevice* device,IDeviceContext* context) {
+  namespace gpu=eor::gpu;
+  namespace xdk=eor::xdk;
+  constexpr uint32_t w=64,h=32;
+  const eor::native::Size screen{w,h},small{w/2,h/2};
+  const eor::native::FrameGeometry frame{screen,screen,{0,0,w,h},1,false,true,screen};
+  const auto make_state=[](uint32_t owner,eor::native::Size size) {
+    xdk::OriginalVsMatrices state{};
+    state.original_guest_device=1u;state.original_rt0_guest_object=owner;
+    state.original_color_extent=xdk::OriginalSurfaceExtent{size.width,size.height};
+    state.original_color_attachments.emplace();
+    (*state.original_color_attachments)[0]={owner,state.original_color_extent};
+    state.raster=xdk::OriginalRasterWindow{0,0,float(size.width),float(size.height),0,1,false,{}};
+    return std::make_shared<const xdk::OriginalVsMatrices>(state);
+  };
+  const auto make_fixed=[](uint32_t pitch) {
+    xdk::OriginalXdkFixedGraphicsState fixed{};
+    fixed.original_guest_device=1u;
+    fixed.original_register_values[0]=pitch;
+    fixed.original_register_values[20]=15u;
+    return std::make_shared<const xdk::OriginalXdkFixedGraphicsState>(fixed);
+  };
+  const auto make_clear=[&](uint32_t owner,eor::native::Size size,std::array<float,4> rgba) {
+    xdk::RawCommand c{xdk::CommandKind::ClearF,0x82888C40u,0x8263A008u,{1u,1u,0u,0x1000u}};
+    c.captured_clear.emplace();c.captured_clear->flags=1u;
+    c.captured_clear->has_color=true;c.captured_clear->color=rgba;
+    c.captured_clear_targets=make_state(owner,size);
+    c.captured_clear_fixed=make_fixed(size.width);
+    return c;
+  };
+  const auto make_resolve=[&](uint32_t owner,uint32_t dest,eor::native::Size size) {
+    xdk::RawCommand c{xdk::CommandKind::Resolve,0x828897F8u,0x8263A014u,{1u,0u,0u,dest}};
+    c.captured_resolve_color_owner=owner;
+    c.captured_resolve_targets=make_state(owner,size);
+    c.captured_resolve_fixed=make_fixed(size.width);
+    return c;
+  };
+  const auto red=make_clear(2u,small,{1,0,0,1});
+  const auto blue=make_clear(4u,screen,{0,0,1,1});
+  xdk::Frame full{};
+  full.sequence=1u;
+  full.commands={
+    {xdk::CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,0u,2u}},
+    red,make_resolve(2u,3u,small),
+    {xdk::CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,0u,4u}},
+    blue,make_resolve(4u,5u,screen),
+    {xdk::CommandKind::Present,0x82880778u,0x8263A018u,{1u,5u}}
+  };
+  auto prefix=full;prefix.commands.resize(3u);
+  auto extended=full;extended.commands.resize(5u);
+  const auto first=gpu::PlanOriginalNativeTargetPrefix(prefix,1u,5u,screen,screen);
+  const auto next=gpu::PlanOriginalNativeTargetPrefix(extended,1u,5u,screen,screen);
+  if(!first || !next || !gpu::CanExtendOriginalOpenTargetStorage(*first,*next))
+    throw std::runtime_error("Open native GPU test source graph rejected");
+  gpu::DiligentSceneTargets scene(device,context);
+  if(!scene.PrepareOpen(frame,*first) || !scene.BeginScene() ||
+     scene.ResolvedColorSRV() || scene.ResolveScene() ||
+     !scene.ClearVerifiedOriginalXdk(*red.captured_clear,small) ||
+     !scene.ResolveOriginalIntermediate(3u))
+    throw std::runtime_error("First open native scene recording failed");
+  auto* before=scene.IntermediateColorSRV(3u);
+  if(!before || !before->GetTexture())throw std::runtime_error("First open native Resolve unavailable");
+  RefCntAutoPtr<ITexture> retained(before->GetTexture());
+  auto incompatible=*next;
+  incompatible.graph.extents[2u]={16u,8u};
+  if(scene.PrepareOpen(frame,incompatible) || scene.ActiveOriginalColor()!=2u ||
+     !scene.IntermediateColorSRV(3u) || scene.IntermediateColorSRV(3u)->GetTexture()!=retained.RawPtr())
+    throw std::runtime_error("Rejected open extension disturbed the live image store");
+  if(!scene.PrepareOpen(frame,*next) || scene.ActiveOriginalColor()!=2u ||
+     !scene.IntermediateColorSRV(3u) || scene.IntermediateColorSRV(3u)->GetTexture()!=retained.RawPtr() ||
+     !scene.SetOriginalColorTarget(4u) ||
+     !scene.ClearVerifiedOriginalXdk(*blue.captured_clear,screen) ||
+     scene.ResolvedColorSRV() || scene.ResolveScene())
+    throw std::runtime_error("Open native image extension lost previous GPU contents or authority");
+  auto wrong=full;wrong.commands.back().gpr[1]=7u;
+  if(scene.SealOpen(frame,wrong) || scene.ResolvedColorSRV() ||
+     !scene.SealOpen(frame,full) || scene.ResolvedColorSRV() ||
+     !scene.ResolveScene())
+    throw std::runtime_error("Open scene terminal sealing failed");
+  if(!scene.IntermediateColorSRV(3u) ||
+     scene.IntermediateColorSRV(3u)->GetTexture()!=retained.RawPtr() ||
+     !scene.ResolvedColorSRV())
+    throw std::runtime_error("Terminal sealing replaced a recorded image");
+  const auto red_pixels=ReadPixels(device,context,retained);
+  const auto blue_pixels=ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture());
+  const auto solid=[](const std::vector<std::byte>& bytes,size_t count,
+                      const std::array<std::byte,4>& rgba) {
+    if(bytes.size()!=count*4u)return false;
+    for(size_t i=0;i<bytes.size();i+=4u)
+      if(!std::equal(rgba.begin(),rgba.end(),bytes.begin()+i))return false;
+    return true;
+  };
+  if(!solid(red_pixels,size_t(small.width)*small.height,
+           {std::byte{255},std::byte{0},std::byte{0},std::byte{255}}) ||
+     !solid(blue_pixels,size_t(w)*h,
+           {std::byte{0},std::byte{0},std::byte{255},std::byte{255}}))
+    throw std::runtime_error("Open Vulkan scene did not preserve exact prior/final pixels");
+  std::cout<<"Open native Vulkan image extension and terminal sealing readback passed\n";
+}
+
 // Exercise the real Diligent/Vulkan simultaneous binding boundary.
 // The fixture owns separate RGBA8/FP16 images; it is not a game-frame proof.
 static void VerifyNativeMrtAttachmentBinding(IRenderDevice* device,IDeviceContext* context) {
@@ -2405,6 +2508,7 @@ int main(int argc,char** argv) {
       VerifyNativeMrtAttachmentBinding(device,context);
       VerifyNativeColorTransfer(device,context);
       VerifySequentialTargets(device,context);
+      VerifyOpenNativeTargets(device,context);
       VerifyNativeSampleRelayout(device,context);
       return 0;
     }
