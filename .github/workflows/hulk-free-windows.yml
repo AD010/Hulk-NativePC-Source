@@ -1494,6 +1494,11 @@ jobs:
             python ci/stage_hulk_private_eor_pack.py --check-pack $pack
             if ($LASTEXITCODE -ne 0) { throw 'Private bank authentication failed' }
             Expand-Archive -LiteralPath $pack -DestinationPath (Join-Path $work 'banks')
+            $synthetic = Join-Path $work 'spirv-regression.exe'
+            & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$synthetic" native_port/src/eor_spirv_bank.cpp native_port/src/eor_spirv_texture_bindings.cpp ci/eor_spirv_bank_test.cpp
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic SPIR-V MSVC compile failed' }
+            & $synthetic
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic SPIR-V regression failed' }
             $test = Join-Path $work 'projection.exe'
             & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$test" native_port/src/eor_spirv_bank.cpp native_port/src/eor_spirv_texture_bindings.cpp ci/eor_private_projection_bank_test.cpp
             if ($LASTEXITCODE -ne 0) { throw 'Projection MSVC compile failed' }
