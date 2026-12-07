@@ -1,6 +1,6 @@
 #pragma once
-// Strict host allocation boundary. Original raw attribute bytes remain in Xbox
-// big-endian format; only XYZ has been decoded to host floats at this stage.
+// Strict host allocation boundary. Original packed attribute bytes are
+// CPU provenance; only decoded host-native streams are rasterized.
 // No shader, texture sampler, mesh/material correspondence or Vulkan Draw is inferred.
 #include "eor_native_attributes.h"
 #include <array>
@@ -25,6 +25,12 @@ struct UploadedNativeMesh {
   std::vector<uint64_t> decoded_attribute_buffers;
   std::vector<std::array<std::byte,4>> original_attribute_declarations;
   bool original_vertex_ordinal_verified=false;
+  // Identity is established by the retained original source bytes,
+  // not by a redundant GPU allocation containing those same bytes.
+  bool HasOriginalVertexEvidence() const noexcept {
+    return vertex_count && original_vertex_stride &&
+        uint64_t(vertex_count)*original_vertex_stride==original_source_vertex_bytes.size();
+  }
 };
 class NativeMeshUploadBackend {
  public:
@@ -32,6 +38,9 @@ class NativeMeshUploadBackend {
   // Each upload synchronously owns a full copy; returned live handles must be
   // unique across all buffer types. No source span survives the call.
   virtual uint64_t UploadPositions(std::span<const NativePosition>)=0;
+  // Legacy diagnostic backends may request a raw mirror. Production
+  // Vulkan explicitly disables it; CPU provenance is retained either way.
+  virtual bool RequiresOriginalVertexStreamUpload() const noexcept {return true;}
   virtual uint64_t UploadOriginalVertexStream(std::span<const std::byte>)=0;
   virtual uint64_t UploadIndices(std::span<const uint32_t>)=0;
   // Fail closed unless this backend can upload host-native decoded slots.
