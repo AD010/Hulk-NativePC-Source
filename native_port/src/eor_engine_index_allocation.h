@@ -53,4 +53,23 @@ inline std::optional<uint32_t> ReadEngineIndex(const EngineIndexAllocation& a,
   return low | (std::to_integer<uint32_t>(p[2u^lane])<<16) |
       (std::to_integer<uint32_t>(p[3u^lane])<<24);
 }
+// After allocation byte-order normalization, a complete linear index
+// window can be compared directly with decoded native indices. No temporary
+// encoded allocation is needed when the original Draw bounds the window
+// to one possible origin. Width/byte order remain part of exact identity.
+inline bool MatchesLinearEngineIndexWindow(std::span<const std::byte> source,
+    std::span<const uint32_t> expected,uint32_t width,bool big_endian) noexcept {
+  if((width!=2u && width!=4u) || expected.empty() ||
+     source.size()%width || source.size()/width!=expected.size())return false;
+  for(size_t i=0;i<expected.size();++i) {
+    if(width==2u && expected[i]>UINT16_MAX)return false;
+    uint32_t value=0;
+    for(uint32_t lane=0;lane<width;++lane) {
+      const auto offset=big_endian?width-1u-lane:lane;
+      value|=std::to_integer<uint32_t>(source[i*width+offset])<<(8u*lane);
+    }
+    if(value!=expected[i])return false;
+  }
+  return true;
+}
 } // namespace hulk::eor::native
