@@ -78,6 +78,19 @@ int main() {
     assert(!ProveScalarClipRowScaling(bad,11u));
     bad=w;bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store),{(5u<<16u)|133u,1u,110u,70u,70u});
     assert(!ProveScalarClipRowScaling(bad,11u));
+    // OpUndef is a construction seed, never proof of an independent value.
+    auto inserted=w;
+    inserted.erase(inserted.begin()+static_cast<std::ptrdiff_t>(store),inserted.end());
+    const std::vector<uint32_t> inserts{
+      (3u<<16u)|1u,2u,120u,
+      (6u<<16u)|82u,2u,121u,70u,120u,0u,
+      (6u<<16u)|82u,2u,122u,71u,121u,1u,
+      (6u<<16u)|82u,2u,123u,72u,122u,2u,
+      (6u<<16u)|82u,2u,124u,73u,123u,3u,
+      (3u<<16u)|62u,101u,124u,(1u<<16u)|253u,(1u<<16u)|56u};
+    inserted.insert(inserted.end(),inserts.begin(),inserts.end());
+    assert(ProveScalarClipRowScaling(inserted,11u));
+    bad=inserted;bad[store+26u]=2u;assert(!ProveScalarClipRowScaling(bad,11u));
     // A real selection may merge position values as long as its condition
     // and every other output are independent of the two scaled rows.
     auto branch=w;branch.erase(branch.begin()+static_cast<std::ptrdiff_t>(store),branch.end());

@@ -23,18 +23,18 @@ struct ClipRowProof {
 inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,uint32_t first) {
   if(words.size()<5u || words[0]!=0x07230203u || first>252u)
     return {"invalid module or register range",0u};
-  enum class L:uint8_t {Independent,Zero,X,Y,Invalid};
+  enum class L:uint8_t {Independent,Zero,X,Y,Undefined,Invalid};
   using V=std::vector<L>;
   const auto clean=[](L a){return a==L::Independent || a==L::Zero;};
   const auto cleanv=[&](const V& v){for(auto a:v)if(!clean(a))return false;return true;};
   const auto add=[](L a,L b){
-    if(a==L::Invalid || b==L::Invalid)return L::Invalid;
+    if(a==L::Invalid || b==L::Invalid || a==L::Undefined || b==L::Undefined)return L::Invalid;
     if(a==L::Zero)return b;
     if(b==L::Zero)return a;
     return a==b?a:L::Invalid;
   };
   const auto mul=[](L a,L b){
-    if(a==L::Invalid || b==L::Invalid)return L::Invalid;
+    if(a==L::Invalid || b==L::Invalid || a==L::Undefined || b==L::Undefined)return L::Invalid;
     if(a==L::Zero || b==L::Zero)return L::Zero;
     if(a==L::Independent)return b;
     if(b==L::Independent)return a;
@@ -106,7 +106,8 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
     if(op==54u){if(n!=5u || ++functions!=1u || ended)return fail("non-single entry function");in_function=true;continue;}
     if(op==56u){if(n!=1u || !in_function || !current || !terminated)return fail("invalid function end");in_function=false;ended=true;continue;}
     if(!in_function) {
-      if(op==44u && n>=4u && width(w[1])) {
+      if(op==1u && n==3u && width(w[1]))values[w[2]]=V(width(w[1]),L::Undefined);
+      else if(op==44u && n>=4u && width(w[1])) {
         V v;for(size_t j=3;j<n;++j){const auto a=get(w[j]);v.insert(v.end(),a.begin(),a.end());}
         if(!put(w[2],w[1],std::move(v)))return fail("unknown constant composite");
       } else if(op==46u && n==3u && width(w[1]))values[w[2]]=V(width(w[1]),L::Zero);
@@ -208,6 +209,9 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
       } else if(!cleanv(v))return fail("scaled value escapes Position");
       continue;
     }
+    if(op==1u && n==3u && width(w[1])) {
+      values[w[2]]=V(width(w[1]),L::Undefined);continue;
+    }
     if(op==80u && n>=4u && width(w[1])) {
       V v;for(size_t j=3;j<n;++j){const auto a=get(w[j]);v.insert(v.end(),a.begin(),a.end());}
       if(!put(w[2],w[1],std::move(v)))return fail("unsupported composite construction");
@@ -226,7 +230,7 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
     if(op==79u && n>=6u && width(w[1])) {
       auto a=get(w[3]);const auto b=get(w[4]);if(a.empty() || b.empty())return fail("unknown shuffle input");
       a.insert(a.end(),b.begin(),b.end());V v;
-      for(size_t j=5;j<n;++j){if(w[j]>=a.size())return fail("unknown shuffle lane");v.push_back(a[w[j]]);}
+      for(size_t j=5;j<n;++j){if(w[j]==0xffffffffu){v.push_back(L::Undefined);continue;}if(w[j]>=a.size())return fail("unknown shuffle lane");v.push_back(a[w[j]]);}
       if(!put(w[2],w[1],std::move(v)))return fail("invalid shuffle output");
       continue;
     }
@@ -239,7 +243,7 @@ inline ClipRowProof ProveScalarClipRowScaling(std::span<const uint32_t> words,ui
       if(op==142u && b.size()==1u)b.resize(a.size(),b.front());
       if(a.size()!=b.size())return fail("arithmetic width mismatch");
       for(size_t j=0;j<a.size();++j)a[j]=(op==129u || op==131u)?add(a[j],b[j]):
-          op==136u?(b[j]==L::Independent?a[j]:L::Invalid):mul(a[j],b[j]);
+          op==136u?(b[j]==L::Independent && a[j]!=L::Undefined?a[j]:L::Invalid):mul(a[j],b[j]);
       if(op==148u){L v=L::Zero;for(auto x:a)v=add(v,x);a={v};}
       if(!put(w[2],w[1],std::move(a)))return fail("non-homogeneous arithmetic");
       continue;
