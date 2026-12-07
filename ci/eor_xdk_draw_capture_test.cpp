@@ -1095,6 +1095,21 @@ int main() {
             {4,5,6,7,8,9,10,11}};
   a.observed_vs_matrices=*matrix;
   a.observed_shader_constants=std::make_shared<OriginalShaderRegisters>(complete);
+  {
+    FrameCapture batch;
+    assert(!batch.NativePrefixReady(0,true));
+    batch.Record(a);
+    assert(!batch.NativePrefixReady(0,false) && batch.NativePrefixReady(0,true));
+    batch.RecordCommand({CommandKind::Resolve,0x828897F8u,0x8263A014u,{3,0,0,0x1000u}});
+    assert(batch.NativePrefixReady(0,false) && batch.NativePrefixReady(1,false));
+    assert(!batch.NativePrefixReady(2,true) && !batch.NativePrefixReady(UINT32_MAX,true));
+    batch.Record(b);
+    assert(!batch.NativePrefixReady(2,false));
+    for(unsigned i=1;i<64;++i)batch.Record(b);
+    assert(batch.NativePrefixReady(2,false) && !batch.NativePrefixReady(3,false));
+    batch.RecordCommand({CommandKind::Present,0x82880778u,0x8263A018u,{3,0x1000u}});
+    assert(batch.NativePrefixReady(66,false));
+  }
   capture.Record(a);
   auto initial_prefix=capture.SnapshotNativePrefix({0,0});
   assert(initial_prefix && initial_prefix->calls.size()==1 &&
