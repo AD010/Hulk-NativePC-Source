@@ -42,10 +42,19 @@ struct Backend final:ShaderBindingBackend {
       presentation_order.push_back('P');
     return true;
   }
-  unsigned preflights=0;
+  unsigned preflights=0,append_preflights=0;
+  bool refuse_append=false;
+  std::vector<size_t> admitted_sizes;
   bool PreflightOriginalScene(std::span<const BoundIndexedDraw> draws) override {
-    ++preflights;
+    ++preflights;admitted_sizes.push_back(draws.size());
     return !refuse_preflight && !draws.empty();
+  }
+  bool AppendOriginalScenePreflight(uint64_t frame,uint32_t first,
+      std::span<const BoundIndexedDraw> draws) override {
+    ++append_preflights;admitted_sizes.push_back(draws.size());
+    return !refuse_append && begin==1 && draw==first && !draws.empty() &&
+        draws.front().draw.source_frame==frame &&
+        draws.front().draw.source_ordinal==first;
   }
   bool PreflightOriginalClearOnlyScene(const xdk::Frame& source) override {
     ++preflights;
@@ -535,6 +544,25 @@ int main(){
   orderedBackend.accept_original_timeline=true;
   ReplayAotScene(geometry,ordered,shaders,effects,reflection,orderedBackend,&orderedSource);
   assert(orderedBackend.begin==1 && orderedBackend.draw==2);
+  assert(orderedBackend.preflights==1 && orderedBackend.append_preflights==0);
+  NativeReplayProgress split_progress{};split_progress.first_preflight_draws=1;
+  Backend split_backend;split_backend.accept_original_timeline=true;
+  ReplayAotScene(geometry,ordered,shaders,effects,reflection,split_backend,&orderedSource,
+      nullptr,split_progress);
+  assert(split_backend.preflights==1 && split_backend.append_preflights==1 &&
+         split_backend.begin==1 && split_backend.draw==2 && split_backend.resolve==1 &&
+         split_backend.composite==1 && split_backend.abort==0 &&
+         (split_backend.admitted_sizes==std::vector<size_t>{1u,1u}) &&
+         split_backend.original_gpu_commands==orderedBackend.original_gpu_commands);
+  Backend bad_continuation;bad_continuation.accept_original_timeline=true;
+  bad_continuation.refuse_append=true;
+  bool refused_continuation=false;
+  try {ReplayAotScene(geometry,ordered,shaders,effects,reflection,bad_continuation,
+          &orderedSource,nullptr,split_progress);}
+  catch(const std::runtime_error&) {refused_continuation=true;}
+  assert(refused_continuation && bad_continuation.begin==1 && bad_continuation.draw==1 &&
+         bad_continuation.append_preflights==1 && bad_continuation.abort==1 &&
+         !bad_continuation.resolve && !bad_continuation.composite);
   // The second Draw can be authenticated as an absolute source segment
   // without fabricating a leading Draw or supplying any Present command.
   const auto second_source=std::span<const xdk::RawDraw>(orderedSource.calls).subspan(1);

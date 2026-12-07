@@ -1075,6 +1075,14 @@ const char* DiligentEorDirectBackend::LastOriginalPreflightFailure() const noexc
 }
 bool DiligentEorDirectBackend::PreflightOriginalScene(
     std::span<const aot::BoundIndexedDraw> draws) {
+  return PreflightOriginalDrawBatch(draws,0u,0u,false);
+}
+bool DiligentEorDirectBackend::AppendOriginalScenePreflight(uint64_t frame,uint32_t first,
+    std::span<const aot::BoundIndexedDraw> draws) {
+  return PreflightOriginalDrawBatch(draws,frame,first,true);
+}
+bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
+    std::span<const aot::BoundIndexedDraw> draws,uint64_t frame,uint32_t first,bool append) {
   auto& s=*state_;
   // Keep exact phase and source ordinal on *every* early return, without
   // allocating memory or weakening any admission check on failed frames.
@@ -1091,20 +1099,29 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     }
     ~FailureWitness() noexcept {if(!complete && !output[0])Record();}
   } witness{s.preflight_failure};
-  // A rejected nested preflight must not erase the constant snapshots
-  // being consumed by the CURRENT Vulkan scene.
-  if(s.scene_open)return false;
-  s.frame_preflight_ready=false;
-  s.packed_constants.clear();
-  if(draws.empty())return false;
+  // Append only after all previously admitted Draws really recorded.
+  // Do not invalidate earlier constants, descriptors or native attachments
+  // on a failed continuation. Caller aborts rather than retries GPU writes.
+  if(append) {
+    if(!s.scene_open || s.finished || s.source_resolve_recorded ||
+       !frame || frame!=s.prepared_frame || first!=s.packed_constants.size() ||
+       first!=s.recorded_draws)return false;
+  } else {
+    if(s.scene_open || first || frame)return false;
+    s.frame_preflight_ready=false;
+    s.packed_constants.clear();
+  }
+  if(draws.empty() || draws.size()>uint64_t(UINT32_MAX)-first)return false;
   std::vector<State::PackedConstants> prepared_constants;
-  try {prepared_constants.reserve(draws.size());}
-  catch (...) {return false;}
+  try {
+    prepared_constants.reserve(draws.size());
+    if(append)s.packed_constants.reserve(size_t(first)+draws.size());
+  } catch (...) {return false;}
   std::set<MaterialKey> needed_materials;
   std::map<PipelineVariantKey,VerifiedOriginalGraphicsPass> needed_variants;
-  uint64_t captured_frame=0;
-  uint32_t next_original_ordinal=0;
-  bool saw_captured_draw=false;
+  uint64_t captured_frame=frame;
+  uint32_t next_original_ordinal=first;
+  bool saw_captured_draw=append;
   bool saw_anonymous_draw=false;
   // Pass one: validate the ENTIRE frame's native draw and original material
   // ownership. Do not create a PSO before a later invalid draw is rejected.
@@ -1359,7 +1376,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
             direct ? aot::FloatRegisterOrder::Original : aot::FloatRegisterOrder::Packed);
         }
       }
-      if(d.source_ordinal!=prepared_constants.size())return false;
+      if(d.source_ordinal!=size_t(first)+prepared_constants.size())return false;
       prepared_constants.push_back(std::move(packed));
     } catch (...) {return false;}
     // Reject duplicated/missing original SRVs BEFORE opening a host frame.
@@ -1488,7 +1505,7 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
       const auto key=DrawPassKey(item,s.format.original_graph);
       const auto& textures=s.material_lookup.at(key)->original_textures;
       if(item.draw.source_frame!=captured_frame)return false;
-      auto& prepared=prepared_constants.at(item.draw.source_ordinal);
+      auto& prepared=prepared_constants.at(item.draw.source_ordinal-first);
       auto* pipeline=s.pipeline_cache.at(key).pipeline.RawPtr();
       if(prepared.variant) {
         const auto& variant=s.pipeline_variants.at(*prepared.variant);
@@ -1600,10 +1617,16 @@ bool DiligentEorDirectBackend::PreflightOriginalScene(
     }
   } catch (const std::exception& error) {witness.Record(error.what());return false;}
     catch (...) {witness.Record("unknown exception");return false;}
-  s.packed_constants=std::move(prepared_constants);
-  s.first_draw_depth_bound=draws.front().draw.guest_vs_matrices->original_depth_guest_object!=0;
-  s.prepared_frame=captured_frame;
-  s.frame_preflight_ready=true;
+  if(append) {
+    try {
+      for(auto& packed:prepared_constants)s.packed_constants.push_back(std::move(packed));
+    } catch(...) {return false;}
+  } else {
+    s.packed_constants=std::move(prepared_constants);
+    s.first_draw_depth_bound=draws.front().draw.guest_vs_matrices->original_depth_guest_object!=0;
+    s.prepared_frame=captured_frame;
+    s.frame_preflight_ready=true;
+  }
   witness.complete=true;
   return true;
 }
@@ -1657,6 +1680,7 @@ bool DiligentEorDirectBackend::BeginScene(native::Size world,uint32_t samples) {
   s.resolve_reuse.Reset();
   s.depth_resolve_reuse.Reset();
   s.scene_open=true;s.finished=false;s.selected=nullptr;
+  s.recorded_draws=0;
   s.source_timeline_active=false;
   s.source_resolve_recorded=false;
   s.source_present_recorded=false;
@@ -1880,6 +1904,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     // Shader-specific SPIR-V UBO layouts are an independent provenance gate.
     const auto matrices=aot::ExtractOriginalDrawVsMatrices(s.vertex,draw);
     if(!draw.source_frame || draw.source_frame!=s.prepared_frame ||
+       draw.source_ordinal!=s.recorded_draws ||
        draw.source_ordinal>=s.packed_constants.size())return false;
     const auto& constants=s.packed_constants[draw.source_ordinal];
     auto* resources=is_font ? resident.font_bindings.RawPtr() :
@@ -1989,6 +2014,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
       s.resolve_reuse.DrawColorWritten(s.format.original_graph.ColorBacking(s.scene.ActiveOriginalColor()),
           color_mask?std::optional<uint32_t>{*color_mask&15u}:std::nullopt);
     }
+    ++s.recorded_draws;
     return true;
   } catch (...) {
     if(native_mrt_bound)s.scene.AbortScene();
@@ -2003,6 +2029,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
 bool DiligentEorDirectBackend::ResolveScene(native::Size physical) {
   auto& s=*state_;
   if(!s.scene_open || s.finished || !Same(physical,s.frame.world) ||
+     s.recorded_draws!=s.packed_constants.size() ||
      (s.source_timeline_active && !s.source_resolve_recorded))return false;
   // A live source frame must reach its verified Resolve event before the
   // host Vulkan resolve. Offline anonymous scenes have no XDK timeline.

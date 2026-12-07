@@ -107,9 +107,14 @@ class ForwardingBackend final : public native::Backend {
     // ReplayNativeScene has now validated the complete physical frame and
     // every native Draw. Do not leave a prepared PSO/constant epoch latched
     // if that validation rejects a frame before this entry point.
+    // The default path remains all-or-nothing preflight. The explicit
+    // segmented route admits only its first actual source Draw batch.
+    // The complete source/material provenance gate still precedes Begin.
+    const size_t first=source_ && progress_.first_preflight_draws ?
+        (std::min)(progress_.first_preflight_draws,draws_.size()) : draws_.size();
     const bool prepared=draws_.empty() ?
         (source_ && target_.PreflightOriginalClearOnlyScene(*source_)) :
-        target_.PreflightOriginalScene(draws_);
+        target_.PreflightOriginalScene(draws_.first(first));
     if(!prepared) {
       const auto* detail=draws_.empty()?nullptr:target_.LastOriginalPreflightFailure();
       throw std::runtime_error(detail && *detail?detail:
@@ -118,6 +123,7 @@ class ForwardingBackend final : public native::Backend {
     // Only NOW can the original source begin altering host color/depth.
     // A shader/owner/PSO rejection before this point must retain NativeX.
     // Mark before delegating: a failing driver bind may already touch RTs.
+    preflight_end_=first;
     target_begin_attempted_=true;
     if(scene_begin_attempted_)*scene_begin_attempted_=true;
     return target_.BeginScene(size,samples);
@@ -160,8 +166,21 @@ class ForwardingBackend final : public native::Backend {
           " (source frame " + std::to_string(draw.source_frame) +
           ", ordinal " + std::to_string(draw.source_ordinal) + ")";
     };
+    // Replay intervening original state commands first, including any
+    // surface expansion notified at their exact source boundary. Then
+    // admit the next batch against the same retained scene.
     if(!ReplayBeforeDraw(draw))
       throw std::runtime_error("Original XDK timeline rejected " + draw_context());
+    if(position_==preflight_end_) {
+      if(!source_ || position_>UINT32_MAX ||
+         !target_.AppendOriginalScenePreflight(source_->sequence,
+             static_cast<uint32_t>(position_),draws_.subspan(position_))) {
+        const auto* detail=target_.LastOriginalPreflightFailure();
+        throw std::runtime_error(detail && *detail?detail:
+            "Source-proven native Vulkan continuation preflight failed");
+      }
+      preflight_end_=draws_.size();
+    }
     ++position_;
     // Preserve the exact first failed binding stage instead of reporting
     // only a generic native Draw submission failure after frame rollback.
@@ -270,7 +289,7 @@ class ForwardingBackend final : public native::Backend {
   bool* scene_begin_attempted_=nullptr;
   bool target_begin_attempted_=false,terminal_copy_pending_=false;
   NativeReplayProgress progress_;
-  size_t position_=0,cursor_=0;
+  size_t position_=0,cursor_=0,preflight_end_=0;
 };}
 
 std::optional<OriginalDrawVsMatrices> ExtractOriginalDrawVsMatrices(

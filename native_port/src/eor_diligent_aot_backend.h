@@ -183,6 +183,8 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
       std::map<std::string,std::string,std::less<>> bindings);
   bool PreflightOriginalScene(
       std::span<const aot::BoundIndexedDraw> draws) override;
+  bool AppendOriginalScenePreflight(uint64_t frame,uint32_t first,
+      std::span<const aot::BoundIndexedDraw> draws) override;
   bool PreflightOriginalClearOnlyScene(const xdk::Frame& source) override;
   const char* LastOriginalPreflightFailure() const noexcept override;
   bool CanReplayOriginalXdkTimeline(const xdk::Frame& source) const override;
@@ -195,8 +197,8 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   bool SuspendForRecordedSegment();
   bool ResumeAfterRecordedSegment();
 
-  // Arm before AOT preflight, consume only in BeginScene; preflight
-  // remains whole-frame and validates the exact full target contract.
+  // Arm before AOT preflight, consume only in BeginScene. The staged
+  // route may extend Draw preflight at its proven source boundary.
   std::optional<OriginalSegmentedReplayPlan> PlanOpenReplay(const xdk::Frame& source) const;
   bool ArmOpenReplay(OriginalOpenTargetPlan plan);
   void ClearArmedOpenReplay() noexcept;
@@ -224,6 +226,8 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   bool ResolveScene(native::Size physical) override;
   bool Composite(native::Rect destination,native::Size backbuffer) override;
  private:
+  bool PreflightOriginalDrawBatch(std::span<const aot::BoundIndexedDraw> draws,
+      uint64_t frame,uint32_t first,bool append);
   bool BindSurfaceImpl(uint32_t model,uint32_t ordinal,bool runtime);
   void ReleaseRuntimeDraws(uint64_t frame,bool completed) noexcept;
   struct State;

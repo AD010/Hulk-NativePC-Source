@@ -256,6 +256,7 @@ struct DiligentEorDirectBackend::State {
   // and searching a tree node for every Draw. The source frame is still
   // checked independently at consumption.
   std::vector<PackedConstants> packed_constants;
+  size_t recorded_draws=0; // advance only after actual successful DrawIndexed
   std::array<char,512> preflight_failure{};
   std::optional<OriginalOpenTargetPlan> armed_open_replay;
   bool frame_preflight_ready=false;

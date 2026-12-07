@@ -288,6 +288,10 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       progress={&segments,[](void* opaque,size_t prefix) {
         static_cast<SegmentSubmission*>(opaque)->Recorded(prefix);
       }};
+    // Admit the next Draw/PSO batch only after the initial real source
+    // segment has recorded. Zero-draw initial stages retain full preflight.
+    if(open && open->initial.draws && open->initial.draws<draws.size())
+      progress.first_preflight_draws=open->initial.draws;
     aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
         *state_->reflection,*state_->backend,&source,&began_gpu,progress);
     if(open && (!segments.extended || !segments.sealed))

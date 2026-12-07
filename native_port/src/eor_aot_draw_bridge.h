@@ -183,6 +183,11 @@ class ShaderBindingBackend : public native::Backend {
   virtual bool PreflightOriginalScene(std::span<const BoundIndexedDraw>) {
     return true;
   }
+  // Explicit opt-in for additional already authenticated Draws while
+  // the native scene is open. Never emulate this by restarting BeginScene.
+  // first is an absolute source ordinal, not a local batch index.
+  virtual bool AppendOriginalScenePreflight(uint64_t,uint32_t,
+      std::span<const BoundIndexedDraw>) {return false;}
   // Explicit opt-in for real clear-only epochs. Generic/legacy
   // backends cannot turn an empty batch into a successful frame.
   virtual bool PreflightOriginalClearOnlyScene(const xdk::Frame&) {return false;}
@@ -257,6 +262,7 @@ class ShaderBindingBackend : public native::Backend {
 struct NativeReplayProgress {
   void* state=nullptr;
   void (*prefix_recorded)(void*,size_t)=nullptr;
+  size_t first_preflight_draws=0; // 0: ordinary complete-frame preflight
   void Record(size_t prefix) const {if(prefix_recorded)prefix_recorded(state,prefix);}
 };
 // Verify an immutable, absolutely numbered Draw segment without requiring
