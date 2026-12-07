@@ -52,6 +52,31 @@ Frame Source() {
 }
 int main() {
   {
+    // Source importer must expose owner relationships only. The same
+    // extent is never enough to merge unrelated native images.
+    auto first=State(4,1280,720),second=State(8,1280,720);
+    (*first.original_color_attachments.emplace().begin())={4,first.original_color_extent};
+    (*second.original_color_attachments.emplace().begin())={8,second.original_color_extent};
+    const auto fixed=Fixed(1280);
+    const std::set<uint32_t> owners{4,8};
+    gpu::OriginalSharedColorEvidence shared;
+    shared.Observe(first,fixed,1,true,false,1);
+    shared.Observe(second,fixed,1,true,false,1);
+    assert(shared.SharedOwners(owners).empty());
+    shared.MarkResolve();
+    const std::map<uint32_t,uint32_t> expected{{8,4}};
+    assert(shared.SharedOwners(owners)==expected);
+    assert(shared.SharedOwners({4,12}).empty());
+    auto different=fixed;different.original_register_values[1]=720;
+    gpu::OriginalSharedColorEvidence distinct;
+    distinct.Observe(first,fixed,1,true,false,1);
+    distinct.Observe(second,different,1,true,false,1);
+    distinct.MarkResolve();
+    assert(distinct.SharedOwners(owners).empty());
+    shared.Invalidate();
+    assert(shared.SharedOwners(owners).empty());
+  }
+  {
     // RT0-null does not imply PS-null. Preserve the real bound program,
     // but reject sparse upper color attachments and nonzero write masks.
     auto live=State(0u,1280u,720u);
