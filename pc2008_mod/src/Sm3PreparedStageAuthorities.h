@@ -2,18 +2,20 @@
 #include "Sm3PreparedRelocatedBreakable.h"
 #include "Sm3PreparedPhysicsResources.h"
 #include "Sm3AliasOwnerCrosswalk.h"
+#include "Sm3MeshlessModelAuthority.h"
 
 namespace hulkpc::sm3 {
 // A serialized model authority backed by a content-authenticated crosswalk.
 // Provider must supply the exact native record consumed by the game loader
 // for live use. Offline archive bytes establish only archive compatibility.
-// Meshless/collision-only models require a separate authenticated model
-// authority; never accept a same-ID model merely because it exists.
+// Meshless models use the separate, exact collision-model authority; never
+// accept a same-ID model merely because it exists.
 template<class Provider,class Hash>
 bool VerifyPreparedModelRecord(const AliasOwnerCrosswalk& owners,
     const SourceBreakableStage& source,std::span<const GeometryCatalogRecord> meshes,
     Provider&& provider,Hash&& hash,uint32_t& native){
-    if(!source.model||meshes.empty()||meshes.size()!=source.geometryCount||
+    if(meshes.empty())return VerifyMeshlessModelRecord(source,meshes,provider,hash,native);
+    if(!source.model||meshes.size()!=source.geometryCount||
        !NonzeroSourceDigest(source.sourceModel))return false;
     const auto& models=owners.Models();
     const auto m=std::find_if(models.begin(),models.end(),[&](const auto& x){return x.source==source.model;});

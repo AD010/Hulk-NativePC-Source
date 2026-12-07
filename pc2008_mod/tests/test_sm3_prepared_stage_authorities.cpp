@@ -41,7 +41,7 @@ static std::vector<uint8_t> read(const char* path){
     std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>()};
 }
 static bool hash(std::span<const uint8_t> b,std::array<uint8_t,32>& d){return SHA256(b.data(),b.size(),d.data())!=nullptr;}
-static void corpus(char** argv){
+static void corpus(char** argv,bool meshless){
     const auto gix=read(argv[1]),stages=read(argv[2]),canonical=read(argv[3]),prepared=read(argv[4]);
     const auto material=read(argv[5]),ownerBank=read(argv[6]),modelBytes=read(argv[7]);
     const auto physicsBank=read(argv[8]),physicsBytes=read(argv[9]);
@@ -57,6 +57,12 @@ static void corpus(char** argv){
         assert(n&&n<=modelBytes.size()-p&&actualModels.emplace(id,std::span<const uint8_t>(modelBytes).subspan(p,n)).second);p+=n;
     }
     assert(actualModels.size()==owners.Models().size());
+    const auto extra=meshless?read(argv[10]):std::vector<uint8_t>{};
+    for(size_t p=0;p<extra.size();){
+        assert(extra.size()-p>=8);const auto id=GeoU32(extra.data()+p),n=GeoU32(extra.data()+p+4);p+=8;
+        assert(n&&n<=extra.size()-p&&actualModels.emplace(id,std::span<const uint8_t>(extra).subspan(p,n)).second);p+=n;
+    }
+    assert(actualModels.size()==owners.Models().size()+(meshless?4u:0u));
     auto getModel=[&](uint32_t id){auto it=actualModels.find(id);return it==actualModels.end()?std::span<const uint8_t>{}:it->second;};
     std::map<std::pair<PreparedPhysicsKind,uint32_t>,std::span<const uint8_t>> actualPhysics;
     assert(physicsBytes.size()>=12&&!std::memcmp(physicsBytes.data(),"PHYFIX01",8)&&GeoU32(physicsBytes.data()+8)==resources.Rows().size());
@@ -70,6 +76,20 @@ static void corpus(char** argv){
     }
     assert(p==physicsBytes.size());
     auto getPhysics=[&](PreparedPhysicsKind kind,uint32_t id){auto it=actualPhysics.find({kind,id});return it==actualPhysics.end()?std::span<const uint8_t>{}:it->second;};
+    size_t meshlessRejected=0;
+    if(meshless)for(const auto& row:MeshlessModelIdentities){
+        SourceBreakableStage s{};s.model=row.source;s.sourceModel=row.sourceDigest;
+        uint32_t target=0;assert(VerifyPreparedModelRecord(owners,s,{},getModel,hash,target)&&target==row.native);
+        const auto data=getModel(row.native);std::vector<uint8_t> corrupt(data.begin(),data.end());
+        auto bad=[&](uint32_t){return std::span<const uint8_t>(corrupt);};
+        for(size_t offset:{size_t(0),data.size()/2,data.size()-1}){
+            corrupt[offset]^=1;assert(!VerifyPreparedModelRecord(owners,s,{},bad,hash,target)&&target==row.native);corrupt[offset]^=1;++meshlessRejected;
+        }
+        for(unsigned i=0;i<32;++i){s.sourceModel[i]^=1;assert(!VerifyPreparedModelRecord(owners,s,{},getModel,hash,target)&&target==row.native);s.sourceModel[i]^=1;++meshlessRejected;}
+        s.firstGeometry=1;assert(!VerifyPreparedModelRecord(owners,s,{},getModel,hash,target));s.firstGeometry=0;++meshlessRejected;
+        s.geometryCount=1;assert(!VerifyPreparedModelRecord(owners,s,{},getModel,hash,target));s.geometryCount=0;++meshlessRejected;
+        s.model^=1;assert(!VerifyPreparedModelRecord(owners,s,{},getModel,hash,target));++meshlessRejected;
+    }
     auto noModel=[](uint32_t){return std::span<const uint8_t>{};};
     auto noPhysics=[](PreparedPhysicsKind,uint32_t){return std::span<const uint8_t>{};};
     // Runtime ownership/rig compatibility is modeled only. Do not interpret
@@ -115,12 +135,12 @@ static void corpus(char** argv){
         }
     }
     assert(accepted+blocked==818&&positive+missing==3418&&positive>0&&missing>0);
-    std::cout<<"source QDs accepted="<<accepted<<" blocked="<<blocked<<" relocated positive="<<positive<<" unavailable="<<missing<<" positive with physics="<<withPhysical<<" negative="<<negative<<'\n';
+    std::cout<<"meshless negative="<<meshlessRejected<<" source QDs accepted="<<accepted<<" blocked="<<blocked<<" relocated positive="<<positive<<" unavailable="<<missing<<" positive with physics="<<withPhysical<<" negative="<<negative<<'\n';
 }
 #endif
 int main(int argc,char** argv){
 #ifdef HULK_STAGE_OPENSSL_TEST
-    if(argc==10){corpus(argv);return 0;}assert(argc==1);
+    if(argc==10||argc==11){corpus(argv,argc==11);return 0;}assert(argc==1);
 #else
     (void)argc;(void)argv;
 #endif

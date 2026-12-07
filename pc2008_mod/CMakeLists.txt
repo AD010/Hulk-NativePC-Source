@@ -94,6 +94,20 @@ if(BUILD_TESTING)
                 "${HULKPC_PHYSICS_CORPUS_DIR}/prepared_models.bin"
                 "${HULKPC_PHYSICS_CORPUS_DIR}/HPHYRES1.bin"
                 "${HULKPC_PHYSICS_CORPUS_DIR}/PHYFIX01.bin")
+            if(EXISTS "${HULKPC_PHYSICS_CORPUS_DIR}/meshless_models.bin")
+                add_test(NAME hulkpc_sm3_meshless_stage_authorities_corpus
+                    COMMAND hulkpc_sm3_prepared_stage_authorities_test
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3GIX1.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3BST1.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/canonical.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/HQDPHY1.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3WIR2.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3AOW1.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/prepared_models.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/HPHYRES1.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/PHYFIX01.bin"
+                    "${HULKPC_PHYSICS_CORPUS_DIR}/meshless_models.bin")
+            endif()
         endif()
         add_test(NAME hulkpc_sm3_prepared_breakable_physics_corpus
             COMMAND hulkpc_sm3_prepared_breakable_physics_test
