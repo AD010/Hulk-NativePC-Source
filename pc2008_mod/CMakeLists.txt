@@ -38,7 +38,7 @@ if(BUILD_TESTING)
         target_compile_options(hulkpc_sm3_world_hd_overrides_test PRIVATE -UNDEBUG)
     endif()
     add_test(NAME hulkpc_sm3_world_hd_overrides COMMAND hulkpc_sm3_world_hd_overrides_test)
-    foreach(test IN ITEMS original_model_owner model_crosswalk float_reads sparse_material world_signed_sources authored_materials authored_pass authored_source_signs authored_textures original_mesh_crosswalk original_pc_routes float_lane_proof owner_generation mesh_owner_table draw_transaction stage_pair_mesh_owner original_factory_witness world_texture_generation complete_texture_coverage global_draw_witness original_view_screen original_view_depth original_time pc_light_draw_witness verified_program_cache driver_state_scope screen_rect_route shared_float_witness vertex_bank_resource destruction258_owner destruction273_owner source_material_loader original_bone_draw destruction326_owner destruction334_owner destruction336_owner destruction338_owner source_breakable_stages pc_breakable_stage_witness pc_breakable_resource source_breakable_footers pc_relocated_breakable source_breakable_submodels source_sampler_catalog source_fetch_catalog source_texture_slots owned_external_textures owned_material_coherence alias_owner_crosswalk original_model_read_trace original_model_lifetime original_technique_catalog skinning_contract source_bone_transfer skeleton_rig physics_object_transform physics_handle_witness physics_command_queue source_outline retail_packet_draw retail_packet_entry prepared_breakable_physics prepared_relocated_breakable prepared_physics_resources)
+    foreach(test IN ITEMS original_model_owner model_crosswalk float_reads sparse_material world_signed_sources authored_materials authored_pass authored_source_signs authored_textures original_mesh_crosswalk original_pc_routes float_lane_proof owner_generation mesh_owner_table draw_transaction stage_pair_mesh_owner original_factory_witness world_texture_generation complete_texture_coverage global_draw_witness original_view_screen original_view_depth original_time pc_light_draw_witness verified_program_cache driver_state_scope screen_rect_route shared_float_witness vertex_bank_resource destruction258_owner destruction273_owner source_material_loader original_bone_draw destruction326_owner destruction334_owner destruction336_owner destruction338_owner source_breakable_stages pc_breakable_stage_witness pc_breakable_resource source_breakable_footers pc_relocated_breakable source_breakable_submodels source_sampler_catalog source_fetch_catalog source_texture_slots owned_external_textures owned_material_coherence alias_owner_crosswalk original_model_read_trace original_model_lifetime original_technique_catalog skinning_contract source_bone_transfer skeleton_rig physics_object_transform physics_handle_witness physics_command_queue source_outline retail_packet_draw retail_packet_entry prepared_breakable_physics prepared_relocated_breakable prepared_physics_resources prepared_stage_authorities)
         add_executable(hulkpc_sm3_${test}_test tests/test_sm3_${test}.cpp)
         target_include_directories(hulkpc_sm3_${test}_test PRIVATE src)
         target_compile_features(hulkpc_sm3_${test}_test PRIVATE cxx_std_20)
@@ -77,6 +77,23 @@ if(BUILD_TESTING)
                 "${HULKPC_PHYSICS_CORPUS_DIR}/PHYFIX01.bin"
                 "${HULKPC_PHYSICS_CORPUS_DIR}/canonical.bin"
                 "${HULKPC_PHYSICS_CORPUS_DIR}/HQDPHY1.bin")
+        endif()
+        if(EXISTS "${HULKPC_PHYSICS_CORPUS_DIR}/HPHYRES1.bin" AND EXISTS "${HULKPC_PHYSICS_CORPUS_DIR}/PHYFIX01.bin" AND
+           EXISTS "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3WIR2.bin" AND EXISTS "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3AOW1.bin" AND
+           EXISTS "${HULKPC_PHYSICS_CORPUS_DIR}/prepared_models.bin")
+            target_compile_definitions(hulkpc_sm3_prepared_stage_authorities_test PRIVATE HULK_STAGE_OPENSSL_TEST)
+            target_link_libraries(hulkpc_sm3_prepared_stage_authorities_test PRIVATE OpenSSL::Crypto)
+            add_test(NAME hulkpc_sm3_prepared_stage_authorities_corpus
+                COMMAND hulkpc_sm3_prepared_stage_authorities_test
+                "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3GIX1.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3BST1.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/canonical.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/HQDPHY1.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3WIR2.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3AOW1.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/prepared_models.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/HPHYRES1.bin"
+                "${HULKPC_PHYSICS_CORPUS_DIR}/PHYFIX01.bin")
         endif()
         add_test(NAME hulkpc_sm3_prepared_breakable_physics_corpus
             COMMAND hulkpc_sm3_prepared_breakable_physics_test
