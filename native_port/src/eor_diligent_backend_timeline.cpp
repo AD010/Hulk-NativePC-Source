@@ -1,5 +1,10 @@
 #include "eor_diligent_backend_state.h"
 namespace hulk::eor::gpu {
+namespace {
+OriginalResolveReuse::Region ExactResolveRegion(const xdk::OriginalResolveRegion& r) noexcept {
+  return {r.source[0],r.source[1],r.source[2],r.source[3],r.destination[0],r.destination[1]};
+}
+}
 bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
     const xdk::RawCommand& cmd) const {
   if(!state_)return false;
@@ -271,8 +276,16 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
   s.source_timeline_active=true;
   switch(cmd.kind) {
     case xdk::CommandKind::SetDepthStencilSurface:
-      return s.format.original_graph.active() ? s.scene.SetOriginalDepthTarget(cmd.gpr[1]) :
-                                                s.scene.SetDepthBound(cmd.gpr[1]!=0);
+      if(s.format.original_graph.active()) {
+        const auto id=cmd.gpr[1];
+        if(!s.scene.SetOriginalDepthTarget(id))return false;
+        // The relayout can populate the native DSV outside a Draw.
+        // Conservatively invalidate even on a subsequent identical bind.
+        if(s.format.original_graph.depth_sample_relayouts.contains(id))
+          s.depth_resolve_reuse.ColorWritten(id);
+        return true;
+      }
+      return s.scene.SetDepthBound(cmd.gpr[1]!=0);
     case xdk::CommandKind::SetRenderTarget:
       if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))return true;
       // The full source timeline proves these additional selections
@@ -306,6 +319,7 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
             s.scene.AbortScene();return false;
           }
           if(operation.clear.flags&1u)s.resolve_reuse.ColorWritten(s.format.original_graph.ColorBacking(operation.owner));
+          if(operation.clear.flags&0x30u)s.depth_resolve_reuse.ColorWritten(s.scene.ActiveOriginalDepth());
         }
         if(!s.scene.SetOriginalColorTarget(rt0)) {s.scene.AbortScene();return false;}
         return true;
@@ -313,6 +327,7 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       if(!cmd.captured_clear ||
          !s.scene.ClearVerifiedOriginalXdk(*cmd.captured_clear,s.frame.original_guest))return false;
       if(cmd.captured_clear->flags&1u)s.resolve_reuse.ColorWritten(s.scene.ActiveOriginalColor());
+      if(cmd.captured_clear->flags&0x30u)s.depth_resolve_reuse.ColorWritten(s.scene.ActiveOriginalDepth());
       return true;
     case xdk::CommandKind::Resolve:
       // The real native color+depth target remains resident through
@@ -325,7 +340,20 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
         const auto src=s.format.original_graph.SourceExtent(*id,s.frame.original_guest);
         const auto dst=s.format.original_graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);
         const auto region=xdk::DecodeOriginalDepthResolveRegion(cmd,src.width,src.height,dst.width,dst.height);
-        return region && s.scene.ResolveOriginalDepthIntermediate(cmd.gpr[3],*id,region);
+        const auto dest=cmd.gpr[3];
+        if(!region || s.scene.ActiveOriginalDepth()!=*id ||
+           !s.format.original_graph.HasDepthResolveSource(dest,*id))return false;
+        const auto exact=ExactResolveRegion(*region);
+        // Packed D24S8 and the decoded float24 view belong to the same
+        // destination generation. Never skip a first/incomplete atlas copy.
+        const auto view=s.format.original_graph.HasFloat24DepthResolve(dest)?
+            OriginalResolvedView::DepthFloatRR11:OriginalResolvedView::DepthRR11;
+        if(s.depth_resolve_reuse.CanReuseExact(*id,dest,exact) &&
+           s.scene.IntermediatePackedDepthTexture(dest) &&
+           s.scene.IntermediateColorSRV(dest,view))return true;
+        if(!s.scene.ResolveOriginalDepthIntermediate(dest,*id,region))return false;
+        s.depth_resolve_reuse.ResolvedExact(*id,dest,exact);
+        return true;
       }
       if(s.format.original_graph.active()) {
         const auto rt0=s.scene.ActiveOriginalColor();
@@ -338,7 +366,9 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
         if(!region)return false;
         const bool full=region->IsFull(size.width,size.height);
         if(dest!=s.format.original_screen.guest_front_buffer) {
-          if(s.resolve_reuse.CanReuse(backing,dest,full) &&
+          const auto exact=ExactResolveRegion(*region);
+          if((s.resolve_reuse.CanReuse(backing,dest,full) ||
+              (!full && s.resolve_reuse.CanReuseExact(backing,dest,exact))) &&
              s.scene.IntermediateColorSRV(dest))return true;
           bool scratch_ready=false;
           if(!s.scene.SetOriginalColorTarget(color) ||
@@ -348,7 +378,8 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
             s.scene.AbortScene();return false;
           }
           if(scratch_ready)s.resolve_reuse.ScratchResolved(backing);
-          s.resolve_reuse.Resolved(backing,dest,full);
+          if(full)s.resolve_reuse.Resolved(backing,dest,full);
+          else s.resolve_reuse.ResolvedExact(backing,dest,exact);
           return true;
         }
         // Terminal Resolve leaves the independently selected source
