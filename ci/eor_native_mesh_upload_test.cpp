@@ -12,6 +12,7 @@ namespace {
 struct Fake final : NativeMeshUploadBackend {
  uint64_t next=1,repeat=0,alias_at=0,alias_handle=0;
  unsigned allocations=0,fail_at=0;
+ bool mirror_original=true;
  std::vector<uint64_t> freed;
  std::vector<NativePosition> positions;
  std::vector<std::byte> raw;
@@ -27,6 +28,7 @@ struct Fake final : NativeMeshUploadBackend {
    return repeat?repeat:next++;
  }
  uint64_t UploadPositions(std::span<const NativePosition> p) override {positions.assign(p.begin(),p.end());return Allocate();}
+ bool RequiresOriginalVertexStreamUpload() const noexcept override {return mirror_original;}
  uint64_t UploadOriginalVertexStream(std::span<const std::byte> p) override {raw.assign(p.begin(),p.end());return Allocate();}
  uint64_t UploadIndices(std::span<const uint32_t> p) override {indices.assign(p.begin(),p.end());return Allocate();}
  void ReleaseBuffer(uint64_t h) noexcept override {freed.push_back(h);}
@@ -114,6 +116,31 @@ int main(){
    assert(with_attributes.attributes[0][0]==float(0x7f7f)/65535.f);
  }
  assert((with_attributes.freed==std::vector<uint64_t>{8,7,6,5,4,3,2,1}));
+ // Production native backend: no big-endian GPU mirror, exact CPU bytes
+ // remain available for archive/draw ownership. No raw handle is needed.
+ Fake native_only;native_only.mirror_original=false;
+ {
+   auto a=UploadNativeIndexedMeshes(original,native_only,slots);
+   assert(native_only.raw.empty() && native_only.allocations==6);
+   for(size_t i=0;i<a.meshes().size();++i) {
+     const auto& mesh=a.meshes()[i];
+     assert(!mesh.original_vertex_stream_buffer);
+     assert(mesh.HasOriginalVertexEvidence());
+     assert(mesh.original_source_vertex_bytes==original[i].original_vertex_stream);
+     assert(mesh.position_buffer==i*3+1 && mesh.index_buffer==i*3+2);
+     assert(mesh.decoded_attribute_buffers[0]==i*3+3);
+     auto damaged=mesh;
+     damaged.original_source_vertex_bytes.pop_back();
+     assert(!damaged.HasOriginalVertexEvidence());
+   }
+ }
+ assert((native_only.freed==std::vector<uint64_t>{6,5,4,3,2,1}));
+ for(unsigned fail=1;fail<=6;++fail) {
+   Fake backend;backend.mirror_original=false;backend.fail_at=fail;
+   MustThrow([&]{(void)UploadNativeIndexedMeshes(original,backend,slots);});
+   assert(backend.raw.empty() && backend.freed.size()==fail-1);
+   for(size_t j=0;j<backend.freed.size();++j)assert(backend.freed[j]==fail-j-1);
+ }
  Fake allocation_failure;allocation_failure.fail_at=8;
  MustThrow([&]{(void)UploadNativeIndexedMeshes(original,allocation_failure,slots);});
  assert((allocation_failure.freed==std::vector<uint64_t>{7,6,5,4,3,2,1}));
