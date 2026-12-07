@@ -43,21 +43,34 @@ class NativeSegmentCompletion final {
   static constexpr size_t Capacity=256;
   struct Record {uint64_t frame=0,signal=0;NativeSegmentBoundary boundary{};};
   uint64_t NextSignal() const noexcept {return last_signal_==UINT64_MAX?0:last_signal_+1u;}
-  bool CanRecord(uint64_t frame,const NativeSegmentBoundary& b) const noexcept {
-    if(!frame || !b.device || !b.prefix || !NextSignal())return false;
+  bool CanRecordBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
+    if(!frame || marks.empty() || marks.size()>Capacity || !NextSignal())return false;
+    if(!ValidNativeSegmentBoundaries(marks,UINT32_MAX,marks.front().device))return false;
     if(size_) {
       const auto& last=records_[(first_+size_-1)%Capacity];
+      const auto& b=marks.front();
       if(frame<last.frame || (frame==last.frame &&
           (b.device!=last.boundary.device || b.prefix<last.boundary.prefix ||
-           b.ticket==last.boundary.ticket)))return false;
+           !uint32_t(b.ticket-last.boundary.ticket) ||
+           (uint32_t(b.ticket-last.boundary.ticket)&1u) ||
+           uint32_t(b.ticket-last.boundary.ticket)>=0x80000000u)))return false;
     }
-    return size_<Capacity || records_[first_].signal<=completed_;
+    size_t evict=0;
+    while(evict<size_ && records_[(first_+evict)%Capacity].signal<=completed_)++evict;
+    return size_-evict+marks.size()<=Capacity;
   }
-  bool RecordSubmitted(uint64_t frame,NativeSegmentBoundary boundary,uint64_t signal) noexcept {
-    if(signal!=NextSignal() || !CanRecord(frame,boundary))return false;
-    if(size_==Capacity){first_=(first_+1)%Capacity;--size_;}
-    records_[(first_+size_)%Capacity]={frame,signal,boundary};
-    ++size_;last_signal_=signal;
+  // Multiple source checkpoints covered by the SAME real queue submission
+  // share one host signal. Vulkan forbids listing the same timeline
+  // semaphore twice in one submit; never enqueue one signal per ticket.
+  bool RecordSubmittedBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks,
+      uint64_t signal) noexcept {
+    if(signal!=NextSignal() || !CanRecordBatch(frame,marks))return false;
+    while(size_+marks.size()>Capacity) {first_=(first_+1)%Capacity;--size_;}
+    for(const auto& boundary:marks) {
+      records_[(first_+size_)%Capacity]={frame,signal,boundary};
+      ++size_;
+    }
+    last_signal_=signal;
     return true;
   }
   bool Observe(uint64_t completed) noexcept {
