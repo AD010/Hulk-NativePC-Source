@@ -689,6 +689,29 @@ int main() {
     assert(prefix->graph.HasColor(2u) && prefix->graph.HasColor(4u) &&
            prefix->graph.identical_color_backing.empty() &&
            !prefix->graph.final_color && !prefix->graph.front_buffer);
+    auto first=open;
+    first.commands.resize(2u);
+    const auto initial=gpu::PlanOriginalNativeTargetPrefix(first,1u,5u,{1280,720},{2560,1600});
+    assert(initial && initial->graph.HasColor(2u) && !initial->graph.HasColor(4u));
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*initial,*prefix));
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*prefix,*initial));
+    auto changed=*prefix;
+    changed.graph.extents[2u]={640u,360u};
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*initial,changed));
+    changed=*prefix;changed.graph.sample_counts[2u]=2u;
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*initial,changed));
+    changed=*prefix;changed.graph.identical_color_backing.emplace(4u,2u);
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*initial,changed));
+    changed=*prefix;++changed.sequence;
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*initial,changed));
+    changed=*prefix;changed.physical={1920,1080};
+    assert(!gpu::CanExtendOriginalOpenTargetStorage(*initial,changed));
+    native::FrameGeometry open_geometry{};
+    open_geometry.world={2560,1600};open_geometry.original_guest={1280,720};
+    constexpr uint64_t open_bytes=uint64_t(2560)*1600*4u*2u;
+    assert(gpu::OriginalTargetGraphFitsBudget(prefix->graph,open_geometry,open_bytes,true));
+    assert(!gpu::OriginalTargetGraphFitsBudget(prefix->graph,open_geometry,open_bytes-1u,true));
+    assert(!gpu::OriginalTargetGraphFitsBudget(prefix->graph,open_geometry,open_bytes));
     assert(!gpu::PlanOriginalNativeTargetPrefix(open,2u,5u,{1280,720},{2560,1600}));
     assert(!gpu::PlanOriginalNativeTargetPrefix(open,1u,4u,{1280,720},{2560,1600}));
     assert(!gpu::PlanOriginalNativeTargetPrefix(open,1u,5u,{0,720},{2560,1600}));
