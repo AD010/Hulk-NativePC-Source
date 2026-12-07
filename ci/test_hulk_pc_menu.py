@@ -164,6 +164,7 @@ class TestHulkPcMenu(unittest.TestCase):
         self.assertIn("g_pending_wheel = g_wheel_dir = 0;", inputcode)
         # Verify the actual suppressed-input branch, not a comment's wording.
         suppressed = (r"else \{\s*(?://[^\n]*\n\s*)*"
+                      r"ResetFallbackPause\(\);\s*"
                       r"g_pending_pause_press\.store\(false\);\s*"
                       r"g_pending_menu_presses\.Clear\(\);\s*"
                       r"ClearPendingMouseInput\(\);\s*\}")
@@ -174,6 +175,7 @@ class TestHulkPcMenu(unittest.TestCase):
         clear = inputcode.split("void NativeInputClearQueuedMenuPresses() noexcept {", 1)[1].split("\n}", 1)[0]
         self.assertIn("g_pending_pause_press.store(false);", clear)
         self.assertIn("g_pending_menu_presses.Clear();", clear)
+        self.assertIn("ResetFallbackPause();", clear)
         self.assertIn("hulk_guest_swap_fps_cap", menu)
         self.assertNotIn('"gpu_guest_fps_limit"', menu)
         self.assertIn("HULK/PC-GRAPHICS", menu)

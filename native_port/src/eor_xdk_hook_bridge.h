@@ -30,20 +30,21 @@ namespace hulk::eor::xdk {
 // Observe source ticket generation without writing original GPU state.
 class OriginalNativeSourceScope {
  public:
-  explicit OriginalNativeSourceScope(bool active=true) noexcept;
+  explicit OriginalNativeSourceScope(bool active=true,bool segment=false) noexcept;
   ~OriginalNativeSourceScope() noexcept;
   OriginalNativeSourceScope(const OriginalNativeSourceScope&)=delete;
   OriginalNativeSourceScope& operator=(const OriginalNativeSourceScope&)=delete;
  private:
-  bool active_=false;
+  bool active_=false,segment_=false;
   int exception_count_=0;
 };
 struct OriginalFenceIssueObservation {
   uint64_t frame=0,activity=0;
   gpu::NativeSegmentBoundary boundary{};
+  uint32_t packet_begin=0;
 };
-OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept;
-void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) noexcept;
+OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t packet,uint64_t source_lr,uint8_t* base) noexcept;
+void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept;
 bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveExtent(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;

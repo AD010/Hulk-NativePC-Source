@@ -1,5 +1,7 @@
 #pragma once
+#include "eor_original_clear_coverage.h"
 #include <cstdint>
+#include <optional>
 
 namespace hulk::eor::gpu {
 // Logical native content epochs. A binding change starts an uninitialized
@@ -7,8 +9,15 @@ namespace hulk::eor::gpu {
 // No source memory placement or hardware storage dimensions participate.
 class NativeIndependentSurfaceEpochs final {
  public:
-  void BindColor(uint32_t owner) noexcept {color_=owner;color_known_=true;color_ready_=false;}
-  void BindDepth(uint32_t owner) noexcept {depth_=owner;depth_known_=true;depth_ready_=stencil_ready_=false;}
+  using Rect=OriginalClearCoverage::Rect;
+  using Extent=std::array<uint32_t,2>;
+  void BindColor(uint32_t owner) noexcept {
+    color_=owner;color_known_=true;color_ready_=false;color_size_={};color_clear_={};
+  }
+  void BindDepth(uint32_t owner) noexcept {
+    depth_=owner;depth_known_=true;depth_ready_=stencil_ready_=false;
+    depth_size_={};depth_clear_={};stencil_clear_={};
+  }
   bool Observe(uint32_t color,uint32_t depth) noexcept {
     if((color_known_ && color_!=color) || (depth_known_ && depth_!=depth) ||
        (color && color==depth))return false;
@@ -25,6 +34,32 @@ class NativeIndependentSurfaceEpochs final {
     if(flags&0x10u)depth_ready_=true;
     if(flags&0x20u)stencil_ready_=true;
     return true;
+  }
+  // A succession of source-authenticated ClearF rectangles can initialize
+  // an image without ever inheriting its console backing. Only the union
+  // of the selected aspect's actual texels is credited, never its bounds.
+  // The caller must separately validate the clear value and selected owner.
+  bool ClearRegion(uint32_t flags,std::optional<Rect> rect,Extent color,Extent depth) {
+    if(!flags || (flags&~0x31u) ||
+       ((flags&1u) && (!color_known_ || !color_ || !ValidRegion(rect,color,color_size_))) ||
+       ((flags&0x30u) && (!depth_known_ || !depth_ || !ValidRegion(rect,depth,depth_size_))))return false;
+    // Validate ALL selected aspects before crediting any of them.
+    if(flags&1u) {
+      color_size_=color;
+      Credit(color_clear_,color_ready_,rect,color);
+    }
+    if(flags&0x30u) {
+      depth_size_=depth;
+      if(flags&0x10u)Credit(depth_clear_,depth_ready_,rect,depth);
+      if(flags&0x20u)Credit(stencil_clear_,stencil_ready_,rect,depth);
+    }
+    return true;
+  }
+  // An extent change without a real rebind cannot carry coverage to the
+  // new image. Ignore an unconsumed depth attachment as in DrawWithTests.
+  bool MatchesClearExtents(Extent color,Extent depth,bool consume_color,bool consume_depth) const noexcept {
+    return (!consume_color || !color_size_[0] || color_size_==color) &&
+        (!consume_depth || !depth_size_[0] || depth_size_==depth);
   }
   bool Draw() const noexcept {
     return color_known_ && depth_known_ && (color_ || depth_) &&
@@ -51,6 +86,18 @@ class NativeIndependentSurfaceEpochs final {
   uint32_t Color() const noexcept {return color_;}
   uint32_t Depth() const noexcept {return depth_;}
  private:
+  static bool ValidRegion(const std::optional<Rect>& rect,Extent size,Extent prior) noexcept {
+    if(!size[0] || !size[1] || size[0]>8192u || size[1]>8192u ||
+       (prior[0] && prior!=size))return false;
+    return !rect || ((*rect)[0]>=0 && (*rect)[1]>=0 && (*rect)[2]>(*rect)[0] &&
+        (*rect)[3]>(*rect)[1] && uint32_t((*rect)[2])<=size[0] && uint32_t((*rect)[3])<=size[1]);
+  }
+  static void Credit(OriginalClearCoverage& coverage,bool& ready,const std::optional<Rect>& rect,Extent size) {
+    if(ready)return;
+    if(!rect || coverage.Add(*rect,size[0],size[1])) {ready=true;coverage={};}
+  }
+  Extent color_size_{},depth_size_{};
+  OriginalClearCoverage color_clear_,depth_clear_,stencil_clear_;
   uint32_t color_=0,depth_=0;
   bool color_known_=false,depth_known_=false;
   bool color_ready_=false,depth_ready_=false,stencil_ready_=false;

@@ -28,7 +28,10 @@ class TestWin32Menu(unittest.TestCase):
                      "hulk_bind_rb", "hulk_bind_lt", "hulk_bind_rt", "hulk_bind_start", "hulk_bind_select", "hulk_bind_rstick_click", "hulk_bind_walk"):
             self.assertIn("REXCVAR_GET("+name+")",guard)
         self.assertIn("options::AnyBindingKey(names, options::IsEscapeKey)",guard)
-        self.assertIn('BindTokenDown("Esc") && !NativeInputUsesEscape()',inputcode)
+        # The original Start fallback is now a pulse, not a held level.
+        self.assertIn("const bool allow_pause=!g_host_escape.load() && !Down(VK_MENU) &&",inputcode)
+        self.assertIn("!Down(VK_CONTROL) && !NativeInputUsesEscape();",inputcode)
+        self.assertIn("if (PollFallbackPause(allow_pause,Down(VK_ESCAPE),queued_pause))",inputcode)
         self.assertIn("!g_host_escape && !Down(VK_MENU) && Down(VK_ESCAPE)",inputcode)
         launcher=(R/"native_port/src/launcher/return_to_launcher.cpp").read_text()
         self.assertIn("key.Seconds(!NativeInputEnabled() && EscHeld())",launcher)
@@ -96,12 +99,24 @@ class TestWin32Menu(unittest.TestCase):
         self.assertIn("NativeInputQueuePausePress();",win)
         queue=code.split("void NativeInputQueuePausePress() {",1)[1].split("bool NativeInputEscapeConsumed()",1)[0]
         self.assertIn("HostWindowAcceptsInput() && !PcMenuIsOpen()",queue)
-        self.assertIn("!g_host_escape.load() && !NativeInputUsesEscape()",queue)
+        self.assertIn("!g_host_escape.load() && !Down(VK_CONTROL) && !Down(VK_MENU) && !NativeInputUsesEscape()",queue)
         self.assertIn("g_pending_pause_press.store(true);",queue)
         self.assertIn("g_pending_pause_press.exchange(false)",code)
-        self.assertIn("held_pause || (queued_pause",code)
-        self.assertIn("if(neutral) {\n    g_pending_pause_press.store(false);",code)
-        self.assertIn("g_host_escape.store(consumed);\n  g_pending_pause_press.store(false);",code)
+        self.assertIn("if (PollFallbackPause(allow_pause,Down(VK_ESCAPE),queued_pause))",code)
+        self.assertIn("f.keys |= input::Enter; // one original Start/Pause pulse per physical Escape",code)
+        poll=code.split("bool PollFallbackPause(",1)[1].split("\n}",1)[0]
+        self.assertIn("std::lock_guard lock(g_escape_pause_mutex);",poll)
+        self.assertIn("return g_escape_pause.Poll(allowed,held,queued);",poll)
+        reset=code.split("void ResetFallbackPause()",1)[1].split("\n}",1)[0]
+        self.assertIn("std::lock_guard lock(g_escape_pause_mutex);",reset)
+        self.assertIn("g_escape_pause.Reset();",reset)
+        neutral=code.split("if(neutral) {",1)[1]
+        self.assertLess(neutral.index("ResetFallbackPause();"), neutral.index("g_pending_pause_press.store(false);"))
+        self.assertIn("g_host_escape.store(consumed);\n  g_pending_pause_press.store(false);\n  ResetFallbackPause();",code)
+        runtime=(R/"native_port/tests/native_input_map_test.cpp").read_text()
+        self.assertIn("CHECK(!pause.Poll(true,true,false));",runtime)
+        self.assertIn("CHECK(pause.Poll(true,true,true));",runtime)
+        self.assertIn("CHECK(!pause.Poll(false,true,true));",runtime)
 
     def test_observer_inactive_message(self):
         source=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()

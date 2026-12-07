@@ -8,6 +8,46 @@
 #include <utility>
 
 namespace hulk::eor::gpu {
+// Source commands are captured at entry, before their original function
+// has emitted them. KickSegment/NewSegment do not record a Draw/Clear or
+// attachment binding. They may legitimately contain the fence issue.
+// A single atomic stamp prevents a zero-depth ABA across a capture read.
+// Segment scopes may be traversed only by their own producer thread.
+class NativeSourceScopeEpoch final {
+ public:
+  static constexpr uint32_t MaxDepth=1023u;
+  struct Stamp {
+    uint64_t value=0;
+    bool CanPublish(uint32_t local_segments) const noexcept {
+      return !(value&Poison) && !(value&DepthMask) &&
+          ((value>>10u)&DepthMask)==local_segments;
+    }
+    bool operator==(const Stamp&) const noexcept=default;
+  };
+  Stamp Read() const noexcept {return {state_.load(std::memory_order_acquire)};}
+  bool Matches(Stamp stamp,uint32_t local_segments) const noexcept {
+    const auto now=Read();return now==stamp && now.CanPublish(local_segments);
+  }
+  bool Enter(bool segment) noexcept {return Change(segment,true);}
+  bool Leave(bool segment) noexcept {return Change(segment,false);}
+ private:
+  static constexpr uint64_t DepthMask=MaxDepth,EpochUnit=1ull<<20u,Poison=1ull<<63u;
+  static constexpr uint64_t EpochMask=(Poison-1u)&~(EpochUnit-1u);
+  bool Change(bool segment,bool enter) noexcept {
+    const unsigned shift=segment?10u:0u;
+    const uint64_t unit=1ull<<shift;
+    auto old=state_.load(std::memory_order_relaxed);
+    for(;;) {
+      if(old&Poison)return false;
+      const auto depth=(old>>shift)&DepthMask;
+      const bool invalid=(old&EpochMask)==EpochMask || (enter?depth==DepthMask:depth==0u);
+      const auto next=invalid?old|Poison:(enter?old+EpochUnit+unit:old+EpochUnit-unit);
+      if(state_.compare_exchange_weak(old,next,std::memory_order_acq_rel,std::memory_order_relaxed))
+        return !invalid;
+    }
+  }
+  std::atomic<uint64_t> state_{0};
+};
 // All positions are source-logical, never guest addresses or hardware
 // packet offsets. The producer and consumer must share one external mutex.
 struct NativePrefixRange {

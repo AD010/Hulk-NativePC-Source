@@ -176,9 +176,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "HULK_EOR_HAVOK_CATCHUP_HOOK(82738B58)" in cpp
     assert "HULK_EOR_HAVOK_CATCHUP_HOOK(82611740)" not in cpp
     assert "HULK_NATIVE_X_HOOK(82738B58" not in cpp
-    for address in segment_roles:
+    for address, role in segment_roles.items():
         assert "HULK_NATIVE_X_HOOK(" + address + "," in cpp
         assert "case 0x" + address + "u: return true;" in cpp
+        assert "case 0x" + address + "u: return OriginalSourceCall::" + role + ";" in cpp
+        assert "case 0x" + address + "u: return native_x_renderer::Call::k" + role + ";" not in cpp
+    assert "role==::hulk::eor::xdk::OriginalSourceCall::KickSegment || role==::hulk::eor::xdk::OriginalSourceCall::NewSegment" in cpp
 # Seed preparation and actual hook generation must agree about new USA
 # entrypoints which did not exist in the old PE mapping. Failure here is
 # cheap, whereas discovering this drift on the private runner wastes a build.
@@ -278,4 +281,28 @@ with tempfile.TemporaryDirectory() as tmp:
             assert "0x82738B5C" in str(exc)
         else:
             raise AssertionError("Unknown PPC hook accepted")
+# Test the real optional-symbol selector without executing a synthetic
+# input through the production XEX hash gate.
+import ast
+source_tree = ast.parse(s.read_text(encoding="utf-8"))
+wanted_assignments = {"SOURCE_EOR_FENCE_ISSUE", "SOURCE_EOR_FENCE_RECOVERY"}
+wanted_functions = {"select_optional_symbols", "select_fence_authority_hooks"}
+nodes = [n for n in source_tree.body if
+         (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and
+          t.id in wanted_assignments for t in n.targets)) or
+         (isinstance(n, ast.FunctionDef) and n.name in wanted_functions)]
+scope = {}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), str(s), "exec"), scope)
+select = scope["select_fence_authority_hooks"]
+issue, recovery = "82885958", "828946A0"
+for issue_count in range(3):
+    for recovery_count in range(3):
+        for occupied in (set(), {issue}, {recovery}, {issue, recovery}):
+            symbols = {issue: [issue.lower()] * issue_count,
+                       recovery: [recovery.lower()] * recovery_count}
+            selected_issue, selected_recovery = select(symbols, occupied)
+            expected_recovery = recovery_count == 1 and recovery not in occupied
+            expected_issue = expected_recovery and issue_count == 1 and issue not in occupied
+            assert selected_recovery == ([recovery.lower()] if expected_recovery else [])
+            assert selected_issue == ([issue.lower()] if expected_issue else [])
 print("GPU strong-hook generator synthetic and full Hulk profile tests: OK")

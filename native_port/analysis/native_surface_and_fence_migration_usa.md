@@ -258,3 +258,221 @@ runtime/font geometry staging, actual command replay from the received
 FIFO rather than a completed source timeline, and real guest-ticket
 handoff only after native submission. Do not disable original PM4,
 writeback, IRQ or Xenos service on the basis of these partial changes.
+
+## 2026-12-07 — independent allocation and watchdog leaf migration
+
+Reused the authenticated private mapped USA image SHA256
+aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29.
+The additional original PPC ranges (end exclusive) are:
+
+- 82885B20–82885BC0: 393d4c2c70e11d0b8ce23d9abbb245fbe1b11657c3a5cb6917fce3e15e8c199a.
+  The already-completed path returns before watchdog construction. Zero
+  is NOT a special case in this API. The pending path retains its owner.
+- 8287B230–8287B304: 6c79db9a7b4618666ee129338931eeab70b6eeaf01c82b2accdef67f0528050c.
+  Device pointer is watchdog+0, last completion +8, last progress clock
+  +12. Flag bit 1 at device+10941 stops the watchdog. It compares the
+  original thread clock at [r13+256]+88, completion through device+10896,
+  and thread ID at [r13+256]+332 (a distinct TLS read). A completion
+  change or owner-thread/reset condition writes the clock; elapsed
+  unsigned time >=5000 calls recovery. Only no-mutation returns migrate.
+- 828946A0–82894760: 7c4d4f0b97fbe89349cd1571d48b2d84230bc8fec8e4f679dd408021477d1100.
+  Calls 82894368 with device+13432 and zero arguments before testing
+  that field. On the allowed recovery branch it ORs device+10941 with
+  3, stores issued-2 at the completion pointer, clears device+11008,
+  and calls 82897648. The alternate path can trap. These are recovery
+  effects, NOT authentic native GPU fence observations. Do not
+  acknowledge native tickets by copying this forced completion word.
+
+The optional pinned codegen hooks now route the global wait and
+read-only watchdog leaves to the exact native C++ helpers. They never
+write guest memory, skip a pending wait, or suppress hardware recovery.
+The exact helper and test blobs 0097207abecac5bd2a0c876c76c8d7198c6584dd
+and c535f9b9ab545e5e7a4bbb196282f170193de1a6 passed GCC and Clang C++20
+strict warnings, ASan/UBSan, no AVX/AVX2: 640572 global wait and 5040
+watchdog cases per compiler in addition to the existing regressions.
+
+The native graph now omits the physical pitch admission check for
+color and depth images only when both independent initialization and
+the exact logical resource object are proved, including the depth-only
+open path and depth Resolve. Shadow sample/format agreement is still
+required; the legacy inherited-content path remains strict. New graph
+regressions cover zero pitch, descriptor mismatch and missing descriptor.
+No full guest synchronization ownership or game runtime claim is made.
+
+### Authentic writeback command proof
+
+The original issue routine 82885958 constructs ten BE32 words at r4
+and returns r4+40. The two writes are cursor then ticket; the physical
+address transformation is the low 29 bits plus the E-segment 4096-byte
+adjustment, OR 2. The original explicit CPU recovery stores are in
+the reverse order and must not be mistaken for host fence completion.
+The native observer now confirms all ten words and the return pointer,
+in addition to the prior retained-field and +2 chronology witnesses.
+Only authenticated metadata crosses the Vulkan boundary. No original
+packet execution or physical allocation is required by the native
+ledger itself. A missing/overwritten packet removes only writeback
+identity, never invents a completion. The two exact helper/test blobs
+df7aa96a8ef94fc9d0ba9c9b6809e1b4773545c9 and
+b9be36a47d6745a37973520e52a2363715279908 passed GCC and Clang with
+ASan/UBSan and no AVX: 338504 new packet mutation/identity cases per
+compiler. The PM4 consumer is not yet retired.
+
+The recovery callee 82894368 uses register reader/writer callbacks,
+defaults at 82893EC8/82893ED8, reads multiple MMIO indices and emits
+diagnostics. 82897648 builds a 256-byte message and calls an optional
+global callback at slot+24 with type 84. A native timeout must retain
+failure notification and ownership; a synthetic successful writeback
+does not replace these operations.
+
+Gate 374 failed before MSVC on three stale menu assertions after the
+concurrent Escape pulse change. Updated source checks to require the
+new synchronized pulse/reset, modifier guards and queue consumption;
+the same actual native input regression must run as well. No failed
+source test is disabled.
+
+### Recovery revokes source-completion authority
+
+The mapped USA image and original 828946A0..82894760 region were
+re-hashed: aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29
+and 7c4d4f0b97fbe89349cd1571d48b2d84230bc8fec8e4f679dd408021477d1100.
+The forced issued-2 recovery write must never authorize a source ticket
+from a previous queue generation. The new optional hook revokes a
+process-lifetime source authority latch BEFORE calling the authentic
+recovery body. If the recovery body is missing/ambiguous/occupied,
+the optional fence issue hook is not generated. The capture and native
+generation check the latch, including prior completed records and new
+device/scene generations. Recovery discards source metadata only; the
+separate real Vulkan resource-retirement fence remains authoritative.
+If recovery races with segment attachment suspension the executor
+restores attachments instead of enqueuing a new source label. No guest
+writeback is published. A future actual memory writer will additionally
+need a mutually exclusive recovery/commit protocol; the atomic latch
+alone is not permission to write guest memory.
+
+Exact modified portable source/test blobs
+82ff338aed67a40fa7afe271891e091fb304b6ad and
+46b09d6256913cfe77b7a99a0699d038b33c711c were compiled and executed
+locally with GCC and Clang C++20, strict warnings, ASan/UBSan, no AVX/AVX2:
+40000 recovery transitions per compiler, plus the existing 10000 owner
+changes, 800000 chronology appends and 200000 ledger transitions.
+This is not execution of the Windows hook or a concurrent GPU reset.
+
+Reviewed pinned ElGuslml/rexglue-sdk 4348a344eb86ae456e1ccf7d393085d720cc6ce6,
+src/graphics/command_processor.cpp blob a54d6d8f460cc8155e2dc93806c5872e75483f11:
+SetSignalGateTagged captures tags on ring write-pointer submission;
+PassSignalGate precedes read-pointer, scratch, memory, interrupt, swap
+and query signals. It is a void gate, not exclusive ownership transfer
+or a suppression hook. The consumer still executes memory writes and IRQ
+callbacks. Blocking the gate on a future Present is not valid for the
+nested original Kick. Do not install a global blocking gate without a
+source-tag-to-segment proof and a cancellable progress path.
+
+Actions 375 returned startup_failure with no jobs, so this additional
+candidate has not passed the full Windows source gate. Manual main
+workflow and prior verified source revision remain intact.
+
+### Source issue admission and segment-scope chronology
+
+Scanned aligned direct PPC branch instructions across the authenticated mapped USA
+image. 82885958 has one direct BL at 828863A8, LR 828863AC, inside 828862A0.
+The packet pointer is device+48 cursor plus four bytes (828862B4..BC).
+828862A0 is directly called at 828864B8 (Kick) and 828932C4 (alternate segment
+commit). Hash of mapped 828862A0..828865C4 range:
+903b5c6d08f2b194aeb5cf39dfa05431c9b6f76fd4f651a72a303e8de4f415d8.
+
+Correction to the initial scope hypothesis: prior CompiledSourceCall omitted both
+KickSegment and NewSegment, so standalone Kick was NOT counted as a graphics
+scope. The actual defect was missing segment concurrency accounting, while
+the intentional incomplete-Draw rejection was already correct. The new source
+role map includes those two roles only in the EoR source selector, not the
+legacy NativeX enum. A single CAS-based stamp tracks graphics depth,
+segment depth and activity, so a same-thread standalone segment can
+publish while an incomplete Draw or foreign segment cannot. No wrapped
+or reused issue epoch is accepted. The caller LR, cursor+4, original
+two-write packet and retained fields must all agree; no label-only
+fallback is accepted. Segment unwinding revokes source label authority.
+This is capture provenance, NOT ownership of the physical writes.
+
+Exact locally tested Git blobs a1444bd741c4c654509e39b6b90c4a099c968a30,
+cf9679693166a2ccda4f63d353cfe1698ee7b1d5,
+cd1cd0d2b4c4806278b2c8e5ccc03f618ce97ed7,
+04fe6ff822d0c163fcb7c8a2a8699873ef3ac3bd:
+GCC and Clang strict C++20, ASan/UBSan, no AVX/AVX2;
+400000 scope transitions and 600005 caller/cursor cases per compiler,
+plus all previous portable segment/fence regressions. Windows codegen
+and actual gameplay remain unverified.
+
+### Typed host completion write and IRQ delivery
+
+Pinned SDK 4348a344eb86ae456e1ccf7d393085d720cc6ce6, command_processor.cpp
+Git blob a54d6d8f460cc8155e2dc93806c5872e75483f11:
+EVENT_WRITE_SHD (0x58) reads initiator/address/value, writes VGT_EVENT_INITIATOR
+low six bits, then samples counter if bit 31 is set, otherwise uses value.
+It aligns the physical address and implements all four endian modes.
+INTERRUPT (0x54) reads the CPU mask, dispatches source 1 to CPUs 0..5 in
+ascending order; higher bits are ignored. GraphicsSystem::MarkVblank
+separately increments the counter and dispatches source 0, CPU 2.
+The new typed native header contains no PM4 reader, Xenos enum, Vulkan
+or register file dependency. Its injected SDK route executes the real
+write/dispatch callbacks for synchronization-only mode; legacy host
+rendering still follows the original implementation. The unchanged
+PassSignalGate precedes both routes. No synthetic success, no new
+blocking wait, no suppression of the other ring operations or vblank.
+
+The exact source anchor hashes (FNV-1a, byte lengths checked against the
+actual pinned SDK) are EVENT 951133d6f5b00aa4 (867), IRQ
+3570f5642be21912 (488), EVENT gate 3700be283c8e63dc (175), IRQ gate
+ffa0a4dfba94db37 (161), include 2a658d1f47e39450 (44).
+The native header, source patch and test blobs are
+3940f263a019f6c313bb720771da2cb11f50397e,
+75326642c45a59dbe90e912ff3b2b8fb43b29f1c,
+bec876fce25e3bbdbc8e35d058d260dbddd8ded9.
+GCC/Clang local strict C++20+ASan/UBSan+no AVX/AVX2: 864000
+typed delivery cases per compiler, including ordered two-word writes.
+The exact patched SDK handler bodies were compiled in a mock
+CommandProcessor with the pinned original swap semantics and actual
+callback tracing, 928000 native-vs-legacy equivalence cases per compiler.
+This does not compile the complete SDK or execute game GPU commands.
+Patch fixture validated idempotence and rejection of five source
+anchor drifts plus incompatible generated header, before any changes.
+
+The native service now owns the delivery algorithm, but the original
+ring still decides when to deliver. No proof of exclusive Vulkan
+completion ownership has yet been made. Remaining prerequisites:
+a verified issue-to-physical-submission tag association, a safe
+cancellable progress path for nested Draw/Kick, one actual writer
+per completion, independent guest callback scheduling and native
+recovery semantics. Other physical EDRAM-content inheritance paths
+remain unchanged. Full Windows preflight is still required.
+
+### Independent initialization from multiple source ClearF rectangles
+
+The independent surface importer previously rejected every non-full ClearF,
+although the existing native target graph can establish initialization from
+the exact union of partial rectangles. It now uses the same
+OriginalClearCoverage half-open texel coverage algorithm, separately for
+color/depth/stencil. Every selected aspect is validated before recording
+coverage; a real rebind discards coverage even when the wrapper address
+is reused. Different extents cannot combine into one initialized lifetime.
+Draw and Resolve check the extent of the consumed aspects. Unselected
+depth remains irrelevant to a color-only operation. No EDRAM pitch,
+tile address, backing import or inferred full-image overwrite was added.
+The existing stricter graph and shader/PSO checks remain authoritative.
+
+Exact baseline Git blobs:
+67f6ff71d9c2ebf44efb73d467d7def7c4815799 (epoch helper),
+e4d281c598a071279f18ebcfa319de58a0b111cd (test),
+b81cd95bbe9c1a38840bb55c9003127617537b91 (coverage),
+d387b30a1db79b046900545889cae48356283f00 (resolve region).
+The local and remote modified helper and test blobs match exactly:
+00cd8ffad4f39246c32743b55a9338c9814a0b92 and
+aa2ead802218bfc8bc9f703091ae48500b256bc9.
+Both GCC and Clang with strict C++20 warnings, ASan/UBSan and no AVX/AVX2
+passed 400000 new transitions and 2400000 aspect queries per compiler,
+in addition to the original 250000 transitions and 1000000 aspect
+queries. The independent oracle is a per-texel 64-bit bitmap for each
+aspect of an 8x8 image. Closed/open target graph tests cover adjacent
+clears, a missing column and changed extent. The new full graph tests
+are not yet executed in Windows or the complete source checkout.
+This broadens the EDRAM-independent path, not proof of all image
+lifetimes or removal of the original timing owner.
