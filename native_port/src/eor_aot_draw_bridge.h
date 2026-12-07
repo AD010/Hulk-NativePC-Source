@@ -207,6 +207,8 @@ class ShaderBindingBackend : public native::Backend {
   }
   virtual bool CanReplayOriginalXdkCommand(
       const xdk::RawCommand&) const {return false;}
+  // Unknown front: a color copy needs an explicitly admitted open graph.
+  virtual bool CanReplayVerifiedOpenColorResolve(const xdk::RawCommand&) const {return false;}
   // The full timeline has already authenticated the terminal Resolve.
   // Backends which defer the physical copy may preserve its attachment
   // while accepting guest target selections for the next frame. Default

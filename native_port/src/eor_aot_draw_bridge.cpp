@@ -565,7 +565,8 @@ void OriginalOpenAotRecorder::Append(const xdk::Frame& prefix,
     for(const auto& event:events) {
       if(event.gpr[0]!=device_ ||
          (event.kind==xdk::CommandKind::Resolve &&
-          (front_ ? event.gpr[3]==front_ : event.gpr[1]!=4u)) ||
+          (front_ ? event.gpr[3]==front_ :
+            (event.gpr[1]!=4u && !backend_.CanReplayVerifiedOpenColorResolve(event)))) ||
          (event.draw_ordinal==UINT32_MAX && !backend_.CanReplayOriginalXdkCommand(event)))
         throw std::invalid_argument("Unsupported open source command or undecided terminal copy");
     }
