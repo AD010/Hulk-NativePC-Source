@@ -15,6 +15,7 @@ class DiligentMeshUploadBackend final : public model::NativeMeshUploadBackend {
   DiligentMeshUploadBackend& operator=(const DiligentMeshUploadBackend&)=delete;
   ~DiligentMeshUploadBackend() noexcept override;
   uint64_t UploadPositions(std::span<const model::NativePosition>) override;
+  bool RequiresOriginalVertexStreamUpload() const noexcept override {return false;}
   uint64_t UploadOriginalVertexStream(std::span<const std::byte>) override;
   uint64_t UploadIndices(std::span<const uint32_t>) override;
   // Upload EoR attributes AFTER source-proven BE decoding. The raw Xbox
