@@ -93,7 +93,8 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
   // These four layouts are decoded by the USA LFXT asset loader. Validate
   // the live swizzle, exponent, signs and typed Vulkan SRV independently.
   const bool compatible=
-      (format==2 && image.Format==TEX_FORMAT_RGBA8_UNORM && (sampling&0x7ffffu)==0xd10u) ||
+      (format==2 && image.Format==TEX_FORMAT_R8_UNORM && (sampling&0x7ffffu)==0xd10u &&
+       texture.replicated_r8_srv && texture.SRV()==texture.replicated_r8_srv.RawPtr()) ||
       (format==6 && image.Format==TEX_FORMAT_BGRA8_UNORM && (sampling&0x7ffffu)==0xc14u) ||
       (format==6 && image.Format==TEX_FORMAT_BGRA8_UNORM && (sampling&0x7ffffu)==0x1414u &&
        texture.original_runtime_texture_guest_object) ||
