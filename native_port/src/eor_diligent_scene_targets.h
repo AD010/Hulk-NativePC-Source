@@ -1489,6 +1489,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       break;
     }
   }
+  native::FrameGeometry physical_layout{};
+  const bool verify_physical_grid=physical.width && terminal_extent.has_value();
+  if(verify_physical_grid) {
+    physical_layout.original_guest={terminal_extent->width,terminal_extent->height};
+    physical_layout.world=physical;
+  }
   std::set<uint32_t> initialized_color,initialized_depth,initialized_stencil;
   std::set<uint32_t> completed_color_relayouts,completed_depth_relayouts;
   std::map<std::pair<uint32_t,uint32_t>,OriginalClearCoverage> partial_clears;
@@ -1594,11 +1600,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       const bool no_fragments=gpu.raster && OriginalRasterHasNoCoverage(*gpu.raster,extent);
       native::Size offscreen_host{extent.width,extent.height};
       if(terminal_extent && extent!=*terminal_extent && gpu.raster) {
-        if(physical.width) {
-          native::FrameGeometry layout{};
-          layout.original_guest={terminal_extent->width,terminal_extent->height};
-          layout.world=physical;
-          offscreen_host=graph.HostExtent(raster_owner,layout);
+        if(verify_physical_grid) {
+          offscreen_host=graph.HostExtent(raster_owner,physical_layout);
           if(!offscreen_host.width || !offscreen_host.height)
             return reject("invalid physical offscreen sample extent");
         }
@@ -1671,6 +1674,12 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
              graph.extents.at(id)!=graph.extents.at(active_color) ||
              graph.sample_counts.at(id)!=graph.sample_counts.at(active_color))
             return reject("MRT attachment mismatch");
+          if(verify_physical_grid) {
+            const auto a=graph.HostExtent(active_color,physical_layout);
+            const auto b=graph.HostExtent(id,physical_layout);
+            if(!a.width || !a.height || a.width!=b.width || a.height!=b.height)
+              return reject("MRT physical native grid mismatch");
+          }
           if(color_may_write && !draw_ready(initialized_color,id,1u) && OriginalColorReadsPrior(fixed,slot))
             return reject("Draw blends with uninitialized upper color attachment");
         }
@@ -1678,6 +1687,10 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       if((*control&3u) && (!*active_depth || !depths.contains(*active_depth) ||
           graph.extents.at(*active_depth)!=extent ||
           graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(raster_owner)))return reject("Draw depth attachment mismatch");
+      if(verify_physical_grid && active_color &&
+         graph.HasCompatibleDepthImage(active_color,*active_depth) &&
+         !graph.HasCompatibleNativeDepthImage(active_color,*active_depth,physical_layout))
+        return reject("Draw depth physical native grid mismatch");
       // Do not require prior contents for a destination-independent Draw.
       // Geometry can write some samples before a later original full Clear.
       // Neither an opaque Draw nor a constant depth/stencil comparison
@@ -1810,6 +1823,9 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
                (graph.extents.at(*active_depth)!=graph.extents.at(active_color) ||
                 graph.sample_counts.at(*active_depth)!=graph.sample_counts.at(active_color))))))
           return reject("Clear attachment or region unsupported");
+        if(verify_physical_grid && !detached_depth && (flags&0x30u) &&
+           !graph.HasCompatibleNativeDepthImage(active_color,*active_depth,physical_layout))
+          return reject("Clear depth physical native grid mismatch");
         for(uint32_t i=0;i<clear_plan->count;++i) {
           const auto& operation=clear_plan->operations[i];
           const auto size=graph.extents.at(operation.owner);
