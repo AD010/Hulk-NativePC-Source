@@ -35,6 +35,29 @@ struct EorNativeFrameExecutor::State {
     std::memcpy(failure.data(),message,n);failure[n]=0;
   }
   NativeGpuCompletionQueue pending;
+  std::unique_ptr<aot::OriginalOpenAotRecorder> live;
+  uint64_t live_sequence=0;
+  uint32_t live_device=0;
+  size_t live_commands=0,live_draws=0;
+  bool live_began_gpu=false;
+  std::optional<NativeSegmentBoundary> last_live_checkpoint;
+  void ResetLive() noexcept {
+    live.reset();live_sequence=0;live_device=0;live_commands=live_draws=0;
+    live_began_gpu=false;last_live_checkpoint.reset();
+  }
+  bool CanSignalLiveMarks(std::span<const NativeSegmentBoundary> marks,size_t covered) {
+    if(!segment_fence || marks.empty() ||
+       !ValidNativeSegmentBoundaries(marks,covered,live_device))return false;
+    segment_completion.Observe(segment_fence->GetCompletedValue());
+    return segment_completion.CanRecordBatch(live_sequence,marks);
+  }
+  void SignalLiveMarks(std::span<const NativeSegmentBoundary> marks) {
+    const auto signal=segment_completion.NextSignal();
+    context->EnqueueSignal(segment_fence,signal);
+    if(!segment_completion.RecordSubmittedBatch(live_sequence,marks,signal))
+      throw std::runtime_error("Native live segment fence identity invariant failed");
+    last_live_checkpoint=marks.back();
+  }
 };
 EorNativeFrameExecutor::EorNativeFrameExecutor(
     EorWin32VulkanHost& host,DiligentEorDirectBackend& backend,
@@ -91,7 +114,8 @@ void EorNativeFrameExecutor::RetireCompleted() noexcept {
     try {state_->segment_completion.Observe(state_->segment_fence->GetCompletedValue());}
     catch(...) {} // no source ticket is completed by an exception
   }
-  if(!state_->fence)return;
+  // Transient owner retirement requires a closed backend scene.
+  if(!state_->fence || state_->live_sequence)return;
   try {
     const uint64_t done=state_->fence->GetCompletedValue();
     const auto last=state_->pending.RetireThrough(done);
@@ -100,11 +124,148 @@ void EorNativeFrameExecutor::RetireCompleted() noexcept {
     // A lost Vulkan device cannot authorize early freeing of GPU buffers.
   }
 }
+uint64_t EorNativeFrameExecutor::LiveFrame() const noexcept {return state_?state_->live_sequence:0;}
+size_t EorNativeFrameExecutor::LiveRecordedCommands() const noexcept {return state_?state_->live_commands:0;}
+size_t EorNativeFrameExecutor::LiveRecordedDraws() const noexcept {return state_?state_->live_draws:0;}
+bool EorNativeFrameExecutor::CompletionFailed() const noexcept {return !state_ || state_->completion_failed;}
+bool EorNativeFrameExecutor::AbortLive() noexcept {
+  if(!state_ || !state_->live_sequence)return !CompletionFailed();
+  auto& s=*state_;const auto sequence=s.live_sequence;
+  s.live.reset();
+  if(s.live_began_gpu) {
+    s.last_submitted_frame=sequence;
+    try {
+      s.context->Flush();s.context->WaitForIdle();
+      const auto last=s.pending.RetireAfterIdle();
+      if(last)s.backend->RetireCompletedOriginalFontDraws(last);
+    } catch(...) {s.completion_failed=true;}
+  } else {
+    s.backend->AbortScene();
+    if(!s.pending.CancelUnsubmitted(sequence))s.completion_failed=true;
+    else s.backend->DiscardUnsubmittedOriginalFontDraws(sequence);
+  }
+  s.ResetLive();
+  return !s.completion_failed;
+}
+NativePrefixSubmission EorNativeFrameExecutor::AppendLivePrefix(
+    const native::FrameGeometry& frame,std::span<const aot::BoundIndexedDraw> draws,
+    const xdk::Frame& prefix,std::vector<std::shared_ptr<const void>> retained) noexcept {
+  if(!state_ || state_->completion_failed)return NativePrefixSubmission::FailedAfterGpu;
+  auto& s=*state_;s.SetFailure("");
+  const auto fail=[&](const char* detail) noexcept {
+    s.SetFailure(detail);const bool touched=s.live_began_gpu;
+    const bool recovered=AbortLive();
+    return touched || !recovered?NativePrefixSubmission::FailedAfterGpu:NativePrefixSubmission::IncompleteSource;
+  };
+  try {
+    if(!s.backend || !s.device || !s.context || !s.swapchain ||
+       (s.host && (s.host->Device()!=s.device || s.host->Context()!=s.context ||
+                   s.host->SwapChain()!=s.swapchain)) ||
+       !s.backend->UsesNativeHostGpu(s.device,s.context) ||
+       !s.shaders || !s.effects || !s.reflection || !prefix.sequence ||
+       prefix.sequence<=s.last_submitted_frame || !prefix.native_prefix_epoch ||
+       !xdk::ValidateOriginalOpenCommandTimeline(prefix))
+      return fail("Invalid independent live source ownership");
+    const auto& swap=s.swapchain->GetDesc();
+    if(frame.backbuffer.width!=swap.Width || frame.backbuffer.height!=swap.Height)
+      return fail("Live native swapchain extent changed");
+    if(!s.live_sequence) {
+      if(draws.size()!=prefix.calls.size())return fail("Invalid first live Draw range");
+      RetireCompleted();
+      if(s.pending.Full()) {
+        try {
+          if(s.fence && s.pending.FrontSignal()) {s.fence->Wait(s.pending.FrontSignal());RetireCompleted();}
+          if(s.pending.Full()) {
+            s.context->Flush();s.context->WaitForIdle();
+            const auto last=s.pending.RetireAfterIdle();
+            if(last)s.backend->RetireCompletedOriginalFontDraws(last);
+          }
+        } catch(...) {s.completion_failed=true;return fail("Cannot retire previous GPU owners");}
+      }
+      if(!s.pending.Reserve(prefix.sequence,retained))return fail("Live GPU owner reservation failed");
+      s.live_sequence=prefix.sequence;s.live_device=prefix.commands.front().gpr[0];
+      s.live_began_gpu=false;s.last_used_open_replay=false;
+      s.live=std::make_unique<aot::OriginalOpenAotRecorder>(frame,prefix.sequence,s.live_device,0u,
+          prefix.native_prefix_epoch,*s.shaders,*s.effects,*s.reflection,*s.backend,&s.live_began_gpu);
+    } else {
+      if(prefix.sequence!=s.live_sequence || prefix.commands.size()<=s.live_commands ||
+         prefix.calls.size()<s.live_draws || draws.size()!=prefix.calls.size()-s.live_draws ||
+         !s.pending.AppendOwners(prefix.sequence,retained))return fail("Noncontiguous live source ownership");
+    }
+    s.live->Append(prefix,draws);
+    s.live_commands=prefix.commands.size();s.live_draws=prefix.calls.size();
+    // Actual queue submission before receiving the terminal source.
+    if(!s.backend->SuspendForRecordedSegment())return fail("Live native segment suspend failed");
+    s.context->Flush();
+    if(!s.backend->ResumeAfterRecordedSegment())return fail("Live native segment restore failed");
+    return NativePrefixSubmission::Recorded;
+  } catch(const std::exception& e) {return fail(e.what());}
+    catch(...) {return fail("Unknown native live prefix exception");}
+}
+bool EorNativeFrameExecutor::SubmitLiveCheckpoints(uint64_t frame,
+    std::span<const NativeSegmentBoundary> marks) noexcept {
+  if(!state_ || state_->completion_failed || !frame || frame!=state_->live_sequence)return false;
+  auto& s=*state_;
+  try {
+    if(!s.CanSignalLiveMarks(marks,s.live_commands))return false;
+    if(!s.backend->SuspendForRecordedSegment())throw std::runtime_error("Live ticket suspend failed");
+    s.SignalLiveMarks(marks);
+    s.context->Flush();
+    if(!s.backend->ResumeAfterRecordedSegment())throw std::runtime_error("Live ticket restore failed");
+    s.segment_completion.Observe(s.segment_fence->GetCompletedValue());
+    return true;
+  } catch(const std::exception& e) {s.SetFailure(e.what());}
+    catch(...) {s.SetFailure("Native live checkpoint failed");}
+  AbortLive();return false;
+}
+NativeFrameSubmission EorNativeFrameExecutor::FinishLive(const xdk::Frame& source,
+    const OriginalFullColorOverwrites& overwrites) noexcept {
+  if(!state_ || state_->completion_failed)return NativeFrameSubmission::FailedAfterGpu;
+  auto& s=*state_;
+  if(!s.live || source.sequence!=s.live_sequence || source.calls.size()!=s.live_draws) {
+    s.SetFailure("Missing exact live source continuation");
+    const bool touched=s.live_began_gpu;const bool recovered=AbortLive();
+    return touched || !recovered?NativeFrameSubmission::FailedAfterGpu:NativeFrameSubmission::IncompleteSource;
+  }
+  try {
+    if(!s.backend->SealLiveOpenReplay(source,overwrites))
+      throw std::runtime_error("Live source final storage not independently proven");
+    s.live->Finish(source);
+    const auto marks=std::span<const NativeSegmentBoundary>(source.native_segment_boundaries);
+    if(ValidNativeSegmentBoundaries(marks,source.commands.size(),s.live_device)) {
+      size_t first=0;
+      if(s.last_live_checkpoint) {
+        const auto it=std::find(marks.begin(),marks.end(),*s.last_live_checkpoint);
+        first=it==marks.end()?marks.size():size_t(it-marks.begin())+1u;
+      }
+      const auto remaining=marks.subspan(first);
+      if(s.CanSignalLiveMarks(remaining,source.commands.size()))s.SignalLiveMarks(remaining);
+    }
+    if(s.fence && s.pending.NextSignal()) {
+      const auto signal=s.pending.NextSignal();s.context->EnqueueSignal(s.fence,signal);
+      if(!s.pending.CommitFence(signal))throw std::runtime_error("Native live final fence invariant failed");
+      s.context->Flush();
+      s.last_submitted_frame=source.sequence;s.ResetLive();RetireCompleted();
+    } else {
+      s.context->Flush();s.context->WaitForIdle();
+      const auto last=s.pending.RetireAfterIdle();
+      if(last)s.backend->RetireCompletedOriginalFontDraws(last);
+      s.last_submitted_frame=source.sequence;s.ResetLive();
+    }
+    s.last_used_open_replay=true;return NativeFrameSubmission::Submitted;
+  } catch(const std::exception& e) {s.SetFailure(e.what());}
+    catch(...) {s.SetFailure("Native live terminal exception");}
+  AbortLive();return NativeFrameSubmission::FailedAfterGpu;
+}
 NativeFrameSubmission EorNativeFrameExecutor::Submit(
     const native::FrameGeometry& physical_frame,
     std::span<const aot::BoundIndexedDraw> draws,
     const xdk::Frame& source,
     std::vector<std::shared_ptr<const void>> retained) noexcept {
+  if(state_ && state_->live_sequence) {
+    state_->SetFailure("Cannot submit a closed frame while a native live source owns the scene");
+    return NativeFrameSubmission::IncompleteSource;
+  }
   if(state_) {state_->SetFailure("");state_->last_used_open_replay=false;}
   bool began_gpu=false;
   // A previous GPU failure is NOT proof that this new source frame was
@@ -368,6 +529,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
 }
 void EorNativeFrameExecutor::Shutdown() noexcept {
   if(!state_)return;
+  AbortLive();
   if(!state_->pending.Empty()) {
     try {
       auto* context=state_->context;
