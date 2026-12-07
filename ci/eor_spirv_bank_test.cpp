@@ -91,7 +91,7 @@ int main() {
     assert(ProveScalarClipRowScaling(branch,11u));
     bad=branch;bad[store+4u]=70u;assert(!ProveScalarClipRowScaling(bad,11u));
     bad=branch;bad[store+10u]=104u;assert(!ProveScalarClipRowScaling(bad,11u));
-    bad=branch;bad[store+25u]=60u;assert(!ProveScalarClipRowScaling(bad,11u));
+    bad=branch;bad[store+22u]=60u;assert(!ProveScalarClipRowScaling(bad,11u));
     bad=branch;bad.erase(bad.begin()+static_cast<std::ptrdiff_t>(store+9u),
                          bad.begin()+static_cast<std::ptrdiff_t>(store+11u));
     bad.insert(bad.begin()+static_cast<std::ptrdiff_t>(store+9u),(1u<<16u)|253u);
