@@ -27,6 +27,7 @@ namespace hulk::eor::gpu {class DiligentEorDirectBackend;class EorWin32VulkanHos
 namespace hulk::eor::world {class NativeWorldStream;class OriginalMaterialCandidateIndex;}
 namespace hulk::eor::xdk {
 // Native save CRC at source-verified original serializer call sites.
+bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveExtent(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 // Source-authenticated scalar leaves, only within the original VM dispatch.
