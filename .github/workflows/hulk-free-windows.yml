@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['ci/.native-projection-probe-once-2026-12-07']
   workflow_dispatch:
     inputs:
       target:
@@ -43,7 +46,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ (github.event_name == 'push' && github.event.head_commit.message == 'Owner-requested one-time NativePC private projection verification 2026-12-07') && 'hulk-native-projection-probe' || inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1461,7 +1464,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Canonical Release source gate failed' }
   native_projection_probe:
     name: NativePC private projection and input verification (no Release)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_projection_probe'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'native_projection_probe') || (github.event_name == 'push' && github.event.head_commit.message == 'Owner-requested one-time NativePC private projection verification 2026-12-07'))
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
