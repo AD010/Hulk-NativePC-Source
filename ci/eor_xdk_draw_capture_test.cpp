@@ -1156,7 +1156,7 @@ int main() {
   assert(live_prefix.Append(delivered_prefix->range,std::move(delivered_prefix->payload)));
   Frame first=capture.Finish();
   assert(live_prefix.Extends(first));
-  auto other_epoch=first;other_epoch.native_prefix_epoch=std::make_shared<const uint8_t>(0);
+  auto other_epoch=first;other_epoch.native_prefix_epoch=std::make_shared<const uint8_t>(uint8_t{0});
   assert(!live_prefix.Extends(other_epoch));
   capture.Record(a);
   auto reset_prefix=capture.SnapshotNativePrefix({0,0});
