@@ -441,8 +441,12 @@ inline constexpr size_t kMaxOriginalResolveTargets=32;
 inline constexpr uint64_t kMaxOriginalSceneImageBytes=uint64_t{2}<<30;
 inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph,
     const native::FrameGeometry& frame,
-    uint64_t budget=kMaxOriginalSceneImageBytes) noexcept {
-  if(!graph.active() || !graph.HasColor(graph.final_color) ||
+    uint64_t budget=kMaxOriginalSceneImageBytes,bool open=false) noexcept {
+  if(open && (graph.final_color || graph.front_buffer ||
+      !graph.identical_color_backing.empty() || !graph.color_sample_relayouts.empty() ||
+      !graph.depth_sample_relayouts.empty() || !graph.stencil_sample_relayouts.empty()))
+    return false;
+  if(!graph.active() || (!open && !graph.HasColor(graph.final_color)) ||
      graph.colors.size()>kMaxOriginalColorTargets ||
      graph.unused_color_bindings.size()>kMaxOriginalUnusedColorBindings ||
      graph.unused_upper_color_bindings.size()>kMaxOriginalUnusedColorBindings ||
@@ -538,7 +542,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   for(auto id:graph.partial_msaa_sources)
     if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
   // The final scene has an additional single-sample image only for MSAA.
-  if(graph.Samples(graph.final_color,0)>1 && !charge(graph.final_color,false,true))return false;
+  if(!open && graph.Samples(graph.final_color,0)>1 && !charge(graph.final_color,false,true))return false;
   return true;
 }
 struct OriginalFullColorOverwrites {
@@ -1821,7 +1825,10 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   graph.resolves.assign(resolve_destinations.begin(),resolve_destinations.end());
   if(open) {
     // Keep the allocation plan and chronological proof, but deliberately
-    // leave every terminal/presentation authority unset.
+    // leave every terminal/presentation authority unset. Apply the same
+    // real attachment memory limits before returning an allocation plan.
+    if(!OriginalTargetGraphFitsBudget(graph,physical_layout,kMaxOriginalSceneImageBytes,true))
+      return reject("open graph exceeds native attachment storage budget");
     if(witness){*witness={};witness->phase="accepted_open_prefix";}
     return output;
   }
@@ -1851,6 +1858,8 @@ struct OriginalOpenTargetPlan {
   OriginalNativeTargetGraph graph;
   uint64_t sequence=0;
   size_t commands=0,draws=0;
+  uint32_t device=0,front=0;
+  native::Size logical_screen{},physical{};
 };
 inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
     const xdk::Frame& source,uint32_t device,uint32_t front,
@@ -1861,7 +1870,48 @@ inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
       rejection,overwrites,witness,physical,target_planning_detail::OpenScreen{device,front});
   if(!plan)return {};
   return OriginalOpenTargetPlan{std::move(plan->format.original_graph),source.sequence,
-      source.commands.size(),source.calls.size()};
+      source.commands.size(),source.calls.size(),device,front,logical_screen,physical};
+}
+// Existing VkImage allocations must never change extent, sample count,
+// encoding, backing identity or resource kind across admitted deltas.
+// New logical selections are allowed, including a formerly unused depth
+// binding becoming an actual depth image. This compares storage only:
+// the producer must still establish lossless immutable command prefixes.
+inline bool CanExtendOriginalOpenTargetStorage(const OriginalOpenTargetPlan& prior,
+    const OriginalOpenTargetPlan& next) noexcept {
+  if(!prior.sequence || prior.sequence!=next.sequence ||
+     !prior.device || prior.device!=next.device || !prior.front || prior.front!=next.front ||
+     prior.logical_screen.width!=next.logical_screen.width ||
+     prior.logical_screen.height!=next.logical_screen.height ||
+     prior.physical.width!=next.physical.width || prior.physical.height!=next.physical.height ||
+     next.commands<prior.commands || next.draws<prior.draws)return false;
+  const auto& a=prior.graph;const auto& b=next.graph;
+  native::FrameGeometry frame{};frame.original_guest=prior.logical_screen;frame.world=prior.physical;
+  if(!OriginalTargetGraphFitsBudget(a,frame,kMaxOriginalSceneImageBytes,true) ||
+     !OriginalTargetGraphFitsBudget(b,frame,kMaxOriginalSceneImageBytes,true) ||
+     a.first_color!=b.first_color || a.first_depth!=b.first_depth)return false;
+  const auto compatible=[&](uint32_t id) {
+    const auto old_extent=a.extents.find(id),new_extent=b.extents.find(id);
+    if(old_extent==a.extents.end() || new_extent==b.extents.end() ||
+       old_extent->second!=new_extent->second || a.Samples(id,0)!=b.Samples(id,0) ||
+       a.ColorBacking(id)!=b.ColorBacking(id) ||
+       a.ColorFormat(id,NativeColorFormat::Unknown)!=b.ColorFormat(id,NativeColorFormat::Unknown) ||
+       a.float24_depth_owners.contains(id)!=b.float24_depth_owners.contains(id) ||
+       a.HasFloat24DepthResolve(id)!=b.HasFloat24DepthResolve(id))return false;
+    const auto x=a.HostExtent(id,frame),y=b.HostExtent(id,frame);
+    return x.width && x.height && x.width==y.width && x.height==y.height;
+  };
+  for(auto id:a.colors)if(!b.HasColor(id) || !compatible(id))return false;
+  for(auto id:a.depths)if(!b.HasDepthImage(id) || !compatible(id))return false;
+  for(auto id:a.resolves)if(!b.HasResolve(id) ||
+      a.HasDepthResolve(id)!=b.HasDepthResolve(id) || !compatible(id))return false;
+  // Changing the classification of a previous intermediate Resolve into
+  // a padded depth atlas would require initialization before its copies.
+  // Never retroactively reclassify an already recorded native image.
+  for(auto id:a.resolves)
+    if(a.three_cascade_atlas_padding.contains(id)!=b.three_cascade_atlas_padding.contains(id))
+      return false;
+  return true;
 }
 inline bool MatchesVerifiedOriginalXdkDrawTargets(
     const xdk::OriginalVsMatrices& observed,const VerifiedSceneFormat& format,
