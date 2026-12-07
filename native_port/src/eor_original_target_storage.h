@@ -48,6 +48,7 @@ bool SameOriginalTargetStorage(const Graph& a,const Graph& b) noexcept {
      // compatibility validation before it is admitted to cached storage.
      a.additional_depth_resolve_sources!=b.additional_depth_resolve_sources ||
      a.identical_color_backing!=b.identical_color_backing ||
+     a.native_sample_grid_owners!=b.native_sample_grid_owners ||
      a.color_sample_relayouts!=b.color_sample_relayouts ||
      a.depth_sample_relayouts!=b.depth_sample_relayouts)return false;
   // Keep physical image ownership independent of which compatible image
