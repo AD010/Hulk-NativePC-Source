@@ -1016,17 +1016,30 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     }
   }
   if(g_frontend_exit_base!=base || !g_frontend_exit_view.Owner())return false;
-  if(!g_frontend_exit_view.Owned(read) ||
-     !source_fields::OriginalFrontendExitStateAllowed(source_fields::ReadOriginalCommittedState(
-         g_frontend_exit_view.Owner(),[&](uint32_t a){return ui::WidgetWord(a,0,read);}))) {
-    // A different committed state can retain the same original widgets.
-    // Cancel only our independently witnessed notification; do not
-    // overwrite the new state's authored title text.
-    if(g_frontend_notification.Object()) {
+  const bool title_state=source_fields::OriginalFrontendExitStateAllowed(
+      source_fields::ReadOriginalCommittedState(g_frontend_exit_view.Owner(),
+          [&](uint32_t a){return ui::WidgetWord(a,0,read);}));
+  if(!g_frontend_exit_view.Owned(read,false) || !title_state) {
+    const auto root=g_frontend_exit_view.Owner();
+    const bool recover=title_state && g_frontend_exit_view.RootStillOwned(read,false);
+    // Only our own title and notification may be retired across a state
+    // transition. Never restore the old footer into the new retail state.
+    {
       PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-      DiscardFrontendNotification(scratch,read);
+      if(g_frontend_notification.Object())DiscardFrontendNotification(scratch,read);
+      if(scratch.stack) {
+        auto hide=[&](uint32_t object,bool hidden){return scratch.SetTextHidden(object,hidden,read);};
+        try {(void)g_frontend_exit_view.RetireTitle(read,hide);}catch(...){}
+      }
     }
-    ForgetFrontendExit();return false;
+    ForgetFrontendExit();
+    if(recover)QueueOriginalFrontendExit(base,root,read);
+    return false;
+  }
+  // A retail enable/disable animation is not a destroyed owner. Do not
+  // discard the attached Exit row or capture input while it is disabled.
+  if(!g_frontend_exit_view.Owned(read)) {
+    ResetFrontendPointer();g_frontend_exit_edges.Reset();return false;
   }
   // The title layout can finish its authored animation after StateEnter.
   // Retry only within this live owner,
@@ -1064,6 +1077,10 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   }
   // No keyboard or mouse ownership before a visible title row exists.
   if(!g_frontend_exit_view.HasTitleRow())return false;
+  if(!g_frontend_exit_view.TitleStillOwned(read)) {
+    const auto root=g_frontend_exit_view.Owner();
+    ForgetFrontendExit();QueueOriginalFrontendExit(base,root,read);return false;
+  }
   const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
   const bool modal=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm;
   uint32_t keys=0;

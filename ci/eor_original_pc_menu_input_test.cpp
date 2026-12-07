@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_original_committed_state.h"
 #include "../native_port/src/eor_original_pc_menu.h"
+#include "../native_port/src/eor_original_frontend_exit.h"
 #include "../native_port/src/native_resize_request.h"
 #include <cstdlib>
 #include <map>
@@ -83,6 +84,17 @@ static void CheckWidgetCallbackOwnership(){
   Check(WriteStillOwnedPcWidget(owned,write) && calls==3u);
 }
 int main(){
+  {
+    const std::array<uint16_t,4> exit_label{'E','x','i','t'};
+    const std::array<uint16_t,6> selected_label{'>',' ','E','x','i','t'};
+    const std::array<uint16_t,4> other{'B','a','c','k'};
+    Check(OriginalExitTitleReusable(true,{}));
+    Check(OriginalExitTitleReusable(false,exit_label));
+    Check(OriginalExitTitleReusable(false,selected_label));
+    Check(!OriginalExitTitleReusable(false,other));
+    Check(!OriginalExitTitleReusable(false,{}));
+    Check(!OriginalExitTitleReusable(false,std::span<const uint16_t>(exit_label).first(3)));
+  }
   {
     using namespace hulk::eor::source_fields;
     for(unsigned i=0;i<65536;++i) {

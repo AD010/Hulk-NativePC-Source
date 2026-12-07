@@ -45,6 +45,16 @@ FrontendEvent CaptureOriginalFrontendEvent(uint32_t root,uint32_t context,Read& 
      !VerifySettingsEventAbi(read))return FrontendEvent::None;
   return event;
 }
+// A title created by this adapter may survive a retail state transition
+// without its original StateExit callback. Only its exact prior labels
+// can be reattached while visible; an unrelated visible label is refused.
+inline bool OriginalExitTitleReusable(bool hidden,std::span<const uint16_t> text) noexcept {
+  if(hidden)return true;
+  constexpr std::array<uint16_t,4> idle{'E','x','i','t'};
+  constexpr std::array<uint16_t,6> selected{'>',' ','E','x','i','t'};
+  return std::equal(text.begin(),text.end(),idle.begin(),idle.end()) ||
+         std::equal(text.begin(),text.end(),selected.begin(),selected.end());
+}
 // Use the actual authored EoR text widgets and restore them on state exit.
 // The independent title row uses the original authenticated EoR constructor.
 class OriginalFrontendExitView {
@@ -75,7 +85,7 @@ class OriginalFrontendExitView {
     const auto owner=CaptureOriginalPcOwner(row,read);
     const auto text=CaptureOriginalPcTextSlot(*title,true,read);
     // New title template is authored with every child initially hidden.
-    if(!owner || !text || !text->hidden)return false;
+    if(!owner || !text || !OriginalExitTitleReusable(text->hidden,text->text))return false;
     title_row_=*owner;title_text_=*text;return true;
   }
   template<class Read>
@@ -101,6 +111,17 @@ class OriginalFrontendExitView {
     const auto a=CaptureOriginalPcTextSlot(*accept,true,read);
     if(!b || !a)return false;
     root_=*owner;back_=*b;accept_=*a;return true;
+  }
+  // Do not restore the authored footer when the resource already committed
+  // to another state. Retire just the adapter's independently owned child.
+  template<class Read,class Hide>
+  bool RetireTitle(Read& read,Hide& hide) {
+    const auto owned=[&]{return RootStillOwned(read,false) && TitleStillOwned(read);};
+    if(!owned())return true;
+    if(!VerifyOriginalPcPageTextAbi(read))return false;
+    const auto hidden=ReadOriginalPcTextHidden(TitleText(),read);
+    if(hidden==std::optional<bool>{true})return true;
+    return WriteStillOwnedPcWidget(owned,[&]{return hide(TitleText(),true);});
   }
   template<class Read,class Paint,class Hide>
   bool Restore(Read& read,Paint& paint,Hide& hide) {
