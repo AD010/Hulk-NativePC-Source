@@ -27,6 +27,20 @@ namespace hulk::eor::gpu {class DiligentEorDirectBackend;class EorWin32VulkanHos
 namespace hulk::eor::world {class NativeWorldStream;class OriginalMaterialCandidateIndex;}
 namespace hulk::eor::xdk {
 // Native save CRC at source-verified original serializer call sites.
+// Observe source ticket generation without writing original GPU state.
+class OriginalNativeSourceScope {
+ public:
+  OriginalNativeSourceScope() noexcept;
+  ~OriginalNativeSourceScope() noexcept;
+  OriginalNativeSourceScope(const OriginalNativeSourceScope&)=delete;
+  OriginalNativeSourceScope& operator=(const OriginalNativeSourceScope&)=delete;
+};
+struct OriginalFenceIssueObservation {
+  uint64_t frame=0;
+  gpu::NativeSegmentBoundary boundary{};
+};
+OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept;
+void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) noexcept;
 bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveExtent(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
