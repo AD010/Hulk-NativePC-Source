@@ -1096,7 +1096,37 @@ int main() {
   a.observed_vs_matrices=*matrix;
   a.observed_shader_constants=std::make_shared<OriginalShaderRegisters>(complete);
   capture.Record(a);
+  auto initial_prefix=capture.SnapshotNativePrefix({0,0});
+  assert(initial_prefix && initial_prefix->calls.size()==1 &&
+         initial_prefix->commands.size()==1);
+  const gpu::NativePrefixRange initial_range{1,0,0,1,1};
+  assert(ValidateCapturedNativePrefix(initial_range,*initial_prefix));
   capture.Record(b);
+  auto next_prefix=capture.SnapshotNativePrefix({1,1});
+  assert(next_prefix && next_prefix->calls.size()==1 &&
+         next_prefix->commands.size()==1 && next_prefix->commands[0].draw_ordinal==1);
+  const gpu::NativePrefixRange next_range{1,1,1,1,1};
+  assert(ValidateCapturedNativePrefix(next_range,*next_prefix));
+  auto corrupt_prefix=*next_prefix;
+  corrupt_prefix.commands[0].draw_ordinal=0;
+  assert(!ValidateCapturedNativePrefix(next_range,corrupt_prefix));
+  corrupt_prefix=*next_prefix;
+  corrupt_prefix.calls[0].gpr[0]^=1u;
+  assert(!ValidateCapturedNativePrefix(next_range,corrupt_prefix));
+  assert(!capture.SnapshotNativePrefix({1,0}));
+  assert(!capture.SnapshotNativePrefix({2,2}));
+  assert(initial_prefix->calls.size()==1 && initial_prefix->commands[0].draw_ordinal==0);
+  CapturedNativePrefixQueue queue;
+  assert(queue.Begin(1));
+  assert(queue.Push(initial_range,std::move(*initial_prefix))==gpu::NativePrefixAdmission::Accepted);
+  assert(queue.Push(next_range,std::move(*next_prefix))==gpu::NativePrefixAdmission::Accepted);
+  assert(queue.Close(1,2,2));
+  auto delivered_prefix=queue.Take();
+  assert(delivered_prefix && delivered_prefix->range==initial_range &&
+         delivered_prefix->payload.calls[0].function==a.function);
+  delivered_prefix=queue.Take();
+  assert(delivered_prefix && delivered_prefix->range==next_range &&
+         delivered_prefix->payload.calls[0].function==b.function && queue.Empty());
   Frame first=capture.Finish();
   assert(first.sequence==1 && first.dropped==0);
   assert(first.calls.size()==2 && first.calls[0].function==0x8288E318u);
