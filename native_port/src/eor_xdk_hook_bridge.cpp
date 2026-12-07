@@ -756,11 +756,24 @@ bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
   // page. A destroyed old root cannot block current settings.
   if(g_original_pc_page_view.Active() && !g_original_pc_page_view.OwnerStillLive(read))
     g_original_pc_page_view.Discard();
+  // Report the exact rejected witness once per distinct failure, rather
+  // than silently treating the compact row as a full native page.
+  static thread_local uint32_t last_failed_root=0;
+  static thread_local const char* last_failure=nullptr;
+  static thread_local size_t last_failed_slot=ui::kNativePcPageRows;
   if(g_original_pc_page_view.Show(root,frame,read,find,paint_text,hide)) {
+    last_failed_root=0;last_failure=nullptr;last_failed_slot=ui::kNativePcPageRows;
     if(!paint_header(frame.title))return false;
     if(std::getenv("HULK_QA_CAPTURE_DIR"))
       REXLOG_INFO("[HULK/QA-PC-PAGE] title={} rows={}",frame.title,frame.count);
     return true;
+  }
+  const auto reason=g_original_pc_page_view.LastFailure();
+  const auto slot=g_original_pc_page_view.LastFailureSlot();
+  if(last_failed_root!=root || last_failure!=reason || last_failed_slot!=slot) {
+    REXLOG_WARN("[HULK/ORIGINAL-PC-MENU] expanded view rejected root=0x{:08X} reason={} slot={} (7 means page-level)",
+                root,reason,slot);
+    last_failed_root=root;last_failure=reason;last_failed_slot=slot;
   }
   // A complete native row census is required for the expanded view.
   // Keep the existing single-row PC interface when the live layout differs.
