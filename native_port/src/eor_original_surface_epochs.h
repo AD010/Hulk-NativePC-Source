@@ -205,10 +205,7 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
       // a description that was captured for an unrelated source object.
       const auto remap_description=[&](std::optional<OriginalSurfaceObject>& desc,
                                       size_t slot,uint32_t raw) {
-        if(!desc)return true;
-        if(desc->owner!=raw || !raw)return false;
-        desc->owner=translate(slot,raw);
-        return true;
+        return RemapLogicalSurfaceOwner(desc,raw,translate(slot,raw));
       };
       if(!remap_description(live.original_depth_description,4,
                             live.original_depth_guest_object))return false;
