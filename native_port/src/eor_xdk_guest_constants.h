@@ -11,6 +11,7 @@
 #include <span>
 #include <utility>
 #include "eor_original_blend.h"
+#include "eor_original_surface_object.h"
 
 namespace hulk::eor::xdk {
 struct OriginalRasterWindow {
@@ -18,13 +19,10 @@ struct OriginalRasterWindow {
   bool scissor_enabled=false;
   std::array<int32_t,4> scissor{};
 };
-struct OriginalSurfaceExtent {
-  uint32_t width=0,height=0;
-  bool operator==(const OriginalSurfaceExtent&) const=default;
-};
 struct OriginalColorAttachment {
   uint32_t guest_object=0;
   std::optional<OriginalSurfaceExtent> extent;
+  std::optional<OriginalSurfaceObject> description{};
 };
 using OriginalColorAttachments=std::array<OriginalColorAttachment,4>;
 struct OriginalVsMatrices {
@@ -53,6 +51,7 @@ struct OriginalVsMatrices {
   // Present only for a real full device-shadow capture. An unreadable
   // extent is not an unbound slot and cannot authorize physical storage.
   std::optional<OriginalColorAttachments> original_color_attachments;
+  std::optional<OriginalSurfaceObject> original_depth_description{};
 };
 // An unreadable RTV or an outstanding upper-slot binding cannot establish
 // a depth-only framebuffer. Require the complete original four-slot shadow.
@@ -107,11 +106,6 @@ inline std::optional<OriginalShaderObjects> CaptureUsaShaderObjects(
 // Cloud #245: the 1280x720 viewport and 1280-pixel pitch independently
 // identify the reversed surface extent; the prior order falsely exceeded
 // the 2048-tile backing limit. Preserve portrait surfaces as encoded.
-inline constexpr std::optional<OriginalSurfaceExtent> DecodeUsaSurfaceExtent(uint32_t word) noexcept {
-  const OriginalSurfaceExtent result{(word>>18)+1u,((word>>3)&0x7fffu)+1u};
-  if(result.width>8192u || result.height>8192u)return {};
-  return result;
-}
 inline std::optional<OriginalSurfaceExtent> ReadUsaSurfaceExtent(
     uint32_t object,ReadGuestBytes read,void* state) noexcept {
   if(!object || (object&3u) || !read || uint64_t(object)+40u>(uint64_t{1}<<32))return {};
@@ -165,12 +159,18 @@ inline std::optional<OriginalVsMatrices> CaptureUsaVsMatrices(
   for(uint32_t slot=0;slot<colors.size();++slot) {
     auto& attachment=colors[slot];
     attachment.guest_object=at(12440u+slot*4u);
-    attachment.extent=ReadUsaSurfaceExtent(attachment.guest_object,reader,reader_state);
+    attachment.description=ReadUsaSurfaceObject(attachment.guest_object,reader,reader_state);
+    attachment.extent=attachment.description?
+        std::optional<OriginalSurfaceExtent>{attachment.description->extent}:
+        ReadUsaSurfaceExtent(attachment.guest_object,reader,reader_state);
   }
   result.original_rt0_guest_object=colors[0].guest_object;
   result.original_depth_guest_object=at(12456);
   result.original_color_extent=colors[0].extent;
-  result.original_depth_extent=ReadUsaSurfaceExtent(result.original_depth_guest_object,reader,reader_state);
+  result.original_depth_description=ReadUsaSurfaceObject(result.original_depth_guest_object,reader,reader_state);
+  result.original_depth_extent=result.original_depth_description?
+      std::optional<OriginalSurfaceExtent>{result.original_depth_description->extent}:
+      ReadUsaSurfaceExtent(result.original_depth_guest_object,reader,reader_state);
   for(uint32_t i=0;i<result.original_texture_guest_objects.size();++i)
     result.original_texture_guest_objects[i]=at(12544+i*4);
   for(uint32_t i=0;i<result.original_vertex_texture_guest_objects.size();++i)
