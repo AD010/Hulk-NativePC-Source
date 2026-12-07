@@ -204,11 +204,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
     } open_arm{*state_->backend};
     if(const char* mode=std::getenv("HULK_EOR_SEGMENTED_REPLAY");
        mode && std::strcmp(mode,"1")==0) {
-      const auto verified=PlanOriginalNativeTargets(source,
-          frame.original_guest.width,frame.original_guest.height,
-          nullptr,nullptr,nullptr,frame.world);
-      if(verified && verified->samples==frame.samples)
-        open=PlanOriginalSegmentedReplay(source,frame,verified->format);
+      open=state_->backend->PlanOpenReplay(source);
       if(open && !state_->backend->ArmOpenReplay(open->initial))open.reset();
     }
     // Replay can emit several native queue submissions without depending
