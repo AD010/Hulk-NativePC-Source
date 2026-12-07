@@ -868,6 +868,59 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
   state_->prepared=true;
   return true;
 }
+bool DiligentSceneTargets::SealOpen(const native::FrameGeometry& frame,
+    const xdk::Frame& source,const OriginalFullColorOverwrites* overwrites) {
+  if(!state_ || !state_->open_plan || !state_->bound || !state_->prepared ||
+     state_->mrt_bound || !Same(frame.world,state_->physical) ||
+     !Same(frame.original_guest,state_->original) || state_->samples!=frame.samples ||
+     !frame.direct_engine_path_ready ||
+     !native::HasFullNativeCompositePixels(frame.world,frame.composite,frame.backbuffer))
+    return false;
+  const auto& open=*state_->open_plan;
+  if(source.sequence!=open.sequence || source.commands.size()<=open.commands ||
+     source.calls.size()<open.draws)return false;
+  try {
+    auto complete=PlanOriginalNativeTargets(source,open.logical_screen.width,
+        open.logical_screen.height,nullptr,overwrites,nullptr,frame.world);
+    if(!complete || complete->samples!=frame.samples)return false;
+    auto& format=complete->format;
+    const auto& screen=format.original_screen;
+    const auto& graph=format.original_graph;
+    if(!screen.exact_guest_to_native_targets_verified ||
+       !screen.final_resolve_to_front_buffer_verified ||
+       screen.guest_device!=open.device || screen.guest_front_buffer!=open.front ||
+       graph.front_buffer!=open.front || screen.guest_rt0!=graph.final_color ||
+       !OriginalTargetGraphFitsBudget(graph,frame) ||
+       !Same(graph.HostExtent(graph.final_color,frame),frame.world) ||
+       graph.Samples(graph.final_color,0)!=frame.samples ||
+       graph.ColorFormat(graph.final_color,NativeColorFormat::Unknown)!=format.color)
+      return false;
+    // Sealing cannot reinterpret a previously recorded image, invent a
+    // late alias, or replace a clear/Resolve destination. If the suffix
+    // introduces additional storage it must first extend the open graph.
+    auto storage=graph;
+    storage.final_color=storage.front_buffer=0;
+    if(storage!=open.graph)return false;
+    const auto final=state_->colors.find(graph.final_color);
+    if(final==state_->colors.end() || !final->second)return false;
+    Diligent::RefCntAutoPtr<Diligent::ITexture> resolved;
+    if(frame.samples==1u)resolved=final->second;
+    else {
+      auto desc=final->second->GetDesc();
+      desc.Name="EoR sealed native scene color";
+      desc.SampleCount=1;
+      desc.BindFlags=Diligent::BIND_FLAGS(Diligent::BIND_RENDER_TARGET|Diligent::BIND_SHADER_RESOURCE);
+      state_->device->CreateTexture(desc,nullptr,&resolved);
+    }
+    if(!resolved || !resolved->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE))return false;
+    state_->formats=std::move(format);
+    state_->resolved=std::move(resolved);
+    state_->open_plan.reset();
+    // No attachment rebind, scene restart or Resolve here. The original
+    // remaining commands must execute in order before ResolveScene().
+    return true;
+  } catch(...) {return false;}
+}
 bool DiligentSceneTargets::BeginScene() {
   if (!state_ || !state_->prepared || state_->bound ||
       (!state_->resolved && !state_->open_plan) ||
