@@ -840,11 +840,24 @@ bool DiligentSceneTargets::DepthBound() const noexcept {
   if(!state_ || !state_->bound || !state_->depth_bound)return false;
   if(!state_->formats.original_graph.active())return true;
   if(!state_->color)return !state_->active_color && state_->depth;
-  return state_->formats.original_graph.HasCompatibleDepthImage(
-      state_->active_color,state_->active_depth);
+  if(!state_->depth ||
+     !state_->formats.original_graph.HasCompatibleDepthImage(
+        state_->active_color,state_->active_depth))return false;
+  const auto& a=state_->color->GetDesc();
+  const auto& b=state_->depth->GetDesc();
+  return a.Width && a.Height && a.Width==b.Width && a.Height==b.Height &&
+      a.SampleCount==b.SampleCount;
 }
 bool DiligentSceneTargets::SetDepthBound(bool bind) {
   if(!state_ || !state_->bound || state_->mrt_bound || !state_->color || (bind && !state_->depth))return false;
+  if(bind && state_->formats.original_graph.active()) {
+    const auto& a=state_->color->GetDesc();
+    const auto& b=state_->depth->GetDesc();
+    if(!state_->formats.original_graph.HasCompatibleDepthImage(
+         state_->active_color,state_->active_depth) ||
+       !a.Width || !a.Height || a.Width!=b.Width || a.Height!=b.Height ||
+       a.SampleCount!=b.SampleCount)return false;
+  }
   if(state_->depth_bound==bind)return EnsureOriginalSingleDrawTarget();
   auto* rtv=state_->color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET);
   auto* dsv=bind ? state_->depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
@@ -892,7 +905,10 @@ bool DiligentSceneTargets::BindOriginalAttachments() {
     if(state_->depth_bound) {
       const auto& a=state_->color->GetDesc();
       const auto& b=state_->depth->GetDesc();
-      if(a.Width!=b.Width || a.Height!=b.Height || a.SampleCount!=b.SampleCount) {
+      if(!state_->formats.original_graph.HasCompatibleDepthImage(
+             state_->active_color,state_->active_depth) ||
+         !a.Width || !a.Height || a.Width!=b.Width || a.Height!=b.Height ||
+         a.SampleCount!=b.SampleCount) {
         state_->context->SetRenderTargets(1,&rtv,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         return true;
       }
