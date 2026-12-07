@@ -853,6 +853,23 @@ bool ValidateOriginalCommandTimeline(const Frame& frame) noexcept {
   return presented && next_draw==frame.calls.size() &&
       (!frame.calls.empty() || (has_color_clear && has_front_resolve));
 }
+void FrameCapture::RecordNativeSegmentBoundary(uint64_t frame,gpu::NativeSegmentBoundary mark) noexcept {
+  if(native_segments_invalid_ || frame!=NextFrameSequence())return;
+  if(!mark.prefix || mark.prefix!=NextCommandPrefix() || !mark.device ||
+     native_segment_boundaries_.size()>=gpu::NativeSegmentCompletion::Capacity) {
+    native_segment_boundaries_.clear();native_segments_invalid_=true;return;
+  }
+  if(!native_segment_boundaries_.empty()) {
+    const auto& prior=native_segment_boundaries_.back();
+    const uint32_t delta=mark.ticket-prior.ticket;
+    if(prior.device!=mark.device || prior.prefix>mark.prefix ||
+       !delta || (delta&1u) || delta>=0x80000000u) {
+      native_segment_boundaries_.clear();native_segments_invalid_=true;return;
+    }
+  }
+  try {native_segment_boundaries_.push_back(mark);}
+  catch(...) {native_segment_boundaries_.clear();native_segments_invalid_=true;}
+}
 Frame FrameCapture::Finish() {
   Frame out;
   out.sequence=++seq_;
@@ -860,6 +877,8 @@ Frame FrameCapture::Finish() {
   out.dropped_commands=dropped_commands_;
   out.calls.swap(calls_);
   out.commands.swap(commands_);
+  out.native_segment_boundaries.swap(native_segment_boundaries_);
+  native_segments_invalid_=false;
   dropped_=0;
   dropped_commands_=0;
   // Prime the next collector with the actual completed frame size, not
@@ -877,6 +896,7 @@ Frame FrameCapture::Finish() {
 void FrameCapture::Reset() {
   calls_.clear();
   commands_.clear();
+  native_segment_boundaries_.clear();native_segments_invalid_=false;
   dropped_=0;
   dropped_commands_=0;
 }
