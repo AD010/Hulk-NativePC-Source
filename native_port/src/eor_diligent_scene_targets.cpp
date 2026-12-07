@@ -898,9 +898,7 @@ bool DiligentSceneTargets::SealOpen(const native::FrameGeometry& frame,
     // Sealing cannot reinterpret a previously recorded image, invent a
     // late alias, or replace a clear/Resolve destination. If the suffix
     // introduces additional storage it must first extend the open graph.
-    auto storage=graph;
-    storage.final_color=storage.front_buffer=0;
-    if(storage!=open.graph)return false;
+    if(!CanSealOriginalOpenTargetStorage(open,graph))return false;
     const auto final=state_->colors.find(graph.final_color);
     if(final==state_->colors.end() || !final->second)return false;
     Diligent::RefCntAutoPtr<Diligent::ITexture> resolved;
