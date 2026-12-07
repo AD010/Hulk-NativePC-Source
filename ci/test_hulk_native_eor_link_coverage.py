@@ -129,6 +129,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertEqual(importer.count("epochs.MatchesClearExtents("), 2)
         self.assertNotIn("IsOriginalFullTargetClear(clear", importer)
         self.assertIn("IsValidOriginalTargetClear(clear", importer)
+        self.assertIn("return open && !terminal && epochs.ReadyForOpenPrefix();", importer)
         logical = (root / "eor_native_independent_surface_epochs.h").read_text()
         self.assertIn("(!(control&2u) || (depth_ && depth_ready_))", logical)
         self.assertIn("(!(control&1u) || (depth_ && stencil_ready_))", logical)
@@ -1659,7 +1660,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         view=(ROOT / "native_port/src/eor_original_pc_page_view.h").read_text()
         show=view.split("bool Show(uint32_t owner,",1)[1].split(" private:",1)[0]
         self.assertIn("if(Active() && !slots_owned())",show)
-        self.assertIn("else if(!RestoreOwned(read,paint,hide))return false;",show)
+        self.assertIn('else if(!RestoreOwned(read,paint,hide))return Fail("previous page restore failed");',show)
+        self.assertIn('if(!slots_owned())return Fail("captured page ownership changed");',show)
+        fail=view.split("bool Fail(const char* reason",1)[1].split("\n  }",1)[0]
+        self.assertIn("last_failure_=reason;",fail)
+        self.assertIn("return false;",fail)
         self.assertLess(show.index("RestoreOwned(read,paint,hide)"),show.index("Capture(owner,read,find)"))
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]

@@ -126,7 +126,7 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       default:return false; // tiled and unobserved operations need the importer
     }
   }
-  return open && !terminal;
+  return open && !terminal && epochs.ReadyForOpenPrefix();
 }
 } // namespace detail
 inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
