@@ -49,6 +49,9 @@ class EorNativeFrameExecutor final {
   // transient font/debris buffers just because the source frame advanced.
   // Valid until the next Submit or Shutdown; render thread only.
   const char* LastFailure() const noexcept;
+  // True only for the last successful actual GPU segmented replay.
+  // This diagnostic does not claim a pre-Present source submission.
+  bool LastUsedOpenReplay() const noexcept;
   // Host completion of an exact source-labelled native prefix, not guest writeback.
   std::optional<bool> CompletedSourceSegment(uint64_t frame,uint32_t device,uint32_t ticket) noexcept;
   void RetireCompleted() noexcept;
