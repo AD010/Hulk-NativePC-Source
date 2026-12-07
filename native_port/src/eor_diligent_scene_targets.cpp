@@ -1,5 +1,5 @@
 #include "eor_diligent_scene_targets.h"
-#include "eor_native_image_transfer.h"
+#include "eor_diligent_native_transfer.h"
 #include "eor_physical_depth_attachment.h"
 #include "eor_depth20e4.h"
 #include "eor_spirv_depth20e4_resolve.h"
@@ -42,42 +42,7 @@ Diligent::TEXTURE_FORMAT Depth(NativeDepthFormat format) {
   }
 }
 bool Same(native::Size a,native::Size b) { return a.width==b.width && a.height==b.height; }
-NativeTransferImage TransferImage(const Diligent::TextureDesc& desc) noexcept {
-  return {desc.Width,desc.Height,desc.SampleCount,static_cast<uint32_t>(desc.Format)};
-}
-// The Vulkan submission boundary accepts physical images/regions only.
-// Original texture rectangles and Xbox state are decoded before this call.
-bool SubmitNativeImageTransfer(Diligent::IDeviceContext* context,
-    Diligent::ITexture* source,Diligent::ITexture* destination,
-    Diligent::ITexture* scratch,const NativeImageTransfer& transfer) {
-  using namespace Diligent;
-  if(!context || !source || !destination || source==destination)return false;
-  if(transfer.UsesScratch() && (!scratch || scratch==source || scratch==destination ||
-     !NativeTransferScratchMatches(TransferImage(source->GetDesc()),TransferImage(scratch->GetDesc()))))
-    return false;
-  if(transfer.Resolves()) {
-    ResolveTextureSubresourceAttribs args{};
-    args.Format=source->GetDesc().Format;
-    args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    context->ResolveTextureSubresource(source,transfer.UsesScratch()?scratch:destination,args);
-  }
-  if(transfer.Copies()) {
-    CopyTextureAttribs args{};
-    args.pSrcTexture=transfer.UsesScratch()?scratch:source;args.pDstTexture=destination;
-    Box box{};
-    if(!transfer.whole_images) {
-      const auto& r=transfer.region.source;
-      box=Box{r[0],r[2],r[1],r[3]};
-      args.pSrcBox=&box;
-      args.DstX=transfer.region.destination[0];args.DstY=transfer.region.destination[1];
-    }
-    args.SrcTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    args.DstTextureTransitionMode=RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    context->CopyTexture(args);
-  }
-  return true;
-}
+
 }
 struct DiligentSceneTargets::State {
   State(Diligent::IRenderDevice* d,Diligent::IDeviceContext* c):device(d),context(c){}
