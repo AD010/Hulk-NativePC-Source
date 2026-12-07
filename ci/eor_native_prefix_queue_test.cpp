@@ -156,22 +156,41 @@ static void TestCheckpoints(){
 
 static void TestPrefetchBudget(){
   NativePrefixPrefetchBudget b;
-  std::array<uint32_t,16> keys{};keys[0]=1;
-  Check(!b.TryTextureSet(1,keys) && !b.TryModel(1));
-  Check(!b.Begin(0));
-  for(uint64_t frame=1;frame<=1000;++frame){
+  std::array<uint8_t,32> digest{};
+  Check(!b.TryShader(1,digest));
+  for(uint64_t frame=1;frame<=1000;++frame) {
     Check(b.Begin(frame));Check(!b.Begin(frame-1));
-    Check(!b.TryTextureSet(0,keys));Check(!b.TryTextureSet(2,keys));
-    for(uint32_t i=1;i<=96;++i){
-      keys[0]=i;Check(b.TryTextureSet(1,keys));
-      Check(!b.TryTextureSet(1,keys));Check(b.Begin(frame));
+    Check(!b.TryShader(0,digest));Check(!b.TryShader(3,digest));
+    for(unsigned i=0;i<8;++i) {
+      digest[0]=static_cast<uint8_t>(i);
+      Check(b.TryShader(1,digest));Check(!b.TryShader(1,digest));
+      Check(b.TryShader(2,digest));Check(!b.TryShader(2,digest));
+      Check(b.Begin(frame));
     }
-    keys[0]=97;Check(!b.TryTextureSet(1,keys));
-    Check(!b.TryModel(0));
-    for(uint32_t i=1;i<=96;++i){Check(b.TryModel(i));Check(!b.TryModel(i));}
-    Check(b.Full() && !b.TryModel(97));
+    Check(b.ShadersFull());digest[0]=9;Check(!b.TryShader(1,digest));
+    Check(b.TryModel(1));
+    std::array<uint32_t,16> independent{};independent[0]=1;
+    Check(b.TryTextureSet(1,independent));
   }
-  Check(b.Begin(1001) && !b.Full() && b.TryModel(1));
-  Check(b.TryTextureSet(1,keys));
+  Check(b.Begin(1001));Check(!b.ShadersFull());Check(b.TryShader(1,digest));
+  NativePrefixPrefetchBudget archive_budget;
+  auto& archive=archive_budget;
+  std::array<uint32_t,16> keys{};keys[0]=1;
+  Check(!archive.TryTextureSet(1,keys) && !archive.TryModel(1));
+  Check(!archive.Begin(0));
+  for(uint64_t frame=1;frame<=1000;++frame){
+    Check(archive.Begin(frame));Check(!archive.Begin(frame-1));
+    Check(!archive.TryTextureSet(0,keys));Check(!archive.TryTextureSet(2,keys));
+    for(uint32_t i=1;i<=96;++i){
+      keys[0]=i;Check(archive.TryTextureSet(1,keys));
+      Check(!archive.TryTextureSet(1,keys));Check(archive.Begin(frame));
+    }
+    keys[0]=97;Check(!archive.TryTextureSet(1,keys));
+    Check(!archive.TryModel(0));
+    for(uint32_t i=1;i<=96;++i){Check(archive.TryModel(i));Check(!archive.TryModel(i));}
+    Check(archive.Full() && !archive.TryModel(97));
+  }
+  Check(archive.Begin(1001) && !archive.Full() && archive.TryModel(1));
+  Check(archive.TryTextureSet(1,keys));
   std::cout<<"1000 source epochs: caps, duplicates, invalid masks, stale frame rejection passed\n";
 }

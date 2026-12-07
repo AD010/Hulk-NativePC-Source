@@ -5420,6 +5420,45 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
 #if defined(HULK_EOR_ONLY)
   gpu::NativePrefixPrefetchBudget prefix_prefetch_;
   bool prefix_bootstrap_attempted_=false;
+  // Use the immutable source shader identities in a received prefix to
+  // create available native modules before the complete frame arrives.
+  // Never derive pipeline state or admit a Draw from this speculative work.
+  void PrewarmNativePrefixShaders(uint64_t sequence,uint32_t first,
+      std::span<const RawDraw> calls,size_t& remaining) noexcept {
+    try {
+      if(!remaining || !resources || !host || !host->Device() ||
+         !resources->MatchesArchiveDevice(host->Device(),root,candidate) ||
+         !prefix_prefetch_.Begin(sequence))return;
+      const auto& pack=resources->pack;
+      if(!pack.shaders || !pack.effects || !pack.virtual_ids)return;
+      const auto warm=[&](const aot::Digest& digest,aot::Stage stage) {
+        if(!remaining || !pack.shaders->Find(digest,stage) ||
+           resources->shaders.HasBaseModule(digest,stage) ||
+           !prefix_prefetch_.TryShader(static_cast<uint32_t>(stage),digest))return;
+        --remaining;
+        try {(void)resources->shaders.GetOrCreate(*pack.shaders,digest,stage);}
+        catch(...) {} // failed speculative creation remains demand-validated
+      };
+      for(size_t i=0;i<calls.size() && remaining && !prefix_prefetch_.ShadersFull();++i) {
+        const auto ordinal=uint64_t(first)+i;
+        if(ordinal>UINT32_MAX)break;
+        const auto& call=calls[i];
+        if(!call.observed_vs_matrices || !call.observed_live_eor_effect_pass ||
+           !call.observed_live_vertex_shader_header || !call.observed_live_pixel_shader_header)continue;
+        const auto& live=*call.observed_vs_matrices;
+        const auto& effect=*call.observed_live_eor_effect_pass;
+        const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*pack.virtual_ids,
+            *call.observed_live_vertex_shader_header,live.original_vs_guest_object,
+            aot::Stage::Vertex,sequence,static_cast<uint32_t>(ordinal));
+        const auto ps=aot::ResolveOriginalLiveXdkShaderSource(*pack.virtual_ids,
+            *call.observed_live_pixel_shader_header,live.original_ps_guest_object,
+            aot::Stage::Pixel,sequence,static_cast<uint32_t>(ordinal));
+        if(!vs || !ps || !pack.effects->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))continue;
+        warm(*vs,aot::Stage::Vertex);
+        warm(*ps,aot::Stage::Pixel);
+      }
+    } catch(...) {}
+  }
   // Immutable archive hints use the same provenance prerequisites as the
   // existing mixed-worker prefetch. They are NOT a replacement for the
   // full-frame target, live geometry, or material admission.
@@ -5542,6 +5581,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     } catch (...) {return;}
 #if defined(HULK_EOR_ONLY)
     bool received_draw_prefix=false;
+    size_t shader_attempts=2; // bound driver waits per owner-thread Drain
     // A bounded FIFO drain on the existing exclusive native owner thread.
     // Shader demand and immutable model I/O can start before Present.
     // Do not hold the capture mutex while authenticating or writing hints.
@@ -5575,6 +5615,16 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         if(!chunk->payload.calls.empty()) {
           received_draw_prefix=true;
           PrefetchNativePrefix(chunk->range.frame,chunk->payload.calls);
+          // Prefer an already available complete frame to speculative
+          // module compilation. Do not hold the capture lock in Vulkan.
+          bool waiting_for_present=false;
+          if(shader_attempts) {
+            std::lock_guard lock(g_mutex);
+            waiting_for_present=!retired && !g_frames_for_native.Peek();
+          }
+          if(waiting_for_present)
+            PrewarmNativePrefixShaders(chunk->range.frame,chunk->range.draw_begin,
+                chunk->payload.calls,shader_attempts);
         }
       }
     }

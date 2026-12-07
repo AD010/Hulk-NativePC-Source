@@ -521,6 +521,10 @@ void DiligentAotShaderModules::CheckpointDriverCache() noexcept {
     state_->SaveDriverCache();
 #endif
 }
+bool DiligentAotShaderModules::HasBaseModule(const aot::Digest& digest,aot::Stage stage) const noexcept {
+  return state_ && state_->modules.contains(std::make_tuple(
+      digest,stage,uint16_t{0},false,false,Depth20e4Mode::None));
+}
 std::size_t DiligentAotShaderModules::ModuleCount() const noexcept {
   return state_ ? state_->modules.size() : 0;
 }

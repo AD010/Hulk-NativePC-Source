@@ -54,6 +54,8 @@ class DiligentAotShaderModules final {
       std::span<const float> registers);
   // Only after successful native Present, on the owning render thread.
   void CheckpointDriverCache() noexcept;
+  // Only the default (unspecialized) native module, not a PSO or Draw proof.
+  bool HasBaseModule(const aot::Digest& digest,aot::Stage stage) const noexcept;
   std::size_t ModuleCount() const noexcept;
   void Clear() noexcept; // only after GPU completion fence
  private:
