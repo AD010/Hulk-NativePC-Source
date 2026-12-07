@@ -748,9 +748,24 @@ int main() {
     // Source-proven screen dimensions are captured at Clear/Resolve;
     // no terminal commands or manually supplied logical size are needed.
     auto early_screen=shadow_prefix;
-    for(auto& cmd:early_screen.commands)
+    // The legacy graph fixture uses synthetic device 1. The real screen
+    // reader correctly requires aligned PPC object addresses, so remap
+    // ALL command and immutable device snapshots in this separate copy.
+    constexpr uint32_t engine_device=0x40002880u;
+    for(auto& cmd:early_screen.commands) {
+      cmd.gpr[0]=engine_device;
       if(cmd.kind==CommandKind::ClearF || cmd.kind==CommandKind::Resolve)
-        cmd.captured_engine_screen=OriginalEngineScreen{0x10000u,1u,1280u,720u};
+        cmd.captured_engine_screen=OriginalEngineScreen{0x10000u,engine_device,1280u,720u};
+      const auto rebind=[](auto& original) {
+        if(!original)return;
+        auto copy=*original;
+        copy.original_guest_device=engine_device;
+        using T=std::remove_const_t<typename std::remove_reference_t<decltype(original)>::element_type>;
+        original=std::make_shared<const T>(std::move(copy));
+      };
+      rebind(cmd.captured_clear_targets);rebind(cmd.captured_clear_fixed);
+      rebind(cmd.captured_resolve_targets);rebind(cmd.captured_resolve_fixed);
+    }
     const auto captured_screen_plan=gpu::PlanCapturedOriginalNativeTargetPrefix(
         early_screen,0u,{2560,1600});
     assert(captured_screen_plan && captured_screen_plan->graph==no_front->graph &&
