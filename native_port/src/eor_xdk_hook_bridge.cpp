@@ -207,10 +207,13 @@ aot::OriginalVertexSamplerCache g_vertex_sampling;
 XdkCallsiteEvidence g_callsite_evidence;
 CompletedFrameMailbox g_frames_for_native;
 void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept;
+void RecordObservedOriginalAotPairDemand(uint64_t sequence,std::span<const RawDraw> calls,
+    uint32_t first_ordinal) noexcept;
 #ifdef _WIN32
 // Protected by g_mutex. Posts at most one deferred UI task; GPU operations
 // run after releasing the PPC capture lock.
 std::function<void()> g_notify_exclusive_frame;
+CapturedNativePrefixQueue g_native_prefixes; // guarded by g_mutex; never overwrites accepted chunks
 #endif
 std::shared_ptr<const VerifiedWorkerEorFrame> g_verified_worker_frame;
 std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> g_worker_owner_catalog;
@@ -2334,8 +2337,38 @@ std::shared_ptr<const OriginalGuestBufferBytes> SourceIndexBuffer(
 }
 
 bool CaptureEnabled() { return REXCVAR_GET(hulk_eor_xdk_capture); }
+namespace {
+// Caller holds g_mutex. The completed call scope, not a packet cursor,
+// authorizes copying the immutable source prefix. No GPU completion is
+// implied by publication, including at a standalone ticket boundary.
+void PublishNativePrefixLocked(bool force) noexcept {
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+  if(!g_notify_exclusive_frame || !REXCVAR_GET(hulk_eor_vulkan_replay))return;
+  const auto frame=g_collector.NextFrameSequence();
+  if(g_native_prefixes.Frame()!=frame && !g_native_prefixes.Begin(frame))return;
+  if(!g_native_prefixes.Active(frame))return;
+  if(!g_collector.HasCompletePrefix()) {g_native_prefixes.Invalidate(frame);return;}
+  if(g_source_scope_active.load())return;
+  const auto activity=g_source_scope_activity.load();
+  const auto begin=g_native_prefixes.Position();
+  const auto end=g_collector.NextCommandPrefix();
+  if(end<=begin.command || (!force && end-begin.command<64u))return;
+  try {
+    auto payload=g_collector.SnapshotNativePrefix(begin);
+    if(!payload) {g_native_prefixes.Invalidate(frame);return;}
+    if(g_source_scope_active.load() || g_source_scope_activity.load()!=activity)return;
+    const gpu::NativePrefixRange range{frame,begin.command,begin.draw,
+        static_cast<uint32_t>(payload->commands.size()),static_cast<uint32_t>(payload->calls.size())};
+    if(g_native_prefixes.Push(range,std::move(*payload))==gpu::NativePrefixAdmission::Accepted)
+      g_notify_exclusive_frame();
+  } catch(...) {g_native_prefixes.Invalidate(frame);}
+#else
+  (void)force;
+#endif
+}
+}
 OriginalNativeSourceScope::OriginalNativeSourceScope(bool active) noexcept
-    :active_(active && CaptureEnabled()) {
+    :active_(active && CaptureEnabled()),exception_count_(std::uncaught_exceptions()) {
   if(active_) {
     g_source_scope_active.fetch_add(1);
     g_source_scope_activity.fetch_add(1);
@@ -2344,7 +2377,24 @@ OriginalNativeSourceScope::OriginalNativeSourceScope(bool active) noexcept
 OriginalNativeSourceScope::~OriginalNativeSourceScope() noexcept {
   if(active_) {
     g_source_scope_activity.fetch_add(1);
-    g_source_scope_active.fetch_sub(1);
+    const auto previous=g_source_scope_active.fetch_sub(1);
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+    // Never publish a snapshot captured before an original call that
+    // unwound, or while any nested/concurrent source operation is active.
+    try {
+      std::lock_guard lock(g_mutex);
+      if(std::uncaught_exceptions()!=exception_count_) {
+        if(g_notify_exclusive_frame) {
+          const auto frame=g_collector.NextFrameSequence();
+          if(g_native_prefixes.Frame()!=frame)g_native_prefixes.Begin(frame);
+          g_native_prefixes.Invalidate(frame);
+        }
+      } else if(previous==1u && !g_source_scope_active.load())
+        PublishNativePrefixLocked(false);
+    } catch(...) {}
+#else
+    (void)previous;
+#endif
   }
 }
 OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept {
@@ -2380,6 +2430,7 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) no
     if(!issued || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*issued) ||
        g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
+    PublishNativePrefixLocked(true);
   } catch(...) {}
 }
 std::optional<DeliveredFrame> TakeCompletedPpcFrame() {
@@ -3419,6 +3470,14 @@ void FinishOriginalPresent() {
   double present_gap_ms=0;
   {
     std::lock_guard lock(g_mutex);
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+    // Finish the transport epoch before the existing complete-frame
+    // capture moves its vectors. No accepted prefix can disappear.
+    PublishNativePrefixLocked(true);
+    if(g_native_prefixes.Frame()==g_collector.NextFrameSequence())
+      (void)g_native_prefixes.Close(g_collector.NextFrameSequence(),
+          g_collector.NextCommandPrefix(),g_collector.NextDrawOrdinal());
+#endif
     frame = g_collector.Finish();
     if(g_profile_last_present!=EorProfileClock::time_point{})
       present_gap_ms=std::chrono::duration<double,std::milli>(profile_start-g_profile_last_present).count();
@@ -5377,6 +5436,28 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(draining){pending=true;return;}
       draining=true;
       guard.active=true;
+      // Prefix tasks can arrive well before the original Present.
+    } catch (...) {return;}
+#if defined(HULK_EOR_ONLY)
+    // A bounded FIFO drain on the existing exclusive native owner thread.
+    // Shader-demand preparation can start without a complete frame.
+    // Do not hold the capture mutex while authenticating or writing hints.
+    for(size_t i=0;i<128u;++i) {
+      std::optional<CapturedNativePrefixQueue::Entry> chunk;
+      try {
+        std::lock_guard lock(g_mutex);
+        if(retired)return;
+        chunk=g_native_prefixes.Take();
+      } catch(...) {return;}
+      if(!chunk)break;
+      if(ValidateCapturedNativePrefix(chunk->range,chunk->payload))
+        RecordObservedOriginalAotPairDemand(chunk->range.frame,chunk->payload.calls,
+            chunk->range.draw_begin);
+    }
+#endif
+    try {
+      std::lock_guard lock(g_mutex);
+      if(retired)return;
       const auto latest=g_frames_for_native.Peek();
       if(!latest)return;
       if(latest->dropped || latest->dropped_commands) {
@@ -6060,10 +6141,14 @@ native_x_renderer::HulkEorPresentResult ReplayVerifiedMixedOriginalFrame(
 // owner catalogue, so the first real city draw can feed the original
 // XenosRecomp/DXC build without scanning/compiling all 5194 programs.
 void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
+  RecordObservedOriginalAotPairDemand(snapshot.sequence,snapshot.calls,0);
+}
+void RecordObservedOriginalAotPairDemand(uint64_t sequence,std::span<const RawDraw> calls,
+    uint32_t first_ordinal) noexcept {
   // This is compilation demand, NOT permission to present a frame.
   // Recorded Draws keep their exact ordinals even if the bounded capture
   // dropped later commands. Each pair is authenticated independently.
-  if(!snapshot.sequence || snapshot.calls.empty())return;
+  if(!sequence || calls.empty() || uint64_t(first_ordinal)+calls.size()>UINT32_MAX)return;
   try {
   std::shared_ptr<const aot::OriginalVirtualShaderIdentity> identities;
   std::shared_ptr<const aot::EffectCatalog> catalog;
@@ -6090,8 +6175,9 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
   const auto already_requested=[&](const std::pair<uint32_t,uint32_t>& key) {
     return observed.contains(key) || std::binary_search(requested.begin(),requested.end(),key);
   };
-  for(size_t ordinal=0;ordinal<snapshot.calls.size();++ordinal) {
-    const auto& draw=snapshot.calls[ordinal];
+  for(size_t index=0;index<calls.size();++index) {
+    const auto ordinal=uint64_t(first_ordinal)+index;
+    const auto& draw=calls[index];
     if(IsOriginalVertexOnlyStage(draw.original_pixel_stage) &&
        !draw.observed_live_pixel_shader_header && !draw.observed_live_eor_effect_pass &&
        draw.observed_live_vertex_shader_header && identities && catalog && ordinal<=UINT32_MAX) {
@@ -6099,7 +6185,7 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
       if(!witness.alias_paired_vertex_source) {
         const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*identities,witness,
             witness.original_xdk_shader_guest_object,aot::Stage::Vertex,
-            snapshot.sequence,static_cast<uint32_t>(ordinal));
+            sequence,static_cast<uint32_t>(ordinal));
         if(vs&&(!shaders||!shaders->Find(*vs,aot::Stage::Vertex)))
           if(const auto hint=catalog->CompilationPassForVertex(*vs);
              hint && !already_requested({hint->effect_hash,hint->pass_index}))
@@ -6123,10 +6209,10 @@ void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept {
     const auto& p=*draw.observed_live_pixel_shader_header;
     const auto vs=aot::ResolveOriginalLiveXdkShaderSource(*identities,v,
         v.original_xdk_shader_guest_object,aot::Stage::Vertex,
-        snapshot.sequence,static_cast<uint32_t>(ordinal));
+        sequence,static_cast<uint32_t>(ordinal));
     const auto ps=aot::ResolveOriginalLiveXdkShaderSource(*identities,p,
         p.original_xdk_shader_guest_object,aot::Stage::Pixel,
-        snapshot.sequence,static_cast<uint32_t>(ordinal));
+        sequence,static_cast<uint32_t>(ordinal));
     if(!vs || !ps || !catalog->HasPair(effect.effect_hash,effect.pass_index,*vs,*ps))continue;
     if(!shaders || !shaders->Find(*vs,aot::Stage::Vertex) ||
                    !shaders->Find(*ps,aot::Stage::Pixel))
@@ -6296,6 +6382,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     session->post=std::move(post);
     std::lock_guard lock(g_mutex);
     if(g_notify_exclusive_frame || !g_exclusive_session.expired())return false;
+    g_native_prefixes.Reset();
     g_notify_exclusive_frame=[session] {session->NotifyLocked();};
     g_exclusive_session=session;
     hulk::GameWindowPublishNativeViewport(0,0,0,0);
@@ -6311,6 +6398,7 @@ void StopExclusiveEorFrames() noexcept {
     if(auto session=g_exclusive_session.lock())session->RetireLocked();
     hulk::GameWindowPublishNativeViewport(0,0,0,0);
     retired.swap(g_notify_exclusive_frame);
+    g_native_prefixes.Reset();
   }
 }
 #endif
