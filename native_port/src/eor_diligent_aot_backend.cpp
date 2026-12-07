@@ -623,11 +623,22 @@ std::size_t DiligentEorDirectBackend::PrewarmResidentOriginalPipelines(
     s.prewarm_cursor=key;
     const auto& owner=*owner_ptr;
     if(!resident_models.contains(owner.original_model_hash))continue;
-    if(s.pipeline_cache.contains(key) &&
-       s.material_bindings.contains(key))continue;
+    // A captured runtime material is owned by one specific frame/draw.
+    // Do not spend the resident archive prewarm budget on transient
+    // owners; demanded runtime PSOs still go through full preflight.
+    if(owner.pipeline.original_runtime_draw_verified)continue;
+    const bool has_pipeline=s.pipeline_cache.contains(key);
+    const bool has_binding=s.material_bindings.contains(key);
+    if(has_pipeline && has_binding)continue;
+    // A missing original shader cannot produce a native PSO. Skip it
+    // before consuming a GPU build attempt; the cursor still counts
+    // this scanned entry and a later shader generation can try again.
+    if(!has_pipeline &&
+       (!s.bank.Find(owner.pipeline.original_vertex_shader_sha256,aot::Stage::Vertex) ||
+        !s.bank.Find(owner.pipeline.original_pixel_shader_sha256,aot::Stage::Pixel)))continue;
     ++attempted;
     try {
-      if(!s.pipeline_cache.contains(key)) {
+      if(!has_pipeline) {
         // Original material/VS/PS/host-vertex-layout identity is verified
         // during construction; shared shader techniques never override a
         // different surface's fixed-function Vulkan state.
