@@ -249,6 +249,46 @@ static void TestRecoveryRevokesSourceAuthority(){
   }
   std::cout<<"40000 original recovery authority transition cases passed\n";
 }
+static void TestSealedSourceAuthority(){
+  struct Device {}; struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  Device d,d2;Context c,c2;
+  uint64_t cases=0;
+  for(unsigned i=0;i<10000;++i) for(unsigned mode=0;mode<12;++mode) for(bool observed:{false,true}) {
+    OriginalSegmentAuthority auth;
+    G g(&d,&c,&auth);
+    const uint32_t ticket=0xfffffffeu+i*2u;
+    const std::array<NativeSegmentBoundary,3> marks{{
+      {4,ticket,3,OriginalFenceWritebackIdentity{0x10000u,1u,0x2000u}},
+      {4,ticket+2u,3,OriginalFenceWritebackIdentity{0x10000u,2u,0x3000u}},
+      {4,ticket+4u,9,OriginalFenceWritebackIdentity{0x10000u,3u,0x4000u}}}};
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(marks).first(2),1));g.MarkFlushed();
+    if(observed)Check(g.Observe(1));
+    Check(g.Completed(1,4,ticket)==observed);
+    auto final=marks;auto view=std::span<const NativeSegmentBoundary>(final);
+    size_t commands=9,expected=2;uint32_t device=4;uint64_t frame=1;
+    switch(mode){
+      case 0:break;
+      case 1:final[0].prefix=2;break;
+      case 2:final[0].ticket-=2u;break;
+      case 3:final[0].writeback->cursor+=4u;break;
+      case 4:final[0].writeback->segment^=1u;break;
+      case 5:final[0].writeback->address+=8u;break;
+      case 6:final[0].writeback.reset();break;
+      case 7:view=view.first(1);break;
+      case 8:commands=8;break;
+      case 9:device=8;break;
+      case 10:expected=0;break;
+      case 11:frame=2;break;
+    }
+    Check(g.ValidateSealedPrefix(frame,view,commands,device,expected)==(mode==0));
+    if(mode==0){Check(auth.Valid());Check(g.Observe(1));Check(g.CompletedWriteback(1,4,ticket)==marks[0]);}
+    else {Check(!auth.Valid() && !g.failed && !g.HasSourceAuthority());Check(!g.Completed(1,4,ticket));Check(!g.CompletedWriteback(1,4,ticket));Check(!g.BeginSignal() && !g.Observe(1));G next(&d2,&c2,&auth);Check(!next.HasSourceAuthority());Check(g.completion.LastCompleted()==(observed?1u:0u));}
+    ++cases;
+  }
+  {OriginalSegmentAuthority auth;G g(&d,&c,&auth);const NativeSegmentBoundary bad{4,0,0};Check(!g.ValidateSealedPrefix(1,std::span(&bad,1),9,4,0));Check(auth.Valid());Check(g.ValidateSealedPrefix(1,{},9,4,0));g.InvalidateSource();Check(!auth.Valid() && !g.failed);}
+  std::cout<<cases<<" sealed-prefix transition cases passed\n";
+}
 static void TestTicketChronology(){
   // All adjacent deltas are valid under the old check, but the total
   // traverses an entire counter and repeats the same ticket in one frame.
@@ -313,6 +353,7 @@ int main(){
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
   TestRecoveryRevokesSourceAuthority();
+  TestSealedSourceAuthority();
   TestTicketChronology();
   NativeSegmentCompletion q;
   const std::array<NativeSegmentBoundary,3> batch{{{4,0xfffffffeu,3},{4,0,3},{4,2,9}}};
