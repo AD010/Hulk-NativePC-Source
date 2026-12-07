@@ -39,23 +39,125 @@ int main(){
                reads==expected_reads);
   };
   for(auto ticket:edge)for(size_t fail=0;fail<=6u;++fail)trial(ticket,fail);
-  uint64_t checked=0;
-  for(auto ticket:edge)for(auto issued:edge)for(auto completed:edge)
-  for(size_t fail=0;fail<=3u;++fail){
-    const std::array<uint32_t,3> addr{device+10896u,device+10908u,writeback};
-    const std::array<uint32_t,3> val{writeback,issued,completed};
+  // Source issue reads 82885974/7C/84/90; verify the retained CPU stores
+  // at 8288599C/A4 rather than guessing from a later guest ring cursor.
+  constexpr std::array<uint32_t,4> issue_addr{device+10896u,device+14920u,device+48u,device+10908u};
+  constexpr std::array<uint32_t,3> confirm_addr{device+13244u,device+13240u,device+10896u};
+  uint64_t issue_checks=0;
+  for(unsigned i=0;i<100000u;++i) {
+    const auto segment=next(),cursor=next(),ticket=next();
+    const std::array<uint32_t,4> values_issue{writeback,segment,cursor,ticket};
+    for(size_t fail=0;fail<=4u;++fail) {
+      size_t reads=0;
+      const auto actual=ReadOriginalFenceIssueWords(device,[&](uint32_t address,std::byte* out,size_t size) noexcept {
+        Check(reads<issue_addr.size() && address==issue_addr[reads] && size==4u);
+        const auto value=values_issue[reads++];
+        if(reads==fail)return false;
+        for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
+        return true;
+      });
+      if(fail)Check(!actual && reads==fail);
+      else {
+        Check(actual && actual->ticket==ticket && actual->writeback.address==writeback &&
+              actual->writeback.segment==segment && actual->writeback.cursor==cursor && reads==4u);
+        // Independent per-bit reference for PPC clrlwi + or.
+        uint32_t expected=cursor;
+        for(unsigned bit=0;bit<2u;++bit)if((segment>>bit)&1u)expected|=uint32_t(1u)<<bit;
+        Check(actual->writeback.EncodedCursor()==expected);
+      }
+      ++issue_checks;
+    }
+    for(size_t mutation=0;mutation<=3u;++mutation)for(size_t fail=0;fail<=3u;++fail) {
+      std::array<uint32_t,3> retained{segment,cursor,writeback};
+      if(mutation)retained[mutation-1u]^=4u;
+      size_t reads=0;
+      const auto actual=ConfirmOriginalFenceIssueWords(device,{writeback,segment,cursor},
+          [&](uint32_t address,std::byte* out,size_t size) noexcept {
+            Check(reads<confirm_addr.size() && address==confirm_addr[reads] && size==4u);
+            const auto value=retained[reads++];
+            if(reads==fail)return false;
+            for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
+            return true;
+          });
+      const auto stop=mutation?mutation:3u;
+      const auto expected_reads=fail && fail<stop?fail:stop;
+      Check(actual==(!mutation && !fail) && reads==expected_reads);
+      ++issue_checks;
+    }
+  }
+  for(uint32_t invalid:{0u,1u,0xfffffffcu}) {
     size_t reads=0;
-    const auto result=ReadOriginalFenceWaitSatisfied(device,ticket,
+    Check(!ReadOriginalFenceIssueWords(device,[&](uint32_t address,std::byte* out,size_t size) noexcept {
+      Check(!reads++ && address==device+10896u && size==4u);
+      for(unsigned j=0;j<4u;++j)out[j]=std::byte((invalid>>(24u-8u*j))&255u);
+      return true;
+    }) && reads==1u);
+  }
+  Check(!ReadOriginalFenceIssueWords(0xffffd000u,[](uint32_t,std::byte*,size_t) noexcept {Check(false);return false;}));
+  std::cout<<issue_checks<<" source issue/writeback identity cases\n";
+  uint64_t checked=0;
+  // Model the four actual early return branches and the two calls
+  // that must stay with the original owning service. Each memory read
+  // is checked in order, including changing writeback pointers/counters.
+  constexpr uint32_t second_writeback=0x50000u;
+  const auto in_pending_interval=[](uint32_t ticket,uint32_t issued,uint32_t completed) {
+    if(completed<issued)return completed<ticket && ticket<=issued;
+    if(completed>issued)return ticket>completed || ticket<=issued;
+    return false;
+  };
+  for(auto ticket:edge)for(auto issued:edge)for(auto completed:edge)
+  for(auto current:edge)for(auto second_issued:edge)for(auto second_completed:edge)
+  for(uint32_t mode:{0u,1u,0x80000000u}) {
+    std::array<uint32_t,7> addr{device+10896u,device+10908u,writeback,
+        device+10908u,device+10896u,device+10908u,second_writeback};
+    std::array<uint32_t,7> val{writeback,issued,completed,current,
+        second_writeback,second_issued,second_completed};
+    size_t expected_reads=0;
+    bool expected=true;
+    if(ticket) {
+      expected_reads=3;
+      if(in_pending_interval(ticket,issued,completed)) {
+        if(ticket==current) {
+          expected_reads=5;addr[4]=device+13232u;val[4]=mode;
+          expected=mode!=0u;
+        } else {
+          expected_reads=7;
+          expected=!in_pending_interval(ticket,second_issued,second_completed);
+        }
+      }
+    }
+    // Every possible read failure in this path must refuse native return.
+    for(size_t fail=0;fail<=expected_reads;++fail) {
+      size_t reads=0;
+      const auto result=ReadOriginalFenceWaitSatisfied(device,ticket,
+          [&](uint32_t address,std::byte* out,size_t size) noexcept {
+            Check(reads<expected_reads && address==addr[reads] && size==4u);
+            const auto value=val[reads++];
+            if(reads==fail)return false;
+            for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
+            return true;
+          });
+      if(fail)Check(!result && reads==fail);
+      else Check(result && *result==expected && reads==expected_reads);
+      ++checked;
+    }
+  }
+  // Near 32-bit address boundary: initial state is readable but the
+  // current-ticket mode field is outside the guest address space.
+  {
+    constexpr uint32_t high_device=0xffffd000u;
+    const std::array<uint32_t,4> addr{high_device+10896u,high_device+10908u,
+        writeback,high_device+10908u};
+    const std::array<uint32_t,4> val{writeback,2u,0u,2u};
+    size_t reads=0;
+    const auto result=ReadOriginalFenceWaitSatisfied(high_device,2u,
         [&](uint32_t address,std::byte* out,size_t size) noexcept {
           Check(reads<addr.size() && address==addr[reads] && size==4u);
           const auto value=val[reads++];
-          if(reads==fail)return false;
           for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
           return true;
         });
-    if(!ticket)Check(result && *result && !reads);
-    else if(fail)Check(!result && reads==fail);
-    else Check(result && *result==!oracle(ticket,ticket^1u,issued,completed) && reads==3u);
+    Check(!result && reads==4u);
     ++checked;
   }
   for(auto issued:edge)for(auto completed:edge)for(bool empty:{false,true})
@@ -84,6 +186,36 @@ int main(){
     }
     ++checked;
   }
+  uint64_t poll_cases=0;
+  const auto test_poll=[&](uint32_t ticket,uint32_t first,uint32_t issued,uint32_t completed) {
+    const std::array<uint32_t,6> addr{0x83100adcu,slot,device+10908u,
+        device+10896u,device+10908u,writeback};
+    const std::array<uint32_t,6> val{slot,device,first,writeback,issued,completed};
+    const size_t expected_reads=!ticket?0u:(ticket==first?3u:6u);
+    for(size_t fail=0;fail<=expected_reads;++fail){
+      size_t reads=0;
+      auto result=ReadOriginalFencePollWithoutKick(ticket,[&](uint32_t address,std::byte* out,size_t size) noexcept {
+        Check(reads<expected_reads && address==addr[reads] && size==4u);
+        const auto value=val[reads++];
+        if(reads==fail)return false;
+        for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
+        return true;
+      });
+      if(fail)Check(!result && reads==fail);
+      else if(!ticket)Check(result==false && !reads);
+      else if(ticket==first)Check(!result && reads==3u);
+      else Check(result && *result==in_pending_interval(ticket,issued,completed) && reads==6u);
+      ++poll_cases;
+    }
+  };
+  for(auto ticket:edge)for(auto first:edge)for(auto issued:edge)for(auto completed:edge)
+    test_poll(ticket,first,issued,completed);
+  for(unsigned i=0;i<100000u;++i){
+    const auto ticket=next(),first=next(),issued=next(),completed=next();
+    test_poll(ticket,first,issued,completed);
+    if(i%16u==0u)test_poll(ticket,ticket,issued,completed);
+  }
+  std::cout<<poll_cases<<" native no-Kick poll read-order and result cases\n";
   std::cout<<"1004096 native fence comparisons; 56 source read-order/failure cases; "
            <<checked<<" native wait/no-kick cases\n";
 }

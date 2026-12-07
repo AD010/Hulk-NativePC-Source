@@ -37,6 +37,22 @@ int main(){
     Check(!MatchesLogicalSurface(*d,owner,{1280,800},1u<<sample,encoding,false));
     Check(!MatchesLogicalSurface(*d,owner,{1280,720},16u,encoding,false));
     Check(!MatchesLogicalSurface(*d,owner,{1280,720},1u<<sample,encoding^1u,false));
+    // Independent logical identity does not depend on the backing words.
+    // Cross-check a shadow when one exists; reject contradictory metadata.
+    for(bool depth:{false,true}) {
+      const auto code=depth?(encoding&1u):encoding;
+      const OriginalLogicalSurfaceShape expected{{1280,720},1u<<sample,code};
+      const auto no_shadow=ReadIndependentLogicalSurfaceShape(*d,owner,{1280,720},depth);
+      const auto with_shadow=ReadIndependentLogicalSurfaceShape(*d,owner,{1280,720},depth,info,format);
+      if(sample==3u)Check(!no_shadow && !with_shadow);
+      else {
+        Check(no_shadow==expected && with_shadow==expected);
+        Check(!ReadIndependentLogicalSurfaceShape(*d,owner+4u,{1280,720},depth));
+        Check(!ReadIndependentLogicalSurfaceShape(*d,owner,{1280,721},depth));
+        Check(!ReadIndependentLogicalSurfaceShape(*d,owner,{1280,720},depth,info^(1u<<16u),format));
+        Check(!ReadIndependentLogicalSurfaceShape(*d,owner,{1280,720},depth,info,format^(1u<<16u)));
+      }
+    }
     ++cases;
   }
   // The same original wrapper may return to its earlier geometry but

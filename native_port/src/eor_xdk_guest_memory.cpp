@@ -147,8 +147,9 @@ bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noe
     return ReadGuest(base,address,out,size);
   };
   if(method==0x82885c00u) {
-    // Void blocking API. Only the already-satisfied branch may bypass
-    // the original body; a pending ticket still owns its real wait.
+    // Void API. Bypass only the source-proven early returns without side
+    // effects. A required Kick or actual wait remains with its owner.
+    // True does not assert GPU completion for the original mode exception.
     const auto satisfied=ReadOriginalFenceWaitSatisfied(ctx.r3.u32,ctx.r4.u32,read);
     return satisfied && *satisfied;
   }
@@ -156,6 +157,8 @@ bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noe
   if(method==0x82885bc0u)result=ReadOriginalFencePending(ctx.r3.u32,read);
   else if(method==0x82886530u)
     result=ReadOriginalFenceOutstandingWithoutKick(ctx.r3.u32,read);
+  else if(method==0x828865c8u)
+    result=ReadOriginalFencePollWithoutKick(ctx.r3.u32,read);
   if(!result)return false;
   ctx.r3.u64=*result?1u:0u;
   return true;

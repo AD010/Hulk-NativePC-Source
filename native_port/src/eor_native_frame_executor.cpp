@@ -15,6 +15,15 @@
 #include <utility>
 
 namespace hulk::eor::gpu {
+// The actual fence and its issued values survive target graph recreation.
+// Access is restricted to the existing sole Vulkan render owner.
+class NativeSegmentSync final : public NativeSegmentSyncGeneration<Diligent::IRenderDevice,
+    Diligent::IDeviceContext,Diligent::RefCntAutoPtr<Diligent::IFence>> {
+  using Base=NativeSegmentSyncGeneration<Diligent::IRenderDevice,
+      Diligent::IDeviceContext,Diligent::RefCntAutoPtr<Diligent::IFence>>;
+ public:
+  using Base::Base;
+};
 struct EorNativeFrameExecutor::State {
   EorWin32VulkanHost* host=nullptr;
   Diligent::IRenderDevice* device=nullptr;
@@ -24,8 +33,13 @@ struct EorNativeFrameExecutor::State {
   const aot::ShaderBank* shaders=nullptr;
   const aot::EffectCatalog* effects=nullptr;
   const aot::ReflectionBank* reflection=nullptr;
-  Diligent::RefCntAutoPtr<Diligent::IFence> fence,segment_fence;
-  NativeSegmentCompletion segment_completion;
+  const std::shared_ptr<NativeSegmentSync> segment_sync;
+  Diligent::RefCntAutoPtr<Diligent::IFence> fence;
+  Diligent::RefCntAutoPtr<Diligent::IFence>& segment_fence;
+  NativeSegmentCompletion& segment_completion;
+  explicit State(std::shared_ptr<NativeSegmentSync> sync)
+      :segment_sync(std::move(sync)),segment_fence(segment_sync->fence),
+       segment_completion(segment_sync->completion) {}
   uint64_t last_submitted_frame=0;
   bool completion_failed=false;
   bool last_used_open_replay=false;
@@ -40,40 +54,47 @@ struct EorNativeFrameExecutor::State {
   uint32_t live_device=0;
   size_t live_commands=0,live_draws=0;
   bool live_began_gpu=false;
-  std::optional<NativeSegmentBoundary> last_live_checkpoint;
+  size_t live_checkpoint_count=0;
   void ResetLive() noexcept {
     live.reset();live_sequence=0;live_device=0;live_commands=live_draws=0;
-    live_began_gpu=false;last_live_checkpoint.reset();
+    live_began_gpu=false;live_checkpoint_count=0;
+  }
+  bool PollSegmentFence() noexcept {
+    if(!segment_fence || segment_sync->failed)return false;
+    try {return segment_sync->Observe(segment_fence->GetCompletedValue());}
+    catch(...) {segment_sync->failed=true;return false;}
   }
   bool CanSignalLiveMarks(std::span<const NativeSegmentBoundary> marks,size_t covered) {
-    if(!segment_fence || marks.empty() ||
-       !ValidNativeSegmentBoundaries(marks,covered,live_device))return false;
-    segment_completion.Observe(segment_fence->GetCompletedValue());
+    if(marks.empty() || marks.size()>NativeSegmentCompletion::Capacity-live_checkpoint_count ||
+       !ValidNativeSegmentBoundaries(marks,covered,live_device) || !PollSegmentFence())return false;
     return segment_completion.CanRecordBatch(live_sequence,marks);
   }
   void SignalLiveMarks(std::span<const NativeSegmentBoundary> marks) {
     const auto signal=segment_completion.NextSignal();
+    if(!segment_sync->BeginSignal())
+      throw std::runtime_error("Native segment fence cannot be enqueued twice before Flush");
     context->EnqueueSignal(segment_fence,signal);
     if(!segment_completion.RecordSubmittedBatch(live_sequence,marks,signal))
       throw std::runtime_error("Native live segment fence identity invariant failed");
-    last_live_checkpoint=marks.back();
+    live_checkpoint_count+=marks.size();
   }
 };
 EorNativeFrameExecutor::EorNativeFrameExecutor(
     EorWin32VulkanHost& host,DiligentEorDirectBackend& backend,
     const aot::ShaderBank& shaders,const aot::EffectCatalog& effects,
-    const aot::ReflectionBank& reflection) noexcept
+    const aot::ReflectionBank& reflection,std::shared_ptr<NativeSegmentSync>* persistent_sync) noexcept
     :EorNativeFrameExecutor(host.Device(),host.Context(),host.SwapChain(),
-                            backend,shaders,effects,reflection) {
+                            backend,shaders,effects,reflection,persistent_sync) {
   if(state_)state_->host=&host;
 }
 EorNativeFrameExecutor::EorNativeFrameExecutor(
     Diligent::IRenderDevice* device,Diligent::IDeviceContext* context,
     Diligent::ISwapChain* swapchain,DiligentEorDirectBackend& backend,
     const aot::ShaderBank& shaders,const aot::EffectCatalog& effects,
-    const aot::ReflectionBank& reflection) noexcept {
+    const aot::ReflectionBank& reflection,std::shared_ptr<NativeSegmentSync>* persistent_sync) noexcept {
   try {
-    auto state=std::make_unique<State>();
+    auto state=std::make_unique<State>(
+        AcquireNativeSegmentSyncGeneration(device,context,persistent_sync));
     state->device=device;state->context=context;state->swapchain=swapchain;
     state->backend=&backend;state->shaders=&shaders;
     state->effects=&effects;state->reflection=&reflection;
@@ -87,8 +108,11 @@ EorNativeFrameExecutor::EorNativeFrameExecutor(
       try {device->CreateFence(desc,&state->fence);}
       catch (...) {state->fence.Release();}
       desc.Name="Native EoR verified source segment completion";
-      try {device->CreateFence(desc,&state->segment_fence);}
-      catch (...) {state->segment_fence.Release();}
+      // The ledger belongs to this fence; never reset either on a scene rebind.
+      if(!state->segment_fence && !state->segment_sync->failed) {
+        try {device->CreateFence(desc,&state->segment_fence);}
+        catch (...) {state->segment_fence.Release();}
+      }
     }
     state_=std::move(state);
   } catch (...) {
@@ -99,8 +123,14 @@ EorNativeFrameExecutor::~EorNativeFrameExecutor() noexcept {Shutdown();}
 std::optional<bool> EorNativeFrameExecutor::CompletedSourceSegment(
     uint64_t frame,uint32_t device,uint32_t ticket) noexcept {
   RetireCompleted();
-  if(!state_ || !state_->segment_fence)return {};
-  return state_->segment_completion.Completed(frame,device,ticket);
+  if(!state_ || !state_->segment_fence || state_->completion_failed)return {};
+  return state_->segment_sync->Completed(frame,device,ticket);
+}
+std::optional<NativeSegmentBoundary> EorNativeFrameExecutor::CompletedSourceWriteback(
+    uint64_t frame,uint32_t device,uint32_t ticket) noexcept {
+  RetireCompleted();
+  if(!state_ || !state_->segment_fence || state_->completion_failed)return {};
+  return state_->segment_sync->CompletedWriteback(frame,device,ticket);
 }
 bool EorNativeFrameExecutor::LastUsedOpenReplay() const noexcept {
   return state_ && state_->last_used_open_replay;
@@ -110,10 +140,8 @@ const char* EorNativeFrameExecutor::LastFailure() const noexcept {
 }
 void EorNativeFrameExecutor::RetireCompleted() noexcept {
   if(!state_ || !state_->backend)return;
-  if(state_->segment_fence) {
-    try {state_->segment_completion.Observe(state_->segment_fence->GetCompletedValue());}
-    catch(...) {} // no source ticket is completed by an exception
-  }
+  if(state_->completion_failed)state_->segment_sync->failed=true;
+  else state_->PollSegmentFence();
   // Transient owner retirement requires a closed backend scene.
   if(!state_->fence || state_->live_sequence)return;
   try {
@@ -131,6 +159,7 @@ bool EorNativeFrameExecutor::CompletionFailed() const noexcept {return !state_ |
 bool EorNativeFrameExecutor::AbortLive() noexcept {
   if(!state_ || !state_->live_sequence)return !CompletionFailed();
   auto& s=*state_;const auto sequence=s.live_sequence;
+  s.segment_sync->AbortUnflushedSignal();
   s.live.reset();
   if(s.live_began_gpu) {
     s.last_submitted_frame=sequence;
@@ -145,6 +174,8 @@ bool EorNativeFrameExecutor::AbortLive() noexcept {
     else s.backend->DiscardUnsubmittedOriginalFontDraws(sequence);
   }
   s.ResetLive();
+  if(s.completion_failed)s.segment_sync->failed=true;
+  else s.PollSegmentFence();
   return !s.completion_failed;
 }
 NativePrefixSubmission EorNativeFrameExecutor::AppendLivePrefix(
@@ -211,8 +242,10 @@ bool EorNativeFrameExecutor::SubmitLiveCheckpoints(uint64_t frame,
     if(!s.backend->SuspendForRecordedSegment())throw std::runtime_error("Live ticket suspend failed");
     s.SignalLiveMarks(marks);
     s.context->Flush();
+    s.segment_sync->MarkFlushed();
     if(!s.backend->ResumeAfterRecordedSegment())throw std::runtime_error("Live ticket restore failed");
-    s.segment_completion.Observe(s.segment_fence->GetCompletedValue());
+    // Submission is committed; a failed observation must not retry its labels.
+    s.PollSegmentFence();
     return true;
   } catch(const std::exception& e) {s.SetFailure(e.what());}
     catch(...) {s.SetFailure("Native live checkpoint failed");}
@@ -232,22 +265,21 @@ NativeFrameSubmission EorNativeFrameExecutor::FinishLive(const xdk::Frame& sourc
       throw std::runtime_error("Live source final storage not independently proven");
     s.live->Finish(source);
     const auto marks=std::span<const NativeSegmentBoundary>(source.native_segment_boundaries);
-    if(ValidNativeSegmentBoundaries(marks,source.commands.size(),s.live_device)) {
-      size_t first=0;
-      if(s.last_live_checkpoint) {
-        const auto it=std::find(marks.begin(),marks.end(),*s.last_live_checkpoint);
-        first=it==marks.end()?marks.size():size_t(it-marks.begin())+1u;
-      }
-      const auto remaining=marks.subspan(first);
+    // A matching final ticket alone cannot authenticate the earlier prefix.
+    // Preserve graphics completion, but publish no more source labels on mismatch.
+    if(ValidNativeSegmentBoundaries(marks,source.commands.size(),s.live_device) &&
+       s.segment_completion.MatchesSubmittedPrefix(source.sequence,marks,s.live_checkpoint_count)) {
+      const auto remaining=marks.subspan(s.live_checkpoint_count);
       if(s.CanSignalLiveMarks(remaining,source.commands.size()))s.SignalLiveMarks(remaining);
     }
     if(s.fence && s.pending.NextSignal()) {
       const auto signal=s.pending.NextSignal();s.context->EnqueueSignal(s.fence,signal);
       if(!s.pending.CommitFence(signal))throw std::runtime_error("Native live final fence invariant failed");
       s.context->Flush();
+      s.segment_sync->MarkFlushed();
       s.last_submitted_frame=source.sequence;s.ResetLive();RetireCompleted();
     } else {
-      s.context->Flush();s.context->WaitForIdle();
+      s.context->Flush();s.segment_sync->MarkFlushed();s.context->WaitForIdle();
       const auto last=s.pending.RetireAfterIdle();
       if(last)s.backend->RetireCompletedOriginalFontDraws(last);
       s.last_submitted_frame=source.sequence;s.ResetLive();
@@ -394,7 +426,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
             sealed=true;
           }
         }
-        if(!state->segment_fence || marks.empty())return;
+        if(!state->segment_fence || state->segment_sync->failed || marks.empty())return;
         while(next<marks.size() && marks[next].prefix<=prefix)++next;
         if(next==committed || !prefix || prefix>source.commands.size())return;
         const auto& last=source.commands[prefix-1];
@@ -415,7 +447,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         const bool submit_now=intermediate || early;
         if(!final && !submit_now)return;
         const auto batch=marks.subspan(committed,next-committed);
-        state->segment_completion.Observe(state->segment_fence->GetCompletedValue());
+        if(!state->PollSegmentFence())return;
         if(!state->segment_completion.CanRecordBatch(source.sequence,batch)) {
           // A saturated ledger cannot claim completion. Skip its labels;
           // do not stall or invalidate an otherwise correct native frame.
@@ -429,19 +461,22 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         const bool restore=submit_now && !final;
         if(restore && !state->backend->SuspendForRecordedSegment())
           throw std::runtime_error("Native segment attachment suspend failed");
+        if(!state->segment_sync->BeginSignal())
+          throw std::runtime_error("Native segment fence cannot be enqueued twice before Flush");
         state->context->EnqueueSignal(state->segment_fence,signal);
         if(!state->segment_completion.RecordSubmittedBatch(source.sequence,batch,signal))
           throw std::runtime_error("Native segment fence identity invariant failed");
         committed=next;
         if(submit_now && !final) {
           state->context->Flush();
+          state->segment_sync->MarkFlushed();
           if(restore && !state->backend->ResumeAfterRecordedSegment())
             throw std::runtime_error("Native segment attachment restore failed");
-          state->segment_completion.Observe(state->segment_fence->GetCompletedValue());
+          state->PollSegmentFence();
         }
       }
     } segments{state_.get(),source,source.native_segment_boundaries,open?&*open:nullptr};
-    if(!state_->segment_fence || !ValidNativeSegmentBoundaries(
+    if(!state_->segment_fence || state_->segment_sync->failed || !ValidNativeSegmentBoundaries(
         segments.marks,source.commands.size(),source.commands.back().gpr[0]))
       segments.marks={};
     aot::NativeReplayProgress progress{};
@@ -486,11 +521,13 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       if(!state_->pending.CommitFence(signal))
         throw std::runtime_error("Native GPU fence sequence invariant failed");
       context->Flush();
+      state_->segment_sync->MarkFlushed();
       RetireCompleted();
       // Admission already bounded outstanding owners before this Draw.
     } else {
       // No Vulkan fence available: retain all owners through completion.
       context->Flush();
+      state_->segment_sync->MarkFlushed();
       context->WaitForIdle();
       const auto last=state_->pending.RetireAfterIdle();
       if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
@@ -504,6 +541,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
     try {throw;}
     catch(const std::exception& e){state_->SetFailure(e.what());}
     catch(...){state_->SetFailure("Unknown native GPU replay exception");}
+    state_->segment_sync->AbortUnflushedSignal();
     if(began_gpu) {
       // A partially submitted frame must never be replayed or replaced by
       // a competing renderer, even if the completion barrier itself fails.
@@ -517,6 +555,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         // Retain unfenced owners, forbid further submissions on this
         // executor, and require host/device recovery before reuse.
         state_->completion_failed=true;
+        state_->segment_sync->failed=true;
       }
       return NativeFrameSubmission::FailedAfterGpu;
     }
@@ -530,6 +569,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
 void EorNativeFrameExecutor::Shutdown() noexcept {
   if(!state_)return;
   AbortLive();
+  state_->segment_sync->AbortUnflushedSignal();
   if(!state_->pending.Empty()) {
     try {
       auto* context=state_->context;
@@ -538,8 +578,12 @@ void EorNativeFrameExecutor::Shutdown() noexcept {
         const auto last=state_->pending.RetireAfterIdle();
         if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
       }
-    } catch (...) {}
+    } catch (...) {state_->completion_failed=true;}
   }
+  // A destroyed graph owner does not invalidate an actually completed ticket.
+  // Retain the shared fence, but never reuse a generation after uncertain Flush.
+  if(state_->completion_failed)state_->segment_sync->failed=true;
+  else state_->PollSegmentFence();
   // Release pending original asset owners only after GPU completion.
   // On device loss, the renderer's device teardown owns final cleanup.
   state_.reset();

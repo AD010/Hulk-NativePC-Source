@@ -52,6 +52,25 @@ Frame Source() {
 }
 int main() {
   {
+    // An independently initialized object can identify its own lifetime
+    // without a source register shadow. Legacy content handoffs cannot.
+    auto live=State(4u,1280u,720u);
+    auto& a=live.original_color_attachments.emplace()[0];
+    a={4u,live.original_color_extent,OriginalSurfaceObject{4u,{1280u,720u},1u,0u,0u}};
+    const target_epochs::Observation observed{&live,nullptr,false};
+    bool invalid=false;
+    const auto shape=target_epochs::ReadShape(observed,4u,live.original_color_extent,0u,true,invalid);
+    assert(shape && !invalid && shape->samples==1u && shape->pitch==0u && shape->base_tile==0u);
+    assert(!target_epochs::ReadShape(observed,4u,live.original_color_extent,0u,false,invalid) && !invalid);
+    a.description->owner=8u;
+    assert(!target_epochs::ReadShape(observed,4u,live.original_color_extent,0u,true,invalid) && invalid);
+    a.description->owner=4u;invalid=false;
+    a.description->samples=4u;
+    const auto fixed=Fixed(1280u);
+    const target_epochs::Observation contradictory{&live,&fixed,false};
+    assert(!target_epochs::ReadShape(contradictory,4u,live.original_color_extent,0u,true,invalid) && invalid);
+  }
+  {
     // Source importer must expose owner relationships only. The same
     // extent is never enough to merge unrelated native images.
     auto first=State(4,1280,720),second=State(8,1280,720);

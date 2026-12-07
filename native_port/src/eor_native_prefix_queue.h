@@ -25,7 +25,7 @@ class NativePrefixQueue final {
   struct Entry {NativePrefixRange range;Payload payload;std::optional<NativeSegmentBoundary> checkpoint{};};
   bool Begin(uint64_t frame) noexcept {
     if(!frame || frame<=frame_ || (frame_ && !closed_))return false;
-    frame_=frame;position_={};last_checkpoint_.reset();valid_=true;closed_=false;return true;
+    frame_=frame;position_={};chronology_=NativeSegmentChronology{};valid_=true;closed_=false;return true;
   }
   bool Active(uint64_t frame) const noexcept {return frame_==frame && valid_ && !closed_;}
   NativePrefixPosition Position() const noexcept {return position_;}
@@ -53,19 +53,15 @@ class NativePrefixQueue final {
   // Preserve them as independent FIFO entries without advancing draw or
   // command positions. A checkpoint is not evidence of GPU completion.
   NativePrefixAdmission PushCheckpoint(uint64_t frame,NativeSegmentBoundary mark,Payload&& empty) noexcept {
-    if(!Active(frame) || !mark.device || !mark.prefix || mark.prefix!=position_.command) {
+    auto chronology=chronology_;
+    if(!Active(frame) || mark.prefix!=position_.command ||
+       !chronology.Append(mark,position_.command,mark.device)) {
       Invalidate(frame);return NativePrefixAdmission::Invalid;
-    }
-    if(last_checkpoint_) {
-      const std::array<NativeSegmentBoundary,2> pair{*last_checkpoint_,mark};
-      if(!ValidNativeSegmentBoundaries(pair,position_.command,mark.device)) {
-        Invalidate(frame);return NativePrefixAdmission::Invalid;
-      }
     }
     if(count_==Slots) {Invalidate(frame);return NativePrefixAdmission::Full;}
     entries_[(first_+count_)%Slots].emplace(Entry{
         {frame,position_.command,position_.draw,0,0},std::move(empty),mark});
-    ++count_;last_checkpoint_=mark;return NativePrefixAdmission::Accepted;
+    ++count_;chronology_=chronology;return NativePrefixAdmission::Accepted;
   }
   bool Close(uint64_t frame,uint32_t commands,uint32_t draws) noexcept {
     if(frame!=frame_ || closed_)return false;
@@ -84,7 +80,7 @@ class NativePrefixQueue final {
   void Reset() noexcept {
     for(auto& slot:entries_)slot.reset();
     first_=count_=0;queued_commands_=queued_draws_=0;frame_=0;
-    position_={};last_checkpoint_.reset();valid_=closed_=false;
+    position_={};chronology_=NativeSegmentChronology{};valid_=closed_=false;
   }
  private:
   std::array<std::optional<Entry>,Slots> entries_{};
@@ -92,7 +88,7 @@ class NativePrefixQueue final {
   uint32_t queued_commands_=0,queued_draws_=0;
   uint64_t frame_=0;
   NativePrefixPosition position_{};
-  std::optional<NativeSegmentBoundary> last_checkpoint_;
+  NativeSegmentChronology chronology_;
   bool valid_=false,closed_=false;
 };
 } // namespace hulk::eor::gpu

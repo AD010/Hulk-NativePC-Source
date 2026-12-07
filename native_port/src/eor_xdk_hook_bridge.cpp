@@ -2432,11 +2432,15 @@ OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* b
     const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
       return ReadGuest(base,address,out,size);
     };
-    const auto ticket=ReadOriginalFenceWord(device+10908u,read);
+    const auto words=ReadOriginalFenceIssueWords(device,read);
+    const auto ticket=words?std::optional<uint32_t>(words->ticket):
+        ReadOriginalFenceWord(device+10908u,read);
     const auto prefix=g_collector.NextCommandPrefix();
     if(!ticket || !prefix || g_source_scope_active.load() ||
        g_source_scope_activity.load()!=activity)return {};
-    return {g_collector.NextFrameSequence(),activity,{device,*ticket,prefix}};
+    OriginalFenceIssueObservation issue{g_collector.NextFrameSequence(),activity,{device,*ticket,prefix}};
+    if(words)issue.boundary.writeback=words->writeback;
+    return issue;
   } catch(...) {return {};}
 }
 void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) noexcept {
@@ -2453,6 +2457,15 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) no
     const auto issued=ReadOriginalFenceWord(issue.boundary.device+10908u,read);
     if(!issued || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*issued) ||
        g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
+    if(issue.boundary.writeback) {
+      // Retain the two-word identity only when the original CPU stores
+      // corroborate it and the issued transition is still the same.
+      const bool confirmed=ConfirmOriginalFenceIssueWords(issue.boundary.device,*issue.boundary.writeback,read);
+      const auto after=ReadOriginalFenceWord(issue.boundary.device+10908u,read);
+      if(!after || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*after) ||
+         g_source_scope_active.load() || g_source_scope_activity.load()!=issue.activity)return;
+      if(!confirmed)issue.boundary.writeback.reset();
+    }
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
     PublishNativePrefixLocked(true);
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)
@@ -4749,6 +4762,10 @@ using hulk::eor::source::FindGraphicsArchives;
 // witnesses must be rebuilt for the exact next original command timeline.
 struct AutomaticEorResources {
   Diligent::IRenderDevice* device;
+#ifdef _WIN32
+  // Target owner recreation must not reset the queue's fence or source labels.
+  std::shared_ptr<gpu::NativeSegmentSync> segment_sync;
+#endif
   OfflineShaderPack pack;
   std::filesystem::path root,candidate_file;
   gpu::DiligentMeshUploadBackend meshes;
@@ -5057,10 +5074,10 @@ struct AutomaticEorOwner {
 #ifdef _WIN32
     if(host.window)
       native_executor=std::make_unique<gpu::EorNativeFrameExecutor>(
-          *host.window,*backend,*pack.shaders,*pack.effects,*pack.reflection);
+          *host.window,*backend,*pack.shaders,*pack.effects,*pack.reflection,&resources->segment_sync);
     else native_executor=std::make_unique<gpu::EorNativeFrameExecutor>(
         host.device(),host.context(),host.swap_chain(),*backend,
-        *pack.shaders,*pack.effects,*pack.reflection);
+        *pack.shaders,*pack.effects,*pack.reflection,&resources->segment_sync);
 #else
     gpu_completion=std::make_unique<OriginalEorGpuCompletion>(
         host.device(),host.context(),backend.get());

@@ -3,14 +3,28 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <memory>
 #include <span>
 
 namespace hulk::eor::gpu {
 // A source ticket is a label on an immutable command prefix, not a GPU
 // fence value. The native renderer only advances a prefix after actual
 // recording and submission to its own graphics queue.
+// The two words constructed by USA 82885958 are the issued ticket
+// and (segment & 3) | cursor. Retain the raw source fields too, so a
+// different original segment cannot masquerade as the same checkpoint.
+// This is identity metadata, not permission to modify guest memory.
+struct OriginalFenceWritebackIdentity {
+  uint32_t address=0,segment=0,cursor=0;
+  constexpr uint32_t EncodedCursor() const noexcept {return (segment&3u)|cursor;}
+  constexpr bool Valid() const noexcept {
+    return address && !(address&3u) && uint64_t(address)+8u<=0x100000000ull;
+  }
+  constexpr bool operator==(const OriginalFenceWritebackIdentity&) const noexcept=default;
+};
 struct NativeSegmentBoundary {
   uint32_t device=0,ticket=0,prefix=0;
+  std::optional<OriginalFenceWritebackIdentity> writeback{};
   constexpr bool operator==(const NativeSegmentBoundary&) const noexcept=default;
 };
 // Original USA 82885958 writes ticket and cursor, then increments issued
@@ -18,19 +32,32 @@ struct NativeSegmentBoundary {
 constexpr bool MatchesOriginalTicketIssue(uint32_t before,uint32_t after) noexcept {
   return uint32_t(before+2u)==after;
 }
+// A source frame may cross the 32-bit counter's zero boundary, but its
+// entire ticket span must remain in a single unambiguous modular half-range.
+// Checking only adjacent pairs accepts a complete wrap and duplicate ticket.
+// Keep the first-ticket anchor even when completed records are retired.
+class NativeSegmentChronology final {
+ public:
+  bool Append(const NativeSegmentBoundary& mark,size_t command_count,uint32_t device) noexcept {
+    if(!device || mark.device!=device || !mark.prefix || mark.prefix>command_count ||
+       (mark.writeback && !mark.writeback->Valid()))return false;
+    if(last_) {
+      const uint32_t delta=mark.ticket-last_->ticket;
+      if(mark.device!=last_->device || mark.prefix<last_->prefix || !delta ||
+         (delta&1u) || uint64_t(distance_)+delta>=0x80000000ull)return false;
+      distance_+=delta;
+    }
+    last_=mark;
+    return true;
+  }
+ private:
+  std::optional<NativeSegmentBoundary> last_;
+  uint32_t distance_=0;
+};
 inline bool ValidNativeSegmentBoundaries(std::span<const NativeSegmentBoundary> marks,
     size_t command_count,uint32_t device) noexcept {
-  uint32_t previous_prefix=0;
-  std::optional<uint32_t> previous_ticket;
-  for(const auto& m:marks) {
-    if(!device || m.device!=device || !m.prefix || m.prefix>command_count ||
-       m.prefix<previous_prefix)return false;
-    if(previous_ticket) {
-      const uint32_t delta=m.ticket-*previous_ticket;
-      if(!delta || (delta&1u) || delta>=0x80000000u)return false;
-    }
-    previous_prefix=m.prefix;previous_ticket=m.ticket;
-  }
+  NativeSegmentChronology chronology;
+  for(const auto& mark:marks)if(!chronology.Append(mark,command_count,device))return false;
   return true;
 }
 // Fixed host-side ledger; no dependency on original ring memory. Pending
@@ -45,16 +72,10 @@ class NativeSegmentCompletion final {
   uint64_t NextSignal() const noexcept {return last_signal_==UINT64_MAX?0:last_signal_+1u;}
   bool CanRecordBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
     if(!frame || marks.empty() || marks.size()>Capacity || !NextSignal())return false;
-    if(!ValidNativeSegmentBoundaries(marks,UINT32_MAX,marks.front().device))return false;
-    if(size_) {
-      const auto& last=records_[(first_+size_-1)%Capacity];
-      const auto& b=marks.front();
-      if(frame<last.frame || (frame==last.frame &&
-          (b.device!=last.boundary.device || b.prefix<last.boundary.prefix ||
-           !uint32_t(b.ticket-last.boundary.ticket) ||
-           (uint32_t(b.ticket-last.boundary.ticket)&1u) ||
-           uint32_t(b.ticket-last.boundary.ticket)>=0x80000000u)))return false;
-    }
+    if(frame<latest_frame_)return false;
+    auto chronology=frame==latest_frame_?chronology_:NativeSegmentChronology{};
+    for(const auto& mark:marks)
+      if(!chronology.Append(mark,UINT32_MAX,marks.front().device))return false;
     size_t evict=0;
     while(evict<size_ && records_[(first_+evict)%Capacity].signal<=completed_)++evict;
     return size_-evict+marks.size()<=Capacity;
@@ -65,6 +86,10 @@ class NativeSegmentCompletion final {
   bool RecordSubmittedBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks,
       uint64_t signal) noexcept {
     if(signal!=NextSignal() || !CanRecordBatch(frame,marks))return false;
+    if(frame!=latest_frame_)chronology_=NativeSegmentChronology{};
+    latest_frame_=frame;
+    // CanRecordBatch already proved every append on an isolated copy.
+    for(const auto& mark:marks)(void)chronology_.Append(mark,UINT32_MAX,marks.front().device);
     while(size_+marks.size()>Capacity) {first_=(first_+1)%Capacity;--size_;}
     for(const auto& boundary:marks) {
       records_[(first_+size_)%Capacity]={frame,signal,boundary};
@@ -85,11 +110,96 @@ class NativeSegmentCompletion final {
     }
     return {};
   }
+  // Only a real observed host fence releases the exact immutable identity.
+  // A missing witness, pending/evicted ticket, or wrong frame/device gives
+  // no record. The guest callback/memory owner is still a separate gate.
+  std::optional<NativeSegmentBoundary> CompletedWriteback(uint64_t frame,uint32_t device,
+      uint32_t ticket) const noexcept {
+    for(size_t i=0;i<size_;++i) {
+      const auto& r=records_[(first_+i)%Capacity];
+      if(r.frame==frame && r.boundary.device==device && r.boundary.ticket==ticket) {
+        if(r.signal<=completed_ && r.boundary.writeback)return r.boundary;
+        return {};
+      }
+    }
+    return {};
+  }
+  // A closed source epoch must extend every already submitted checkpoint,
+  // not just contain the last ticket. This verifies labels, not GPU completion.
+  // expected_count is owned by the live executor; missing/evicted records fail.
+  bool MatchesSubmittedPrefix(uint64_t frame,std::span<const NativeSegmentBoundary> marks,
+      size_t expected_count) const noexcept {
+    if(!frame || expected_count>Capacity || expected_count>marks.size())return false;
+    size_t matched=0;
+    for(size_t i=0;i<size_;++i) {
+      const auto& r=records_[(first_+i)%Capacity];
+      if(r.frame!=frame)continue;
+      if(matched>=expected_count || r.boundary!=marks[matched])return false;
+      ++matched;
+    }
+    return matched==expected_count;
+  }
   uint64_t LastSubmitted() const noexcept {return last_signal_;}
   uint64_t LastCompleted() const noexcept {return completed_;}
  private:
   std::array<Record,Capacity> records_{};
   size_t first_=0,size_=0;
-  uint64_t last_signal_=0,completed_=0;
+  uint64_t last_signal_=0,completed_=0,latest_frame_=0;
+  NativeSegmentChronology chronology_;
 };
+// A native fence and its monotonically numbered ledger are one generation.
+// Scene/attachment owners may be replaced within the same device/context
+// lifetime. The queue owner alone may acquire, observe or mutate this object.
+// A failed generation is deliberately retained until the owner changes;
+// recreating its fence in place could incorrectly reuse an issued signal.
+template<class Device,class Context,class Fence>
+struct NativeSegmentSyncGeneration {
+  Device* const device;
+  Context* const context;
+  Fence fence{};
+  NativeSegmentCompletion completion;
+  bool failed=false;
+  bool signal_pending=false;
+  uint64_t flushed_signal=0;
+  NativeSegmentSyncGeneration(Device* d,Context* c):device(d),context(c) {}
+  bool Matches(Device* d,Context* c) const noexcept {
+    return d && c && device==d && context==c;
+  }
+  // Exactly one enqueue of this fence is allowed before the real queue
+  // Flush. An exception with an outstanding signal poisons the generation;
+  // an unrelated frame rejection after Flush does not.
+  bool BeginSignal() noexcept {
+    if(failed || signal_pending)return false;
+    signal_pending=true;return true;
+  }
+  void MarkFlushed() noexcept {
+    if(signal_pending)flushed_signal=completion.LastSubmitted();
+    signal_pending=false;
+  }
+  void AbortUnflushedSignal() noexcept {
+    if(signal_pending) {failed=true;signal_pending=false;}
+  }
+  bool Observe(uint64_t completed) noexcept {
+    if(failed)return false;
+    if(completed<=flushed_signal && completion.Observe(completed))return true;
+    failed=true;return false;
+  }
+  std::optional<bool> Completed(uint64_t frame,uint32_t device_id,uint32_t ticket) const noexcept {
+    if(failed)return {};
+    return completion.Completed(frame,device_id,ticket);
+  }
+  std::optional<NativeSegmentBoundary> CompletedWriteback(uint64_t frame,uint32_t device_id,
+      uint32_t ticket) const noexcept {
+    if(failed)return {};
+    return completion.CompletedWriteback(frame,device_id,ticket);
+  }
+};
+template<class Generation,class Device,class Context>
+std::shared_ptr<Generation> AcquireNativeSegmentSyncGeneration(Device* device,Context* context,
+    std::shared_ptr<Generation>* persistent) {
+  if(persistent && *persistent && (*persistent)->Matches(device,context))return *persistent;
+  auto next=std::make_shared<Generation>(device,context);
+  if(persistent && device && context)*persistent=next;
+  return next;
+}
 } // namespace hulk::eor::gpu

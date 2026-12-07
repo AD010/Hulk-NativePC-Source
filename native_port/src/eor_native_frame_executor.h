@@ -13,6 +13,7 @@
 
 namespace hulk::eor::gpu {
 class DiligentEorDirectBackend;
+class NativeSegmentSync;
 struct OriginalFullColorOverwrites;
 enum class NativeFrameSubmission : uint8_t {
   IncompleteSource, Submitted, FailedAfterGpu
@@ -23,7 +24,8 @@ class EorNativeFrameExecutor final {
   EorNativeFrameExecutor(
       EorWin32VulkanHost& host,DiligentEorDirectBackend& backend,
       const aot::ShaderBank& shader_bank,const aot::EffectCatalog& effects,
-      const aot::ReflectionBank& reflection) noexcept;
+      const aot::ReflectionBank& reflection,
+      std::shared_ptr<NativeSegmentSync>* persistent_sync=nullptr) noexcept;
   // Transitional game worker: borrow its existing native Vulkan handles.
   // That worker retains exclusive resize/physical Present ownership.
   // Handles and backend must outlive this executor and remain unchanged.
@@ -31,7 +33,8 @@ class EorNativeFrameExecutor final {
       Diligent::IRenderDevice* device,Diligent::IDeviceContext* context,
       Diligent::ISwapChain* swapchain,DiligentEorDirectBackend& backend,
       const aot::ShaderBank& shader_bank,const aot::EffectCatalog& effects,
-      const aot::ReflectionBank& reflection) noexcept;
+      const aot::ReflectionBank& reflection,
+      std::shared_ptr<NativeSegmentSync>* persistent_sync=nullptr) noexcept;
   ~EorNativeFrameExecutor() noexcept;
   EorNativeFrameExecutor(const EorNativeFrameExecutor&)=delete;
   EorNativeFrameExecutor& operator=(const EorNativeFrameExecutor&)=delete;
@@ -70,6 +73,10 @@ class EorNativeFrameExecutor final {
   bool LastUsedOpenReplay() const noexcept;
   // Host completion of an exact source-labelled native prefix, not guest writeback.
   std::optional<bool> CompletedSourceSegment(uint64_t frame,uint32_t device,uint32_t ticket) noexcept;
+  // Render owner only. Both original writeback words are metadata until
+  // the guest wait/callback owner has been independently migrated.
+  std::optional<NativeSegmentBoundary> CompletedSourceWriteback(
+      uint64_t frame,uint32_t device,uint32_t ticket) noexcept;
   void RetireCompleted() noexcept;
   void Shutdown() noexcept;
  private:

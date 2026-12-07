@@ -65,4 +65,25 @@ inline constexpr bool MatchesLogicalSurface(const OriginalSurfaceObject& source,
   return source.owner==owner && source.extent==extent && source.samples==samples &&
       (depth?source.depth_encoding:source.color_encoding)==encoding;
 }
+// The independently cleared image epoch needs logical geometry and format,
+// never EDRAM pitch or base tile. Optional shadow words corroborate an
+// object when present, but are not required to identify that lifetime.
+// The downstream target/PSO validator still decides supported render formats.
+struct OriginalLogicalSurfaceShape {
+  OriginalSurfaceExtent extent{};
+  uint32_t samples=0,encoding=0;
+  bool operator==(const OriginalLogicalSurfaceShape&) const=default;
+};
+inline constexpr std::optional<OriginalLogicalSurfaceShape> ReadIndependentLogicalSurfaceShape(
+    const OriginalSurfaceObject& source,uint32_t owner,OriginalSurfaceExtent extent,bool depth,
+    std::optional<uint32_t> surface_shadow={},std::optional<uint32_t> format_shadow={}) noexcept {
+  const auto encoding=depth?source.depth_encoding:source.color_encoding;
+  const uint32_t mask=depth?1u:15u;
+  if(!owner || source.owner!=owner || source.extent!=extent || !extent.width || !extent.height ||
+     extent.width>8192u || extent.height>8192u ||
+     (source.samples!=1u && source.samples!=2u && source.samples!=4u) || encoding>mask)return {};
+  if(surface_shadow && (1u<<((*surface_shadow>>16u)&3u))!=source.samples)return {};
+  if(format_shadow && ((*format_shadow>>16u)&mask)!=encoding)return {};
+  return OriginalLogicalSurfaceShape{extent,source.samples,encoding};
+}
 } // namespace hulk::eor::xdk

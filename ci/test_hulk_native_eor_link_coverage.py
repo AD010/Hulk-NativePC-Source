@@ -58,8 +58,27 @@ class NativeEorLinkCoverage(unittest.TestCase):
                         recorded.index("state->backend->ResumeAfterRecordedSegment()"))
         self.assertLess(executor.index("state->context->EnqueueSignal(state->segment_fence,signal)"),
                         executor.index("state->segment_completion.RecordSubmittedBatch("))
-        self.assertIn("state->segment_fence->GetCompletedValue()", executor)
+        self.assertIn("state->PollSegmentFence()", executor)
+        self.assertIn("return segment_sync->Observe(segment_fence->GetCompletedValue());", executor)
         self.assertIn("ci/eor_native_segment_completion_test.cpp", WORKFLOW.read_text())
+
+    def test_native_segment_generation_survives_target_owner_replacement(self):
+        root = ROOT / "native_port/src"
+        executor = (root / "eor_native_frame_executor.cpp").read_text()
+        capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
+        resources = capture.split("struct AutomaticEorResources {",1)[1].split("struct AutomaticEorOwner {",1)[0]
+        self.assertIn("std::shared_ptr<gpu::NativeSegmentSync> segment_sync;", resources)
+        self.assertEqual(capture.count("&resources->segment_sync"), 2)
+        self.assertIn("AcquireNativeSegmentSyncGeneration(device,context,persistent_sync)", executor)
+        self.assertIn("if(!state->segment_fence && !state->segment_sync->failed)", executor)
+        live = executor.split("bool EorNativeFrameExecutor::SubmitLiveCheckpoints(",1)[1].split("NativeFrameSubmission EorNativeFrameExecutor::FinishLive(",1)[0]
+        self.assertLess(live.index("s.SignalLiveMarks(marks);"), live.index("s.context->Flush();"))
+        self.assertLess(live.index("s.context->Flush();"), live.index("s.segment_sync->MarkFlushed();"))
+        closed = executor.split("struct SegmentSubmission {",1)[1].split("} segments{",1)[0]
+        self.assertLess(closed.index("state->segment_sync->BeginSignal()"), closed.index("state->context->EnqueueSignal("))
+        self.assertLess(closed.index("state->context->Flush();"), closed.index("state->segment_sync->MarkFlushed();"))
+        shutdown = executor.split("void EorNativeFrameExecutor::Shutdown()",1)[1]
+        self.assertLess(shutdown.index("AbortUnflushedSignal();"), shutdown.index("state_.reset();"))
 
     def test_native_independent_image_epochs_bypass_legacy_backing_import(self):
         root = ROOT / "native_port/src"
@@ -113,11 +132,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         memory = (root / "eor_xdk_guest_memory.cpp").read_text()
         fence = (root / "eor_original_fence_pending.h").read_text()
         generator = (ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
-        self.assertIn('SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530"}', generator)
+        self.assertIn('SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530", "828865C8"}', generator)
         self.assertIn("return satisfied && *satisfied;", memory)
         self.assertIn("if(!cursor || *cursor!=uint32_t(*start-4u))return {};", fence)
         self.assertIn("if(!ticket)return true;", fence)
         self.assertIn("ReadOriginalFenceOutstandingWithoutKick", memory)
+        self.assertIn("ReadOriginalFencePollWithoutKick(ctx.r3.u32,read)", memory)
+        self.assertIn("if(!first || requested==*first)return {};", fence)
         self.assertIn("TryNativeEorFencePending(0x##addr,ctx,base)", generator)
         self.assertIn("ci/eor_original_fence_pending_test.cpp", WORKFLOW.read_text())
 

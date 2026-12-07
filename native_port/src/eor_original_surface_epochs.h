@@ -57,13 +57,31 @@ inline bool ObservesColorLayout(const RawCommand& command,size_t slot) noexcept 
   return command.kind!=CommandKind::Resolve || command.gpr[1]==slot;
 }
 inline std::optional<Shape> ReadShape(const Observation& observed,
-    const std::optional<OriginalSurfaceExtent>& extent,size_t slot,bool independent) {
-  if(!extent || !extent->width || !extent->height || !observed.fixed || slot>=5u)return {};
+    uint32_t owner,const std::optional<OriginalSurfaceExtent>& extent,size_t slot,
+    bool independent,bool& invalid_shape) {
+  if(slot>=5u)return {};
   constexpr std::array<uint32_t,5> registers{0x2001u,0x2003u,0x2004u,0x2005u,0x2002u};
-  const auto surface=observed.fixed->ReadOriginalXenosRegister(0x2000u);
-  const auto info=observed.fixed->ReadOriginalXenosRegister(registers[slot]);
-  if(!surface || !info || ((*surface>>16u)&3u)>2u)return {};
+  const auto surface=observed.fixed?observed.fixed->ReadOriginalXenosRegister(0x2000u):std::nullopt;
+  const auto info=observed.fixed?observed.fixed->ReadOriginalXenosRegister(registers[slot]):std::nullopt;
   const bool depth=slot==4u;
+  if(independent && observed.targets) {
+    const auto& live=*observed.targets;
+    const std::optional<OriginalSurfaceObject>* description=nullptr;
+    if(depth)description=&live.original_depth_description;
+    else if(live.original_color_attachments)
+      description=&(*live.original_color_attachments)[slot].description;
+    if(description && *description) {
+      // The original surface object owns the independent image identity.
+      // An absent shadow is not an EDRAM dependency; a contradictory
+      // shadow is rejected rather than silently using a different layout.
+      const auto logical=extent?ReadIndependentLogicalSurfaceShape(**description,owner,
+          *extent,depth,surface,info):std::nullopt;
+      if(!logical){invalid_shape=true;return {};}
+      return Shape{logical->extent,logical->samples,0,0,logical->encoding,depth};
+    }
+  }
+  if(!extent || !extent->width || !extent->height || !surface || !info ||
+     ((*surface>>16u)&3u)>2u)return {};
   // The wrapper address plus dimensions and sample count are insufficient:
   // a rebind may change the source pitch, base tile or encoding at the
   // same size. Record just physical layout fields, not blend/HiZ state.
@@ -89,14 +107,14 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
   const bool independent=gpu::HasIndependentOriginalSurfaceEpochs(*source);
   // Ordinary single-layout frames stay on the original zero-copy path.
   std::map<uint32_t,Shape> initial;
-  bool changed=false;
+  bool changed=false,invalid_shape=false;
   for(const auto& command:source->commands) {
     const auto o=Observe(*source,command);
     if(!o.targets)continue;
     const auto& live=*o.targets;
     const auto check=[&](size_t slot,uint32_t raw,const std::optional<OriginalSurfaceExtent>& extent) {
       if(!raw || (slot<4u && !ObservesColorLayout(command,slot)))return;
-      if(const auto shape=ReadShape(o,extent,slot,independent)) {
+      if(const auto shape=ReadShape(o,raw,extent,slot,independent,invalid_shape)) {
         const auto [it,inserted]=initial.emplace(raw,*shape);
         if(!inserted && it->second!=*shape)changed=true;
       }
@@ -109,6 +127,7 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
       }
     if(o.depth_consumed)check(4u,live.original_depth_guest_object,live.original_depth_extent);
   }
+  if(invalid_shape)return {};
   if(!changed)return source;
   if(!ValidateOriginalCommandTimeline(*source))return {};
 
@@ -145,9 +164,12 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
         if(active[slot]==none)select(slot,raw);
         auto& b=bindings[active[slot]];
         if(b.raw!=raw)return false;
-        if(raw && consume)if(const auto shape=ReadShape(o,extent,slot,independent)) {
-          if(b.shape && *b.shape!=*shape)return false;
-          b.shape=shape;
+        if(raw && consume) {
+          if(const auto shape=ReadShape(o,raw,extent,slot,independent,invalid_shape)) {
+            if(b.shape && *b.shape!=*shape)return false;
+            b.shape=shape;
+          }
+          if(invalid_shape)return false;
         }
         return true;
       };
