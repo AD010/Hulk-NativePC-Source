@@ -5,27 +5,6 @@
 #include <utility>
 
 namespace hulk::eor::gpu {
-// The original 32-bit color/depth surface has a pitch measured in pixels;
-// the 4x layout doubles X and Y in the physical sample domain. Only
-// identical complete sample rectangles and identical base tiles qualify.
-// This is not a guest-memory cache and does not reinterpret formats.
-struct OriginalSampleLayout {
-  uint32_t width=0,height=0,pitch=0,samples=0,base_tile=0;
-};
-inline constexpr bool SameOriginalFourSampleRectangle(
-    OriginalSampleLayout a,OriginalSampleLayout b) noexcept {
-  if(a.samples==4u && b.samples==1u){const auto t=a;a=b;b=t;}
-  if(a.samples!=1u || b.samples!=4u ||
-     !a.width || !a.height || !b.width || !b.height ||
-     a.width>8192u || a.height>8192u || b.width>8192u || b.height>8192u ||
-     a.pitch<a.width || b.pitch<b.width ||
-     a.pitch>16384u || b.pitch>16384u || a.base_tile!=b.base_tile ||
-     a.base_tile>=2048u ||
-     uint64_t(b.width)*2u!=a.width || uint64_t(b.height)*2u!=a.height ||
-     uint64_t(b.pitch)*2u!=a.pitch)return false;
-  const auto tiles=((uint64_t(a.pitch)+79u)/80u)*((uint64_t(a.height)+15u)/16u);
-  return tiles && uint64_t(a.base_tile)+tiles<=2048u;
-}
 // Offscreen render images usually retain their original EoR dimensions.
 // Only the already-proven 1x/4x sample rectangle handoff may share the
 // native screen lattice: half the physical screen in each dimension.
