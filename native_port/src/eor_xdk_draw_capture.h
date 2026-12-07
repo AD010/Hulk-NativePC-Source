@@ -1499,6 +1499,10 @@ class FrameCapture {
     return false;
   }
   uint32_t NextCommandPrefix() const noexcept {return static_cast<uint32_t>(commands_.size());}
+  // A Resolve/Present boundary must be transferred immediately even if
+  // the ordinary Draw batch is short. Nested source scopes still have
+  // to finish before this method is used by the producer.
+  bool NativePrefixReady(uint32_t first,bool force) const noexcept;
   bool HasCompletePrefix() const noexcept {return !dropped_ && !dropped_commands_;}
   std::optional<CapturedNativePrefix> SnapshotNativePrefix(gpu::NativePrefixPosition begin) const;
   void RecordNativeSegmentBoundary(uint64_t frame,gpu::NativeSegmentBoundary mark) noexcept;
