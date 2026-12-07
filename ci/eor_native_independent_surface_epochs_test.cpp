@@ -12,15 +12,15 @@ static void TestClearRegions(){
   // Neither overlapping areas nor the bounding box of an L shape suffice.
   Check(e.ClearRegion(1u,E::Rect{0,0,8,4},color,depth));
   Check(e.ClearRegion(1u,E::Rect{0,0,4,8},color,depth));
-  Check(!e.Resolve(0));
+  Check(!e.Resolve(0) && !e.ReadyForOpenPrefix());
   Check(e.ClearRegion(1u,E::Rect{4,4,8,8},color,depth));
-  Check(e.Resolve(0));
+  Check(e.Resolve(0) && e.ReadyForOpenPrefix());
   Check(e.ClearRegion(0x10u,E::Rect{0,0,4,8},color,depth));
-  Check(!e.Resolve(4));
+  Check(!e.Resolve(4) && !e.ReadyForOpenPrefix());
   Check(e.ClearRegion(0x20u,std::nullopt,color,depth));
   Check(e.DrawWithTests(1u) && !e.DrawWithTests(2u));
   Check(e.ClearRegion(0x10u,E::Rect{4,0,8,8},color,depth));
-  Check(e.Draw());
+  Check(e.Draw() && e.ReadyForOpenPrefix());
   Check(!e.MatchesClearExtents(different,depth,true,false));
   Check(e.MatchesClearExtents(color,different,true,false));
   Check(!e.MatchesClearExtents(color,different,true,true));
@@ -45,10 +45,11 @@ static void TestClearRegions(){
     E actual;
     Check(actual.Observe(4,8));
     uint64_t coverage[3]{};
+    uint32_t touched=0;
     for(unsigned i=0;i<40u;++i) {
       const auto op=next()%16u;
-      if(op==0u) {actual.BindColor(4);coverage[0]=0;}
-      else if(op==1u) {actual.BindDepth(8);coverage[1]=coverage[2]=0;}
+      if(op==0u) {actual.BindColor(4);coverage[0]=0;touched&=~1u;}
+      else if(op==1u) {actual.BindDepth(8);coverage[1]=coverage[2]=0;touched&=~0x30u;}
       else {
         const auto flags=aspects[next()%3u]|aspects[next()%3u];
         const int32_t x=int32_t(next()%8u),y=int32_t(next()%8u);
@@ -56,10 +57,14 @@ static void TestClearRegions(){
         const bool full=(next()%16u)==0u;
         const auto rect=full?std::optional<E::Rect>{}:std::optional<E::Rect>{E::Rect{x,y,x2,y2}};
         Check(actual.ClearRegion(flags,rect,color,depth));
+        touched|=flags;
         uint64_t bits=full?UINT64_MAX:0u;
         if(!full)for(int32_t r=y;r<y2;++r)for(int32_t c=x;c<x2;++c)bits|=1ull<<unsigned(r*8+c);
         for(unsigned a=0;a<3u;++a)if(flags&aspects[a])coverage[a]|=bits;
       }
+      bool open_ready=true;
+      for(unsigned a=0;a<3u;++a)if((touched&aspects[a]) && coverage[a]!=UINT64_MAX)open_ready=false;
+      Check(actual.ReadyForOpenPrefix()==open_ready);
       Check(actual.Resolve(0)==(coverage[0]==UINT64_MAX));
       Check(actual.Resolve(4)==(coverage[1]==UINT64_MAX));
       for(uint32_t control=0;control<4u;++control)

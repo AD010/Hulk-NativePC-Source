@@ -129,6 +129,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertEqual(importer.count("epochs.MatchesClearExtents("), 2)
         self.assertNotIn("IsOriginalFullTargetClear(clear", importer)
         self.assertIn("IsValidOriginalTargetClear(clear", importer)
+        self.assertIn("return open && !terminal && epochs.ReadyForOpenPrefix();", importer)
         logical = (root / "eor_native_independent_surface_epochs.h").read_text()
         self.assertIn("(!(control&2u) || (depth_ && depth_ready_))", logical)
         self.assertIn("(!(control&1u) || (depth_ && stencil_ready_))", logical)

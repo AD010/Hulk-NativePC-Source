@@ -12,11 +12,11 @@ class NativeIndependentSurfaceEpochs final {
   using Rect=OriginalClearCoverage::Rect;
   using Extent=std::array<uint32_t,2>;
   void BindColor(uint32_t owner) noexcept {
-    color_=owner;color_known_=true;color_ready_=false;color_size_={};color_clear_={};
+    color_=owner;color_known_=true;color_ready_=false;color_size_={};color_clear_={};partial_pending_&=~1u;
   }
   void BindDepth(uint32_t owner) noexcept {
     depth_=owner;depth_known_=true;depth_ready_=stencil_ready_=false;
-    depth_size_={};depth_clear_={};stencil_clear_={};
+    depth_size_={};depth_clear_={};stencil_clear_={};partial_pending_&=~0x30u;
   }
   bool Observe(uint32_t color,uint32_t depth) noexcept {
     if((color_known_ && color_!=color) || (depth_known_ && depth_!=depth) ||
@@ -33,6 +33,7 @@ class NativeIndependentSurfaceEpochs final {
     if(flags&1u)color_ready_=true;
     if(flags&0x10u)depth_ready_=true;
     if(flags&0x20u)stencil_ready_=true;
+    partial_pending_&=~flags;
     return true;
   }
   // A succession of source-authenticated ClearF rectangles can initialize
@@ -47,11 +48,12 @@ class NativeIndependentSurfaceEpochs final {
     if(flags&1u) {
       color_size_=color;
       Credit(color_clear_,color_ready_,rect,color);
+      UpdatePending(1u,color_ready_);
     }
     if(flags&0x30u) {
       depth_size_=depth;
-      if(flags&0x10u)Credit(depth_clear_,depth_ready_,rect,depth);
-      if(flags&0x20u)Credit(stencil_clear_,stencil_ready_,rect,depth);
+      if(flags&0x10u) {Credit(depth_clear_,depth_ready_,rect,depth);UpdatePending(0x10u,depth_ready_);}
+      if(flags&0x20u) {Credit(stencil_clear_,stencil_ready_,rect,depth);UpdatePending(0x20u,stencil_ready_);}
     }
     return true;
   }
@@ -61,6 +63,9 @@ class NativeIndependentSurfaceEpochs final {
     return (!consume_color || !color_size_[0] || color_size_==color) &&
         (!consume_depth || !depth_size_[0] || depth_size_==depth);
   }
+  // An open GPU prefix must not commit a still-partial clear lifetime.
+  // Keep buffering until its union is full or an explicit rebind retires it.
+  bool ReadyForOpenPrefix() const noexcept {return !partial_pending_;}
   bool Draw() const noexcept {
     return color_known_ && depth_known_ && (color_ || depth_) &&
         (!color_ || color_ready_) &&
@@ -96,6 +101,10 @@ class NativeIndependentSurfaceEpochs final {
     if(ready)return;
     if(!rect || coverage.Add(*rect,size[0],size[1])) {ready=true;coverage={};}
   }
+  void UpdatePending(uint32_t aspect,bool ready) noexcept {
+    if(ready)partial_pending_&=~aspect;else partial_pending_|=aspect;
+  }
+  uint32_t partial_pending_=0;
   Extent color_size_{},depth_size_{};
   OriginalClearCoverage color_clear_,depth_clear_,stencil_clear_;
   uint32_t color_=0,depth_=0;

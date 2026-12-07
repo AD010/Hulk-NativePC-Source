@@ -21,7 +21,7 @@ inline void TestLivePrefixStorageTransfer() {
   struct Range {uint64_t frame;size_t command_begin,draw_begin,command_count,draw_count;};
   auto check=[](bool ok){if(!ok)std::abort();};
   unsigned moves=0;
-  auto epoch=std::make_shared<const uint8_t>(0);
+  auto epoch=std::make_shared<const uint8_t>(uint8_t{0});
   hulk::eor::gpu::LivePrefixSource<Frame,Prefix,8,4> source;
   for(uint64_t frame=1;frame<=10000;++frame) {
     Prefix first;first.native_prefix_epoch=epoch;
@@ -41,7 +41,7 @@ inline void TestLivePrefixStorageTransfer() {
     check(open && open->commands.data()==first_data && open->calls.data()==draw_data && moves==2);
     check(open->commands.size()==3 && open->calls.size()==2 && open->commands[0].id==1 &&
           open->commands[1].id==2 && open->commands[2].id==3 && open->calls[0].id==12 && open->calls[1].id==13);
-    Prefix wrong;wrong.native_prefix_epoch=std::make_shared<const uint8_t>(0);
+    Prefix wrong;wrong.native_prefix_epoch=std::make_shared<const uint8_t>(uint8_t{0});
     wrong.commands.emplace_back(4,moves);
     check(!source.Append(Range{frame,3,2,1,0},std::move(wrong)) && !source.Source());
     check(!source.Append(Range{frame,0,0,1,0},std::move(wrong)));
