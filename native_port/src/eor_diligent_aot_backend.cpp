@@ -1607,6 +1607,7 @@ bool DiligentEorDirectBackend::BeginScene(native::Size world,uint32_t samples) {
     s.scene.AbortScene();return false;
   }
   s.resolve_reuse.Reset();
+  s.depth_resolve_reuse.Reset();
   s.scene_open=true;s.finished=false;s.selected=nullptr;
   s.source_timeline_active=false;
   s.source_resolve_recorded=false;
