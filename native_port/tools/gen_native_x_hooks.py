@@ -25,6 +25,8 @@ SOURCE_EOR_FMOD_UPDATE = {"82841DB0"}
 SOURCE_EOR_FOG_RENDER = {"825E7668"}
 SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
 SOURCE_EOR_SAVE_EXTENT = {"8230D200"}
+# Original USA fence query leaf, optional until unique generated body exists.
+SOURCE_EOR_FENCE_PENDING = {"82885BC0"}
 # Original Particle2 parameter preparation; original body and XEX are pinned.
 SOURCE_EOR_PARTICLE_TEXTURE_METHODS = {"82640930"}
 # Original ERTexture load and mip changes publish the active wrapper after entry.
@@ -61,7 +63,7 @@ def verify_pinned_codegen(directory, addresses):
             address = match.group(1).upper()
             if address in definitions:
                 definitions[address] += 1
-            if address in SOURCE_EOR_VM_SCALAR or address in SOURCE_EOR_SAVE_EXTENT:
+            if address in SOURCE_EOR_VM_SCALAR or address in SOURCE_EOR_SAVE_EXTENT or address in SOURCE_EOR_FENCE_PENDING:
                 scalar_symbols.setdefault(address, []).append(match.group(1))
     if any(count != 1 for count in definitions.values()):
         raise SystemExit("Missing or duplicate original pinned codegen body: " + str(definitions))
@@ -101,6 +103,7 @@ if len(sys.argv) >= 5:
     print("embedded profile hook addresses verified:", len(mandatory))
 scalar_hooks = []
 save_extent_hooks = []
+fence_pending_hooks = []
 if len(sys.argv) == 6:
     pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_PARTICLE_TEXTURE_METHODS | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
@@ -112,6 +115,9 @@ if len(sys.argv) == 6:
     if SOURCE_EOR_SAVE_CRC <= set(a) and symbols:
         save_extent_hooks = select_optional_symbols(SOURCE_EOR_SAVE_EXTENT, symbols, set(a) | set(mandatory))
     print("Optional native save extent symbols verified:", len(save_extent_hooks), "/", len(SOURCE_EOR_SAVE_EXTENT))
+    if SOURCE_PINNED_SEGMENT_HOOKS.keys() <= set(a) and symbols:
+        fence_pending_hooks = select_optional_symbols(SOURCE_EOR_FENCE_PENDING, symbols, set(a) | set(mandatory))
+    print("Optional native fence-pending symbols verified:", len(fence_pending_hooks), "/", len(SOURCE_EOR_FENCE_PENDING))
 
 # These original USA PPC methods are NOT XDK APIs. Their named engine
 # shader-vtable entry identity was verified against the user's actual
@@ -492,6 +498,16 @@ h += r"""
     }
 #endif
 """
+h += r"""
+#if defined(HULK_EOR_ONLY)
+#define HULK_EOR_FENCE_PENDING_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        if(!::hulk::eor::xdk::TryNativeEorFencePending(0x##addr,ctx,base)) \
+            __imp__sub_##addr(ctx,base); \
+    }
+#endif
+"""
 Path(sys.argv[3]).parent.mkdir(parents=True,exist_ok=True)
 generated = h + '\n'.join(
     'HULK_EOR_TEXTURE_DESTRUCTION_HOOK('+addr+')' if addr in SOURCE_EOR_TEXTURE_DESTRUCTION else
@@ -526,6 +542,7 @@ generated = h + '\n'.join(
 generated += '#if defined(HULK_EOR_ONLY)\n'
 generated += ''.join('HULK_EOR_VM_SCALAR_HOOK('+addr+')\n' for addr in scalar_hooks)
 generated += ''.join('HULK_EOR_SAVE_EXTENT_HOOK('+addr+')\n' for addr in save_extent_hooks)
+generated += ''.join('HULK_EOR_FENCE_PENDING_HOOK('+addr+')\n' for addr in fence_pending_hooks)
 generated += '#endif\n'
 generated += '\n#if !defined(HULK_EOR_ONLY)\nnamespace hulk::nx {\nbool IsCompiledHook(uint32_t address) {\n  switch(address) {\n'
 generated += ''.join('    case 0x'+addr+'u: return true;\n' for addr in a)
