@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_frame.h"
+#include "../native_port/src/eor_native_scene_submission.h"
 #include "../native_port/src/eor_clip_coverage.h"
 #include "../native_port/src/eor_diligent_scene_targets.h"
 #include "../native_port/src/native_camera_projection.h"
@@ -383,6 +384,28 @@ int main() {
   assert(b.resolved.width == 2560 && b.resolved.height == 1600);
   assert(b.samples == 4 && b.rectangle.width == 2560);
   assert(b.aborts == 0);
+  // Exercise the same execution transaction with the actual FrameGeometry
+  // and IndexedDraw types. No Resolve or Composite at a segment boundary.
+  {
+    FakeBackend segmented;
+    NativeSceneSubmission<FrameGeometry,IndexedDraw,Backend> scene(native,segmented);
+    scene.Begin();
+    scene.Append(0,std::span<const IndexedDraw>(real).first(1));
+    assert((segmented.order==std::vector<std::string>{"BeginScene","DrawIndexed"}));
+    scene.Append(1,std::span<const IndexedDraw>(real).subspan(1));
+    assert(scene.Recorded()==2 && segmented.order.size()==3);
+    scene.Finish(real.size());
+    assert(segmented.order==b.order && segmented.aborts==0);
+  }
+  {
+    FakeBackend interrupted;
+    NativeSceneSubmission<FrameGeometry,IndexedDraw,Backend> scene(native,interrupted);
+    scene.Begin();
+    scene.Append(0,std::span<const IndexedDraw>(real).first(1));
+    MustThrow([&]{scene.Append(0,std::span<const IndexedDraw>(real).first(1));});
+    MustThrow([&]{scene.Finish(1);});
+    assert(interrupted.aborts==1 && interrupted.draw_number==1);
+  }
   FakeBackend failed_draw; failed_draw.fail_draw_at = 2;
   auto labeled_draws=real;
   labeled_draws[0].source_frame=71;labeled_draws[0].source_ordinal=0;
