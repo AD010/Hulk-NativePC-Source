@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_original_vm_serialized_heap.h"
 #include "eor_original_owner_registry_pool_test.h"
+#include "eor_original_vm_instance_constructor_test.h"
 #include <algorithm>
 #include <cstdlib>
 #include <map>
@@ -70,6 +71,7 @@ inline void TestOriginalVmSerializedHeap(){
     OriginalVmHeapArenaBackend<Ops,true,true,true> registry_heap(ops,h);
     OriginalVmValueHeap<Ops,decltype(registry_heap)> registry_values(ops,registry_heap,h,scratch);
     TestOriginalOwnerRegistryPool(registry_values,[&]{registry_heap.ReclaimHeap(h,1u,1u);},0x6000u);
+    TestOriginalVmInstanceConstructors(registry_values,[&]{registry_heap.ReclaimHeap(h,1u,1u);},0x6000u);
     check(!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
     check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
   }
