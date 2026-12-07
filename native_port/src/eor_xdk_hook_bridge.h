@@ -36,6 +36,7 @@ class OriginalNativeSourceScope {
   OriginalNativeSourceScope& operator=(const OriginalNativeSourceScope&)=delete;
  private:
   bool active_=false;
+  int exception_count_=0;
 };
 struct OriginalFenceIssueObservation {
   uint64_t frame=0,activity=0;
