@@ -197,6 +197,8 @@ try {
   $ServicesAudit = Join-Path (Split-Path $Source -Parent) 'ci/audit_hulk_sdk_services.py'
   Invoke-Checked 'python' @($ServicesAudit, $Sdk, '--output',
     (Join-Path $Source 'out/analysis/hulk_sdk_services_audit.json')) $Source
+  # Prevent sustained native render callbacks from starving the SDL/Win32 event loop.
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_hulk_ui_yield.py'), $Sdk) $Source
   # HULK USA DIAGNOSTIC: guard an observed potential MnK shutdown race.
   $InputPatch = Join-Path (Split-Path $Source -Parent) 'ci/patch_sdk_input_lifetime.py'
   Invoke-Checked 'python' @($InputPatch, $Sdk) $Source
