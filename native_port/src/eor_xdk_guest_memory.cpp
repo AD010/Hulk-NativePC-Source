@@ -153,8 +153,13 @@ bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noe
     const auto satisfied=ReadOriginalFenceWaitSatisfied(ctx.r3.u32,ctx.r4.u32,read);
     return satisfied && *satisfied;
   }
+  if(method==0x82885b20u) {
+    const auto satisfied=ReadOriginalGlobalFenceWaitSatisfied(ctx.r3.u32,read);
+    return satisfied && *satisfied;
+  }
   std::optional<bool> result;
-  if(method==0x82885bc0u)result=ReadOriginalFencePending(ctx.r3.u32,read);
+  if(method==0x8287b230u)result=ReadOriginalGpuWatchdogNoMutation(ctx.r3.u32,ctx.r13.u32,read);
+  else if(method==0x82885bc0u)result=ReadOriginalFencePending(ctx.r3.u32,read);
   else if(method==0x82886530u)
     result=ReadOriginalFenceOutstandingWithoutKick(ctx.r3.u32,read);
   else if(method==0x828865c8u)

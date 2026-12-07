@@ -41,9 +41,10 @@ class OriginalNativeSourceScope {
 struct OriginalFenceIssueObservation {
   uint64_t frame=0,activity=0;
   gpu::NativeSegmentBoundary boundary{};
+  uint32_t packet_begin=0;
 };
-OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint8_t* base) noexcept;
-void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint8_t* base) noexcept;
+OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t packet,uint8_t* base) noexcept;
+void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept;
 bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveExtent(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;

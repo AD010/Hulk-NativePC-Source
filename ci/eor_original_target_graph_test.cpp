@@ -694,6 +694,40 @@ int main() {
     assert(independent_plan &&
            independent_plan->format.original_graph.identical_color_backing.empty() &&
            independent_plan->format.original_graph.ColorBacking(4u)==4u);
+    // The console pitch does not define the native allocation when
+    // the complete independent lifetime and logical object agree.
+    auto logical_pitch=independent;
+    const auto logical_color=[](RawCommand& cmd,bool mismatch=false) {
+      const auto old=cmd.captured_clear_targets?cmd.captured_clear_targets:cmd.captured_resolve_targets;
+      auto live=std::make_shared<OriginalVsMatrices>(*old);
+      auto& a=(*live->original_color_attachments)[0];
+      a.description=OriginalSurfaceObject{a.guest_object,*a.extent,1u,mismatch?7u:0u,0u};
+      if(cmd.captured_clear_targets) {
+        auto fixed=std::make_shared<OriginalXdkFixedGraphicsState>(*cmd.captured_clear_fixed);
+        fixed->original_register_values[0]&=~0x3fffu;
+        cmd.captured_clear_targets=live;cmd.captured_clear_fixed=fixed;
+      } else {
+        auto fixed=std::make_shared<OriginalXdkFixedGraphicsState>(*cmd.captured_resolve_fixed);
+        fixed->original_register_values[0]&=~0x3fffu;
+        cmd.captured_resolve_targets=live;cmd.captured_resolve_fixed=fixed;
+      }
+    };
+    for(auto& cmd:logical_pitch.commands)
+      if(cmd.captured_clear_targets || cmd.captured_resolve_targets)logical_color(cmd);
+    const auto native_pitch=gpu::PlanOriginalNativeTargets(logical_pitch,1280,720);
+    assert(native_pitch && native_pitch->format.original_graph==independent_plan->format.original_graph);
+    auto legacy_pitch=logical_pitch;
+    legacy_pitch.commands.erase(legacy_pitch.commands.begin()+3);
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(legacy_pitch));
+    assert(!gpu::PlanOriginalNativeTargets(legacy_pitch,1280,720));
+    auto wrong_pitch=logical_pitch;
+    logical_color(wrong_pitch.commands[1],true);
+    assert(!gpu::PlanOriginalNativeTargets(wrong_pitch,1280,720));
+    auto missing_desc=logical_pitch;
+    auto missing=std::make_shared<OriginalVsMatrices>(*missing_desc.commands[1].captured_clear_targets);
+    (*missing->original_color_attachments)[0].description.reset();
+    missing_desc.commands[1].captured_clear_targets=missing;
+    assert(!gpu::PlanOriginalNativeTargets(missing_desc,1280,720));
     // The actual independently cleared cloud fixture also proves its
     // open graph BEFORE the terminal Resolve/Present. The screen size
     // and front owner are supplied explicitly from this test fixture.
@@ -741,6 +775,27 @@ int main() {
     assert(depth_only && depth_only->graph.active() && depth_only->graph.colors.empty() &&
            depth_only->graph.HasDepthImage(8u) && depth_only->graph.HasDepthResolve(12u) &&
            !depth_only->graph.final_color);
+    // A depth-only independent prefix and its Resolve use the native
+    // object geometry, not the console pitch; the legacy call remains strict.
+    auto shadow_logical=shadow_prefix;
+    for(auto& cmd:shadow_logical.commands)if(cmd.captured_clear_targets || cmd.captured_resolve_targets) {
+      const auto old=cmd.captured_clear_targets?cmd.captured_clear_targets:cmd.captured_resolve_targets;
+      auto live=std::make_shared<OriginalVsMatrices>(*old);
+      live->original_depth_description=OriginalSurfaceObject{8u,{1024u,1024u},1u,0u,0u};
+      if(cmd.captured_clear_targets) {
+        auto fixed=std::make_shared<OriginalXdkFixedGraphicsState>(*cmd.captured_clear_fixed);
+        fixed->original_register_values[0]&=~0x3fffu;
+        cmd.captured_clear_targets=live;cmd.captured_clear_fixed=fixed;
+      } else {
+        auto fixed=std::make_shared<OriginalXdkFixedGraphicsState>(*cmd.captured_resolve_fixed);
+        fixed->original_register_values[0]&=~0x3fffu;
+        cmd.captured_resolve_targets=live;cmd.captured_resolve_fixed=fixed;
+      }
+    }
+    const auto native_depth=gpu::PlanOriginalNativeTargetPrefix(shadow_logical,1u,5u,{1280,720},{2560,1600});
+    assert(native_depth && native_depth->graph==depth_only->graph);
+    assert(!gpu::OriginalDepthResolveSource(shadow_logical.commands[3]));
+    assert(gpu::OriginalDepthResolveSource(shadow_logical.commands[3],true)==8u);
     const auto no_front=gpu::PlanOriginalNativeTargetPrefix(
         shadow_prefix,1u,0u,{1280,720},{2560,1600});
     assert(no_front && !no_front->front && gpu::IsFrontAgnosticOpenDepthPlan(*no_front) &&
