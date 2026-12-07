@@ -5614,17 +5614,18 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
             chunk->range.draw_begin);
         if(!chunk->payload.calls.empty()) {
           received_draw_prefix=true;
-          PrefetchNativePrefix(chunk->range.frame,chunk->payload.calls);
-          // Prefer an already available complete frame to speculative
-          // module compilation. Do not hold the capture lock in Vulkan.
+          // Prefer a completed frame to speculative archive I/O as well
+          // as Vulkan compilation. Never hold the capture lock in either.
           bool waiting_for_present=false;
-          if(shader_attempts)try {
+          try {
             std::lock_guard lock(g_mutex);
             waiting_for_present=!retired && !g_frames_for_native.Peek();
           } catch(...) {waiting_for_present=false;}
-          if(waiting_for_present)
+          if(waiting_for_present) {
+            PrefetchNativePrefix(chunk->range.frame,chunk->payload.calls);
             PrewarmNativePrefixShaders(chunk->range.frame,chunk->range.draw_begin,
                 chunk->payload.calls,shader_attempts);
+          }
         }
       }
     }
@@ -5649,8 +5650,17 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // Resolve, ticket signal or physical Present is issued here.
       if(received_draw_prefix && owner && resources && owner->resources==resources &&
          owner->backend && host && resources->MatchesArchiveDevice(host->Device(),root,candidate)) {
-        try {AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);}
-        catch(...) {} // existing transactional upload publication retries
+        try {
+          AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
+          bool still_idle=false;
+          {
+            std::lock_guard lock(g_mutex);
+            still_idle=!retired && !g_frames_for_native.Peek();
+          }
+          // Continue resident PSO preparation even when this upload batch
+          // did not publish a new mesh. Exactly one speculative attempt.
+          if(still_idle)(void)owner->backend->PrewarmResidentOriginalPipelines(1);
+        } catch(...) {} // existing transactional upload publication retries
       }
 #endif
       return;

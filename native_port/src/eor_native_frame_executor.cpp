@@ -261,7 +261,11 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
           committed=next;return;
         }
         const auto signal=state->segment_completion.NextSignal();
-        const bool restore=open && submit_now && !final;
+        // Intermediate Resolve also ends a command buffer in the normal
+        // complete-frame route. Its logical source attachments survive,
+        // but the physical MRT cache must be reset and RT0/DSV rebound
+        // after Flush in BOTH routes.
+        const bool restore=submit_now && !final;
         if(restore && !state->backend->SuspendForRecordedSegment())
           throw std::runtime_error("Native segment attachment suspend failed");
         state->context->EnqueueSignal(state->segment_fence,signal);

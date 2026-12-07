@@ -588,9 +588,10 @@ std::size_t DiligentEorDirectBackend::AdoptVerifiedResidentWorldMeshes(
   for(auto& draw:incoming)
     if(s.draw_buffers.emplace(draw.position_handle,std::move(draw)).second)
       ++inserted;
-  // Shader modules are compiled only for resident model passes, in a small
-  // batch. Exact real Draw PSOs remain subject to normal source preflight.
-  if(inserted)(void)PrewarmResidentOriginalPipelines(4);
+  // Residency publication can run in demanded-frame preparation, or once
+  // per streamed model. Never perform speculative PSO creation here.
+  // The idle prefix consumer owns that budget; demanded preflight still
+  // prepares every exact required PSO before issuing a Draw.
   return inserted;
 }
 std::size_t DiligentEorDirectBackend::PrewarmResidentOriginalPipelines(
@@ -606,9 +607,9 @@ std::size_t DiligentEorDirectBackend::PrewarmResidentOriginalPipelines(
   // Avoid a pathological startup when a large number of source passes
   // have no compiled SPIR-V variant yet. Skip an unsupported pass instead
   // of abandoning prewarming ALL the valid resident UI/world materials.
-  const std::size_t attempt_budget=std::max(max_new,std::size_t{128});
+  const std::size_t attempt_budget=NativePrewarmAttemptBudget(max_new);
   // Resume after the last inspected key, even when its pipeline failed.
-  // Restarting at begin() starves every material behind 128 unsupported
+  // Restarting at begin() starves every material behind a batch of unsupported
   // resident passes. Store a key, not an iterator: streamed material
   // insertion and retirement may change this map between Presents.
   auto cursor=s.prewarm_cursor ? s.material_lookup.upper_bound(*s.prewarm_cursor)

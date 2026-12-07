@@ -4,12 +4,28 @@
 using namespace hulk::eor::gpu;
 int main() {
   static_assert(NativePrewarmScanBudget(0)==0);
-  static_assert(NativePrewarmScanBudget(4)==512);
+  static_assert(NativePrewarmScanBudget(1)==32);
+  static_assert(NativePrewarmScanBudget(4)==128);
+  static_assert(NativePrewarmScanBudget(16)==512);
   static_assert(NativePrewarmScanBudget(64)==512);
   static_assert(NativePrewarmScanBudget(128)==512);
   static_assert(NativePrewarmScanBudget(129)==516);
   static_assert(NativePrewarmScanBudget(1024)==4096);
   static_assert(NativePrewarmScanBudget(std::numeric_limits<std::size_t>::max())==4096);
+  static_assert(NativePrewarmAttemptBudget(0)==0);
+  static_assert(NativePrewarmAttemptBudget(1)==1);
+  static_assert(NativePrewarmAttemptBudget(4)==4);
+  static_assert(NativePrewarmAttemptBudget(64)==64);
+  static_assert(NativePrewarmAttemptBudget(std::numeric_limits<std::size_t>::max())==128);
+  for(std::size_t n=0;n<100000u;++n) {
+    const auto attempts=NativePrewarmAttemptBudget(n);
+    const auto scan=NativePrewarmScanBudget(n);
+    assert(attempts<=n && attempts<=128u && attempts<=scan && scan<=4096u);
+    // Simulate the worst case: every admitted driver attempt fails.
+    std::size_t tried=0;
+    for(std::size_t remaining=scan;remaining && tried<attempts;--remaining)++tried;
+    assert(tried==attempts);
+  }
   // Intra-batch conflicts must see the first pending owner even when
   // the resident catalogue is empty. Resident owners take precedence.
   std::map<int,const int*> resident,pending;
