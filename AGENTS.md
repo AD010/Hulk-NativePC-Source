@@ -8,6 +8,15 @@ the same SKILL.md explicitly. Do not assume a local tool is connected.
 Resume at actual main HEAD, inspect recent changes, and preserve concurrent work.
 Use the existing source tests and one manual Release workflow. Do not dispatch
 a build without owner approval. Keep original game data and captures private.
+Before publishing NativePC changes that affect code, tests, build configuration
+or the workflow, run `python ci/run_hulk_source_preflight.py` in the candidate
+checkout (Python and PowerShell 7 required). The exact same checks run in the
+manual `source_preflight` target of the existing workflow without private
+downloads or compilation. Record the tested revision, rerun after concurrent
+source changes, and do not claim a green source gate without an actual pass.
+If a session has only repository API access and cannot run the gate, do not
+treat source inspection as test execution or request an expensive Release.
+Never skip a failed test merely to get a green build.
 Implement the next missing runtime link, not another status-only report.
 Distinguish source tests, compiled Windows tests, and real gameplay evidence.
 
