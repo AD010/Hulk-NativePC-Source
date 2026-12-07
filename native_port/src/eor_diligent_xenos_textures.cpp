@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
+#include <utility>
 namespace hulk::eor::gpu {
 namespace {
 Diligent::TEXTURE_FORMAT Convert(textures::XenosTextureFormat fmt,
@@ -36,9 +37,9 @@ Diligent::TEXTURE_FORMAT Convert(textures::XenosTextureFormat fmt,
       return Diligent::TEX_FORMAT_RGBA16_FLOAT;
     case XenosTextureFormat::R8:
       if(space!=OriginalTextureColorSpace::Linear)throw std::invalid_argument("Original k_8 is linear");
-      // Xbox k_8 expands to RRRR, not Vulkan's default R001. The
-      // immutable upload below expands all four channels before filtering.
-      return Diligent::TEX_FORMAT_RGBA8_UNORM;
+      // Source k_8 returns RRRR, not the default R001. An explicit
+      // sampled view below replicates red without fourfold pixel storage.
+      return Diligent::TEX_FORMAT_R8_UNORM;
     case XenosTextureFormat::RGBA8:
       // The authenticated USA 0x06 descriptor has fetch word 3 = 0xC14.
       // Its four swizzle selectors (bits 1..12) are B,G,R,A.
@@ -67,9 +68,37 @@ textures::OriginalLfxtStorageFamily Family(textures::XenosTextureFormat fmt) {
   }
 }
 }
+namespace {
+void ReplicateOriginalR8(Diligent::TextureViewDesc& desc) noexcept {
+  using namespace Diligent;
+  desc.Format=TEX_FORMAT_R8_UNORM;
+  desc.Swizzle={TEXTURE_COMPONENT_SWIZZLE_R,TEXTURE_COMPONENT_SWIZZLE_R,
+                TEXTURE_COMPONENT_SWIZZLE_R,TEXTURE_COMPONENT_SWIZZLE_R};
+}
+}
+bool UploadedEorTexture::InitializeReplicatedR8View() {
+  using namespace Diligent;
+  if(!host_texture || host_texture->GetDesc().Format!=TEX_FORMAT_R8_UNORM ||
+     !original_mip_levels || host_texture->GetDesc().MipLevels!=original_mip_levels)
+    return false;
+  TextureViewDesc desc{};
+  desc.Name="Original EoR native R8 replicated shader view";
+  desc.ViewType=TEXTURE_VIEW_SHADER_RESOURCE;
+  desc.MostDetailedMip=0;
+  desc.NumMipLevels=original_mip_levels;
+  ReplicateOriginalR8(desc);
+  RefCntAutoPtr<ITextureView> fresh;
+  host_texture->CreateView(desc,&fresh);
+  if(!fresh || fresh->GetTexture()!=host_texture.RawPtr())return false;
+  replicated_r8_srv=std::move(fresh);
+  return true;
+}
 Diligent::ITextureView* UploadedEorTexture::SRV() const noexcept {
-  return host_texture ?
-    host_texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
+  if(!host_texture)return nullptr;
+  if(host_texture->GetDesc().Format==Diligent::TEX_FORMAT_R8_UNORM)
+    return replicated_r8_srv && replicated_r8_srv->GetTexture()==host_texture.RawPtr() ?
+        replicated_r8_srv.RawPtr():nullptr;
+  return host_texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
 }
 Diligent::ITextureView* UploadedEorTexture::MipSuffixSRV(
     uint32_t base,uint32_t count) const {
@@ -85,6 +114,10 @@ Diligent::ITextureView* UploadedEorTexture::MipSuffixSRV(
   desc.Name="Original EoR streamed mip suffix";
   desc.ViewType=Diligent::TEXTURE_VIEW_SHADER_RESOURCE;
   desc.MostDetailedMip=base;desc.NumMipLevels=count;
+  if(host_texture->GetDesc().Format==Diligent::TEX_FORMAT_R8_UNORM) {
+    if(!SRV())return nullptr;
+    ReplicateOriginalR8(desc);
+  }
   Diligent::RefCntAutoPtr<Diligent::ITextureView> fresh;
   host_texture->CreateView(desc,&fresh);
   if(!fresh)return nullptr;
@@ -188,15 +221,7 @@ UploadedEorTexture UploadExplicitOriginalTexture(
         throw std::invalid_argument("Original 1D texture source has multiple rows");
   }
   const auto format_host=Convert(image.format,color_space);
-  if(image.format==textures::XenosTextureFormat::R8) {
-    for(auto& mip:image.mips) {
-      std::vector<std::byte> rgba(mip.blocks.size()*4u);
-      for(size_t i=0;i<mip.blocks.size();++i)
-        for(size_t c=0;c<4;++c)rgba[i*4+c]=mip.blocks[i];
-      mip.blocks=std::move(rgba);
-      mip.row_pitch_bytes*=4u;
-    }
-  }
+  // R8 retains the original one-byte texel and exact decoded row pitch.
   Diligent::TextureDesc desc;
   desc.Name="Original EoR verified Xbox texture";
   // A NativeX shader expects Texture2DArray for 2D fetches (including one
@@ -231,6 +256,8 @@ UploadedEorTexture UploadExplicitOriginalTexture(
   out.view_kind=view_kind;
   for(const auto& mip:image.mips)out.archive_upload_payload_bytes+=mip.blocks.size();
   host_device->CreateTexture(desc,&initial,&out.host_texture);
+  if(format_host==Diligent::TEX_FORMAT_R8_UNORM && !out.InitializeReplicatedR8View())
+    throw std::runtime_error("Native R8 replicated view unavailable");
   if(!out.host_texture || !out.SRV())
     throw std::runtime_error("Vulkan/DiligentCore could not allocate original EoR texture");
   return out;
@@ -278,6 +305,8 @@ UploadedEorTexture UploadVerifiedOriginalTexture(
     out.original_texture_hash=original.hash;out.original_mip_levels=1;out.view_kind=view_kind;
     for(const auto& face:faces)out.archive_upload_payload_bytes+=face.mips.front().blocks.size();
     host->CreateTexture(desc,&data,&out.host_texture);
+    if(desc.Format==TEX_FORMAT_R8_UNORM && !out.InitializeReplicatedR8View())
+      throw std::runtime_error("Native R8 replicated cube view unavailable");
     if(!out.host_texture || !out.SRV())
       throw std::runtime_error("Native Vulkan cube allocation failed");
     return out;
