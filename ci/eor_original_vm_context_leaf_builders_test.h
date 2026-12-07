@@ -10,7 +10,7 @@ inline void TestOriginalVmContextLeafBuilders(){
     std::array<unsigned char,0x8000> mem{};
     std::vector<std::array<U,3>> writes;
     U ReadByte(U a){return mem.at(a);}
-    U ReadWord(U a){if(a==0x820005a0u)return 0u;if(a==0x82002414u)return 0x41a00000u;U v=0;for(U i=0;i<4u;++i)v=(v<<8u)|ReadByte(a+i);return v;}
+    U ReadWord(U a){if(a==0x820005a0u)return 0u;if(a==0x82002414u)return 0x41a00000u;if(a==0x82000ce8u)return 0x40a00000u;U v=0;for(U i=0;i<4u;++i)v=(v<<8u)|ReadByte(a+i);return v;}
     void WriteByte(U a,U v){mem.at(a)=static_cast<unsigned char>(v);writes.push_back({1u,a,v&255u});}
     void WriteWord(U a,U v){for(U i=0;i<4u;++i)mem.at(a+i)=static_cast<unsigned char>(v>>((3u-i)*8u));writes.push_back({4u,a,v});}
     U CallContextWeaponObject(U f,U p){if(f!=0x1234u||p!=0x7100u)std::abort();WriteWord(0x1004u,0x4100u);return 0x7200u;}
@@ -64,6 +64,23 @@ inline void TestOriginalVmContextLeafBuilders(){
   check(ops.ReadWord(o+1516u)==0xaa00ccddu);ops.writes.clear();
   check(TryBuildOriginalContextNative(0x82114e50u,f,ops));
   check(ops.writes==std::vector<std::array<U,3>>{{4u,o+1440u,1u},{4u,o+1444u,0u},{1u,o+1517u,0u},{4u,o+1448u,0x87654321u}});
+  // Range wrappers use the original target-position helper, with three
+  // distinct coordinate sources and a strict height gate for ranged only.
+  ops.WriteWord(o+1364u,0x41200000u);ops.WriteWord(o+1368u,0x41200000u);
+  for(U src=0;src<3u;++src){
+    ops.WriteByte(o+216u,src==0u?2u:0u);ops.WriteWord(o+388u,src==1u?0x3000u:0u);
+    for(U j=0;j<3u;++j)ops.WriteWord(o+80u+4u*j,0u);
+    for(U y:{0x409fffffu,0x40a00000u,0xc0a00000u}){
+      for(U x:{0x411fffffu,0x41200000u,0x41200001u}){
+        const std::array<U,3> xyz{x,y,0u};
+        for(U j=0;j<3u;++j){ops.WriteWord(o+64u+4u*j,xyz[j]);ops.WriteWord(o+756u+4u*j,xyz[j]);ops.WriteWord(0x3000u+80u+4u*j,xyz[j]);}
+        const auto pos=ReadOriginalContextTargetPosition(o,ops);
+        check(std::bit_cast<U>(pos.x)==x&&std::bit_cast<U>(pos.y)==y&&std::bit_cast<U>(pos.z)==0u);
+        for(U method:{0x8217ac60u,0x821639f0u})check(TryBuildOriginalContextNative(method,f,ops)&&ops.ReadByte(a+12u)==(x<0x41200000u&&y==0x409fffffu));
+        for(U method:{0x82130080u,0x82179b10u,0x82170600u})check(TryBuildOriginalContextNative(method,f,ops)&&ops.ReadByte(a+12u)==(x<0x41200000u));
+      }
+    }
+  }
   const auto before=ops.mem;ops.writes.clear();
   check(TryBuildOriginalContextNative(0x82459da0u,0u,ops)&&ops.writes.empty()&&ops.mem==before);
   check(!TryBuildOriginalContextNative(0xffffffffu,0u,ops)&&ops.writes.empty()&&ops.mem==before);
