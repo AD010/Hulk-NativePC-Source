@@ -694,6 +694,20 @@ int main() {
     const auto initial=gpu::PlanOriginalNativeTargetPrefix(first,1u,5u,{1280,720},{2560,1600});
     assert(initial && initial->graph.HasColor(2u) && !initial->graph.HasColor(4u));
     assert(gpu::CanExtendOriginalOpenTargetStorage(*initial,*prefix));
+    // A closing source Resolve can choose an existing final image but
+    // cannot change allocations already used by preceding segments.
+    assert(gpu::CanSealOriginalOpenTargetStorage(*prefix,independent_plan->format.original_graph));
+    auto bad_seal=independent_plan->format.original_graph;
+    bad_seal.front_buffer=6u;
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*prefix,bad_seal));
+    bad_seal=independent_plan->format.original_graph;
+    bad_seal.extents[2u]={640u,360u};
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*prefix,bad_seal));
+    bad_seal=independent_plan->format.original_graph;
+    bad_seal.identical_color_backing.emplace(4u,2u);
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*prefix,bad_seal));
+    assert(!gpu::CanSealOriginalOpenTargetStorage(*initial,independent_plan->format.original_graph));
+
     assert(!gpu::CanExtendOriginalOpenTargetStorage(*prefix,*initial));
     auto changed=*prefix;
     changed.graph.extents[2u]={640u,360u};
