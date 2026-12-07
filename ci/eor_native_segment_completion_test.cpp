@@ -289,6 +289,54 @@ static void TestSealedSourceAuthority(){
   {OriginalSegmentAuthority auth;G g(&d,&c,&auth);const NativeSegmentBoundary bad{4,0,0};Check(!g.ValidateSealedPrefix(1,std::span(&bad,1),9,4,0));Check(auth.Valid());Check(g.ValidateSealedPrefix(1,{},9,4,0));g.InvalidateSource();Check(!auth.Valid() && !g.failed);}
   std::cout<<cases<<" sealed-prefix transition cases passed\n";
 }
+static void TestWritebackCommit(){
+  struct Device {};struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  Device d;Context c;
+  for(unsigned i=0;i<10000u;++i){
+    OriginalSegmentAuthority auth;G g(&d,&c,&auth);
+    uint32_t t=0xfffffffeu+2u*i;
+    const std::array<NativeSegmentBoundary,2> marks{{{4,t,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}}, {4,t+2u,2,OriginalFenceWritebackIdentity{0x10000u,2,0x3000u}}}};
+    unsigned calls=0;auto commit=[&](const NativeSegmentBoundary&) noexcept {++calls;return true;};
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(marks).first(1),1));
+    Check(!g.TryCommitWriteback(1,marks[0],commit));g.MarkFlushed();
+    Check(!g.TryCommitWriteback(1,marks[0],commit));
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(marks).last(1),2));g.MarkFlushed();
+    Check(g.Observe(1));
+    Check(!g.TryCommitWriteback(1,marks[1],commit));
+    Check(!g.TryCommitWriteback(2,marks[0],commit));
+    auto wrong=marks[0];wrong.writeback->address+=8u;
+    Check(!g.TryCommitWriteback(1,wrong,commit));
+    wrong=marks[0];wrong.prefix+=1u;Check(!g.TryCommitWriteback(1,wrong,commit));
+    Check(calls==0);
+    Check(!g.TryCommitWriteback(1,marks[0],[](const NativeSegmentBoundary&) noexcept {return false;}));
+    Check(g.TryCommitWriteback(1,marks[0],commit));
+    Check(!g.TryCommitWriteback(1,marks[0],commit));
+    Check(!g.TryCommitWriteback(1,marks[1],commit));
+    Check(g.Observe(2));Check(g.TryCommitWriteback(1,marks[1],commit));
+    Check(!g.TryCommitWriteback(1,marks[1],commit));Check(calls==2);
+    auth.Revoke();Check(!g.TryCommitWriteback(1,marks[1],commit));
+  }
+  for(bool delivered:{false,true}){
+    OriginalSegmentAuthority auth;G g(&d,&c,&auth);
+    auto commit=[](const NativeSegmentBoundary&) noexcept {return true;};
+    for(uint32_t i=1;i<=NativeSegmentCompletion::Capacity+1u;++i){
+      NativeSegmentBoundary m{4,i*2u,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+      Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(i,std::span(&m,1),i));g.MarkFlushed();Check(g.Observe(i));
+      if(delivered || i==NativeSegmentCompletion::Capacity+1u)Check(g.TryCommitWriteback(i,m,commit)==delivered);
+    }
+  }
+  {OriginalSegmentAuthority auth;G g(&d,&c,&auth);const std::array<NativeSegmentBoundary,2> marks{{{4,2,1},{4,4,2,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}}}};Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,marks,1));g.MarkFlushed();Check(g.Observe(1));Check(!g.TryCommitWriteback(1,marks[1],[](const NativeSegmentBoundary&) noexcept{return true;}));}
+  for(unsigned i=0;i<1000u;++i){
+    OriginalSegmentAuthority auth;
+    std::atomic<bool> entered=false,started=false;
+    unsigned words=0;
+    std::thread recovery([&]{while(!entered.load(std::memory_order_acquire))std::this_thread::yield();started.store(true,std::memory_order_release);auth.Revoke();Check(words==2u);});
+    Check(auth.TryCommit([&]() noexcept {++words;entered.store(true,std::memory_order_release);while(!started.load(std::memory_order_acquire))std::this_thread::yield();Check(auth.Valid());++words;return true;}));
+    recovery.join();Check(!auth.Valid());Check(!auth.TryCommit([&]() noexcept{++words;return true;}));Check(words==2u);
+  }
+  std::cout<<"10000 ordered writeback trials, 514 ledger retirement cases, missing witness and 1000 concurrent recovery trials passed\n";
+}
 static void TestTicketChronology(){
   // All adjacent deltas are valid under the old check, but the total
   // traverses an entire counter and repeats the same ticket in one frame.
@@ -354,6 +402,7 @@ int main(){
   TestSegmentGenerationLifetime();
   TestRecoveryRevokesSourceAuthority();
   TestSealedSourceAuthority();
+  TestWritebackCommit();
   TestTicketChronology();
   NativeSegmentCompletion q;
   const std::array<NativeSegmentBoundary,3> batch{{{4,0xfffffffeu,3},{4,0,3},{4,2,9}}};
