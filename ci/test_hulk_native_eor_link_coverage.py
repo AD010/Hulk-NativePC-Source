@@ -1501,22 +1501,28 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(native.index("read_counter():"), native.index("store(event.encoded_address"))
         self.assertIn("native_signals.patch(sdk)", (ROOT / "ci/patch_sdk_native_only.py").read_text())
         self.assertIn("TestNativeGuestSignalDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
+        self.assertIn("TestNativeGuestMemoryDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         with tempfile.TemporaryDirectory() as directory:
             sdk = Path(directory)
             cpp = sdk / "src/graphics/command_processor.cpp"
             header = sdk / "include/rex/graphics/hulk_native_guest_signal_service.h"
             cpp.parent.mkdir(parents=True)
             header.parent.mkdir(parents=True)
-            original = sig.INCLUDE + sig.EVENT + sig.IRQ + sig.EVENT_GATE + "\n" + sig.IRQ_GATE + "\n"
+            originals = tuple(before for before, _ in sig.EXTRA_REPLACEMENTS)
+            replacements = tuple(after for _, after in sig.EXTRA_REPLACEMENTS)
+            original = "\n".join((sig.INCLUDE, sig.EVENT, sig.IRQ, sig.EVENT_GATE, sig.IRQ_GATE,
+                                  *originals, *sig.EXTRA_GATES)) + "\n"
             cpp.write_text(original, encoding="utf-8")
             sig.patch(sdk)
             result = cpp.read_text()
-            for required in (sig.NATIVE_INCLUDE, sig.NATIVE_EVENT, sig.NATIVE_IRQ, sig.EVENT_GATE, sig.IRQ_GATE):
+            for required in (sig.NATIVE_INCLUDE, sig.NATIVE_EVENT, sig.NATIVE_IRQ, sig.EVENT_GATE, sig.IRQ_GATE,
+                             *replacements, *sig.EXTRA_GATES):
                 self.assertEqual(result.count(required), 1)
             self.assertEqual(header.read_bytes(), (ROOT / "native_port/src/eor_native_guest_signal_service.h").read_bytes())
             sig.patch(sdk)
             self.assertEqual(cpp.read_text(), result)
-            for anchor in (sig.EVENT_GATE, sig.IRQ_GATE, sig.EVENT, sig.IRQ, sig.INCLUDE):
+            for anchor in (sig.EVENT_GATE, sig.IRQ_GATE, sig.EVENT, sig.IRQ, sig.INCLUDE,
+                           *originals, *sig.EXTRA_GATES):
                 mutated = original.replace(anchor, "// SDK source drift\n", 1)
                 cpp.write_text(mutated, encoding="utf-8")
                 header.unlink(missing_ok=True)
