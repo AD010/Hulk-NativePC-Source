@@ -884,6 +884,54 @@ static void VerifyOpenNativeTargets(IRenderDevice* device,IDeviceContext* contex
      !solid(blue_pixels,size_t(w)*h,
            {std::byte{0},std::byte{0},std::byte{255},std::byte{255}}))
     throw std::runtime_error("Open Vulkan scene did not preserve exact prior/final pixels");
+  // The game can begin with a depth-only shadow pass, before a color
+  // allocation is known. Keep the real depth snapshot across the extension.
+  auto depth_clear=make_clear(0u,small,{0,0,0,0});
+  auto depth_live=*depth_clear.captured_clear_targets;
+  depth_live.original_color_extent.reset();
+  (*depth_live.original_color_attachments)[0]={};
+  depth_live.original_depth_guest_object=8u;
+  depth_live.original_depth_extent=xdk::OriginalSurfaceExtent{small.width,small.height};
+  depth_clear.gpr[1]=depth_clear.captured_clear->flags=0x30u;
+  depth_clear.captured_clear->has_color=false;
+  depth_clear.captured_clear->depth=1.0f;
+  depth_clear.captured_clear_targets=std::make_shared<const xdk::OriginalVsMatrices>(depth_live);
+  xdk::RawCommand depth_copy{xdk::CommandKind::Resolve,0x828897F8u,0x8263A014u,{1u,4u,0u,12u}};
+  depth_copy.captured_resolve_targets=depth_clear.captured_clear_targets;
+  depth_copy.captured_resolve_fixed=depth_clear.captured_clear_fixed;
+  depth_copy.captured_resolve_destination=xdk::OriginalResolveDestination{12u,small.width,small.height,22u};
+  auto depth_full=full;depth_full.sequence=2u;
+  depth_full.commands.insert(depth_full.commands.begin(),{
+      xdk::RawCommand{xdk::CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,0u,0u}},
+      xdk::RawCommand{xdk::CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,8u}},
+      depth_clear,depth_copy,
+      xdk::RawCommand{xdk::CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,0u}}});
+  auto depth_first=depth_full;depth_first.commands.resize(4u);
+  auto depth_next=depth_full;depth_next.commands.resize(depth_next.commands.size()-2u);
+  const auto shadow=gpu::PlanOriginalNativeTargetPrefix(depth_first,1u,5u,screen,screen);
+  const auto growth=gpu::PlanOriginalNativeTargetPrefix(depth_next,1u,5u,screen,screen);
+  gpu::DiligentSceneTargets depth_scene(device,context);
+  if(!shadow || !growth || !shadow->graph.colors.empty() ||
+     !depth_scene.PrepareOpen(frame,*shadow) || !depth_scene.BeginScene() ||
+     depth_scene.ActiveOriginalColor()!=0u || depth_scene.ActiveOriginalDepth()!=8u ||
+     !depth_scene.DepthBound() || depth_scene.ResolvedColorSRV() ||
+     !depth_scene.ClearVerifiedOriginalXdk(*depth_clear.captured_clear,small) ||
+     !depth_scene.ResolveOriginalDepthIntermediate(12u,8u))
+    throw std::runtime_error("Depth-only open native shadow pass failed");
+  RefCntAutoPtr<ITexture> shadow_image(depth_scene.IntermediatePackedDepthTexture(12u));
+  if(!shadow_image || !depth_scene.PrepareOpen(frame,*growth) ||
+     depth_scene.IntermediatePackedDepthTexture(12u)!=shadow_image.RawPtr() ||
+     !depth_scene.SetOriginalDepthTarget(0u) || !depth_scene.SetOriginalColorTarget(2u) ||
+     !depth_scene.ClearVerifiedOriginalXdk(*red.captured_clear,small) ||
+     !depth_scene.ResolveOriginalIntermediate(3u) ||
+     !depth_scene.SetOriginalColorTarget(4u) ||
+     !depth_scene.ClearVerifiedOriginalXdk(*blue.captured_clear,screen) ||
+     !depth_scene.SealOpen(frame,depth_full) || !depth_scene.ResolveScene() ||
+     depth_scene.IntermediatePackedDepthTexture(12u)!=shadow_image.RawPtr() ||
+     !depth_scene.ResolvedColorSRV() ||
+     !solid(ReadPixels(device,context,depth_scene.ResolvedColorSRV()->GetTexture()),size_t(w)*h,
+           {std::byte{0},std::byte{0},std::byte{255},std::byte{255}}))
+    throw std::runtime_error("Depth-first scene extension lost its shadow allocation or final pixels");
   std::cout<<"Open native Vulkan image extension and terminal sealing readback passed\n";
 }
 
