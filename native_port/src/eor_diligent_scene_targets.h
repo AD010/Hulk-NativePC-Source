@@ -886,9 +886,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     std::optional<xdk::OriginalSurfaceExtent> extent;
   };
   std::vector<DeferredDepth> deferred_depth;
-  std::map<uint32_t,std::array<uint32_t,4>> backing_witnesses;
-  std::vector<OriginalSampleRange> depth_source_ranges;
-  bool backing_complete=true,resolve_backing_observed=false;
+  OriginalSharedColorEvidence shared_color_evidence;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
     if(!id || !size.width || !size.height || size.width>8192u || size.height>8192u)return false;
     const auto [it,inserted]=graph.extents.emplace(id,size);
@@ -982,7 +980,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       depths.insert(state.original_depth_guest_object);
       output.format.depth=NativeDepthFormat::D24S8;
       // A depth-only pass cannot establish identical color backing.
-      backing_complete=false;
+      shared_color_evidence.Invalidate();
       return true;
     }
     const auto format=ResolveOriginalXdkSurfaceFormats(state,fixed,depth_consumed,true);
@@ -1014,33 +1012,8 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
        !register_color(state.original_rt0_guest_object,format->format.color))
       return fail("original color device/format/sample ownership changed");
     colors.insert(state.original_rt0_guest_object);
-    // Exact single-sample RGBA8 source layout; reject partial overlap,
-    // incompatible formats, tiling wrap and simultaneous MRT aliases.
-    const auto color_info=fixed.ReadOriginalXenosRegister(0x2001u);
-    const auto depth_info=fixed.ReadOriginalXenosRegister(0x2002u);
-    const auto pitch=*surface&0x3fffu;
-    const auto color_range=color_info?
-        Original32BitSampleRange(pitch,extent.height,1u,*color_info&0x7ffu):std::nullopt;
-    if(format->samples!=1u || format->format.color!=NativeColorFormat::Rgba8 ||
-       !color_range ||
-       !state.original_color_attachments || (clear_flags&0xeu))backing_complete=false;
-    else {
-      const auto& attachments=*state.original_color_attachments;
-      if(attachments[0].guest_object!=state.original_rt0_guest_object ||
-         attachments[0].extent!=state.original_color_extent)backing_complete=false;
-      for(uint32_t slot=1;slot<4u;++slot)
-        if(attachments[slot].guest_object)backing_complete=false;
-      const std::array<uint32_t,4> layout{*surface,*color_info,extent.width,extent.height};
-      const auto [it,inserted]=backing_witnesses.emplace(state.original_rt0_guest_object,layout);
-      if(!inserted && it->second!=layout)backing_complete=false;
-      if(depth_consumed) {
-        const auto depth_range=depth_info?
-            Original32BitSampleRange(pitch,extent.height,1u,*depth_info&0x7ffu):std::nullopt;
-        if(!depth_range || !state.original_depth_extent || *state.original_depth_extent!=extent)
-          backing_complete=false;
-        else depth_source_ranges.push_back(*depth_range);
-      }
-    }
+    shared_color_evidence.Observe(state,fixed,format->samples,
+        format->format.color==NativeColorFormat::Rgba8,depth_consumed,clear_flags);
     if(draw || (clear_flags&0xeu)) {
       const auto count=draw ? OriginalDrawColorAttachmentCount(state,*mask) :
           VerifiedOriginalClearColorSlots(state,clear_flags) ? std::optional<uint32_t>{4u} : std::nullopt;
@@ -1119,7 +1092,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         return reject(surface_failure?surface_failure:"Clear surface format, extent or samples");
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
       if(cmd.gpr[1]==4u) {
-        backing_complete=false;
+        shared_color_evidence.Invalidate();
         const auto id=OriginalDepthResolveSource(cmd);
         const auto encoding=cmd.captured_resolve_fixed?cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
         if(!id || !encoding || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
@@ -1131,7 +1104,7 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
       // may be detached or have an unrelated layout. Capture and check
       // the actual RB_COLOR_INFO for that slot, not the RT0 register.
       if(cmd.gpr[1]>=1u && cmd.gpr[1]<=3u) {
-        backing_complete=false;
+        shared_color_evidence.Invalidate();
         if(!cmd.captured_resolve_targets && !cmd.captured_resolve_fixed)
           continue; // older complete Draw/Clear evidence still required below
         if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)
@@ -1166,29 +1139,19 @@ inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
         continue;
       }
       if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed || cmd.gpr[1]) {
-        backing_complete=false;
+        shared_color_evidence.Invalidate();
         continue;
       }
       if(cmd.captured_resolve_targets->original_guest_device!=cmd.gpr[0] ||
          cmd.captured_resolve_targets->original_rt0_guest_object!=cmd.captured_resolve_color_owner ||
          !register_targets(*cmd.captured_resolve_targets,*cmd.captured_resolve_fixed,nullptr,false))
         return reject(surface_failure?surface_failure:"Resolve surface format, extent or samples");
-      resolve_backing_observed=true;
-    } else if(cmd.kind==xdk::CommandKind::ClearF)backing_complete=false;
+      shared_color_evidence.MarkResolve();
+    } else if(cmd.kind==xdk::CommandKind::ClearF)shared_color_evidence.Invalidate();
   }
   // Only a complete single-layout sequence with independently captured
   // Resolve storage can share its host image. Other layouts stay strict.
-  if(resolve_backing_observed && backing_complete && colors.size()>1u &&
-     backing_witnesses.size()==colors.size()) {
-    const auto& common=backing_witnesses.begin()->second;
-    const auto color_range=Original32BitSampleRange(common[0]&0x3fffu,common[3],1u,common[1]&0x7ffu);
-    bool exact=color_range && std::all_of(backing_witnesses.begin(),backing_witnesses.end(),
-        [&](const auto& entry){return entry.second==common;});
-    if(color_range)for(const auto& depth_range:depth_source_ranges)
-      if(!depth_range.Disjoint(*color_range))exact=false;
-    if(exact)for(const auto id:colors)
-      if(id!=*colors.begin())graph.identical_color_backing.emplace(id,*colors.begin());
-  }
+  graph.identical_color_backing=shared_color_evidence.SharedOwners(colors);
   // A mixed-size frame can still have a proven final-only color handoff.
   if(graph.identical_color_backing.empty()) {
     if(const auto handoff=OriginalTerminalColorHandoff(source);handoff &&
