@@ -228,9 +228,14 @@ int main() {
       auto live=*c.captured_clear_targets;
       auto fixed=*c.captured_clear_fixed;
       if(!color)live.original_color_extent.reset();
+      if(color) {
+        auto& slots=live.original_color_attachments.emplace();
+        slots[0]={color,OriginalSurfaceExtent{w,h},OriginalSurfaceObject{color,{w,h},1,0,0}};
+      }
       if(depth) {
         live.original_depth_guest_object=depth;
         live.original_depth_extent=OriginalSurfaceExtent{w,h};
+        live.original_depth_description=OriginalSurfaceObject{depth,{w,h},1,0,0};
       }
       c.gpr[1]=c.captured_clear->flags=(color?1u:0u)|(depth?0x30u:0u);
       c.captured_clear->has_color=color!=0;
@@ -256,6 +261,18 @@ int main() {
     const auto quarter=normalized->commands[11].captured_clear_targets->original_rt0_guest_object;
     const auto final=normalized->commands[15].captured_clear_targets->original_rt0_guest_object;
     assert(quarter!=4u && final!=4u && quarter!=final);
+    const auto& main=*normalized->commands[6].captured_clear_targets;
+    const auto& small=*normalized->commands[11].captured_clear_targets;
+    const auto& last=*normalized->commands[15].captured_clear_targets;
+    assert(main.original_depth_description && main.original_depth_description->owner==main_depth);
+    assert((*small.original_color_attachments)[0].description->owner==quarter);
+    assert((*last.original_color_attachments)[0].description->owner==final);
+    assert((*raw->commands[15].captured_clear_targets->original_color_attachments)[0].description->owner==4u);
+    auto corrupt=std::make_shared<Frame>(*raw);
+    auto corrupt_live=std::make_shared<OriginalVsMatrices>(*corrupt->commands[11].captured_clear_targets);
+    (*corrupt_live->original_color_attachments)[0].description->owner=123u;
+    corrupt->commands[11].captured_clear_targets=corrupt_live;
+    assert(!NormalizeOriginalSurfaceEpochs(corrupt));
     const auto graph=gpu::PlanOriginalNativeTargets(*normalized,1280,720);
     assert(graph && graph->format.original_graph.depths.size()==2u &&
            graph->format.original_graph.colors.size()==3u);
