@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_native_prefix_queue.h"
 #include "../native_port/src/eor_native_prefix_prefetch.h"
+#include "eor_live_prefix_transfer_test.h"
 #include <cstdlib>
 #include <deque>
 #include <iostream>
@@ -9,6 +10,7 @@ static void Check(bool value){if(!value)std::abort();}
 static void TestCheckpoints();
 static void TestPrefetchBudget();
 int main(){
+  TestLivePrefixStorageTransfer();
   TestCheckpoints();
   TestPrefetchBudget();
   using Q=NativePrefixQueue<std::unique_ptr<uint64_t>,4,32,16>;
