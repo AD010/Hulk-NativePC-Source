@@ -522,7 +522,7 @@ std::vector<aot::BoundIndexedDraw> BindVerifiedGeometryDraws(
       mesh = &candidate;
     }
     if (!mesh || !mesh->position_buffer || !mesh->index_buffer ||
-        !mesh->original_vertex_stream_buffer || mesh->vertex_count < 3 ||
+        !mesh->HasOriginalVertexEvidence() || mesh->vertex_count < 3 ||
         mesh->original_vertex_stride < 12 || mesh->original_vertex_stride > 192 ||
         uint64_t(src.first_index)+src.index_count > mesh->index_count ||
         mesh->host_indices.size()!=mesh->index_count)
