@@ -70,7 +70,7 @@ std::vector<NativeEorDrawBuffers> PositionOnlyDrawBuffersFromOriginalModels(
       throw std::invalid_argument("Ambiguous original EoR model residency");
     for(const auto& mesh:resident_model->meshes.meshes()) {
       if(!mesh.position_buffer || !mesh.index_buffer ||
-         !mesh.original_vertex_stream_buffer ||
+         !mesh.HasOriginalVertexEvidence() ||
          mesh.original_vertex_stride<12 || mesh.vertex_count<3 ||
          !mesh.index_count || mesh.index_count%3 ||
          !unique_positions.insert(mesh.position_buffer).second)
