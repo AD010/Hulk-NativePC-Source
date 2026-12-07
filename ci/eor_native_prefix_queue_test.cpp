@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_prefix_queue.h"
+#include "../native_port/src/eor_native_prefix_prefetch.h"
 #include <cstdlib>
 #include <deque>
 #include <iostream>
@@ -6,8 +7,10 @@
 using namespace hulk::eor::gpu;
 static void Check(bool value){if(!value)std::abort();}
 static void TestCheckpoints();
+static void TestPrefetchBudget();
 int main(){
   TestCheckpoints();
+  TestPrefetchBudget();
   using Q=NativePrefixQueue<std::unique_ptr<uint64_t>,4,32,16>;
   Q q;
   Check(q.Begin(1));
@@ -149,4 +152,26 @@ static void TestCheckpoints(){
   }
   Check(q.Empty());Check(accepted>0 && rejected>0);
   std::cout<<"300000 mixed FIFO transitions; checkpoints accepted="<<accepted<<" rejected="<<rejected<<"\n";
+}
+
+static void TestPrefetchBudget(){
+  NativePrefixPrefetchBudget b;
+  std::array<uint32_t,16> keys{};keys[0]=1;
+  Check(!b.TryTextureSet(1,keys) && !b.TryModel(1));
+  Check(!b.Begin(0));
+  for(uint64_t frame=1;frame<=1000;++frame){
+    Check(b.Begin(frame));Check(!b.Begin(frame-1));
+    Check(!b.TryTextureSet(0,keys));Check(!b.TryTextureSet(2,keys));
+    for(uint32_t i=1;i<=96;++i){
+      keys[0]=i;Check(b.TryTextureSet(1,keys));
+      Check(!b.TryTextureSet(1,keys));Check(b.Begin(frame));
+    }
+    keys[0]=97;Check(!b.TryTextureSet(1,keys));
+    Check(!b.TryModel(0));
+    for(uint32_t i=1;i<=96;++i){Check(b.TryModel(i));Check(!b.TryModel(i));}
+    Check(b.Full() && !b.TryModel(97));
+  }
+  Check(b.Begin(1001) && !b.Full() && b.TryModel(1));
+  Check(b.TryTextureSet(1,keys));
+  std::cout<<"1000 source epochs: caps, duplicates, invalid masks, stale frame rejection passed\n";
 }
