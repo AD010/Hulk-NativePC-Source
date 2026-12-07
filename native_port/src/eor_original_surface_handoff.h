@@ -184,7 +184,8 @@ class OriginalSharedColorEvidence {
   std::map<uint32_t,uint32_t> SharedOwners(const std::set<uint32_t>& colors) const {
     std::map<uint32_t,uint32_t> result;
   if(resolve_backing_observed && backing_complete && colors.size()>1u &&
-     backing_witnesses.size()==colors.size()) {
+     backing_witnesses.size()==colors.size() &&
+     std::all_of(colors.begin(),colors.end(),[&](uint32_t id){return backing_witnesses.contains(id);})) {
     const auto& common=backing_witnesses.begin()->second;
     const auto color_range=Original32BitSampleRange(common[0]&0x3fffu,common[3],1u,common[1]&0x7ffu);
     bool exact=color_range && std::all_of(backing_witnesses.begin(),backing_witnesses.end(),
@@ -264,7 +265,7 @@ OriginalSampleHandoffs ImportOriginalSampleHandoffs(const xdk::Frame& source,
         if(cb.kind==xdk::CommandKind::SetRenderTarget && cb.gpr[1]==0u && cb.gpr[2] &&
            du.kind==xdk::CommandKind::SetDepthStencilSurface && !du.gpr[1] &&
            db.kind==xdk::CommandKind::SetDepthStencilSurface && db.gpr[1] &&
-           cb.gpr[0]==device && du.gpr[0]==device && db.gpr[0]==device &&
+           event.gpr[0]==device && cb.gpr[0]==device && du.gpr[0]==device && db.gpr[0]==device &&
            !seen_color.contains(cb.gpr[2]) && !seen_depth.contains(db.gpr[1])) {
           const auto [old_v,old_f]=capture(source.commands[i-1u]);
           const auto [new_v,new_f]=capture(source.commands[i+4u]);
