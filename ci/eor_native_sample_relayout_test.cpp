@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_sample_relayout.h"
+#include "../native_port/src/eor_original_surface_backing.h"
 #include <cassert>
 #include <cstdint>
 #include <cstddef>
