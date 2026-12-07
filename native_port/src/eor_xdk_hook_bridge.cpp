@@ -1079,6 +1079,10 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   if(!g_frontend_exit_view.HasTitleRow())return false;
   if(!g_frontend_exit_view.TitleStillOwned(read)) {
     const auto root=g_frontend_exit_view.Owner();
+    if(g_frontend_notification.Object()) {
+      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+      try {DiscardFrontendNotification(scratch,read);}catch(...){}
+    }
     ForgetFrontendExit();QueueOriginalFrontendExit(base,root,read);return false;
   }
   const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};

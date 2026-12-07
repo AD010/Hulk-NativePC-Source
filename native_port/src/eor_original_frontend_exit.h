@@ -2,6 +2,7 @@
 #include "eor_original_pc_menu.h"
 #include "eor_frontend_exit_state.h"
 #include "eor_native_menu_geometry.h"
+#include <span>
 
 namespace hulk::eor::ui {
 inline constexpr uint32_t kFrontendMenuDefinition=WidgetSymbol("UIWidget_FrontendMenu");
