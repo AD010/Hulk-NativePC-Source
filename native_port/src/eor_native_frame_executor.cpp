@@ -162,6 +162,9 @@ bool EorNativeFrameExecutor::CompletionFailed() const noexcept {return !state_ |
 bool EorNativeFrameExecutor::AbortLive() noexcept {
   if(!state_ || !state_->live_sequence)return !CompletionFailed();
   auto& s=*state_;const auto sequence=s.live_sequence;
+  // No sealed source remains to corroborate already submitted live labels.
+  // Revoke their authority, not the independent GPU resource retirement.
+  if(s.live_checkpoint_count)s.segment_sync->InvalidateSource();
   s.segment_sync->AbortUnflushedSignal();
   s.live.reset();
   if(s.live_began_gpu) {
@@ -271,9 +274,9 @@ NativeFrameSubmission EorNativeFrameExecutor::FinishLive(const xdk::Frame& sourc
     s.live->Finish(source);
     const auto marks=std::span<const NativeSegmentBoundary>(source.native_segment_boundaries);
     // A matching final ticket alone cannot authenticate the earlier prefix.
-    // Preserve graphics completion, but publish no more source labels on mismatch.
-    if(ValidNativeSegmentBoundaries(marks,source.commands.size(),s.live_device) &&
-       s.segment_completion.MatchesSubmittedPrefix(source.sequence,marks,s.live_checkpoint_count)) {
+    // Contradictory live labels must also lose previously granted authority.
+    if(s.segment_sync->ValidateSealedPrefix(source.sequence,marks,source.commands.size(),
+        s.live_device,s.live_checkpoint_count)) {
       const auto remaining=marks.subspan(s.live_checkpoint_count);
       if(s.CanSignalLiveMarks(remaining,source.commands.size()))s.SignalLiveMarks(remaining);
     }

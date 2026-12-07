@@ -66,6 +66,8 @@
 #include "SwapChain.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/runtime.h>
+#include <rex/memory.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -105,6 +107,8 @@ REXCVAR_DEFINE_BOOL(hulk_eor_xdk_source_mesh_capture, false, "Hulk/Diagnostics",
                     "Read-only original XDK VB/IB bytes; 64 MiB frame cap");
 REXCVAR_DEFINE_BOOL(hulk_eor_xdk_callsite_ledger, false, "Hulk/Diagnostics",
                     "Collect cumulative PPC callsite research statistics during native replay");
+REXCVAR_DEFINE_BOOL(hulk_eor_signal_witness, false, "Hulk/Diagnostics",
+                    "Bounded physical original fence issue and execution witnesses; no synchronization ownership change");
 REXCVAR_DEFINE_BOOL(hulk_eor_pass_ledger, false, "Hulk/Diagnostics",
                     "Summarize observed command segments at sampled rejected frames; no GPU timing");
 REXCVAR_DEFINE_BOOL(hulk_eor_vulkan_replay, false, "Hulk/Diagnostics",
@@ -2511,6 +2515,30 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned
        !g_source_scopes.Matches({issue.activity},g_source_local_segments))return;
     if(!gpu::g_original_segment_authority.Valid())return;
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
+    if(REXCVAR_GET(hulk_eor_signal_witness)) {
+      // Translate the actual issued packet through the pinned memory service.
+      // Do not confuse its physical location with the two destination words.
+      static uint32_t witness_count=0; // guarded by g_mutex
+      if(witness_count<32768u)try {
+        const auto* runtime=rex::Runtime::instance();
+        const auto* memory=runtime?runtime->memory():nullptr;
+        if(memory && memory->virtual_membase()==base) {
+          const auto& w=*issue.boundary.writeback;
+          const uint32_t cursor_packet=memory->GetPhysicalAddress(issue.packet_begin+8u);
+          const uint32_t ticket_packet=memory->GetPhysicalAddress(issue.packet_begin+24u);
+          const uint32_t cursor_destination=memory->GetPhysicalAddress(w.address+4u);
+          const uint32_t ticket_destination=memory->GetPhysicalAddress(w.address);
+          if(cursor_packet!=UINT32_MAX && ticket_packet!=UINT32_MAX &&
+             cursor_destination!=UINT32_MAX && ticket_destination!=UINT32_MAX) {
+            ++witness_count;
+            REXLOG_INFO("[HULK/EOR-SIGNAL-ISSUE] frame={} device={:08X} ticket={:08X} prefix={} cursor_packet={:08X} ticket_packet={:08X} cursor_address={:08X} ticket_address={:08X} cursor_value={:08X} physical_cursor={:08X} physical_ticket={:08X}",
+                issue.frame,issue.boundary.device,issue.boundary.ticket,issue.boundary.prefix,
+                cursor_packet,ticket_packet,OriginalFencePacketAddress(w.address+4u),
+                OriginalFencePacketAddress(w.address),w.EncodedCursor(),cursor_destination,ticket_destination);
+          }
+        }
+      } catch(...) {} // Diagnostics never change original signal delivery.
+    }
     PublishNativePrefixLocked(true);
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)
     // A standalone ticket can label commands already transferred by the

@@ -19,6 +19,63 @@ constexpr uint32_t NativeGuestWordForHost(uint32_t value,uint32_t encoded_addres
     default: return value;
   }
 }
+// Encoded-address writes align to a 32-bit word; the low two address
+// bits select the byte permutation, not an offset into the word.
+template<class Store>
+void StoreNativeGuestWord(uint32_t address,uint32_t value,Store&& store) {
+  store(address&~3u,NativeGuestWordForHost(value,address));
+}
+template<class Load>
+uint32_t LoadNativeGuestWord(uint32_t address,Load&& load) {
+  return NativeGuestWordForHost(load(address&~3u),address);
+}
+// CP read-pointer and scratch writeback use store_and_swap rather than
+// an encoded address. Preserve the exact byte address, including low bits.
+template<class Store>
+void StoreNativeGuestBigEndianWord(uint32_t address,uint32_t value,Store&& store) {
+  store(address,NativeGuestWordForHost(value,2u));
+}
+// Pinned CP REG_TO_MEM: exactly one register read before the memory store.
+template<class Register,class Store>
+void DeliverNativeGuestRegisterWord(uint32_t reg,uint32_t address,Register&& read,Store&& store) {
+  const uint32_t value=read(reg);
+  StoreNativeGuestWord(address,value,store);
+}
+// Pinned CP MEM_WRITE: consume and store each word before reading the next;
+// uint32_t increment preserves endian selection and original address wrap.
+template<class Next,class Store>
+void DeliverNativeGuestMemoryWords(uint32_t address,uint32_t words,Next&& next,Store&& store) {
+  for(uint32_t i=0;i<words;++i,address+=4u) {
+    const uint32_t value=next();
+    StoreNativeGuestWord(address,value,store);
+  }
+}
+// Pinned CP COND_WRITE: unsigned masked operand vs unmasked reference.
+// The original poll (memory or register) occurs even for NEVER/ALWAYS.
+constexpr bool NativeGuestCompare(uint32_t condition,uint32_t value,uint32_t mask,uint32_t reference) noexcept {
+  const uint32_t v=value&mask;
+  switch(condition&7u) {
+    case 0u:return false;
+    case 1u:return v<reference;
+    case 2u:return v<=reference;
+    case 3u:return v==reference;
+    case 4u:return v!=reference;
+    case 5u:return v>=reference;
+    case 6u:return v>reference;
+    default:return true;
+  }
+}
+struct NativeGuestConditionalWord {
+  uint32_t control=0,poll=0,reference=0,mask=0,destination=0,value=0;
+};
+template<class ReadRegister,class Load,class WriteRegister,class Store>
+void DeliverNativeGuestConditionalWord(NativeGuestConditionalWord event,
+    ReadRegister&& read_register,Load&& load,WriteRegister&& write_register,Store&& store) {
+  const uint32_t value=(event.control&0x10u)?LoadNativeGuestWord(event.poll,load):read_register(event.poll);
+  if(!NativeGuestCompare(event.control,value,event.mask,event.reference))return;
+  if(event.control&0x100u)StoreNativeGuestWord(event.destination,event.value,store);
+  else write_register(event.destination,event.value);
+}
 template<class Register,class Counter,class Store>
 void DeliverNativeGuestCompletionWord(NativeGuestCompletionWord event,
     Register&& write_initiator,Counter&& read_counter,Store&& store) {

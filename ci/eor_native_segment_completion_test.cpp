@@ -61,6 +61,51 @@ static void TestNativeGuestSignalDelivery(){
   }
   std::cout<<cases<<" typed native writeback and IRQ delivery cases passed\n";
 }
+static void TestNativeGuestMemoryDelivery(){
+  uint32_t rng=0x9516d483u;
+  const auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+  constexpr unsigned permutation[4][4]={{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1}};
+  const auto swap=[&](uint32_t v,uint32_t mode){
+    uint32_t result=0;
+    for(unsigned b=0;b<4u;++b)result|=((v>>(permutation[mode&3u][b]*8u))&0xffu)<<(b*8u);
+    return result;
+  };
+  uint64_t cases=0;
+  for(unsigned i=0;i<10000u;++i)for(uint32_t mode=0;mode<4u;++mode){
+    const uint32_t address=(i%2u?0xfffffffcu:(next()&~3u))|mode;
+    const uint32_t reg=next(),value=next();
+    unsigned stage=0;
+    DeliverNativeGuestRegisterWord(reg,address,[&](uint32_t r){Check(stage++==0u && r==reg);return value;},
+        [&](uint32_t at,uint32_t word){Check(stage++==1u && at==(address&~3u) && word==swap(value,mode));});
+    Check(stage==2u);++cases;
+    StoreNativeGuestBigEndianWord(address,value,[&](uint32_t at,uint32_t word){Check(at==address && word==swap(value,2u));});++cases;
+    const std::array<uint32_t,5> words{next(),next(),next(),next(),next()};
+    const unsigned count=i%6u;
+    stage=0;
+    DeliverNativeGuestMemoryWords(address,count,[&](){Check(stage%2u==0u && stage/2u<count);return words[stage++/2u];},
+        [&](uint32_t at,uint32_t word){const auto j=stage/2u;Check(stage++%2u==1u && j<count && at==uint32_t((address&~3u)+j*4u) && word==swap(words[j],mode));});
+    Check(stage==2u*count);++cases;
+    for(uint32_t cond=0;cond<8u;++cond)for(bool mem_poll:{false,true})for(bool mem_write:{false,true}){
+      const uint32_t control=(next()&~0x117u)|cond|(mem_poll?0x10u:0u)|(mem_write?0x100u:0u);
+      const uint32_t dest=next(),raw=next(),mask=next();
+      const uint32_t v=mem_poll?swap(raw,mode):raw;
+      const uint32_t masked=v&mask;
+      const uint32_t ref=i%3u==0u?masked:(i%3u==1u?0u:next());
+      const int relation=masked==ref?0:(masked<ref?-1:1);
+      // Separate truth table indexed by relation, not a transcription of switch.
+      constexpr bool matches[8][3]={{false,false,false},{true,false,false},{true,true,false},{false,true,false},{true,false,true},{false,true,true},{false,false,true},{true,true,true}};
+      const bool expected=matches[cond][relation+1];
+      stage=0;
+      DeliverNativeGuestConditionalWord({control,address,ref,mask,dest,value},
+          [&](uint32_t r){Check(!mem_poll && stage++==0u && r==address);return raw;},
+          [&](uint32_t at){Check(mem_poll && stage++==0u && at==(address&~3u));return raw;},
+          [&](uint32_t r,uint32_t word){Check(expected && !mem_write && stage++==1u && r==dest && word==value);},
+          [&](uint32_t at,uint32_t word){Check(expected && mem_write && stage++==1u && at==(dest&~3u) && word==swap(value,dest));});
+      Check(stage==(expected?2u:1u));++cases;
+    }
+  }
+  std::cout<<cases<<" native memory delivery and conditional-write cases passed\n";
+}
 static void TestOriginalSourceScopeEpoch(){
   NativeSourceScopeEpoch scope;
   const auto initial=scope.Read();
@@ -249,6 +294,94 @@ static void TestRecoveryRevokesSourceAuthority(){
   }
   std::cout<<"40000 original recovery authority transition cases passed\n";
 }
+static void TestSealedSourceAuthority(){
+  struct Device {}; struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  Device d,d2;Context c,c2;
+  uint64_t cases=0;
+  for(unsigned i=0;i<10000;++i) for(unsigned mode=0;mode<12;++mode) for(bool observed:{false,true}) {
+    OriginalSegmentAuthority auth;
+    G g(&d,&c,&auth);
+    const uint32_t ticket=0xfffffffeu+i*2u;
+    const std::array<NativeSegmentBoundary,3> marks{{
+      {4,ticket,3,OriginalFenceWritebackIdentity{0x10000u,1u,0x2000u}},
+      {4,ticket+2u,3,OriginalFenceWritebackIdentity{0x10000u,2u,0x3000u}},
+      {4,ticket+4u,9,OriginalFenceWritebackIdentity{0x10000u,3u,0x4000u}}}};
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(marks).first(2),1));g.MarkFlushed();
+    if(observed)Check(g.Observe(1));
+    Check(g.Completed(1,4,ticket)==observed);
+    auto final=marks;auto view=std::span<const NativeSegmentBoundary>(final);
+    size_t commands=9,expected=2;uint32_t device=4;uint64_t frame=1;
+    switch(mode){
+      case 0:break;
+      case 1:final[0].prefix=2;break;
+      case 2:final[0].ticket-=2u;break;
+      case 3:final[0].writeback->cursor+=4u;break;
+      case 4:final[0].writeback->segment^=1u;break;
+      case 5:final[0].writeback->address+=8u;break;
+      case 6:final[0].writeback.reset();break;
+      case 7:view=view.first(1);break;
+      case 8:commands=8;break;
+      case 9:device=8;break;
+      case 10:expected=0;break;
+      case 11:frame=2;break;
+    }
+    Check(g.ValidateSealedPrefix(frame,view,commands,device,expected)==(mode==0));
+    if(mode==0){Check(auth.Valid());Check(g.Observe(1));Check(g.CompletedWriteback(1,4,ticket)==marks[0]);}
+    else {Check(!auth.Valid() && !g.failed && !g.HasSourceAuthority());Check(!g.Completed(1,4,ticket));Check(!g.CompletedWriteback(1,4,ticket));Check(!g.BeginSignal() && !g.Observe(1));G next(&d2,&c2,&auth);Check(!next.HasSourceAuthority());Check(g.completion.LastCompleted()==(observed?1u:0u));}
+    ++cases;
+  }
+  {OriginalSegmentAuthority auth;G g(&d,&c,&auth);const NativeSegmentBoundary bad{4,0,0};Check(!g.ValidateSealedPrefix(1,std::span(&bad,1),9,4,0));Check(auth.Valid());Check(g.ValidateSealedPrefix(1,{},9,4,0));g.InvalidateSource();Check(!auth.Valid() && !g.failed);}
+  std::cout<<cases<<" sealed-prefix transition cases passed\n";
+}
+static void TestWritebackCommit(){
+  struct Device {};struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  Device d;Context c;
+  for(unsigned i=0;i<10000u;++i){
+    OriginalSegmentAuthority auth;G g(&d,&c,&auth);
+    uint32_t t=0xfffffffeu+2u*i;
+    const std::array<NativeSegmentBoundary,2> marks{{{4,t,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}}, {4,t+2u,2,OriginalFenceWritebackIdentity{0x10000u,2,0x3000u}}}};
+    unsigned calls=0;auto commit=[&](const NativeSegmentBoundary&) noexcept {++calls;return true;};
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(marks).first(1),1));
+    Check(!g.TryCommitWriteback(1,marks[0],commit));g.MarkFlushed();
+    Check(!g.TryCommitWriteback(1,marks[0],commit));
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(marks).last(1),2));g.MarkFlushed();
+    Check(g.Observe(1));
+    Check(!g.TryCommitWriteback(1,marks[1],commit));
+    Check(!g.TryCommitWriteback(2,marks[0],commit));
+    auto wrong=marks[0];wrong.writeback->address+=8u;
+    Check(!g.TryCommitWriteback(1,wrong,commit));
+    wrong=marks[0];wrong.prefix+=1u;Check(!g.TryCommitWriteback(1,wrong,commit));
+    Check(calls==0);
+    Check(!g.TryCommitWriteback(1,marks[0],[](const NativeSegmentBoundary&) noexcept {return false;}));
+    Check(g.TryCommitWriteback(1,marks[0],commit));
+    Check(!g.TryCommitWriteback(1,marks[0],commit));
+    Check(!g.TryCommitWriteback(1,marks[1],commit));
+    Check(g.Observe(2));Check(g.TryCommitWriteback(1,marks[1],commit));
+    Check(!g.TryCommitWriteback(1,marks[1],commit));Check(calls==2);
+    auth.Revoke();Check(!g.TryCommitWriteback(1,marks[1],commit));
+  }
+  for(bool delivered:{false,true}){
+    OriginalSegmentAuthority auth;G g(&d,&c,&auth);
+    auto commit=[](const NativeSegmentBoundary&) noexcept {return true;};
+    for(uint32_t i=1;i<=NativeSegmentCompletion::Capacity+1u;++i){
+      NativeSegmentBoundary m{4,i*2u,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+      Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(i,std::span(&m,1),i));g.MarkFlushed();Check(g.Observe(i));
+      if(delivered || i==NativeSegmentCompletion::Capacity+1u)Check(g.TryCommitWriteback(i,m,commit)==delivered);
+    }
+  }
+  {OriginalSegmentAuthority auth;G g(&d,&c,&auth);const std::array<NativeSegmentBoundary,2> marks{{{4,2,1},{4,4,2,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}}}};Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,marks,1));g.MarkFlushed();Check(g.Observe(1));Check(!g.TryCommitWriteback(1,marks[1],[](const NativeSegmentBoundary&) noexcept{return true;}));}
+  for(unsigned i=0;i<1000u;++i){
+    OriginalSegmentAuthority auth;
+    std::atomic<bool> entered=false,started=false;
+    unsigned words=0;
+    std::thread recovery([&]{while(!entered.load(std::memory_order_acquire))std::this_thread::yield();started.store(true,std::memory_order_release);auth.Revoke();Check(words==2u);});
+    Check(auth.TryCommit([&]() noexcept {++words;entered.store(true,std::memory_order_release);while(!started.load(std::memory_order_acquire))std::this_thread::yield();Check(auth.Valid());++words;return true;}));
+    recovery.join();Check(!auth.Valid());Check(!auth.TryCommit([&]() noexcept{++words;return true;}));Check(words==2u);
+  }
+  std::cout<<"10000 ordered writeback trials, 514 ledger retirement cases, missing witness and 1000 concurrent recovery trials passed\n";
+}
 static void TestTicketChronology(){
   // All adjacent deltas are valid under the old check, but the total
   // traverses an entire counter and repeats the same ticket in one frame.
@@ -310,9 +443,12 @@ static void TestTicketChronology(){
 }
 int main(){
   TestNativeGuestSignalDelivery();
+  TestNativeGuestMemoryDelivery();
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
   TestRecoveryRevokesSourceAuthority();
+  TestSealedSourceAuthority();
+  TestWritebackCommit();
   TestTicketChronology();
   NativeSegmentCompletion q;
   const std::array<NativeSegmentBoundary,3> batch{{{4,0xfffffffeu,3},{4,0,3},{4,2,9}}};

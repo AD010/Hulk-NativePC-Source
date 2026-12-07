@@ -18,7 +18,7 @@ static void TestClearRegions(){
   Check(e.ClearRegion(0x10u,E::Rect{0,0,4,8},color,depth));
   Check(!e.Resolve(4) && !e.ReadyForOpenPrefix());
   Check(e.ClearRegion(0x20u,std::nullopt,color,depth));
-  Check(e.DrawWithTests(1u) && !e.DrawWithTests(2u));
+  Check(e.DrawWithTests(1u) && e.DrawWithTests(2u) && !e.DrawWithTests(0x12u));
   Check(e.ClearRegion(0x10u,E::Rect{4,0,8,8},color,depth));
   Check(e.Draw() && e.ReadyForOpenPrefix());
   Check(!e.MatchesClearExtents(different,depth,true,false));
@@ -68,15 +68,45 @@ static void TestClearRegions(){
       Check(actual.Resolve(0)==(coverage[0]==UINT64_MAX));
       Check(actual.Resolve(4)==(coverage[1]==UINT64_MAX));
       for(uint32_t control=0;control<4u;++control)
-        Check(actual.DrawWithTests(control)==(coverage[0]==UINT64_MAX &&
+        Check(actual.DrawWithTests(control|0x10u)==(coverage[0]==UINT64_MAX &&
             (!(control&2u) || coverage[1]==UINT64_MAX) && (!(control&1u) || coverage[2]==UINT64_MAX)));
       ++checks;
     }
   }
   std::cout<<checks<<" independent partial clear transitions and 2400000 aspect checks passed\n";
 }
+static void TestConstantDepthComparisons(){
+  using E=NativeIndependentSurfaceEpochs;
+  uint64_t checks=0;
+  for(unsigned i=0;i<1000u;++i)for(unsigned present=0;present<4u;++present)
+  for(unsigned initialized=0;initialized<8u;++initialized){
+    E e;const uint32_t color=(present&1u)?4u:0u,depth=(present&2u)?8u:0u;
+    Check(e.Observe(color,depth));
+    if(color && (initialized&1u))Check(e.FullClear(1u));
+    if(depth && (initialized&2u))Check(e.FullClear(0x10u));
+    if(depth && (initialized&4u))Check(e.FullClear(0x20u));
+    for(uint32_t compare=0;compare<8u;++compare)for(uint32_t enabled=0;enabled<4u;++enabled){
+      const uint32_t control=enabled|(compare<<4u)|(i<<8u);
+      const bool reads=bool(enabled&2u) && compare>0u && compare<7u;
+      const bool expected=(color||depth) && (!color||(initialized&1u)) &&
+          (!enabled||depth) && (!reads||(initialized&2u)) && (!(enabled&1u)||(initialized&4u));
+      Check(e.DrawWithTests(control)==expected);
+      Check(OriginalDepthReadsPrior(control)==reads);
+      Check(e.Resolve(4)==bool(depth&&(initialized&2u))); // Draw must not credit depth
+      ++checks;
+    }
+  }
+  E partial;Check(partial.Observe(4,8));Check(partial.ClearRegion(1u,{}, {8,8},{8,8}));
+  Check(partial.ClearRegion(0x10u,E::Rect{0,0,4,8},{8,8},{8,8}));
+  Check(partial.DrawWithTests(2u) && partial.DrawWithTests(0x72u) && !partial.DrawWithTests(0x12u));
+  Check(!partial.ReadyForOpenPrefix() && !partial.Resolve(4));
+  Check(partial.ClearRegion(0x10u,E::Rect{4,0,8,8},{8,8},{8,8}));
+  Check(partial.ReadyForOpenPrefix() && partial.Resolve(4));
+  std::cout<<checks<<" constant-depth admission cases passed\n";
+}
 int main(){
   TestClearRegions();
+  TestConstantDepthComparisons();
   NativeIndependentSurfaceEpochs epochs;
   Check(!epochs.Draw() && !epochs.Resolve(0));
   Check(epochs.Observe(4,8));
@@ -126,7 +156,7 @@ int main(){
       const auto mask=(color.value_or(0)?1u:0u)|((control&2u)?0x10u:0u)|((control&1u)?0x20u:0u);
       const bool expected=color && depth && (color.value_or(0)||depth.value_or(0)) &&
           (!control || depth.value_or(0)) && (ready&mask)==mask;
-      Check(actual.DrawWithTests(control)==expected);
+      Check(actual.DrawWithTests(control|0x10u)==expected);
     }
     Check(!actual.Resolve(1) && !actual.Resolve(3));
   }

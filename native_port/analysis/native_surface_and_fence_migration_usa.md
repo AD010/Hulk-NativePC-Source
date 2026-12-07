@@ -476,3 +476,144 @@ clears, a missing column and changed extent. The new full graph tests
 are not yet executed in Windows or the complete source checkout.
 This broadens the EDRAM-independent path, not proof of all image
 lifetimes or removal of the original timing owner.
+
+
+### 2026-12-08 — sealed source completion authority
+
+Continuation of main 524a02f8b9ace538e5ca4b9ef9a268d5670e9c50.
+The previous live FinishLive path stopped issuing additional source labels
+on a final prefix mismatch, but Completed/CompletedWriteback could still
+return older labels from the same fence generation. A successful GPU fence
+does not repair a contradicted source identity.
+
+The production executor now validates the entire sealed prefix through
+NativeSegmentSyncGeneration::ValidateSealedPrefix. An inconsistent submitted
+prefix revokes the source-authority latch, including existing completed
+labels, without poisoning the separate GPU resource lifetime fence. An
+aborted live frame with already submitted checkpoints also revokes source
+authority. A subsequent context/scene replacement cannot restore it.
+An invalid not-yet-submitted boundary list with no matching ledger records
+does not revoke otherwise valid authority. This is deliberately fail-closed
+until an authenticated guest-service reset exists. It does not change the
+physical memory-write, IRQ, or ring ownership, and it is not a transaction
+lock for a future physical writer.
+
+The exact baseline header Git blob 82ff338aed67a40fa7afe271891e091fb304b6ad
+was reconstructed locally and hash-checked. Modified local and remote
+header blob 7f837e35ba59cee687c29898ddf7bb14f0ffc1af matches. A focused
+test of the new function passed 240000 cases each under GCC and Clang
+C++20, -Wall -Wextra -Werror -pedantic, no AVX/AVX2, ASan/UBSan: 12
+final-prefix conditions, before and after fence observation, including
+ticket rollover, address/cursor/segment changes, lost writeback metadata,
+wrong frame/device, and unexpected/truncated checkpoints. The same new
+test body is integrated into ci/eor_native_segment_completion_test.cpp.
+The entire Windows regression and game binary have not been built or run
+in this pass. Existing manual Release workflow remains unchanged.
+
+Pinned SDK 4348a344eb86ae456e1ccf7d393085d720cc6ce6 was re-read:
+UpdateWritePointer captures a submission tag before publishing its index,
+ExecutePrimaryBuffer tracks primary ring positions and passes the current
+tag into indirect execution; the read-pointer writeback uses passed_tag_.
+SetSignalGateTagged remains a void observer/gate, not a physical write
+replacement. No gate was installed on incomplete source-tag evidence.
+Next requirement: corroborate the original issue identity at the actual
+ring submission, then transfer exclusive write and dispatch ownership with
+a recovery/commit exclusion protocol and a cancellable pre-Present progress
+path. Do not declare PM4, IRQ, EDRAM or Xenos fully retired.
+
+
+### 2026-12-08 — ordered writeback transaction and recovery exclusion
+
+Continued from bba3fa864915255c89d3f581b05bdaa50caf1b5f.
+The native segment ledger now exposes ordered, exactly-once writeback
+commit, requiring the complete immutable source boundary and an observed
+real fence. It refuses missing witnesses, out-of-order requests, duplicates
+and any history in which an undelivered checkpoint has been evicted.
+A failed callback may be retried only if it produced no side effects.
+The process-lifetime recovery authority serializes the bounded CPU
+transaction against Revoke, which the existing original recovery hook
+calls before its original body. The transaction callback must not wait
+for GPU progress, dispatch IRQs or reenter capture/recovery. This is a
+transaction primitive, not a complete source ownership transfer; no
+production physical memory callback has been switched to it.
+
+The locally tested modified header Git SHA dcb21b414585c66d64b13d642819db97bbc13cb4
+matches the remote commit c09962c63de1ce8c9103fdf6add0d1406c560eb9.
+GCC and Clang strict C++20, no AVX/AVX2, ASan/UBSan:
+10000 ordered writeback trials, 514 ledger retirement cases, one missing
+witness case and 1000 concurrent recovery trials per compiler. Repeated
+240000 prior sealed-prefix cases per compiler on the new header.
+The test callback simulates the memory transaction; it does not write
+game memory. The new test body is included in the existing CI regression
+(d2aa99419f5ceef597b7dc94408e90e2f8013233). Full MSVC and real Vulkan
+runtime tests are outstanding. No manual Release workflow changes.
+
+Re-read pinned SDK command_processor.cpp: EVENT_WRITE_SHD and INTERRUPT
+still run after PassSignalGate. UpdateWritePointer and TrackSubmissions
+associate submission tags with primary-ring indices, not unique original
+writeback command provenance. Actual issue-to-submission identity and
+exclusive ownership of both physical words must still be established.
+Do not replace these paths with an unconditional native acknowledgment.
+
+
+### 2026-12-08 — native guest memory delivery and independent constant depth tests
+
+Continuation of dfb5d89b17c5eebe4c2d6cb33294540618ed19f8.
+Re-read pinned SDK 4348a344eb86ae456e1ccf7d393085d720cc6ce6,
+command_processor.cpp blob a54d6d8f460cc8155e2dc93806c5872e75483f11:
+REG_TO_MEM, MEM_WRITE, COND_WRITE, primary read-pointer and scratch
+writeback. The synchronization-only branches now call the shared
+native guest memory service for actual load/store callbacks. Preserve
+all existing signal gates, register access order, unsigned conditional
+comparison against the unmasked reference, per-word sequence order,
+32-bit address wrap and the distinction between encoded addresses
+and unaligned raw byte addresses. The legacy host-rendering branches
+are unchanged. Memory::store and store_and_swap were cross-checked
+against include/rex/memory/utils.h. The command processor still owns
+delivery timing; this is not exclusive Vulkan completion ownership.
+
+Exact tested native guest signal header blob
+01f2cc86106326a2456969c8ec70df7c101377e7; local/remote match.
+GCC and Clang C++20 strict warnings, no AVX/AVX2, ASan/UBSan:
+1400000 new memory-delivery scenarios per compiler. Independent byte
+permutation and comparison truth-table oracles; actual SDK DLL not
+compiled. Identical new regression body (2894 bytes, FNV1a f20040d4)
+is inserted in the existing native segment CI test.
+Rechecked patch 7bfe0813dd40e0b6fb5d335e17454f42281144b7 against
+the exact pinned SDK text using an independent anchor simulation:
+eight replacements, five required gates, idempotence, 13 rejected
+anchor/gate mutations. This is not execution of the complete Python
+source gate or MSVC build.
+
+Opt-in hulk_eor_signal_witness adds bounded issue/execution witnesses.
+The authenticated issue hook logs both physical packet header addresses
+using SDK Memory::GetPhysicalAddress, only for the same virtual memory
+base and valid physical addresses. The actual SDK EVENT_WRITE_SHD path
+logs the physical executed packet, encoded destination and value after
+delivery. This allows exact runtime matching rather than matching a
+ticket number alone. The source mapping was checked in xmemory.cpp
+blob bc997342658d2e0a433972f0c6121b8ee124a81f. No game trace has been
+collected with this flag. Neither the trace nor the memory service
+switches the timing owner or activates TryCommitWriteback.
+
+EDRAM-independent admission now shares OriginalDepthReadsPrior with
+the existing final target graph. Depth NEVER/ALWAYS do not consume
+prior depth; an enabled depth test still requires a bound depth image.
+Stencil stays conservative, the partial-clear open-prefix barrier
+remains, and Draw does not credit full depth initialization. Resolve
+still requires proved full contents. Actual inherited backing/handoff
+paths and legacy synchronization remain unchanged. Local/remote
+modified header blob 110d9ae9f205c179ed1588c21434b876cb691e3a; original
+clear-coverage and Resolve region headers hash-verified against
+b81cd95bbe9c1a38840bb55c9003127617537b91 and
+d387b30a1db79b046900545889cae48356283f00. GCC and Clang, ASan/UBSan,
+strict warnings and no AVX/AVX2: 1024000 focused depth admission
+scenarios per compiler; matching test body added to the existing
+epoch regression. Full graph/Windows integration not yet run.
+
+Re-executed previously compiled sealed-prefix and ordered-writeback
+focused regressions on both compilers. No full Windows compilation,
+physical Vulkan game run, verified source-to-native completion trace,
+or exclusive physical writer/IRQ transfer in this pass. The sole manual
+Release workflow is unchanged. Do not claim complete EDRAM/PM4/IRQ/Xenos
+retirement.
