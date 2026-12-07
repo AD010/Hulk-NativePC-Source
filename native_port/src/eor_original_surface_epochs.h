@@ -199,25 +199,42 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
         return at[i][slot]!=none && bindings[at[i][slot]].raw==raw?
             bindings[at[i][slot]].native_id:raw;
       };
+      // Object-level logical descriptions arrived after the epoch adapter
+      // was introduced. Keep their owner synchronized with the replay-local
+      // key, without changing the immutable source snapshot or accepting
+      // a description that was captured for an unrelated source object.
+      const auto remap_description=[&](std::optional<OriginalSurfaceObject>& desc,
+                                      size_t slot,uint32_t raw) {
+        if(!desc)return true;
+        if(desc->owner!=raw || !raw)return false;
+        desc->owner=translate(slot,raw);
+        return true;
+      };
+      if(!remap_description(live.original_depth_description,4,
+                            live.original_depth_guest_object))return false;
       live.original_rt0_guest_object=translate(0,live.original_rt0_guest_object);
       live.original_depth_guest_object=translate(4,live.original_depth_guest_object);
       if(live.original_color_attachments)
         for(size_t slot=0;slot<4;++slot) {
           auto& a=(*live.original_color_attachments)[slot];
+          if(!remap_description(a.description,slot,a.guest_object))return false;
           a.guest_object=translate(slot,a.guest_object);
         }
+      return true;
     };
     if(command.draw_ordinal!=UINT32_MAX) {
       auto& draw=result->calls[command.draw_ordinal];
-      if(draw.observed_vs_matrices)remap(*draw.observed_vs_matrices);
+      if(draw.observed_vs_matrices && !remap(*draw.observed_vs_matrices))return {};
     }
     if(command.captured_clear_targets) {
       auto copy=std::make_shared<OriginalVsMatrices>(*command.captured_clear_targets);
-      remap(*copy);command.captured_clear_targets=std::move(copy);
+      if(!remap(*copy))return {};
+      command.captured_clear_targets=std::move(copy);
     }
     if(command.captured_resolve_targets) {
       auto copy=std::make_shared<OriginalVsMatrices>(*command.captured_resolve_targets);
-      remap(*copy);command.captured_resolve_targets=std::move(copy);
+      if(!remap(*copy))return {};
+      command.captured_resolve_targets=std::move(copy);
     }
     if(command.kind==CommandKind::Resolve && command.gpr[1]<4u &&
        command.captured_resolve_color_owner && at[i][command.gpr[1]]!=none) {
