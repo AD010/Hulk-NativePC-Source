@@ -259,6 +259,15 @@ struct NativeReplayProgress {
   void (*prefix_recorded)(void*,size_t)=nullptr;
   void Record(size_t prefix) const {if(prefix_recorded)prefix_recorded(state,prefix);}
 };
+// Verify an immutable, absolutely numbered Draw segment without requiring
+// a terminal Present. This does not validate the target graph, issue GPU
+// work, or establish source ticket completion.
+std::vector<native::IndexedDraw> ValidateOriginalAotDrawSegment(
+    uint64_t source_frame,uint32_t first_ordinal,
+    std::span<const xdk::RawDraw> original_draws,
+    std::span<const BoundIndexedDraw> draws,
+    const ShaderBank& bank,const EffectCatalog& effects,
+    const ReflectionBank& reflection);
 void ReplayAotScene(const native::FrameGeometry& frame,
                     std::span<const BoundIndexedDraw> draws,
                     const ShaderBank& bank, const EffectCatalog& effects,
