@@ -39,5 +39,51 @@ int main(){
                reads==expected_reads);
   };
   for(auto ticket:edge)for(size_t fail=0;fail<=6u;++fail)trial(ticket,fail);
-  std::cout<<"1004096 native fence comparisons; 56 source read-order/failure cases\n";
+  uint64_t checked=0;
+  for(auto ticket:edge)for(auto issued:edge)for(auto completed:edge)
+  for(size_t fail=0;fail<=3u;++fail){
+    const std::array<uint32_t,3> addr{device+10896u,device+10908u,writeback};
+    const std::array<uint32_t,3> val{writeback,issued,completed};
+    size_t reads=0;
+    const auto result=ReadOriginalFenceWaitSatisfied(device,ticket,
+        [&](uint32_t address,std::byte* out,size_t size) noexcept {
+          Check(reads<addr.size() && address==addr[reads] && size==4u);
+          const auto value=val[reads++];
+          if(reads==fail)return false;
+          for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
+          return true;
+        });
+    if(!ticket)Check(result && *result && !reads);
+    else if(fail)Check(!result && reads==fail);
+    else Check(result && *result==!oracle(ticket,ticket^1u,issued,completed) && reads==3u);
+    ++checked;
+  }
+  for(auto issued:edge)for(auto completed:edge)for(bool empty:{false,true})
+  for(size_t fail=0;fail<=5u;++fail){
+    const std::array<uint32_t,5> addr{device+14928u,device+48u,
+        device+10896u,device+10908u,writeback};
+    const std::array<uint32_t,5> val{0x40000u,empty?0x3fffcu:0x40000u,
+        writeback,issued,completed};
+    size_t reads=0;
+    const auto result=ReadOriginalFenceOutstandingWithoutKick(device,
+        [&](uint32_t address,std::byte* out,size_t size) noexcept {
+          Check(reads<addr.size() && address==addr[reads] && size==4u);
+          const auto value=val[reads++];
+          if(reads==fail)return false;
+          for(unsigned j=0;j<4u;++j)out[j]=std::byte((value>>(24u-8u*j))&255u);
+          return true;
+        });
+    const size_t expected_reads=empty?5u:2u;
+    if(fail && fail<=expected_reads)Check(!result && reads==fail);
+    else if(!empty)Check(!result && reads==expected_reads);
+    else {
+      // Independent wrap-safe check: 0, 1, 2 outstanding are false.
+      const bool expected=completed!=issued && completed!=uint32_t(issued-1u) &&
+                          completed!=uint32_t(issued-2u);
+      Check(result && *result==expected && reads==expected_reads);
+    }
+    ++checked;
+  }
+  std::cout<<"1004096 native fence comparisons; 56 source read-order/failure cases; "
+           <<checked<<" native wait/no-kick cases\n";
 }
