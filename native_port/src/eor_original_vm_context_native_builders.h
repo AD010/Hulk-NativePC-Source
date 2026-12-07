@@ -8,6 +8,7 @@
 #include "eor_original_vm_context_state_builders.h"
 #include "eor_original_vm_context_wall_pickup_builders.h"
 #include "eor_original_vm_context_chatter_builders.h"
+#include "eor_original_vm_context_target_builders.h"
 
 namespace hulk::eor::source_fields {
 // Dispatch only authenticated original method identities (record thunk or
@@ -36,6 +37,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
     case 0x82143680u: case 0x821fc6f8u:
       BuildOriginalContextGetWeaponType(frame,ops);return true;
     default:
+      if(TryBuildOriginalContextTarget(method,frame,ops))return true;
       if(TryBuildOriginalContextWallPickup(method,frame,ops))return true;
       if constexpr(requires(std::uint32_t a){ops.ReadHalf(a);ops.CallContextChatterSound(a,a,a,a,a,a,a,a);}){
         if(TryBuildOriginalContextChatter(method,frame,ops))return true;
