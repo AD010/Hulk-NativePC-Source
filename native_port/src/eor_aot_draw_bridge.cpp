@@ -318,14 +318,13 @@ bool ValidateCapturedOriginalShaderRegisters(
   }
   return true;
 }
-void ReplayAotScene(const native::FrameGeometry& frame,
-                    std::span<const BoundIndexedDraw> draws,
-                    const ShaderBank& bank, const EffectCatalog& effects,
-                    const ReflectionBank& reflection,
-                    ShaderBindingBackend& backend,
-                    const xdk::Frame* exact_original_timeline,
-                    bool* scene_begin_attempted,NativeReplayProgress progress) {
-  if(scene_begin_attempted)*scene_begin_attempted=false;
+namespace {
+std::vector<native::IndexedDraw> ValidateAotDrawBatch(
+    uint64_t source_frame,uint32_t first_ordinal,
+    std::span<const xdk::RawDraw> original_draws,
+    std::span<const BoundIndexedDraw> draws,
+    const ShaderBank& bank,const EffectCatalog& effects,
+    const ReflectionBank& reflection) {
   if (effects.EffectCount() == 0 ||
       effects.ShaderCount() != bank.expected())
     throw std::logic_error("Original EoR effect catalog/shader bank mismatch");
@@ -335,8 +334,13 @@ void ReplayAotScene(const native::FrameGeometry& frame,
   // Every actual Draw shader is checked below BEFORE any GPU BeginScene.
   if (!bank.size())
     throw std::logic_error("No compiled original EoR shader program available");
-  if (draws.empty() && (!exact_original_timeline || !exact_original_timeline->calls.empty()))
+  if(source_frame) {
+    if(original_draws.size()!=draws.size() ||
+       draws.size()>uint64_t(UINT32_MAX)-first_ordinal)
+      throw std::invalid_argument("Incomplete or overflowing original Draw segment");
+  } else if(draws.empty() || first_ordinal || !original_draws.empty()) {
     throw std::logic_error("No original EoR material Draw submissions or Clear-only timeline");
+  }
   // All program identities must resolve BEFORE beginning an irreversible GPU
   // render pass. No placeholder shaders or compatibility GPU fallback.
   std::vector<native::IndexedDraw> commands;
@@ -344,26 +348,18 @@ void ReplayAotScene(const native::FrameGeometry& frame,
   // Reuse the immutable shader-bank reflection across Presents. The
   // per-frame map only retains references to each distinct source module.
   std::map<Digest,std::shared_ptr<const std::vector<SpirvImageResource>>> vsImageCache,psImageCache;
-  uint64_t captured_frame=0;
-  uint32_t expected_draw_ordinal=0;
-  bool captured_source=false,anonymous_source=false;
+  uint32_t expected_draw_ordinal=first_ordinal;
   for (const auto& value : draws) {
     // A real PPC frame is an ordered sequence, not a bag of verified Draws.
     // Shuffling, truncating the leading Draws, or mixing live and offline
     // submissions can replace surfaces using the wrong per-instance state.
-    if(value.draw.source_frame) {
-      if(anonymous_source || value.draw.source_ordinal!=expected_draw_ordinal ||
-         (captured_frame && value.draw.source_frame!=captured_frame))
+    if(source_frame) {
+      if(value.draw.source_frame!=source_frame ||
+         value.draw.source_ordinal!=expected_draw_ordinal)
         throw std::invalid_argument("Captured Xbox source Draw order/frame mismatch");
-      if(expected_draw_ordinal==UINT32_MAX)
-        throw std::invalid_argument("Original EoR Draw ordinal overflow");
       ++expected_draw_ordinal;
-      captured_source=true;
-      captured_frame=value.draw.source_frame;
-    } else {
-      if(captured_source || value.draw.source_ordinal!=UINT32_MAX)
-        throw std::invalid_argument("Mixed live/anonymous original EoR Draw provenance");
-      anonymous_source=true;
+    } else if(value.draw.source_frame || value.draw.source_ordinal!=UINT32_MAX) {
+      throw std::invalid_argument("Live original EoR Draw requires exact XDK frame timeline");
     }
     if (!value.original_model_hash ||
         value.original_surface_ordinal == UINT32_MAX)
@@ -371,7 +367,7 @@ void ReplayAotScene(const native::FrameGeometry& frame,
     if(value.draw.original_vertex_only) {
       const auto* vs=bank.Find(value.vertex_source_sha256,Stage::Vertex);
       const auto* vr=reflection.Find(value.vertex_source_sha256,Stage::Vertex);
-      if(!exact_original_timeline || !value.draw.source_frame || !vs || !vr ||
+      if(!source_frame || !vs || !vr ||
          value.effect_hash || value.pass_index!=0 || value.draw.pixel_shader ||
          value.pixel_source_sha256!=Digest{} ||
          !ExtractOriginalDrawVsMatrices(*vr,value.draw) ||
@@ -470,24 +466,48 @@ void ReplayAotScene(const native::FrameGeometry& frame,
       throw std::logic_error("Uncompiled Xenos shader pair in native EoR draw");
     commands.push_back(value.draw);
   }
+  if(source_frame) {
+    // One-to-one SAME USA call provenance, including nonindexed geometry
+    // linearization, runtime material ownership and exact sampler bindings.
+    for(size_t i=0;i<draws.size();++i)
+      if(!MatchesOriginalXdkDraw(original_draws[i],draws[i]))
+        throw std::invalid_argument(
+            "Native indexed EoR Draw disagrees with the original USA XDK call");
+  }
+  return commands;
+}
+} // namespace
+std::vector<native::IndexedDraw> ValidateOriginalAotDrawSegment(
+    uint64_t source_frame,uint32_t first_ordinal,
+    std::span<const xdk::RawDraw> original_draws,
+    std::span<const BoundIndexedDraw> draws,
+    const ShaderBank& bank,const EffectCatalog& effects,
+    const ReflectionBank& reflection) {
+  if(!source_frame)throw std::invalid_argument("Missing original Draw segment frame");
+  return ValidateAotDrawBatch(source_frame,first_ordinal,original_draws,draws,bank,effects,reflection);
+}
+void ReplayAotScene(const native::FrameGeometry& frame,
+                    std::span<const BoundIndexedDraw> draws,
+                    const ShaderBank& bank, const EffectCatalog& effects,
+                    const ReflectionBank& reflection,
+                    ShaderBindingBackend& backend,
+                    const xdk::Frame* exact_original_timeline,
+                    bool* scene_begin_attempted,NativeReplayProgress progress) {
+  if(scene_begin_attempted)*scene_begin_attempted=false;
+  // Use the same shader/geometry checks for the full-frame caller and
+  // for future incremental callers. Keep all graph admission below.
+  const auto commands=exact_original_timeline ?
+      ValidateOriginalAotDrawSegment(exact_original_timeline->sequence,0,
+          exact_original_timeline->calls,draws,bank,effects,reflection) :
+      ValidateAotDrawBatch(0,0,{},draws,bank,effects,reflection);
   // The live EoR Vulkan presenter must replay the COMPLETE source
   // RT/ClearF/Resolve/Tiling/Present chronology. A backend which cannot
   // reproduce even one source command is rejected before BeginScene.
   if(exact_original_timeline) {
     const auto& source=*exact_original_timeline;
-    if(!xdk::ValidateOriginalCommandTimeline(source) ||
-       (!draws.empty() && (!captured_source || captured_frame!=source.sequence)) ||
-       source.calls.size()!=draws.size())
+    if(!xdk::ValidateOriginalCommandTimeline(source))
       throw std::invalid_argument(
           "Incomplete original Xbox XDK command timeline for native GPU");
-    // One-to-one SAME USA call provenance. An original DrawVertices
-    // requires prior source-verified sequential host-index linearization;
-    // DrawVerticesUP, wrong device or count cannot substitute a host Draw.
-    // Validate all call pairs BEFORE GPU-side-effect eligibility checks.
-    for(size_t i=0;i<draws.size();++i)
-      if(!MatchesOriginalXdkDraw(source.calls[i],draws[i]))
-        throw std::invalid_argument(
-            "Native indexed EoR Draw disagrees with the original USA XDK call");
     if(!backend.CanReplayOriginalXdkTimeline(source))
       throw std::invalid_argument(
           "Incomplete original Xbox XDK command timeline for native GPU");
@@ -510,11 +530,6 @@ void ReplayAotScene(const native::FrameGeometry& frame,
         terminal_resolved=true;
     }
   }
-  // A captured live USA Draw must never bypass its original RT/depth/resolve
-  // chronology. Anonymous offline scenes remain usable for unit tests.
-  if(captured_source && !exact_original_timeline)
-    throw std::invalid_argument(
-        "Live original EoR Draw requires exact XDK frame timeline");
   // Shader/texture source validation above is complete. Vulkan prepares
   // actual PSOs and validates native geometry before opening any GPU scene;
   // a driver compile failure is no longer allowed halfway through a frame.
