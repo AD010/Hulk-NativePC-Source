@@ -38,7 +38,7 @@ if(BUILD_TESTING)
         target_compile_options(hulkpc_sm3_world_hd_overrides_test PRIVATE -UNDEBUG)
     endif()
     add_test(NAME hulkpc_sm3_world_hd_overrides COMMAND hulkpc_sm3_world_hd_overrides_test)
-    foreach(test IN ITEMS original_model_owner model_crosswalk float_reads sparse_material world_signed_sources authored_materials authored_pass authored_source_signs authored_textures original_mesh_crosswalk original_pc_routes float_lane_proof owner_generation mesh_owner_table draw_transaction stage_pair_mesh_owner original_factory_witness world_texture_generation complete_texture_coverage global_draw_witness original_view_screen original_view_depth original_time pc_light_draw_witness verified_program_cache driver_state_scope screen_rect_route shared_float_witness vertex_bank_resource destruction258_owner destruction273_owner source_material_loader original_bone_draw destruction326_owner destruction334_owner destruction336_owner destruction338_owner source_breakable_stages pc_breakable_stage_witness pc_breakable_resource source_breakable_footers pc_relocated_breakable source_breakable_submodels source_sampler_catalog source_fetch_catalog source_texture_slots owned_external_textures owned_material_coherence alias_owner_crosswalk original_model_read_trace original_model_lifetime original_technique_catalog skinning_contract source_bone_transfer skeleton_rig physics_object_transform physics_handle_witness physics_command_queue source_outline retail_packet_draw retail_packet_entry)
+    foreach(test IN ITEMS original_model_owner model_crosswalk float_reads sparse_material world_signed_sources authored_materials authored_pass authored_source_signs authored_textures original_mesh_crosswalk original_pc_routes float_lane_proof owner_generation mesh_owner_table draw_transaction stage_pair_mesh_owner original_factory_witness world_texture_generation complete_texture_coverage global_draw_witness original_view_screen original_view_depth original_time pc_light_draw_witness verified_program_cache driver_state_scope screen_rect_route shared_float_witness vertex_bank_resource destruction258_owner destruction273_owner source_material_loader original_bone_draw destruction326_owner destruction334_owner destruction336_owner destruction338_owner source_breakable_stages pc_breakable_stage_witness pc_breakable_resource source_breakable_footers pc_relocated_breakable source_breakable_submodels source_sampler_catalog source_fetch_catalog source_texture_slots owned_external_textures owned_material_coherence alias_owner_crosswalk original_model_read_trace original_model_lifetime original_technique_catalog skinning_contract source_bone_transfer skeleton_rig physics_object_transform physics_handle_witness physics_command_queue source_outline retail_packet_draw retail_packet_entry prepared_breakable_physics prepared_relocated_breakable)
         add_executable(hulkpc_sm3_${test}_test tests/test_sm3_${test}.cpp)
         target_include_directories(hulkpc_sm3_${test}_test PRIVATE src)
         target_compile_features(hulkpc_sm3_${test}_test PRIVATE cxx_std_20)
@@ -54,6 +54,30 @@ if(BUILD_TESTING)
         # declaration without linking or invoking a retail process.
         add_library(hulkpc_sm3_retail_packet_shim_compile OBJECT tests/retail_packet_shim_win32_compile.cpp)
         target_include_directories(hulkpc_sm3_retail_packet_shim_compile PRIVATE src)
+    endif()
+    # Private corpus files are optional; default source-only builds require no assets or OpenSSL.
+    set(HULKPC_PHYSICS_CORPUS_DIR "" CACHE PATH "Private directory containing canonical.bin, HQDPHY1.bin, HSM3BST1.bin and HSM3GIX1.bin")
+    if(HULKPC_PHYSICS_CORPUS_DIR)
+        find_package(OpenSSL REQUIRED)
+        foreach(file IN ITEMS canonical.bin HQDPHY1.bin HSM3BST1.bin HSM3GIX1.bin)
+            if(NOT EXISTS "${HULKPC_PHYSICS_CORPUS_DIR}/${file}")
+                message(FATAL_ERROR "Missing private physics corpus: ${file}")
+            endif()
+        endforeach()
+        foreach(test IN ITEMS prepared_breakable_physics prepared_relocated_breakable)
+            target_compile_definitions(hulkpc_sm3_${test}_test PRIVATE HULK_STAGE_OPENSSL_TEST)
+            target_link_libraries(hulkpc_sm3_${test}_test PRIVATE OpenSSL::Crypto)
+        endforeach()
+        add_test(NAME hulkpc_sm3_prepared_breakable_physics_corpus
+            COMMAND hulkpc_sm3_prepared_breakable_physics_test
+            "${HULKPC_PHYSICS_CORPUS_DIR}/canonical.bin"
+            "${HULKPC_PHYSICS_CORPUS_DIR}/HQDPHY1.bin")
+        add_test(NAME hulkpc_sm3_prepared_relocated_breakable_corpus
+            COMMAND hulkpc_sm3_prepared_relocated_breakable_test
+            "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3GIX1.bin"
+            "${HULKPC_PHYSICS_CORPUS_DIR}/HSM3BST1.bin"
+            "${HULKPC_PHYSICS_CORPUS_DIR}/canonical.bin"
+            "${HULKPC_PHYSICS_CORPUS_DIR}/HQDPHY1.bin")
     endif()
     # The vertex-bank regression uses only an isolated mock D3D9 API.
     target_include_directories(hulkpc_sm3_vertex_bank_resource_test BEFORE PRIVATE tests/fixtures/vertex_bank_mock)
