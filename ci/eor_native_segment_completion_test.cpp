@@ -61,6 +61,51 @@ static void TestNativeGuestSignalDelivery(){
   }
   std::cout<<cases<<" typed native writeback and IRQ delivery cases passed\n";
 }
+static void TestNativeGuestMemoryDelivery(){
+  uint32_t rng=0x9516d483u;
+  const auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+  constexpr unsigned permutation[4][4]={{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1}};
+  const auto swap=[&](uint32_t v,uint32_t mode){
+    uint32_t result=0;
+    for(unsigned b=0;b<4u;++b)result|=((v>>(permutation[mode&3u][b]*8u))&0xffu)<<(b*8u);
+    return result;
+  };
+  uint64_t cases=0;
+  for(unsigned i=0;i<10000u;++i)for(uint32_t mode=0;mode<4u;++mode){
+    const uint32_t address=(i%2u?0xfffffffcu:(next()&~3u))|mode;
+    const uint32_t reg=next(),value=next();
+    unsigned stage=0;
+    DeliverNativeGuestRegisterWord(reg,address,[&](uint32_t r){Check(stage++==0u && r==reg);return value;},
+        [&](uint32_t at,uint32_t word){Check(stage++==1u && at==(address&~3u) && word==swap(value,mode));});
+    Check(stage==2u);++cases;
+    StoreNativeGuestBigEndianWord(address,value,[&](uint32_t at,uint32_t word){Check(at==address && word==swap(value,2u));});++cases;
+    const std::array<uint32_t,5> words{next(),next(),next(),next(),next()};
+    const unsigned count=i%6u;
+    stage=0;
+    DeliverNativeGuestMemoryWords(address,count,[&](){Check(stage%2u==0u && stage/2u<count);return words[stage++/2u];},
+        [&](uint32_t at,uint32_t word){const auto j=stage/2u;Check(stage++%2u==1u && j<count && at==uint32_t((address&~3u)+j*4u) && word==swap(words[j],mode));});
+    Check(stage==2u*count);++cases;
+    for(uint32_t cond=0;cond<8u;++cond)for(bool mem_poll:{false,true})for(bool mem_write:{false,true}){
+      const uint32_t control=(next()&~0x117u)|cond|(mem_poll?0x10u:0u)|(mem_write?0x100u:0u);
+      const uint32_t dest=next(),raw=next(),mask=next();
+      const uint32_t v=mem_poll?swap(raw,mode):raw;
+      const uint32_t masked=v&mask;
+      const uint32_t ref=i%3u==0u?masked:(i%3u==1u?0u:next());
+      const int relation=masked==ref?0:(masked<ref?-1:1);
+      // Separate truth table indexed by relation, not a transcription of switch.
+      constexpr bool matches[8][3]={{false,false,false},{true,false,false},{true,true,false},{false,true,false},{true,false,true},{false,true,true},{false,false,true},{true,true,true}};
+      const bool expected=matches[cond][relation+1];
+      stage=0;
+      DeliverNativeGuestConditionalWord({control,address,ref,mask,dest,value},
+          [&](uint32_t r){Check(!mem_poll && stage++==0u && r==address);return raw;},
+          [&](uint32_t at){Check(mem_poll && stage++==0u && at==(address&~3u));return raw;},
+          [&](uint32_t r,uint32_t word){Check(expected && !mem_write && stage++==1u && r==dest && word==value);},
+          [&](uint32_t at,uint32_t word){Check(expected && mem_write && stage++==1u && at==(dest&~3u) && word==swap(value,dest));});
+      Check(stage==(expected?2u:1u));++cases;
+    }
+  }
+  std::cout<<cases<<" native memory delivery and conditional-write cases passed\n";
+}
 static void TestOriginalSourceScopeEpoch(){
   NativeSourceScopeEpoch scope;
   const auto initial=scope.Read();
@@ -398,6 +443,7 @@ static void TestTicketChronology(){
 }
 int main(){
   TestNativeGuestSignalDelivery();
+  TestNativeGuestMemoryDelivery();
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
   TestRecoveryRevokesSourceAuthority();
