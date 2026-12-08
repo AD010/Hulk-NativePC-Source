@@ -111,6 +111,24 @@ int main(){
     Check(!OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,std::nullopt));
     Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,0xc6d19eaeu));
     Check(OriginalSettingsRecoveryStateAllowed(std::nullopt,std::nullopt));
+    // A StateEnter missed by the wrapper may be recovered only while
+    // the source-authenticated Settings root is the current committed page.
+    Check(OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
+        0xc6d19eaeu,false));
+    for(unsigned i=1;i<65536;++i)
+      Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
+          0xc6d19eaeu^i,false));
+    Check(!OriginalActiveSettingsRecoveryAllowed(false,true,0xc6d19eaeu,
+        0xc6d19eaeu,false));
+    Check(!OriginalActiveSettingsRecoveryAllowed(true,false,0xc6d19eaeu,
+        0xc6d19eaeu,false));
+    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,std::nullopt,
+        0xc6d19eaeu,false));
+    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
+        std::nullopt,false));
+    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0u,0u,false));
+    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
+        0xc6d19eaeu,true));
   }
   CheckWidgetCallbackOwnership();
   CheckNativeOwnerWitness();
