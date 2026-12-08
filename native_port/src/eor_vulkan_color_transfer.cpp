@@ -3,6 +3,10 @@
 #include "RenderDeviceVk.h"
 #include "TextureVk.h"
 #include "TextureView.h"
+#include "Shader.h"
+#include "ShaderResourceBinding.h"
+#include "eor_native_spatial_aa.h"
+#include "eor_native_sample_relayout_spirv.h"
 
 namespace hulk::eor::gpu {
 using namespace Diligent;
@@ -24,10 +28,65 @@ bool VulkanColorTransfer::Initialize(IRenderDevice* device,IDeviceContext* conte
   blit_=reinterpret_cast<PFN_vkCmdBlitImage>(get_device(vk_device->GetVkDevice(),"vkCmdBlitImage"));
   rgba_=rgba.optimalTilingFeatures;
   bgra_=bgra.optimalTilingFeatures;
+  device_=device;
   context_=std::move(vk_context);
   return true;
 }
-bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination) {
+bool VulkanColorTransfer::DrawSpatialAa(ITextureView* source,ITextureView* destination) {
+  const auto& desc=destination->GetTexture()->GetDesc();
+  auto& pso=spatial_pipelines_[desc.Format==TEX_FORMAT_BGRA8_UNORM?1u:0u];
+  if(!pso) {
+    const auto make_shader=[&](const uint32_t* words,size_t bytes,SHADER_TYPE type) {
+      ShaderCreateInfo ci{};
+      ci.Desc.Name="Hulk native spatial AA";
+      ci.Desc.ShaderType=type;ci.Desc.UseCombinedTextureSamplers=false;
+      ci.EntryPoint="main";ci.ByteCode=words;ci.ByteCodeSize=bytes;
+      RefCntAutoPtr<IShader> shader;
+      device_->CreateShader(ci,&shader);
+      if(shader && shader->GetStatus(true)!=SHADER_STATUS_READY)shader.Release();
+      return shader;
+    };
+    const auto code=BuildNativeSpatialAaSpirv();
+    auto vs=make_shader(relayout::kRelayoutVS,sizeof(relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
+    auto ps=make_shader(code.data(),code.size()*sizeof(uint32_t),SHADER_TYPE_PIXEL);
+    if(!vs || !ps)return false;
+    GraphicsPipelineStateCreateInfo ci{};
+    ci.PSODesc.Name="Hulk native spatial AA";
+    ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
+    ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+    ci.pVS=vs;ci.pPS=ps;
+    auto& g=ci.GraphicsPipeline;
+    g.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    g.RasterizerDesc.CullMode=CULL_MODE_NONE;
+    g.DepthStencilDesc.DepthEnable=false;g.DepthStencilDesc.DepthWriteEnable=false;
+    g.DepthStencilDesc.StencilEnable=false;
+    g.NumRenderTargets=1;g.RTVFormats[0]=desc.Format;g.SmplDesc.Count=1;
+    RefCntAutoPtr<IPipelineState> created;
+    device_->CreateGraphicsPipelineState(ci,&created);
+    if(!created || created->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return false;
+    pso=std::move(created);
+  }
+  // All shader/PSO/binding checks precede the first GPU mutation. No
+  // readback, guest surface, upscale, second Present or self-sampling.
+  RefCntAutoPtr<IShaderResourceBinding> binding;
+  pso->CreateShaderResourceBinding(&binding,true);
+  if(!binding)return false;
+  auto* variable=binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source");
+  if(!variable)return false;
+  variable->Set(source);
+  context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  context_->SetRenderTargets(1,&destination,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const Viewport viewport{0.f,0.f,float(desc.Width),float(desc.Height),0.f,1.f};
+  const Rect clip{0,0,int(desc.Width),int(desc.Height)};
+  context_->SetViewports(1,&viewport,desc.Width,desc.Height);
+  context_->SetScissorRects(1,&clip,desc.Width,desc.Height);
+  context_->SetPipelineState(pso);
+  context_->CommitShaderResources(binding,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context_->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
+  context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  return true;
+}
+bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bool spatial_aa) {
   if(!context_ || !source || !destination)return false;
   auto* src=source->GetTexture();
   auto* dst=destination->GetTexture();
@@ -57,6 +116,15 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination) {
   if(src->GetState()==RESOURCE_STATE_UNKNOWN ||
      dst->GetState()==RESOURCE_STATE_UNKNOWN ||
      src->GetState()==RESOURCE_STATE_UNDEFINED)return false;
+  if(spatial_aa) {
+    // The filter accepts only the same physical extent and a distinct,
+    // plain UNORM SRV/RTV. Reject rather than feed back from a swapchain
+    // image or silently claim smoothing on an unsupported format.
+    if(path==NativeColorPresentPath::AlreadyBackbuffer ||
+       !linear8(from.format) || !linear8(to.format) ||
+       from.format!=from.view_format || to.format!=to.view_format)return false;
+    return DrawSpatialAa(source,destination);
+  }
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   if(path==NativeColorPresentPath::AlreadyBackbuffer)return true;
   if(path==NativeColorPresentPath::ExactCopy) {

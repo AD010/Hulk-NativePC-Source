@@ -626,6 +626,50 @@ static void VerifyNativeColorTransfer(IRenderDevice* device,IDeviceContext* cont
   for(size_t i=0;i<rgba.size();i+=4)std::swap(rgba[i],rgba[i+2]);
   if(result.size()!=rgba.size() || std::memcmp(result.data(),rgba.data(),rgba.size())!=0)
     throw std::runtime_error("Native color transfer changed physical pixel values");
+  // Actual production shader and PSO, not an analytic-only AA test.
+  // Restore CPU source RGBA, compare the whole asymmetric fixture against
+  // an independent double precision edge-curvature reference.
+  for(size_t i=0;i<rgba.size();i+=4)std::swap(rgba[i],rgba[i+2]);
+  if(!transfer.Copy(source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
+                    converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),true))
+    throw std::runtime_error("Native spatial AA pipeline failed");
+  const auto filtered=ReadPixels(device,context,converted);
+  if(filtered.size()!=rgba.size())throw std::runtime_error("Spatial AA readback size mismatch");
+  const int width=int(desc.Width),height=int(desc.Height);
+  const auto get=[&](int x,int y,size_t channel) {
+    return double(rgba[(size_t(std::clamp(y,0,height-1))*width+
+        std::clamp(x,0,width-1))*4u+channel])/255.0;
+  };
+  size_t changed=0;
+  for(int y=0;y<height;++y)for(int x=0;x<width;++x) {
+    const auto lum=[&](int px,int py) {
+      return .2126*get(px,py,0)+.7152*get(px,py,1)+.0722*get(px,py,2);
+    };
+    const auto c=lum(x,y),l=lum(x-1,y),r=lum(x+1,y),u=lum(x,y-1),d=lum(x,y+1);
+    const auto hx=std::abs(2*c-l-r),hy=std::abs(2*c-u-d);
+    const auto curvature=(std::max)(hx,hy),peak=(std::max)({c,l,r,u,d});
+    const auto a=.5*std::clamp((curvature-(std::max)(.0625,.125*peak))/
+        (std::max)(curvature,.000001),0.,1.);
+    const auto wx=hx/(std::max)(hx+hy,.000001);
+    const size_t pixel=(size_t(y)*width+x)*4u;
+    for(size_t channel=0;channel<3;++channel) {
+      const auto neighbor=.5*((get(x-1,y,channel)+get(x+1,y,channel))*wx+
+          (get(x,y-1,channel)+get(x,y+1,channel))*(1-wx));
+      const auto expected=std::lround(255.*((1-a)*get(x,y,channel)+a*neighbor));
+      const auto actual=std::to_integer<int>(filtered[pixel+2u-channel]);
+      if(std::abs(expected-actual)>1)throw std::runtime_error("Spatial AA pixel mismatch");
+      if(actual!=rgba[pixel+channel])++changed;
+    }
+    if(filtered[pixel+3u]!=std::byte(rgba[pixel+3u]))
+      throw std::runtime_error("Spatial AA modified center alpha");
+  }
+  if(!changed)throw std::runtime_error("Spatial AA performed no edge filtering");
+  // Turning the option off must again preserve exact unfiltered pixels.
+  if(!transfer.Copy(source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
+                    converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET)) ||
+     ReadPixels(device,context,converted)!=result)
+    throw std::runtime_error("Spatial AA option leaked into exact transfer");
+  std::cout<<"Native spatial AA GPU reference, preserved alpha and exact off mode passed\n";
 }
 
 // Real GPU readback of the production target graph. Separate owner IDs
