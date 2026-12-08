@@ -218,3 +218,26 @@ fallback to kAllSeen, which still needs a separately verified replacement.
 The portable regression now mixes ordinary and saturating sample counts,
 and checks partial result reads and retry: 100002 scenarios per compiler
 (GCC and Clang, ASan/UBSan). Windows integration is not yet tested.
+
+## Host-owned physical fence publication (QA)
+
+In the pinned threaded backend, the normal Signal command previously
+published when the CPU render owner processed the command, and PassSignals
+could publish even sooner after detaching CPU buffers. Both are removed
+from that path. Signal wakes the render owner before Present; Execute
+waits on the existing native DX11/DX12/Vulkan completion method and only
+then advances the guest word. Failure is sticky and later markers cannot
+certify a failed prefix. The title's generic wait checks the failure and
+uses the existing NoRenderer error path instead of endless false progress.
+
+Scope: this does NOT remove the original CPU-fence flag, pre-backend
+PassFence fallback, segment cursor metadata, or remaining 6534 watchdog
+ABI differences. A failed native fence currently ends QA rather than
+performing original recovery. A wait per Signal can add overhead and
+DX12 open occlusion scopes still need safe handling. No certified release
+or gameplay claim is made.
+
+The portable state machine was compiled and run with GCC and Clang,
+C++20, ASan/UBSan, no AVX/AVX2: 1,048,576 transitions per compiler,
+including ordered failure and prohibition of subsequent publication.
+The test is added to the existing manual XEXRecomp QA target.

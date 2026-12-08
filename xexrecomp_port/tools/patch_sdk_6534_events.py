@@ -92,6 +92,38 @@ PATCHES = [
       [
         "            answered_[slot] = ended_[slot];\n            answers_[slot] = samples + carried_[slot];\n            polled_[slot] = kNotEnded;",
         "            answered_[slot] = ended_[slot];\n            answers_[slot] = uint32_t(std::min<uint64_t>(uint64_t(samples) + carried_[slot], UINT32_MAX));\n            polled_[slot] = kNotEnded;"
+      ],
+      [
+        "#include \"gpu/backend.h\"",
+        "#include \"gpu/backend.h\"\n#include \"hulk_6534_fence_delivery.h\""
+      ],
+      [
+        "    void Signal(uint32_t* where, uint32_t value) override {\n        std::unique_ptr<Command> c = New(Op::Signal);\n        c->where = where;\n        c->value = value;\n        {\n            std::lock_guard lock(queue_lock_);\n            signal_where_ = where;\n            signal_value_ = value;\n        }\n        Push(std::move(c));\n    }\n",
+        "    void Signal(uint32_t* where, uint32_t value) override {\n        std::unique_ptr<Command> c = New(Op::Signal);\n        c->where = where;\n        c->value = value;\n        Push(std::move(c));\n        // A title can wait for this marker before its next Present.\n        Flush();\n    }\n"
+      ],
+      [
+        "    // queued draws copy what they read now, so the title never waits on the render thread behind it; a queued job\n    // can't, so it is waited for\n    void PassSignals() override {\n        uint32_t* where;\n        uint32_t value;\n        uint64_t reading;\n        Flush();\n        {\n            std::lock_guard lock(queue_lock_);\n            if (!signal_where_) return;\n            uint64_t job = 0;\n            for (std::unique_ptr<Command>& c : queue_) {\n                if (c->op == Op::Draw && c->draw.fenced) Detach(*c, c->state.vs->info.fetch_anywhere);\n                if (c->op == Op::Job) job = c->seq;\n            }\n            where = signal_where_;\n            value = signal_value_;\n            reading = std::max(reading_, job);\n        }\n        // the running batch ends sooner than a sleep and its wake would\n        for (uint32_t spins = 0; ran_.load(std::memory_order_acquire) < reading; spins++) {\n            if (spins < kSpins) {\n                _mm_pause();\n            } else {\n                std::this_thread::yield();\n            }\n        }\n        fences_.fetch_add(1, std::memory_order_release);\n        PassFence(where, value);\n    }\n",
+        "    // The title can wake the render owner, but cannot certify GPU\n    // completion by detaching CPU buffers or advancing a guest word.\n    void PassSignals() override {\n        Flush();\n        if (fence_delivery_.Failed()) NoRenderer();\n    }\n"
+      ],
+      [
+        "            case Op::Signal:\n                fences_.fetch_add(1, std::memory_order_release);\n                PassFence(c.where, c.value);\n                break;",
+        "            case Op::Signal:\n                if (!fence_delivery_.Failed() &&\n                    !fence_delivery_.Deliver([&] { return inner_->WaitForEventQuery(); }, [&] {\n                        fences_.fetch_add(1, std::memory_order_release);\n                        PassFence(c.where, c.value);\n                    })) {\n                    LOGE(\"Hulk: native GPU fence completion failed; writeback withheld\");\n                }\n                break;"
+      ],
+      [
+        "    uint32_t* signal_where_ = nullptr;  // the last Signal's\n    uint32_t signal_value_ = 0;\n    uint64_t reading_ = 0;  // the last command of the running batch that reads the title's buffers",
+        "    ::hulk::xex6534::FenceDelivery fence_delivery_;"
+      ],
+      [
+        "        reading_ = 0;\n",
+        "        // GPU fence publication belongs exclusively to Execute.\n"
+      ],
+      [
+        "            if ((c->op == Op::Draw && c->draw.fenced) || c->op == Op::Job) reading_ = c->seq;\n",
+        "            // Take does not transfer completion authority to the title thread.\n"
+      ],
+      [
+        "void Detach(Command& c, bool whole) {\n    static thread_local std::vector<StreamFetch> streams;\n    streams = c.streams;\n    DrawArgs a = c.draw;\n    a.streams = streams.empty() ? nullptr : streams.data();\n    a.fenced = false;\n    CopyDraw(a, streams.size(), whole, c);\n}",
+        "[[maybe_unused]] void Detach(Command& c, bool whole) {\n    static thread_local std::vector<StreamFetch> streams;\n    streams = c.streams;\n    DrawArgs a = c.draw;\n    a.streams = streams.empty() ? nullptr : streams.data();\n    a.fenced = false;\n    CopyDraw(a, streams.size(), whole, c);\n}"
       ]
     ]
   ]
