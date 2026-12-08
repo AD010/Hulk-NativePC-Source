@@ -459,17 +459,26 @@ struct OriginalPcSettingsShortcutOwner {
 };
 thread_local OriginalPcSettingsShortcutOwner g_pc_settings_shortcut;
 thread_local ui::PcSettingsEscapeEdges g_pc_settings_escape_edges;
-template<class Read>
-void RememberOriginalPcSettingsShortcut(uint8_t* base,uint32_t root,
-    const ui::OriginalWidgetIdentity& row,Read& read) {
+template<class Read,class Paint>
+bool InstallOriginalPcSettingsShortcut(uint8_t* base,uint32_t root,
+    const ui::OriginalWidgetIdentity& row,Read& read,Paint& paint) {
   g_pc_settings_shortcut={};
   g_pc_settings_escape_edges.Reset();
+  g_original_pc_storage_menu.Leave();
   const auto id=ui::ReadOriginalWidget(root,read);
   if(!base || !id || row.parent!=root || row.definition!=ui::kMenuItemTemplate ||
-     (id->definition!=ui::kSettingsDefinition && id->definition!=ui::kFrontendSettingsDefinition))return;
+     row.symbol!=ui::WidgetSymbol("StorageOption") ||
+     (id->definition!=ui::kSettingsDefinition && id->definition!=ui::kFrontendSettingsDefinition))return false;
   const auto a=ui::CaptureOriginalPcOwner(*id,read);
   const auto b=ui::CaptureOriginalPcOwner(row,read);
-  if(a && b)g_pc_settings_shortcut={base,*a,*b};
+  if(!a || !b)return false;
+  const auto owned=[&] {
+    return ui::OriginalPcOwnerStillOwned(*a,read) &&
+           ui::OriginalPcOwnerStillOwned(*b,read);
+  };
+  if(!g_original_pc_storage_menu.EnterOwned(root,row.object,paint,owned))return false;
+  g_pc_settings_shortcut={base,*a,*b};
+  return true;
 }
 struct PendingOriginalPcSettings {
   uint8_t* base=nullptr;
@@ -733,7 +742,8 @@ bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
   const auto root_owner=ui::CaptureOriginalPcOwner(*root_id,read);
   const auto row_owner=ui::CaptureOriginalPcOwner(*row_id,read);
   const auto text_id=api.Find(row,ui::kTextChild);
-  if(!root_owner || !row_owner || !text_id || text_id->definition!=ui::kTextTemplate)return false;
+  if(!root_owner || !row_owner || !text_id || text_id->parent!=row ||
+     text_id->definition!=ui::kTextTemplate)return false;
   const auto text_owner=ui::CaptureOriginalPcOwner(*text_id,read);
   if(!text_owner)return false;
   const auto owned=[&] {
@@ -768,7 +778,14 @@ bool PaintOriginalPcSettingsVisual(PcMenuGuestScratch& scratch,Api& api,
   static thread_local size_t last_failed_slot=ui::kNativePcPageRows;
   if(g_original_pc_page_view.Show(root,frame,read,find,paint_text,hide)) {
     last_failed_root=0;last_failure=nullptr;last_failed_slot=ui::kNativePcPageRows;
-    if(!paint_header(frame.title))return false;
+    if(!paint_header(frame.title)) {
+      // The expanded rows and header are one logical menu publication.
+      // Restore still-authenticated rows if the header setter fails.
+      if(g_original_pc_page_view.OwnerStillLive(read))
+        (void)g_original_pc_page_view.RestoreOwned(read,paint_text,hide);
+      else g_original_pc_page_view.Discard();
+      return false;
+    }
     if(std::getenv("HULK_QA_CAPTURE_DIR"))
       REXLOG_INFO("[HULK/QA-PC-PAGE] title={} rows={}",frame.title,frame.count);
     return true;
@@ -902,9 +919,10 @@ void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
     auto hide=[&](uint32_t obj,bool v){return scratch.SetTextHidden(obj,v,read);};
     if(!g_original_pc_page_view.RestoreOwned(read,paint,hide))return;
   }
-  auto paint=[&](const ui::PcMenuVisual& frame){return scratch.Paint(api,row->object,frame.title);};
-  if(g_original_pc_storage_menu.Enter(root,row->object,paint)) {
-    RememberOriginalPcSettingsShortcut(base,root,*row,read);
+  auto paint=[&](const ui::PcMenuVisual& frame){
+    return PaintOriginalPcSettingsVisual(scratch,api,root,row->object,frame,read);
+  };
+  if(InstallOriginalPcSettingsShortcut(base,root,*row,read,paint)) {
     candidate={};
     REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] native PC settings entry recovered root=0x{:08X} row=0x{:08X}",root,row->object);
   }
@@ -1325,9 +1343,8 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           return PaintOriginalPcSettingsVisual(scratch,api,event->root,row->object,frame,read);
         };
         if(entering) {
-          if(!g_original_pc_storage_menu.Enter(event->root,row->object,paint))
-            return reject("original text setter rejected PC entry");
-          RememberOriginalPcSettingsShortcut(base,event->root,*row,read);
+          if(!InstallOriginalPcSettingsShortcut(base,event->root,*row,read,paint))
+            return reject("original text setter or owner rejected PC entry");
           g_pending_pc_settings={};
           REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] native PC settings entry installed root=0x{:08X} row=0x{:08X}",
                       event->root,row->object);
@@ -1365,9 +1382,8 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
             else if(!g_original_pc_page_view.RestoreOwned(read,paint_text,hide))
               return false;
           }
-          if(!g_original_pc_storage_menu.Enter(event->root,row->object,paint))
+          if(!InstallOriginalPcSettingsShortcut(base,event->root,*row,read,paint))
             return false;
-          RememberOriginalPcSettingsShortcut(base,event->root,*row,read);
         }
         // The preceding authenticated setter may synchronously replace
         // the row. Never consume another UI action using only its address.

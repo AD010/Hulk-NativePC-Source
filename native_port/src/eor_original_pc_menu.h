@@ -312,10 +312,18 @@ class OriginalPcStorageMenu {
         [](std::string_view){return std::string{};},
         [](std::string_view,std::string_view){return options::PcMenuCommitResult{};});
   }
+  template<class Paint,class Owned>
+  bool EnterOwned(uint32_t owner,uint32_t row,Paint&& paint,Owned&& owned) {
+    Leave();
+    // The real EoR setter may synchronously destroy and recreate a row.
+    // Never accept the replacement as the owner of this input session.
+    if(!owner || !row || !owned() ||
+       !PaintPcMenuEntry(paint,kPcEntryText) || !owned())return false;
+    owner_=owner;row_=row;return true;
+  }
   template<class Paint>
   bool Enter(uint32_t owner,uint32_t row,Paint&& paint) {
-    Leave();if(!owner || !row || !PaintPcMenuEntry(paint,kPcEntryText))return false;
-    owner_=owner;row_=row;return true;
+    return EnterOwned(owner,row,paint,[]{return true;});
   }
   template<class Paint,class ReadValue,class Commit>
   bool Handle(uint32_t owner,uint32_t row,PcEvent event,bool focused,

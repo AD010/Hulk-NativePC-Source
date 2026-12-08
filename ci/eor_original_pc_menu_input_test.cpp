@@ -125,6 +125,23 @@ int main(){
     Check(OriginalSettingsRequestMayBeQueued(true,state,false,false,state));
 
   }
+  {
+    OriginalPcStorageMenu entry;
+    unsigned paints=0;
+    bool owned=true;
+    auto stable=[&]{return owned;};
+    auto paint=[&](const PcMenuVisual& v){++paints;Check(v.title==kPcEntryText);return true;};
+    Check(entry.EnterOwned(1,2,paint,stable)&&entry.Owns(1,2)&&paints==1);
+    owned=false;
+    Check(!entry.EnterOwned(1,2,paint,stable)&&!entry.Owns(1,2)&&paints==1);
+    owned=true;
+    auto recycled=[&](const PcMenuVisual&){++paints;owned=false;return true;};
+    Check(!entry.EnterOwned(1,2,recycled,stable)&&!entry.Owns(1,2)&&paints==2);
+    owned=true;
+    Check(entry.EnterOwned(1,2,paint,stable)&&entry.Owns(1,2)&&paints==3);
+    Check(!entry.EnterOwned(1,2,[](const PcMenuVisual&){return false;},stable));
+    Check(!entry.Owns(1,2));
+  }
   CheckWidgetCallbackOwnership();
   CheckNativeOwnerWitness();
   CheckNativeTextUpdate();
