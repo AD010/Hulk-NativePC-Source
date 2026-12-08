@@ -60,6 +60,7 @@ void StopNativeFmodUpdateService() noexcept;
 std::optional<audio::FmodUpdateStamp> CaptureOriginalFmodUpdate(const PPCContext& ctx,uint8_t* base) noexcept;
 void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const PPCContext& ctx,uint8_t* base) noexcept;
 void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool direct_method);
+void DispatchOriginalNotificationUpdate(PPCContext& ctx,uint8_t* base,PPCFunc* original);
 // Preserve actual entry arguments before the AOT VM dispatcher keeps nonvolatile registers host-local.
 void DispatchOriginalEorVmNative(PPCContext& ctx,uint8_t* base,PPCFunc* original);
 void DispatchOriginalFontEndWrapper(PPCContext& ctx,uint8_t* base,PPCFunc* original);

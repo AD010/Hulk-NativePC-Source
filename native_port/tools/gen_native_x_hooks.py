@@ -18,7 +18,8 @@ SOURCE_EOR_PC_MENU_EVENTS = {"825BAAC8", "825BAC08"}
 SOURCE_EOR_VM_DISPATCH = {"825EA070"}
 SOURCE_EOR_FONT_WRAPPER = {"82676328"}
 SOURCE_EOR_PC_MENU_CALLS = {"825B8270", "825BDEE0", "825B9528", "825B9D98", "8271D340", "8271AA60"}
-# Direct calls, not hooks: require exactly one translated original body before linking.
+# Require exactly one translated original body before linking. Update is
+# also intercepted to preserve a real response before the manager destroys it.
 SOURCE_EOR_NOTIFICATION_CALLS = {"8234B108", "8234B200", "8234B310", "8234B350", "8234B048", "8234B400", "8234B2B8"}
 SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS = {"82667648", "826676C0", "8268BF98"}
 SOURCE_EOR_FMOD_UPDATE = {"82841DB0"}
@@ -124,11 +125,16 @@ save_extent_hooks = []
 fence_pending_hooks = []
 fence_issue_hooks = []
 fence_recovery_hooks = []
+notification_update_hooks = []
 if len(sys.argv) == 6:
     pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_PARTICLE_TEXTURE_METHODS | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         pinned |= SOURCE_EOR_PC_MENU_CALLS | SOURCE_EOR_NOTIFICATION_CALLS
     symbols = verify_pinned_codegen(Path(sys.argv[5]), pinned)
+    if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
+        if "8234B400" in a or "8234B400" in mandatory:
+            raise SystemExit("Duplicate original notification update hook")
+        notification_update_hooks = ["8234B400"]
     if SOURCE_EOR_VM_DISPATCH <= set(a) and symbols:
         scalar_hooks = select_scalar_symbols(symbols, set(a) | set(mandatory))
     print("Optional native VM scalar symbols verified:", len(scalar_hooks), "/", len(SOURCE_EOR_VM_SCALAR))
@@ -483,6 +489,14 @@ h += r"""
         ::hulk::eor::xdk::DispatchOriginalPcMenu(ctx,base,&__imp__sub_##addr,0x##addr==0x825BAC08u); \
     }
 """
+# Real notification manager response before cleanup (pinned original USA).
+h += r"""
+#define HULK_EOR_NOTIFICATION_UPDATE_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        ::hulk::eor::xdk::DispatchOriginalNotificationUpdate(ctx,base,&__imp__sub_##addr); \
+    }
+"""
 # Original atmosphere render-state builder: retain source stack identity.
 h += r"""
 #define HULK_EOR_FOG_RENDER_HOOK(addr) \
@@ -589,6 +603,7 @@ generated = h + '\n'.join(
                       if addr in SOURCE_EOR_SHADER_METHODS
                       else 'HULK_NATIVE_X_HOOK('+addr+','+str(i)+')'))))
     for i,addr in enumerate(a)) + '\n'
+generated += ''.join('HULK_EOR_NOTIFICATION_UPDATE_HOOK('+addr+')\n' for addr in notification_update_hooks)
 generated += '#if defined(HULK_EOR_ONLY)\n'
 generated += ''.join('HULK_EOR_VM_SCALAR_HOOK('+addr+')\n' for addr in scalar_hooks)
 generated += ''.join('HULK_EOR_SAVE_EXTENT_HOOK('+addr+')\n' for addr in save_extent_hooks)

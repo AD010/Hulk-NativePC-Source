@@ -1933,6 +1933,17 @@ class NativeEorLinkCoverage(unittest.TestCase):
         generator=(ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
         self.assertIn("pinned |= SOURCE_EOR_PC_MENU_CALLS | SOURCE_EOR_NOTIFICATION_CALLS",generator)
         self.assertLess(body.index("hulk::GameWindowRequestClose()"),body.index("kNotificationUpdate"))
+        self.assertIn("if(update_now)(void)scratch.Invoke(ui::kNotificationUpdate",body)
+        update=bridge.split("void DispatchOriginalNotificationUpdate(",1)[1].split("bool TickOriginalFrontendExit(",1)[0]
+        self.assertIn("!g_pc_menu_dispatching",update)
+        self.assertLess(update.index("OriginalNotificationMayDeliver(*reply)"),
+                        update.index("CompleteFrontendNotification(scratch,read,std::nullopt,false)"))
+        self.assertLess(update.index("CompleteFrontendNotification(scratch,read,std::nullopt,false)"),
+                        update.index("(*original)(ctx,base);"))
+        self.assertEqual(update.count("(*original)(ctx,base);"),1)
+        self.assertLess(update.index("(*original)(ctx,base);"),update.index("PaintFrontendExit(scratch,read)"))
+        self.assertIn('notification_update_hooks = ["8234B400"]',generator)
+        self.assertIn("DispatchOriginalNotificationUpdate(ctx,base,&__imp__sub_##addr)",generator)
         opening=bridge.split("bool OpenFrontendNotification(",1)[1].split("bool CompleteFrontendNotification(",1)[0]
         self.assertLess(opening.index("kNotificationCreate"),opening.index("PaintFrontendNotification(scratch,read)"))
         self.assertLess(opening.index("PaintFrontendNotification(scratch,read)"),opening.index("kNotificationInitialize"))

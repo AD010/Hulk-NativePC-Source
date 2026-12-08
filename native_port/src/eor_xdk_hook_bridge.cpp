@@ -616,7 +616,7 @@ bool OpenFrontendNotification(PcMenuGuestScratch& scratch,Read& read) {
 }
 template<class Read>
 bool CompleteFrontendNotification(PcMenuGuestScratch& scratch,Read& read,
-    std::optional<bool> explicit_accept) {
+    std::optional<bool> explicit_accept,bool update_now=true) {
   if(!g_frontend_notification.initialized || !g_frontend_notification.Owned(read))return false;
   const uint32_t object=g_frontend_notification.Object();
   auto reply=ui::ReadOriginalNotificationReply(object,read);
@@ -642,7 +642,7 @@ bool CompleteFrontendNotification(PcMenuGuestScratch& scratch,Read& read,
       REXLOG_INFO("[HULK/FRONTEND-EXIT] confirmed Windows close");
     else REXLOG_WARN("[HULK/FRONTEND-EXIT] window close unavailable");
   }
-  (void)scratch.Invoke(ui::kNotificationUpdate,std::span<const uint32_t>{});
+  if(update_now)(void)scratch.Invoke(ui::kNotificationUpdate,std::span<const uint32_t>{});
   g_frontend_notification={};
   g_frontend_exit_state.Reset();
   return true;
@@ -1135,6 +1135,49 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
 #endif
 } // namespace
 
+// The real notification manager can consume a mouse/VM reply between
+// two Win32 input polls. Its callback is null for our desktop request,
+// so the host must observe the proven response BEFORE retail Update
+// commits and destroys it. The original Update still executes once with
+// its original PPC context. Nested host-initiated updates are not hooked.
+void DispatchOriginalNotificationUpdate(PPCContext& ctx,uint8_t* base,PPCFunc* original) {
+#ifdef _WIN32
+  bool completed=false;
+  if(!g_pc_menu_dispatching && base && g_frontend_exit_base==base &&
+     g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm &&
+     g_frontend_notification.initialized) {
+    const auto read=[&](uint32_t a,uint8_t* b,size_t n) {
+      return ReadGuest(base,a,reinterpret_cast<std::byte*>(b),n);
+    };
+    try {
+      if(g_frontend_notification.Owned(read)) {
+        const auto reply=ui::ReadOriginalNotificationReply(g_frontend_notification.Object(),read);
+        if(reply && ui::OriginalNotificationMayDeliver(*reply)) {
+          PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+          if(scratch.stack)completed=CompleteFrontendNotification(scratch,read,std::nullopt,false);
+        }
+      }
+    } catch(...) {} // Never suppress the real notification manager.
+  }
+#endif
+  (*original)(ctx,base);
+#ifdef _WIN32
+  // Restore the real title only AFTER the original cleanup/enable path.
+  // It may already have changed owners or initiated a state transition.
+  if(completed) {
+    const auto read=[&](uint32_t a,uint8_t* b,size_t n) {
+      return ReadGuest(base,a,reinterpret_cast<std::byte*>(b),n);
+    };
+    try {
+      if(g_frontend_exit_base==base && g_frontend_exit_view.Owner()) {
+        PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+        if(scratch.stack)(void)PaintFrontendExit(scratch,read);
+      }
+    } catch(...) {}
+    g_frontend_exit_release=true;
+  }
+#endif
+}
 // Real PC shortcut processing on the SAME thread as the authenticated
 // title UI session. No virtual controller event is generated for Escape.
 // Called after the retail XInput poll, while a real guest stack is live.
