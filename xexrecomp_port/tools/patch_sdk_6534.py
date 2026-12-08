@@ -3,6 +3,7 @@
 import hashlib
 from pathlib import Path
 import sys
+import tomllib
 
 BLOB = "bd5c68091c64fcd62b005dacad9e2a2c93b4e137"
 INCLUDE = "#include \"xdk/layout.h\"\n"
@@ -36,6 +37,22 @@ WAIT_NEW = "PPC_EXTERN_FUNC(GUEST_ORIG(D3D_WaitForGpu));\n\nnamespace {\n// Use 
 PASS_OLD = "void PassFence(uint32_t writeback, uint32_t fence) {\n    if (!kFencesFollowDraws || !g_backend) {\n        W32(writeback, fence);\n        return;\n    }\n    std::lock_guard lock(g_lock);\n    g_backend->Signal(static_cast<uint32_t*>(HostPtr(writeback)), __builtin_bswap32(fence));\n    g_signals.fetch_add(1, std::memory_order_release);\n}"
 PASS_NEW = "void PassFence(uint32_t writeback, uint32_t fence) {\n    // Even the first fence is submitted through the native owner.\n    // Do not publish a CPU completion simply because Backend has not\n    // yet been initialized. Backend() creates the selected renderer.\n    std::lock_guard lock(g_lock);\n    Backend()->Signal(static_cast<uint32_t*>(HostPtr(writeback)), __builtin_bswap32(fence));\n    g_signals.fetch_add(1, std::memory_order_release);\n}"
 
+# Run 392: missing named constructor imports. The pinned renderer already
+# reads shader objects at Draw for the verified USA object layout.
+SHADER_HOOKS_OLD = "HLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }\nHLE_AFTER(D3DDevice_CreatePixelShader) { CreateShader(a[0], uint32_t(ctx.r[3]), false); }"
+SHADER_HOOKS_NEW = "// Some layouts (including Hulk 6534) use lazy ObjectShader at Draw.\n// Only wrap constructors when codegen actually named their original bodies.\n#ifdef SUB_D3DDevice_CreateVertexShader\nHLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }\n#endif\n#ifdef SUB_D3DDevice_CreatePixelShader\nHLE_AFTER(D3DDevice_CreatePixelShader) { CreateShader(a[0], uint32_t(ctx.r[3]), false); }\n#endif"
+SHADER_HELPER_OLD = "void CreateShader(uint32_t container, uint32_t object, bool vertex) {"
+SHADER_HELPER_NEW = "[[maybe_unused]] void CreateShader(uint32_t container, uint32_t object, bool vertex) {"
+
+SHADER_OBJECT_FIELDS = ("PixelShader_Container", "PixelShader_Code",
+                        "VertexShader_Container", "VertexShader_Code")
+
+def validate_shader_object_layout(layout):
+    for field in SHADER_OBJECT_FIELDS:
+        value = layout.get(field)
+        if type(value) is not int or not 0 <= value < 0xffffffff:
+            raise ValueError(f"6534 lazy shader objects require verified {field}")
+
 def blob_hash(source):
     raw = source.encode("utf-8")
     return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
@@ -54,7 +71,9 @@ def patch(source):
         original = original.replace(WAIT_PREV, WAIT_OLD)
     pairs = ((INCLUDE, INCLUDE_NEW), (OLD, NEW), (REGISTER_OLD, REGISTER_NEW),
              (DRAW_UP_OLD, DRAW_UP_NEW), (BEGIN_UP_OLD, BEGIN_UP_NEW),
-             (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW), (WAIT_OLD, WAIT_NEW), (PASS_OLD, PASS_NEW)) + tuple(EVENT_PAIRS)
+             (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW), (WAIT_OLD, WAIT_NEW), (PASS_OLD, PASS_NEW),
+             (SHADER_HOOKS_OLD, SHADER_HOOKS_NEW),
+             (SHADER_HELPER_OLD, SHADER_HELPER_NEW)) + tuple(EVENT_PAIRS)
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)
@@ -65,7 +84,10 @@ def patch(source):
     return original
 
 if __name__ == "__main__":
-    p = Path(sys.argv[1]) / "runtime/xdk/d3d9.cpp"
+    sdk = Path(sys.argv[1])
+    with (sdk / "xdk/6534/layout.toml").open("rb") as f:
+        validate_shader_object_layout(tomllib.load(f)["layout"])
+    p = sdk / "runtime/xdk/d3d9.cpp"
     source = p.read_text(encoding="utf-8")
     result = patch(source)
     if result != source:
