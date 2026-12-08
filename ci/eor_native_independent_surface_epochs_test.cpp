@@ -33,6 +33,26 @@ static void TestIndependentUpperSelections(){
   Check(!OriginalUpperColorWritesDisabled(1,0));Check(!OriginalUpperColorWritesDisabled(16,0));
   std::cout<<count<<" upper mask combinations plus selection transitions passed\n";
 }
+static void TestUpperMrtContent(){
+  using U=NativeIndependentUpperSelections;
+  uint64_t cases=0;
+  for(uint32_t slot=1;slot<=3;++slot)for(uint32_t w=2;w<=128;++w)for(uint32_t x=1;x<w;++x) {
+    U u;std::array<uint32_t,3> ids{};ids[slot-1]=16u;Check(u.Observe(ids));
+    std::array<U::Extent,3> sizes{};sizes[slot-1]={w,8};auto mask=15u<<(4u*slot);
+    Check(!u.Draw(mask,sizes));Check(!u.Resolve(slot,16,{w,8}));
+    Check(u.Clear(slot,U::Rect{0,0,int32_t(x),8},{w,8}));Check(!u.ReadyForOpenPrefix());
+    Check(!u.Draw(mask,sizes));Check(u.Draw(15u,sizes));
+    Check(!u.Clear(slot,U::Rect{0,0,1,8},{w+1u,8}));
+    Check(u.Clear(slot,U::Rect{int32_t(x),0,int32_t(w),8},{w,8}));
+    Check(u.ReadyForOpenPrefix());Check(u.Draw(mask,sizes));Check(u.Resolve(slot,16,{w,8}));
+    Check(!u.Resolve(slot,20,{w,8}));Check(!u.Resolve(slot,16,{w+1u,8}));
+    auto wrong=sizes;wrong[slot-1][0]++;Check(!u.Draw(mask,wrong));
+    Check(u.Bind(slot,16));Check(!u.Draw(mask,sizes));Check(!u.Resolve(slot,16,{w,8}));
+    Check(u.Clear(slot,std::nullopt,{w,8}));Check(u.Draw(mask,sizes));
+    Check(u.Bind(slot,0));Check(!u.Resolve(slot,16,{w,8}));Check(!u.Clear(slot,std::nullopt,{w,8}));++cases;
+  }
+  std::cout<<cases<<" upper MRT clear/resolve lifetime cases passed\n";
+}
 static void TestClearRegions(){
   using E=NativeIndependentSurfaceEpochs;
   const E::Extent color{8,8},depth{8,8},different{9,8};
@@ -136,6 +156,7 @@ static void TestConstantDepthComparisons(){
 int main(){
   TestClearRegions();
   TestIndependentUpperSelections();
+  TestUpperMrtContent();
   TestConstantDepthComparisons();
   NativeIndependentSurfaceEpochs epochs;
   Check(!epochs.Draw() && !epochs.Resolve(0));

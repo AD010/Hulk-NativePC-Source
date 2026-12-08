@@ -23,9 +23,12 @@ inline constexpr bool OriginalUpperColorWritesDisabled(
 }
 class NativeIndependentUpperSelections final {
  public:
+  using Extent=std::array<uint32_t,2>;
+  using Rect=OriginalClearCoverage::Rect;
   bool Bind(uint32_t slot,uint32_t owner) noexcept {
     if(slot<1u || slot>3u)return false;
     selected_[slot-1u]=owner;
+    contents_[slot-1u]={}; // a new binding never inherits old coverage
     return true;
   }
   bool Observe(std::array<uint32_t,3> owners) noexcept {
@@ -34,16 +37,50 @@ class NativeIndependentUpperSelections final {
     for(size_t i=0;i<owners.size();++i)selected_[i]=owners[i];
     return true;
   }
-  bool Draw(std::optional<uint32_t> mask) const noexcept {
+  // Only explicit ClearF operations establish complete upper-image content.
+  // Draw writes cannot establish coverage, even with a full channel mask.
+  bool Clear(uint32_t slot,std::optional<Rect> rect,Extent size) {
+    if(slot<1u || slot>3u || !selected_[slot-1u].value_or(0u) ||
+       !size[0] || !size[1] || size[0]>8192u || size[1]>8192u)return false;
+    auto& state=contents_[slot-1u];
+    if((state.size[0] && state.size!=size) ||
+       (rect && ((*rect)[0]<0 || (*rect)[1]<0 || (*rect)[2]<=(*rect)[0] ||
+                 (*rect)[3]<=(*rect)[1] || uint32_t((*rect)[2])>size[0] ||
+                 uint32_t((*rect)[3])>size[1])))return false;
+    state.size=size;
+    if(!state.ready && (!rect || state.coverage.Add(*rect,size[0],size[1]))) {
+      state.ready=true;state.coverage={};
+    }
+    return true;
+  }
+  bool Resolve(uint32_t slot,uint32_t owner,Extent size) const noexcept {
+    if(slot<1u || slot>3u || !owner || selected_[slot-1u]!=owner)return false;
+    const auto& state=contents_[slot-1u];
+    return state.ready && state.size==size;
+  }
+  bool ReadyForOpenPrefix() const noexcept {
+    for(const auto& state:contents_)if(state.size[0] && !state.ready)return false;
+    return true;
+  }
+  bool Draw(std::optional<uint32_t> mask,
+            const std::array<Extent,3>& extents={}) const noexcept {
     uint32_t bound=0;
     for(size_t i=0;i<selected_.size();++i) {
       if(!selected_[i])return false;
       if(*selected_[i])bound|=1u<<uint32_t(i+1u);
     }
-    return bound?mask && OriginalUpperColorWritesDisabled(bound,*mask):true;
+    if(!bound)return true;
+    if(!mask || (*mask&~0xffffu))return false;
+    if(OriginalUpperColorWritesDisabled(bound,*mask))return true;
+    for(uint32_t slot=1;slot<=3;++slot)
+      if((bound&(1u<<slot)) && (*mask&(15u<<(4u*slot))) &&
+         !Resolve(slot,*selected_[slot-1u],extents[slot-1u]))return false;
+    return true;
   }
  private:
+  struct Content {Extent size{};OriginalClearCoverage coverage;bool ready=false;};
   std::array<std::optional<uint32_t>,3> selected_{};
+  std::array<Content,3> contents_{};
 };
 // Logical native content epochs. A binding change starts an uninitialized
 // lifetime even if the original wrapper happens to reuse an address.

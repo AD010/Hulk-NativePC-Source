@@ -59,6 +59,12 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
     if(live.original_guest_device!=device || !live.original_color_attachments)return false;
     const auto& a=*live.original_color_attachments;
     if(a[0].guest_object!=live.original_rt0_guest_object)return false;
+    for(size_t slot=1;slot<a.size();++slot) {
+      const auto id=a[slot].guest_object;
+      if(!id)continue;
+      if(id==live.original_depth_guest_object)return false;
+      for(size_t prior=0;prior<slot;++prior)if(id==a[prior].guest_object)return false;
+    }
     return upper.Observe({a[1].guest_object,a[2].guest_object,a[3].guest_object}) &&
         epochs.Observe(live.original_rt0_guest_object,live.original_depth_guest_object);
   };
@@ -79,9 +85,10 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
           &*d.observed_shader_constants->fixed_graphics_state:nullptr;
       const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;
       const auto color_mask=fixed?fixed->ReadOriginalXenosRegister(0x2104u):std::nullopt;
-      if(!upper.Draw(color_mask))return false;
-      if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;
       const auto& live=*d.observed_vs_matrices;
+      const auto& colors=*live.original_color_attachments;
+      if(!upper.Draw(color_mask,{extent(colors[1].extent),extent(colors[2].extent),extent(colors[3].extent)}))return false;
+      if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;
       if(!epochs.MatchesClearExtents(extent(live.original_color_extent),
           extent(live.original_depth_extent),epochs.Color()!=0u,
           epochs.Depth()!=0u && (!control || (*control&3u))))return false;
@@ -100,7 +107,11 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
         if(!c.captured_clear || !c.captured_clear_targets ||
            !observe(*c.captured_clear_targets))return false;
         const auto& live=*c.captured_clear_targets;
-        const auto& clear=*c.captured_clear;
+        const auto& original=*c.captured_clear;
+        if(!original.flags || (original.flags&~0x3fu))return false;
+        if((original.flags&0xeu) && original.flags!=c.gpr[1])return false;
+        auto clear=original;
+        clear.flags&=0x31u;
         if(clear.flags&1u) {
           if(!live.original_color_extent ||
              !xdk::IsValidOriginalTargetClear(clear,live.original_color_extent->width,
@@ -116,8 +127,16 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
         // operations. Never infer coverage of a different binding/aspect.
         const auto region=clear.has_rect?
             std::optional<NativeIndependentSurfaceEpochs::Rect>(clear.rect):std::nullopt;
-        if(!epochs.ClearRegion(clear.flags,region,extent(live.original_color_extent),
+        if(clear.flags && !epochs.ClearRegion(clear.flags,region,extent(live.original_color_extent),
             extent(live.original_depth_extent)))return false;
+        for(uint32_t slot=1;slot<=3;++slot)if(original.flags&(1u<<slot)) {
+          const auto& attachment=(*live.original_color_attachments)[slot];
+          if(!attachment.guest_object || (attachment.guest_object&3u) || !attachment.extent ||
+             !live.original_color_extent || attachment.extent!=live.original_color_extent)return false;
+          auto single=original;single.flags=1u;
+          if(!xdk::IsValidOriginalTargetClear(single,attachment.extent->width,attachment.extent->height) ||
+             !upper.Clear(slot,region,extent(attachment.extent)))return false;
+        }
         break;
       }
       case xdk::CommandKind::Resolve:
@@ -126,7 +145,11 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
         // must remain disjoint from these intermediate image identities.
         if((front_unknown && c.gpr[1]!=4u && i+1u>=last_raster_work) ||
            !c.captured_resolve_targets || !observe(*c.captured_resolve_targets) ||
-           !c.gpr[3] || owners.contains(c.gpr[3]) || !epochs.Resolve(c.gpr[1]))return false;
+           !c.gpr[3] || owners.contains(c.gpr[3]))return false;
+        if(c.gpr[1]>=1u && c.gpr[1]<=3u) {
+          const auto& attachment=(*c.captured_resolve_targets->original_color_attachments)[c.gpr[1]];
+          if(!upper.Resolve(c.gpr[1],c.captured_resolve_color_owner,extent(attachment.extent)))return false;
+        } else if(!epochs.Resolve(c.gpr[1]))return false;
         if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;
         if(!epochs.MatchesClearExtents(extent(c.captured_resolve_targets->original_color_extent),
             extent(c.captured_resolve_targets->original_depth_extent),
@@ -139,7 +162,7 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       default:return false; // tiled and unobserved operations need the importer
     }
   }
-  return open && !terminal && epochs.ReadyForOpenPrefix();
+  return open && !terminal && epochs.ReadyForOpenPrefix() && upper.ReadyForOpenPrefix();
 }
 } // namespace detail
 inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {

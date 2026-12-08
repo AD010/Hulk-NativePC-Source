@@ -698,7 +698,7 @@ int main() {
     // Clear or Resolve consumes them. Require exact selection chronology.
     for(uint32_t slot=1;slot<=3;++slot) {
       auto masked=independent;
-      constexpr uint32_t upper_id=71u;
+      constexpr uint32_t upper_id=0x100u;
       masked.commands.insert(masked.commands.begin()+1,
           RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,slot,upper_id}});
       for(auto& event:masked.commands) {
@@ -726,6 +726,35 @@ int main() {
       assert(!gpu::HasIndependentOriginalSurfaceEpochs(written));
       auto copied=masked;copied.commands[copied.commands.size()-2u].gpr[1]=slot;
       assert(!gpu::HasIndependentOriginalSurfaceEpochs(copied));
+      auto initialized=masked;
+      for(auto& event:initialized.commands) {
+        if(event.captured_clear_targets) {
+          auto state=std::make_shared<OriginalVsMatrices>(*event.captured_clear_targets);
+          (*state->original_color_attachments)[slot].extent=state->original_color_extent;
+          event.captured_clear_targets=state;
+          event.captured_clear->flags|=1u<<slot;
+          event.gpr[1]=event.captured_clear->flags;
+        }
+        if(event.captured_resolve_targets) {
+          auto state=std::make_shared<OriginalVsMatrices>(*event.captured_resolve_targets);
+          (*state->original_color_attachments)[slot].extent=state->original_color_extent;
+          event.captured_resolve_targets=state;
+        }
+      }
+      auto upper_copy=initialized.commands[initialized.commands.size()-2u];
+      upper_copy.gpr[1]=slot;upper_copy.gpr[3]=0x200u;
+      upper_copy.captured_resolve_color_owner=upper_id;
+      initialized.commands.insert(initialized.commands.end()-2,upper_copy);
+      assert(gpu::HasIndependentOriginalSurfaceEpochs(initialized));
+      auto missing=initialized;
+      auto& last_clear=missing.commands[missing.commands.size()-4u];
+      last_clear.captured_clear->flags&=~(1u<<slot);
+      last_clear.gpr[1]=last_clear.captured_clear->flags;
+      // The original earlier clear remains valid for this still-bound
+      // upper image; an explicit rebind must retire that coverage.
+      missing.commands.insert(missing.commands.end()-4,
+          RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,slot,upper_id}});
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(missing));
     }
     // Multiple original partial Clears may initialize an independent
     // image. One missing column still needs the original-content path.
