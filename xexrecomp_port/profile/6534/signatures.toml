@@ -21,3 +21,4 @@ D3D_MakeSpace = {len = 0x3F, hash = "0x7F54EA09DF1D92C3"}
 D3D_WaitForGpu = {len = 0x35, hash = "0xAB27E785F056735A"}
 D3DQuery_Issue = {len = 0xA2, hash = "0x5FB1E1EE346DB5AB"}
 D3DQuery_GetData = {len = 0xEC, hash = "0xA7FBD5D2E3271616"}
+D3DQuery_Release = {len = 0x5B, hash = "0xA464659A24A19436"}

@@ -34,11 +34,19 @@ configure_file("src/sdk/hulk_6534_predication.h"
     "${SDK}/runtime/xdk/hulk_6534_predication.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_indexed_up.h"
     "${SDK}/runtime/xdk/hulk_6534_indexed_up.h" COPYONLY)
+configure_file("src/sdk/hulk_6534_event.h"
+    "${SDK}/runtime/xdk/hulk_6534_event.h" COPYONLY)
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534.py" "${SDK}"
     RESULT_VARIABLE sdk_patch_status)
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534_events.py" "${SDK}"
+    RESULT_VARIABLE event_patch_status)
+if(NOT event_patch_status EQUAL 0)
+    message(FATAL_ERROR "Hulk native GPU event patch rejected")
 endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 add_custom_target(hulk_xex_scan

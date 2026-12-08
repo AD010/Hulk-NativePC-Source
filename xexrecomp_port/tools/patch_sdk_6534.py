@@ -9,6 +9,8 @@ INCLUDE = "#include \"xdk/layout.h\"\n"
 INCLUDE_NEW = INCLUDE + '#include "hulk_6534_predication.h"\n'
 INCLUDE_PREV = INCLUDE_NEW
 INCLUDE_NEW += '#include "hulk_6534_indexed_up.h"\n'
+INCLUDE_INDEXED = INCLUDE_NEW
+INCLUDE_NEW += '#include "hulk_6534_event.h"\n'
 OLD = "    uint32_t select = uint32_t(ctx.r[4]);\n    GUEST_ORIG(D3DDevice_SetPredication)(ctx, base);\n    std::lock_guard lock(g_lock);\n    g_tiling.select = select;"
 NEW = "    (void)base;\n    uint32_t select = uint32_t(ctx.r[4]);\n    std::lock_guard lock(g_lock);\n    ::hulk::xex6534::SetPredication(uint32_t(ctx.r[3]), select,\n        [](uint32_t a) { return R8(a); },\n        [](uint32_t a) { return R32(a); },\n        [](uint32_t a, uint8_t v) { W8(a, v); },\n        [](uint32_t a, uint32_t v) { W32(a, v); });\n    g_tiling.select = select;"
 
@@ -24,6 +26,8 @@ ROOM_NEW = "    if (!room.at || room.bytes < bytes) {\n        const uint32_t si
 VERT_OLD = "    uint32_t room = RoomFor(dev, bytes);\n    // the title's own end"
 VERT_NEW = "    uint32_t room = RoomFor(dev, bytes);\n    if (!room) return 0;\n    // the title's own end"
 
+EVENT_PAIRS = [["std::unordered_map<uint32_t, uint32_t> g_queries;  // the library's query to its own host slot, kept for life","std::unordered_map<uint32_t, uint32_t> g_queries;  // the library's query to its own host slot, kept for life\n::hulk::xex6534::EventTable g_events;\n\n// Called under g_lock on the title thread. The queued job is dispatched\n// after all preceding draws/copies/resolves by ThreadedBackend::Run.\n// The job only publishes to its own generation, never to guest RAM.\nauto QueueHulkEvent(uint32_t query, uint32_t dev) {\n    auto ticket = g_events.Issue(query);\n    if (g_pending.find(dev) != g_pending.end()) {\n        if (!VerticesEnded(dev)) {\n            ticket->Finish(false);\n            return ticket;\n        }\n        FlushVertices(dev);\n    }\n    Backend()->Run([ticket](gpu::Backend& renderer, uint64_t) {\n        ticket->Finish(renderer.WaitForEventQuery());\n    });\n    return ticket;\n}"],["    uint32_t flags = uint32_t(ctx.r[4]);\n    if (R32(query + XDK_Query_Type) != kQueryOcclusion) {","    uint32_t flags = uint32_t(ctx.r[4]);\n    if (R32(query + XDK_Query_Type) == 8u) {\n        std::lock_guard lock(g_lock);\n        const uint32_t dev = R32(query);\n        // Original 828823A0..828823E8 gives BEGIN precedence.\n        if (flags & 2u) {\n            W32(query + 0x94u, (R8(dev + 0x2ABCu) & 0x20u) ? R32(dev + 0x31CCu) : 1u);\n        } else if (flags & 1u) {\n            W8(query + 0x10u, 1u);\n            W32(query + 0x18u, R32(dev + kDevFence)); // original ticket metadata only\n            QueueHulkEvent(query, dev);\n        }\n        return; // guest void method; no PM4 or guest fence kick\n    }\n    if (R32(query + XDK_Query_Type) != kQueryOcclusion) {"],["    uint32_t data = uint32_t(ctx.r[4]);\n    if (R32(query + XDK_Query_Type) != kQueryOcclusion) {","    uint32_t data = uint32_t(ctx.r[4]);\n    if (R32(query + XDK_Query_Type) == 8u) {\n        using namespace ::hulk::xex6534;\n        std::lock_guard lock(g_lock);\n        const uint32_t size = uint32_t(ctx.r[5]);\n        auto result = ReadEvent(EventStatus::Pending, data, size);\n        if (!result.write) { ctx.r[3] = result.result; return; }\n        auto ticket = g_events.Find(query);\n        // Creation initializes state 2 and the current issued fence.\n        // The original first GetData can kick that fence; queue a real\n        // marker now instead of declaring it completed from CPU state.\n        if (!ticket && R8(query + 0x10u) == 2u)\n            ticket = QueueHulkEvent(query, R32(query));\n        result = ReadEvent(ticket ? ticket->Status() : EventStatus::Failed, data, size);\n        if (result.write) W32(data, result.value);\n        ctx.r[3] = result.result;\n        return;\n    }\n    if (R32(query + XDK_Query_Type) != kQueryOcclusion) {"],["PPC_EXTERN_FUNC(GUEST_ORIG(D3DQuery_GetData));","PPC_EXTERN_FUNC(GUEST_ORIG(D3DQuery_GetData));\n\n#ifdef SUB_D3DQuery_Release\nPPC_EXTERN_FUNC(GUEST_ORIG(D3DQuery_Release));\nPPC_FUNC(GUEST(D3DQuery_Release)) {\n    const uint32_t query = uint32_t(ctx.r[3]);\n    ::hulk::xex6534::EventTable::Ticket ticket;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n    }\n    GUEST_ORIG(D3DQuery_Release)(ctx, base);\n    // The original body returns the remaining reference count.\n    // Do not erase a newer generation at a reused guest address.\n    if (!uint32_t(ctx.r[3]) && ticket) {\n        std::lock_guard lock(g_lock);\n        g_events.Release(query, ticket);\n    }\n}\n#endif"]]
+
 def blob_hash(source):
     raw = source.encode("utf-8")
     return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
@@ -33,11 +37,14 @@ def patch(source):
     # predication-only patch, or the complete current patch. Normalize
     # first, and reject all unrelated local SDK edits.
     original = source
-    if original.count(INCLUDE_NEW) == 0 and original.count(INCLUDE_PREV) == 1:
-        original = original.replace(INCLUDE_PREV, INCLUDE)
+    if original.count(INCLUDE_NEW) == 0:
+        for previous in (INCLUDE_INDEXED, INCLUDE_PREV):
+            if original.count(previous) == 1:
+                original = original.replace(previous, INCLUDE)
+                break
     pairs = ((INCLUDE, INCLUDE_NEW), (OLD, NEW), (REGISTER_OLD, REGISTER_NEW),
              (DRAW_UP_OLD, DRAW_UP_NEW), (BEGIN_UP_OLD, BEGIN_UP_NEW),
-             (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW))
+             (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW)) + tuple(EVENT_PAIRS)
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)
@@ -53,4 +60,4 @@ if __name__ == "__main__":
     result = patch(source)
     if result != source:
         p.write_text(result, encoding="utf-8", newline="\n")
-    print("Pinned 6534 predication and full-target window register patch verified")
+    print("Pinned 6534 D3D9 source patches verified")

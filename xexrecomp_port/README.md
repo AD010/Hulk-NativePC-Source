@@ -136,3 +136,33 @@ PPC ranges SHA256: 8288DE90..8288DF30
 7058dafed450567a227988bac17b20537559041f163a0d37b5f51911024d05f7;
 8288D950..8288DE80
 5f144e76e033877a42fcaa19ea6ea1fc28f362ab8064826b5edb2b8563722fb6.
+
+## Native event query (type 8)
+
+USA PPC identifies the startup render barrier at 8263B468..8263B4A4:
+CreateQuery(8), Issue(1), GetData(size=4,flags=1), wait while S_FALSE,
+then Release. The VM-facing tail wrapper 8263D140 and vtable references
+are also present; this is not proof that all query calls use type 8.
+
+Type 8 is now routed to a host GPU completion job. The DX11 event,
+DX12 queue fence and Vulkan timeline semaphore confirm work before
+publication; no fake CPU fence or occlusion sample is used. Results
+are tied to a generation, and the original Release clears only that
+generation after the real reference count reaches zero. A five-second
+host wait limit, invalid output rejection, and explicit DEVICELOST
+on failed completion are new host safety decisions, not claims of
+bit-exact original failure semantics. Open DX12 occlusion scopes
+are rejected instead of submitting an invalid command list.
+Type 9 extended 16-byte results and type 10 remain unresolved.
+
+Source hashes:
+- 82882618..828829C8: 88c3954779691f877f6f8f6636ee1474cd3eb1d234e695a2469778517d63f63f
+- 82882390..82882618: a73d4ed40fa14eac2f44c3d65fde0586c7c214b5f1b3413ab0088edf9916cdb5
+- 8263B468..8263B4A4: 31f94b7dd96a5b9ac01c86aec2059303a383b728f5e50bc6c8a129aaff2e3472
+
+Portable tests: 100254 ABI/generation/publication scenarios on each of
+GCC and Clang, C++20, ASan/UBSan, no AVX/AVX2. The backend patches
+are source-anchor checked; they have not been built or run on Windows.
+
+    g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -mno-avx -mno-avx2 -fsanitize=address,undefined tests/event_test.cpp -o event-test
+    ./event-test

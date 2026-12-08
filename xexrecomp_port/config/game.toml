@@ -29,6 +29,7 @@ D3D_MakeSpace = 0x82886428
 D3D_WaitForGpu = 0x8287B230
 D3DQuery_Issue = 0x82882390
 D3DQuery_GetData = 0x82882618
+D3DQuery_Release = 0x828821A0
 
 [data]
 
