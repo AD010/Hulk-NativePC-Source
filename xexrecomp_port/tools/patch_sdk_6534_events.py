@@ -6,6 +6,16 @@ from patch_sdk_6534 import blob_hash
 
 PATCHES = [
   [
+    "runtime/app/app.h",
+    "d625ce2b76a66814a56ba7feed889f6b5519e959",
+    [
+      [
+        "    bool async_shaders = true;       // a draw whose shaders are still being built is skipped; settings file only",
+        "    bool async_shaders = false;      // Hulk QA: compile before Draw; explicit settings.toml override remains possible"
+      ]
+    ]
+  ],
+  [
     "runtime/gpu/backend.h",
     "8e13077cde4c54914d7d3b742596c4a3677f73d9",
     [
