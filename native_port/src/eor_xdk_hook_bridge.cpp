@@ -5877,11 +5877,21 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     const auto* source=live_source_.Source();
     if(!source || source->commands.back().kind==CommandKind::Present)return;
     bool still_open=false;
+    std::shared_ptr<const Frame> rejected_before_prefix;
     try {
       std::lock_guard lock(g_mutex);
+      // The producer may publish a rejected Present after Drain's first
+      // mailbox check. Remove only an older rejected epoch under the
+      // same lock as the open-source admission; otherwise this very
+      // prefix can be consumed without ever reaching the renderer.
+      if(!retired && !ActiveLiveFrame())
+        if(const auto latest=g_frames_for_native.Peek();latest && latest->sequence<sequence)
+          rejected_before_prefix=g_frames_for_native.ClaimRejectedIfSequence(latest->sequence);
       still_open=!retired && g_collector.NextFrameSequence()==sequence &&
           !g_collector.HasRecordedPresent() && !g_frames_for_native.Peek();
     } catch(...) {}
+    if(rejected_before_prefix)
+      ReportRejected(rejected_before_prefix->sequence,"dropped original commands");
     if(ActiveLiveFrame()==sequence || still_open)AppendLiveSource(*source);
   }
   void FinishLiveSource(const std::shared_ptr<const Frame>& source) noexcept {
