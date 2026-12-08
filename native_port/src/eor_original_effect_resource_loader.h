@@ -6,12 +6,15 @@ namespace hulk::eor::source_fields {
 // USA 82659E60/82654618/825D2C68. The original reads the manager
 // global even though 82659E60 only consumes the emitter argument.
 // Deferred destruction service 825DC640 owns the actual lifetime.
-template<class Ops> void DisposeOriginalEffectEmitter(std::uint32_t node,Ops& ops){
+template<class Ops,class Queue> void DisposeOriginalEffectEmitterWithQueue(std::uint32_t node,Ops& ops,Queue queue){
   (void)ops.ReadWord(0x82e7a360u);
   if(ops.ReadWord(node+32u)!=0xffffffffu)ops.ReleaseOriginalEmitterHandle(node+32u);
   ops.CallOriginalEmitterDestroy(ops.ReadWord(ops.ReadWord(node)+12u),node);
   ops.WriteByte(node+4u,1u);
-  ops.QueueOriginalEmitterDestruction(ops.ReadWord(0x82e680c0u),node);
+  queue(ops.ReadWord(0x82e680c0u),node);
+}
+template<class Ops> void DisposeOriginalEffectEmitter(std::uint32_t node,Ops& ops){
+  DisposeOriginalEffectEmitterWithQueue(node,ops,[&](auto manager,auto p){ops.QueueOriginalEmitterDestruction(manager,p);});
 }
 // USA 826C3760. Remove one node from the temporary queue, not the
 // emitter itself. The queue nodes are allocated from the original pool.
@@ -42,21 +45,21 @@ template<class Ops> void ClearOriginalEffectAnimation(std::uint32_t p,Ops& ops){
 // allocation when needed are required. Resource manager and three
 // animation configuration operations are explicit original services.
 // Node OOM preserves the original behavior: no invented retry/free.
-template<class Ops> void LoadOriginalEffectResourceNative(std::uint32_t p,std::uint32_t id,std::uint32_t scratch,Ops& ops){
+template<class Ops,class Queue> void LoadOriginalEffectResourceWithQueue(std::uint32_t p,std::uint32_t id,std::uint32_t scratch,Ops& ops,Queue queue){
   using U=std::uint32_t;
   const auto list=ops.ReadWord(p+224u);ops.WriteWord(scratch,0u);ops.WriteWord(scratch+4u,0u);
   for(auto n=ops.ReadWord(list);n;){
     const auto dependency=ops.ReadWord(n+64u),next=ops.ReadWord(n+12u),prev=ops.ReadWord(n+8u),head=ops.ReadWord(p+224u);
     if(next)ops.WriteWord(next+8u,prev);else ops.WriteWord(ops.ReadWord(head)+8u,prev);
     if(ops.ReadWord(head)==n)ops.WriteWord(head,next);else ops.WriteWord(prev+12u,next);
-    if(!dependency)DisposeOriginalEffectEmitter(n,ops);else QueueOriginalWorldActivation(scratch,n,ops);
+    if(!dependency)DisposeOriginalEffectEmitterWithQueue(n,ops,queue);else QueueOriginalWorldActivation(scratch,n,ops);
     n=next;
   }
   U from=scratch,to=scratch+4u;
   for(;;){
     for(auto q=ops.ReadWord(from);q;){
       const auto n=ops.ReadWord(q),next=ops.ReadWord(q+8u);
-      if(!ops.ReadWord(n+64u))DisposeOriginalEffectEmitter(n,ops);else QueueOriginalWorldActivation(to,n,ops);
+      if(!ops.ReadWord(n+64u))DisposeOriginalEffectEmitterWithQueue(n,ops,queue);else QueueOriginalWorldActivation(to,n,ops);
       RemoveOriginalEmitterQueueNode(from,q,ops);q=next;
     }
     if(!ops.ReadWord(to))break;
@@ -76,5 +79,8 @@ template<class Ops> void LoadOriginalEffectResourceNative(std::uint32_t p,std::u
   const auto config=ops.ReadWord(p+220u),anim=ops.ReadWord(p+228u);ops.LoadOriginalEffectAnimation(anim,ops.ReadWord(config+28u));
   const auto config2=ops.ReadWord(p+220u),anim2=ops.ReadWord(p+228u);ops.ConfigureOriginalEffectAnimation(anim2,0u,ops.ReadWord(config2+32u),0u);
   const auto anim3=ops.ReadWord(p+228u);ops.SetOriginalEffectAnimationSpeed(anim3,0u,ops.ReadWord(0x82000428u));
+}
+template<class Ops> void LoadOriginalEffectResourceNative(std::uint32_t p,std::uint32_t id,std::uint32_t scratch,Ops& ops){
+  LoadOriginalEffectResourceWithQueue(p,id,scratch,ops,[&](auto manager,auto node){ops.QueueOriginalEmitterDestruction(manager,node);});
 }
 } // namespace hulk::eor::source_fields

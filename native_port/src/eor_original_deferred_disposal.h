@@ -68,18 +68,21 @@ template<class Ops> void PollOriginalAsyncDisposal(std::uint32_t state,Ops& ops)
 // virtual4 on each object, then release list nodes and the 8-byte header.
 // Asynchronous lists are transferred, not freed by this function.
 // The outer queue is traversed after callbacks, then cleared in reverse.
-template<class Ops> void ConsumeOriginalDeferredDisposals(std::uint32_t manager,Ops& ops){
+template<class Ops,class Delete> void ConsumeOriginalDeferredDisposalsWithDelete(std::uint32_t manager,Ops& ops,Delete dispose){
   const auto outer=manager+948u;auto node=ops.ReadWord(outer);if(!node)return;
   for(;node;node=ops.ReadWord(node+8u)){
     const auto list=ops.ReadWord(node),async=ops.ReadByte(list+4u);
     ops.WriteByte(manager+960u,1u);
     if(async)SubmitOriginalAsyncDisposal(0x82e2d350u,list,ops);
     else{
-      for(auto n=ops.ReadWord(list);n;){const auto p=ops.ReadWord(n),next=ops.ReadWord(n+8u);ops.CallOriginalDisposalDelete(ops.ReadWord(ops.ReadWord(p)+4u),p);RemoveOriginalEmitterQueueNode(list,n,ops);n=next;}
+      for(auto n=ops.ReadWord(list);n;){const auto p=ops.ReadWord(n),next=ops.ReadWord(n+8u);dispose(ops.ReadWord(ops.ReadWord(p)+4u),p);RemoveOriginalEmitterQueueNode(list,n,ops);n=next;}
       ClearOriginalEmitterQueue(list,ops);ops.ReleaseVmValue(list,8u,8u);
     }
     ops.WriteByte(manager+960u,0u);
   }
   ClearOriginalEmitterQueue(outer,ops);
+}
+template<class Ops> void ConsumeOriginalDeferredDisposals(std::uint32_t manager,Ops& ops){
+  ConsumeOriginalDeferredDisposalsWithDelete(manager,ops,[&](auto method,auto p){ops.CallOriginalDisposalDelete(method,p);});
 }
 } // namespace hulk::eor::source_fields

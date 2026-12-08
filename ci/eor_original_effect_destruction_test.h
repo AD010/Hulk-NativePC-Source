@@ -1,10 +1,10 @@
 #pragma once
-#include "eor_original_effect_destruction.h"
+#include "eor_original_effect_disposal_composition.h"
 #include <cstdlib>
 #include <map>
 #include <vector>
 
-inline void TestOriginalEffectDestruction(){
+template<bool Composed=false> inline void TestOriginalEffectDestruction(){
   using U=std::uint32_t;using namespace hulk::eor::source_fields;
   struct Ops{
     std::map<U,U> m,live,refs;std::vector<U> queued;U destroyed=0,erased=0,notified=0,descriptor=0,events=0,world=0;
@@ -13,8 +13,17 @@ inline void TestOriginalEffectDestruction(){
     U ReadByte(U a){return ReadWord(a)&255u;}
     void WriteWord(U a,U v){m[a]=v;}
     void WriteByte(U a,U v){m[a]=v&255u;}
-    U AllocateVmValue(U,U){std::abort();}
-    void ReleaseVmValue(U a,U n,U b){Check(live.at(a)==n&&((n==4u&&b==4u)||(n==164u&&b==5u)||(n==448u&&b==24u)));live.erase(a);}
+    U next=0xc000u,locks=0;bool locked=false;
+    U AllocateVmValue(U n,U b){if constexpr(!Composed)std::abort();Check(n==b&&(n==8u||n==12u));const auto a=next;next+=16u;live[a]=n;return a;}
+    void LockOriginalDisposal(U a,U b){Check(a==0x76c8u&&b==0xffffffffu&&!locked);locked=true;++locks;}
+    void UnlockOriginalDisposal(U a){Check(a==0x76c8u&&locked);locked=false;}
+    U QueryOriginalDisposalClass(U f,U p){Check(locked&&((f==0x8216d450u&&p==0x7200u)||(f==0x5555u&&p==0x6000u)));return 0u;}
+    void GrowOriginalDisposalCommands(U,U){std::abort();}
+    void CallOriginalDisposalDelete(U f,U p){Check(f==0x6666u&&p==0x6000u&&live.at(p)==256u);live.erase(p);}
+    void CallOriginalDisposalDestructor(U,U,U){std::abort();}
+    void CallOriginalDisposalTicketRelease(U,U,U){std::abort();}
+    U CallOriginalDisposalTicketSubmit(U,U,U){std::abort();}
+    void ReleaseVmValue(U a,U n,U b){Check(live.at(a)==n&&((n==4u&&b==4u)||(n==164u&&b==5u)||(n==448u&&b==24u)||(Composed&&((n==8u&&b==8u)||(n==12u&&b==12u)||(n==160u&&b==1u)))));live.erase(a);}
     void SetOwnerReference(U a,U v){if(ReadWord(a))Check(refs.at(a)==ReadWord(a));refs.erase(a);if(v)refs[a]=v;WriteWord(a,v);}
     void ResetOwnerReference(U a){SetOwnerReference(a,0u);}
     void ReleaseOriginalEffectDescriptor(U a){Check(a==(descriptor?0u:0xabcdu));++descriptor;}
@@ -47,11 +56,24 @@ inline void TestOriginalEffectDestruction(){
     o.m={{p+192u,(active?128u:0u)|(attached?64u:0u)|16u},{p+176u,component?0x7200u:0u},{p+424u,0xabcdu},{p+152u,0u},{p+16u,0u},{p+96u,linked?0x9000u:0u},{p+160u,0x4000u},{p+116u,0u},{p+124u,0u},{p+164u,0u},{p+168u,0u},{p+224u,0x5000u},{p+220u,0x7800u},{p+228u,anim?0x7100u:0u},{0x5000u,0x6000u},{0x6000u,0x7600u},{0x760cu,0x1111u},{0x6020u,0xffffffffu},{0x6040u,0u},{0x600cu,0u},{0x6008u,0x6000u},{0x7200u,0x82069294u},{0x820692a0u,0x8261c000u},{0x7100u,0x7300u},{0x7300u,0x2222u},{0x820693a0u,0x3333u},{0x82e79010u,attached?0xb000u:0u},{0xb014u,p},{0xb018u,0xb100u},{0xb100u,0xb200u},{0xb218u,0x4444u},{0x82e67fb8u,0u},{0x82e77c2cu,1u},{0x82e77c38u,U(active)},{0x82e67b50u,1u},{0x82e7a360u,0x7400u},{0x82e680c0u,0x7500u},{0x820005a0u,0u},{0x82000428u,0x3f800000u},{0x820006e4u,0x7f7fffffu}};
     o.live={{p,448u},{0x5000u,4u},{0x6000u,256u}};if(component)o.live[0x7200u]=160u;if(anim)o.live[0x7100u]=164u;
     o.refs[p+160u]=0x4000u;
-    check(DestroyOriginalEffectInstance(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
+    if constexpr(Composed){
+      for(auto [a,v]:std::initializer_list<std::pair<U,U>>{{0x76c0u,0u},{0x76c4u,0u},{0x82069294u,0x8261ee60u},{0x82069298u,0x8261bfe0u},{0x8206929cu,0x8216d450u},{0x7604u,0x6666u},{0x7608u,0x5555u},{0x82e68480u+180u,0xd000u},{0x82e68480u+184u,0xd00cu},{0x82e78710u,0xe000u},{0xe3b4u,0u}})o.WriteWord(a,v);
+      check(DestroyOriginalEffectInstanceComposed(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
+      check(o.queued.empty()&&o.destroyed==1u+U(component)&&o.locks==1u+U(component));
+      check(o.live.contains(0x6000u)&&o.live.contains(0x7200u)==component);
+      FlushOriginalDeferredDisposals(0x7500u,false,o);
+      check(o.ReadWord(0x82e68480u+180u)==0xd00cu&&!o.ReadWord(0x76c0u)&&!o.ReadWord(0x76c4u));
+      check(ExecuteOriginalDeferredDisposalCommand(o.ReadWord(0xd000u),0xd000u,o));
+      ConsumeOriginalEffectDisposalsComposed(0xe000u,o);
+      check(!o.ReadWord(0xe3b4u)&&!o.ReadByte(0xe3c0u)&&o.live.size()==U(!free)&&o.live.contains(p)==!free);
+      if(component)check(o.ReadWord(0x7200u)==0x82063d70u);
+    }else check(DestroyOriginalEffectInstance(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
     check(o.refs.empty()&&!o.ReadWord(0x7000u)&&!o.ReadWord(p+160u)&&o.erased==U(attached));
-    check(o.queued.size()==1u+U(component)&&o.queued.back()==0x6000u&&o.destroyed==o.queued.size());
-    if(component)check(o.queued.front()==0x7200u);
-    check(o.live.size()==1u+U(component)+U(!free)&&!o.live.contains(0x5000u)&&!o.live.contains(0x7100u)&&o.live.contains(p)==!free);
+    if constexpr(!Composed){
+      check(o.queued.size()==1u+U(component)&&o.queued.back()==0x6000u&&o.destroyed==o.queued.size());
+      if(component)check(o.queued.front()==0x7200u);
+      check(o.live.size()==1u+U(component)+U(!free)&&!o.live.contains(0x5000u)&&!o.live.contains(0x7100u)&&o.live.contains(p)==!free);
+    }
     check(!o.ReadWord(p+176u)&&!o.ReadWord(p+220u)&&!o.ReadWord(p+228u)&&!o.ReadWord(p+424u)&&!o.ReadWord(p+432u)&&!o.ReadWord(p+428u));
     check(o.ReadByte(p+192u)==48u&&!o.ReadWord(0x82e77c2cu)&&!o.ReadWord(0x82e77c38u)&&!o.ReadWord(0x82e67b50u));
     check(o.descriptor==2u&&o.notified==1u&&o.events==1u&&o.world==U(linked));

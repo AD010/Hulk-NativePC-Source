@@ -282,6 +282,7 @@ inline void TestOriginalOwnership() {
   TestOriginalEffectBounds();
   TestOriginalEffectResourceLoader();
   TestOriginalEffectDestruction();
+  TestOriginalEffectDestruction<true>();
   TestOriginalDeferredDisposal();
   TestOriginalCivilianConstructor();
   TestOriginalPoliceSwap();

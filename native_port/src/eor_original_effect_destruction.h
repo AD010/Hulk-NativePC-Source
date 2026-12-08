@@ -5,11 +5,14 @@
 namespace hulk::eor::source_fields {
 // USA 825D2C68. Virtual12 is a no-op for the original effect component,
 // but the original dispatches it. The destruction queue owns the block.
-template<class Ops> void QueueOriginalEffectComponentDisposal(std::uint32_t p,Ops& ops){
+template<class Ops,class Queue> void QueueOriginalEffectComponentDisposalWith(std::uint32_t p,Ops& ops,Queue queue){
   if(!p)return;
   ops.CallOriginalEmitterDestroy(ops.ReadWord(ops.ReadWord(p)+12u),p);
   ops.WriteByte(p+4u,1u);
-  ops.QueueOriginalEmitterDestruction(ops.ReadWord(0x82e680c0u),p);
+  queue(ops.ReadWord(0x82e680c0u),p);
+}
+template<class Ops> void QueueOriginalEffectComponentDisposal(std::uint32_t p,Ops& ops){
+  QueueOriginalEffectComponentDisposalWith(p,ops,[&](auto manager,auto node){ops.QueueOriginalEmitterDestruction(manager,node);});
 }
 // USA 825BDD00. Preserve the order of parent/children, sound, world,
 // auxiliary storage, global tree and reference teardown. Event teardown
@@ -64,22 +67,25 @@ struct OriginalEffectDestroyScratch {std::uint32_t reference,loader;};
 // controls only final pool release. Calls must be synchronous; valid
 // live object, list head and disjoint 4/8-byte scratch required.
 // 826BA128 descriptor release and concrete object services remain explicit.
-template<class Ops> std::uint32_t DestroyOriginalEffectInstance(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops){
+template<class Ops,class Queue> std::uint32_t DestroyOriginalEffectInstanceWithQueue(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue){
   const auto count=ops.ReadWord(0x82e77c2cu);
   ops.WriteWord(p,0x820692e8u);ops.WriteWord(p+8u,0x820692e0u);ops.WriteWord(0x82e77c2cu,count-1u);
   // 826C01C8 is a literal blr.
   const auto active=ops.ReadByte(p+192u);
   if(active&128u){const auto n=ops.ReadWord(0x82e77c38u);ops.WriteByte(p+192u,active&127u);ops.WriteWord(0x82e77c38u,n-1u);}
-  if(const auto component=ops.ReadWord(p+176u)){QueueOriginalEffectComponentDisposal(component,ops);ops.WriteWord(p+176u,0u);}
+  if(const auto component=ops.ReadWord(p+176u)){QueueOriginalEffectComponentDisposalWith(component,ops,queue);ops.WriteWord(p+176u,0u);}
   ops.ReleaseOriginalEffectDescriptor(ops.ReadWord(p+424u));
   for(auto i:{424u,432u,428u})ops.WriteWord(p+i,0u);
   DetachOriginalEffectInstance(p,s.reference,ops);ClearOriginalEffectAnimation(p,ops);
-  LoadOriginalEffectResourceNative(p,0u,s.loader,ops);ops.ReleaseVmValue(ops.ReadWord(p+224u),4u,4u);
+  LoadOriginalEffectResourceWithQueue(p,0u,s.loader,ops,queue);ops.ReleaseVmValue(ops.ReadWord(p+224u),4u,4u);
   ops.ReleaseOriginalEffectDescriptor(ops.ReadWord(p+424u));
   for(auto i:{424u,432u,428u})ops.WriteWord(p+i,0u);
   ops.WriteWord(p+412u,0x820104e0u);ops.WriteWord(p+400u,0x820104e0u);
   DestroyOriginalEffectObjectBase(p,ops);
   if(flags&1u)ops.ReleaseVmValue(p,448u,24u);
   return p;
+}
+template<class Ops> std::uint32_t DestroyOriginalEffectInstance(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops){
+  return DestroyOriginalEffectInstanceWithQueue(p,flags,s,ops,[&](auto manager,auto node){ops.QueueOriginalEmitterDestruction(manager,node);});
 }
 } // namespace hulk::eor::source_fields
