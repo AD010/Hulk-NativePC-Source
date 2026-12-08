@@ -85,6 +85,18 @@ if(HULK_XEX_BUILD_QA)
         message(FATAL_ERROR "Hulk Vulkan query/retirement regression failed")
     endif()
 endif()
+# Shared native save root, validated original envelope and durable transaction.
+foreach(name native_windows_save_root native_save_commit native_save_metadata)
+    configure_file("../native_port/src/${name}.h" "${SDK}/runtime/xam/${name}.h" COPYONLY)
+endforeach()
+configure_file("src/sdk/hulk_6534_save_slot.h"
+    "${SDK}/runtime/xam/hulk_6534_save_slot.h" COPYONLY)
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534_saves.py" "${SDK}"
+    RESULT_VARIABLE save_patch_status)
+if(NOT save_patch_status EQUAL 0)
+    message(FATAL_ERROR "Hulk native Documents save patch rejected")
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 add_custom_target(hulk_xex_scan
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"

@@ -317,3 +317,22 @@ extracts the real five method bodies and compiles the same fixture.
 Source anchors and reverse normalization checked against pinned SDK.
 No actual Vulkan-driver, Windows runtime or game validation in this pass.
 The production EoR target remains unchanged.
+
+## Shared native Documents slot (direct XEXRecomp QA)
+
+The pinned XAM content source (blob 644a9fabb9f5f12a8c3d0173d385df920359f93c) previously used its own
+Content/XUID/title/type folder and destructive dispositions. The title-specific
+USA type-1 HULK.SAV route now selects the existing EoR Documents/SEGA/The
+Incredible Hulk/NativePC/SavedGames slot, uses its verified CRC/length/build
+validation and native/legacy metadata decoder, and enumerates just that slot.
+Create/open mounts an isolated stage; Close validates the complete original
+payload and publishes through the shared durable replacement helper. Existing
+progress is not truncated at CreateAlways. The previous committed bytes and
+failed stage are retained where possible; header/payload are separate commits,
+not a single filesystem transaction. Old direct-runtime packages are refused
+when there is no native slot, rather than silently starting a new game.
+The upstream narrow host-path VFS is still present: non-round-tripping paths
+are rejected. Explicit deletion, separate-process locking, flush callbacks,
+legacy direct-runtime migration and HPR mirror refresh are unresolved.
+Retail PC saves remain untouched; this is not a PC format converter.
+No Windows/game test or actual save/reload has been performed in this pass.
