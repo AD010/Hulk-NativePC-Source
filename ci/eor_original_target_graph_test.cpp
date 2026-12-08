@@ -2238,13 +2238,13 @@ int main() {
     }
     independent.calls[0].observed_vs_matrices=shadow(*independent.calls[0].observed_vs_matrices);
     assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
-    auto early=independent.calls.front();
-    auto regs=std::make_shared<OriginalShaderRegisters>(*early.observed_shader_constants);
-    early.observed_shader_constants=regs;
-    independent.calls.insert(independent.calls.begin(),early);
+    auto independent_color_draw=independent.calls.front();
+    auto regs=std::make_shared<OriginalShaderRegisters>(*independent_color_draw.observed_shader_constants);
+    independent_color_draw.observed_shader_constants=regs;
+    independent.calls.insert(independent.calls.begin(),independent_color_draw);
     for(auto& cmd:independent.commands)if(cmd.draw_ordinal!=UINT32_MAX)++cmd.draw_ordinal;
     independent.commands.insert(independent.commands.begin()+4,
-        RawCommand{CommandKind::DrawIndexedVertices,early.function,early.lr,early.gpr,0});
+        RawCommand{CommandKind::DrawIndexedVertices,independent_color_draw.function,independent_color_draw.lr,independent_color_draw.gpr,0});
     regs->fixed_graphics_state->original_register_values[16+4]=0u;
     assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
     regs->fixed_graphics_state->original_register_values[16+4]=1u;
