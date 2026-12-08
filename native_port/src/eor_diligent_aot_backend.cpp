@@ -2024,6 +2024,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     // A variant was built before BeginScene for this exact Draw.
     auto* pipeline=constants.variant_pipeline ? constants.variant_pipeline.RawPtr() : s.active.pipeline.RawPtr();
     const auto& graphics=pipeline->GetGraphicsPipelineDesc();
+    ResolveTexelExtents vs_resolve_extents{},ps_resolve_extents{};
     // Dynamic resolved textures have no archive hash and no SRV before
     // their actual native Resolve. Bind only the graph-owned completed image.
     for(const auto& image:s.selected->original_textures) {
@@ -2042,8 +2043,25 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
       auto* variable=resources->GetVariableByName(stage,
           image.identity.exact_shader_variable_name.c_str());
       if(!srv || !variable)return false;
+      // Legacy compiled banks lack the optional extent block. Preserve their
+      // existing binding admission; only new 2D level-zero lowering needs it.
+      const auto* extent_variable=resources->GetVariableByName(stage,
+          vertex ? "HulkVertexResolveExtents" : "HulkPixelResolveExtents");
+      if(extent_variable && image.identity.exact_shader_variable_name.starts_with("HulkTexture2D_s")) {
+        if(!srv->GetTexture())return false;
+        const auto source_extent=s.format.original_graph.SourceExtent(guest,s.frame.original_guest);
+        const auto& host_extent=srv->GetTexture()->GetDesc();
+        if(source_extent.width!=(fetch[2]&8191u)+1u ||
+           source_extent.height!=((fetch[2]>>13)&8191u)+1u ||
+           !SetResolveTexelExtent(vertex?vs_resolve_extents:ps_resolve_extents,
+              slot,source_extent.width,source_extent.height,host_extent.Width,host_extent.Height))
+          return false;
+      }
       variable->Set(srv,Diligent::SET_SHADER_RESOURCE_FLAG_ALLOW_OVERWRITE);
     }
+    s.shaders.BindResolveTexelExtents(s.context,resources,aot::Stage::Vertex,vs_resolve_extents);
+    if(!s.selected->pipeline.original_vertex_only)
+      s.shaders.BindResolveTexelExtents(s.context,resources,aot::Stage::Pixel,ps_resolve_extents);
     std::optional<OriginalNativeMrtAttachments> mrt;
     if(graphics.NumRenderTargets>1u) {
       if(!draw.guest_vs_matrices)return false;

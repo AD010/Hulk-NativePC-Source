@@ -56,7 +56,10 @@ std::filesystem::path NativePipelineCachePath(const Diligent::GraphicsAdapterInf
 const char* FloatBufferName(aot::Stage stage) {
   return stage==aot::Stage::Vertex ? "HulkVertexConstants" : "HulkPixelConstants";
 }
-FloatRegisterAbi ReflectFloatAbi(Diligent::IShader& shader,aot::Stage stage) {
+const char* ResolveExtentBufferName(aot::Stage stage) {
+  return stage==aot::Stage::Vertex ? "HulkVertexResolveExtents" : "HulkPixelResolveExtents";
+}
+FloatRegisterAbi ReflectFloatAbi(Diligent::IShader& shader,aot::Stage stage,bool& resolve_extents) {
   using namespace Diligent;
   bool direct=false,external=false;
   for(Uint32 i=0;i<shader.GetResourceCount();++i) {
@@ -69,6 +72,19 @@ FloatRegisterAbi ReflectFloatAbi(Diligent::IShader& shader,aot::Stage stage) {
     }
     const std::string_view name=resource.Name ? resource.Name : "";
     if(name=="HulkSharedConstants")continue;
+    if(name==ResolveExtentBufferName(stage)) {
+      const auto* block=shader.GetConstantBufferDesc(i);
+      if(resolve_extents || resource.ArraySize!=1 || !block ||
+         block->Size!=sizeof(ResolveTexelExtents) || block->NumVariables!=1 || !block->pVariables)
+        throw std::invalid_argument("Unexpected Resolve texel extent block");
+      const auto& value=block->pVariables[0];
+      if(!value.Name || std::string_view(value.Name)!="HulkResolveExtents" || value.Offset!=0 ||
+         value.ArraySize!=16 || value.Class!=SHADER_CODE_VARIABLE_CLASS_VECTOR ||
+         value.BasicType!=SHADER_CODE_BASIC_TYPE_FLOAT || value.NumRows*value.NumColumns!=4 ||
+         value.NumMembers)
+        throw std::invalid_argument("Resolve texel extent block must contain float4[16]");
+      resolve_extents=true;continue;
+    }
     if(name!=FloatBufferName(stage)) {
       external=true;
       continue;
@@ -125,6 +141,7 @@ struct DiligentAotShaderModules::State {
   void OpenDriverCache() noexcept;
   void SaveDriverCache() noexcept;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> vertex_floats,pixel_floats;
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> vertex_resolve_extents,pixel_resolve_extents;
 };
 void DiligentAotShaderModules::State::OpenDriverCache() noexcept {
   try {
@@ -315,7 +332,19 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
   // misses, before reflection or publishing the module to the Draw path.
   if(shader->GetStatus(true)!=Diligent::SHADER_STATUS_READY)
     throw std::runtime_error("Original EoR shader did not compile successfully");
-  const auto abi=ReflectFloatAbi(*shader.RawPtr(),stage);
+  bool resolve_extents=false;
+  const auto abi=ReflectFloatAbi(*shader.RawPtr(),stage,resolve_extents);
+  auto& extent_buffer=stage==aot::Stage::Vertex ? state_->vertex_resolve_extents : state_->pixel_resolve_extents;
+  if(resolve_extents && !extent_buffer) {
+    Diligent::BufferDesc descriptor{};
+    descriptor.Name=ResolveExtentBufferName(stage);
+    descriptor.BindFlags=Diligent::BIND_UNIFORM_BUFFER;
+    descriptor.Size=sizeof(ResolveTexelExtents);
+    descriptor.Usage=Diligent::USAGE_DYNAMIC;
+    descriptor.CPUAccessFlags=Diligent::CPU_ACCESS_WRITE;
+    state_->device->CreateBuffer(descriptor,nullptr,&extent_buffer);
+    if(!extent_buffer)throw std::runtime_error("Resolve texel extent uniform allocation failed");
+  }
   auto& buffer=stage==aot::Stage::Vertex ? state_->vertex_floats : state_->pixel_floats;
   if(abi==FloatRegisterAbi::Direct256 && !buffer) {
     Diligent::BufferDesc descriptor{};
@@ -513,6 +542,23 @@ void DiligentAotShaderModules::BindDirectFloatRegisters(Diligent::IDeviceContext
   context->UnmapBuffer(buffer,MAP_WRITE);
   if(var->Get()!=buffer)var->Set(buffer,SET_SHADER_RESOURCE_FLAG_ALLOW_OVERWRITE);
 }
+void DiligentAotShaderModules::BindResolveTexelExtents(Diligent::IDeviceContext* context,
+    Diligent::IShaderResourceBinding* resources,aot::Stage stage,const ResolveTexelExtents& extents) {
+  using namespace Diligent;
+  if(!context || !resources || (stage!=aot::Stage::Vertex && stage!=aot::Stage::Pixel))
+    throw std::invalid_argument("Invalid Resolve texel extent binding");
+  auto* buffer=(stage==aot::Stage::Vertex ? state_->vertex_resolve_extents : state_->pixel_resolve_extents).RawPtr();
+  auto* var=resources->GetVariableByName(
+      stage==aot::Stage::Vertex ? SHADER_TYPE_VERTEX : SHADER_TYPE_PIXEL,ResolveExtentBufferName(stage));
+  if(!var)return;
+  if(!buffer)throw std::runtime_error("Missing reflected Resolve extent uniform");
+  void* mapped=nullptr;
+  context->MapBuffer(buffer,MAP_WRITE,MAP_FLAG_DISCARD,mapped);
+  if(!mapped)throw std::runtime_error("Could not map Resolve texel extents");
+  std::memcpy(mapped,extents.data(),sizeof(extents));
+  context->UnmapBuffer(buffer,MAP_WRITE);
+  if(var->Get()!=buffer)var->Set(buffer,SET_SHADER_RESOURCE_FLAG_ALLOW_OVERWRITE);
+}
 void DiligentAotShaderModules::CheckpointDriverCache() noexcept {
 #ifdef _WIN32
   if(state_ && state_->driver_cache_dirty && state_->driver_cache &&
@@ -541,6 +587,8 @@ void DiligentAotShaderModules::Clear() noexcept {
     state_->rectangle_smooth.clear();
     state_->vertex_floats.Release();
     state_->pixel_floats.Release();
+    state_->vertex_resolve_extents.Release();
+    state_->pixel_resolve_extents.Release();
   }
 }
 } // namespace hulk::eor::gpu

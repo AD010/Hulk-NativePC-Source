@@ -5,6 +5,7 @@
 #include "eor_spirv_bank.h"
 #include "eor_rectlist_spirv_builder.h"
 #include "eor_depth20e4_mode.h"
+#include "eor_resolve_texel_extents.h"
 #include <cstddef>
 #include <memory>
 
@@ -52,6 +53,11 @@ class DiligentAotShaderModules final {
   void BindDirectFloatRegisters(Diligent::IDeviceContext* context,
       Diligent::IShaderResourceBinding* resources,aot::Stage stage,
       std::span<const float> registers);
+  // Stage-local logical texel extents for verified scaled Resolve inputs.
+  // Old AOT modules without this optional reflected UBO remain unchanged.
+  void BindResolveTexelExtents(Diligent::IDeviceContext* context,
+      Diligent::IShaderResourceBinding* resources,aot::Stage stage,
+      const ResolveTexelExtents& extents);
   // Only after successful native Present, on the owning render thread.
   void CheckpointDriverCache() noexcept;
   // Only the default (unspecialized) native module, not a PSO or Draw proof.

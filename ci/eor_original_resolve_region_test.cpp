@@ -1,4 +1,6 @@
 #include "../native_port/src/eor_original_resolve_region.h"
+#include "../native_port/src/eor_resolve_texel_extents.h"
+#include <cmath>
 #include "../native_port/src/eor_original_clear_coverage.h"
 #include "eor_native_target_coverage_test.h"
 #include "eor_original_resolve_destination_test.h"
@@ -8,6 +10,28 @@
 #include <iostream>
 using namespace hulk::eor::xdk;
 int main(){
+  {
+    using namespace hulk::eor::gpu;
+    ResolveTexelExtents e{};
+    assert(SetResolveTexelExtent(e,3,1280,720,2560,1600));
+    assert(e[3][0]==1280 && e[3][1]==720 && e[0][0]==0 && e[3][2]==0);
+    assert(SetResolveTexelExtent(e,7,1024,1024,1024,1024));
+    assert(e[7][0]==0);
+    assert(!SetResolveTexelExtent(e,16,1280,720,2560,1600));
+    assert(!SetResolveTexelExtent(e,3,0,720,2560,1600));
+    assert(e[3][0]==1280);
+    assert(!SetResolveTexelExtent(e,3,8193,720,2560,1600));
+    assert(!SetResolveTexelExtent(e,3,1280,720,2560,0));
+    assert(SetResolveTexelExtent(e,3,1280,720,1280,720));
+    assert(e[3][0]==0);
+    for(unsigned w=1;w<=8192;++w)for(unsigned h: {1u,720u,8192u}) {
+      assert(SetResolveTexelExtent(e,1,w,h,2560,1600));
+      const double dx=e[1][0]?e[1][0]:2560;
+      const double dy=e[1][1]?e[1][1]:1600;
+      assert(std::abs((0.5/dx)*w-0.5)<1e-12);
+      assert(std::abs((-1.5/dy)*h+1.5)<1e-12);
+    }
+  }
   hulk::eor::tests::resolve_destination::Test();
   hulk::eor::tests::engine_screen::Test();
   hulk::eor::tests::TestNativeTargetCoverageQueries();

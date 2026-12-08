@@ -45,6 +45,29 @@ def lower_relative_float_reads(prefix: str, address: str, bank: str):
     return prefix, helper
 
 
+def lower_resolve_level_zero(body: str, stage: str):
+    """Explicit level-zero TFETCH offsets use the logical Resolve extent.
+
+    Other fetch forms and the source UV itself are intentionally untouched.
+    Zero extents mean an ordinary texture, or an unscaled Resolve.
+    """
+    body, count = re.subn(
+        r'\btfetch2DLevelZero\s*\(\s*(HulkTexture2D_s(\d+))\s*,',
+        lambda m: f'HulkResolveLevelZero({int(m[2])}u, {m[1]},', body)
+    if not count:
+        return body, []
+    name = 'HulkVertexResolveExtents' if stage == 'VS' else 'HulkPixelResolveExtents'
+    binding = 3 if stage == 'VS' else 4
+    return body, [
+        f'cbuffer {name} : register(b{binding}, space2) {{ float4 HulkResolveExtents[16]; }};',
+        'float4 HulkResolveLevelZero(uint slot, Texture2D<float4> image, SamplerState state, '
+        'float2 uv, float2 offset) { '
+        'if (any(offset != 0.0)) { float2 extent = HulkResolveExtents[slot].xy; '
+        'if (extent.x == 0.0 || extent.y == 0.0) { uint w,h; image.GetDimensions(w,h); extent = float2(w,h); } '
+        'uv += offset / extent; } return image.SampleLevel(state, uv, 0.0); }'
+    ]
+
+
 def native_resources(hlsl: str, stage: str) -> str:
     prefix, entry, body = hlsl.partition('void main(')
     if not entry or stage not in ('VS', 'PS'):
@@ -147,6 +170,8 @@ def native_resources(hlsl: str, stage: str) -> str:
                             f'{{ float4 {bank}[256]; }};')
     if relative_reader:
         declarations.append(relative_reader)
+    body, resolve_declarations = lower_resolve_level_zero(body, stage)
+    declarations.extend(resolve_declarations)
     if 'tfetch2DLevelZero(' in body:
         declarations.append('float4 tfetch2DLevelZero(Texture2D<float4> image, SamplerState state, '
                             'float2 uv, float2 offset) { '

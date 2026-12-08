@@ -637,6 +637,40 @@ int main(){
     catch(const std::invalid_argument&){refused=true;}
     assert(refused && rejected.draw==1 && rejected.abort==1 && !rejected.composite);
   }
+  // Migrate the experimental three-Draw FIFO regression to the newer
+  // main OriginalOpenAotRecorder, not the superseded prefix API.
+  {
+    auto complete=orderedSource;
+    complete.native_prefix_epoch=std::make_shared<const uint8_t>(uint8_t{0});
+    complete.calls.push_back(real_call);
+    auto third_command=original_draw;third_command.draw_ordinal=2u;
+    complete.commands.insert(complete.commands.begin()+4,third_command);
+    complete.commands[5].gpr[3]=present.gpr[1];
+    auto third=another;third.draw.source_ordinal=2u;
+    std::vector<BoundIndexedDraw> three{captured,another,third};
+    Backend reference;reference.accept_original_timeline=true;
+    ReplayAotScene(geometry,three,shaders,effects,reflection,reference,&complete);
+    Backend streamed;streamed.accept_original_timeline=true;
+    std::vector<size_t> recorded;
+    NativeReplayProgress progress{&recorded,[](void* p,size_t n){
+      static_cast<std::vector<size_t>*>(p)->push_back(n);
+    }};
+    OriginalOpenAotRecorder session(geometry,complete.sequence,real_call.gpr[0],present.gpr[1],
+        complete.native_prefix_epoch,shaders,effects,reflection,streamed,nullptr,progress);
+    for(size_t n=1;n<=3;++n) {
+      auto prefix=complete;
+      prefix.commands.resize(2+n);
+      prefix.calls.resize(n);
+      session.Append(prefix,std::span<const BoundIndexedDraw>(three).subspan(n-1,1));
+      assert(streamed.begin==1 && streamed.draw==n && !streamed.resolve && !streamed.composite);
+    }
+    session.Finish(complete);
+    assert(streamed.begin==1 && streamed.draw==3 && streamed.append_preflights==2 &&
+           streamed.resolve==1 && streamed.composite==1 && !streamed.abort &&
+           streamed.original_gpu_commands==reference.original_gpu_commands &&
+           streamed.presentation_order==reference.presentation_order &&
+           recorded==std::vector<size_t>({1,2,3,4,5,6,7}));
+  }
   // The second Draw can be authenticated as an absolute source segment
   // without fabricating a leading Draw or supplying any Present command.
   const auto second_source=std::span<const xdk::RawDraw>(orderedSource.calls).subspan(1);
