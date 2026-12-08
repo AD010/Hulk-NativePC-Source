@@ -45,6 +45,8 @@ class SourceGateTests(unittest.TestCase):
                          ['build', 'pc2008_asi'])
         self.assertNotRegex(header, r'(?m)^  push:')
         self.assertIn('workflow_dispatch:', header)
+        self.assertIn('native_port/tests/native_input_map_test.cpp', jobs)
+        self.assertIn('stage_sm3_runtime_bank.py --download $work --gamma $gamma', jobs)
 
     def test_invalid_layout_fails_closed(self):
         source = fixture()

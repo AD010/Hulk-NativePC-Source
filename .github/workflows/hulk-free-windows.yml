@@ -343,6 +343,15 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: amd64
+      - name: Verify native keyboard and mouse mapping before private codegen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $input = Join-Path $env:RUNNER_TEMP 'hulk-native-input-preflight.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$input" native_port/tests/native_input_map_test.cpp native_port/src/launcher/native_input_map.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'Native input MSVC compile failed' }
+          & $input
+          if ($LASTEXITCODE -ne 0) { throw 'Native input regression failed' }
       - name: Compile and run original EFont geometry regression before private codegen
         shell: pwsh
         run: |
@@ -1547,6 +1556,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if (-not $env:GH_TOKEN) { throw 'Private bank token unavailable' }
           $work = Join-Path $env:RUNNER_TEMP 'hulk-pc-sm3-existing'
-          python pc2008_mod/bridge/tools/stage_sm3_runtime_bank.py --download $work
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          # Use the existing pinned specialized shader bank, not a new
+          # compiler job or an arbitrary newer archive with the same size.
+          $gammaName = 'HSM3GNV1-private-47409690095-1.bin'
+          $gamma = Join-Path $work $gammaName
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $gammaName --dir $work
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned native gamma bank download failed' }
+          python pc2008_mod/bridge/tools/stage_sm3_runtime_bank.py --download $work --gamma $gamma
           if ($LASTEXITCODE -ne 0) { throw 'Existing private SM3/ABI bank validation failed' }
           Write-Host 'Private program bytes verified; no private bank uploaded and no live game acceptance.'
