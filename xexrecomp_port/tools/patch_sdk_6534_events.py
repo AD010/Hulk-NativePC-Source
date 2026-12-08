@@ -49,7 +49,39 @@ PATCHES = [
       ],
       [
         "bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {",
-        "bool D3D12Backend::WaitForEventQuery() {\n    // An open D3D12 occlusion query cannot span command lists.\n    if (lost_ || open_queries_) return false;\n    if (FAILED(L().cl->Close())) { lost_ = true; return false; }\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    const uint64_t value = ++fence_value_;\n    if (FAILED(queue_->Signal(fence_.Get(), value))) { lost_ = true; return false; }\n    CurrentFrame().fence = value;\n    // Same allocator/recording lifetime as upstream Kick, without\n    // resetting or recycling the allocator while work is in flight.\n    if (FAILED(L().cl->Reset(CurrentFrame().alloc.Get(), nullptr))) { lost_ = true; return false; }\n    Rebind();\n    const uint64_t until = GetTickCount64() + 5000u;\n    do {\n        const uint64_t done = fence_->GetCompletedValue();\n        if (done == UINT64_MAX || FAILED(dev_->GetDeviceRemovedReason())) { lost_ = true; return false; }\n        if (done >= value) return true;\n        Sleep(1);\n    } while (GetTickCount64() < until);\n    return false;\n}\n\nbool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"
+        "bool D3D12Backend::WaitForEventQuery() {\n    return KickNative(true);\n}\n\nbool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"
+      ],
+      [
+        "    bool open = false;\n};\n\nconst char* kResolveHlsl",
+        "    bool open = false;\n    uint32_t carried = 0; // measured completed portions of a title query\n};\n\nconst char* kResolveHlsl"
+      ],
+      [
+        "    void Kick();\n",
+        "    void Kick();\n    bool KickNative(bool wait);\n    bool WaitNativeFence(uint64_t value);\n    void CloseOpenQuerySegments();\n    bool CollectOpenQuerySegments(uint64_t value);\n    void ResumeOpenQuerySegments();\n"
+      ],
+      [
+        "void D3D12Backend::Submit(bool wait) {\n    L().cl->Close();\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    queue_->Signal(fence_.Get(), ++fence_value_);\n    Frame& f = CurrentFrame();\n    f.fence = fence_value_;\n    if (!wait) return;\n    WaitFence(fence_value_);\n    f.alloc->Reset();\n    f.garbage.clear();\n    RecycleLanes();\n    Recycle(f.texels);\n    L().cl->Reset(f.alloc.Get(), nullptr);\n    Begin();\n}",
+        "void D3D12Backend::Submit(bool wait) {\n    CloseOpenQuerySegments();\n    if (FAILED(L().cl->Close())) { lost_ = true; NoRenderer(); }\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    if (FAILED(queue_->Signal(fence_.Get(), ++fence_value_))) { lost_ = true; NoRenderer(); }\n    Frame& f = CurrentFrame();\n    f.fence = fence_value_;\n    // Open title queries may cross a host submission, not a D3D12 list.\n    // Resolve each portion before reusing its physical readback slot.\n    if (!CollectOpenQuerySegments(fence_value_)) NoRenderer();\n    if (!wait) return;\n    WaitFence(fence_value_);\n    f.alloc->Reset();\n    f.garbage.clear();\n    RecycleLanes();\n    Recycle(f.texels);\n    if (FAILED(L().cl->Reset(f.alloc.Get(), nullptr))) { lost_ = true; NoRenderer(); }\n    Begin();\n    ResumeOpenQuerySegments();\n}"
+      ],
+      [
+        "void D3D12Backend::Kick() {\n    L().cl->Close();\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    queue_->Signal(fence_.Get(), ++fence_value_);\n    CurrentFrame().fence = fence_value_;\n    L().cl->Reset(CurrentFrame().alloc.Get(), nullptr);\n    Rebind();\n}",
+        "void D3D12Backend::Kick() {\n    if (!KickNative(false)) NoRenderer();\n}\n\nbool D3D12Backend::WaitNativeFence(uint64_t value) {\n    const uint64_t until = GetTickCount64() + 5000u;\n    do {\n        const uint64_t done = fence_->GetCompletedValue();\n        if (done == UINT64_MAX || FAILED(dev_->GetDeviceRemovedReason())) {\n            lost_ = true; return false;\n        }\n        if (done >= value) return true;\n        Sleep(1);\n    } while (GetTickCount64() < until);\n    lost_ = true;\n    return false;\n}\n\nvoid D3D12Backend::CloseOpenQuerySegments() {\n    if (!open_queries_) return;\n    for (uint32_t q = 0; q < kQueryCount; ++q) {\n        if (!queries_[q].open) continue;\n        L().cl->EndQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q);\n        L().cl->ResolveQueryData(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,\n                                q, 1, query_read_.Get(), q * 8ull);\n    }\n}\n\nbool D3D12Backend::CollectOpenQuerySegments(uint64_t value) {\n    if (!open_queries_) return true;\n    if (!WaitNativeFence(value)) return false;\n    D3D12_RANGE range{0, kQueryCount * sizeof(uint64_t)};\n    uint64_t* p = nullptr;\n    if (FAILED(query_read_->Map(0, &range, reinterpret_cast<void**>(&p)))) {\n        lost_ = true; return false;\n    }\n    for (uint32_t q = 0; q < kQueryCount; ++q) {\n        Query& query = queries_[q];\n        if (query.open)\n            query.carried += uint32_t(std::min<uint64_t>(p[q], UINT32_MAX - query.carried));\n    }\n    D3D12_RANGE none{0, 0};\n    query_read_->Unmap(0, &none);\n    return true;\n}\n\nvoid D3D12Backend::ResumeOpenQuerySegments() {\n    if (!open_queries_) return;\n    for (uint32_t q = 0; q < kQueryCount; ++q)\n        if (queries_[q].open)\n            L().cl->BeginQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q);\n}\n\nbool D3D12Backend::KickNative(bool wait) {\n    if (lost_) return false;\n    CloseOpenQuerySegments();\n    if (FAILED(L().cl->Close())) { lost_ = true; return false; }\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    const uint64_t value = ++fence_value_;\n    if (FAILED(queue_->Signal(fence_.Get(), value))) { lost_ = true; return false; }\n    CurrentFrame().fence = value;\n    if (!CollectOpenQuerySegments(value)) return false;\n    if (wait && !open_queries_ && !WaitNativeFence(value)) return false;\n    if (FAILED(L().cl->Reset(CurrentFrame().alloc.Get(), nullptr))) { lost_ = true; return false; }\n    Rebind();\n    ResumeOpenQuerySegments();\n    return true;\n}"
+      ],
+      [
+        "    L().cl->Reset(next.alloc.Get(), nullptr);\n    Begin();\n\n    fps_frames_++;",
+        "    if (FAILED(L().cl->Reset(next.alloc.Get(), nullptr))) { lost_ = true; NoRenderer(); }\n    Begin();\n    ResumeOpenQuerySegments();\n\n    fps_frames_++;"
+      ],
+      [
+        "    if (!queries_[q].open) open_queries_++;\n    queries_[q] = {0, true};\n    L().cl->BeginQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q);",
+        "    // A repeated Begin restarts the title measurement. End the old\n    // physical query first, but discard its superseded measurement.\n    if (queries_[q].open)\n        L().cl->EndQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q);\n    else\n        open_queries_++;\n    queries_[q] = {0, true, 0};\n    L().cl->BeginQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q);"
+      ],
+      [
+        "    if (query.open || !query.fence) return false;\n    // a result of the frame still being recorded: the GPU gets that much, the title polls again as on the console\n    if (query.fence > fence_value_) Kick();\n    if (fence_->GetCompletedValue() < query.fence) return false;",
+        "    if (lost_ || query.open || !query.fence) return false;\n    // A pending final portion is submitted before reading its result.\n    if (query.fence > fence_value_ && !KickNative(false)) return false;\n    const uint64_t done = fence_->GetCompletedValue();\n    if (done == UINT64_MAX || FAILED(dev_->GetDeviceRemovedReason())) {\n        lost_ = true; return false;\n    }\n    if (done < query.fence) return false;"
+      ],
+      [
+        "    samples = uint32_t(std::min<uint64_t>(p[q], UINT32_MAX));",
+        "    samples = query.carried + uint32_t(std::min<uint64_t>(p[q], UINT32_MAX - query.carried));"
       ]
     ]
   ],
@@ -161,8 +193,14 @@ PATCHES = [
   ]
 ]
 
+# Previous D3D12 event-only patch, normalized before the new split-query ABI.
+D3D12_PREVIOUS_EVENT = "bool D3D12Backend::WaitForEventQuery() {\n    // An open D3D12 occlusion query cannot span command lists.\n    if (lost_ || open_queries_) return false;\n    if (FAILED(L().cl->Close())) { lost_ = true; return false; }\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    const uint64_t value = ++fence_value_;\n    if (FAILED(queue_->Signal(fence_.Get(), value))) { lost_ = true; return false; }\n    CurrentFrame().fence = value;\n    // Same allocator/recording lifetime as upstream Kick, without\n    // resetting or recycling the allocator while work is in flight.\n    if (FAILED(L().cl->Reset(CurrentFrame().alloc.Get(), nullptr))) { lost_ = true; return false; }\n    Rebind();\n    const uint64_t until = GetTickCount64() + 5000u;\n    do {\n        const uint64_t done = fence_->GetCompletedValue();\n        if (done == UINT64_MAX || FAILED(dev_->GetDeviceRemovedReason())) { lost_ = true; return false; }\n        if (done >= value) return true;\n        Sleep(1);\n    } while (GetTickCount64() < until);\n    return false;\n}\n\nbool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"
+D3D12_EVENT_ANCHOR = "bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"
+
 def apply(source, expected, pairs):
     original = source
+    if expected == "da4859b44a90e7215f53385295044c5a55d9f33c" and original.count(D3D12_PREVIOUS_EVENT) == 1:
+        original = original.replace(D3D12_PREVIOUS_EVENT, D3D12_EVENT_ANCHOR)
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)
