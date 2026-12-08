@@ -39,14 +39,17 @@ template<class Ops> void DetachOriginalAttachmentBase(std::uint32_t p,Ops& ops){
 // USA 82645618/82645678 and 825EE4B8. Event index removal and base
 // manager teardown remain explicit. The deleting flag controls only
 // final 352/34 release. Valid live objects and synchronous callbacks.
-template<class Ops> std::uint32_t DestroyOriginalEffectAttachment(std::uint32_t p,std::uint32_t flags,Ops& ops){
+template<class Ops,class World> std::uint32_t DestroyOriginalEffectAttachmentWithWorld(std::uint32_t p,std::uint32_t flags,Ops& ops,World world){
   ops.WriteWord(p,0x8206b770u);ops.WriteWord(p+8u,0x8206b764u);
   UnregisterOriginalAttachmentBase(p,ops);UnlinkOriginalEffectAttachment(p,ops);
   ops.ResetOwnerReference(p+192u);
   ops.WriteWord(p,0x82068480u);ops.WriteWord(p+8u,0x82068474u);
   DetachOriginalAttachmentBase(p,ops);ops.ResetOwnerReference(p+176u);
-  DestroyOriginalEffectObjectBase(p,ops);
+  DestroyOriginalEffectObjectBaseWithWorld(p,ops,world);
   if(flags&1u)ops.ReleaseVmValue(p,352u,34u);
   return p;
+}
+template<class Ops> std::uint32_t DestroyOriginalEffectAttachment(std::uint32_t p,std::uint32_t flags,Ops& ops){
+  return DestroyOriginalEffectAttachmentWithWorld(p,flags,ops,[&](auto manager,auto object){ops.RemoveOriginalDestroyedWorldObject(manager,object);});
 }
 } // namespace hulk::eor::source_fields

@@ -285,6 +285,7 @@ inline void TestOriginalOwnership() {
   TestOriginalEffectResourceLoader();
   TestOriginalEffectDestruction();
   TestOriginalEffectDestruction<true>();
+  TestOriginalEffectDestruction<true,true>();
   TestOriginalDeferredDisposal();
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();
