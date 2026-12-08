@@ -4,6 +4,7 @@
 #include "eor_spirv_sample_depth20e4.h"
 #include "eor_rectlist_front_facing.h"
 #include "eor_original_pipeline_key.h"
+#include "eor_recent_variant_cache.h"
 #include "eor_native_pipeline_cache_file.h"
 #include "PipelineStateCache.h"
 #include <tuple>
@@ -127,13 +128,10 @@ struct DiligentAotShaderModules::State {
   // The shader pointers are owned by modules for this whole GPU generation.
   // Never share a mutable SRB: texture/constant state remains per Draw.
   using GraphicsStages=std::tuple<Diligent::IShader*,Diligent::IShader*,Diligent::IShader*>;
-  std::map<GraphicsStages,std::vector<CachedGraphics>> graphics;
-  size_t graphics_count=0;
-  // Keep one recent overflow PSO when the permanent cache is saturated.
-  // Like the hot-path reuse in EdgeOfTimeRecomp, this avoids rebuilding
-  // consecutive identical graphics state without sharing mutable SRBs.
-  GraphicsStages overflow_stages{};
-  std::optional<CachedGraphics> overflow_graphics;
+  // Keep the same global PSO budget, but replace the permanent first-seen
+  // entries + single overflow slot with an owner-thread LRU. Alternating
+  // exact states of the same shader pair must not recreate PSOs every draw.
+  RecentVariantCache<GraphicsStages,CachedGraphics> graphics{4096u};
   Diligent::RefCntAutoPtr<Diligent::IPipelineStateCache> driver_cache;
   std::filesystem::path cache_path;
   bool driver_cache_dirty=false;
@@ -457,21 +455,10 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
        state_->device->GetDeviceInfo().Features.GeometryShaders!=DEVICE_FEATURE_STATE_ENABLED))
     throw std::invalid_argument("Invalid original post-VS geometry stage");
   const State::GraphicsStages stages{vertex,pixel,geometry};
-  const auto found=state_->graphics.find(stages);
-  if(found!=state_->graphics.end()) {
-    auto& entries=found->second;
-    for(size_t i=0;i<entries.size();++i) {
-      if(!entries[i].key.Matches(graphics))continue;
-      // Hot PSO first; reorder only owning cache records, never GPU state.
-      if(i)std::swap(entries[0],entries[i]);
-      *result=entries.front().pipeline.RawPtr();
-      (*result)->AddRef();
-      return;
-    }
-  }
-  if(state_->overflow_graphics && state_->overflow_stages==stages &&
-     state_->overflow_graphics->key.Matches(graphics)) {
-    *result=state_->overflow_graphics->pipeline.RawPtr();
+  if(const auto* cached=state_->graphics.Find(stages,[&](const auto& entry){
+       return entry.key.Matches(graphics);
+     })) {
+    *result=cached->pipeline.RawPtr();
     (*result)->AddRef();
     return;
   }
@@ -490,30 +477,11 @@ void DiligentAotShaderModules::CreateOrReuseOriginalGraphicsPipeline(
   // Cache hits still return without status polling or additional waits.
   if(!pipeline || pipeline->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return;
   if(state_->driver_cache)state_->driver_cache_dirty=true;
-  // Bounded generation cache plus one hot overflow entry. Returned PSOs
-  // keep their own reference; replacing the cache's reference does not
-  // invalidate a material or variant already holding the pipeline.
+  // The cache owns only immutable PSO references. A material's existing
+  // reference and its distinct SRB survive an eviction independently.
   try {
-    if(state_->graphics_count<4096u &&
-       (found==state_->graphics.end() || found->second.size()<32u)) {
-      // Construct the owning record before insertion; on allocation failure
-      // do not leave an empty cache bucket with an unowned geometry pointer.
-      State::CachedGraphics entry{OriginalGraphicsPipelineKey(graphics),pipeline,RefCntAutoPtr<IShader>{geometry}};
-      if(found==state_->graphics.end()) {
-        std::vector<State::CachedGraphics> entries;
-        entries.push_back(std::move(entry));
-        state_->graphics.emplace(stages,std::move(entries));
-      } else {
-        auto& entries=found->second;
-        entries.push_back(std::move(entry));
-        if(entries.size()>1)std::swap(entries.front(),entries.back());
-      }
-      ++state_->graphics_count;
-    } else {
-      State::CachedGraphics hot{OriginalGraphicsPipelineKey(graphics),pipeline,RefCntAutoPtr<IShader>{geometry}};
-      state_->overflow_graphics.emplace(std::move(hot));
-      state_->overflow_stages=stages;
-    }
+    state_->graphics.Remember(stages,State::CachedGraphics{
+        OriginalGraphicsPipelineKey(graphics),pipeline,RefCntAutoPtr<IShader>{geometry}});
   } catch (...) { /* Optional cache allocation must not lose a valid PSO. */ }
   *result=pipeline.Detach();
 }
@@ -577,10 +545,7 @@ std::size_t DiligentAotShaderModules::ModuleCount() const noexcept {
 void DiligentAotShaderModules::Clear() noexcept {
   if(state_) {
     state_->SaveDriverCache();
-    state_->overflow_graphics.reset();
-    state_->overflow_stages={};
-    state_->graphics.clear();
-    state_->graphics_count=0;
+    state_->graphics.Clear();
     state_->module_aliases.clear();
     state_->modules.clear();
     state_->rectangle_position.Release();
