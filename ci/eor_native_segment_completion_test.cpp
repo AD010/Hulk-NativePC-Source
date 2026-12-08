@@ -177,6 +177,30 @@ static void TestNativeGuestWaitPoll(){
   }
   std::cout<<trials<<" native WAIT_REG_MEM poll cases passed\n";
 }
+static void TestOriginalIssueGuard(){
+  uint64_t cases=0;
+  struct Device {};struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  Device d;Context c;
+  for(unsigned i=0;i<10000u;++i)for(bool recognized:{false,true})for(bool recorded:{false,true})for(bool unwind:{false,true}){
+    OriginalSegmentAuthority auth;
+    G g(&d,&c,&auth);
+    const NativeSegmentBoundary mark{4,2u+i*2u,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(&mark,1),1));g.MarkFlushed();Check(g.Observe(1));
+    try {
+      OriginalSegmentIssueGuard guard(auth,recognized);
+      if(recorded)guard.Recorded();
+      if(unwind)throw 1;
+    } catch(int) {}
+    const bool lost=recognized && !recorded;
+    Check(auth.Valid()!=lost);Check(g.HasSourceAuthority()!=lost);Check(!g.failed);
+    Check(g.completion.LastCompleted()==1u);
+    Check(g.CompletedWriteback(1,4,mark.ticket).has_value()!=lost);
+    Check(g.TryCommitWriteback(1,mark,[](const NativeSegmentBoundary&) noexcept{return true;})!=lost);
+    ++cases;
+  }
+  std::cout<<cases<<" original issue guard cases passed\n";
+}
 static void TestOriginalSourceScopeEpoch(){
   NativeSourceScopeEpoch scope;
   const auto initial=scope.Read();
@@ -517,6 +541,7 @@ int main(){
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
   TestNativeGuestWaitPoll();
+  TestOriginalIssueGuard();
   TestAbandonedSourceCheckpoints();
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
