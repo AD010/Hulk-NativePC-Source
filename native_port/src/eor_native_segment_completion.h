@@ -203,6 +203,21 @@ class OriginalSegmentAuthority final {
   std::atomic<bool> revoked_{false};
 };
 inline OriginalSegmentAuthority g_original_segment_authority;
+// A recognized original issue is not optional once the real body runs.
+// If its post-call proof or ledger insertion fails, later labels cannot
+// fill that hole. The original service still performs its normal delivery.
+class OriginalSegmentIssueGuard final {
+ public:
+  OriginalSegmentIssueGuard(OriginalSegmentAuthority& authority,bool recognized) noexcept
+      :authority_(authority),pending_(recognized) {}
+  OriginalSegmentIssueGuard(const OriginalSegmentIssueGuard&)=delete;
+  OriginalSegmentIssueGuard& operator=(const OriginalSegmentIssueGuard&)=delete;
+  ~OriginalSegmentIssueGuard() noexcept {if(pending_)authority_.Revoke();}
+  void Recorded() noexcept {pending_=false;}
+ private:
+  OriginalSegmentAuthority& authority_;
+  bool pending_;
+};
 // A native fence and its monotonically numbered ledger are one generation.
 // Scene/attachment owners may be replaced within the same device/context
 // lifetime. The queue owner alone may acquire, observe or mutate this object.
