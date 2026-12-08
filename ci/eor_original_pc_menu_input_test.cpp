@@ -201,6 +201,20 @@ int main(){
   Check(!escape.Poll(true,true,true,false).back);
   Check(escape.Poll(false,true,true,false).consume);
   Check(!escape.Poll(false,true,false,false).consume);
+  using hulk::eor::ui::FrontendTitleSelect;
+  using hulk::eor::ui::RouteFrontendTitleSelect;
+  using hulk::eor::ui::FrontendExitMode;
+  for(uint32_t held=0;held<128u;++held)for(uint32_t edges=0;edges<128u;++edges) {
+    for(auto mode:{FrontendExitMode::Idle,FrontendExitMode::Selected,FrontendExitMode::Confirm}) {
+      auto expected=FrontendTitleSelect::Unhandled;
+      if(mode!=FrontendExitMode::Confirm && (held&8u) && !(edges&1u)) {
+        expected=FrontendTitleSelect::Neutral;
+        if(edges&8u)expected=mode==FrontendExitMode::Idle?
+            FrontendTitleSelect::RetailSelect:FrontendTitleSelect::NativeExitSelect;
+      }
+      Check(RouteFrontendTitleSelect(mode,held,edges)==expected);
+    }
+  }
   hulk::eor::ui::FrontendExitEdges title_edges;
   Check(title_edges.Poll(0,true,true)==1u);
   Check(title_edges.Poll(1,true,true)==1u);

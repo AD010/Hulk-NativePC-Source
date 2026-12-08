@@ -19,6 +19,18 @@ inline constexpr FrontendEvent OriginalFrontendEvent(uint32_t symbol) noexcept {
 enum class FrontendExitMode : uint8_t { Idle, Selected, Confirm };
 enum class FrontendBoundary : uint8_t { None, First, Last };
 enum class FrontendExitKey : uint8_t { None, Escape, Yes, No, Select, Previous, Next };
+// The confirmed native title owns Return/Space. Return must not fall
+// through as legacy Start while an original UI row is being selected.
+// Keep held repeats neutral and send exactly one Select pulse.
+enum class FrontendTitleSelect : uint8_t { Unhandled, Neutral, RetailSelect, NativeExitSelect };
+constexpr FrontendTitleSelect RouteFrontendTitleSelect(FrontendExitMode mode,
+    uint32_t held_or_queued,uint32_t edges) noexcept {
+  if(mode==FrontendExitMode::Confirm || !(held_or_queued&8u) || (edges&1u))
+    return FrontendTitleSelect::Unhandled;
+  if(!(edges&8u))return FrontendTitleSelect::Neutral;
+  return mode==FrontendExitMode::Selected ? FrontendTitleSelect::NativeExitSelect :
+      FrontendTitleSelect::RetailSelect;
+}
 // Original PC HULK.EXE (SHA256 6d71e479...b233):
 // 004D9D50 submits (0,1,F0C1B7AA,6D795CC6,004D8F40,0,0).
 // 004DDC10 creates a 0x24-byte request; 004DD7D0 selects the

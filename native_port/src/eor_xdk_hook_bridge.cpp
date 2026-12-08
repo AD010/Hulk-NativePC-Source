@@ -921,6 +921,12 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
     if(!ui::OriginalPcOwnerStillOwned(shortcut.root,read) ||
        !ui::OriginalPcOwnerStillOwned(shortcut.row,read))return false;
     const auto visibility=ui::ClassifyPcSettingsFocus(row_hidden,selector_hidden,true);
+    if(expanded && visibility==ui::PcSettingsFocus::Lost) {
+      auto restore=[&](const ui::PcMenuVisual& frame) {
+        return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
+      };
+      return g_original_pc_storage_menu.ReleaseFocus(root,row,restore);
+    }
     if(visibility!=ui::PcSettingsFocus::Owned)return false;
     ui::PcEvent event=ui::PcEvent::None;
     if(expanded && (edges&(E|MouseRight)))event=ui::PcEvent::Back;
@@ -1094,9 +1100,11 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
   // Never synthesize a reference-counted VM result or select an invisible row.
   try {
     PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-    if(!scratch.stack || !g_frontend_exit_view.Owned(read) ||
+    const bool owned_modal=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm &&
+        g_frontend_notification.initialized && g_frontend_notification.Owned(read);
+    if(!scratch.stack || (!owned_modal && (!g_frontend_exit_view.Owned(read) ||
        !source_fields::OriginalFrontendExitStateAllowed(source_fields::ReadOriginalCommittedState(
-           root,[&](uint32_t a){return ui::WidgetWord(a,0,read);}))) {
+           root,[&](uint32_t a){return ui::WidgetWord(a,0,read);})))) ) {
       if(scratch.stack && g_frontend_notification.Object())DiscardFrontendNotification(scratch,read);
       ForgetFrontendExit();return false;
     }
@@ -1263,7 +1271,7 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   // it into the retail controller Start bit.
   const bool queued_escape=focused && hulk::NativeInputTakeQueuedPausePress();
   uint32_t queued_keys=queued_escape?1u:0u;
-  if(modal && focused) {
+  if(focused) {
     const auto native_held=hulk::NativeInputPcMenuHeld();
     const auto native_queued=hulk::NativeInputPcMenuQueued();
     const auto map=[](uint32_t v) {
@@ -1271,8 +1279,11 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
       return ((v&(Space|Enter))?8u:0u) | ((v&(E|MouseRight))?4u:0u) |
              ((v&(Up|Left))?16u:0u) | ((v&(Down|Right))?32u:0u);
     };
-    keys|=map(native_held);
-    queued_keys|=map(native_queued);
+    // Outside a modal, preserve retail directional/back input. The
+    // authenticated title alone translates Return/confirm to Select.
+    const uint32_t mask=modal?63u:8u;
+    keys|=map(native_held)&mask;
+    queued_keys|=map(native_queued)&mask;
   }
   const auto edges=g_frontend_exit_edges.PollQueued(keys,focused,queued_keys);
   keys|=queued_keys;
@@ -1304,6 +1315,15 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     else if(edges&8u)key=ui::FrontendExitKey::Select;
     else if(edges&16u)key=ui::FrontendExitKey::Previous;
     else if(edges&32u)key=ui::FrontendExitKey::Next;
+  } else {
+    switch(ui::RouteFrontendTitleSelect(g_frontend_exit_state.Mode(),keys,edges)) {
+      case ui::FrontendTitleSelect::NativeExitSelect:key=ui::FrontendExitKey::Select;break;
+      case ui::FrontendTitleSelect::RetailSelect:
+        ResetFrontendPointer();g_frontend_pointer_keyboard=true;
+        menu_keys=hulk::input::Space;return true;
+      case ui::FrontendTitleSelect::Neutral:return true;
+      default:break;
+    }
   }
   // Mouse coordinates come from the actual client viewport and the
   // original scene camera. Fail closed during transitions or unknown layout.
