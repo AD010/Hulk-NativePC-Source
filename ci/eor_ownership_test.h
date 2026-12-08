@@ -118,6 +118,7 @@
 #include "eor_original_vm_script_manager_test.h"
 #include "eor_original_vm_context_police_builders_test.h"
 #include "eor_original_vm_context_vapor_builders_test.h"
+#include "eor_original_vm_context_vapor_teleport_particle_test.h"
 #include "eor_original_effect_scheduler_test.h"
 #include "eor_original_effect_consumer_test.h"
 #include "eor_original_effect_start_consumer_test.h"
@@ -252,6 +253,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmScriptManager();
   TestOriginalVmContextPoliceTurn();
   TestOriginalVmContextVaporDizzy();
+  TestOriginalVmContextVaporTeleportParticle();
   TestOriginalEffectScheduler();
   TestOriginalEffectConsumer();
   TestOriginalEffectStartConsumer();

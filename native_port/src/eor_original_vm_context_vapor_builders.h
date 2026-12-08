@@ -2,6 +2,7 @@
 #include "eor_original_effect_handle.h"
 #include "eor_original_script_name_hash.h"
 #include "eor_original_vm_context_lookup.h"
+#include "eor_original_vm_context_vapor_teleport_particle.h"
 #include <concepts>
 #include <optional>
 
@@ -38,6 +39,8 @@ template<class Ops> bool TryBuildOriginalContextVaporDizzy(std::uint32_t method,
 struct OriginalEffectScratch {std::uint32_t result,temp,request;};
 template<class Ops> bool TryBuildOriginalContextVapor(std::uint32_t method,std::uint32_t frame,Ops& ops){
   using U=std::uint32_t;
+  if(method==0x82115e10u||method==0x824855f8u)
+    return TryBuildOriginalContextVaporParticleWithScratch<OriginalEffectScratch>(method,frame,ops);
   if(method!=0x82169d40u&&method!=0x82485598u)return false;
   if constexpr(requires(U a,OriginalEffectScratch s){
     {ops.AcquireOriginalEffectScratch()} -> std::same_as<std::optional<OriginalEffectScratch>>;
