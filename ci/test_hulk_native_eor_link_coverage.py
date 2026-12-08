@@ -112,7 +112,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         executor = (root / "eor_native_frame_executor.cpp").read_text()
         capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
         generator = (ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
-        self.assertIn('SOURCE_EOR_FENCE_RECOVERY = {"828946A0"}', generator)
+        recovery_set = re.search(r'(?m)^SOURCE_EOR_FENCE_RECOVERY = \{([^\n]+)\}$', generator)
+        self.assertIsNotNone(recovery_set)
+        self.assertEqual(set(re.findall(r'"([0-9A-F]{8})"', recovery_set[1])),
+                         {"828946A0", "828941E8"})
+        self.assertIn("if required <= covered else []", generator)
         self.assertIn("fence_issue_hooks, fence_recovery_hooks = select_fence_authority_hooks(", generator)
         recovery = generator.split("#define HULK_EOR_FENCE_RECOVERY_HOOK(addr)",1)[1].split("#endif",1)[0]
         self.assertLess(recovery.index("g_original_segment_authority.Revoke();"), recovery.index("__imp__sub_##addr(ctx,base);"))
@@ -145,8 +149,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         # where the console stored its images.
         for token in ("Original32BitSampleRange", "base_tile", "ImportOriginalSampleHandoffs"):
             self.assertNotIn(token, importer)
-        self.assertEqual(importer.count("ReadOriginalXenosRegister"), 2)
-        self.assertEqual(re.findall(r"ReadOriginalXenosRegister\(\s*(0x[0-9a-fA-F]+u)\s*\)", importer), ["0x2200u", "0x2104u"])
+        # Raster cull and stencil masks are logical read dependencies,
+        # not EDRAM addresses. Every accessed register must be listed.
+        accesses = re.findall(r"ReadOriginalXenosRegister\(\s*(0x[0-9a-fA-F]+u)\s*\)", importer)
+        self.assertEqual(importer.count("ReadOriginalXenosRegister"), len(accesses))
+        self.assertEqual(set(accesses), {"0x2205u", "0x210du", "0x210cu", "0x2200u", "0x2104u"})
         self.assertIn("if(!upper.Draw(color_mask,{extent(colors[1].extent),extent(colors[2].extent),extent(colors[3].extent)},reads&0xeu))return false;", importer)
         self.assertIn("if(!OriginalColorReadsPrior(*fixed,slot))reads&=~(1u<<slot);", importer)
         self.assertNotIn("inline bool OriginalColorReadsPrior(", planner)
@@ -156,21 +163,29 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("if(attachment.guest_object)owners.insert(attachment.guest_object);", importer)
         self.assertNotIn("inline constexpr bool OriginalUpperColorWritesDisabled(", planner)
         self.assertIn("const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;", importer)
-        self.assertIn("if(control ? !epochs.DrawWithTests(*control,(reads&1u)!=0u) : !epochs.Draw())return false;", importer)
+        self.assertIn("if(verified_fixed && control ?", importer)
+        self.assertIn("!epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil)", importer)
+        self.assertIn("!epochs.Draw())return false;", importer)
         self.assertIn("epochs.ClearRegion(clear.flags,region,extent(live.original_color_extent)", importer)
         self.assertEqual(importer.count("epochs.MatchesClearExtents("), 2)
         self.assertNotIn("IsOriginalFullTargetClear(clear", importer)
         self.assertIn("IsValidOriginalTargetClear(clear", importer)
-        self.assertIn("return open && !terminal && epochs.ReadyForOpenPrefix() && upper.ReadyForOpenPrefix();", importer)
+        self.assertIn("return open && !terminal &&", importer)
+        self.assertIn("(epochs.ReadyForOpenPrefix() && upper.ReadyForOpenPrefix()) ||", importer)
+        self.assertIn("(clear_only_prefix && observed_clear));", importer)
+        self.assertIn("bool clear_only_prefix=open && source.calls.empty();", importer)
+        self.assertIn("c.kind!=xdk::CommandKind::SetDepthStencilSurface)clear_only_prefix=false;", importer)
         logical = (root / "eor_native_independent_surface_epochs.h").read_text()
-        self.assertIn("(!(control&2u) || (depth_ && (!OriginalDepthReadsPrior(control) || depth_ready_)))", logical)
+        self.assertIn("(!(control&3u) || depth_)", logical)
+        self.assertIn("(!(control&2u) || !reads_depth || depth_ready_)", logical)
+        self.assertIn("return DrawWithDependencies(control,reads_color,OriginalDepthReadsPrior(control),(control&1u)!=0u);", logical)
         self.assertIn("return (control&2u) && compare!=0u && compare!=7u;", logical)
         self.assertNotIn("inline constexpr bool OriginalDepthReadsPrior(", planner)
         self.assertIn("TestConstantDepthComparisons();", (ROOT / "ci/eor_native_independent_surface_epochs_test.cpp").read_text())
         self.assertIn("TestUpperMrtContent();", (ROOT / "ci/eor_native_independent_surface_epochs_test.cpp").read_text())
         self.assertIn("TestDestinationIndependentColor();", (ROOT / "ci/eor_native_independent_surface_epochs_test.cpp").read_text())
         self.assertIn("TestFullColorOverwriteLifetime();", (ROOT / "ci/eor_native_independent_surface_epochs_test.cpp").read_text())
-        self.assertIn("(!(control&1u) || (depth_ && stencil_ready_))", logical)
+        self.assertIn("(!(control&1u) || !reads_stencil || stencil_ready_)", logical)
         self.assertIn("(!depth_ || (depth_ready_ && stencil_ready_))", logical)
         self.assertIn("ci/eor_native_independent_surface_epochs_test.cpp", WORKFLOW.read_text())
 
@@ -196,7 +211,11 @@ class NativeEorLinkCoverage(unittest.TestCase):
         memory = (root / "eor_xdk_guest_memory.cpp").read_text()
         fence = (root / "eor_original_fence_pending.h").read_text()
         generator = (ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
-        self.assertIn('SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530", "828865C8", "82885B20", "8287B230"}', generator)
+        pending_set = re.search(r'(?m)^SOURCE_EOR_FENCE_PENDING = \{([^\n]+)\}$', generator)
+        self.assertIsNotNone(pending_set)
+        self.assertEqual(set(re.findall(r'"([0-9A-F]{8})"', pending_set[1])),
+                         {"82885BC0", "82885C00", "82886530", "828865C8", "82885B20",
+                          "8287B230", "82885B18", "82885150"})
         self.assertIn("ReadOriginalGlobalFenceWaitSatisfied(ctx.r3.u32,read)", memory)
         self.assertIn("ReadOriginalGpuWatchdogNoMutation(ctx.r3.u32,ctx.r13.u32,read)", memory)
         capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
@@ -383,11 +402,14 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_retired_exclusive_renderer_never_admits_another_frame(self):
         source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
         session=source.split("class ExclusiveEorSession",1)[1].split("g_exclusive_session;",1)[0]
-        self.assertIn("void RetireLocked() noexcept {retired=true;pending=false;}",session)
+        retire=session.split("void RetireLocked() noexcept {",1)[1].split("void NotifyLocked()",1)[0]
+        self.assertIn("retired=true;pending=false;",retire)
+        self.assertIn("StopCompletionTimerLocked();",retire)
+        self.assertLess(retire.index("retired=true;pending=false;"),retire.index("StopCompletionTimerLocked();"))
         finish=session.split("void FinishDrain() noexcept",1)[1].split("void Drain() noexcept",1)[0]
         # Both queued and deferred source segments may request another drain,
         # but neither can re-arm an already retired exclusive session.
-        rearm = re.search(r"more\s*=\s*more\s*\|\|\s*!g_native_prefixes\.Empty\(\)\s*\|\|\s*bool\(deferred_live_chunk_\)\s*;", finish)
+        rearm = re.search(r"more\s*=\s*more\s*\|\|\s*!g_native_prefixes\.Empty\(\)\s*\|\|\s*bool\(deferred_live_chunk_\)\s*\|\|\s*retry_live_prefix_\s*;", finish)
         self.assertIsNotNone(rearm)
         self.assertLess(finish.index("bool more=std::exchange(pending,false);"), rearm.start())
         self.assertLess(rearm.end(), finish.index("if(more && !retired)NotifyLocked();"))
@@ -1837,7 +1859,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("g_original_pc_storage_menu.Owns(page.object,installed.row.id.object)",observe)
         self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",observe)
         self.assertIn("OriginalPcOwnerStillOwned(installed.row,read)",observe)
-        self.assertIn("if(owner && !installed_live",observe)
+        self.assertIn("if(owner && source_fields::OriginalSettingsRequestMayBeQueued(",observe)
+        self.assertIn("true,requested,installed_live,same_live_pending,pending.required_state)",observe)
         dispatch=bridge.split("void DispatchOriginalPcMenu(",1)[1].split("CaptureOriginalCameraMenuOption(",1)[0]
         self.assertIn("const bool session_live=g_original_pc_storage_menu.Owns(event->root,row->object)",dispatch)
         self.assertIn("OriginalPcOwnerStillOwned(installed.root,read)",dispatch)
@@ -2184,7 +2207,12 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("if(!flags || (*flags&0x20000000u))return;",retry)
         self.assertIn("g_original_pc_page_view.Active()",retry)
         self.assertIn("VerifySettingsEventAbi(read)",retry)
-        self.assertIn("g_original_pc_storage_menu.Enter(root,row->object,paint)",retry)
+        self.assertIn("InstallOriginalPcSettingsShortcut(base,root,*row,read,paint)",retry)
+        install=bridge.split("bool InstallOriginalPcSettingsShortcut(",1)[1].split("struct PendingOriginalPcSettings",1)[0]
+        self.assertIn("g_original_pc_storage_menu.EnterOwned(root,row.object,paint,owned)",install)
+        self.assertIn("OriginalPcOwnerStillOwned(*a,read)",install)
+        self.assertIn("OriginalPcOwnerStillOwned(*b,read)",install)
+        self.assertLess(install.index("EnterOwned("),install.index("g_pc_settings_shortcut={base,*a,*b};"))
         dispatch=bridge.split("void DispatchOriginalPcMenu(",1)[1].split("CaptureOriginalCameraMenuOption(",1)[0]
         self.assertLess(dispatch.index("OriginalSettingsEntrySucceeded(direct_method,ctx.r3.u32)"),
                         dispatch.index("g_pending_pc_settings={base,*owner,now+3000u,now+100u}"))
