@@ -43,7 +43,15 @@ class SourceGateTests(unittest.TestCase):
                          ['xbox_nativepc', 'pc2008_asi'])
         self.assertEqual(re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs),
                          ['build', 'pc2008_asi'])
-        self.assertNotRegex(header, r'(?m)^  push:')
+        # A user-requested remote build may arm exactly one marker-only
+        # push on main. The ordinary workflow remains manual.
+        if re.search(r'(?m)^  push:', header):
+            self.assertEqual(len(re.findall(r'(?m)^  push:', header)), 1)
+            self.assertIn("  push:\n    branches: [main]\n"
+                          "    paths: ['ci/hulk-release-request-2026-11-30.txt']\n", header)
+            self.assertIn("github.event.head_commit.message == 'Owner-requested one-time Windows Release 2026-12-08 retry 393'", jobs)
+        else:
+            self.assertNotIn("github.event.head_commit.message ==", jobs)
         self.assertIn('workflow_dispatch:', header)
         self.assertIn('native_port/tests/native_input_map_test.cpp', jobs)
         self.assertIn('stage_sm3_runtime_bank.py --download $work --gamma $gamma', jobs)
