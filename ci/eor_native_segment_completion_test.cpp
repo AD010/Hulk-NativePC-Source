@@ -780,7 +780,61 @@ static void TestPhysicalWriterAbandonment(){
     auth.Revoke();Check(!auth.WritebackValid() && !g.HasSourceAuthority());
   }
 }
+static void TestNativePhysicalFencePair(){
+  struct Device{};struct Context{};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  uint64_t cases=0;
+  for(uint32_t base:{0x80001000u,0xa0001000u,0xc0001000u,0xe0001000u,
+      0xdffffffcu,0xfffffffcu,0x1ffffffcu,0x80001001u,0u})
+    for(uint32_t ticket:{0u,2u,0xfffffffeu,0x12345678u})
+      for(uint32_t segment=0;segment<8u;++segment)for(bool permit:{false,true}) {
+        const auto pair=hulk::eor::xdk::PlanNativeFencePhysicalPair(base,segment,0x82002000u,ticket);
+        const auto issue=hulk::eor::xdk::BuildNativeFenceIssuePlan(
+            {0x82010000u,0x82002004u,base,segment,0x82002000u,ticket,true});
+        if(pair){
+          Check(issue.has_value());
+          Check(pair->address==(issue->writes[10].value&~3u));
+          Check(pair->address+4u==(issue->writes[6].value&~3u));
+          Check(pair->cursor_host_word==NativeGuestWordForHost(issue->writes[7].value,2u));
+          Check(pair->ticket_host_word==NativeGuestWordForHost(issue->writes[11].value,2u));
+        }
+        if(!OriginalFenceWritebackIdentity{base,segment,0x82002000u}.Valid()) {
+          Check(!pair);++cases;continue;
+        }
+        OriginalSegmentAuthority auth;Device d;Context c;G g(&d,&c,&auth);
+        const NativeSegmentBoundary mark{4,ticket,1,OriginalFenceWritebackIdentity{base,segment,0x82002000u}};
+        Check(g.BeginSignal());
+        Check(g.completion.RecordSubmittedBatch(1,std::span(&mark,1),1));
+        g.MarkFlushed();
+        unsigned acquisitions=0,stores=0;
+        std::array<uint32_t,2> words{0x12345678u,0x87654321u};
+        const auto initial=words;
+        auto acquire=[&](uint32_t address,size_t bytes) noexcept -> std::optional<unsigned> {
+          ++acquisitions;Check(pair && address==pair->address && bytes==8u);
+          return permit?std::optional<unsigned>{1u}:std::nullopt;
+        };
+        auto store=[&](unsigned& lease,size_t offset,uint32_t word) noexcept {
+          Check(lease==1u);Check(offset==(stores==0u?4u:0u));
+          Check(words[0]==initial[0]);
+          words[offset/4u]=word;++stores;
+        };
+        Check(!g.TryDeliverPhysicalWriteback(1,mark,acquire,store));
+        Check(!acquisitions && !stores && words==initial);
+        Check(g.Observe(1));
+        const bool expected=pair.has_value() && permit;
+        Check(g.TryDeliverPhysicalWriteback(1,mark,acquire,store)==expected);
+        Check(acquisitions==unsigned(pair.has_value()) && stores==(expected?2u:0u));
+        if(expected) {
+          Check(words[0]==pair->ticket_host_word && words[1]==pair->cursor_host_word);
+          Check(!g.TryDeliverPhysicalWriteback(1,mark,acquire,store));
+          Check(acquisitions==1u && stores==2u);
+        } else Check(words==initial);
+        ++cases;
+      }
+  std::cout<<cases<<" physical fence pair scenarios passed\n";
+}
 int main(){
+  TestNativePhysicalFencePair();
   TestPhysicalWriterAbandonment();
   TestSealedCheckpointCapacity();
   TestLiveCheckpointRetryAfterObservation();

@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <atomic>
+#include <type_traits>
 
 namespace hulk::eor::xdk {
 // USA mapped PPC 82885150..82885174, SHA256
@@ -35,6 +37,47 @@ struct NativeFenceIssuePlan {
 };
 constexpr uint32_t NativeFenceTransportAddress(uint32_t address) noexcept {
   return ((address&0x1fffffffu)+((((address>>20u)+512u)&0x1000u)))|2u;
+}
+// The external branch of USA 82885958 emits cursor first, then ticket.
+// Derive the physical pair from the exact same address calculation as the
+// recovered issue leaf. A noncontiguous alias boundary is not one lease.
+struct NativeFencePhysicalPair {
+  uint32_t address=0,cursor_host_word=0,ticket_host_word=0;
+  constexpr bool operator==(const NativeFencePhysicalPair&) const noexcept=default;
+};
+constexpr uint32_t NativeFenceBigEndianHostWord(uint32_t value) noexcept {
+  return ((value&0xff000000u)>>24u)|((value&0x00ff0000u)>>8u)|
+      ((value&0x0000ff00u)<<8u)|((value&0x000000ffu)<<24u);
+}
+constexpr std::optional<NativeFencePhysicalPair> PlanNativeFencePhysicalPair(
+    uint32_t completion,uint32_t segment,uint32_t cursor,uint32_t ticket) noexcept {
+  if(!completion || (completion&3u) || uint64_t(completion)+8u>0x100000000ull)return {};
+  const auto ticket_at=NativeFenceTransportAddress(completion);
+  const auto cursor_at=NativeFenceTransportAddress(completion+4u);
+  constexpr uint32_t physical_size=0x20000000u;
+  if((ticket_at&3u)!=2u || (cursor_at&3u)!=2u ||
+     (ticket_at&~3u)>physical_size-8u || cursor_at!=ticket_at+4u)return {};
+  return NativeFencePhysicalPair{ticket_at&~3u,
+      NativeFenceBigEndianHostWord(cursor|(segment&3u)),NativeFenceBigEndianHostWord(ticket)};
+}
+// Lease must pin both writable words of the authenticated physical arena
+// and exclude the original packet writer. It must remain valid until
+// both stores complete. No fallible operation is allowed after the first
+// store. Caller must gate delivery on the real observed Vulkan fence.
+template<class Lease,class Store>
+bool DeliverNativeFencePhysicalPair(const NativeFencePhysicalPair& pair,Lease&& acquire,Store&& store) noexcept {
+  static_assert(std::is_nothrow_invocable_v<Lease&,uint32_t,size_t>);
+  using Result=std::invoke_result_t<Lease&,uint32_t,size_t>;
+  using Token=typename Result::value_type;
+  static_assert(std::is_nothrow_invocable_v<Store&,Token&,size_t,uint32_t>);
+  static_assert(std::is_nothrow_destructible_v<Token>);
+  if((pair.address&3u) || pair.address>0x20000000u-8u)return false;
+  auto lease=acquire(pair.address,8u);
+  if(!lease)return false;
+  store(*lease,4u,pair.cursor_host_word);
+  std::atomic_thread_fence(std::memory_order_release);
+  store(*lease,0u,pair.ticket_host_word);
+  return true;
 }
 // Full scalar side-effect plan for the exact USA fence-issue leaf. The
 // legacy transport is isolated here; the logical label is not completion.

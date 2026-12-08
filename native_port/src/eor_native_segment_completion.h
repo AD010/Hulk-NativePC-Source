@@ -1,4 +1,5 @@
 #pragma once
+#include "eor_native_fence_issue.h"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -331,6 +332,20 @@ struct NativeSegmentSyncGeneration {
     if(!authority || !HasSourceAuthority())return false;
     return authority->TryCommitPhysicalWriteback([&]() noexcept {
       return HasSourceAuthority() && completion.TryCommitWriteback(frame,expected,commit);
+    });
+  }
+  // The physical transaction is callable only by the queue owner after
+  // exclusive transport ownership and a pinned writable mapping have
+  // been established by its caller. Existing SDK delivery must not run
+  // for a transferred pair. Keep all ledger/authority checks centralized.
+  template<class Lease,class Store>
+  bool TryDeliverPhysicalWriteback(uint64_t frame,const NativeSegmentBoundary& expected,
+      Lease&& acquire,Store&& store) noexcept {
+    return TryCommitWriteback(frame,expected,[&](const NativeSegmentBoundary& boundary) noexcept {
+      const auto& identity=*boundary.writeback;
+      const auto pair=xdk::PlanNativeFencePhysicalPair(identity.address,identity.segment,
+          identity.cursor,boundary.ticket);
+      return pair && xdk::DeliverNativeFencePhysicalPair(*pair,acquire,store);
     });
   }
   bool Matches(Device* d,Context* c) const noexcept {
