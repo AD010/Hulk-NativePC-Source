@@ -50,6 +50,53 @@ vs_object=i;ps_object=j;gpu::State s;ShaderEntry* vs=nullptr;bool ok=ReadShaders
 std::cout<<cases<<" draw admission cases passed\n";}
 '''
 
+CACHE_PREFIX = r'''
+#include <cstdint>
+#include <cassert>
+#include <iostream>
+#include <unordered_map>
+#include <utility>
+namespace gpu {struct Shader{};}
+struct ShaderEntry {gpu::Shader* shader=nullptr;uint32_t code=0,serial=0;bool vertex=false;};
+constexpr uint32_t kVsCode=0x20,kPsCode=0x18,kVsContainer=0x368,kPsContainer=0x28;
+constexpr uint32_t kDevVertexShader=0x3198,kDevPixelShader=0x3194;
+std::unordered_map<uint32_t,ShaderEntry> g_shaders;
+std::unordered_map<uint32_t,uint32_t> words;
+uint32_t g_shader_serial=0,calls=0;
+bool readable=true,ready=false,object_mode=true;
+gpu::Shader vs,ps;
+bool HasShaderObjects(){return object_mode;}
+bool HulkShaderRange(uint64_t at,uint64_t size){return readable && at>0 && at+size<=0x100000000ull;}
+uint32_t R32(uint32_t at){return words.at(at);}
+bool ReadContainer(uint32_t c,uint32_t code,bool vertex,ShaderEntry& e){
+    assert(c && code);++calls;if(!ready)return false;e.shader=vertex?&vs:&ps;return true;
+}
+template<class... T> void LOGR(T&&...){}
+'''
+CACHE_SUFFIX = r'''
+int main(){
+    constexpr uint32_t object=0x10000,dev=0x20000;
+    for(unsigned i=0;i<1024;++i){
+        g_shaders.clear();calls=0;ready=false;readable=true;object_mode=true;
+        words={{object+kVsCode,0x40000},{object+kPsCode,0x40000},
+               {dev+kDevVertexShader,object},{dev+kDevPixelShader,0}};
+        assert(!ShadersKnown(dev));assert(!ObjectShader(object,true));assert(g_shaders.empty()&&calls==1);
+        ready=true;auto* v=ObjectShader(object,true);assert(v&&v->shader==&vs&&v->vertex&&calls==2);
+        assert(ShadersKnown(dev));assert(ObjectShader(object,true)==v&&calls==2);
+        // Same recycled object address and microcode pointer, different stage.
+        words[dev+kDevVertexShader]=0;words[dev+kDevPixelShader]=object;
+        assert(!ShadersKnown(dev));auto* p=ObjectShader(object,false);
+        assert(p&&p->shader==&ps&&!p->vertex&&calls==3&&ShadersKnown(dev));
+        object_mode=false;assert(!FindShader(object,true));assert(FindShader(object,false)==p);
+        object_mode=true;words[object+kPsCode]=0x50000;ready=false;
+        assert(!ObjectShader(object,false)&&g_shaders.empty()&&calls==4);
+        ready=true;assert(ObjectShader(object,false)&&calls==5);
+        readable=false;assert(!ShadersKnown(dev)&&!ObjectShader(object,false)&&calls==5);
+    }
+    std::cout<<"1024 retry, stage identity and address reuse sequences passed\n";
+}
+'''
+
 def section(source, start):
     if source.count(start) != 1:
         raise ValueError("Unexpected SDK shader test anchor: " + start)
@@ -66,10 +113,13 @@ def main():
     source = (a.sdk / "runtime/xdk/d3d9.cpp").read_text(encoding="utf-8")
     metadata = section(source, "bool HulkShaderRange(") + "\n" + section(source, "bool ReadContainer(")
     draw = section(source, "bool ReadShaders(")
+    cache = "\n".join(section(source, start) for start in
+        ("ShaderEntry* ObjectShader(", "bool ShadersKnown(", "ShaderEntry* FindShader("))
     with tempfile.TemporaryDirectory(prefix="hulk-sdk-shader-") as td:
         td = Path(td)
         for name, code in (("metadata", METADATA_PREFIX + metadata + METADATA_SUFFIX),
-                           ("draw", DRAW_PREFIX + draw + DRAW_SUFFIX)):
+                           ("draw", DRAW_PREFIX + draw + DRAW_SUFFIX),
+                           ("cache", CACHE_PREFIX + cache + CACHE_SUFFIX)):
             cpp = td / (name + ".cpp")
             exe = td / (name + ".exe")
             cpp.write_text(code, encoding="utf-8")

@@ -78,7 +78,16 @@ SHADER_DRAW_NEW = "    const uint32_t ps_object = R32(dev + kDevPixelShader);\n 
 SHADER_OBJECT_OLD = "    uint32_t code = R32(object + (vertex ? kVsCode : kPsCode));"
 SHADER_OBJECT_NEW = "    const uint64_t code_field = uint64_t(object) + (vertex ? kVsCode : kPsCode);\n    const uint64_t container_field = uint64_t(object) + (vertex ? kVsContainer : kPsContainer);\n    if (!HulkShaderRange(code_field, 4) || !HulkShaderRange(container_field, 36)) return nullptr;\n    const uint32_t code = R32(uint32_t(code_field));\n    if (!code) return nullptr; // object microcode is separate, not inline"
 SHADER_KNOWN_OLD = "        return it != g_shaders.end() && it->second.code == R32(object + (vertex ? kVsCode : kPsCode));"
-SHADER_KNOWN_NEW = "        const uint64_t field = uint64_t(object) + (vertex ? kVsCode : kPsCode);\n        return it != g_shaders.end() && HulkShaderRange(field, 4) &&\n               it->second.code == R32(uint32_t(field));"
+SHADER_KNOWN_PREV = "        const uint64_t field = uint64_t(object) + (vertex ? kVsCode : kPsCode);\n        return it != g_shaders.end() && HulkShaderRange(field, 4) &&\n               it->second.code == R32(uint32_t(field));"
+SHADER_KNOWN_NEW = "        const uint64_t field = uint64_t(object) + (vertex ? kVsCode : kPsCode);\n        return it != g_shaders.end() && it->second.shader && it->second.vertex == vertex &&\n               HulkShaderRange(field, 4) && it->second.code == R32(uint32_t(field));"
+SHADER_STAGE_OLD = "    uint32_t code = 0;               // the object's microcode it was read from"
+SHADER_STAGE_NEW = "    uint32_t code = 0;               // the object's microcode it was read from\n    bool vertex = false;              // shader stage is part of object identity"
+SHADER_CTOR_STAGE_OLD = "    e.serial = ++g_shader_serial;\n    if (!ReadContainer(container, 0, vertex, e)) {"
+SHADER_CTOR_STAGE_NEW = "    e.serial = ++g_shader_serial;\n    e.vertex = vertex;\n    if (!ReadContainer(container, 0, vertex, e)) {"
+SHADER_CACHE_OLD = "    auto it = g_shaders.find(object);\n    if (it != g_shaders.end() && it->second.code == code) return it->second.shader ? &it->second : nullptr;\n    ShaderEntry e;\n    e.serial = ++g_shader_serial;\n    e.code = code;\n    uint32_t container = object + (vertex ? kVsContainer : kPsContainer);\n    if (!ReadContainer(container, code, vertex, e)) {\n        LOGR(\"d3d: %s shader object %08X not understood\", vertex ? \"vertex\" : \"pixel\", object);\n    }\n    ShaderEntry& kept = g_shaders[object] = std::move(e);\n    return kept.shader ? &kept : nullptr;"
+SHADER_CACHE_NEW = "    auto it = g_shaders.find(object);\n    if (it != g_shaders.end() && it->second.shader && it->second.vertex == vertex &&\n        it->second.code == code) return &it->second;\n    ShaderEntry e;\n    e.serial = ++g_shader_serial;\n    e.code = code;\n    e.vertex = vertex;\n    uint32_t container = object + (vertex ? kVsContainer : kPsContainer);\n    if (!ReadContainer(container, code, vertex, e)) {\n        // Object construction or streaming may not have published all\n        // pages yet. Do not cache failure as a permanent missing shader.\n        if (it != g_shaders.end()) g_shaders.erase(it);\n        static uint64_t rejected = 0; // protected by g_shader_lock\n        if (++rejected <= 8u || (rejected & 1023u) == 0)\n            LOGR(\"d3d: %s shader object %08X not understood (retryable)\", vertex ? \"vertex\" : \"pixel\", object);\n        return nullptr;\n    }\n    ShaderEntry& kept = g_shaders[object] = std::move(e);\n    return &kept;"
+SHADER_FIND_STAGE_OLD = "    return it != g_shaders.end() && it->second.shader ? &it->second : nullptr;"
+SHADER_FIND_STAGE_NEW = "    return it != g_shaders.end() && it->second.shader && it->second.vertex == vertex ? &it->second : nullptr;"
 
 def blob_hash(source):
     raw = source.encode("utf-8")
@@ -96,6 +105,8 @@ def patch(source):
                 break
     if original.count(WAIT_NEW) == 0 and original.count(WAIT_PREV) == 1:
         original = original.replace(WAIT_PREV, WAIT_OLD)
+    if original.count(SHADER_KNOWN_NEW) == 0 and original.count(SHADER_KNOWN_PREV) == 1:
+        original = original.replace(SHADER_KNOWN_PREV, SHADER_KNOWN_OLD)
     pairs = ((INCLUDE, INCLUDE_NEW), (OLD, NEW), (REGISTER_OLD, REGISTER_NEW),
              (DRAW_UP_OLD, DRAW_UP_NEW), (BEGIN_UP_OLD, BEGIN_UP_NEW),
              (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW), (WAIT_OLD, WAIT_NEW), (PASS_OLD, PASS_NEW),
@@ -104,7 +115,11 @@ def patch(source):
              (SHADER_METADATA_OLD, SHADER_METADATA_NEW),
              (SHADER_DRAW_OLD, SHADER_DRAW_NEW),
              (SHADER_OBJECT_OLD, SHADER_OBJECT_NEW),
-             (SHADER_KNOWN_OLD, SHADER_KNOWN_NEW)) + tuple(EVENT_PAIRS)
+             (SHADER_KNOWN_OLD, SHADER_KNOWN_NEW),
+             (SHADER_STAGE_OLD, SHADER_STAGE_NEW),
+             (SHADER_CTOR_STAGE_OLD, SHADER_CTOR_STAGE_NEW),
+             (SHADER_CACHE_OLD, SHADER_CACHE_NEW),
+             (SHADER_FIND_STAGE_OLD, SHADER_FIND_STAGE_NEW)) + tuple(EVENT_PAIRS)
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)
