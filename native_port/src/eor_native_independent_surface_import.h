@@ -5,6 +5,18 @@
 #include <set>
 
 namespace hulk::eor::gpu {
+struct OriginalFullColorOverwrites {
+  uint64_t frame=0;
+  std::set<uint32_t> ordinals;
+  bool operator==(const OriginalFullColorOverwrites&) const=default;
+  bool Contains(uint64_t sequence,uint32_t ordinal) const noexcept {
+    return frame && frame==sequence && ordinals.contains(ordinal);
+  }
+};
+// The planner supplies its exact existing fixed-state validator. The
+// ordinal certificate is generated separately from actual shader/geometry.
+using OriginalFullColorOverwriteValidator=bool (*)(const xdk::OriginalVsMatrices&,
+    const xdk::OriginalXdkFixedGraphicsState&,bool) noexcept;
 // Shared destination-read predicate, derived from the existing final
 // planner's validated per-slot blend state. No placement/backing queries.
 inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
@@ -33,7 +45,8 @@ inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fi
 // the transitional original-content handoff importer remains necessary.
 namespace detail {
 inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
-    uint32_t device,uint32_t front,bool open) {
+    uint32_t device,uint32_t front,bool open,const OriginalFullColorOverwrites* overwrites,
+    OriginalFullColorOverwriteValidator validate_overwrite) {
   if(source.commands.empty())return false;
   if(!device || (!front && !open))return false;
   const bool front_unknown=open && !front;
@@ -120,6 +133,13 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
           epochs.Depth()!=0u && (!control || (*control&3u))))return false;
       for(auto id:live.original_texture_guest_objects)if(id && owners.contains(id))return false;
       for(auto id:live.original_vertex_texture_guest_objects)if(id && owners.contains(id))return false;
+      // Credit only the same authenticated full-overwrite ordinal used by
+      // the final graph. An ordinary source-only Draw never initializes.
+      if(overwrites && overwrites->Contains(source.sequence,c.draw_ordinal)) {
+        if(!fixed || !validate_overwrite ||
+           !validate_overwrite(live,*fixed,xdk::IsOriginalRuntimeRectDraw(d)) ||
+           !epochs.CreditFullColorOverwrite(extent(live.original_color_extent)))return false;
+      }
       continue;
     }
     switch(c.kind) {
@@ -191,10 +211,12 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
   return open && !terminal && epochs.ReadyForOpenPrefix() && upper.ReadyForOpenPrefix();
 }
 } // namespace detail
-inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
+inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source,
+    const OriginalFullColorOverwrites* overwrites=nullptr,
+    OriginalFullColorOverwriteValidator validate_overwrite=nullptr) {
   if(source.commands.empty())return false;
   return detail::HasIndependentOriginalSurfaceEpochsImpl(source,
-      source.commands.back().gpr[0],source.commands.back().gpr[1],false);
+      source.commands.back().gpr[0],source.commands.back().gpr[1],false,overwrites,validate_overwrite);
 }
 // A nonzero front must come from an independent source contract. Zero
 // permits independently initialized color/depth surfaces and depth Resolve.
@@ -202,7 +224,8 @@ inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source) {
 // authenticated raster operation which proves that this copy is not final.
 // Open proof never grants terminal Resolve/Present authority.
 inline bool HasIndependentOriginalOpenSurfaceEpochs(const xdk::Frame& source,
-    uint32_t device,uint32_t front) {
-  return detail::HasIndependentOriginalSurfaceEpochsImpl(source,device,front,true);
+    uint32_t device,uint32_t front,const OriginalFullColorOverwrites* overwrites=nullptr,
+    OriginalFullColorOverwriteValidator validate_overwrite=nullptr) {
+  return detail::HasIndependentOriginalSurfaceEpochsImpl(source,device,front,true,overwrites,validate_overwrite);
 }
 } // namespace hulk::eor::gpu

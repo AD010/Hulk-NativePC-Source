@@ -544,14 +544,6 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   if(!open && graph.Samples(graph.final_color,0)>1 && !charge(graph.final_color,false,true))return false;
   return true;
 }
-struct OriginalFullColorOverwrites {
-  uint64_t frame=0;
-  std::set<uint32_t> ordinals;
-  bool operator==(const OriginalFullColorOverwrites&) const=default;
-  bool Contains(uint64_t sequence,uint32_t ordinal) const noexcept {
-    return frame && frame==sequence && ordinals.contains(ordinal);
-  }
-};
 struct VerifiedSceneFormat {
   NativeColorFormat color = NativeColorFormat::Unknown;
   NativeDepthFormat depth = NativeDepthFormat::Unknown;
@@ -880,8 +872,10 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   };
   std::vector<DeferredDepth> deferred_depth;
   const bool independent_epochs=open ?
-      HasIndependentOriginalOpenSurfaceEpochs(source,open->device,open->front) :
-      HasIndependentOriginalSurfaceEpochs(source);
+      HasIndependentOriginalOpenSurfaceEpochs(source,open->device,open->front,
+          &output.format.full_color_overwrites,OriginalFullColorOverwriteState) :
+      HasIndependentOriginalSurfaceEpochs(source,&output.format.full_color_overwrites,
+          OriginalFullColorOverwriteState);
   // The open path cannot depend on a future EDRAM handoff, terminal
   // backing equivalence, or a later change of sample-grid ownership.
   if(open && !independent_epochs)return reject("open prefix lacks independent surface lifetimes");
@@ -2051,7 +2045,8 @@ inline std::optional<OriginalSegmentedReplayPlan> PlanOriginalSegmentedReplay(
      !screen.final_resolve_to_front_buffer_verified ||
      !screen.guest_device || !screen.guest_front_buffer ||
      graph.front_buffer!=screen.guest_front_buffer ||
-     !HasIndependentOriginalSurfaceEpochs(source))return {};
+     !HasIndependentOriginalSurfaceEpochs(source,&verified.full_color_overwrites,
+          OriginalFullColorOverwriteState))return {};
   // The full target/projection/material checks remain mandatory. Do not
   // admit a prefix containing any terminal Resolve or Present.
   size_t terminal=0,draws_before_terminal=0;

@@ -80,6 +80,24 @@ static void TestDestinationIndependentColor(){
   Check(!partial.ReadyForOpenPrefix());Check(!partial.Resolve(1,4,{8,8}));
   std::cout<<trials<<" destination-independent color admission cases passed\n";
 }
+static void TestFullColorOverwriteLifetime(){
+  uint64_t count=0;
+  for(uint32_t w=1;w<=128;++w)for(uint32_t h=1;h<=128;++h)for(bool partial:{false,true}){
+    NativeIndependentSurfaceEpochs e;
+    Check(!e.CreditFullColorOverwrite({w,h}));
+    Check(e.Observe(4,8));
+    Check(!e.CreditFullColorOverwrite({0,h}));
+    Check(!e.CreditFullColorOverwrite({w,8193}));
+    if(partial){Check(e.ClearRegion(1u,NativeIndependentSurfaceEpochs::Rect{0,0,1,1},{w+1,h},{}));Check(!e.CreditFullColorOverwrite({w,h}));e.BindColor(4);}
+    Check(!e.Resolve(0));Check(e.DrawWithTests(0,false));Check(!e.Resolve(0));
+    Check(e.CreditFullColorOverwrite({w,h}));Check(e.Resolve(0));Check(e.DrawWithTests(0,true));
+    Check(e.ReadyForOpenPrefix());Check(!e.Resolve(4));Check(!e.DrawWithTests(0x11,true));
+    Check(!e.CreditFullColorOverwrite({w+1,h}));Check(e.MatchesClearExtents({w,h},{},true,false));
+    e.BindColor(4);Check(!e.Resolve(0));
+    Check(e.CreditFullColorOverwrite({w+1,h}));Check(e.Resolve(0));++count;
+  }
+  std::cout<<count<<" full overwrite lifetime cases passed\n";
+}
 static void TestClearRegions(){
   using E=NativeIndependentSurfaceEpochs;
   const E::Extent color{8,8},depth{8,8},different{9,8};
@@ -185,6 +203,7 @@ int main(){
   TestIndependentUpperSelections();
   TestUpperMrtContent();
   TestDestinationIndependentColor();
+  TestFullColorOverwriteLifetime();
   TestConstantDepthComparisons();
   NativeIndependentSurfaceEpochs epochs;
   Check(!epochs.Draw() && !epochs.Resolve(0));

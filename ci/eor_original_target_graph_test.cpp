@@ -2367,6 +2367,36 @@ int main() {
     assert(!gpu::OriginalFullColorOverwriteState(overwrite_live,fixed));
     assert(gpu::OriginalFullColorOverwriteState(overwrite_live,fixed,true));
   }
+  {
+    auto native_overwrite=overwrite;
+    const auto add_overwrite_shadow=[](OriginalVsMatrices state) {
+      state.original_color_attachments.emplace();
+      (*state.original_color_attachments)[0]={state.original_rt0_guest_object,state.original_color_extent};
+      return state;
+    };
+    for(auto& evt:native_overwrite.commands) {
+      if(evt.captured_clear_targets)evt.captured_clear_targets=
+          std::make_shared<const OriginalVsMatrices>(add_overwrite_shadow(*evt.captured_clear_targets));
+      if(evt.kind==CommandKind::Resolve) {
+        const bool is_intermediate=evt.gpr[3]==3u;
+        evt.captured_resolve_color_owner=is_intermediate?2u:4u;
+        evt.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(
+            add_overwrite_shadow(State(is_intermediate?2u:4u,is_intermediate?320u:1280u,is_intermediate?180u:720u)));
+      }
+    }
+    native_overwrite.calls[0].observed_vs_matrices=
+        add_overwrite_shadow(*native_overwrite.calls[0].observed_vs_matrices);
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite));
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite,&proof));
+    assert(gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite,&proof,gpu::OriginalFullColorOverwriteState));
+    auto stale_overwrite_proof=proof;++stale_overwrite_proof.frame;
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite,&stale_overwrite_proof,gpu::OriginalFullColorOverwriteState));
+    auto overwrite_prefix=native_overwrite;overwrite_prefix.commands.resize(overwrite_prefix.commands.size()-2u);
+    assert(gpu::HasIndependentOriginalOpenSurfaceEpochs(overwrite_prefix,1u,5u,&proof,gpu::OriginalFullColorOverwriteState));
+    native_overwrite.calls[0].observed_vs_matrices->raster->scissor_enabled=true;
+    native_overwrite.calls[0].observed_vs_matrices->raster->scissor={0,0,640,360};
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite,&proof,gpu::OriginalFullColorOverwriteState));
+  }
   const auto overwrite_plan=gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof);
   assert(overwrite_plan && overwrite_plan->format.full_color_overwrites==proof);
   auto next_epoch=overwrite;

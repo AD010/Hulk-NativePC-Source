@@ -139,6 +139,12 @@ class NativeIndependentSurfaceEpochs final {
     }
     return true;
   }
+  // A full raster overwrite is a content producer only after the caller
+  // authenticates the same frame/Draw, shader and complete raster coverage.
+  // Unlike a generic Draw, this initializes RT0 without inherited contents.
+  bool CreditFullColorOverwrite(Extent color) {
+    return ClearRegion(1u,std::nullopt,color,{});
+  }
   // An extent change without a real rebind cannot carry coverage to the
   // new image. Ignore an unconsumed depth attachment as in DrawWithTests.
   bool MatchesClearExtents(Extent color,Extent depth,bool consume_color,bool consume_depth) const noexcept {
