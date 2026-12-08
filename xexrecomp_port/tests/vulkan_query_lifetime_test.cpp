@@ -17,7 +17,7 @@ struct VkSemaphoreWaitInfo {
 };
 #define LOGE(...) ((void)0)
 static VkResult counter_result, wait_result, reset_result, descriptor_result;
-static uint64_t counter_value;
+static uint64_t counter_value, expected_wait_value = 3;
 static unsigned reads, waits, resets, descriptor_resets;
 static VkResult vkGetSemaphoreCounterValue(unsigned, unsigned, uint64_t* value) {
     ++reads;
@@ -26,7 +26,7 @@ static VkResult vkGetSemaphoreCounterValue(unsigned, unsigned, uint64_t* value) 
 }
 static VkResult vkWaitSemaphores(unsigned, const VkSemaphoreWaitInfo* wi, uint64_t timeout) {
     ++waits;
-    assert(wi->semaphoreCount == 1 && *wi->pSemaphores == 7 && *wi->pValues == 3 && timeout == UINT64_MAX);
+    assert(wi->semaphoreCount == 1 && *wi->pSemaphores == 7 && *wi->pValues == expected_wait_value && timeout == 5000000000ull);
     return wait_result;
 }
 static VkResult vkResetCommandPool(unsigned, unsigned, unsigned) {
@@ -57,6 +57,11 @@ struct VulkanBackend {
     uint64_t value_ = 5;
     unsigned device_ = 1, timeline_ = 7, draw_set_ = 3, upload_epoch_ = 0, const_epoch_now_ = 0;
     void DestroyGarbage(std::vector<unsigned>& garbage) {garbage.clear();}
+    unsigned submits = 0, begins = 0;
+    bool submit_fail = false, begin_fail = false, submit_no_progress = false;
+    void Submit(bool wait) {assert(!wait); ++submits; if (submit_fail) lost_ = true; else if (!submit_no_progress) ++value_;}
+    bool Begin() {++begins; if (begin_fail) lost_ = true; return !begin_fail;}
+    bool WaitForEventQuery();
     void BeginQuery(uint32_t);
     void EndQuery(uint32_t);
     uint64_t Completed();
@@ -117,5 +122,28 @@ int main() {
         if (!result) assert(backend.upload_epoch_ == 0 && backend.const_epoch_now_ == 0);
         ++cases;
     }
-    std::cout << cases << " Vulkan query generation and retirement scenarios passed\n";
+    // The native event marker is a submission prefix, not CPU queue drainage.
+    for (unsigned mode = 0; mode < 9; ++mode) {
+        VulkanBackend backend;
+        expected_wait_value = 6;
+        counter_value = mode == 0 ? 6 : mode == 8 ? 7 : 5;
+        counter_result = mode == 4 ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+        wait_result = mode == 2 ? VK_TIMEOUT : mode == 3 ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+        backend.submit_fail = mode == 5;
+        backend.begin_fail = mode == 6;
+        backend.submit_no_progress = mode == 7;
+        reads = waits = resets = descriptor_resets = 0;
+        const bool success = backend.WaitForEventQuery();
+        assert(success == (mode < 2) && backend.lost_ == !success);
+        assert(backend.submits == 1 && backend.begins == unsigned(mode != 5 && mode != 7));
+        assert(waits == unsigned(mode == 1 || mode == 2 || mode == 3));
+        assert(!resets && !descriptor_resets);
+        if (!success) {
+            assert(!backend.WaitForEventQuery() && backend.submits == 1);
+            VulkanBackend::Frame f;
+            assert(!backend.RecycleFrame(f) && !resets && !descriptor_resets);
+        }
+        ++cases;
+    }
+    std::cout << cases << " Vulkan query generation, event and retirement scenarios passed\n";
 }

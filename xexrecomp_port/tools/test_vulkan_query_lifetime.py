@@ -13,7 +13,7 @@ def main():
     a = p.parse_args()
     source = (a.sdk / "runtime/gpu/vulkan.cpp").read_text(encoding="utf-8")
     methods = []
-    for name in ("BeginQuery", "EndQuery", "RecycleFrame", "Completed", "WaitValue"):
+    for name in ("BeginQuery", "EndQuery", "RecycleFrame", "Completed", "WaitValue", "WaitForEventQuery"):
         matches = list(re.finditer(r"(?m)^(?:uint64_t|bool|void) VulkanBackend::" + name + r"\(", source))
         if len(matches) != 1:
             raise ValueError("Unexpected Vulkan method: " + name)

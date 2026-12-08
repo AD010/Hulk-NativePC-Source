@@ -331,6 +331,14 @@ VULKAN_RECORDING_PAIRS = [
 
 VULKAN_WSI_PAIRS = [
   [
+    "    const VkResult result = vkWaitSemaphores(device_, &wi, UINT64_MAX);",
+    "    // Match the existing native event wait budget; never certify a timeout.\n    const VkResult result = vkWaitSemaphores(device_, &wi, 5000000000ull);"
+  ],
+  [
+    "bool VulkanBackend::WaitForEventQuery() {\n    if (lost_) return false;\n    // Existing Submit records both uploads and draws before signaling\n    // the timeline. Start a fresh recording, retaining all resources.\n    Submit(false);\n    if (lost_) return false;\n    const uint64_t value = value_;\n    if (!Begin()) return false;\n    VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};\n    wi.semaphoreCount = 1;\n    wi.pSemaphores = &timeline_;\n    wi.pValues = &value;\n    const VkResult result = vkWaitSemaphores(device_, &wi, 5000000000ull);\n    if (result == VK_ERROR_DEVICE_LOST) lost_ = true;\n    return result == VK_SUCCESS;\n}",
+    "bool VulkanBackend::WaitForEventQuery() {\n    if (lost_) return false;\n    // Existing Submit records both uploads and draws before signaling\n    // the timeline. Start a fresh recording, retaining all resources.\n    const uint64_t previous = value_;\n    Submit(false);\n    if (lost_) return false;\n    const uint64_t value = value_;\n    if (value <= previous) { lost_ = true; return false; }\n    if (!Begin()) return false;\n    return WaitValue(value);\n}"
+  ],
+  [
     "    VkSurfaceCapabilitiesKHR caps;\n    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps);",
     "    VkSurfaceCapabilitiesKHR caps{};\n    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {\n        lost_ = true;\n        return false;\n    }"
   ],
