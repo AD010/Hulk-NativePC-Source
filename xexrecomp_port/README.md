@@ -281,3 +281,23 @@ pinned SDK source. The shared watchdog arithmetic was previously
 differentially verified; the Windows wrapper itself is not yet
 compiled or runtime-tested. The CPU-fence flag, legacy recovery
 path and segmented allocator still need independent migration.
+
+## Windows QA failure isolation
+
+Run 392 (48045092267) at 3385a19be582 passed portable helpers, USA
+input verification and the official scanner, but failed in the former
+combined compile/link command. The detailed ZIP is in the private
+release; the public log did not identify the failing C++ target.
+Do not claim that this failure is repaired without reading the detailed
+diagnostic and passing a new Windows run.
+
+The existing QA target now builds scanner, recompiler, private codegen,
+host executable and code DLL in distinct phases, using a two-job cap
+for memory pressure. Its raw logs remain private; public output contains
+only phase/exit status and bounded compiler diagnostics from hand-written
+runtime and tool source paths. A regression rejects generated code and
+private symbol details. CMake also derives the partition count from the
+same TOML as the recompiler and separates the independent codegen probe
+output from the actual game target, avoiding conflicting generated files.
+
+No changes to the existing release target or manual-only trigger.

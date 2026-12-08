@@ -1532,6 +1532,8 @@ jobs:
         run: |
           python xexrecomp_port/tools/test_package_qa.py
           if ($LASTEXITCODE -ne 0) { throw 'QA package regression failed' }
+          python xexrecomp_port/tools/test_qa_phase.py
+          if ($LASTEXITCODE -ne 0) { throw 'QA diagnostic regression failed' }
       - name: Download only the pinned private USA executable
         shell: pwsh
         env:
@@ -1551,14 +1553,20 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'hulk-xex-qa.log'
           Push-Location xexrecomp_port
           try {
-            # The generated game code is private. Compiler output is not
-            # streamed to the public log. Only phase/status is printed.
-            cmake --preset release -DHULK_XEX_BUILD_QA=ON -DHULK_XEX_BUILD_GAME=OFF *> $log
-            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp configure failed (private diagnostic log)' }
-            cmake --build --preset release --target hulk_xex_scan *>> $log
-            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp official scanner failed (private diagnostic log)' }
-            cmake --build --preset release --target HulkXexNative HulkXexNative_code *>> $log
-            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp compile/link failed (private diagnostic log)' }
+            # Preserve all private diagnostics, but identify the exact
+            # failing target in the public job log. Never print PPC source.
+            python tools/qa_phase.py --phase configure --log $log -- cmake --preset release -DHULK_XEX_BUILD_QA=ON -DHULK_XEX_BUILD_GAME=OFF
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp configure failed' }
+            python tools/qa_phase.py --phase scanner --log $log -- cmake --build --preset release --parallel 2 --target hulk_xex_scan
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp official scanner failed' }
+            python tools/qa_phase.py --phase recompiler --log $log -- cmake --build --preset release --parallel 2 --target xex_recomp
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp recompiler compilation failed' }
+            python tools/qa_phase.py --phase codegen --log $log -- cmake --build --preset release --parallel 2 --target recompile_HulkXexNative
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp private code generation failed' }
+            python tools/qa_phase.py --phase host --log $log -- cmake --build --preset release --parallel 2 --target HulkXexNative
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp Windows host compile/link failed' }
+            python tools/qa_phase.py --phase game-dll --log $log -- cmake --build --preset release --parallel 2 --target HulkXexNative_code
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp game DLL compile/link failed' }
             Write-Host 'XEXRecomp host and code DLL compiled; gameplay NOT verified.'
           } finally {
             Pop-Location

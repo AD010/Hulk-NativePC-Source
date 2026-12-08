@@ -72,7 +72,7 @@ add_custom_target(hulk_xex_codegen
       --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
     COMMAND "$<TARGET_FILE:xex_recomp>" "${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
-      "${CMAKE_CURRENT_SOURCE_DIR}/generated/game" --xdk "${SDK}/xdk"
+      "${CMAKE_CURRENT_BINARY_DIR}/private-codegen-probe" --xdk "${SDK}/xdk"
     DEPENDS xex_recomp hulk_xex_scan
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     VERBATIM)
@@ -92,7 +92,16 @@ if(HULK_XEX_BUILD_GAME OR HULK_XEX_BUILD_QA)
         message(FATAL_ERROR "Incomplete 6534 runtime profile: see profile_check output. Existing NativePC release is unaffected.")
     endif()
     file(GLOB XEX_HOST_SOURCES CONFIGURE_DEPENDS src/common/*.cpp)
-    add_xex_image(HulkXexNative default.xex game.toml 128 game)
+    # Same partition source as the pinned upstream template. The CMake
+    # list of generated translation units must not diverge from game.toml.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
+    file(STRINGS config/game.toml partition_line REGEX "^partitions *=")
+    string(REGEX MATCH "^[ ]*partitions[ ]*=[ ]*([0-9]+)[ ]*$" partition_match "${partition_line}")
+    if(NOT partition_match OR CMAKE_MATCH_1 LESS 1 OR CMAKE_MATCH_1 GREATER 1024)
+        message(FATAL_ERROR "Invalid or ambiguous game.toml partition count")
+    endif()
+    set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
+    add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
     add_dependencies(recompile_HulkXexNative hulk_xex_scan)
