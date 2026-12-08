@@ -8,6 +8,41 @@
 #include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeWaitSchedulingAndQuery(){
+  uint64_t cases=0;
+  for(uint32_t interval:{0u,1u,255u,256u,257u,UINT32_MAX})
+    for(unsigned match=0;match<20u;++match)for(unsigned stop=1;stop<=21u;++stop){
+      unsigned polls=0,waits=0;std::vector<unsigned> order;
+      const auto result=RunNativeGuestWait(interval,[&]{order.push_back(1);return polls++==match;},
+          [&]{order.push_back(2);++waits;},[&]{order.push_back(3);++waits;},
+          [&]{order.push_back(4);return waits<stop;});
+      Check(result==(match<stop));Check(waits==(match<stop?match:stop));
+      Check(polls==waits+unsigned(result));
+      for(unsigned i=0;i<waits;++i){Check(order[i*3]==1u);Check(order[i*3+1]==(interval>=256u?2u:3u));Check(order[i*3+2]==4u);}
+      Check(order.size()==size_t(waits*3u+unsigned(result)));
+      if(result)Check(order.back()==1u);
+      ++cases;
+    }
+  struct Counts {uint32_t Total_A,Total_B,ZFail_A,ZFail_B,ZPass_A,ZPass_B,StencilFail_A,StencilFail_B;};
+  static_assert(sizeof(Counts)==32u);
+  constexpr uint32_t marker=0xedfeffffu;
+  for(unsigned mask=0;mask<16u;++mask)for(bool resolver_ok:{false,true})
+    for(uint64_t value:std::array<uint64_t,7>{0,1,65535,0x7fffffff,0xffffffff,0x100000000ull,UINT64_MAX}){
+      Counts c{9,10,mask&1u?marker:11u,mask&2u?marker:12u,
+          mask&4u?marker:13u,mask&8u?marker:14u,15,16};
+      const auto before=c;unsigned calls=0;
+      auto resolve=[&](uint32_t address,uint64_t* result){++calls;Check(address==0x1234u);Check(std::memcmp(&c,&before,sizeof(c))==0);*result=value;return resolver_ok;};
+      Check(TryDeliverNativeGuestOcclusion(&c,0x1234u,resolve)==bool(mask&&resolver_ok));
+      Check(calls==unsigned(mask!=0));
+      if(mask&&resolver_ok){const auto expected=value>UINT32_MAX?UINT32_MAX:uint32_t(value);
+        Check(c.Total_A==expected && c.ZPass_A==expected && !c.Total_B && !c.ZFail_A && !c.ZFail_B && !c.ZPass_B && !c.StencilFail_A && !c.StencilFail_B);
+        Check(!TryDeliverNativeGuestOcclusion(static_cast<Counts*>(nullptr),0x1234u,resolve));
+        Check(calls==1u);
+      }else Check(std::memcmp(&c,&before,sizeof(c))==0);
+      ++cases;
+    }
+  std::cout<<cases<<" native guest wait scheduling and query delivery cases passed\n";
+}
 static void TestNativeGuestSignalDelivery(){
   uint32_t rng=0xb47f92e1u;
   uint64_t cases=0;
@@ -658,6 +693,7 @@ static void TestTicketChronology(){
   std::cout<<"100000 independent modular ticket chronology trials (800000 appends) passed\n";
 }
 int main(){
+  TestNativeWaitSchedulingAndQuery();
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();

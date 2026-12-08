@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <cstddef>
 #include <optional>
+#include <atomic>
+#include <cstring>
 
 namespace hulk::eor::gpu {
 // Typed host-side event delivery, independent of a PM4 ring, Xenos register
@@ -135,5 +137,39 @@ void DeliverNativeGuestCompletionWord(NativeGuestCompletionWord event,
 template<class Dispatch>
 void DeliverNativeGuestInterruptMask(uint32_t cpu_mask,Dispatch&& dispatch) {
   for(uint32_t cpu=0;cpu<6u;++cpu)if(cpu_mask&(1u<<cpu))dispatch(1u,cpu);
+}
+// The import adapter supplies the original poll and host scheduling callbacks.
+// A matched poll returns before any wait. A failed poll yields exactly once;
+// shutdown cancels either wait interval, including the old short-spin path.
+template<class Poll,class LongWait,class ShortWait,class Running>
+bool RunNativeGuestWait(uint32_t interval,Poll&& poll,LongWait&& long_wait,
+                        ShortWait&& short_wait,Running&& running) {
+  for(;;) {
+    if(poll())return true;
+    if(interval>=0x100u)long_wait();else short_wait();
+    if(!running())return false;
+  }
+}
+// Pinned SDK's depth-sample-count ABI is eight LE32 words. The marker
+// written by D3D is BE 0xfffffeed, observed as LE 0xedfeffff. Only an
+// actual successful resolver can publish the measured query result.
+// Keep the completion pair last, after all six other words and release
+// ordering; do not change the legacy fallback or synthesize any samples.
+template<class Counts,class Resolve>
+bool TryDeliverNativeGuestOcclusion(Counts* counts,uint32_t address,Resolve&& resolve) {
+  constexpr uint32_t marker=0xedfeffffu;
+  if(!counts || (counts->ZPass_A!=marker && counts->ZPass_B!=marker &&
+                 counts->ZFail_A!=marker && counts->ZFail_B!=marker))return false;
+  uint64_t samples=0;
+  if(!resolve(address,&samples))return false;
+  const uint32_t clamped=samples>uint64_t(UINT32_MAX)?UINT32_MAX:uint32_t(samples);
+  counts->Total_A=clamped;counts->Total_B=0;
+  counts->ZFail_A=0;counts->ZFail_B=0;
+  counts->StencilFail_A=0;counts->StencilFail_B=0;
+  static_assert(sizeof(counts->ZPass_A)==4u && sizeof(counts->ZPass_B)==4u);
+  const uint64_t zpass=clamped; // Windows x64: low LE32 first, then zero.
+  std::atomic_thread_fence(std::memory_order_release);
+  std::memcpy(static_cast<void*>(&counts->ZPass_A),&zpass,sizeof(zpass));
+  return true;
 }
 } // namespace hulk::eor::gpu
