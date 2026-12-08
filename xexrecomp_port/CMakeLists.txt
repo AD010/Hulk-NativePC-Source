@@ -119,6 +119,13 @@ if(HULK_XEX_BUILD_QA)
     if(NOT save_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk native save transaction regression failed")
     endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_stage.py" "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE save_stage_test_status)
+    if(NOT save_stage_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk native stage lifetime regression failed")
+    endif()
 endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 add_custom_target(hulk_xex_scan

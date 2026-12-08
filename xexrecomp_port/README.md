@@ -384,3 +384,29 @@ patched method FNV-1a32 78a27cad (980 bytes without newline).
 The fixture extracts the actual method during QA configure. Other
 WSI changes checked by pinned source anchor reversal, not executed on
 a Vulkan device. No Windows or live Alt+Tab validation, no EoR changes.
+
+### Direct save stage lifetime
+
+The pinned kernel files.cpp and kernel.h now track a single authenticated
+Hulk temporary mount with a unique non-XUID device name. Close detaches
+its own symbolic link and device, closes open files, and rejects
+publication if ownership changed or any recorded write/flush/close/resize
+failed. A closed stage cannot be reused by its old handles. The mounted
+route admits only the root or HULK.SAV; rename, delete-on-close and
+direct deletion of the staged file are deliberately refused until their
+USA call sites and recovery semantics are independently certified.
+The overall VFS still uses narrow strings and the original serializer
+still writes an Xbox-format payload. This is transitional storage.
+
+The four actual method bodies MountNativeSaveStage, CloseNativeSaveStage,
+Seek and Resize were compiled with a minimal kernel-state fixture on
+GCC and Clang, C++20, strict warnings, ASan/UBSan, no AVX/AVX2. Each
+passed 512 real-filesystem scenarios covering mount collisions, stale
+identities, resize success/failure, unrelated file preservation and
+refusal to publish on altered ownership or latched failure. Local test
+blob ccc170ac87caa4884af68854a6b4d46045ded15f, extracted methods
+3034 bytes, FNV-1a32 a3ae44b5. QA extracts the same methods during
+configure. This is not a full kernel compile, actual title call trace,
+concurrent stress test or proof of crash-safe cross-process saving.
+The broader path/transfer changes were checked against the pinned
+upstream anchors, not exercised with the actual Windows runtime.
