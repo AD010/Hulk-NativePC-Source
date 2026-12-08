@@ -17,7 +17,7 @@ template<class Ops> void QueueOriginalEffectComponentDisposal(std::uint32_t p,Op
 // USA 825BDD00. Preserve the order of parent/children, sound, world,
 // auxiliary storage, global tree and reference teardown. Event teardown
 // 826C9938 and concrete manager/index operations remain explicit.
-template<class Ops,class World> void DestroyOriginalEffectObjectBaseWithWorld(std::uint32_t p,Ops& ops,World world){
+template<class Ops,class World,class Events> void DestroyOriginalEffectObjectBaseWithEvents(std::uint32_t p,Ops& ops,World world,Events events){
   const auto parent=ops.ReadWord(p+116u);
   ops.WriteWord(p,0x82063538u);ops.WriteWord(p+8u,0x82063530u);
   if(parent)ops.RemoveOriginalDestroyedChild(parent,p);
@@ -36,7 +36,10 @@ template<class Ops,class World> void DestroyOriginalEffectObjectBaseWithWorld(st
   ops.ClearOriginalObjectTree(0x82e67b5cu);
   ops.WriteWord(0x82e67b50u,ops.ReadWord(0x82e67b50u)-1u);
   ops.ResetOwnerReference(p+160u);ops.WriteWord(p+8u,0x8206350cu);
-  ops.DestroyOriginalObjectEvents(p);
+  events(p);
+}
+template<class Ops,class World> void DestroyOriginalEffectObjectBaseWithWorld(std::uint32_t p,Ops& ops,World world){
+  DestroyOriginalEffectObjectBaseWithEvents(p,ops,world,[&](auto object){ops.DestroyOriginalObjectEvents(object);});
 }
 template<class Ops> void DestroyOriginalEffectObjectBase(std::uint32_t p,Ops& ops){
   DestroyOriginalEffectObjectBaseWithWorld(p,ops,[&](auto manager,auto object){ops.RemoveOriginalDestroyedWorldObject(manager,object);});
@@ -76,7 +79,7 @@ struct OriginalEffectDestroyScratch {std::uint32_t reference,loader;};
 // controls only final pool release. Calls must be synchronous; valid
 // live object, list head and disjoint 4/8-byte scratch required.
 // 826BA128 descriptor release and concrete object services remain explicit.
-template<class Ops,class Queue,class Delete,class World> std::uint32_t DestroyOriginalEffectInstanceWithServices(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue,Delete dispose,World world){
+template<class Ops,class Queue,class Delete,class World,class Events> std::uint32_t DestroyOriginalEffectInstanceWithEvents(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue,Delete dispose,World world,Events events){
   const auto count=ops.ReadWord(0x82e77c2cu);
   ops.WriteWord(p,0x820692e8u);ops.WriteWord(p+8u,0x820692e0u);ops.WriteWord(0x82e77c2cu,count-1u);
   // 826C01C8 is a literal blr.
@@ -90,9 +93,12 @@ template<class Ops,class Queue,class Delete,class World> std::uint32_t DestroyOr
   ops.ReleaseOriginalEffectDescriptor(ops.ReadWord(p+424u));
   for(auto i:{424u,432u,428u})ops.WriteWord(p+i,0u);
   ops.WriteWord(p+412u,0x820104e0u);ops.WriteWord(p+400u,0x820104e0u);
-  DestroyOriginalEffectObjectBaseWithWorld(p,ops,world);
+  DestroyOriginalEffectObjectBaseWithEvents(p,ops,world,events);
   if(flags&1u)ops.ReleaseVmValue(p,448u,24u);
   return p;
+}
+template<class Ops,class Queue,class Delete,class World> std::uint32_t DestroyOriginalEffectInstanceWithServices(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue,Delete dispose,World world){
+  return DestroyOriginalEffectInstanceWithEvents(p,flags,s,ops,queue,dispose,world,[&](auto object){ops.DestroyOriginalObjectEvents(object);});
 }
 template<class Ops,class Queue> std::uint32_t DestroyOriginalEffectInstanceWithQueue(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue){
   return DestroyOriginalEffectInstanceWithServices(p,flags,s,ops,queue,

@@ -1,21 +1,21 @@
 #pragma once
-#include "eor_original_effect_teardown_composition.h"
+#include "eor_original_effect_event_composition.h"
 #include <cstdlib>
 #include <map>
 #include <vector>
 
-template<bool Composed=false,bool Integrated=false> inline void TestOriginalEffectDestruction(){
-  static_assert(!Integrated||Composed);
+template<bool Composed=false,bool Integrated=false,bool Events=false> inline void TestOriginalEffectDestruction(){
+  static_assert(!Integrated||Composed);static_assert(!Events||Integrated);
   using U=std::uint32_t;using namespace hulk::eor::source_fields;
   struct Ops{
     std::map<U,U> m,live,refs;std::vector<U> queued;U destroyed=0,erased=0,notified=0,descriptor=0,events=0,world=0;
     static void Check(bool b){if(!b)std::abort();}
-    U ReadWord(U a){return m.at(a);}
+    U ReadWord(U a){if constexpr(Events)if(a>=0x7300u&&a<0x7400u)return m[a];return m.at(a);}
     U ReadByte(U a){return ReadWord(a)&255u;}
     void WriteWord(U a,U v){m[a]=v;}
     void WriteByte(U a,U v){m[a]=v&255u;}
-    U next=0xc000u,locks=0;bool locked=false;
-    U AllocateVmValue(U n,U b){if constexpr(!Composed)std::abort();Check(n==b&&(n==8u||n==12u));const auto a=next;next+=16u;live[a]=n;return a;}
+    U next=0xc000u,locks=0,event_next=0x10000u;bool locked=false;
+    U AllocateVmValue(U n,U b){if constexpr(!Composed)std::abort();Check(n==b&&(n==8u||n==12u||(Events&&(n==20u||n==28u))));const auto a=n<=12u?next:event_next;if(n<=12u)next+=16u;else event_next+=32u;live[a]=n;return a;}
     void LockOriginalDisposal(U a,U b){Check(a==0x76c8u&&b==0xffffffffu&&!locked);locked=true;++locks;}
     void UnlockOriginalDisposal(U a){Check(a==0x76c8u&&locked);locked=false;}
     U QueryOriginalDisposalClass(U f,U p){Check(locked&&((f==0x8216d450u&&p==0x7200u)||(f==0x5555u&&p==0x6000u)));return 0u;}
@@ -24,9 +24,11 @@ template<bool Composed=false,bool Integrated=false> inline void TestOriginalEffe
     void CallOriginalDisposalDestructor(U,U,U){std::abort();}
     void CallOriginalDisposalTicketRelease(U,U,U){std::abort();}
     U CallOriginalDisposalTicketSubmit(U,U,U){std::abort();}
-    void ReleaseVmValue(U a,U n,U b){Check(live.at(a)==n&&((n==4u&&b==4u)||(n==164u&&b==5u)||(n==448u&&b==24u)||(Integrated&&n==352u&&b==34u)||(Composed&&((n==8u&&b==8u)||(n==12u&&b==12u)||(n==160u&&b==1u)))));live.erase(a);}
+    void ReleaseVmValue(U a,U n,U b){Check(live.at(a)==n&&((n==4u&&b==4u)||(n==164u&&b==5u)||(n==448u&&b==24u)||(Integrated&&n==352u&&b==34u)||(Events&&n==b&&(n==20u||n==28u))||(Composed&&((n==8u&&b==8u)||(n==12u&&b==12u)||(n==160u&&b==1u)))));live.erase(a);}
     void SetOwnerReference(U a,U v){if(ReadWord(a))Check(refs.at(a)==ReadWord(a));refs.erase(a);if(v)refs[a]=v;WriteWord(a,v);}
-    void ResetOwnerReference(U a){SetOwnerReference(a,0u);}
+    void ResetOwnerReference(U a){if constexpr(Events)if(a==0x8100u){Check(ReadWord(a)==0x2000u);UnregisterOriginalObjectEventWithRegistry(0x2000u,0u,a,0x73e0u,*this);}SetOwnerReference(a,0u);}
+    void CallOriginalObjectEvent(U method,U listener,U owner,U kind){Check(Events&&method==0x1111u&&listener==0x8200u&&owner==0x2000u&&kind==2u);++events;}
+    void InsertEvent(U p,U kind,U target){auto table=ReadWord(p+4u);if(!table){table=AllocateVmValue(20u,20u);for(U i=0;i<20u;i+=4u)WriteWord(table+i,0u);WriteWord(p+4u,table);}OriginalOwnerRegistryStorage<Ops> tree(*this);const auto n=tree.InsertRegistryEntry(table,kind,target,1u);Check(n&&tree.InsertRegistryEntry(table+8u,target,n,1u));}
     void ReleaseOriginalEffectDescriptor(U a){Check(a==(descriptor?0u:0xabcdu));++descriptor;}
     void CallOriginalEmitterDestroy(U f,U p){Check((f==0x1111u&&p==0x6000u)||(f==0x8261c000u&&p==0x7200u));++destroyed;}
     void QueueOriginalEmitterDestruction(U s,U p){Check(s==0x7500u&&ReadByte(p+4u)==1u);queued.push_back(p);}
@@ -76,7 +78,14 @@ template<bool Composed=false,bool Integrated=false> inline void TestOriginalEffe
           for(auto [addr,v]:std::initializer_list<std::pair<U,U>>{{a,0x8206b770u},{0x8206b770u+24u,0x82645678u},{0x8206b770u+432u,0x82130840u},{0x82068480u+408u,0x825ee5f0u},{a+176u,0x4000u},{a+192u,p},{a+184u,0x40000000u},{a+116u,0u},{a+124u,0u},{a+96u,0u},{a+160u,0u},{a+164u,0u},{a+168u,0u},{0x4000u,0xb300u},{0xb300u+228u,0x8888u},{0x82e67b50u,2u}})o.WriteWord(addr,v);
           o.live[a]=352u;o.refs[a+176u]=0x4000u;o.refs[a+192u]=p;
         }
-        check(DestroyOriginalEffectInstanceWithWorldAndAttachment(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
+        if constexpr(Events){
+          o.WriteWord(p+4u,0u);o.WriteWord(0x8100u,p);o.refs[0x8100u]=p;o.WriteWord(0x8200u,0x8300u);o.WriteWord(0x8204u,0u);o.WriteWord(0x8328u,0x1111u);
+          o.InsertEvent(p,0u,0x8100u);o.InsertEvent(p,2u,0x8200u);o.InsertEvent(0x8200u,1u,p);
+          if(attached){o.WriteWord(0xb104u,0u);o.InsertEvent(p,2u,0xb100u);o.InsertEvent(0xb100u,1u,p);}
+          check(DestroyOriginalEffectInstanceWithEventRegistry(p,free?3u:2u,{{0x7000u,0x7010u},{0x7300u,0x7310u,0x7320u},0x7340u},o)==p);
+          check(!o.ReadWord(p+4u)&&!o.ReadWord(0x8204u)&&!o.ReadWord(0x8100u)&&o.ReadWord(p)==0x82001288u);
+          if(attached)check(o.ReadWord(0xb100u)==0x82001288u&&!o.ReadWord(0xb104u));
+        }else check(DestroyOriginalEffectInstanceWithWorldAndAttachment(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
         if(linked)check(!o.ReadWord(0x9000u+492u)&&!o.ReadWord(0x9000u+496u)&&!o.ReadWord(0x9000u+1808u)&&!o.ReadWord(p+96u));
         if(attached)check(!o.live.contains(0xb100u)&&!o.ReadWord(0xb100u+176u)&&!o.ReadWord(0xb100u+192u));
       }else check(DestroyOriginalEffectInstanceComposed(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
@@ -97,7 +106,7 @@ template<bool Composed=false,bool Integrated=false> inline void TestOriginalEffe
     }
     check(!o.ReadWord(p+176u)&&!o.ReadWord(p+220u)&&!o.ReadWord(p+228u)&&!o.ReadWord(p+424u)&&!o.ReadWord(p+432u)&&!o.ReadWord(p+428u));
     check(o.ReadByte(p+192u)==48u&&!o.ReadWord(0x82e77c2cu)&&!o.ReadWord(0x82e77c38u)&&!o.ReadWord(0x82e67b50u));
-    check(o.descriptor==2u&&o.notified==1u&&o.events==1u+U(Integrated&&attached)&&o.world==U(linked));
+    check(o.descriptor==2u&&o.notified==1u&&o.events==(Events?1u:1u+U(Integrated&&attached))&&o.world==U(linked));
     // Deferred blocks still live: only the actual queue consumer can free them.
     for(U a:o.queued)check(o.live.contains(a));
   }
