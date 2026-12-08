@@ -178,6 +178,30 @@ PATCHES = [
       [
         "            if (!done) samples = kAllSeen;\n            if (open_[slot]) {\n                carried_[slot] = samples;\n                continue;\n            }",
         "            if (!done) {\n                LOGE(\"Hulk: renderer transition lost a native occlusion measurement\");\n                NoRenderer(); // QA: never certify fabricated samples\n            }\n            if (open_[slot]) {\n                carried_[slot] = uint32_t(std::min<uint64_t>(uint64_t(samples) + carried_[slot], UINT32_MAX));\n                continue;\n            }"
+      ],
+      [
+        "#include <future>\n",
+        "// Renderer handover joins the old owner; no promise-based early signal.\n"
+      ],
+      [
+        "    ~ThreadedBackend() override {\n        {\n            std::lock_guard lock(queue_lock_);\n            stop_ = true;\n        }\n        ready_.notify_all();\n        if (thread_.joinable()) thread_.join();\n    }",
+        "    ~ThreadedBackend() override { JoinWorker(); }"
+      ],
+      [
+        "        thread_ = std::thread([this] {\n            kernel::UseHostCores();\n            Run();\n        });\n        return true;\n    }\n    void Adopt",
+        "        StartWorker();\n        return true;\n    }\n    void Adopt"
+      ],
+      [
+        "    // every command run and every query the title may poll answered, then the renderer gone; the title's other\n    // threads stay out, as d3d9 holds its lock through Present\n    void Stop() {\n        std::promise<void> ran;\n        Run([&ran](Backend&, uint64_t) { ran.set_value(); });\n        ran.get_future().wait();\n        AnswerQueries();\n        inner_.reset();\n    }",
+        "    // The producer is serialized by the original d3d9 lock through\n    // Present. Flush every pending command, then wait for the render\n    // worker to retire its last batch and exit. A promise fulfilled\n    // inside Execute was too early: Run still accessed inner_ afterward.\n    void StartWorker() {\n        {\n            std::lock_guard lock(queue_lock_);\n            stop_ = false;\n        }\n        thread_ = std::thread([this] {\n            kernel::UseHostCores();\n            Run();\n        });\n    }\n\n    void JoinWorker() {\n        {\n            std::lock_guard lock(queue_lock_);\n            stop_ = true;\n        }\n        ready_.notify_all();\n        if (thread_.joinable()) thread_.join();\n    }\n\n    void Stop() {\n        Flush();\n        JoinWorker();\n        AnswerQueries();\n        inner_.reset();\n    }"
+      ],
+      [
+        "        if (Start(want)) return;\n        app::Get().renderer = was;\n        if (Start(was)) {\n            app::Save();\n        } else if (!StartOther(was)) {\n            NoRenderer();\n        }\n    }",
+        "        if (!Start(want)) {\n            app::Get().renderer = was;\n            if (Start(was)) {\n                app::Save();\n            } else if (!StartOther(was)) {\n                NoRenderer();\n            }\n        }\n        StartWorker();\n    }"
+      ],
+      [
+        "        if (!StartOther(lost) && !Start(lost)) NoRenderer();\n    }",
+        "        if (!StartOther(lost) && !Start(lost)) NoRenderer();\n        StartWorker();\n    }"
       ]
     ]
   ],
