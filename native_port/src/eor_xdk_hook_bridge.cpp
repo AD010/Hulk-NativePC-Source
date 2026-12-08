@@ -6249,6 +6249,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     if(LiveFifoEnabled() && owner && owner->native_executor &&
        owner->native_executor->HasPendingSourceCompletion())
       owner->native_executor->RetireCompleted();
+    // A saturated native ledger may have postponed an already recorded
+    // checkpoint. The source can now be blocked waiting for that label.
+    // Retry after the real fence observation, even with no new Draw,
+    // checkpoint or Present. SignalLiveMarks advances only on success.
+    if(LiveFifoEnabled() && ActiveLiveFrame())SignalLiveMarks();
     // Retry a prefix postponed by a valid older Present, before taking
     // further deltas. A stale/sealed epoch is not retried.
     if(retry_live_prefix_)TryAdmitLiveSource();
@@ -6272,7 +6277,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(chunk->checkpoint) {
         // The exclusive owner now receives exact standalone source labels
         // in FIFO order, including multiple labels at the same prefix.
-        // Until incremental GPU recording exists, never signal completion.
+        // The live executor may signal only after the labelled prefix
+        // has actually been recorded and flushed to the native GPU.
         const auto& mark=*chunk->checkpoint;
         if(chunk->range.frame && !chunk->range.command_count && !chunk->range.draw_count &&
            chunk->payload.commands.empty() && chunk->payload.calls.empty() &&

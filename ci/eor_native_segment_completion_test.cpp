@@ -697,7 +697,32 @@ static void TestTicketChronology(){
   }
   std::cout<<"100000 independent modular ticket chronology trials (800000 appends) passed\n";
 }
+static void TestLiveCheckpointRetryAfterObservation(){
+  // Fill the real ledger with an unobserved previous epoch. The next
+  // valid source label must wait without losing chronology. A timer
+  // observation frees capacity even when no new source delta arrives.
+  NativeSegmentCompletion ledger;
+  std::array<NativeSegmentBoundary,NativeSegmentCompletion::Capacity> marks{};
+  for(size_t i=0;i<marks.size();++i)
+    marks[i]={4u,static_cast<uint32_t>(i*2u),static_cast<uint32_t>(i+1u)};
+  Check(ledger.RecordSubmittedBatch(1,marks,1));
+  const NativeSegmentBoundary next{4u,512u,1u};
+  const auto batch=std::span(&next,1);
+  Check(ledger.CanRecordChronology(2,batch));
+  Check(!ledger.CanRecordBatch(2,batch));
+  Check(!ledger.RecordSubmittedBatch(2,batch,2));
+  Check(!ledger.Completed(2,4,512u));
+  Check(ledger.Observe(1));
+  Check(ledger.CanRecordBatch(2,batch));
+  Check(ledger.RecordSubmittedBatch(2,batch,2));
+  Check(ledger.Completed(2,4,512u)==false);
+  Check(!ledger.CanRecordChronology(2,batch)); // duplicate, not backpressure
+  Check(!ledger.CanRecordChronology(1,batch)); // stale epoch
+  Check(ledger.Observe(2));
+  Check(ledger.Completed(2,4,512u)==true);
+}
 int main(){
+  TestLiveCheckpointRetryAfterObservation();
   TestNativeWaitSchedulingAndQuery();
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();

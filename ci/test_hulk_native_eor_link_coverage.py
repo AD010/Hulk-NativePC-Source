@@ -85,7 +85,15 @@ class NativeEorLinkCoverage(unittest.TestCase):
         # Live checkpoint admission may be retried; never revoke on
         # temporary saturation before the terminal frame arrives.
         live = executor.split("bool EorNativeFrameExecutor::SubmitLiveCheckpoints(",1)[1].split("NativeFrameSubmission EorNativeFrameExecutor::FinishLive(",1)[0]
-        self.assertNotIn("AbandonSourceCheckpoints", live)
+        self.assertIn("CanRecordChronology(frame,marks)", live)
+        self.assertIn("AbandonSourceCheckpoints(marks.size());return true;", live)
+        self.assertIn("if(!s.segment_completion.CanRecordBatch(frame,marks))return false;", live)
+        self.assertLess(live.index("AbandonSourceCheckpoints(marks.size());return true;"),
+                        live.index("if(!s.segment_completion.CanRecordBatch(frame,marks))return false;"))
+        bridge = (root / "eor_xdk_hook_bridge.cpp").read_text()
+        drain = bridge.split("void Drain() noexcept {",1)[1]
+        self.assertLess(drain.index("owner->native_executor->RetireCompleted();"),
+                        drain.index("if(LiveFifoEnabled() && ActiveLiveFrame())SignalLiveMarks();"))
         self.assertIn("TestAbandonedSourceCheckpoints();",
                       (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
 

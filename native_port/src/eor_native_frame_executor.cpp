@@ -258,7 +258,20 @@ bool EorNativeFrameExecutor::SubmitLiveCheckpoints(uint64_t frame,
   try {
     // No completion claim: after source recovery these labels are no longer
     // usable. Consume them without stopping an otherwise valid live scene.
-    if(!s.CanSignalLiveMarks(marks,s.live_commands))return !g_original_segment_authority.Valid();
+    if(marks.empty())return true;
+    // Revocation, a missing fence, or a contradictory source label is
+    // permanent for this owner. Discard its authority, not the scene.
+    if(!s.segment_sync->HasSourceAuthority())return true;
+    if(!s.segment_fence ||
+       marks.size()>NativeSegmentCompletion::Capacity-s.live_checkpoint_count ||
+       !ValidNativeSegmentBoundaries(marks,s.live_commands,s.live_device) ||
+       !s.segment_completion.CanRecordChronology(frame,marks) ||
+       !s.PollSegmentFence()) {
+      s.segment_sync->AbandonSourceCheckpoints(marks.size());return true;
+    }
+    // Only a full ledger containing unobserved signals is retryable.
+    // Keep these labels queued; the owner timer will retry after polling.
+    if(!s.segment_completion.CanRecordBatch(frame,marks))return false;
     if(!s.backend->SuspendForRecordedSegment())throw std::runtime_error("Live ticket suspend failed");
     s.SignalLiveMarks(marks);
     s.context->Flush();

@@ -73,12 +73,19 @@ class NativeSegmentCompletion final {
   static constexpr size_t Capacity=256;
   struct Record {uint64_t frame=0,signal=0;NativeSegmentBoundary boundary{};bool delivered=false;};
   uint64_t NextSignal() const noexcept {return last_signal_==UINT64_MAX?0:last_signal_+1u;}
-  bool CanRecordBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
+  // Distinguish a permanent chronology violation from transient capacity
+  // pressure. The render owner may retry only the latter after observing
+  // a real flushed fence; a conflicting label cannot become valid later.
+  bool CanRecordChronology(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
     if(!frame || marks.empty() || marks.size()>Capacity || !NextSignal())return false;
     if(frame<latest_frame_)return false;
     auto chronology=frame==latest_frame_?chronology_:NativeSegmentChronology{};
     for(const auto& mark:marks)
       if(!chronology.Append(mark,UINT32_MAX,marks.front().device))return false;
+    return true;
+  }
+  bool CanRecordBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
+    if(!CanRecordChronology(frame,marks))return false;
     size_t evict=0;
     while(evict<size_ && records_[(first_+evict)%Capacity].signal<=completed_)++evict;
     return size_-evict+marks.size()<=Capacity;
