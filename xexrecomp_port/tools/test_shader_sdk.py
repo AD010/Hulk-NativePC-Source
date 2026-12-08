@@ -104,6 +104,54 @@ def section(source, start):
     end = source.index("\n}", at) + 2
     return source[at:end]
 
+def test_constructor_guards(source, compiler, td):
+    # Compile actual emitted guards with WriteSymbols' macro contract:
+    # an omitted name has no macro, a zero address has SUB/IMP and HAS=0,
+    # a named original has SUB/IMP and HAS=1.
+    lines = source.splitlines()
+    selected = []
+    for name in ("D3DDevice_CreateVertexShader", "D3DDevice_CreatePixelShader"):
+        marker = f"HLE_AFTER({name})"
+        indices = [i for i, line in enumerate(lines) if line.startswith(marker)]
+        if len(indices) != 1:
+            raise ValueError("Unexpected shader constructor hook: " + name)
+        i = indices[0]
+        selected.extend(lines[i-1:i+2])
+    guards = "\n".join(selected)
+    names = ("D3DDevice_CreateVertexShader", "D3DDevice_CreatePixelShader")
+    for v in range(3):
+        for p in range(3):
+            definitions = []
+            originals = []
+            calls = []
+            for mode, name in zip((v,p), names):
+                if mode:
+                    definitions.extend([f"#define HAS_{name} {int(mode == 2)}",
+                                        f"#define SUB_{name} sub_{name}",
+                                        f"#define IMP_{name} imp_{name}"])
+                if mode == 2:
+                    originals.append(f"void imp_{name}() {{}}")
+                    calls.append(f"sub_{name}();")
+            prefix = r"""
+#include <cstdint>
+struct Context {uint32_t r[4]{};} ctx;
+uint32_t a[1]{};
+void CreateShader(uint32_t,uint32_t,bool) {}
+#define CAT_(a,b) a##b
+#define CAT(a,b) CAT_(a,b)
+#define HLE_AFTER(name) void CAT(IMP_,name)(); void CAT(SUB_,name)(); \\
+    void CAT(body_,name)(); void CAT(SUB_,name)(){CAT(IMP_,name)();CAT(body_,name)();} \\
+    void CAT(body_,name)()
+"""
+            cpp = td / "constructors.cpp"
+            exe = td / "constructors.exe"
+            cpp.write_text(prefix+"\n"+"\n".join(definitions+originals)+"\n"+guards+
+                           "\nint main(){"+ "".join(calls)+"}\n", encoding="utf-8")
+            subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            str(cpp), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+    print("9 shader constructor symbol/absence link cases passed")
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("sdk", type=Path)
@@ -117,6 +165,7 @@ def main():
         ("ShaderEntry* ObjectShader(", "bool ShadersKnown(", "ShaderEntry* FindShader("))
     with tempfile.TemporaryDirectory(prefix="hulk-sdk-shader-") as td:
         td = Path(td)
+        test_constructor_guards(source, a.compiler, td)
         for name, code in (("metadata", METADATA_PREFIX + metadata + METADATA_SUFFIX),
                            ("draw", DRAW_PREFIX + draw + DRAW_SUFFIX),
                            ("cache", CACHE_PREFIX + cache + CACHE_SUFFIX)):

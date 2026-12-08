@@ -40,7 +40,8 @@ PASS_NEW = "void PassFence(uint32_t writeback, uint32_t fence) {\n    // Even th
 # Run 392: missing named constructor imports. The pinned renderer already
 # reads shader objects at Draw for the verified USA object layout.
 SHADER_HOOKS_OLD = "HLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }\nHLE_AFTER(D3DDevice_CreatePixelShader) { CreateShader(a[0], uint32_t(ctx.r[3]), false); }"
-SHADER_HOOKS_NEW = "// Some layouts (including Hulk 6534) use lazy ObjectShader at Draw.\n// Only wrap constructors when codegen actually named their original bodies.\n#ifdef SUB_D3DDevice_CreateVertexShader\nHLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }\n#endif\n#ifdef SUB_D3DDevice_CreatePixelShader\nHLE_AFTER(D3DDevice_CreatePixelShader) { CreateShader(a[0], uint32_t(ctx.r[3]), false); }\n#endif"
+SHADER_HOOKS_PREV = "// Some layouts (including Hulk 6534) use lazy ObjectShader at Draw.\n// Only wrap constructors when codegen actually named their original bodies.\n#ifdef SUB_D3DDevice_CreateVertexShader\nHLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }\n#endif\n#ifdef SUB_D3DDevice_CreatePixelShader\nHLE_AFTER(D3DDevice_CreatePixelShader) { CreateShader(a[0], uint32_t(ctx.r[3]), false); }\n#endif"
+SHADER_HOOKS_NEW = "// Some layouts (including Hulk 6534) use lazy ObjectShader at Draw.\n// Only wrap constructors when codegen confirms their original bodies exist.\n#if defined(HAS_D3DDevice_CreateVertexShader) && HAS_D3DDevice_CreateVertexShader\nHLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }\n#endif\n#if defined(HAS_D3DDevice_CreatePixelShader) && HAS_D3DDevice_CreatePixelShader\nHLE_AFTER(D3DDevice_CreatePixelShader) { CreateShader(a[0], uint32_t(ctx.r[3]), false); }\n#endif"
 SHADER_HELPER_OLD = "void CreateShader(uint32_t container, uint32_t object, bool vertex) {"
 SHADER_HELPER_NEW = "[[maybe_unused]] void CreateShader(uint32_t container, uint32_t object, bool vertex) {"
 
@@ -113,6 +114,8 @@ def patch(source):
         original = original.replace(WAIT_PREV, WAIT_OLD)
     if original.count(SHADER_KNOWN_NEW) == 0 and original.count(SHADER_KNOWN_PREV) == 1:
         original = original.replace(SHADER_KNOWN_PREV, SHADER_KNOWN_OLD)
+    if original.count(SHADER_HOOKS_PREV) == 1:
+        original = original.replace(SHADER_HOOKS_PREV, SHADER_HOOKS_OLD)
     pairs = ((INCLUDE, INCLUDE_NEW), (OLD, NEW), (REGISTER_OLD, REGISTER_NEW),
              (DRAW_UP_OLD, DRAW_UP_NEW), (BEGIN_UP_OLD, BEGIN_UP_NEW),
              (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW), (WAIT_OLD, WAIT_NEW), (PASS_OLD, PASS_NEW),
