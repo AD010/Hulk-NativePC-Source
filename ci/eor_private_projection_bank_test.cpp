@@ -226,7 +226,9 @@ int main(int argc,char** argv) {
       const bool menu=effect==0x3AC3B028u && pass==11u;
       if(emissive || menu)Require(vertex->scalar_verified_world_view_position,
           "Previously rejected shader did not match audited program");
-      if(!vertex->scalar_verified_world_view_position)return;
+      // The historical exact 200-module census is independent of later
+      // audited families, which have their own assertions above.
+      if(!aot::VerifiedWorldViewPositionProgram(vs,vertex->spirv))return;
       if(emissive){emissive_covered=true;emissive_source=vs;}
       if(menu){menu_covered=true;menu_source=vs;}
       if(!matched.insert(vs).second)return;
