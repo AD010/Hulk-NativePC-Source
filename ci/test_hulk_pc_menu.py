@@ -167,6 +167,7 @@ class TestHulkPcMenu(unittest.TestCase):
                       r"ResetFallbackPause\(\);\s*"
                       r"g_pending_pause_press\.store\(false\);\s*"
                       r"g_pending_menu_presses\.Clear\(\);\s*"
+                      r"g_pending_frontend_keys\.Clear\(\);\s*"
                       r"ClearPendingMouseInput\(\);\s*\}")
         self.assertRegex(inputcode, suppressed)
         self.assertRegex(window, r"if \(msg == WM_KILLFOCUS\)\s*NativeInputClearQueuedMenuPresses\(\);")

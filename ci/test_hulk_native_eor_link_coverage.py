@@ -82,8 +82,21 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("s.EnsureSealedCheckpointCapacity(source.sequence,remaining)", executor)
         self.assertIn("state->EnsureSealedCheckpointCapacity(source.sequence,batch)", executor)
         capacity = executor.split("bool EnsureSealedCheckpointCapacity(",1)[1].split("void SignalLiveMarks(",1)[0]
-        self.assertLess(capacity.index("*needed>segment_sync->flushed_signal"),capacity.index("segment_fence->Wait(*needed)"))
-        self.assertLess(capacity.index("segment_fence->Wait(*needed)"),capacity.index("return PollSegmentFence() && segment_completion.CanRecordBatch"))
+        # Only a previously flushed host fence is eligible for capacity recovery.
+        # Never use IDeviceFence::Wait or a guest ticket as completion proof.
+        self.assertLess(capacity.index("*needed>segment_sync->flushed_signal"),
+                        capacity.index("return WaitForNativeFence("))
+        self.assertLess(capacity.index("return WaitForNativeFence("),
+                        capacity.index("if(!PollSegmentFence())return {};"))
+        self.assertLess(capacity.index("if(!PollSegmentFence())return {};"),
+                        capacity.index("return segment_completion.LastCompleted()>=*needed;"))
+        self.assertLess(capacity.index("return segment_completion.LastCompleted()>=*needed;"),
+                        capacity.index("segment_completion.CanRecordBatch(frame,marks)"))
+        self.assertNotIn("segment_fence->Wait(", capacity)
+        self.assertIn("return WaitForObservedNativeFence(observe,[&] {", executor)
+        host_poll = (root / "eor_native_fence_poll.h").read_text()
+        self.assertIn("if(!complete)return false;", host_poll)
+        self.assertIn("if(*complete)return true;", host_poll)
         self.assertNotIn("WaitForIdle",capacity)
         self.assertIn("TestSealedCheckpointCapacity();",(ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("AbandonSourceCheckpoints(marks.size());", executor)
@@ -137,7 +150,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(recovery.index("g_original_segment_authority.Revoke();"), recovery.index("__imp__sub_##addr(ctx,base);"))
         self.assertIn(":Base(device,context,&g_original_segment_authority)", executor)
         self.assertIn("if(!segment_fence || !segment_sync->HasSourceAuthority())return false;", executor)
-        self.assertIn("return !g_original_segment_authority.Valid();", executor)
+        self.assertIn("if(!g_original_segment_authority.Valid()) {", executor)
+        self.assertIn("if(!state->segment_fence || !state->segment_sync->HasSourceAuthority() || marks.empty())return;", executor)
         self.assertIn("if(!gpu::g_original_segment_authority.Valid())return;", capture)
         self.assertIn("if(!gpu::g_original_segment_authority.Valid() || !issue.frame", capture)
 
@@ -280,9 +294,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         queue = (root / "eor_native_gpu_completion_queue.h").read_text()
         executor = (root / "eor_native_frame_executor.cpp").read_text()
         self.assertIn("NativeGpuCompletionQueue pending;", executor)
-        self.assertIn("state_->pending.RetireThrough(done)", executor)
-        self.assertIn("state_->fence->GetCompletedValue()", executor)
-        self.assertIn("if(done>last_signal_ || done<observed_)return 0;", queue)
+        # Retirement belongs to State::PollFrameFence, not to a guest XDK
+        # completion callback; reject stale, foreign, or device-loss values.
+        poll = executor.split("bool PollFrameFence() noexcept {",1)[1].split("\n  }",1)[0]
+        self.assertLess(poll.index("const auto done=fence->GetCompletedValue();"),
+                        poll.index("if(!pending.AcceptsObservation(done))"))
+        self.assertLess(poll.index("if(!pending.AcceptsObservation(done))"),
+                        poll.index("const auto last=pending.RetireThrough(done);"))
+        self.assertIn("if(last)backend->RetireCompletedOriginalFontDraws(last);", poll)
+        self.assertIn("return done!=UINT64_MAX && done<=last_signal_ && done>=observed_;", queue)
+        self.assertIn("if(!AcceptsObservation(done))return 0;", queue)
         self.assertIn("state_->pending.CancelUnsubmitted(source.sequence)", executor)
         self.assertLess(executor.index("context->EnqueueSignal(state_->fence,signal)"),
                         executor.index("state_->pending.CommitFence(signal)"))
@@ -1926,7 +1947,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_confirmed_pc_exit_uses_real_notification_response_before_cleanup(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         body=bridge.split("bool CompleteFrontendNotification(",1)[1].split("void ForgetFrontendExit()",1)[0]
-        self.assertLess(body.index("g_frontend_notification.Owned(read)"),body.index("kNotificationAccept"))
+        self.assertIn('if(!g_frontend_notification.RequestOwned(read))return fail("request-owner");', body)
+        self.assertLess(body.index('if(!g_frontend_notification.RequestOwned(read))return fail("request-owner");'),
+                        body.index("kNotificationAccept"))
+        self.assertIn('!g_frontend_notification.RequestOwned(read))return fail("commit-owner")', body)
         self.assertLess(body.index("OriginalNotificationMayDeliver(*reply)"),body.index("hulk::GameWindowRequestClose()"))
         self.assertLess(body.index("kNotificationCommitResponse"),body.index("OriginalNotificationCommitted(*reply,result)"))
         self.assertLess(body.index("OriginalNotificationCommitted(*reply,result)"),body.index("hulk::GameWindowRequestClose()"))

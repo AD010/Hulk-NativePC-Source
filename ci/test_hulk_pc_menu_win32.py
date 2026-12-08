@@ -31,7 +31,9 @@ class TestWin32Menu(unittest.TestCase):
         # The original Start fallback is now a pulse, not a held level.
         self.assertIn("const bool allow_pause=!g_host_escape.load() && !Down(VK_MENU) &&",inputcode)
         self.assertIn("!Down(VK_CONTROL) && !NativeInputUsesEscape();",inputcode)
-        self.assertIn("if (PollFallbackPause(allow_pause,Down(VK_ESCAPE),queued_pause))",inputcode)
+        self.assertIn("if (PollFallbackPause(allow_pause,queued_pause))",inputcode)
+        self.assertIn("return g_escape_pause.PollMessages(allowed,queued);", inputcode)
+        self.assertIn("g_pending_pause_press.exchange(false)", inputcode)
         self.assertIn("!g_host_escape && !Down(VK_MENU) && Down(VK_ESCAPE)",inputcode)
         launcher=(R/"native_port/src/launcher/return_to_launcher.cpp").read_text()
         self.assertIn("key.Seconds(!NativeInputEnabled() && EscHeld())",launcher)
@@ -102,7 +104,7 @@ class TestWin32Menu(unittest.TestCase):
         self.assertIn("!g_host_escape.load() && !Down(VK_CONTROL) && !Down(VK_MENU) && !NativeInputUsesEscape()",queue)
         self.assertIn("g_pending_pause_press.store(true);",queue)
         self.assertIn("g_pending_pause_press.exchange(false)",code)
-        self.assertIn("if (PollFallbackPause(allow_pause,Down(VK_ESCAPE),queued_pause))",code)
+        self.assertIn("if (PollFallbackPause(allow_pause,queued_pause))",code)
         self.assertIn("f.keys |= input::Enter; // one original Start/Pause pulse per physical Escape",code)
         poll=code.split("bool PollFallbackPause(",1)[1].split("\n}",1)[0]
         self.assertIn("std::lock_guard lock(g_escape_pause_mutex);",poll)
