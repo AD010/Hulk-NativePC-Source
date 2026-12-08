@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_original_disposal_special_load.h"
+#include "eor_original_disposal_archive_path.h"
 
 namespace hulk::eor::source_fields {
 // USA 826C3910: append copies of the list nodes; payload pointers are not
@@ -31,16 +32,16 @@ template<class Ops> void CloseOriginalDisposalArchive(std::uint32_t owner,std::u
 // the final stack argument. The original retries indefinitely until a stream
 // exists: caller must supply a progressing real filesystem/recovery service.
 // Archive topology must be externally serialized across unlock/reconfigure.
-template<class Ops> void OpenOriginalDisposalArchive(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops){
+template<class Ops,class Reconfigure> bool OpenOriginalDisposalArchiveWithReconfigure(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure){
   ops.LockOriginalDisposalTicket(owner+4u,0xffffffffu);
   const auto archive=FindOriginalDisposalArchiveByIndex(owner,index,ops);
   // Original exits with the lock held on a missing archive. Preserve
   // valid-index behavior, but release on this invalid native request.
-  if(!archive){ops.UnlockOriginalDisposalTicket(owner+4u);return;}
+  if(!archive){ops.UnlockOriginalDisposalTicket(owner+4u);return false;}
   auto stream=ops.ReadWord(archive+32u);ops.UnlockOriginalDisposalTicket(owner+4u);
   const auto previous_mode=ops.ReadWord(archive+16u);ops.WriteWord(archive+20u,mode);
-  if(mode!=previous_mode){CloseOriginalDisposalArchive(owner,index,close_scratch,ops);stream=0u;ops.WriteWord(archive+32u,0u);ops.CallOriginalDisposalArchiveReconfigure(archive,ops.ReadWord(owner+48u));}
-  if(stream)return;
+  if(mode!=previous_mode){CloseOriginalDisposalArchive(owner,index,close_scratch,ops);stream=0u;ops.WriteWord(archive+32u,0u);reconfigure(archive,ops.ReadWord(owner+48u));}
+  if(stream)return true;
   do{
     ops.WriteWord(0x82ed362cu,ops.ReadWord(owner+72u));
     const auto fs=ops.CallOriginalDisposalFileSystem();
@@ -51,6 +52,17 @@ template<class Ops> void OpenOriginalDisposalArchive(std::uint32_t owner,std::ui
     if(ops.ReadWord(archive+32u))break;
     const auto manager=ops.ReadWord(0x82e72ddcu);ops.CallOriginalDisposalOpenRetry(ops.ReadWord(ops.ReadWord(manager)+92u),manager);
   }while(!ops.ReadWord(archive+32u));
+  return true;
+}
+template<class Ops> void OpenOriginalDisposalArchive(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops){
+  (void)OpenOriginalDisposalArchiveWithReconfigure(owner,index,mode,close_scratch,ops,[&](auto a,auto b){ops.CallOriginalDisposalArchiveReconfigure(a,b);});
+}
+// Host admission: reject unsupported signed decimal suffix before any
+// stream/lock mutation. Scratch is producer-local; archive fields and base
+// path must remain stable until open finishes, and allocations must succeed.
+template<class Ops> bool OpenOriginalDisposalArchiveWithPath(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,std::uint32_t path_scratch,Ops& ops){
+  if(!OriginalArchiveModeFits(mode))return false;
+  return OpenOriginalDisposalArchiveWithReconfigure(owner,index,mode,close_scratch,ops,[&](auto a,auto b){(void)ReconfigureOriginalDisposalArchive(a,b,path_scratch,ops);});
 }
 // Complete special archive path with recovered stream opening and list merge.
 // close_scratch is producer-local; load_scratch belongs to the worker.
