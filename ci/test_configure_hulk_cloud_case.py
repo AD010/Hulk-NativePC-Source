@@ -1,4 +1,7 @@
 import unittest
+# The canonical manual Release preflight executes this module. Import the
+# source-family TestCase so the new archive guard is not an orphan test.
+from test_verify_hulk_usa_gameplay_family import UsaGameplayFamilyTest
 from configure_hulk_cloud_case import CLOUD_CASES, configure, count_matching_frames, phase_evidence
 from pathlib import Path
 import struct

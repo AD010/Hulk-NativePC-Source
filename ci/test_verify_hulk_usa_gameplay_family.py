@@ -36,6 +36,10 @@ class UsaGameplayFamilyTest(unittest.TestCase):
                     path.write_bytes(bytes(len(raw)))
                     self.assertFalse(verify.verify_usa_gameplay_archives(index,data,{}))
                     path.write_bytes(raw)
+                # A correct second copy must not hide a wrong first one.
+                (data/'QUICKDAT.ARC').write_bytes(b'wrongdata')
+                self.assertFalse(verify.verify_usa_gameplay_archives(index,data,{}))
+                (data/'QUICKDAT.ARC').unlink()
                 other=root/'other';other.mkdir()
                 (other/'QUICKDAT.ARC').write_bytes(files['QUICKDAT.ARC'])
                 (locale/'QUICKDAT.ARC').unlink()

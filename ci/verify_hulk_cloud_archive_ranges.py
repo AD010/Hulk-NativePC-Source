@@ -38,8 +38,12 @@ def verify_usa_gameplay_archives(index, physical, cache):
     # owner-pinned content, never guess by length or borrow other roots.
     dirs = tuple(dict.fromkeys((index.parent, physical)))
     for name, pin in USA_GAMEPLAY_ARCHIVES.items():
-        if not any((p := directory / name).is_file() and
-                   cached_digest(p, cache) == pin for directory in dirs):
+        present = [directory / name for directory in dirs
+                   if (directory / name).is_file()]
+        # If a duplicated file can be opened through either original
+        # namespace, all visible copies must agree. A valid second copy
+        # must not hide an incompatible earlier path.
+        if not present or any(cached_digest(p, cache) != pin for p in present):
             return False
     return True
 

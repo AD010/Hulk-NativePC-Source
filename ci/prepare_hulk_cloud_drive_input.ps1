@@ -101,11 +101,10 @@ $stage='downloader_setup'
   if($actualXex -ne $cfg.xex_sha256) { throw 'Extracted USA executable fingerprint mismatch' }
   $gameRoot=$xex[0].Directory.FullName
   $stage='source_index'
-  # Mirror Index::LoadPinnedUsaGraphicsArchive: BOTH exact original
-  # index variants are supported by the renderer, not arbitrary regions.
-  $indexPins=@('ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d',
-               '46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820')
-  $indexNames=@('INDEX.IND','indexXBOX360.ind','index(1).ind','index(2).ind')
+  # This is full-game QA. The alternate IND is compatible for graphics
+  # only, not the source animation, QuickData and DATASETS generation.
+  $indexPins=@('ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d')
+  $indexNames=@('INDEX.IND','indexXBOX360.ind','index(1).ind','index(2).ind','index(3).ind')
   $indexes=@(Get-ChildItem -LiteralPath $gameRoot -File -Recurse |
     Where-Object {$_.Name -in $indexNames -and $_.Length -eq 534176})
   $families=@()
