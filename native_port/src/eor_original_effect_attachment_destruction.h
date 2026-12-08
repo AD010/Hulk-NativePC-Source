@@ -1,0 +1,52 @@
+#pragma once
+#include "eor_original_effect_destruction.h"
+
+namespace hulk::eor::source_fields {
+// USA 825EE300. Known null table thunk82130840 is recovered; other
+// virtual432 identities preserve the original service boundary.
+template<class Ops> void UnregisterOriginalAttachmentBase(std::uint32_t p,Ops& ops){
+  if(!ops.ReadWord(p+176u))return;
+  const auto method=ops.ReadWord(ops.ReadWord(p)+432u);
+  const auto table=method==0x82130840u?0u:ops.CallOriginalAttachmentQuery(method,p);
+  if(table)ops.EraseOriginalAttachmentEntry(table,ops.ReadWord(p+176u));
+}
+// USA 82644D00. Event kind zero removes the effect's reference event,
+// then the index and owner reference. Reload the effect after callback.
+template<class Ops> void UnlinkOriginalEffectAttachment(std::uint32_t p,Ops& ops){
+  if(const auto effect=ops.ReadWord(p+192u)){
+    ops.UnregisterOriginalEffectEvent(effect,0u);
+    ops.EraseOriginalAttachmentEntry(0x82e7900cu,ops.ReadWord(p+192u));
+    ops.SetOwnerReference(p+192u,0u);
+  }
+}
+// USA 825EE240. Owner virtual232 precedes the flag reload. Slot408
+// of the restored base vtable is the verified literal blr825EE5F0.
+// Other virtual identities are explicit services, not assumed no-ops.
+template<class Ops> void DetachOriginalAttachmentBase(std::uint32_t p,Ops& ops){
+  if(const auto owner=ops.ReadWord(p+176u)){
+    if(ops.ReadWord(p+184u)&0x20000000u)
+      ops.CallOriginalAttachmentVirtual(ops.ReadWord(ops.ReadWord(owner)+232u),owner,p);
+    const auto flags=ops.ReadWord(p+184u);
+    if(flags&0xc0000000u){
+      const auto current=ops.ReadWord(p+176u);
+      ops.CallOriginalAttachmentVirtual(ops.ReadWord(ops.ReadWord(current)+(flags&0x80000000u?224u:228u)),current,p);
+    }
+    ops.SetOwnerReference(p+176u,0u);
+    const auto method=ops.ReadWord(ops.ReadWord(p)+408u);
+    if(method!=0x825ee5f0u)ops.CallOriginalAttachmentDetached(method,p);
+  }
+}
+// USA 82645618/82645678 and 825EE4B8. Event index removal and base
+// manager teardown remain explicit. The deleting flag controls only
+// final 352/34 release. Valid live objects and synchronous callbacks.
+template<class Ops> std::uint32_t DestroyOriginalEffectAttachment(std::uint32_t p,std::uint32_t flags,Ops& ops){
+  ops.WriteWord(p,0x8206b770u);ops.WriteWord(p+8u,0x8206b764u);
+  UnregisterOriginalAttachmentBase(p,ops);UnlinkOriginalEffectAttachment(p,ops);
+  ops.ResetOwnerReference(p+192u);
+  ops.WriteWord(p,0x82068480u);ops.WriteWord(p+8u,0x82068474u);
+  DetachOriginalAttachmentBase(p,ops);ops.ResetOwnerReference(p+176u);
+  DestroyOriginalEffectObjectBase(p,ops);
+  if(flags&1u)ops.ReleaseVmValue(p,352u,34u);
+  return p;
+}
+} // namespace hulk::eor::source_fields

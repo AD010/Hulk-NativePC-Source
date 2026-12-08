@@ -128,6 +128,7 @@
 #include "eor_original_effect_resource_loader_test.h"
 #include "eor_original_effect_destruction_test.h"
 #include "eor_original_deferred_disposal_test.h"
+#include "eor_original_effect_attachment_destruction_test.h"
 #include "eor_original_civilian_constructor_test.h"
 #include "eor_original_police_swap_test.h"
 #include "eor_original_world_registration_test.h"
@@ -284,6 +285,7 @@ inline void TestOriginalOwnership() {
   TestOriginalEffectDestruction();
   TestOriginalEffectDestruction<true>();
   TestOriginalDeferredDisposal();
+  TestOriginalEffectAttachmentDestruction();
   TestOriginalCivilianConstructor();
   TestOriginalPoliceSwap();
   TestOriginalWorldRegistration();
