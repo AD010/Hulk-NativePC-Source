@@ -136,7 +136,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         # *same* proof before publishing the loaded immutable shader bank.
         app = (ROOT / "native_port/src/incredible_hulk_app.h").read_text()
         self.assertIn('#include "eor_live_projection.h"', app)
-        body = app.split("void OnFinalizePaths(", 1)[1].split(
+        body = app.split("OnFinalizePaths(", 1)[1].split(
             "void OnPostLoadXexImage()", 1)[0]
         load = body.index("bank->Load(private_bank);")
         effects = body.index("eor_effects_ = std::move(effects);")
