@@ -57,12 +57,51 @@ template<class Ops> bool TryBuildOriginalEnclaveLeaderFlight(std::uint32_t metho
   if(enabled)EnableOriginalEnclaveLeaderFlight(owner,result,temp,request,ops);else DisableOriginalEnclaveLeaderFlight(owner,ops);
   return true;
 }
+// USA 824494F0. Three independent handles, each resolves the original
+// configuration again; preserve captured resource ID across all three.
+// The three synchronous creations reuse the original private stack slots.
+template<class Ops> void EnableOriginalHulkBusterFlight(std::uint32_t owner,std::uint32_t result,std::uint32_t temp,std::uint32_t request,Ops& ops){
+  const auto id=ops.ReadWord(owner+1472u);ops.WriteByte(owner+1464u,1u);
+  for(std::uint32_t i=0;i<3u;++i){
+    const auto handle=owner+1476u+12u*i;
+    if(HasOriginalFlightHandle(handle,ops))continue;
+    const auto config=ResolveOriginalContextTable(owner+1424u,ops);
+    CreateOriginalEffectHandle(result,owner,id,ops.ReadWord(config+84u+4u*i),0u,temp,request,ops);
+    AssignOriginalEffectHandle(handle,result,ops);DestroyOriginalEffectHandle(result,ops);
+  }
+  if(const auto sound=ops.ReadWord(owner+1512u);sound&&!ops.ReadWord(owner+1516u))
+    ops.WriteWord(owner+1516u,StartOriginalFlightSound(owner,sound,ops));
+  const auto body=ops.ReadWord(owner+332u);ops.CallOriginalFlightState(ops.ReadWord(ops.ReadWord(body)+60u),body,0u);
+}
+// USA 82447CD0. Unlike EnclaveLeader, clear flag before stopping effects.
+template<class Ops> void DisableOriginalHulkBusterFlight(std::uint32_t owner,Ops& ops){
+  ops.WriteByte(owner+1464u,0u);
+  for(std::uint32_t i=0;i<3u;++i)StopOriginalEffectNative(owner+1476u+12u*i,ops);
+  StopOriginalFlightSound(ops.ReadWord(owner+1516u),ops);
+  const auto body=ops.ReadWord(owner+332u);ops.WriteWord(owner+1516u,0u);
+  ops.CallOriginalFlightState(ops.ReadWord(ops.ReadWord(body)+60u),body,1u);
+}
+// USA 8214F8F0/8244B948. Physics and the movement scalar always change;
+// nonzero config+96 suppresses both class-specific transitions.
+// Finite binary32 scalar, original live config and body preconditions.
+template<class Ops> bool TryBuildOriginalHulkBusterFlight(std::uint32_t method,std::uint32_t frame,std::uint32_t result,std::uint32_t temp,std::uint32_t request,Ops& ops){
+  if(method!=0x8214f8f0u&&method!=0x8244b948u)return false;
+  const auto args=ops.ReadWord(frame),owner=ops.ReadWord(frame+12u);
+  const bool enabled=ops.ReadByte(ops.ReadWord(args)+12u)!=0u;
+  SetOriginalFlightPhysicsState(owner,enabled?0u:1u,ops);
+  ops.WriteWord(owner+984u,ops.ReadWord(owner+(enabled?1568u:1572u)));
+  if(!ops.ReadWord(ResolveOriginalContextTable(owner+1424u,ops)+96u)){
+    if(enabled)EnableOriginalHulkBusterFlight(owner,result,temp,request,ops);else DisableOriginalHulkBusterFlight(owner,ops);
+  }
+  return true;
+}
 // Host composition gate. Missing services or scratch must reject before
 // mutation. Scratch is retained for the synchronous call only; the caller
 // must meet the separate tracked attachment lifetime contract.
 template<class Scratch,class Ops> bool TryBuildOriginalContextFlight(std::uint32_t method,std::uint32_t frame,Ops& ops){
   using U=std::uint32_t;
-  if(method!=0x82173c00u&&method!=0x8242b3e0u)return false;
+  const bool leader=method==0x82173c00u||method==0x8242b3e0u;
+  if(!leader&&method!=0x8214f8f0u&&method!=0x8244b948u)return false;
   if constexpr(requires(U a,Scratch s){
     {ops.AcquireOriginalEffectScratch()} -> std::same_as<std::optional<Scratch>>;
     ops.ReleaseOriginalEffectScratch(s);ops.ReadWord(a);ops.ReadByte(a);ops.WriteWord(a,a);ops.WriteByte(a,a);
@@ -73,7 +112,8 @@ template<class Scratch,class Ops> bool TryBuildOriginalContextFlight(std::uint32
     {ops.AllocateVmValue(a,a)} -> std::convertible_to<U>;ops.ReleaseVmValue(a,a,a);
   }){
     const auto scratch=ops.AcquireOriginalEffectScratch();if(!scratch)return false;
-    const auto handled=TryBuildOriginalEnclaveLeaderFlight(method,frame,scratch->result,scratch->temp,scratch->request,ops);
+    const auto handled=leader?TryBuildOriginalEnclaveLeaderFlight(method,frame,scratch->result,scratch->temp,scratch->request,ops):
+      TryBuildOriginalHulkBusterFlight(method,frame,scratch->result,scratch->temp,scratch->request,ops);
     ops.ReleaseOriginalEffectScratch(*scratch);return handled;
   }else return false;
 }
