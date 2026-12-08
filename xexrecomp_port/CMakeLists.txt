@@ -53,6 +53,16 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
+# Exercise the real patched shader functions before the expensive host build.
+if(HULK_XEX_BUILD_QA)
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_shader_sdk.py" "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE shader_test_status)
+    if(NOT shader_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk native shader SDK regression failed")
+    endif()
+endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534_events.py" "${SDK}"
     RESULT_VARIABLE event_patch_status)
