@@ -1232,7 +1232,8 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
   const auto it=state_->intermediates.find(guest);
   if(it==state_->intermediates.end() || !it->second)return false;
   const auto& src=state_->color->GetDesc();const auto& dst=it->second->GetDesc();
-  if(src.Width!=dst.Width || src.Height!=dst.Height || src.Format!=dst.Format || dst.SampleCount!=1)return false;
+  if(src.Format!=dst.Format || dst.SampleCount!=1 ||
+     (!source_region && (src.Width!=dst.Width || src.Height!=dst.Height)))return false;
   // Color-only resolve is legal with a temporarily incompatible depth
   // binding. It runs detached; rebind through the same deferred-pair
   // mechanism as SetOriginalColorTarget/SetOriginalDepthTarget.
@@ -1267,11 +1268,13 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     if(!SubmitNativeImageTransfer(state_->context.RawPtr(),state_->color.RawPtr(),
         it->second.RawPtr(),scratch_image,*transfer)) {AbortScene();return false;}
     if(!BindOriginalAttachments()) {AbortScene();return false;}
+    const auto source=ActiveSourceExtent(state_->original);
     const auto destination=state_->formats.original_graph.SourceExtent(guest,state_->original);
-    if(!source_region || source_region->IsFull(destination.width,destination.height) ||
+    if(!source_region || (source.width==destination.width && source.height==destination.height &&
+         source_region->IsFull(destination.width,destination.height)) ||
        (!state_->completed_intermediates.contains(guest) &&
         RecordOriginalResolveCoverage(state_->intermediate_coverage[guest],
-            *source_region,destination.width,destination.height))) {
+            *source_region,source.width,source.height,destination.width,destination.height))) {
       state_->completed_intermediates.insert(guest);
       state_->intermediate_coverage.erase(guest);
     }

@@ -177,7 +177,7 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
       const auto ha=graph.HostExtent(*selected,state_->frame);
       const auto hd=graph.HostExtent(cmd.gpr[3],state_->frame);
-      const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,a.width,a.height);
+      const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,a.width,a.height,d.width,d.height);
       if(!region || !xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
                                   ha.width,ha.height,hd.width,hd.height))return false;
       final_resolved=cmd.gpr[3]==graph.front_buffer;
@@ -379,9 +379,12 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
         const auto color=*selected,dest=cmd.gpr[3];
         const auto backing=s.format.original_graph.ColorBacking(color);
         const auto size=s.format.original_graph.SourceExtent(color,s.frame.original_guest);
-        const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,size.width,size.height);
+        const auto destination=s.format.original_graph.SourceExtent(dest,s.frame.original_guest);
+        const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,size.width,size.height,
+            destination.width,destination.height);
         if(!region)return false;
-        const bool full=region->IsFull(size.width,size.height);
+        const bool full=size.width==destination.width && size.height==destination.height &&
+            region->IsFull(size.width,size.height);
         if(dest!=s.format.original_screen.guest_front_buffer) {
           const auto exact=ExactResolveRegion(*region);
           if((s.resolve_reuse.CanReuse(backing,dest,full) ||

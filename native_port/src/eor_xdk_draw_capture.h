@@ -169,16 +169,17 @@ inline std::optional<uint32_t> OriginalColorResolveSource(const RawCommand& cmd,
   return cmd.captured_resolve_color_owner;
 }
 inline std::optional<OriginalResolveRegion> DecodeOriginalColorResolveRegion(
-    const RawCommand& cmd,uint32_t width,uint32_t height) noexcept {
+    const RawCommand& cmd,uint32_t width,uint32_t height,
+    uint32_t dw=0,uint32_t dh=0) noexcept {
+  if(!dw && !dh){dw=width;dh=height;}
   if(cmd.kind!=CommandKind::Resolve || cmd.gpr[1]>3u || !cmd.gpr[3] ||
-     cmd.gpr[5] || cmd.gpr[6] || !width || !height || width>8192 || height>8192)return {};
-  if(!cmd.gpr[2] && !cmd.gpr[4] && !cmd.captured_resolve)
-    return OriginalResolveRegion{{0,0,int32_t(width),int32_t(height)},{0,0}};
-  if(!cmd.captured_resolve)return {};
-  auto region=*cmd.captured_resolve;
+     cmd.gpr[5] || cmd.gpr[6] || !width || !height || width>8192 || height>8192 ||
+     !dw || !dh || dw>8192u || dh>8192u)return {};
+  if((cmd.gpr[2] || cmd.gpr[4]) && !cmd.captured_resolve)return {};
+  auto region=cmd.captured_resolve.value_or(OriginalResolveRegion{});
   if(!cmd.gpr[2])region.source={0,0,int32_t(width),int32_t(height)};
   if(!cmd.gpr[4])region.destination={0,0};
-  if(!ValidOriginalResolveRegion(region,width,height,width,height))return {};
+  if(!ValidOriginalResolveRegion(region,width,height,dw,dh))return {};
   return region;
 }
 // Selector 4: original level-zero, slice-zero depth Resolve. Source

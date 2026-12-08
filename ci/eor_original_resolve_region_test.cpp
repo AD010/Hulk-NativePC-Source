@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_original_resolve_region.h"
+#include "../native_port/src/eor_color_resolve_grid.h"
 #include "../native_port/src/eor_resolve_texel_extents.h"
 #include <cmath>
 #include "../native_port/src/eor_original_clear_coverage.h"
@@ -10,6 +11,25 @@
 #include <iostream>
 using namespace hulk::eor::xdk;
 int main(){
+  {
+    using namespace hulk::eor::gpu;
+    unsigned cases=0;
+    for(unsigned sw=1;sw<=8;++sw)for(unsigned sh=1;sh<=8;++sh)
+    for(unsigned dw=1;dw<=8;++dw)for(unsigned dh=1;dh<=8;++dh)
+    for(unsigned pw:{1u,3u,8u,16u})for(unsigned ph:{1u,5u,8u,16u}) {
+      const auto g=InheritColorResolveGrid({sw,sh},{pw,ph},{dw,dh});
+      unsigned x=0,y=0;
+      for(unsigned i=1;i<=128;++i)if(i*sw==dw*pw){x=i;break;}
+      if(x)for(unsigned j=1;j<=128;++j)if(j*sh==dh*ph){y=j;break;}
+      assert(bool(g)==bool(x&&y));
+      if(g)assert(g->width==x && g->height==y);
+      ++cases;
+    }
+    assert(cases==65536u);
+    assert((InheritColorResolveGrid({640,360},{1280,800},{1280,720})==ColorResolveGrid{2560,1600}));
+    assert(!InheritColorResolveGrid({640,360},{1280,800},{641,361}));
+    assert(!InheritColorResolveGrid({1,1},{16384,16384},{8192,8192}));
+  }
   {
     using namespace hulk::eor::gpu;
     ResolveTexelExtents e{};

@@ -293,7 +293,15 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
           const auto& attachment=(*c.captured_resolve_targets->original_color_attachments)[c.gpr[1]];
           const auto size=extent(attachment.extent);
           if(!upper.Resolve(c.gpr[1],c.captured_resolve_color_owner,size)) {
-            const auto region=xdk::DecodeOriginalColorResolveRegion(c,size[0],size[1]);
+            auto destination=size;
+            if(c.captured_resolve_destination) {
+              const auto& live=*c.captured_resolve_destination;
+              if(live.object!=c.gpr[3] || !live.width || !live.height ||
+                 live.width>8192u || live.height>8192u)return false;
+              destination={live.width,live.height};
+            }
+            const auto region=xdk::DecodeOriginalColorResolveRegion(c,size[0],size[1],
+                destination[0],destination[1]);
             if(!region || !upper.ResolveRegion(c.gpr[1],c.captured_resolve_color_owner,size,region->source))
               return false;
           }
@@ -306,15 +314,16 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
           // Keep the source coverage proof independent of destination
           // placement; the final graph still checks format and all reads.
           auto destination=size;
-          if(c.gpr[1]==4u && c.captured_resolve_destination) {
+          if(c.captured_resolve_destination) {
             const auto& live=*c.captured_resolve_destination;
-            if(live.object!=c.gpr[3] || (live.format!=22u && live.format!=23u) ||
+            if(live.object!=c.gpr[3] ||
+               (c.gpr[1]==4u && live.format!=22u && live.format!=23u) ||
                !live.width || !live.height || live.width>8192u || live.height>8192u)return false;
             destination={live.width,live.height};
           }
           const auto region=c.gpr[1]==4u?
               xdk::DecodeOriginalDepthResolveRegion(c,size[0],size[1],destination[0],destination[1]):
-              xdk::DecodeOriginalColorResolveRegion(c,size[0],size[1]);
+              xdk::DecodeOriginalColorResolveRegion(c,size[0],size[1],destination[0],destination[1]);
           if(!region || !epochs.ResolveRegion(c.gpr[1],size,region->source))return false;
         }
         if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;

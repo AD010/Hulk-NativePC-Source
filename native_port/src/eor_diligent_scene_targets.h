@@ -7,6 +7,7 @@
 #include "eor_original_target_storage.h"
 #include "eor_original_clear_coverage.h"
 #include "eor_native_sample_relayout.h"
+#include "eor_color_resolve_grid.h"
 #include "eor_original_surface_handoff.h"
 #include "eor_native_independent_surface_import.h"
 #include "eor_xdk_draw_capture.h"
@@ -177,28 +178,32 @@ struct OriginalNativeTargetGraph {
   }
   native::Size HostExtent(uint32_t id,const native::FrameGeometry& frame) const noexcept {
     const auto source=SourceExtent(id,frame.original_guest);
-    if(source.width==frame.original_guest.width && source.height==frame.original_guest.height)
-      return frame.world;
-    const auto map_owner=[&](uint32_t owner) {
-      return MapOriginalOffscreenSampleGrid({source.width,source.height},
+    const auto map_owner=[&](uint32_t owner,native::Size logical)
+        ->std::optional<NativeSampleGrid> {
+      if(logical.width==frame.original_guest.width && logical.height==frame.original_guest.height)
+        return NativeSampleGrid{frame.world.width,frame.world.height};
+      return MapOriginalOffscreenSampleGrid({logical.width,logical.height},
           {frame.original_guest.width,frame.original_guest.height},
           {frame.world.width,frame.world.height},SharesNativeSampleGrid(owner),Samples(owner,0));
     };
     const auto resolved=color_resolve_sources.find(id);
     if(resolved!=color_resolve_sources.end()) {
       if(resolved->second.empty())return {};
-      std::optional<NativeSampleGrid> inherited;
+      std::optional<ColorResolveGrid> inherited;
       for(uint32_t owner:resolved->second) {
         const auto extent=extents.find(owner);
-        if(extent==extents.end() || extent->second.width!=source.width ||
-           extent->second.height!=source.height || !HasColor(owner))return {};
-        const auto mapped=map_owner(owner);
-        if(!mapped || (inherited && *inherited!=*mapped))return {};
-        inherited=mapped;
+        if(extent==extents.end() || !HasColor(owner))return {};
+        const native::Size logical{extent->second.width,extent->second.height};
+        const auto mapped=map_owner(owner,logical);
+        if(!mapped)return {};
+        const auto dst=InheritColorResolveGrid({logical.width,logical.height},
+            {mapped->width,mapped->height},{source.width,source.height});
+        if(!dst || (inherited && *inherited!=*dst))return {};
+        inherited=dst;
       }
       return {inherited->width,inherited->height};
     }
-    const auto mapped=map_owner(id);
+    const auto mapped=map_owner(id,source);
     return mapped?native::Size{mapped->width,mapped->height}:native::Size{};
   }
   NativeColorFormat ColorFormat(uint32_t id,NativeColorFormat fallback) const noexcept {
@@ -1741,9 +1746,26 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         if(final_resolved || !colors.contains(source_color) || !dest ||
            colors.contains(dest) || depth_owners.contains(dest))return reject("Resolve requires initialized color target");
         const auto extent=graph.extents.at(source_color);
-        const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,extent.width,extent.height);
+        auto destination=extent;
+        // The rotating front buffer keeps its established exact full-image
+        // contract. A nonterminal color texture has its own allocation.
+        if(dest!=front && cmd.captured_resolve_destination) {
+          const auto& live=*cmd.captured_resolve_destination;
+          if(live.object!=dest || !live.width || !live.height ||
+             live.width>8192u || live.height>8192u)
+            return reject("original color Resolve destination identity or extent");
+          destination={live.width,live.height};
+          if(destination!=extent) {
+            const auto expected=graph.color_formats.at(source_color)==NativeColorFormat::Rgba8?6u:29u;
+            if(live.format!=expected)return reject("original regional color Resolve destination format");
+          }
+        }
+        if(graph.extents.contains(dest) && graph.extents.at(dest)!=destination)
+          return reject("original color Resolve destination extent changed");
+        const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,extent.width,extent.height,
+            destination.width,destination.height);
         if(!region)return reject("unsupported Resolve flags or region");
-        const bool full=region->IsFull(extent.width,extent.height);
+        const bool full=extent==destination && region->IsFull(extent.width,extent.height);
         // A single-sample partial copy only consumes its exact source
         // rectangle. The MSAA path resolves the entire image to scratch,
         // so it must still prove full source initialization.
@@ -1763,7 +1785,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           // it could change original XDK Resolve semantics.
           if(!native::CoversOriginalFullRaster(raster,{extent.width,extent.height}))return {};
           if(dest==front ||
-             (graph.extents.contains(dest) && graph.extents.at(dest)!=extent) ||
+             (graph.extents.contains(dest) && graph.extents.at(dest)!=destination) ||
              (graph.color_formats.contains(dest) &&
               graph.color_formats.at(dest)!=graph.color_formats.at(source_color)))return {};
           for(int32_t v:region->source)if(v&7)return {};
@@ -1774,7 +1796,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         // XDK may temporarily retain a different-sized depth binding
         // between SetRenderTarget and SetDepthStencilSurface. Unlike a
         // Draw or a combined Clear, no depth attachment is consumed here.
-        if(!register_extent(dest,extent) || !register_samples(dest,1u) ||
+        if(!register_extent(dest,destination) || !register_samples(dest,1u) ||
            !register_color(dest,graph.color_formats.at(source_color)))return {};
         if(dest==front) {
           if(open)return reject("terminal Resolve requires closing the open prefix");
@@ -1785,7 +1807,8 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           resolve_destinations.insert(dest);
           graph.color_resolve_sources[dest].insert(source_color);
           if(full || (!completed_resolves.contains(dest) &&
-             RecordOriginalResolveCoverage(resolve_coverage[dest],*region,extent.width,extent.height))) {
+             RecordOriginalResolveCoverage(resolve_coverage[dest],*region,
+                 extent.width,extent.height,destination.width,destination.height))) {
             completed_resolves.insert(dest);resolve_coverage.erase(dest);
           }
         }

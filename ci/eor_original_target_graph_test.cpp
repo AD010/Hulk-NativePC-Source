@@ -1467,6 +1467,31 @@ int main() {
   assert(!gpu::PlanOriginalNativeTargets(overlapping,1280,720));
   incomplete_copy.calls[0].observed_live_pixel_shader_header.reset();
   assert(gpu::PlanOriginalNativeTargets(incomplete_copy,1280,720));
+  // A distinct, source-captured color texture may be wider than its
+  // source RT. Two exact copies initialize its complete sampling extent.
+  auto wide_resolve=tiled;
+  for(size_t k=2u;k<=3u;++k) {
+    auto& copy=wide_resolve.commands[k];
+    copy.captured_resolve=OriginalResolveRegion{{0,0,320,184},{int32_t((k-2u)*320u),0}};
+    copy.captured_resolve_destination=OriginalResolveDestination{3u,640u,184u,6u};
+  }
+  auto wide_regs=std::make_shared<OriginalShaderRegisters>(*tiled_regs);
+  wide_regs->pixel_fetch[0][2]=639u|(183u<<13);
+  wide_resolve.calls[0].observed_shader_constants=wide_regs;
+  const auto wide_plan=gpu::PlanOriginalNativeTargets(wide_resolve,1280,720);
+  assert(wide_plan && (wide_plan->format.original_graph.extents.at(3u)==OriginalSurfaceExtent{640u,184u}));
+  auto wide_missing=wide_resolve;
+  wide_missing.commands.erase(wide_missing.commands.begin()+3);
+  assert(!gpu::PlanOriginalNativeTargets(wide_missing,1280,720));
+  auto wide_wrong_format=wide_resolve;
+  wide_wrong_format.commands[2].captured_resolve_destination->format=29u;
+  assert(!gpu::PlanOriginalNativeTargets(wide_wrong_format,1280,720));
+  auto wide_wrong_owner=wide_resolve;
+  wide_wrong_owner.commands[2].captured_resolve_destination->object=4u;
+  assert(!gpu::PlanOriginalNativeTargets(wide_wrong_owner,1280,720));
+  auto wide_no_witness=wide_resolve;
+  wide_no_witness.commands[2].captured_resolve_destination.reset();
+  assert(!gpu::PlanOriginalNativeTargets(wide_no_witness,1280,720));
   // Two real partial clears establish only their union. A partial
   // Resolve from a different source may update an already complete SRV.
   gpu::OriginalClearCoverage coverage;
