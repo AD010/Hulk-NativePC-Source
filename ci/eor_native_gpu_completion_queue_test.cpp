@@ -1,10 +1,12 @@
 #include "../native_port/src/eor_native_gpu_completion_queue.h"
+#include "eor_native_fence_poll_test.h"
 #include <cstdlib>
 #include <deque>
 #include <iostream>
 using hulk::eor::gpu::NativeGpuCompletionQueue;
 static void Check(bool v){if(!v)std::abort();}
 int main(){
+  TestBoundedNativeFencePoll();
   using Q=NativeGpuCompletionQueue;
   Q q;
   Q::Owners owners;
@@ -16,15 +18,16 @@ int main(){
     return weak;
   };
   auto a=reserve(10);
-  Check(!a.expired() && q.FrontSignal()==0 && q.RetireThrough(1)==0);
-  Check(!q.CommitFence(2));Check(q.CommitFence(1));
+  Check(!a.expired() && q.FrontSignal()==0 && q.BackSignal()==0 && !q.AcceptsObservation(1) && q.RetireThrough(1)==0);
+  Check(q.AcceptsObservation(0));
+  Check(!q.CommitFence(2));Check(q.CommitFence(1));Check(q.BackSignal()==1 && q.AcceptsObservation(1));
   Check(!q.CancelUnsubmitted(10));
   auto b=reserve(20);Check(q.CommitFence(2));
   auto c=reserve(30);Check(q.Full() && q.CommitFence(3));
   Check(!q.Reserve(40,owners));Check(q.RetireThrough(UINT64_MAX)==0);
   Check(!a.expired() && !b.expired() && !c.expired());
   Check(q.RetireThrough(2)==20 && a.expired() && b.expired() && !c.expired());
-  Check(q.RetireThrough(1)==0);
+  Check(!q.AcceptsObservation(1) && q.RetireThrough(1)==0);
   auto d=reserve(40);Check(q.CancelUnsubmitted(40) && d.expired());
   auto e=reserve(50);Check(q.RetireThrough(3)==30 && c.expired() && !e.expired());
   Check(q.RetireAfterIdle()==50 && e.expired() && q.Empty());

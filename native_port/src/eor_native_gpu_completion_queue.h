@@ -21,9 +21,14 @@ class NativeGpuCompletionQueue final {
   bool Full() const noexcept {return count_==Capacity;}
   std::size_t Size() const noexcept {return count_;}
   uint64_t NextSignal() const noexcept {
-    return last_signal_==UINT64_MAX?0:last_signal_+1;
+    // UINT64_MAX is reserved as an invalid/device-loss observation.
+    return last_signal_>=UINT64_MAX-1u?0:last_signal_+1;
   }
   uint64_t FrontSignal() const noexcept {return count_?entries_[first_].signal:0;}
+  uint64_t BackSignal() const noexcept {return count_?entries_[(first_+count_-1)%Capacity].signal:0;}
+  bool AcceptsObservation(uint64_t done) const noexcept {
+    return done!=UINT64_MAX && done<=last_signal_ && done>=observed_;
+  }
   // Reserve ownership before any GPU submission. The fixed queue cannot
   // allocate; swapping transfers the already constructed owner vector.
   bool Reserve(uint64_t frame,Owners& owners) noexcept {
@@ -74,7 +79,7 @@ class NativeGpuCompletionQueue final {
   uint64_t RetireThrough(uint64_t done) noexcept {
     // Values from a different fence, stale callbacks or device-loss
     // sentinels cannot release resources. Ignore impossible observations.
-    if(done>last_signal_ || done<observed_)return 0;
+    if(!AcceptsObservation(done))return 0;
     observed_=done;
     uint64_t frame=0;
     while(count_ && entries_[first_].signal && entries_[first_].signal<=done) {

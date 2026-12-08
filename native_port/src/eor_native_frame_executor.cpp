@@ -6,6 +6,9 @@
 #include "Fence.h"
 #include "RefCntAutoPtr.hpp"
 #include "eor_native_gpu_completion_queue.h"
+#include "eor_native_fence_poll.h"
+#include <chrono>
+#include <thread>
 #include <array>
 #include <algorithm>
 #include <cstring>
@@ -15,6 +18,19 @@
 #include <utility>
 
 namespace hulk::eor::gpu {
+namespace {
+// Limit host-side polling, not the duration of a driver API call itself.
+// No guest ticket or CPU-side Wait() result is used as completion proof.
+template<class Observe>
+bool WaitForNativeFence(Observe&& observe) {
+  using namespace std::chrono;
+  const auto deadline=steady_clock::now()+seconds(5);
+  return WaitForObservedNativeFence(observe,[&] {
+    if(steady_clock::now()>=deadline)return false;
+    std::this_thread::sleep_for(milliseconds(1));return true;
+  });
+}
+}
 // The actual fence and its issued values survive target graph recreation.
 // Access is restricted to the existing sole Vulkan render owner.
 class NativeSegmentSync final : public NativeSegmentSyncGeneration<Diligent::IRenderDevice,
@@ -70,6 +86,51 @@ struct EorNativeFrameExecutor::State {
       return true;
     } catch(...) {segment_sync->FailSourceFence();return false;}
   }
+  void FailResourceCompletion() noexcept {
+    completion_failed=true;
+    segment_sync->FailSourceFence();
+  }
+  bool PollFrameFence() noexcept {
+    if(completion_failed || !fence)return false;
+    try {
+      const auto done=fence->GetCompletedValue();
+      if(!pending.AcceptsObservation(done)) {
+        FailResourceCompletion();return false;
+      }
+      const auto last=pending.RetireThrough(done);
+      if(last)backend->RetireCompletedOriginalFontDraws(last);
+      return true;
+    } catch(...) {FailResourceCompletion();return false;}
+  }
+  // Only call with the scene closed. Full-queue pressure must not use
+  // Diligent's unchecked WaitForIdle or its emulated fence Wait(): the
+  // pinned Vulkan backend can advance a fence even after a failed wait.
+  bool WaitForOwners(bool all) noexcept {
+    try {
+      const bool complete=WaitForNativeFence([&]()->std::optional<bool> {
+        if(!PollFrameFence())return {};
+        return all?pending.Empty():!pending.Full();
+      });
+      if(complete)return true;
+    } catch(...) {}
+    FailResourceCompletion();return false;
+  }
+  bool CompletePending() noexcept {
+    if(pending.Empty())return true;
+    if(completion_failed || !context || !fence)return false;
+    try {
+      // Aborted partially recorded scenes can have a reservation without
+      // a fence. Append one exact host signal AFTER aborting the scene.
+      if(!pending.BackSignal()) {
+        const auto signal=pending.NextSignal();
+        if(!signal) {FailResourceCompletion();return false;}
+        context->EnqueueSignal(fence,signal);
+        if(!pending.CommitFence(signal)) {FailResourceCompletion();return false;}
+      }
+      context->Flush();
+      return WaitForOwners(true);
+    } catch(...) {FailResourceCompletion();return false;}
+  }
   bool CanSignalLiveMarks(std::span<const NativeSegmentBoundary> marks,size_t covered) {
     if(marks.empty() || marks.size()>NativeSegmentCompletion::Capacity-live_checkpoint_count ||
        !ValidNativeSegmentBoundaries(marks,covered,live_device) || !PollSegmentFence())return false;
@@ -88,8 +149,10 @@ struct EorNativeFrameExecutor::State {
     if(!*needed)return true;
     if(*needed>segment_sync->flushed_signal || segment_sync->signal_pending)return false;
     try {
-      segment_fence->Wait(*needed);
-      return PollSegmentFence() && segment_completion.CanRecordBatch(frame,marks);
+      return WaitForNativeFence([&]()->std::optional<bool> {
+        if(!PollSegmentFence())return {};
+        return segment_completion.LastCompleted()>=*needed;
+      }) && segment_completion.CanRecordBatch(frame,marks);
     } catch(...) {
       segment_sync->FailSourceFence();return false;
     }
@@ -129,9 +192,8 @@ EorNativeFrameExecutor::EorNativeFrameExecutor(
       Diligent::FenceDesc desc{};
       desc.Name="Native EoR original Draw completion";
       desc.Type=Diligent::FENCE_TYPE_CPU_WAIT_ONLY;
-      // Vulkan drivers may reject fence allocation during resize or under
-      // GPU-memory pressure. Keep the executable native scene runner and
-      // fall back to real WaitForIdle; do not silently disable all Draws.
+      // A failed allocation must reject new GPU work before Draw rather
+      // than pretend the void WaitForIdle API proves GPU completion.
       try {device->CreateFence(desc,&state->fence);}
       catch (...) {state->fence.Release();}
       desc.Name="Native EoR verified source segment completion";
@@ -143,7 +205,7 @@ EorNativeFrameExecutor::EorNativeFrameExecutor(
     }
     state_=std::move(state);
   } catch (...) {
-    // Without a fence, the executor still has a correct synchronous path.
+    // No GPU work is admitted until an executor and its resource fence exist.
   }
 }
 EorNativeFrameExecutor::~EorNativeFrameExecutor() noexcept {Shutdown();}
@@ -174,17 +236,11 @@ bool EorNativeFrameExecutor::HasPendingSourceCompletion() const noexcept {
 }
 void EorNativeFrameExecutor::RetireCompleted() noexcept {
   if(!state_ || !state_->backend)return;
-  if(state_->completion_failed)state_->segment_sync->FailSourceFence();
-  else state_->PollSegmentFence();
+  if(state_->completion_failed)return;
+  state_->PollSegmentFence();
   // Transient owner retirement requires a closed backend scene.
   if(!state_->fence || state_->live_sequence)return;
-  try {
-    const uint64_t done=state_->fence->GetCompletedValue();
-    const auto last=state_->pending.RetireThrough(done);
-    if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
-  } catch (...) {
-    // A lost Vulkan device cannot authorize early freeing of GPU buffers.
-  }
+  state_->PollFrameFence();
 }
 uint64_t EorNativeFrameExecutor::LiveFrame() const noexcept {return state_?state_->live_sequence:0;}
 size_t EorNativeFrameExecutor::LiveRecordedCommands() const noexcept {return state_?state_->live_commands:0;}
@@ -200,11 +256,7 @@ bool EorNativeFrameExecutor::AbortLive() noexcept {
   s.live.reset();
   if(s.live_began_gpu) {
     s.last_submitted_frame=sequence;
-    try {
-      s.context->Flush();s.context->WaitForIdle();
-      const auto last=s.pending.RetireAfterIdle();
-      if(last)s.backend->RetireCompletedOriginalFontDraws(last);
-    } catch(...) {s.completion_failed=true;}
+    if(!s.CompletePending())s.FailResourceCompletion();
   } else {
     s.backend->AbortScene();
     if(!s.pending.CancelUnsubmitted(sequence))s.completion_failed=true;
@@ -227,6 +279,7 @@ NativePrefixSubmission EorNativeFrameExecutor::AppendLivePrefix(
   };
   try {
     if(!s.backend || !s.device || !s.context || !s.swapchain ||
+       !s.fence || !s.pending.NextSignal() ||
        (s.host && (s.host->Device()!=s.device || s.host->Context()!=s.context ||
                    s.host->SwapChain()!=s.swapchain)) ||
        !s.backend->UsesNativeHostGpu(s.device,s.context) ||
@@ -240,16 +293,8 @@ NativePrefixSubmission EorNativeFrameExecutor::AppendLivePrefix(
     if(!s.live_sequence) {
       if(draws.size()!=prefix.calls.size())return fail("Invalid first live Draw range");
       RetireCompleted();
-      if(s.pending.Full()) {
-        try {
-          if(s.fence && s.pending.FrontSignal()) {s.fence->Wait(s.pending.FrontSignal());RetireCompleted();}
-          if(s.pending.Full()) {
-            s.context->Flush();s.context->WaitForIdle();
-            const auto last=s.pending.RetireAfterIdle();
-            if(last)s.backend->RetireCompletedOriginalFontDraws(last);
-          }
-        } catch(...) {s.completion_failed=true;return fail("Cannot retire previous GPU owners");}
-      }
+      if(s.completion_failed || (s.pending.Full() && !s.WaitForOwners(false)))
+        return fail("Cannot prove completion of previous native GPU owners");
       if(!s.pending.Reserve(prefix.sequence,retained))return fail("Live GPU owner reservation failed");
       s.live_sequence=prefix.sequence;s.live_device=prefix.commands.front().gpr[0];
       s.live_began_gpu=false;s.last_used_open_replay=false;
@@ -335,12 +380,8 @@ NativeFrameSubmission EorNativeFrameExecutor::FinishLive(const xdk::Frame& sourc
       s.context->Flush();
       s.segment_sync->MarkFlushed();
       s.last_submitted_frame=source.sequence;s.ResetLive();RetireCompleted();
-    } else {
-      s.context->Flush();s.segment_sync->MarkFlushed();s.context->WaitForIdle();
-      const auto last=s.pending.RetireAfterIdle();
-      if(last)s.backend->RetireCompletedOriginalFontDraws(last);
-      s.last_submitted_frame=source.sequence;s.ResetLive();
-    }
+    } else throw std::runtime_error("Native resource fence unavailable at live terminal");
+    if(s.completion_failed)return NativeFrameSubmission::FailedAfterGpu;
     s.last_used_open_replay=true;return NativeFrameSubmission::Submitted;
   } catch(const std::exception& e) {s.SetFailure(e.what());}
     catch(...) {s.SetFailure("Native live terminal exception");}
@@ -386,6 +427,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
   try {
     if(!state_ || !state_->backend || !state_->device ||
        !state_->context || !state_->swapchain ||
+       !state_->fence || !state_->pending.NextSignal() ||
        (state_->host && (state_->host->Device()!=state_->device ||
                          state_->host->Context()!=state_->context ||
                          state_->host->SwapChain()!=state_->swapchain)) ||
@@ -421,23 +463,10 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
   // Bound retained GPU ownership BEFORE admitting another scene. A failed
   // fence query must not turn every later source frame into another
   // retained allocation. Waiting here cannot partially submit this frame.
-  if(state_->pending.Full()) {
-    try {
-      if(state_->fence && state_->pending.FrontSignal()) {
-        state_->fence->Wait(state_->pending.FrontSignal());
-        RetireCompleted();
-      }
-      if(state_->pending.Full()) {
-        state_->context->Flush();
-        state_->context->WaitForIdle();
-        const auto last=state_->pending.RetireAfterIdle();
-        if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
-      }
-    } catch (...) {
-      state_->completion_failed=true;
-      state_->SetFailure("Cannot retire original GPU owners before next frame");
-      return NativeFrameSubmission::FailedAfterGpu;
-    }
+  if(state_->completion_failed ||
+     (state_->pending.Full() && !state_->WaitForOwners(false))) {
+    state_->SetFailure("Cannot prove completion of previous native GPU owners");
+    return NativeFrameSubmission::FailedAfterGpu;
   }
   // Reserve the fixed native ownership record BEFORE ReplayAotScene.
   // No allocation, ring parser or console progress is involved in this step.
@@ -595,15 +624,9 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       state_->segment_sync->MarkFlushed();
       RetireCompleted();
       // Admission already bounded outstanding owners before this Draw.
-    } else {
-      // No Vulkan fence available: retain all owners through completion.
-      context->Flush();
-      state_->segment_sync->MarkFlushed();
-      context->WaitForIdle();
-      const auto last=state_->pending.RetireAfterIdle();
-      if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
-    }
+    } else throw std::runtime_error("Native resource fence unavailable at terminal");
     state_->last_submitted_frame=source.sequence;
+    if(state_->completion_failed)return NativeFrameSubmission::FailedAfterGpu;
     state_->last_used_open_replay=bool(open);
     return NativeFrameSubmission::Submitted;
   } catch (...) {
@@ -617,17 +640,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       // A partially submitted frame must never be replayed or replaced by
       // a competing renderer, even if the completion barrier itself fails.
       state_->last_submitted_frame=source.sequence;
-      try {
-        auto* context=state_->context;
-        context->Flush();context->WaitForIdle();
-        const auto last=state_->pending.RetireAfterIdle();
-        if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
-      } catch (...) {
-        // Retain unfenced owners, forbid further submissions on this
-        // executor, and require host/device recovery before reuse.
-        state_->completion_failed=true;
-        state_->segment_sync->FailSourceFence();
-      }
+      if(!state_->CompletePending())state_->FailResourceCompletion();
       return NativeFrameSubmission::FailedAfterGpu;
     }
     if(!state_->pending.CancelUnsubmitted(source.sequence)) {
@@ -641,22 +654,15 @@ void EorNativeFrameExecutor::Shutdown() noexcept {
   if(!state_)return;
   AbortLive();
   state_->segment_sync->AbortUnflushedSignal();
-  if(!state_->pending.Empty()) {
-    try {
-      auto* context=state_->context;
-      if(context) {
-        context->Flush();context->WaitForIdle();
-        const auto last=state_->pending.RetireAfterIdle();
-        if(last)state_->backend->RetireCompletedOriginalFontDraws(last);
-      }
-    } catch (...) {state_->completion_failed=true;}
-  }
+  if(!state_->pending.Empty() && !state_->CompletePending())
+    state_->FailResourceCompletion();
   // A destroyed graph owner does not invalidate an actually completed ticket.
   // Retain the shared fence, but never reuse a generation after uncertain Flush.
   if(state_->completion_failed)state_->segment_sync->FailSourceFence();
   else state_->PollSegmentFence();
-  // Release pending original asset owners only after GPU completion.
-  // On device loss, the renderer's device teardown owns final cleanup.
+  // Normal shutdown has observed the real fence. On failed completion,
+  // final cleanup still belongs to the renderer/device teardown; no
+  // pending frame is credited as completed or retired here.
   state_.reset();
 }
 } // namespace hulk::eor::gpu

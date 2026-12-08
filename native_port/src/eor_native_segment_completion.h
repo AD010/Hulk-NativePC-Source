@@ -73,7 +73,7 @@ class NativeSegmentCompletion final {
  public:
   static constexpr size_t Capacity=256;
   struct Record {uint64_t frame=0,signal=0;NativeSegmentBoundary boundary{};bool delivered=false;};
-  uint64_t NextSignal() const noexcept {return last_signal_==UINT64_MAX?0:last_signal_+1u;}
+  uint64_t NextSignal() const noexcept {return last_signal_>=UINT64_MAX-1u?0:last_signal_+1u;}
   // Distinguish a permanent chronology violation from transient capacity
   // pressure. The render owner may retry only the latter after observing
   // a real flushed fence; a conflicting label cannot become valid later.
