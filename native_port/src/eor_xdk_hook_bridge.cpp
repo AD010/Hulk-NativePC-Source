@@ -5432,8 +5432,20 @@ struct AutomaticEorOwner {
 #ifdef _WIN32
     if(host.window) {
       composite=[window=host.window](Diligent::ITextureView* color,native::Rect rect,native::Size size) {
-        window->SetSpatialAa(rex::cvar::Query<bool>("hulk_eor_spatial_aa"));
-        return window->CompositeOriginalColor(color,rect,size,rex::cvar::Query<bool>("vsync"));
+        const bool requested=rex::cvar::Query<bool>("hulk_eor_spatial_aa");
+        window->SetSpatialAa(requested);
+        const bool presented=window->CompositeOriginalColor(color,rect,size,rex::cvar::Query<bool>("vsync"));
+        if(presented && requested && !window->SpatialAaApplied()) {
+          // An unavailable optional pass must not make the settings UI
+          // claim it ran. Disable only the live preference; leave the
+          // stored preference available for a future supported device.
+          // Logging after Present must never turn success into a retry.
+          try {
+            (void)rex::cvar::SetFlagByName("hulk_eor_spatial_aa","false");
+            REXLOG_WARN("[HULK/EOR-AA] Spatial AA unavailable; exact native presentation retained");
+          } catch(...) {}
+        }
+        return presented;
       };
     } else
 #endif

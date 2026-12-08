@@ -2279,9 +2279,15 @@ class NativeEorLinkCoverage(unittest.TestCase):
         actions=(ROOT / "native_port/src/native_pc_menu_actions.h").read_text()
         store=(ROOT / "native_port/src/native_pc_options_store.cpp").read_text()
         self.assertIn('REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,false',bridge)
-        self.assertIn('window->SetSpatialAa(rex::cvar::Query<bool>("hulk_eor_spatial_aa"))',bridge)
+        self.assertIn('const bool requested=rex::cvar::Query<bool>("hulk_eor_spatial_aa")',bridge)
+        self.assertIn('window->SetSpatialAa(requested)',bridge)
+        self.assertIn('presented && requested && !window->SpatialAaApplied()',bridge)
+        self.assertIn('SetFlagByName("hulk_eor_spatial_aa","false")',bridge)
         self.assertIn('state_->color_transfer.Copy(source,current,state_->spatial_aa)',host)
-        self.assertIn('return DrawSpatialAa(source,destination);',transfer)
+        self.assertIn('if(DrawSpatialAa(source,destination))',transfer)
+        self.assertIn('spatial_aa_applied_=true;return true;',transfer)
+        draw=transfer.split("bool VulkanColorTransfer::DrawSpatialAa(",1)[1].split("bool VulkanColorTransfer::Copy(",1)[0]
+        self.assertNotIn("return false;",draw.split("context_->SetRenderTargets(",1)[1])
         self.assertIn('BuildNativeSpatialAaSpirv()',transfer)
         self.assertIn('context_->Draw(DrawAttribs{3,DRAW_FLAG_NONE});',transfer)
         for content in (rows,actions,store):

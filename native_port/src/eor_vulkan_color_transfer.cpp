@@ -87,6 +87,7 @@ bool VulkanColorTransfer::DrawSpatialAa(ITextureView* source,ITextureView* desti
   return true;
 }
 bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bool spatial_aa) {
+  spatial_aa_applied_=false;
   if(!context_ || !source || !destination)return false;
   auto* src=source->GetTexture();
   auto* dst=destination->GetTexture();
@@ -116,14 +117,16 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bo
   if(src->GetState()==RESOURCE_STATE_UNKNOWN ||
      dst->GetState()==RESOURCE_STATE_UNKNOWN ||
      src->GetState()==RESOURCE_STATE_UNDEFINED)return false;
-  if(spatial_aa) {
-    // The filter accepts only the same physical extent and a distinct,
-    // plain UNORM SRV/RTV. Reject rather than feed back from a swapchain
-    // image or silently claim smoothing on an unsupported format.
-    if(path==NativeColorPresentPath::AlreadyBackbuffer ||
-       !linear8(from.format) || !linear8(to.format) ||
-       from.format!=from.view_format || to.format!=to.view_format)return false;
-    return DrawSpatialAa(source,destination);
+  if(spatial_aa && path!=NativeColorPresentPath::AlreadyBackbuffer &&
+     linear8(from.format) && linear8(to.format) &&
+     from.format==from.view_format && to.format==to.view_format) {
+    // DrawSpatialAa returns false ONLY before GPU recording begins.
+    // If shader admission is unavailable, keep the exact native output,
+    // not a rejected frame. Exceptions after recording propagate and
+    // must never cause a second submission. Expose actual mode below.
+    if(DrawSpatialAa(source,destination)) {
+      spatial_aa_applied_=true;return true;
+    }
   }
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   if(path==NativeColorPresentPath::AlreadyBackbuffer)return true;

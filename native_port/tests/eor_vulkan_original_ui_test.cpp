@@ -631,7 +631,8 @@ static void VerifyNativeColorTransfer(IRenderDevice* device,IDeviceContext* cont
   // an independent double precision edge-curvature reference.
   for(size_t i=0;i<rgba.size();i+=4)std::swap(rgba[i],rgba[i+2]);
   if(!transfer.Copy(source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
-                    converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),true))
+                    converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),true) ||
+     !transfer.SpatialAaApplied())
     throw std::runtime_error("Native spatial AA pipeline failed");
   const auto filtered=ReadPixels(device,context,converted);
   if(filtered.size()!=rgba.size())throw std::runtime_error("Spatial AA readback size mismatch");
@@ -667,7 +668,7 @@ static void VerifyNativeColorTransfer(IRenderDevice* device,IDeviceContext* cont
   // Turning the option off must again preserve exact unfiltered pixels.
   if(!transfer.Copy(source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
                     converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET)) ||
-     ReadPixels(device,context,converted)!=result)
+     transfer.SpatialAaApplied() || ReadPixels(device,context,converted)!=result)
     throw std::runtime_error("Spatial AA option leaked into exact transfer");
   std::cout<<"Native spatial AA GPU reference, preserved alpha and exact off mode passed\n";
 }

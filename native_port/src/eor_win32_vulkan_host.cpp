@@ -305,6 +305,9 @@ void EorWin32VulkanHost::SetCloudFrameEvidence(uint32_t perspective,uint32_t arc
 void EorWin32VulkanHost::SetSpatialAa(bool enabled) noexcept {
   if(state_)state_->spatial_aa=enabled;
 }
+bool EorWin32VulkanHost::SpatialAaApplied() const noexcept {
+  return state_ && state_->color_transfer.SpatialAaApplied();
+}
 bool EorWin32VulkanHost::PresentOriginalColor(
     Diligent::ITextureView* source,bool vsync) noexcept {
   if(!state_ || !source || !source->GetTexture() ||
