@@ -37,13 +37,12 @@ inline void TestOriginalAsyncDisposalWorker(){
     check(o.ReadWord(cmd)==7u&&o.ReadWord(cmd+12u)==ticket&&o.ReadWord(cmd+28u)==list&&o.ReadWord(cmd+16u)==0xababababu);
     if(keep)o.WriteByte(cmd+24u,1u);
     check(ExecuteOriginalDisposalTicketCommand(svc,cmd,o));
-    check(o.ReadWord(slot)==2u&&!o.ReadWord(slot+4u)&&!PollOriginalDisposalTicketNative(svc,ticket,o));
+    check(o.ReadWord(slot)==0x01abcdefu&&o.ReadWord(slot+4u)==2u&&PollOriginalDisposalTicketNative(svc,ticket,o));
     check(o.live.size()==U(keep)&&o.live.contains(cmd)==keep&&!o.ReadWord(list));
     if(count>=2u)check(o.ReadWord(0x9100u)==0x82063d70u);
-    // Do not assume the worker signals completion at +96. Independently
-    // verify the exact poll/release contract using an externally set word.
-    o.WriteWord(slot+4u,2u);check(PollOriginalDisposalTicketNative(svc,ticket,o));
-    o.WriteWord(slot,0xff123456u);ReleaseOriginalDisposalTicketNative(svc,ticket,o);check(o.ReadWord(slot)==0x123456u&&o.ReadWord(slot+4u)==2u);
+    // The worker has signaled the real status word without touching
+    // occupancy. The poller can now retire the ticket without repair.
+    ReleaseOriginalDisposalTicketNative(svc,ticket,o);check(o.ReadWord(slot)==0xabcdefu&&o.ReadWord(slot+4u)==2u);
     if(keep){o.WriteWord(cmd,8u);check(!ExecuteOriginalDisposalTicketCommand(svc,cmd,o));o.ReleaseVmValue(cmd,36u,36u);}
     check(o.live.empty());
   }

@@ -27,9 +27,9 @@ template<class Ops> std::uint32_t SubmitOriginalDisposalTicketNative(std::uint32
   ops.WriteWord(cmd+4u,0u);ops.WriteByte(cmd+24u,0u);ops.WriteWord(cmd+28u,list);
   ops.EnqueueOriginalDisposalTicketCommand(service+3212u,cmd,1u);return ticket;
 }
-// USA 8260D758 and 8260D740 (slots60 and64). The poll reads +96,
-// while the worker below writes WORD +92. Preserve this observed source
-// discrepancy; do not synthesize a completion write or claim live progress.
+// USA 8260D758 and 8260D740 (slots60 and64). Poll reads service+96.
+// The worker receives the secondary thread subobject service+4, so its
+// +92 word is the same status. Occupancy is a separate byte at service+92.
 template<class Ops> bool PollOriginalDisposalTicketNative(std::uint32_t service,std::uint32_t ticket,Ops& ops){
   return ops.ReadWord(service+96u+12u*ticket)==2u;
 }
@@ -41,8 +41,9 @@ template<class Ops> void ReleaseOriginalDisposalTicketNative(std::uint32_t servi
 // List must be live and owned by this command. The original preserves
 // the command if byte24 is nonzero; neither path frees the ticket table.
 // Unknown object virtuals retain the caller's actual dispatch contract.
-template<class Ops,class Delete> void ExecuteOriginalDisposalTicketBody(std::uint32_t service,std::uint32_t cmd,Ops& ops,Delete dispose){
-  const auto entry=service+12u*ops.ReadWord(cmd+12u);
+// worker is the secondary thread this, not the complete manager.
+template<class Ops,class Delete> void ExecuteOriginalDisposalTicketBody(std::uint32_t worker,std::uint32_t cmd,Ops& ops,Delete dispose){
+  const auto entry=worker+12u*ops.ReadWord(cmd+12u);
   ops.WriteWord(entry+92u,1u);
   const auto list=ops.ReadWord(cmd+28u);
   for(auto n=ops.ReadWord(list);n;){
@@ -56,6 +57,6 @@ template<class Ops,class Delete> void ExecuteOriginalDisposalTicketBody(std::uin
 }
 template<class Ops> bool ExecuteOriginalDisposalTicketCommand(std::uint32_t service,std::uint32_t cmd,Ops& ops){
   if(ops.ReadWord(cmd)!=7u)return false;
-  ExecuteOriginalDisposalTicketBody(service,cmd,ops,[&](auto method,auto object){DeleteOriginalEffectDisposalObject(method,object,ops);});return true;
+  ExecuteOriginalDisposalTicketBody(service+4u,cmd,ops,[&](auto method,auto object){DeleteOriginalEffectDisposalObject(method,object,ops);});return true;
 }
 } // namespace hulk::eor::source_fields
