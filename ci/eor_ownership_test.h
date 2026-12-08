@@ -125,6 +125,7 @@
 #include "eor_original_effect_creation_test.h"
 #include "eor_original_effect_attachment_test.h"
 #include "eor_original_effect_bounds_test.h"
+#include "eor_original_effect_resource_loader_test.h"
 #include "eor_original_civilian_constructor_test.h"
 #include "eor_original_police_swap_test.h"
 #include "eor_original_world_registration_test.h"
@@ -276,6 +277,7 @@ inline void TestOriginalOwnership() {
   TestOriginalEffectCreation();
   TestOriginalEffectAttachment();
   TestOriginalEffectBounds();
+  TestOriginalEffectResourceLoader();
   TestOriginalCivilianConstructor();
   TestOriginalPoliceSwap();
   TestOriginalWorldRegistration();
