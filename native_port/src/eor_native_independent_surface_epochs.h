@@ -63,18 +63,22 @@ class NativeIndependentUpperSelections final {
     return true;
   }
   bool Draw(std::optional<uint32_t> mask,
-            const std::array<Extent,3>& extents={}) const noexcept {
+            const std::array<Extent,3>& extents={},uint32_t read_slots=0xeu) const noexcept {
     uint32_t bound=0;
     for(size_t i=0;i<selected_.size();++i) {
       if(!selected_[i])return false;
       if(*selected_[i])bound|=1u<<uint32_t(i+1u);
     }
     if(!bound)return true;
-    if(!mask || (*mask&~0xffffu))return false;
+    if(!mask || (*mask&~0xffffu) || (read_slots&~0xeu))return false;
     if(OriginalUpperColorWritesDisabled(bound,*mask))return true;
     for(uint32_t slot=1;slot<=3;++slot)
-      if((bound&(1u<<slot)) && (*mask&(15u<<(4u*slot))) &&
-         !Resolve(slot,*selected_[slot-1u],extents[slot-1u]))return false;
+      if((bound&(1u<<slot)) && (*mask&(15u<<(4u*slot)))) {
+        const auto& state=contents_[slot-1u];
+        if(state.size[0] && state.size!=extents[slot-1u])return false;
+        if((read_slots&(1u<<slot)) &&
+           !Resolve(slot,*selected_[slot-1u],extents[slot-1u]))return false;
+      }
     return true;
   }
  private:
@@ -152,10 +156,12 @@ class NativeIndependentSurfaceEpochs final {
   // RB_DEPTHCONTROL bit 1 enables depth and bit 0 enables stencil.
   // Only nonconstant depth comparisons read prior depth contents.
   // Keep stencil conservative, and never credit Draw as a full clear.
+  // An independently proved source-only color operation needs no prior
+  // color contents, but cannot authorize a subsequent Resolve.
   // The target graph still independently validates all Draw reads/writes.
-  bool DrawWithTests(uint32_t control) const noexcept {
+  bool DrawWithTests(uint32_t control,bool reads_color=true) const noexcept {
     return color_known_ && depth_known_ && (color_ || depth_) &&
-        (!color_ || color_ready_) &&
+        (!color_ || !reads_color || color_ready_) &&
         (!(control&2u) || (depth_ && (!OriginalDepthReadsPrior(control) || depth_ready_))) &&
         (!(control&1u) || (depth_ && stencil_ready_));
   }

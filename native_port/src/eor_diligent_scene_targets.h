@@ -773,26 +773,8 @@ inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& 
   return ((faces&1u) && reads(control>>8u,*front)) ||
          ((faces&2u) && reads(control>>20u,*back));
 }
-inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
-                                    uint32_t slot) noexcept {
-  const auto state=xdk::ReadOriginalColorSlotState(fixed,slot);
-  if(!state)return true;
-  if(!state->component_mask)return false;
-  // ADD/SUBTRACT/REV_SUBTRACT with zero destination coefficient and
-  // a supported source-only factor do not observe the previous color.
-  // MIN/MAX read both operands; destination-dependent source factors,
-  // including source-alpha-saturate, still require prior contents.
-  // This test alone never credits a partial Draw with full coverage.
-  const auto reads=[](uint32_t equation,bool alpha) noexcept {
-    const auto source=equation&31u,dest=(equation>>8u)&31u,op=(equation>>5u)&7u;
-    if(dest || (op!=0u && op!=1u && op!=4u))return true;
-    return !(source==0u || source==1u || source==6u || source==7u ||
-             (source>=12u && source<=15u) ||
-             (!alpha && (source==4u || source==5u)));
-  };
-  return ((state->component_mask&7u) && reads(state->blend,false)) ||
-         ((state->component_mask&8u) && reads(state->blend>>16u,true));
-}
+// OriginalColorReadsPrior is shared with the independent surface importer.
+
 // Fixed-function half of a full-image overwrite proof. Shader writes and
 // exact clip-space geometry are independently verified by the live producer.
 inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,

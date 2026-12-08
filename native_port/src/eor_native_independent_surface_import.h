@@ -5,6 +5,28 @@
 #include <set>
 
 namespace hulk::eor::gpu {
+// Shared destination-read predicate, derived from the existing final
+// planner's validated per-slot blend state. No placement/backing queries.
+inline bool OriginalColorReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
+                                    uint32_t slot) noexcept {
+  const auto state=xdk::ReadOriginalColorSlotState(fixed,slot);
+  if(!state)return true;
+  if(!state->component_mask)return false;
+  // ADD/SUBTRACT/REV_SUBTRACT with zero destination coefficient and
+  // a supported source-only factor do not observe the previous color.
+  // MIN/MAX read both operands; destination-dependent source factors,
+  // including source-alpha-saturate, still require prior contents.
+  // This test alone never credits a partial Draw with full coverage.
+  const auto reads=[](uint32_t equation,bool alpha) noexcept {
+    const auto source=equation&31u,dest=(equation>>8u)&31u,op=(equation>>5u)&7u;
+    if(dest || (op!=0u && op!=1u && op!=4u))return true;
+    return !(source==0u || source==1u || source==6u || source==7u ||
+             (source>=12u && source<=15u) ||
+             (!alpha && (source==4u || source==5u)));
+  };
+  return ((state->component_mask&7u) && reads(state->blend,false)) ||
+         ((state->component_mask&8u) && reads(state->blend>>16u,true));
+}
 // Fast path based solely on logical attachment identities and full writes.
 // The normal native graph still independently verifies formats, raster,
 // texture ownership, Draws and Resolve rectangles. If this proof fails,
@@ -87,8 +109,12 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       const auto color_mask=fixed?fixed->ReadOriginalXenosRegister(0x2104u):std::nullopt;
       const auto& live=*d.observed_vs_matrices;
       const auto& colors=*live.original_color_attachments;
-      if(!upper.Draw(color_mask,{extent(colors[1].extent),extent(colors[2].extent),extent(colors[3].extent)}))return false;
-      if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;
+      uint32_t reads=0xfu; // Missing fixed state never grants independence.
+      if(fixed && fixed->original_guest_device==device)
+        for(uint32_t slot=0;slot<4u;++slot)
+          if(!OriginalColorReadsPrior(*fixed,slot))reads&=~(1u<<slot);
+      if(!upper.Draw(color_mask,{extent(colors[1].extent),extent(colors[2].extent),extent(colors[3].extent)},reads&0xeu))return false;
+      if(control ? !epochs.DrawWithTests(*control,(reads&1u)!=0u) : !epochs.Draw())return false;
       if(!epochs.MatchesClearExtents(extent(live.original_color_extent),
           extent(live.original_depth_extent),epochs.Color()!=0u,
           epochs.Depth()!=0u && (!control || (*control&3u))))return false;

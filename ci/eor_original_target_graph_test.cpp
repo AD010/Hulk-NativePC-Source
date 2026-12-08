@@ -2217,6 +2217,46 @@ int main() {
   wrong_clear_device_fixed.original_guest_device=99;
   other_device.commands[1].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(wrong_clear_device_fixed);
   assert(!gpu::PlanOriginalNativeTargets(other_device,1280,720));
+  // The independent importer must accept source-only draws before a
+  // later genuine clear, without granting an early Resolve or aliasing.
+  {
+    auto independent=Source();
+    const auto shadow=[](OriginalVsMatrices state) {
+      state.original_color_attachments.emplace();
+      (*state.original_color_attachments)[0]={state.original_rt0_guest_object,state.original_color_extent};
+      return state;
+    };
+    for(auto& cmd:independent.commands) {
+      if(cmd.captured_clear_targets)cmd.captured_clear_targets=
+          std::make_shared<const OriginalVsMatrices>(shadow(*cmd.captured_clear_targets));
+      if(cmd.kind==CommandKind::Resolve) {
+        const bool first=cmd.gpr[3]==3u;
+        cmd.captured_resolve_color_owner=first?2u:4u;
+        cmd.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(
+            shadow(State(first?2u:4u,first?320u:1280u,first?180u:720u)));
+      }
+    }
+    independent.calls[0].observed_vs_matrices=shadow(*independent.calls[0].observed_vs_matrices);
+    assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    auto early=independent.calls.front();
+    auto regs=std::make_shared<OriginalShaderRegisters>(*early.observed_shader_constants);
+    early.observed_shader_constants=regs;
+    independent.calls.insert(independent.calls.begin(),early);
+    for(auto& cmd:independent.commands)if(cmd.draw_ordinal!=UINT32_MAX)++cmd.draw_ordinal;
+    independent.commands.insert(independent.commands.begin()+4,
+        RawCommand{CommandKind::DrawIndexedVertices,early.function,early.lr,early.gpr,0});
+    regs->fixed_graphics_state->original_register_values[16+4]=0u;
+    assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    regs->fixed_graphics_state->original_register_values[16+4]=1u;
+    regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
+    assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010106u;
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
+    independent.commands.erase(independent.commands.begin()+5);
+    independent.calls[1].observed_shader_constants=regs;
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(independent));
+  }
   // A genuine fragment program can run before color initialization
   // with all RT0 components masked. The later full clear still owns
   // initialization; the masked draw must not authorize a Resolve.

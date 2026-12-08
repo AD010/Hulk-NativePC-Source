@@ -53,6 +53,33 @@ static void TestUpperMrtContent(){
   }
   std::cout<<cases<<" upper MRT clear/resolve lifetime cases passed\n";
 }
+static void TestDestinationIndependentColor(){
+  uint64_t trials=0;
+  using U=NativeIndependentUpperSelections;
+  for(uint32_t bound=0;bound<=14u;bound+=2u)for(uint32_t read=0;read<=14u;read+=2u)
+  for(uint32_t ready=0;ready<=14u;ready+=2u){
+    U u;std::array<uint32_t,3> ids{};std::array<U::Extent,3> sizes{};
+    for(uint32_t slot=1;slot<=3;++slot)if(bound&(1u<<slot)){ids[slot-1]=slot*4u;sizes[slot-1]={8,8};}
+    Check(u.Observe(ids));
+    for(uint32_t slot=1;slot<=3;++slot)if(bound&ready&(1u<<slot))Check(u.Clear(slot,std::nullopt,{8,8}));
+    for(uint32_t enabled=0;enabled<=14u;enabled+=2u){
+      uint32_t mask=0;for(uint32_t slot=1;slot<=3;++slot)if(enabled&(1u<<slot))mask|=15u<<(4u*slot);
+      Check(u.Draw(mask,sizes,read)==((bound&read&enabled&~ready)==0));
+      for(uint32_t slot=1;slot<=3;++slot)Check(u.Resolve(slot,ids[slot-1],{8,8})==bool(bound&ready&(1u<<slot)));
+      ++trials;
+    }
+  }
+  for(unsigned i=0;i<10000u;++i)for(uint32_t control=0;control<4u;++control)for(bool color_read:{false,true})for(bool ready:{false,true}){
+    NativeIndependentSurfaceEpochs e;Check(e.Observe(4u,8u));Check(e.FullClear(0x30u));
+    if(ready)Check(e.FullClear(1u));
+    Check(e.DrawWithTests(control|0x10u,color_read)==(!color_read||ready));
+    Check(e.Resolve(0)==ready);++trials;
+  }
+  U partial;Check(partial.Observe({4,0,0}));Check(partial.Clear(1,U::Rect{0,0,4,8},{8,8}));
+  Check(partial.Draw(0xf0u,{{{8,8},{},{}}},0));Check(!partial.Draw(0xf0u,{{{9,8},{},{}}},0));
+  Check(!partial.ReadyForOpenPrefix());Check(!partial.Resolve(1,4,{8,8}));
+  std::cout<<trials<<" destination-independent color admission cases passed\n";
+}
 static void TestClearRegions(){
   using E=NativeIndependentSurfaceEpochs;
   const E::Extent color{8,8},depth{8,8},different{9,8};
@@ -157,6 +184,7 @@ int main(){
   TestClearRegions();
   TestIndependentUpperSelections();
   TestUpperMrtContent();
+  TestDestinationIndependentColor();
   TestConstantDepthComparisons();
   NativeIndependentSurfaceEpochs epochs;
   Check(!epochs.Draw() && !epochs.Resolve(0));
