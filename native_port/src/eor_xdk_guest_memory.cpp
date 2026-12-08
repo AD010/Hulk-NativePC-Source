@@ -3,6 +3,7 @@
 #include "eor_native_save_extent.h"
 #include "eor_original_fence_pending.h"
 #include "eor_native_fence_issue.h"
+#include "eor_native_gpu_watchdog.h"
 #include <cstdlib>
 #include "eor_guest_memory_range.h"
 #include <rex/ppc/context.h>
@@ -214,6 +215,58 @@ bool TryNativeEorFenceIssue(PPCContext& ctx,uint8_t* base) noexcept {
 #endif
 }
 
+static bool TryNativeEorWatchdog(PPCContext& ctx,uint8_t* base) noexcept {
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+  const auto watchdog=ctx.r3.u32;
+  if(!NativeWatchdogCallMatches(ctx.lr,ctx.r1.u32,watchdog))return false;
+  auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
+    return ReadGuest(base,address,out,size);
+  };
+  // The object's clock and completion slots are stack-local. Reject
+  // aliases from the independently owned device/TLS/completion reads
+  // after a planned mutation; the original body handles any such case.
+  unsigned local_reads=0;
+  const auto word=[&](uint32_t address) noexcept -> std::optional<uint32_t> {
+    if(address==watchdog+8u || address==watchdog+12u) {
+      const unsigned bit=address==watchdog+8u?1u:2u;
+      if(local_reads&bit)return {};
+      local_reads|=bit;
+    }
+    return ReadOriginalFenceWord(address,read);
+  };
+  const auto step=PlanNativeWatchdogStep(watchdog,ctx.r13.u32,word,
+      [&](uint32_t address) noexcept -> std::optional<uint8_t> {
+        std::byte value{};
+        if(!read(address,&value,1u))return {};
+        return std::to_integer<uint8_t>(value);
+      });
+  if(!step)return false; // timeout: retain genuine original recovery
+  std::array<uintptr_t,3> destinations{};
+  for(size_t i=0;i<step->count;++i) {
+    const auto range=memory::PlanGuestMemoryRange(
+        reinterpret_cast<uintptr_t>(base),step->writes[i].address,4u);
+    if(!range || range->count!=1u)return false;
+    const auto address=range->parts[0].address;
+    MEMORY_BASIC_INFORMATION info{};
+    if(VirtualQuery(reinterpret_cast<void*>(address),&info,sizeof(info))!=sizeof(info) ||
+       info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD))return false;
+    const auto protection=info.Protect&0xffu;
+    if(protection!=PAGE_READWRITE && protection!=PAGE_WRITECOPY &&
+       protection!=PAGE_EXECUTE_READWRITE && protection!=PAGE_EXECUTE_WRITECOPY)return false;
+    const auto start=uintptr_t(info.BaseAddress);
+    if(address<start || address-start>info.RegionSize || info.RegionSize-(address-start)<4u)return false;
+    destinations[i]=address;
+  }
+  for(size_t i=0;i<step->count;++i)
+    *reinterpret_cast<volatile uint32_t*>(destinations[i])=
+        memory::BigEndianWordForLittleHost(step->writes[i].value);
+  ctx.r3.u64=step->keep_waiting?1u:0u;
+  return true;
+#else
+  (void)ctx;(void)base;return false;
+#endif
+}
+
 bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
   if(!base)return false;
   const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
@@ -244,7 +297,10 @@ bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noe
     return satisfied && *satisfied;
   }
   std::optional<bool> result;
-  if(method==0x8287b230u)result=ReadOriginalGpuWatchdogNoMutation(ctx.r3.u32,ctx.r13.u32,read);
+  if(method==0x8287b230u) {
+    if(TryNativeEorWatchdog(ctx,base))return true;
+    result=ReadOriginalGpuWatchdogNoMutation(ctx.r3.u32,ctx.r13.u32,read);
+  }
   else if(method==0x82885bc0u)result=ReadOriginalFencePending(ctx.r3.u32,read);
   else if(method==0x82886530u)
     result=ReadOriginalFenceOutstandingWithoutKick(ctx.r3.u32,read);

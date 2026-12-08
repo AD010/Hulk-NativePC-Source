@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_original_fence_pending.h"
 #include "../native_port/src/eor_native_fence_issue.h"
+#include "../native_port/src/eor_native_gpu_watchdog.h"
 #include <cstdlib>
 #include <iostream>
 using namespace hulk::eor::xdk;
@@ -33,7 +34,39 @@ static void TestNativeFenceIssuePlan(){
   }
   std::cout<<cases<<" native fence issue/mode cases passed\n";
 }
+static void TestNativeWatchdogSteps(){
+  constexpr uint32_t watchdog=0x10050u,tls=0x20000u,device=0x30000u,clock=0x40000u,id=0x50000u,completion=0x60000u;
+  uint64_t cases=0;
+  for(bool disabled:{false,true})for(bool changed:{false,true})for(bool same_thread:{false,true})for(bool reset:{false,true})
+  for(uint32_t elapsed:{0u,1u,4999u,5000u,5001u,UINT32_MAX})for(uint32_t now:{0u,1u,0x7fffffffu,0xfffffffeu,UINT32_MAX})
+  for(uint32_t again:{0u,5u,7u,UINT32_MAX}){
+    unsigned n=0,tls_reads=0,completed_reads=0;
+    auto word=[&](uint32_t a)->std::optional<uint32_t>{++n;switch(a){
+      case watchdog:return device;case tls+256u:return tls_reads++?id:clock;
+      case device+10896u:return completion;case watchdog+8u:return 5u;
+      case clock+88u:return now;case completion:return completed_reads++?again:(changed?6u:5u);
+      case id+332u:return 12u;case device+10888u:return same_thread?12u:13u;
+      case device+11004u:return uint32_t(reset);case watchdog+12u:return now-elapsed;
+      default:std::abort();}};
+    auto byte=[&](uint32_t a)->std::optional<uint8_t>{Check(a==device+10941u);return disabled?2u:0u;};
+    auto plan=PlanNativeWatchdogStep(watchdog,tls,word,byte);
+    if(disabled){Check(plan && !plan->keep_waiting && !plan->count && n==1u);}
+    else if(!changed && !(same_thread&&reset) && elapsed>=5000u){Check(!plan);}
+    else {Check(plan && plan->keep_waiting);unsigned i=0;
+      if(changed){Check(plan->writes[i].address==watchdog+12u && plan->writes[i++].value==now);Check(plan->writes[i].address==watchdog+8u && plan->writes[i++].value==again);}
+      if(same_thread&&reset){Check(plan->writes[i].address==watchdog+12u && plan->writes[i++].value==now);}
+      Check(plan->count==i);Check(completed_reads==(changed?2u:1u));Check(tls_reads==2u);
+    }
+    ++cases;
+  }
+  for(uint64_t lr:{0x82880cb8ull,0x8289dba8ull,0x8289ef38ull,0x82884bf0ull,0x82884cd4ull,0x82885b7cull,0x82885c90ull,0x8289d4c4ull,0x8289dc90ull,0x8289f584ull}){
+    uint32_t offset=lr==0x82880cb8ull?160u:(lr==0x8289dba8ull||lr==0x8289ef38ull?96u:80u);
+    Check(NativeWatchdogCallMatches(lr,0x10000u,0x10000u+offset));Check(!NativeWatchdogCallMatches(lr,0x10000u,0x10000u+offset+4u));Check(!NativeWatchdogCallMatches(lr+4u,0x10000u,0x10000u+offset));++cases;
+  }
+  std::cout<<cases<<" native watchdog branch and callsite cases passed\n";
+}
 int main(){
+  TestNativeWatchdogSteps();
   TestNativeFenceIssuePlan();
   const auto oracle=[](uint32_t requested,uint32_t first,uint32_t issued,uint32_t completed) {
     if(requested==first)return true;
