@@ -341,6 +341,50 @@ int main(int argc,char** argv) {
       for(size_t i=0;i<corrected.size();++i)
         if(i!=49u)Require(corrected[i]==captured.vertex[i],"Scroll changed an unrelated register");
     });
+    // The user's run 395 repeatedly rejected this exact effect/pass.
+    // Execute the same proof on the authenticated bank, not a fabricated
+    // shader fixture. Report only semantic metadata when proof is absent.
+    unsigned gameplay_pairs=0;
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,
+        const aot::Digest& vs,const aot::Digest& ps) {
+      if(effect!=0xFDCBCFACu || pass!=1u)return;
+      ++gameplay_pairs;
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      const auto* r=reflection.Find(vs,aot::Stage::Vertex);
+      Require(v && r && bank.Find(ps,aot::Stage::Pixel),"Run 395 original pair absent");
+      const auto rows=aot::ProveScalarClipRowScaling(v->spirv,11u);
+      std::cout<<"[HULK/PRIVATE-PROJECTION] FDCBCFAC/1 world="<<r->world.index<<":"<<r->world.count
+               <<" view="<<r->view_projection.index<<":"<<r->view_projection.count
+               <<" sky="<<r->sky_view_projection.index<<":"<<r->sky_view_projection.count
+               <<" dataflow="<<(rows?"proved":rows.rejection)<<" opcode="<<rows.opcode
+               <<" ext="<<rows.extended_opcode<<" static_clip="<<aot::ScalarPreservesClipXYW(v->spirv)
+               <<" unit_w="<<aot::SupportsOriginalUnitWClipProgram(*v)<<'\n';
+    });
+    Require(gameplay_pairs!=0u,"Run 395 original effect/pass not found");
+    const bool gameplay=aot::AuthorizeGameplayProjection395(bank,effects,reflection);
+    std::cout<<"[HULK/PRIVATE-PROJECTION] FDCBCFAC pass 1 verified position program="
+             <<(gameplay?"yes":"no")<<'\n';
+    if(gameplay)effects.ForEachPair([&](uint32_t effect,uint32_t pass,
+        const aot::Digest& vs,const aot::Digest&) {
+      if(effect!=0xFDCBCFACu || pass!=1u)return;
+      const auto* vertex=bank.Find(vs,aot::Stage::Vertex);
+      const auto* reflected=reflection.Find(vs,aot::Stage::Vertex);
+      if(!vertex || !reflected || !vertex->scalar_verified_world_view_position)return;
+      xdk::OriginalShaderRegisters captured{};
+      captured.complete_float_banks=true;
+      captured.finite_vertex.fill(UINT64_MAX);
+      const std::array<float,16> matrix{1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1};
+      std::copy(matrix.begin(),matrix.end(),captured.vertex.begin()+44);
+      const auto proof=aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.);
+      Require(proof && proof->proof.original_clip_output_matrix_verified,
+          "Run 395 authorized program not used by projection");
+      const auto corrected=aot::AdaptLiveDirectScalarProjection(*vertex,*reflected,captured,
+          16./9.,2560u,1600u,11u,hulk::camera::ClipMatrixConvention::ColumnVector);
+      Require(corrected.size()==captured.vertex.size() && std::abs(corrected[49]-.9f)<1e-6f,
+          "Run 395 original aspect correction changed");
+      for(size_t i=0;i<corrected.size();++i)
+        if(i!=49u)Require(corrected[i]==captured.vertex[i],"Run 395 unrelated register changed");
+    });
     return 0;
   } catch(const std::exception&) {
     // Private data stays on the ephemeral runner. Do not propagate

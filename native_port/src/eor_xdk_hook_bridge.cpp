@@ -4102,6 +4102,9 @@ bool InstallVerifiedSourceShaderPackFromDirectory(
     const bool scroll_projection=aot::AuthorizeScrollProjection(*shaders,*effects,*reflection);
     REXLOG_INFO("[HULK/EOR-SCROLL-PROJECTION] effect=35507B65 pass=1 verified_position_program={}",
                 scroll_projection);
+    const bool gameplay_projection=aot::AuthorizeGameplayProjection395(*shaders,*effects,*reflection);
+    REXLOG_INFO("[HULK/EOR-GAMEPLAY-PROJECTION] effect=FDCBCFAC pass=1 verified_position_program={}",
+                gameplay_projection);
     const bool installed=InstallVerifiedSourceShaderPack(
         std::move(shaders),std::move(effects),std::move(reflection),
         std::move(samplers),std::move(virtual_ids));
@@ -6472,6 +6475,18 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
               static_cast<unsigned>(failed.kind),effect?effect->effect_hash:0u,
               effect?effect->pass_index:0u,live?live->original_vs_guest_object:0u,
               live?live->original_ps_guest_object:0u,target_witness.rt0);
+          // Keep the exact admission predicates in the ordinary owner
+          // log. Neither guest matrices nor shader bytecode are exported.
+          if(target_witness.projection) {
+            const auto& p=*target_witness.projection;
+            for(size_t candidate=0;candidate<p.candidates.size();++candidate) {
+              const auto& m=p.candidates[candidate];
+              REXLOG_WARN("[HULK/EOR-PROJECTION-DETAIL] frame={} draw={} candidate={} register={}:{} reads_all={} complete={} pixel_space={} perspective={} static_clip={} unit_w_program={} unit_w_geometry={} pixel_ui={} complete_float_banks={}",
+                  frame->sequence,target_witness.draw,candidate,m.index,m.count,m.reads_all,
+                  m.complete,m.pixel_space,m.perspective_convention,p.static_clip,p.unit_w_program,
+                  p.unit_w_geometry,p.pixel_ui,p.complete_float_banks);
+            }
+          }
           if(live && !live->original_rt0_guest_object) {
             const auto* fixed=failed.observed_shader_constants && failed.observed_shader_constants->fixed_graphics_state ?
                 &*failed.observed_shader_constants->fixed_graphics_state:nullptr;
