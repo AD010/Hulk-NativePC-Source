@@ -43,6 +43,36 @@ int main(){
     Check(!q.AppendOwners(60,more));
     Check(q.RetireThrough(4)==60 && weak.expired() && prefix.expired());
   }
+  // A live prefix can append one owner at a time. Every owner must
+  // survive until the actual fence, without quadratic vector growth.
+  {
+    constexpr size_t count=65536;
+    size_t capacity=0,grows=0;
+    for(size_t n=1;n<=count;++n) {
+      const auto next=Q::OwnerCapacity(capacity,n,count);
+      Check(next>=n && next<=count);
+      if(next!=capacity)++grows;
+      capacity=next;
+    }
+    Check(grows<32u);
+    Check(Q::OwnerCapacity(SIZE_MAX-1u,SIZE_MAX,SIZE_MAX)==SIZE_MAX);
+    Check(Q::OwnerCapacity(5u,11u,10u)==0u);
+    Q live;Q::Owners empty;
+    Check(live.Reserve(1u,empty));
+    std::vector<std::weak_ptr<uint64_t>> weak;
+    weak.reserve(count);
+    for(size_t n=0;n<count;++n) {
+      auto p=std::make_shared<uint64_t>(n);
+      weak.emplace_back(p);Q::Owners suffix{p};p.reset();
+      Check(live.AppendOwners(1u,suffix) && suffix.empty() && !weak.back().expired());
+    }
+    Check(live.RetireThrough(0u)==0u);
+    Check(live.CommitFence(1u));
+    Check(live.RetireThrough(UINT64_MAX)==0u);
+    for(const auto& item:weak)Check(!item.expired());
+    Check(live.RetireThrough(1u)==1u);
+    for(const auto& item:weak)Check(item.expired());
+  }
   // Differentially compare to an independent queue over deterministic
   // mixed reserve, commit, cancel, fence, idle and malformed observations.
   Q test;

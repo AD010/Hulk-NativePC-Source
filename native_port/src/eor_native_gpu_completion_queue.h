@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -32,14 +33,29 @@ class NativeGpuCompletionQueue final {
     ++count_;
     return true;
   }
+  // Geometric growth avoids reallocating the entire retained owner list
+  // at every Draw segment. Keep overflow checks independent of allocator.
+  static constexpr std::size_t OwnerCapacity(std::size_t capacity,
+      std::size_t required,std::size_t maximum) noexcept {
+    if(required>maximum || capacity>maximum)return 0;
+    if(required<=capacity)return capacity;
+    const auto growth=capacity/2u+1u;
+    const auto grown=growth>maximum-capacity?maximum:capacity+growth;
+    return (std::max)(required,grown);
+  }
   // A live frame may already have submitted a prefix. Append strong
   // owners to that same uncommitted reservation before recording suffix.
   bool AppendOwners(uint64_t frame,Owners& owners) noexcept {
     if(!count_ || Back().frame!=frame || Back().signal)return false;
     auto& retained=Back().owners;
     if(owners.size()>retained.max_size()-retained.size())return false;
-    try {retained.reserve(retained.size()+owners.size());}
-    catch(...) {return false;}
+    const auto required=retained.size()+owners.size();
+    if(required>retained.capacity()) {
+      const auto capacity=OwnerCapacity(retained.capacity(),required,retained.max_size());
+      if(capacity<required)return false;
+      try {retained.reserve(capacity);}
+      catch(...) {return false;}
+    }
     for(auto& owner:owners)retained.push_back(std::move(owner));
     owners.clear();return true;
   }
