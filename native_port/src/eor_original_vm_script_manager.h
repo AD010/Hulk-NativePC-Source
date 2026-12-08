@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <bit>
 #include <initializer_list>
+#include "eor_original_vm_result_factory.h"
 
 namespace hulk::eor::source_fields {
 // USA 826C3828. The list word holds the tail; tail+4 is the head.
@@ -44,7 +45,7 @@ template<class Ops> std::uint32_t ExecuteOriginalScriptHandler(std::uint32_t man
   }else{
     const auto index=static_cast<U>(tag>=128u?tag-256u:tag);
     const auto desc=ops.ReadWord(0x82ed2038u+4u*index);
-    ops.WriteWord(frame+4u,ops.CreateOriginalScriptResult(ops.ReadWord(desc)));
+    ops.WriteWord(frame+4u,CreateOriginalScriptResultNative(ops.ReadWord(desc),ops));
   }
   const auto payload=ops.ReadWord(handler+4u);
   ops.WriteWord(frame,request);ops.WriteWord(frame+8u,payload);ops.WriteByte(frame+16u,0u);ops.WriteByte(frame+17u,0u);
@@ -68,8 +69,7 @@ template<class Ops> std::uint32_t ExecuteOriginalScriptHandler(std::uint32_t man
 }
 // USA 826B3AF0, the original cached EAttributeVoid constructor.
 template<class Ops> void InitializeOriginalScriptVoid(std::uint32_t p,Ops& ops){
-  ops.WriteWord(p+8u,0u);ops.WriteWord(p,0x820725a8u);ops.WriteWord(p+4u,1u);
-  ops.WriteWord(p,0x82072630u);ops.WriteWord(0x82ed2a2cu,ops.ReadWord(0x82ed2a2cu)+1u);
+  InitializeOriginalVmVoidDefault(p,ops);
 }
 // USA 826B3DA8. Single-threaded original initialization protocol.
 // Exit registration is an explicit CRT boundary with the source callback.

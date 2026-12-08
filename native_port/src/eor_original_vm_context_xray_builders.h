@@ -83,7 +83,7 @@ template<class Ops> bool BuildOriginalScriptMessageWithManager(std::uint32_t id,
     ops.WriteWord(r+20u,p);
     const auto manager=AcquireOriginalScriptManager(ops);
     const auto result=ExecuteOriginalScriptHandler(manager,handler,r,execution_frame,ops);
-    ReleaseOriginalScriptMessageValue(result,ops);return true;
+    ReleaseOriginalScriptResultNative(result,ops);return true;
   });
 }
 // USA 82497828, 822B3ED8 and 821B4890. Three distinct original event

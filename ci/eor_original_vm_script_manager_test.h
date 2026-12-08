@@ -1,10 +1,12 @@
 #pragma once
 #include "eor_original_vm_context_xray_builders.h"
+#include "eor_original_vm_result_factory_test.h"
 #include <cstdlib>
 #include <map>
 #include <vector>
 
 inline void TestOriginalVmScriptManager(){
+  TestOriginalVmResultFactories();
   using U=std::uint32_t;using namespace hulk::eor::source_fields;
   const auto check=[](bool v){if(!v)std::abort();};
   struct Ops{
