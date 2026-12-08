@@ -1925,12 +1925,13 @@ void ObserveOriginalEorVmState_r(
       }
     }
   }
-  // Some original FrontendSettings pages do not deliver the StateEnter
-  // event through our intercepted wrappers. Recover only an ALREADY
-  // committed, enabled Settings root identified by the pinned source VM
-  // interpreter. No guest event is invented and no UI is mutated here;
-  // RetryOriginalPcSettingsEntry independently revalidates StorageOption,
-  // the original selector, the page resource and original text ABI.
+  // A genuine Settings state_r request may be observed even if its own
+  // StateEnter callback is missed by the two intercepted UI wrappers.
+  // This hook runs BEFORE the original state_r body, so the state may NOT
+  // be committed yet. Queue only after pinned interpreter owner + resource
+  // identity; RetryOriginalPcSettingsEntry checks the real committed state,
+  // enabled original widget, StorageOption ownership and setter ABI later.
+  // Never create a synthetic method event or consume the retail input here.
   if(!g_pc_menu_dispatching && vm::IsOriginalSettingsRoot(page.page) &&
      requested && *requested) {
     const auto read=[&](uint32_t address,uint8_t* bytes,size_t size) {
@@ -1938,28 +1939,25 @@ void ObserveOriginalEorVmState_r(
           reinterpret_cast<std::byte*>(bytes),size);
     };
     const auto id=ui::ReadOriginalWidget(page.object,read);
-    const auto flags=ui::WidgetWord(page.object,16,read);
-    const auto committed=source_fields::ReadOriginalCommittedState(page.object,read32);
     const auto& installed=g_pc_settings_shortcut;
     const bool installed_live=installed.base==original_guest_base &&
         installed.root.id.object==page.object &&
         g_original_pc_storage_menu.Owns(page.object,installed.row.id.object) &&
         ui::OriginalPcOwnerStillOwned(installed.root,read) &&
         ui::OriginalPcOwnerStillOwned(installed.row,read);
-    if(source_fields::OriginalActiveSettingsRecoveryAllowed(
-        id && id->definition==page.key,
-        flags && !(*flags&0x20000000u),*requested,committed,installed_live)) {
+    if(source_fields::OriginalSettingsRequestMayBeQueued(
+        id && id->definition==page.key,requested,installed_live)) {
       const auto owner=ui::CaptureOriginalPcOwner(*id,read);
       const auto& pending=g_pending_pc_settings;
       if(owner && (!pending.base || pending.base!=original_guest_base ||
           pending.owner.id.object!=page.object ||
-          pending.required_state!=committed ||
+          pending.required_state!=requested ||
           !ui::OriginalPcOwnerStillOwned(pending.owner,read))) {
         const auto now=GetTickCount64();
-        g_pending_pc_settings={original_guest_base,*owner,now+5000u,now+50u,*committed};
-        REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] source-authenticated active "
-                    "Settings recovery queued root=0x{:08X} committed=0x{:08X}",
-                    page.object,*committed);
+        g_pending_pc_settings={original_guest_base,*owner,now+5000u,now+50u,*requested};
+        REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] authenticated state_r "
+                    "Settings recovery queued root=0x{:08X} required=0x{:08X}",
+                    page.object,*requested);
       }
     }
   }
