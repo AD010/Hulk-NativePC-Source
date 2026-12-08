@@ -16,7 +16,7 @@ template<class Ops> std::uint32_t FindOriginalDisposalSortedKey(std::uint32_t ke
 // Special preparation8260E0D0 is a distinct service that may rewrite cmd+28.
 // On the worker thread the source directly calls the ordinary load virtual,
 // even for the special owner. Do not route this branch through the queue.
-template<class Ops,class Queue> std::uint32_t InvokeOriginalDisposalLoadWithQueue(std::uint32_t service,std::uint32_t owner,std::uint32_t key,std::uint32_t request,std::uint32_t prepare,std::uint32_t count,std::uint32_t blocking,Ops& ops,Queue enqueue){
+template<class Ops,class Queue,class Special> std::uint32_t InvokeOriginalDisposalLoadWithPreparation(std::uint32_t service,std::uint32_t owner,std::uint32_t key,std::uint32_t request,std::uint32_t prepare,std::uint32_t count,std::uint32_t blocking,Ops& ops,Queue enqueue,Special special){
   if(IsOriginalDisposalWorkerThread(service,ops)){
     ops.CallOriginalDisposalPrepare(ops.ReadWord(ops.ReadWord(request)+12u),request,prepare,0u);
     return LoadOriginalDisposalResource(owner,request,count,ops);
@@ -25,10 +25,13 @@ template<class Ops,class Queue> std::uint32_t InvokeOriginalDisposalLoadWithQueu
   ops.WriteWord(cmd+32u,0u);ops.WriteWord(cmd+8u,key);ops.WriteByte(cmd+24u,blocking&255u);
   ops.WriteWord(cmd+20u,count);ops.WriteWord(cmd+4u,owner);ops.WriteWord(cmd+28u,request);ops.WriteWord(cmd+16u,prepare);
   ops.WriteWord(cmd,3u);ops.WriteWord(cmd+12u,0xffffffffu);
-  if(owner==0x82e68584u)ops.CallOriginalDisposalSpecialPrepare(service,owner,cmd);
+  if(owner==0x82e68584u)special(service,owner,cmd);
   enqueue(service+3212u,cmd,1u);
   if(!(blocking&255u))return 0u;
   ops.CallOriginalDisposalBarrier(ops.ReadWord(ops.ReadWord(service)+28u),service);
   const auto result=ops.ReadWord(cmd+32u);ops.ReleaseVmValue(cmd,36u,36u);return result;
+}
+template<class Ops,class Queue> std::uint32_t InvokeOriginalDisposalLoadWithQueue(std::uint32_t service,std::uint32_t owner,std::uint32_t key,std::uint32_t request,std::uint32_t prepare,std::uint32_t count,std::uint32_t blocking,Ops& ops,Queue enqueue){
+  return InvokeOriginalDisposalLoadWithPreparation(service,owner,key,request,prepare,count,blocking,ops,enqueue,[&](auto s,auto o,auto c){ops.CallOriginalDisposalSpecialPrepare(s,o,c);});
 }
 } // namespace hulk::eor::source_fields

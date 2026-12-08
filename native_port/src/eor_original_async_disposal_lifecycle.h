@@ -43,7 +43,7 @@ template<class Ops> void StopOriginalDisposalWorker(std::uint32_t worker,std::ui
 // USA 8260E520. Lookup is the 825B6218 return value plus its stack out word.
 // All other resource operations retain the original argument/ownership ABI.
 // These services can mutate the command; reload source fields as PPC does.
-template<class Ops,class Services> void LoadOriginalDisposalResourceCommandWithServices(std::uint32_t cmd,Ops& ops,Services& services){
+template<class Ops,class Services,class Special> void LoadOriginalDisposalResourceCommandWithSpecial(std::uint32_t cmd,Ops& ops,Services& services,Special special){
   const auto owner=ops.ReadWord(cmd+4u);if(!owner)return;
   const OriginalDisposalResourceLookup lookup=services.CallOriginalDisposalResourceLookup(owner,ops.ReadWord(cmd+8u));
   ops.WriteWord(cmd+32u,lookup.resource);
@@ -55,7 +55,7 @@ template<class Ops,class Services> void LoadOriginalDisposalResourceCommandWithS
       const auto count=ops.ReadWord(cmd+20u),request=ops.ReadWord(cmd+28u),current_owner=ops.ReadWord(cmd+4u);
       ops.WriteWord(cmd+32u,services.CallOriginalDisposalResourceLoad(current_owner,request,count));
     }else{
-      const auto loaded=ops.CallOriginalDisposalSpecialLoad(0x82e68584u,ops.ReadWord(cmd+28u));
+      const auto loaded=special(0x82e68584u,ops.ReadWord(cmd+28u));
       const auto request=ops.ReadWord(cmd+28u);ops.WriteWord(cmd+32u,loaded);
       if(request)DeleteOriginalDisposalResourceRequest(request,ops);
       ops.WriteWord(cmd+28u,0u);
@@ -65,6 +65,9 @@ template<class Ops,class Services> void LoadOriginalDisposalResourceCommandWithS
   const auto resource=ops.ReadWord(cmd+32u);
   if(resource){const auto key=ops.ReadWord(cmd+8u),current_owner=ops.ReadWord(cmd+4u);services.CallOriginalDisposalResourcePublish(current_owner,resource,key);}
   ops.ReleaseVmValue(cmd,36u,36u);
+}
+template<class Ops,class Services> void LoadOriginalDisposalResourceCommandWithServices(std::uint32_t cmd,Ops& ops,Services& services){
+  LoadOriginalDisposalResourceCommandWithSpecial(cmd,ops,services,[&](auto o,auto r){return ops.CallOriginalDisposalSpecialLoad(o,r);});
 }
 template<class Ops> void LoadOriginalDisposalResourceCommand(std::uint32_t cmd,Ops& ops){
   LoadOriginalDisposalResourceCommandWithServices(cmd,ops,ops);
