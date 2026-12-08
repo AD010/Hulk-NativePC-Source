@@ -151,6 +151,32 @@ static void TestAbandonedSourceCheckpoints(){
   }
   std::cout<<trials<<" abandoned checkpoint scenarios passed\n";
 }
+static void TestNativeGuestWaitPoll(){
+  uint64_t trials=0;
+  constexpr uint32_t reg=0x1234u;
+  uint32_t rng=0x4783412u;
+  const auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+  constexpr unsigned perm[4][4]={{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1}};
+  constexpr bool table[8][3]={{false,false,false},{true,false,false},{true,true,false},{false,true,false},{true,false,true},{false,true,true},{false,false,true},{true,true,true}};
+  for(unsigned i=0;i<10000u;++i)for(uint32_t cond=0;cond<8u;++cond)for(uint32_t kind=0;kind<6u;++kind){
+    const bool mem=kind>=2u,coherent=kind==1u;
+    const uint32_t poll=mem?(0xfffffffcu|(kind-2u)):(coherent?reg:reg+1u);
+    const uint32_t raw=next(),after=next(),mask=next();
+    uint32_t v=coherent?after:raw;
+    if(mem){v=0;for(unsigned b=0;b<4u;++b)v|=((raw>>(8u*perm[kind-2u][b]))&255u)<<(8u*b);}
+    const uint32_t masked=v&mask;
+    const uint32_t ref=i%3u==0u?masked:(i%3u==1u?0u:next());
+    const int relation=masked==ref?0:(masked<ref?-1:1);
+    const uint32_t control=(next()&~0x17u)|cond|(mem?0x10u:0u);
+    unsigned stage=0;
+    const bool result=PollNativeGuestWait(control,poll,ref,mask,reg,
+      [&](uint32_t addr){Check(!mem && addr==poll && (stage==0u || (coherent && stage==2u)));return stage++==0u?raw:after;},
+      [&](uint32_t addr){Check(mem && addr==(poll&~3u) && stage++==0u);return raw;},
+      [&](){Check(coherent && stage++==1u);});
+    Check(stage==(coherent?3u:1u));Check(result==table[cond][relation+1]);++trials;
+  }
+  std::cout<<trials<<" native WAIT_REG_MEM poll cases passed\n";
+}
 static void TestOriginalSourceScopeEpoch(){
   NativeSourceScopeEpoch scope;
   const auto initial=scope.Read();
@@ -490,6 +516,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestNativeGuestWaitPoll();
   TestAbandonedSourceCheckpoints();
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
