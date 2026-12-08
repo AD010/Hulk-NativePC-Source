@@ -5615,7 +5615,12 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   std::function<bool(std::function<void()>)> post;
   bool queued=false,draining=false,pending=false,retired=false; // guarded by g_mutex
 
-  void RetireLocked() noexcept {retired=true;pending=false;}
+  void RetireLocked() noexcept {
+    retired=true;pending=false;
+#if defined(HULK_EOR_ONLY)
+    StopCompletionTimerLocked();
+#endif
+  }
 
   void NotifyLocked() noexcept {
     // Coalesce source frames arriving during GPU execution. A window
@@ -5643,6 +5648,29 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   size_t live_pre_present_submissions_=0,live_pre_present_draws_=0;
   uint32_t live_perspective_=0,live_archive_models_=0;
   bool live_fatal_=false;
+  // Timers are installed by Drain on the existing Vulkan/UI owner,
+  // never from the source producer or a GPU/guest callback thread.
+  // Protected by g_mutex; one timer per session, no extra render owner.
+  UINT_PTR completion_timer_=0;
+  DWORD completion_timer_thread_=0;
+  static void CALLBACK CompletionTimerProc(HWND,UINT,UINT_PTR,DWORD) noexcept;
+  void StopCompletionTimerLocked() noexcept {
+    const auto timer=std::exchange(completion_timer_,UINT_PTR{0});
+    const auto thread=std::exchange(completion_timer_thread_,DWORD{0});
+    if(timer && thread==GetCurrentThreadId())KillTimer(nullptr,timer);
+    // A stop from another thread cannot kill a thread timer. The next
+    // callback notices the retired/mismatched session and cancels itself.
+  }
+  void UpdateCompletionTimerLocked() noexcept {
+    if(retired || live_fatal_ || !LiveFifoEnabled() ||
+       !owner || !owner->native_executor ||
+       !owner->native_executor->HasPendingSourceCompletion()) {
+      StopCompletionTimerLocked();return;
+    }
+    if(completion_timer_)return;
+    completion_timer_=SetTimer(nullptr,0,10u,&CompletionTimerProc);
+    if(completion_timer_)completion_timer_thread_=GetCurrentThreadId();
+  }
   static bool LiveFifoEnabled() noexcept {
     static const bool enabled=[] {
       const char* mode=std::getenv("HULK_EOR_LIVE_FIFO");
@@ -6016,6 +6044,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // A bounded Drain may leave entries accepted during this pass.
       // Re-arm even without another source Draw or ticket notification.
       more=more || !g_native_prefixes.Empty() || bool(deferred_live_chunk_);
+      UpdateCompletionTimerLocked();
 #endif
       if(more && !retired)NotifyLocked();
     } catch (...) {}
@@ -6037,6 +6066,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // Prefix tasks can arrive well before the original Present.
     } catch (...) {return;}
 #if defined(HULK_EOR_ONLY)
+    // A game thread can be waiting on a pre-Present fence without
+    // publishing another Draw. A timer-driven Drain observes the real
+    // host completion even when both source mailboxes are empty.
+    // RetireCompleted has no guest memory/IRQ side effects.
+    if(LiveFifoEnabled() && owner && owner->native_executor &&
+       owner->native_executor->HasPendingSourceCompletion())
+      owner->native_executor->RetireCompleted();
     bool received_draw_prefix=false;
     size_t shader_attempts=2; // bound driver waits per owner-thread Drain
     // A bounded FIFO drain on the existing exclusive native owner thread.
@@ -6402,6 +6438,21 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
 // Weak ownership survives deregistration until the last executing Drain
 // exits. Do not create a competing swapchain while that callback is alive.
 std::weak_ptr<ExclusiveEorSession> g_exclusive_session;
+#if defined(HULK_EOR_ONLY)
+void CALLBACK ExclusiveEorSession::CompletionTimerProc(HWND,UINT,UINT_PTR timer,DWORD) noexcept {
+  try {
+    std::lock_guard lock(g_mutex);
+    const auto session=g_exclusive_session.lock();
+    if(!session || session->retired || session->completion_timer_!=timer ||
+       session->completion_timer_thread_!=GetCurrentThreadId()) {
+      KillTimer(nullptr,timer);return;
+    }
+    // Only defer work through the existing coalesced owner callback.
+    // Never reenter Vulkan from a nested Win32 driver message pump.
+    session->NotifyLocked();
+  } catch(...) {KillTimer(nullptr,timer);}
+}
+#endif
 #endif
 #if !defined(HULK_EOR_ONLY)
 std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwnerCatalogForFrame(

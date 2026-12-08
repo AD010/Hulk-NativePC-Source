@@ -334,15 +334,19 @@ static void TestSegmentGenerationLifetime(){
   auto a=AcquireNativeSegmentSyncGeneration(&device,&context,&persistent);
   a->fence=std::make_shared<uint64_t>(1u);
   auto weak=std::weak_ptr<Generation>(a);
+  Check(!a->NeedsObservation());
   Check(a->BeginSignal() && !a->BeginSignal());
   Check(a->completion.RecordSubmittedBatch(1,std::span(&first,1),1));
+  Check(!a->NeedsObservation()); // not flushed yet
   a->MarkFlushed();a->AbortUnflushedSignal();Check(!a->failed);
+  Check(a->NeedsObservation());
   Check(!a->completion.CompletedWriteback(1,4,first.ticket));
   a.reset(); // the target graph/scene owner is gone, not the device owner
   Check(!weak.expired());
   auto b=AcquireNativeSegmentSyncGeneration(&device,&context,&persistent);
   Check(b==weak.lock() && b->fence && *b->fence==1u);
-  Check(b->Observe(1));
+  Check(b->NeedsObservation()); // survives scene recreation
+  Check(b->Observe(1));Check(!b->NeedsObservation());
   Check(b->completion.CompletedWriteback(1,4,first.ticket)==first);
   Check(b->completion.NextSignal()==2u);
   Check(b->BeginSignal());
@@ -388,11 +392,12 @@ static void TestSegmentGenerationLifetime(){
   ordered->MarkFlushed();
   Check(ordered->BeginSignal());
   Check(ordered->completion.RecordSubmittedBatch(2,std::span(&second,1),2));
-  Check(ordered->Observe(1));
+  Check(ordered->NeedsObservation());
+  Check(ordered->Observe(1));Check(!ordered->NeedsObservation());
   Check(ordered->CompletedWriteback(1,4,first.ticket)==first);
   Check(!ordered->CompletedWriteback(2,4,second.ticket));
-  ordered->MarkFlushed();
-  Check(ordered->Observe(2));
+  ordered->MarkFlushed();Check(ordered->NeedsObservation());
+  Check(ordered->Observe(2));Check(!ordered->NeedsObservation());
   Check(ordered->CompletedWriteback(2,4,second.ticket)==second);
   // Repeated scene ownership churn must not reset timeline signal identity.
   for(uint64_t i=1;i<=10000u;++i){

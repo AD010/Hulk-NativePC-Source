@@ -81,6 +81,7 @@ class EorNativeFrameExecutor final {
   // A diagnostic callback must not reenter the executor or deliver guest IRQs.
   using SourceCompletionObserver=void (*)(const NativeSegmentCompletion::Record&,uint64_t) noexcept;
   void SetSourceCompletionObserver(SourceCompletionObserver observer) noexcept;
+  bool HasPendingSourceCompletion() const noexcept;
   void RetireCompleted() noexcept;
   void Shutdown() noexcept;
  private:

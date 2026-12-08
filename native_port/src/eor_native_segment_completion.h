@@ -316,6 +316,11 @@ struct NativeSegmentSyncGeneration {
   void AbortUnflushedSignal() noexcept {
     if(signal_pending) {failed=true;signal_pending=false;}
   }
+  // Scheduling hint only. Polling a flushed signal does not authorize
+  // guest writeback; an unflushed or revoked signal needs no timer.
+  bool NeedsObservation() const noexcept {
+    return HasSourceAuthority() && flushed_signal>completion.LastCompleted();
+  }
   bool Observe(uint64_t completed) noexcept {
     if(!HasSourceAuthority())return false;
     if(completed<=flushed_signal && completion.Observe(completed))return HasSourceAuthority();

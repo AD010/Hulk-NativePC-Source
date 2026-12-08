@@ -149,6 +149,10 @@ const char* EorNativeFrameExecutor::LastFailure() const noexcept {
 void EorNativeFrameExecutor::SetSourceCompletionObserver(SourceCompletionObserver observer) noexcept {
   if(state_)state_->source_observer=observer;
 }
+bool EorNativeFrameExecutor::HasPendingSourceCompletion() const noexcept {
+  return state_ && state_->segment_fence && !state_->completion_failed &&
+      state_->segment_sync->NeedsObservation();
+}
 void EorNativeFrameExecutor::RetireCompleted() noexcept {
   if(!state_ || !state_->backend)return;
   if(state_->completion_failed)state_->segment_sync->failed=true;
