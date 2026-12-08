@@ -58,6 +58,17 @@ class NativeIndependentUpperSelections final {
     const auto& state=contents_[slot-1u];
     return state.ready && state.size==size;
   }
+  // Resolve only reads its actual source rectangle. A partial native
+  // clear can prove that rectangle without importing the untouched EDRAM
+  // texels. Never transfer readiness to another owner or extent.
+  bool ResolveRegion(uint32_t slot,uint32_t owner,Extent size,Rect rect) const noexcept {
+    if(slot<1u || slot>3u || !owner || selected_[slot-1u]!=owner)return false;
+    const auto& state=contents_[slot-1u];
+    if(state.size!=size || !size[0] || !size[1] ||
+       rect[0]<0 || rect[1]<0 || rect[2]<=rect[0] || rect[3]<=rect[1] ||
+       uint32_t(rect[2])>size[0] || uint32_t(rect[3])>size[1])return false;
+    return state.ready || state.coverage.Covers(rect,size[0],size[1]);
+  }
   bool ReadyForOpenPrefix() const noexcept {
     for(const auto& state:contents_)if(state.size[0] && !state.ready)return false;
     return true;
@@ -184,6 +195,20 @@ class NativeIndependentSurfaceEpochs final {
     // Selector 4 is exposed by the native graph only as a depth SRV.
     // Uninitialized stencil is not authorized for a subsequent test.
     if(selector==4u)return depth_known_ && depth_ && depth_ready_;
+    return false;
+  }
+  // Partial source coverage never marks the complete image initialized.
+  // Selector 4 copies only depth, not stencil. Keep full Draw and later
+  // Resolve admission unchanged for all other texels.
+  bool ResolveRegion(uint32_t selector,Extent size,Rect rect) const noexcept {
+    if(selector==0u) {
+      if(!color_known_ || !color_ || !ValidRegion(rect,size,color_size_))return false;
+      return color_ready_ || color_clear_.Covers(rect,size[0],size[1]);
+    }
+    if(selector==4u) {
+      if(!depth_known_ || !depth_ || !ValidRegion(rect,size,depth_size_))return false;
+      return depth_ready_ || depth_clear_.Covers(rect,size[0],size[1]);
+    }
     return false;
   }
   uint32_t Color() const noexcept {return color_;}

@@ -287,8 +287,23 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
            !c.gpr[3] || owners.contains(c.gpr[3]))return false;
         if(c.gpr[1]>=1u && c.gpr[1]<=3u) {
           const auto& attachment=(*c.captured_resolve_targets->original_color_attachments)[c.gpr[1]];
-          if(!upper.Resolve(c.gpr[1],c.captured_resolve_color_owner,extent(attachment.extent)))return false;
-        } else if(!epochs.Resolve(c.gpr[1]))return false;
+          const auto size=extent(attachment.extent);
+          if(!upper.Resolve(c.gpr[1],c.captured_resolve_color_owner,size)) {
+            const auto region=xdk::DecodeOriginalColorResolveRegion(c,size[0],size[1]);
+            if(!region || !upper.ResolveRegion(c.gpr[1],c.captured_resolve_color_owner,size,region->source))
+              return false;
+          }
+        } else if(!epochs.Resolve(c.gpr[1])) {
+          const auto size=extent(c.gpr[1]==4u?c.captured_resolve_targets->original_depth_extent:
+                                             c.captured_resolve_targets->original_color_extent);
+          // This independent proof is conservative for differing source
+          // and destination dimensions. The final graph independently
+          // validates the real destination and physical texel coverage.
+          const auto region=c.gpr[1]==4u?
+              xdk::DecodeOriginalDepthResolveRegion(c,size[0],size[1],size[0],size[1]):
+              xdk::DecodeOriginalColorResolveRegion(c,size[0],size[1]);
+          if(!region || !epochs.ResolveRegion(c.gpr[1],size,region->source))return false;
+        }
         if(c.gpr[1]==0u && c.captured_resolve_color_owner!=epochs.Color())return false;
         if(!epochs.MatchesClearExtents(extent(c.captured_resolve_targets->original_color_extent),
             extent(c.captured_resolve_targets->original_depth_extent),

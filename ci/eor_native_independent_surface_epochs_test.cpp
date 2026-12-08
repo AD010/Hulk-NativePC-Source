@@ -169,6 +169,39 @@ static void TestClearRegions(){
   }
   std::cout<<checks<<" independent partial clear transitions and 2400000 aspect checks passed\n";
 }
+static void TestIndependentPartialResolve(){
+  using E=NativeIndependentSurfaceEpochs;
+  using U=NativeIndependentUpperSelections;
+  constexpr E::Extent size{8,8};
+  uint64_t cases=0;
+  for(int32_t split=1;split<8;++split) {
+    E e;U u;
+    Check(e.Observe(4,8));Check(u.Observe({12,16,20}));
+    const E::Rect left{0,0,split,8};
+    Check(e.ClearRegion(0x11u,left,size,size));
+    for(uint32_t slot=1;slot<=3;++slot)Check(u.Clear(slot,left,size));
+    for(int32_t x=0;x<8;++x)for(int32_t y=0;y<8;++y)
+      for(int32_t x2=x+1;x2<=8;++x2)for(int32_t y2=y+1;y2<=8;++y2) {
+        const E::Rect rect{x,y,x2,y2};
+        const bool covered=x2<=split;
+        Check(e.ResolveRegion(0,size,rect)==covered);
+        Check(e.ResolveRegion(4,size,rect)==covered);
+        for(uint32_t slot=1;slot<=3;++slot)
+          Check(u.ResolveRegion(slot,8u+slot*4u,size,rect)==covered);
+        ++cases;
+      }
+    Check(!e.Resolve(0) && !e.Resolve(4) && !e.ReadyForOpenPrefix());
+    Check(!e.DrawWithTests(1u,false)); // depth clear does not initialize stencil
+    Check(!e.ResolveRegion(0,{9,8},left));
+    Check(!e.ResolveRegion(4,size,{0,0,0,8}));
+    Check(!u.ResolveRegion(1,16,size,left));
+    Check(!u.ResolveRegion(2,16,{9,8},left));
+    e.BindColor(4);e.BindDepth(8);
+    Check(!e.ResolveRegion(0,size,left) && !e.ResolveRegion(4,size,left));
+    Check(u.Bind(1,12));Check(!u.ResolveRegion(1,12,size,left));
+  }
+  std::cout<<cases<<" independent partial Resolve rectangle cases passed\n";
+}
 static void TestConstantDepthComparisons(){
   using E=NativeIndependentSurfaceEpochs;
   uint64_t checks=0;
@@ -232,6 +265,7 @@ static void TestExplicitDrawDependencies(){
   std::cout<<checks<<" explicit native Draw dependency cases passed\n";
 }
 int main(){
+  TestIndependentPartialResolve();
   TestExplicitDrawDependencies();
   TestClearRegions();
   TestIndependentUpperSelections();
