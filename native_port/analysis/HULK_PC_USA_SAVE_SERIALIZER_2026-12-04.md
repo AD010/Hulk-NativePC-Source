@@ -119,3 +119,56 @@ Outstanding: recover the complete typed record writers/readers, object
 references and platform-dependent fixed sections, implement direct PC
 state capture and application, prove new-game and campaign round trips,
 then replace the transitional XContent calls. No Windows or game test.
+
+## 2026-12-08 — four typed registries, original body crosswalk
+
+Reopened the exact original PC EXE and USA mapped image (SHA256 identities
+above). Both private saves were re-extracted via libarchive and validated:
+10176/10145 and 24544/24533 total/declared bytes, both CRCs correct.
+No private binary/save bytes are added to source control.
+
+PC envelope writer 004C4C80 calls actual body 004C4880; reader 004C4D00
+calls 004C4A70. USA body veneers 8212B3A0 and 8216D400 resolve to
+8230CCA8 and 8230CFB0. Rechecked ordering of all four dynamic lists:
+PC roots 871B78, 871B8C, 871BA0, 871BB0; USA 82E53B10, 82E53B28,
+82E53B60, 82E53B70. In each case list head is root+8.
+
+PC 004C09D0 and USA 822FC298 serialize node+24 object fields
++4 (hashed ID), +0 (value word), following node+16. PC 004C07A0
+and USA 822FBFE0 load by ID lookup and overwrite the value word,
+skipping an absent key. Constructors 004C0800 and 822FC050 register
+type +12 and Changed_Event_f/b/i suffixes; original strings verified
+in both images. Registration/default routines 004C08A0 and 822FC118
+show type 0 float, 1 bool (byte +0), 2 int (32-bit). The raw word of a
+bool on USA is not interchangeable with a PC word: the first byte
+is the value and other bytes need not be initialized.
+
+Native CaptureUsa authenticates six exact functions, reads all four
+lists with key/object consistency, bounds, monotonic IDs, and two
+semantic snapshots. Requires caller-controlled quiescence, not installed
+as a guest hook. EncodePc/DecodePc serialize typed scalar state into
+PC little-endian ID/value pairs, discard old bool padding, require
+an exact registered type schema on load. The stricter schema check
+and canonical 0/1 boolean requirement are deliberate native policy.
+Type provenance comes from original live registry, not guessed from
+the private save value words. No claim of pointer-free campaign
+sections elsewhere.
+
+Body layout evidence: PC 004C4880/004C43E0 and USA 8230CCA8/8230A830
+write first prefix 4 vs 8 bytes, first list, 1 byte flag, second list,
+36-byte settings, 8-byte nested prefix, third and fourth lists, 12-byte
+records, fixed PC 0x810 vs USA 0x4010 byte block, mid 8-byte records,
+56-byte fixed block, 20-byte records and tail 8-byte records. The mid
+PC 00477140/00477A30 writer/reader pair resolves IDs and uses
+00477880 for progress/index advancement; not a plain registry.
+Semantic recovery of these sections and full state application remains.
+
+GCC and Clang C++20 strict warnings, ASan/UBSan, no AVX: each 4096
+synthetic typed encode/decode fixtures and 1024 synthetic registry
+capture fixtures with actual mapped image pins passed. Wrong pin,
+mismatching key and cyclic link rejected. No PPC execution in these
+fixtures; native codec tested, not actual game memory. Exact new
+header b11420e688c65b43fda45efece773f58fef97bb0 and fixture
+2897dcf1ab287b90e72e83606b2833ce5d09cc0e. Existing CI format
+fixture calls portable tests; optional fourth argument is original
+private mapped image for capture test. Full CI/Windows/game unrun.
