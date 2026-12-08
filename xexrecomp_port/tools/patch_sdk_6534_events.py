@@ -293,8 +293,48 @@ PATCHES = [
 D3D12_PREVIOUS_EVENT = "bool D3D12Backend::WaitForEventQuery() {\n    // An open D3D12 occlusion query cannot span command lists.\n    if (lost_ || open_queries_) return false;\n    if (FAILED(L().cl->Close())) { lost_ = true; return false; }\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    const uint64_t value = ++fence_value_;\n    if (FAILED(queue_->Signal(fence_.Get(), value))) { lost_ = true; return false; }\n    CurrentFrame().fence = value;\n    // Same allocator/recording lifetime as upstream Kick, without\n    // resetting or recycling the allocator while work is in flight.\n    if (FAILED(L().cl->Reset(CurrentFrame().alloc.Get(), nullptr))) { lost_ = true; return false; }\n    Rebind();\n    const uint64_t until = GetTickCount64() + 5000u;\n    do {\n        const uint64_t done = fence_->GetCompletedValue();\n        if (done == UINT64_MAX || FAILED(dev_->GetDeviceRemovedReason())) { lost_ = true; return false; }\n        if (done >= value) return true;\n        Sleep(1);\n    } while (GetTickCount64() < until);\n    return false;\n}\n\nbool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"
 D3D12_EVENT_ANCHOR = "bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"
 
+# Applied after the event/query changes; reversed before checking upstream.
+VULKAN_RECORDING_PAIRS = [
+  [
+    "    void Begin();",
+    "    bool Begin();"
+  ],
+  [
+    "void VulkanBackend::Begin() {\n    Frame& f = CurrentFrame();\n    if (f.used + 2 > f.buffers.size()) {\n        VkCommandBuffer cbs[2];\n        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};\n        ai.commandPool = f.pool;\n        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;\n        ai.commandBufferCount = 2;\n        vkAllocateCommandBuffers(device_, &ai, cbs);\n        f.buffers.insert(f.buffers.end(), std::begin(cbs), std::end(cbs));\n    }\n    f.upload = f.buffers[f.used];\n    f.cmd = f.buffers[f.used + 1];\n    f.used += 2;\n    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};\n    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;\n    vkBeginCommandBuffer(f.upload, &bi);\n    vkBeginCommandBuffer(f.cmd, &bi);\n    Unbind();\n}",
+    "bool VulkanBackend::Begin() {\n    if (lost_) return false;\n    Frame& f = CurrentFrame();\n    if (f.used > f.buffers.size()) {\n        lost_ = true;\n        return false;\n    }\n    if (f.buffers.size() - f.used < 2) {\n        VkCommandBuffer cbs[2]{};\n        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};\n        ai.commandPool = f.pool;\n        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;\n        ai.commandBufferCount = 2;\n        if (vkAllocateCommandBuffers(device_, &ai, cbs) != VK_SUCCESS) {\n            lost_ = true;\n            LOGE(\"Vulkan: native command buffer allocation failed\");\n            return false;\n        }\n        f.buffers.insert(f.buffers.end(), std::begin(cbs), std::end(cbs));\n    }\n    const VkCommandBuffer upload = f.buffers[f.used];\n    const VkCommandBuffer cmd = f.buffers[f.used + 1];\n    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};\n    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;\n    if (vkBeginCommandBuffer(upload, &bi) != VK_SUCCESS ||\n        vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS) {\n        lost_ = true;\n        LOGE(\"Vulkan: native command buffer begin failed\");\n        return false;\n    }\n    // Publish only a complete recording pair. On partial failure the pool\n    // retains ownership; no further recording or recycling is permitted.\n    f.upload = upload;\n    f.cmd = cmd;\n    f.used += 2;\n    Unbind();\n    return true;\n}"
+  ],
+  [
+    "    LoadPipelineCache();\n    Begin();\n    CreateDummies();",
+    "    LoadPipelineCache();\n    if (!Begin()) return false;\n    CreateDummies();"
+  ],
+  [
+    "    const uint64_t value = value_;\n    Begin();\n    VkSemaphoreWaitInfo",
+    "    const uint64_t value = value_;\n    if (!Begin()) return false;\n    VkSemaphoreWaitInfo"
+  ],
+  [
+    "        if (lost_) return false;\n        Begin();\n    }\n    const uint64_t completed",
+    "        if (lost_ || !Begin()) return false;\n    }\n    const uint64_t completed"
+  ],
+  [
+    "                if (lost_) return;\n                Begin();\n            }\n            VkSemaphoreWaitInfo",
+    "                if (lost_ || !Begin()) return;\n            }\n            VkSemaphoreWaitInfo"
+  ],
+  [
+    "    if (!RecycleFrame(CurrentFrame())) return;\n    Begin();",
+    "    if (!RecycleFrame(CurrentFrame()) || !Begin()) return;"
+  ],
+  [
+    "    Begin();\n    std::vector<uint8_t> px(readback.mem.map,",
+    "    if (!Begin()) {\n        Retire(copy);\n        Retire(readback);\n        return;\n    }\n    std::vector<uint8_t> px(readback.mem.map,"
+  ]
+]
+
 def apply(source, expected, pairs):
     original = source
+    if expected == "2a14ec1933a6f6da7121ba59eb5edd13e1feda52":
+        for before, after in reversed(VULKAN_RECORDING_PAIRS):
+            if original.count(after) == 1:
+                original = original.replace(after, before)
     # Normalize previous Vulkan completion anchors before checking the pin.
     if expected == "2a14ec1933a6f6da7121ba59eb5edd13e1feda52":
         for previous, before in [["uint32_t VulkanBackend::BeginCountedDraw() {\n    if (open_queries_.empty()) return UINT32_MAX;\n    const auto unavailable = [&]() -> uint32_t {\n        // Do not fabricate a visibility count. Pool exhaustion needs\n        // separate recovery; keep any affected result uncertified.\n        for (uint32_t open : open_queries_) {\n            if (title_queries_[open].complete)\n                LOGE(\"Vulkan: incomplete title occlusion measurement\");\n            title_queries_[open].complete = false;\n        }\n        return UINT32_MAX;\n    };\n    if (!query_pool_) return unavailable();\n    const uint32_t q = query_next_;\n    const uint64_t completed = Completed();\n    auto read = [&](uint32_t slot) -> std::optional<uint64_t> {\n        uint64_t samples = 0;\n        if (vkGetQueryPoolResults(device_, query_pool_, slot, 1, sizeof(samples), &samples,\n                                  sizeof(samples), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return {};\n        return samples;\n    };\n    // This executes inside rendering: never submit/rewind its command\n    // buffer here. A title's retained generation owns the old sample.\n    if (!::hulk::xex6534::Reusable(query_samples_[q], completed, read)) return unavailable();\n    query_next_ = (query_next_ + 1) % kQueries;\n    auto sample = std::make_shared<::hulk::xex6534::QuerySample>(\n        ::hulk::xex6534::QuerySample{q, value_ + 1, {}});\n    query_samples_[q] = sample;\n    vkCmdResetQueryPool(UploadCmd(), query_pool_, q, 1);\n    vkCmdBeginQuery(Cmd(), query_pool_, q, precise_ ? VK_QUERY_CONTROL_PRECISE_BIT : 0);\n    for (uint32_t open : open_queries_) {\n        title_queries_[open].draws.push_back(sample);\n        title_queries_[open].value = value_ + 1;\n    }\n    return q;\n}","uint32_t VulkanBackend::BeginCountedDraw() {\n    if (open_queries_.empty() || !query_pool_) return UINT32_MAX;\n    uint32_t q = query_next_;\n    if (query_value_[q] > Completed()) return UINT32_MAX;\n    query_next_ = (query_next_ + 1) % kQueries;\n    vkCmdResetQueryPool(UploadCmd(), query_pool_, q, 1);\n    query_value_[q] = value_ + 1;\n    vkCmdBeginQuery(Cmd(), query_pool_, q, precise_ ? VK_QUERY_CONTROL_PRECISE_BIT : 0);\n    for (uint32_t open : open_queries_) {\n        title_queries_[open].draws.push_back(q);\n        title_queries_[open].value = value_ + 1;\n    }\n    return q;\n}"],["    if (lost_ || t.open || !t.complete) return false;\n    // A GetData poll can be the last command before the title waits.\n    // Submit outstanding draws now, not only when Present arrives.\n    if (t.value > value_) {\n        Submit(false);\n        if (lost_) return false;\n        Begin();\n    }\n    const uint64_t completed = Completed();\n    if (t.value > completed) return false;\n    auto read = [&](uint32_t slot) -> std::optional<uint64_t> {\n        uint64_t n = 0;\n        if (vkGetQueryPoolResults(device_, query_pool_, slot, 1, sizeof(n), &n, sizeof(n),\n                                  VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return {};\n        return n;\n    };\n    const auto sum = ::hulk::xex6534::Sum(t.draws, completed, read);\n    if (!sum) return false;\n    samples = *sum;\n    return true;","    if (t.open || t.value > Completed()) return false;\n    uint64_t sum = 0;\n    for (uint32_t d : t.draws) {\n        uint64_t n = 0;\n        VkQueryResultFlags flags = VK_QUERY_RESULT_64_BIT;\n        if (vkGetQueryPoolResults(device_, query_pool_, d, 1, sizeof(n), &n, sizeof(n), flags) == VK_SUCCESS) sum += n;\n    }\n    samples = uint32_t(std::min<uint64_t>(sum, UINT32_MAX));\n    return true;"],["void VulkanBackend::Draw(const State& s, const DrawArgs& a) {\n    if (!s.vs || !s.consts || !s.fetch || !a.count) return;\n    // a cull of both faces draws nothing\n    if (Bits(s.Reg(kPaSuScModeCntl), 0, 2) == 3) return;\n    // The oldest physical query slot must finish before it can be\n    // reset. Do this before preparing any resources for this draw:\n    // Submit closes an earlier rendering scope, never a live draw.\n    if (!open_queries_.empty() && query_pool_) {\n        const auto& prior = query_samples_[query_next_];\n        if (prior && prior->submission > Completed()) {\n            const uint64_t value = prior->submission;\n            if (value > value_) {\n                Submit(false);\n                if (lost_) return;\n                Begin();\n            }\n            VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};\n            wi.semaphoreCount = 1;\n            wi.pSemaphores = &timeline_;\n            wi.pValues = &value;\n            const VkResult result = vkWaitSemaphores(device_, &wi, 5000000000ull);\n            if (result == VK_ERROR_DEVICE_LOST) { lost_ = true; return; }\n            // For a timeout or failed read BeginCountedDraw will\n            // explicitly mark the result incomplete, never invent it.\n        }\n    }","void VulkanBackend::Draw(const State& s, const DrawArgs& a) {\n    if (!s.vs || !s.consts || !s.fetch || !a.count) return;\n    // a cull of both faces draws nothing\n    if (Bits(s.Reg(kPaSuScModeCntl), 0, 2) == 3) return;"]]:
@@ -314,6 +354,11 @@ def apply(source, expected, pairs):
         raise ValueError("Unexpected renderer source")
     for before, after in pairs:
         original = original.replace(before, after)
+    if expected == "2a14ec1933a6f6da7121ba59eb5edd13e1feda52":
+        for before, after in VULKAN_RECORDING_PAIRS:
+            if original.count(before) != 1:
+                raise ValueError("Unexpected Vulkan recording source")
+            original = original.replace(before, after)
     return original
 
 def main():
