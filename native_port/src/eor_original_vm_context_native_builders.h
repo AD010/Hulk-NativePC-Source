@@ -16,6 +16,7 @@
 #include "eor_original_vm_context_input_builders.h"
 #include "eor_original_vm_context_sprint_builders.h"
 #include "eor_original_vm_context_ground_builders.h"
+#include "eor_original_vm_context_combat_extra_builders.h"
 
 namespace hulk::eor::source_fields {
 // Dispatch only authenticated original method identities (record thunk or
@@ -53,6 +54,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
       if(TryBuildOriginalContextInput(method,frame,ops))return true;
       if(TryBuildOriginalContextSprint(method,frame,ops))return true;
       if(TryBuildOriginalContextGround(method,frame,ops))return true;
+      if(TryBuildOriginalContextCombatExtra(method,frame,ops))return true;
       if(TryBuildOriginalContextWallPickup(method,frame,ops))return true;
       if constexpr(requires(std::uint32_t a){ops.ReadHalf(a);ops.CallContextChatterSound(a,a,a,a,a,a,a,a);}){
         if(TryBuildOriginalContextChatter(method,frame,ops))return true;
