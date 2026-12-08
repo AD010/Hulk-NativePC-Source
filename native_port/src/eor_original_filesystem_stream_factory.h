@@ -46,11 +46,18 @@ template<class Ops,class Services> std::uint32_t CreateOriginalFileStreamWithSer
 template<class Ops> std::uint32_t CreateOriginalFileStream(std::uint32_t p,std::uint32_t path,std::uint32_t format,std::uint32_t flags,std::uint32_t third,std::uint32_t kind,std::uint32_t scratch,Ops& ops){return CreateOriginalFileStreamWithServices(p,path,format,flags,third,kind,scratch,ops,ops);}
 // USA 826F5D78. Nested 826F5968 does not own the supplied object.
 // The outer factory releases the private buffer before deleting on failure.
-template<class Ops,class Services> std::uint32_t CreateOriginalBufferedFileStreamWithServices(std::uint32_t p,std::uint32_t path,std::uint32_t format,std::uint32_t flags,std::uint32_t third,std::uint32_t kind,std::uint32_t type,std::uint32_t scratch,Ops& ops,Services& services){
+template<bool CloseRejected=false,class Ops,class Services> std::uint32_t CreateOriginalBufferedFileStreamWithServices(std::uint32_t p,std::uint32_t path,std::uint32_t format,std::uint32_t flags,std::uint32_t third,std::uint32_t kind,std::uint32_t type,std::uint32_t scratch,Ops& ops,Services& services){
   const bool owned=!p;if(owned){p=ops.AllocateVmValue(824u,29u);if(p)ConstructOriginalBufferedFileStreamWithServices(p,type,ops,services);}
   if(!p)return 0u;
-  if(CreateOriginalFileStreamWithServices(p,path,format,flags,third,kind,scratch,ops,services)&&!(ops.CallOriginalFileStreamMode(ops.ReadWord(ops.ReadWord(p)+28u),p)&2u)&&InitializeOriginalBufferedFileStream(p,ops))return p;
-  ReleaseOriginalBufferedFileStream(p,ops);if(owned)ops.CallOriginalFileStreamDelete(ops.ReadWord(ops.ReadWord(p)),p,1u);return 0u;
+  const bool opened=CreateOriginalFileStreamWithServices(p,path,format,flags,third,kind,scratch,ops,services)!=0u;
+  if(opened&&!(ops.CallOriginalFileStreamMode(ops.ReadWord(ops.ReadWord(p)+28u),p)&2u)&&InitializeOriginalBufferedFileStream(p,ops))return p;
+  ReleaseOriginalBufferedFileStream(p,ops);
+  if(owned){
+    // Explicitly opt-in native deviation; the default remains source-exact.
+    if constexpr(CloseRejected){if(opened)services.CloseRejectedFileStream(p);}
+    ops.CallOriginalFileStreamDelete(ops.ReadWord(ops.ReadWord(p)),p,1u);
+  }
+  return 0u;
 }
 template<class Ops> std::uint32_t CreateOriginalBufferedFileStream(std::uint32_t p,std::uint32_t path,std::uint32_t format,std::uint32_t flags,std::uint32_t third,std::uint32_t kind,std::uint32_t type,std::uint32_t scratch,Ops& ops){return CreateOriginalBufferedFileStreamWithServices(p,path,format,flags,third,kind,type,scratch,ops,ops);}
 } // namespace hulk::eor::source_fields
