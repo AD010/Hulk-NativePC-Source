@@ -141,6 +141,7 @@
 #include "eor_original_disposal_archive_path_test.h"
 #include "eor_original_filesystem_registry_test.h"
 #include "eor_original_filesystem_name_storage_test.h"
+#include "eor_original_filesystem_stream_factory_test.h"
 #include "eor_original_effect_attachment_destruction_test.h"
 #include "eor_original_world_removal_test.h"
 #include "eor_original_object_event_teardown_test.h"
@@ -319,6 +320,7 @@ inline void TestOriginalOwnership() {
   TestOriginalDisposalFileSystem();
   TestOriginalFileSystemRegistry();
   TestOriginalFileSystemNameStorage();
+  TestOriginalFileSystemStreamFactories();
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();
   TestOriginalObjectEventTeardown();
