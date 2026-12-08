@@ -429,6 +429,45 @@ static void TestSealedSourceAuthority(){
   {OriginalSegmentAuthority auth;G g(&d,&c,&auth);const NativeSegmentBoundary bad{4,0,0};Check(!g.ValidateSealedPrefix(1,std::span(&bad,1),9,4,0));Check(auth.Valid());Check(g.ValidateSealedPrefix(1,{},9,4,0));g.InvalidateSource();Check(!auth.Valid() && !g.failed);}
   std::cout<<cases<<" sealed-prefix transition cases passed\n";
 }
+static void TestWritebackContinuity(){
+  uint64_t trials=0;
+  for(unsigned i=0;i<10000u;++i)for(bool new_frame:{false,true})for(unsigned mode=0;mode<5u;++mode){
+    NativeSegmentCompletion ledger;
+    const uint32_t ticket=0xfffffffeu+i*2u;
+    const NativeSegmentBoundary first{4u,ticket,1u,OriginalFenceWritebackIdentity{0x10000u,1u,0x2000u}};
+    auto second=first;second.prefix=2u;second.ticket+=mode==1u?4u:2u;
+    if(mode==2u)second.device=8u;
+    if(mode==3u)second.writeback->address+=8u;
+    if(mode==4u){second.writeback->segment+=1u;second.writeback->cursor+=4u;}
+    const uint64_t frame=(new_frame || mode==2u)?2u:1u;
+    unsigned calls=0;
+    const auto commit=[&](const NativeSegmentBoundary&) noexcept {++calls;return true;};
+    Check(ledger.RecordSubmittedBatch(1,std::span(&first,1),1));Check(ledger.Observe(1));
+    Check(ledger.TryCommitWriteback(1,first,commit));
+    Check(ledger.RecordSubmittedBatch(frame,std::span(&second,1),2));Check(ledger.Observe(2));
+    Check(ledger.Completed(frame,second.device,second.ticket)==true);
+    const bool continuous=mode==0u || mode==4u;
+    Check(ledger.TryCommitWriteback(frame,second,commit)==continuous);
+    Check(calls==(continuous?2u:1u));
+    auto third=second;third.ticket+=2u;third.prefix+=1u;
+    Check(ledger.RecordSubmittedBatch(frame,std::span(&third,1),3));Check(ledger.Observe(3));
+    Check(ledger.TryCommitWriteback(frame,third,commit)==continuous);
+    ++trials;
+  }
+  // A delivered anchor survives retirement of the whole older record.
+  NativeSegmentCompletion ledger;
+  const auto commit=[](const NativeSegmentBoundary&) noexcept {return true;};
+  for(uint32_t i=1;i<=NativeSegmentCompletion::Capacity+2u;++i){
+    NativeSegmentBoundary mark{4u,i*2u,1u,OriginalFenceWritebackIdentity{0x10000u,1u,0x2000u}};
+    Check(ledger.RecordSubmittedBatch(i,std::span(&mark,1),i));Check(ledger.Observe(i));
+    Check(ledger.TryCommitWriteback(i,mark,commit));
+  }
+  const uint64_t frame=NativeSegmentCompletion::Capacity+3u;
+  NativeSegmentBoundary gap{4u,uint32_t(frame*2u+2u),1u,OriginalFenceWritebackIdentity{0x10000u,1u,0x2000u}};
+  Check(ledger.RecordSubmittedBatch(frame,std::span(&gap,1),frame));Check(ledger.Observe(frame));
+  Check(!ledger.TryCommitWriteback(frame,gap,commit));
+  std::cout<<trials<<" writeback continuity cases passed\n";
+}
 static void TestWritebackCommit(){
   struct Device {};struct Context {};
   using G=NativeSegmentSyncGeneration<Device,Context,int>;
@@ -548,6 +587,7 @@ int main(){
   TestRecoveryRevokesSourceAuthority();
   TestSealedSourceAuthority();
   TestWritebackCommit();
+  TestWritebackContinuity();
   TestTicketChronology();
   NativeSegmentCompletion q;
   const std::array<NativeSegmentBoundary,3> batch{{{4,0xfffffffeu,3},{4,0,3},{4,2,9}}};
