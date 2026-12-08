@@ -129,6 +129,31 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         module = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
         self.assertIn('if (verify_only && !native_x_renderer::Renders())', module)
         self.assertIn("[HULK/VERIFY] Xenos visible", module)
+    def test_full_shader_bank_boot_authorizes_authenticated_scroll_projection(self):
+        # The real private-bank regression proves the original 35507B65
+        # shader/CTAB and 2560x1600 matrix adaptation. Guard the separate
+        # application integration: ordinary retail startup must call that
+        # *same* proof before publishing the loaded immutable shader bank.
+        app = (ROOT / "native_port/src/incredible_hulk_app.h").read_text()
+        self.assertIn('#include "eor_live_projection.h"', app)
+        body = app.split("void OnFinalizePaths(", 1)[1].split(
+            "void OnPostLoadXexImage()", 1)[0]
+        load = body.index("bank->Load(private_bank);")
+        effects = body.index("eor_effects_ = std::move(effects);")
+        reflection = body.index("eor_reflection_ = std::move(reflection);")
+        call = body.index("aot::AuthorizeScrollProjection(")
+        publish = body.index("eor_aot_ = std::move(bank);")
+        self.assertEqual(body.count("aot::AuthorizeScrollProjection("), 1)
+        self.assertLess(load, call)
+        self.assertLess(effects, call)
+        self.assertLess(reflection, call)
+        self.assertLess(call, publish)
+        self.assertIn("if (eor_effects_ && eor_reflection_)", body[reflection:publish])
+        self.assertIn("source=initial_load", body[call:publish])
+        self.assertIn("35507B65", body[call:publish])
+        self.assertIn("AuthorizeScrollProjection(",
+            (ROOT / "native_port/src/eor_live_projection.h").read_text())
+
     def test_win32_manifest_declares_native_os_and_dpi(self):
         import xml.etree.ElementTree as ET
         root=ET.parse(ROOT / "native_port/src/incredible_hulk.manifest").getroot()
