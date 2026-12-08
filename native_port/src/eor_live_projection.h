@@ -108,9 +108,9 @@ struct OriginalCatalogProjectionAudit {
   bool operator==(const OriginalCatalogProjectionAudit&) const noexcept=default;
 };
 // Audit the complete authenticated effect catalog, rather than waiting for
-// a failed frame to name the next shader. Only the same proven World/ViewProj
-// register ABI is eligible. AuthorizeVerifiedWorldViewPosition still requires
-// an audited executable or a successful instruction-level clip proof.
+// a failed frame to name the next shader. The historical c11 ABI is
+// retained; other reflected spans require independent instruction-level
+// proof that scaling their two rows affects only Position X/Y.
 template<class Effects>
 OriginalCatalogProjectionAudit AuthorizeOriginalCatalogProjection(
     ShaderBank& bank,const Effects& effects,const ReflectionBank& reflection) {
@@ -120,13 +120,23 @@ OriginalCatalogProjectionAudit AuthorizeOriginalCatalogProjection(
     const auto* vertex=bank.Find(vs,Stage::Vertex);
     const auto* reflected=reflection.Find(vs,Stage::Vertex);
     if(!vertex || !bank.Find(ps,Stage::Pixel) || !reflected ||
-       reflected->world.index!=7u || reflected->world.count!=4u ||
-       reflected->view_projection.index!=11u || reflected->view_projection.count!=4u ||
-       !examined.insert(vs).second ||
-       !ScalarReadsOriginalMatrix(*vertex,reflected->world) ||
-       !ScalarReadsOriginalMatrix(*vertex,reflected->view_projection))return;
+       !examined.insert(vs).second)return;
+    std::array<uint32_t,2> candidates{};
+    size_t count=0;
+    for(const auto range:{reflected->view_projection,reflected->sky_view_projection})
+      if(range.Present() && ScalarReadsOriginalMatrix(*vertex,range))
+        candidates[count++]=range.index;
+    if(!count)return;
     ++result.candidates;
-    if(bank.AuthorizeVerifiedWorldViewPosition(vs))++result.verified;
+    // Keep the historically audited ABI unchanged. All other matrices
+    // require their own executable proof, not a guessed c11 register.
+    const bool historic=reflected->world.index==7u && reflected->world.count==4u &&
+        reflected->view_projection.index==11u && reflected->view_projection.count==4u &&
+        ScalarReadsOriginalMatrix(*vertex,reflected->world) &&
+        ScalarReadsOriginalMatrix(*vertex,reflected->view_projection) &&
+        bank.AuthorizeVerifiedWorldViewPosition(vs);
+    if(historic || bank.AuthorizeVerifiedClipRows(vs,std::span<const uint32_t>(candidates).first(count)))
+      ++result.verified;
   });
   return result;
 }
@@ -135,8 +145,9 @@ inline bool HasOriginalPixelSpaceProjection(const Blob& vertex,
     uint32_t width,uint32_t height) {
   if(!captured.complete_float_banks || reflection.stage!=Stage::Vertex)return false;
   const auto range=reflection.view_projection;
+  const auto verified=VerifiedPositionRowBase(vertex);
   if(!range.Present() || !ScalarReadsOriginalMatrix(vertex,range) ||
-     (vertex.scalar_verified_world_view_position && range.index!=11u))return false;
+     (verified && range.index!=*verified))return false;
   std::array<float,16> matrix{};
   for(uint32_t i=0;i<4;++i) {
     const auto reg=xdk::ReadOriginalShaderFloat4(captured,xdk::OriginalShaderStage::Vertex,range.index+i);
@@ -144,7 +155,7 @@ inline bool HasOriginalPixelSpaceProjection(const Blob& vertex,
     std::copy(reg->begin(),reg->end(),matrix.begin()+i*4);
   }
   return camera::IsOriginalPixelSpaceProjection(matrix,width,height,
-      vertex.scalar_verified_world_view_position ? camera::ClipMatrixConvention::ColumnVector :
+      verified ? camera::ClipMatrixConvention::ColumnVector :
                                                camera::ClipMatrixConvention::Unknown);
 }
 struct LivePerspectiveProjection {
@@ -159,13 +170,13 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
   // c11..c14 alone define clip Position. Other reflected matrix names
   // (including a separately read World or Sky alias) cannot make that
   // known output ambiguous or substitute for a corrupt position matrix.
-  const bool audited_position=vertex.scalar_verified_world_view_position;
-  if(audited_position &&
+  const auto audited_position=VerifiedPositionRowBase(vertex);
+  if(vertex.scalar_verified_world_view_position &&
      (reflection.view_projection.index!=11u || reflection.view_projection.count!=4u))
     return {};
   std::optional<LivePerspectiveProjection> unique;
   for(const auto range:{reflection.view_projection,reflection.sky_view_projection}) {
-    if(audited_position && (range.index!=11u || range.count!=4u))continue;
+    if(audited_position && (range.index!=*audited_position || range.count!=4u))continue;
     if(!range.Present() || !ScalarReadsOriginalMatrix(vertex,range))continue;
     std::array<float,16> matrix{};
     bool complete=true;
@@ -175,8 +186,7 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
       std::copy(reg->begin(),reg->end(),matrix.begin()+i*4);
     }
     if(!complete)continue;
-    const bool exact_position=vertex.scalar_verified_world_view_position &&
-        range.index==11u && reflection.view_projection.index==11u;
+    const bool exact_position=audited_position && range.index==*audited_position;
     auto convention=IdentifyLivePerspectiveStorage(matrix,guest_aspect);
     const bool perspective=convention.has_value() &&
         (!exact_position || *convention==camera::ClipMatrixConvention::ColumnVector);

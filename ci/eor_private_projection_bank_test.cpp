@@ -391,7 +391,7 @@ int main(int argc,char** argv) {
     std::set<aot::Digest> previously_verified;
     effects.ForEachPair([&](uint32_t,uint32_t,const aot::Digest& vs,const aot::Digest&) {
       const auto* v=bank.Find(vs,aot::Stage::Vertex);
-      if(v && v->scalar_verified_world_view_position)previously_verified.insert(vs);
+      if(v && aot::VerifiedPositionRowBase(*v))previously_verified.insert(vs);
     });
     const auto audit=aot::AuthorizeOriginalCatalogProjection(bank,effects,reflection);
     Require(audit.verified>0u && audit.verified<=audit.candidates &&
@@ -404,32 +404,53 @@ int main(int argc,char** argv) {
       if(!checked.insert(vs).second)return;
       const auto* v=bank.Find(vs,aot::Stage::Vertex);
       const auto* r=reflection.Find(vs,aot::Stage::Vertex);
-      if(!v || !v->scalar_verified_world_view_position || previously_verified.contains(vs))return;
+      if(!v || previously_verified.contains(vs))return;
+      const auto base=aot::VerifiedPositionRowBase(*v);
+      if(!base)return;
       ++added;
-      Require(r && r->world.index==7u && r->world.count==4u &&
-          r->view_projection.index==11u && r->view_projection.count==4u &&
-          aot::ScalarReadsOriginalMatrix(*v,r->world) &&
-          aot::ScalarReadsOriginalMatrix(*v,r->view_projection),
-          "Catalog projection changed original register ABI");
+      Require(r!=nullptr,"Catalog projection reflection absent");
+      const auto first=*base;
+      bool reflected=false;
+      for(const auto range:{r->view_projection,r->sky_view_projection})
+        if(range.index==first && aot::ScalarReadsOriginalMatrix(*v,range))reflected=true;
+      Require(reflected,"Catalog projection changed original register ABI");
+      if(!v->scalar_verified_world_view_position)
+        Require(bool(aot::ProveScalarClipRowScaling(v->spirv,first)),
+            "Catalog alternate rows lack executable proof");
       xdk::OriginalShaderRegisters captured{};
       captured.complete_float_banks=true;
       captured.finite_vertex.fill(UINT64_MAX);
       const std::array<float,16> matrix{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-      std::copy(matrix.begin(),matrix.end(),captured.vertex.begin()+44);
+      const size_t offset=size_t(first)*4u;
+      std::copy(matrix.begin(),matrix.end(),captured.vertex.begin()+offset);
       for(const auto& output:outputs) {
         const auto corrected=aot::AdaptLiveDirectScalarProjection(*v,*r,captured,
-            16./9.,output.width,output.height,11u,hulk::camera::ClipMatrixConvention::ColumnVector);
+            16./9.,output.width,output.height,first,hulk::camera::ClipMatrixConvention::ColumnVector);
         Require(corrected.size()==captured.vertex.size() &&
-            std::abs(corrected[44]-output.x)<1e-6 &&
-            std::abs(corrected[49]-output.y)<1e-6,
+            std::abs(corrected[offset]-output.x)<1e-6 &&
+            std::abs(corrected[offset+5u]-output.y)<1e-6,
             "Catalog projection aspect correction changed");
         for(size_t i=0;i<corrected.size();++i)
-          if(i!=44u && i!=49u)Require(corrected[i]==captured.vertex[i],
+          if(i!=offset && i!=offset+5u)Require(corrected[i]==captured.vertex[i],
               "Catalog projection unrelated constant changed");
       }
     });
     std::cout<<"[HULK/PRIVATE-PROJECTION] catalog candidates="<<audit.candidates
              <<" verified="<<audit.verified<<" newly_verified="<<added<<'\n';
+    const std::array<uint32_t,2> distinct{7u,19u},alias{19u,19u},invalid{253u,UINT32_MAX};
+    const auto all=[](uint32_t){return true;};
+    Require(!aot::SelectUniqueVerifiedClipRows(distinct,all) &&
+        aot::SelectUniqueVerifiedClipRows(alias,all)==19u &&
+        !aot::SelectUniqueVerifiedClipRows(invalid,all) &&
+        aot::SelectUniqueVerifiedClipRows(distinct,[](uint32_t row){return row==19u;})==19u,
+        "Unique clip register proof selection changed");
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest&) {
+      if(effect!=0xFDCBCFACu || pass!=1u)return;
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      const auto first=v?aot::VerifiedPositionRowBase(*v):std::nullopt;
+      std::cout<<"[HULK/PRIVATE-PROJECTION] FDCBCFAC catalog verified rows="
+               <<first.value_or(UINT32_MAX)<<'\n';
+    });
     return 0;
   } catch(const std::exception&) {
     // Private data stays on the ephemeral runner. Do not propagate

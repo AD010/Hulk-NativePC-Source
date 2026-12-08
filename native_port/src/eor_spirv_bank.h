@@ -62,7 +62,27 @@ struct Blob {
   // Audited original source SHA + exact translated module fingerprint.
   // Never infer this property from effect name or matrix shape alone.
   bool scalar_verified_world_view_position=false;
+  // Independently proved reflected Position rows. Unlike the historic
+  // c11 family, these may occupy another register span in the USA bank.
+  std::optional<uint32_t> scalar_verified_clip_row_base{};
 };
+inline std::optional<uint32_t> VerifiedPositionRowBase(const Blob& vertex) noexcept {
+  if(vertex.stage!=Stage::Vertex)return {};
+  if(vertex.scalar_verified_world_view_position)return 11u;
+  return vertex.scalar_verified_clip_row_base;
+}
+// A second reflected name may refer to the same matrix. Two genuinely
+// different proven spans are ambiguous; do not choose by iteration order.
+template<class Prove>
+std::optional<uint32_t> SelectUniqueVerifiedClipRows(std::span<const uint32_t> candidates,Prove&& prove) {
+  std::optional<uint32_t> result;
+  for(uint32_t first:candidates) {
+    if(first>252u || (result && *result==first) || !prove(first))continue;
+    if(result)return {};
+    result=first;
+  }
+  return result;
+}
 // Compare every executable word, ID, decoration and reflection name.
 // Only standard source/line debug records are not part of execution.
 // In particular OpName/OpMemberName are NOT ignored: the host uses names
@@ -154,6 +174,7 @@ class ShaderBank {
   const Blob* Find(const Digest& shader_sha256, Stage stage) const;
   // Load-time only, before publishing an immutable bank to render workers.
   bool AuthorizeVerifiedWorldViewPosition(const Digest& source);
+  bool AuthorizeVerifiedClipRows(const Digest& source,std::span<const uint32_t> candidates);
   // Lazily analyze only shaders actually used by the game. Concurrent
   // readers share the same immutable result; a new bank has a new cache.
   std::shared_ptr<const std::vector<SpirvImageResource>> Images(

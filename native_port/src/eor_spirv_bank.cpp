@@ -235,6 +235,17 @@ bool ShaderBank::AuthorizeVerifiedWorldViewPosition(const Digest& source) {
   return false;
 }
 
+bool ShaderBank::AuthorizeVerifiedClipRows(const Digest& source,std::span<const uint32_t> candidates) {
+  auto it=shaders_.find(source);
+  if(it==shaders_.end() || it->second.stage!=Stage::Vertex ||
+     it->second.scalar_verified_world_view_position)return false;
+  auto& candidate=it->second;
+  candidate.scalar_verified_clip_row_base=SelectUniqueVerifiedClipRows(candidates,[&](uint32_t first) {
+    return bool(ProveScalarClipRowScaling(candidate.spirv,first));
+  });
+  return candidate.scalar_verified_clip_row_base.has_value();
+}
+
 const Blob* ShaderBank::Find(const Digest& sha, Stage stage) const {
   auto it = shaders_.find(sha);
   return it != shaders_.end() && it->second.stage == stage ? &it->second : nullptr;
