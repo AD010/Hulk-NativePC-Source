@@ -90,3 +90,32 @@ values, all non-table segments, real platform-specific content-owner
 implementation and exact save/load integration. No runtime code,
 workflow, binaries or game data changed in this pass. No full
 decompilation or Windows gameplay acceptance claimed.
+
+## 2026-12-08 — native PC output boundary (not yet a campaign serializer)
+
+The requested final storage model is the original Windows-style standalone
+HULK.SAV, with no persistent Xbox XContent, XUID, XENON tag, BE payload,
+HPR mirror or console package directory needed to load progress. A staged
+Xbox-format slot is transitional, not the final implementation. Existing
+retail and legacy progress must not be overwritten or silently migrated.
+
+The new pure host EncodeRetailPcSaveEnvelope implements the proven PC
+writer envelope from 004C4C10 / 004C4C80 / 004C4E10: original dynamic
+extent, little-endian 12-byte header, PC_LOW writer tag and CRC over
+padded payload. It requires a separately serialized PC payload of exactly
+the declared size; it does not transform an Xbox payload or claim the
+opaque sections are decoded. Deterministic zero padding is a new native
+policy. No live save publication or load hook is enabled by this change.
+
+GCC and Clang C++20 strict warnings, ASan/UBSan, no AVX/AVX2: 4096
+synthetic envelope scenarios and 8193 size/overflow rejection scenarios
+per compiler. The locally tested new header and test Git blobs are
+4f79747e004a825946c12da1c90a2ff9f37408cf and
+a51b6b61f7b38360f793d64a9f4e468753f92e72. CRC and name CRC dependencies
+matched full source blobs; the 1198-byte extent helper prefix matched
+FNV-1a-32 24c59677 (unused guest route not verified byte-for-byte).
+The fixture is wired into the existing save format regression.
+Outstanding: recover the complete typed record writers/readers, object
+references and platform-dependent fixed sections, implement direct PC
+state capture and application, prove new-game and campaign round trips,
+then replace the transitional XContent calls. No Windows or game test.
