@@ -72,14 +72,14 @@ struct OriginalEffectCreateScratch {std::uint32_t probe,attached_matrix,detached
 // remains explicit. World, Matrix and Attachment callables compose the
 // recovered functions and their remaining original services. All calls
 // synchronous; no fabricated membership.
-template<class Ops,class World,class Matrix,class Attachment> std::uint32_t CreateOriginalEffectWithServices(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops,World world,Matrix build_matrix,Attachment attach){
+template<class Ops,class World,class Matrix,class Attachment,class Resource> std::uint32_t CreateOriginalEffectWithResource(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops,World world,Matrix build_matrix,Attachment attach,Resource load){
   if(!ProbeOriginalEffectResource(ops.ReadWord(req),s.probe,ops))return 0u;
   if(ops.ReadByte(req+48u)&&std::bit_cast<std::int32_t>(ops.ReadWord(0x82e77c38u))>=100)return 0u;
   auto p=ops.AllocateVmValue(448u,24u);if(p)p=InitializeOriginalEffectInstance(p,ops);
   ops.CallOriginalEffectVirtualWord(ops.ReadWord(ops.ReadWord(p)+188u),p,128u);
   const auto flag=ops.ReadByte(req+48u),old=ops.ReadByte(p+192u);
   ops.WriteByte(p+192u,(old&~32u)|((flag&1u)<<5u));
-  ops.LoadOriginalEffectResource(p,ops.ReadWord(req));
+  load(p,ops.ReadWord(req));
   const auto scale=ops.ReadWord(req+44u),flags=ops.ReadByte(p+192u);ops.WriteWord(p+216u,scale);
   ops.WriteByte(p+192u,(flags&~16u)|((ops.ReadByte(req+49u)&1u)<<4u));
   const auto owner=ops.ReadWord(req+32u);
@@ -94,6 +94,9 @@ template<class Ops,class World,class Matrix,class Attachment> std::uint32_t Crea
   world(current_owner?OriginalEffectMembership(current_owner,ops):ops.ReadWord(req+4u),p);
   const auto membership=OriginalEffectMembership(p,ops),component=ops.ReadWord(p+176u);
   ops.WriteWord(component+144u,membership);return p;
+}
+template<class Ops,class World,class Matrix,class Attachment> std::uint32_t CreateOriginalEffectWithServices(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops,World world,Matrix build_matrix,Attachment attach){
+  return CreateOriginalEffectWithResource(req,s,ops,world,build_matrix,attach,[&](auto p,auto id){ops.LoadOriginalEffectResource(p,id);});
 }
 template<class Ops,class World> std::uint32_t CreateOriginalEffectWithWorld(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops,World world){
   return CreateOriginalEffectWithServices(req,s,ops,world,[&](auto matrix,auto pos,auto dir){ops.BuildOriginalEffectMatrix(matrix,pos,dir);},

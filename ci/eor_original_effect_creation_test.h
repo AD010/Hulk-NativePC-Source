@@ -1,9 +1,9 @@
 #pragma once
-#include "eor_original_effect_creation.h"
+#include "eor_original_effect_composition.h"
 #include <cstdlib>
 #include <map>
 
-inline void TestOriginalEffectCreation(){
+template<bool Composed=false> inline void TestOriginalEffectCreation(){
   using U=std::uint32_t;using namespace hulk::eor::source_fields;
   struct Ops{
     std::map<U,U> m,live;U probes=0,notifications=0,loads=0,hotpoints=0,indices=0,matrices=0,activations=0,world_events=0,spatial=0,virtuals=0;
@@ -29,8 +29,20 @@ inline void TestOriginalEffectCreation(){
     void CallOriginalAttachmentReady(U,U){std::abort();}
     U InsertRegistryEntry(U table,U key,U val,U flags){Check(table==0x82e7900cu&&key==0x20000u&&val==0x32000u&&!flags);return 0xabcdu;}
     void RegisterOriginalEffectAttachmentEvent(U p,U event,U a){Check(p==0x20000u&&event==2u&&a==0x32000u);}
-    void UpdateOriginalEffectAttachment(U f,U p){Check(f==0x8888u&&p==0x32000u);}
+    void UpdateOriginalEffectAttachment(U f,U p){Check(f==0x8888u&&p==0x32000u);if constexpr(Composed){UpdateOriginalEffectBounds(0x20000u);WriteWord(0x20000u+80u,0x40000000u);WriteWord(0x20000u+84u,0x40400000u);WriteWord(0x20000u+88u,0x40800000u);}}
     void UpdateOriginalEffectBounds(U p){Check(p==0x20000u);const auto hot=ReadWord(0x32120u),idx=ReadWord(0x32124u);Check(ReadByte(0x320ccu)==3u);if(hot){Check(hot==0x5678u&&idx==0xffffffffu);++hotpoints;}else{Check(idx==0xffffffffu);++indices;}}
+    void ReleaseVmValue(U,U,U){std::abort();}
+    void ReleaseOriginalEmitterHandle(U){std::abort();}
+    void CallOriginalEmitterDestroy(U,U){std::abort();}
+    void QueueOriginalEmitterDestruction(U,U){std::abort();}
+    void CallOriginalEffectAnimationDestroy(U,U,U){std::abort();}
+    void ReleaseOriginalEffectResource(U){std::abort();}
+    U LoadOriginalEffectResourceFromManager(U table,U id,U a,U b){Check(table==0x82e7ba00u&&id==0x1234u&&!a&&!b&&virtuals==1u);++loads;return 0x61000u;}
+    void LoadOriginalEffectAnimation(U,U){std::abort();}
+    void ConfigureOriginalEffectAnimation(U,U,U,U){std::abort();}
+    void SetOriginalEffectAnimationSpeed(U,U,U){std::abort();}
+    void QueryOriginalEffectAnimationBounds(U,U,U,U){std::abort();}
+    void UpdateOriginalEffectWorldBounds(U,U,U){std::abort();}
     void InsertOriginalWorldCategory(U,U){std::abort();}
     void InsertOriginalWorldSpatial(U manager,U p){Check(manager==0x40000u&&p==0x20000u);++spatial;}
     void RemoveOriginalWorldPrimary(U,U){std::abort();}
@@ -53,13 +65,15 @@ inline void TestOriginalEffectCreation(){
     o.WriteWord(0x8206b770u+412u,0x821228b0u);o.WriteWord(0x8206b770u+416u,0x826455b8u);o.WriteWord(0x8206b770u+432u,0x82130840u);o.WriteWord(0x8206b770u+424u,0x8888u);o.WriteWord(0x82e79010u,0u);
     constexpr char name[]="EAttachableProperty";for(U i=0;i<sizeof name;++i)o.WriteByte(0x82068634u+i,static_cast<U>(name[i]));
     for(U i=0;i<256u;++i){U crc=i;for(U j=0;j<8u;++j)crc=(crc>>1u)^((crc&1u)?0xedb88320u:0u);o.WriteWord(0x82e30c68u+4u*i,crc);}
+    o.WriteWord(0x820692dcu,0xc7435000u);o.WriteWord(0x82068328u,0x47435000u);o.WriteWord(0x8201222cu,0xff7fffffu);
+    o.WriteWord(0x61000u+36u,0x40400000u);o.WriteWord(0x61000u+28u,0u);
     o.WriteByte(req+50u,3u);
   };
   for(U path=0;path<4u;++path)for(U mode=0;mode<8u;++mode){
     Ops o;seed(o);o.available=(mode&1u)==0u;const U count=mode&2u?100u:99u,flag=mode&4u?2u:0u;
     o.WriteWord(0x82e77c38u,count);o.WriteByte(req+48u,flag);o.WriteByte(req+49u,3u);
     o.WriteWord(req+32u,path?0x60000u:0u);o.WriteWord(req+36u,path==1u?0x5678u:0u);o.WriteWord(req+40u,path==2u?0xffffffffu:0xfffffffeu);
-    const U r=CreateOriginalEffectNative(req,{0x7000u,0x7100u,0x7200u},o);
+    const U r=[&](){if constexpr(Composed)return CreateOriginalEffectComposed(req,{{0x7000u,0x7100u,0x7200u},0x7300u,0x7400u},o);else return CreateOriginalEffectNative(req,{0x7000u,0x7100u,0x7200u},o);}();
     check(o.probes==1u);
     if(!o.available||(flag&&count>=100u)){check(!r&&o.live.empty()&&!o.loads&&!o.activations);continue;}
     check(r==p&&o.live.size()==3u+U(path==1u||path==2u)&&o.live.at(p)==448u&&o.live.at(0x30000u)==4u&&o.live.at(0x31000u)==160u);
@@ -68,6 +82,10 @@ inline void TestOriginalEffectCreation(){
     check(o.ReadWord(0x82e67b50u)==U(path==1u||path==2u)&&!o.ReadWord(0x82e77c2cu)&&o.ReadWord(0x82e77c38u)==count+1u&&o.notifications==1u);
     check(o.ReadWord(0x31000u)==0x82069294u&&o.ReadWord(0x31000u+144u)==mgr&&o.ReadWord(0x31000u+12u)==0xababababu&&o.ReadByte(p+193u)==0xabu);
     check(o.ReadWord(mgr+492u)==p&&o.ReadWord(mgr+496u)==p&&o.ReadWord(p+100u)==p&&o.ReadWord(p+96u)==mgr&&o.activations==1u&&o.world_events==1u&&o.spatial==1u);
+    if constexpr(Composed){
+      check(o.ReadWord(p+220u)==0x61000u&&o.ReadWord(0x31000u+148u)==0x61000u&&o.ReadWord(p+204u)==0x40400000u&&!o.ReadWord(p+228u));
+      if(path==1u||path==2u)for(U i=0;i<3u;++i){const auto coord=o.ReadWord(p+80u+4u*i);check(coord!=0u&&o.ReadWord(p+128u+4u*i)==coord&&o.ReadWord(p+140u+4u*i)==coord);}
+    }
     check(o.loads==1u&&o.hotpoints==U(path==1u)&&o.indices==U(path==2u)&&o.matrices==U(path==0u||path==3u)&&o.virtuals==1u+o.matrices+U(path==1u||path==2u));
   }
   // Constructor alone tolerates either optional allocation failing; the

@@ -55,7 +55,7 @@ template<class Ops> bool BindOriginalEffectAttachment(std::uint32_t p,std::uint3
 // transform, 8261CBF8 recalculates bounds; virtual24 disposes on rejection.
 // Callbacks synchronous; finite property vectors. Never silently attach
 // on admission failure. Missing properties retain defaults.
-template<class Ops> void AttachOriginalEffectNative(std::uint32_t effect,std::uint32_t owner,std::uint32_t key,std::uint32_t flag,bool indexed,Ops& ops){
+template<class Ops,class Bounds> void AttachOriginalEffectWithBounds(std::uint32_t effect,std::uint32_t owner,std::uint32_t key,std::uint32_t flag,bool indexed,Ops& ops,Bounds update_bounds){
   using U=std::uint32_t;
   if(!(ops.ReadByte(effect+192u)&32u))ops.CallOriginalEffectVirtualWord(ops.ReadWord(ops.ReadWord(effect)+184u),effect,32u);
   auto p=ops.AllocateVmValue(352u,34u);if(p)p=InitializeOriginalEffectAttachment(p,ops);
@@ -74,6 +74,9 @@ template<class Ops> void AttachOriginalEffectNative(std::uint32_t effect,std::ui
   ops.WriteByte(effect+192u,ops.ReadByte(effect+192u)|64u);
   U skip=0u;if(const auto property=ResolveOriginalEffectProperty(effect,0x48fb0437u,ops))skip=ops.ReadByte(property+12u);
   if(!skip)ops.UpdateOriginalEffectAttachment(ops.ReadWord(ops.ReadWord(p)+424u),p);
-  ops.UpdateOriginalEffectBounds(effect);
+  update_bounds(effect);
+}
+template<class Ops> void AttachOriginalEffectNative(std::uint32_t effect,std::uint32_t owner,std::uint32_t key,std::uint32_t flag,bool indexed,Ops& ops){
+  AttachOriginalEffectWithBounds(effect,owner,key,flag,indexed,ops,[&](auto p){ops.UpdateOriginalEffectBounds(p);});
 }
 } // namespace hulk::eor::source_fields

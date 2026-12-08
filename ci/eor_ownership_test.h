@@ -275,6 +275,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVaporGas();
   TestOriginalVmContextVaporTeleport();
   TestOriginalEffectCreation();
+  TestOriginalEffectCreation<true>();
   TestOriginalEffectAttachment();
   TestOriginalEffectBounds();
   TestOriginalEffectResourceLoader();
