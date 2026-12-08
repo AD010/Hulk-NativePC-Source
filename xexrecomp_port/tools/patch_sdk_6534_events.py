@@ -134,6 +134,18 @@ PATCHES = [
       [
         "void Detach(Command& c, bool whole) {\n    static thread_local std::vector<StreamFetch> streams;\n    streams = c.streams;\n    DrawArgs a = c.draw;\n    a.streams = streams.empty() ? nullptr : streams.data();\n    a.fenced = false;\n    CopyDraw(a, streams.size(), whole, c);\n}",
         "[[maybe_unused]] void Detach(Command& c, bool whole) {\n    static thread_local std::vector<StreamFetch> streams;\n    streams = c.streams;\n    DrawArgs a = c.draw;\n    a.streams = streams.empty() ? nullptr : streams.data();\n    a.fenced = false;\n    CopyDraw(a, streams.size(), whole, c);\n}"
+      ],
+      [
+        "// a renderer leaving answers its queries within this, and counts the rest as all seen\nconstexpr std::chrono::seconds kAnswerWait{1};\nconstexpr uint32_t kAllSeen = 1u << 24;  // more samples than any title target holds",
+        "// A renderer leaving must answer each retained query within this deadline.\nconstexpr std::chrono::seconds kAnswerWait{1};"
+      ],
+      [
+        "    // the leaving renderer answers each ended query not answered yet and counts what each open one saw so far; one it\n    // can't answer in time counts as all seen",
+        "    // Preserve measured samples across renderer generations; a failed\n    // measurement cannot certify visibility or a completed title query."
+      ],
+      [
+        "            if (!done) samples = kAllSeen;\n            if (open_[slot]) {\n                carried_[slot] = samples;\n                continue;\n            }",
+        "            if (!done) {\n                LOGE(\"Hulk: renderer transition lost a native occlusion measurement\");\n                NoRenderer(); // QA: never certify fabricated samples\n            }\n            if (open_[slot]) {\n                carried_[slot] = uint32_t(std::min<uint64_t>(uint64_t(samples) + carried_[slot], UINT32_MAX));\n                continue;\n            }"
       ]
     ]
   ],
