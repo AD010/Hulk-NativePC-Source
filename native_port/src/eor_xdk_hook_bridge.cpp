@@ -1231,8 +1231,15 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     try {RetryOriginalPcSettingsEntry(ctx,base,read);}
     catch(...) {g_pending_pc_settings={};}
   }
-  if(TickOriginalPcSettingsEscape(ctx,base,keyboard_allowed,read,snapshot))return true;
-  if(TickOriginalPcSettingsKeys(ctx,base,keyboard_allowed,read,snapshot))return true;
+  // A live notification is an independent modal owner. A stale settings
+  // release latch must not steal its Accept/Decline or Escape event.
+  const bool notification_owns=g_frontend_exit_base==base &&
+      g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm &&
+      g_frontend_notification.RequestOwned(read);
+  if(!notification_owns) {
+    if(TickOriginalPcSettingsEscape(ctx,base,keyboard_allowed,read,snapshot))return true;
+    if(TickOriginalPcSettingsKeys(ctx,base,keyboard_allowed,read,snapshot))return true;
+  }
   if(!g_frontend_exit_view.Owner() && g_pending_frontend_exit.base) {
     const auto now=GetTickCount64();
     auto& candidate=g_pending_frontend_exit;
@@ -1359,9 +1366,12 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     queued_keys|=physical_keys&(modal?63u:9u);
     const auto native_held=hulk::NativeInputPcMenuHeld();
     const auto native_queued=snapshot.actions;
-    const auto map=[](uint32_t v) {
+    const auto map=[modal](uint32_t v) {
       using namespace hulk::input;
-      return ((v&(Space|Enter))?8u:0u) | ((v&(E|MouseRight))?4u:0u) |
+      // The displayed UI_Notify Accept glyph is hulk_bind_confirm (Space
+      // by default), and Decline is hulk_bind_back (F by default).
+      // Enter remains the explicitly selected-row command.
+      return ((v&Space)?(modal?2u:8u):0u) | ((v&Enter)?8u:0u) | ((v&(E|MouseRight))?4u:0u) |
              ((v&(Up|Left))?16u:0u) | ((v&(Down|Right))?32u:0u);
     };
     // Outside a modal, preserve retail directional/back input. The
@@ -1381,28 +1391,22 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     // into a synthetic hover/navigation action. Keep keyboard ownership
     // until actual movement or a new click in the original menu.
     g_frontend_pointer_keyboard=true;
-    if(modal && keyboard_allowed)return true;
-    if(modal && !keyboard_allowed) {
-      PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
-      DiscardFrontendNotification(scratch,read);
-      g_frontend_exit_state.Reset();
-      try{(void)PaintFrontendExit(scratch,read);}catch(...){RestoreFrontendExit(scratch,read);}
-    }
-    return false;
+    // Losing foreground focus is not a Decline command. The original
+    // manager remains the owner; reject input until focus is restored.
+    // The next poll revalidates RequestOwned before accepting a response.
+    return modal;
   }
   if(g_frontend_exit_release) {
-    if(keys)return true;
+    if(ui::FrontendReleaseBlocks(keys,edges))return true;
     g_frontend_exit_release=false;
   }
   ui::FrontendExitKey key=ui::FrontendExitKey::None;
   if(edges&1u)key=ui::FrontendExitKey::Escape;
   else if(modal) {
-    // Cancellation wins simultaneous contradictory shortcuts.
-    if(edges&4u)key=ui::FrontendExitKey::No;
-    else if(edges&2u)key=ui::FrontendExitKey::Yes;
-    else if(edges&8u)key=ui::FrontendExitKey::Select;
-    else if(edges&16u)key=ui::FrontendExitKey::Previous;
-    else if(edges&32u)key=ui::FrontendExitKey::Next;
+    key=ui::RouteFrontendNotificationKey(edges);
+    if(key!=ui::FrontendExitKey::None)
+      REXLOG_INFO("[HULK/FRONTEND-EXIT] host key={} edges=0x{:X} selected_yes={}",
+          static_cast<unsigned>(key),edges,g_frontend_exit_state.Yes());
   } else {
     switch(ui::RouteFrontendTitleSelect(g_frontend_exit_state.Mode(),keys,edges)) {
       case ui::FrontendTitleSelect::NativeExitSelect:key=ui::FrontendExitKey::Select;break;

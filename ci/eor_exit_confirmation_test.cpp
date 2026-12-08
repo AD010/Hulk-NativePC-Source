@@ -73,8 +73,25 @@ static void CheckFrontendExit(){
   assert(s.Mode()==FrontendExitMode::Idle);
   assert(!s.Key(FrontendExitKey::Yes).close);
   assert(s.Key(FrontendExitKey::Escape).consume);
-  assert(s.Key(FrontendExitKey::Next).consume&&s.Yes());
+  assert(s.Key(FrontendExitKey::Previous).consume&&s.Yes());
+  assert(s.Key(FrontendExitKey::Next).consume&&!s.Yes());
+  assert(s.Key(FrontendExitKey::Previous).consume&&s.Yes());
   assert(s.Key(FrontendExitKey::Select).close);
+  // Space / configured Confirm is direct UI_Notify Accept, not the
+  // selected-row command. It succeeds even when [NO] is highlighted.
+  for(uint32_t edges=0;edges<128u;++edges) {
+    const auto expected=(edges&1u)?FrontendExitKey::Escape:
+        (edges&4u)?FrontendExitKey::No:(edges&2u)?FrontendExitKey::Yes:
+        (edges&8u)?FrontendExitKey::Select:(edges&16u)?FrontendExitKey::Previous:
+        (edges&32u)?FrontendExitKey::Next:FrontendExitKey::None;
+    assert(RouteFrontendNotificationKey(edges)==expected);
+    for(uint32_t held=0;held<128u;++held)
+      assert(FrontendReleaseBlocks(held,edges)==(held!=0u && edges==0u));
+  }
+  assert(s.Key(FrontendExitKey::Escape).consume&&!s.Yes());
+  assert(s.Key(RouteFrontendNotificationKey(2u|8u)).close);
+  assert(s.Key(FrontendExitKey::Escape).consume);
+  assert(!s.Key(RouteFrontendNotificationKey(2u|4u)).close);
   assert(s.Key(FrontendExitKey::Escape).consume);
   assert(s.Key(FrontendExitKey::Yes).close);
   assert(s.Key(FrontendExitKey::Escape).consume);

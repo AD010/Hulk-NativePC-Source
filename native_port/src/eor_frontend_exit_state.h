@@ -19,6 +19,23 @@ inline constexpr FrontendEvent OriginalFrontendEvent(uint32_t symbol) noexcept {
 enum class FrontendExitMode : uint8_t { Idle, Selected, Confirm };
 enum class FrontendBoundary : uint8_t { None, First, Last };
 enum class FrontendExitKey : uint8_t { None, Escape, Yes, No, Select, Previous, Next };
+// UI_Notify's Accept and Decline are direct commands, not confirmation
+// of the host's highlighted row. The authored PC Accept key must invoke
+// Yes even when the default highlighted row is No.
+inline constexpr FrontendExitKey RouteFrontendNotificationKey(uint32_t edges) noexcept {
+  if(edges&1u)return FrontendExitKey::Escape;
+  if(edges&4u)return FrontendExitKey::No;
+  if(edges&2u)return FrontendExitKey::Yes;
+  if(edges&8u)return FrontendExitKey::Select;
+  if(edges&16u)return FrontendExitKey::Previous;
+  if(edges&32u)return FrontendExitKey::Next;
+  return FrontendExitKey::None;
+}
+// A fresh first-down event is valid even if a previous action's key
+// has not yet been sampled released. Only the inherited hold is blocked.
+inline constexpr bool FrontendReleaseBlocks(uint32_t held,uint32_t edges) noexcept {
+  return held!=0u && edges==0u;
+}
 // The confirmed native title owns Return/Space. Return must not fall
 // through as legacy Start while an original UI row is being selected.
 // Keep held repeats neutral and send exactly one Select pulse.
@@ -98,7 +115,8 @@ class FrontendExitState {
     }
     if(mode_!=FrontendExitMode::Confirm)return {};
     if(key==FrontendExitKey::Previous || key==FrontendExitKey::Next) {
-      yes_=key==FrontendExitKey::Next;return {true,true,false};
+      // The actual Brief paints YES above NO. Previous/Up selects YES.
+      yes_=key==FrontendExitKey::Previous;return {true,true,false};
     }
     if(key==FrontendExitKey::Yes || key==FrontendExitKey::No || key==FrontendExitKey::Select) {
       const auto result=(key==FrontendExitKey::Yes || (key==FrontendExitKey::Select && yes_)) ?
