@@ -144,6 +144,7 @@
 #include "eor_original_filesystem_stream_factory_test.h"
 #include "eor_original_filesystem_stream_io_test.h"
 #include "eor_original_filesystem_stream_operations_test.h"
+#include "eor_original_filesystem_buffered_read_test.h"
 #include "eor_original_effect_attachment_destruction_test.h"
 #include "eor_original_world_removal_test.h"
 #include "eor_original_object_event_teardown_test.h"
@@ -326,6 +327,7 @@ inline void TestOriginalOwnership() {
   TestOriginalFileSystemStreamIo();
   TestOriginalFileSystemStreamOperations();
   TestOriginalFileSystemRealTemporaryIo();
+  TestOriginalBufferedFileRead();
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();
   TestOriginalObjectEventTeardown();
