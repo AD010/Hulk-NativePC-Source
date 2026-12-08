@@ -81,3 +81,31 @@ implementation returns zero; GetData writes an extended 16-byte record
 when requested; MakeSpace and WaitForGpu carry original segment/recovery
 semantics. Do not activate them without resolving those differences.
 The game runtime remains gated, not a tested release.
+
+## Complete required layout key set (not full runtime certification)
+
+All 49 keys in the current core/tiling profile gate are now supplied.
+Eight new fields follow the original USA loop constant routines and
+shader linker. The ninth, Device_Reg2080, is a logical bank base with
+native window offset synthesized as zero, preserving the proven scissor
+shadow fields; this is a full-surface model derived from the original
+tile transform and upstream SelectedTiles, not a claim that the guest
+keeps a usable window offset at +28C0.
+
+The private source audit validates 2,597 PS and 2,597 VS containers against
+the original metadata boundaries and hashes of six PPC ranges. 29 VS have
+a different auxiliary +0x20 count from the active +0x14 bit field. Do not
+set VertexInfo_OutputCount for this profile: the original 6534 linker
+828A0D38 / 828A0E60 uses the +0x14 count. The archive check does not
+compile or execute any shaders.
+
+    python tools/audit_shader_layout.py /private/mapped.pe /private/SHADEREF.ARC
+
+New independent codegen target (does not need HULK_XEX_BUILD_GAME):
+
+    cmake --build --preset release --target hulk_xex_codegen
+
+The target invokes the actual pinned upstream compiler after its symbol
+scan and input hash check. The Windows codegen target has not been run
+here. The full game target is still gated on HLE ABI, completion, query,
+tiling and gameplay validation. Existing NativePC release is unaffected.

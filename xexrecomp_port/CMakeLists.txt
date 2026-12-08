@@ -44,6 +44,17 @@ add_custom_target(hulk_xex_scan
       --scan "$<TARGET_FILE:xex_symbols>" --sdk "${SDK}" --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
     DEPENDS xex_symbols
     VERBATIM)
+# Run real upstream code generation while full runtime validation is
+# still gated. Do not produce a misleading executable or release ZIP.
+add_custom_target(hulk_xex_codegen
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
+      --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+    COMMAND "$<TARGET_FILE:xex_recomp>" "${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+      "${CMAKE_CURRENT_SOURCE_DIR}/generated/game" --xdk "${SDK}/xdk"
+    DEPENDS xex_recomp hulk_xex_scan
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    VERBATIM)
 if(HULK_XEX_BUILD_GAME)
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
         --require-runtime --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"

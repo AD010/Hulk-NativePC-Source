@@ -60,3 +60,21 @@ Device_TilingTargets = 0x31B4
 Device_TilingExtent = 0x337C
 # USA query Issue/GetData both test query+4 == 9 for occlusion.
 Query_Type = 4
+
+# USA loop constants setters/getters 82873E78 / 82873F28.
+Device_LoopConstants = 0x27A0
+# Logical bank base: 2081/2082 are device+28C4/+28C8 (8287E4C0).
+# 2080 is synthesized by the native full-target register reader,
+# not read as a claimed device shadow field at +28C0.
+Device_Reg2080 = 0x28C0
+# USA 828A2B54/58 and 828A2EA8/AC: SQ program/context fields.
+ShaderInfo_ProgramControl = 0x8
+ShaderInfo_ContextMisc = 0xC
+# Original shader linker 828A0D38 / 828A0E60:
+# VS outputs start at info + 4*(9 + skip + elements).
+# Both stages use bits 5..9 of +0x14, NOT the auxiliary VS word +0x20.
+ShaderInfo_Interpolators = 0x14
+PixelInfo_Inputs = 0x20
+VertexInfo_Skip = 0x18
+VertexInfo_ElementCount = 0x1C
+VertexInfo_Elements = 0x24
