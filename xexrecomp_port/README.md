@@ -364,3 +364,23 @@ The test checks sticky failure, unchanged published recording pair and
 no re-entry into the API after failure. This remains a mock Vulkan API
 regression, not a physical-device or gameplay test. No release workflow
 changes; the active EoR renderer is not modified.
+
+### Vulkan WSI error admission
+Pinned upstream oldSwapchain is retired even if vkCreateSwapchainKHR fails
+(Vulkan VkSwapchainCreateInfoKHR specification). A replacement failure now
+retains the old handle for cleanup only, never re-enters Acquire on it.
+Initial creation without oldSwapchain retains bounded window-in-use retry.
+Capability, image enumeration, image view, semaphore and idle failures
+reject continued execution. Acquire waits at most 100 ms; timeout or
+NOT_READY leaves the offscreen submission path available. Unexpected
+acquire/present failures retire the renderer generation. Existing owner
+cleanup still uses vkDeviceWaitIdle; this does not guarantee bounded
+resize/destruction or complete presentation semaphore lifetime proof.
+
+Local GCC and Clang C++20 strict warnings, ASan/UBSan, no AVX: 7168
+Acquire scenarios per compiler passed with a mocked Vulkan API.
+Fixture Git blob 9e276f9539e2f5d9041fb2ac2d1827d8f5644008 and exact
+patched method FNV-1a32 78a27cad (980 bytes without newline).
+The fixture extracts the actual method during QA configure. Other
+WSI changes checked by pinned source anchor reversal, not executed on
+a Vulkan device. No Windows or live Alt+Tab validation, no EoR changes.

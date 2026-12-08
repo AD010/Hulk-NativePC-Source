@@ -91,6 +91,13 @@ if(HULK_XEX_BUILD_QA)
     if(NOT vulkan_recording_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk Vulkan recording regression failed")
     endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_wsi.py" "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE vulkan_wsi_test_status)
+    if(NOT vulkan_wsi_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk Vulkan WSI acquire regression failed")
+    endif()
 endif()
 # Shared native save root, validated original envelope and durable transaction.
 foreach(name native_windows_save_root native_save_commit native_save_metadata)
