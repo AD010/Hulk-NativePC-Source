@@ -695,6 +695,23 @@ int main() {
     assert(independent_plan &&
            independent_plan->format.original_graph.identical_color_backing.empty() &&
            independent_plan->format.original_graph.ColorBacking(4u)==4u);
+    // The same object cannot be a transient RT0/depth selection and the
+    // independent final Resolve destination, even if the transient bind
+    // is never observed by a Clear or Draw.
+    for(bool depth:{false,true}) {
+      auto alias=independent;
+      const RawCommand transient=depth?
+          RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,5u}}:
+          RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,0u,5u}};
+      const RawCommand restore=depth?
+          RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,0u}}:
+          alias.commands.front();
+      auto next=alias;
+      next.commands.insert(next.commands.end()-1,transient);
+      assert(gpu::HasIndependentOriginalSurfaceEpochs(next));
+      alias.commands.insert(alias.commands.begin(),{transient,restore});
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+    }
     // Additional logical color slots are not EDRAM reads when no Draw,
     // Clear or Resolve consumes them. Require exact selection chronology.
     for(uint32_t slot=1;slot<=3;++slot) {

@@ -143,12 +143,16 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
     if(c.captured_clear_targets)collect(*c.captured_clear_targets);
     if(c.captured_resolve_targets)collect(*c.captured_resolve_targets);
   }
-  // A temporary masked attachment is still an original image owner.
-  // Never reinterpret it as an archive texture or Resolve destination.
+  // A temporary selection is still an original image owner, including
+  // RT0 and depth/stencil that are rebound before any captured Draw.
+  // Never reinterpret those identities as archive textures or Resolve
+  // destinations. Post-terminal selections belong to the next epoch.
   for(const auto& c:source.commands) {
     if(c.kind==xdk::CommandKind::Resolve && front && c.gpr[3]==front)break;
-    if(c.kind==xdk::CommandKind::SetRenderTarget && c.gpr[1] && c.gpr[2])
+    if(c.kind==xdk::CommandKind::SetRenderTarget && c.gpr[2])
       owners.insert(c.gpr[2]);
+    if(c.kind==xdk::CommandKind::SetDepthStencilSurface && c.gpr[1])
+      owners.insert(c.gpr[1]);
   }
   if(owners.contains(front))return false;
   NativeIndependentSurfaceEpochs epochs;
