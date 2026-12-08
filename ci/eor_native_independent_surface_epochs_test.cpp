@@ -4,6 +4,25 @@
 #include <optional>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeSampledAttachmentAlias(){
+  std::array<uint32_t,16> objects{};
+  for(uint32_t slot=0;slot<16;++slot) {
+    objects.fill(4u);objects[slot]=8u;
+    const auto is_attachment=[](uint32_t id){return id==8u;};
+    for(uint32_t mask=0;mask<=0xffffu;++mask)
+      Check(NativeSampledAttachmentAlias(objects,mask,is_attachment)==bool(mask&(1u<<slot)));
+    Check(NativeSampledAttachmentAlias(objects,std::nullopt,is_attachment));
+    Check(NativeSampledAttachmentAlias(objects,0x10000u,is_attachment));
+    objects[slot]=0;
+    Check(!NativeSampledAttachmentAlias(objects,std::nullopt,is_attachment));
+  }
+  std::array<uint32_t,4> vs{0,4,8,12};
+  for(uint32_t mask=0;mask<32u;++mask) {
+    Check(NativeSampledAttachmentAlias(vs,mask,[](uint32_t id){return id==8u;})==
+        (mask>=16u || bool(mask&4u)));
+  }
+  std::cout<<"1048576 pixel sampler alias cases plus vertex and missing-mask cases passed\n";
+}
 static void TestIndependentUpperSelections(){
   uint64_t count=0;
   for(uint32_t bound=0;bound<=14u;bound+=2u){
@@ -265,6 +284,7 @@ static void TestExplicitDrawDependencies(){
   std::cout<<checks<<" explicit native Draw dependency cases passed\n";
 }
 int main(){
+  TestNativeSampledAttachmentAlias();
   TestIndependentPartialResolve();
   TestExplicitDrawDependencies();
   TestClearRegions();

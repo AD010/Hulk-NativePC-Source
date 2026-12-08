@@ -106,6 +106,41 @@ inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& 
          ((faces&2u) && reads(control>>20u,*back));
 }
 
+// Only same-Draw sampler witnesses may narrow the conservative surface
+// alias check. The capture path authenticates the physical source SHA,
+// and actual AOT admission independently validates source/reflection.
+// Missing, stale or unrelated witnesses keep all bound slots live.
+inline bool OriginalSamplingWitnessAtDraw(
+    const aot::OriginalLiveXdkShaderHeaderWitness& witness,uint32_t object,
+    uint64_t frame,uint32_t ordinal) noexcept {
+  return object && frame && witness.original_object_to_header_abi_verified &&
+      witness.original_xdk_shader_guest_object==object &&
+      witness.original_virtual_header_guest_address &&
+      !witness.exact_original_guest_virtual_header.empty() &&
+      witness.original_frame_sequence==frame && witness.original_call_ordinal==ordinal;
+}
+inline std::optional<uint32_t> OriginalIndependentPixelReadMask(
+    const xdk::RawDraw& draw,uint64_t frame,uint32_t ordinal) noexcept {
+  if(!draw.observed_vs_matrices)return {};
+  if(xdk::MatchesOriginalVertexOnlyFixedState(draw))return 0u;
+  const auto& witness=draw.observed_live_pixel_shader_header;
+  if(!witness || !witness->pixel_sampling ||
+     witness->pixel_sampling->source==aot::Digest{} ||
+     !OriginalSamplingWitnessAtDraw(*witness,draw.observed_vs_matrices->original_ps_guest_object,
+        frame,ordinal))return {};
+  return witness->pixel_sampling->sampled_slots;
+}
+inline std::optional<uint32_t> OriginalIndependentVertexReadMask(
+    const xdk::RawDraw& draw,uint64_t frame,uint32_t ordinal) noexcept {
+  if(!draw.observed_vs_matrices)return {};
+  const auto& witness=draw.observed_live_vertex_shader_header;
+  if(!witness || !witness->vertex_sampling ||
+     witness->vertex_sampling->source==aot::Digest{} ||
+     !OriginalSamplingWitnessAtDraw(*witness,draw.observed_vs_matrices->original_vs_guest_object,
+        frame,ordinal))return {};
+  return witness->vertex_sampling->sampled_slots;
+}
+
 // Fast path based solely on logical attachment identities and full writes.
 // The normal native graph still independently verifies formats, raster,
 // texture ownership, Draws and Resolve rectangles. If this proof fails,
@@ -228,8 +263,11 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       if(!epochs.MatchesClearExtents(extent(live.original_color_extent),
           extent(live.original_depth_extent),epochs.Color()!=0u,
           epochs.Depth()!=0u && (!control || (*control&3u))))return false;
-      for(auto id:live.original_texture_guest_objects)if(id && owners.contains(id))return false;
-      for(auto id:live.original_vertex_texture_guest_objects)if(id && owners.contains(id))return false;
+      const auto is_attachment=[&](uint32_t id){return owners.contains(id);};
+      if(NativeSampledAttachmentAlias(live.original_texture_guest_objects,
+            OriginalIndependentPixelReadMask(d,source.sequence,c.draw_ordinal),is_attachment) ||
+         NativeSampledAttachmentAlias(live.original_vertex_texture_guest_objects,
+            OriginalIndependentVertexReadMask(d,source.sequence,c.draw_ordinal),is_attachment))return false;
       // Credit only the same authenticated full-overwrite ordinal used by
       // the final graph. An ordinary source-only Draw never initializes.
       if(overwrites && overwrites->Contains(source.sequence,c.draw_ordinal)) {

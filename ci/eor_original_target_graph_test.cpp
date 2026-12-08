@@ -2373,6 +2373,50 @@ int main() {
     }
     independent.calls[0].observed_vs_matrices=shadow(*independent.calls[0].observed_vs_matrices);
     assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    {
+      // A stale bound texture is not a shader read. Preserve the old
+      // conservative rejection until its exact stage/Draw is known.
+      auto alias=independent;
+      auto& d=alias.calls[0];
+      auto& live=*d.observed_vs_matrices;
+      live.original_ps_guest_object=0x1000u;
+      live.original_texture_guest_objects[7]=4u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      auto& ps=d.observed_live_pixel_shader_header.emplace();
+      ps.original_xdk_shader_guest_object=0x1000u;
+      ps.original_virtual_header_guest_address=0x2000u;
+      ps.original_object_to_header_abi_verified=true;
+      ps.exact_original_guest_virtual_header={1};
+      ps.original_frame_sequence=alias.sequence;ps.original_call_ordinal=0;
+      ps.pixel_sampling.emplace().source[0]=1;
+      ps.pixel_sampling->sampled_slots=1u;
+      assert(gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      ps.pixel_sampling->sampled_slots=1u<<7;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      ps.pixel_sampling->sampled_slots=0;
+      ++ps.original_call_ordinal;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      --ps.original_call_ordinal;
+      ps.original_xdk_shader_guest_object+=4;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      ps.original_xdk_shader_guest_object-=4;
+      live.original_vertex_texture_guest_objects[3]=2u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      live.original_vs_guest_object=0x3000u;
+      auto& vs=d.observed_live_vertex_shader_header.emplace();
+      vs.original_xdk_shader_guest_object=0x3000u;
+      vs.original_virtual_header_guest_address=0x4000u;
+      vs.original_object_to_header_abi_verified=true;
+      vs.exact_original_guest_virtual_header={1};
+      vs.original_frame_sequence=alias.sequence;vs.original_call_ordinal=0;
+      vs.vertex_sampling.emplace().source[0]=1;
+      vs.vertex_sampling->sampled_slots=1u;
+      assert(gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      vs.vertex_sampling->sampled_slots=8u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+      vs.vertex_sampling->sampled_slots=16u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
+    }
     auto independent_color_draw=independent.calls.front();
     auto regs=std::make_shared<OriginalShaderRegisters>(*independent_color_draw.observed_shader_constants);
     independent_color_draw.observed_shader_constants=regs;

@@ -4,6 +4,19 @@
 #include <optional>
 
 namespace hulk::eor::gpu {
+// An inactive texture slot may retain an old XDK surface pointer. The
+// native graph imports contents only for actual shader reads. Unknown or
+// out-of-range sampling evidence is conservative: check every slot.
+template<size_t Slots,class IsAttachment>
+bool NativeSampledAttachmentAlias(const std::array<uint32_t,Slots>& objects,
+    std::optional<uint32_t> sampled,IsAttachment&& is_attachment) {
+  static_assert(Slots>0 && Slots<=16);
+  constexpr uint32_t all=(1u<<Slots)-1u;
+  const uint32_t mask=sampled && !(*sampled&~all)?*sampled:all;
+  for(size_t slot=0;slot<Slots;++slot)
+    if((mask&(1u<<slot)) && objects[slot] && is_attachment(objects[slot]))return true;
+  return false;
+}
 // Shared with the final native target planner. NEVER and ALWAYS do not
 // read an old depth value; they never prove that the image was written.
 inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
