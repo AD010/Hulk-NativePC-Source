@@ -23,6 +23,13 @@ class CloudCaseTest(unittest.TestCase):
                 out=configure(BASE.replace("\n",sep),r'C:\Temp\Hulk "USA"',w,h)
                 values=tomllib.loads(out)
                 self.assertEqual(values,{"game_data_root":'C:/Temp/Hulk "USA"',"window_width":w,"window_height":h,"fullscreen":False,"hulk_eor_vulkan_replay":True})
+    def test_signal_migration_is_explicit_and_isolated(self):
+        for base in (BASE, BASE + "hulk_eor_signal_witness = false\n"):
+            normal = tomllib.loads(configure(base,"C:/Test",1280,720))
+            diagnostic = tomllib.loads(configure(base,"C:/Test",1280,720,signal_migration=True))
+            self.assertEqual(diagnostic, {**normal, "hulk_eor_signal_witness": True})
+        with self.assertRaises(ValueError):
+            configure(BASE + "hulk_eor_signal_witness = true\n","C:/Test",1280,720,signal_migration=True)
     def test_reject_invalid_config(self):
         for base,w,h in ((BASE,640,360),(BASE,640,400),(BASE,720,480),(BASE.replace("window_width = 0","window_width = 1280"),1280,800),(BASE.replace("fullscreen = true","fullscreen = false"),1280,720),(BASE+'window_width = 0\n',1280,720)):
             with self.assertRaises(ValueError):
