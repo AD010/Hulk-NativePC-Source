@@ -4,6 +4,7 @@
 #include "eor_original_vm_context_lookup.h"
 #include "eor_original_vm_context_vapor_teleport_particle.h"
 #include "eor_original_vapor_gas.h"
+#include "eor_original_vapor_teleport.h"
 #include <concepts>
 #include <optional>
 
@@ -40,6 +41,8 @@ template<class Ops> bool TryBuildOriginalContextVaporDizzy(std::uint32_t method,
 struct OriginalEffectScratch {std::uint32_t result,temp,request;};
 template<class Ops> bool TryBuildOriginalContextVapor(std::uint32_t method,std::uint32_t frame,Ops& ops){
   using U=std::uint32_t;
+  if(method==0x8214e240u||method==0x824855e8u)
+    return TryBuildOriginalContextVaporTeleport(method,frame,ops);
   if(method==0x8216dcb0u||method==0x824855f0u)
     return TryBuildOriginalContextVaporGasWithScratch<OriginalEffectScratch>(method,frame,ops);
   if(method==0x82115e10u||method==0x824855f8u)
