@@ -2,6 +2,7 @@
 #include "eor_original_vm_context_range_builders.h"
 #include "eor_original_vm_context_chatter_builders.h"
 #include "eor_original_vm_script_lookup.h"
+#include "eor_original_vm_script_manager.h"
 #include <initializer_list>
 
 namespace hulk::eor::source_fields {
@@ -46,7 +47,7 @@ template<class Ops> bool DispatchOriginalScriptMessageRequest(std::uint32_t owne
 // (original stack+80..167), live for the complete synchronous invocation.
 // No host pointer casts. +72/+76 are deliberately untouched. The two
 // temporaries are original EAttributeInt objects (821B2890/826B31A0).
-template<class Ops> bool BuildOriginalScriptMessage(std::uint32_t id,std::uint32_t context,std::uint32_t owner,std::uint32_t arg,std::uint32_t scratch,Ops& ops){
+template<class Ops,class Dispatch> bool BuildOriginalScriptMessageImpl(std::uint32_t id,std::uint32_t context,std::uint32_t owner,std::uint32_t arg,std::uint32_t scratch,Ops& ops,Dispatch dispatch){
   using U=std::uint32_t;
   for(U offset:{48u,52u,56u,60u,64u,68u,80u,84u})ops.WriteWord(scratch+offset,0u);
   ops.WriteWord(scratch,id);ops.WriteWord(scratch+4u,context);
@@ -61,11 +62,29 @@ template<class Ops> bool BuildOriginalScriptMessage(std::uint32_t id,std::uint32
   ops.WriteWord(scratch+64u,owner);ops.WriteWord(scratch+8u,scratch+32u);ops.WriteWord(scratch+52u,0x820005e0u);
   const auto message_id=ops.ReadWord(scratch);ops.WriteWord(scratch+12u,scratch+16u);
   ops.WriteWord(scratch+48u,message_id);ops.WriteWord(scratch+56u,scratch+8u);
-  const bool result=DispatchOriginalScriptMessageRequest(owner,scratch+48u,ops);
+  const bool result=dispatch(owner,scratch+48u);
   const auto destroy=[&](U p){ops.WriteWord(p,0x82000498u);ops.WriteWord(0x82ed29c4u,ops.ReadWord(0x82ed29c4u)-1u);ops.WriteWord(p,0x82001288u);};
   destroy(scratch+16u);destroy(scratch+32u);
   ops.ResetContextOwnerSlot(scratch+84u);ops.ResetContextOwnerSlot(scratch+80u);
   return result;
+}
+template<class Ops> bool BuildOriginalScriptMessage(std::uint32_t id,std::uint32_t context,std::uint32_t owner,std::uint32_t arg,std::uint32_t scratch,Ops& ops){
+  return BuildOriginalScriptMessageImpl(id,context,owner,arg,scratch,ops,[&](std::uint32_t p,std::uint32_t r){return DispatchOriginalScriptMessageRequest(p,r,ops);});
+}
+// Explicit native path. execution_frame is 18 writable source bytes,
+// disjoint from the 88-byte request scratch and all live nested frames.
+// Both must stay live until synchronous completion. The original successful
+// allocator/factory/owner-stack preconditions of ExecuteOriginalScriptHandler
+// apply. No opaque manager/lookup callbacks are needed by this path.
+template<class Ops> bool BuildOriginalScriptMessageWithManager(std::uint32_t id,std::uint32_t context,std::uint32_t owner,std::uint32_t arg,std::uint32_t scratch,std::uint32_t execution_frame,Ops& ops){
+  return BuildOriginalScriptMessageImpl(id,context,owner,arg,scratch,ops,[&](std::uint32_t p,std::uint32_t r){
+    if(ops.ReadWord(p+16u)&0x20000000u)return false;
+    const auto handler=ResolveOriginalScriptMessageHandler(p,r,ops);if(!handler)return false;
+    ops.WriteWord(r+20u,p);
+    const auto manager=AcquireOriginalScriptManager(ops);
+    const auto result=ExecuteOriginalScriptHandler(manager,handler,r,execution_frame,ops);
+    ReleaseOriginalScriptMessageValue(result,ops);return true;
+  });
 }
 // USA 82497828, 822B3ED8 and 821B4890. Three distinct original event
 // names; f29 is independent of integer r29 used for config pointer.
