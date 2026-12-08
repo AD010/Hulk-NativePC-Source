@@ -5520,7 +5520,8 @@ struct AutomaticEorOwner {
       for(const char* key:{"hulk_bind_confirm","hulk_bind_back","hulk_bind_primary",
           "hulk_bind_secondary","hulk_bind_lt","hulk_bind_rt","hulk_bind_lb",
           "hulk_bind_rb","hulk_bind_start","hulk_bind_select","hulk_bind_menu_up",
-          "hulk_bind_menu_down","hulk_bind_menu_left","hulk_bind_menu_right"})
+          "hulk_bind_menu_down","hulk_bind_menu_left","hulk_bind_menu_right",
+          "hulk_bind_forward","hulk_bind_left","hulk_bind_backward","hulk_bind_right"})
         pc_bindings.emplace(key,rex::cvar::Query<std::string>(key));
     }
     // Native AF is a real Vulkan sampler option, not an SDK/Xenos override.

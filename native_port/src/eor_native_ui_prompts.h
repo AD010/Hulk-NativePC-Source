@@ -68,11 +68,17 @@ inline std::string_view PcPromptBindingForVerifiedTexture(
 }
 // Original ui_xbox360_dpad_da is a FOUR-direction prompt, not one button.
 inline constexpr uint32_t kDirectionalPromptHash=0x6592347Eu;
+// Both hashes resolve in the original PC and Xbox360 Texture indices.
+// Analog movement is independent of the menu D-pad mappings.
+inline constexpr uint32_t kLeftAnalogPromptHash=0xee255cf0u;
+inline constexpr uint32_t kRightAnalogPromptHash=0x8ed48b65u;
+inline constexpr std::array<std::string_view,4> kMovementPromptBindings{
+    "hulk_bind_forward","hulk_bind_left","hulk_bind_backward","hulk_bind_right"};
 inline constexpr std::array<std::string_view,4> kDirectionalPromptBindings{
     "hulk_bind_menu_up","hulk_bind_menu_left","hulk_bind_menu_down","hulk_bind_menu_right"};
 inline bool IsVerifiedPcDirectionalPrompt(
     const gpu::VerifiedEorSampler& sampler,uint32_t uploaded_hash) noexcept {
-  return uploaded_hash==kDirectionalPromptHash &&
+  return (uploaded_hash==kDirectionalPromptHash || uploaded_hash==kLeftAnalogPromptHash) &&
       IsVerifiedPcPromptTexture(sampler,uploaded_hash);
 }
 inline std::string DirectionalPromptCacheKey(
@@ -141,7 +147,9 @@ struct PcPromptSelection {
   std::string_view token{};
   std::array<std::string_view,4> directions{};
   std::string_view asset{};
+  bool mouse_motion=false;
   std::string Identity() const {
+    if(mouse_motion)return "MouseMotion";
     return directional?DirectionalPromptCacheKey(directions):std::string(token);
   }
 };
@@ -154,10 +162,17 @@ inline std::optional<PcPromptSelection> ResolvePcPrompt(
     const auto it=bindings.find(key);
     return it==bindings.end()?std::string_view{}:FirstPromptToken(it->second);
   };
-  if(uploaded_hash==kDirectionalPromptHash) {
+  if(uploaded_hash==kRightAnalogPromptHash) {
+    // The same stock stick art is used by both the move and click
+    // instructions. Use the original generic PC mouse image, not LMB
+    // or a fabricated binding for camera motion. Text remains authored.
+    selected.mouse_motion=true;
+    selected.asset="ui_mouse_da";
+  } else if(uploaded_hash==kDirectionalPromptHash || uploaded_hash==kLeftAnalogPromptHash) {
     selected.directional=true;
+    const auto& keys=uploaded_hash==kLeftAnalogPromptHash?kMovementPromptBindings:kDirectionalPromptBindings;
     for(size_t i=0;i<selected.directions.size();++i) {
-      selected.directions[i]=lookup(kDirectionalPromptBindings[i]);
+      selected.directions[i]=lookup(keys[i]);
       if(selected.directions[i].empty())return {};
     }
     selected.asset=KnownPcDirectionalPromptAsset(selected.directions);

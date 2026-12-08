@@ -176,9 +176,11 @@ struct DiligentEorDirectBackend::State {
                                       original.Width,original.Height,srgb);
         } catch (...) {}
       }
-      if(pixels.empty())pixels=directional?
+      if(pixels.empty() && !selection->mouse_motion)pixels=directional?
           ui::RasterPcDirectionalKeycaps(directions,original.Width,original.Height,srgb):
           ui::RasterPcKeycap(token,original.Width,original.Height);
+      // Generic mouse motion has no keyboard equivalent. Do not generate
+      // a fake LMB or MMB glyph if the authentic PC image is unavailable.
       if(pixels.empty())return nullptr;
       auto mips=ui::BuildPcPromptMips(std::move(pixels),original.Width,
                                         original.Height,original.MipLevels,srgb);

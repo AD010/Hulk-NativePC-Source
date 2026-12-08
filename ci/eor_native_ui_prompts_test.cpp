@@ -75,6 +75,23 @@ int main(){
   auto selected=ResolvePcPrompt(dpad,kDirectionalPromptHash,pc);
   Check(selected && selected->directional && selected->Identity()=="W|A|S|D" &&
         selected->asset=="ui_key_wasd_da");
+  // Original analog art is distinct from the D-pad. Rebinding movement
+  // must not change the menu arrows, and vice versa.
+  for(size_t i=0;i<kMovementPromptBindings.size();++i)
+    pc.emplace(std::string(kMovementPromptBindings[i]),std::string(std::array<std::string_view,4>{"I","J","K","L"}[i]));
+  auto left=sampler;left.original_texture_hash=kLeftAnalogPromptHash;
+  auto right=sampler;right.original_texture_hash=kRightAnalogPromptHash;
+  auto ls=ResolvePcPrompt(left,kLeftAnalogPromptHash,pc);
+  auto rs=ResolvePcPrompt(right,kRightAnalogPromptHash,pc);
+  Check(ls && ls->directional && !ls->mouse_motion && ls->Identity()=="I|J|K|L" && ls->asset.empty());
+  Check(rs && !rs->directional && rs->mouse_motion && rs->Identity()=="MouseMotion" && rs->asset=="ui_mouse_da");
+  Check(IsVerifiedPcDirectionalPrompt(left,kLeftAnalogPromptHash));
+  Check(!IsVerifiedPcDirectionalPrompt(right,kRightAnalogPromptHash));
+  right.original_material_ownership_verified=false;
+  Check(!ResolvePcPrompt(right,kRightAnalogPromptHash,pc));
+  pc.erase(std::string(kMovementPromptBindings[0]));
+  Check(!ResolvePcPrompt(left,kLeftAnalogPromptHash,pc));
+  Check(ResolvePcPrompt(dpad,kDirectionalPromptHash,pc).has_value());
   pc.erase(std::string(kDirectionalPromptBindings[0]));
   Check(!ResolvePcPrompt(dpad,kDirectionalPromptHash,pc));
   pc.emplace(std::string(kDirectionalPromptBindings[0]),"not-a-key");
