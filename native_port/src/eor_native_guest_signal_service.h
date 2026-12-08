@@ -80,6 +80,25 @@ constexpr bool NativeGuestCompare(uint32_t condition,uint32_t value,uint32_t mas
     default:return true;
   }
 }
+// Pinned WAIT_REG_MEM performs a real read even for constant comparisons.
+// The coherency status register is sampled twice around MakeCoherent.
+// This is one poll only: the caller owns wait scheduling and cancellation.
+template<class ReadRegister,class Load,class Coherent>
+bool PollNativeGuestWait(uint32_t control,uint32_t poll,uint32_t reference,
+    uint32_t mask,uint32_t coherency_register,ReadRegister&& read_register,
+    Load&& load,Coherent&& make_coherent) {
+  uint32_t value;
+  if(control&0x10u) {
+    value=LoadNativeGuestWord(poll,load);
+  } else {
+    value=read_register(poll);
+    if(poll==coherency_register) {
+      make_coherent();
+      value=read_register(poll);
+    }
+  }
+  return NativeGuestCompare(control,value,mask,reference);
+}
 struct NativeGuestConditionalWord {
   uint32_t control=0,poll=0,reference=0,mask=0,destination=0,value=0;
 };
