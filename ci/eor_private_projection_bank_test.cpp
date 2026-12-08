@@ -52,6 +52,33 @@ int main(int argc,char** argv) {
     Require(bank.HasFullArchiveCoverage() && bank.size()==5194u &&
         reflection.size()==5194u && effects.PairCount()==2597u,
         "Original shader bank census changed");
+    // Run 396: rejected gameplay/pause transition draws. Test exact
+    // original private programs rather than synthetic SPIR-V alone.
+    unsigned run396_count=0;
+    effects.ForEachPair([&](uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest& ps) {
+      if(!((effect==0x53de807eu && pass==1u)||(effect==0xb222765bu && pass==4u)))return;
+      const uint32_t row=effect==0x53de807eu?11u:21u;
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      const auto* r=reflection.Find(vs,aot::Stage::Vertex);
+      Require(v && r && bank.Find(ps,aot::Stage::Pixel) &&
+          aot::VerifiedPositionRowBase(*v)==row,"Run 396 position program missing");
+      xdk::OriginalShaderRegisters capture{};
+      capture.complete_float_banks=true;
+      capture.finite_vertex.fill(UINT64_MAX);
+      constexpr std::array<float,16> matrix{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+      std::copy(matrix.begin(),matrix.end(),capture.vertex.begin()+row*4u);
+      const auto proof=aot::IdentifyLiveScalarProjection(*v,*r,capture,16./9.);
+      Require(proof && proof->registers.index==row &&
+          proof->proof.original_clip_output_matrix_verified,"Run 396 actual program projection rejected");
+      const auto adjusted=aot::AdaptLiveDirectScalarProjection(*v,*r,capture,16./9.,
+          2560,1600,row,proof->proof.convention);
+      Require(adjusted.size()==capture.vertex.size() &&
+          std::abs(adjusted[row*4u+5u]-.9f)<.00001f,"Run 396 native aspect correction rejected");
+      for(size_t i=0;i<adjusted.size();++i)if(i!=row*4u+5u)
+        Require(adjusted[i]==capture.vertex[i],"Run 396 unrelated constant changed");
+      ++run396_count;
+    });
+    Require(run396_count==2u,"Run 396 original pair census changed");
     // Audit the same bit-carrier proof that the live vertex decoder uses.
     // The original private bank is authenticated by the existing staging.
     unsigned normal_bits=0,tangent_bits=0;

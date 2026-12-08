@@ -175,7 +175,13 @@ inline std::optional<LivePerspectiveProjection> IdentifyLiveScalarProjection(
      (reflection.view_projection.index!=11u || reflection.view_projection.count!=4u))
     return {};
   std::optional<LivePerspectiveProjection> unique;
-  for(const auto range:{reflection.view_projection,reflection.sky_view_projection}) {
+  // An exact executable Position proof is stronger than the optional
+  // CTAB name. B222765B/4 has no reflected ViewProj at all; the audited
+  // direct float4 row indices still belong to this immutable shader.
+  const std::array<RegisterSpan,2> ranges=audited_position?
+      std::array<RegisterSpan,2>{RegisterSpan{*audited_position,4u},RegisterSpan{}}:
+      std::array<RegisterSpan,2>{reflection.view_projection,reflection.sky_view_projection};
+  for(const auto range:ranges) {
     if(audited_position && (range.index!=*audited_position || range.count!=4u))continue;
     if(!range.Present() || !ScalarReadsOriginalMatrix(vertex,range))continue;
     std::array<float,16> matrix{};

@@ -1,5 +1,6 @@
 #include "eor_spirv_bank.h"
 #include "eor_verified_position_matrix.h"
+#include "eor_run396_position_programs.h"
 #include "eor_spirv_clip_row_proof.h"
 #include "eor_spirv_static_registers.h"
 #include "eor_spirv_clip_position.h"
@@ -202,6 +203,13 @@ void ShaderBank::Load(const std::filesystem::path& path) {
       blob.scalar_preserves_clip_xyw=ScalarPreservesClipXYW(blob.spirv);
       blob.scalar_unit_w_clip_program=SupportsOriginalUnitWClipProgram(blob);
       blob.scalar_verified_world_view_position=VerifiedWorldViewPositionProgram(key,blob.spirv);
+      if(const auto rows=Run396VerifiedPositionRows(key,blob.spirv)) {
+        // 53DE807E uses the same World c7 and clip rows c11 ABI.
+        // B222765B has no CTAB ViewProj name but its four exact
+        // Position dot products use c21..c24.
+        if(*rows==11u)blob.scalar_verified_world_view_position=true;
+        else blob.scalar_verified_clip_row_base=*rows;
+      }
     } else {
       blob.fragment_output_mask=OriginalFragmentOutputMask(blob.spirv);
       blob.scalar_rt0_only=blob.fragment_output_mask && !(*blob.fragment_output_mask&0xfff0u);
@@ -240,6 +248,7 @@ bool ShaderBank::AuthorizeVerifiedClipRows(const Digest& source,std::span<const 
   if(it==shaders_.end() || it->second.stage!=Stage::Vertex ||
      it->second.scalar_verified_world_view_position)return false;
   auto& candidate=it->second;
+  if(candidate.scalar_verified_clip_row_base)return true;
   candidate.scalar_verified_clip_row_base=SelectUniqueVerifiedClipRows(candidates,[&](uint32_t first) {
     return bool(ProveScalarClipRowScaling(candidate.spirv,first));
   });
