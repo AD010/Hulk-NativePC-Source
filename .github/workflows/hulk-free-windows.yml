@@ -1399,6 +1399,8 @@ jobs:
         if: inputs.cloud_visual_test
         shell: pwsh
         timeout-minutes: 55
+        env:
+          HULK_QA_SIGNAL_MIGRATION: '1'
         run: |
           # No private repository credential is passed to the game or driver.
           python ci/test_configure_hulk_cloud_case.py
