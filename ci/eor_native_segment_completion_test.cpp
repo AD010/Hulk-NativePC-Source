@@ -833,7 +833,44 @@ static void TestNativePhysicalFencePair(){
       }
   std::cout<<cases<<" physical fence pair scenarios passed\n";
 }
+static void TestFailedFenceCannotReauthorizePhysicalWriter(){
+  struct Device {OriginalSegmentAuthority* authority;};struct Context {};
+  using Base=NativeSegmentSyncGeneration<Device,Context,int>;
+  struct G:Base {G(Device* d,Context* c):Base(d,c,d?d->authority:nullptr){}};
+  const NativeSegmentBoundary first{4,2,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+  const NativeSegmentBoundary second{4,4,1,OriginalFenceWritebackIdentity{0x10000u,2,0x3000u}};
+  for(unsigned mode=0;mode<5u;++mode){
+    OriginalSegmentAuthority auth;Device d{&auth};Context a,b,c;
+    std::shared_ptr<G> persistent;
+    auto old=AcquireNativeSegmentSyncGeneration(&d,&a,&persistent);
+    Check(old->BeginSignal());
+    Check(old->completion.RecordSubmittedBatch(1,std::span(&first,1),1));
+    if(mode==0u)old->AbortUnflushedSignal();
+    if(mode==1u)Check(!old->Observe(1)); // not flushed
+    if(mode==2u){old->MarkFlushed();Check(!old->Observe(2));} // impossible value
+    if(mode==3u)old->FailSourceFence(); // driver/retirement exception
+    if(mode==4u){
+      old->MarkFlushed();Check(old->Observe(1));
+      auto replacement=AcquireNativeSegmentSyncGeneration(&d,&b,&persistent);
+      Check(replacement!=old);
+      Check(old->CompletedWriteback(1,4,2)==first);
+    }else Check(old->failed && !old->signal_pending && !old->HasSourceAuthority());
+    Check(auth.Valid() && !auth.WritebackValid());
+    // New persistent resources, not merely another executor of the same
+    // resource owner: local ledger history cannot be relied upon here.
+    std::shared_ptr<G> separate;
+    auto fresh=AcquireNativeSegmentSyncGeneration(&d,&c,&separate);
+    Check(fresh->BeginSignal());
+    Check(fresh->completion.RecordSubmittedBatch(2,std::span(&second,1),1));
+    fresh->MarkFlushed();Check(fresh->Observe(1));
+    Check(fresh->CompletedWriteback(2,4,4)==second);
+    unsigned calls=0;
+    Check(!fresh->TryCommitWriteback(2,second,[&](const NativeSegmentBoundary&) noexcept {++calls;return true;}));
+    Check(calls==0u);
+  }
+}
 int main(){
+  TestFailedFenceCannotReauthorizePhysicalWriter();
   TestNativePhysicalFencePair();
   TestPhysicalWriterAbandonment();
   TestSealedCheckpointCapacity();

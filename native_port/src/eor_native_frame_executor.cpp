@@ -68,7 +68,7 @@ struct EorNativeFrameExecutor::State {
       if(!segment_sync->Observe(segment_fence->GetCompletedValue()))return false;
       if(source_observer)segment_completion.VisitCompletedAfter(previous,source_observer);
       return true;
-    } catch(...) {segment_sync->failed=true;return false;}
+    } catch(...) {segment_sync->FailSourceFence();return false;}
   }
   bool CanSignalLiveMarks(std::span<const NativeSegmentBoundary> marks,size_t covered) {
     if(marks.empty() || marks.size()>NativeSegmentCompletion::Capacity-live_checkpoint_count ||
@@ -91,7 +91,7 @@ struct EorNativeFrameExecutor::State {
       segment_fence->Wait(*needed);
       return PollSegmentFence() && segment_completion.CanRecordBatch(frame,marks);
     } catch(...) {
-      segment_sync->failed=true;return false;
+      segment_sync->FailSourceFence();return false;
     }
   }
   void SignalLiveMarks(std::span<const NativeSegmentBoundary> marks) {
@@ -174,7 +174,7 @@ bool EorNativeFrameExecutor::HasPendingSourceCompletion() const noexcept {
 }
 void EorNativeFrameExecutor::RetireCompleted() noexcept {
   if(!state_ || !state_->backend)return;
-  if(state_->completion_failed)state_->segment_sync->failed=true;
+  if(state_->completion_failed)state_->segment_sync->FailSourceFence();
   else state_->PollSegmentFence();
   // Transient owner retirement requires a closed backend scene.
   if(!state_->fence || state_->live_sequence)return;
@@ -211,7 +211,7 @@ bool EorNativeFrameExecutor::AbortLive() noexcept {
     else s.backend->DiscardUnsubmittedOriginalFontDraws(sequence);
   }
   s.ResetLive();
-  if(s.completion_failed)s.segment_sync->failed=true;
+  if(s.completion_failed)s.segment_sync->FailSourceFence();
   else s.PollSegmentFence();
   return !s.completion_failed;
 }
@@ -626,7 +626,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         // Retain unfenced owners, forbid further submissions on this
         // executor, and require host/device recovery before reuse.
         state_->completion_failed=true;
-        state_->segment_sync->failed=true;
+        state_->segment_sync->FailSourceFence();
       }
       return NativeFrameSubmission::FailedAfterGpu;
     }
@@ -653,7 +653,7 @@ void EorNativeFrameExecutor::Shutdown() noexcept {
   }
   // A destroyed graph owner does not invalidate an actually completed ticket.
   // Retain the shared fence, but never reuse a generation after uncertain Flush.
-  if(state_->completion_failed)state_->segment_sync->failed=true;
+  if(state_->completion_failed)state_->segment_sync->FailSourceFence();
   else state_->PollSegmentFence();
   // Release pending original asset owners only after GPU completion.
   // On device loss, the renderer's device teardown owns final cleanup.

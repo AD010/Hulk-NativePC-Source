@@ -362,8 +362,18 @@ struct NativeSegmentSyncGeneration {
     if(signal_pending)flushed_signal=completion.LastSubmitted();
     signal_pending=false;
   }
+  // A failed native fence no longer proves a continuous source writeback
+  // history. Retain the process-wide physical-writer prohibition even if
+  // the entire persistent GPU resource owner is subsequently recreated.
+  // Observation on a later independent generation remains available for QA.
+  void FailSourceFence() noexcept {
+    failed=true;
+    signal_pending=false;
+    completion.AbandonWritebackHistory();
+    if(authority)authority->AbandonPhysicalWriteback();
+  }
   void AbortUnflushedSignal() noexcept {
-    if(signal_pending) {failed=true;signal_pending=false;}
+    if(signal_pending)FailSourceFence();
   }
   // Scheduling hint only. Polling a flushed signal does not authorize
   // guest writeback; an unflushed or revoked signal needs no timer.
@@ -373,7 +383,7 @@ struct NativeSegmentSyncGeneration {
   bool Observe(uint64_t completed) noexcept {
     if(!HasSourceAuthority())return false;
     if(completed<=flushed_signal && completion.Observe(completed))return HasSourceAuthority();
-    failed=true;return false;
+    FailSourceFence();return false;
   }
   std::optional<bool> Completed(uint64_t frame,uint32_t device_id,uint32_t ticket) const noexcept {
     if(!HasSourceAuthority())return {};
@@ -402,7 +412,12 @@ std::shared_ptr<Generation> AcquireNativeSegmentSyncGeneration(Device* device,Co
       // fence ledger as proof of a guest reset. A pristine old ledger is
       // the only replacement that does not discard source chronology.
       previous.completion.AbandonWritebackHistory();
-      if(!pristine)next->completion.AbandonWritebackHistory();
+      if(!pristine) {
+        next->completion.AbandonWritebackHistory();
+        // A new persistent owner must not accidentally reset the same
+        // source service's physical-writer authority.
+        if(previous.authority)previous.authority->AbandonPhysicalWriteback();
+      }
     }
     *persistent=next;
   }
