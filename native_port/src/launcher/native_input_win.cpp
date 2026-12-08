@@ -265,7 +265,8 @@ void NativeInputQueueMenuKeyPress(uint32_t key) {
   if (!NativeInputEnabled() || !HostWindowAcceptsInput() || PcMenuIsOpen() ||
       key == 0 || key > 255u || Down(VK_MENU)) return;
   const auto matches=[&](std::string_view token) {
-    return KeyboardBindingVk(token)==static_cast<int>(key);
+    return KeyboardBindingVk(token)==static_cast<int>(key) ||
+        (key==VK_ESCAPE && options::IsEscapeKey(token));
   };
   uint32_t actions=0;
   if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_start),matches)) actions|=input::Enter;
@@ -299,10 +300,16 @@ void NativeInputQueuePausePress() {
 // gameplay/title input needs to retain this exact queued press.
 // Read physical menu actions without consuming the retail queue. Only an
 // authenticated menu owner may suppress their legacy serialization.
-uint32_t NativeInputPcMenuHeld() {
+static uint32_t NativeInputPcMenuHeldImpl(bool mouse_only) {
 #ifdef _WIN32
   uint32_t keys=0;
-  const auto add=[&](std::string_view binding,uint32_t bit){if(BindDown(binding))keys|=bit;};
+  const auto add=[&](std::string_view binding,uint32_t bit){
+    const bool down=mouse_only?options::AnyBindingKey(binding,[](std::string_view token){
+      return (options::KeyNameEquals(token,"MouseLeft") || options::KeyNameEquals(token,"MouseRight") ||
+              options::KeyNameEquals(token,"MouseMiddle")) && BindTokenDown(token);
+    }):BindDown(binding);
+    if(down)keys|=bit;
+  };
   add(REXCVAR_GET(hulk_bind_menu_up),input::Up);
   add(REXCVAR_GET(hulk_bind_menu_down),input::Down);
   add(REXCVAR_GET(hulk_bind_menu_left),input::Left);
@@ -313,9 +320,11 @@ uint32_t NativeInputPcMenuHeld() {
   add(REXCVAR_GET(hulk_bind_alt_back),input::MouseRight);
   return keys;
 #else
-  return 0;
+  (void)mouse_only;return 0;
 #endif
 }
+uint32_t NativeInputPcMenuHeld() {return NativeInputPcMenuHeldImpl(false);}
+uint32_t NativeInputPcMenuMouseHeld() {return NativeInputPcMenuHeldImpl(true);}
 uint32_t NativeInputPcMenuQueued() noexcept {return g_pending_menu_presses.Peek();}
 bool NativeInputHasQueuedPausePress() noexcept {
   return g_pending_pause_press.load();

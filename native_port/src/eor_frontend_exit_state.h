@@ -122,6 +122,12 @@ class FrontendExitEdges {
   uint32_t Poll(uint32_t keys,bool focused,bool queued_escape=false) noexcept {
     return PollQueued(keys,focused,queued_escape?1u:0u);
   }
+  // For the authenticated PC settings owner, keyboard events come only
+  // from non-repeat Win32 messages. An asynchronous key sample can lead
+  // WM_KEYDOWN by one game poll, so using both creates duplicate actions.
+  uint32_t PollMenu(uint32_t mouse_held,bool focused,uint32_t queued) noexcept {
+    return PollQueued(mouse_held,focused,queued);
+  }
   uint32_t PollQueued(uint32_t keys,bool focused,uint32_t queued) noexcept {
     if(!focused){Reset();return 0;}
     // A real WM_KEYDOWN may be followed by WM_KEYUP before the next

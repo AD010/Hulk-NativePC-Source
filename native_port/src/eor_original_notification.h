@@ -131,14 +131,20 @@ struct OriginalNotificationOwner {
         WidgetWord(kNotificationActive,0,read)==Object() &&
         OriginalPcOwnerStillOwned(root,read);
   }
+  // The native manager may rebuild the Brief text child without replacing
+  // the request. Only the active root and its copied request authorize a
+  // response. Text mutation still requires the stricter child witness.
+  template<class Read>
+  bool RequestOwned(Read& read) const {
+    return initialized && RootOwned(read) && OriginalNotificationRequestMatches(
+        Object(),OriginalNotificationRequest::DesktopExit(),read);
+  }
   template<class Read>
   bool Owned(Read& read) const {
-    return RootOwned(read) && brief.id.parent==Object() &&
+    return (initialized?RequestOwned(read):RootOwned(read)) && brief.id.parent==Object() &&
         brief.id.symbol==kNotificationBrief && brief.id.definition==0x595598dcu &&
         brief.vtable==kOriginalPcTextVariableIntVtable &&
-        OriginalPcOwnerStillOwned(brief,read) &&
-        (!initialized || OriginalNotificationRequestMatches(
-            Object(),OriginalNotificationRequest::DesktopExit(),read));
+        OriginalPcOwnerStillOwned(brief,read);
   }
 };
 // 8234B310/B350 record a result only once; 8234B048 sets the callback

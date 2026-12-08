@@ -111,6 +111,23 @@ static void CheckFrontendExit(){
     assert(e.Poll(held,true,true)==1u);assert(!e.Poll(held,true));
   }
 }
+static void CheckPcMenuMessageEdges(){
+  FrontendExitEdges e;
+  // Physical keyboard state is deliberately not an event source in this
+  // mode: a later WM_KEYDOWN must not repeat an earlier async key sample.
+  for(uint32_t bit=1u;bit<128u;bit<<=1) {
+    e.Reset();
+    assert(e.PollMenu(0,true,0)==0);
+    assert(e.PollMenu(0,true,0)==0); // async key is already held
+    assert(e.PollMenu(0,true,bit)==bit); // actual non-repeat message
+    assert(e.PollMenu(0,true,0)==0);
+    assert(e.PollMenu(0,true,bit)==bit); // another actual press
+    assert(e.PollMenu(0,false,bit)==0);
+    assert(e.PollMenu(0,true,0)==0);
+    assert(e.PollMenu(bit,true,0)==bit); // mouse binding still has an edge
+    assert(e.PollMenu(bit,true,0)==0);
+  }
+}
 static void CheckNativeMenuGeometry(){
   const auto matrix=ExitTitleLocalMatrix();
   assert(AffineUiMatrix(matrix));
@@ -196,6 +213,7 @@ int main(){
   CheckOriginalNotificationRequestAndReply();
   CheckPointerNavigation();
   CheckFrontendExit();
+  CheckPcMenuMessageEdges();
   CheckNativeMenuGeometry();
   PcExitConfirmation c;
   assert(!c.Yes());
