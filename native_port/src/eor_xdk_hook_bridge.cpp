@@ -617,7 +617,10 @@ bool OpenFrontendNotification(PcMenuGuestScratch& scratch,Read& read) {
   const std::array<uint32_t,2> initialize{id->object,address};
   if(!scratch.Invoke(ui::kNotificationInitialize,initialize))return fail();
   g_frontend_notification.initialized=true;
-  if(!g_frontend_notification.Owned(read))return fail();
+  if(!g_frontend_notification.RequestOwned(read))return fail();
+  // Initialization can rebuild Brief; the request is already real.
+  if(!g_frontend_notification.Owned(read) && !PaintFrontendNotification(scratch,read))
+    REXLOG_WARN("[HULK/FRONTEND-EXIT] initialized request retained; Brief repaint deferred");
   const auto reply=ui::ReadOriginalNotificationReply(id->object,read);
   if(!reply || reply->responded || reply->closing || reply->callback_called)return fail();
   REXLOG_INFO("[HULK/FRONTEND-EXIT] original EIUINotification initialized owner=0x{:08X}",id->object);
@@ -6584,6 +6587,12 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
               live?live->original_ps_guest_object:0u,target_witness.rt0);
           // Keep the exact admission predicates in the ordinary owner
           // log. Neither guest matrices nor shader bytecode are exported.
+          if(const auto& t=target_witness.sampled_target;t.reason) {
+            REXLOG_WARN("[HULK/EOR-SAMPLED-TARGET] frame={} draw={} command={} reason={} slot={} object={:08X} sampled_mask={:X} valid_mask={:X} declared={} completed={} fetch={}x{} dimension={} depth={} resolve={}x{}",
+                frame->sequence,target_witness.draw,target_witness.command,t.reason,t.slot,t.object,
+                t.mask,t.valid,t.declared,t.completed,t.fetch_width,t.fetch_height,t.fetch_dimension,
+                t.fetch_depth,t.resolve_width,t.resolve_height);
+          }
           if(target_witness.projection) {
             const auto& p=*target_witness.projection;
             for(size_t candidate=0;candidate<p.candidates.size();++candidate) {

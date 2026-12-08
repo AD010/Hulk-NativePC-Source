@@ -647,27 +647,60 @@ ResolveOriginalXdkSurfaceFormats(
 // require independent source descriptor evidence.
 // Both shader stages read the same native target graph. An intermediate
 // image is readable only after its original Resolve in this frame.
+struct OriginalSampledTargetFailure {
+  const char* reason=nullptr;
+  uint32_t slot=UINT32_MAX,object=0,mask=0,valid=0;
+  uint32_t fetch_width=0,fetch_height=0,fetch_dimension=0,fetch_depth=0;
+  uint32_t resolve_width=0,resolve_height=0;
+  bool declared=false,completed=false;
+};
 template<size_t N>
 inline bool OriginalSampledTargetsReady(uint32_t mask,uint32_t valid,
     const std::array<uint32_t,N>& objects,
     const std::array<std::array<uint32_t,6>,N>& fetches,
     const std::set<uint32_t>& colors,const std::set<uint32_t>& depths,
     const std::set<uint32_t>& declared_resolves,const std::set<uint32_t>& completed_resolves,
-    const std::map<uint32_t,xdk::OriginalSurfaceExtent>& extents) {
+    const std::map<uint32_t,xdk::OriginalSurfaceExtent>& extents,
+    OriginalSampledTargetFailure* witness=nullptr) {
   static_assert(N>0 && N<32);
-  if(mask&~((uint32_t{1}<<N)-1u))return false;
+  if(witness)*witness={};
+  const auto fail=[&](const char* reason,size_t slot) {
+    if(witness) {
+      witness->reason=reason;witness->mask=mask;witness->valid=valid;
+      if(slot<N) {
+        witness->slot=static_cast<uint32_t>(slot);witness->object=objects[slot];
+        witness->declared=declared_resolves.contains(objects[slot]);
+        witness->completed=completed_resolves.contains(objects[slot]);
+        if(valid&(1u<<slot)) {
+          const auto& fetch=fetches[slot];
+          witness->fetch_width=(fetch[2]&8191u)+1u;
+          witness->fetch_height=((fetch[2]>>13)&8191u)+1u;
+          witness->fetch_dimension=(fetch[5]>>9)&3u;
+          witness->fetch_depth=fetch[2]>>26;
+        }
+        if(const auto extent=extents.find(objects[slot]);extent!=extents.end()) {
+          witness->resolve_width=extent->second.width;witness->resolve_height=extent->second.height;
+        }
+      }
+    }
+    return false;
+  };
+  if(mask&~((uint32_t{1}<<N)-1u))return fail("sample mask out of range",N);
   for(size_t slot=0;slot<N;++slot) {
     if(!(mask&(1u<<slot)))continue;
     const auto texture=objects[slot];
-    if(!texture || colors.contains(texture) || depths.contains(texture))return false;
+    if(!texture)return fail("null texture object",slot);
+    if(colors.contains(texture))return fail("color surface alias",slot);
+    if(depths.contains(texture))return fail("depth surface alias",slot);
     if(!declared_resolves.contains(texture))continue;
-    if(!completed_resolves.contains(texture) || !(valid&(1u<<slot)))return false;
+    if(!completed_resolves.contains(texture))return fail("resolve not completed",slot);
+    if(!(valid&(1u<<slot)))return fail("missing texture fetch",slot);
     const auto extent=extents.find(texture);
-    if(extent==extents.end())return false;
+    if(extent==extents.end())return fail("missing resolve extent",slot);
     const auto& fetch=fetches[slot];
-    if((fetch[5]>>9&3u)!=1u || (fetch[2]>>26) ||
-       (fetch[2]&8191u)+1u!=extent->second.width ||
-       ((fetch[2]>>13)&8191u)+1u!=extent->second.height)return false;
+    if((fetch[5]>>9&3u)!=1u || (fetch[2]>>26))return fail("unsupported fetch dimension",slot);
+    if((fetch[2]&8191u)+1u!=extent->second.width ||
+       ((fetch[2]>>13)&8191u)+1u!=extent->second.height)return fail("resolve extent differs",slot);
   }
   return true;
 }
@@ -765,6 +798,7 @@ struct OriginalTargetFailureWitness {
   uint32_t draw=UINT32_MAX,rt0=0,depth=0;
   bool depth_known=false,color_ready=false,depth_ready=false,stencil_ready=false;
   std::optional<OriginalProjectionFailureDetails> projection;
+  OriginalSampledTargetFailure sampled_target;
 };
 
 // A fixed rejection label never contains private resource addresses or data.
@@ -1494,14 +1528,16 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
          !OriginalSampledTargetsReady(
              draw.observed_live_pixel_shader_header->pixel_sampling->sampled_slots,
              registers.valid_pixel_fetch,gpu.original_texture_guest_objects,
-             registers.pixel_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents))
+             registers.pixel_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents,
+             witness?&witness->sampled_target:nullptr))
         return reject("Draw pixel texture target not ready");
       if(draw.observed_live_vertex_shader_header &&
          draw.observed_live_vertex_shader_header->vertex_sampling &&
          !OriginalSampledTargetsReady(
              draw.observed_live_vertex_shader_header->vertex_sampling->sampled_slots,
              registers.valid_vertex_fetch,gpu.original_vertex_texture_guest_objects,
-             registers.vertex_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents))
+             registers.vertex_fetch,color_owners,depth_owners,declared_resolves,completed_resolves,graph.extents,
+             witness?&witness->sampled_target:nullptr))
         return reject("Draw vertex texture target not ready");
       if(output.format.full_color_overwrites.Contains(source.sequence,cmd.draw_ordinal)) {
         if(!OriginalFullColorOverwriteState(gpu,fixed,xdk::IsOriginalRuntimeRectDraw(draw)))return reject("full overwrite fixed state changed");
