@@ -1,0 +1,10 @@
+# Source DATASETS physical slot audit
+Read-only full archive census, not runtime asset conversion.
+- Xbox source DATASETS.ARC: 582239200 bytes, SHA256 4ee64338b1623a5011791573ebab119238517f117c5be86136369a7257dfcede.
+- Xbox decoded IND catalog source SHA256 46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820 (catalog metadata, not a fresh hash of raw IND).
+- PC DATASETS.ARC SHA256 c7bd0931931d9a7fa947607e59727624b00f6aadef5e09c45fe395a171771fd3, 995 datasets, 31550 embedded records; four QuickData keys have two distinct embedded SHA256 versions (1FBC5A9D, 81D8CF3E, 86B50B27, F6DFFFA8).
+- Xbox initial strict envelope/index scan: 1082/1114. Physical slot bounds, exact Deflate headers and stream ends, and explicit embedded size mismatch census give 1114/1114, 71952 embedded entries, zero intra-DATASETS hash-content conflicts. Twenty allocations require extra bytes (15 plain +4 bytes, 5 compressed +4/+6/+37/+210/+226 bytes); twelve have zero chunk padding (1..178 bytes).
+- Embedded sizes differing from standalone IND: Animations 1508F92A 1790->1854, 17191A7E 1987->1939, 4BBCD6F7 1902->1890 (each in 15 soldier datasets); QuickDatas 481209DD 31660->31460 (global, _app_, ui). Never blindly replace a dataset-local resource with the standalone resource based only on CRC.
+- Xbox embedded counts: Models 13138, Textures 17454, Animations 6262, Objects 12447, QuickDatas 8867, QDMetadatas 2809, Havoks 4970, HavokMopps 2918, PclEffects 1713, ShaderEffects 233, Skeletons 288, ToneMapCurves 100, FmodProjects 373, WaveBanks 375, Fonts 3, Binaries 2.
+- Reproduce using pc2008_mod/tools/audit_xbox_dataset_slots.py with user-owned DATASETS.ARC and the decoded index catalog. Existing strict PC serializer/installer remains untouched. New slot decoder is for forensic extraction only; its output is not a verified runtime resource owner. Do not broaden arbitrary ARC reads or change original logical resource sizes.
+- Synthetic tests passed locally; actual archive audit passed with zero rejected records. No Windows build or game replay performed by this audit. The QuickData mismatch is not yet established as a cause of QTE or menu bugs.
