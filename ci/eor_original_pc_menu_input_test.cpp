@@ -111,6 +111,20 @@ int main(){
     Check(!OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,std::nullopt));
     Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,0xc6d19eaeu));
     Check(OriginalSettingsRecoveryStateAllowed(std::nullopt,std::nullopt));
+    // state_r is observed before original execution. A matching live
+    // owner/request can queue work but cannot authorize menu mutation.
+    Check(OriginalSettingsRequestMayBeQueued(true,0xc6d19eaeu,false));
+    Check(!OriginalSettingsRequestMayBeQueued(false,0xc6d19eaeu,false));
+    Check(!OriginalSettingsRequestMayBeQueued(true,std::nullopt,false));
+    Check(!OriginalSettingsRequestMayBeQueued(true,0u,false));
+    Check(!OriginalSettingsRequestMayBeQueued(true,0xc6d19eaeu,true));
+    // The queued request is not accepted until the genuine committed
+    // resource state exactly matches it on the subsequent game VM tick.
+    for(unsigned i=1;i<65536;++i)
+      Check(!OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,
+          0xc6d19eaeu^i));
+    Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,0xc6d19eaeu));
+
   }
   CheckWidgetCallbackOwnership();
   CheckNativeOwnerWitness();
