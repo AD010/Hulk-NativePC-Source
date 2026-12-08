@@ -5,9 +5,6 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/hulk-free-windows.yml']
   workflow_dispatch:
     inputs:
       target:
@@ -46,7 +43,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'push' && 'hulk-independent-native-gpu-compile-gate' || inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1445,75 +1442,23 @@ jobs:
       # Generated source and compiler results may be retained ONLY in hulk-cloud.
       # No branch deletion or source modification after publication.
   source_preflight:
-    name: NativePC independent Vulkan compile and SDK signal checks (no private assets)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'One-time independent EoR native GPU compile gate 2026-12-08'
+    name: NativePC source-only preflight
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'source_preflight'
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
-      - name: Checkout exact reviewed source
+      - name: Checkout exact preflight revision
         uses: actions/checkout@v4
         with:
-          ref: 'fe27990789c75347add9259ac01550560b90f7e6'
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify source-only canonical gates
+      - name: Run canonical Release source gate without private downloads or C++ compilation
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD).Trim() -ne 'fe27990789c75347add9259ac01550560b90f7e6') { throw 'Source SHA mismatch' }
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Preflight checkout differs from requested source SHA' }
           python ci/run_hulk_source_preflight.py
-          if ($LASTEXITCODE -ne 0) { throw 'Source gate failed' }
-      - name: Configure Windows compilers
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
-      - name: Compile native segment completion with MSVC and run regressions
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = Join-Path $env:RUNNER_TEMP 'hulk-native-completion-regression.exe'
-          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$exe" ci/eor_native_segment_completion_test.cpp
-          if ($LASTEXITCODE -ne 0) { throw 'Native segment compile failed' }
-          & $exe
-          if ($LASTEXITCODE -ne 0) { throw 'Native segment regression failed' }
-      - name: Apply exact native signal patch to pinned public SDK twice
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $sdk = Join-Path $env:RUNNER_TEMP 'hulk-sdk-signal-check'
-          git clone --no-checkout --depth 1 https://github.com/ElGuslml/rexglue-sdk.git $sdk
-          if ($LASTEXITCODE -ne 0) { throw 'SDK clone failed' }
-          git -C $sdk fetch --depth 1 origin 4348a344eb86ae456e1ccf7d393085d720cc6ce6
-          if ($LASTEXITCODE -ne 0) { throw 'SDK fetch failed' }
-          git -C $sdk checkout --detach 4348a344eb86ae456e1ccf7d393085d720cc6ce6
-          if ($LASTEXITCODE -ne 0 -or (git -C $sdk rev-parse HEAD).Trim() -ne '4348a344eb86ae456e1ccf7d393085d720cc6ce6') { throw 'SDK SHA mismatch' }
-          python -c "import sys; from pathlib import Path; sys.path.insert(0,'ci'); import patch_sdk_hulk_native_signals as s; s.patch(Path(sys.argv[1])); s.patch(Path(sys.argv[1]))" $sdk
-          if ($LASTEXITCODE -ne 0) { throw 'Actual SDK patch failed' }
-      - name: Fetch exact standalone DiligentCore source
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $d = Join-Path $env:RUNNER_TEMP 'hulk-diligent-core'
-          git clone --no-checkout --depth 1 https://github.com/DiligentGraphics/DiligentCore.git $d
-          if ($LASTEXITCODE -ne 0) { throw 'Diligent clone failed' }
-          git -C $d fetch --depth 1 origin 074060cfd1db73064d7a18cf40df86af6531520c
-          if ($LASTEXITCODE -ne 0) { throw 'Diligent fetch failed' }
-          git -C $d checkout --detach 074060cfd1db73064d7a18cf40df86af6531520c
-          if ($LASTEXITCODE -ne 0 -or (git -C $d rev-parse HEAD).Trim() -ne '074060cfd1db73064d7a18cf40df86af6531520c') { throw 'Diligent SHA mismatch' }
-          git -C $d submodule update --init --recursive
-          if ($LASTEXITCODE -ne 0) { throw 'Diligent submodules failed' }
-      - name: Compile actual standalone EoR native GPU library using Release clang flags
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $d = Join-Path $env:RUNNER_TEMP 'hulk-diligent-core'
-          $b = Join-Path $env:RUNNER_TEMP 'hulk-independent-eor-gpu'
-          $args = @('-S','native_port','-B',$b,'-G','Ninja','-DCMAKE_C_COMPILER=clang','-DCMAKE_CXX_COMPILER=clang++','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_CXX_FLAGS=-march=x86-64-v2 -mno-avx -mno-avx2','-DHULK_NATIVE_EOR_VULKAN_ONLY=ON',"-DHULK_NATIVE_DILIGENT_SOURCE_DIR=$d",'-DDILIGENT_BUILD_TESTS=OFF')
-          foreach ($name in @('DIRECT3D11','DIRECT3D12','OPENGL','METAL','WEBGPU','ARCHIVER','GLSLANG','HLSL','DSR','FSR','SUPER_RESOLUTION','FORMAT_VALIDATION')) { $args += "-DDILIGENT_NO_$name=ON" }
-          cmake @args
-          if ($LASTEXITCODE -ne 0) { throw 'Standalone EoR configure failed' }
-          cmake --build $b --target hulk_eor_native_gpu --parallel 4
-          if ($LASTEXITCODE -ne 0) { throw 'Standalone EoR native GPU compile failed' }
-          Write-Host '[HULK/EOR] Actual independent native GPU library compiled; this is not the game EXE'
+          if ($LASTEXITCODE -ne 0) { throw 'Canonical Release source gate failed' }
   native_projection_probe:
     name: NativePC private projection and input verification (no Release)
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_projection_probe'
