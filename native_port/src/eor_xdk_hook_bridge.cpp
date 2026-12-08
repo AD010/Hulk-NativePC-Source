@@ -2497,6 +2497,14 @@ OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t p
       return ReadGuest(base,address,out,size);
     };
     const auto words=ReadOriginalFenceIssueWords(device,read);
+    // USA 82885A08..82885A30: the original can write both completion
+    // words on CPU before submitting the packet. That is not GPU proof.
+    if(words && OriginalFenceIssueCallMatches(source_lr,packet,*words)) {
+      const auto external=ReadNativeEorFenceDeliveryMode(device,base);
+      if(!external || !*external) {
+        gpu::g_original_segment_authority.Revoke();return {};
+      }
+    }
     const auto prefix=g_collector.NextCommandPrefix();
     // The sole direct original issue call is in segment commit 828862A0,
     // not an arbitrary caller with a coincidentally equal counter.
@@ -2527,6 +2535,8 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned
     // A mismatched/overwritten packet cannot authenticate even a label.
     // Missing marks do not change the captured graphics command stream.
     if(!issue.boundary.writeback)return;
+    const auto external=ReadNativeEorFenceDeliveryMode(issue.boundary.device,base);
+    if(!external || !*external)return; // issue_guard revokes authority
     const bool confirmed=ConfirmOriginalFenceIssueWords(issue.boundary.device,*issue.boundary.writeback,read) &&
         ConfirmOriginalFenceIssuePacket({issue.boundary.ticket,*issue.boundary.writeback},
             issue.packet_begin,returned,read);

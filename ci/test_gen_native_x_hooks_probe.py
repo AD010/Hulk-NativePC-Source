@@ -294,15 +294,20 @@ nodes = [n for n in source_tree.body if
 scope = {}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(s), "exec"), scope)
 select = scope["select_fence_authority_hooks"]
-issue, recovery = "82885958", "828946A0"
+issue, recovery, alternate = "82885958", "828946A0", "828941E8"
 for issue_count in range(3):
     for recovery_count in range(3):
-        for occupied in (set(), {issue}, {recovery}, {issue, recovery}):
-            symbols = {issue: [issue.lower()] * issue_count,
-                       recovery: [recovery.lower()] * recovery_count}
-            selected_issue, selected_recovery = select(symbols, occupied)
-            expected_recovery = recovery_count == 1 and recovery not in occupied
-            expected_issue = expected_recovery and issue_count == 1 and issue not in occupied
-            assert selected_recovery == ([recovery.lower()] if expected_recovery else [])
-            assert selected_issue == ([issue.lower()] if expected_issue else [])
+        for alternate_count in range(3):
+            for mask in range(8):
+                occupied = {a for i, a in enumerate((issue, recovery, alternate)) if mask & (1 << i)}
+                symbols = {issue: [issue.lower()] * issue_count,
+                           recovery: [recovery.lower()] * recovery_count,
+                           alternate: [alternate.lower()] * alternate_count}
+                selected_issue, selected_recovery = select(symbols, occupied)
+                primary_ok = recovery_count == 1 and recovery not in occupied
+                alternate_ok = alternate_count == 1 and alternate not in occupied
+                expected_issue = primary_ok and (not alternate_count or alternate_ok) and issue_count == 1 and issue not in occupied
+                expected_recovery = sorted([a.lower() for a, ok in ((recovery, primary_ok), (alternate, alternate_ok)) if ok])
+                assert selected_recovery == expected_recovery
+                assert selected_issue == ([issue.lower()] if expected_issue else [])
 print("GPU strong-hook generator synthetic and full Hulk profile tests: OK")

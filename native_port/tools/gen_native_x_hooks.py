@@ -27,11 +27,13 @@ SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
 SOURCE_EOR_SAVE_EXTENT = {"8230D200"}
 # Original USA fence leaves, optional until unique generated bodies exist.
 # Wait/poll hooks replace only proven branches that do not require Kick.
-SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530", "828865C8", "82885B20", "8287B230"}
+SOURCE_EOR_FENCE_PENDING = {"82885BC0", "82885C00", "82886530", "828865C8", "82885B20", "8287B230", "82885B18", "82885150"}
 SOURCE_EOR_FENCE_ISSUE = {"82885958"}
 # Recovery 828946A0 can force issued-2 in guest memory. Its real body must
 # be intercepted before any optional source-fence issue labels are admitted.
-SOURCE_EOR_FENCE_RECOVERY = {"828946A0"}
+# A second source-proven recovery leaf 828941E8 also writes issued-2.
+# SHA256 of 828941E8..8289421C: 7c49d847ee070553a0cf4b0246b5da845883fa33dbfdfa60e3bab208fe2d369c.
+SOURCE_EOR_FENCE_RECOVERY = {"828946A0", "828941E8"}
 # Original Particle2 parameter preparation; original body and XEX are pinned.
 SOURCE_EOR_PARTICLE_TEXTURE_METHODS = {"82640930"}
 # Original ERTexture load and mip changes publish the active wrapper after entry.
@@ -53,7 +55,13 @@ def select_optional_symbols(catalog, symbols, occupied):
 
 def select_fence_authority_hooks(symbols, occupied):
     recovery = select_optional_symbols(SOURCE_EOR_FENCE_RECOVERY, symbols, occupied)
-    issue = select_optional_symbols(SOURCE_EOR_FENCE_ISSUE, symbols, occupied) if recovery else []
+    # If either body exists ambiguously or cannot be intercepted, do
+    # not grant new issue authority. A missing optional body is not a
+    # usable recovery entry in the generated translation.
+    primary = "828946A0"
+    required = {primary} | {a for a in SOURCE_EOR_FENCE_RECOVERY if symbols.get(a)}
+    covered = {a.upper() for a in recovery}
+    issue = select_optional_symbols(SOURCE_EOR_FENCE_ISSUE, symbols, occupied) if required <= covered else []
     return issue, recovery
 
 def select_scalar_symbols(symbols, occupied):
@@ -534,7 +542,8 @@ h += r"""
     REX_EXTERN(__imp__sub_##addr); \
     REX_HOOK_RAW(sub_##addr) { \
         const auto issue=::hulk::eor::xdk::BeginOriginalFenceIssue(ctx.r3.u32,ctx.r4.u32,ctx.lr,base); \
-        __imp__sub_##addr(ctx,base); \
+        if(!issue.frame || !::hulk::eor::xdk::TryNativeEorFenceIssue(ctx,base)) \
+            __imp__sub_##addr(ctx,base); \
         ::hulk::eor::xdk::EndOriginalFenceIssue(issue,ctx.r3.u32,base); \
     }
 #endif

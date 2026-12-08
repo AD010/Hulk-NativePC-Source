@@ -1,9 +1,40 @@
 #include "../native_port/src/eor_original_fence_pending.h"
+#include "../native_port/src/eor_native_fence_issue.h"
 #include <cstdlib>
 #include <iostream>
 using namespace hulk::eor::xdk;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeFenceIssuePlan(){
+  unsigned cases=0;
+  for(unsigned flags=0;flags<256;++flags)for(uint32_t ext:{0u,1u,0xffffffffu}) {
+    unsigned reads=0;
+    auto mode=ReadOriginalFenceDeliveryMode(0x10000u,
+        [&](uint32_t a)->std::optional<uint32_t>{Check(a==0x10000u+21532u && reads++==0);return ext;},
+        [&](uint32_t a)->std::optional<uint8_t>{Check(a==0x10000u+10941u && reads++==1);return uint8_t(flags);});
+    Check(mode && *mode==(ext!=0 || (flags/2)%2==0));Check(reads==(ext?1u:2u));++cases;
+  }
+  uint32_t rng=1;
+  for(unsigned i=0;i<100000;++i){
+    rng=rng*1664525u+1013904223u;
+    NativeFenceIssueInput in{0x10000u,0x80000004u,uint32_t((rng&0x1ffff000u)|0xa0000000u),rng>>8,0x80000000u,rng,bool(i&1u)};
+    if(i%5==0)in.completion=(in.completion&0x1fffffffu)|0xe0000000u;
+    auto p=BuildNativeFenceIssuePlan(in);Check(bool(p));Check(p->returned==in.packet+40u);
+    Check(p->count==(in.external_delivery?13u:15u));
+    const auto* w=p->writes.data();
+    Check(w[0].address==in.device+13244u && w[0].value==in.segment);
+    Check(w[1].address==in.device+13240u && w[1].value==in.cursor);
+    const auto phys=[](uint32_t x){return ((x%0x20000000u)+(x>=0xe0000000u?4096u:0u))|2u;};
+    const std::array<uint32_t,10> expected{0xc0003b00u,32767u,0xc0025800u,3u,phys(in.completion+4u),in.cursor+(in.segment%4u),0xc0025800u,3u,phys(in.completion),in.ticket};
+    for(unsigned j=0;j<10;++j){Check(w[j+2].address==in.packet+j*4u);Check(w[j+2].value==expected[j]);}
+    if(!in.external_delivery){Check(w[12].address==in.completion && w[12].value==in.ticket);Check(w[13].address==in.completion+4u && w[13].value==expected[5]);}
+    Check(w[p->count-1].address==in.device+10908u && w[p->count-1].value==uint32_t(in.ticket+2u));
+    auto alias=in;alias.completion=alias.packet;Check(!BuildNativeFenceIssuePlan(alias));
+    ++cases;
+  }
+  std::cout<<cases<<" native fence issue/mode cases passed\n";
+}
 int main(){
+  TestNativeFenceIssuePlan();
   const auto oracle=[](uint32_t requested,uint32_t first,uint32_t issued,uint32_t completed) {
     if(requested==first)return true;
     if(completed<issued)return requested>completed && requested<=issued;

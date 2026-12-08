@@ -2,6 +2,8 @@
 #include "eor_native_save_crc_route.h"
 #include "eor_native_save_extent.h"
 #include "eor_original_fence_pending.h"
+#include "eor_native_fence_issue.h"
+#include <cstdlib>
 #include "eor_guest_memory_range.h"
 #include <rex/ppc/context.h>
 #include <algorithm>
@@ -141,11 +143,95 @@ bool ReadOriginalPhysical(void* base,uint32_t address,std::byte* out,size_t size
 #endif
 }
 
+std::optional<bool> ReadNativeEorFenceDeliveryMode(uint32_t device,uint8_t* base) noexcept {
+  if(!base)return {};
+  auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
+    return ReadGuest(base,address,out,size);
+  };
+  return ReadOriginalFenceDeliveryMode(device,
+      [&](uint32_t address) noexcept {return ReadOriginalFenceWord(address,read);},
+      [&](uint32_t address) noexcept -> std::optional<uint8_t> {
+        std::byte value{};
+        if(!read(address,&value,1u))return {};
+        return std::to_integer<uint8_t>(value);
+      });
+}
+bool TryNativeEorFenceIssue(PPCContext& ctx,uint8_t* base) noexcept {
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+  // Experimental direct XDK leaf, not independent physical completion.
+  // Keep the proven legacy transport until its consumer is replaced.
+  static const bool enabled=[] {
+    const auto* mode=std::getenv("HULK_EOR_NATIVE_FENCE_ISSUE");
+    return mode && std::strcmp(mode,"1")==0;
+  }();
+  if(!enabled || !base || ctx.lr!=0x828863acull)return false;
+  return gpu::g_original_segment_authority.TryCommit([&]() noexcept {
+    const auto device=ctx.r3.u32,packet=ctx.r4.u32;
+    const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
+      return ReadGuest(base,address,out,size);
+    };
+    const auto capture=[&]() noexcept -> std::optional<NativeFenceIssueInput> {
+      const auto words=ReadOriginalFenceIssueWords(device,read);
+      if(!words || !OriginalFenceIssueCallMatches(ctx.lr,packet,*words))return {};
+      const auto external=ReadNativeEorFenceDeliveryMode(device,base);
+      // The immediate CPU completion branch remains with its original
+      // owner. Never mistake it for a completed Vulkan segment.
+      if(!external || !*external)return {};
+      return NativeFenceIssueInput{device,packet,words->writeback.address,
+          words->writeback.segment,words->writeback.cursor,words->ticket,true};
+    };
+    const auto input=capture();
+    if(!input)return false;
+    const auto plan=BuildNativeFenceIssuePlan(*input);
+    if(!plan)return false;
+    std::array<uintptr_t,15> destinations{};
+    for(size_t i=0;i<plan->count;++i) {
+      const auto range=memory::PlanGuestMemoryRange(
+          reinterpret_cast<uintptr_t>(base),plan->writes[i].address,4u);
+      if(!range || range->count!=1u)return false;
+      const auto address=range->parts[0].address;
+      MEMORY_BASIC_INFORMATION info{};
+      if(VirtualQuery(reinterpret_cast<void*>(address),&info,sizeof(info))!=sizeof(info) ||
+         info.State!=MEM_COMMIT || (info.Protect&PAGE_GUARD))return false;
+      const auto protection=info.Protect&0xffu;
+      if(protection!=PAGE_READWRITE && protection!=PAGE_WRITECOPY &&
+         protection!=PAGE_EXECUTE_READWRITE && protection!=PAGE_EXECUTE_WRITECOPY)return false;
+      const auto start=uintptr_t(info.BaseAddress);
+      if(address<start || address-start>info.RegionSize || info.RegionSize-(address-start)<4u)return false;
+      destinations[i]=address;
+    }
+    // Preflight is side-effect-free. Do not retry the original after
+    // the first store; the original PPC ABI also requires valid mappings.
+    if(capture()!=input)return false;
+    for(size_t i=0;i<plan->count;++i)
+      *reinterpret_cast<volatile uint32_t*>(destinations[i])=
+          memory::BigEndianWordForLittleHost(plan->writes[i].value);
+    ctx.r3.u64=plan->returned;
+    return true;
+  });
+#else
+  (void)ctx;(void)base;return false;
+#endif
+}
+
 bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept {
   if(!base)return false;
   const auto read=[base](uint32_t address,std::byte* out,size_t size) noexcept {
     return ReadGuest(base,address,out,size);
   };
+  if(method==0x82885b18u) {
+    // Exact USA issued-ticket getter (lwz r3,10908(r3); blr).
+    const auto device=ctx.r3.u32;
+    if(!device || (device&3u) || uint64_t(device)+10912u>0x100000000ull)return false;
+    const auto ticket=ReadOriginalFenceWord(device+10908u,read);
+    if(!ticket)return false;
+    ctx.r3.u64=*ticket;return true;
+  }
+  if(method==0x82885150u) {
+    const auto external=ReadNativeEorFenceDeliveryMode(ctx.r3.u32,base);
+    if(!external)return false;
+    ctx.r3.u64=*external?1u:0u;return true;
+  }
   if(method==0x82885c00u) {
     // Void API. Bypass only the source-proven early returns without side
     // effects. A required Kick or actual wait remains with its owner.

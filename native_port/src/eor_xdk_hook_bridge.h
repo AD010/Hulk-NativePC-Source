@@ -45,6 +45,8 @@ struct OriginalFenceIssueObservation {
 };
 OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t packet,uint64_t source_lr,uint8_t* base) noexcept;
 void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept;
+std::optional<bool> ReadNativeEorFenceDeliveryMode(uint32_t device,uint8_t* base) noexcept;
+bool TryNativeEorFenceIssue(PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorFencePending(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveCrc(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
 bool TryNativeEorSaveExtent(uint32_t method,PPCContext& ctx,uint8_t* base) noexcept;
