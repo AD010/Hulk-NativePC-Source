@@ -126,6 +126,7 @@
 #include "eor_original_world_registration_test.h"
 #include "eor_original_civilian_resource_command_test.h"
 #include "eor_original_civilian_resource_loader_test.h"
+#include "eor_original_vm_context_police_swap_test.h"
 #include "eor_original_vm_context_flight_builders_test.h"
 #include "eor_original_vm_context_hulkbuster_flight_test.h"
 #include "eor_original_vm_context_enclave_flight_test.h"
@@ -272,6 +273,7 @@ inline void TestOriginalOwnership() {
   TestOriginalWorldRegistration();
   TestOriginalCivilianResourceCommand();
   TestOriginalCivilianResourceLoader();
+  TestOriginalVmContextPoliceSwap();
   TestOriginalVmContextEnclaveLeaderFlight();
   TestOriginalVmContextHulkBusterFlight();
   TestOriginalVmContextEnclaveFlight();

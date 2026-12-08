@@ -22,6 +22,7 @@
 #include "eor_original_vm_context_xray_builders.h"
 #include "eor_original_vm_context_police_builders.h"
 #include "eor_original_vm_context_police_attack.h"
+#include "eor_original_vm_context_police_swap.h"
 #include "eor_original_vm_context_vapor_builders.h"
 #include "eor_original_vm_context_flight_builders.h"
 #include "eor_original_vm_context_enclave_flight.h"
@@ -68,6 +69,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
       if(TryBuildOriginalContextXray(method,frame,ops))return true;
       if(TryBuildOriginalContextPoliceTurn(method,frame,ops))return true;
       if(TryBuildOriginalContextPoliceAttack(method,frame,ops))return true;
+      if(TryBuildOriginalContextPoliceSwap(method,frame,ops))return true;
       if(TryBuildOriginalContextVapor(method,frame,ops))return true;
       if(TryBuildOriginalContextFlight<OriginalEffectScratch>(method,frame,ops))return true;
       if(TryBuildOriginalContextEnclaveFlight<OriginalEffectScratch>(method,frame,ops))return true;

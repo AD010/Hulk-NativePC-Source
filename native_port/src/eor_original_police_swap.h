@@ -83,19 +83,25 @@ template<class Ops> std::uint32_t TrackOriginalCivilianSwap(std::uint32_t list,s
 // USA 82462688. Original allocation must succeed. Resource init
 // 8224F7B0 and world registration 825E6340
 // remain explicit services. Do not activate in the VM until verified.
-template<class Ops> void SwapOriginalPoliceToCivilian(std::uint32_t owner,std::uint32_t transfer,Ops& ops){
+template<class Ops,class Resource,class World> void SwapOriginalPoliceToCivilianWith(std::uint32_t owner,std::uint32_t transfer,Ops& ops,Resource resource,World world){
   if(!ops.ReadByte(owner+1460u))return;
   auto p=ops.AllocateVmValue(1104u,44u);
   if(p)p=InitializeOriginalCivilian(p,ops);
   const auto method=ops.ReadWord(ops.ReadWord(p)+304u);
   if(method==0x8217b310u)CopyOriginalCivilianMatrix(p,owner+32u,ops);
   else ops.CallCivilianSwapBinary(method,p,owner+32u);
-  ops.InitializeCivilianSwapResource(p,ops.ReadWord(owner+1464u));
-  ops.RegisterCivilianSwapWorld(OriginalSwapMembership(owner,ops),p);
+  resource(p,ops.ReadWord(owner+1464u));
+  world(OriginalSwapMembership(owner,ops),p);
   (void)TrackOriginalCivilianSwap(ops.ReadWord(0x82e4fe1cu)+204u,p,ops);
   // 82158170 -> 8224EC70 sets owner reference at +772.
   // 82137B80 -> 8224E640 is a literal blr.
   if(transfer&255u)ops.SetOwnerReference(p+772u,ops.ReadWord(owner+436u));
   ops.WriteByte(owner+1461u,1u);ReleaseOriginalSwapObject(owner,ops);
+}
+// Compatibility test/service entry. The native VM composition instead
+// invokes the recovered resource and world functions through the same body.
+template<class Ops> void SwapOriginalPoliceToCivilian(std::uint32_t owner,std::uint32_t transfer,Ops& ops){
+  SwapOriginalPoliceToCivilianWith(owner,transfer,ops,[&](auto p,auto id){ops.InitializeCivilianSwapResource(p,id);},
+    [&](auto manager,auto p){ops.RegisterCivilianSwapWorld(manager,p);});
 }
 } // namespace hulk::eor::source_fields
