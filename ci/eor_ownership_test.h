@@ -122,6 +122,7 @@
 #include "eor_original_vm_context_vapor_teleport_particle_test.h"
 #include "eor_original_vapor_gas_test.h"
 #include "eor_original_vapor_teleport_test.h"
+#include "eor_original_effect_creation_test.h"
 #include "eor_original_civilian_constructor_test.h"
 #include "eor_original_police_swap_test.h"
 #include "eor_original_world_registration_test.h"
@@ -270,6 +271,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmContextVaporTeleportParticle();
   TestOriginalVaporGas();
   TestOriginalVmContextVaporTeleport();
+  TestOriginalEffectCreation();
   TestOriginalCivilianConstructor();
   TestOriginalPoliceSwap();
   TestOriginalWorldRegistration();
