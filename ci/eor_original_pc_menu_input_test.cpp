@@ -207,6 +207,15 @@ int main(){
   Check(title_edges.Poll(1,true,false)==0u);
   Check(title_edges.Poll(1,false,false)==0u);
   Check(title_edges.Poll(1,true,false)==0u);
+  // A complete physical menu tap between polls is not lost when the
+  // original notification has disabled its title parent.
+  title_edges.Reset();
+  Check(title_edges.PollQueued(0,true,8u)==8u);
+  Check(title_edges.PollQueued(0,true,4u)==4u);
+  Check(title_edges.PollQueued(8u,true,0u)==8u);
+  Check(title_edges.PollQueued(8u,true,0u)==0u);
+  Check(title_edges.PollQueued(0,false,8u)==0u);
+  Check(title_edges.PollQueued(8u,true,0u)==0u);
   // A replaced row is no longer ours to mutate. A failed write to a
   // surviving row must still keep restoration pending.
   static_assert(OriginalPcNativePageView::RestoreSlotComplete(false,false));

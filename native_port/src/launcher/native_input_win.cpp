@@ -297,6 +297,26 @@ void NativeInputQueuePausePress() {
 // Observe without consuming a short Win32 Escape tap. The native page
 // must first prove it still owns selector focus; otherwise ordinary
 // gameplay/title input needs to retain this exact queued press.
+// Read physical menu actions without consuming the retail queue. Only an
+// authenticated menu owner may suppress their legacy serialization.
+uint32_t NativeInputPcMenuHeld() {
+#ifdef _WIN32
+  uint32_t keys=0;
+  const auto add=[&](std::string_view binding,uint32_t bit){if(BindDown(binding))keys|=bit;};
+  add(REXCVAR_GET(hulk_bind_menu_up),input::Up);
+  add(REXCVAR_GET(hulk_bind_menu_down),input::Down);
+  add(REXCVAR_GET(hulk_bind_menu_left),input::Left);
+  add(REXCVAR_GET(hulk_bind_menu_right),input::Right);
+  add(REXCVAR_GET(hulk_bind_confirm),input::Space);
+  add(REXCVAR_GET(hulk_bind_start),input::Enter);
+  add(REXCVAR_GET(hulk_bind_back),input::E);
+  add(REXCVAR_GET(hulk_bind_alt_back),input::MouseRight);
+  return keys;
+#else
+  return 0;
+#endif
+}
+uint32_t NativeInputPcMenuQueued() noexcept {return g_pending_menu_presses.Peek();}
 bool NativeInputHasQueuedPausePress() noexcept {
   return g_pending_pause_press.load();
 }

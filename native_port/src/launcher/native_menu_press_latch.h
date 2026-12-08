@@ -8,6 +8,7 @@ namespace hulk::input {
 class MenuPressLatch {
  public:
   void Queue(uint32_t actions) noexcept { pending_.fetch_or(actions, std::memory_order_relaxed); }
+  uint32_t Peek() const noexcept { return pending_.load(std::memory_order_relaxed); }
   uint32_t Take() noexcept { return pending_.exchange(0, std::memory_order_relaxed); }
   void Clear() noexcept { pending_.store(0, std::memory_order_relaxed); }
  private:

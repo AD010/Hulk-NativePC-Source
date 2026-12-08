@@ -404,6 +404,10 @@ class IncredibleHulkApp : public rex::ReXApp {
             REXLOG_INFO("[HULK/EOR-SCROLL-PROJECTION] source=initial_load "
                         "effect=35507B65 pass=1 verified_position_program={}",
                         scroll_projection);
+            const bool gameplay_projection = hulk::eor::aot::AuthorizeGameplayProjection395(
+                *bank, *eor_effects_, *eor_reflection_);
+            REXLOG_INFO("[HULK/EOR-GAMEPLAY-PROJECTION] effect=FDCBCFAC pass=1 verified_position_program={}",
+                        gameplay_projection);
           }
           eor_aot_ = std::move(bank);
           REXLOG_INFO("[HULK/EOR-AOT] verified private SPIR-V blobs={}/{} "

@@ -139,6 +139,8 @@ void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,
     uint32_t source_width,uint32_t source_height) noexcept;
 #endif
 void NativeInputSetMenuPointerActive(bool active);
+uint32_t NativeInputPcMenuHeld();
+uint32_t NativeInputPcMenuQueued() noexcept;
 bool NativeInputHasQueuedPausePress() noexcept;
 bool NativeInputTakeQueuedPausePress() noexcept;
 std::string GameWindowNextResolution(std::string_view current,bool forward);
@@ -459,11 +461,15 @@ struct OriginalPcSettingsShortcutOwner {
 };
 thread_local OriginalPcSettingsShortcutOwner g_pc_settings_shortcut;
 thread_local ui::PcSettingsEscapeEdges g_pc_settings_escape_edges;
+thread_local ui::FrontendExitEdges g_pc_settings_key_edges;
+thread_local bool g_pc_settings_key_release=false;
 template<class Read,class Paint>
 bool InstallOriginalPcSettingsShortcut(uint8_t* base,uint32_t root,
     const ui::OriginalWidgetIdentity& row,Read& read,Paint& paint) {
   g_pc_settings_shortcut={};
   g_pc_settings_escape_edges.Reset();
+  g_pc_settings_key_edges.Reset();
+  g_pc_settings_key_release=false;
   g_original_pc_storage_menu.Leave();
   const auto id=ui::ReadOriginalWidget(root,read);
   if(!base || !id || row.parent!=root || row.definition!=ui::kMenuItemTemplate ||
@@ -872,6 +878,88 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
     return unowned_press();
   }
 }
+// A retail method may be called through an inline/direct VM route which
+// never visits the bool event wrapper. On a verified visible PC row,
+// consume the actual Win32 action before serializing legacy controller
+// bits; the same settings model and persistence code execute here.
+template<class Read>
+bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,Read& read) {
+  using namespace hulk::input;
+  constexpr uint32_t actions=Space|Enter|Up|Down|Left|Right|E|MouseRight;
+  const bool focused=keyboard_allowed && !(GetAsyncKeyState(VK_MENU)&0x8000) &&
+      !(GetAsyncKeyState(VK_CONTROL)&0x8000);
+  const uint32_t held=focused?hulk::NativeInputPcMenuHeld()&actions:0u;
+  const uint32_t queued=focused?hulk::NativeInputPcMenuQueued()&actions:0u;
+  const auto edges=g_pc_settings_key_edges.PollQueued(held,focused,queued);
+  if(!focused){g_pc_settings_key_release=false;return false;}
+  if(g_pc_settings_key_release) {
+    if(held)return true;
+    g_pc_settings_key_release=false;
+  }
+  const auto& shortcut=g_pc_settings_shortcut;
+  if(shortcut.base!=base || !g_original_pc_storage_menu.Owns(shortcut.root.id.object,shortcut.row.id.object))
+    return false;
+  const bool expanded=g_original_pc_storage_menu.HasOpenPage();
+  if(!expanded && !(edges&(Space|Enter)))return false;
+  try {
+    const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
+    const auto flags=ui::WidgetWord(root,16,read);
+    if(!flags || (*flags&0x20000000u) ||
+       !ui::OriginalPcOwnerStillOwned(shortcut.root,read) ||
+       !ui::OriginalPcOwnerStillOwned(shortcut.row,read) ||
+       ui::WidgetWord(ui::kNotificationActive,0,read)!=0u)return false;
+    PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
+    if(!scratch.stack || !ui::VerifySettingsEventAbi(read))return false;
+    auto invoke=[&](uint32_t a,std::span<const uint32_t> args){return scratch.Invoke(a,args);};
+    ui::OriginalWidgetApi api(read,invoke,true);
+    if(!api.Verified())return false;
+    const auto entry=api.Find(root,ui::WidgetSymbol("StorageOption"));
+    if(!entry || entry->object!=row || entry->parent!=root || entry->definition!=ui::kMenuItemTemplate)return false;
+    const auto selector=api.Find(row,ui::kSelectorChild);
+    const auto row_hidden=scratch.Hidden(row,read);
+    const auto selector_hidden=selector && selector->parent==row?scratch.Hidden(selector->object,read):std::nullopt;
+    if(!ui::OriginalPcOwnerStillOwned(shortcut.root,read) ||
+       !ui::OriginalPcOwnerStillOwned(shortcut.row,read))return false;
+    const auto visibility=ui::ClassifyPcSettingsFocus(row_hidden,selector_hidden,true);
+    if(visibility!=ui::PcSettingsFocus::Owned)return false;
+    ui::PcEvent event=ui::PcEvent::None;
+    if(expanded && (edges&(E|MouseRight)))event=ui::PcEvent::Back;
+    else if(edges&(Space|Enter))event=ui::PcEvent::Select;
+    else if(edges&Up)event=ui::PcEvent::Up;
+    else if(edges&Down)event=ui::PcEvent::Down;
+    else if(edges&Left)event=ui::PcEvent::Decrease;
+    else if(edges&Right)event=ui::PcEvent::Increase;
+    if(event==ui::PcEvent::None)return expanded;
+    auto paint=[&](const ui::PcMenuVisual& frame){
+      return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
+    };
+    const bool consumed=g_original_pc_storage_menu.Handle(root,row,event,true,paint,
+      [](std::string_view key){
+        if(key=="display_mode")return std::string(display::HostDisplayModeName(
+            rex::cvar::GetFlagByName("fullscreen"),rex::cvar::GetFlagByName("fullscreen_exclusive")));
+        if(key=="window_size"){
+          const auto w=rex::cvar::Query<int32_t>("window_width"),h=rex::cvar::Query<int32_t>("window_height");
+          return w>0 && h>0?std::to_string(w)+"x"+std::to_string(h):std::string{"0x0"};
+        }
+        return rex::cvar::GetFlagByName(std::string(key));
+      },
+      [](std::string_view key,std::string_view value){
+        const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
+          return rex::cvar::SetFlagByName(std::string(k),std::string(v));});
+        if(result.persisted && key=="window_size")(void)hulk::GameWindowQueueResolution(value);
+        return result;
+      },[](std::string_view current,bool forward){return hulk::GameWindowNextResolution(current,forward);},
+      [](std::string_view value){return hulk::GameWindowResolutionPending(value);});
+    if(consumed) {
+      // A held confirmation/back must not leak into StorageOption after
+      // the PC page changes or fails to repaint.
+      g_pc_settings_key_release=held!=0u && !g_original_pc_storage_menu.HasOpenPage();
+      REXLOG_INFO("[HULK/ORIGINAL-PC-MENU] native host action={} expanded={}",
+          static_cast<unsigned>(event),g_original_pc_storage_menu.HasOpenPage());
+    }
+    return consumed || expanded;
+  } catch(...) {return false;}
+}
 template<class Read>
 void RetryOriginalPcSettingsEntry(PPCContext& ctx,uint8_t* base,Read& read) {
   auto& candidate=g_pending_pc_settings;
@@ -1054,6 +1142,7 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     catch(...) {g_pending_pc_settings={};}
   }
   if(TickOriginalPcSettingsEscape(ctx,base,keyboard_allowed,read))return true;
+  if(TickOriginalPcSettingsKeys(ctx,base,keyboard_allowed,read))return true;
   if(!g_frontend_exit_view.Owner() && g_pending_frontend_exit.base) {
     const auto now=GetTickCount64();
     auto& candidate=g_pending_frontend_exit;
@@ -1088,7 +1177,11 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   const bool title_state=source_fields::OriginalFrontendExitStateAllowed(
       source_fields::ReadOriginalCommittedState(g_frontend_exit_view.Owner(),
           [&](uint32_t a){return ui::WidgetWord(a,0,read);}));
-  if(!g_frontend_exit_view.Owned(read,false) || !title_state) {
+  // The original modal disables the title page and may hide its footer.
+  // An authenticated notification has independent ownership of input.
+  const bool owned_modal=g_frontend_exit_state.Mode()==ui::FrontendExitMode::Confirm &&
+      g_frontend_notification.initialized && g_frontend_notification.Owned(read);
+  if(!owned_modal && (!g_frontend_exit_view.Owned(read,false) || !title_state)) {
     const auto root=g_frontend_exit_view.Owner();
     const bool recover=title_state && g_frontend_exit_view.RootStillOwned(read,false);
     // Only our own title and notification may be retired across a state
@@ -1107,7 +1200,7 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   }
   // A retail enable/disable animation is not a destroyed owner. Do not
   // discard the attached Exit row or capture input while it is disabled.
-  if(!g_frontend_exit_view.Owned(read)) {
+  if(!owned_modal && !g_frontend_exit_view.Owned(read)) {
     ResetFrontendPointer();g_frontend_exit_edges.Reset();return false;
   }
   // The title layout can finish its authored animation after StateEnter.
@@ -1145,8 +1238,8 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     } catch(...) {RestoreFrontendExit(scratch,read);return true;}
   }
   // No keyboard or mouse ownership before a visible title row exists.
-  if(!g_frontend_exit_view.HasTitleRow())return false;
-  if(!g_frontend_exit_view.TitleStillOwned(read)) {
+  if(!g_frontend_exit_view.HasTitleRow() && !owned_modal)return false;
+  if(!owned_modal && !g_frontend_exit_view.TitleStillOwned(read)) {
     const auto root=g_frontend_exit_view.Owner();
     if(g_frontend_notification.Object()) {
       PcDispatchScope scope;PcMenuGuestScratch scratch(ctx,base);
@@ -1169,8 +1262,20 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   // Consume its real queued Win32 tap before NativeInputApply can turn
   // it into the retail controller Start bit.
   const bool queued_escape=focused && hulk::NativeInputTakeQueuedPausePress();
-  const auto edges=g_frontend_exit_edges.Poll(keys,focused,queued_escape);
-  if(queued_escape)keys|=1u;
+  uint32_t queued_keys=queued_escape?1u:0u;
+  if(modal && focused) {
+    const auto native_held=hulk::NativeInputPcMenuHeld();
+    const auto native_queued=hulk::NativeInputPcMenuQueued();
+    const auto map=[](uint32_t v) {
+      using namespace hulk::input;
+      return ((v&(Space|Enter))?8u:0u) | ((v&(E|MouseRight))?4u:0u) |
+             ((v&(Up|Left))?16u:0u) | ((v&(Down|Right))?32u:0u);
+    };
+    keys|=map(native_held);
+    queued_keys|=map(native_queued);
+  }
+  const auto edges=g_frontend_exit_edges.PollQueued(keys,focused,queued_keys);
+  keys|=queued_keys;
   if(!focused) {
     ResetFrontendPointer();
     // Focus restoration must not turn the first physical cursor sample

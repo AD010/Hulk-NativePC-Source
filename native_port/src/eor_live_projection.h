@@ -83,6 +83,26 @@ bool AuthorizeScrollProjection(ShaderBank& bank,const Effects& effects,
   });
   return verified;
 }
+// Run 395 rejects FDCBCFAC/1 in real gameplay. Do not authorize from
+// the effect ID alone: require the immutable shader, source reflection
+// and the same executable position proof used for the scroll pass.
+template<class Effects>
+bool AuthorizeGameplayProjection395(ShaderBank& bank,const Effects& effects,
+    const ReflectionBank& reflection) {
+  bool verified=false;
+  effects.ForEachPair([&](uint32_t effect,uint32_t pass,const Digest& vs,const Digest& ps) {
+    if(effect!=0xFDCBCFACu || pass!=1u)return;
+    const auto* vertex=bank.Find(vs,Stage::Vertex);
+    const auto* reflected=reflection.Find(vs,Stage::Vertex);
+    if(!vertex || !bank.Find(ps,Stage::Pixel) || !reflected ||
+       reflected->world.index!=7u || reflected->world.count!=4u ||
+       reflected->view_projection.index!=11u || reflected->view_projection.count!=4u ||
+       !ScalarReadsOriginalMatrix(*vertex,reflected->world) ||
+       !ScalarReadsOriginalMatrix(*vertex,reflected->view_projection))return;
+    verified=bank.AuthorizeVerifiedWorldViewPosition(vs) || verified;
+  });
+  return verified;
+}
 inline bool HasOriginalPixelSpaceProjection(const Blob& vertex,
     const ReflectedShader& reflection,const xdk::OriginalShaderRegisters& captured,
     uint32_t width,uint32_t height) {

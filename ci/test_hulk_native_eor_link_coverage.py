@@ -1925,7 +1925,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         dispatch=bridge.split("bool DispatchFrontendExit(",1)[1].split("bool TickOriginalFrontendExit(",1)[0]
         self.assertIn("if(direct_method || !g_frontend_exit_view.HasTitleRow())return false;",dispatch)
         tick=bridge.split("bool TickOriginalFrontendExit(",1)[1]
-        self.assertLess(tick.index("if(!g_frontend_exit_view.HasTitleRow())return false;"),
+        self.assertLess(tick.index("if(!g_frontend_exit_view.HasTitleRow() && !owned_modal)return false;"),
                         tick.index("const auto down="))
         view=(ROOT / "native_port/src/eor_original_frontend_exit.h").read_text()
         show=view.split("bool Show(",1)[1].split(" private:",1)[0]

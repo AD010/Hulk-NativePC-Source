@@ -108,19 +108,22 @@ class FrontendExitEdges {
  public:
   void Reset() noexcept {previous_=0;armed_=false;}
   uint32_t Poll(uint32_t keys,bool focused,bool queued_escape=false) noexcept {
+    return PollQueued(keys,focused,queued_escape?1u:0u);
+  }
+  uint32_t PollQueued(uint32_t keys,bool focused,uint32_t queued) noexcept {
     if(!focused){Reset();return 0;}
     // A real WM_KEYDOWN may be followed by WM_KEYUP before the next
     // original game poll. Consume that short tap without inventing a
     // held key or losing the neutral-sample protection on focus changes.
     if(!armed_){
-      if(!keys || queued_escape)armed_=true;
+      if(!keys || queued)armed_=true;
       previous_=keys;
       // The Win32 queue is cleared at focus loss. A newly queued Escape
       // must not disappear just because the original title was attached
       // after the preceding input poll.
-      return queued_escape?1u:0u;
+      return queued;
     }
-    const auto edges=(keys&~previous_) | (queued_escape?1u:0u);
+    const auto edges=(keys&~previous_) | queued;
     previous_=keys;return edges;
   }
  private:
