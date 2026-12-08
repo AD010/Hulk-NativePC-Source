@@ -699,72 +699,7 @@ inline void ObserveOriginalDepthResolveExtent(uint32_t destination,uint32_t samp
 // comparison and independent operations likewise needs no old value.
 // Keep the existing initialization state: these are NOT full clears.
 // OriginalDepthReadsPrior is shared with the independent lifetime proof.
-// Match the native PSO's source-proven triangle-list culling. Do not
-// infer winding or culling for points, unverified topology or invalid state.
-inline uint32_t OriginalStencilRasterFaces(const xdk::RawDraw& draw,
-    const xdk::OriginalXdkFixedGraphicsState& fixed) noexcept {
-  if(xdk::IsOriginalRuntimeRectDraw(draw))return 1u;
-  bool triangles=false;
-  if(const auto indexed=xdk::DecodeOriginalIndexedXdkCall(draw))
-    triangles=indexed->primitive==4u && indexed->index_count>=3u &&
-              indexed->index_count%3u==0u;
-  else if(const auto plain=xdk::DecodeOriginalVerticesXdkCall(draw))
-    triangles=plain->primitive==4u && plain->vertex_count>=3u &&
-              plain->vertex_count%3u==0u;
-  const auto raster=fixed.ReadOriginalXenosRegister(0x2205u);
-  if(!triangles || !raster)return 3u;
-  const auto cull=*raster&3u;
-  return cull==1u?2u:cull==2u?1u:3u;
-}
-// A missing mask never proves that a nonconstant test rejects.
-inline bool OriginalStencilMayPass(const xdk::OriginalXdkFixedGraphicsState& fixed,
-                                   uint32_t control,uint32_t faces=3u) noexcept {
-  if(!(control&1u))return true;
-  const auto may_pass=[](uint32_t compare,const std::optional<uint32_t>& masks) noexcept {
-    if(compare==0u)return false;
-    if(compare==7u || !masks || ((*masks>>8u)&255u))return true;
-    return compare==2u || compare==3u || compare==6u;
-  };
-  if(!(control&0x80u))
-    return may_pass((control>>8u)&7u,fixed.ReadOriginalXenosRegister(0x210du));
-  return ((faces&1u) && may_pass((control>>8u)&7u,fixed.ReadOriginalXenosRegister(0x210du))) ||
-      ((faces&2u) && may_pass((control>>20u)&7u,fixed.ReadOriginalXenosRegister(0x210cu)));
-}
-inline constexpr bool OriginalDepthMayPass(uint32_t control) noexcept {
-  return !(control&2u) || ((control>>4u)&7u)!=0u;
-}
-inline bool OriginalStencilReadsPrior(const xdk::OriginalXdkFixedGraphicsState& fixed,
-                                      uint32_t control,uint32_t faces=3u) noexcept {
-  if(!(control&1u))return false;
-  const auto front=fixed.ReadOriginalXenosRegister(0x210du);
-  const auto back=fixed.ReadOriginalXenosRegister(0x210cu);
-  if(!front || !back)return true;
-  const auto reads=[control](uint32_t face,uint32_t masks) noexcept {
-    const auto compare=face&7u;
-    const bool compare_constant=compare==0u || compare==7u || !((masks>>8u)&255u);
-    if(!compare_constant)return true;
-    const auto writes=(masks>>16u)&255u;
-    if(!writes)return false;
-    // Only a reachable stencil operation can consume old stencil.
-    // Preserve the conservative rule for partial replacement and
-    // never count an independent Draw as a full attachment clear.
-    const auto reads_op=[writes](uint32_t op) noexcept {
-      return op && (op>2u || writes!=255u);
-    };
-    // With a zero comparison mask both operands are zero.
-    const bool stencil_pass=compare==2u || compare==3u || compare==6u || compare==7u;
-    if(!stencil_pass)return reads_op((face>>3u)&7u);
-    const auto depth_compare=(control>>4u)&7u;
-    const bool depth_enabled=(control&2u)!=0u;
-    const bool can_zpass=!depth_enabled || depth_compare!=0u;
-    const bool can_zfail=depth_enabled && depth_compare!=7u;
-    return (can_zpass && reads_op((face>>6u)&7u)) ||
-           (can_zfail && reads_op((face>>9u)&7u));
-  };
-  if(!(control&0x80u))return reads(control>>8u,*front);
-  return ((faces&1u) && reads(control>>8u,*front)) ||
-         ((faces&2u) && reads(control>>20u,*back));
-}
+// Stencil/depth pass and read predicates are shared with the independent importer.
 // OriginalColorReadsPrior is shared with the independent surface importer.
 
 // Fixed-function half of a full-image overwrite proof. Shader writes and

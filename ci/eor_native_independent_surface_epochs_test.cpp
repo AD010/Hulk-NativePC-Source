@@ -198,7 +198,41 @@ static void TestConstantDepthComparisons(){
   Check(partial.ReadyForOpenPrefix() && partial.Resolve(4));
   std::cout<<checks<<" constant-depth admission cases passed\n";
 }
+static void TestExplicitDrawDependencies(){
+  // Independent truth table: an enabled test must have a bound DSV.
+  // No Draw credits initialization, even if all its operations are
+  // independent of old contents or no fragments can pass the tests.
+  uint64_t checks=0;
+  for(uint32_t present=0;present<4u;++present)
+  for(uint32_t ready=0;ready<8u;++ready)
+  for(uint32_t control=0;control<4u;++control)
+  for(uint32_t reads=0;reads<8u;++reads) {
+    NativeIndependentSurfaceEpochs e;
+    const bool color=(present&1u)!=0,depth=(present&2u)!=0;
+    Check(e.Observe(color?4u:0u,depth?8u:0u));
+    if(color && (ready&1u))Check(e.FullClear(1u));
+    if(depth && (ready&2u))Check(e.FullClear(0x10u));
+    if(depth && (ready&4u))Check(e.FullClear(0x20u));
+    const bool expected=(color||depth) && (!control||depth) &&
+        (!color||!(reads&1u)||(ready&1u)) &&
+        (!(control&2u)||!(reads&2u)||(ready&2u)) &&
+        (!(control&1u)||!(reads&4u)||(ready&4u));
+    Check(e.DrawWithDependencies(control,reads&1u,reads&2u,reads&4u)==expected);
+    Check(e.Resolve(0)==bool(color&&(ready&1u)));
+    Check(e.Resolve(4)==bool(depth&&(ready&2u)));
+    ++checks;
+  }
+  NativeIndependentSurfaceEpochs partial;
+  Check(partial.Observe(4u,8u));
+  Check(partial.ClearRegion(0x20u,NativeIndependentSurfaceEpochs::Rect{0,0,4,8},{8,8},{8,8}));
+  Check(partial.DrawWithDependencies(1u,false,false,false));
+  Check(!partial.DrawWithDependencies(1u,false,false,true));
+  Check(!partial.ReadyForOpenPrefix());
+  Check(!partial.Resolve(0) && !partial.Resolve(4));
+  std::cout<<checks<<" explicit native Draw dependency cases passed\n";
+}
 int main(){
+  TestExplicitDrawDependencies();
   TestClearRegions();
   TestIndependentUpperSelections();
   TestUpperMrtContent();

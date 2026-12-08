@@ -165,11 +165,19 @@ class NativeIndependentSurfaceEpochs final {
   // An independently proved source-only color operation needs no prior
   // color contents, but cannot authorize a subsequent Resolve.
   // The target graph still independently validates all Draw reads/writes.
-  bool DrawWithTests(uint32_t control,bool reads_color=true) const noexcept {
+  // Use explicit dependencies from the same validated fixed-function
+  // state as the final native graph. Enabled tests still require a real
+  // depth/stencil attachment even when their operations read nothing.
+  bool DrawWithDependencies(uint32_t control,bool reads_color,bool reads_depth,
+                            bool reads_stencil) const noexcept {
     return color_known_ && depth_known_ && (color_ || depth_) &&
         (!color_ || !reads_color || color_ready_) &&
-        (!(control&2u) || (depth_ && (!OriginalDepthReadsPrior(control) || depth_ready_))) &&
-        (!(control&1u) || (depth_ && stencil_ready_));
+        (!(control&3u) || depth_) &&
+        (!(control&2u) || !reads_depth || depth_ready_) &&
+        (!(control&1u) || !reads_stencil || stencil_ready_);
+  }
+  bool DrawWithTests(uint32_t control,bool reads_color=true) const noexcept {
+    return DrawWithDependencies(control,reads_color,OriginalDepthReadsPrior(control),(control&1u)!=0u);
   }
   bool Resolve(uint32_t selector) const noexcept {
     if(selector==0u)return color_known_ && color_ && color_ready_;
