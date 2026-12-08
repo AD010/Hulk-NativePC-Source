@@ -99,7 +99,16 @@ inline bool Publish(const fs::path& root, const fs::path& stage,
                     const Snapshot& before, std::u16string_view display) noexcept {
     try {
         if (!Layout(root) || stage.parent_path() != root / "Headers" ||
+            !stage.filename().string().starts_with("xex-stage-") ||
             !fs::is_directory(Status(stage))) return false;
+        // The original known slot contains only HULK.SAV. Do not discard
+        // unexpected guest files or directories on publication.
+        size_t entries = 0;
+        for (const auto& entry : fs::directory_iterator(stage)) {
+            if (++entries != 1 || !fs::is_regular_file(entry.symlink_status()) ||
+                !::hulk::save::IsHulkSaveSlot(entry.path().filename().string())) return false;
+        }
+        if (entries != 1) return false;
         auto data = Read(stage / "HULK.SAV", ::hulk::save::kLegacyProgressMaximum);
         if (!ValidOriginalUsaProgress(data.data(), data.size())) return false;
         auto now = Inspect(root);
@@ -116,7 +125,8 @@ inline bool Publish(const fs::path& root, const fs::path& stage,
         // Do not remove the stage on failure. Its bytes can be examined or
         // recovered explicitly without touching the committed save.
         std::error_code ec;
-        fs::remove_all(stage, ec);
+        fs::remove(stage / "HULK.SAV", ec);
+        if (!ec) fs::remove(stage, ec); // never recursively delete a stage
         return true;
     } catch (...) { return false; }
 }

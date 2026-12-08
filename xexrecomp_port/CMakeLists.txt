@@ -97,6 +97,15 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
+if(HULK_XEX_BUILD_QA)
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE save_test_status)
+    if(NOT save_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk native save transaction regression failed")
+    endif()
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 add_custom_target(hulk_xex_scan
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
@@ -140,6 +149,7 @@ if(HULK_XEX_BUILD_GAME OR HULK_XEX_BUILD_QA)
     endif()
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
     add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
+    target_link_libraries(HulkXexNative PRIVATE shell32 ole32 uuid)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
     add_dependencies(recompile_HulkXexNative hulk_xex_scan)

@@ -336,3 +336,17 @@ are rejected. Explicit deletion, separate-process locking, flush callbacks,
 legacy direct-runtime migration and HPR mirror refresh are unresolved.
 Retail PC saves remain untouched; this is not a PC format converter.
 No Windows/game test or actual save/reload has been performed in this pass.
+
+### Native slot transaction regression
+
+The stage now rejects unknown files and directories, symbolic links and
+unrelated stage names; cleanup is limited to the known staged file and
+empty directory. Existing progress remains untouched on rejection.
+Exact local header/test blobs c30b323824c14ec9b4d9d16ff3472f6d5d64216a and
+f3ed7df8d7440352ec1aaaca65c3bfff0b701669 passed GCC and Clang C++20,
+ASan/UBSan, strict warnings, on actual temporary files on Linux. The tests
+cover first publication, replacement and previous backup, invalid save
+mutations, intervening snapshot changes, invalid metadata, legacy metadata,
+unknown staged files, unrelated stage and symlink rejection and preservation
+of a separate retail file. The same fixture is wired to Windows QA; Windows
+and real title save lifecycle have not been tested yet.
