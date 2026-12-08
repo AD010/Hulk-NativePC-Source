@@ -111,24 +111,20 @@ int main(){
     Check(!OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,std::nullopt));
     Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,0xc6d19eaeu));
     Check(OriginalSettingsRecoveryStateAllowed(std::nullopt,std::nullopt));
-    // A StateEnter missed by the wrapper may be recovered only while
-    // the source-authenticated Settings root is the current committed page.
-    Check(OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
-        0xc6d19eaeu,false));
+    // state_r is observed before original execution. A matching live
+    // owner/request can queue work but cannot authorize menu mutation.
+    Check(OriginalSettingsRequestMayBeQueued(true,0xc6d19eaeu,false));
+    Check(!OriginalSettingsRequestMayBeQueued(false,0xc6d19eaeu,false));
+    Check(!OriginalSettingsRequestMayBeQueued(true,std::nullopt,false));
+    Check(!OriginalSettingsRequestMayBeQueued(true,0u,false));
+    Check(!OriginalSettingsRequestMayBeQueued(true,0xc6d19eaeu,true));
+    // The queued request is not accepted until the genuine committed
+    // resource state exactly matches it on the subsequent game VM tick.
     for(unsigned i=1;i<65536;++i)
-      Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
-          0xc6d19eaeu^i,false));
-    Check(!OriginalActiveSettingsRecoveryAllowed(false,true,0xc6d19eaeu,
-        0xc6d19eaeu,false));
-    Check(!OriginalActiveSettingsRecoveryAllowed(true,false,0xc6d19eaeu,
-        0xc6d19eaeu,false));
-    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,std::nullopt,
-        0xc6d19eaeu,false));
-    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
-        std::nullopt,false));
-    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0u,0u,false));
-    Check(!OriginalActiveSettingsRecoveryAllowed(true,true,0xc6d19eaeu,
-        0xc6d19eaeu,true));
+      Check(!OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,
+          0xc6d19eaeu^i));
+    Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,0xc6d19eaeu));
+
   }
   CheckWidgetCallbackOwnership();
   CheckNativeOwnerWitness();
