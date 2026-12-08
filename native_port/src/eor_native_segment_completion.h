@@ -85,11 +85,20 @@ class NativeSegmentCompletion final {
       if(!chronology.Append(mark,UINT32_MAX,marks.front().device))return false;
     return true;
   }
+  // Return the exact already-issued fence value which frees enough
+  // slots for this batch. Zero means no wait; nullopt means invalid
+  // chronology, not temporary pressure. No guest ticket is a host fence.
+  std::optional<uint64_t> CompletionNeededForBatch(uint64_t frame,
+      std::span<const NativeSegmentBoundary> marks) const noexcept {
+    if(!CanRecordChronology(frame,marks))return {};
+    if(marks.size()<=Capacity-size_)return uint64_t{0};
+    const size_t evict=marks.size()-(Capacity-size_);
+    const auto signal=records_[(first_+evict-1u)%Capacity].signal;
+    return signal<=completed_?uint64_t{0}:signal;
+  }
   bool CanRecordBatch(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
-    if(!CanRecordChronology(frame,marks))return false;
-    size_t evict=0;
-    while(evict<size_ && records_[(first_+evict)%Capacity].signal<=completed_)++evict;
-    return size_-evict+marks.size()<=Capacity;
+    const auto needed=CompletionNeededForBatch(frame,marks);
+    return needed && !*needed;
   }
   // Multiple source checkpoints covered by the SAME real queue submission
   // share one host signal. Vulkan forbids listing the same timeline

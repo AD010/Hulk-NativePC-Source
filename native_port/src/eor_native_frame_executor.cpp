@@ -75,6 +75,25 @@ struct EorNativeFrameExecutor::State {
        !ValidNativeSegmentBoundaries(marks,covered,live_device) || !PollSegmentFence())return false;
     return segment_completion.CanRecordBatch(live_sequence,marks);
   }
+  // A terminal or sealed replay batch cannot be retried by the live
+  // timer. Preserve its labels by waiting only for the oldest already
+  // flushed native signal that frees enough ledger slots. Never wait
+  // on an original ticket, an unflushed signal, or GPU-wide idle.
+  bool EnsureSealedCheckpointCapacity(uint64_t frame,
+      std::span<const NativeSegmentBoundary> marks) noexcept {
+    if(!segment_fence || !segment_sync->HasSourceAuthority() ||
+       !PollSegmentFence())return false;
+    const auto needed=segment_completion.CompletionNeededForBatch(frame,marks);
+    if(!needed)return false;
+    if(!*needed)return true;
+    if(*needed>segment_sync->flushed_signal || segment_sync->signal_pending)return false;
+    try {
+      segment_fence->Wait(*needed);
+      return PollSegmentFence() && segment_completion.CanRecordBatch(frame,marks);
+    } catch(...) {
+      segment_sync->failed=true;return false;
+    }
+  }
   void SignalLiveMarks(std::span<const NativeSegmentBoundary> marks) {
     const auto signal=segment_completion.NextSignal();
     if(!segment_sync->BeginSignal()) {
@@ -303,7 +322,11 @@ NativeFrameSubmission EorNativeFrameExecutor::FinishLive(const xdk::Frame& sourc
     if(s.segment_sync->ValidateSealedPrefix(source.sequence,marks,source.commands.size(),
         s.live_device,s.live_checkpoint_count)) {
       const auto remaining=marks.subspan(s.live_checkpoint_count);
-      if(s.CanSignalLiveMarks(remaining,source.commands.size()))s.SignalLiveMarks(remaining);
+      if(!remaining.empty() &&
+         remaining.size()<=NativeSegmentCompletion::Capacity-s.live_checkpoint_count &&
+         ValidNativeSegmentBoundaries(remaining,source.commands.size(),s.live_device) &&
+         s.EnsureSealedCheckpointCapacity(source.sequence,remaining))
+        s.SignalLiveMarks(remaining);
       else s.segment_sync->AbandonSourceCheckpoints(remaining.size());
     } else s.segment_sync->AbandonSourceCheckpoints(marks.size());
     if(s.fence && s.pending.NextSignal()) {
@@ -481,10 +504,10 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         const bool submit_now=intermediate || early;
         if(!final && !submit_now)return;
         const auto batch=marks.subspan(committed,next-committed);
-        if(!state->PollSegmentFence() ||
-           !state->segment_completion.CanRecordBatch(source.sequence,batch)) {
-          // This batch will never be retried. Do not allow later labels to
-          // hide a hole in the original writeback order. Rendering continues.
+        if(!state->EnsureSealedCheckpointCapacity(source.sequence,batch)) {
+          // Invalid history or a failed native fence cannot be repaired
+          // by later labels. Ordinary capacity pressure has already been
+          // resolved using an exact previously flushed fence. Rendering continues.
           state->segment_sync->AbandonSourceCheckpoints(batch.size());
           committed=next;return;
         }

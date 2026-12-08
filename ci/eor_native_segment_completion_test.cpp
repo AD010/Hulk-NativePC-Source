@@ -721,7 +721,37 @@ static void TestLiveCheckpointRetryAfterObservation(){
   Check(ledger.Observe(2));
   Check(ledger.Completed(2,4,512u)==true);
 }
+static void TestSealedCheckpointCapacity(){
+  // Verify the minimum required native signal against a separate FIFO
+  // of batch sizes, including completed records and shared host signals.
+  for(uint32_t first=1;first<NativeSegmentCompletion::Capacity;++first) {
+    NativeSegmentCompletion ledger;
+    std::vector<NativeSegmentBoundary> a,b,c;
+    for(uint32_t i=0;i<first;++i)a.push_back({4u,2u*i,i+1u});
+    for(uint32_t i=first;i<NativeSegmentCompletion::Capacity;++i)
+      b.push_back({4u,2u*i,i+1u});
+    Check(ledger.RecordSubmittedBatch(1,a,1));
+    Check(ledger.RecordSubmittedBatch(1,b,2));
+    for(uint32_t n=1;n<=NativeSegmentCompletion::Capacity;++n){
+      c.push_back({4u,512u+2u*(n-1u),n});
+      Check(ledger.CompletionNeededForBatch(2,c)==(n<=first?1u:2u));
+      Check(!ledger.CanRecordBatch(2,c));
+    }
+    Check(ledger.Observe(1));
+    for(uint32_t n=1;n<=NativeSegmentCompletion::Capacity;++n) {
+      const auto prefix=std::span<const NativeSegmentBoundary>(c).first(n);
+      Check(ledger.CompletionNeededForBatch(2,prefix)==(n<=first?0u:2u));
+      Check(ledger.CanRecordBatch(2,prefix)==(n<=first));
+    }
+    Check(ledger.Observe(2));
+    Check(ledger.CompletionNeededForBatch(2,c)==0u);
+    Check(ledger.RecordSubmittedBatch(2,c,3));
+    Check(!ledger.CompletionNeededForBatch(2,c)); // duplicate
+    Check(!ledger.CompletionNeededForBatch(1,a)); // stale epoch
+  }
+}
 int main(){
+  TestSealedCheckpointCapacity();
   TestLiveCheckpointRetryAfterObservation();
   TestNativeWaitSchedulingAndQuery();
   TestNativeGuestSignalDelivery();

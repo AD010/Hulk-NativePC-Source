@@ -79,6 +79,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         ledger = (root / "eor_native_segment_completion.h").read_text()
         self.assertIn("if(count)InvalidateSource();", ledger)
         self.assertIn("AbandonSourceCheckpoints(remaining.size());", executor)
+        self.assertIn("s.EnsureSealedCheckpointCapacity(source.sequence,remaining)", executor)
+        self.assertIn("state->EnsureSealedCheckpointCapacity(source.sequence,batch)", executor)
+        capacity = executor.split("bool EnsureSealedCheckpointCapacity(",1)[1].split("void SignalLiveMarks(",1)[0]
+        self.assertLess(capacity.index("*needed>segment_sync->flushed_signal"),capacity.index("segment_fence->Wait(*needed)"))
+        self.assertLess(capacity.index("segment_fence->Wait(*needed)"),capacity.index("return PollSegmentFence() && segment_completion.CanRecordBatch"))
+        self.assertNotIn("WaitForIdle",capacity)
+        self.assertIn("TestSealedCheckpointCapacity();",(ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("AbandonSourceCheckpoints(marks.size());", executor)
         self.assertIn("AbandonSourceCheckpoints(segments.marks.size());", executor)
         self.assertIn("AbandonSourceCheckpoints(batch.size());", executor)
