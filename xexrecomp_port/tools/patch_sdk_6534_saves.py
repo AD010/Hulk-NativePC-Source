@@ -30,8 +30,163 @@ PAIRS = [
     "    if (HulkSaveType(a[2])) {\n        std::lock_guard lock(g_hulk_save_lock);\n        try {\n            auto root = HulkSaveRoot();\n            if (root.empty() || !native_save::MountName(root))\n                return kErrorFunctionFailed;\n            auto slot = native_save::Inspect(root);\n            if (!slot.progress && HulkLegacyExists(a[0])) return kErrorFunctionFailed;\n            if (slot.progress) {\n                std::vector<uint8_t> item(kContentDataSize, 0);\n                item[kContentDevice + 3] = uint8_t(kHardDisk);\n                item[kContentType + 3] = uint8_t(::hulk::native_save::kSavedGame);\n                for (size_t i = 0; i < slot.display.size(); ++i) {\n                    item[kContentDisplayName + i * 2] = uint8_t(slot.display[i] >> 8);\n                    item[kContentDisplayName + i * 2 + 1] = uint8_t(slot.display[i]);\n                }\n                constexpr char leaf[] = \"HULK.SAV\";\n                std::memcpy(item.data() + kContentFileName, leaf, sizeof(leaf));\n                e->items.push_back(std::move(item));\n            }\n        } catch (...) { return kErrorFunctionFailed; }\n    } else {\n        std::error_code ec;\n        for (const fs::path& host : TypeHosts(a[0], a[2]))\n            for (auto& entry : fs::directory_iterator(host, ec))\n                if (entry.is_directory()) e->items.push_back(ContentItem(a[2], entry.path()));\n    }"
   ]
 ]
+CONTENT_STAGE_PAIRS = [
+  [
+    "    std::string link, host;",
+    "    std::string link, host, device;"
+  ],
+  [
+    "        auto console = PackagePath(a[0], a[2]);\n        MountFolder(console, *host);\n        if (!CreateSymbolicLink(link, console)) return Complete(overlapped, kErrorFunctionFailed);\n        g_hulk_mount.emplace(HulkMount{root, stage, std::move(before), std::move(display), link, *host});",
+    "        // Ephemeral device identity, never a user/title/XUID package path.\n        auto device = std::string(\"\\\\Device\\\\HulkNativeSave\\\\\") + stage.filename().string();\n        HulkMount mount{root, stage, std::move(before), std::move(display), link, *host, device};\n        if (!MountNativeSaveStage(link, device, *host)) return Complete(overlapped, kErrorFunctionFailed);\n        g_hulk_mount.emplace(std::move(mount));"
+  ],
+  [
+    "    CloseFilesIn(mount.host);\n    DeleteSymbolicLink(mount.link);",
+    "    if (!CloseNativeSaveStage(mount.link, mount.device, mount.host)) {\n        LOGE(\"Hulk: staged save I/O failed; committed progress untouched\");\n        return Complete(overlapped, kErrorFunctionFailed);\n    }"
+  ]
+]
+KERNEL_STAGE_PATCHES = [
+  [
+    "runtime/kernel/files.cpp",
+    "6a1459da0ead66cfd6228d99c8dd5191afed615a",
+    [
+      [
+        "std::map<std::string, fs::path> g_devices;   // upper case device -> host directory",
+        "std::map<std::string, fs::path> g_devices;   // upper case device -> host directory\n// The one Hulk stage has a unique device identity. Admission serializes\n// opening/mutating files against its close; actual transfers use File::io.\nstruct NativeSaveStage {\n    fs::path host;\n    std::string device, link;\n    std::atomic<bool> closed{false}, failed{false};\n};\nstd::mutex g_stage_admission;\nstd::shared_ptr<NativeSaveStage> g_native_stage; // protected by g_links_lock\nconstexpr char kNativeSaveDevicePrefix[] = \"\\\\DEVICE\\\\HULKNATIVESAVE\\\\\";"
+      ],
+      [
+        "    bool delete_on_close = false;\n    std::mutex io;",
+        "    bool delete_on_close = false;\n    std::shared_ptr<NativeSaveStage> stage;\n    std::mutex io;"
+      ],
+      [
+        "        std::erase(g_open, this);\n    }\n    if (fp) std::fclose(fp);",
+        "        // Keep the close in the same critical section as removal; a\n        // concurrent stage close must see either this result or the file.\n        if (fp) {\n            if (std::fclose(fp) != 0 && stage) stage->failed = true;\n            fp = nullptr;\n        }\n        std::erase(g_open, this);\n    }"
+      ],
+      [
+        "        if (f->fp) std::fclose(f->fp);\n        f->fp = nullptr;",
+        "        if (f->fp && std::fclose(f->fp) != 0 && f->stage) f->stage->failed = true;\n        f->fp = nullptr;"
+      ],
+      [
+        "bool DeleteSymbolicLink(const std::string& link) {",
+        "bool MountNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    const auto key = Upper(Normalize(device));\n    const auto alias = Upper(Normalize(link));\n    std::error_code ec;\n    if (!key.starts_with(kNativeSaveDevicePrefix) ||\n        !fs::is_directory(fs::symlink_status(host, ec)) || ec) return false;\n    auto stage = std::make_shared<NativeSaveStage>();\n    stage->host = fs::path(host);\n    stage->device = key;\n    stage->link = alias;\n    std::lock_guard lock(g_links_lock);\n    if (g_native_stage || g_links.count(alias) || g_devices.count(key)) return false;\n    // Roll back allocation failures without overwriting an unrelated mount.\n    try {\n        g_devices.emplace(key, stage->host);\n        g_links.emplace(alias, key);\n    } catch (...) {\n        g_devices.erase(key);\n        g_links.erase(alias);\n        return false;\n    }\n    g_native_stage = std::move(stage);\n    return true;\n}\n\nbool CloseNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    std::shared_ptr<NativeSaveStage> stage;\n    {\n        std::lock_guard lock(g_links_lock);\n        const auto key = Upper(Normalize(device)), alias = Upper(Normalize(link));\n        if (!g_native_stage || g_native_stage->device != key ||\n            g_native_stage->link != alias || g_native_stage->host != fs::path(host)) return false;\n        stage = std::move(g_native_stage);\n        stage->closed = true;\n        const auto l = g_links.find(alias);\n        const auto d = g_devices.find(key);\n        // If a link was changed, preserve its new owner but reject publication.\n        if (l == g_links.end() || Upper(l->second) != key) stage->failed = true;\n        else g_links.erase(l);\n        if (d == g_devices.end() || d->second != stage->host) stage->failed = true;\n        else g_devices.erase(d);\n    }\n    std::lock_guard lock(g_open_lock);\n    for (File* f : g_open) {\n        if (f->stage != stage) continue;\n        std::lock_guard io(f->io);\n        if (f->fp && std::fclose(f->fp) != 0) stage->failed = true;\n        f->fp = nullptr;\n    }\n    return !stage->failed;\n}\n\nbool DeleteSymbolicLink(const std::string& link) {"
+      ],
+      [
+        "    const Disc::Entry* entry = nullptr;  // there: the file or folder, null when missing\n};",
+        "    const Disc::Entry* entry = nullptr;  // there: the file or folder, null when missing\n    std::shared_ptr<NativeSaveStage> stage{};\n    std::string canonical{};\n};"
+      ],
+      [
+        "        if (auto f = FileFromHandle(root_handle)) p = Normalize(f->xbox + \"\\\\\" + p);",
+        "        if (auto f = FileFromHandle(root_handle)) {\n            if (f->stage && f->stage->closed) return {};\n            p = Normalize(f->xbox + \"\\\\\" + p);\n        }"
+      ],
+      [
+        "    if (best->first == kCdRom) {",
+        "    if (best->first.starts_with(kNativeSaveDevicePrefix)) {\n        auto stage = g_native_stage;\n        if (!stage || stage->device != best->first || stage->closed ||\n            stage->host != best->second) return {};\n        // The authenticated save slot has exactly one leaf. Never expose\n        // parent traversal or the surrounding Documents tree to this mount.\n        if (parts.empty()) return {stage->host.string(), false, nullptr, stage, stage->device};\n        if (parts.size() != 1 || Upper(parts[0]) != \"HULK.SAV\") return {};\n        return {(stage->host / \"HULK.SAV\").string(), false, nullptr, stage, stage->device + \"\\\\HULK.SAV\"};\n    }\n    if (best->first == kCdRom) {"
+      ],
+      [
+        "uint32_t OpenDirectory(const std::string& host, bool exists, const OpenRequest& r) {",
+        "uint32_t OpenDirectory(const std::string& host, bool exists, const OpenRequest& r, std::shared_ptr<NativeSaveStage> stage = {}) {"
+      ],
+      [
+        "    f->xbox = Normalize(r.name);\n    f->dir = true;",
+        "    f->xbox = Normalize(r.name);\n    f->stage = std::move(stage);\n    f->dir = true;"
+      ],
+      [
+        "uint32_t OpenHostFile(const std::string& host, bool exists, const OpenRequest& r) {",
+        "uint32_t OpenHostFile(const std::string& host, bool exists, const OpenRequest& r, std::shared_ptr<NativeSaveStage> stage = {}) {"
+      ],
+      [
+        "    f->fp = fp;\n    f->delete_on_close = r.options & kDeleteOnClose;",
+        "    f->fp = fp;\n    f->stage = std::move(stage);\n    f->delete_on_close = r.options & kDeleteOnClose;"
+      ],
+      [
+        "uint32_t Open(uint32_t attrs, const OpenRequest& r) {\n    Target t = Resolve(r.name, R32(attrs));",
+        "uint32_t Open(uint32_t attrs, const OpenRequest& r) {\n    std::lock_guard admission(g_stage_admission);\n    Target t = Resolve(r.name, R32(attrs));"
+      ],
+      [
+        "    if ((r.options & kDirectoryFile) || is_dir) return OpenDirectory(t.host, exists, r);\n    return OpenHostFile(t.host, exists, r);",
+        "    if (t.stage) {\n        if ((r.options & kDeleteOnClose) || (r.options & kDirectoryFile && !is_dir)) {\n            IoStatus(r.iosb, kAccessDenied, 0);\n            return kAccessDenied;\n        }\n        OpenRequest canonical = r;\n        canonical.name = t.canonical;\n        if (is_dir) return OpenDirectory(t.host, exists, canonical, t.stage);\n        return OpenHostFile(t.host, exists, canonical, t.stage);\n    }\n    if ((r.options & kDirectoryFile) || is_dir) return OpenDirectory(t.host, exists, r);\n    return OpenHostFile(t.host, exists, r);"
+      ],
+      [
+        "void Seek(FILE* fp, uint64_t pos) {\n#ifdef _WIN32\n    _fseeki64(fp, int64_t(pos), SEEK_SET);\n#else\n    fseeko(fp, off_t(pos), SEEK_SET);\n#endif\n}",
+        "bool Seek(FILE* fp, uint64_t pos) {\n    if (pos > uint64_t(INT64_MAX)) return false;\n#ifdef _WIN32\n    return _fseeki64(fp, int64_t(pos), SEEK_SET) == 0;\n#else\n    return fseeko(fp, off_t(pos), SEEK_SET) == 0;\n#endif\n}"
+      ],
+      [
+        "    if (!f || (!f->fp && !f->entry)) return kInvalidHandle;\n    if (write && f->entry) return kAccessDenied;\n    ResetEvent(*f);\n    std::lock_guard<std::mutex> lock(f->io);\n    uint64_t pos = Offset(*f, a[7]);\n    if (f->fp) Seek(f->fp, pos);",
+        "    if (!f) return kInvalidHandle;\n    std::lock_guard<std::mutex> lock(f->io);\n    if ((!f->fp && !f->entry) || (f->stage && f->stage->closed)) return kInvalidHandle;\n    if (write && f->entry) return kAccessDenied;\n    ResetEvent(*f);\n    uint64_t pos = Offset(*f, a[7]);\n    if (f->fp && !Seek(f->fp, pos)) {\n        if (write && f->stage) f->stage->failed = true;\n        return Finish(*f, kInvalidParameter, 0, c);\n    }"
+      ],
+      [
+        "    if (write && n < len) return Finish(*f, kDiskFull, n, c);",
+        "    if (write && n < len) {\n        if (f->stage) f->stage->failed = true;\n        return Finish(*f, kDiskFull, n, c);\n    }"
+      ],
+      [
+        "    if (f.fp) std::fflush(f.fp);\n    return fs::file_size(f.host, ec);",
+        "    if (f.fp && std::fflush(f.fp) != 0 && f.stage) f.stage->failed = true;\n    return fs::file_size(f.host, ec);"
+      ],
+      [
+        "    if (!f) return kInvalidHandle;\n    std::memset(HostPtr(out), 0, a[3]);",
+        "    if (!f) return kInvalidHandle;\n    std::lock_guard io(f->io);\n    if (f->stage && f->stage->closed) return kInvalidHandle;\n    std::memset(HostPtr(out), 0, a[3]);"
+      ],
+      [
+        "    std::string host = ResolvePath(ReadAnsiString(in + 8), R32(in + 4));\n    if (host.empty()) return kObjectPathNotFound;",
+        "    if (f.stage) return kAccessDenied;\n    Target target = Resolve(ReadAnsiString(in + 8), R32(in + 4));\n    if (target.stage) return kAccessDenied;\n    std::string host = std::move(target.host);\n    if (host.empty()) return kObjectPathNotFound;"
+      ],
+      [
+        "void Resize(File& f, uint64_t size, bool end_of_file) {\n    if (!f.fp) return;\n    std::lock_guard<std::mutex> lock(f.io);\n    std::fflush(f.fp);\n    std::error_code ec;\n    if (end_of_file || size < fs::file_size(f.host, ec)) fs::resize_file(f.host, size, ec);\n}",
+        "bool Resize(File& f, uint64_t size, bool end_of_file) {\n    std::lock_guard<std::mutex> lock(f.io);\n    if (!f.fp || (f.stage && f.stage->closed)) return false;\n    std::error_code ec;\n    bool ok = std::fflush(f.fp) == 0;\n    if (ok && (end_of_file || size < fs::file_size(f.host, ec))) fs::resize_file(f.host, size, ec);\n    ok = ok && !ec;\n    if (!ok && f.stage) f.stage->failed = true;\n    return ok;\n}"
+      ],
+      [
+        "KERNEL_EXPORT(0xF7, NtSetInformationFile) {\n    uint32_t in",
+        "KERNEL_EXPORT(0xF7, NtSetInformationFile) {\n    std::lock_guard admission(g_stage_admission);\n    uint32_t in"
+      ],
+      [
+        "    if (f->entry && cls != kFilePosition && cls != kFileBasic) return kAccessDenied;",
+        "    if (f->stage && f->stage->closed) return kInvalidHandle;\n    if (f->stage && (cls == kFileDisposition || cls == kFileRename)) return kAccessDenied;\n    if (f->entry && cls != kFilePosition && cls != kFileBasic) return kAccessDenied;"
+      ],
+      [
+        "            Resize(*f, R64(in), cls == kFileEndOfFile);",
+        "            if (!Resize(*f, R64(in), cls == kFileEndOfFile) && f->stage) status = kDiskFull;"
+      ],
+      [
+        "    if (!f || !f->dir) return kInvalidHandle;\n    if (!f->listed",
+        "    if (!f || !f->dir) return kInvalidHandle;\n    std::lock_guard admission(g_stage_admission);\n    if (f->stage && f->stage->closed) return kInvalidHandle;\n    if (!f->listed"
+      ],
+      [
+        "KERNEL_EXPORT(0xD8, NtDeleteFile) {\n    std::string host = ResolvePath(ObjectName(a[0]), R32(a[0]));",
+        "KERNEL_EXPORT(0xD8, NtDeleteFile) {\n    std::lock_guard admission(g_stage_admission);\n    Target target = Resolve(ObjectName(a[0]), R32(a[0]));\n    if (target.stage) return kAccessDenied;\n    std::string host = std::move(target.host);"
+      ],
+      [
+        "KERNEL_EXPORT(0xDB, NtFlushBuffersFile) {\n    if (auto f = FileFromHandle(a[0]))\n        if (f->fp) std::fflush(f->fp);\n    IoStatus(a[1], kSuccess, 0);\n    return kSuccess;\n}",
+        "KERNEL_EXPORT(0xDB, NtFlushBuffersFile) {\n    auto f = FileFromHandle(a[0]);\n    if (!f) { IoStatus(a[1], kInvalidHandle, 0); return kInvalidHandle; }\n    std::lock_guard io(f->io);\n    uint32_t status = kSuccess;\n    if (f->stage && f->stage->closed) status = kInvalidHandle;\n    else if (f->fp && std::fflush(f->fp) != 0) {\n        if (f->stage) f->stage->failed = true;\n        status = kDiskFull;\n    }\n    IoStatus(a[1], status, 0);\n    return status;\n}"
+      ]
+    ]
+  ],
+  [
+    "runtime/kernel/kernel.h",
+    "72f27125f0dffa3acc314586bce0cf5311695bbb",
+    [
+      [
+        "void CloseFilesIn(const std::string& host);  // closes the guest's host files under a folder",
+        "void CloseFilesIn(const std::string& host);  // closes the guest's host files under a folder\nbool MountNativeSaveStage(const std::string& link, const std::string& device, const std::string& host);\nbool CloseNativeSaveStage(const std::string& link, const std::string& device, const std::string& host);"
+      ]
+    ]
+  ]
+]
+
+def checked_patch(source, pin, pairs):
+    original = source
+    for before, after in reversed(pairs):
+        if original.count(after) == 1:
+            original = original.replace(after, before)
+    if blob_hash(original) != pin or any(original.count(before) != 1 for before, _ in pairs):
+        raise ValueError("Unexpected native save kernel source")
+    for before, after in pairs:
+        original = original.replace(before, after)
+    return original
+
 def patch(source):
     original = source
+    for before, after in reversed(CONTENT_STAGE_PAIRS):
+        if original.count(after) == 1:
+            original = original.replace(after, before)
     for before, after in PAIRS:
         if original.count(after) == 1:
             original = original.replace(after, before)
@@ -39,12 +194,20 @@ def patch(source):
         raise ValueError("Unexpected XEXRecomp content source")
     for before, after in PAIRS:
         original = original.replace(before, after)
+    for before, after in CONTENT_STAGE_PAIRS:
+        if original.count(before) != 1:
+            raise ValueError("Unexpected native stage content source")
+        original = original.replace(before, after)
     return original
 
 if __name__ == "__main__":
-    p = Path(sys.argv[1]) / "runtime/xam/content.cpp"
-    src = p.read_text(encoding="utf-8")
-    result = patch(src)
-    if result != src:
-        p.write_text(result, encoding="utf-8", newline="\n")
-    print("Pinned native Hulk Documents save route verified")
+    sdk = Path(sys.argv[1])
+    p = sdk / "runtime/xam/content.cpp"
+    changes = [(p, patch(p.read_text(encoding="utf-8")))]
+    for path, pin, pairs in KERNEL_STAGE_PATCHES:
+        p = sdk / path
+        changes.append((p, checked_patch(p.read_text(encoding="utf-8"), pin, pairs)))
+    for p, result in changes:
+        if p.read_text(encoding="utf-8") != result:
+            p.write_text(result, encoding="utf-8", newline="\n")
+    print("Pinned native Hulk Documents save route and stage lifetime verified")

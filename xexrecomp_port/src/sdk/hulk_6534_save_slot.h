@@ -9,6 +9,7 @@
 #include <vector>
 #include <string>
 #include <system_error>
+#include <stdexcept>
 
 namespace hulk::xex6534::save_slot {
 namespace fs = std::filesystem;
