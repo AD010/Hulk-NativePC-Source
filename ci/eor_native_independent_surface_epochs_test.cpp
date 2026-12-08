@@ -4,6 +4,35 @@
 #include <optional>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestIndependentUpperSelections(){
+  uint64_t count=0;
+  for(uint32_t bound=0;bound<=14u;bound+=2u){
+    NativeIndependentUpperSelections s;
+    std::array<uint32_t,3> ids{};
+    for(uint32_t i=0;i<3;++i)if(bound&(2u<<i))ids[i]=10u+i;
+    Check(!s.Draw(0));Check(s.Observe(ids));
+    Check(s.Draw(std::nullopt)==(bound==0));
+    uint32_t blocked=0;
+    for(uint32_t i=0;i<3;++i)if(ids[i])blocked|=15u<<(4u*(i+1u));
+    for(uint32_t mask=0;mask<=0xffffu;++mask){
+      Check(s.Draw(mask)==((mask&blocked)==0));
+      Check(OriginalUpperColorWritesDisabled(bound,mask)==((mask&blocked)==0));
+      ++count;
+    }
+    if(bound)Check(!s.Draw(0x10000u));
+    for(uint32_t slot=1;slot<=3;++slot){
+      auto bad=ids;bad[slot-1]^=0x100u;
+      Check(!s.Observe(bad));Check(s.Observe(ids));
+      Check(s.Bind(slot,bad[slot-1]));Check(!s.Observe(ids));Check(s.Observe(bad));
+      Check(s.Bind(slot,ids[slot-1]));Check(s.Observe(ids));
+    }
+    Check(!s.Bind(0,4));Check(!s.Bind(4,4));Check(s.Observe(ids));
+  }
+  NativeIndependentUpperSelections s;Check(s.Bind(2,2));
+  Check(!s.Observe({1,3,4}));Check(s.Observe({9,2,8}));
+  Check(!OriginalUpperColorWritesDisabled(1,0));Check(!OriginalUpperColorWritesDisabled(16,0));
+  std::cout<<count<<" upper mask combinations plus selection transitions passed\n";
+}
 static void TestClearRegions(){
   using E=NativeIndependentSurfaceEpochs;
   const E::Extent color{8,8},depth{8,8},different{9,8};
@@ -106,6 +135,7 @@ static void TestConstantDepthComparisons(){
 }
 int main(){
   TestClearRegions();
+  TestIndependentUpperSelections();
   TestConstantDepthComparisons();
   NativeIndependentSurfaceEpochs epochs;
   Check(!epochs.Draw() && !epochs.Resolve(0));

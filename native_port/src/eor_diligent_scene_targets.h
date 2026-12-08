@@ -434,14 +434,7 @@ inline bool RecordUnusedUpperColorSelection(OriginalNativeTargetGraph& graph,uin
 // admission test only: a nonzero mask for any additional bound target
 // still needs the native MRT path. The pixel program's actual outputs
 // are checked independently at pipeline preflight.
-inline constexpr bool OriginalUpperColorWritesDisabled(
-    uint32_t bound_upper_slots,uint32_t color_mask) noexcept {
-  if((bound_upper_slots&~0xeu) || (color_mask&~0xffffu))return false;
-  for(uint32_t slot=1;slot<=3;++slot)
-    if((bound_upper_slots&(1u<<slot)) && (color_mask&(15u<<(4u*slot))))
-      return false;
-  return true;
-}
+// OriginalUpperColorWritesDisabled is shared with the independent lifetime proof.
 inline constexpr size_t kMaxOriginalDepthTargets=16;
 inline constexpr size_t kMaxOriginalResolveTargets=32;
 inline constexpr uint64_t kMaxOriginalSceneImageBytes=uint64_t{2}<<30;

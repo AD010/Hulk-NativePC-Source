@@ -694,6 +694,39 @@ int main() {
     assert(independent_plan &&
            independent_plan->format.original_graph.identical_color_backing.empty() &&
            independent_plan->format.original_graph.ColorBacking(4u)==4u);
+    // Additional logical color slots are not EDRAM reads when no Draw,
+    // Clear or Resolve consumes them. Require exact selection chronology.
+    for(uint32_t slot=1;slot<=3;++slot) {
+      auto masked=independent;
+      constexpr uint32_t upper_id=71u;
+      masked.commands.insert(masked.commands.begin()+1,
+          RawCommand{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{1u,slot,upper_id}});
+      for(auto& event:masked.commands) {
+        if(event.captured_clear_targets) {
+          auto state=std::make_shared<OriginalVsMatrices>(*event.captured_clear_targets);
+          (*state->original_color_attachments)[slot].guest_object=upper_id;
+          event.captured_clear_targets=state;
+        }
+        if(event.captured_resolve_targets) {
+          auto state=std::make_shared<OriginalVsMatrices>(*event.captured_resolve_targets);
+          (*state->original_color_attachments)[slot].guest_object=upper_id;
+          event.captured_resolve_targets=state;
+        }
+      }
+      assert(gpu::HasIndependentOriginalSurfaceEpochs(masked));
+      const auto masked_plan=gpu::PlanOriginalNativeTargets(masked,1280,720);
+      assert(masked_plan && masked_plan->format.original_graph.HasUnusedUpperColor(slot,upper_id));
+      assert(masked_plan->format.original_graph.identical_color_backing.empty());
+      assert(!masked_plan->format.original_graph.HasColor(upper_id));
+      auto open_masked=masked;open_masked.commands.resize(open_masked.commands.size()-2u);
+      assert(gpu::HasIndependentOriginalOpenSurfaceEpochs(open_masked,1u,0u));
+      auto wrong=masked;wrong.commands[1].gpr[2]=upper_id+1u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(wrong));
+      auto written=masked;written.commands[2].captured_clear->flags|=1u<<slot;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(written));
+      auto copied=masked;copied.commands[copied.commands.size()-2u].gpr[1]=slot;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(copied));
+    }
     // Multiple original partial Clears may initialize an independent
     // image. One missing column still needs the original-content path.
     auto split_clear=independent;

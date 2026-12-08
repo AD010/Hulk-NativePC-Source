@@ -131,14 +131,17 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("if(!independent_epochs && graph.identical_color_backing.empty())", planner)
         self.assertIn("if(!independent_epochs) {\n    auto handoffs=ImportOriginalSampleHandoffs(", planner)
         self.assertIn("independent?0u:(*info&0x7ffu)", epochs)
-        # Logical lifetimes must not inspect EDRAM placement. The sole
-        # permitted fixed-state register is RB_DEPTHCONTROL: its test-enable
-        # bits tell which independently initialized depth/stencil aspects
-        # a Draw consumes, not where the console stored them.
+        # Logical lifetimes must not inspect EDRAM placement. Depth and
+        # color masks describe which aspects a Draw consumes, never
+        # where the console stored its images.
         for token in ("Original32BitSampleRange", "base_tile", "ImportOriginalSampleHandoffs"):
             self.assertNotIn(token, importer)
-        self.assertEqual(importer.count("ReadOriginalXenosRegister"), 1)
-        self.assertEqual(re.findall(r"ReadOriginalXenosRegister\(\s*(0x[0-9a-fA-F]+u)\s*\)", importer), ["0x2200u"])
+        self.assertEqual(importer.count("ReadOriginalXenosRegister"), 2)
+        self.assertEqual(re.findall(r"ReadOriginalXenosRegister\(\s*(0x[0-9a-fA-F]+u)\s*\)", importer), ["0x2200u", "0x2104u"])
+        self.assertIn("if(!upper.Draw(color_mask))return false;", importer)
+        self.assertIn("else if(!upper.Bind(c.gpr[1],c.gpr[2]))return false;", importer)
+        self.assertIn("if(attachment.guest_object)owners.insert(attachment.guest_object);", importer)
+        self.assertNotIn("inline constexpr bool OriginalUpperColorWritesDisabled(", planner)
         self.assertIn("const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;", importer)
         self.assertIn("if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;", importer)
         self.assertIn("epochs.ClearRegion(clear.flags,region,extent(live.original_color_extent)", importer)

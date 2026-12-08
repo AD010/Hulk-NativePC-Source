@@ -32,14 +32,25 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
   const auto collect=[&](const xdk::OriginalVsMatrices& live) {
     if(live.original_rt0_guest_object)owners.insert(live.original_rt0_guest_object);
     if(live.original_depth_guest_object)owners.insert(live.original_depth_guest_object);
+    if(live.original_color_attachments)
+      for(const auto& attachment:*live.original_color_attachments)
+        if(attachment.guest_object)owners.insert(attachment.guest_object);
   };
   for(const auto& d:source.calls)if(d.observed_vs_matrices)collect(*d.observed_vs_matrices);
   for(const auto& c:source.commands) {
     if(c.captured_clear_targets)collect(*c.captured_clear_targets);
     if(c.captured_resolve_targets)collect(*c.captured_resolve_targets);
   }
+  // A temporary masked attachment is still an original image owner.
+  // Never reinterpret it as an archive texture or Resolve destination.
+  for(const auto& c:source.commands) {
+    if(c.kind==xdk::CommandKind::Resolve && front && c.gpr[3]==front)break;
+    if(c.kind==xdk::CommandKind::SetRenderTarget && c.gpr[1] && c.gpr[2])
+      owners.insert(c.gpr[2]);
+  }
   if(owners.contains(front))return false;
   NativeIndependentSurfaceEpochs epochs;
+  NativeIndependentUpperSelections upper;
   const auto extent=[](const std::optional<xdk::OriginalSurfaceExtent>& size) {
     return size?NativeIndependentSurfaceEpochs::Extent{size->width,size->height}:
         NativeIndependentSurfaceEpochs::Extent{};
@@ -48,8 +59,8 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
     if(live.original_guest_device!=device || !live.original_color_attachments)return false;
     const auto& a=*live.original_color_attachments;
     if(a[0].guest_object!=live.original_rt0_guest_object)return false;
-    for(size_t i=1;i<a.size();++i)if(a[i].guest_object)return false;
-    return epochs.Observe(live.original_rt0_guest_object,live.original_depth_guest_object);
+    return upper.Observe({a[1].guest_object,a[2].guest_object,a[3].guest_object}) &&
+        epochs.Observe(live.original_rt0_guest_object,live.original_depth_guest_object);
   };
   bool terminal=false;
   for(size_t i=0;i<source.commands.size();++i) {
@@ -67,6 +78,8 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       const auto* fixed=d.observed_shader_constants && d.observed_shader_constants->fixed_graphics_state?
           &*d.observed_shader_constants->fixed_graphics_state:nullptr;
       const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;
+      const auto color_mask=fixed?fixed->ReadOriginalXenosRegister(0x2104u):std::nullopt;
+      if(!upper.Draw(color_mask))return false;
       if(control ? !epochs.DrawWithTests(*control) : !epochs.Draw())return false;
       const auto& live=*d.observed_vs_matrices;
       if(!epochs.MatchesClearExtents(extent(live.original_color_extent),
@@ -78,8 +91,8 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
     }
     switch(c.kind) {
       case xdk::CommandKind::SetRenderTarget:
-        if(c.gpr[1]>3u || (c.gpr[1] && c.gpr[2]))return false;
         if(!c.gpr[1])epochs.BindColor(c.gpr[2]);
+        else if(!upper.Bind(c.gpr[1],c.gpr[2]))return false;
         break;
       case xdk::CommandKind::SetDepthStencilSurface:
         epochs.BindDepth(c.gpr[1]);break;

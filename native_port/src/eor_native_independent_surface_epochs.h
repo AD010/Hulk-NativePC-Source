@@ -10,6 +10,41 @@ inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
   const uint32_t compare=(control>>4u)&7u;
   return (control&2u) && compare!=0u && compare!=7u;
 }
+// Bound upper targets with zero channel masks are logical selections,
+// not native image writes. The final graph and the independent importer
+// use exactly the same negative admission predicate.
+inline constexpr bool OriginalUpperColorWritesDisabled(
+    uint32_t bound_upper_slots,uint32_t color_mask) noexcept {
+  if((bound_upper_slots&~0xeu) || (color_mask&~0xffffu))return false;
+  for(uint32_t slot=1;slot<=3;++slot)
+    if((bound_upper_slots&(1u<<slot)) && (color_mask&(15u<<(4u*slot))))
+      return false;
+  return true;
+}
+class NativeIndependentUpperSelections final {
+ public:
+  bool Bind(uint32_t slot,uint32_t owner) noexcept {
+    if(slot<1u || slot>3u)return false;
+    selected_[slot-1u]=owner;
+    return true;
+  }
+  bool Observe(std::array<uint32_t,3> owners) noexcept {
+    for(size_t i=0;i<owners.size();++i)
+      if(selected_[i] && *selected_[i]!=owners[i])return false;
+    for(size_t i=0;i<owners.size();++i)selected_[i]=owners[i];
+    return true;
+  }
+  bool Draw(std::optional<uint32_t> mask) const noexcept {
+    uint32_t bound=0;
+    for(size_t i=0;i<selected_.size();++i) {
+      if(!selected_[i])return false;
+      if(*selected_[i])bound|=1u<<uint32_t(i+1u);
+    }
+    return bound?mask && OriginalUpperColorWritesDisabled(bound,*mask):true;
+  }
+ private:
+  std::array<std::optional<uint32_t>,3> selected_{};
+};
 // Logical native content epochs. A binding change starts an uninitialized
 // lifetime even if the original wrapper happens to reuse an address.
 // No source memory placement or hardware storage dimensions participate.
