@@ -105,6 +105,25 @@ def patch_sdk(root: pathlib.Path) -> None:
         path.write_text(updated, encoding="utf-8", newline="\n")
     print("Hulk VdSwap: functional frame cap only; diagnostic probe excluded")
 
+# Exact pinned SDK XE_SWAP pacing block. Preserve its counter, observer,
+# and legacy host renderer behavior. The native EoR path already owns
+# submission pacing at VdSwap; the sync-only worker must not pace it again.
+CP_SWAP_PACER = "  // gpu_guest_fps_limit: hold the command processor after a guest\n  // frame so the next one isn't swapped before 1/limit s has passed. The game's\n  // render thread then waits for the ring buffer and the whole game runs at\n  // that rate, as with a slower GPU; the vblank keeps its 60 Hz. Only the\n  // command processor thread gets here.\n  static uint64_t fps_limit_next_swap = 0;\n  if (int32_t fps_limit = REXCVAR_GET(gpu_guest_fps_limit); fps_limit > 0) {\n    uint64_t frequency = rex::chrono::Clock::QueryHostTickFrequency();\n    uint64_t interval = frequency / uint64_t(fps_limit);\n    uint64_t now = rex::chrono::Clock::QueryHostTickCount();\n    if (fps_limit_next_swap && now < fps_limit_next_swap) {\n      rex::thread::PreciseSleep(\n          std::chrono::microseconds((fps_limit_next_swap - now) * 1000000 / frequency));\n      now = rex::chrono::Clock::QueryHostTickCount();\n    }\n    // Keep the cadence unless this frame came more than an interval late.\n    if (fps_limit_next_swap && now < fps_limit_next_swap + interval) {\n      fps_limit_next_swap += interval;\n    } else {\n      fps_limit_next_swap = now + interval;\n    }\n  } else {\n    fps_limit_next_swap = 0;\n  }\n"
+CP_NATIVE_SWAP_PACER = CP_SWAP_PACER.replace(
+    "if (int32_t fps_limit = REXCVAR_GET(gpu_guest_fps_limit); fps_limit > 0)",
+    "if (int32_t fps_limit = REXCVAR_GET(gpu_guest_fps_limit); host_rendering() && fps_limit > 0)",
+)
+
+def patch_native_sync_swap_pacing(root: pathlib.Path) -> None:
+    path = root / "src/graphics/command_processor.cpp"
+    original = path.read_text(encoding="utf-8-sig")
+    if original.count(CP_NATIVE_SWAP_PACER) == 1 and CP_SWAP_PACER not in original:
+        return
+    if original.count(CP_SWAP_PACER) != 1 or CP_NATIVE_SWAP_PACER in original:
+        raise ValueError("Unexpected SDK command processor swap pacing")
+    updated = original.replace(CP_SWAP_PACER, CP_NATIVE_SWAP_PACER, 1)
+    path.write_text(updated, encoding="utf-8", newline="\n")
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: patch_sdk_hulk_fps_probe.py SDK_ROOT", file=sys.stderr)

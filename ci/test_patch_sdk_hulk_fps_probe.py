@@ -70,4 +70,28 @@ with tempfile.TemporaryDirectory() as temp:
         assert "HULK_FRAME_PROBE_V1" not in source.read_text()
     else:
         raise AssertionError("Unknown SDK version was not rejected")
-print("Hulk retail VdSwap pacing and old probe removal tests passed")
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp)
+    source = root / "src/graphics/command_processor.cpp"
+    source.parent.mkdir(parents=True)
+    prefix = "void Swap() {\n  ObserveSwap();\n"
+    suffix = "\n  ++counter_;\n  return;\n}\n"
+    original = prefix + module.CP_SWAP_PACER + suffix
+    expected = prefix + module.CP_NATIVE_SWAP_PACER + suffix
+    source.write_text(original, encoding="utf-8")
+    module.patch_native_sync_swap_pacing(root)
+    assert source.read_text() == expected
+    assert "host_rendering() && fps_limit > 0" in expected
+    module.patch_native_sync_swap_pacing(root)
+    assert source.read_text() == expected
+    for damaged in (original + module.CP_SWAP_PACER, original + module.CP_NATIVE_SWAP_PACER,
+                    original.replace("fps_limit > 0", "fps_limit >= 0")):
+        source.write_text(damaged, encoding="utf-8")
+        try:
+            module.patch_native_sync_swap_pacing(root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Partial or duplicate CP pacing patch accepted")
+        assert source.read_text() == damaged
+print("Hulk retail VdSwap pacing, native sync-only pacing and old probe removal tests passed")

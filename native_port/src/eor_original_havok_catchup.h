@@ -17,7 +17,7 @@ inline constexpr float kOriginalStep=std::bit_cast<float>(0x3c888889u);
 struct CatchupPlan {float accumulator=0;uint32_t debt=0,extra=0;};
 // Keep the original fixed step untouched. A destruction spike must not
 // schedule seven Havok updates inside its next delayed frame. A maximum
-// of four committed steps plus one possible original fractional carry
+// of five total steps, including actual original fractional carries,
 // spreads recovery over subsequent frames without dropping time or jobs.
 inline constexpr uint32_t kCatchupMaxTotalSteps=5u;
 inline std::optional<CatchupPlan> PlanOriginalCatchup(
@@ -30,9 +30,10 @@ inline std::optional<CatchupPlan> PlanOriginalCatchup(
   const auto whole=static_cast<uint32_t>(std::floor(elapsed/step));
   const auto admitted=std::min(whole,3u);
   const auto pending=debt+whole-admitted;
-  // Reserve one original fractional carry; never issue more than four
-  // whole physics steps per host frame. Keep the remaining exact debt.
-  const auto wanted=std::min(pending,kCatchupMaxTotalSteps-admitted-1u);
+  // AdmitOriginalCatchup counts the actual PPC fractional carries and
+  // rechecks their single-precision rounding after adding debt. Do not
+  // reserve a second hypothetical carry when none will execute.
+  const auto wanted=std::min(pending,kCatchupMaxTotalSteps-admitted);
   // PPC single-precision rounding near two fractional steps can create
   // one additional carry. Validate the actual original loop and debit
   // only the number of extra steps proven to execute.

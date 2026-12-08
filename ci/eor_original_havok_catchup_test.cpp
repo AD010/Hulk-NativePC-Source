@@ -30,15 +30,13 @@ int main(){
   check(!CanSkipOriginalCatchup(-1.0,0));
   check(!CanSkipOriginalCatchup(std::numeric_limits<double>::quiet_NaN(),0));
   auto p=PlanOriginalCatchup(kOriginalStep*7,kOriginalStep,0,0);
-  check(p && p->extra==1 && p->debt==3);
+  check(p && p->extra==2 && p->debt==2);
   p=PlanOriginalCatchup(kOriginalStep*12,kOriginalStep,0,0);
-  check(p && p->extra==1 && p->debt==8);
+  check(p && p->extra==2 && p->debt==7);
   p=PlanOriginalCatchup(kOriginalStep,kOriginalStep,0,p->debt);
-  check(p && p->extra==3 && p->debt==5);
+  check(p && p->extra==4 && p->debt==3);
   p=PlanOriginalCatchup(kOriginalStep,kOriginalStep,0,p->debt);
-  check(p && p->extra==3 && p->debt==2);
-  p=PlanOriginalCatchup(kOriginalStep,kOriginalStep,0,p->debt);
-  check(p && p->extra==2 && !p->debt);
+  check(p && p->extra==3 && !p->debt);
   for(uint32_t debt=0;debt<=100;++debt)
     for(unsigned ticks=1;ticks<=14;++ticks) {
       const float elapsed=kOriginalStep*(float(ticks)+0.25f);
@@ -46,7 +44,8 @@ int main(){
       p=PlanOriginalCatchup(elapsed,kOriginalStep,residual,debt);
       check(bool(p));
       const auto base=std::min(ticks,3u);
-      check(base+p->extra+1<=kCatchupMaxTotalSteps);
+      const auto actual=OriginalFractionalCarries(p->accumulator,elapsed,kOriginalStep,ticks);
+      check(actual && base+*actual<=kCatchupMaxTotalSteps);
       check(p->debt+p->extra+base==debt+ticks);
       check(p->accumulator>=residual);
     }
@@ -64,7 +63,8 @@ int main(){
       total_admitted+=base+recovery->extra;
       debt=recovery->debt;
       check(total_admitted+debt==total_requested);
-      check(base+recovery->extra+1<=kCatchupMaxTotalSteps);
+      const auto actual=OriginalFractionalCarries(recovery->accumulator,elapsed,kOriginalStep,whole);
+      check(actual && base+*actual<=kCatchupMaxTotalSteps);
     }
     check(debt==0);
   }
@@ -97,6 +97,25 @@ int main(){
     }
     check(debt==0);
   }
+  // The exact carry simulator, not an unconditional spare step, is the
+  // authority for the five-step bound. Check against the old policy.
+  for(unsigned ticks=0;ticks<15;++ticks)for(unsigned f=0;f<64;++f)
+    for(unsigned r=0;r<64;++r)for(uint32_t debt=0;debt<=100;++debt) {
+      const float elapsed=kOriginalStep*(float(ticks)+float(f)/64.f);
+      const float remainder=kOriginalStep*float(r)/64.f;
+      if(elapsed<=0 || elapsed>0.25f)continue;
+      const auto whole=uint32_t(std::floor(elapsed/kOriginalStep));
+      const auto base=std::min(whole,3u),pending=debt+whole-base;
+      const auto plan=PlanOriginalCatchup(elapsed,kOriginalStep,remainder,debt);
+      const auto baseline=OriginalFractionalCarries(remainder,elapsed,kOriginalStep,whole);
+      check(plan && baseline);
+      const auto actual=OriginalFractionalCarries(plan->accumulator,elapsed,kOriginalStep,whole);
+      const auto old=AdmitOriginalCatchup(remainder,elapsed,kOriginalStep,whole,base,
+          std::min(pending,kCatchupMaxTotalSteps-base-1u),kCatchupMaxTotalSteps);
+      check(actual && old && *actual==*baseline+plan->extra &&
+          base+*actual<=kCatchupMaxTotalSteps && plan->debt+plan->extra==pending &&
+          plan->extra>=old->extra);
+    }
   const auto throwing_read=[](uint32_t,uint8_t*,size_t)->bool {throw 1;};
   check(!CaptureStep(0x82509C18u,0,1,0,kOriginalStep,throwing_read));
   check(!CaptureOuterClock(1,throwing_read));
