@@ -1,0 +1,64 @@
+#pragma once
+#include "eor_original_disposal_special_load.h"
+
+namespace hulk::eor::source_fields {
+// USA 826C3910: append copies of the list nodes; payload pointers are not
+// cloned. The prior append826C3828 and clear826C3A30 already exist. Distinct
+// live lists required; self-append would grow the source traversal forever.
+template<class Ops> void AppendOriginalDisposalResourceNodes(std::uint32_t destination,std::uint32_t source,Ops& ops){
+  for(auto node=ops.ReadWord(source);node;){const auto next=ops.ReadWord(node+8u),payload=ops.ReadWord(node);QueueOriginalWorldActivation(destination,payload,ops);node=next;}
+}
+// USA 82671750: copy nodes then destroy only the source nodes, not payloads.
+template<class Ops> void MergeOriginalDisposalResource(std::uint32_t destination,std::uint32_t source,Ops& ops){
+  AppendOriginalDisposalResourceNodes(destination+20u,source+20u,ops);
+  ClearOriginalEmitterQueue(source+20u,ops);
+}
+// USA 825B6828. scratch is the source-width temporary stream pointer.
+// Closing occurs under the owner lock; the source slot is cleared before
+// callback and cleared again afterwards. File-system lookup remains explicit.
+template<class Ops> void CloseOriginalDisposalArchive(std::uint32_t owner,std::uint32_t index,std::uint32_t scratch,Ops& ops){
+  ops.LockOriginalDisposalTicket(owner+4u,0xffffffffu);
+  if(const auto archive=FindOriginalDisposalArchiveByIndex(owner,index,ops)){
+    const auto stream=ops.ReadWord(archive+32u);ops.WriteWord(scratch,stream);ops.WriteWord(archive+32u,0u);
+    if(stream){const auto fs=ops.CallOriginalDisposalFileSystem();ops.CallOriginalDisposalCloseStream(ops.ReadWord(ops.ReadWord(fs)+8u),fs,scratch);}
+    ops.WriteWord(archive+32u,0u);ops.WriteWord(archive+16u,0xffffffffu);
+  }
+  ops.UnlockOriginalDisposalTicket(owner+4u);
+}
+// USA 825B6A20. Same-mode cached streams are retained. A mode change closes
+// and reconfigures, then opens. Reconfiguration825B6710 is still an explicit
+// service. Open virtual4 receives the original nine arguments, including
+// the final stack argument. The original retries indefinitely until a stream
+// exists: caller must supply a progressing real filesystem/recovery service.
+// Archive topology must be externally serialized across unlock/reconfigure.
+template<class Ops> void OpenOriginalDisposalArchive(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops){
+  ops.LockOriginalDisposalTicket(owner+4u,0xffffffffu);
+  const auto archive=FindOriginalDisposalArchiveByIndex(owner,index,ops);
+  // Original exits with the lock held on a missing archive. Preserve
+  // valid-index behavior, but release on this invalid native request.
+  if(!archive){ops.UnlockOriginalDisposalTicket(owner+4u);return;}
+  auto stream=ops.ReadWord(archive+32u);ops.UnlockOriginalDisposalTicket(owner+4u);
+  const auto previous_mode=ops.ReadWord(archive+16u);ops.WriteWord(archive+20u,mode);
+  if(mode!=previous_mode){CloseOriginalDisposalArchive(owner,index,close_scratch,ops);stream=0u;ops.WriteWord(archive+32u,0u);ops.CallOriginalDisposalArchiveReconfigure(archive,ops.ReadWord(owner+48u));}
+  if(stream)return;
+  do{
+    ops.WriteWord(0x82ed362cu,ops.ReadWord(owner+72u));
+    const auto fs=ops.CallOriginalDisposalFileSystem();
+    const auto mode68=ops.ReadByte(owner+68u),mode61=ops.ReadByte(owner+61u),mode62=ops.ReadByte(owner+62u);
+    const auto flags=ops.ReadWord(archive+24u),path=ops.ReadWord(archive+8u);
+    ops.CallOriginalDisposalOpenStream(ops.ReadWord(ops.ReadWord(fs)+4u),fs,archive+32u,path,0x82002dd0u,mode62?1u:0u,flags,mode61?1u:0u,8u,mode68?2u:1u);
+    ops.WriteWord(0x82ed362cu,0u);
+    if(ops.ReadWord(archive+32u))break;
+    const auto manager=ops.ReadWord(0x82e72ddcu);ops.CallOriginalDisposalOpenRetry(ops.ReadWord(ops.ReadWord(manager)+92u),manager);
+  }while(!ops.ReadWord(archive+32u));
+}
+// Complete special archive path with recovered stream opening and list merge.
+// close_scratch is producer-local; load_scratch belongs to the worker.
+template<class Ops,class Queue> std::uint32_t InvokeOriginalDisposalLoadWithStreams(std::uint32_t service,std::uint32_t owner,std::uint32_t key,std::uint32_t request,std::uint32_t prepare,std::uint32_t count,std::uint32_t blocking,std::uint32_t close_scratch,Ops& ops,Queue enqueue){
+  return InvokeOriginalDisposalLoadWithPreparation(service,owner,key,request,prepare,count,blocking,ops,enqueue,[&](auto,auto o,auto c){PrepareOriginalSpecialDisposalRequestWithOpen(o,c,ops,[&](auto p,auto i,auto m){OpenOriginalDisposalArchive(p,i,m,close_scratch,ops);});});
+}
+template<class Ops> void LoadOriginalDisposalResourceCommandWithStreams(std::uint32_t cmd,std::uint32_t load_scratch,Ops& ops){
+  OriginalDisposalResourceServices<Ops> resources(ops);
+  LoadOriginalDisposalResourceCommandWithSpecial(cmd,ops,resources,[&](auto owner,auto request){return LoadOriginalSpecialDisposalResourceWithMerge(owner,request,load_scratch,ops,[&](auto a,auto b){MergeOriginalDisposalResource(a,b,ops);});});
+}
+} // namespace hulk::eor::source_fields

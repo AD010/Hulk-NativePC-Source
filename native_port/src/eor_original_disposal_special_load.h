@@ -46,7 +46,7 @@ template<class Ops> std::uint32_t FindOriginalDisposalArchiveByIndex(std::uint32
 // Caller must serialize archive topology and ensure allocation success before
 // invoking this exact path; original dereferences a failed request allocation.
 // Archive opening is a distinct synchronous service, not a fake stream.
-template<class Ops> void PrepareOriginalSpecialDisposalRequest(std::uint32_t owner,std::uint32_t cmd,Ops& ops){
+template<class Ops,class Open> void PrepareOriginalSpecialDisposalRequestWithOpen(std::uint32_t owner,std::uint32_t cmd,Ops& ops,Open open){
   if(!cmd||owner!=0x82e68584u)return;
   const auto list=owner+52u,key=ops.ReadWord(cmd+8u);
   const auto head=ops.ReadWord(list);
@@ -69,7 +69,7 @@ template<class Ops> void PrepareOriginalSpecialDisposalRequest(std::uint32_t own
       if(found!=0xffffffffu){
         const auto metadata=table+4u*(3u*found+n+1u);
         const auto a=ops.ReadWord(metadata),b=ops.ReadWord(metadata+4u),c=ops.ReadWord(metadata+8u);
-        ops.CallOriginalDisposalOpenArchive(owner,index,c);
+        open(owner,index,c);
         const auto dst=OriginalDisposalArrayData(ops.ReadWord(request),ops)+offset;
         ops.WriteWord(dst,ops.ReadWord(archive+32u));ops.WriteWord(dst+4u,a);ops.WriteWord(dst+8u,b);offset+=12u;
       }
@@ -78,6 +78,9 @@ template<class Ops> void PrepareOriginalSpecialDisposalRequest(std::uint32_t own
     node=ops.ReadWord(node+12u);
   }
   ops.WriteWord(cmd+28u,request);
+}
+template<class Ops> void PrepareOriginalSpecialDisposalRequest(std::uint32_t owner,std::uint32_t cmd,Ops& ops){
+  PrepareOriginalSpecialDisposalRequestWithOpen(owner,cmd,ops,[&](auto o,auto i,auto c){ops.CallOriginalDisposalOpenArchive(o,i,c);});
 }
 // USA 825E72F0. Erase contiguous words, retaining allocation and trailing
 // storage. Valid index/count within array's live count required.
@@ -92,7 +95,7 @@ template<class Ops> void EraseOriginalDisposalArrayWords(std::uint32_t array,std
 // resource; original merge dereferences the secondary result unconditionally.
 // Preserve the first resource, merge and delete the others in order. The
 // actual merge82671750 and class-specific virtual24 are explicit services.
-template<class Ops> std::uint32_t LoadOriginalSpecialDisposalResource(std::uint32_t owner,std::uint32_t request,std::uint32_t scratch,Ops& ops){
+template<class Ops,class Merge> std::uint32_t LoadOriginalSpecialDisposalResourceWithMerge(std::uint32_t owner,std::uint32_t request,std::uint32_t scratch,Ops& ops,Merge merge){
   const auto count=ops.ReadWord(request+4u);if(!count||(count&0x80000000u))return 0u;
   ops.WriteWord(scratch,0u);ops.WriteWord(scratch+8u,0u);ops.WriteWord(scratch+4u,0u);
   ResizeOriginalDisposalArray<1>(scratch,count,0u,ops);
@@ -110,11 +113,14 @@ template<class Ops> std::uint32_t LoadOriginalSpecialDisposalResource(std::uint3
   const auto remaining=ops.ReadWord(scratch+4u),rest=ops.ReadWord(scratch);
   for(std::uint32_t i=0;i<remaining;++i){
     const auto resource=ops.ReadWord(OriginalDisposalArrayData(rest,ops)+4u*i);
-    ops.CallOriginalDisposalMergeResource(result,resource);
+    merge(result,resource);
     if(resource)ops.CallOriginalDisposalDeleteResource(ops.ReadWord(ops.ReadWord(resource)+24u),resource,1u);
     ops.WriteWord(OriginalDisposalArrayData(rest,ops)+4u*i,0u);
   }
   ops.CallOriginalDisposalDescriptorRelease(rest);return result;
+}
+template<class Ops> std::uint32_t LoadOriginalSpecialDisposalResource(std::uint32_t owner,std::uint32_t request,std::uint32_t scratch,Ops& ops){
+  return LoadOriginalSpecialDisposalResourceWithMerge(owner,request,scratch,ops,[&](auto a,auto b){ops.CallOriginalDisposalMergeResource(a,b);});
 }
 // Use the recovered special preparation/loader in the existing command
 // producer and resource ownership implementation. Scratch storage belongs
