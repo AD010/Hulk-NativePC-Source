@@ -138,6 +138,27 @@ class TestWin32Menu(unittest.TestCase):
         self.assertIn("CHECK(pause.Poll(true,true,true));",runtime)
         self.assertIn("CHECK(!pause.Poll(false,true,true));",runtime)
 
+    def test_short_attack_clicks_use_original_binding_and_authorized_poll(self):
+        code=(R/"native_port/src/launcher/native_input_win.cpp").read_text()
+        window=(R/"native_port/src/launcher/game_window.cpp").read_text()
+        for name,button in (("L","MouseLeft"),("R","MouseRight"),("M","MouseMiddle")):
+            self.assertIn(f"if(msg==WM_{name}BUTTONDOWN || msg==WM_{name}BUTTONDBLCLK)NativeInputQueueMouseButtonPress(input::{button});",window)
+        queue=code.split("void NativeInputQueueMouseButtonPress(",1)[1].split("void NativeInputMouseButtonReleased(",1)[0]
+        self.assertIn("HostWindowAcceptsInput()",queue)
+        self.assertIn("input::QueueGameplayPointerMotion(g_capture.load(),PcMenuIsOpen(),",queue)
+        self.assertIn("g_mouse_rearm.Accept(button,true,allowed)",queue)
+        for key,action in (("primary","MouseLeft"),("secondary","F"),("rstick_click","MouseMiddle")):
+            self.assertIn(f"AnyBindingKey(REXCVAR_GET(hulk_bind_{key}),matches))actions|=input::{action};",queue)
+        self.assertIn("g_pending_mouse_actions.Queue(actions);",queue)
+        self.assertIn("if(consume_menu_edges)f.keys|=g_pending_mouse_actions.Take();",code)
+        clear=code.split("void ClearPendingMouseInput() noexcept {",1)[1].split("}",1)[0]
+        self.assertIn("g_pending_mouse_actions.Clear();",clear)
+        focus=code.split("void NativeInputClearQueuedMenuPresses() noexcept {",1)[1].split("}",1)[0]
+        self.assertIn("g_pending_mouse_actions.Clear();",focus)
+        keyboard=code.split("void NativeInputQueueMenuKeyPress(",1)[1].split("// Called only by an authenticated",1)[0]
+        for key,action in (("primary","MouseLeft"),("secondary","F"),("lt","Shift"),("rt","Ctrl"),("select","Tab"),("rstick_click","MouseMiddle")):
+            self.assertIn(f"AnyBindingKey(REXCVAR_GET(hulk_bind_{key}),matches)) actions|=input::{action};",keyboard)
+
     def test_observer_inactive_message(self):
         source=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()
         # A source-only XDK observer may run with Xenos rendering; the

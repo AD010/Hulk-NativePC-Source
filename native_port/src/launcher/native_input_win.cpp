@@ -124,6 +124,9 @@ std::atomic<bool> g_host_escape{false};
 // Publish physical title shortcuts, mapped actions and the pause fallback
 // as one event. A poll must never observe just half of a Win32 keydown.
 input::MenuInputQueue g_menu_events;
+// Physical attack clicks can begin and end between game input polls.
+// Separate from menu shortcuts: pointer ownership can discard them alone.
+input::MenuPressLatch g_pending_mouse_actions;
 input::PauseKeyPulse g_escape_pause;
 std::mutex g_escape_pause_mutex;
 void ResetFallbackPause() {
@@ -233,6 +236,7 @@ bool BindDown(std::string_view names) {
   return end == p || !std::isfinite(value) ? fallback : std::clamp(value, 0.1f, 20.f);
 }
 void ClearPendingMouseInput() noexcept {
+  g_pending_mouse_actions.Clear();
   g_dx = g_dy = 0;
   g_held_dx = g_held_dy = 0;
   g_mouse_hold_until = 0;
@@ -257,6 +261,7 @@ void NativeInputClearQueuedMenuPresses() noexcept {
   // Expire Escape with the other menu edges at the actual Win32 boundary,
   // not only when the game next observes an unfocused input sample.
   g_menu_events.Clear();
+  g_pending_mouse_actions.Clear();
   ResetFallbackPause();
 }
 void NativeInputQueueMenuKeyPress(uint32_t key) {
@@ -292,6 +297,14 @@ void NativeInputQueueMenuKeyPress(uint32_t key) {
   if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_alt_back),matches)) actions|=input::MouseRight;
   if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_lb),matches)) actions|=input::Q;
   if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_rb),matches)) actions|=input::R;
+  // Keyboard-rebound attacks/triggers must survive a complete short tap,
+  // exactly like the existing Start/Confirm path.
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_primary),matches)) actions|=input::MouseLeft;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_secondary),matches)) actions|=input::F;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_lt),matches)) actions|=input::Shift;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_rt),matches)) actions|=input::Ctrl;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_select),matches)) actions|=input::Tab;
+  if (options::AnyBindingKey(REXCVAR_GET(hulk_bind_rstick_click),matches)) actions|=input::MouseMiddle;
   const bool pause=key==VK_ESCAPE && !g_host_escape.load() &&
       !Down(VK_CONTROL) && !Down(VK_MENU) && !NativeInputUsesEscape();
   g_menu_events.Queue(actions,frontend,pause);
@@ -362,6 +375,7 @@ void NativeInputAttachWindow(void* window) {
   if (!NativeInputEnabled()) return;
   if(g_game_window.exchange(hwnd)!=hwnd) {
     g_menu_events.Clear();
+    g_pending_mouse_actions.Clear();
     ResetFallbackPause();
   }
   RAWINPUTDEVICE device{};
@@ -378,6 +392,26 @@ void NativeInputAttachWindow(void* window) {
   }
 #else
   (void)window;
+#endif
+}
+void NativeInputQueueMouseButtonPress(uint32_t button) {
+#ifdef _WIN32
+  const char* token=button==input::MouseLeft?"MouseLeft":
+      button==input::MouseRight?"MouseRight":
+      button==input::MouseMiddle?"MouseMiddle":nullptr;
+  if(!token)return;
+  const bool allowed=NativeInputEnabled() && HostWindowAcceptsInput() &&
+      input::QueueGameplayPointerMotion(g_capture.load(),PcMenuIsOpen(),
+          GetTickCount64()<g_menu_pointer_until.load(std::memory_order_relaxed));
+  if(!g_mouse_rearm.Accept(button,true,allowed))return;
+  const auto matches=[&](std::string_view value){return options::KeyNameEquals(value,token);};
+  uint32_t actions=0;
+  if(options::AnyBindingKey(REXCVAR_GET(hulk_bind_primary),matches))actions|=input::MouseLeft;
+  if(options::AnyBindingKey(REXCVAR_GET(hulk_bind_secondary),matches))actions|=input::F;
+  if(options::AnyBindingKey(REXCVAR_GET(hulk_bind_rstick_click),matches))actions|=input::MouseMiddle;
+  if(actions)g_pending_mouse_actions.Queue(actions);
+#else
+  (void)button;
 #endif
 }
 void NativeInputMouseButtonReleased(uint32_t button) noexcept {
@@ -520,6 +554,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   if (!NativeInputEnabled()) {
     ResetFallbackPause();
     g_menu_events.Clear();
+    g_pending_mouse_actions.Clear();
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -529,6 +564,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   if (real_pad_connected && !REXCVAR_GET(hulk_native_mnk_force)) {
     ResetFallbackPause();
     g_menu_events.Clear();
+    g_pending_mouse_actions.Clear();
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -648,6 +684,9 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     add(REXCVAR_GET(hulk_bind_alt_back), input::MouseRight);
     add(REXCVAR_GET(hulk_bind_rstick_click), input::MouseMiddle);
     if (g_capture && !NativeInputMenuPointerActive()) {
+      // Analog-only/reentrant polls must not consume an attack pulse.
+      // The ordinary held path still handles continuously held buttons.
+      if(consume_menu_edges)f.keys|=g_pending_mouse_actions.Take();
       f.mouse_dx = g_dx.exchange(0);
       f.mouse_dy = g_dy.exchange(0);
       if (!original_inversion_bound && REXCVAR_GET(hulk_mouse_invert_x)) f.mouse_dx = -f.mouse_dx;

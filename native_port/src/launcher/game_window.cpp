@@ -37,6 +37,7 @@ REXCVAR_DECLARE(bool, hulk_from_launcher);  // return_to_launcher.cpp
 namespace hulk {
 void NativeInputAttachWindow(void* window);
 void NativeInputMouseButtonReleased(uint32_t button) noexcept;
+void NativeInputQueueMouseButtonPress(uint32_t button);
 void NativeInputToggleCapture();
 void NativeInputSetCapture(bool enabled);
 void NativeInputReleaseCapture();
@@ -176,6 +177,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return 0;
   }
+  // Latch a physical attack click even when its release arrives before
+  // the next authorized game button consumer. Double-click messages are
+  // the second physical down, not a separate synthetic button.
+  if(msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK)NativeInputQueueMouseButtonPress(input::MouseLeft);
+  if(msg==WM_RBUTTONDOWN || msg==WM_RBUTTONDBLCLK)NativeInputQueueMouseButtonPress(input::MouseRight);
+  if(msg==WM_MBUTTONDOWN || msg==WM_MBUTTONDBLCLK)NativeInputQueueMouseButtonPress(input::MouseMiddle);
   // Rearm on physical release even if no game poll occurs between clicks.
   if(msg==WM_LBUTTONUP)NativeInputMouseButtonReleased(input::MouseLeft);
   if(msg==WM_RBUTTONUP)NativeInputMouseButtonReleased(input::MouseRight);
