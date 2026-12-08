@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_original_vm_value_heap.h"
+#include "eor_original_vm_script_heap_test.h"
 #include "eor_original_vm_numeric_reference.h"
 #include "eor_original_vm_integer_value.h"
 #include <algorithm>
@@ -105,6 +106,14 @@ inline void TestOriginalVmValueHeap(){
   for(U j=0;j<160u;++j)check(ops.ReadByte(saved_ptr+j)==ops.ReadByte(text+j));
   heap.Release(h,filler);check(values.TryAssignString(slot,text,7u));
   ClearOriginalVmStringStorage(slot,values);heap.ReclaimHeap(h,1u,1u);
+  check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
+  // Reuse the exact same nested-frame test on the complete recovered
+  // arena/pool/value heap, not on a separate result allocator.
+  for(U a:{0x82ed2a2cu,0x820005a0u,0x82000500u,0x82000518u,0x82000498u,0x820004b0u,
+      0x82000430u,0x82000448u,0x82072630u,0x82072648u,0x82ed2038u+4u*98u,0x82ed2038u+4u*105u})
+    for(U i=0;i<4u;++i)ops.globals.try_emplace(a+i,0u);
+  hulk::eor::script_heap_test::Run(values,m);
+  heap.ReclaimHeap(h,1u,1u);
   check(!ops.ReadWord(h+228u)&&!ops.ReadWord(m+220u)&&!ops.ReadWord(m+236u)&&!ops.ReadWord(h+104u));
   check(!ops.lock44&&!ops.lock72&&!ops.small&&!ops.foreign);
 }

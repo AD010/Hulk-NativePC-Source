@@ -3,6 +3,7 @@
 #include "eor_original_vm_context_chatter_builders.h"
 #include "eor_original_vm_script_lookup.h"
 #include "eor_original_vm_script_manager.h"
+#include "eor_original_vm_script_heap.h"
 #include <initializer_list>
 
 namespace hulk::eor::source_fields {
@@ -85,6 +86,13 @@ template<class Ops> bool BuildOriginalScriptMessageWithManager(std::uint32_t id,
     const auto result=ExecuteOriginalScriptHandler(manager,handler,r,execution_frame,ops);
     ReleaseOriginalScriptResultNative(result,ops);return true;
   });
+}
+// Explicit entry point for a caller that already owns the initialized
+// OriginalVmValueHeap. The same adapter is passed to nested services;
+// this does not install a live game hook or create another allocator.
+template<class Values,class Services> bool BuildOriginalScriptMessageWithValueHeap(std::uint32_t id,std::uint32_t context,std::uint32_t owner,std::uint32_t arg,std::uint32_t scratch,std::uint32_t execution_frame,Values& values,Services& services){
+  OriginalVmScriptHeapOps ops(values,services);
+  return BuildOriginalScriptMessageWithManager(id,context,owner,arg,scratch,execution_frame,ops);
 }
 // USA 82497828, 822B3ED8 and 821B4890. Three distinct original event
 // names; f29 is independent of integer r29 used for config pointer.
