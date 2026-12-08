@@ -231,6 +231,12 @@ struct NativeSegmentSyncGeneration {
     source_invalidated=true;
     if(authority)authority->Revoke();
   }
+  // A permanently discarded nonempty batch creates a hole in the original
+  // issue chronology. No later completed label can repair it. Empty batches
+  // are normal and transient admission failures must not call this method.
+  void AbandonSourceCheckpoints(size_t count) noexcept {
+    if(count)InvalidateSource();
+  }
   bool ValidateSealedPrefix(uint64_t frame,std::span<const NativeSegmentBoundary> marks,
       size_t command_count,uint32_t device_id,size_t submitted_count) noexcept {
     if(!HasSourceAuthority())return false;

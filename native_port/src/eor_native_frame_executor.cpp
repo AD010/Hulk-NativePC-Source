@@ -279,7 +279,8 @@ NativeFrameSubmission EorNativeFrameExecutor::FinishLive(const xdk::Frame& sourc
         s.live_device,s.live_checkpoint_count)) {
       const auto remaining=marks.subspan(s.live_checkpoint_count);
       if(s.CanSignalLiveMarks(remaining,source.commands.size()))s.SignalLiveMarks(remaining);
-    }
+      else s.segment_sync->AbandonSourceCheckpoints(remaining.size());
+    } else s.segment_sync->AbandonSourceCheckpoints(marks.size());
     if(s.fence && s.pending.NextSignal()) {
       const auto signal=s.pending.NextSignal();s.context->EnqueueSignal(s.fence,signal);
       if(!s.pending.CommitFence(signal))throw std::runtime_error("Native live final fence invariant failed");
@@ -455,10 +456,11 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         const bool submit_now=intermediate || early;
         if(!final && !submit_now)return;
         const auto batch=marks.subspan(committed,next-committed);
-        if(!state->PollSegmentFence())return;
-        if(!state->segment_completion.CanRecordBatch(source.sequence,batch)) {
-          // A saturated ledger cannot claim completion. Skip its labels;
-          // do not stall or invalidate an otherwise correct native frame.
+        if(!state->PollSegmentFence() ||
+           !state->segment_completion.CanRecordBatch(source.sequence,batch)) {
+          // This batch will never be retried. Do not allow later labels to
+          // hide a hole in the original writeback order. Rendering continues.
+          state->segment_sync->AbandonSourceCheckpoints(batch.size());
           committed=next;return;
         }
         const auto signal=state->segment_completion.NextSignal();
@@ -496,8 +498,10 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       }
     } segments{state_.get(),source,source.native_segment_boundaries,open?&*open:nullptr};
     if(!state_->segment_fence || !state_->segment_sync->HasSourceAuthority() || !ValidNativeSegmentBoundaries(
-        segments.marks,source.commands.size(),source.commands.back().gpr[0]))
+        segments.marks,source.commands.size(),source.commands.back().gpr[0])) {
+      state_->segment_sync->AbandonSourceCheckpoints(segments.marks.size());
       segments.marks={};
+    }
     aot::NativeReplayProgress progress{};
     if(open || !segments.marks.empty())
       progress={&segments,[](void* opaque,size_t prefix) {

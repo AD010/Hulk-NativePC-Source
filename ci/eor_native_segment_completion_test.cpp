@@ -131,6 +131,26 @@ static void TestNativeGuestPacketAddress(){
   Check(!NativeGuestExecutedPacketAddress(base,UINTPTR_MAX,16,0));
   std::cout<<trials<<" wrapped physical packet positions passed\n";
 }
+static void TestAbandonedSourceCheckpoints(){
+  struct Device {};struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  Device d,d2;Context c,c2;
+  uint64_t trials=0;
+  for(unsigned i=0;i<10000u;++i)for(bool observed:{false,true})for(bool drop:{false,true}){
+    OriginalSegmentAuthority auth;G g(&d,&c,&auth);
+    const NativeSegmentBoundary mark{4,0xfffffffeu+i*2u,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+    Check(g.BeginSignal());Check(g.completion.RecordSubmittedBatch(1,std::span(&mark,1),1));g.MarkFlushed();
+    if(observed)Check(g.Observe(1));
+    g.AbandonSourceCheckpoints(drop?1u+i%256u:0u);
+    Check(auth.Valid()!=drop);Check(g.HasSourceAuthority()!=drop);Check(!g.failed);
+    Check(g.completion.LastSubmitted()==1u && g.completion.LastCompleted()==(observed?1u:0u));
+    G next(&d2,&c2,&auth);Check(next.HasSourceAuthority()!=drop);
+    if(drop){Check(!g.Completed(1,4,mark.ticket));Check(!g.CompletedWriteback(1,4,mark.ticket));Check(!g.Observe(1));Check(!g.BeginSignal());Check(!g.TryCommitWriteback(1,mark,[](const NativeSegmentBoundary&) noexcept{return true;}));}
+    else{Check(g.Observe(1));Check(g.CompletedWriteback(1,4,mark.ticket)==mark);Check(g.TryCommitWriteback(1,mark,[](const NativeSegmentBoundary&) noexcept{return true;}));}
+    ++trials;
+  }
+  std::cout<<trials<<" abandoned checkpoint scenarios passed\n";
+}
 static void TestOriginalSourceScopeEpoch(){
   NativeSourceScopeEpoch scope;
   const auto initial=scope.Read();
@@ -470,6 +490,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestAbandonedSourceCheckpoints();
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
   TestRecoveryRevokesSourceAuthority();

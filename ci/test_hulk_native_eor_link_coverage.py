@@ -68,6 +68,22 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("return segment_sync->Observe(segment_fence->GetCompletedValue());", executor)
         self.assertIn("ci/eor_native_segment_completion_test.cpp", WORKFLOW.read_text())
 
+    def test_discarded_source_checkpoints_revoke_writeback_authority(self):
+        root = ROOT / "native_port/src"
+        executor = (root / "eor_native_frame_executor.cpp").read_text()
+        ledger = (root / "eor_native_segment_completion.h").read_text()
+        self.assertIn("if(count)InvalidateSource();", ledger)
+        self.assertIn("AbandonSourceCheckpoints(remaining.size());", executor)
+        self.assertIn("AbandonSourceCheckpoints(marks.size());", executor)
+        self.assertIn("AbandonSourceCheckpoints(segments.marks.size());", executor)
+        self.assertIn("AbandonSourceCheckpoints(batch.size());", executor)
+        # Live checkpoint admission may be retried; never revoke on
+        # temporary saturation before the terminal frame arrives.
+        live = executor.split("bool EorNativeFrameExecutor::SubmitLiveCheckpoints(",1)[1].split("NativeFrameSubmission EorNativeFrameExecutor::FinishLive(",1)[0]
+        self.assertNotIn("AbandonSourceCheckpoints", live)
+        self.assertIn("TestAbandonedSourceCheckpoints();",
+                      (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
+
     def test_native_segment_generation_survives_target_owner_replacement(self):
         root = ROOT / "native_port/src"
         executor = (root / "eor_native_frame_executor.cpp").read_text()
