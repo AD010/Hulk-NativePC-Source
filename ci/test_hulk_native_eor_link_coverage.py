@@ -69,7 +69,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("segment_completion.VisitCompletedAfter(previous,source_observer)", executor)
         self.assertIn("TestRealCompletionWitness();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("HULK/EOR-SIGNAL-HOST", (root / "eor_xdk_hook_bridge.cpp").read_text())
-        self.assertIn("return segment_sync->Observe(segment_fence->GetCompletedValue());", executor)
+        poll = executor.split("bool PollSegmentFence() noexcept",1)[1].split("bool CanSignalLiveMarks(",1)[0]
+        self.assertLess(poll.index("if(!segment_sync->Observe(segment_fence->GetCompletedValue()))return false;"), poll.index("segment_completion.VisitCompletedAfter(previous,source_observer)"))
         self.assertIn("ci/eor_native_segment_completion_test.cpp", WORKFLOW.read_text())
 
     def test_discarded_source_checkpoints_revoke_writeback_authority(self):
