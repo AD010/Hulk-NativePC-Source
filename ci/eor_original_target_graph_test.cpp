@@ -934,6 +934,32 @@ int main() {
         RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,8u}},
         shadow_clear,shadow_resolve,
         RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1u,0u}}});
+    // The depth atlas is larger than its partially cleared source.
+    // The captured destination descriptor, not EDRAM placement or a
+    // source-sized guess, permits copying the initialized source region.
+    {
+      auto atlas=shadow_full;
+      atlas.commands[2].captured_clear->has_rect=true;
+      atlas.commands[2].captured_clear->rect={0,0,512,1024};
+      auto& resolve=atlas.commands[3];
+      resolve.gpr[2]=0x82001000u;resolve.gpr[4]=0x82001010u;
+      resolve.captured_resolve=OriginalResolveRegion{{0,0,512,1024},{1024,0}};
+      resolve.captured_resolve_destination=OriginalResolveDestination{12u,2048u,1024u,22u};
+      assert(gpu::HasIndependentOriginalSurfaceEpochs(atlas));
+      auto invalid=atlas;
+      invalid.commands[3].captured_resolve_destination.reset();
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(invalid));
+      invalid=atlas;invalid.commands[3].captured_resolve_destination->object=13u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(invalid));
+      invalid=atlas;invalid.commands[3].captured_resolve_destination->format=6u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(invalid));
+      invalid=atlas;invalid.commands[3].captured_resolve_destination->width=1535u;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(invalid));
+      invalid=atlas;invalid.commands[3].captured_resolve->source[2]=520;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(invalid));
+      invalid=atlas;invalid.commands[3].captured_resolve->destination[0]=1025;
+      assert(!gpu::HasIndependentOriginalSurfaceEpochs(invalid));
+    }
     auto shadow_prefix=shadow_full;shadow_prefix.commands.resize(4u);
     const auto depth_only=gpu::PlanOriginalNativeTargetPrefix(
         shadow_prefix,1u,5u,{1280,720},{2560,1600});

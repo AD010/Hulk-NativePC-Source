@@ -300,11 +300,20 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
         } else if(!epochs.Resolve(c.gpr[1])) {
           const auto size=extent(c.gpr[1]==4u?c.captured_resolve_targets->original_depth_extent:
                                              c.captured_resolve_targets->original_color_extent);
-          // This independent proof is conservative for differing source
-          // and destination dimensions. The final graph independently
-          // validates the real destination and physical texel coverage.
+          // The USA depth Resolve captures the destination texture's
+          // own fetch extent at issue time. A source-sized destination
+          // assumption rejects a valid offset copy into a larger atlas.
+          // Keep the source coverage proof independent of destination
+          // placement; the final graph still checks format and all reads.
+          auto destination=size;
+          if(c.gpr[1]==4u && c.captured_resolve_destination) {
+            const auto& live=*c.captured_resolve_destination;
+            if(live.object!=c.gpr[3] || (live.format!=22u && live.format!=23u) ||
+               !live.width || !live.height || live.width>8192u || live.height>8192u)return false;
+            destination={live.width,live.height};
+          }
           const auto region=c.gpr[1]==4u?
-              xdk::DecodeOriginalDepthResolveRegion(c,size[0],size[1],size[0],size[1]):
+              xdk::DecodeOriginalDepthResolveRegion(c,size[0],size[1],destination[0],destination[1]):
               xdk::DecodeOriginalColorResolveRegion(c,size[0],size[1]);
           if(!region || !epochs.ResolveRegion(c.gpr[1],size,region->source))return false;
         }
