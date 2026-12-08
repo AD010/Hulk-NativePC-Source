@@ -1552,6 +1552,7 @@ class FrameCapture {
   std::vector<RawDraw> calls_;
   std::vector<RawCommand> commands_;
   std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries_;
+  gpu::NativeSegmentChronology native_segment_chronology_;
   bool native_segments_invalid_=false;
   mutable std::shared_ptr<const uint8_t> native_prefix_epoch_;
 };

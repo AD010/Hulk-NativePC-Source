@@ -923,20 +923,23 @@ std::optional<CapturedNativePrefix> FrameCapture::SnapshotNativePrefix(
 }
 void FrameCapture::RecordNativeSegmentBoundary(uint64_t frame,gpu::NativeSegmentBoundary mark) noexcept {
   if(native_segments_invalid_ || frame!=NextFrameSequence())return;
-  if(!mark.prefix || mark.prefix!=NextCommandPrefix() || !mark.device ||
-     native_segment_boundaries_.size()>=gpu::NativeSegmentCompletion::Capacity) {
-    native_segment_boundaries_.clear();native_segments_invalid_=true;return;
+  // Use the same full-frame chronology as the FIFO and native GPU
+  // ledger. In particular adjacent valid modular deltas can accumulate
+  // beyond the half range, and malformed writeback identities must never
+  // receive a successful producer-side acknowledgement.
+  const auto invalidate=[&]() noexcept {
+    native_segment_boundaries_.clear();native_segments_invalid_=true;
+  };
+  auto chronology=native_segment_chronology_;
+  if(!HasCompletePrefix() || mark.prefix!=NextCommandPrefix() ||
+     native_segment_boundaries_.size()>=gpu::NativeSegmentCompletion::Capacity ||
+     !chronology.Append(mark,NextCommandPrefix(),mark.device)) {
+    invalidate();return;
   }
-  if(!native_segment_boundaries_.empty()) {
-    const auto& prior=native_segment_boundaries_.back();
-    const uint32_t delta=mark.ticket-prior.ticket;
-    if(prior.device!=mark.device || prior.prefix>mark.prefix ||
-       !delta || (delta&1u) || delta>=0x80000000u) {
-      native_segment_boundaries_.clear();native_segments_invalid_=true;return;
-    }
-  }
-  try {native_segment_boundaries_.push_back(mark);}
-  catch(...) {native_segment_boundaries_.clear();native_segments_invalid_=true;}
+  try {
+    native_segment_boundaries_.push_back(mark);
+    native_segment_chronology_=chronology;
+  } catch(...) {invalidate();}
 }
 Frame FrameCapture::Finish() {
   Frame out;
@@ -947,6 +950,7 @@ Frame FrameCapture::Finish() {
   out.commands.swap(commands_);
   out.native_segment_boundaries.swap(native_segment_boundaries_);
   out.native_prefix_epoch=std::move(native_prefix_epoch_);
+  native_segment_chronology_=gpu::NativeSegmentChronology{};
   native_segments_invalid_=false;
   dropped_=0;
   dropped_commands_=0;
@@ -966,6 +970,7 @@ void FrameCapture::Reset() {
   calls_.clear();
   commands_.clear();
   native_segment_boundaries_.clear();native_segments_invalid_=false;
+  native_segment_chronology_=gpu::NativeSegmentChronology{};
   native_prefix_epoch_.reset();
   dropped_=0;
   dropped_commands_=0;

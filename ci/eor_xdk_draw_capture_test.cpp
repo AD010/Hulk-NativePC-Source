@@ -407,6 +407,42 @@ void CheckBufferSnapshots() {
 }
 }
 int main() {
+  // The actual producer and renderer must agree on the full modular
+  // ticket range, including wrap, malformed addresses and epoch reset.
+  {
+    using hulk::eor::gpu::NativeSegmentBoundary;
+    using hulk::eor::gpu::OriginalFenceWritebackIdentity;
+    using hulk::eor::gpu::ValidNativeSegmentBoundaries;
+    const RawCommand bind{CommandKind::SetRenderTarget,0x8287F2C0u,0x8263A000u,{3,0,2}};
+    FrameCapture capture;
+    const auto append=[&](uint32_t ticket,uint32_t address=0x82001000u) {
+      capture.RecordCommand(bind);
+      NativeSegmentBoundary mark{3,ticket,capture.NextCommandPrefix(),
+          OriginalFenceWritebackIdentity{address,0,0x82002000u}};
+      capture.RecordNativeSegmentBoundary(capture.NextFrameSequence(),mark);
+      return capture.HasRecordedNativeSegmentBoundary(mark);
+    };
+    assert(append(0xfffffffeu));
+    assert(append(0u));
+    assert(append(2u));
+    auto wrapped=capture.Finish();
+    assert(wrapped.native_segment_boundaries.size()==3u &&
+        ValidNativeSegmentBoundaries(wrapped.native_segment_boundaries,wrapped.commands.size(),3u));
+    assert(append(0u));
+    assert(append(0x40000000u));
+    assert(!append(0x80000000u));
+    assert(!append(0x80000002u)); // rejected frame stays rejected
+    assert(capture.Finish().native_segment_boundaries.empty());
+    assert(append(10u));
+    assert(!append(12u,0x82001001u));
+    assert(capture.Finish().native_segment_boundaries.empty());
+    assert(append(0u));
+    assert(append(0x7ffffffeu));
+    capture.Reset();
+    assert(append(0x80000000u));
+    assert(append(0x80000002u));
+    assert(capture.Finish().native_segment_boundaries.size()==2u);
+  }
   TestOriginalRectPostVsReference();
   TestOriginalFullscreenRectList();
   TestGeneralRectList();
