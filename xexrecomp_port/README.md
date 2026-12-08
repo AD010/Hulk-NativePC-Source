@@ -11,7 +11,7 @@ The initial 6534 profile uses the established USA EoR device layout and
 nine independently matched XDK function signatures. The masked FNV-1a
 algorithm is the one in upstream tools/symbols/main.cpp. The pinned mapped
 image SHA256 is aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29;
-31,017 .pdata functions, 142 same-length candidates compared, all nine
+31,053 .pdata functions in executable PE sections, 143 same-length candidates compared, all nine
 signatures unique. No XEX, shader bytecode or generated source is committed.
 
 ## Windows tool target
@@ -34,3 +34,22 @@ hooks in config/game.toml and src/game/tu1_hooks.cpp. They are not an EU
 package applied to USA. These new hooks are source implementations awaiting
 actual upstream codegen/Windows/game verification; existing working
 Title Update patches are untouched. No new Release workflow or ZIP.
+
+## Additional source validation
+
+The shader and declaration fields use the original USA extractors and the
+existing EoR decoder, rather than another XDK version's offsets.
+SHA256 of mapped PPC ranges (end exclusive):
+- 82876EA0..82876F48: 11109e61c3acdea772c42b6bb6ef50e3a26df9d6e4222160a284dfe13867ad41
+- 82871188..828711C8: 8fbb385e67b8717edc39f3ce8760d2b089874c8391361b2808c5dc298ebcfa39
+
+The portable arithmetic regression in tests/test_tu1_semantics.cpp passed
+GCC and Clang (ASan/UBSan), 300000 arithmetic checks, 75 region cases and
+7 edge checks per compiler. This tests the helper semantics, not guest
+instruction dispatch or an actual game session.
+
+    g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/test_tu1_semantics.cpp -o tu1-test
+    ./tu1-test
+
+Unknown register bank 2080, remaining shader metadata, stream layout and
+completion ABI are not filled with guesses. The runtime gate remains closed.

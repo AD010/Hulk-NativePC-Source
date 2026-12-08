@@ -34,3 +34,17 @@ Texture_FetchConstant = 0x1C
 IndexBuffer_Format = 0x0
 IndexBuffer_Address = 0x18
 IndexBuffer_Endian = 29
+
+# USA shader extraction routines 0x82876EA0 and 0x82876EF8.
+# Container address is inline; Code is a pointer to separate physical data.
+PixelShader_Container = 0x28
+PixelShader_Code = 0x18
+VertexShader_Container = 0x368
+VertexShader_Code = 0x20
+Shader_Magic = 0x102A11
+Shader_Info = 0x18
+ShaderInfo_Code = 0
+ShaderInfo_CodeSize = 4
+# USA declaration decoder 0x82871188, 12-byte element records.
+VertexDeclaration_Count = 0x18
+VertexDeclaration_Elements = 0x34
