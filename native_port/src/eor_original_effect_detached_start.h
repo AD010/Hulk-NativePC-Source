@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_original_effect_scheduler.h"
+#include "eor_original_effect_start_consumer.h"
 
 namespace hulk::eor::source_fields {
 // USA 822E23C0: same initialization and aligned clear as 822E3A88,
@@ -29,5 +30,19 @@ template<class Ops> bool StartOriginalDetachedEffect(std::uint32_t request,Ops& 
     PrependOriginalScriptFrame(ops.ReadWord(0x82e5aa94u)+4u,p,ops);
   }
   return true;
+}
+// USA 822E2F00 (virtual +56, thunk 82182320). 822E2DD0 has the
+// same ordered field decode as 822E4168. The original ignores the
+// created instance, registers no 40-byte record, and uses 51 private bytes.
+template<class Ops> void ExecuteOriginalDetachedEffect(std::uint32_t command,std::uint32_t request,Ops& ops){
+  if(!ops.ReadByte(0x82e52e6cu))return;
+  const auto zero=ops.ReadWord(0x820005a0u);
+  for(auto i:{16u,12u,8u})ops.WriteWord(request+i,zero);
+  ops.WriteWord(request+20u,ops.ReadWord(0x82e3109cu));ops.WriteWord(request,0u);
+  const auto y=ops.ReadWord(0x82e310a0u);ops.WriteWord(request+4u,0u);ops.WriteWord(request+24u,y);
+  ops.WriteWord(request+32u,0u);ops.WriteWord(request+28u,ops.ReadWord(0x82e310a4u));
+  ops.WriteWord(request+36u,0u);ops.WriteByte(request+49u,0u);ops.WriteByte(request+50u,0u);
+  ops.WriteWord(request+40u,0xffffffffu);ops.WriteWord(request+44u,ops.ReadWord(0x82000428u));ops.WriteByte(request+48u,1u);
+  DecodeOriginalEffectStartCommand(command,request,ops);(void)ops.CreateOriginalEffect(request);
 }
 } // namespace hulk::eor::source_fields
