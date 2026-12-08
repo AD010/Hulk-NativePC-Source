@@ -429,6 +429,27 @@ static void TestSealedSourceAuthority(){
   {OriginalSegmentAuthority auth;G g(&d,&c,&auth);const NativeSegmentBoundary bad{4,0,0};Check(!g.ValidateSealedPrefix(1,std::span(&bad,1),9,4,0));Check(auth.Valid());Check(g.ValidateSealedPrefix(1,{},9,4,0));g.InvalidateSource();Check(!auth.Valid() && !g.failed);}
   std::cout<<cases<<" sealed-prefix transition cases passed\n";
 }
+static void TestRealCompletionWitness(){
+  uint64_t count=0;
+  for(uint32_t i=0;i<20000;++i){
+    NativeSegmentCompletion ledger;
+    const std::array<NativeSegmentBoundary,2> a{{{4,2u*i,1},{4,2u*i+2u,2}}};
+    const NativeSegmentBoundary b{4,2u*i+4u,3};
+    Check(ledger.RecordSubmittedBatch(1,a,1));Check(ledger.RecordSubmittedBatch(1,std::span(&b,1),2));
+    uint32_t seen=0;
+    auto visit=[&](const NativeSegmentCompletion::Record& r,uint64_t observed) noexcept {
+      Check(r.frame==1 && r.boundary.device==4 && r.signal<=observed);
+      Check(r.boundary.ticket==2u*i+seen*2u);++seen;
+    };
+    ledger.VisitCompletedAfter(0,visit);Check(seen==0);
+    Check(!ledger.Observe(3));ledger.VisitCompletedAfter(0,visit);Check(seen==0);
+    Check(ledger.Observe(1));ledger.VisitCompletedAfter(0,visit);Check(seen==2);
+    ledger.VisitCompletedAfter(1,visit);Check(seen==2);
+    Check(ledger.Observe(2));ledger.VisitCompletedAfter(1,visit);Check(seen==3);
+    Check(!ledger.Observe(1));ledger.VisitCompletedAfter(2,visit);Check(seen==3);++count;
+  }
+  std::cout<<count<<" completion witness cases passed\n";
+}
 static void TestWritebackContinuity(){
   uint64_t trials=0;
   for(unsigned i=0;i<10000u;++i)for(bool new_frame:{false,true})for(unsigned mode=0;mode<5u;++mode){
@@ -588,6 +609,7 @@ int main(){
   TestSealedSourceAuthority();
   TestWritebackCommit();
   TestWritebackContinuity();
+  TestRealCompletionWitness();
   TestTicketChronology();
   NativeSegmentCompletion q;
   const std::array<NativeSegmentBoundary,3> batch{{{4,0xfffffffeu,3},{4,0,3},{4,2,9}}};

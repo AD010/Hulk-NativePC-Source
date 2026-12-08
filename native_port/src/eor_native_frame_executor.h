@@ -77,6 +77,10 @@ class EorNativeFrameExecutor final {
   // the guest wait/callback owner has been independently migrated.
   std::optional<NativeSegmentBoundary> CompletedSourceWriteback(
       uint64_t frame,uint32_t device,uint32_t ticket) noexcept;
+  // Optional observer on the native render owner, after a real flushed fence.
+  // A diagnostic callback must not reenter the executor or deliver guest IRQs.
+  using SourceCompletionObserver=void (*)(const NativeSegmentCompletion::Record&,uint64_t) noexcept;
+  void SetSourceCompletionObserver(SourceCompletionObserver observer) noexcept;
   void RetireCompleted() noexcept;
   void Shutdown() noexcept;
  private:

@@ -65,6 +65,10 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(executor.index("state->context->EnqueueSignal(state->segment_fence,signal)"),
                         executor.index("state->segment_completion.RecordSubmittedBatch("))
         self.assertIn("state->PollSegmentFence()", executor)
+        self.assertIn("if(!segment_sync->Observe(segment_fence->GetCompletedValue()))return false;", executor)
+        self.assertIn("segment_completion.VisitCompletedAfter(previous,source_observer)", executor)
+        self.assertIn("TestRealCompletionWitness();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
+        self.assertIn("HULK/EOR-SIGNAL-HOST", (root / "eor_xdk_hook_bridge.cpp").read_text())
         self.assertIn("return segment_sync->Observe(segment_fence->GetCompletedValue());", executor)
         self.assertIn("ci/eor_native_segment_completion_test.cpp", WORKFLOW.read_text())
 

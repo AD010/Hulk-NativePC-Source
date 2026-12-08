@@ -110,6 +110,18 @@ class NativeSegmentCompletion final {
     if(completed<completed_ || completed>last_signal_)return false;
     completed_=completed;return true;
   }
+  // Observation only: visit each retained label newly covered by the
+  // actual host fence. This does not deliver guest memory or IRQs.
+  template<class Visit>
+  void VisitCompletedAfter(uint64_t previous,Visit&& visit) const noexcept {
+    static_assert(std::is_nothrow_invocable_v<Visit&,const Record&,uint64_t>);
+    if(previous>=completed_)return;
+    for(size_t i=0;i<size_;++i) {
+      const auto& r=records_[(first_+i)%Capacity];
+      if(r.signal>completed_)break;
+      if(r.signal>previous)visit(r,completed_);
+    }
+  }
   std::optional<bool> Completed(uint64_t frame,uint32_t device,uint32_t ticket) const noexcept {
     for(size_t i=0;i<size_;++i) {
       const auto& r=records_[(first_+i)%Capacity];

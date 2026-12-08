@@ -41,6 +41,7 @@ struct EorNativeFrameExecutor::State {
   explicit State(std::shared_ptr<NativeSegmentSync> sync)
       :segment_sync(std::move(sync)),segment_fence(segment_sync->fence),
        segment_completion(segment_sync->completion) {}
+  EorNativeFrameExecutor::SourceCompletionObserver source_observer=nullptr;
   uint64_t last_submitted_frame=0;
   bool completion_failed=false;
   bool last_used_open_replay=false;
@@ -62,8 +63,12 @@ struct EorNativeFrameExecutor::State {
   }
   bool PollSegmentFence() noexcept {
     if(!segment_fence || !segment_sync->HasSourceAuthority())return false;
-    try {return segment_sync->Observe(segment_fence->GetCompletedValue());}
-    catch(...) {segment_sync->failed=true;return false;}
+    try {
+      const auto previous=segment_completion.LastCompleted();
+      if(!segment_sync->Observe(segment_fence->GetCompletedValue()))return false;
+      if(source_observer)segment_completion.VisitCompletedAfter(previous,source_observer);
+      return true;
+    } catch(...) {segment_sync->failed=true;return false;}
   }
   bool CanSignalLiveMarks(std::span<const NativeSegmentBoundary> marks,size_t covered) {
     if(marks.empty() || marks.size()>NativeSegmentCompletion::Capacity-live_checkpoint_count ||
@@ -140,6 +145,9 @@ bool EorNativeFrameExecutor::LastUsedOpenReplay() const noexcept {
 }
 const char* EorNativeFrameExecutor::LastFailure() const noexcept {
   return state_?state_->failure.data():"Native frame executor not allocated";
+}
+void EorNativeFrameExecutor::SetSourceCompletionObserver(SourceCompletionObserver observer) noexcept {
+  if(state_)state_->source_observer=observer;
 }
 void EorNativeFrameExecutor::RetireCompleted() noexcept {
   if(!state_ || !state_->backend)return;

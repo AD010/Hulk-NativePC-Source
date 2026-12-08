@@ -5156,6 +5156,21 @@ struct AutomaticEorOwner {
     else native_executor=std::make_unique<gpu::EorNativeFrameExecutor>(
         host.device(),host.context(),host.swap_chain(),*backend,
         *pack.shaders,*pack.effects,*pack.reflection,&resources->segment_sync);
+    if(REXCVAR_GET(hulk_eor_signal_witness)) {
+      native_executor->SetSourceCompletionObserver([](const gpu::NativeSegmentCompletion::Record& record,
+          uint64_t observed) noexcept {
+        static std::atomic<uint32_t> emitted{0};
+        if(!record.boundary.writeback || emitted.load(std::memory_order_relaxed)>=32768u)return;
+        if(emitted.fetch_add(1,std::memory_order_relaxed)>=32768u)return;
+        try {
+          const auto& mark=record.boundary;
+          const auto& words=*mark.writeback;
+          REXLOG_INFO("[HULK/EOR-SIGNAL-HOST] frame={} device={:08X} ticket={:08X} prefix={} signal={} observed={} guest_address={:08X} cursor_value={:08X}",
+              record.frame,mark.device,mark.ticket,mark.prefix,record.signal,observed,
+              words.address,words.EncodedCursor());
+        } catch(...) {} // Diagnostics cannot change actual completion.
+      });
+    }
 #else
     gpu_completion=std::make_unique<OriginalEorGpuCompletion>(
         host.device(),host.context(),backend.get());
