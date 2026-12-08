@@ -96,10 +96,10 @@ struct DiligentEorDirectBackend::State {
   // ShaderEffect pair yet use different source-proven blend/depth/cull or
   // vertex input state. Sharing a PSO keyed by technique alone was unsafe.
   std::map<MaterialKey,const NativeEorPassResources*> material_lookup;
-  using PromptKey=std::tuple<uint32_t,std::string,uint32_t,uint32_t,uint32_t,uint32_t,Diligent::TEXTURE_FORMAT>;
+  using PromptKey=std::tuple<std::string,uint32_t,uint32_t,uint32_t,uint32_t,Diligent::TEXTURE_FORMAT>;
   std::map<PromptKey,Diligent::RefCntAutoPtr<Diligent::ITexture>> pc_prompt_images;
   int32_t world_anisotropy=-1;
-  std::map<std::string,std::string,std::less<>> pc_bindings;
+  ui::PcPromptBindings pc_bindings;
   OriginalResolveReuse resolve_reuse,depth_resolve_reuse;
   Diligent::ITextureView* AcquirePcPrompt(const UploadedEorTexture& source,
       const VerifiedEorSampler& sampler,const std::array<uint32_t,6>& fetch) noexcept {
@@ -111,26 +111,13 @@ struct DiligentEorDirectBackend::State {
       if(pc_bindings.empty() ||
          source.view_kind!=OriginalTextureViewKind::Native2D ||
          !source.host_texture || !source.original_mip_levels)return nullptr;
-      const bool directional=ui::IsVerifiedPcDirectionalPrompt(sampler,source.original_texture_hash);
-      std::array<std::string_view,4> directions{};
-      std::string_view token;
-      std::string prompt_identity;
-      if(directional) {
-        for(size_t i=0;i<directions.size();++i) {
-          const auto binding=pc_bindings.find(ui::kDirectionalPromptBindings[i]);
-          if(binding==pc_bindings.end())return nullptr;
-          directions[i]=ui::FirstPromptToken(binding->second);
-        }
-        prompt_identity=ui::DirectionalPromptCacheKey(directions);
-      } else {
-        const auto key_name=ui::PcPromptBindingForVerifiedTexture(sampler,source.original_texture_hash);
-        if(key_name.empty())return nullptr;
-        const auto binding=pc_bindings.find(key_name);
-        if(binding==pc_bindings.end())return nullptr;
-        token=ui::FirstPromptToken(binding->second);
-        prompt_identity=token;
-      }
+      const auto selection=ui::ResolvePcPrompt(sampler,source.original_texture_hash,pc_bindings);
+      if(!selection)return nullptr;
+      auto prompt_identity=selection->Identity();
       if(prompt_identity.empty())return nullptr;
+      const auto directional=selection->directional;
+      const auto token=selection->token;
+      const auto& directions=selection->directions;
       const auto& original=source.host_texture->GetDesc();
       // Build from the authenticated full art, then expose exactly the
       // same mip suffix as the original material. Relative LOD zero must
@@ -162,7 +149,9 @@ struct DiligentEorDirectBackend::State {
       }
       const bool srgb=prompt_format==TEX_FORMAT_RGBA8_UNORM_SRGB ||
           prompt_format==TEX_FORMAT_BGRA8_UNORM_SRGB;
-      const PromptKey key{source.original_texture_hash,std::move(prompt_identity),
+      // PC art ownership is keyed by its actual native key or key group,
+      // not by which legacy controller slot requested identical artwork.
+      const PromptKey key{std::move(prompt_identity),
           original.Width,original.Height,original.MipLevels,window->base,original.Format};
       if(const auto it=pc_prompt_images.find(key);it!=pc_prompt_images.end())
         return it->second?it->second->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE):nullptr;
@@ -170,8 +159,7 @@ struct DiligentEorDirectBackend::State {
       // independently; dropping a cache entry does not destroy a live image.
       if(pc_prompt_images.size()>=128u)pc_prompt_images.clear();
       std::vector<uint8_t> pixels;
-      const auto asset=directional?ui::KnownPcDirectionalPromptAsset(directions):
-          ui::KnownPcPromptAsset(token);
+      const auto asset=selection->asset;
       if(!asset.empty()) {
         // Prefer the private offline-decoded PC bank beside the EXE.
         const auto& bank=ui::InstalledPcPromptBank();

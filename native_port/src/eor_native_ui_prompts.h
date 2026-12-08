@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <optional>
+#include <map>
 #include <vector>
 #include <bit>
 #include <cmath>
@@ -54,6 +56,7 @@ inline bool IsVerifiedPcPromptTexture(
      sampler.stage==gpu::OriginalSamplerStage::Pixel &&
      sampler.original_fetch_register<16u &&
      !sampler.original_resolved_guest_object &&
+     !sampler.original_runtime_texture_guest_object &&
      sampler.original_material_ownership_verified &&
      sampler.original_shader_fetch_slot_verified &&
      sampler.original_texture_format_and_mips_verified;
@@ -85,14 +88,10 @@ inline std::string DirectionalPromptCacheKey(
 inline std::string_view FirstPromptToken(std::string_view bindings) noexcept {
   std::string_view token;
   options::AnyBindingKey(bindings,[&](std::string_view key) {
-    // Match the Win32 input bridge, including its documented aliases.
-    // Return the canonical token so art lookup and the GPU cache agree.
-    if(options::KeyNameEquals(key,"Return"))key="Enter";
-    if(options::KeyNameEquals(key,"Control"))key="Ctrl";
-    if(options::IsEscapeKey(key))key="Esc";
-    for(auto canonical:options::kBindingTokens)
-      if(options::KeyNameEquals(key,canonical)) {token=canonical;return true;}
-    return false;
+    // The PC settings persistence and input token vocabulary own the
+    // canonical spelling. Do not maintain a separate graphics parser.
+    token=options::CanonicalBindingKey(key);
+    return !token.empty();
   });
   return token;
 }
@@ -131,6 +130,45 @@ inline std::string_view KnownPcPromptAsset(std::string_view token) noexcept {
   if(token=="3")return "ui_key_3_da";
   if(token=="4")return "ui_key_4_da";
   return {};
+}
+// Native PC resource selection, separate from GPU storage and Xbox art.
+// The original archive identity authenticates the action at the boundary;
+// all subsequent image choice is expressed in canonical PC binding tokens.
+// This does not rewrite the retail widget's original resource reference.
+using PcPromptBindings=std::map<std::string,std::string,std::less<>>;
+struct PcPromptSelection {
+  bool directional=false;
+  std::string_view token{};
+  std::array<std::string_view,4> directions{};
+  std::string_view asset{};
+  std::string Identity() const {
+    return directional?DirectionalPromptCacheKey(directions):std::string(token);
+  }
+};
+inline std::optional<PcPromptSelection> ResolvePcPrompt(
+    const gpu::VerifiedEorSampler& sampler,uint32_t uploaded_hash,
+    const PcPromptBindings& bindings) noexcept {
+  if(bindings.empty() || !IsVerifiedPcPromptTexture(sampler,uploaded_hash))return {};
+  PcPromptSelection selected;
+  const auto lookup=[&](std::string_view key) noexcept {
+    const auto it=bindings.find(key);
+    return it==bindings.end()?std::string_view{}:FirstPromptToken(it->second);
+  };
+  if(uploaded_hash==kDirectionalPromptHash) {
+    selected.directional=true;
+    for(size_t i=0;i<selected.directions.size();++i) {
+      selected.directions[i]=lookup(kDirectionalPromptBindings[i]);
+      if(selected.directions[i].empty())return {};
+    }
+    selected.asset=KnownPcDirectionalPromptAsset(selected.directions);
+  } else {
+    const auto binding=PcPromptBinding(uploaded_hash);
+    if(binding.empty())return {};
+    selected.token=lookup(binding);
+    if(selected.token.empty())return {};
+    selected.asset=KnownPcPromptAsset(selected.token);
+  }
+  return selected;
 }
 inline constexpr std::array<std::array<uint8_t,7>,36> kKeyFont{{
   {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {14,17,16,16,16,17,14},

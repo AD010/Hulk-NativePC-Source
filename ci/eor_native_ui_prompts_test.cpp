@@ -47,6 +47,38 @@ int main(){
   Check(PcPromptBindingForVerifiedTexture(invalid,0x044B1949u).empty());
   invalid=sampler;invalid.original_texture_hash=0x12345678u;
   Check(PcPromptBindingForVerifiedTexture(invalid,0x12345678u).empty());
+  invalid=sampler;invalid.original_runtime_texture_guest_object=4;
+  Check(!IsVerifiedPcPromptTexture(invalid,0x044B1949u));
+  PcPromptBindings pc;
+  constexpr std::array<uint32_t,14> hashes{
+      0x16FEB6A7u,0x044B1949u,0x3BEFAEB2u,0x8353C9D7u,0xD9E8AD12u,0x063884F1u,
+      0xAC9AA551u,0x734A8CB2u,0xB3951152u,0xEC6B934Cu,0xC76C7AB4u,0x9E32DFE1u,
+      0x6E62BB29u,0xEBDDBBC2u};
+  for(auto token:hulk::options::kBindingTokens) {
+    pc.clear();
+    for(auto hash:hashes)pc.emplace(std::string(PcPromptBinding(hash)),std::string(token));
+    for(auto hash:hashes) {
+      auto source=sampler;source.original_texture_hash=hash;
+      const auto selection=ResolvePcPrompt(source,hash,pc);
+      Check(selection && !selection->directional && selection->token==token &&
+            selection->Identity()==token && selection->asset==KnownPcPromptAsset(token));
+      source.original_runtime_texture_guest_object=4u;
+      Check(!ResolvePcPrompt(source,hash,pc));
+      source.original_runtime_texture_guest_object=0;
+      Check(!ResolvePcPrompt(source,0u,pc));
+    }
+  }
+  pc.clear();
+  for(size_t i=0;i<kDirectionalPromptBindings.size();++i)
+    pc.emplace(std::string(kDirectionalPromptBindings[i]),std::string(std::array<std::string_view,4>{"W","A","S","D"}[i]));
+  auto dpad=sampler;dpad.original_texture_hash=kDirectionalPromptHash;
+  auto selected=ResolvePcPrompt(dpad,kDirectionalPromptHash,pc);
+  Check(selected && selected->directional && selected->Identity()=="W|A|S|D" &&
+        selected->asset=="ui_key_wasd_da");
+  pc.erase(std::string(kDirectionalPromptBindings[0]));
+  Check(!ResolvePcPrompt(dpad,kDirectionalPromptHash,pc));
+  pc.emplace(std::string(kDirectionalPromptBindings[0]),"not-a-key");
+  Check(!ResolvePcPrompt(dpad,kDirectionalPromptHash,pc));
   auto directional=sampler;
   directional.original_texture_hash=kDirectionalPromptHash;
   Check(IsVerifiedPcDirectionalPrompt(directional,kDirectionalPromptHash));
