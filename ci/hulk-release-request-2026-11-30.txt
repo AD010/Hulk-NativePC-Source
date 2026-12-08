@@ -53,3 +53,11 @@ Cloud visual test: false
 Embedded guest sync: false
 Legacy exact request string retained for canonical one-shot policy.
 No gameplay acceptance until real runtime verification.
+
+Owner-requested Windows x64 Release retry after run 382 native core regression.
+Base: a04debc01f3e51bf997d938299c41d8ae3d39d39
+Private authentication verified in 382; 56/57 core tests passed before stale exit-edge assertion.
+Target: xbox_nativepc
+Cloud visual test: false
+Embedded guest sync: false
+Legacy exact request string retained for canonical one-shot policy.
