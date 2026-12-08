@@ -774,6 +774,24 @@ int main() {
     const auto split_prefix=gpu::PlanOriginalNativeTargetPrefix(
         split_open,1u,0u,{1280,720},{2560,1600});
     assert(split_prefix && split_prefix->graph.identical_color_backing.empty());
+    // Submit the first authentic partial Clear before the second one
+    // arrives. No Draw or Resolve can read the uninitialized half.
+    auto first_half=split_open;
+    first_half.commands.resize(4u);
+    assert(ValidateOriginalOpenCommandTimeline(first_half));
+    assert(gpu::HasIndependentOriginalOpenSurfaceEpochs(first_half,1u,0u));
+    const auto first_half_plan=gpu::PlanOriginalNativeTargetPrefix(
+        first_half,1u,0u,{1280,720},{2560,1600});
+    assert(first_half_plan && first_half_plan->graph.identical_color_backing.empty());
+    assert(!first_half_plan->graph.final_color && !first_half_plan->graph.front_buffer);
+    assert(gpu::CanExtendOriginalOpenTargetStorage(*first_half_plan,*split_prefix));
+    // Even with an authenticated front, the unfinished color image
+    // cannot be resolved for presentation.
+    auto premature_resolve=first_half;
+    premature_resolve.commands.push_back(split_clear.commands[split_clear.commands.size()-2u]);
+    assert(!gpu::HasIndependentOriginalOpenSurfaceEpochs(premature_resolve,1u,5u));
+    assert(!gpu::PlanOriginalNativeTargetPrefix(premature_resolve,1u,5u,
+        {1280,720},{2560,1600}));
     auto missing_column=split_clear;
     missing_column.commands[4].captured_clear->rect={641,0,1280,720};
     assert(!gpu::HasIndependentOriginalSurfaceEpochs(missing_column));
@@ -1064,9 +1082,17 @@ int main() {
     assert(ValidateOriginalOpenCommandTimeline(terminal_open));
     assert(!gpu::PlanOriginalNativeTargetPrefix(terminal_open,1u,5u,{1280,720},{2560,1600}));
     auto incomplete=open;
+    incomplete.commands[3].gpr[2]=0x1000u;
     incomplete.commands[3].captured_clear->has_rect=true;
     incomplete.commands[3].captured_clear->rect={0,0,640,360};
-    assert(!gpu::PlanOriginalNativeTargetPrefix(incomplete,1u,5u,{1280,720},{2560,1600}));
+    const auto write_only=gpu::PlanOriginalNativeTargetPrefix(incomplete,1u,5u,{1280,720},{2560,1600});
+    assert(write_only && write_only->graph.identical_color_backing.empty() &&
+           !write_only->graph.final_color && !write_only->graph.front_buffer);
+    // A partial open allocation is not a closed-frame content proof.
+    auto premature=incomplete;
+    premature.commands.insert(premature.commands.end(),independent.commands.end()-2,
+                               independent.commands.end());
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(premature));
     auto lost=open;
     lost.dropped_commands=1;
     assert(!ValidateOriginalOpenCommandTimeline(lost));

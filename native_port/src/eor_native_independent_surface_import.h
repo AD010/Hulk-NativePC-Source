@@ -171,9 +171,20 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
         epochs.Observe(live.original_rt0_guest_object,live.original_depth_guest_object);
   };
   bool terminal=false;
+  // A clear-only prefix can be submitted with undefined texels outside
+  // its recorded rectangles. Vulkan owns this storage from the first
+  // real Clear; it need not import EDRAM just to finish an earlier fence.
+  // Once the prefix contains a read or Draw, keep the existing strict
+  // open-epoch admission. The cumulative next prefix and final graph
+  // must still prove initialization before any dependent use.
+  bool clear_only_prefix=open && source.calls.empty();
+  bool observed_clear=false;
   for(size_t i=0;i<source.commands.size();++i) {
     const auto& c=source.commands[i];
     if(c.gpr[0]!=device)return false;
+    if(c.kind==xdk::CommandKind::ClearF)observed_clear=true;
+    else if(c.kind!=xdk::CommandKind::SetRenderTarget &&
+            c.kind!=xdk::CommandKind::SetDepthStencilSurface)clear_only_prefix=false;
     if(terminal) {
       if(xdk::IsOriginalTerminalTargetSelection(c.kind,c.gpr[1]))continue;
       return c.kind==xdk::CommandKind::Present && c.gpr[1]==front &&
@@ -290,7 +301,9 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       default:return false; // tiled and unobserved operations need the importer
     }
   }
-  return open && !terminal && epochs.ReadyForOpenPrefix() && upper.ReadyForOpenPrefix();
+  return open && !terminal &&
+      ((epochs.ReadyForOpenPrefix() && upper.ReadyForOpenPrefix()) ||
+       (clear_only_prefix && observed_clear));
 }
 } // namespace detail
 inline bool HasIndependentOriginalSurfaceEpochs(const xdk::Frame& source,
