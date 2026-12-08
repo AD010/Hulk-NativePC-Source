@@ -49,7 +49,7 @@ class SourceGateTests(unittest.TestCase):
             self.assertEqual(len(re.findall(r'(?m)^  push:', header)), 1)
             self.assertIn("  push:\n    branches: [main]\n"
                           "    paths: ['ci/hulk-release-request-2026-11-30.txt']\n", header)
-            self.assertIn("github.event.head_commit.message == 'Owner-requested one-time Windows Release 2026-12-08 retry 393'", jobs)
+            self.assertIn("github.event.head_commit.message == 'Owner-requested one-time Windows Release 2026-12-08 retry 394'", jobs)
         else:
             self.assertNotIn("github.event.head_commit.message ==", jobs)
         self.assertIn('workflow_dispatch:', header)

@@ -1327,7 +1327,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         # triggers; normal Release remains manual after the marker is consumed.
         prefix, manual = guard.split("github.event_name", 1)
         manual = "github.event_name" + manual
-        request = "Owner-requested one-time Windows Release 2026-12-08 retry 393"
+        request = "Owner-requested one-time Windows Release 2026-12-08 retry 394"
         armed = (prefix + "((" + manual + ") || (github.event_name == 'push' && "
                  "github.event.head_commit.message == '" + request + "'))")
         guards = [line for line in job.splitlines() if line.startswith("    if:")]
@@ -1388,7 +1388,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_owner_requested_release_marker_is_narrow_and_cloud_off(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         manual = "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'"
-        request = "Owner-requested one-time Windows Release 2026-12-08 retry 393"
+        request = "Owner-requested one-time Windows Release 2026-12-08 retry 394"
         marker = "    paths: ['ci/hulk-release-request-2026-11-30.txt']"
         if request not in workflow:
             workflow = workflow.replace("  workflow_dispatch:\n",

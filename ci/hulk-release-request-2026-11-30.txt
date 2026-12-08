@@ -1,4 +1,4 @@
-One-time owner-requested NativePC Windows build after run 393.
-Source parent: afb7308d1019b116b6bdb260c95a0d288a4742af
-Request: Owner-requested one-time Windows Release 2026-12-08 retry 393
-No PC bridge build and no automatic ordinary push builds.
+One-time owner-requested NativePC Windows retry after run 394.
+Source parent: 94014fec60e37ec9b12557bb4f09ac6ca0454e9b
+Request: Owner-requested one-time Windows Release 2026-12-08 retry 394
+Only NativePC, no ordinary push builds.

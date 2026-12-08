@@ -5,6 +5,9 @@ on:
   # remain unresolved. Preserve exactly ONE workflow, manual Release only.
   # The previous push marker remains archived as source history but it
   # must never trigger another build by an unrelated commit.
+  push:
+    branches: [main]
+    paths: ['ci/hulk-release-request-2026-11-30.txt']
   workflow_dispatch:
     inputs:
       target:
@@ -39,12 +42,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc') || (github.event_name == 'push' && github.event.head_commit.message == 'Owner-requested one-time Windows Release 2026-12-08 retry 394'))
     runs-on: windows-2022
     timeout-minutes: 330
     env:
       HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
-      HULK_EMBEDDED_SYNC_QA: ${{ inputs.embedded_guest_sync }}
+      HULK_EMBEDDED_SYNC_QA: ${{ inputs.embedded_guest_sync || false }}
     steps:
       - name: Checkout public source only
         uses: actions/checkout@v4
@@ -1176,7 +1179,7 @@ jobs:
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
-          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test }}
+          HULK_RELEASE_CLOUD_QA: ${{ inputs.cloud_visual_test || false }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
