@@ -27,6 +27,16 @@ inline constexpr bool OriginalSettingsRecoveryStateAllowed(
     std::optional<std::uint32_t> committed) noexcept {
   return !required || (committed && *committed==*required);
 }
+// Keep a genuine StateEnter retry authoritative. A pre-call observation
+// may replace a stale witness or a different speculative request, never
+// downgrade a live committed-entry candidate.
+inline constexpr bool OriginalSettingsRequestMayBeQueued(
+    bool source_owner_matched,std::optional<std::uint32_t> requested,
+    bool installed,bool same_live_pending,
+    std::optional<std::uint32_t> pending_state) noexcept {
+  return source_owner_matched && requested && *requested!=0u && !installed &&
+         (!same_live_pending || (pending_state && *pending_state!=*requested));
+}
 // A real StateEnter removes the speculative request requirement. A
 // later pre-call state_r observation must not downgrade that evidence.
 inline void MergeOriginalStateRecoveryRequirement(std::optional<std::uint32_t>& existing,

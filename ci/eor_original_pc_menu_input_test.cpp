@@ -111,6 +111,19 @@ int main(){
     Check(!OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,std::nullopt));
     Check(OriginalSettingsRecoveryStateAllowed(0xc6d19eaeu,0xc6d19eaeu));
     Check(OriginalSettingsRecoveryStateAllowed(std::nullopt,std::nullopt));
+    // Pre-call state_r observations cannot replace a genuine StateEnter
+    // or continually extend the same live speculative request.
+    constexpr uint32_t state=0xc6d19eaeu;
+    Check(OriginalSettingsRequestMayBeQueued(true,state,false,false,{}));
+    Check(!OriginalSettingsRequestMayBeQueued(false,state,false,false,{}));
+    Check(!OriginalSettingsRequestMayBeQueued(true,{},false,false,{}));
+    Check(!OriginalSettingsRequestMayBeQueued(true,0u,false,false,{}));
+    Check(!OriginalSettingsRequestMayBeQueued(true,state,true,false,{}));
+    Check(!OriginalSettingsRequestMayBeQueued(true,state,false,true,{}));
+    Check(!OriginalSettingsRequestMayBeQueued(true,state,false,true,state));
+    Check(OriginalSettingsRequestMayBeQueued(true,state,false,true,state^1u));
+    Check(OriginalSettingsRequestMayBeQueued(true,state,false,false,state));
+
   }
   CheckWidgetCallbackOwnership();
   CheckNativeOwnerWitness();

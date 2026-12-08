@@ -1917,9 +1917,12 @@ void ObserveOriginalEorVmState_r(
           g_original_pc_storage_menu.Owns(page.object,installed.row.id.object) &&
           ui::OriginalPcOwnerStillOwned(installed.root,read) &&
           ui::OriginalPcOwnerStillOwned(installed.row,read);
-      if(owner && !installed_live &&
-         (!g_pending_pc_settings.base || g_pending_pc_settings.owner.id.object!=page.object ||
-          g_pending_pc_settings.required_state!=requested)) {
+      const auto& pending=g_pending_pc_settings;
+      const bool same_live_pending=pending.base==original_guest_base &&
+          pending.owner.id.object==page.object &&
+          ui::OriginalPcOwnerStillOwned(pending.owner,read);
+      if(owner && source_fields::OriginalSettingsRequestMayBeQueued(
+          true,requested,installed_live,same_live_pending,pending.required_state)) {
         const auto now=GetTickCount64();
         g_pending_pc_settings={original_guest_base,*owner,now+5000u,now+50u,*requested};
       }
