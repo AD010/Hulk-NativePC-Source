@@ -2490,6 +2490,9 @@ OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t p
   } catch(...) {return {};}
 }
 void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept {
+  // Once a recognized original issue ran, a missing post-call witness or
+  // rejected insertion cannot be treated as an optional skipped checkpoint.
+  gpu::OriginalSegmentIssueGuard issue_guard(gpu::g_original_segment_authority,issue.frame!=0u);
   if(!gpu::g_original_segment_authority.Valid() || !issue.frame || !base || !CaptureEnabled() ||
      !g_source_scopes.Matches({issue.activity},g_source_local_segments))return;
   try {
@@ -2515,6 +2518,8 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned
        !g_source_scopes.Matches({issue.activity},g_source_local_segments))return;
     if(!gpu::g_original_segment_authority.Valid())return;
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
+    if(!g_collector.HasRecordedNativeSegmentBoundary(issue.boundary))return;
+    issue_guard.Recorded();
     if(REXCVAR_GET(hulk_eor_signal_witness)) {
       // Translate the actual issued packet through the pinned memory service.
       // Do not confuse its physical location with the two destination words.
