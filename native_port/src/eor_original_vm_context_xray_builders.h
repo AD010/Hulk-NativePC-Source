@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_original_vm_context_range_builders.h"
 #include "eor_original_vm_context_chatter_builders.h"
+#include "eor_original_vm_script_lookup.h"
 #include <initializer_list>
 
 namespace hulk::eor::source_fields {
@@ -24,12 +25,18 @@ template<class Ops> void ReleaseOriginalScriptMessageValue(std::uint32_t p,Ops& 
   const auto count=ops.ReadWord(p+4u)-1u;ops.WriteWord(p+4u,count);
   if(!count)ops.CallOriginalScriptValueDestroy(ops.ReadWord(ops.ReadWord(p)),p);
 }
-// USA 825BAAC8. Three remaining game-service boundaries have their exact
-// source signatures: 825B9528(owner,request), 825EAB90(), and
-// 825EA1B8(manager,handler,request). No synthetic success on a miss.
+// USA 825BAAC8. Prefer the recovered 825B9528 lookup when the backend
+// exposes metadata ABI; otherwise preserve its explicit external contract.
+// 825EAB90() and 825EA1B8(manager,handler,request) remain game-service
+// boundaries. No synthetic success on a miss.
 template<class Ops> bool DispatchOriginalScriptMessageRequest(std::uint32_t owner,std::uint32_t request,Ops& ops){
   if(ops.ReadWord(owner+16u)&0x20000000u)return false;
-  const auto handler=ops.ResolveOriginalScriptMessage(owner,request);if(!handler)return false;
+  const auto handler=[&](){
+    if constexpr(requires(std::uint32_t a){ops.ReadHalf(a);ops.CallOriginalScriptMetadata(a,a);})
+      return ResolveOriginalScriptMessageHandler(owner,request,ops);
+    else return ops.ResolveOriginalScriptMessage(owner,request);
+  }();
+  if(!handler)return false;
   ops.WriteWord(request+20u,owner);
   const auto manager=ops.GetOriginalScriptMessageManager();
   const auto result=ops.ExecuteOriginalScriptMessage(manager,handler,request);
