@@ -100,8 +100,10 @@ class FrontendExitState {
   FrontendBoundary anchor_=FrontendBoundary::None;
   bool yes_=false;
 };
-// A focus change or initial entry requires a neutral sample before any
-// shortcut can act. Holding Escape never opens and cancels the same dialog.
+// Held physical keys require a neutral sample after focus/initial entry.
+// A fresh non-repeat WM_KEYDOWN is an independent edge: the real Win32
+// owner clears the pending queue at WM_KILLFOCUS/WM_ACTIVATEAPP loss.
+// Holding Escape alone never opens and cancels the same dialog.
 class FrontendExitEdges {
  public:
   void Reset() noexcept {previous_=0;armed_=false;}

@@ -88,16 +88,28 @@ static void CheckFrontendExit(){
   assert(e.Poll(1,true)==1);assert(!e.Poll(1,true));
   assert(!e.Poll(1,false));assert(!e.Poll(1,true));
   assert(!e.Poll(0,true));assert(e.Poll(1,true)==1);
-  // Real quick Escape taps between input polls open/cancel exactly once.
-  e.Reset();assert(!e.Poll(0,true,true));assert(!e.Poll(0,true));
-  assert(e.Poll(0,true,true)==1);assert(!e.Poll(0,true));
-  assert(e.Poll(0,true,true)==1);assert(!e.Poll(0,true));
+  // Fresh Win32 keydown is authoritative even on the first title poll.
+  e.Reset();assert(e.Poll(0,true,true)==1u);assert(!e.Poll(0,true));
+  assert(e.Poll(0,true,true)==1u);assert(!e.Poll(0,true));
+  assert(e.Poll(0,true,true)==1u);assert(!e.Poll(0,true));
   // The same WM_KEYDOWN plus a held physical key is one event.
-  assert(e.Poll(1,true,true)==1);assert(!e.Poll(1,true));
+  assert(e.Poll(1,true,true)==1u);assert(!e.Poll(1,true));
   assert(!e.Poll(0,true));
-  // Focus loss discards a queued press and requires a fresh neutral sample.
-  assert(!e.Poll(0,false,true));assert(!e.Poll(0,true,true));
-  assert(!e.Poll(0,true));assert(e.Poll(0,true,true)==1);
+  // A queued event sampled without focus is discarded; a fresh event
+  // after Win32 focus restoration is not the old cleared queue entry.
+  assert(!e.Poll(0,false,true));assert(!e.Poll(0,true));
+  assert(e.Poll(0,true,true)==1u);assert(!e.Poll(0,true));
+  assert(!e.Poll(0,false,true));assert(e.Poll(0,true,true)==1u);
+  assert(!e.Poll(0,true));
+  // Physical held keys alone never count as fresh focus/attachment edges.
+  for(uint32_t held=1;held<128u;++held){
+    e.Reset();assert(!e.Poll(held,true));assert(!e.Poll(held,true));
+    assert(!e.Poll(held,false,true));assert(!e.Poll(held,true));
+    assert(!e.Poll(0,true));assert(e.Poll(held,true)==held);
+    assert(!e.Poll(held,true));
+    e.Reset();assert(e.Poll(held,true,true)==1u);assert(!e.Poll(held,true));
+    assert(e.Poll(held,true,true)==1u);assert(!e.Poll(held,true));
+  }
 }
 static void CheckNativeMenuGeometry(){
   const auto matrix=ExitTitleLocalMatrix();
