@@ -750,7 +750,38 @@ static void TestSealedCheckpointCapacity(){
     Check(!ledger.CompletionNeededForBatch(1,a)); // stale epoch
   }
 }
+static void TestPhysicalWriterAbandonment(){
+  struct Device{};struct Context{};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  for(unsigned mode=0;mode<8u;++mode){
+    OriginalSegmentAuthority auth;Device d;Context c;
+    G g(&d,&c,&auth);
+    const NativeSegmentBoundary mark{4,2,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+    Check(g.BeginSignal());
+    Check(g.completion.RecordSubmittedBatch(1,std::span(&mark,1),1));
+    g.MarkFlushed();
+    if(mode&1u)auth.AbandonPhysicalWriteback();
+    Check(g.Observe(1));
+    if(mode&2u)auth.AbandonPhysicalWriteback();
+    unsigned calls=0;
+    auto commit=[&](const NativeSegmentBoundary&) noexcept {++calls;return true;};
+    Check(g.TryCommitWriteback(1,mark,commit)==!(mode&3u));
+    Check(calls==unsigned(!(mode&3u)));
+    Check(auth.Valid() && g.HasSourceAuthority());
+    Check(g.CompletedWriteback(1,4,2)==mark);
+    Check(auth.TryCommit([]() noexcept{return true;})); // source issue still permitted
+    if(mode&4u)auth.AbandonPhysicalWriteback();
+    G fresh(&d,&c,&auth);
+    Check(fresh.BeginSignal());
+    Check(fresh.completion.RecordSubmittedBatch(2,std::span(&mark,1),1));
+    fresh.MarkFlushed();Check(fresh.Observe(1));
+    Check(fresh.TryCommitWriteback(2,mark,commit)==(mode==0u));
+    Check(auth.WritebackValid()==(mode==0u));
+    auth.Revoke();Check(!auth.WritebackValid() && !g.HasSourceAuthority());
+  }
+}
 int main(){
+  TestPhysicalWriterAbandonment();
   TestSealedCheckpointCapacity();
   TestLiveCheckpointRetryAfterObservation();
   TestNativeWaitSchedulingAndQuery();

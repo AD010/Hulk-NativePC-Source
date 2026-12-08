@@ -214,7 +214,7 @@ EorProfileClock::time_point g_profile_last_present{},g_profile_last_report{}; //
 aot::OriginalPixelSamplerCache g_pixel_sampling;
 aot::OriginalVertexSamplerCache g_vertex_sampling;
 XdkCallsiteEvidence g_callsite_evidence;
-CompletedFrameMailbox g_frames_for_native;
+CompletedFrameMailbox g_frames_for_native{&gpu::g_original_segment_authority};
 void RecordObservedOriginalAotPairDemand(const Frame& snapshot) noexcept;
 void RecordObservedOriginalAotPairDemand(uint64_t sequence,std::span<const RawDraw> calls,
     uint32_t first_ordinal) noexcept;

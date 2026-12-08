@@ -656,6 +656,7 @@ void CompletedFrameMailbox::Publish(Frame frame) {
   // accounting. A read-only preview remains alive if a newer frame arrives.
   auto next=std::make_shared<Frame>(std::move(frame));
   if(pending_) {
+    AbandonPendingWriteback();
     ++total_overwritten_;
     ++missed_since_take_;
   }
@@ -697,6 +698,7 @@ std::shared_ptr<const Frame> CompletedFrameMailbox::ClaimRejectedIfSequence(
     uint64_t source_sequence) noexcept {
   if(!source_sequence || !pending_ || pending_->sequence!=source_sequence ||
      (!pending_->dropped && !pending_->dropped_commands))return {};
+  AbandonPendingWriteback();
   std::shared_ptr<const Frame> rejected=std::move(pending_);
   missed_since_take_=0;
   return rejected;
@@ -708,11 +710,13 @@ bool CompletedFrameMailbox::DiscardIfSequence(
   // Preview owners keep the immutable snapshot alive; clearing ONLY the
   // mailbox permits a new source Present to recover after an overwritten
   // frame without ever admitting a stale frame for Vulkan submission.
+  AbandonPendingWriteback();
   pending_.reset();
   missed_since_take_=0;
   return true;
 }
 void CompletedFrameMailbox::Reset() noexcept {
+  AbandonPendingWriteback();
   pending_.reset();
   missed_since_take_=0;
   total_overwritten_=0;

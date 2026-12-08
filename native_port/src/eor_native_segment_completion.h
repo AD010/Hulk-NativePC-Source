@@ -232,6 +232,22 @@ class NativeSegmentCompletion final {
 class OriginalSegmentAuthority final {
  public:
   bool Valid() const noexcept {return !revoked_.load(std::memory_order_acquire);}
+  // A missed complete Present can lose source labels without invalidating
+  // later observational GPU fences. A physical writer cannot cross that
+  // gap, even if the renderer creates a new device or its first ledger.
+  bool WritebackValid() const noexcept {
+    return Valid() && !writeback_abandoned_.load(std::memory_order_acquire);
+  }
+  void AbandonPhysicalWriteback() noexcept {
+    std::lock_guard lock(commit_mutex_);
+    writeback_abandoned_.store(true,std::memory_order_release);
+  }
+  template<class Commit>
+  bool TryCommitPhysicalWriteback(Commit&& commit) noexcept {
+    static_assert(std::is_nothrow_invocable_r_v<bool,Commit&>);
+    std::lock_guard lock(commit_mutex_);
+    return WritebackValid() && commit();
+  }
   void Revoke() noexcept {
     std::lock_guard lock(commit_mutex_);
     revoked_.store(true,std::memory_order_release);
@@ -248,6 +264,7 @@ class OriginalSegmentAuthority final {
  private:
   std::mutex commit_mutex_;
   std::atomic<bool> revoked_{false};
+  std::atomic<bool> writeback_abandoned_{false};
 };
 inline OriginalSegmentAuthority g_original_segment_authority;
 // A recognized original issue is not optional once the real body runs.
@@ -312,7 +329,7 @@ struct NativeSegmentSyncGeneration {
   template<class Commit>
   bool TryCommitWriteback(uint64_t frame,const NativeSegmentBoundary& expected,Commit&& commit) noexcept {
     if(!authority || !HasSourceAuthority())return false;
-    return authority->TryCommit([&]() noexcept {
+    return authority->TryCommitPhysicalWriteback([&]() noexcept {
       return HasSourceAuthority() && completion.TryCommitWriteback(frame,expected,commit);
     });
   }

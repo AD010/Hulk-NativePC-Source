@@ -1467,6 +1467,8 @@ struct DeliveredFrame {
 };
 class CompletedFrameMailbox {
  public:
+  explicit CompletedFrameMailbox(gpu::OriginalSegmentAuthority* authority=nullptr) noexcept
+      :authority_(authority) {}
   void Publish(Frame frame);
   std::optional<DeliveredFrame> Take();
   // Immutable preview outlives the mailbox lock, allowing Vulkan source
@@ -1499,6 +1501,11 @@ class CompletedFrameMailbox {
   uint64_t TotalOverwritten() const noexcept {return total_overwritten_;}
   void Reset() noexcept;
  private:
+  void AbandonPendingWriteback() noexcept {
+    if(authority_ && pending_ && !pending_->native_segment_boundaries.empty())
+      authority_->AbandonPhysicalWriteback();
+  }
+  gpu::OriginalSegmentAuthority* authority_;
   std::shared_ptr<Frame> pending_;
   uint64_t total_overwritten_=0;
   uint64_t missed_since_take_=0;

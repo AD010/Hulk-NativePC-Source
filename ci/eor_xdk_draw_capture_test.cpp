@@ -407,6 +407,27 @@ void CheckBufferSnapshots() {
 }
 }
 int main() {
+  // The visual mailbox may drop a frame, but it must never silently
+  // transfer physical writeback across a lost source checkpoint.
+  for(unsigned mode=0;mode<7u;++mode)for(bool labelled:{false,true}) {
+    hulk::eor::gpu::OriginalSegmentAuthority authority;
+    CompletedFrameMailbox mailbox(&authority);
+    Frame frame{};frame.sequence=1;
+    if(labelled)frame.native_segment_boundaries.push_back({4,2,1});
+    if(mode==2u)frame.dropped=1u;
+    mailbox.Publish(std::move(frame));
+    switch(mode) {
+      case 0:{Frame next{};next.sequence=2;mailbox.Publish(std::move(next));break;}
+      case 1:assert(mailbox.DiscardIfSequence(1));break;
+      case 2:assert(mailbox.ClaimRejectedIfSequence(1));break;
+      case 3:mailbox.Reset();break;
+      case 4:assert(mailbox.ClaimLatestIndependentIfSequence(1));break;
+      case 5:assert(mailbox.Take());break;
+      case 6:assert(!mailbox.DiscardIfSequence(2));break;
+    }
+    assert(authority.Valid());
+    assert(authority.WritebackValid()==!(labelled && mode<4u));
+  }
   // The actual producer and renderer must agree on the full modular
   // ticket range, including wrap, malformed addresses and epoch reset.
   {
