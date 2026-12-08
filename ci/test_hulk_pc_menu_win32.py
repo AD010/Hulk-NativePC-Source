@@ -108,12 +108,18 @@ class TestWin32Menu(unittest.TestCase):
         self.assertIn("f.keys |= input::Enter; // one original Start/Pause pulse per physical Escape",code)
         poll=code.split("bool PollFallbackPause(",1)[1].split("\n}",1)[0]
         self.assertIn("std::lock_guard lock(g_escape_pause_mutex);",poll)
-        self.assertIn("return g_escape_pause.Poll(allowed,held,queued);",poll)
+        self.assertIn("return g_escape_pause.PollMessages(allowed,queued);",poll)
+        self.assertNotIn("Down(VK_ESCAPE)",poll)
         reset=code.split("void ResetFallbackPause()",1)[1].split("\n}",1)[0]
         self.assertIn("std::lock_guard lock(g_escape_pause_mutex);",reset)
         self.assertIn("g_escape_pause.Reset();",reset)
         neutral=code.split("if(neutral) {",1)[1]
         self.assertLess(neutral.index("ResetFallbackPause();"), neutral.index("g_pending_pause_press.store(false);"))
+        self.assertLess(neutral.index("if(consume_menu_edges) {"), neutral.index("ResetFallbackPause();"))
+        self.assertIn("if(consume_menu_edges) {",code)
+        hook=(R/"native_port/src/launcher/input_hook.cpp").read_text()
+        self.assertIn("OriginalAnalogOnlyPoll(",hook)
+        self.assertIn("consume_menu_edges",hook)
         self.assertIn("g_host_escape.store(consumed);\n  g_pending_pause_press.store(false);\n  ResetFallbackPause();",code)
         runtime=(R/"native_port/tests/native_input_map_test.cpp").read_text()
         self.assertIn("CHECK(!pause.Poll(true,true,false));",runtime)
