@@ -110,7 +110,7 @@ def phase_evidence(directory: Path, width: int, height: int) -> dict:
     return result
 
 
-def configure(source: str, root: str, width: int, height: int) -> str:
+def configure(source: str, root: str, width: int, height: int, *, signal_migration: bool = False) -> str:
     if (width, height) not in {(case['width'], case['height']) for case in CLOUD_CASES}:
         raise ValueError("Unknown cloud test viewport")
     original = tomllib.loads(source)
@@ -136,6 +136,18 @@ def configure(source: str, root: str, width: int, height: int) -> str:
         )
         if n != 1:
             raise ValueError(f"Missing or ambiguous QA key: {key}")
+    if signal_migration:
+        key = "hulk_eor_signal_witness"
+        if key in original:
+            if original[key] is not False:
+                raise ValueError("Unexpected retail signal witness setting")
+            source, n = re.subn(r"(?m)^hulk_eor_signal_witness[ \t]*=[^\r\n]*",
+                                "hulk_eor_signal_witness = true", source)
+            if n != 1:
+                raise ValueError("Missing or ambiguous signal witness key")
+        else:
+            source += "\nhulk_eor_signal_witness = true\n"
+        updates[key] = True
     parsed = tomllib.loads(source)
     if parsed != {**original, **updates}:
         raise ValueError("Unexpected QA TOML change")
@@ -153,7 +165,11 @@ if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "--phase-evidence":
         print(json.dumps(phase_evidence(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))))
         sys.exit(0)
-    original, output, root, w, h = sys.argv[1:]
+    args = sys.argv[1:]
+    signal_migration = len(args) == 6 and args[-1] == "--signal-migration"
+    if signal_migration:
+        args = args[:-1]
+    original, output, root, w, h = args
     text = Path(original).read_text(encoding="utf-8-sig")
-    result = configure(text, root, int(w), int(h))
+    result = configure(text, root, int(w), int(h), signal_migration=signal_migration)
     Path(output).write_text(result, encoding="utf-8")
