@@ -734,6 +734,9 @@ struct RawDraw {
   std::optional<OriginalInlineVertexBatch> inline_vertices;
   std::optional<OriginalInlineTopologyWitness> inline_topology_witness;
   std::array<std::shared_ptr<const RuntimePixelImage>,16> original_runtime_pixel_images{};
+  // These software pointers were null at capture; replay recovered the
+  // exact still-programmed fetch owner via the source SetTexture witness.
+  uint16_t original_retained_pixel_texture_mask=0;
 };
 inline bool HasCapturedRuntimePixelImage(const RawDraw& draw,uint32_t slot) noexcept {
   if(slot>=16u || !draw.observed_vs_matrices || !draw.observed_shader_constants ||

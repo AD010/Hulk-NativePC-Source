@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_usa_material_textures.h"
+#include "../native_port/src/eor_original_retained_texture.h"
 #include "eor_engine_texture_identity_test.h"
 #include "../native_port/src/eor_material_sampled_archive_keys.h"
 #include "../native_port/src/eor_live_pass_selector.h"
@@ -14,7 +15,44 @@ bool Read(void* p,uint32_t at,std::byte* out,size_t n) noexcept {
 void Write(Memory& m,uint32_t at,uint32_t v) {
   for(unsigned i=0;i<4;++i)m.bytes[at+i]=std::byte(v>>(24u-8u*i));
 }
+static void TestRetainedTextureHistory() {
+  int base1=0,base2=0;
+  OriginalRetainedTextureHistory h;
+  RetainedTextureWords fetch{2,0x1000,0x4002,0,0,0x200},header=fetch;
+  RetainedTextureSlotSnapshot before{0x1234,fetch},after{0,fetch};
+  for(uint32_t slot=0;slot<16;++slot) {
+    auto call=h.Begin(&base1,0x10000,slot,0,before,header);
+    assert(!h.Find(&base1,0x10000,slot,fetch));
+    h.Finish(&base1,call,after);
+    auto found=h.Find(&base1,0x10000,slot,fetch);
+    assert(found && found->object==before.object && found->header==header);
+    for(size_t w=0;w<6;++w)for(unsigned b=0;b<32;++b) {
+      auto changed=fetch;changed[w]^=1u<<b;
+      assert(!h.Find(&base1,0x10000,slot,changed));
+    }
+    auto again=h.Begin(&base1,0x10000,slot,0,after,{});
+    h.Finish(&base1,again,after);assert(h.Find(&base1,0x10000,slot,fetch));
+    auto nonnull=h.Begin(&base1,0x10000,slot,0x5678,after,{});
+    h.Finish(&base1,nonnull,before);assert(!h.Find(&base1,0x10000,slot,fetch));
+    auto a=h.Begin(&base1,0x10000,slot,0,before,header);
+    auto b=h.Begin(&base1,0x10000,slot,0,before,header);
+    h.Finish(&base1,b,after);h.Finish(&base1,a,after);
+    assert(!h.Find(&base1,0x10000,slot,fetch));
+    a=h.Begin(&base1,0x10000,slot,0,before,header);
+    h.Finish(&base1,a,after);assert(h.Find(&base1,0x10000,slot,fetch));
+    a=h.Begin(&base1,0x10000,slot,0,before,header);
+    auto changed=after;changed.fetch[3]^=1;h.Finish(&base1,a,changed);
+    assert(!h.Find(&base1,0x10000,slot,fetch));
+  }
+  auto a=h.Begin(&base1,0x10000,0,0,before,header);
+  h.Reset();h.Finish(&base1,a,after);assert(!h.Find(&base1,0x10000,0,fetch));
+  a=h.Begin(&base1,0x10000,0,0,before,header);
+  auto b=h.Begin(&base2,0x10000,0,0,before,header);
+  h.Finish(&base1,a,after);h.Finish(&base2,b,after);
+  assert(!h.Find(&base1,0x10000,0,fetch));assert(h.Find(&base2,0x10000,0,fetch));
+}
 int main() {
+  TestRetainedTextureHistory();
   hulk::eor::tests::TestEngineTextureIdentity();
   {
     Memory m;

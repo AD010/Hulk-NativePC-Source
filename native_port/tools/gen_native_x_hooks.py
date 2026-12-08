@@ -41,6 +41,7 @@ SOURCE_EOR_PARTICLE_TEXTURE_METHODS = {"82640930"}
 SOURCE_EOR_TEXTURE_LIFECYCLE = {"82688E98", "82688980", "82688B00", "82688038"}
 SOURCE_EOR_TEXTURE_RELOCATION = {"82687E58"}
 SOURCE_EOR_TEXTURE_DESTRUCTION = {"826896A8"}
+SOURCE_EOR_RETAINED_TEXTURE = {"82870A68"}
 # Optional scalar leaves, discovered in the actual generated sources.
 # Unlike required render hooks, absent/duplicate scalar symbols do not
 # prevent a Release: the original VM continues using its original bodies.
@@ -82,7 +83,7 @@ def verify_pinned_codegen(directory, addresses):
             address = match.group(1).upper()
             if address in definitions:
                 definitions[address] += 1
-            if address in SOURCE_EOR_VM_SCALAR or address in SOURCE_EOR_SAVE_EXTENT or address in SOURCE_EOR_FENCE_PENDING or address in SOURCE_EOR_FENCE_ISSUE or address in SOURCE_EOR_FENCE_RECOVERY:
+            if address in SOURCE_EOR_VM_SCALAR or address in SOURCE_EOR_SAVE_EXTENT or address in SOURCE_EOR_FENCE_PENDING or address in SOURCE_EOR_FENCE_ISSUE or address in SOURCE_EOR_FENCE_RECOVERY or address in SOURCE_EOR_RETAINED_TEXTURE:
                 scalar_symbols.setdefault(address, []).append(match.group(1))
     if any(count != 1 for count in definitions.values()):
         raise SystemExit("Missing or duplicate original pinned codegen body: " + str(definitions))
@@ -126,11 +127,15 @@ fence_pending_hooks = []
 fence_issue_hooks = []
 fence_recovery_hooks = []
 notification_update_hooks = []
+retained_texture_hooks = []
 if len(sys.argv) == 6:
     pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_PARTICLE_TEXTURE_METHODS | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         pinned |= SOURCE_EOR_PC_MENU_CALLS | SOURCE_EOR_NOTIFICATION_CALLS
     symbols = verify_pinned_codegen(Path(sys.argv[5]), pinned)
+    if symbols:
+        retained_texture_hooks = select_optional_symbols(SOURCE_EOR_RETAINED_TEXTURE, symbols, set(a) | set(mandatory))
+    print("Original retained texture hooks verified:", len(retained_texture_hooks), "/", len(SOURCE_EOR_RETAINED_TEXTURE))
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         if "8234B400" in a or "8234B400" in mandatory:
             raise SystemExit("Duplicate original notification update hook")
@@ -572,6 +577,15 @@ h += r"""
     }
 #endif
 """
+h += r"""
+#if defined(HULK_EOR_ONLY)
+#define HULK_EOR_RETAINED_TEXTURE_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        ::hulk::eor::xdk::DispatchOriginalRetainedSetTexture(ctx,base,&__imp__sub_##addr); \
+    }
+#endif
+"""
 Path(sys.argv[3]).parent.mkdir(parents=True,exist_ok=True)
 generated = h + '\n'.join(
     'HULK_EOR_TEXTURE_DESTRUCTION_HOOK('+addr+')' if addr in SOURCE_EOR_TEXTURE_DESTRUCTION else
@@ -610,6 +624,7 @@ generated += ''.join('HULK_EOR_SAVE_EXTENT_HOOK('+addr+')\n' for addr in save_ex
 generated += ''.join('HULK_EOR_FENCE_PENDING_HOOK('+addr+')\n' for addr in fence_pending_hooks)
 generated += ''.join('HULK_EOR_FENCE_ISSUE_HOOK('+addr+')\n' for addr in fence_issue_hooks)
 generated += ''.join('HULK_EOR_FENCE_RECOVERY_HOOK('+addr+')\n' for addr in fence_recovery_hooks)
+generated += ''.join('HULK_EOR_RETAINED_TEXTURE_HOOK('+addr+')\n' for addr in retained_texture_hooks)
 generated += '#endif\n'
 generated += '\n#if !defined(HULK_EOR_ONLY)\nnamespace hulk::nx {\nbool IsCompiledHook(uint32_t address) {\n  switch(address) {\n'
 generated += ''.join('    case 0x'+addr+'u: return true;\n' for addr in a)

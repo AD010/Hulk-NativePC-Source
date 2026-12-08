@@ -64,6 +64,7 @@ void DispatchOriginalNotificationUpdate(PPCContext& ctx,uint8_t* base,PPCFunc* o
 // Preserve actual entry arguments before the AOT VM dispatcher keeps nonvolatile registers host-local.
 void DispatchOriginalEorVmNative(PPCContext& ctx,uint8_t* base,PPCFunc* original);
 void DispatchOriginalFontEndWrapper(PPCContext& ctx,uint8_t* base,PPCFunc* original);
+void DispatchOriginalRetainedSetTexture(PPCContext& ctx,uint8_t* base,PPCFunc* original);
 // Verified USA EoR script-VM global state_r (original guest 0x8264C798).
 // Its r3 argument is the authentic original VM call context; the
 // function is SHARED by unrelated game scripts. Read-only audit only:

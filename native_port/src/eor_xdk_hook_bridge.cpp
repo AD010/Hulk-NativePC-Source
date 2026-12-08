@@ -2,6 +2,7 @@
 // Never writes guest memory, never bypasses the original NativeX or Xenos.
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
+#include "eor_original_retained_texture.h"
 #include "eor_engine_material_pass.h"
 #include "eor_engine_index_allocation.h"
 #include "eor_xdk_guest_memory.h"
@@ -271,6 +272,7 @@ thread_local ObservedFontPass g_last_source_pass{};
 thread_local OriginalObservedPassHistory g_source_pass_history;
 thread_local OriginalObservedMaterialHistory g_source_material_history;
 OriginalTextureOwnerCache g_original_texture_owners; // guarded by g_mutex
+OriginalRetainedTextureHistory g_retained_texture_bindings; // guarded by g_mutex
 }
 
 // Real EoR method dispatcher. The original UI's StorageOption is an
@@ -3122,6 +3124,41 @@ void DispatchOriginalFontEndWrapper(PPCContext& ctx,uint8_t* base,PPCFunc* origi
   g_font_end_entry={base,ctx.r3.u32,ctx.r1.u32,static_cast<uint32_t>(ctx.lr)};
   (*original)(ctx,base);
 }
+void DispatchOriginalRetainedSetTexture(PPCContext& ctx,uint8_t* base,PPCFunc* original) {
+  const auto device=ctx.r3.u32,slot=ctx.r4.u32,next=ctx.r5.u32;
+  if(!base || !device || slot>=16u || !CaptureEnabled()) {
+    (*original)(ctx,base);return;
+  }
+  const auto read=[&](uint32_t address,std::byte* out,size_t size) noexcept {
+    return ReadGuest(base,address,out,size);
+  };
+  static thread_local uint8_t* verified_base=nullptr;
+  static thread_local bool verified=false;
+  if(verified_base!=base) {
+    verified_base=base;
+    verified=OriginalSetTextureBodyMatches(read);
+  }
+  if(!verified) {(*original)(ctx,base);return;}
+  OriginalRetainedTextureHistory::Call call;
+  {
+    std::lock_guard lock(g_mutex);
+    const auto before=!next?ReadRetainedTextureSlot(device,slot,read):std::nullopt;
+    const auto header=before && before->object?
+        ReadRetainedTextureHeader(before->object,read):std::nullopt;
+    call=g_retained_texture_bindings.Begin(base,device,slot,next,before,header);
+  }
+  try {(*original)(ctx,base);}
+  catch(...) {
+    std::lock_guard lock(g_mutex);
+    g_retained_texture_bindings.Finish(base,call,{});
+    throw;
+  }
+  {
+    std::lock_guard lock(g_mutex);
+    const auto after=call.candidate?ReadRetainedTextureSlot(device,slot,read):std::nullopt;
+    g_retained_texture_bindings.Finish(base,call,after);
+  }
+}
 void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                     uint8_t* guest_base) {
   if (!CaptureEnabled()) return;
@@ -3535,10 +3572,38 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
           pixel->pixel_sampling=aot::CaptureOriginalPixelSamplerControls(
               *pixel,*sha,ReadGuest,guest_base,g_pixel_sampling,&sources,CompareGuestBytes);
           if(pixel->pixel_sampling) {
-            const auto& live=*draw.observed_vs_matrices;
+            auto& live=*draw.observed_vs_matrices;
             for(uint32_t slot=0;slot<16u;++slot) {
-              if(!(pixel->pixel_sampling->sampled_slots&(1u<<slot)))continue;
+              const auto bit=uint16_t(1u<<slot);
+              if(!(pixel->pixel_sampling->sampled_slots&bit))continue;
               auto& witness=draw.original_pixel_texture_owners[slot];
+              // Original SetTexture(NULL) clears the software pointer,
+              // not the hardware fetch. Admit the retained owner only
+              // when its live header and the actual six fetch words agree.
+              if(!live.original_texture_guest_objects[slot] &&
+                 (draw.observed_shader_constants->valid_pixel_fetch&bit)) {
+                const auto retained=g_retained_texture_bindings.Find(guest_base,
+                    live.original_guest_device,slot,draw.observed_shader_constants->pixel_fetch[slot]);
+                if(retained) {
+                  const auto header=ReadRetainedTextureHeader(retained->object,
+                      [&](uint32_t address,std::byte* out,size_t size) noexcept {
+                        return ReadGuest(guest_base,address,out,size);
+                      });
+                  if(header && *header==retained->header) {
+                    const auto owner=g_original_texture_owners.Find(retained->object,ReadGuest,guest_base);
+                    const bool resolved=g_collector.HasPriorResolveDestination(
+                        live.original_guest_device,retained->object);
+                    if(owner || resolved) {
+                      live.original_texture_guest_objects[slot]=retained->object;
+                      draw.original_retained_pixel_texture_mask|=bit;
+                      if(owner && !resolved) {
+                        witness=*owner;
+                        draw.original_pixel_texture_keys[slot]=owner->hash;
+                      }
+                    }
+                  }
+                }
+              }
               if(!witness.asset && !draw.original_pixel_texture_keys[slot])
                 if(const auto owner=g_original_texture_owners.Find(
                      live.original_texture_guest_objects[slot],ReadGuest,guest_base)) {
@@ -4311,6 +4376,7 @@ void ClearOriginalEorGameAssetRoot() noexcept {
   std::lock_guard lock(g_mutex);
   g_original_game_asset_root.clear();
   g_original_texture_owners.Reset();
+  g_retained_texture_bindings.Reset();
   g_original_material_candidate_index.clear();
   g_original_shader_aot_demand_path.clear();
   g_original_shader_aot_requests.clear();
