@@ -2610,7 +2610,14 @@ OriginalNativeSourceScope::~OriginalNativeSourceScope() noexcept {
   }
 }
 OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t packet,uint64_t source_lr,uint8_t* base) noexcept {
-  if(!gpu::g_original_segment_authority.Valid() || !CaptureEnabled() || !base || !device || (device&3u) ||
+  if(!gpu::g_original_segment_authority.Valid() || !CaptureEnabled())return {};
+  // The USA issue leaf has one proven direct caller (828863A8).
+  // Recognition must precede all memory/prefix checks: an original issue
+  // still executes when a native preflight fails. Otherwise the writer
+  // could start after a silently lost source ticket and skip its effects.
+  if(source_lr!=0x828863acull)return {};
+  gpu::OriginalSegmentIssueGuard preflight_guard(gpu::g_original_segment_authority,true);
+  if(!base || !device || (device&3u) ||
      uint64_t(device)+10912u>0x100000000ull ||
      !g_source_scopes.Read().CanPublish(g_source_local_segments))return {};
   try {
@@ -2625,17 +2632,19 @@ OriginalFenceIssueObservation BeginOriginalFenceIssue(uint32_t device,uint32_t p
     // words on CPU before submitting the packet. That is not GPU proof.
     if(words && OriginalFenceIssueCallMatches(source_lr,packet,*words)) {
       const auto external=ReadNativeEorFenceDeliveryMode(device,base);
-      if(!external || !*external) {
-        gpu::g_original_segment_authority.Revoke();return {};
-      }
+      if(!external || !*external)return {}; // preflight guard revokes after unlocking
     }
     const auto prefix=g_collector.NextCommandPrefix();
     // The sole direct original issue call is in segment commit 828862A0,
     // not an arbitrary caller with a coincidentally equal counter.
     if(!words || !OriginalFenceIssueCallMatches(source_lr,packet,*words) ||
        !prefix || !g_source_scopes.Matches(activity,g_source_local_segments))return {};
-    return {g_collector.NextFrameSequence(),activity.value,
+    const OriginalFenceIssueObservation issue{g_collector.NextFrameSequence(),activity.value,
         {device,words->ticket,prefix,words->writeback},packet};
+    if(!issue.frame)return {};
+    // Transfer responsibility to the existing post-call issue guard.
+    preflight_guard.Recorded();
+    return issue;
   } catch(...) {return {};}
 }
 void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned,uint8_t* base) noexcept {

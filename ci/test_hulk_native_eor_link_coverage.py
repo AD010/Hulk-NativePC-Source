@@ -236,6 +236,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
         self.assertIn("BeginOriginalFenceIssue(ctx.r3.u32,ctx.r4.u32,ctx.lr,base)", generator)
         self.assertIn("EndOriginalFenceIssue(issue,ctx.r3.u32,base)", generator)
+        begin = capture.split("OriginalFenceIssueObservation BeginOriginalFenceIssue(",1)[1].split("void EndOriginalFenceIssue(",1)[0]
+        self.assertLess(begin.index("if(source_lr!=0x828863acull)return {};"), begin.index("gpu::OriginalSegmentIssueGuard preflight_guard("))
+        self.assertLess(begin.index("gpu::OriginalSegmentIssueGuard preflight_guard("), begin.index("if(!base || !device"))
+        self.assertLess(begin.index("gpu::OriginalSegmentIssueGuard preflight_guard("), begin.index("std::lock_guard lock(g_mutex)"))
+        self.assertLess(begin.index("OriginalFenceIssueCallMatches(source_lr,packet,*words)"), begin.index("preflight_guard.Recorded();"))
+        self.assertLess(begin.index("if(!issue.frame)return {};"), begin.index("preflight_guard.Recorded();"))
+        self.assertLess(begin.index("preflight_guard.Recorded();"), begin.index("return issue;"))
         issue = capture.split("void EndOriginalFenceIssue(",1)[1].split("std::optional<DeliveredFrame>",1)[0]
         self.assertLess(issue.index("ConfirmOriginalFenceIssuePacket("), issue.index("g_collector.RecordNativeSegmentBoundary("))
         self.assertIn("gpu::OriginalSegmentIssueGuard issue_guard(", issue)
