@@ -20,6 +20,7 @@
 #include "eor_original_vm_context_spatial_builders.h"
 #include "eor_original_vm_context_xray_builders.h"
 #include "eor_original_vm_context_police_builders.h"
+#include "eor_original_vm_context_vapor_builders.h"
 
 namespace hulk::eor::source_fields {
 // Dispatch only authenticated original method identities (record thunk or
@@ -61,6 +62,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
       if(TryBuildOriginalContextSpatial(method,frame,ops))return true;
       if(TryBuildOriginalContextXray(method,frame,ops))return true;
       if(TryBuildOriginalContextPoliceTurn(method,frame,ops))return true;
+      if(TryBuildOriginalContextVapor(method,frame,ops))return true;
       if(TryBuildOriginalContextWallPickup(method,frame,ops))return true;
       if constexpr(requires(std::uint32_t a){ops.ReadHalf(a);ops.CallContextChatterSound(a,a,a,a,a,a,a,a);}){
         if(TryBuildOriginalContextChatter(method,frame,ops))return true;
