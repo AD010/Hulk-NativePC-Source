@@ -1402,7 +1402,28 @@ int main() {
   assert(!mailbox.ClaimLatestIndependentIfSequence(78));
   assert(mailbox.DiscardIfSequence(78));
   mailbox.Publish(Frame{79,0,{b}});
+  assert(!mailbox.ClaimRejectedIfSequence(79)); // valid frame is never discarded
   assert(mailbox.ClaimLatestIndependentIfSequence(79));
+  mailbox.Reset();
+  // A rejected completed epoch must not block admission of the next
+  // live prefix while the title waits before Present.
+  mailbox.Publish(Frame{100,0,{a}});
+  Frame rejected_draw{101,1,{a,b}};
+  mailbox.Publish(std::move(rejected_draw));
+  const auto rejected_preview=mailbox.Peek();
+  assert(mailbox.MissedSinceTake()==1 && !mailbox.ClaimRejectedIfSequence(100));
+  const auto rejected_owner=mailbox.ClaimRejectedIfSequence(101);
+  assert(rejected_owner==rejected_preview && rejected_owner->dropped==1);
+  assert(!mailbox.Peek() && mailbox.MissedSinceTake()==0 && mailbox.TotalOverwritten()==1);
+  Frame rejected_command{102,0,{a}};
+  rejected_command.dropped_commands=1;
+  mailbox.Publish(std::move(rejected_command));
+  assert(!mailbox.ClaimLatestIndependentIfSequence(102));
+  assert(mailbox.ClaimRejectedIfSequence(102) && !mailbox.Peek());
+  mailbox.Publish(Frame{103,0,{b}});
+  assert(!mailbox.ClaimRejectedIfSequence(102) && mailbox.Peek()->sequence==103);
+  assert(mailbox.ClaimLatestIndependentIfSequence(103));
+  assert(rejected_preview->calls.size()==2);
   mailbox.Reset();
   // Worker/render-thread loss recovery: discard the overwritten epoch
   // without accidentally authorizing its newest frame, then accept the

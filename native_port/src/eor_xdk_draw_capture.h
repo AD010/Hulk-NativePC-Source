@@ -1487,6 +1487,10 @@ class CompletedFrameMailbox {
   // External source-witness/legacy replay still requires ClaimClean.
   std::shared_ptr<const Frame> ClaimLatestIndependentIfSequence(
       uint64_t source_sequence) noexcept;
+  // Remove a known incomplete Present without admitting it to Vulkan.
+  // Return the immutable snapshot solely for diagnostics/aborting an
+  // already recorded live prefix. Do not clear a newer or valid frame.
+  std::shared_ptr<const Frame> ClaimRejectedIfSequence(uint64_t source_sequence) noexcept;
   // A missed Present cannot be replayed. Drop the pending epoch by its
   // exact source sequence EVEN WHILE other threads retain read-only Peek()
   // snapshots. Unlike Take(), this never moves data still being inspected.

@@ -6095,6 +6095,23 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // Prefix tasks can arrive well before the original Present.
     } catch (...) {return;}
 #if defined(HULK_EOR_ONLY)
+    // A rejected completed frame is not an available Present. Remove
+    // it BEFORE draining the next epoch's prefix: otherwise Peek() stays
+    // nonempty, suppresses live admission and can strand the next frame
+    // before its first fence/Present. Keep the rejected immutable witness
+    // long enough to abort a partially submitted older native scene.
+    std::shared_ptr<const Frame> rejected;
+    try {
+      std::lock_guard lock(g_mutex);
+      if(const auto latest=g_frames_for_native.Peek())
+        rejected=g_frames_for_native.ClaimRejectedIfSequence(latest->sequence);
+    } catch(...) {return;}
+    if(rejected) {
+      const auto active=ActiveLiveFrame();
+      if(active && active<=rejected->sequence)
+        RejectLiveOwner(active,"live source dropped original commands",true);
+      ReportRejected(rejected->sequence,"dropped original commands");
+    }
     // A game thread can be waiting on a pre-Present fence without
     // publishing another Draw. A timer-driven Drain observes the real
     // host completion even when both source mailboxes are empty.
@@ -6166,7 +6183,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       const auto latest=g_frames_for_native.Peek();
       if(latest) {
         if(latest->dropped || latest->dropped_commands) {
-          frame=latest;
+          // A dropped Present may have arrived while draining prefixes.
+          // Claim it for diagnostics only, not as a native Draw authority.
+          frame=g_frames_for_native.ClaimRejectedIfSequence(latest->sequence);
         } else {
           frame=g_frames_for_native.ClaimLatestIndependentIfSequence(latest->sequence);
           if(!frame)ReportRejected(latest->sequence,"source frame not independently claimable");

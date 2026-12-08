@@ -693,6 +693,14 @@ CompletedFrameMailbox::ClaimLatestIndependentIfSequence(
   missed_since_take_=0;
   return claimed;
 }
+std::shared_ptr<const Frame> CompletedFrameMailbox::ClaimRejectedIfSequence(
+    uint64_t source_sequence) noexcept {
+  if(!source_sequence || !pending_ || pending_->sequence!=source_sequence ||
+     (!pending_->dropped && !pending_->dropped_commands))return {};
+  std::shared_ptr<const Frame> rejected=std::move(pending_);
+  missed_since_take_=0;
+  return rejected;
+}
 bool CompletedFrameMailbox::DiscardIfSequence(
     uint64_t source_sequence) noexcept {
   if(!source_sequence || !pending_ ||
