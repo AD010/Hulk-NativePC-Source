@@ -172,3 +172,40 @@ header b11420e688c65b43fda45efece773f58fef97bb0 and fixture
 2897dcf1ab287b90e72e83606b2833ce5d09cc0e. Existing CI format
 fixture calls portable tests; optional fourth argument is original
 private mapped image for capture test. Full CI/Windows/game unrun.
+
+## 2026-12-08 — event bit registry behind the 0x810 / 0x4010 block
+
+Reopened private PC and USA mapped images; SHA256 identities match the
+previous source audit. PC global 871BE8 is assigned to the owner+12
+by 0044C0B0 (store at 0044C0EE). Caller 00449DC0 rejects indices >=
+0x4000 and invokes 004C4250 at 00449E08. The latter tests the bit at
++4+4*(index>>5), increments optional category+12 and the counter
+at +804 only on a newly set bit, increments +808 when flag byte
+is nonzero and +80C on every call unless the second flag byte is
+nonzero, then ORs the bit. Return byte indicates first encounter.
+USA 82227FC8..8222804C has the same control flow and scalar arithmetic,
+using +4004/+4008/+400C. USA reset 8230A070..8230A0A4 clears all
+4096 words, leading word and counters; PC reset 004C54F9..004C5523
+clears 512 words and the corresponding scalar fields. The leading
+word's semantic meaning and the cross-edition index mapping are not
+recovered. The registry therefore supports 16384 PC or 131072 USA
+indices, not a byte-order-swapped structure of the same size.
+
+The new header implements typed, bounded Mark/Has and explicit
+endian Encode/Decode for both original block sizes. A projected PC
+block requires an explicit one-to-one index map; unknown set bits,
+duplicate indices, out-of-bounds indices and nonzero opaque leading
+word fail without data loss. It preserves the three source counters;
+this alone is not proof of campaign or category-counter parity
+across editions. No default identity mapping is installed. No live
+save hook or conversion of private save data is performed.
+
+GCC and Clang C++20, strict warnings, ASan/UBSan, no AVX/AVX2:
+16384 Mark operations per compiler, 256 complete byte-image
+comparisons per compiler, bounds and mapping rejection tests passed.
+The comparison uses an independent per-bit reference, not execution
+of original machine code. Verified local Git blobs:
+470ffe253c0fcfac935c588a567ae9aa3d45e084 (header),
+4f4e5738c8af4dbe06547b6c06380ebbaa1e6179 (test).
+Existing CI save-format fixture invokes the new test. Full Windows
+compile, live state owner and complete campaign serialization remain open.
