@@ -69,6 +69,37 @@ int main(){
     }
   }
   pc.clear();
+  const std::array<uint32_t,4> mash_hashes{0x1f3a12c6u,0x36f2a634u,0x24662286u,0x8a0eb317u};
+  const std::array<std::string_view,4> mash_tokens{"Space","F","MouseLeft","MouseRight"};
+  for(size_t i=0;i<mash_hashes.size();++i) {
+    pc.emplace(std::string(PcMashPromptBinding(mash_hashes[i])),std::string(mash_tokens[i]));
+    auto src=sampler;src.original_texture_hash=mash_hashes[i];
+    auto selected=ResolvePcPrompt(src,mash_hashes[i],pc);
+    Check(selected && selected->mash && selected->token==mash_tokens[i] &&
+          selected->asset==KnownPcMashPromptAsset(mash_tokens[i]) &&
+          selected->Identity()==std::string("Mash:")+std::string(mash_tokens[i]));
+    src.original_material_ownership_verified=false;
+    Check(!ResolvePcPrompt(src,mash_hashes[i],pc));
+  }
+  auto ring=sampler;ring.original_texture_hash=0x88e94895u;
+  Check(!ResolvePcPrompt(ring,0x88e94895u,pc));
+  for(uint32_t width:{64u,128u}) {
+    std::vector<uint8_t> original(size_t(width)*32u*4u);
+    for(uint32_t y=0;y<32u;++y)for(uint32_t x=0;x<width;++x) {
+      const size_t at=(size_t(y)*width+x)*4u;
+      original[at]=x<width/2u?20u:230u;original[at+3]=255u;
+    }
+    const auto atlas=FitPcMashPromptImage(original,width,32u,true);
+    Check(atlas.size()==256u*64u*4u);
+    for(uint32_t frame=0;frame<4u;++frame) {
+      const auto center=(32u*256u+frame*64u+32u)*4u;
+      Check(atlas[center]==(frame<2u?20u:230u) && atlas[center+3u]==255u);
+    }
+  }
+  Check(FitPcMashPromptImage(std::vector<uint8_t>(32u*32u*4u),32u,32u,true).empty());
+  const auto static_atlas=FitPcMashPromptImage(std::vector<uint8_t>(16u*16u*4u,255),16u,16u,false);
+  Check(static_atlas.size()==256u*64u*4u && static_atlas.back()==255u);
+  pc.clear();
   for(size_t i=0;i<kDirectionalPromptBindings.size();++i)
     pc.emplace(std::string(kDirectionalPromptBindings[i]),std::string(std::array<std::string_view,4>{"W","A","S","D"}[i]));
   auto dpad=sampler;dpad.original_texture_hash=kDirectionalPromptHash;

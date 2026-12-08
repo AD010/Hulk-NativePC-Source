@@ -149,6 +149,10 @@ struct DiligentEorDirectBackend::State {
       }
       const bool srgb=prompt_format==TEX_FORMAT_RGBA8_UNORM_SRGB ||
           prompt_format==TEX_FORMAT_BGRA8_UNORM_SRGB;
+      if(selection->mash && (original.Width!=256u || original.Height!=64u ||
+         original.MipLevels!=1u ||
+         (original.Format!=TEX_FORMAT_BC3_UNORM && original.Format!=TEX_FORMAT_BC3_UNORM_SRGB)))
+        return nullptr;
       // PC art ownership is keyed by its actual native key or key group,
       // not by which legacy controller slot requested identical artwork.
       const PromptKey key{std::move(prompt_identity),
@@ -159,24 +163,41 @@ struct DiligentEorDirectBackend::State {
       // independently; dropping a cache entry does not destroy a live image.
       if(pc_prompt_images.size()>=128u)pc_prompt_images.clear();
       std::vector<uint8_t> pixels;
+      const auto fit=[&](const ui::OriginalPcUiImage& image,bool animated) {
+        return selection->mash?
+            ui::FitPcMashPromptImage(image.rgba,image.width,image.height,animated,srgb):
+            ui::FitPcPromptImage(image.rgba,image.width,image.height,
+                                 original.Width,original.Height,srgb);
+      };
       const auto asset=selection->asset;
       if(!asset.empty()) {
         // Prefer the private offline-decoded PC bank beside the EXE.
         const auto& bank=ui::InstalledPcPromptBank();
         if(const auto it=bank.find(ResourceHash(asset));it!=bank.end())
-          pixels=ui::FitPcPromptImage(it->second.rgba,it->second.width,it->second.height,
-                                      original.Width,original.Height,srgb);
+          pixels=fit(it->second,selection->mash);
         if(pixels.empty())try {
           const char* root=std::getenv("HULK_PC2008_UI_DIR");
           const auto folder=root&&*root?std::filesystem::path(root):std::filesystem::current_path();
           auto archive=folder/"textures(1).arc";
           if(!std::filesystem::is_regular_file(archive))archive=folder/"TEXTURES.ARC";
           const auto image=ui::LoadPcMenuArt(folder/"indexPC.ind",archive,asset);
-          pixels=ui::FitPcPromptImage(image.rgba,image.width,image.height,
-                                      original.Width,original.Height,srgb);
+          pixels=fit(image,selection->mash);
         } catch (...) {}
       }
-      if(pixels.empty() && !selection->mouse_motion)pixels=directional?
+      // Older HEORPCU1 installations contain the two mouse mash atlases
+      // but not the F/Space ones. Use the actual static PC key art per
+      // cell if necessary, never stretch a single image across all four.
+      // Preserve the separate source ring and its shader unchanged.
+      if(pixels.empty() && selection->mash) {
+        const auto static_asset=ui::KnownPcPromptAsset(token);
+        const auto& bank=ui::InstalledPcPromptBank();
+        if(!static_asset.empty())
+          if(const auto it=bank.find(ResourceHash(static_asset));it!=bank.end())
+            pixels=fit(it->second,false);
+        if(pixels.empty())
+          pixels=ui::FitPcMashPromptImage(ui::RasterPcKeycap(token,64u,64u),64u,64u,false,srgb);
+      }
+      if(pixels.empty() && !selection->mouse_motion && !selection->mash)pixels=directional?
           ui::RasterPcDirectionalKeycaps(directions,original.Width,original.Height,srgb):
           ui::RasterPcKeycap(token,original.Width,original.Height);
       // Generic mouse motion has no keyboard equivalent. Do not generate

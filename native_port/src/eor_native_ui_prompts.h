@@ -46,6 +46,25 @@ inline std::string_view PcPromptBinding(uint32_t source_hash) noexcept {
     default:return {};
   }
 }
+// The four PressRepeatedly widget models in the source UI DATASET have
+// these separate animated button textures in blinn1; blinn21 uses the
+// shared 88E94895 ring. Never classify that ring as a key image.
+inline std::string_view PcMashPromptBinding(uint32_t hash) noexcept {
+  switch(hash) {
+    case 0x1f3a12c6u:return "hulk_bind_confirm";
+    case 0x36f2a634u:return "hulk_bind_back";
+    case 0x24662286u:return "hulk_bind_primary";
+    case 0x8a0eb317u:return "hulk_bind_secondary";
+    default:return {};
+  }
+}
+inline std::string_view KnownPcMashPromptAsset(std::string_view token) noexcept {
+  if(token=="MouseLeft")return "ui_mouse_1_mash_animtexture_da";
+  if(token=="MouseRight")return "ui_mouse_2_mash_animtexture_da";
+  if(token=="F")return "ui_pckey_f_mash_animtexture_da";
+  if(token=="Space")return "ui_pckey_space_mash_animtexture_da";
+  return {};
+}
 // The actual archived button artwork, independently authenticated by
 // the original material and sampled pixel resource, identifies the prompt.
 // HUD projection classification is NOT a texture identity: original UI
@@ -148,7 +167,9 @@ struct PcPromptSelection {
   std::array<std::string_view,4> directions{};
   std::string_view asset{};
   bool mouse_motion=false;
+  bool mash=false;
   std::string Identity() const {
+    if(mash)return std::string("Mash:")+std::string(token);
     if(mouse_motion)return "MouseMotion";
     return directional?DirectionalPromptCacheKey(directions):std::string(token);
   }
@@ -177,11 +198,14 @@ inline std::optional<PcPromptSelection> ResolvePcPrompt(
     }
     selected.asset=KnownPcDirectionalPromptAsset(selected.directions);
   } else {
-    const auto binding=PcPromptBinding(uploaded_hash);
+    auto binding=PcMashPromptBinding(uploaded_hash);
+    selected.mash=!binding.empty();
+    if(!selected.mash)binding=PcPromptBinding(uploaded_hash);
     if(binding.empty())return {};
     selected.token=lookup(binding);
     if(selected.token.empty())return {};
-    selected.asset=KnownPcPromptAsset(selected.token);
+    selected.asset=selected.mash?KnownPcMashPromptAsset(selected.token):
+        KnownPcPromptAsset(selected.token);
   }
   return selected;
 }
@@ -322,6 +346,32 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
     if(alpha)for(size_t c=0;c<3;++c)
       result[to+c]=PromptEncodeChannel(rgb[c],alpha,srgb);
     result[to+3u]=static_cast<uint8_t>((alpha+coverage/2u)/coverage);
+  }
+  return result;
+}
+// Actual retail PC mash textures have two horizontal frames; the USA
+// Xbox texture descriptor for all four buttons is 256x64, BC3, one mip,
+// four 64x64 frames. Preserve the source frame boundaries and sample the
+// authored PC two-frame cycle at the four normalized frame times.
+// Do not resize the whole strip (which crosses frame boundaries).
+inline std::vector<uint8_t> FitPcMashPromptImage(const std::vector<uint8_t>& src,
+    uint32_t sw,uint32_t sh,bool animated,bool srgb=false) {
+  if(!sw || !sh || sw>256u || sh>256u ||
+     src.size()!=size_t(sw)*sh*4u ||
+     (animated && (sh!=32u || (sw!=64u && sw!=128u))))return {};
+  const uint32_t count=animated?2u:1u,cell=sw/count;
+  std::vector<uint8_t> result(256u*64u*4u);
+  for(uint32_t frame=0;frame<4u;++frame) {
+    const uint32_t source_frame=frame*count/4u;
+    std::vector<uint8_t> art(size_t(cell)*sh*4u);
+    for(uint32_t y=0;y<sh;++y)
+      std::copy_n(src.data()+(size_t(y)*sw+source_frame*cell)*4u,
+                  size_t(cell)*4u,art.data()+size_t(y)*cell*4u);
+    auto fitted=FitPcPromptImage(art,cell,sh,64u,64u,srgb);
+    if(fitted.size()!=64u*64u*4u)return {};
+    for(uint32_t y=0;y<64u;++y)
+      std::copy_n(fitted.data()+size_t(y)*64u*4u,64u*4u,
+                  result.data()+(size_t(y)*256u+frame*64u)*4u);
   }
   return result;
 }
