@@ -73,12 +73,10 @@ template<class Ops> void StopOriginalEffectInstance(std::uint32_t p,Ops& ops){
     ops.WriteWord(p+196u,ops.ReadWord(inner?inner+12u:4u));
   }
 }
-// USA 822E1500. Find matching handle by following previous links from
-// the tail; remove at most one node. Stop command owns 16/16 storage.
-// Owner-reference reset may mutate scheduler state; reload after reset.
-template<class Ops> void StopOriginalEffectNative(std::uint32_t handle,Ops& ops){
-  const auto instance=ops.ReadWord(handle+4u);if(!instance)return;
-  StopOriginalEffectInstance(instance,ops);ops.SetOwnerReference(handle+4u,0u);
+// Common tail of USA 822E1500 and 822E15E8. Find matching handle by
+// following previous links from the tail; remove at most one node.
+// Stop command owns 16/16 storage. Owner reset precedes this function.
+template<class Ops> void QueueOriginalEffectStop(std::uint32_t handle,std::uint32_t code,Ops& ops){
   if(!ops.ReadWord(0x82e5aa94u))return;
   constexpr std::uint32_t list=0x82e52e7cu;
   for(auto n=ops.ReadWord(list);n;n=ops.ReadWord(n+8u)){
@@ -86,7 +84,20 @@ template<class Ops> void StopOriginalEffectNative(std::uint32_t handle,Ops& ops)
   }
   const auto p=ops.AllocateVmValue(16u,16u);
   if(p){ops.WriteWord(p,0x8201732cu);ops.WriteWord(p+8u,0u);ops.WriteWord(p+4u,0u);ops.WriteByte(p+12u,0u);}
-  ops.WriteWord(p+4u,ops.ReadWord(handle+8u));ops.WriteByte(p+12u,1u);
+  ops.WriteWord(p+4u,ops.ReadWord(handle+8u));ops.WriteByte(p+12u,code);
   PrependOriginalScriptFrame(ops.ReadWord(0x82e5aa94u)+4u,p,ops);
+}
+// USA 822E1500. Owner-reference reset may mutate scheduler state.
+template<class Ops> void StopOriginalEffectNative(std::uint32_t handle,Ops& ops){
+  const auto instance=ops.ReadWord(handle+4u);if(!instance)return;
+  StopOriginalEffectInstance(instance,ops);ops.SetOwnerReference(handle+4u,0u);
+  QueueOriginalEffectStop(handle,1u,ops);
+}
+// USA 822E15E8. A distinct mode: set only 0x20 and enqueue code 9;
+// do not invoke the normal emitter/time reset from 8261D740.
+template<class Ops> void StopOriginalEffectMode9(std::uint32_t handle,Ops& ops){
+  const auto instance=ops.ReadWord(handle+4u);if(!instance)return;
+  ops.WriteByte(instance+192u,ops.ReadByte(instance+192u)|32u);
+  ops.SetOwnerReference(handle+4u,0u);QueueOriginalEffectStop(handle,9u,ops);
 }
 } // namespace hulk::eor::source_fields

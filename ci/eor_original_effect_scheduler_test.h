@@ -46,4 +46,16 @@ inline void TestOriginalEffectScheduler(){
   RemoveOriginalScriptFrame(manager+4u,stop_node,o);o.ReleaseVmValue(stop,16u,16u);
   RemoveOriginalScriptFrame(manager+4u,start_node,o);o.ReleaseVmValue(start,76u,23u);
   check(o.live.empty()&&!o.ReadWord(manager+4u));
+  // Distinct mode 9 leaves emitter timing and component flags unchanged.
+  o.WriteWord(handle+4u,0x7000u);o.WriteByte(0x70c0u,0x81u);
+  o.WriteWord(0x70d0u,0xdeadbeefu);o.WriteByte(0x81b4u,0xffu);
+  AttachOriginalEffectNative(handle,request,o);
+  const U n2=o.ReadWord(manager+4u),p2=o.ReadWord(n2);
+  StopOriginalEffectMode9(handle,o);
+  const U n3=o.ReadWord(n2+4u),p3=o.ReadWord(n3);
+  check(o.ReadByte(0x70c0u)==0xa1u&&o.ReadWord(0x70d0u)==0xdeadbeefu&&o.ReadByte(0x81b4u)==0xffu);
+  check(!o.ReadWord(handle+4u)&&!o.ReadWord(list)&&o.ReadByte(p3+12u)==9u&&o.ReadWord(p3+4u)==0u);
+  RemoveOriginalScriptFrame(manager+4u,n3,o);o.ReleaseVmValue(p3,16u,16u);
+  RemoveOriginalScriptFrame(manager+4u,n2,o);o.ReleaseVmValue(p2,76u,23u);
+  check(o.live.empty()&&!o.ReadWord(manager+4u));
 }
