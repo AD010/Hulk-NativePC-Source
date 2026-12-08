@@ -61,3 +61,11 @@ Target: xbox_nativepc
 Cloud visual test: false
 Embedded guest sync: false
 Legacy exact request string retained for canonical one-shot policy.
+
+Windows Release to seed verified private caches and include independent upper MRT changes, 2026-12-08.
+Base: aeff63ef29fe0933f02a3c1632c8a212154c2a3e
+Windows source/MSVC gate 385: success.
+Target: xbox_nativepc
+Cloud visual test: false
+Embedded guest sync: false
+Legacy exact request string retained for canonical one-shot policy.
