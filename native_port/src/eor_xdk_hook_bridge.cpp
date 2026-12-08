@@ -6152,29 +6152,31 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       return false;
     }
   }
-  void ConsumeLiveChunk(CapturedNativePrefixQueue::Entry& chunk) noexcept {
-    if(!LiveFifoEnabled() || live_fatal_ || chunk.range.frame<=live_skip_through_)return;
+  // Return true only for an appended data delta. The owner Drain groups
+  // consecutive already-available deltas; checkpoints still run in order.
+  bool ConsumeLiveChunk(CapturedNativePrefixQueue::Entry& chunk) noexcept {
+    if(!LiveFifoEnabled() || live_fatal_ || chunk.range.frame<=live_skip_through_)return false;
     const auto sequence=chunk.range.frame;
     const auto epoch=gpu::SelectLiveChunkEpoch(sequence,live_source_.Sequence(),
         ActiveLiveFrame(),bool(chunk.checkpoint));
-    if(epoch==gpu::LiveChunkEpoch::Ignore)return;
+    if(epoch==gpu::LiveChunkEpoch::Ignore)return false;
     if(epoch==gpu::LiveChunkEpoch::Begin)ResetLiveSource();
     if(chunk.checkpoint) {
-      if(live_source_.Sequence()!=sequence || live_marks_.size()>=gpu::NativeSegmentCompletion::Capacity)return;
+      if(live_source_.Sequence()!=sequence || live_marks_.size()>=gpu::NativeSegmentCompletion::Capacity)return false;
       try {
         live_marks_.push_back(*chunk.checkpoint);
         if(!gpu::ValidNativeSegmentBoundaries(live_marks_,UINT32_MAX,live_marks_.front().device)) {
-          live_marks_.pop_back();return;
+          live_marks_.pop_back();return false;
         }
         SignalLiveMarks();
       } catch(...) {}
-      return;
+      return false;
     }
     if(!live_source_.Append(chunk.range,std::move(chunk.payload))) {
       if(ActiveLiveFrame()==sequence)RejectLiveOwner(sequence,"live FIFO delta discontinuity",true);
-      return;
+      return false;
     }
-    TryAdmitLiveSource();
+    return true;
   }
   void TryAdmitLiveSource() noexcept {
     retry_live_prefix_=false;
@@ -6448,6 +6450,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     // further deltas. A stale/sealed epoch is not retried.
     if(retry_live_prefix_)TryAdmitLiveSource();
     bool received_draw_prefix=false;
+    gpu::LivePrefixAdmissionBatch admission;
+    const auto admit=[&]() noexcept {
+      if(admission.Take())TryAdmitLiveSource();
+    };
     size_t shader_attempts=2; // bound driver waits per owner-thread Drain
     // A bounded FIFO drain on the existing exclusive native owner thread.
     // Shader demand and immutable model I/O can start before Present.
@@ -6461,6 +6467,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         else chunk=g_native_prefixes.Take();
       } catch(...) {return;}
       if(!chunk)break;
+      // Flush the assembled source BEFORE crossing a checkpoint/epoch
+      // or the bounded batch. Admission may create a live owner, so
+      // recheck the deferred newer-frame rule after it.
+      if(admission.Before(chunk->range.frame,bool(chunk->checkpoint)))admit();
       if(ActiveLiveFrame() && chunk->range.frame>ActiveLiveFrame()) {
         deferred_live_chunk_=std::move(chunk);break;
       }
@@ -6500,11 +6510,21 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
                 chunk->payload.calls,shader_attempts);
           }
         }
-        ConsumeLiveChunk(*chunk);
-      } else if(ActiveLiveFrame()==chunk->range.frame && ActiveLiveFrame()) {
-        RejectLiveOwner(chunk->range.frame,"invalid live FIFO payload",true);
+        if(ConsumeLiveChunk(*chunk) && !admission.Append(chunk->range.frame))
+          RejectLiveOwner(chunk->range.frame,"live FIFO batch ownership mismatch",bool(ActiveLiveFrame()));
+      } else {
+        // Do not execute an older buffered prefix of a contradicted epoch
+        // after a bad delta. Previously recorded GPU work still aborts.
+        if(admission.Frame()==chunk->range.frame) {
+          (void)admission.Take();live_source_.Reject();
+        }
+        if(ActiveLiveFrame()==chunk->range.frame && ActiveLiveFrame())
+          RejectLiveOwner(chunk->range.frame,"invalid live FIFO payload",true);
       }
     }
+    // The producer may be blocked before publishing another chunk.
+    // Never wait for more deltas or Present to admit the current batch.
+    admit();
 #endif
     try {
       std::lock_guard lock(g_mutex);

@@ -47,6 +47,21 @@ inline void TestLivePrefixStorageTransfer() {
     check(SelectLiveChunkEpoch(n,0,0,checkpoint)==
         (checkpoint?LiveChunkEpoch::Ignore:LiveChunkEpoch::Begin));
   }
+  using hulk::eor::gpu::LivePrefixAdmissionBatch;
+  for(uint64_t frame=1;frame<=4096;++frame) {
+    LivePrefixAdmissionBatch batch;
+    check(!batch.Take() && !batch.Before(frame,true) && !batch.Append(0));
+    for(size_t count=0;count<LivePrefixAdmissionBatch::MaxChunks;++count) {
+      check(!batch.Before(frame,false));
+      check(batch.Append(frame) && batch.Frame()==frame);
+      check(batch.Before(frame,true) && batch.Before(frame+1,false));
+      check(!batch.Append(frame+1));
+    }
+    check(batch.Before(frame,false) && !batch.Append(frame));
+    check(batch.Take() && !batch.Take() && !batch.Frame());
+    // A single delta at the end of Drain is immediately admissible.
+    check(batch.Append(frame) && batch.Take());
+  }
   unsigned moves=0;
   auto epoch=std::make_shared<const uint8_t>(uint8_t{0});
   hulk::eor::gpu::LivePrefixSource<Frame,Prefix,8,4> source;

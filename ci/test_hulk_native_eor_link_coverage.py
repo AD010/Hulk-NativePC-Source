@@ -472,6 +472,20 @@ class NativeEorLinkCoverage(unittest.TestCase):
         stop=source.split("void StopExclusiveEorFrames()",1)[1].split("#endif",1)[0]
         self.assertLess(stop.index("session->RetireLocked()"),stop.index("retired.swap(g_notify_exclusive_frame)"))
 
+    def test_live_prefix_admission_batches_only_available_contiguous_deltas(self):
+        source=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        session=source.split("class ExclusiveEorSession",1)[1].split("g_exclusive_session;",1)[0]
+        consume=session.split("bool ConsumeLiveChunk(",1)[1].split("void TryAdmitLiveSource()",1)[0]
+        self.assertNotIn("TryAdmitLiveSource();",consume)
+        self.assertIn("live_source_.Append(chunk.range,std::move(chunk.payload))",consume)
+        drain=session.split("void Drain() noexcept",1)[1]
+        gate=drain.index("if(admission.Before(chunk->range.frame,bool(chunk->checkpoint)))admit();")
+        self.assertLess(gate,drain.index("deferred_live_chunk_=std::move(chunk);"))
+        self.assertLess(gate,drain.index("if(chunk->checkpoint)"))
+        self.assertIn("if(ConsumeLiveChunk(*chunk) && !admission.Append(chunk->range.frame))",drain)
+        self.assertIn("(void)admission.Take();live_source_.Reject();",drain)
+        self.assertLess(drain.index("    admit();\n#endif"),drain.index("ClaimLatestIndependentIfSequence("))
+
     def test_fullscreen_overwrite_projection_reuses_exact_frame_proof(self):
         source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
         gate = source.split("std::optional<AutomaticSceneContract> ProjectAutomaticSceneContract(", 1)[1].split("std::optional<AutomaticSceneContract> OriginalTargetContract(", 1)[0]

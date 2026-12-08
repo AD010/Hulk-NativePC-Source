@@ -30,6 +30,27 @@ constexpr LiveChunkEpoch SelectLiveChunkEpoch(uint64_t incoming,uint64_t assembl
   if(checkpoint)return LiveChunkEpoch::Ignore;
   return LiveChunkEpoch::Begin;
 }
+// Only coalesce source deltas already available during this owner Drain.
+// Never wait for future work, cross a source epoch or move a checkpoint
+// beyond its prefix. Bound the amount of capture data before admission.
+class LivePrefixAdmissionBatch final {
+ public:
+  static constexpr size_t MaxChunks=8;
+  bool Before(uint64_t incoming,bool checkpoint) const noexcept {
+    return count_ && (checkpoint || incoming!=frame_ || count_>=MaxChunks);
+  }
+  bool Append(uint64_t frame) noexcept {
+    if(!frame || Before(frame,false))return false;
+    frame_=frame;++count_;return true;
+  }
+  bool Take() noexcept {
+    const bool ready=count_!=0;frame_=0;count_=0;return ready;
+  }
+  uint64_t Frame() const noexcept {return frame_;}
+ private:
+  uint64_t frame_=0;
+  size_t count_=0;
+};
 // Owner-thread assembly of immutable source deltas. A shared epoch identity
 // is minted by FrameCapture, never from a guest address or a GPU fence.
 // Completing an epoch does not authorize GPU work or source-ticket signals.
