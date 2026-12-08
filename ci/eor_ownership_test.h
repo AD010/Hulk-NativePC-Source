@@ -314,6 +314,7 @@ inline void TestOriginalOwnership() {
   TestOriginalDisposalSpecialLoad();
   TestOriginalDisposalArchiveStreams();
   TestOriginalDisposalArchivePaths();
+  TestOriginalDisposalFileSystem();
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();
   TestOriginalObjectEventTeardown();

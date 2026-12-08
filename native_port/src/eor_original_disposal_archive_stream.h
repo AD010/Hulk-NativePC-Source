@@ -17,14 +17,17 @@ template<class Ops> void MergeOriginalDisposalResource(std::uint32_t destination
 // USA 825B6828. scratch is the source-width temporary stream pointer.
 // Closing occurs under the owner lock; the source slot is cleared before
 // callback and cleared again afterwards. File-system lookup remains explicit.
-template<class Ops> void CloseOriginalDisposalArchive(std::uint32_t owner,std::uint32_t index,std::uint32_t scratch,Ops& ops){
+template<class Ops,class FileSystem> void CloseOriginalDisposalArchiveWithServices(std::uint32_t owner,std::uint32_t index,std::uint32_t scratch,Ops& ops,FileSystem& filesystem){
   ops.LockOriginalDisposalTicket(owner+4u,0xffffffffu);
   if(const auto archive=FindOriginalDisposalArchiveByIndex(owner,index,ops)){
     const auto stream=ops.ReadWord(archive+32u);ops.WriteWord(scratch,stream);ops.WriteWord(archive+32u,0u);
-    if(stream){const auto fs=ops.CallOriginalDisposalFileSystem();ops.CallOriginalDisposalCloseStream(ops.ReadWord(ops.ReadWord(fs)+8u),fs,scratch);}
+    if(stream){const auto fs=filesystem.CallOriginalDisposalFileSystem();filesystem.CallOriginalDisposalCloseStream(ops.ReadWord(ops.ReadWord(fs)+8u),fs,scratch);}
     ops.WriteWord(archive+32u,0u);ops.WriteWord(archive+16u,0xffffffffu);
   }
   ops.UnlockOriginalDisposalTicket(owner+4u);
+}
+template<class Ops> void CloseOriginalDisposalArchive(std::uint32_t owner,std::uint32_t index,std::uint32_t scratch,Ops& ops){
+  CloseOriginalDisposalArchiveWithServices(owner,index,scratch,ops,ops);
 }
 // USA 825B6A20. Same-mode cached streams are retained. A mode change closes
 // and reconfigures, then opens. Reconfiguration825B6710 is still an explicit
@@ -32,7 +35,7 @@ template<class Ops> void CloseOriginalDisposalArchive(std::uint32_t owner,std::u
 // the final stack argument. The original retries indefinitely until a stream
 // exists: caller must supply a progressing real filesystem/recovery service.
 // Archive topology must be externally serialized across unlock/reconfigure.
-template<class Ops,class Reconfigure> bool OpenOriginalDisposalArchiveWithReconfigure(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure){
+template<class Ops,class Reconfigure,class FileSystem> bool OpenOriginalDisposalArchiveWithServices(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure,FileSystem& filesystem){
   ops.LockOriginalDisposalTicket(owner+4u,0xffffffffu);
   const auto archive=FindOriginalDisposalArchiveByIndex(owner,index,ops);
   // Original exits with the lock held on a missing archive. Preserve
@@ -40,19 +43,22 @@ template<class Ops,class Reconfigure> bool OpenOriginalDisposalArchiveWithReconf
   if(!archive){ops.UnlockOriginalDisposalTicket(owner+4u);return false;}
   auto stream=ops.ReadWord(archive+32u);ops.UnlockOriginalDisposalTicket(owner+4u);
   const auto previous_mode=ops.ReadWord(archive+16u);ops.WriteWord(archive+20u,mode);
-  if(mode!=previous_mode){CloseOriginalDisposalArchive(owner,index,close_scratch,ops);stream=0u;ops.WriteWord(archive+32u,0u);reconfigure(archive,ops.ReadWord(owner+48u));}
+  if(mode!=previous_mode){CloseOriginalDisposalArchiveWithServices(owner,index,close_scratch,ops,filesystem);stream=0u;ops.WriteWord(archive+32u,0u);reconfigure(archive,ops.ReadWord(owner+48u));}
   if(stream)return true;
   do{
     ops.WriteWord(0x82ed362cu,ops.ReadWord(owner+72u));
-    const auto fs=ops.CallOriginalDisposalFileSystem();
+    const auto fs=filesystem.CallOriginalDisposalFileSystem();
     const auto mode68=ops.ReadByte(owner+68u),mode61=ops.ReadByte(owner+61u),mode62=ops.ReadByte(owner+62u);
     const auto flags=ops.ReadWord(archive+24u),path=ops.ReadWord(archive+8u);
-    ops.CallOriginalDisposalOpenStream(ops.ReadWord(ops.ReadWord(fs)+4u),fs,archive+32u,path,0x82002dd0u,mode62?1u:0u,flags,mode61?1u:0u,8u,mode68?2u:1u);
+    filesystem.CallOriginalDisposalOpenStream(ops.ReadWord(ops.ReadWord(fs)+4u),fs,archive+32u,path,0x82002dd0u,mode62?1u:0u,flags,mode61?1u:0u,8u,mode68?2u:1u);
     ops.WriteWord(0x82ed362cu,0u);
     if(ops.ReadWord(archive+32u))break;
     const auto manager=ops.ReadWord(0x82e72ddcu);ops.CallOriginalDisposalOpenRetry(ops.ReadWord(ops.ReadWord(manager)+92u),manager);
   }while(!ops.ReadWord(archive+32u));
   return true;
+}
+template<class Ops,class Reconfigure> bool OpenOriginalDisposalArchiveWithReconfigure(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure){
+  return OpenOriginalDisposalArchiveWithServices(owner,index,mode,close_scratch,ops,reconfigure,ops);
 }
 template<class Ops> void OpenOriginalDisposalArchive(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops){
   (void)OpenOriginalDisposalArchiveWithReconfigure(owner,index,mode,close_scratch,ops,[&](auto a,auto b){ops.CallOriginalDisposalArchiveReconfigure(a,b);});
