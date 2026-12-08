@@ -14,6 +14,7 @@
 #include "eor_original_vm_context_boss_range_builders.h"
 #include "eor_original_vm_context_damage_builders.h"
 #include "eor_original_vm_context_input_builders.h"
+#include "eor_original_vm_context_run_builders.h"
 #include "eor_original_vm_context_sprint_builders.h"
 #include "eor_original_vm_context_ground_builders.h"
 #include "eor_original_vm_context_combat_extra_builders.h"
@@ -58,6 +59,7 @@ template<class Ops> bool TryBuildOriginalContextNative(std::uint32_t method,std:
       if(TryBuildOriginalContextBossRange(method,frame,ops))return true;
       if(TryBuildOriginalContextDamage(method,frame,ops))return true;
       if(TryBuildOriginalContextInput(method,frame,ops))return true;
+      if(TryBuildOriginalContextRun(method,frame,ops))return true;
       if(TryBuildOriginalContextSprint(method,frame,ops))return true;
       if(TryBuildOriginalContextGround(method,frame,ops))return true;
       if(TryBuildOriginalContextCombatExtra(method,frame,ops))return true;
