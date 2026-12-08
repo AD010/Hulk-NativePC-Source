@@ -1072,9 +1072,16 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         const auto surface=fixed.ReadOriginalXenosRegister(0x2000u);
         const auto color=xdk::ReadOriginalColorSlotState(fixed,slot);
         if(!a.guest_object || a.guest_object!=cmd.captured_resolve_color_owner ||
-           !a.extent || !surface || !color || ((*surface>>16u)&3u)>2u ||
-           (*surface&0x3fffu)<a.extent->width)
+           !a.extent || !surface || !color || ((*surface>>16u)&3u)>2u)
           return reject("upper color Resolve source layout");
+        // An independently initialized upper image uses the exact XDK
+        // object's logical dimensions, not the obsolete EDRAM pitch.
+        // Preserve the physical-pitch guard for legacy content handoffs.
+        const bool independent_storage=independent_epochs && a.description &&
+            xdk::MatchesLogicalSurface(*a.description,a.guest_object,*a.extent,
+                1u<<((*surface>>16u)&3u),color->format,false);
+        if(!independent_storage && (*surface&0x3fffu)<a.extent->width)
+          return reject("upper color Resolve source pitch");
         if(a.description && !xdk::MatchesLogicalSurface(*a.description,a.guest_object,*a.extent,
              1u<<((*surface>>16u)&3u),color->format,false))
           return reject("upper color Resolve logical image description");

@@ -746,6 +746,27 @@ int main() {
       upper_copy.captured_resolve_color_owner=upper_id;
       initialized.commands.insert(initialized.commands.end()-2,upper_copy);
       assert(gpu::HasIndependentOriginalSurfaceEpochs(initialized));
+      // All three upper slots must be independently allocated from the
+      // captured image object when the obsolete tile pitch is absent.
+      auto logical_upper=initialized;
+      auto& logical_copy=logical_upper.commands[logical_upper.commands.size()-3u];
+      auto logical_state=std::make_shared<OriginalVsMatrices>(*logical_copy.captured_resolve_targets);
+      auto& logical_slot=(*logical_state->original_color_attachments)[slot];
+      logical_slot.description=OriginalSurfaceObject{upper_id,*logical_slot.extent,1u,0u,0u};
+      logical_copy.captured_resolve_targets=logical_state;
+      auto logical_fixed=std::make_shared<OriginalXdkFixedGraphicsState>(*logical_copy.captured_resolve_fixed);
+      logical_fixed->original_register_values[0]&=~0x3fffu;
+      logical_copy.captured_resolve_fixed=logical_fixed;
+      const auto logical_plan=gpu::PlanOriginalNativeTargets(logical_upper,1280,720);
+      assert(logical_plan && logical_plan->format.original_graph.HasResolve(0x200u) &&
+             logical_plan->format.original_graph.ColorBacking(upper_id)==upper_id);
+      auto mismatch=logical_upper;
+      auto wrong_shape=std::make_shared<OriginalVsMatrices>(*logical_copy.captured_resolve_targets);
+      (*wrong_shape->original_color_attachments)[slot].description->samples=4u;
+      mismatch.commands[mismatch.commands.size()-3u].captured_resolve_targets=wrong_shape;
+      assert(!gpu::PlanOriginalNativeTargets(mismatch,1280,720));
+      (*wrong_shape->original_color_attachments)[slot].description.reset();
+      assert(!gpu::PlanOriginalNativeTargets(mismatch,1280,720));
       auto missing=initialized;
       auto& last_clear=missing.commands[missing.commands.size()-4u];
       last_clear.captured_clear->flags&=~(1u<<slot);
