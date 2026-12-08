@@ -1491,6 +1491,25 @@ class NativeEorLinkCoverage(unittest.TestCase):
                 patch_headless_provider_guard(sdk)
             self.assertEqual(path.read_text(encoding="utf-8"), "unexpected SDK")
 
+    def test_optional_private_cache_miss_is_not_a_failed_workflow_step(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for name, following in (
+            ("Restore private content-addressed Windows compiler cache", "Restore private PPC Codegen candidate"),
+            ("Restore private PPC Codegen candidate", "Compile independent Vulkan EoR Hulk"),
+        ):
+            block = workflow.split("      - name: " + name, 1)[1].split("      - name: " + following, 1)[0]
+            self.assertIn("secrets.HULK_PRIVATE_REPO_TOKEN", block)
+            self.assertIn("destination is not verified private", block)
+            self.assertIn("gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets", block)
+            self.assertIn("$listRc = $LASTEXITCODE", block)
+            self.assertIn("elseif ($names -ccontains $asset)", block)
+            self.assertIn("$downloadRc = $LASTEXITCODE", block)
+            self.assertIn("Private cache inventory unavailable", block)
+            self.assertIn("Private cache download failed", block)
+            self.assertTrue(block.rstrip().endswith("exit 0"))
+            self.assertLess(block.index("elseif ($names -ccontains $asset)"), block.index("gh release download"))
+            self.assertLess(block.index("Add-Content -LiteralPath $env:GITHUB_ENV"), block.rindex("exit 0"))
+
     def test_retail_removes_cached_developer_probes(self):
         import patch_sdk_hulk_thread_probe as thread_probe
         import patch_sdk_hulk_world_stream_trace as stream_trace
