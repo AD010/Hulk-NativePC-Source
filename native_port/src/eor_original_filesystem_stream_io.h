@@ -58,11 +58,14 @@ template<class Ops> std::uint32_t RegisterOriginalFileStream(std::uint32_t p,Ops
 }
 // USA 826F4B90 / 826D9048. Shared buffer forgets the stream before
 // unlinking its first list node. No payload deletion in the list routine.
-template<class Ops> void UnregisterOriginalFileStream(std::uint32_t p,Ops& ops){
+template<class Ops,class Forget> void UnregisterOriginalFileStreamWithForget(std::uint32_t p,Ops& ops,Forget forget){
   ops.WriteWord(p,0x82072f08u);const auto fs=GetOriginalFileSystem(ops);ops.LockOriginalDisposalTicket(fs+24u,0xffffffffu);
-  auto node=ops.ReadWord(fs+20u);if(const auto buffer=ops.ReadWord(fs+56u))ops.CallOriginalFileStreamForgetBuffer(buffer,p);
+  auto node=ops.ReadWord(fs+20u);if(const auto buffer=ops.ReadWord(fs+56u))forget(buffer,p);
   for(;node;node=ops.ReadWord(node+8u))if(ops.ReadWord(node)==p){RemoveOriginalEmitterQueueNode(fs+20u,node,ops);break;}
   ops.UnlockOriginalDisposalTicket(fs+24u);ops.WriteWord(0x82ed3620u,ops.ReadWord(0x82ed3620u)-1u);
+}
+template<class Ops> void UnregisterOriginalFileStream(std::uint32_t p,Ops& ops){
+  UnregisterOriginalFileStreamWithForget(p,ops,[&](auto b,auto s){ops.CallOriginalFileStreamForgetBuffer(b,s);});
 }
 // USA 826F51A8. Virtual delete is responsible for actual object lifetime.
 template<class Ops> void CloseOriginalFileStreamHandle(std::uint32_t p,Ops& ops){

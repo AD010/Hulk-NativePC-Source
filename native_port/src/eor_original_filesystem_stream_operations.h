@@ -53,12 +53,15 @@ template<class Ops> std::uint64_t OriginalFileStreamSize(std::uint32_t p,std::ui
 // USA 826F57D0 / 826F5D18: both deleting destructors call the base
 // unregister, then free if flags bit0 is set. Neither closes the handle
 // or releases the descriptor; those belong to the virtual72 close methods.
-template<class Ops> std::uint32_t DestroyOriginalFileStream(std::uint32_t p,std::uint32_t flags,bool buffered,Ops& ops){
+template<class Ops,class Forget> std::uint32_t DestroyOriginalFileStreamWithForget(std::uint32_t p,std::uint32_t flags,bool buffered,Ops& ops,Forget forget){
   if(buffered)ops.WriteWord(p,0x82073aa0u);
   ops.WriteWord(p,0x82073a48u);
-  UnregisterOriginalFileStream(p,ops);
+  UnregisterOriginalFileStreamWithForget(p,ops,forget);
   if(flags&1u)ops.ReleaseVmValue(p,buffered?824u:796u,buffered?29u:1u);
   return p;
+}
+template<class Ops> std::uint32_t DestroyOriginalFileStream(std::uint32_t p,std::uint32_t flags,bool buffered,Ops& ops){
+  return DestroyOriginalFileStreamWithForget(p,flags,buffered,ops,[&](auto b,auto s){ops.CallOriginalFileStreamForgetBuffer(b,s);});
 }
 // USA 826F5E80. Buffered close releases the owned descriptor before
 // closing the handle and performing the virtual deleting destructor.
