@@ -19,13 +19,16 @@ template<class Ops> std::uint32_t ReserveOriginalDisposalTicket(std::uint32_t se
 // USA 8260D568, slot56 of 82068FE8. Mandatory 36/36 allocation.
 // The original only clears the specified fields; queue826DD2A8 is an
 // explicit transport boundary. The list belongs to the worker after submit.
-template<class Ops> std::uint32_t SubmitOriginalDisposalTicketNative(std::uint32_t service,std::uint32_t list,Ops& ops){
+template<class Ops,class Queue> std::uint32_t SubmitOriginalDisposalTicketWithQueue(std::uint32_t service,std::uint32_t list,Ops& ops,Queue enqueue){
   const auto cmd=ops.AllocateVmValue(36u,36u);
   ops.WriteWord(cmd,7u);ops.WriteWord(cmd+8u,0u);
   const auto ticket=ReserveOriginalDisposalTicket(service,ops);
   ops.WriteWord(cmd+12u,ticket);ops.WriteWord(service+96u+12u*ticket,0u);
   ops.WriteWord(cmd+4u,0u);ops.WriteByte(cmd+24u,0u);ops.WriteWord(cmd+28u,list);
-  ops.EnqueueOriginalDisposalTicketCommand(service+3212u,cmd,1u);return ticket;
+  enqueue(service+3212u,cmd,1u);return ticket;
+}
+template<class Ops> std::uint32_t SubmitOriginalDisposalTicketNative(std::uint32_t service,std::uint32_t list,Ops& ops){
+  return SubmitOriginalDisposalTicketWithQueue(service,list,ops,[&](auto queue,auto cmd,auto blocking){ops.EnqueueOriginalDisposalTicketCommand(queue,cmd,blocking);});
 }
 // USA 8260D758 and 8260D740 (slots60 and64). Poll reads service+96.
 // The worker receives the secondary thread subobject service+4, so its
