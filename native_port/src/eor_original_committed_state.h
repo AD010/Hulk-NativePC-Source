@@ -27,6 +27,18 @@ inline constexpr bool OriginalSettingsRecoveryStateAllowed(
     std::optional<std::uint32_t> committed) noexcept {
   return !required || (committed && *committed==*required);
 }
+// A missed Settings StateEnter may be recovered only from the original
+// authenticated interpreter owner while its *committed* state already
+// matches the requested state. This is not permission to synthesize a VM
+// transition, create an arbitrary widget, or steal a title-menu input.
+inline constexpr bool OriginalActiveSettingsRecoveryAllowed(
+    bool live_owner_matched,bool enabled,
+    std::optional<std::uint32_t> requested,
+    std::optional<std::uint32_t> committed,
+    bool installed) noexcept {
+  return live_owner_matched && enabled && !installed &&
+      requested && *requested!=0u && committed && *committed==*requested;
+}
 // A real StateEnter removes the speculative request requirement. A
 // later pre-call state_r observation must not downgrade that evidence.
 inline void MergeOriginalStateRecoveryRequirement(std::optional<std::uint32_t>& existing,
