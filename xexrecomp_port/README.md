@@ -259,3 +259,25 @@ manifest hashes, forbidden-file exclusions, duplicate dependency rejection
 and missing import-library rejection. It does not prove actual Windows
 compilation or successful first-launch compilation/gameplay. The manual
 workflow and existing default release target are unchanged.
+
+## Shared USA watchdog and first-fence ownership
+
+The 6534 direct XEXRecomp build now imports the existing EoR
+eor_native_gpu_watchdog.h rather than implementing the same PPC routine
+again. The original ten authenticated callsites use its checked
+stack-state transaction; the native render owner is flushed before
+the poll. Inaccessible mappings, unrecognized callsites and real
+timeouts retain the original recovery path. The host wrapper checks
+Windows page permissions before reading or writing. The previously
+generic D3D_WaitForGpu unconditionally returned true, even for the
+original disabled-watchdog branch.
+
+PassFence no longer writes a completed guest ticket solely because
+the renderer was not initialized. It initializes the selected native
+backend and submits through its physical completion queue.
+
+All source patch anchors were checked and reversed to the original
+pinned SDK source. The shared watchdog arithmetic was previously
+differentially verified; the Windows wrapper itself is not yet
+compiled or runtime-tested. The CPU-fence flag, legacy recovery
+path and segmented allocator still need independent migration.

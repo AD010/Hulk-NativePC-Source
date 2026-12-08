@@ -40,6 +40,9 @@ configure_file("src/sdk/hulk_6534_indexed_up.h"
     "${SDK}/runtime/xdk/hulk_6534_indexed_up.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_event.h"
     "${SDK}/runtime/xdk/hulk_6534_event.h" COPYONLY)
+# Reuse the same verified USA watchdog as the active EoR port.
+configure_file("../native_port/src/eor_native_gpu_watchdog.h"
+    "${SDK}/runtime/xdk/eor_native_gpu_watchdog.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_query_samples.h"
     "${SDK}/runtime/gpu/hulk_6534_query_samples.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_fence_delivery.h"
