@@ -61,6 +61,14 @@ $stage='downloader_setup'
   }
   if(-not $downloaded) { throw 'Existing Drive archive download incomplete after bounded retries (access, quota or transport)' }
   Write-Host '[HULK/CLOUD-INPUT] Original archive byte length verified.'
+  $stage='drive_archive_digest'
+  # Read from the existing owner's Drive metadata. This identifies the
+  # exact 7z generation before unpacking, in addition to the XEX and ARC
+  # checks performed on the extracted original disc.
+  $expectedArchive='2c73688e4d7875d080bfd8fe35fd8534cb07122dc39d477f74368e8d30c1fd05'
+  $actualArchive=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+  if($actualArchive -ne $expectedArchive){throw 'Original Drive archive fingerprint mismatch'}
+  $inputStatus['archive_sha256']=$actualArchive
   $stage='archive_extract'
   $seven=(Get-Command 7z.exe -ErrorAction Stop).Source
   & $seven x $archive "-o$unpack" -y *>> $log
@@ -152,8 +160,11 @@ $stage='downloader_setup'
   # resource lies within the same selected physical archive. No fake mips.
   & python (Join-Path $PSScriptRoot 'verify_hulk_cloud_archive_ranges.py') $family.index $family.models $family.textures $(if($family.streams){$family.streams}else{'-'})
   if($LASTEXITCODE -ne 0){throw 'Original graphics archive indexed ranges invalid'}
+  $stage='source_gameplay_family'
+  & python (Join-Path $PSScriptRoot 'verify_hulk_cloud_archive_ranges.py') --game-root $gameRoot
+  if($LASTEXITCODE -ne 0){throw 'Original USA gameplay archive family mismatch'}
   $inputStatus.state='verified'
-  Write-Host '[HULK/CLOUD-INPUT] Original USA XEX, supported index and graphics archive ranges verified.'
+  Write-Host '[HULK/CLOUD-INPUT] Original USA XEX and coherent gameplay/graphics archive family verified.'
 } catch {
   $inputStatus.state='failed'
   # Publish only a fixed stage identifier, not private paths, Drive IDs,
