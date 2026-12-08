@@ -329,9 +329,47 @@ VULKAN_RECORDING_PAIRS = [
   ]
 ]
 
+VULKAN_WSI_PAIRS = [
+  [
+    "    VkSurfaceCapabilitiesKHR caps;\n    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps);",
+    "    VkSurfaceCapabilitiesKHR caps{};\n    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {\n        lost_ = true;\n        return false;\n    }"
+  ],
+  [
+    "    for (int i = 0; i < kTries && r == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR; i++) {\n        if (i) Sleep(25);\n        r = vkCreateSwapchainKHR(device_, &ci, nullptr, &swapchain_);\n    }\n    if (r != VK_SUCCESS) {\n        swapchain_ = old;\n        LOGE(\"Vulkan: no swap chain (%d)\", int(r));\n        return false;\n    }\n    DestroySwapImages();",
+    "    VkSwapchainKHR next = VK_NULL_HANDLE;\n    // oldSwapchain is retired by the first create attempt, even on error.\n    // Retain its handle only for destruction by the render owner.\n    for (int i = 0; i < (old ? 1 : kTries) && r == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR; i++) {\n        if (i) Sleep(25);\n        r = vkCreateSwapchainKHR(device_, &ci, nullptr, &next);\n    }\n    if (r != VK_SUCCESS) {\n        lost_ = true;\n        LOGE(\"Vulkan: no swap chain (%d)\", int(r));\n        return false;\n    }\n    swapchain_ = next;\n    DestroySwapImages();"
+  ],
+  [
+    "    vkGetSwapchainImagesKHR(device_, swapchain_, &count, nullptr);\n    std::vector<VkImage> images(count);\n    vkGetSwapchainImagesKHR(device_, swapchain_, &count, images.data());\n    for (VkImage image : images) {",
+    "    if (vkGetSwapchainImagesKHR(device_, swapchain_, &count, nullptr) != VK_SUCCESS || !count) {\n        lost_ = true;\n        return false;\n    }\n    std::vector<VkImage> images(count);\n    if (vkGetSwapchainImagesKHR(device_, swapchain_, &count, images.data()) != VK_SUCCESS ||\n        !count || count > images.size()) {\n        lost_ = true;\n        return false;\n    }\n    images.resize(count);\n    for (VkImage image : images) {"
+  ],
+  [
+    "        vkCreateImageView(device_, &vi, nullptr, &i.attach);\n        swap_images_.push_back(i);\n        VkSemaphore s = VK_NULL_HANDLE;\n        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};\n        vkCreateSemaphore(device_, &si, nullptr, &s);\n        rendered_.push_back(s);",
+    "        if (vkCreateImageView(device_, &vi, nullptr, &i.attach) != VK_SUCCESS) {\n            lost_ = true;\n            return false;\n        }\n        swap_images_.push_back(i);\n        VkSemaphore s = VK_NULL_HANDLE;\n        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};\n        if (vkCreateSemaphore(device_, &si, nullptr, &s) != VK_SUCCESS) {\n            lost_ = true;\n            return false;\n        }\n        rendered_.push_back(s);"
+  ],
+  [
+    "    vkDeviceWaitIdle(device_);\n    return CreateSwapChain() && swapchain_;",
+    "    if (vkDeviceWaitIdle(device_) != VK_SUCCESS) {\n        lost_ = true;\n        return false;\n    }\n    return CreateSwapChain() && !lost_ && swapchain_ && !swap_images_.empty() &&\n        swap_images_.size() == rendered_.size();"
+  ],
+  [
+    "bool VulkanBackend::Acquire(uint32_t& index) {\n    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, CurrentFrame().acquired, VK_NULL_HANDLE,\n                                       &index);\n    if (r == VK_ERROR_OUT_OF_DATE_KHR) {\n        swap_stale_ = true;\n        return false;\n    }\n    if (r == VK_SUBOPTIMAL_KHR) swap_stale_ = true;\n    if (r == VK_ERROR_DEVICE_LOST && !lost_.exchange(true)) LOGE(\"Vulkan: the GPU is lost\");\n    return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;\n}",
+    "bool VulkanBackend::Acquire(uint32_t& index) {\n    if (lost_) return false;\n    if (!swapchain_ || swap_images_.empty() || swap_images_.size() != rendered_.size()) {\n        lost_ = true;\n        return false;\n    }\n    // Finite wait: minimized/occluded windows need not guarantee progress.\n    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, 100000000ull, CurrentFrame().acquired, VK_NULL_HANDLE,\n                                       &index);\n    if (r == VK_ERROR_OUT_OF_DATE_KHR) {\n        swap_stale_ = true;\n        return false;\n    }\n    if (r == VK_TIMEOUT || r == VK_NOT_READY) return false;\n    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {\n        lost_ = true;\n        LOGE(\"Vulkan: acquire failed (%d)\", int(r));\n        return false;\n    }\n    if (index >= swap_images_.size() || !swap_images_[index].attach || !rendered_[index]) {\n        lost_ = true;\n        return false;\n    }\n    if (r == VK_SUBOPTIMAL_KHR) swap_stale_ = true;\n    return true;\n}"
+  ],
+  [
+    "    bool shown = ResizeSwap() && Acquire(index);\n    if (!shown) {",
+    "    bool shown = ResizeSwap() && Acquire(index);\n    if (lost_) return;\n    if (!shown) {"
+  ],
+  [
+    "    if (failed && !std::exchange(present_failed_, true)) LOGE(\"Vulkan: present failed (%d)\", int(r));",
+    "    if (failed) {\n        // A failed present need not have consumed the render semaphore.\n        // Never reuse it in this backend generation without proof.\n        lost_ = true;\n        if (!std::exchange(present_failed_, true)) LOGE(\"Vulkan: present failed (%d)\", int(r));\n    }"
+  ]
+]
+
 def apply(source, expected, pairs):
     original = source
     if expected == "2a14ec1933a6f6da7121ba59eb5edd13e1feda52":
+        for before, after in reversed(VULKAN_WSI_PAIRS):
+            if original.count(after) == 1:
+                original = original.replace(after, before)
         for before, after in reversed(VULKAN_RECORDING_PAIRS):
             if original.count(after) == 1:
                 original = original.replace(after, before)
@@ -358,6 +396,10 @@ def apply(source, expected, pairs):
         for before, after in VULKAN_RECORDING_PAIRS:
             if original.count(before) != 1:
                 raise ValueError("Unexpected Vulkan recording source")
+            original = original.replace(before, after)
+        for before, after in VULKAN_WSI_PAIRS:
+            if original.count(before) != 1:
+                raise ValueError("Unexpected Vulkan WSI source")
             original = original.replace(before, after)
     return original
 
