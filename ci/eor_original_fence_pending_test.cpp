@@ -48,7 +48,7 @@ static void TestNativeWatchdogSteps(){
       case id+332u:return 12u;case device+10888u:return same_thread?12u:13u;
       case device+11004u:return uint32_t(reset);case watchdog+12u:return now-elapsed;
       default:std::abort();}};
-    auto byte=[&](uint32_t a)->std::optional<uint8_t>{Check(a==device+10941u);return disabled?2u:0u;};
+    auto byte=[&](uint32_t a)->std::optional<uint8_t>{Check(a==device+10941u);return uint8_t(disabled?2u:0u);};
     auto plan=PlanNativeWatchdogStep(watchdog,tls,word,byte);
     if(disabled){Check(plan && !plan->keep_waiting && !plan->count && n==1u);}
     else if(!changed && !(same_thread&&reset) && elapsed>=5000u){Check(!plan);}

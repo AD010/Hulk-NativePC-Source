@@ -3,6 +3,7 @@
 #include "../native_port/src/eor_original_surface_epochs.h"
 #include "../native_port/src/eor_original_pipeline_state_key.h"
 #include <sstream>
+#include <iostream>
 #undef NDEBUG
 #include <cassert>
 #include <memory>
@@ -727,7 +728,23 @@ int main() {
       auto copied=masked;copied.commands[copied.commands.size()-2u].gpr[1]=slot;
       assert(!gpu::HasIndependentOriginalSurfaceEpochs(copied));
       auto initialized=masked;
+      // The shared-backing fixture uses synthetic RT0 id 2. A real
+      // MRT ClearF requires every consumed wrapper, including RT0,
+      // to be DWORD-aligned. Keep the strict production ownership gate.
       for(auto& event:initialized.commands) {
+        if(event.kind==CommandKind::SetRenderTarget && !event.gpr[1] && event.gpr[2]==2u)
+          event.gpr[2]=8u;
+        const auto align_rt0=[](const std::shared_ptr<const OriginalVsMatrices>& state) {
+          if(!state || state->original_rt0_guest_object!=2u)return state;
+          auto aligned=std::make_shared<OriginalVsMatrices>(*state);
+          aligned->original_rt0_guest_object=8u;
+          (*aligned->original_color_attachments)[0].guest_object=8u;
+          return std::shared_ptr<const OriginalVsMatrices>(aligned);
+        };
+        event.captured_clear_targets=align_rt0(event.captured_clear_targets);
+        event.captured_resolve_targets=align_rt0(event.captured_resolve_targets);
+        if(!event.gpr[1] && event.kind==CommandKind::Resolve && event.captured_resolve_color_owner==2u)
+          event.captured_resolve_color_owner=8u;
         if(event.captured_clear_targets) {
           auto state=std::make_shared<OriginalVsMatrices>(*event.captured_clear_targets);
           (*state->original_color_attachments)[slot].extent=state->original_color_extent;
@@ -757,7 +774,10 @@ int main() {
       auto logical_fixed=std::make_shared<OriginalXdkFixedGraphicsState>(*logical_copy.captured_resolve_fixed);
       logical_fixed->original_register_values[0]&=~0x3fffu;
       logical_copy.captured_resolve_fixed=logical_fixed;
-      const auto logical_plan=gpu::PlanOriginalNativeTargets(logical_upper,1280,720);
+      const char* logical_rejection=nullptr;
+      const auto logical_plan=gpu::PlanOriginalNativeTargets(logical_upper,1280,720,&logical_rejection);
+      if(!logical_plan)std::cerr<<"upper slot "<<slot<<" logical Resolve rejected: "
+          <<(logical_rejection?logical_rejection:"unclassified")<<'\n';
       assert(logical_plan && logical_plan->format.original_graph.HasResolve(0x200u) &&
              logical_plan->format.original_graph.ColorBacking(upper_id)==upper_id);
       auto mismatch=logical_upper;
