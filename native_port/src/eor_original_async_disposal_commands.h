@@ -1,0 +1,60 @@
+#pragma once
+#include "eor_original_async_disposal_transport.h"
+
+namespace hulk::eor::source_fields {
+// USA 8260E3B8 switch table 82068F40. Recover cases 1,4,5,6,8;
+// case7 remains the existing exact body. Callbacks are synchronous source
+// ABI boundaries, not replacements for unresolved virtual/resource methods.
+// worker is the secondary thread object (complete manager +4).
+template<class Ops> bool ExecuteOriginalDisposalAdditionalCommand(std::uint32_t worker,std::uint32_t cmd,Ops& ops){
+  const auto opcode=ops.ReadWord(cmd);
+  if(opcode==1u){ // 8260E4D0: snapshot semaphore before command release
+    const auto semaphore=ops.ReadWord(cmd+32u);
+    ops.ReleaseVmValue(cmd,36u,36u);
+    (void)SignalOriginalDisposalSemaphore(semaphore,ops);
+    return true;
+  }
+  if(opcode==4u||opcode==5u){ // 8260E604 / 8260E644
+    std::uint32_t ticket=0u;
+    if(opcode==5u){ticket=ops.ReadWord(cmd+12u);ops.WriteWord(worker+92u+12u*ticket,1u);}
+    const auto object=ops.ReadWord(cmd+28u);
+    const auto parameter=ops.ReadWord(cmd+16u);
+    const auto prepare=ops.ReadWord(ops.ReadWord(object)+12u);
+    ops.CallOriginalDisposalPrepare(prepare,object,parameter,0u);
+    const auto target=ops.ReadWord(cmd+28u);
+    const auto arg2=ops.ReadWord(cmd+20u),arg1=ops.ReadWord(cmd+32u);
+    const auto execute=ops.ReadWord(ops.ReadWord(target)+4u);
+    const auto result=ops.CallOriginalDisposalExecute(execute,target,arg1,arg2);
+    ops.WriteWord(cmd+20u,result);
+    if(opcode==5u)ops.WriteWord(worker+84u+12u*ticket,result);
+    if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
+    if(opcode==5u)ops.WriteWord(worker+92u+12u*ticket,2u);
+    return true;
+  }
+  if(opcode==6u){ // 8260E4F0: resolve pointer and conditional callback
+    const auto entry=worker+12u*ops.ReadWord(cmd+12u);
+    ops.WriteWord(entry+92u,1u);
+    const auto pointer=ops.ReadWord(cmd+32u);
+    const auto resolved=ops.CallOriginalDisposalResolve(pointer,0x82e7c9c0u);
+    if(resolved)ops.CallOriginalDisposalResolved(resolved);
+    ops.WriteWord(entry+92u,2u);
+    if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
+    return true;
+  }
+  if(opcode==8u){ // 8260E750: raw function pointer, not virtual dispatch
+    const auto argument=ops.ReadWord(cmd+32u),function=ops.ReadWord(cmd+28u);
+    const auto result=ops.CallOriginalDisposalFunction(function,argument);
+    ops.WriteWord(cmd+20u,result);
+    if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
+    return true;
+  }
+  return false;
+}
+// Source ring + recovered cases; explicit caller owns cases 2/3 and unknown
+// opcodes. Existing opcode7-only step is kept for compatibility.
+template<class Ops,class Unknown> bool ExecuteOriginalDisposalExpandedWorkerStep(std::uint32_t service,std::uint32_t scratch,Ops& ops,Unknown unknown){
+  return ExecuteOriginalDisposalWorkerStep(service,scratch,ops,[&](auto worker,auto cmd){
+    if(!ExecuteOriginalDisposalAdditionalCommand(worker,cmd,ops))unknown(worker,cmd);
+  });
+}
+} // namespace hulk::eor::source_fields
