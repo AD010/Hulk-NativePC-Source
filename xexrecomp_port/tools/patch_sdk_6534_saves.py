@@ -40,8 +40,8 @@ CONTENT_STAGE_PAIRS = [
     "        // Ephemeral device identity, never a user/title/XUID package path.\n        auto device = std::string(\"\\\\Device\\\\HulkNativeSave\\\\\") + stage.filename().string();\n        HulkMount mount{root, stage, std::move(before), std::move(display), link, *host, device};\n        if (!MountNativeSaveStage(link, device, *host)) return Complete(overlapped, kErrorFunctionFailed);\n        g_hulk_mount.emplace(std::move(mount));"
   ],
   [
-    "    CloseFilesIn(mount.host);\n    DeleteSymbolicLink(mount.link);",
-    "    if (!CloseNativeSaveStage(mount.link, mount.device, mount.host)) {\n        LOGE(\"Hulk: staged save I/O failed; committed progress untouched\");\n        return Complete(overlapped, kErrorFunctionFailed);\n    }"
+    "    auto mount = std::move(*g_hulk_mount);\n    g_hulk_mount.reset();\n    CloseFilesIn(mount.host);\n    DeleteSymbolicLink(mount.link);",
+    "    // Retain the current session if close throws before detachment.\n    bool closed = false;\n    try {\n        const auto& current = *g_hulk_mount;\n        closed = CloseNativeSaveStage(current.link, current.device, current.host);\n    } catch (...) {\n        return Complete(overlapped, kErrorFunctionFailed);\n    }\n    auto mount = std::move(*g_hulk_mount);\n    g_hulk_mount.reset();\n    if (!closed) {\n        LOGE(\"Hulk: staged save I/O failed; committed progress untouched\");\n        return Complete(overlapped, kErrorFunctionFailed);\n    }"
   ]
 ]
 KERNEL_STAGE_PATCHES = [
@@ -67,7 +67,7 @@ KERNEL_STAGE_PATCHES = [
       ],
       [
         "bool DeleteSymbolicLink(const std::string& link) {",
-        "bool MountNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    const auto key = Upper(Normalize(device));\n    const auto alias = Upper(Normalize(link));\n    std::error_code ec;\n    if (!key.starts_with(kNativeSaveDevicePrefix) ||\n        !fs::is_directory(fs::symlink_status(host, ec)) || ec) return false;\n    auto stage = std::make_shared<NativeSaveStage>();\n    stage->host = fs::path(host);\n    stage->device = key;\n    stage->link = alias;\n    std::lock_guard lock(g_links_lock);\n    if (g_native_stage || g_links.count(alias) || g_devices.count(key)) return false;\n    // Roll back allocation failures without overwriting an unrelated mount.\n    try {\n        g_devices.emplace(key, stage->host);\n        g_links.emplace(alias, key);\n    } catch (...) {\n        g_devices.erase(key);\n        g_links.erase(alias);\n        return false;\n    }\n    g_native_stage = std::move(stage);\n    return true;\n}\n\nbool CloseNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    std::shared_ptr<NativeSaveStage> stage;\n    {\n        std::lock_guard lock(g_links_lock);\n        const auto key = Upper(Normalize(device)), alias = Upper(Normalize(link));\n        if (!g_native_stage || g_native_stage->device != key ||\n            g_native_stage->link != alias || g_native_stage->host != fs::path(host)) return false;\n        stage = std::move(g_native_stage);\n        stage->closed = true;\n        const auto l = g_links.find(alias);\n        const auto d = g_devices.find(key);\n        // If a link was changed, preserve its new owner but reject publication.\n        if (l == g_links.end() || Upper(l->second) != key) stage->failed = true;\n        else g_links.erase(l);\n        if (d == g_devices.end() || d->second != stage->host) stage->failed = true;\n        else g_devices.erase(d);\n    }\n    std::lock_guard lock(g_open_lock);\n    for (File* f : g_open) {\n        if (f->stage != stage) continue;\n        std::lock_guard io(f->io);\n        if (f->fp && std::fclose(f->fp) != 0) stage->failed = true;\n        f->fp = nullptr;\n    }\n    return !stage->failed;\n}\n\nbool DeleteSymbolicLink(const std::string& link) {"
+        "bool MountNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    const auto key = Upper(Normalize(device));\n    const auto alias = Upper(Normalize(link));\n    std::error_code ec;\n    if (!key.starts_with(kNativeSaveDevicePrefix) ||\n        !fs::is_directory(fs::symlink_status(host, ec)) || ec) return false;\n    auto stage = std::make_shared<NativeSaveStage>();\n    stage->host = fs::path(host);\n    stage->device = key;\n    stage->link = alias;\n    std::lock_guard lock(g_links_lock);\n    if (g_native_stage || g_links.count(alias) || g_devices.count(key)) return false;\n    // Roll back allocation failures without overwriting an unrelated mount.\n    try {\n        g_devices.emplace(key, stage->host);\n        g_links.emplace(alias, key);\n    } catch (...) {\n        g_devices.erase(key);\n        g_links.erase(alias);\n        return false;\n    }\n    g_native_stage = std::move(stage);\n    return true;\n}\n\nbool CloseNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    const auto key = Upper(Normalize(device)), alias = Upper(Normalize(link));\n    const fs::path expected_host(host);\n    std::shared_ptr<NativeSaveStage> stage;\n    {\n        std::lock_guard lock(g_links_lock);\n        if (!g_native_stage || g_native_stage->device != key ||\n            g_native_stage->link != alias || g_native_stage->host != expected_host) return false;\n        stage = std::move(g_native_stage);\n        stage->closed = true;\n        const auto l = g_links.find(alias);\n        const auto d = g_devices.find(key);\n        // If a link was changed, preserve its new owner but reject publication.\n        if (l == g_links.end() || l->second != key) stage->failed = true;\n        else g_links.erase(l);\n        if (d == g_devices.end() || d->second != stage->host) stage->failed = true;\n        else g_devices.erase(d);\n    }\n    std::lock_guard lock(g_open_lock);\n    for (File* f : g_open) {\n        if (f->stage != stage) continue;\n        std::lock_guard io(f->io);\n        if (f->fp && std::fclose(f->fp) != 0) stage->failed = true;\n        f->fp = nullptr;\n    }\n    return !stage->failed;\n}\n\nbool DeleteSymbolicLink(const std::string& link) {"
       ],
       [
         "    const Disc::Entry* entry = nullptr;  // there: the file or folder, null when missing\n};",
@@ -103,7 +103,7 @@ KERNEL_STAGE_PATCHES = [
       ],
       [
         "    if ((r.options & kDirectoryFile) || is_dir) return OpenDirectory(t.host, exists, r);\n    return OpenHostFile(t.host, exists, r);",
-        "    if (t.stage) {\n        if ((r.options & kDeleteOnClose) || (r.options & kDirectoryFile && !is_dir)) {\n            IoStatus(r.iosb, kAccessDenied, 0);\n            return kAccessDenied;\n        }\n        OpenRequest canonical = r;\n        canonical.name = t.canonical;\n        if (is_dir) return OpenDirectory(t.host, exists, canonical, t.stage);\n        return OpenHostFile(t.host, exists, canonical, t.stage);\n    }\n    if ((r.options & kDirectoryFile) || is_dir) return OpenDirectory(t.host, exists, r);\n    return OpenHostFile(t.host, exists, r);"
+        "    if (t.stage) {\n        const bool root = t.canonical == t.stage->device;\n        const auto st = fs::symlink_status(t.host, ec);\n        const bool missing = ec == std::errc::no_such_file_or_directory ||\n                             st.type() == fs::file_type::not_found;\n        if ((ec && !missing) || (root && !fs::is_directory(st)) ||\n            (!root && !missing && !fs::is_regular_file(st)) ||\n            (r.options & kDeleteOnClose) || ((r.options & kDirectoryFile) && !root)) {\n            IoStatus(r.iosb, kAccessDenied, 0);\n            return kAccessDenied;\n        }\n        OpenRequest canonical = r;\n        canonical.name = t.canonical;\n        if (root) return OpenDirectory(t.host, true, canonical, t.stage);\n        return OpenHostFile(t.host, !missing, canonical, t.stage);\n    }\n    if ((r.options & kDirectoryFile) || is_dir) return OpenDirectory(t.host, exists, r);\n    return OpenHostFile(t.host, exists, r);"
       ],
       [
         "void Seek(FILE* fp, uint64_t pos) {\n#ifdef _WIN32\n    _fseeki64(fp, int64_t(pos), SEEK_SET);\n#else\n    fseeko(fp, off_t(pos), SEEK_SET);\n#endif\n}",
@@ -131,7 +131,7 @@ KERNEL_STAGE_PATCHES = [
       ],
       [
         "void Resize(File& f, uint64_t size, bool end_of_file) {\n    if (!f.fp) return;\n    std::lock_guard<std::mutex> lock(f.io);\n    std::fflush(f.fp);\n    std::error_code ec;\n    if (end_of_file || size < fs::file_size(f.host, ec)) fs::resize_file(f.host, size, ec);\n}",
-        "bool Resize(File& f, uint64_t size, bool end_of_file) {\n    std::lock_guard<std::mutex> lock(f.io);\n    if (!f.fp || (f.stage && f.stage->closed)) return false;\n    std::error_code ec;\n    bool ok = std::fflush(f.fp) == 0;\n    if (ok && (end_of_file || size < fs::file_size(f.host, ec))) fs::resize_file(f.host, size, ec);\n    ok = ok && !ec;\n    if (!ok && f.stage) f.stage->failed = true;\n    return ok;\n}"
+        "bool Resize(File& f, uint64_t size, bool end_of_file) {\n    std::lock_guard<std::mutex> lock(f.io);\n    if (!f.fp || (f.stage && f.stage->closed)) return false;\n    std::error_code ec;\n    bool ok = std::fflush(f.fp) == 0;\n    if (ok) {\n        if (end_of_file) fs::resize_file(f.host, size, ec);\n        else {\n            const auto old = fs::file_size(f.host, ec);\n            if (!ec && size < old) fs::resize_file(f.host, size, ec);\n        }\n    }\n    ok = ok && !ec;\n    if (!ok && f.stage) f.stage->failed = true;\n    return ok;\n}"
       ],
       [
         "KERNEL_EXPORT(0xF7, NtSetInformationFile) {\n    uint32_t in",
@@ -156,6 +156,14 @@ KERNEL_STAGE_PATCHES = [
       [
         "KERNEL_EXPORT(0xDB, NtFlushBuffersFile) {\n    if (auto f = FileFromHandle(a[0]))\n        if (f->fp) std::fflush(f->fp);\n    IoStatus(a[1], kSuccess, 0);\n    return kSuccess;\n}",
         "KERNEL_EXPORT(0xDB, NtFlushBuffersFile) {\n    auto f = FileFromHandle(a[0]);\n    if (!f) { IoStatus(a[1], kInvalidHandle, 0); return kInvalidHandle; }\n    std::lock_guard io(f->io);\n    uint32_t status = kSuccess;\n    if (f->stage && f->stage->closed) status = kInvalidHandle;\n    else if (f->fp && std::fflush(f->fp) != 0) {\n        if (f->stage) f->stage->failed = true;\n        status = kDiskFull;\n    }\n    IoStatus(a[1], status, 0);\n    return status;\n}"
+      ],
+      [
+        "        case kFilePosition:\n            f->pos = R64(in);\n            break;",
+        "        case kFilePosition: {\n            std::lock_guard io(f->io);\n            f->pos = R64(in);\n            break;\n        }"
+      ],
+      [
+        "    if (status == kSuccess) IoStatus(a[1], kSuccess, 0);\n    return status;\n}\n\n// (handle, iosb, out, length, class): 16 GiB total",
+        "    IoStatus(a[1], status, 0);\n    return status;\n}\n\n// (handle, iosb, out, length, class): 16 GiB total"
       ]
     ]
   ],
@@ -171,11 +179,36 @@ KERNEL_STAGE_PATCHES = [
   ]
 ]
 
+PREVIOUS_STAGE_KERNEL = [
+  [
+    "bool MountNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    const auto key = Upper(Normalize(device));\n    const auto alias = Upper(Normalize(link));\n    std::error_code ec;\n    if (!key.starts_with(kNativeSaveDevicePrefix) ||\n        !fs::is_directory(fs::symlink_status(host, ec)) || ec) return false;\n    auto stage = std::make_shared<NativeSaveStage>();\n    stage->host = fs::path(host);\n    stage->device = key;\n    stage->link = alias;\n    std::lock_guard lock(g_links_lock);\n    if (g_native_stage || g_links.count(alias) || g_devices.count(key)) return false;\n    // Roll back allocation failures without overwriting an unrelated mount.\n    try {\n        g_devices.emplace(key, stage->host);\n        g_links.emplace(alias, key);\n    } catch (...) {\n        g_devices.erase(key);\n        g_links.erase(alias);\n        return false;\n    }\n    g_native_stage = std::move(stage);\n    return true;\n}\n\nbool CloseNativeSaveStage(const std::string& link, const std::string& device, const std::string& host) {\n    std::lock_guard admission(g_stage_admission);\n    std::shared_ptr<NativeSaveStage> stage;\n    {\n        std::lock_guard lock(g_links_lock);\n        const auto key = Upper(Normalize(device)), alias = Upper(Normalize(link));\n        if (!g_native_stage || g_native_stage->device != key ||\n            g_native_stage->link != alias || g_native_stage->host != fs::path(host)) return false;\n        stage = std::move(g_native_stage);\n        stage->closed = true;\n        const auto l = g_links.find(alias);\n        const auto d = g_devices.find(key);\n        // If a link was changed, preserve its new owner but reject publication.\n        if (l == g_links.end() || Upper(l->second) != key) stage->failed = true;\n        else g_links.erase(l);\n        if (d == g_devices.end() || d->second != stage->host) stage->failed = true;\n        else g_devices.erase(d);\n    }\n    std::lock_guard lock(g_open_lock);\n    for (File* f : g_open) {\n        if (f->stage != stage) continue;\n        std::lock_guard io(f->io);\n        if (f->fp && std::fclose(f->fp) != 0) stage->failed = true;\n        f->fp = nullptr;\n    }\n    return !stage->failed;\n}\n\nbool DeleteSymbolicLink(const std::string& link) {",
+    "bool DeleteSymbolicLink(const std::string& link) {"
+  ],
+  [
+    "    if (t.stage) {\n        if ((r.options & kDeleteOnClose) || (r.options & kDirectoryFile && !is_dir)) {\n            IoStatus(r.iosb, kAccessDenied, 0);\n            return kAccessDenied;\n        }\n        OpenRequest canonical = r;\n        canonical.name = t.canonical;\n        if (is_dir) return OpenDirectory(t.host, exists, canonical, t.stage);\n        return OpenHostFile(t.host, exists, canonical, t.stage);\n    }\n    if ((r.options & kDirectoryFile) || is_dir) return OpenDirectory(t.host, exists, r);\n    return OpenHostFile(t.host, exists, r);",
+    "    if ((r.options & kDirectoryFile) || is_dir) return OpenDirectory(t.host, exists, r);\n    return OpenHostFile(t.host, exists, r);"
+  ],
+  [
+    "bool Resize(File& f, uint64_t size, bool end_of_file) {\n    std::lock_guard<std::mutex> lock(f.io);\n    if (!f.fp || (f.stage && f.stage->closed)) return false;\n    std::error_code ec;\n    bool ok = std::fflush(f.fp) == 0;\n    if (ok && (end_of_file || size < fs::file_size(f.host, ec))) fs::resize_file(f.host, size, ec);\n    ok = ok && !ec;\n    if (!ok && f.stage) f.stage->failed = true;\n    return ok;\n}",
+    "void Resize(File& f, uint64_t size, bool end_of_file) {\n    if (!f.fp) return;\n    std::lock_guard<std::mutex> lock(f.io);\n    std::fflush(f.fp);\n    std::error_code ec;\n    if (end_of_file || size < fs::file_size(f.host, ec)) fs::resize_file(f.host, size, ec);\n}"
+  ]
+]
+PREVIOUS_STAGE_CONTENT = [
+  [
+    "    if (!CloseNativeSaveStage(mount.link, mount.device, mount.host)) {\n        LOGE(\"Hulk: staged save I/O failed; committed progress untouched\");\n        return Complete(overlapped, kErrorFunctionFailed);\n    }",
+    "    CloseFilesIn(mount.host);\n    DeleteSymbolicLink(mount.link);"
+  ]
+]
+
 def checked_patch(source, pin, pairs):
     original = source
     for before, after in reversed(pairs):
         if original.count(after) == 1:
             original = original.replace(after, before)
+    if pin == "6a1459da0ead66cfd6228d99c8dd5191afed615a":
+        for previous, before in PREVIOUS_STAGE_KERNEL:
+            if original.count(previous) == 1:
+                original = original.replace(previous, before)
     if blob_hash(original) != pin or any(original.count(before) != 1 for before, _ in pairs):
         raise ValueError("Unexpected native save kernel source")
     for before, after in pairs:
@@ -187,6 +220,9 @@ def patch(source):
     for before, after in reversed(CONTENT_STAGE_PAIRS):
         if original.count(after) == 1:
             original = original.replace(after, before)
+    for previous, before in PREVIOUS_STAGE_CONTENT:
+        if original.count(previous) == 1:
+            original = original.replace(previous, before)
     for before, after in PAIRS:
         if original.count(after) == 1:
             original = original.replace(after, before)
