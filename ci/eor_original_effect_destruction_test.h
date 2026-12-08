@@ -4,8 +4,8 @@
 #include <map>
 #include <vector>
 
-template<bool Composed=false,bool Integrated=false,bool Events=false> inline void TestOriginalEffectDestruction(){
-  static_assert(!Integrated||Composed);static_assert(!Events||Integrated);
+template<bool Composed=false,bool Integrated=false,bool Events=false,bool Descriptors=false> inline void TestOriginalEffectDestruction(){
+  static_assert(!Integrated||Composed);static_assert(!Events||Integrated);static_assert(!Descriptors||Events);
   using U=std::uint32_t;using namespace hulk::eor::source_fields;
   struct Ops{
     std::map<U,U> m,live,refs;std::vector<U> queued;U destroyed=0,erased=0,notified=0,descriptor=0,events=0,world=0;
@@ -14,6 +14,10 @@ template<bool Composed=false,bool Integrated=false,bool Events=false> inline voi
     U ReadByte(U a){return ReadWord(a)&255u;}
     void WriteWord(U a,U v){m[a]=v;}
     void WriteByte(U a,U v){m[a]=v&255u;}
+    void WriteHalf(U a,U v){m[a]=(ReadWord(a)&65535u)|((v&65535u)<<16u);}
+    U heap_locks=0,heap_unlocks=0,heap_lock=0;
+    void LockVmHeap(U a,U timeout){Check(Descriptors&&!heap_lock&&timeout==0xffffffffu&&(a==0x82ed2cc8u+44u||a==0x82ed2cc8u+72u));heap_lock=a;++heap_locks;}
+    void UnlockVmHeap(U a){Check(heap_lock==a);heap_lock=0u;++heap_unlocks;}
     U next=0xc000u,locks=0,event_next=0x10000u;bool locked=false;
     U AllocateVmValue(U n,U b){if constexpr(!Composed)std::abort();Check(n==b&&(n==8u||n==12u||(Events&&(n==20u||n==28u))));const auto a=n<=12u?next:event_next;if(n<=12u)next+=16u;else event_next+=32u;live[a]=n;return a;}
     void LockOriginalDisposal(U a,U b){Check(a==0x76c8u&&b==0xffffffffu&&!locked);locked=true;++locks;}
@@ -82,7 +86,21 @@ template<bool Composed=false,bool Integrated=false,bool Events=false> inline voi
           o.WriteWord(p+4u,0u);o.WriteWord(0x8100u,p);o.refs[0x8100u]=p;o.WriteWord(0x8200u,0x8300u);o.WriteWord(0x8204u,0u);o.WriteWord(0x8328u,0x1111u);
           o.InsertEvent(p,0u,0x8100u);o.InsertEvent(p,2u,0x8200u);o.InsertEvent(0x8200u,1u,p);
           if(attached){o.WriteWord(0xb104u,0u);o.InsertEvent(p,2u,0xb100u);o.InsertEvent(0xb100u,1u,p);}
-          check(DestroyOriginalEffectInstanceWithEventRegistry(p,free?3u:2u,{{0x7000u,0x7010u},{0x7300u,0x7310u,0x7320u},0x7340u},o)==p);
+          if constexpr(Descriptors){
+            constexpr U heap=0x82ed2cc8u,arena=heap+4u,first=0x40000u,used=0x40040u,last=0x40080u,token=0x60000u,page=0x51000u;
+            const U type=mode&3u;const bool locking=bool(mode&16u);
+            for(auto [addr,v]:std::initializer_list<std::pair<U,U>>{{0x82ed2ac0u,U(locking)},{arena,first},{arena+4u,last},{arena+8u,first},{arena+12u,last+64u},{arena+16u,65u},{heap+112u,0x52000u},{heap+116u,0x50000u},{heap+196u,0x60020u},{heap+228u,7u},
+              {first,0u},{first+4u,0x80000040u},{first+8u,0u},{first+12u,last},{used,first},{used+4u,64u},{last,used},{last+4u,0x80000040u},{last+8u,first},{last+12u,0u},{token,used+8u},{token+4u,0xabcdef01u},{token+8u,0xa5a51234u},{page,0xababababu}})o.WriteWord(addr,v);
+            const U descriptor_token=type==0u?0u:type==1u?token:type==2u?(used+8u)|1u:page|1u;
+            o.WriteWord(p+424u,descriptor_token);
+            check(DestroyOriginalEffectInstanceWithManagedDescriptors(p,free?3u:2u,{{0x7000u,0x7010u},{0x7300u,0x7310u,0x7320u},0x7340u},o)==p);
+            check(!o.heap_lock&&o.heap_locks==U(locking&&type!=0u)&&o.heap_unlocks==o.heap_locks);
+            check(o.ReadWord(heap+196u)==(type==1u?token:0x60020u)&&o.ReadWord(heap+228u)==(type==1u?6u:7u));
+            check(o.ReadWord(token)==(type==1u?0x60020u:used+8u)&&o.ReadWord(token+4u)==0xabcdef01u&&o.ReadWord(token+8u)==(type==1u?0x1234u:0xa5a51234u));
+            check(o.ReadWord(heap+112u)==(type==3u?page:0x52000u)&&o.ReadWord(page)==(type==3u?0x52000u:0xababababu));
+            const bool merged=type==1u||type==2u;
+            check(o.ReadWord(arena)==first&&o.ReadWord(arena+4u)==(merged?first:last)&&o.ReadWord(first+4u)==(merged?0x800000c0u:0x80000040u)&&o.ReadWord(first+12u)==(merged?0u:last)&&o.ReadWord(arena+16u)==(merged?193u:65u));
+          }else check(DestroyOriginalEffectInstanceWithEventRegistry(p,free?3u:2u,{{0x7000u,0x7010u},{0x7300u,0x7310u,0x7320u},0x7340u},o)==p);
           check(!o.ReadWord(p+4u)&&!o.ReadWord(0x8204u)&&!o.ReadWord(0x8100u)&&o.ReadWord(p)==0x82001288u);
           if(attached)check(o.ReadWord(0xb100u)==0x82001288u&&!o.ReadWord(0xb104u));
         }else check(DestroyOriginalEffectInstanceWithWorldAndAttachment(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
@@ -106,7 +124,7 @@ template<bool Composed=false,bool Integrated=false,bool Events=false> inline voi
     }
     check(!o.ReadWord(p+176u)&&!o.ReadWord(p+220u)&&!o.ReadWord(p+228u)&&!o.ReadWord(p+424u)&&!o.ReadWord(p+432u)&&!o.ReadWord(p+428u));
     check(o.ReadByte(p+192u)==48u&&!o.ReadWord(0x82e77c2cu)&&!o.ReadWord(0x82e77c38u)&&!o.ReadWord(0x82e67b50u));
-    check(o.descriptor==2u&&o.notified==1u&&o.events==(Events?1u:1u+U(Integrated&&attached))&&o.world==U(linked));
+    check(o.descriptor==(Descriptors?0u:2u)&&o.notified==1u&&o.events==(Events?1u:1u+U(Integrated&&attached))&&o.world==U(linked));
     // Deferred blocks still live: only the actual queue consumer can free them.
     for(U a:o.queued)check(o.live.contains(a));
   }

@@ -79,23 +79,26 @@ struct OriginalEffectDestroyScratch {std::uint32_t reference,loader;};
 // controls only final pool release. Calls must be synchronous; valid
 // live object, list head and disjoint 4/8-byte scratch required.
 // 826BA128 descriptor release and concrete object services remain explicit.
-template<class Ops,class Queue,class Delete,class World,class Events> std::uint32_t DestroyOriginalEffectInstanceWithEvents(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue,Delete dispose,World world,Events events){
+template<class Ops,class Queue,class Delete,class World,class Events,class Descriptor> std::uint32_t DestroyOriginalEffectInstanceWithDescriptor(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue,Delete dispose,World world,Events events,Descriptor release_descriptor){
   const auto count=ops.ReadWord(0x82e77c2cu);
   ops.WriteWord(p,0x820692e8u);ops.WriteWord(p+8u,0x820692e0u);ops.WriteWord(0x82e77c2cu,count-1u);
   // 826C01C8 is a literal blr.
   const auto active=ops.ReadByte(p+192u);
   if(active&128u){const auto n=ops.ReadWord(0x82e77c38u);ops.WriteByte(p+192u,active&127u);ops.WriteWord(0x82e77c38u,n-1u);}
   if(const auto component=ops.ReadWord(p+176u)){QueueOriginalEffectComponentDisposalWith(component,ops,queue);ops.WriteWord(p+176u,0u);}
-  ops.ReleaseOriginalEffectDescriptor(ops.ReadWord(p+424u));
+  release_descriptor(ops.ReadWord(p+424u));
   for(auto i:{424u,432u,428u})ops.WriteWord(p+i,0u);
   DetachOriginalEffectInstanceWithDelete(p,s.reference,ops,dispose);ClearOriginalEffectAnimation(p,ops);
   LoadOriginalEffectResourceWithQueue(p,0u,s.loader,ops,queue);ops.ReleaseVmValue(ops.ReadWord(p+224u),4u,4u);
-  ops.ReleaseOriginalEffectDescriptor(ops.ReadWord(p+424u));
+  release_descriptor(ops.ReadWord(p+424u));
   for(auto i:{424u,432u,428u})ops.WriteWord(p+i,0u);
   ops.WriteWord(p+412u,0x820104e0u);ops.WriteWord(p+400u,0x820104e0u);
   DestroyOriginalEffectObjectBaseWithEvents(p,ops,world,events);
   if(flags&1u)ops.ReleaseVmValue(p,448u,24u);
   return p;
+}
+template<class Ops,class Queue,class Delete,class World,class Events> std::uint32_t DestroyOriginalEffectInstanceWithEvents(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue,Delete dispose,World world,Events events){
+  return DestroyOriginalEffectInstanceWithDescriptor(p,flags,s,ops,queue,dispose,world,events,[&](auto token){ops.ReleaseOriginalEffectDescriptor(token);});
 }
 template<class Ops,class Queue,class Delete,class World> std::uint32_t DestroyOriginalEffectInstanceWithServices(std::uint32_t p,std::uint32_t flags,OriginalEffectDestroyScratch s,Ops& ops,Queue queue,Delete dispose,World world){
   return DestroyOriginalEffectInstanceWithEvents(p,flags,s,ops,queue,dispose,world,[&](auto object){ops.DestroyOriginalObjectEvents(object);});
