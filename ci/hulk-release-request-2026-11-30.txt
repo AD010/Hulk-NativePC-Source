@@ -44,3 +44,12 @@ Cloud visual test: false
 Embedded guest sync: false
 Legacy exact request string retained for canonical one-shot policy.
 This is a build candidate, not gameplay certification.
+
+Owner-requested Windows x64 Release 2026-12-08 after Actions secret rotation.
+Base: 2af13e81a81735f3462fd9ff5f532ae4b36ab726
+Independent Windows native GPU compile gate 381: success.
+Target: xbox_nativepc
+Cloud visual test: false
+Embedded guest sync: false
+Legacy exact request string retained for canonical one-shot policy.
+No gameplay acceptance until real runtime verification.
