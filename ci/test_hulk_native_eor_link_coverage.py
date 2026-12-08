@@ -191,6 +191,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("EndOriginalFenceIssue(issue,ctx.r3.u32,base)", generator)
         issue = capture.split("void EndOriginalFenceIssue(",1)[1].split("std::optional<DeliveredFrame>",1)[0]
         self.assertLess(issue.index("ConfirmOriginalFenceIssuePacket("), issue.index("g_collector.RecordNativeSegmentBoundary("))
+        self.assertIn("gpu::OriginalSegmentIssueGuard issue_guard(", issue)
+        self.assertLess(issue.index("g_collector.RecordNativeSegmentBoundary("), issue.index("issue_guard.Recorded();"))
+        self.assertLess(issue.index("if(!g_collector.HasRecordedNativeSegmentBoundary(issue.boundary))return;"), issue.index("issue_guard.Recorded();"))
         self.assertIn("if(!confirmed || !after || !gpu::MatchesOriginalTicketIssue(issue.boundary.ticket,*after)", issue)
         self.assertIn("return satisfied && *satisfied;", memory)
         self.assertIn("if(!cursor || *cursor!=uint32_t(*start-4u))return {};", fence)
@@ -1565,6 +1568,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TestNativeGuestSignalDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("TestNativeGuestMemoryDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("TestNativeGuestWaitPoll();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
+        self.assertIn("TestOriginalIssueGuard();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         with tempfile.TemporaryDirectory() as directory:
             sdk = Path(directory)
             cpp = sdk / "src/graphics/command_processor.cpp"
