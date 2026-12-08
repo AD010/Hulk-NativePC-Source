@@ -121,6 +121,7 @@
 #include "eor_original_vm_context_vapor_teleport_particle_test.h"
 #include "eor_original_vm_context_flight_builders_test.h"
 #include "eor_original_vm_context_hulkbuster_flight_test.h"
+#include "eor_original_vm_context_enclave_flight_test.h"
 #include "eor_original_effect_scheduler_test.h"
 #include "eor_original_effect_consumer_test.h"
 #include "eor_original_effect_start_consumer_test.h"
@@ -258,6 +259,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmContextVaporTeleportParticle();
   TestOriginalVmContextEnclaveLeaderFlight();
   TestOriginalVmContextHulkBusterFlight();
+  TestOriginalVmContextEnclaveFlight();
   TestOriginalEffectScheduler();
   TestOriginalEffectConsumer();
   TestOriginalEffectStartConsumer();
