@@ -4790,7 +4790,8 @@ std::optional<AutomaticOpenContract> OriginalOpenTargetContract(const Frame& fra
   const char* detail=nullptr;
   auto plan=gpu::PlanCapturedOriginalNativeTargetPrefix(frame,front,backbuffer,&detail);
   const auto reason=detail?std::string_view(detail):std::string_view{};
-  if(!plan && (reason=="Resolve requires initialized color target" ||
+  if(!plan && (reason=="open prefix lacks independent surface lifetimes" ||
+               reason=="Resolve requires initialized color target" ||
                reason=="Draw blends with uninitialized RT0")) {
     overwrites=ProveOriginalFullColorOverwrites(frame,pack);
     if(!overwrites.ordinals.empty())
