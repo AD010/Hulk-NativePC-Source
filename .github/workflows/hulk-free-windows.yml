@@ -1097,8 +1097,20 @@ jobs:
           $asset = "Hulk-Private-Sccache-v1-win64-$mode.zip"
           $archive = Join-Path $scratch $asset
           # Only the private transport step has the repository credential.
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $asset --dir $scratch *> $null
-          if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf)) {
+          # Discover the exact optional asset before attempting a download.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $names = @(gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets --jq '.assets[].name' 2>$null)
+          $listRc = $LASTEXITCODE
+          $downloaded = $false
+          if ($listRc -ne 0) {
+            Write-Warning 'Private cache inventory unavailable; using local cold cache'
+          } elseif ($names -ccontains $asset) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $asset --dir $scratch *> $null
+            $downloadRc = $LASTEXITCODE
+            $downloaded = $downloadRc -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf)
+            if (-not $downloaded) { Write-Warning 'Private cache download failed; using local cold cache' }
+          }
+          if ($downloaded) {
             python ci/private_compiler_cache.py restore $cacheDir $archive
             if ($LASTEXITCODE -ne 0) {
               if (Test-Path -LiteralPath $cacheDir) { Remove-Item -LiteralPath $cacheDir -Recurse -Force }
@@ -1120,6 +1132,8 @@ jobs:
             'SCCACHE_IGNORE_SERVER_IO_ERROR=1'
           ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           Write-Host '[HULK/CACHE] Private disk launcher configured'
+          # A handled cache miss or invalid optional archive is not a failure.
+          exit 0
       - name: Restore private PPC Codegen candidate
         id: private_codegen_restore
         continue-on-error: true
@@ -1137,14 +1151,28 @@ jobs:
           $mode = if ($env:HULK_EMBEDDED_SYNC_QA -eq 'true') { 'embedded' } else { 'retail' }
           $asset = "Hulk-Private-Codegen-v1-win64-$mode.zip"
           $archive = Join-Path $scratch $asset
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $asset --dir $scratch *> $null
-          if ($LASTEXITCODE -ne 0) {
+          # Discover the exact optional asset before attempting a download.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $names = @(gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets --jq '.assets[].name' 2>$null)
+          $listRc = $LASTEXITCODE
+          $downloaded = $false
+          if ($listRc -ne 0) {
+            Write-Warning 'Private cache inventory unavailable; using local cold cache'
+          } elseif ($names -ccontains $asset) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $asset --dir $scratch *> $null
+            $downloadRc = $LASTEXITCODE
+            $downloaded = $downloadRc -eq 0 -and (Test-Path -LiteralPath $archive -PathType Leaf)
+            if (-not $downloaded) { Write-Warning 'Private cache download failed; using local cold cache' }
+          }
+          if (-not $downloaded) {
             if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
             Write-Host '[HULK/CODEGEN-CACHE] Cold cache'
           }
           @("HULK_CODEGEN_CACHE_INPUT=$archive",
             "HULK_CODEGEN_CACHE_OUTPUT=$(Join-Path $scratch 'next.zip')",
             "HULK_CODEGEN_CACHE_ASSET=$asset") | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          # The runner wrapper must not propagate a handled native exit code.
+          exit 0
       - name: Compile independent Vulkan EoR Hulk under Windows (PRIVATE diagnostic logs)
         shell: pwsh
         env:
