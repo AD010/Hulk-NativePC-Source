@@ -19,6 +19,17 @@ constexpr LivePrefixStart SelectLivePrefixStart(uint64_t prefix,uint64_t active,
   if(!pending_present)return LivePrefixStart::Record;
   return pending_present<prefix?LivePrefixStart::RetryAfterPresent:LivePrefixStart::Ignore;
 }
+// A checkpoint labels already assembled commands; it cannot start a
+// new epoch. Ignore stale packets without clearing a newer open prefix.
+enum class LiveChunkEpoch { Ignore, Continue, Begin };
+constexpr LiveChunkEpoch SelectLiveChunkEpoch(uint64_t incoming,uint64_t assembled,
+    uint64_t active,bool checkpoint) noexcept {
+  if(!incoming || (assembled && incoming<assembled) || (active && incoming!=active))
+    return LiveChunkEpoch::Ignore;
+  if(incoming==assembled)return LiveChunkEpoch::Continue;
+  if(checkpoint)return LiveChunkEpoch::Ignore;
+  return LiveChunkEpoch::Begin;
+}
 // Owner-thread assembly of immutable source deltas. A shared epoch identity
 // is minted by FrameCapture, never from a guest address or a GPU fence.
 // Completing an epoch does not authorize GPU work or source-ticket signals.

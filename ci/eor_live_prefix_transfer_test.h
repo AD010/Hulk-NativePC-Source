@@ -33,6 +33,20 @@ inline void TestLivePrefixStorageTransfer() {
     check(SelectLivePrefixStart(n,n-1,n,n-1,false,false)==LivePrefixStart::Ignore);
     check(SelectLivePrefixStart(n,n,n,0,true,false)==LivePrefixStart::Ignore);
   }
+  using hulk::eor::gpu::LiveChunkEpoch;
+  using hulk::eor::gpu::SelectLiveChunkEpoch;
+  for(uint64_t n=2;n<=4097;++n)for(bool checkpoint:{false,true}) {
+    check(SelectLiveChunkEpoch(0,n,0,checkpoint)==LiveChunkEpoch::Ignore);
+    check(SelectLiveChunkEpoch(n-1,n,0,checkpoint)==LiveChunkEpoch::Ignore);
+    check(SelectLiveChunkEpoch(n,n,0,checkpoint)==LiveChunkEpoch::Continue);
+    check(SelectLiveChunkEpoch(n,n,n,checkpoint)==LiveChunkEpoch::Continue);
+    check(SelectLiveChunkEpoch(n+1,n,n,checkpoint)==LiveChunkEpoch::Ignore);
+    check(SelectLiveChunkEpoch(n-1,n,n,checkpoint)==LiveChunkEpoch::Ignore);
+    check(SelectLiveChunkEpoch(n+1,n,0,checkpoint)==
+        (checkpoint?LiveChunkEpoch::Ignore:LiveChunkEpoch::Begin));
+    check(SelectLiveChunkEpoch(n,0,0,checkpoint)==
+        (checkpoint?LiveChunkEpoch::Ignore:LiveChunkEpoch::Begin));
+  }
   unsigned moves=0;
   auto epoch=std::make_shared<const uint8_t>(uint8_t{0});
   hulk::eor::gpu::LivePrefixSource<Frame,Prefix,8,4> source;

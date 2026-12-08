@@ -5857,10 +5857,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   void ConsumeLiveChunk(CapturedNativePrefixQueue::Entry& chunk) noexcept {
     if(!LiveFifoEnabled() || live_fatal_ || chunk.range.frame<=live_skip_through_)return;
     const auto sequence=chunk.range.frame;
-    if(live_source_.Sequence()!=sequence) {
-      if(ActiveLiveFrame())return;
-      ResetLiveSource();
-    }
+    const auto epoch=gpu::SelectLiveChunkEpoch(sequence,live_source_.Sequence(),
+        ActiveLiveFrame(),bool(chunk.checkpoint));
+    if(epoch==gpu::LiveChunkEpoch::Ignore)return;
+    if(epoch==gpu::LiveChunkEpoch::Begin)ResetLiveSource();
     if(chunk.checkpoint) {
       if(live_source_.Sequence()!=sequence || live_marks_.size()>=gpu::NativeSegmentCompletion::Capacity)return;
       try {
