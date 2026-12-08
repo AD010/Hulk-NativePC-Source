@@ -164,6 +164,7 @@ struct EorWin32VulkanHost::State {
   Diligent::RefCntAutoPtr<Diligent::ISwapChainVk> vulkan_swapchain;
 #endif
   VulkanColorTransfer color_transfer;
+  bool spatial_aa=false;
   CloudFrameCapture capture;
 };
 EorWin32VulkanHost::EorWin32VulkanHost() noexcept=default;
@@ -301,6 +302,9 @@ void EorWin32VulkanHost::SetCloudFrameEvidence(uint32_t perspective,uint32_t arc
     state_->capture.archive_models=archive_models;
   }
 }
+void EorWin32VulkanHost::SetSpatialAa(bool enabled) noexcept {
+  if(state_)state_->spatial_aa=enabled;
+}
 bool EorWin32VulkanHost::PresentOriginalColor(
     Diligent::ITextureView* source,bool vsync) noexcept {
   if(!state_ || !source || !source->GetTexture() ||
@@ -323,7 +327,7 @@ bool EorWin32VulkanHost::PresentOriginalColor(
     // Keep the exact acquired RTV alive until the transfer and final
     // identity check finish, even if deferred acquire recreates images.
     Diligent::RefCntAutoPtr<Diligent::ITextureView> acquired_view{current};
-    if(!state_->color_transfer.Copy(source,current))return false;
+    if(!state_->color_transfer.Copy(source,current,state_->spatial_aa))return false;
     // Read back the exact resolved EoR source (not an invented screenshot)
     // only in explicit cloud QA. Skip an aliased swapchain texture.
     std::vector<std::byte> evidence;

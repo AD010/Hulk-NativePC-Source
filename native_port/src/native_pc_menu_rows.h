@@ -65,6 +65,7 @@ inline constexpr PcMenuRow kPcMenuRows[] = {
   {"Select / Back button","hulk_bind_select",PcMenuSection::Controls,PcMenuRowKind::Binding,""},
   {"Right stick click","hulk_bind_rstick_click",PcMenuSection::Controls,PcMenuRowKind::Binding,""},
   {"Anisotropic filtering","hulk_world_anisotropy",PcMenuSection::Graphics,PcMenuRowKind::Choice,"-1|1|2|4|8|16"},
+  {"Spatial antialiasing","hulk_eor_spatial_aa",PcMenuSection::PostProcessing,PcMenuRowKind::Choice,"false|true"},
   {"City view distance (restart)","hulk_city_far_plane",PcMenuSection::Graphics,PcMenuRowKind::Choice,"2000.0|4000.0|6000.0|8000.0|10000.0"},
   {"City streaming buffer (restart)","hulk_city_zone_buffer",PcMenuSection::Graphics,PcMenuRowKind::Choice,"50.0|150.0|300.0|500.0|750.0"},
   {"City object LOD (restart)","hulk_city_lod_multiplier",PcMenuSection::Graphics,PcMenuRowKind::Choice,"1.0|2.0|3.0|4.0|5.0"},

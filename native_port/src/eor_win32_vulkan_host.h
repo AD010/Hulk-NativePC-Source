@@ -32,6 +32,8 @@ class EorWin32VulkanHost final {
   // already-rendered native backbuffer), then ONE physical Present.
   // No Xenos/EDRAM, NativeX blitter, guest upscaling or second swapchain.
   bool PresentOriginalColor(Diligent::ITextureView* source,bool vsync) noexcept;
+  // Render-owner setting, sampled at the final native composite.
+  void SetSpatialAa(bool enabled) noexcept;
   // Diagnostic-only. Sample the current real frame before Submit; normal
   // launches never read phase files or scan source matrices for QA.
   bool BeginCloudFrameEvidence(uint64_t sequence) noexcept;

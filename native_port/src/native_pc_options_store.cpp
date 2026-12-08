@@ -63,7 +63,7 @@ bool Allowed(std::string_view key, std::string_view value) {
   if (key == "vsync" || key == "fullscreen" || key == "fullscreen_exclusive" ||
       key == "hulk_original_havok_catchup" ||
       key == "hulk_native_pc_saves" ||
-      key == "hulk_eor_vulkan_replay" ||
+      key == "hulk_eor_vulkan_replay" || key == "hulk_eor_spatial_aa" ||
       key == "hulk_eor_xdk_capture" ||
       key == "hulk_eor_xdk_source_mesh_capture" ||
       key == "hulk_mouse_invert_x" || key == "hulk_mouse_invert_y")

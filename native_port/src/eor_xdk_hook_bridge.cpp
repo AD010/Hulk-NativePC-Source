@@ -121,6 +121,8 @@ REXCVAR_DEFINE_BOOL(hulk_original_havok_step_probe, false, "Hulk/Diagnostics",
                     "Verify original Havok world and split-step delta; does not modify timing");
 REXCVAR_DEFINE_BOOL(hulk_original_havok_catchup, false, "Hulk/Physics",
                     "Experimental bounded catch-up in original 60Hz EoR physics scheduler");
+REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,false,"Hulk/Graphics",
+                    "Optional native physical-pixel spatial edge antialiasing");
 REXCVAR_DEFINE_INT32(hulk_world_anisotropy,16,"Hulk/Graphics",
                     "Native Vulkan world texture anisotropy: -1 original, 1/2/4/8/16x").range(-1,16);
 REXCVAR_DEFINE_INT32(hulk_original_fog_distance_multiplier,1,"Hulk/Graphics",
@@ -5430,6 +5432,7 @@ struct AutomaticEorOwner {
 #ifdef _WIN32
     if(host.window) {
       composite=[window=host.window](Diligent::ITextureView* color,native::Rect rect,native::Size size) {
+        window->SetSpatialAa(rex::cvar::Query<bool>("hulk_eor_spatial_aa"));
         return window->CompositeOriginalColor(color,rect,size,rex::cvar::Query<bool>("vsync"));
       };
     } else

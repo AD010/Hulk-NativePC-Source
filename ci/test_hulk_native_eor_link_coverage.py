@@ -2271,6 +2271,22 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(submit,color.index("state_->capture.Save(evidence)"))
         self.assertNotIn("Present(vsync);",color)
 
+    def test_native_spatial_aa_has_real_present_consumer(self):
+        bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        host=(ROOT / "native_port/src/eor_win32_vulkan_host.cpp").read_text()
+        transfer=(ROOT / "native_port/src/eor_vulkan_color_transfer.cpp").read_text()
+        rows=(ROOT / "native_port/src/native_pc_menu_rows.h").read_text()
+        actions=(ROOT / "native_port/src/native_pc_menu_actions.h").read_text()
+        store=(ROOT / "native_port/src/native_pc_options_store.cpp").read_text()
+        self.assertIn('REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,false',bridge)
+        self.assertIn('window->SetSpatialAa(rex::cvar::Query<bool>("hulk_eor_spatial_aa"))',bridge)
+        self.assertIn('state_->color_transfer.Copy(source,current,state_->spatial_aa)',host)
+        self.assertIn('return DrawSpatialAa(source,destination);',transfer)
+        self.assertIn('BuildNativeSpatialAaSpirv()',transfer)
+        self.assertIn('context_->Draw(DrawAttribs{3,DRAW_FLAG_NONE});',transfer)
+        for content in (rows,actions,store):
+            self.assertIn('"hulk_eor_spatial_aa"',content)
+
     def test_original_pc_settings_retries_only_authenticated_enter(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         retry=bridge.split("void RetryOriginalPcSettingsEntry(",1)[1].split("bool InstallOriginalFrontendExit(",1)[0]
