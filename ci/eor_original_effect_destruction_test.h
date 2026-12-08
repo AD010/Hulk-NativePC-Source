@@ -1,0 +1,61 @@
+#pragma once
+#include "eor_original_effect_destruction.h"
+#include <cstdlib>
+#include <map>
+#include <vector>
+
+inline void TestOriginalEffectDestruction(){
+  using U=std::uint32_t;using namespace hulk::eor::source_fields;
+  struct Ops{
+    std::map<U,U> m,live,refs;std::vector<U> queued;U destroyed=0,erased=0,notified=0,descriptor=0,events=0,world=0;
+    static void Check(bool b){if(!b)std::abort();}
+    U ReadWord(U a){return m.at(a);}
+    U ReadByte(U a){return ReadWord(a)&255u;}
+    void WriteWord(U a,U v){m[a]=v;}
+    void WriteByte(U a,U v){m[a]=v&255u;}
+    U AllocateVmValue(U,U){std::abort();}
+    void ReleaseVmValue(U a,U n,U b){Check(live.at(a)==n&&((n==4u&&b==4u)||(n==164u&&b==5u)||(n==448u&&b==24u)));live.erase(a);}
+    void SetOwnerReference(U a,U v){if(ReadWord(a))Check(refs.at(a)==ReadWord(a));refs.erase(a);if(v)refs[a]=v;WriteWord(a,v);}
+    void ResetOwnerReference(U a){SetOwnerReference(a,0u);}
+    void ReleaseOriginalEffectDescriptor(U a){Check(a==(descriptor?0u:0xabcdu));++descriptor;}
+    void CallOriginalEmitterDestroy(U f,U p){Check((f==0x1111u&&p==0x6000u)||(f==0x8261c000u&&p==0x7200u));++destroyed;}
+    void QueueOriginalEmitterDestruction(U s,U p){Check(s==0x7500u&&ReadByte(p+4u)==1u);queued.push_back(p);}
+    void ReleaseOriginalEmitterHandle(U){std::abort();}
+    void CallOriginalEffectAnimationDestroy(U f,U a,U b){Check(f==0x2222u&&a==0x7100u&&!b);}
+    void ReleaseOriginalEffectResource(U a){Check(a==0x7800u);}
+    U LoadOriginalEffectResourceFromManager(U,U,U,U){std::abort();}
+    void LoadOriginalEffectAnimation(U,U){std::abort();}
+    void ConfigureOriginalEffectAnimation(U,U,U,U){std::abort();}
+    void SetOriginalEffectAnimationSpeed(U,U,U){std::abort();}
+    void EraseOriginalAttachmentEntry(U t,U k){Check(t==0x82e7900cu&&k==0x2000u&&ReadWord(0x7000u)==k);WriteWord(t+4u,0u);++erased;}
+    void CallOriginalEffectVirtualWord(U f,U p,U a){if(f==0x3333u)Check(p==0x2000u&&a==32u);else {Check(f==0x4444u&&p==0xb100u&&a==1u&&erased==1u);Check(!ReadWord(0x82e79010u));}}
+    void UpdateOriginalEffectRadius(U a,U b,U c){Check(a==0x9000u&&b==0x2000u&&c==0x7f7fffffu);WriteWord(b+152u,c);}
+    void NotifyOriginalEffectObject(U p,U e){Check(p==0x2000u&&e==6u);++notified;}
+    void RemoveOriginalDestroyedChild(U,U){std::abort();}
+    void DestroyOriginalObjectChildren(U){std::abort();}
+    void UnlinkOriginalObjectResource(U,U){std::abort();}
+    void DestroyOriginalObjectProperties(U){std::abort();}
+    void RemoveOriginalObjectSound(U,U){std::abort();}
+    void RemoveOriginalDestroyedWorldObject(U a,U b){Check(a==0x9000u&&b==0x2000u);++world;WriteWord(b+96u,0u);}
+    void ClearOriginalObjectTree(U a){Check(a==0x82e67b5cu);}
+    void DestroyOriginalObjectEvents(U p){Check(p==0x2000u&&ReadWord(p)==0x82063538u&&ReadWord(p+8u)==0x8206350cu&&!ReadWord(p+160u));++events;}
+  };
+  constexpr U p=0x2000u;
+  const auto check=Ops::Check;
+  for(U mode=0;mode<64u;++mode){
+    Ops o;const bool active=bool(mode&1u),component=bool(mode&2u),attached=bool(mode&4u),anim=bool(mode&8u),linked=bool(mode&16u),free=bool(mode&32u);
+    o.m={{p+192u,(active?128u:0u)|(attached?64u:0u)|16u},{p+176u,component?0x7200u:0u},{p+424u,0xabcdu},{p+152u,0u},{p+16u,0u},{p+96u,linked?0x9000u:0u},{p+160u,0x4000u},{p+116u,0u},{p+124u,0u},{p+164u,0u},{p+168u,0u},{p+224u,0x5000u},{p+220u,0x7800u},{p+228u,anim?0x7100u:0u},{0x5000u,0x6000u},{0x6000u,0x7600u},{0x760cu,0x1111u},{0x6020u,0xffffffffu},{0x6040u,0u},{0x600cu,0u},{0x6008u,0x6000u},{0x7200u,0x82069294u},{0x820692a0u,0x8261c000u},{0x7100u,0x7300u},{0x7300u,0x2222u},{0x820693a0u,0x3333u},{0x82e79010u,attached?0xb000u:0u},{0xb014u,p},{0xb018u,0xb100u},{0xb100u,0xb200u},{0xb218u,0x4444u},{0x82e67fb8u,0u},{0x82e77c2cu,1u},{0x82e77c38u,U(active)},{0x82e67b50u,1u},{0x82e7a360u,0x7400u},{0x82e680c0u,0x7500u},{0x820005a0u,0u},{0x82000428u,0x3f800000u},{0x820006e4u,0x7f7fffffu}};
+    o.live={{p,448u},{0x5000u,4u},{0x6000u,256u}};if(component)o.live[0x7200u]=160u;if(anim)o.live[0x7100u]=164u;
+    o.refs[p+160u]=0x4000u;
+    check(DestroyOriginalEffectInstance(p,free?3u:2u,{0x7000u,0x7010u},o)==p);
+    check(o.refs.empty()&&!o.ReadWord(0x7000u)&&!o.ReadWord(p+160u)&&o.erased==U(attached));
+    check(o.queued.size()==1u+U(component)&&o.queued.back()==0x6000u&&o.destroyed==o.queued.size());
+    if(component)check(o.queued.front()==0x7200u);
+    check(o.live.size()==1u+U(component)+U(!free)&&!o.live.contains(0x5000u)&&!o.live.contains(0x7100u)&&o.live.contains(p)==!free);
+    check(!o.ReadWord(p+176u)&&!o.ReadWord(p+220u)&&!o.ReadWord(p+228u)&&!o.ReadWord(p+424u)&&!o.ReadWord(p+432u)&&!o.ReadWord(p+428u));
+    check(o.ReadByte(p+192u)==48u&&!o.ReadWord(0x82e77c2cu)&&!o.ReadWord(0x82e77c38u)&&!o.ReadWord(0x82e67b50u));
+    check(o.descriptor==2u&&o.notified==1u&&o.events==1u&&o.world==U(linked));
+    // Deferred blocks still live: only the actual queue consumer can free them.
+    for(U a:o.queued)check(o.live.contains(a));
+  }
+}
