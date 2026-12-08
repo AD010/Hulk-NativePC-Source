@@ -1,0 +1,36 @@
+# Hulk: direct XEXRecomp migration (experimental source target)
+
+Uses TGP482's pinned MIT SDK f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e, not a second
+PM4 renderer or a copy of the game. This directory is part of the existing
+main repository; the established NativePC build and Release are unchanged.
+The upstream runtime handles first-launch game-code compilation, D3D11,
+D3D12, Vulkan, XAudio2 and kernel API services. None are claimed to work in
+Hulk yet.
+
+The initial 6534 profile uses the established USA EoR device layout and
+nine independently matched XDK function signatures. The masked FNV-1a
+algorithm is the one in upstream tools/symbols/main.cpp. The pinned mapped
+image SHA256 is aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29;
+31,017 .pdata functions, 142 same-length candidates compared, all nine
+signatures unique. No XEX, shader bytecode or generated source is committed.
+
+## Windows tool target
+
+From a VS Clang/Ninja environment, with the pinned USA default.xex supplied
+privately in assets/:
+
+    cmake --preset release
+    cmake --build --preset release --target hulk_xex_scan
+
+This runs the original SDK symbol scanner against the new profile and
+requires an exact match to the curated addresses. The game target is
+deliberately not enabled: several required layout fields and HLE entries
+remain unresolved, including the segmented ring/CPU completion ABI.
+Even filling the tables does not certify the runtime.
+
+The four existing USA Title Update corrections (water origin, trajectory,
+exit and ledge-region rejection) have equivalent XEXRecomp instruction
+hooks in config/game.toml and src/game/tu1_hooks.cpp. They are not an EU
+package applied to USA. These new hooks are source implementations awaiting
+actual upstream codegen/Windows/game verification; existing working
+Title Update patches are untouched. No new Release workflow or ZIP.

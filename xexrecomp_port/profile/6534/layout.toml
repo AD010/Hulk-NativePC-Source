@@ -1,0 +1,36 @@
+# Partial USA XDK 6534 evidence, not an executable-ready profile.
+# EoR profile and device snapshots already in this repository; no values
+# inherited from a different SDK revision merely because offsets resemble it.
+[layout]
+Device_ConstantsDirty = 0x0
+Device_FetchConstants = 0x480
+Device_VsConstants = 0x780
+Device_BoolConstants = 0x2780
+Device_Reg2000 = 0x2880
+Device_Reg2100 = 0x28CC
+Device_Reg2180 = 0x2920
+Device_Reg2200 = 0x2934
+Device_Reg2280 = 0x2964
+Device_Reg2300 = 0x29B8
+Device_Reg2380 = 0x2A50
+Device_Writeback = 0x2A90
+Device_Fence = 0x2A9C
+Device_GpuFlags = 0x2ABD
+Device_GpuFlagCpuFences = 2
+Device_VertexDeclaration = 0x2E2C
+Device_IndexBuffer = 0x3094
+Device_RenderTargets = 0x3098
+Device_DepthStencil = 0x30A8
+Device_PixelShader = 0x3194
+Device_VertexShader = 0x3198
+Device_VerticesEnd = 0x3484
+Device_RingWrite = 0x30
+Device_RingSegmentEnd = 0x34
+Device_RingLimit = 0x38
+Device_RingSegmentStart = 0x3A50
+Device_TileCount = 0x31CC
+Device_TileRects = 0x31D0
+Texture_FetchConstant = 0x1C
+IndexBuffer_Format = 0x0
+IndexBuffer_Address = 0x18
+IndexBuffer_Endian = 29

@@ -1,0 +1,66 @@
+# Pinned USA title. Research config, not a release.
+[xex]
+path = "assets/default.xex"
+title = 0x534507F1
+entry = 0x824C6158
+xdk = 6534
+out = "generated/game"
+partitions = 128
+library = "HulkXexNative.dll"
+
+[symbols]
+D3DDevice_BeginTiling = 0x8288A900
+D3DDevice_ClearF = 0x82888C40
+D3DDevice_DrawIndexedVertices = 0x8288E318
+D3DDevice_DrawVertices = 0x8288DF30
+D3DDevice_EndTiling = 0x8288AD98
+D3DDevice_Resolve = 0x828897F8
+D3DDevice_SetDepthStencilSurface = 0x8287F628
+D3DDevice_SetRenderTarget = 0x8287F2C0
+D3DDevice_Swap = 0x82880778
+
+[data]
+
+# Source-matched equivalents of the existing USA TU1 codegen patches.
+# Use the original epilogue for the regional rejection; do not return
+# from the middle of a PPC stack frame.
+[[hook]]
+at = 0x8228D7A8
+call = "HulkTUWaterOrigin"
+on_true = 0x8228D7AC
+regs = ["r31", "f11"]
+
+[[hook]]
+at = 0x8228E264
+call = "HulkTUWaterScale"
+on_true = 0x8228E268
+regs = ["f0", "f12"]
+
+[[hook]]
+at = 0x8228E2F0
+call = "HulkTUWaterTarget"
+on_true = 0x8228E2F4
+regs = ["f0", "f13", "f10"]
+
+[[hook]]
+at = 0x8228E2F4
+call = "HulkTUWaterActor"
+on_true = 0x8228E2F8
+regs = ["r4", "r31", "f11"]
+
+[[hook]]
+at = 0x8228E304
+call = "HulkTUWaterHeight"
+on_true = 0x8228E308
+regs = ["f29", "f0"]
+
+[[hook]]
+at = 0x8228E3C0
+call = "HulkTUWaterExit"
+regs = ["r31"]
+
+[[hook]]
+at = 0x822885BC
+call = "HulkTULedgeRegion"
+on_true = 0x8228870C
+regs = ["f30", "f29", "f28"]

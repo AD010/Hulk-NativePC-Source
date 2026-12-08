@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.25)
+project(HulkXexNative LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "Use the pinned upstream Windows Clang/Ninja build environment.")
+endif()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)
+option(HULK_XEX_BUILD_GAME "Experimental direct XEX runtime, not the existing release target" OFF)
+include(FetchContent)
+# Same runtime and three backends as upstream, without rexglue_setup_target.
+FetchContent_Declare(hulk_xex_sdk
+    GIT_REPOSITORY https://github.com/TGP482/Xbox360XEXRecomp.git
+    GIT_TAG ${HULK_XEX_SDK_REV})
+FetchContent_GetProperties(hulk_xex_sdk)
+if(NOT hulk_xex_sdk_POPULATED)
+    FetchContent_Populate(hulk_xex_sdk)
+endif()
+find_package(Git REQUIRED)
+execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+    WORKING_DIRECTORY "${hulk_xex_sdk_SOURCE_DIR}"
+    RESULT_VARIABLE sdk_status OUTPUT_VARIABLE actual_sdk OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT sdk_status EQUAL 0 OR NOT actual_sdk STREQUAL HULK_XEX_SDK_REV)
+    message(FATAL_ERROR "XEX SDK revision mismatch")
+endif()
+set(SDK "${hulk_xex_sdk_SOURCE_DIR}")
+file(MAKE_DIRECTORY "${SDK}/xdk/6534")
+foreach(name layout signatures)
+    configure_file("profile/6534/${name}.toml" "${SDK}/xdk/6534/${name}.toml" COPYONLY)
+endforeach()
+include("${SDK}/cmake/XexRecomp.cmake")
+add_custom_target(hulk_xex_scan
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
+      --scan "$<TARGET_FILE:xex_symbols>" --sdk "${SDK}" --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+    DEPENDS xex_symbols
+    VERBATIM)
+if(HULK_XEX_BUILD_GAME)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
+        --require-runtime --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+        RESULT_VARIABLE profile_status)
+    if(NOT profile_status EQUAL 0)
+        message(FATAL_ERROR "Incomplete 6534 runtime profile: see profile_check output. Existing NativePC release is unaffected.")
+    endif()
+    file(GLOB XEX_HOST_SOURCES CONFIGURE_DEPENDS src/common/*.cpp)
+    add_xex_image(HulkXexNative default.xex game.toml 128 game)
+endif()

@@ -1,0 +1,13 @@
+# USA .pdata lengths and upstream masked FNV-1a hashes, independently
+# matched against all same-length functions in the pinned mapped image.
+# These identify bodies; they do not certify their HLE replacements.
+[symbols]
+D3DDevice_BeginTiling = {len = 0x125, hash = "0x6EF01C4939A57CC4"}
+D3DDevice_ClearF = {len = 0x49, hash = "0x93DAD07863B91F27"}
+D3DDevice_DrawIndexedVertices = {len = 0x116, hash = "0x588791C02B396EB9"}
+D3DDevice_DrawVertices = {len = 0xFA, hash = "0xED3668C76929C325"}
+D3DDevice_EndTiling = {len = 0x130, hash = "0x368ACBB1ECD17B2D"}
+D3DDevice_Resolve = {len = 0x3B5, hash = "0x2C7F94AFC4990D46"}
+D3DDevice_SetDepthStencilSurface = {len = 0xB6, hash = "0x4B12D8D3752D48A6"}
+D3DDevice_SetRenderTarget = {len = 0xD9, hash = "0x7B1A9784D5530798"}
+D3DDevice_Swap = {len = 0x165, hash = "0x8F934FCE969C7E22"}
