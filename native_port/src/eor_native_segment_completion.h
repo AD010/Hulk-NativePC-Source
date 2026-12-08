@@ -146,7 +146,17 @@ class NativeSegmentCompletion final {
       auto& r=records_[(first_+i)%Capacity];
       if(r.delivered)continue;
       if(r.frame!=frame || r.boundary!=expected || r.signal>completed_)return false;
+      // Original issue increments by two. Observational labels may have
+      // gaps, but a sole physical writer cannot cross an unproven gap,
+      // device change or destination lifetime change. Retain this anchor
+      // across frame boundaries and ledger eviction; no guessed reset.
+      if(last_writeback_ && (last_writeback_->device!=r.boundary.device ||
+         last_writeback_->writeback->address!=r.boundary.writeback->address ||
+         uint32_t(r.boundary.ticket-last_writeback_->ticket)!=2u)) {
+        writeback_history_lost_=true;return false;
+      }
       if(!commit(r.boundary))return false;
+      last_writeback_=r.boundary;
       r.delivered=true;
       return true;
     }
@@ -174,6 +184,7 @@ class NativeSegmentCompletion final {
   size_t first_=0,size_=0;
   uint64_t last_signal_=0,completed_=0,latest_frame_=0;
   bool writeback_history_lost_=false;
+  std::optional<NativeSegmentBoundary> last_writeback_;
   NativeSegmentChronology chronology_;
 };
 // Original recovery 828946A0 may force the guest completion word to
