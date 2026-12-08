@@ -131,6 +131,7 @@
 #include "eor_original_effect_attachment_destruction_test.h"
 #include "eor_original_world_removal_test.h"
 #include "eor_original_object_event_teardown_test.h"
+#include "eor_original_object_event_registry_test.h"
 #include "eor_original_civilian_constructor_test.h"
 #include "eor_original_police_swap_test.h"
 #include "eor_original_world_registration_test.h"
@@ -291,6 +292,7 @@ inline void TestOriginalOwnership() {
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();
   TestOriginalObjectEventTeardown();
+  TestOriginalObjectEventRegistry();
   TestOriginalCivilianConstructor();
   TestOriginalPoliceSwap();
   TestOriginalWorldRegistration();
