@@ -27,17 +27,14 @@ inline constexpr bool OriginalSettingsRecoveryStateAllowed(
     std::optional<std::uint32_t> committed) noexcept {
   return !required || (committed && *committed==*required);
 }
-// A missed Settings StateEnter may be recovered only from the original
-// authenticated interpreter owner while its *committed* state already
-// matches the requested state. This is not permission to synthesize a VM
-// transition, create an arbitrary widget, or steal a title-menu input.
-inline constexpr bool OriginalActiveSettingsRecoveryAllowed(
-    bool live_owner_matched,bool enabled,
-    std::optional<std::uint32_t> requested,
-    std::optional<std::uint32_t> committed,
+// The pinned USA state_r interpreter can identify an authentic Settings
+// owner before that page has committed its requested state. Only QUEUE a
+// bounded retry: the independent retry gate must observe the exact committed
+// state, live row, original ABI and page ownership before changing any UI.
+inline constexpr bool OriginalSettingsRequestMayBeQueued(
+    bool source_owner_matched,std::optional<std::uint32_t> requested,
     bool installed) noexcept {
-  return live_owner_matched && enabled && !installed &&
-      requested && *requested!=0u && committed && *committed==*requested;
+  return source_owner_matched && requested && *requested!=0u && !installed;
 }
 // A real StateEnter removes the speculative request requirement. A
 // later pre-call state_r observation must not downgrade that evidence.
