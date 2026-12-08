@@ -48,3 +48,15 @@ ShaderInfo_CodeSize = 4
 # USA declaration decoder 0x82871188, 12-byte element records.
 VertexDeclaration_Count = 0x18
 VertexDeclaration_Elements = 0x34
+
+# USA SetStreamSource 8287E650 stores stride / 4 at device+12528+stream.
+Device_StreamStrides = 0x30F0
+# BeginTiling 8288A900 and viewport helper 8287EF10.
+Device_TilingFlags = 0x2ABC
+Device_TilingOn = 0x20
+Device_TileRectsAligned = 0x32C0
+Device_TileRectsAlignedStride = 8
+Device_TilingTargets = 0x31B4
+Device_TilingExtent = 0x337C
+# USA query Issue/GetData both test query+4 == 9 for occlusion.
+Query_Type = 4

@@ -53,3 +53,31 @@ instruction dispatch or an actual game session.
 
 Unknown register bank 2080, remaining shader metadata, stream layout and
 completion ABI are not filled with guesses. The runtime gate remains closed.
+
+## 6534 predication: native API replacement
+
+Nine more original XDK bodies were identified by their ABI and unique
+masked signatures: BeginVertices, DrawVerticesUP, DrawIndexedVerticesUP,
+SetPredication, SetViewport, MakeSpace, WaitForGpu, Query_Issue and
+Query_GetData. There are now 18 curated signatures. Naming a body does
+not assert that the upstream generic HLE matches every side effect.
+
+The direct TGP482 runtime's SetPredication originally called the guest
+body (which emits PM4). The pinned SDK patch now implements the exact
+6534 CPU shadow transaction and updates the actual native tile selection
+under the renderer lock. The header and diff test are in this directory.
+GCC and Clang each matched 50,000 cases against the USA mapped PPC
+instructions, including exact order of all shadow stores. The command
+ring packet and cursor update are intentionally not executed by this HLE.
+The original active NativePC release is untouched.
+
+    g++ -std=c++20 -O2 -Wall -Wextra -Werror -shared -fPIC tests/predication_bridge.cpp -o predication.so
+    python tests/predication_diff.py /private/mapped.pe ./predication.so
+
+Eight additional layout entries are verified by original source:
+stream stride, six tiling fields, query type. Important remaining ABI
+differences: 6534 EndTiling can return E_OUTOFMEMORY, while the generic
+implementation returns zero; GetData writes an extended 16-byte record
+when requested; MakeSpace and WaitForGpu carry original segment/recovery
+semantics. Do not activate them without resolving those differences.
+The game runtime remains gated, not a tested release.

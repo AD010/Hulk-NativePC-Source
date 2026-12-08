@@ -29,6 +29,15 @@ file(MAKE_DIRECTORY "${SDK}/xdk/6534")
 foreach(name layout signatures)
     configure_file("profile/6534/${name}.toml" "${SDK}/xdk/6534/${name}.toml" COPYONLY)
 endforeach()
+# The fetched SDK is a private build dependency; do not change upstream.
+configure_file("src/sdk/hulk_6534_predication.h"
+    "${SDK}/runtime/xdk/hulk_6534_predication.h" COPYONLY)
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534.py" "${SDK}"
+    RESULT_VARIABLE sdk_patch_status)
+if(NOT sdk_patch_status EQUAL 0)
+    message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 add_custom_target(hulk_xex_scan
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"

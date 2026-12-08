@@ -19,6 +19,16 @@ D3DDevice_SetDepthStencilSurface = 0x8287F628
 D3DDevice_SetRenderTarget = 0x8287F2C0
 D3DDevice_Swap = 0x82880778
 
+D3DDevice_BeginVertices = 0x8288D458
+D3DDevice_DrawIndexedVerticesUP = 0x8288D950
+D3DDevice_DrawVerticesUP = 0x8288D908
+D3DDevice_SetPredication = 0x8288A788
+D3DDevice_SetViewport = 0x8287F188
+D3D_MakeSpace = 0x82886428
+D3D_WaitForGpu = 0x8287B230
+D3DQuery_Issue = 0x82882390
+D3DQuery_GetData = 0x82882618
+
 [data]
 
 # Source-matched equivalents of the existing USA TU1 codegen patches.
