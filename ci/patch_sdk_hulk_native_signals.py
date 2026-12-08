@@ -43,18 +43,16 @@ NATIVE_EVENT = EVENT.replace('  // Writeback initiator.\n', '''  if (!host_rende
     // This does not establish native GPU completion or change its owner.
     static const bool hulk_signal_witness = rex::cvar::Query<bool>("hulk_eor_signal_witness");
     if (hulk_signal_witness && packet == 0xc0025800u && count == 3u && initiator == 3u) {
-      const size_t capacity = reader->capacity();
-      if (capacity >= 4 * sizeof(uint32_t)) {
-        const size_t header_offset =
-            (reader->read_offset() + capacity - 4 * sizeof(uint32_t)) % capacity;
-        const uint32_t physical = uint32_t(uintptr_t(reader->buffer()) + header_offset -
-                                           uintptr_t(memory_->physical_membase()));
+      const auto physical = ::hulk::eor::gpu::NativeGuestExecutedPacketAddress(
+          uintptr_t(memory_->physical_membase()), uintptr_t(reader->buffer()),
+          reader->capacity(), reader->read_offset());
+      if (physical) {
         // Keep diagnostics bounded and off in normal retail execution.
         static thread_local uint32_t witness_count = 0;
         if (witness_count < 65536u) {
           ++witness_count;
           REXGPU_INFO("[HULK/EOR-SIGNAL-EXEC] packet={:08X} address={:08X} value={:08X} delivered=true",
-                      physical, address, value);
+                      *physical, address, value);
         }
       }
     }

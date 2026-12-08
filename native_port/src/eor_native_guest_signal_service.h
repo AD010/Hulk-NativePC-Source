@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
+#include <optional>
 
 namespace hulk::eor::gpu {
 // Typed host-side event delivery, independent of a PM4 ring, Xenos register
@@ -18,6 +20,19 @@ constexpr uint32_t NativeGuestWordForHost(uint32_t value,uint32_t encoded_addres
     case 3u: return (value>>16u)|(value<<16u);
     default: return value;
   }
+}
+// The pinned SDK maps physical RAM as a 512 MiB host arena. An executed
+// four-word packet can straddle the ring end. Never turn an unrelated host
+// pointer into an authenticated 32-bit physical packet address by truncation.
+inline constexpr std::optional<uint32_t> NativeGuestExecutedPacketAddress(
+    uintptr_t physical_base,uintptr_t ring_base,size_t capacity,size_t read_offset) noexcept {
+  constexpr size_t physical_size=0x20000000u,packet_size=16u;
+  if(!physical_base || ring_base<physical_base || capacity<packet_size ||
+     capacity>physical_size || (capacity&3u) || read_offset>=capacity || (read_offset&3u))return {};
+  const auto start=ring_base-physical_base;
+  if((start&3u) || start>physical_size-capacity)return {};
+  const auto header=read_offset>=packet_size?read_offset-packet_size:capacity-(packet_size-read_offset);
+  return static_cast<uint32_t>(start+header);
 }
 // Encoded-address writes align to a 32-bit word; the low two address
 // bits select the byte permutation, not an offset into the word.

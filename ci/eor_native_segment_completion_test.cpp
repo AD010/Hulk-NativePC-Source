@@ -106,6 +106,31 @@ static void TestNativeGuestMemoryDelivery(){
   }
   std::cout<<cases<<" native memory delivery and conditional-write cases passed\n";
 }
+static void TestNativeGuestPacketAddress(){
+  constexpr uintptr_t base=0x40000000u;
+  uint64_t trials=0;
+  for(size_t cap=16;cap<=1024;cap+=4){
+    for(size_t header=0;header<cap;header+=4){
+      const auto after=(header+16u)%cap;
+      const auto first=NativeGuestExecutedPacketAddress(base,base,cap,after);
+      const auto last=NativeGuestExecutedPacketAddress(base,base+0x20000000u-cap,cap,after);
+      Check(first && *first==header);
+      Check(last && *last==0x20000000u-cap+header);
+      ++trials;
+    }
+    Check(!NativeGuestExecutedPacketAddress(base,base-4u,cap,0));
+    Check(!NativeGuestExecutedPacketAddress(base,base+0x20000000u-cap+4u,cap,0));
+    Check(!NativeGuestExecutedPacketAddress(base,base+1u,cap,0));
+    Check(!NativeGuestExecutedPacketAddress(base,base,cap,cap));
+    Check(!NativeGuestExecutedPacketAddress(base,base,cap,1));
+  }
+  Check(!NativeGuestExecutedPacketAddress(0,0,16,0));
+  Check(!NativeGuestExecutedPacketAddress(base,base,12,0));
+  Check(!NativeGuestExecutedPacketAddress(base,base,17,0));
+  Check(!NativeGuestExecutedPacketAddress(base,base,0x20000004u,0));
+  Check(!NativeGuestExecutedPacketAddress(base,UINTPTR_MAX,16,0));
+  std::cout<<trials<<" wrapped physical packet positions passed\n";
+}
 static void TestOriginalSourceScopeEpoch(){
   NativeSourceScopeEpoch scope;
   const auto initial=scope.Read();
@@ -444,6 +469,7 @@ static void TestTicketChronology(){
 int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
+  TestNativeGuestPacketAddress();
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
   TestRecoveryRevokesSourceAuthority();
