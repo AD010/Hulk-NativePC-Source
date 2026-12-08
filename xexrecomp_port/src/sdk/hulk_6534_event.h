@@ -1,5 +1,8 @@
 #pragma once
 #include <atomic>
+#include <bitset>
+#include <cstddef>
+#include <optional>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -37,6 +40,55 @@ public:
         const auto it = entries_.find(query);
         if (it != entries_.end() && it->second == ticket) entries_.erase(it);
     }
+};
+// Title-thread ledger: the SDK backends index their physical query slots
+// modulo Capacity. Never assign two live guest queries to the same slot.
+// The caller holds g_lock around allocation, native Begin/End and Release.
+template<size_t Capacity>
+class OcclusionSlots {
+    static_assert(Capacity > 0 && Capacity <= UINT32_MAX);
+public:
+    struct Lease { uint32_t slot; uint64_t generation; bool open; };
+    std::optional<Lease> Find(uint32_t query) const {
+        const auto it = entries_.find(query);
+        return it == entries_.end() ? std::nullopt : std::optional<Lease>{it->second};
+    }
+    std::optional<Lease> Begin(uint32_t query) {
+        if (!query || generation_ == UINT64_MAX) return {};
+        auto it = entries_.find(query);
+        if (it != entries_.end()) {
+            it->second.generation = ++generation_;
+            it->second.open = true;
+            return it->second;
+        }
+        if (used_.all()) return {};
+        size_t slot = 0;
+        while (used_.test(slot)) ++slot;
+        const Lease lease{uint32_t(slot), generation_ + 1u, true};
+        entries_.emplace(query, lease);
+        used_.set(slot);
+        generation_ = lease.generation;
+        return lease;
+    }
+    std::optional<Lease> End(uint32_t query) {
+        const auto it = entries_.find(query);
+        if (it == entries_.end()) return {};
+        it->second.open = false;
+        return it->second;
+    }
+    std::optional<Lease> Release(uint32_t query, const Lease& observed) {
+        const auto it = entries_.find(query);
+        if (it == entries_.end() || it->second.slot != observed.slot ||
+            it->second.generation != observed.generation) return {};
+        const auto lease = it->second;
+        used_.reset(lease.slot);
+        entries_.erase(it);
+        return lease;
+    }
+private:
+    std::unordered_map<uint32_t, Lease> entries_;
+    std::bitset<Capacity> used_;
+    uint64_t generation_ = 0;
 };
 struct EventRead { uint32_t result; bool write; uint32_t value; };
 // USA 82882994..828829C0 always writes BE32(1) for type 8,

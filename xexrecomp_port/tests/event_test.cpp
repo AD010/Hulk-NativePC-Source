@@ -41,5 +41,36 @@ int main() {
         table.Release(4u, ticket);
         ++cases;
     }
+    OcclusionSlots<4096> slots;
+    assert(!slots.Begin(0));
+    for (uint32_t i = 1; i <= 4096; ++i) {
+        auto lease = slots.Begin(i * 4u);
+        assert(lease && lease->slot == i - 1 && lease->open);
+    }
+    assert(!slots.Begin(4097u * 4u));
+    for (uint32_t i = 1; i <= 4096; ++i) {
+        auto old = slots.Find(i * 4u);
+        assert(old && old->slot == i - 1);
+        auto fresh = slots.Begin(i * 4u);
+        assert(fresh && fresh->slot == old->slot && fresh->generation != old->generation);
+        assert(!slots.Release(i * 4u, *old));
+        auto ended = slots.End(i * 4u);
+        assert(ended && !ended->open);
+        auto released = slots.Release(i * 4u, *fresh);
+        assert(released && !released->open && !slots.Find(i * 4u));
+        assert(!slots.Release(i * 4u, *fresh));
+    }
+    for (uint32_t i = 1; i <= 100000; ++i) {
+        const auto addr = 4u * (i + 4096u);
+        const auto lease = slots.Begin(addr);
+        assert(lease && lease->slot == 0 && lease->open);
+        const auto released = slots.Release(addr, *lease);
+        assert(released && released->open);
+        auto next = slots.Begin(addr);
+        assert(next && next->slot == lease->slot && next->generation > lease->generation);
+        assert(!slots.Release(addr, *lease));
+        assert(slots.Release(addr, *next));
+    }
+    std::cout << "4096 concurrent slots + 100000 reuse sequences passed\n";
     std::cout << cases << " event-query ABI, generation and publication scenarios passed\n";
 }

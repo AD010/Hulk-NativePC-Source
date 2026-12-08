@@ -89,6 +89,9 @@ SHADER_CACHE_NEW = "    auto it = g_shaders.find(object);\n    if (it != g_shade
 SHADER_FIND_STAGE_OLD = "    return it != g_shaders.end() && it->second.shader ? &it->second : nullptr;"
 SHADER_FIND_STAGE_NEW = "    return it != g_shaders.end() && it->second.shader && it->second.vertex == vertex ? &it->second : nullptr;"
 
+# Normalize these dependent edits before the base event patch.
+OCCLUSION_PAIRS = [["std::unordered_map<uint32_t, uint32_t> g_queries;  // the library's query to its own host slot, kept for life","::hulk::xex6534::OcclusionSlots<gpu::kQuerySlots> g_queries;"],["    if (flags & 2) {\n        uint32_t slot = g_queries.try_emplace(query, uint32_t(g_queries.size())).first->second;\n        backend->BeginQuery(slot);\n    }\n    auto it = g_queries.find(query);\n    if (flags & 1 && it != g_queries.end()) backend->EndQuery(it->second);","    if (flags & 2) {\n        const auto lease = g_queries.Begin(query);\n        if (!lease) {\n            LOGE(\"Hulk: no free native occlusion slot\");\n            gpu::NoRenderer();\n        }\n        backend->BeginQuery(lease->slot);\n    }\n    if (flags & 1) {\n        const auto lease = g_queries.End(query);\n        if (lease) backend->EndQuery(lease->slot);\n    }"],["    auto it = g_queries.find(query);\n    uint32_t samples = 0;\n    bool done = it == g_queries.end() || Backend()->QueryResult(it->second, samples);","    const auto lease = g_queries.Find(query);\n    uint32_t samples = 0;\n    bool done = !lease || Backend()->QueryResult(lease->slot, samples);"],["    ::hulk::xex6534::EventTable::Ticket ticket;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n    }","    ::hulk::xex6534::EventTable::Ticket ticket;\n    std::optional<decltype(g_queries)::Lease> occlusion;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n        occlusion = g_queries.Find(query);\n    }"],["    if (!uint32_t(ctx.r[3]) && ticket) {\n        std::lock_guard lock(g_lock);\n        g_events.Release(query, ticket);\n    }","    if (!uint32_t(ctx.r[3])) {\n        std::lock_guard lock(g_lock);\n        if (ticket) g_events.Release(query, ticket);\n        if (occlusion) {\n            const auto released = g_queries.Release(query, *occlusion);\n            // Close a still-open native query before allowing this slot\n            // to be reused. The render FIFO keeps End before the next Begin.\n            if (released && released->open) Backend()->EndQuery(released->slot);\n        }\n    }"]]
+
 def blob_hash(source):
     raw = source.encode("utf-8")
     return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
@@ -98,6 +101,9 @@ def patch(source):
     # predication-only patch, or the complete current patch. Normalize
     # first, and reject all unrelated local SDK edits.
     original = source
+    for before, after in OCCLUSION_PAIRS:
+        if original.count(after) == 1:
+            original = original.replace(after, before)
     if original.count(INCLUDE_NEW) == 0:
         for previous in (INCLUDE_EVENT, INCLUDE_INDEXED, INCLUDE_PREV):
             if original.count(previous) == 1:
@@ -126,6 +132,10 @@ def patch(source):
     if blob_hash(original) != BLOB or any(original.count(before) != 1 for before, _ in pairs):
         raise ValueError("Unexpected upstream D3D9 source")
     for before, after in pairs:
+        original = original.replace(before, after)
+    for before, after in OCCLUSION_PAIRS:
+        if original.count(before) != 1:
+            raise ValueError("Unexpected 6534 native query ownership source")
         original = original.replace(before, after)
     return original
 
