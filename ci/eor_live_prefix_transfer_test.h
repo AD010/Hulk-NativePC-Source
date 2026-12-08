@@ -20,6 +20,19 @@ inline void TestLivePrefixStorageTransfer() {
   struct Frame : Prefix {uint64_t sequence=0;unsigned dropped=0,dropped_commands=0;};
   struct Range {uint64_t frame;size_t command_begin,draw_begin,command_count,draw_count;};
   auto check=[](bool ok){if(!ok)std::abort();};
+  using hulk::eor::gpu::LivePrefixStart;
+  using hulk::eor::gpu::SelectLivePrefixStart;
+  for(uint64_t n=2;n<=4097;++n) {
+    check(SelectLivePrefixStart(n,0,n,n-1,false,false)==LivePrefixStart::RetryAfterPresent);
+    check(SelectLivePrefixStart(n,0,n,0,false,false)==LivePrefixStart::Record);
+    check(SelectLivePrefixStart(n,0,n+1,0,false,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,0,n,n,false,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,0,n,n+1,false,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,0,n,0,false,true)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,n,n+1,n,false,true)==LivePrefixStart::Record);
+    check(SelectLivePrefixStart(n,n-1,n,n-1,false,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,n,n,0,true,false)==LivePrefixStart::Ignore);
+  }
   unsigned moves=0;
   auto epoch=std::make_shared<const uint8_t>(uint8_t{0});
   hulk::eor::gpu::LivePrefixSource<Frame,Prefix,8,4> source;

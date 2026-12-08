@@ -5677,6 +5677,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   size_t live_pre_present_submissions_=0,live_pre_present_draws_=0;
   uint32_t live_perspective_=0,live_archive_models_=0;
   bool live_fatal_=false;
+  bool retry_live_prefix_=false; // owner thread; re-arm only after older Present
   // Timers are installed by Drain on the existing Vulkan/UI owner,
   // never from the source producer or a GPU/guest callback thread.
   // Protected by g_mutex; one timer per session, no extra render owner.
@@ -5712,6 +5713,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   }
   void ResetLiveSource() noexcept {
     live_source_.Reset();live_marks_.clear();live_sent_marks_=0;
+    retry_live_prefix_=false;
     live_pre_present_submissions_=live_pre_present_draws_=0;
     live_perspective_=live_archive_models_=0;
   }
@@ -5874,25 +5876,35 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(ActiveLiveFrame()==sequence)RejectLiveOwner(sequence,"live FIFO delta discontinuity",true);
       return;
     }
+    TryAdmitLiveSource();
+  }
+  void TryAdmitLiveSource() noexcept {
+    retry_live_prefix_=false;
+    if(!LiveFifoEnabled() || live_fatal_)return;
     const auto* source=live_source_.Source();
     if(!source || source->commands.back().kind==CommandKind::Present)return;
-    bool still_open=false;
+    const auto sequence=source->sequence;
+    auto decision=gpu::LivePrefixStart::Ignore;
     std::shared_ptr<const Frame> rejected_before_prefix;
     try {
       std::lock_guard lock(g_mutex);
-      // The producer may publish a rejected Present after Drain's first
-      // mailbox check. Remove only an older rejected epoch under the
-      // same lock as the open-source admission; otherwise this very
-      // prefix can be consumed without ever reaching the renderer.
-      if(!retired && !ActiveLiveFrame())
+      const auto active=ActiveLiveFrame();
+      // Discard an older rejected epoch under the same lock as admission.
+      if(!retired && !active)
         if(const auto latest=g_frames_for_native.Peek();latest && latest->sequence<sequence)
           rejected_before_prefix=g_frames_for_native.ClaimRejectedIfSequence(latest->sequence);
-      still_open=!retired && g_collector.NextFrameSequence()==sequence &&
-          !g_collector.HasRecordedPresent() && !g_frames_for_native.Peek();
-    } catch(...) {}
+      const auto latest=g_frames_for_native.Peek();
+      decision=gpu::SelectLivePrefixStart(sequence,active,g_collector.NextFrameSequence(),
+          latest?latest->sequence:0u,retired,g_collector.HasRecordedPresent());
+    } catch(...) {return;}
     if(rejected_before_prefix)
       ReportRejected(rejected_before_prefix->sequence,"dropped original commands");
-    if(ActiveLiveFrame()==sequence || still_open)AppendLiveSource(*source);
+    if(decision==gpu::LivePrefixStart::RetryAfterPresent) {
+      // FinishDrain must re-arm even if the producer now waits and sends
+      // no additional chunk or checkpoint. The assembled prefix owns its
+      // original bytes; no duplicate append is necessary.
+      retry_live_prefix_=true;
+    } else if(decision==gpu::LivePrefixStart::Record)AppendLiveSource(*source);
   }
   void FinishLiveSource(const std::shared_ptr<const Frame>& source) noexcept {
     const auto sequence=source->sequence;
@@ -6082,7 +6094,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
 #if defined(HULK_EOR_ONLY)
       // A bounded Drain may leave entries accepted during this pass.
       // Re-arm even without another source Draw or ticket notification.
-      more=more || !g_native_prefixes.Empty() || bool(deferred_live_chunk_);
+      more=more || !g_native_prefixes.Empty() || bool(deferred_live_chunk_) || retry_live_prefix_;
       UpdateCompletionTimerLocked();
 #endif
       if(more && !retired)NotifyLocked();
@@ -6129,6 +6141,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     if(LiveFifoEnabled() && owner && owner->native_executor &&
        owner->native_executor->HasPendingSourceCompletion())
       owner->native_executor->RetireCompleted();
+    // Retry a prefix postponed by a valid older Present, before taking
+    // further deltas. A stale/sealed epoch is not retried.
+    if(retry_live_prefix_)TryAdmitLiveSource();
     bool received_draw_prefix=false;
     size_t shader_attempts=2; // bound driver waits per owner-thread Drain
     // A bounded FIFO drain on the existing exclusive native owner thread.

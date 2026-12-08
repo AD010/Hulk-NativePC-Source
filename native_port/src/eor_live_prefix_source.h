@@ -6,6 +6,19 @@
 #include <utility>
 
 namespace hulk::eor::gpu {
+// A complete older Present has priority over the new open prefix, but
+// consuming that mailbox must re-arm the accepted immutable prefix even
+// when the game is already waiting on its first fence. No retry for a
+// sealed/stale source or a different live GPU owner.
+enum class LivePrefixStart { Ignore, Record, RetryAfterPresent };
+constexpr LivePrefixStart SelectLivePrefixStart(uint64_t prefix,uint64_t active,
+    uint64_t producer,uint64_t pending_present,bool retired,bool producer_present) noexcept {
+  if(!prefix || retired)return LivePrefixStart::Ignore;
+  if(active)return active==prefix?LivePrefixStart::Record:LivePrefixStart::Ignore;
+  if(producer!=prefix || producer_present)return LivePrefixStart::Ignore;
+  if(!pending_present)return LivePrefixStart::Record;
+  return pending_present<prefix?LivePrefixStart::RetryAfterPresent:LivePrefixStart::Ignore;
+}
 // Owner-thread assembly of immutable source deltas. A shared epoch identity
 // is minted by FrameCapture, never from a guest address or a GPU fence.
 // Completing an epoch does not authorize GPU work or source-ticket signals.
