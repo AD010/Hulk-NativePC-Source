@@ -28,17 +28,20 @@ template<class Ops> bool InitializeOriginalFileSystemBase(std::uint32_t fs,std::
 }
 // 826CE030. Register the exact default factory tuples in source order.
 // Registration826F4ED0 still owns the nested registry creation.
-template<class Ops> bool InitializeOriginalFileSystem(std::uint32_t fs,std::uint32_t flags,std::uint32_t count,Ops& ops){
+template<class Ops,class Register> bool InitializeOriginalFileSystemWithRegistration(std::uint32_t fs,std::uint32_t flags,std::uint32_t count,Ops& ops,Register register_factory){
   if(!InitializeOriginalFileSystemBase(fs,flags?flags:1u,count==0xffffffffu?65536u:count,ops))return false;
   ops.WriteWord(fs+12u,0x826f5d78u);
-  ops.CallOriginalFileSystemRegisterFactory(fs,0u,1u,1u,1u,0u,0x826f5d78u);
-  ops.CallOriginalFileSystemRegisterFactory(fs,0u,1u,2u,1u,0u,0x826f5d78u);
-  ops.CallOriginalFileSystemRegisterFactory(fs,0u,1u,0u,1u,0u,0x826f5d78u);
-  ops.CallOriginalFileSystemRegisterFactory(fs,0u,3u,1u,1u,0u,0x826f5d78u);
-  ops.CallOriginalFileSystemRegisterFactory(fs,0u,3u,2u,1u,0u,0x826f5d78u);
-  ops.CallOriginalFileSystemRegisterFactory(fs,0u,1u,2u,2u,0u,0x826f5968u);
-  ops.CallOriginalFileSystemRegisterFactory(fs,0u,1u,0u,2u,0u,0x826f5968u);
+  register_factory(fs,0u,1u,1u,1u,0u,0x826f5d78u);
+  register_factory(fs,0u,1u,2u,1u,0u,0x826f5d78u);
+  register_factory(fs,0u,1u,0u,1u,0u,0x826f5d78u);
+  register_factory(fs,0u,3u,1u,1u,0u,0x826f5d78u);
+  register_factory(fs,0u,3u,2u,1u,0u,0x826f5d78u);
+  register_factory(fs,0u,1u,2u,2u,0u,0x826f5968u);
+  register_factory(fs,0u,1u,0u,2u,0u,0x826f5968u);
   return true;
+}
+template<class Ops> bool InitializeOriginalFileSystem(std::uint32_t fs,std::uint32_t flags,std::uint32_t count,Ops& ops){
+  return InitializeOriginalFileSystemWithRegistration(fs,flags,count,ops,[&](auto a,auto b,auto c,auto d,auto e,auto f,auto g){ops.CallOriginalFileSystemRegisterFactory(a,b,c,d,e,f,g);});
 }
 // 826F4148. A live stream is required, and virtual72 may destroy it.
 template<class Ops> void CloseOriginalFileSystemStream(std::uint32_t slot,Ops& ops){
