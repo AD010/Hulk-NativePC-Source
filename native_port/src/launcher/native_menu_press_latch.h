@@ -14,6 +14,30 @@ class MenuPressLatch {
  private:
   std::atomic<uint32_t> pending_{0};
 };
+struct MenuPollSnapshot {
+  uint32_t actions=0,frontend=0;
+  bool pause=false;
+  bool TakePause() noexcept { const bool value=pause;pause=false;return value; }
+};
+// All representations of one physical Win32 event are published together.
+// The authorized guest poll takes one snapshot; subsequent arrivals stay queued.
+class MenuInputQueue {
+ public:
+  void Queue(uint32_t actions,uint32_t frontend,bool pause) noexcept {
+    const uint64_t bits=uint64_t(actions)|(uint64_t(frontend&0x7fffffffu)<<32)|
+        (pause?kPause:0u);
+    pending_.fetch_or(bits,std::memory_order_relaxed);
+  }
+  MenuPollSnapshot Take() noexcept {
+    const auto bits=pending_.exchange(0,std::memory_order_relaxed);
+    return {uint32_t(bits),uint32_t((bits>>32)&0x7fffffffu),(bits&kPause)!=0};
+  }
+  void Clear() noexcept {pending_.store(0,std::memory_order_relaxed);}
+  void ClearPause() noexcept {pending_.fetch_and(~kPause,std::memory_order_relaxed);}
+ private:
+  static constexpr uint64_t kPause=uint64_t{1}<<63;
+  std::atomic<uint64_t> pending_{0};
+};
 // Escape is a pause toggle, not a held movement button. The original
 // input consumer must observe a neutral Start sample between pulses even
 // when two physical presses and their release occur between guest polls.

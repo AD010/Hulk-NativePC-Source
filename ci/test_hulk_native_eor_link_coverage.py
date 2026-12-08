@@ -1859,7 +1859,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
 
     def test_original_menu_short_taps_match_held_action_bindings(self):
         source=(ROOT / "native_port/src/launcher/native_input_win.cpp").read_text()
-        queue=source.split("void NativeInputQueueMenuKeyPress(",1)[1].split("void NativeInputQueuePausePress(",1)[0]
+        queue=source.split("void NativeInputQueueMenuKeyPress(",1)[1].split("// Called only by an authenticated",1)[0]
         held=source.split("const auto add = [&](std::string_view name, uint32_t bit)",1)[1]
         for binding, action in (("start","Enter"),("confirm","Space"),
                                 ("menu_up","Up"),("menu_down","Down"),
@@ -1868,8 +1868,8 @@ class NativeEorLinkCoverage(unittest.TestCase):
                                 ("lb","Q"),("rb","R")):
             self.assertIn(f"AnyBindingKey(REXCVAR_GET(hulk_bind_{binding}),matches)) actions|=input::{action};",queue)
             self.assertIn(f"add(REXCVAR_GET(hulk_bind_{binding}), input::{action});",held)
-        self.assertIn("g_pending_menu_presses.Queue(actions)",queue)
-        self.assertIn("f.keys |= g_pending_menu_presses.Take()",held)
+        self.assertIn("g_menu_events.Queue(actions,frontend,pause)",queue)
+        self.assertIn("f.keys |= snapshot.actions",held)
         self.assertIn("!HostWindowAcceptsInput() || PcMenuIsOpen()",queue)
 
     def test_original_menu_is_default_and_exit_posts_real_window_close(self):

@@ -34,10 +34,12 @@
 
 #include <rex/hook.h>
 #include "../eor_original_input_poll.h"
+#include "native_menu_press_latch.h"
 #include "../eor_xdk_guest_memory.h"
 
 namespace hulk::eor::xdk {
-bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,uint32_t& menu_keys);
+bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,uint32_t& menu_keys,
+    hulk::input::MenuPollSnapshot& snapshot);
 }
 
 namespace hulk {
@@ -48,7 +50,8 @@ bool PadChanged(uint32_t user, const uint8_t* state16);                      // 
 bool NativeInputEnabled();
 bool NativeInputOwnsSlotZero();
 bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base,
-    bool neutral,uint32_t menu_keys,bool consume_menu_edges);
+    bool neutral,uint32_t menu_keys,bool consume_menu_edges,const input::MenuPollSnapshot& snapshot);
+input::MenuPollSnapshot NativeInputTakeMenuPollSnapshot() noexcept;
 bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected);
 
 namespace {
@@ -120,10 +123,20 @@ REX_HOOK_RAW(sub_828AA818) {
   bool frontend_polled=false;
   uint32_t menu_keys=0;
   bool frontend_modal=false;
-  const bool consume_menu_edges=!hulk::eor::input_source::OriginalAnalogOnlyPoll(ctx.lr,
+  // A guest VM callback may synchronously reenter the input wrapper.
+  // Such an inner poll must not consume the next physical event.
+  static thread_local bool discrete_poll_active=false;
+  const bool consume_menu_edges=!discrete_poll_active && !hulk::eor::input_source::OriginalAnalogOnlyPoll(ctx.lr,
       [base](uint32_t address,std::byte* out,size_t length) noexcept {
         return hulk::eor::xdk::ReadGuest(base,address,out,length);
       });
+  struct DiscretePollScope {
+    bool& active;
+    bool owns;
+    ~DiscretePollScope(){if(owns)active=false;}
+  } scope{discrete_poll_active,consume_menu_edges && user==0 && state!=0};
+  if(scope.owns)discrete_poll_active=true;
+  hulk::input::MenuPollSnapshot snapshot{};
   // The original UI owners are thread-local. An analog-only call on
   // that same game thread inherits its last neutral policy, but cannot
   // advance the menu, consume a short tap or generate a second pulse.
@@ -132,8 +145,10 @@ REX_HOOK_RAW(sub_828AA818) {
   if(last_frontend_base!=base){last_frontend_modal=false;last_frontend_base=base;}
   const auto poll_frontend=[&](bool real_pad) {
     const bool allowed=hulk::NativeInputFrontendKeyboardAllowed(real_pad);
-    if(consume_menu_edges)
-      last_frontend_modal=hulk::eor::xdk::TickOriginalFrontendExit(ctx,base,allowed,menu_keys);
+    if(consume_menu_edges) {
+      snapshot=hulk::NativeInputTakeMenuPollSnapshot();
+      last_frontend_modal=hulk::eor::xdk::TickOriginalFrontendExit(ctx,base,allowed,menu_keys,snapshot);
+    }
     frontend_modal=last_frontend_modal && allowed;
     frontend_polled=true;
   };
@@ -142,7 +157,7 @@ REX_HOOK_RAW(sub_828AA818) {
     // every input poll. Retain the original game-facing return ABI until
     // its EoR action consumers have been fully migrated.
     poll_frontend(false);
-    native_owned=hulk::NativeInputApply(user,false,base+state,base,frontend_modal,menu_keys,consume_menu_edges);
+    native_owned=hulk::NativeInputApply(user,false,base+state,base,frontend_modal,menu_keys,consume_menu_edges,snapshot);
     if(native_owned) {
       ctx.r3.u64=0;
       connected=true;
@@ -159,7 +174,7 @@ REX_HOOK_RAW(sub_828AA818) {
     if(!connected && state)std::memset(base+state,0,16);
     if(user==0 && state && !frontend_polled)poll_frontend(connected);
     if(user==0 && state && hulk::NativeInputApply(
-         user,connected,base+state,base,frontend_modal,menu_keys,consume_menu_edges)) {
+         user,connected,base+state,base,frontend_modal,menu_keys,consume_menu_edges,snapshot)) {
       native_owned=true;
       ctx.r3.u64=0;
       connected=true;

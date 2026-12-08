@@ -40,6 +40,39 @@ int main() {
  pause_frame.keys=0;
  ApplyFrame(pause_frame,pause_state.data());
  CHECK(be(pause_state,4)==0);
+ // Message-only fallback must not duplicate physical Escape between polls.
+ PauseKeyPulse message_pause;
+ CHECK(message_pause.PollMessages(true,true));
+ CHECK(!message_pause.PollMessages(true,true));
+ CHECK(message_pause.PollMessages(true,false));
+ CHECK(!message_pause.PollMessages(true,false));
+ CHECK(!message_pause.PollMessages(false,true));
+ CHECK(!message_pause.PollMessages(true,false));
+ // A callback may run while the UI owns an earlier snapshot. Neither
+ // taking its local pause nor discarding that snapshot may erase the next.
+ MenuInputQueue events;
+ for(unsigned a=0;a<256;++a) for(unsigned b=0;b<64;++b) for(unsigned p=0;p<2;++p) {
+   events.Queue(a,b,p!=0);
+   auto first=events.Take();
+   CHECK(first.actions==a && first.frontend==b && first.pause==(p!=0));
+   events.Queue(0x80000000u,0x20u,true);
+   CHECK(first.TakePause()==(p!=0));
+   CHECK(!first.TakePause());
+   const auto next=events.Take();
+   CHECK(next.actions==0x80000000u && next.frontend==0x20u && next.pause);
+   const auto empty=events.Take();
+   CHECK(!empty.actions && !empty.frontend && !empty.pause);
+ }
+ events.Queue(Enter,1u,true);
+ events.Queue(Up,16u,false);
+ auto combined=events.Take();
+ CHECK(combined.actions==(Enter|Up) && combined.frontend==17u && combined.pause);
+ events.Queue(0xffffffffu,0xffffffffu,true);events.ClearPause();
+ combined=events.Take();
+ CHECK(combined.actions==0xffffffffu && combined.frontend==0x7fffffffu && !combined.pause);
+ events.Queue(Enter,8u,true);events.Clear();
+ combined=events.Take();
+ CHECK(!combined.actions && !combined.frontend && !combined.pause);
  // Start/Confirm taps survive a poll gap, but only for one poll.
  MenuPressLatch presses;
  CHECK(presses.Take()==0);

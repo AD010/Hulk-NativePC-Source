@@ -44,7 +44,6 @@ bool NativeInputEnabled();
 bool NativeInputCapturing();
 bool NativeInputMenuPointerActive();
 void NativeInputConsumeEscape(bool consumed);
-void NativeInputQueuePausePress();
 void NativeInputQueueMenuKeyPress(uint32_t key);
 void NativeInputClearQueuedMenuPresses() noexcept;
 bool NativeInputEscapeConsumed();
@@ -224,9 +223,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   const bool close_with_escape = msg == WM_KEYDOWN && wp == VK_ESCAPE &&
                                  !(lp & (1L << 29)) && PcMenuIsOpen();
-  if(msg == WM_KEYDOWN && wp == VK_ESCAPE && !(lp & (1L << 29)) &&
-     !(lp & (1L << 30)) && !close_with_escape)
-    NativeInputQueuePausePress();
   if ((PcDebugOverlayEnabled() && key_down && wp == VK_F10) || close_with_escape) {
     if (lp & (1L << 30)) return 0;
     if (close_with_escape) NativeInputConsumeEscape(true);
@@ -250,8 +246,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   if (PcDebugOverlayEnabled() && (msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp == VK_F10)
     return 0;
-  // Preserve a short initial Start/Confirm keydown even if the guest input
-  // poll arrives after physical release. Do not latch repeat or Alt shortcuts.
+  // Publish a single complete physical event, including the Escape pause
+  // fallback, after host shortcuts are handled. Ignore repeats and Alt.
   if(msg == WM_KEYDOWN && !(lp & (1L << 29)) && !(lp & (1L << 30)))
     NativeInputQueueMenuKeyPress(static_cast<uint32_t>(wp));
   // F11 only produces a GPU verification report if the observer is active.
