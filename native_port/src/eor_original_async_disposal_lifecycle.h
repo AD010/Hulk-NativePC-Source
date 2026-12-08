@@ -40,9 +40,9 @@ template<class Ops> void StopOriginalDisposalWorker(std::uint32_t worker,std::ui
 // USA 8260E520. Lookup is the 825B6218 return value plus its stack out word.
 // All other resource operations retain the original argument/ownership ABI.
 // These services can mutate the command; reload source fields as PPC does.
-template<class Ops> void LoadOriginalDisposalResourceCommand(std::uint32_t cmd,Ops& ops){
+template<class Ops,class Services> void LoadOriginalDisposalResourceCommandWithServices(std::uint32_t cmd,Ops& ops,Services& services){
   const auto owner=ops.ReadWord(cmd+4u);if(!owner)return;
-  const OriginalDisposalResourceLookup lookup=ops.CallOriginalDisposalResourceLookup(owner,ops.ReadWord(cmd+8u));
+  const OriginalDisposalResourceLookup lookup=services.CallOriginalDisposalResourceLookup(owner,ops.ReadWord(cmd+8u));
   ops.WriteWord(cmd+32u,lookup.resource);
   if(lookup.resource){if(!ops.ReadByte(cmd+24u))ops.WriteWord(cmd+32u,0u);}
   else if(lookup.existing_count){
@@ -50,7 +50,7 @@ template<class Ops> void LoadOriginalDisposalResourceCommand(std::uint32_t cmd,O
       const auto object=ops.ReadWord(cmd+28u),parameter=ops.ReadWord(cmd+16u);
       ops.CallOriginalDisposalPrepare(ops.ReadWord(ops.ReadWord(object)+12u),object,parameter,0u);
       const auto count=ops.ReadWord(cmd+20u),request=ops.ReadWord(cmd+28u),current_owner=ops.ReadWord(cmd+4u);
-      ops.WriteWord(cmd+32u,ops.CallOriginalDisposalResourceLoad(current_owner,request,count));
+      ops.WriteWord(cmd+32u,services.CallOriginalDisposalResourceLoad(current_owner,request,count));
     }else{
       const auto loaded=ops.CallOriginalDisposalSpecialLoad(0x82e68584u,ops.ReadWord(cmd+28u));
       const auto request=ops.ReadWord(cmd+28u);ops.WriteWord(cmd+32u,loaded);
@@ -60,8 +60,11 @@ template<class Ops> void LoadOriginalDisposalResourceCommand(std::uint32_t cmd,O
   }
   if(ops.ReadByte(cmd+24u))return;
   const auto resource=ops.ReadWord(cmd+32u);
-  if(resource){const auto key=ops.ReadWord(cmd+8u),current_owner=ops.ReadWord(cmd+4u);ops.CallOriginalDisposalResourcePublish(current_owner,resource,key);}
+  if(resource){const auto key=ops.ReadWord(cmd+8u),current_owner=ops.ReadWord(cmd+4u);services.CallOriginalDisposalResourcePublish(current_owner,resource,key);}
   ops.ReleaseVmValue(cmd,36u,36u);
+}
+template<class Ops> void LoadOriginalDisposalResourceCommand(std::uint32_t cmd,Ops& ops){
+  LoadOriginalDisposalResourceCommandWithServices(cmd,ops,ops);
 }
 // Complete eight-case dispatcher, conditional on actual callback services.
 // Invalid opcode is explicitly reported to the host (original skips it).
