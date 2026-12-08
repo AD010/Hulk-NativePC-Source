@@ -301,3 +301,19 @@ same TOML as the recompiler and separates the independent codegen probe
 output from the actual game target, avoiding conflicting generated files.
 
 No changes to the existing release target or manual-only trigger.
+
+## Native Vulkan query restart and timeline failure handling
+
+The pinned upstream Vulkan BeginQuery ignored repeated Begin while open,
+although the title slot ledger starts a new generation. Restart drops
+superseded logical samples and keeps one open slot; the physical pool
+retains in-flight samples. DX11 closes the old physical query first.
+Vulkan counter reads, waits, command buffer end and submission failures
+now prevent premature frame retirement, resource reset, Present or CPU
+readback. Device-loss recovery remains the existing render-owner path.
+The patched methods were reconstructed for a local C++ mock, passing
+1035 scenarios each on GCC and Clang with ASan/UBSan. Configure-time QA
+extracts the real five method bodies and compiles the same fixture.
+Source anchors and reverse normalization checked against pinned SDK.
+No actual Vulkan-driver, Windows runtime or game validation in this pass.
+The production EoR target remains unchanged.
