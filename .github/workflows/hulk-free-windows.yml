@@ -1520,7 +1520,7 @@ jobs:
           git config --global core.longpaths true
           $actual = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'QA checkout SHA mismatch' }
-          foreach ($test in @('event_test', 'indexed_up_test', 'test_tu1_semantics')) {
+          foreach ($test in @('event_test', 'indexed_up_test', 'test_tu1_semantics', 'query_samples_test')) {
             $exe = Join-Path $env:RUNNER_TEMP "hulk-xex-$test.exe"
             clang++ -std=c++20 -O1 -UNDEBUG -Wall -Wextra -Werror -march=x86-64-v2 -mno-avx -mno-avx2 "xexrecomp_port/tests/$test.cpp" -o $exe
             if ($LASTEXITCODE -ne 0) { throw "Native QA test compilation failed: $test" }

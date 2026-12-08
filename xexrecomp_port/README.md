@@ -184,3 +184,22 @@ artifact, or public game-derived diagnostic log is created.
 The QA runner needs the existing private USA XEX asset and the existing
 private token. It publishes only its compiler log to the private
 hulk-cloud release. The QA target is not a playable or certified build.
+
+## Vulkan occlusion query generations and pre-Present submission
+
+The pinned SDK's QueryResult previously returned pending until Present
+submitted the command buffer, and skipped failed individual result reads.
+Its ring of query slots also permitted resetting a completed slot while
+a title query still referenced that slot. The new render-owner ledger
+retains each measured value across physical query-slot reuse and requires
+every sample to be available before returning success. QueryResult submits
+outstanding work via the same Submit(false)/Begin path used elsewhere,
+without waiting for Present or publishing guessed data.
+
+Pool exhaustion inside an active draw is explicitly marked incomplete;
+it is not handled by an unsafe mid-render-pass submit. This is a known
+remaining limitation, as are type-9 extended result ABI, device recovery
+and actual Windows/GPU validation.
+
+Portable test: GCC and Clang, C++20, ASan/UBSan, no AVX or AVX2:
+100000 slot reuse scenarios and one zero-result cache scenario per compiler.
