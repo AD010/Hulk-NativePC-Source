@@ -27,6 +27,15 @@ inline constexpr bool OriginalSettingsRecoveryStateAllowed(
     std::optional<std::uint32_t> committed) noexcept {
   return !required || (committed && *committed==*required);
 }
+// The pinned USA state_r interpreter can identify an authentic Settings
+// owner before that page has committed its requested state. Only QUEUE a
+// bounded retry: the independent retry gate must observe the exact committed
+// state, live row, original ABI and page ownership before changing any UI.
+inline constexpr bool OriginalSettingsRequestMayBeQueued(
+    bool source_owner_matched,std::optional<std::uint32_t> requested,
+    bool installed) noexcept {
+  return source_owner_matched && requested && *requested!=0u && !installed;
+}
 // A real StateEnter removes the speculative request requirement. A
 // later pre-call state_r observation must not downgrade that evidence.
 inline void MergeOriginalStateRecoveryRequirement(std::optional<std::uint32_t>& existing,

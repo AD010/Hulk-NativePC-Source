@@ -16,6 +16,7 @@
 #include "eor_xdk_hook_bridge.h"
 #include "eor_effect_catalog.h"
 #include "eor_shader_reflection.h"
+#include "eor_live_projection.h"
 #include "eor_original_shader_samplers.h"
 #include "eor_original_virtual_shader_identity.h"
 #include "native_pc_save_path.h"
@@ -390,6 +391,19 @@ class IncredibleHulkApp : public rex::ReXApp {
           } else {
             REXLOG_INFO("[HULK/EOR-AOT] private effect ledger/reflection "
                         "absent; shader-only diagnostic, no native EoR Draw");
+          }
+          // The normal retail startup installs this preloaded bank directly,
+          // bypassing InstallVerifiedSourceShaderPackFromDirectory(). Apply
+          // the same source-validated clip-position authorization BEFORE the
+          // immutable ShaderBank is handed to the Vulkan replay worker.
+          // Without it, genuine 35507B65/pass 1 draws fail 16:10 admission
+          // despite the executable proof already covered by the private test.
+          if (eor_effects_ && eor_reflection_) {
+            const bool scroll_projection = hulk::eor::aot::AuthorizeScrollProjection(
+                *bank, *eor_effects_, *eor_reflection_);
+            REXLOG_INFO("[HULK/EOR-SCROLL-PROJECTION] source=initial_load "
+                        "effect=35507B65 pass=1 verified_position_program={}",
+                        scroll_projection);
           }
           eor_aot_ = std::move(bank);
           REXLOG_INFO("[HULK/EOR-AOT] verified private SPIR-V blobs={}/{} "
