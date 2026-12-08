@@ -1527,6 +1527,11 @@ jobs:
             & $exe
             if ($LASTEXITCODE -ne 0) { throw "Native QA test failed: $test" }
           }
+      - name: Verify private QA package allowlist
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/test_package_qa.py
+          if ($LASTEXITCODE -ne 0) { throw 'QA package regression failed' }
       - name: Download only the pinned private USA executable
         shell: pwsh
         env:
@@ -1558,6 +1563,28 @@ jobs:
           } finally {
             Pop-Location
           }
+      - name: Package first-launch runtime for private owner testing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private token unavailable' }
+          $isPrivate = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $isPrivate -ne 'true') { throw 'Private package destination not verified' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if (-not $vs) { throw 'Visual Studio CRT not found' }
+          $crt = Get-ChildItem -Path (Join-Path $vs 'VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT') -Directory |
+            Where-Object { (Test-Path (Join-Path $_.FullName 'vcruntime140.dll')) -and (Test-Path (Join-Path $_.FullName 'vcruntime140_1.dll')) } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw 'Required x64 runtime DLLs not found' }
+          $zip = Join-Path $env:RUNNER_TEMP "Hulk-XEX-Runtime-QA-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          python xexrecomp_port/tools/package_qa.py --build xexrecomp_port/out/build/release --crt $crt.FullName --project xexrecomp_port --output $zip --revision $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'QA runtime packaging failed' }
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private QA upload failed' }
+          Write-Host 'Private compile-only QA runtime uploaded. Menu and gameplay still require testing.'
       - name: Keep QA diagnostics in the existing private repository only
         if: always()
         shell: pwsh

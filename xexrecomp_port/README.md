@@ -241,3 +241,21 @@ The portable state machine was compiled and run with GCC and Clang,
 C++20, ASan/UBSan, no AVX/AVX2: 1,048,576 transitions per compiler,
 including ordered failure and prohibition of subsequent publication.
 The test is added to the existing manual XEXRecomp QA target.
+
+## Owner runtime QA package
+
+After the real Windows host and game DLL compile/link, the existing manual
+xexrecomp_qa target builds and uploads a private Hulk-XEX-Runtime-QA ZIP
+to AD010/hulk-cloud, instead of discarding all usable runtime output.
+The host, native backend dependencies and first-launch compiler follow
+the upstream Saints Row release approach. No generated game DLL, XEX,
+assets, compiler work or legacy GPU DLL is archived. A SHA256 inventory
+records each included file and the exact source commit. The runtime
+rejects any other base XEX or external title update before code generation.
+See QA-README.txt for the owner's test procedure.
+
+The packager's fixture regression was run locally: allowed members,
+manifest hashes, forbidden-file exclusions, duplicate dependency rejection
+and missing import-library rejection. It does not prove actual Windows
+compilation or successful first-launch compilation/gameplay. The manual
+workflow and existing default release target are unchanged.

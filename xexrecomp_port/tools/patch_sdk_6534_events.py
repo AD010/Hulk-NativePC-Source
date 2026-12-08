@@ -126,6 +126,16 @@ PATCHES = [
         "[[maybe_unused]] void Detach(Command& c, bool whole) {\n    static thread_local std::vector<StreamFetch> streams;\n    streams = c.streams;\n    DrawArgs a = c.draw;\n    a.streams = streams.empty() ? nullptr : streams.data();\n    a.fenced = false;\n    CopyDraw(a, streams.size(), whole, c);\n}"
       ]
     ]
+  ],
+  [
+    "runtime/app/game_code.cpp",
+    "e21f5d53a2591989ca513b24466a467cf7c7d71d",
+    [
+      [
+        "bool PrepareGameCode(const GameFiles& game) {",
+        "bool PrepareGameCode(const GameFiles& game) {\n    // The USA 6534 HLE offsets and our instruction-level TU fixes are\n    // bound to this exact base image. Do not reuse them with a PAL or\n    // independently patched executable, even if the title ID matches.\n    if (Sha1(game.xex) != \"8d41f0401b4de0e21393b0e35d4c2e3165846695\" ||\n        !game.update.empty() || game.config) {\n        MessageBoxW(nullptr, L\"This QA build requires the pinned, unmodified USA default.xex. \"\n                             L\"Do not add a separate Title Update package.\", kGame.title, MB_ICONERROR);\n        return false;\n    }"
+      ]
+    ]
   ]
 ]
 
