@@ -350,3 +350,17 @@ mutations, intervening snapshot changes, invalid metadata, legacy metadata,
 unknown staged files, unrelated stage and symlink rejection and preservation
 of a separate retail file. The same fixture is wired to Windows QA; Windows
 and real title save lifecycle have not been tested yet.
+
+### Native Vulkan recording admission regression
+
+The six checked Begin call sites from 69c08333c339 now have a configure-time
+QA regression that extracts the actual patched method. The fixture is the
+same Git blob ef998e1b4e33bd742730220b99221ad874ef132a that passed locally;
+the method body FNV-1a32 was 2788fc32 (1455 bytes without the final newline).
+GCC and Clang C++20 with ASan/UBSan and strict warnings each reran 4608
+scenarios successfully: cached or allocated buffers, allocation failure,
+first/second command-buffer begin failure, invalid cursor and prior loss.
+The test checks sticky failure, unchanged published recording pair and
+no re-entry into the API after failure. This remains a mock Vulkan API
+regression, not a physical-device or gameplay test. No release workflow
+changes; the active EoR renderer is not modified.
