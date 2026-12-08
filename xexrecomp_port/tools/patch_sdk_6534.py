@@ -44,14 +44,41 @@ SHADER_HOOKS_NEW = "// Some layouts (including Hulk 6534) use lazy ObjectShader 
 SHADER_HELPER_OLD = "void CreateShader(uint32_t container, uint32_t object, bool vertex) {"
 SHADER_HELPER_NEW = "[[maybe_unused]] void CreateShader(uint32_t container, uint32_t object, bool vertex) {"
 
-SHADER_OBJECT_FIELDS = ("PixelShader_Container", "PixelShader_Code",
-                        "VertexShader_Container", "VertexShader_Code")
+# Exact profile used by the checked native container reader. Reject layout drift.
+SHADER_OBJECT_FIELDS = {
+    "PixelShader_Container": 0x28,
+    "PixelShader_Code": 0x18,
+    "VertexShader_Container": 0x368,
+    "VertexShader_Code": 0x20,
+    "Shader_Magic": 0x102a11,
+    "Shader_Info": 0x18,
+    "ShaderInfo_Code": 0x0,
+    "ShaderInfo_CodeSize": 0x4,
+    "ShaderInfo_ProgramControl": 0x8,
+    "ShaderInfo_ContextMisc": 0xc,
+    "ShaderInfo_Interpolators": 0x14,
+    "PixelInfo_Inputs": 0x20,
+    "VertexInfo_Skip": 0x18,
+    "VertexInfo_ElementCount": 0x1c,
+    "VertexInfo_Elements": 0x24,
+}
 
 def validate_shader_object_layout(layout):
-    for field in SHADER_OBJECT_FIELDS:
-        value = layout.get(field)
-        if type(value) is not int or not 0 <= value < 0xffffffff:
-            raise ValueError(f"6534 lazy shader objects require verified {field}")
+    for field, expected in SHADER_OBJECT_FIELDS.items():
+        if type(layout.get(field)) is not int or layout[field] != expected:
+            raise ValueError(f"6534 shader layout mismatch: {field}")
+    if "VertexInfo_OutputCount" in layout:
+        raise ValueError("6534 uses the active interpolator word, not auxiliary VS output count")
+
+# Source-anchored shader metadata and draw admission (USA 6534 only).
+SHADER_METADATA_OLD = "bool ReadContainer(uint32_t c, uint32_t object_code, bool vertex, ShaderEntry& e) {\n    constexpr uint32_t kMaxBytes = 0x100000;\n    uint32_t virtual_size = R32(c + 4);\n    if (R32(c) >> 8 != XDK_Shader_Magic || virtual_size > kMaxBytes) return false;\n    uint32_t info = c + R32(c + XDK_Shader_Info);\n    uint32_t code_at = object_code ? object_code : c + virtual_size;\n    uint32_t code_bytes = 0;\n    if (XDK_ShaderInfo_Code != xdk::kUnknown) {\n        code_at += R32(info + XDK_ShaderInfo_Code);\n        code_bytes = R32(info + XDK_ShaderInfo_CodeSize);\n    } else {\n        code_bytes = R32(c + XDK_Shader_CodeSize);\n    }\n    if (code_bytes > kMaxBytes) return false;\n    std::vector<uint32_t> code = ReadWords(code_at, code_bytes / 4);\n    if (vertex) {\n        uint32_t elements = info + XDK_VertexInfo_Elements + R32(info + XDK_VertexInfo_Skip) * 4;\n        uint32_t count = std::min<uint32_t>(R32(info + XDK_VertexInfo_ElementCount), 64);\n        // the exports follow the elements, counted in their own field or the interpolator word\n        uint32_t outputs = 0;\n        if (XDK_VertexInfo_OutputCount != xdk::kUnknown) {\n            outputs = R32(info + XDK_VertexInfo_OutputCount);\n        } else {\n            outputs = R32(info + XDK_ShaderInfo_Interpolators) >> 5 & 31;\n        }\n        e.elements = ReadWords(elements, count);\n        e.outputs = ReadWords(elements + count * 4, std::min<uint32_t>(outputs, 16));\n    } else {\n        uint32_t count = R32(info + XDK_ShaderInfo_Interpolators) >> 5 & 31;\n        e.outputs = ReadWords(info + XDK_PixelInfo_Inputs, std::min<uint32_t>(count, 16));\n        // SQ_PROGRAM_CNTL param_gen, the register from SQ_CONTEXT_MISC\n        if (R32(info + XDK_ShaderInfo_ProgramControl) >> 18 & 1) {\n            e.vpos = int8_t(R32(info + XDK_ShaderInfo_ContextMisc) >> 8 & 0xFF);\n        }\n    }\n    e.shader = Backend()->CreateShader(vertex ? gpu::ShaderStage::Vertex : gpu::ShaderStage::Pixel, code.data(),\n                                       code.size());\n    return true;\n}"
+SHADER_METADATA_NEW = "// 6534 container format: original USA shader archive audit, not a guessed XDK layout.\n// Use 64-bit intermediates before narrowing any guest address.\nbool HulkShaderRange(uint64_t at, uint64_t size) {\n    if (!at || at >= 0x100000000ull || size > 0x100000000ull - at) return false;\n    if (!size) return true;\n    const uint64_t end = at + size;\n    for (uint64_t page = at & ~0xfffull; page < end; page += 0x1000ull) {\n        if (!mem::IsCommitted(uint32_t(page))) return false;\n    }\n    return true;\n}\n\nbool ReadContainer(uint32_t c, uint32_t object_code, bool vertex, ShaderEntry& e) {\n    constexpr uint32_t kMaxBytes = 0x100000;\n    if (!HulkShaderRange(c, 36)) return false;\n    const uint32_t magic = R32(c);\n    const uint32_t virtual_size = R32(c + 4);\n    const uint32_t physical_size = R32(c + 8);\n    const uint32_t desc = R32(c + 0x18);\n    const uint32_t fixed = vertex ? 36u : 32u;\n    if (magic != (0x102a1100u | uint32_t(vertex)) ||\n        virtual_size < 36 || virtual_size > kMaxBytes || desc < 36 ||\n        uint64_t(desc) + fixed > virtual_size) return false;\n    const uint64_t info = uint64_t(c) + desc;\n    if (!HulkShaderRange(info, fixed)) return false;\n    const auto word = [&](uint32_t offset) { return R32(uint32_t(info + offset)); };\n    const uint32_t code_offset = word(0);\n    const uint32_t code_bytes = word(4);\n    if (!code_bytes || code_bytes > kMaxBytes || code_bytes % 12 ||\n        uint64_t(code_offset) + code_bytes > physical_size) return false;\n    const uint64_t code_at = (object_code ? uint64_t(object_code) : uint64_t(c) + virtual_size) + code_offset;\n    if (!HulkShaderRange(code_at, code_bytes)) return false;\n    const uint32_t outputs = word(0x14) >> 5 & 31u;\n    if (outputs > 16) return false;\n    uint32_t count = 0;\n    uint64_t elements = info + 32u;\n    if (vertex) {\n        count = word(0x1c);\n        if (count > 64) return false;\n        elements = info + 36u + uint64_t(word(0x18)) * 4u;\n    }\n    const uint64_t metadata_bytes = uint64_t(count + outputs) * 4u;\n    if (elements + metadata_bytes > uint64_t(c) + virtual_size ||\n        !HulkShaderRange(elements, metadata_bytes)) return false;\n    if (vertex) e.elements = ReadWords(uint32_t(elements), count);\n    e.outputs = ReadWords(uint32_t(elements + uint64_t(count) * 4u), outputs);\n    if (!vertex && (word(8) >> 18 & 1u)) e.vpos = int8_t(word(0xc) >> 8 & 0xffu);\n    const auto code = ReadWords(uint32_t(code_at), code_bytes / 4);\n    e.shader = Backend()->CreateShader(vertex ? gpu::ShaderStage::Vertex : gpu::ShaderStage::Pixel,\n                                       code.data(), code.size());\n    return e.shader != nullptr;\n}"
+SHADER_DRAW_OLD = "    const ShaderEntry* ps = FindShader(R32(dev + kDevPixelShader), false);"
+SHADER_DRAW_NEW = "    const uint32_t ps_object = R32(dev + kDevPixelShader);\n    const ShaderEntry* ps = FindShader(ps_object, false);\n    // A missing bound shader is not the title's intentional depth-only pass.\n    if (ps_object && !ps) return false;"
+SHADER_OBJECT_OLD = "    uint32_t code = R32(object + (vertex ? kVsCode : kPsCode));"
+SHADER_OBJECT_NEW = "    const uint64_t code_field = uint64_t(object) + (vertex ? kVsCode : kPsCode);\n    const uint64_t container_field = uint64_t(object) + (vertex ? kVsContainer : kPsContainer);\n    if (!HulkShaderRange(code_field, 4) || !HulkShaderRange(container_field, 36)) return nullptr;\n    const uint32_t code = R32(uint32_t(code_field));\n    if (!code) return nullptr; // object microcode is separate, not inline"
+SHADER_KNOWN_OLD = "        return it != g_shaders.end() && it->second.code == R32(object + (vertex ? kVsCode : kPsCode));"
+SHADER_KNOWN_NEW = "        const uint64_t field = uint64_t(object) + (vertex ? kVsCode : kPsCode);\n        return it != g_shaders.end() && HulkShaderRange(field, 4) &&\n               it->second.code == R32(uint32_t(field));"
 
 def blob_hash(source):
     raw = source.encode("utf-8")
@@ -73,7 +100,11 @@ def patch(source):
              (DRAW_UP_OLD, DRAW_UP_NEW), (BEGIN_UP_OLD, BEGIN_UP_NEW),
              (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW), (WAIT_OLD, WAIT_NEW), (PASS_OLD, PASS_NEW),
              (SHADER_HOOKS_OLD, SHADER_HOOKS_NEW),
-             (SHADER_HELPER_OLD, SHADER_HELPER_NEW)) + tuple(EVENT_PAIRS)
+             (SHADER_HELPER_OLD, SHADER_HELPER_NEW),
+             (SHADER_METADATA_OLD, SHADER_METADATA_NEW),
+             (SHADER_DRAW_OLD, SHADER_DRAW_NEW),
+             (SHADER_OBJECT_OLD, SHADER_OBJECT_NEW),
+             (SHADER_KNOWN_OLD, SHADER_KNOWN_NEW)) + tuple(EVENT_PAIRS)
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)
