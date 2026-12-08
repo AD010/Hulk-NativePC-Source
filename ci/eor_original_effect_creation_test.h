@@ -17,11 +17,13 @@ inline void TestOriginalEffectCreation(){
     void NotifyOriginalEffectObject(U p,U e){Check(p==0x20000u&&e==6u);++notifications;}
     void SetOriginalEffectCategory(U,U,U){std::abort();}
     U CallOriginalEffectResourceProbe(U f,U service,U table,U id,U a,U b,U c,U d){Check(f==0x1111u&&service==0x50000u&&table==0x82e7ba00u&&id==0x1234u&&a==0x700cu&&b==0x7008u&&c==0x7004u&&d==0x7000u);++probes;for(U x:{a,b,c,d})WriteWord(x,0u);return available?0x101u:0x100u;}
-    void CallOriginalEffectVirtualWord(U f,U p,U a){Check(p==0x20000u);if(f==0x2222u)Check(a==128u);else Check(f==0x3333u&&(a==0x7100u||a==0x7200u));++virtuals;}
+    void CallOriginalEffectVirtualWord(U f,U p,U a){Check(p==0x20000u);if(f==0x2222u)Check(a==128u);else {Check(f==0x3333u&&(a==0x7100u||a==0x7200u));
+      Check(ReadWord(a+48u)==0x40000000u&&ReadWord(a+52u)==0xc0400000u&&ReadWord(a+56u)==0x40800000u&&ReadWord(a+60u)==0x3f800000u);
+      Check(ReadWord(a+12u)==0x3e800000u&&ReadWord(a+28u)==0x3e800000u&&ReadWord(a+44u)==0x3e800000u);
+      Check(!ReadWord(a+16u)&&ReadWord(a+20u)==0x3f800000u&&!ReadWord(a+24u));++matrices;}++virtuals;}
     void LoadOriginalEffectResource(U p,U id){Check(p==0x20000u&&id==0x1234u&&virtuals==1u);++loads;}
     void AttachOriginalEffectHotpoint(U p,U owner,U id,U flag){Check(p==0x20000u&&owner==0x60000u&&id==0x5678u&&flag==3u);++hotpoints;}
     void AttachOriginalEffectIndex(U p,U owner,U index,U flag){Check(p==0x20000u&&owner==0x60000u&&index==0xffffffffu&&flag==3u);++indices;}
-    void BuildOriginalEffectMatrix(U matrix,U pos,U dir){Check((matrix==0x7100u||matrix==0x7200u)&&pos==0x1008u&&dir==0x1014u);++matrices;}
     void InsertOriginalWorldCategory(U,U){std::abort();}
     void InsertOriginalWorldSpatial(U manager,U p){Check(manager==0x40000u&&p==0x20000u);++spatial;}
     void RemoveOriginalWorldPrimary(U,U){std::abort();}
@@ -34,6 +36,11 @@ inline void TestOriginalEffectCreation(){
   constexpr U p=0x20000u,req=0x1000u,mgr=0x40000u;
   const auto seed=[=](Ops& o){
     for(auto [a,v]:std::initializer_list<std::pair<U,U>>{{0x820005a0u,0u},{0x82000428u,0x3f800000u},{0x820006e4u,0x7f7fffffu},{0x82e67ee0u,0u},{0x82e67ee4u,0u},{0x82e67ee8u,0u},{0x82e67b50u,0xffffffffu},{0x82e77c2cu,0xffffffffu},{0x82e77c38u,99u},{0x82e72ddcu,0x50000u},{0x50000u,0x51000u},{0x51050u,0x1111u},{0x820692e8u+188u,0x2222u},{0x820692e8u+304u,0x3333u},{0x820692e8u+380u,0x4444u},{req,0x1234u},{req+4u,mgr},{req+44u,0x3f400000u},{0x60010u,0u},{0x60060u,mgr},{0x82e68554u,0u},{mgr+492u,0u},{mgr+496u,0u},{mgr+512u,0u}})o.WriteWord(a,v);
+    o.WriteWord(0x820037f0u,0x3a83126fu);o.WriteWord(0x820064b0u,0x3f7fbe77u);
+    for(U i=0;i<16u;++i)o.WriteWord(0x82e67e90u+4u*i,0x3e800000u);
+    for(U i=0;i<6u;++i)o.WriteWord(0x82e3109cu+4u*i,(i==1u||i==5u)?0x3f800000u:0u);
+    o.WriteWord(req+8u,0x40000000u);o.WriteWord(req+12u,0xc0400000u);o.WriteWord(req+16u,0x40800000u);
+    o.WriteWord(req+20u,0u);o.WriteWord(req+24u,0x3f800000u);o.WriteWord(req+28u,0u);
     o.WriteByte(req+50u,3u);
   };
   for(U path=0;path<4u;++path)for(U mode=0;mode<8u;++mode){
