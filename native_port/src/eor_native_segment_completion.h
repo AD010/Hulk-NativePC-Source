@@ -79,7 +79,8 @@ class NativeSegmentCompletion final {
   bool CanRecordChronology(uint64_t frame,std::span<const NativeSegmentBoundary> marks) const noexcept {
     if(!frame || marks.empty() || marks.size()>Capacity || !NextSignal())return false;
     if(frame<latest_frame_)return false;
-    auto chronology=frame==latest_frame_?chronology_:NativeSegmentChronology{};
+    NativeSegmentChronology chronology{};
+    if(frame==latest_frame_)chronology=chronology_;
     for(const auto& mark:marks)
       if(!chronology.Append(mark,UINT32_MAX,marks.front().device))return false;
     return true;
