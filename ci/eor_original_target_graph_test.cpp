@@ -2247,6 +2247,11 @@ int main() {
         RawCommand{CommandKind::DrawIndexedVertices,independent_color_draw.function,independent_color_draw.lr,independent_color_draw.gpr,0});
     regs->fixed_graphics_state->original_register_values[16+4]=0u;
     assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    // A foreign device's zero mask must not prove independence.
+    regs->fixed_graphics_state->original_guest_device=99u;
+    assert(!gpu::HasIndependentOriginalSurfaceEpochs(independent));
+    regs->fixed_graphics_state->original_guest_device=1u;
+    assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));
     regs->fixed_graphics_state->original_register_values[16+4]=1u;
     regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
     assert(gpu::HasIndependentOriginalSurfaceEpochs(independent));

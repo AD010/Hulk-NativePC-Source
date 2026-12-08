@@ -185,6 +185,9 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       if(!d.observed_vs_matrices || !observe(*d.observed_vs_matrices))return false;
       const auto* fixed=d.observed_shader_constants && d.observed_shader_constants->fixed_graphics_state?
           &*d.observed_shader_constants->fixed_graphics_state:nullptr;
+      // A fixed-function shadow from another device cannot authenticate
+      // the color mask, a constant comparison, or an overwrite.
+      if(fixed && fixed->original_guest_device!=device)return false;
       const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;
       const auto color_mask=fixed?fixed->ReadOriginalXenosRegister(0x2104u):std::nullopt;
       const auto& live=*d.observed_vs_matrices;
