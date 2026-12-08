@@ -4114,6 +4114,8 @@ bool InstallVerifiedSourceShaderPackFromDirectory(
     const bool gameplay_projection=aot::AuthorizeGameplayProjection395(*shaders,*effects,*reflection);
     REXLOG_INFO("[HULK/EOR-GAMEPLAY-PROJECTION] effect=FDCBCFAC pass=1 verified_position_program={}",
                 gameplay_projection);
+    const auto audit=aot::AuthorizeOriginalCatalogProjection(*shaders,*effects,*reflection);
+    REXLOG_INFO("[HULK/EOR-PROJECTION-CATALOG] candidates={} verified={}",audit.candidates,audit.verified);
     const bool installed=InstallVerifiedSourceShaderPack(
         std::move(shaders),std::move(effects),std::move(reflection),
         std::move(samplers),std::move(virtual_ids));

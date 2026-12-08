@@ -103,6 +103,33 @@ bool AuthorizeGameplayProjection395(ShaderBank& bank,const Effects& effects,
   });
   return verified;
 }
+struct OriginalCatalogProjectionAudit {
+  size_t candidates=0,verified=0;
+  bool operator==(const OriginalCatalogProjectionAudit&) const noexcept=default;
+};
+// Audit the complete authenticated effect catalog, rather than waiting for
+// a failed frame to name the next shader. Only the same proven World/ViewProj
+// register ABI is eligible. AuthorizeVerifiedWorldViewPosition still requires
+// an audited executable or a successful instruction-level clip proof.
+template<class Effects>
+OriginalCatalogProjectionAudit AuthorizeOriginalCatalogProjection(
+    ShaderBank& bank,const Effects& effects,const ReflectionBank& reflection) {
+  OriginalCatalogProjectionAudit result{};
+  std::set<Digest> examined;
+  effects.ForEachPair([&](uint32_t,uint32_t,const Digest& vs,const Digest& ps) {
+    const auto* vertex=bank.Find(vs,Stage::Vertex);
+    const auto* reflected=reflection.Find(vs,Stage::Vertex);
+    if(!vertex || !bank.Find(ps,Stage::Pixel) || !reflected ||
+       reflected->world.index!=7u || reflected->world.count!=4u ||
+       reflected->view_projection.index!=11u || reflected->view_projection.count!=4u ||
+       !examined.insert(vs).second ||
+       !ScalarReadsOriginalMatrix(*vertex,reflected->world) ||
+       !ScalarReadsOriginalMatrix(*vertex,reflected->view_projection))return;
+    ++result.candidates;
+    if(bank.AuthorizeVerifiedWorldViewPosition(vs))++result.verified;
+  });
+  return result;
+}
 inline bool HasOriginalPixelSpaceProjection(const Blob& vertex,
     const ReflectedShader& reflection,const xdk::OriginalShaderRegisters& captured,
     uint32_t width,uint32_t height) {

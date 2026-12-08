@@ -385,6 +385,51 @@ int main(int argc,char** argv) {
       for(size_t i=0;i<corrected.size();++i)
         if(i!=49u)Require(corrected[i]==captured.vertex[i],"Run 395 unrelated register changed");
     });
+    // Verify the complete real catalog, not a mock effect list. Every
+    // newly admitted module must retain the original matrix ABI and the
+    // position scaling contract. Re-running the immutable audit is stable.
+    std::set<aot::Digest> previously_verified;
+    effects.ForEachPair([&](uint32_t,uint32_t,const aot::Digest& vs,const aot::Digest&) {
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      if(v && v->scalar_verified_world_view_position)previously_verified.insert(vs);
+    });
+    const auto audit=aot::AuthorizeOriginalCatalogProjection(bank,effects,reflection);
+    Require(audit.verified>0u && audit.verified<=audit.candidates &&
+        audit.candidates<=effects.PairCount(),"Invalid original projection audit census");
+    Require(aot::AuthorizeOriginalCatalogProjection(bank,effects,reflection)==audit,
+        "Original projection catalog audit not idempotent");
+    std::set<aot::Digest> checked;
+    unsigned added=0;
+    effects.ForEachPair([&](uint32_t,uint32_t,const aot::Digest& vs,const aot::Digest&) {
+      if(!checked.insert(vs).second)return;
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      const auto* r=reflection.Find(vs,aot::Stage::Vertex);
+      if(!v || !v->scalar_verified_world_view_position || previously_verified.contains(vs))return;
+      ++added;
+      Require(r && r->world.index==7u && r->world.count==4u &&
+          r->view_projection.index==11u && r->view_projection.count==4u &&
+          aot::ScalarReadsOriginalMatrix(*v,r->world) &&
+          aot::ScalarReadsOriginalMatrix(*v,r->view_projection),
+          "Catalog projection changed original register ABI");
+      xdk::OriginalShaderRegisters captured{};
+      captured.complete_float_banks=true;
+      captured.finite_vertex.fill(UINT64_MAX);
+      const std::array<float,16> matrix{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+      std::copy(matrix.begin(),matrix.end(),captured.vertex.begin()+44);
+      for(const auto& output:outputs) {
+        const auto corrected=aot::AdaptLiveDirectScalarProjection(*v,*r,captured,
+            16./9.,output.width,output.height,11u,hulk::camera::ClipMatrixConvention::ColumnVector);
+        Require(corrected.size()==captured.vertex.size() &&
+            std::abs(corrected[44]-output.x)<1e-6 &&
+            std::abs(corrected[49]-output.y)<1e-6,
+            "Catalog projection aspect correction changed");
+        for(size_t i=0;i<corrected.size();++i)
+          if(i!=44u && i!=49u)Require(corrected[i]==captured.vertex[i],
+              "Catalog projection unrelated constant changed");
+      }
+    });
+    std::cout<<"[HULK/PRIVATE-PROJECTION] catalog candidates="<<audit.candidates
+             <<" verified="<<audit.verified<<" newly_verified="<<added<<'\n';
     return 0;
   } catch(const std::exception&) {
     // Private data stays on the ephemeral runner. Do not propagate

@@ -408,6 +408,10 @@ class IncredibleHulkApp : public rex::ReXApp {
                 *bank, *eor_effects_, *eor_reflection_);
             REXLOG_INFO("[HULK/EOR-GAMEPLAY-PROJECTION] effect=FDCBCFAC pass=1 verified_position_program={}",
                         gameplay_projection);
+            const auto audit = hulk::eor::aot::AuthorizeOriginalCatalogProjection(
+                *bank, *eor_effects_, *eor_reflection_);
+            REXLOG_INFO("[HULK/EOR-PROJECTION-CATALOG] candidates={} verified={}",
+                        audit.candidates, audit.verified);
           }
           eor_aot_ = std::move(bank);
           REXLOG_INFO("[HULK/EOR-AOT] verified private SPIR-V blobs={}/{} "
