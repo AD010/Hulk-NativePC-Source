@@ -3,6 +3,7 @@
 #include "native_pc_save_writer_test.h"
 #include "native_pc_save_fields_test.h"
 #include "native_pc_save_event_bits_test.h"
+#include "native_pc_save_mission_records_test.h"
 #include "eor_crc32_test.h"
 #include "eor_normalized_name_crc_test.h"
 #include "eor_game_settings_test.h"
@@ -34,6 +35,7 @@ int main(int argc,char** argv) {
   TestRetailPcSaveWriter();
   TestNativePcSaveFields();
   TestNativePcSaveEventBits();
+  TestNativePcSaveMissionRecords();
   TestOriginalBufferCrc32();
   TestOriginalNormalizedNameCrc();
   TestOriginalGameSettingsBlock();
