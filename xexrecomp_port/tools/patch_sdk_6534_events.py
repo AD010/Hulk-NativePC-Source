@@ -36,6 +36,10 @@ PATCHES = [
       [
         "bool D3D11Backend::QueryResult(uint32_t q, uint32_t& samples) {",
         "bool D3D11Backend::WaitForEventQuery() {\n    if (lost_) return false;\n    D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};\n    ComPtr<ID3D11Query> event;\n    if (FAILED(dev_->CreateQuery(&desc, &event))) return false;\n    ctx_->End(event.Get());\n    ctx_->Flush();\n    const uint64_t until = GetTickCount64() + 5000u;\n    do {\n        BOOL done = FALSE;\n        const HRESULT hr = ctx_->GetData(event.Get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH);\n        if (hr == S_OK) return done != FALSE;\n        if (FAILED(hr) || FAILED(dev_->GetDeviceRemovedReason())) return false;\n        Sleep(1);\n    } while (GetTickCount64() < until);\n    return false;\n}\n\nbool D3D11Backend::QueryResult(uint32_t q, uint32_t& samples) {"
+      ],
+      [
+        "    open_[q] = 1;\n    ctx_->Begin(queries_[q].Get());",
+        "    if (open_[q]) ctx_->End(queries_[q].Get());\n    open_[q] = 1;\n    ctx_->Begin(queries_[q].Get());"
       ]
     ]
   ],
@@ -110,8 +114,8 @@ PATCHES = [
         "uint32_t VulkanBackend::BeginCountedDraw() {\n    if (open_queries_.empty()) return UINT32_MAX;\n    const auto unavailable = [&]() -> uint32_t {\n        // Do not fabricate a visibility count. Pool exhaustion needs\n        // separate recovery; keep any affected result uncertified.\n        for (uint32_t open : open_queries_) {\n            if (title_queries_[open].complete)\n                LOGE(\"Vulkan: incomplete title occlusion measurement\");\n            title_queries_[open].complete = false;\n        }\n        return UINT32_MAX;\n    };\n    if (!query_pool_) return unavailable();\n    const uint32_t q = query_next_;\n    const uint64_t completed = Completed();\n    auto read = [&](uint32_t slot) -> std::optional<uint64_t> {\n        uint64_t samples = 0;\n        if (vkGetQueryPoolResults(device_, query_pool_, slot, 1, sizeof(samples), &samples,\n                                  sizeof(samples), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return {};\n        return samples;\n    };\n    // This executes inside rendering: never submit/rewind its command\n    // buffer here. A title's retained generation owns the old sample.\n    if (!::hulk::xex6534::Reusable(query_samples_[q], completed, read)) return unavailable();\n    query_next_ = (query_next_ + 1) % kQueries;\n    auto sample = std::make_shared<::hulk::xex6534::QuerySample>(\n        ::hulk::xex6534::QuerySample{q, value_ + 1, {}});\n    query_samples_[q] = sample;\n    vkCmdResetQueryPool(UploadCmd(), query_pool_, q, 1);\n    vkCmdBeginQuery(Cmd(), query_pool_, q, precise_ ? VK_QUERY_CONTROL_PRECISE_BIT : 0);\n    for (uint32_t open : open_queries_) {\n        title_queries_[open].draws.push_back(sample);\n        title_queries_[open].value = value_ + 1;\n    }\n    return q;\n}"
       ],
       [
-        "    t.open = true;\n    t.draws.clear();",
-        "    t.open = true;\n    t.complete = true;\n    t.draws.clear();"
+        "    if (t.open) return;\n    t.open = true;\n    t.draws.clear();\n    t.value = 0;\n    open_queries_.push_back(q);",
+        "    // A new title generation supersedes the old logical measurement.\n    // The physical sample pool retains in-flight samples independently.\n    if (!t.open) open_queries_.push_back(q);\n    t.open = true;\n    t.complete = true;\n    t.draws.clear();\n    t.value = 0;"
       ],
       [
         "    if (t.open || t.value > Completed()) return false;\n    uint64_t sum = 0;\n    for (uint32_t d : t.draws) {\n        uint64_t n = 0;\n        VkQueryResultFlags flags = VK_QUERY_RESULT_64_BIT;\n        if (vkGetQueryPoolResults(device_, query_pool_, d, 1, sizeof(n), &n, sizeof(n), flags) == VK_SUCCESS) sum += n;\n    }\n    samples = uint32_t(std::min<uint64_t>(sum, UINT32_MAX));\n    return true;",
@@ -223,6 +227,11 @@ D3D12_EVENT_ANCHOR = "bool D3D12Backend::QueryResult(uint32_t q, uint32_t& sampl
 
 def apply(source, expected, pairs):
     original = source
+    # Normalize the prior Vulkan query-generation patch on repeated configure.
+    if expected == "2a14ec1933a6f6da7121ba59eb5edd13e1feda52":
+        previous = "    if (t.open) return;\n    t.open = true;\n    t.complete = true;\n    t.draws.clear();\n    t.value = 0;\n    open_queries_.push_back(q);"
+        if original.count(previous) == 1:
+            original = original.replace(previous, "    if (t.open) return;\n    t.open = true;\n    t.draws.clear();\n    t.value = 0;\n    open_queries_.push_back(q);")
     if expected == "da4859b44a90e7215f53385295044c5a55d9f33c" and original.count(D3D12_PREVIOUS_EVENT) == 1:
         original = original.replace(D3D12_PREVIOUS_EVENT, D3D12_EVENT_ANCHOR)
     for before, after in pairs:
