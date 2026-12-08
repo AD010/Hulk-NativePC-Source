@@ -1510,6 +1510,24 @@ class NativeEorLinkCoverage(unittest.TestCase):
             self.assertLess(block.index("elseif ($names -ccontains $asset)"), block.index("gh release download"))
             self.assertLess(block.index("Add-Content -LiteralPath $env:GITHUB_ENV"), block.rindex("exit 0"))
 
+    def test_private_cache_publication_precedes_packaging_and_ignores_handled_miss(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for name, following, variable in (
+            ("Retain verified PPC Codegen privately for next build", "Save bounded compiler cache to private release only", "HULK_CODEGEN_CACHE_OUTPUT"),
+            ("Save bounded compiler cache to private release only", "Publish engine render call graph privately", "SCCACHE_DIR"),
+        ):
+            start = workflow.index("      - name: " + name)
+            end = workflow.index("      - name: " + following, start)
+            block = workflow[start:end]
+            self.assertIn("if: ${{ !cancelled() }}", block)
+            self.assertNotIn(".outcome", block)
+            self.assertIn(variable, block)
+            self.assertIn("Test-Path -LiteralPath", block)
+            self.assertIn("destination is not verified private", block)
+            self.assertIn("gh release upload hulk-ci-input-on-publish", block)
+            self.assertLess(workflow.index("      - name: Compile independent Vulkan EoR Hulk"), start)
+            self.assertLess(end, workflow.index("      - name: Verify source-free output ZIP"))
+
     def test_retail_removes_cached_developer_probes(self):
         import patch_sdk_hulk_thread_probe as thread_probe
         import patch_sdk_hulk_world_stream_trace as stream_trace
