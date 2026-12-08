@@ -50,6 +50,18 @@ template<class Store>
 void StoreNativeGuestBigEndianWord(uint32_t address,uint32_t value,Store&& store) {
   store(address,NativeGuestWordForHost(value,2u));
 }
+// Pinned REG_RMW: original register-array reads are not ReadRegisterValue
+// (which may synthesize a value). Keep all three reads ordered before the
+// one actual register write, even when the operand aliases the destination.
+template<class ReadRaw,class WriteRegister>
+void DeliverNativeGuestRegisterRmw(uint32_t control,uint32_t and_mask,uint32_t or_mask,
+    ReadRaw&& read,WriteRegister&& write) {
+  const uint32_t reg=control&0x1fffu;
+  uint32_t value=read(reg);
+  value&=(control&0x80000000u)?read(and_mask&0x1fffu):and_mask;
+  value|=(control&0x40000000u)?read(or_mask&0x1fffu):or_mask;
+  write(reg,value);
+}
 // Pinned CP REG_TO_MEM: exactly one register read before the memory store.
 template<class Register,class Store>
 void DeliverNativeGuestRegisterWord(uint32_t reg,uint32_t address,Register&& read,Store&& store) {

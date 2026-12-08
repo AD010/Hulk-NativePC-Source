@@ -1580,6 +1580,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("TestNativeGuestSignalDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("TestNativeGuestMemoryDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("TestNativeGuestWaitPoll();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
+        self.assertIn("TestNativeGuestRegisterRmw();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("TestOriginalIssueGuard();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         with tempfile.TemporaryDirectory() as directory:
             sdk = Path(directory)

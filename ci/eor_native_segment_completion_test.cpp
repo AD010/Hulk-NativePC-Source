@@ -201,6 +201,24 @@ static void TestOriginalIssueGuard(){
   }
   std::cout<<cases<<" original issue guard cases passed\n";
 }
+static void TestNativeGuestRegisterRmw(){
+  uint64_t count=0;uint32_t rng=1234567;auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+  for(unsigned i=0;i<100000;++i)for(uint32_t mode=0;mode<4;++mode){
+    const auto dest=next()&0x1fffu;const uint32_t flags=mode<<30;
+    const uint32_t control=flags|(next()&0x3fffe000u)|dest;
+    const uint32_t a=i%3?next():dest,b=i%5?next():dest;
+    const std::array<uint32_t,3> values{next(),next(),next()};
+    std::array<uint32_t,3> registers{dest,0,0};unsigned reads=1;
+    if(mode&2)registers[reads++]=a&0x1fffu;
+    if(mode&1)registers[reads++]=b&0x1fffu;
+    unsigned n=0;uint32_t expected=values[0];unsigned at=1;
+    expected&=(mode&2)?values[at++]:a;expected|=(mode&1)?values[at++]:b;
+    DeliverNativeGuestRegisterRmw(control,a,b,[&](uint32_t reg){Check(n<reads && reg==registers[n]);return values[n++];},
+        [&](uint32_t reg,uint32_t value){Check(n++==reads && reg==dest && value==expected);});
+    Check(n==reads+1);++count;
+  }
+  std::cout<<count<<" RMW cases passed\n";
+}
 static void TestOriginalSourceScopeEpoch(){
   NativeSourceScopeEpoch scope;
   const auto initial=scope.Read();
@@ -601,6 +619,7 @@ int main(){
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
   TestNativeGuestWaitPoll();
+  TestNativeGuestRegisterRmw();
   TestOriginalIssueGuard();
   TestAbandonedSourceCheckpoints();
   TestOriginalSourceScopeEpoch();
