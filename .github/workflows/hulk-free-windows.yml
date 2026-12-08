@@ -1212,6 +1212,51 @@ jobs:
             throw "Windows independent EoR build failed (exit $rc). Full diagnostics are delivered to the PRIVATE release, not public logs."
           }
           if (-not (Test-Path native_port/out/HULK_NATIVE_PC_TEST/incredible_hulk.exe)) { throw 'Compiled EXE absent; see private diagnostics.' }
+      # Retain private reusable work immediately after compilation, even on
+      # failure. Restore steps may have a handled miss; their raw outcome
+      # must not veto a newly generated cache. Environment/path checks below
+      # authorize each upload independently, before packaging or visual QA.
+      - name: Retain verified PPC Codegen privately for next build
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN -or -not $env:HULK_CODEGEN_CACHE_OUTPUT -or -not (Test-Path -LiteralPath $env:HULK_CODEGEN_CACHE_OUTPUT -PathType Leaf)) { exit 0 }
+          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
+          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Codegen destination is not verified private' }
+          if ($env:HULK_CODEGEN_CACHE_ASSET -notmatch '^Hulk-Private-Codegen-v1-win64-(retail|embedded)[.]zip$') { throw 'Invalid Codegen asset name' }
+          $archive = Join-Path (Split-Path -Parent $env:HULK_CODEGEN_CACHE_OUTPUT) $env:HULK_CODEGEN_CACHE_ASSET
+          Move-Item -LiteralPath $env:HULK_CODEGEN_CACHE_OUTPUT -Destination $archive -Force
+          gh release upload hulk-ci-input-on-publish $archive --repo AD010/hulk-cloud --clobber *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'Private Codegen cache upload failed' }
+          Write-Host '[HULK/CODEGEN-CACHE] Verified generated source retained privately'
+          Remove-Item -LiteralPath $archive -Force
+      - name: Save bounded compiler cache to private release only
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN -or -not $env:HULK_SCCACHE_ASSET -or -not $env:SCCACHE_DIR) { exit 0 }
+          if (-not (Test-Path -LiteralPath $env:SCCACHE_DIR -PathType Container)) { exit 0 }
+          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
+          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Cache destination is not verified private' }
+          if ($env:HULK_SCCACHE_ASSET -notmatch '^Hulk-Private-Sccache-v1-win64-(retail|embedded)[.]zip$') { throw 'Invalid compiler cache asset name' }
+          $archive = Join-Path $env:RUNNER_TEMP $env:HULK_SCCACHE_ASSET
+          python ci/private_compiler_cache.py pack $env:SCCACHE_DIR $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Compiler cache serialization failed; previous asset retained' }
+          # Only this bounded disposable cache is replaceable; game ZIPs are not.
+          gh release upload hulk-ci-input-on-publish $archive --repo AD010/hulk-cloud --clobber *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'Private compiler cache upload failed' }
+          Write-Host '[HULK/CACHE] Private compiler cache saved for next build'
+          Remove-Item -LiteralPath $archive -Force
       - name: Publish engine render call graph privately (addresses only)
         if: always()
         shell: pwsh
@@ -1424,47 +1469,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Host 'Could not upload diagnostics to private release' }
           else { Write-Host 'Saved compiler diagnostics to private hulk-cloud release' }
 
-      - name: Retain verified PPC Codegen privately for next build
-        if: ${{ !cancelled() && steps.private_codegen_restore.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 4
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:GH_TOKEN -or -not $env:HULK_CODEGEN_CACHE_OUTPUT -or -not (Test-Path -LiteralPath $env:HULK_CODEGEN_CACHE_OUTPUT -PathType Leaf)) { exit 0 }
-          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
-          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Codegen destination is not verified private' }
-          if ($env:HULK_CODEGEN_CACHE_ASSET -notmatch '^Hulk-Private-Codegen-v1-win64-(retail|embedded)[.]zip$') { throw 'Invalid Codegen asset name' }
-          $archive = Join-Path (Split-Path -Parent $env:HULK_CODEGEN_CACHE_OUTPUT) $env:HULK_CODEGEN_CACHE_ASSET
-          Move-Item -LiteralPath $env:HULK_CODEGEN_CACHE_OUTPUT -Destination $archive -Force
-          gh release upload hulk-ci-input-on-publish $archive --repo AD010/hulk-cloud --clobber *> $null
-          if ($LASTEXITCODE -ne 0) { throw 'Private Codegen cache upload failed' }
-          Write-Host '[HULK/CODEGEN-CACHE] Verified generated source retained privately'
-          Remove-Item -LiteralPath $archive -Force
-      - name: Save bounded compiler cache to private release only
-        if: ${{ !cancelled() && steps.private_compiler_cache_setup.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:GH_TOKEN -or -not $env:HULK_SCCACHE_ASSET -or -not $env:SCCACHE_DIR) { exit 0 }
-          if (-not (Test-Path -LiteralPath $env:SCCACHE_DIR -PathType Container)) { exit 0 }
-          $isPrivate = gh api repos/AD010/hulk-cloud --jq '.private'
-          if ($LASTEXITCODE -ne 0 -or "$isPrivate".Trim() -ne 'true') { throw 'Cache destination is not verified private' }
-          if ($env:HULK_SCCACHE_ASSET -notmatch '^Hulk-Private-Sccache-v1-win64-(retail|embedded)[.]zip$') { throw 'Invalid compiler cache asset name' }
-          $archive = Join-Path $env:RUNNER_TEMP $env:HULK_SCCACHE_ASSET
-          python ci/private_compiler_cache.py pack $env:SCCACHE_DIR $archive
-          if ($LASTEXITCODE -ne 0) { throw 'Compiler cache serialization failed; previous asset retained' }
-          # Only this bounded disposable cache is replaceable; game ZIPs are not.
-          gh release upload hulk-ci-input-on-publish $archive --repo AD010/hulk-cloud --clobber *> $null
-          if ($LASTEXITCODE -ne 0) { throw 'Private compiler cache upload failed' }
-          Write-Host '[HULK/CACHE] Private compiler cache saved for next build'
-          Remove-Item -LiteralPath $archive -Force
       # Intentionally NO actions/upload-artifact, NO actions/cache and NO public release.
       # Original XEX and game data stay on the ephemeral runner.
       # Generated source and compiler results may be retained ONLY in hulk-cloud.
