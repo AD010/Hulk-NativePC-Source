@@ -1564,6 +1564,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("native_signals.patch(sdk)", (ROOT / "ci/patch_sdk_native_only.py").read_text())
         self.assertIn("TestNativeGuestSignalDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         self.assertIn("TestNativeGuestMemoryDelivery();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
+        self.assertIn("TestNativeGuestWaitPoll();", (ROOT / "ci/eor_native_segment_completion_test.cpp").read_text())
         with tempfile.TemporaryDirectory() as directory:
             sdk = Path(directory)
             cpp = sdk / "src/graphics/command_processor.cpp"
