@@ -37,14 +37,11 @@ def diagnostics(log):
             continue
         # A relative public suffix by itself is insufficient if the
         # preceding path points into generated or private directories.
-        prefix = line[:match.start()]
-        if PRIVATE.search(prefix.replace('\\', '/')) and (
-                'generated/' in prefix.lower().replace('\\', '/') or
-                'assets/' in prefix.lower().replace('\\', '/')):
+        full_path = line[:match.end('path')].replace('\\', '/').lower()
+        components = full_path.split('/')
+        if any(part in ('generated', 'assets', 'private-codegen-probe', '..') for part in components):
             continue
         path = match['path'].replace('\\', '/')
-        if '..' in path.split('/'):
-            continue
         message = match['msg'].strip()
         if not MESSAGE.match(message) or PRIVATE.search(message) or len(message) > 400:
             message = 'compiler diagnostic withheld; see private log'

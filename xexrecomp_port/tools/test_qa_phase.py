@@ -20,6 +20,8 @@ class Diagnostics(unittest.TestCase):
         ])
     def test_limit_and_paths(self):
         self.assertEqual(list(diagnostics("runtime/../assets/private.cpp:1:2: error: expected x")), [])
+        for root in ('generated', 'assets', 'private-codegen-probe'):
+            self.assertEqual(list(diagnostics(f'C:/work/{root}/runtime/gpu/vulkan.cpp:1:2: error: expected x')), [])
         self.assertEqual(len(list(diagnostics("\n".join(f"runtime/gpu/vulkan.cpp:{i}:2: error: expected x" for i in range(1, 99))))),30)
 
 if __name__ == '__main__':
