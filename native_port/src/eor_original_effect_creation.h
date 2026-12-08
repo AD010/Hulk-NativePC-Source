@@ -2,6 +2,7 @@
 #include "eor_original_pushover_attachment.h"
 #include "eor_original_world_registration.h"
 #include "eor_original_effect_matrix.h"
+#include "eor_original_effect_attachment.h"
 #include <bit>
 #include <initializer_list>
 
@@ -67,11 +68,11 @@ template<class Ops> std::uint32_t OriginalEffectMembership(std::uint32_t p,Ops& 
 }
 struct OriginalEffectCreateScratch {std::uint32_t probe,attached_matrix,detached_matrix;};
 // USA 8261E1D0. Request is live 51 bytes. Mandatory allocation and
-// final component must be valid as in original. 8261DDE0 resource load,
-// 8261D320/8261D4A8 attachment remain explicit services. The World
-// and Matrix callables permit composition with the verified native
-// world registrar, not a fabricated membership. All calls synchronous.
-template<class Ops,class World,class Matrix> std::uint32_t CreateOriginalEffectWithServices(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops,World world,Matrix build_matrix){
+// final component must be valid as in original. 8261DDE0 resource load
+// remains explicit. World, Matrix and Attachment callables compose the
+// recovered functions and their remaining original services. All calls
+// synchronous; no fabricated membership.
+template<class Ops,class World,class Matrix,class Attachment> std::uint32_t CreateOriginalEffectWithServices(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops,World world,Matrix build_matrix,Attachment attach){
   if(!ProbeOriginalEffectResource(ops.ReadWord(req),s.probe,ops))return 0u;
   if(ops.ReadByte(req+48u)&&std::bit_cast<std::int32_t>(ops.ReadWord(0x82e77c38u))>=100)return 0u;
   auto p=ops.AllocateVmValue(448u,24u);if(p)p=InitializeOriginalEffectInstance(p,ops);
@@ -85,8 +86,8 @@ template<class Ops,class World,class Matrix> std::uint32_t CreateOriginalEffectW
   std::uint32_t matrix=0u;
   if(owner){
     const auto hotpoint=ops.ReadWord(req+36u);
-    if(hotpoint)ops.AttachOriginalEffectHotpoint(p,owner,hotpoint,ops.ReadByte(req+50u));
-    else {const auto index=ops.ReadWord(req+40u);if(std::bit_cast<std::int32_t>(index)>=-1)ops.AttachOriginalEffectIndex(p,owner,index,ops.ReadByte(req+50u));else matrix=s.attached_matrix;}
+    if(hotpoint)attach(p,owner,hotpoint,ops.ReadByte(req+50u),false);
+    else {const auto index=ops.ReadWord(req+40u);if(std::bit_cast<std::int32_t>(index)>=-1)attach(p,owner,index,ops.ReadByte(req+50u),true);else matrix=s.attached_matrix;}
   }else matrix=s.detached_matrix;
   if(matrix){build_matrix(matrix,req+8u,req+20u);ops.CallOriginalEffectVirtualWord(ops.ReadWord(ops.ReadWord(p)+304u),p,matrix);}
   const auto current_owner=ops.ReadWord(req+32u);
@@ -95,10 +96,12 @@ template<class Ops,class World,class Matrix> std::uint32_t CreateOriginalEffectW
   ops.WriteWord(component+144u,membership);return p;
 }
 template<class Ops,class World> std::uint32_t CreateOriginalEffectWithWorld(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops,World world){
-  return CreateOriginalEffectWithServices(req,s,ops,world,[&](auto matrix,auto pos,auto dir){ops.BuildOriginalEffectMatrix(matrix,pos,dir);});
+  return CreateOriginalEffectWithServices(req,s,ops,world,[&](auto matrix,auto pos,auto dir){ops.BuildOriginalEffectMatrix(matrix,pos,dir);},
+    [&](auto p,auto owner,auto key,auto flag,bool indexed){if(indexed)ops.AttachOriginalEffectIndex(p,owner,key,flag);else ops.AttachOriginalEffectHotpoint(p,owner,key,flag);});
 }
 template<class Ops> std::uint32_t CreateOriginalEffectNative(std::uint32_t req,OriginalEffectCreateScratch s,Ops& ops){
   return CreateOriginalEffectWithServices(req,s,ops,[&](auto manager,auto p){RegisterOriginalWorldObject(manager,p,ops);},
-    [&](auto matrix,auto pos,auto dir){BuildOriginalEffectMatrixNative(matrix,pos,dir,ops);});
+    [&](auto matrix,auto pos,auto dir){BuildOriginalEffectMatrixNative(matrix,pos,dir,ops);},
+    [&](auto p,auto owner,auto key,auto flag,bool indexed){AttachOriginalEffectNative(p,owner,key,flag,indexed,ops);});
 }
 } // namespace hulk::eor::source_fields
