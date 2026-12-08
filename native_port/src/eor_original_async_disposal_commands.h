@@ -2,6 +2,16 @@
 #include "eor_original_async_disposal_transport.h"
 
 namespace hulk::eor::source_fields {
+// USA 8260E4F0: complete the ticket before releasing a nonretained command.
+template<class Ops,class Resolve,class Release> void ExecuteOriginalDisposalResolveCommand(std::uint32_t worker,std::uint32_t cmd,Ops& ops,Resolve resolve,Release release){
+  const auto entry=worker+12u*ops.ReadWord(cmd+12u);
+  ops.WriteWord(entry+92u,1u);
+  const auto pointer=ops.ReadWord(cmd+32u);
+  const auto resolved=resolve(pointer,0x82e7c9c0u);
+  if(resolved)release(resolved);
+  ops.WriteWord(entry+92u,2u);
+  if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
+}
 // USA 8260E3B8 switch table 82068F40. Recover cases 1,4,5,6,8;
 // case7 remains the existing exact body. Callbacks are synchronous source
 // ABI boundaries, not replacements for unresolved virtual/resource methods.
@@ -31,14 +41,8 @@ template<class Ops> bool ExecuteOriginalDisposalAdditionalCommand(std::uint32_t 
     if(opcode==5u)ops.WriteWord(worker+92u+12u*ticket,2u);
     return true;
   }
-  if(opcode==6u){ // 8260E4F0: resolve pointer and conditional callback
-    const auto entry=worker+12u*ops.ReadWord(cmd+12u);
-    ops.WriteWord(entry+92u,1u);
-    const auto pointer=ops.ReadWord(cmd+32u);
-    const auto resolved=ops.CallOriginalDisposalResolve(pointer,0x82e7c9c0u);
-    if(resolved)ops.CallOriginalDisposalResolved(resolved);
-    ops.WriteWord(entry+92u,2u);
-    if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
+  if(opcode==6u){
+    ExecuteOriginalDisposalResolveCommand(worker,cmd,ops,[&](auto pointer,auto type){return ops.CallOriginalDisposalResolve(pointer,type);},[&](auto resource){ops.CallOriginalDisposalResolved(resource);});
     return true;
   }
   if(opcode==8u){ // 8260E750: raw function pointer, not virtual dispatch

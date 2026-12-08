@@ -301,6 +301,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAsyncDisposalCommands();
   TestOriginalAsyncDisposalLifecycle();
   TestOriginalDisposalResourceServices();
+  TestOriginalDisposalThreadServices();
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();
   TestOriginalObjectEventTeardown();
