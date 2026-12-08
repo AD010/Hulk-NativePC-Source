@@ -372,6 +372,49 @@ static void TestSegmentGenerationLifetime(){
   }
   std::cout<<"10000 native segment generation owner replacements passed\n";
 }
+static void TestWritebackGenerationReplacement(){
+  struct Device {OriginalSegmentAuthority* authority;};struct Context {};
+  using Base=NativeSegmentSyncGeneration<Device,Context,int>;
+  struct Generation:Base {
+    Generation(Device* d,Context* c):Base(d,c,d?d->authority:nullptr){}
+  };
+  for(unsigned mode=0;mode<4u;++mode){
+    OriginalSegmentAuthority auth;Device d{&auth};Context a,b,c;
+    std::shared_ptr<Generation> persistent;
+    auto old=AcquireNativeSegmentSyncGeneration(&d,&a,&persistent);
+    const NativeSegmentBoundary first{4,2,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+    const NativeSegmentBoundary next{4,4,1,OriginalFenceWritebackIdentity{0x10000u,2,0x3000u}};
+    unsigned calls=0;auto commit=[&](const NativeSegmentBoundary&) noexcept {++calls;return true;};
+    if(mode!=0){
+      Check(old->BeginSignal());
+      Check(old->completion.RecordSubmittedBatch(1,std::span(&first,1),1));
+      if(mode!=3){old->MarkFlushed();Check(old->Observe(1));}
+      if(mode==2)Check(old->TryCommitWriteback(1,first,commit));
+    }
+    Check(AcquireNativeSegmentSyncGeneration(&d,&a,&persistent)==old);
+    // An incomplete construction must not replace the current owner.
+    auto invalid=AcquireNativeSegmentSyncGeneration<Generation>(&d,static_cast<Context*>(nullptr),&persistent);
+    Check(invalid!=old && persistent==old);
+    auto fresh=AcquireNativeSegmentSyncGeneration(&d,&b,&persistent);
+    Check(fresh!=old && auth.Valid());
+    if(mode!=0 && mode!=3)Check(old->CompletedWriteback(1,4,2)==first);
+    if(mode==3){old->MarkFlushed();Check(old->Observe(1));}
+    if(mode==0){
+      Check(old->BeginSignal());Check(old->completion.RecordSubmittedBatch(1,std::span(&first,1),1));
+      old->MarkFlushed();Check(old->Observe(1));
+    }
+    Check(!old->TryCommitWriteback(1,first,commit));
+    // Even a second replacement before recording anything must preserve
+    // the lost-history state. Observation remains available for QA.
+    fresh=AcquireNativeSegmentSyncGeneration(&d,&c,&persistent);
+    Check(fresh->BeginSignal());
+    Check(fresh->completion.RecordSubmittedBatch(2,std::span(&next,1),1));
+    fresh->MarkFlushed();Check(fresh->Observe(1));
+    Check(fresh->CompletedWriteback(2,4,4)==next);
+    Check(fresh->TryCommitWriteback(2,next,commit)==(mode==0));
+    Check(calls==unsigned(mode==0 || mode==2));
+  }
+}
 static void TestRecoveryRevokesSourceAuthority(){
   struct Device {};struct Context {};
   using Generation=NativeSegmentSyncGeneration<Device,Context,std::shared_ptr<uint64_t>>;
@@ -624,6 +667,7 @@ int main(){
   TestAbandonedSourceCheckpoints();
   TestOriginalSourceScopeEpoch();
   TestSegmentGenerationLifetime();
+  TestWritebackGenerationReplacement();
   TestRecoveryRevokesSourceAuthority();
   TestSealedSourceAuthority();
   TestWritebackCommit();

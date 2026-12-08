@@ -828,8 +828,14 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
     // The root and exact StorageOption owner were independently verified
     // above. Match the ordinary VM event path: the row's optional Hidden
     // field is not required, but its actual Selector must be readable.
-    const auto visibility=ui::ClassifyPcSettingsFocus(scratch.Hidden(row,read),
-        selector?scratch.Hidden(selector->object,read):std::nullopt,true);
+    const auto row_visible_sample=scratch.Hidden(row,read);
+    const auto selector_hidden=selector && selector->parent==row?
+        scratch.Hidden(selector->object,read):std::nullopt;
+    // FindChild/Hidden are original VM calls. Revalidate the root and
+    // row after them before consuming the host's queued Escape.
+    if(!ui::OriginalPcOwnerStillOwned(shortcut.root,read) ||
+       !ui::OriginalPcOwnerStillOwned(shortcut.row,read))return unowned_press();
+    const auto visibility=ui::ClassifyPcSettingsFocus(row_visible_sample,selector_hidden,true);
     auto paint=[&](const ui::PcMenuVisual& frame) {
       return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
     };
@@ -1375,8 +1381,19 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           return reject("PC settings owner changed during entry");
         }
         const auto selector=api.Find(row->object,ui::kSelectorChild);
-        const bool focused=ui::ClassifyPcSettingsFocus(row_hidden,
-            selector?scratch.Hidden(selector->object,read):std::nullopt,true)==ui::PcSettingsFocus::Owned;
+        // The earlier row_hidden sample predates Enter/recovery and
+        // original method lookup. Read the live widget after these calls.
+        const auto current_row_hidden=scratch.Hidden(row->object,read);
+        const auto selector_hidden=selector && selector->parent==row->object?
+            scratch.Hidden(selector->object,read):std::nullopt;
+        if(!ui::OriginalPcOwnerStillOwned(g_pc_settings_shortcut.root,read) ||
+           !ui::OriginalPcOwnerStillOwned(g_pc_settings_shortcut.row,read)) {
+          g_original_pc_storage_menu.Leave();
+          g_pc_settings_shortcut={};g_pc_settings_escape_edges.Reset();
+          return reject("PC settings owner changed during focus lookup");
+        }
+        const bool focused=ui::ClassifyPcSettingsFocus(current_row_hidden,
+            selector_hidden,true)==ui::PcSettingsFocus::Owned;
         return g_original_pc_storage_menu.Handle(event->root,row->object,event->event,focused,
           paint,[](std::string_view key){
             if(key=="display_mode")return std::string(display::HostDisplayModeName(

@@ -191,6 +191,13 @@ class NativeSegmentCompletion final {
   }
   uint64_t LastSubmitted() const noexcept {return last_signal_;}
   uint64_t LastCompleted() const noexcept {return completed_;}
+  // A replacement GPU fence has no proof of the old physical writer's
+  // ticket/address chronology. Keep observation separate from permission
+  // to deliver guest memory, including after further owner replacements.
+  bool HasPristineWritebackHistory() const noexcept {
+    return !writeback_history_lost_ && !last_signal_;
+  }
+  void AbandonWritebackHistory() noexcept {writeback_history_lost_=true;}
  private:
   std::array<Record,Capacity> records_{};
   size_t first_=0,size_=0;
@@ -331,7 +338,20 @@ std::shared_ptr<Generation> AcquireNativeSegmentSyncGeneration(Device* device,Co
     std::shared_ptr<Generation>* persistent) {
   if(persistent && *persistent && (*persistent)->Matches(device,context))return *persistent;
   auto next=std::make_shared<Generation>(device,context);
-  if(persistent && device && context)*persistent=next;
+  if(persistent && device && context) {
+    if(*persistent) {
+      auto& previous=**persistent;
+      const bool pristine=previous.completion.HasPristineWritebackHistory() &&
+          !previous.signal_pending && !previous.failed && previous.HasSourceAuthority();
+      // Retired owners may still be referenced by their old executor.
+      // Never permit two physical writers, and never treat an empty new
+      // fence ledger as proof of a guest reset. A pristine old ledger is
+      // the only replacement that does not discard source chronology.
+      previous.completion.AbandonWritebackHistory();
+      if(!pristine)next->completion.AbandonWritebackHistory();
+    }
+    *persistent=next;
+  }
   return next;
 }
 } // namespace hulk::eor::gpu
