@@ -255,6 +255,11 @@ struct PcSettingsEscapeDecision {bool back=false,consume=false;};
 class PcSettingsEscapeEdges {
  public:
   void Reset() noexcept {armed_=down_=suppress_=false;}
+  PcSettingsEscapeDecision PollMessages(bool active,bool focused,bool held,bool queued) noexcept {
+    auto result=Poll(active,focused,held,queued);
+    result.back=result.back && queued;
+    return result;
+  }
   PcSettingsEscapeDecision Poll(bool active,bool focused,bool held,bool queued) noexcept {
     if(!focused){Reset();return {};}
     if(!active) {

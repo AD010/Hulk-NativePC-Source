@@ -124,15 +124,18 @@ std::atomic<bool> g_host_escape{false};
 // Retain a short physical Escape tap until the next game input poll.
 std::atomic<bool> g_pending_pause_press{false};
 input::MenuPressLatch g_pending_menu_presses;
+// Physical title shortcuts have their own namespace and never enter
+// ResolveNativeActions / the legacy controller state.
+input::MenuPressLatch g_pending_frontend_keys;
 input::PauseKeyPulse g_escape_pause;
 std::mutex g_escape_pause_mutex;
 void ResetFallbackPause() {
   std::lock_guard lock(g_escape_pause_mutex);
   g_escape_pause.Reset();
 }
-bool PollFallbackPause(bool allowed,bool held,bool queued) {
+bool PollFallbackPause(bool allowed,bool queued) {
   std::lock_guard lock(g_escape_pause_mutex);
-  return g_escape_pause.Poll(allowed,held,queued);
+  return g_escape_pause.PollMessages(allowed,queued);
 }
 std::atomic<int32_t> g_dx{0}, g_dy{0};
 #if defined(HULK_DEV_TOOLS)
@@ -257,13 +260,26 @@ void NativeInputClearQueuedMenuPresses() noexcept {
   // Expire Escape with the other menu edges at the actual Win32 boundary,
   // not only when the game next observes an unfocused input sample.
   g_pending_pause_press.store(false);
-  g_pending_menu_presses.Clear();
+  g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
   ResetFallbackPause();
 }
 void NativeInputQueueMenuKeyPress(uint32_t key) {
 #ifdef _WIN32
   if (!NativeInputEnabled() || !HostWindowAcceptsInput() || PcMenuIsOpen() ||
       key == 0 || key > 255u || Down(VK_MENU)) return;
+  // These are the same explicit title shortcuts the VM owner already
+  // recognized by GetAsyncKeyState. Retain short non-repeat presses.
+  uint32_t frontend=0;
+  switch(key) {
+    case VK_ESCAPE:if(!g_host_escape.load())frontend=1u;break;
+    case 'Y':frontend=2u;break;
+    case 'N':frontend=4u;break;
+    case VK_RETURN:case VK_SPACE:frontend=8u;break;
+    case VK_LEFT:case VK_UP:frontend=16u;break;
+    case VK_RIGHT:case VK_DOWN:frontend=32u;break;
+    default:break;
+  }
+  if(frontend)g_pending_frontend_keys.Queue(frontend);
   const auto matches=[&](std::string_view token) {
     return KeyboardBindingVk(token)==static_cast<int>(key) ||
         (key==VK_ESCAPE && options::IsEscapeKey(token));
@@ -326,6 +342,7 @@ static uint32_t NativeInputPcMenuHeldImpl(bool mouse_only) {
 uint32_t NativeInputPcMenuHeld() {return NativeInputPcMenuHeldImpl(false);}
 uint32_t NativeInputPcMenuMouseHeld() {return NativeInputPcMenuHeldImpl(true);}
 uint32_t NativeInputPcMenuQueued() noexcept {return g_pending_menu_presses.Peek();}
+uint32_t NativeInputTakeFrontendKeys() noexcept {return g_pending_frontend_keys.Take();}
 bool NativeInputHasQueuedPausePress() noexcept {
   return g_pending_pause_press.load();
 }
@@ -358,7 +375,9 @@ void NativeInputAttachWindow(void* window) {
   // that real policy now so the first frontend frame uses PC artwork.
   eor::ui::PublishPcPromptInput(NativeInputOwnsSlotZero());
   if (!NativeInputEnabled()) return;
-  if(g_game_window.exchange(hwnd)!=hwnd) g_pending_menu_presses.Clear();
+  if(g_game_window.exchange(hwnd)!=hwnd) {
+    g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
+  }
   RAWINPUTDEVICE device{};
   device.usUsagePage = 0x01;
   device.usUsage = 0x02; // mouse
@@ -514,7 +533,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   if (!NativeInputEnabled()) {
     ResetFallbackPause();
     g_pending_pause_press.store(false);
-    g_pending_menu_presses.Clear();
+    g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -524,7 +543,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   if (real_pad_connected && !REXCVAR_GET(hulk_native_mnk_force)) {
     ResetFallbackPause();
     g_pending_pause_press.store(false);
-    g_pending_menu_presses.Clear();
+    g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
     eor::ui::PublishPcPromptInput(false);
     return false;
   }
@@ -537,7 +556,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     // a second Start when that owner closes before the next input poll.
     ResetFallbackPause();
     g_pending_pause_press.store(false);
-    g_pending_menu_presses.Clear();
+    g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
 #ifdef _WIN32
     ObserveSuppressedMouseButtons();
 #endif
@@ -626,10 +645,11 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     add(REXCVAR_GET(hulk_bind_rt), input::Ctrl);
     add(REXCVAR_GET(hulk_bind_start), input::Enter);
     f.keys |= g_pending_menu_presses.Take();
+    g_pending_frontend_keys.Clear(); // no title owner consumed this poll
     const bool queued_pause=g_pending_pause_press.exchange(false);
     const bool allow_pause=!g_host_escape.load() && !Down(VK_MENU) &&
                            !Down(VK_CONTROL) && !NativeInputUsesEscape();
-    if (PollFallbackPause(allow_pause,Down(VK_ESCAPE),queued_pause))
+    if (PollFallbackPause(allow_pause,queued_pause))
       f.keys |= input::Enter; // one original Start/Pause pulse per physical Escape
     add(REXCVAR_GET(hulk_bind_select), input::Tab);
     // Resolve every configurable action regardless of its default device.
@@ -695,7 +715,7 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     // opening F10 or changing foreground window.
     ResetFallbackPause();
     g_pending_pause_press.store(false);
-    g_pending_menu_presses.Clear();
+    g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
     ClearPendingMouseInput();
   }
 #endif

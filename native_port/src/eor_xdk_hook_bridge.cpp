@@ -142,6 +142,7 @@ void NativeInputSetMenuPointerActive(bool active);
 uint32_t NativeInputPcMenuHeld();
 uint32_t NativeInputPcMenuMouseHeld();
 uint32_t NativeInputPcMenuQueued() noexcept;
+uint32_t NativeInputTakeFrontendKeys() noexcept;
 bool NativeInputHasQueuedPausePress() noexcept;
 bool NativeInputTakeQueuedPausePress() noexcept;
 std::string GameWindowNextResolution(std::string_view current,bool forward);
@@ -851,11 +852,11 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
   // Only query the original VM when a press may require a PC action.
   // A neutral sample still arms the edge detector.
   if(!active || !focused || (!held && !hulk::NativeInputHasQueuedPausePress()))
-    return g_pc_settings_escape_edges.Poll(active,focused,held,false).consume;
+    return g_pc_settings_escape_edges.PollMessages(active,focused,held,false).consume;
   const auto unowned_press=[&](bool restore_failed=false) {
     // Preserve suppression of a previously consumed held key, but never
     // steal a fresh retail Escape when ownership cannot be established.
-    const auto previous=g_pc_settings_escape_edges.Poll(false,focused,held,false);
+    const auto previous=g_pc_settings_escape_edges.PollMessages(false,focused,held,false);
     if(restore_failed || previous.consume) {
       (void)hulk::NativeInputTakeQueuedPausePress();return true;
     }
@@ -892,7 +893,7 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
     // Focus and ownership were established in this same game-thread VM
     // call. Do not query the selector twice or dequeue before the proof.
     const bool queued=hulk::NativeInputTakeQueuedPausePress();
-    const auto decision=g_pc_settings_escape_edges.Poll(true,focused,held,queued);
+    const auto decision=g_pc_settings_escape_edges.PollMessages(true,focused,held,queued);
     if(decision.back)
       // Settings navigation has no desktop-exit permission, including
       // the Escape shortcut's category repaint.
@@ -1214,6 +1215,9 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   menu_keys=0;
 #ifdef _WIN32
   if(g_pc_menu_dispatching || !base)return false;
+  // Drain every poll, even outside the title. Never replay a gameplay Y/N
+  // key after opening the next notification.
+  const uint32_t physical_keys=hulk::NativeInputTakeFrontendKeys();
   const auto read=[&](uint32_t a,uint8_t* b,size_t n){
     return ReadGuest(base,a,reinterpret_cast<std::byte*>(b),n);
   };
@@ -1344,7 +1348,9 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
   // it into the retail controller Start bit.
   const bool queued_escape=focused && hulk::NativeInputTakeQueuedPausePress();
   uint32_t queued_keys=queued_escape?1u:0u;
+  uint32_t mouse_keys=(down(VK_RBUTTON)?4u:0u)|(down(VK_LBUTTON)?64u:0u);
   if(focused) {
+    queued_keys|=physical_keys&(modal?63u:9u);
     const auto native_held=hulk::NativeInputPcMenuHeld();
     const auto native_queued=hulk::NativeInputPcMenuQueued();
     const auto map=[](uint32_t v) {
@@ -1357,8 +1363,11 @@ bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowe
     const uint32_t mask=modal?63u:8u;
     keys|=map(native_held)&mask;
     queued_keys|=map(native_queued)&mask;
+    mouse_keys|=map(hulk::NativeInputPcMenuMouseHeld())&mask;
   }
-  const auto edges=g_frontend_exit_edges.PollQueued(keys,focused,queued_keys);
+  // Held keyboard bits are used only for suppression/release. The
+  // actual keyboard actions come from Win32's first-down messages.
+  const auto edges=g_frontend_exit_edges.PollMenu(mouse_keys,focused,queued_keys);
   keys|=queued_keys;
   if(!focused) {
     ResetFrontendPointer();

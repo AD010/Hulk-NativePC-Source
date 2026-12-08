@@ -21,6 +21,11 @@ class MenuPressLatch {
 class PauseKeyPulse {
  public:
   void Reset() noexcept {armed_=held_=pending_=release_sample_=false;}
+  // WM_KEYDOWN is already filtered for repeats at the Win32 owner.
+  // Do not count an earlier async held sample as a second pause press.
+  bool PollMessages(bool allowed,bool queued) noexcept {
+    return Poll(allowed,false,queued);
+  }
   bool Poll(bool allowed,bool held,bool queued) noexcept {
     if(!allowed){Reset();return false;}
     const bool edge=queued || (armed_ && held && !held_);

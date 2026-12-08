@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_exit_confirmation.h"
+#include "../native_port/src/launcher/native_menu_press_latch.h"
 #include "../native_port/src/eor_frontend_exit_state.h"
 #include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/eor_native_menu_geometry.h"
@@ -111,6 +112,22 @@ static void CheckFrontendExit(){
     assert(e.Poll(held,true,true)==1u);assert(!e.Poll(held,true));
   }
 }
+static void CheckPauseMessagePulses(){
+  hulk::input::PauseKeyPulse p;
+  // One actual message yields exactly one Start pulse, independent of
+  // how long the physical key is held or delayed before the message.
+  for(unsigned delay=0;delay<128;++delay) {
+    p.Reset();
+    for(unsigned tick=0;tick<delay;++tick)assert(!p.PollMessages(true,false));
+    assert(p.PollMessages(true,true));
+    for(unsigned tick=0;tick<delay+1;++tick)assert(!p.PollMessages(true,false));
+    assert(p.PollMessages(true,true));
+    assert(!p.PollMessages(true,true)); // neutral between close presses
+    assert(p.PollMessages(true,false)); // queued second press
+    assert(!p.PollMessages(false,true));
+    assert(!p.PollMessages(true,false));
+  }
+}
 static void CheckPcMenuMessageEdges(){
   FrontendExitEdges e;
   // Physical keyboard state is deliberately not an event source in this
@@ -214,6 +231,7 @@ int main(){
   CheckPointerNavigation();
   CheckFrontendExit();
   CheckPcMenuMessageEdges();
+  CheckPauseMessagePulses();
   CheckNativeMenuGeometry();
   PcExitConfirmation c;
   assert(!c.Yes());
