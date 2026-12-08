@@ -124,6 +124,7 @@
 #include "eor_original_vapor_teleport_test.h"
 #include "eor_original_effect_creation_test.h"
 #include "eor_original_effect_attachment_test.h"
+#include "eor_original_effect_bounds_test.h"
 #include "eor_original_civilian_constructor_test.h"
 #include "eor_original_police_swap_test.h"
 #include "eor_original_world_registration_test.h"
@@ -274,6 +275,7 @@ inline void TestOriginalOwnership() {
   TestOriginalVmContextVaporTeleport();
   TestOriginalEffectCreation();
   TestOriginalEffectAttachment();
+  TestOriginalEffectBounds();
   TestOriginalCivilianConstructor();
   TestOriginalPoliceSwap();
   TestOriginalWorldRegistration();
