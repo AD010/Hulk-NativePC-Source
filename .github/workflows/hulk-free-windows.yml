@@ -347,10 +347,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $input = Join-Path $env:RUNNER_TEMP 'hulk-native-input-preflight.exe'
-          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$input" native_port/tests/native_input_map_test.cpp native_port/src/launcher/native_input_map.cpp
+          $inputTest = Join-Path $env:RUNNER_TEMP 'hulk-native-input-preflight.exe'
+          & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$inputTest" native_port/tests/native_input_map_test.cpp native_port/src/launcher/native_input_map.cpp
           if ($LASTEXITCODE -ne 0) { throw 'Native input MSVC compile failed' }
-          & $input
+          & $inputTest
           if ($LASTEXITCODE -ne 0) { throw 'Native input regression failed' }
       - name: Compile and run original EFont geometry regression before private codegen
         shell: pwsh
@@ -1559,6 +1559,8 @@ jobs:
           New-Item -ItemType Directory -Path $work -Force | Out-Null
           # Use the existing pinned specialized shader bank, not a new
           # compiler job or an arbitrary newer archive with the same size.
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private bank repository not verified' }
           $gammaName = 'HSM3GNV1-private-47409690095-1.bin'
           $gamma = Join-Path $work $gammaName
           gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $gammaName --dir $work
