@@ -15,6 +15,7 @@ on:
         options:
           - xbox_nativepc
           - source_preflight
+          - xexrecomp_qa
           - native_projection_probe
           - pc2008_asi
           - pc2008_sm3
@@ -43,7 +44,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'xexrecomp_qa' && 'hulk-xexrecomp-private-qa' || inputs.target == 'native_projection_probe' && 'hulk-native-projection-probe' || inputs.target == 'source_preflight' && 'hulk-native-source-preflight' || inputs.target == 'pc2008_sm3_gamma_verify' && 'hulk-pc2008-sm3-gamma-verify' || (inputs.target == 'pc2008_sm3' || inputs.target == 'pc2008_sm3_world_gamma') && 'hulk-pc2008-sm3-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
@@ -1493,6 +1494,93 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Preflight checkout differs from requested source SHA' }
           python ci/run_hulk_source_preflight.py
           if ($LASTEXITCODE -ne 0) { throw 'Canonical Release source gate failed' }
+  xexrecomp_qa:
+    name: XEXRecomp 6534 private compilation QA (no Release)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xexrecomp_qa'
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact QA revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure QA MSVC and Clang environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Configure Python for XEXRecomp tools
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify native helper regressions before private input
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.longpaths true
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'QA checkout SHA mismatch' }
+          foreach ($test in @('event_test', 'indexed_up_test', 'test_tu1_semantics')) {
+            $exe = Join-Path $env:RUNNER_TEMP "hulk-xex-$test.exe"
+            clang++ -std=c++20 -O1 -UNDEBUG -Wall -Wextra -Werror -march=x86-64-v2 -mno-avx -mno-avx2 "xexrecomp_port/tests/$test.cpp" -o $exe
+            if ($LASTEXITCODE -ne 0) { throw "Native QA test compilation failed: $test" }
+            & $exe
+            if ($LASTEXITCODE -ne 0) { throw "Native QA test failed: $test" }
+          }
+      - name: Download only the pinned private USA executable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private source token unavailable' }
+          New-Item -ItemType Directory -Path xexrecomp_port/assets -Force | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern default.xex --dir xexrecomp_port/assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Private USA XEX download failed' }
+          python xexrecomp_port/tools/profile_check.py --require-layout --xex xexrecomp_port/assets/default.xex
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned XEX or layout validation failed' }
+      - name: Build actual XEXRecomp host and game-code DLL privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xex-qa.log'
+          Push-Location xexrecomp_port
+          try {
+            # The generated game code is private. Compiler output is not
+            # streamed to the public log. Only phase/status is printed.
+            cmake --preset release -DHULK_XEX_BUILD_QA=ON -DHULK_XEX_BUILD_GAME=OFF *> $log
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp configure failed (private diagnostic log)' }
+            cmake --build --preset release --target hulk_xex_scan *>> $log
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp official scanner failed (private diagnostic log)' }
+            cmake --build --preset release --target HulkXexNative HulkXexNative_code *>> $log
+            if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp compile/link failed (private diagnostic log)' }
+            Write-Host 'XEXRecomp host and code DLL compiled; gameplay NOT verified.'
+          } finally {
+            Pop-Location
+          }
+      - name: Keep QA diagnostics in the existing private repository only
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xex-qa.log'
+          if (-not (Test-Path -LiteralPath $log)) { return }
+          if (-not $env:GH_TOKEN) { throw 'Private diagnostic token unavailable' }
+          $isPrivate = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $isPrivate -ne 'true') { throw 'Private diagnostic destination not verified' }
+          $zip = Join-Path $env:RUNNER_TEMP "Hulk-XEX-QA-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          Compress-Archive -Path $log -DestinationPath $zip -Force
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private XEXRecomp diagnostics upload failed' }
+      - name: Remove private inputs and generated code
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($dir in @('xexrecomp_port/assets', 'xexrecomp_port/generated', 'xexrecomp_port/out')) {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
   native_projection_probe:
     name: NativePC private projection and input verification (no Release)
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_projection_probe'

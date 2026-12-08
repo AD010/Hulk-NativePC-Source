@@ -7,7 +7,11 @@ if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)
-option(HULK_XEX_BUILD_GAME "Experimental direct XEX runtime, not the existing release target" OFF)
+option(HULK_XEX_BUILD_GAME "Certified direct XEX runtime release target" OFF)
+option(HULK_XEX_BUILD_QA "Private compilation-only XEXRecomp integration test" OFF)
+if(HULK_XEX_BUILD_GAME AND HULK_XEX_BUILD_QA)
+    message(FATAL_ERROR "QA and certified release modes are mutually exclusive")
+endif()
 include(FetchContent)
 # Same runtime and three backends as upstream, without rexglue_setup_target.
 FetchContent_Declare(hulk_xex_sdk
@@ -65,13 +69,24 @@ add_custom_target(hulk_xex_codegen
     DEPENDS xex_recomp hulk_xex_scan
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     VERBATIM)
-if(HULK_XEX_BUILD_GAME)
+if(HULK_XEX_BUILD_GAME OR HULK_XEX_BUILD_QA)
+    if(HULK_XEX_BUILD_GAME)
+        set(profile_gate --require-runtime)
+    else()
+        # Static profile completeness allows the integration to compile.
+        # This is not a release eligibility or gameplay assertion.
+        set(profile_gate --require-layout)
+        message(STATUS "Private XEXRecomp QA only: do not publish this executable")
+    endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
-        --require-runtime --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+        ${profile_gate} --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
         RESULT_VARIABLE profile_status)
     if(NOT profile_status EQUAL 0)
         message(FATAL_ERROR "Incomplete 6534 runtime profile: see profile_check output. Existing NativePC release is unaffected.")
     endif()
     file(GLOB XEX_HOST_SOURCES CONFIGURE_DEPENDS src/common/*.cpp)
     add_xex_image(HulkXexNative default.xex game.toml 128 game)
+    # Make the SDK scanner a prerequisite for the actual recompiler,
+    # before its generated symbols can be consumed by the host build.
+    add_dependencies(recompile_HulkXexNative hulk_xex_scan)
 endif()

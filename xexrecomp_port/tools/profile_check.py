@@ -29,7 +29,8 @@ REQUIRED_SYMBOLS = """D3DDevice_DrawVertices D3DDevice_DrawIndexedVertices
 D3DDevice_ClearF D3DDevice_Resolve D3DDevice_Swap D3D_MakeSpace
 D3D_WaitForGpu D3DDevice_DrawVerticesUP D3DQuery_Issue D3DQuery_GetData
 D3DDevice_SetPredication D3DDevice_SetViewport D3DDevice_BeginTiling
-D3DDevice_EndTiling""".split()
+D3DDevice_EndTiling D3DDevice_BeginVertices D3DDevice_BeginIndexedVertices
+D3DDevice_DrawIndexedVerticesUP D3DQuery_Release""".split()
 
 def read(path):
     with path.open("rb") as f:
@@ -68,7 +69,9 @@ def main():
     ap.add_argument("--xex", type=Path, required=True)
     ap.add_argument("--scan", type=Path)
     ap.add_argument("--sdk", type=Path)
-    ap.add_argument("--require-runtime", action="store_true")
+    gates = ap.add_mutually_exclusive_group()
+    gates.add_argument("--require-layout", action="store_true")
+    gates.add_argument("--require-runtime", action="store_true")
     a = ap.parse_args()
     validate_input(a.xex)
     cfg = read(ROOT / "config/game.toml")
@@ -87,9 +90,9 @@ def main():
     print("Missing runtime symbols:", ", ".join(ms) or "none")
     # A complete field list would still not certify matching 6534
     # synchronization/tiling semantics or the runtime/engine regression gate.
+    if (a.require_layout or a.require_runtime) and (ml or ms):
+        raise SystemExit("Partial XDK profile; direct runtime blocked")
     if a.require_runtime:
-        if ml or ms:
-            raise SystemExit("Partial XDK profile; direct runtime blocked")
         raise SystemExit("6534 HLE ABI and game regressions not yet certified")
 
 if __name__ == "__main__":

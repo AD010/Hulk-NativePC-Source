@@ -166,3 +166,21 @@ are source-anchor checked; they have not been built or run on Windows.
 
     g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -mno-avx -mno-avx2 -fsanitize=address,undefined tests/event_test.cpp -o event-test
     ./event-test
+
+## Private Windows compile/link gate
+
+The previous unconditional certification gate prevented even compiling
+the game. HULK_XEX_BUILD_QA now allows the real host and game-code DLL
+to be built privately after static profile validation and the original
+SDK scanner. HULK_XEX_BUILD_GAME remains gated on gameplay certification.
+The existing manual Release workflow has a new xexrecomp_qa target,
+with its own concurrency group; the default xbox_nativepc job and
+release publishing remain unchanged. No extra workflow, public
+artifact, or public game-derived diagnostic log is created.
+
+    cmake --preset release -DHULK_XEX_BUILD_QA=ON
+    cmake --build --preset release --target HulkXexNative HulkXexNative_code
+
+The QA runner needs the existing private USA XEX asset and the existing
+private token. It publishes only its compiler log to the private
+hulk-cloud release. The QA target is not a playable or certified build.
