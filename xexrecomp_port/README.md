@@ -109,3 +109,30 @@ The target invokes the actual pinned upstream compiler after its symbol
 scan and input hash check. The Windows codegen target has not been run
 here. The full game target is still gated on HLE ABI, completion, query,
 tiling and gameplay validation. Existing NativePC release is unaffected.
+
+## Indexed user-pointer draw ABI correction
+
+The former 8288D950 DrawIndexedVerticesUP signature was mislabeled.
+The original body allocates vertex/index rooms, writes two output pointers
+and returns HRESULT; 8288DE90 calls it and performs both data copies.
+Both functions have unique masked hashes in the 31,053 mapped PE pdata
+entries (40 and 332 instructions respectively).
+
+The HLE now copies only vertex count * stride from source + minimum *
+stride and passes signed -minimum as base vertex; the Begin form allocates
+independently of the signed base. Index size is format bit 2, endian bits
+0..1, as in the original packet setup. Native room failure no longer
+publishes a null pointer as a successful allocation. The existing backend
+copies exact index lengths, not console dword padding.
+
+A portable regression tested 100,000 plans, 200,000 address identities and
+nine invalid cases with GCC and Clang, ASan/UBSan, no AVX/AVX2. This does
+not certify actual DX11/DX12/Vulkan rendering.
+
+    g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/indexed_up_test.cpp -o indexed-up-test
+    ./indexed-up-test
+
+PPC ranges SHA256: 8288DE90..8288DF30
+7058dafed450567a227988bac17b20537559041f163a0d37b5f51911024d05f7;
+8288D950..8288DE80
+5f144e76e033877a42fcaa19ea6ea1fc28f362ab8064826b5edb2b8563722fb6.

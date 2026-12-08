@@ -32,6 +32,8 @@ endforeach()
 # The fetched SDK is a private build dependency; do not change upstream.
 configure_file("src/sdk/hulk_6534_predication.h"
     "${SDK}/runtime/xdk/hulk_6534_predication.h" COPYONLY)
+configure_file("src/sdk/hulk_6534_indexed_up.h"
+    "${SDK}/runtime/xdk/hulk_6534_indexed_up.h" COPYONLY)
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534.py" "${SDK}"
     RESULT_VARIABLE sdk_patch_status)
