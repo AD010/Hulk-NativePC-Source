@@ -133,6 +133,7 @@
 #include "eor_original_async_disposal_commands_test.h"
 #include "eor_original_async_disposal_lifecycle_test.h"
 #include "eor_original_disposal_resource_services_test.h"
+#include "eor_original_disposal_startup_test.h"
 #include "eor_original_effect_attachment_destruction_test.h"
 #include "eor_original_world_removal_test.h"
 #include "eor_original_object_event_teardown_test.h"
@@ -302,6 +303,7 @@ inline void TestOriginalOwnership() {
   TestOriginalAsyncDisposalLifecycle();
   TestOriginalDisposalResourceServices();
   TestOriginalDisposalThreadServices();
+  TestOriginalDisposalStartup();
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();
   TestOriginalObjectEventTeardown();
