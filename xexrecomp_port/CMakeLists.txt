@@ -69,6 +69,15 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT event_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native GPU event patch rejected")
 endif()
+if(HULK_XEX_BUILD_QA)
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_d3d12_query_segments.py" "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE query_segment_test_status)
+    if(NOT query_segment_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk D3D12 query segmentation regression failed")
+    endif()
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 add_custom_target(hulk_xex_scan
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
