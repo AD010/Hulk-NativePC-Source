@@ -10,6 +10,8 @@ $status = [ordered]@{ source_sha=$env:GITHUB_SHA; software_vulkan='not_run'; gam
 $game = $null
 $instrumentedStage = $false
 $oldCapture=$env:HULK_QA_CAPTURE_DIR
+$oldLiveFifo=$env:HULK_EOR_LIVE_FIFO
+$signalMigration=$env:HULK_QA_SIGNAL_MIGRATION -eq '1'
 $oldDriver = $env:VK_DRIVER_FILES
 $oldIcd = $env:VK_ICD_FILENAMES
 $oldPath = $env:PATH
@@ -419,13 +421,18 @@ public static class HulkCloudWindow {
       }
       # Generate from the pristine shipped TOML each time. Validate the
       # actual parsed values, including CRLF checkout and arbitrary paths.
-      & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root $case.width $case.height
+      $signalArgs=@()
+      if($signalMigration){$signalArgs+= '--signal-migration'}
+      & python (Join-Path $Workspace 'ci/configure_hulk_cloud_case.py') $originalConfig $config $root $case.width $case.height @signalArgs
       if($LASTEXITCODE -ne 0){throw 'Cloud case configuration rejected'}
       # Save evidence separately; never overwrite prior run's images/logs.
       $env:HULK_QA_CAPTURE_DIR=$caseReport
+      if($signalMigration){$env:HULK_EOR_LIVE_FIFO='1'}
+      $caseResult['signal_migration_requested']=$signalMigration
       $caseStarted=Get-Date
       $game=Start-Process -FilePath (Join-Path $stage 'incredible_hulk.exe') -WorkingDirectory $stage -RedirectStandardOutput (Join-Path $caseReport 'game.stdout.txt') -RedirectStandardError (Join-Path $caseReport 'game.stderr.txt') -PassThru
       $env:HULK_QA_CAPTURE_DIR=$oldCapture
+      $env:HULK_EOR_LIVE_FIFO=$oldLiveFifo
       $caseResult.state='started'
       for($i=0;$i -lt $case.samples;$i++) {
     Start-Sleep -Seconds 6
@@ -563,6 +570,7 @@ public static class HulkCloudWindow {
       $caseResult['error']=$_.Exception.Message
     } finally {
       $env:HULK_QA_CAPTURE_DIR=$oldCapture
+      $env:HULK_EOR_LIVE_FIFO=$oldLiveFifo
       if($game -and -not $game.HasExited) {
         Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
         if(-not $game.WaitForExit(10000)){throw 'Previous cloud game process did not stop'}
@@ -712,6 +720,7 @@ public static class HulkCloudWindow {
   }
   $env:VK_DRIVER_FILES=$oldDriver; $env:VK_ICD_FILENAMES=$oldIcd; $env:PATH=$oldPath
   if(Test-Path variable:oldCapture) { $env:HULK_QA_CAPTURE_DIR=$oldCapture }
+  $env:HULK_EOR_LIVE_FIFO=$oldLiveFifo
   $status | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $report 'status.json') -Encoding utf8
   # Aggregate the actual private evidence. This is not an acceptance gate.
   # No raw logs, resource identities or crash details are printed publicly.
