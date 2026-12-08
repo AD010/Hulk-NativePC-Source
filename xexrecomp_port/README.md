@@ -203,3 +203,18 @@ and actual Windows/GPU validation.
 
 Portable test: GCC and Clang, C++20, ASan/UBSan, no AVX or AVX2:
 100000 slot reuse scenarios and one zero-result cache scenario per compiler.
+
+### Query pool pressure and carry arithmetic
+
+Before a new Draw prepares any state, a busy oldest query slot is
+submitted if necessary, then waited for on its actual Vulkan timeline
+value. The five-second existing QA timeout bounds this rare pressure
+path. No active Draw or its local bindings are interrupted. Device
+loss and an unavailable result remain distinct from success. The
+threaded renderer's two sample-carry additions now saturate instead
+of wrapping at 32 bits. This does not remove upstream's renderer-switch
+fallback to kAllSeen, which still needs a separately verified replacement.
+
+The portable regression now mixes ordinary and saturating sample counts,
+and checks partial result reads and retry: 100002 scenarios per compiler
+(GCC and Clang, ASan/UBSan). Windows integration is not yet tested.

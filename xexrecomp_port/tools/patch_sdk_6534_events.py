@@ -74,6 +74,24 @@ PATCHES = [
       [
         "    if (t.open || t.value > Completed()) return false;\n    uint64_t sum = 0;\n    for (uint32_t d : t.draws) {\n        uint64_t n = 0;\n        VkQueryResultFlags flags = VK_QUERY_RESULT_64_BIT;\n        if (vkGetQueryPoolResults(device_, query_pool_, d, 1, sizeof(n), &n, sizeof(n), flags) == VK_SUCCESS) sum += n;\n    }\n    samples = uint32_t(std::min<uint64_t>(sum, UINT32_MAX));\n    return true;",
         "    if (lost_ || t.open || !t.complete) return false;\n    // A GetData poll can be the last command before the title waits.\n    // Submit outstanding draws now, not only when Present arrives.\n    if (t.value > value_) {\n        Submit(false);\n        if (lost_) return false;\n        Begin();\n    }\n    const uint64_t completed = Completed();\n    if (t.value > completed) return false;\n    auto read = [&](uint32_t slot) -> std::optional<uint64_t> {\n        uint64_t n = 0;\n        if (vkGetQueryPoolResults(device_, query_pool_, slot, 1, sizeof(n), &n, sizeof(n),\n                                  VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return {};\n        return n;\n    };\n    const auto sum = ::hulk::xex6534::Sum(t.draws, completed, read);\n    if (!sum) return false;\n    samples = *sum;\n    return true;"
+      ],
+      [
+        "void VulkanBackend::Draw(const State& s, const DrawArgs& a) {\n    if (!s.vs || !s.consts || !s.fetch || !a.count) return;\n    // a cull of both faces draws nothing\n    if (Bits(s.Reg(kPaSuScModeCntl), 0, 2) == 3) return;",
+        "void VulkanBackend::Draw(const State& s, const DrawArgs& a) {\n    if (!s.vs || !s.consts || !s.fetch || !a.count) return;\n    // a cull of both faces draws nothing\n    if (Bits(s.Reg(kPaSuScModeCntl), 0, 2) == 3) return;\n    // The oldest physical query slot must finish before it can be\n    // reset. Do this before preparing any resources for this draw:\n    // Submit closes an earlier rendering scope, never a live draw.\n    if (!open_queries_.empty() && query_pool_) {\n        const auto& prior = query_samples_[query_next_];\n        if (prior && prior->submission > Completed()) {\n            const uint64_t value = prior->submission;\n            if (value > value_) {\n                Submit(false);\n                if (lost_) return;\n                Begin();\n            }\n            VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};\n            wi.semaphoreCount = 1;\n            wi.pSemaphores = &timeline_;\n            wi.pValues = &value;\n            const VkResult result = vkWaitSemaphores(device_, &wi, 5000000000ull);\n            if (result == VK_ERROR_DEVICE_LOST) { lost_ = true; return; }\n            // For a timeout or failed read BeginCountedDraw will\n            // explicitly mark the result incomplete, never invent it.\n        }\n    }"
+      ]
+    ]
+  ],
+  [
+    "runtime/gpu/threaded.cpp",
+    "886bfed358b40e75424bb6ace1489a249b2e3c59",
+    [
+      [
+        "        answered_[slot] = c.ended;\n        answers_[slot] = samples + carried_[slot];",
+        "        answered_[slot] = c.ended;\n        answers_[slot] = uint32_t(std::min<uint64_t>(uint64_t(samples) + carried_[slot], UINT32_MAX));"
+      ],
+      [
+        "            answered_[slot] = ended_[slot];\n            answers_[slot] = samples + carried_[slot];\n            polled_[slot] = kNotEnded;",
+        "            answered_[slot] = ended_[slot];\n            answers_[slot] = uint32_t(std::min<uint64_t>(uint64_t(samples) + carried_[slot], UINT32_MAX));\n            polled_[slot] = kNotEnded;"
       ]
     ]
   ]

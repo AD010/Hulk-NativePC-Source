@@ -6,7 +6,8 @@ using namespace hulk::xex6534;
 int main() {
     std::mt19937_64 rng(6534);
     for (unsigned i=0;i<100000;++i) {
-        const uint64_t n = rng(), next = rng();
+        const uint64_t n = (i & 1u) ? rng() : rng() % 1000000u,
+                       next = (i & 2u) ? rng() : rng() % 1000000u;
         Sample slot = std::make_shared<QuerySample>(QuerySample{0, 5, {}});
         std::vector<Sample> first{slot}, second{slot};
         unsigned calls=0; bool available=false;
@@ -30,5 +31,11 @@ int main() {
     unsigned calls=0;
     auto read=[&](uint32_t)->std::optional<uint64_t>{++calls;return 0;};
     assert(Sum({zero},1,read)==0 && Sum({zero},1,read)==0 && calls==1);
-    std::cout<<"100000 slot reuse scenarios and zero sample case passed\n";
+    Sample a=std::make_shared<QuerySample>(QuerySample{3,7,{}});
+    Sample b=std::make_shared<QuerySample>(QuerySample{4,8,{}});
+    auto partial=[](uint32_t s)->std::optional<uint64_t>{return s==3?std::optional<uint64_t>{17}:std::nullopt;};
+    assert(!Sum({a,b},8,partial) && a->count==17 && !b->count);
+    auto retry=[](uint32_t s)->std::optional<uint64_t>{assert(s==4);return 23;};
+    assert(Sum({a,b},8,retry)==40);
+    std::cout<<"100000 slot reuse scenarios and two additional sample cases passed\n";
 }
