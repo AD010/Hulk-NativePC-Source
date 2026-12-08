@@ -33,6 +33,8 @@
 #include <vector>
 
 #include <rex/hook.h>
+#include "../eor_original_input_poll.h"
+#include "../eor_xdk_guest_memory.h"
 
 namespace hulk::eor::xdk {
 bool TickOriginalFrontendExit(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,uint32_t& menu_keys);
@@ -45,7 +47,8 @@ void GameWindowTick(bool pad_used);                                          // 
 bool PadChanged(uint32_t user, const uint8_t* state16);                      // game_window.cpp
 bool NativeInputEnabled();
 bool NativeInputOwnsSlotZero();
-bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral,uint32_t menu_keys);
+bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base,
+    bool neutral,uint32_t menu_keys,bool consume_menu_edges);
 bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected);
 
 namespace {
@@ -117,14 +120,29 @@ REX_HOOK_RAW(sub_828AA818) {
   bool frontend_polled=false;
   uint32_t menu_keys=0;
   bool frontend_modal=false;
+  const bool consume_menu_edges=!hulk::eor::input_source::OriginalAnalogOnlyPoll(ctx.lr,
+      [base](uint32_t address,std::byte* out,size_t length) noexcept {
+        return hulk::eor::xdk::ReadGuest(base,address,out,length);
+      });
+  // The original UI owners are thread-local. An analog-only call on
+  // that same game thread inherits its last neutral policy, but cannot
+  // advance the menu, consume a short tap or generate a second pulse.
+  static thread_local bool last_frontend_modal=false;
+  static thread_local uint8_t* last_frontend_base=nullptr;
+  if(last_frontend_base!=base){last_frontend_modal=false;last_frontend_base=base;}
+  const auto poll_frontend=[&](bool real_pad) {
+    const bool allowed=hulk::NativeInputFrontendKeyboardAllowed(real_pad);
+    if(consume_menu_edges)
+      last_frontend_modal=hulk::eor::xdk::TickOriginalFrontendExit(ctx,base,allowed,menu_keys);
+    frontend_modal=last_frontend_modal && allowed;
+    frontend_polled=true;
+  };
   if(user==0 && state && hulk::NativeInputOwnsSlotZero()) {
     // Forced PC mode has no reason to call the SDK controller service on
     // every input poll. Retain the original game-facing return ABI until
     // its EoR action consumers have been fully migrated.
-    frontend_modal=hulk::eor::xdk::TickOriginalFrontendExit(
-        ctx,base,hulk::NativeInputFrontendKeyboardAllowed(false),menu_keys);
-    frontend_polled=true;
-    native_owned=hulk::NativeInputApply(user,false,base+state,base,frontend_modal,menu_keys);
+    poll_frontend(false);
+    native_owned=hulk::NativeInputApply(user,false,base+state,base,frontend_modal,menu_keys,consume_menu_edges);
     if(native_owned) {
       ctx.r3.u64=0;
       connected=true;
@@ -139,11 +157,9 @@ REX_HOOK_RAW(sub_828AA818) {
     }
     connected=ctx.r3.u32==0 && state;
     if(!connected && state)std::memset(base+state,0,16);
-    if(user==0 && state && !frontend_polled)
-      frontend_modal=hulk::eor::xdk::TickOriginalFrontendExit(
-          ctx,base,hulk::NativeInputFrontendKeyboardAllowed(connected),menu_keys);
+    if(user==0 && state && !frontend_polled)poll_frontend(connected);
     if(user==0 && state && hulk::NativeInputApply(
-         user,connected,base+state,base,frontend_modal,menu_keys)) {
+         user,connected,base+state,base,frontend_modal,menu_keys,consume_menu_edges)) {
       native_owned=true;
       ctx.r3.u64=0;
       connected=true;

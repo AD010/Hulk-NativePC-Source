@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_exit_confirmation.h"
 #include "../native_port/src/launcher/native_menu_press_latch.h"
+#include "../native_port/src/eor_original_input_poll.h"
 #include "../native_port/src/eor_frontend_exit_state.h"
 #include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/eor_native_menu_geometry.h"
@@ -110,6 +111,27 @@ static void CheckFrontendExit(){
     assert(!e.Poll(held,true));
     e.Reset();assert(e.Poll(held,true,true)==1u);assert(!e.Poll(held,true));
     assert(e.Poll(held,true,true)==1u);assert(!e.Poll(held,true));
+  }
+}
+static void CheckOriginalAnalogConsumerPin(){
+  using hulk::eor::input_source::OriginalAnalogOnlyPoll;
+  unsigned reads=0;
+  const auto read=[&](uint32_t address,std::byte* out,size_t n) noexcept {
+    ++reads;
+    assert(address==0x82678e30u && n==0x210u);
+    std::fill_n(out,n,std::byte{0});
+    return true;
+  };
+  assert(!OriginalAnalogOnlyPoll(0x8265e3a8u,read) && !reads);
+  assert(!OriginalAnalogOnlyPoll(0x826792a0u,read) && !reads);
+  assert(!OriginalAnalogOnlyPoll(0x182678e58ull,read) && !reads);
+  assert(!OriginalAnalogOnlyPoll(0x82678e58u,read) && reads==1u);
+  hulk::input::MenuPressLatch queue;
+  for(unsigned n=1;n<=128u;++n) {
+    queue.Queue(n);
+    // An analog-only poll leaves the pending button queue untouched.
+    for(unsigned poll=0;poll<n;++poll)assert(queue.Peek()==n);
+    assert(queue.Take()==n && queue.Take()==0);
   }
 }
 static void CheckPauseMessagePulses(){
@@ -232,6 +254,7 @@ int main(){
   CheckFrontendExit();
   CheckPcMenuMessageEdges();
   CheckPauseMessagePulses();
+  CheckOriginalAnalogConsumerPin();
   CheckNativeMenuGeometry();
   PcExitConfirmation c;
   assert(!c.Yes());

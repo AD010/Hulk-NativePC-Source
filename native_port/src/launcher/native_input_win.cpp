@@ -528,7 +528,8 @@ bool NativeInputFrontendKeyboardAllowed(bool real_pad_connected) {
   (void)real_pad_connected;return false;
 #endif
 }
-bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base, bool neutral,uint32_t menu_keys) {
+bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, uint8_t* guest_base,
+    bool neutral,uint32_t menu_keys,bool consume_menu_edges) {
   if (user != 0 || !state) return false;
   if (!NativeInputEnabled()) {
     ResetFallbackPause();
@@ -554,9 +555,12 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
   if(neutral) {
     // An original UI owner consumed Escape. A held key must not become
     // a second Start when that owner closes before the next input poll.
-    ResetFallbackPause();
-    g_pending_pause_press.store(false);
-    g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
+    // An axis-only consumer never owns any of these discrete events.
+    if(consume_menu_edges) {
+      ResetFallbackPause();
+      g_pending_pause_press.store(false);
+      g_pending_menu_presses.Clear();g_pending_frontend_keys.Clear();
+    }
 #ifdef _WIN32
     ObserveSuppressedMouseButtons();
 #endif
@@ -644,13 +648,16 @@ bool NativeInputApply(uint32_t user, bool real_pad_connected, uint8_t* state, ui
     add(REXCVAR_GET(hulk_bind_lt), input::Shift);
     add(REXCVAR_GET(hulk_bind_rt), input::Ctrl);
     add(REXCVAR_GET(hulk_bind_start), input::Enter);
-    f.keys |= g_pending_menu_presses.Take();
-    g_pending_frontend_keys.Clear(); // no title owner consumed this poll
-    const bool queued_pause=g_pending_pause_press.exchange(false);
-    const bool allow_pause=!g_host_escape.load() && !Down(VK_MENU) &&
-                           !Down(VK_CONTROL) && !NativeInputUsesEscape();
-    if (PollFallbackPause(allow_pause,queued_pause))
-      f.keys |= input::Enter; // one original Start/Pause pulse per physical Escape
+    if(consume_menu_edges) {
+      f.keys |= g_pending_menu_presses.Take();
+      // The frontend queue was already drained at its real consumer.
+      // Do not clear a new Win32 event arriving after that snapshot.
+      const bool queued_pause=g_pending_pause_press.exchange(false);
+      const bool allow_pause=!g_host_escape.load() && !Down(VK_MENU) &&
+                             !Down(VK_CONTROL) && !NativeInputUsesEscape();
+      if (PollFallbackPause(allow_pause,queued_pause))
+        f.keys |= input::Enter; // one original Start/Pause pulse per physical Escape
+    }
     add(REXCVAR_GET(hulk_bind_select), input::Tab);
     // Resolve every configurable action regardless of its default device.
     // BindTokenDown gates actual mouse buttons, while keyboard alternatives

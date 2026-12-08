@@ -1088,6 +1088,12 @@ bool DispatchFrontendExit(PPCContext& ctx,uint8_t* base,PPCFunc* original,bool d
   if(event==ui::FrontendEvent::None)return false;
   if(direct_method && !ui::VerifyDirectSettingsMethodAbi(read))return false;
   if(event==ui::FrontendEvent::Enter) {
+    if(g_frontend_exit_base==base && g_frontend_notification.RequestOwned(read)) {
+      // A real pending modal owns its response even during re-entry of
+      // the title page. Let the original StateEnter run, but never
+      // cancel the active request merely to recreate the title text.
+      PcDispatchScope scope;(*original)(ctx,base);return true;
+    }
     if(g_frontend_exit_view.Owner()) {
       PcDispatchScope scope;
       PcMenuGuestScratch scratch(ctx,base);
