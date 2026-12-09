@@ -617,3 +617,49 @@ physical Vulkan game run, verified source-to-native completion trace,
 or exclusive physical writer/IRQ transfer in this pass. The sole manual
 Release workflow is unchanged. Do not claim complete EDRAM/PM4/IRQ/Xenos
 retirement.
+
+
+### 2026-12-09 — uniform native target initialization and checked register capture
+
+Production commits 32100ebd8ae955e3a0e35a77688a61fd1d4793af and
+14e7d1a52c6eb47d98ba7417140fdba95de62a43.
+
+The #406 source trace shows a full 1280x720 color clear, followed by
+a 640x360 4x color owner with identical sample area. The clear-only
+handoff proof now carries normalized finite RGBA8 clear values to the
+native scene executor. The existing exact layout/ownership/chronology
+checks remain mandatory. Distinct physical RGBA8 UNORM targets can
+be initialized directly with ClearRenderTarget instead of a sampled
+fullscreen transfer. Nonuniform, unproved, or out-of-range values
+continue through the established sampled path. No general removal of
+EDRAM lifetime dependencies is implied. Added graph cases and actual
+Vulkan readback regressions; these have not yet been executed.
+
+Replay register capture now first attempts a checked 9712-byte
+device read at +0x480, preserving the original BE decoders and all
+register validity flags. On a failed read the original independent
+reads are used. Early fixed state remains authoritative when supplied.
+This reduces successful guest-memory read callbacks; actual gameplay
+performance improvement has not been measured.
+
+Locally executed GCC and Clang C++20 focused regression binaries,
+strict warnings including -Wshadow, ASan/UBSan, -mno-avx -mno-avx2:
+- Exact live-prefix source and test headers (Git blobs
+  7fc78bb7295cb11e190cbe19b72f14abf44fc44a and
+  7dcaa9c5246828b7e916a3d74c8b2c04402dd208): passed.
+- Exact register-window header and standalone regression (Git blobs
+  d87a70eb1ce3a4353150f1349d0bcadf34b8f7c1 and
+  82b0dec7641a538b7f69fa2c3107e9a43220b59f): 4096 lifetimes,
+  65536 exact slice comparisons per compiler, passed.
+- Exact production register-decoder header blob
+  5a35c713dfabb5010087f6c54659b690eb0f5017 with verified dependency
+  blobs dcf859b409a1f34081d458464f1c4d56dc3aa536 and
+  140215a2a96c7cae2fc57a264cbf0a4ff57b7981:
+  focused CheckReplayRegisterWindow regression, 1024 paths per
+  compiler, exact BE bits, validity and callback counts passed.
+
+These are focused host tests, not a full MSVC build, actual Vulkan
+readback execution or a gameplay trace. Latest completed Windows
+Release is #408, 0a0b035bf3bad99969df0e9d73b4af3135efe876.
+The manual workflow remains unchanged. No exclusive physical writer
+or IRQ ownership transfer is claimed.
