@@ -4,6 +4,7 @@
 // Keep the original 2008 PC HULK.sav strictly outside this namespace.
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 #include <system_error>
@@ -44,6 +45,26 @@ inline std::filesystem::path RootUnderDocuments(
   // Never collide with retail HULK.sav, or mix Xbox user IDs into paths.
   return documents / "SEGA" / "The Incredible Hulk" / "NativePC" /
          "SavedGames";
+}
+
+// Capacity is read from the actual chosen Documents volume, including
+// redirected folders. The ABI uses uint64_t, never a synthetic HDD size.
+// No fallback to a different disk if that volume becomes unavailable.
+struct NativeSaveVolume {
+  uint64_t capacity=0, available=0;
+};
+inline std::optional<NativeSaveVolume> QuerySaveVolume(
+    const std::filesystem::path& root) noexcept {
+  try {
+    namespace fs=std::filesystem;
+    std::error_code ec;
+    if(root.empty() || !root.is_absolute() || !fs::is_directory(root,ec) || ec)return {};
+    const auto space=fs::space(root,ec);
+    if(ec || space.capacity==std::uintmax_t(-1) || space.available==std::uintmax_t(-1) ||
+       space.available>space.capacity)return {};
+    return NativeSaveVolume{static_cast<uint64_t>(space.capacity),
+                            static_cast<uint64_t>(space.available)};
+  } catch(...) {return {};}
 }
 
 // One storage owner per game session. The runtime prepares this on its

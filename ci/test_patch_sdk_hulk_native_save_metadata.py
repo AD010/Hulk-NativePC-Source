@@ -61,15 +61,18 @@ class NativeMetadata(unittest.TestCase):
         for actual,expected in zip((header,source,xam),(FLUSH_DECL_NEW,FLUSH_CPP_NEW,FLUSH_XAM_NEW)):
             self.assertIn(expected,actual)
         self.assertEqual(patch_flush(header,source,xam),(header,source,xam,False))
-        self.assertIn('FlushCommitFile(file)',source)
+        self.assertIn('FlushOriginalUsaProgress(payload)',source)
+        self.assertIn('allow_empty_close ? X_ERROR_SUCCESS : X_ERROR_FILE_NOT_FOUND',source)
+        self.assertIn('X_RESULT result = X_ERROR_SUCCESS;',source)
         self.assertIn(FLUSH_CLOSE_NEW,source)
         close=source[source.index(FLUSH_CLOSE_NEW):][:len(FLUSH_CLOSE_NEW)]
-        self.assertLess(close.index('package = DetachPackage(it);'),close.index('(void)HulkFlushHostProgress'))
-        self.assertLess(close.index('(void)HulkFlushHostProgress'),close.index('delete package;'))
+        self.assertLess(close.index('package = DetachPackage(it);'),close.index('result = HulkFlushHostProgress'))
+        self.assertLess(close.index('result = HulkFlushHostProgress'),close.index('delete package;'))
         self.assertIn('\n  }\n  delete package;',close)
         self.assertIn('MirrorOriginalProgress(',source)
         self.assertIn('root / "Headers" / "HULK.SAV.hpr"',source)
-        self.assertLess(source.index('if (!flushed || !closed)'),source.index('MirrorOriginalProgress('))
+        self.assertLess(source.index('if (verified != Result::Durable)'),source.index('MirrorOriginalProgress('))
+        self.assertIn('return result;',close)
         self.assertIn('global_critical_region_.Acquire()',source)
         self.assertIn('package.parent_path() != root',source)
         for index,anchor in enumerate((FLUSH_DECL,FLUSH_CPP,FLUSH_XAM)):
@@ -151,7 +154,8 @@ class NativeMetadata(unittest.TestCase):
                 'int main() {\n'
                 '  using namespace hulk::save::format;\n'
                 '  auto a = MirrorOriginalProgress("missing.sav", "missing.hpr", Kind::XboxBigEndian);\n'
-                '  return a == NativeMirrorResult::IoFailure ? 0 : 1;\n'
+                '  auto b = FlushOriginalUsaProgress("./missing.sav");\n'
+                '  return a == NativeMirrorResult::IoFailure && b == NativeUsaFlushResult::Missing ? 0 : 1;\n'
                 '}\n',encoding='utf-8')
             exe=sandbox/('sdk_save_probe.exe' if sys.platform=='win32' else 'sdk_save_probe')
             subprocess.run([compiler,'-std=c++20','-Wall','-Wextra','-Werror',

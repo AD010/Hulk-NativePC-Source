@@ -6,6 +6,7 @@
 #include "native_save_commit.h"
 #include <fstream>
 #include <cstring>
+#include <memory>
 
 namespace hulk::save::format {
 inline constexpr size_t kProgressStoreMaximum=known_detail::maximum+128u;
@@ -75,6 +76,42 @@ inline KnownTables LoadNativeProgress(const std::filesystem::path& path) {
     throw std::runtime_error("Cannot read complete native Hulk progress");
   return DecodeNativeProgress(bytes);
 }
+// Native host flush for the original USA envelope, independent of XAM.
+// A successful filesystem flush alone does not prove a readable save.
+// Unknown typed tables remain admissible if the original reader's
+// extent, tag and CRC agree. No bytes are rewritten by this operation.
+enum class NativeUsaFlushResult { Missing, Invalid, IoFailure, Durable };
+inline NativeUsaFlushResult FlushOriginalUsaProgress(const std::filesystem::path& path) noexcept {
+  try {
+    namespace fs=std::filesystem;
+    if(path.empty() || !path.has_parent_path())return NativeUsaFlushResult::IoFailure;
+    std::error_code ec;
+    const auto parent=fs::symlink_status(path.parent_path(),ec);
+    if(ec || !fs::is_directory(parent))return NativeUsaFlushResult::IoFailure;
+    const auto status=fs::symlink_status(path,ec);
+    if(ec==std::errc::no_such_file_or_directory || (!ec && !fs::exists(status)))
+      return NativeUsaFlushResult::Missing;
+    if(ec)return NativeUsaFlushResult::IoFailure;
+    if(!fs::is_regular_file(status))return NativeUsaFlushResult::Invalid;
+    const auto length=fs::file_size(path,ec);
+    if(ec)return NativeUsaFlushResult::IoFailure;
+    if(length<64u || length>known_detail::maximum)return NativeUsaFlushResult::Invalid;
+    std::vector<std::byte> bytes(static_cast<size_t>(length));
+    const auto close_file=[](FILE* f) noexcept {(void)std::fclose(f);};
+    std::unique_ptr<FILE,decltype(close_file)> file(hulk::save::OpenCommitFile(path,false),close_file);
+    if(!file)return NativeUsaFlushResult::IoFailure;
+    if(std::fread(bytes.data(),1,bytes.size(),file.get())!=bytes.size() ||
+       std::fgetc(file.get())!=EOF || std::ferror(file.get()))return NativeUsaFlushResult::IoFailure;
+    constexpr auto kind=Kind::XboxBigEndian;
+    if(!OriginalSaveHeaderAllowsPublication(bytes,kind) ||
+       known_detail::Word(bytes,0,kind)!=known_detail::Crc(std::span<const std::byte>(bytes).subspan(12)))
+      return NativeUsaFlushResult::Invalid;
+    const bool flushed=hulk::save::FlushCommitFile(file.get());
+    const bool closed=std::fclose(file.release())==0;
+    return flushed && closed?NativeUsaFlushResult::Durable:NativeUsaFlushResult::IoFailure;
+  } catch(...) {return NativeUsaFlushResult::IoFailure;}
+}
+
 enum class NativeMirrorResult { Unchanged, Stored, Unsupported, IoFailure };
 // Use only after the source save has completed its normal host flush.
 // Never substitute an older mirror for the live guest file automatically.

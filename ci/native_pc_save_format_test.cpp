@@ -40,6 +40,58 @@ int main(int argc,char** argv) {
   TestOriginalNormalizedNameCrc();
   TestOriginalGameSettingsBlock();
   TestNativeSaveCrcRoute();
+  // Exercise the actual native host flush on disk, not a mocked success.
+  // The USA reader validates the padded extent, build tag and payload CRC.
+  {
+    const auto root=std::filesystem::temp_directory_path() /
+        ("hulk-flush-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(root);
+    const auto payload=root/"HULK.SAV";
+    const auto check=[](bool b){if(!b)std::abort();};
+    const auto write=[&](const std::vector<std::byte>& data) {
+      std::ofstream f(payload,std::ios::binary|std::ios::trunc);
+      f.write(reinterpret_cast<const char*>(data.data()),static_cast<std::streamsize>(data.size()));
+      f.close();check(bool(f));
+    };
+    check(FlushOriginalUsaProgress(payload)==NativeUsaFlushResult::Missing);
+    check(FlushOriginalUsaProgress(root/"absent"/"HULK.SAV")==NativeUsaFlushResult::IoFailure);
+    for(size_t size:{64u,96u,256u,1024u}) {
+      std::vector<std::byte> valid(size,std::byte{0x42});
+      Put(valid,4,static_cast<uint32_t>(size-7u),true);
+      Put(valid,8,kOriginalUsaSaveTag,true);
+      Put(valid,0,Crc(valid),true);
+      write(valid);
+      check(FlushOriginalUsaProgress(payload)==NativeUsaFlushResult::Durable);
+      for(size_t i=0;i<size;++i) {
+        auto changed=valid;changed[i]^=std::byte{0x80};
+        const auto expected=hulk::save::ValidOriginalUsaProgress(
+            reinterpret_cast<const uint8_t*>(changed.data()),changed.size());
+        write(changed);
+        check(FlushOriginalUsaProgress(payload)==(expected?NativeUsaFlushResult::Durable:NativeUsaFlushResult::Invalid));
+        std::ifstream in(payload,std::ios::binary);
+        std::vector<std::byte> reread(changed.size());
+        check(bool(in.read(reinterpret_cast<char*>(reread.data()),static_cast<std::streamsize>(reread.size()))) &&
+              in.peek()==std::char_traits<char>::eof() && reread==changed);
+      }
+      valid.pop_back();write(valid);
+      check(FlushOriginalUsaProgress(payload)==NativeUsaFlushResult::Invalid);
+    }
+    write({});check(FlushOriginalUsaProgress(payload)==NativeUsaFlushResult::Invalid);
+    std::filesystem::remove(payload);
+    std::filesystem::create_directory(payload);
+    check(FlushOriginalUsaProgress(payload)==NativeUsaFlushResult::Invalid);
+    std::filesystem::remove(payload);
+#ifndef _WIN32
+    const auto other=root/"other";
+    std::ofstream(other).put('X');
+    std::filesystem::create_symlink(other,payload);
+    check(FlushOriginalUsaProgress(payload)==NativeUsaFlushResult::Invalid);
+    const auto alias=root/"alias";
+    std::filesystem::create_directory_symlink(root,alias);
+    check(FlushOriginalUsaProgress(alias/"other")==NativeUsaFlushResult::IoFailure);
+#endif
+    std::filesystem::remove_all(root);
+  }
   // Test rejection even when CI has no private saves.
   for(size_t n:{0u,8u,24u,4096u}) {
     std::vector<std::byte> invalid(n);
