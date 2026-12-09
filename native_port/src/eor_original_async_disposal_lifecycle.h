@@ -21,11 +21,9 @@ template<class Ops> void DeleteOriginalDisposalResourceRequest(std::uint32_t req
   ops.WriteWord(request,0u);ops.WriteWord(request+8u,0u);ops.WriteWord(request+4u,0u);
   ops.ReleaseVmValue(request,12u,12u);
 }
-// USA 8260E44C. Tree erasure and thread exit are explicit services. The
-// caller must not resume the queue after Stop (the source clears loop flag).
-// The thread-exit service may not return on the worker's own thread.
-template<class Ops,class Erase,class Exit> void StopOriginalDisposalWorkerWithServices(std::uint32_t worker,std::uint32_t cmd,Ops& ops,Erase erase,Exit exit){
-  ops.ReleaseVmValue(cmd,36u,36u);DestroyOriginalDisposalRing(worker+3208u,ops);
+// Owned manager state retirement from USA 8260E44C, independent of
+// transport teardown and the thread-exit ABI. Caller must quiesce access.
+template<class Ops,class Erase> void RetireOriginalDisposalManagerState(std::uint32_t worker,Ops& ops,Erase erase){
   const auto tree=worker+3172u;
   for(;;){const auto root=ops.ReadWord(tree);const auto node=root?ops.ReadWord(root+12u):0u;
     if(!node)break;
@@ -35,7 +33,13 @@ template<class Ops,class Erase,class Exit> void StopOriginalDisposalWorkerWithSe
   ops.CallOriginalDisposalTaggedFree(ops.ReadWord(worker+3160u));
   ops.WriteWord(worker+3160u,0u);ops.WriteWord(worker+3168u,0u);ops.WriteWord(worker+3164u,0u);
   ops.WriteByte(worker+80u,0u);ops.WriteWord(0x82e72ddcu,0u);
-  exit(worker);
+}
+// USA 8260E44C. Tree erasure and thread exit are explicit services. The
+// caller must not resume the queue after Stop (the source clears loop flag).
+// The thread-exit service may not return on the worker's own thread.
+template<class Ops,class Erase,class Exit> void StopOriginalDisposalWorkerWithServices(std::uint32_t worker,std::uint32_t cmd,Ops& ops,Erase erase,Exit exit){
+  ops.ReleaseVmValue(cmd,36u,36u);DestroyOriginalDisposalRing(worker+3208u,ops);
+  RetireOriginalDisposalManagerState(worker,ops,erase);exit(worker);
 }
 template<class Ops> void StopOriginalDisposalWorker(std::uint32_t worker,std::uint32_t cmd,Ops& ops){
   StopOriginalDisposalWorkerWithServices(worker,cmd,ops,[&](auto tree,auto node){ops.CallOriginalDisposalTreeErase(tree,node);},[&](auto thread){ops.CallOriginalDisposalThreadExit(thread);});

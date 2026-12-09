@@ -43,7 +43,7 @@ struct NativeDisposalCallResult { NativeSpecialAdmission admission; std::uint32_
 struct NativeDisposalTicket { NativeSpecialAdmission admission; std::uint64_t token; };
 enum class NativeDisposalTicketState { Invalid, Pending, Complete };
 struct NativeDisposalTicketResult { NativeDisposalTicketState state; std::uint32_t value; };
-// Native lane for opcodes 1/3/4/5/6/7/8; stop is native drain/join.
+// Native lane for all eight opcodes; 2 is a private drain/join marker.
 // Native opcode 1 is a retained FIFO marker, not an original semaphore.
 // Caller provides an unused manager/ring, valid borrowed storage (4*capacity
 // bytes), initialized resource owner and allocator. No external backing access,
@@ -58,7 +58,8 @@ template<class Ops,class Load> class NativeSpecialWorker {
   Ops& ops_; Load load_; U service_,scratch_,storage_,capacity_;
   NativeSpecialRingTransport<Ops> ring_;
   std::mutex gate_,lifecycle_;std::condition_variable cv_;std::thread thread_;
-  bool running_=false,closing_=false,started_=false,retired_=false;U waiters_=0;
+  bool running_=false,closing_=false,started_=false,retired_=false;U waiters_=0,stop_cmd_=0;
+  bool manager_retired_=false;
   std::array<std::uint64_t,256> tickets_{};
   std::uint64_t serial_=0;
   bool tickets_initialized_=false;
@@ -66,12 +67,18 @@ template<class Ops,class Load> class NativeSpecialWorker {
   U Queue() const{return service_+3212u;}
   void Run(){
     active_=this;std::unique_lock lock(gate_);
-    ops_.WriteWord(service_+12u,ops_.CallOriginalThreadCurrentId());started_=true;cv_.notify_all();
+    ops_.WriteWord(service_+12u,ops_.CallOriginalThreadCurrentId());ops_.WriteByte(service_+84u,1u);started_=true;cv_.notify_all();
     for(;;){
-      cv_.wait(lock,[&]{return closing_||ops_.ReadWord(Queue()+28u)!=0u;});
-      if(!ops_.ReadWord(Queue()+28u)){if(closing_)break;continue;}
+      cv_.wait(lock,[&]{return ops_.ReadWord(Queue()+28u)!=0u;});
       if(!DequeueOriginalDisposalRing(Queue(),scratch_,0u,ring_))std::terminate();
       const auto cmd=ops_.ReadWord(scratch_),opcode=ops_.ReadWord(cmd);
+      if(opcode==2u){
+        // Only Stop can enqueue this preallocated terminal marker. It is
+        // necessarily last, because admission is closed before insertion.
+        if(!closing_||cmd!=stop_cmd_||ops_.ReadWord(Queue()+28u))std::terminate();
+        ops_.ReleaseVmValue(cmd,36u,36u);stop_cmd_=0u;
+        ops_.WriteByte(service_+84u,0u);cv_.notify_all();break;
+      }
       if(opcode==3u)(void)CompleteNativeSpecialRequestAndPublish(cmd,ops_,load_);
       else if(opcode==1u)ops_.WriteWord(cmd+8u,1u);
       else if(opcode==4u||opcode==5u){
@@ -120,8 +127,14 @@ template<class Ops,class Load> class NativeSpecialWorker {
     if(active_==this)return false;
     std::lock_guard life(lifecycle_);std::unique_lock lock(gate_);
     if(running_||retired_||!storage_||!capacity_||capacity_>0x7fffffffu/4u)return false;
-    if(!InitializeOriginalDisposalRing(Queue(),capacity_,storage_,ring_))return false;
-    try{thread_=std::thread([this]{Run();});}catch(...){DestroyOriginalDisposalRing(Queue(),ring_);running_=false;return false;}
+    // Reserve the terminal marker before starting: shutdown must work
+    // even if every subsequent heap allocation fails.
+    stop_cmd_=ops_.AllocateVmValue(36u,36u);if(!stop_cmd_)return false;
+    ops_.WriteWord(stop_cmd_,2u);
+    if(!InitializeOriginalDisposalRing(Queue(),capacity_,storage_,ring_)){
+      ops_.ReleaseVmValue(stop_cmd_,36u,36u);stop_cmd_=0u;return false;
+    }
+    try{thread_=std::thread([this]{Run();});}catch(...){DestroyOriginalDisposalRing(Queue(),ring_);ops_.ReleaseVmValue(stop_cmd_,36u,36u);stop_cmd_=0u;return false;}
     cv_.wait(lock,[&]{return started_;});running_=true;return true;
   }
  private:
@@ -241,14 +254,33 @@ template<class Ops,class Load> class NativeSpecialWorker {
   }
   // Drain accepted commands; reject new submissions before joining. Retained
   // commands are freed by their producers before destruction of the ring.
-  // Original global manager/tree retirement and thread-exit ABI are not used.
+  // Manager retirement is separate, after all ticket consumers have finished.
   bool Stop(){
     if(active_==this)return false;
     std::lock_guard life(lifecycle_);std::unique_lock lock(gate_);
     if(!running_)return true;
-    closing_=true;cv_.notify_all();lock.unlock();thread_.join();lock.lock();
+    closing_=true;cv_.notify_all();
+    cv_.wait(lock,[&]{return ops_.ReadWord(Queue()+28u)<capacity_;});
+    if(!stop_cmd_||!EnqueueOriginalDisposalRing(Queue(),stop_cmd_,0u,ring_))std::terminate();
+    cv_.notify_all();lock.unlock();thread_.join();lock.lock();
     cv_.wait(lock,[&]{return waiters_==0u;});
-    DestroyOriginalDisposalRing(Queue(),ring_);running_=false;retired_=true;return true;
+    DestroyOriginalDisposalRing(Queue(),ring_);ops_.WriteWord(service_+12u,0u);running_=false;retired_=true;return true;
+  }
+  // Opt-in retirement of the original manager's owned descriptor tree and
+  // tagged storage. Caller must prove exclusive global ownership, exclude
+  // all external source calls, and keep the enclosing object/backing alive.
+  // Do not tear down while tickets or special-owner resources remain live.
+  // Native thread was already joined; never invoke guest thread-exit here.
+  bool RetireOwnedManager()
+    requires requires(Ops& o,U v){o.CallOriginalDisposalTaggedFree(v);o.CallOriginalDisposalDescriptorRelease(v);}{
+    if(active_==this)return false;
+    std::lock_guard life(lifecycle_);std::lock_guard lock(gate_);
+    if(!retired_||manager_retired_||ops_.ReadWord(0x82e72ddcu)!=service_)return false;
+    for(auto token:tickets_)if(token)return false;
+    if(ops_.ReadWord(0x82e68584u+32u)||ops_.ReadWord(0x82e68584u+40u))return false;
+    OriginalOwnerRegistryStorage<Ops> tree(ops_);
+    RetireOriginalDisposalManagerState(service_+4u,ops_,[&](U t,U n){tree.EraseRegistryEntry(t,n);});
+    manager_retired_=true;return true;
   }
 };
 } // namespace hulk::eor::source_fields
