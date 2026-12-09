@@ -62,6 +62,24 @@ inline void TestLivePrefixStorageTransfer() {
     // A single delta at the end of Drain is immediately admissible.
     check(batch.Append(frame) && batch.Take());
   }
+  using hulk::eor::gpu::LiveCheckpointContinuity;
+  for(unsigned mode=0;mode<8u;++mode) {
+    LiveCheckpointContinuity gate;
+    check(gate.Accept(4u,4u,1u,1u,0u,256u,true));
+    check(gate.CanSignal());
+    if(mode==0u)check(!gate.Accept(4u,0u,1u,1u,1u,256u,true));
+    if(mode==1u)check(!gate.Accept(4u,3u,1u,1u,1u,256u,true));
+    if(mode==2u)check(!gate.Accept(4u,5u,1u,1u,1u,256u,true));
+    if(mode==3u)check(!gate.Accept(4u,4u,0u,1u,1u,256u,true));
+    if(mode==4u)check(!gate.Accept(4u,4u,2u,1u,1u,256u,true));
+    if(mode==5u)check(!gate.Accept(4u,4u,1u,1u,256u,256u,true));
+    if(mode==6u)check(!gate.Accept(4u,4u,1u,1u,1u,256u,false));
+    if(mode==7u)gate.Block(); // malformed envelope or allocation failure
+    check(!gate.CanSignal());
+    check(!gate.Accept(8u,8u,1u,1u,2u,256u,true));
+    gate.Reset();
+    check(gate.CanSignal() && gate.Accept(1u,1u,2u,2u,0u,256u,true));
+  }
   unsigned moves=0;
   auto epoch=std::make_shared<const uint8_t>(uint8_t{0});
   hulk::eor::gpu::LivePrefixSource<Frame,Prefix,8,4> source;

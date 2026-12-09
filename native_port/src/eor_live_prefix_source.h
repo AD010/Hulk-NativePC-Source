@@ -30,6 +30,25 @@ constexpr LiveChunkEpoch SelectLiveChunkEpoch(uint64_t incoming,uint64_t assembl
   if(checkpoint)return LiveChunkEpoch::Ignore;
   return LiveChunkEpoch::Begin;
 }
+// A damaged live checkpoint stream cannot authorize later early signals.
+// Keep the already submitted prefix intact. Only the sealed source can
+// corroborate it and supply the missing suffix; a new epoch starts fresh.
+class LiveCheckpointContinuity final {
+ public:
+  void Reset() noexcept {blocked_=false;}
+  void Block() noexcept {blocked_=true;}
+  bool CanSignal() const noexcept {return !blocked_;}
+  bool Accept(size_t commands,size_t prefix,uint32_t device,uint32_t expected,
+              size_t count,size_t capacity,bool chronological) noexcept {
+    if(blocked_ || !prefix || prefix!=commands || !device || device!=expected ||
+       count>=capacity || !chronological) {
+      Block();return false;
+    }
+    return true;
+  }
+ private:
+  bool blocked_=false;
+};
 // Only coalesce source deltas already available during this owner Drain.
 // Never wait for future work, cross a source epoch or move a checkpoint
 // beyond its prefix. Bound the amount of capture data before admission.

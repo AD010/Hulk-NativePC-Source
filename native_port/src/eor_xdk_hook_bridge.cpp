@@ -5985,6 +5985,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       FrameCapture::kMaxDraws> live_source_;
   std::optional<CapturedNativePrefixQueue::Entry> deferred_live_chunk_;
   std::vector<gpu::NativeSegmentBoundary> live_marks_;
+  gpu::LiveCheckpointContinuity live_checkpoint_continuity_;
   size_t live_sent_marks_=0;
   uint64_t live_attempted_through_=0,live_skip_through_=0;
   size_t live_pre_present_submissions_=0,live_pre_present_draws_=0;
@@ -6026,6 +6027,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   }
   void ResetLiveSource() noexcept {
     live_source_.Reset();live_marks_.clear();live_sent_marks_=0;
+    live_checkpoint_continuity_.Reset();
     retry_live_prefix_=false;
     live_pre_present_submissions_=live_pre_present_draws_=0;
     live_perspective_=live_archive_models_=0;
@@ -6049,6 +6051,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   void SignalLiveMarks() noexcept {
     const auto sequence=ActiveLiveFrame();
     if(!sequence || live_source_.Sequence()!=sequence ||
+       !live_checkpoint_continuity_.CanSignal() ||
        live_sent_marks_>=live_marks_.size())return;
     auto& executor=*owner->native_executor;
     size_t end=live_sent_marks_;
@@ -6177,14 +6180,22 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     if(epoch==gpu::LiveChunkEpoch::Ignore)return false;
     if(epoch==gpu::LiveChunkEpoch::Begin)ResetLiveSource();
     if(chunk.checkpoint) {
-      if(live_source_.Sequence()!=sequence || live_marks_.size()>=gpu::NativeSegmentCompletion::Capacity)return false;
+      if(live_source_.Sequence()!=sequence || !live_checkpoint_continuity_.CanSignal())return false;
+      const auto* assembled=live_source_.Source();
+      const auto& mark=*chunk.checkpoint;
+      if(!assembled || !live_checkpoint_continuity_.Accept(
+          assembled->commands.size(),mark.prefix,mark.device,
+          assembled->commands.front().gpr[0],live_marks_.size(),
+          gpu::NativeSegmentCompletion::Capacity,true)) {
+        live_checkpoint_continuity_.Block();return false;
+      }
       try {
-        live_marks_.push_back(*chunk.checkpoint);
-        if(!gpu::ValidNativeSegmentBoundaries(live_marks_,UINT32_MAX,live_marks_.front().device)) {
-          live_marks_.pop_back();return false;
+        live_marks_.push_back(mark);
+        if(!gpu::ValidNativeSegmentBoundaries(live_marks_,assembled->commands.size(),mark.device)) {
+          live_marks_.pop_back();live_checkpoint_continuity_.Block();return false;
         }
         SignalLiveMarks();
-      } catch(...) {}
+      } catch(...) {live_checkpoint_continuity_.Block();}
       return false;
     }
     if(!live_source_.Append(chunk.range,std::move(chunk.payload))) {
@@ -6506,6 +6517,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
                   chunk->range.frame,mark.device,mark.ticket,mark.prefix);
           } catch(...) {}
           ConsumeLiveChunk(*chunk);
+        } else if(LiveFifoEnabled() && live_source_.Sequence()==chunk->range.frame) {
+          live_checkpoint_continuity_.Block();
         }
         continue;
       }
