@@ -21,7 +21,12 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
   using Live=xdk::OriginalVsMatrices;
   using Fixed=xdk::OriginalXdkFixedGraphicsState;
   using Kind=xdk::CommandKind;
-  struct Cleared {OriginalSampleLayout layout;uint32_t info;size_t command;};
+  struct Cleared {
+    OriginalSampleLayout layout;uint32_t info;size_t command;
+    // After a Draw modifies the equivalent destination, this Clear is
+    // evidence only of the initial contents at that exact destination bind.
+    uint32_t retained_for=0;
+  };
   std::map<uint32_t,Cleared> cleared;
   std::set<uint32_t> seen;
   // The old wrapper must be retired within this frame. Otherwise a later
@@ -93,17 +98,35 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
     if(!range(s))return {};
     return s;
   };
-  const auto invalidate=[&](const std::optional<OriginalSampleLayout>& written) {
+  const auto invalidate=[&](const std::optional<OriginalSampleLayout>& written,
+                            uint32_t preserve=0u) {
     const auto bytes=written?range(*written):std::nullopt;
     if(!bytes){cleared.clear();return;}
     for(auto it=cleared.begin();it!=cleared.end();) {
       const auto old=range(it->second.layout);
+      if(it->first==preserve){++it;continue;}
       if(!old || !bytes->Disjoint(*old))it=cleared.erase(it);else ++it;
     }
   };
   const auto used_by_transfer=[&](uint32_t owner) {
     if(transfers.contains(owner))return true;
     return std::any_of(transfers.begin(),transfers.end(),[&](const auto& p){return p.second==owner;});
+  };
+  const auto forget_retained=[&]() {
+    for(auto it=cleared.begin();it!=cleared.end();)
+      if(it->second.retained_for)it=cleared.erase(it);else ++it;
+  };
+  const auto find_source=[&](const OriginalSampleLayout& dst,uint32_t info) {
+    uint32_t from=0;
+    for(const auto& [owner,clear]:cleared) {
+      if(owner==pending || clear.command>=bound_at || clear.info!=info ||
+         (clear.retained_for && clear.retained_for!=pending) ||
+         used_by_transfer(owner) || last_use.at(owner)>=bound_at ||
+         !SameOriginalFourSampleRectangle(clear.layout,dst))continue;
+      if(from)return uint32_t{0}; // ambiguous source: never guess
+      from=owner;
+    }
+    return from;
   };
   const auto observe=[&](const Live& live) {
     if(live.original_rt0_guest_object)seen.insert(live.original_rt0_guest_object);
@@ -119,6 +142,7 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
       if(slot==0u) {
         // Only the first explicit bind of a never-observed owner can
         // acquire contents. Existing native handoffs take precedence.
+        forget_retained();
         pending=owner && !seen.contains(owner) && !used_by_transfer(owner)?owner:0u;
         bound_at=i;
       }
@@ -137,22 +161,19 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
       if(!pending || !live || !fixed || cmd.gpr[1] || cmd.gpr[2] || cmd.gpr[4] ||
          !cmd.gpr[3] || (source.commands.back().kind==Kind::Present &&
                          cmd.gpr[3]==source.commands.back().gpr[1]) ||
-         pending!=live->original_rt0_guest_object || pending!=cmd.captured_resolve_color_owner)continue;
+         pending!=live->original_rt0_guest_object || pending!=cmd.captured_resolve_color_owner) {
+        if(!cmd.gpr[1])forget_retained();
+        continue;
+      }
       const auto dst=layout(*live,*fixed,false);
       const auto info=fixed->ReadOriginalXenosRegister(0x2001u);
-      if(!dst || !info)continue;
-      uint32_t from=0;
-      for(const auto& [owner,clear]:cleared) {
-        if(owner==pending || clear.command>=bound_at || clear.info!=*info ||
-           used_by_transfer(owner) || last_use.at(owner)>=bound_at ||
-           !SameOriginalFourSampleRectangle(clear.layout,*dst))continue;
-        if(from){from=0;break;} // ambiguous source: never guess
-        from=owner;
-      }
+      if(!dst || !info){forget_retained();continue;}
+      const auto from=find_source(*dst,*info);
       if(from) {
         transfers.emplace(pending,from);
         cleared.erase(from);
       }
+      forget_retained();
       pending=0;
       continue;
     }
@@ -184,9 +205,23 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
     if(color_writes) {
       const auto color=layout(*live,*fixed,false);
       const bool upper=clear?(color_writes&~1u)!=0u:(color_writes&~15u)!=0u;
-      invalidate(upper?std::nullopt:color);
       const auto owner=live->original_rt0_guest_object;
       const auto info=fixed->ReadOriginalXenosRegister(0x2001u);
+      // Native relayout executes at SetRenderTarget, before any Draw.
+      // #406 shows a full 1x Clear, a 4x depth Clear, then Draws and
+      // Resolve. A write to the exact destination must not destroy the
+      // proof of its initial contents. It is not proof of a new Clear.
+      // Keep only a unique exact match, after depth overlap checks.
+      // The final Resolve still authenticates the same owner/layout.
+      uint32_t preserve=0;
+      if(!clear && !upper && pending && owner==pending && color && info &&
+         cmd.draw_ordinal<source.calls.size() &&
+         source.calls[cmd.draw_ordinal].gpr[0]==device) {
+        preserve=find_source(*color,*info);
+        if(preserve)cleared.at(preserve).retained_for=pending;
+      }
+      if(!preserve)forget_retained();
+      invalidate(upper?std::nullopt:color,preserve);
       if(clear && color_writes==1u && clear->has_color && color && info &&
          !depth_used && !used_by_transfer(owner) &&
          xdk::IsOriginalFullTargetClear(*clear,color->width,color->height))

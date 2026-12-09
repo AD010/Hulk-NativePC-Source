@@ -92,7 +92,7 @@ int main() {
       return gpu::ImportOriginalSampleHandoffs(f,dev,{old,next},{shadow,ds},
           [&](uint32_t id){return id==old||id==next;});
     };
-    for(bool reverse:{false,true})for(unsigned mode=0;mode<26;++mode) {
+    for(bool reverse:{false,true})for(unsigned mode=0;mode<35;++mode) {
       Frame f;
       const auto w=reverse?640u:1280u,h=reverse?360u:720u;
       const auto nw=reverse?1280u:640u,nh=reverse?720u:360u;
@@ -153,11 +153,38 @@ int main() {
           if(mode!=23)c.insert(c.end()-1,command(CommandKind::SetRenderTarget,0,old));
           if(mode==24)c.insert(c.end()-1,clear(live(old,w,h),fixed(a,0x400),1));
           break;}
+        // #406: Draws between the new binding and the color Resolve.
+        // Synthetic snapshots test initial contents, not mesh/shader ABI.
+        case 26:case 27:case 28:case 29:case 30:case 31:case 32:case 33:case 34:{
+          const auto add_draw=[&](unsigned variant) {
+            RawDraw draw{Kind::DrawIndexedVertices,0x8288E318u,0x826676A8u,{dev,4,0,0,3}};
+            draw.observed_vs_matrices=live(next,nw,nh,ds);
+            auto regs=std::make_shared<OriginalShaderRegisters>();
+            regs->fixed_graphics_state=fixed(b,0x400);
+            auto& state=*regs->fixed_graphics_state;
+            state.original_register_values[16+4]=variant==30u?0xffu:0xfu;
+            // kRegisterBases[3] = 0x2200; preceding banks: 16,21,5.
+            state.original_register_values[16+21+5]=0x700736u;
+            assert(state.ReadOriginalXenosRegister(0x2200u)==0x700736u);
+            if(variant==27u)state.original_register_values[0]+=80u;
+            if(variant==28u)state.original_register_values[2]=0x400u;
+            if(variant!=29u)draw.observed_shader_constants=regs;
+            auto event=command(CommandKind::DrawIndexedVertices,4u);
+            event.draw_ordinal=static_cast<uint32_t>(f.calls.size());
+            f.calls.push_back(std::move(draw));
+            c.insert(c.end()-2,event);
+          };
+          add_draw(mode>=31u?26u:mode);
+          if(mode==31u)add_draw(27u);
+          if(mode==32u)c.insert(c.end()-2,command(CommandKind::SetRenderTarget,0,next));
+          if(mode==33u)c.insert(c.end()-2,clear(live(next,nw,nh,ds),fixed(b,0x400),1));
+          if(mode==34u)for(unsigned j=0;j<7u;++j)add_draw(26u);
+          break;}
         default:break;
       }
       const auto p=plan(f);
       assert(p.depth.empty());
-      if(mode==0u || mode==16u || mode==22u)assert(p.color==expected);
+      if(mode==0u || mode==16u || mode==22u || mode==26u || mode==34u)assert(p.color==expected);
       else assert(p.color.empty());
       if(mode==0u) {
         std::map<uint32_t,uint32_t> existing{{99u,old}};
