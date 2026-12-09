@@ -2378,9 +2378,9 @@ int main() {
       // conservative rejection until its exact stage/Draw is known.
       auto alias=independent;
       auto& d=alias.calls[0];
-      auto& live=*d.observed_vs_matrices;
-      live.original_ps_guest_object=0x1000u;
-      live.original_texture_guest_objects[7]=4u;
+      auto& alias_matrices=*d.observed_vs_matrices;
+      alias_matrices.original_ps_guest_object=0x1000u;
+      alias_matrices.original_texture_guest_objects[7]=4u;
       assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
       auto& ps=d.observed_live_pixel_shader_header.emplace();
       ps.original_xdk_shader_guest_object=0x1000u;
@@ -2400,9 +2400,9 @@ int main() {
       ps.original_xdk_shader_guest_object+=4;
       assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
       ps.original_xdk_shader_guest_object-=4;
-      live.original_vertex_texture_guest_objects[3]=2u;
+      alias_matrices.original_vertex_texture_guest_objects[3]=2u;
       assert(!gpu::HasIndependentOriginalSurfaceEpochs(alias));
-      live.original_vs_guest_object=0x3000u;
+      alias_matrices.original_vs_guest_object=0x3000u;
       auto& vs=d.observed_live_vertex_shader_header.emplace();
       vs.original_xdk_shader_guest_object=0x3000u;
       vs.original_virtual_header_guest_address=0x4000u;
