@@ -344,11 +344,11 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
         [&](const auto& old){return old.owner==event.owner&&old.project_owner==event.project_owner&&
            old.project==event.project&&old.group==event.group&&old.name==event.name;});
       if(same==g_native_fmod_events.end()&&reported++<16u)
-        REXLOG_INFO("[HULK/FMOD-NATIVE] active event {} / {} / {} parameters={}",
+        REXLOG_DEBUG("[HULK/FMOD-NATIVE] active event {} / {} / {} parameters={}",
           event.project,event.group,event.name,event.parameters.size());
     }
     if(bound.size()!=g_native_fmod_bound_events.size())
-      REXLOG_INFO("[HULK/FMOD-NATIVE] bound {} of {} observed active event roots to original FEV",bound.size(),active->size());
+      REXLOG_DEBUG("[HULK/FMOD-NATIVE] bound {} of {} observed active event roots to original FEV",bound.size(),active->size());
     if(g_native_fmod_shadow_enabled&&g_native_fmod_catalog&&g_native_fmod_index&&!g_native_fmod_wave_arc.empty()){
       // Admit a bounded polyphonic batch per shadow update. Archive I/O
       // and decoding are asynchronous; final voice creation stays here.
@@ -406,11 +406,18 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
                 g_native_fmod_project_arc,g_native_fmod_wave_arc,project->second.hash,project->second.table,
                 *binding,cue,&id,options);
           }
-          REXLOG_INFO("[HULK/FMOD-NATIVE] verified source cue {} / {} variant={} admitted={} id={} source_audibility={}",
-              event.project,cue.definition,cue.variant,accepted,id,cue.audibility?cue.audibility->combined:-1.f);
+          // Successful cue admissions are high-frequency diagnostic events.
+          // The pinned SDK gates DEBUG before evaluating formatting arguments.
+          if(accepted) {
+            REXLOG_DEBUG("[HULK/FMOD-NATIVE] verified source cue {} / {} variant={} admitted={} id={} source_audibility={}",
+                event.project,cue.definition,cue.variant,accepted,id,cue.audibility?cue.audibility->combined:-1.f);
+          } else {
+            REXLOG_INFO("[HULK/FMOD-NATIVE] verified source cue {} / {} variant={} admitted={} id={} source_audibility={}",
+                event.project,cue.definition,cue.variant,accepted,id,cue.audibility?cue.audibility->combined:-1.f);
+          }
           if(accepted&&cue.spatial&&cue.spatial->acoustics){
             const auto& a=*cue.spatial->acoustics;
-            REXLOG_INFO("[HULK/FMOD-NATIVE] acoustic source direct={} reflected={} reverb_sends={}",
+            REXLOG_DEBUG("[HULK/FMOD-NATIVE] acoustic source direct={} reflected={} reverb_sends={}",
                 a.direct,a.reflected,cue.spatial->reverb_sends?static_cast<int>(cue.spatial->reverb_sends->count):-1);
           }
           return accepted?id:0;
