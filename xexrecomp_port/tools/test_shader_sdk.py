@@ -177,6 +177,17 @@ def main():
                 flags += ["-g", "-fsanitize=address,undefined"]
             subprocess.run([a.compiler, *flags, str(cpp), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
+        # Compile the actual non-indexed UP hooks, and the shared
+        # checked geometry arithmetic, from the same production patch.
+        methods = "\n".join(section(source, "HLE_FUNC(" + name + ") {")
+            for name in ("D3DDevice_BeginVertices", "D3DDevice_DrawVerticesUP"))
+        (td / "methods.inc").write_text(methods + "\n", encoding="utf-8")
+        tests = Path(__file__).resolve().parents[1] / "tests"
+        for name in ("vertex_up_range_test", "vertex_up_sdk_test"):
+            exe = td / (name + ".exe")
+            subprocess.run([a.compiler, *flags, "-I", str(td),
+                            str(tests / (name + ".cpp")), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
 if __name__ == "__main__":
     main()

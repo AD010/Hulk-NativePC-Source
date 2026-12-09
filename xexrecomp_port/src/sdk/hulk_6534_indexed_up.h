@@ -3,6 +3,17 @@
 #include <optional>
 
 namespace hulk::xex6534 {
+// Checked native user-pointer size; do not narrow a product before validating it.
+// Keep the original byte stride, including non-dword strides, until the caller
+// has an independently proven stricter ABI requirement.
+constexpr std::optional<uint32_t> PlanVertexBytes(uint32_t vertices, uint32_t stride) noexcept {
+    const uint64_t bytes = uint64_t(vertices) * stride;
+    if (!bytes || bytes > UINT32_MAX) return {};
+    return uint32_t(bytes);
+}
+constexpr bool ValidVertexRange(uint32_t address, uint32_t bytes) noexcept {
+    return address && bytes && uint64_t(address) + bytes <= 0x100000000ull;
+}
 // USA 8288D950 allocates count*stride bytes, independently of base vertex.
 // The wrapper 8288DE90 copies vertices from source+min*stride, then passes
 // -min as the base. The two output pointers are index then vertex in ABI.
