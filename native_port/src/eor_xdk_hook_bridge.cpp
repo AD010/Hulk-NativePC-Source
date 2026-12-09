@@ -2672,20 +2672,29 @@ void PublishNativePrefixLocked(bool force) noexcept {
   const auto frame=g_collector.NextFrameSequence();
   if(g_native_prefixes.Frame()!=frame && !g_native_prefixes.Begin(frame))return;
   if(!g_native_prefixes.Active(frame))return;
-  if(!g_collector.HasCompletePrefix()) {g_native_prefixes.Invalidate(frame);return;}
+  // Transport loss is an owner-visible state change even if it enqueues
+  // no new Draw. Wake the owner so it stops granting early admission.
+  const auto invalidate=[&]() noexcept {
+    if(!g_native_prefixes.Active(frame))return;
+    g_native_prefixes.Invalidate(frame);
+    try {g_notify_exclusive_frame();} catch(...) {}
+  };
+  if(!g_collector.HasCompletePrefix()) {invalidate();return;}
   const auto activity=g_source_scopes.Read();
   if(!activity.CanPublish(g_source_local_segments))return;
   const auto begin=g_native_prefixes.Position();
   if(!g_collector.NativePrefixReady(begin.command,force))return;
   try {
     auto payload=g_collector.SnapshotNativePrefix(begin);
-    if(!payload) {g_native_prefixes.Invalidate(frame);return;}
+    if(!payload) {invalidate();return;}
     if(!g_source_scopes.Matches(activity,g_source_local_segments))return;
     const gpu::NativePrefixRange range{frame,begin.command,begin.draw,
         static_cast<uint32_t>(payload->commands.size()),static_cast<uint32_t>(payload->calls.size())};
-    if(g_native_prefixes.Push(range,std::move(*payload))==gpu::NativePrefixAdmission::Accepted)
-      g_notify_exclusive_frame();
-  } catch(...) {g_native_prefixes.Invalidate(frame);}
+    // Push invalidates the epoch on Full or Invalid, without evicting
+    // any accepted chunk. Wake the owner for all three outcomes.
+    (void)g_native_prefixes.Push(range,std::move(*payload));
+    g_notify_exclusive_frame();
+  } catch(...) {invalidate();}
 #else
   (void)force;
 #endif
@@ -2830,10 +2839,11 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned
       if(!g_collector.HasRecordedNativeSegmentBoundary(issue.boundary) ||
          !g_source_scopes.Matches({issue.activity},g_source_local_segments)) {
         g_native_prefixes.Invalidate(issue.frame);
-      } else if(g_native_prefixes.PushCheckpoint(issue.frame,issue.boundary,{})==
-                gpu::NativePrefixAdmission::Accepted) {
-        g_notify_exclusive_frame();
+      } else {
+        (void)g_native_prefixes.PushCheckpoint(issue.frame,issue.boundary,{});
       }
+      // A rejected checkpoint must wake the same owner as an accepted one.
+      g_notify_exclusive_frame();
     }
 #endif
   } catch(...) {}
@@ -6053,6 +6063,16 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     if(!sequence || live_source_.Sequence()!=sequence ||
        !live_checkpoint_continuity_.CanSignal() ||
        live_sent_marks_>=live_marks_.size())return;
+    // No new early signals after the producer closed or invalidated
+    // this transport. Earlier submitted GPU work remains owned; FinishLive
+    // uses the full authenticated timeline to supply the remaining marks.
+    // The lock is never held across the GPU submission itself.
+    try {
+      std::lock_guard lock(g_mutex);
+      if(retired || !g_native_prefixes.Active(sequence)) {
+        live_checkpoint_continuity_.Block();return;
+      }
+    } catch(...) {live_checkpoint_continuity_.Block();return;}
     auto& executor=*owner->native_executor;
     size_t end=live_sent_marks_;
     while(end<live_marks_.size() &&
@@ -6221,7 +6241,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
           rejected_before_prefix=g_frames_for_native.ClaimRejectedIfSequence(latest->sequence);
       const auto latest=g_frames_for_native.Peek();
       decision=gpu::SelectLivePrefixStart(sequence,active,g_collector.NextFrameSequence(),
-          latest?latest->sequence:0u,retired,g_collector.HasRecordedPresent());
+          latest?latest->sequence:0u,retired,g_collector.HasRecordedPresent(),
+          g_native_prefixes.Active(sequence));
     } catch(...) {return;}
     if(rejected_before_prefix)
       ReportRejected(rejected_before_prefix->sequence,"dropped original commands");

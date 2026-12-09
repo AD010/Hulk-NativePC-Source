@@ -12,8 +12,12 @@ namespace hulk::eor::gpu {
 // sealed/stale source or a different live GPU owner.
 enum class LivePrefixStart { Ignore, Record, RetryAfterPresent };
 constexpr LivePrefixStart SelectLivePrefixStart(uint64_t prefix,uint64_t active,
-    uint64_t producer,uint64_t pending_present,bool retired,bool producer_present) noexcept {
-  if(!prefix || retired)return LivePrefixStart::Ignore;
+    uint64_t producer,uint64_t pending_present,bool retired,bool producer_present,
+    bool transport_active=true) noexcept {
+  // An accepted prefix does not establish that its transport is still
+  // open: a full FIFO or a failed snapshot may have invalidated it.
+  // Only the authenticated sealed source may extend that GPU owner.
+  if(!prefix || retired || !transport_active)return LivePrefixStart::Ignore;
   if(active)return active==prefix?LivePrefixStart::Record:LivePrefixStart::Ignore;
   if(producer!=prefix || producer_present)return LivePrefixStart::Ignore;
   if(!pending_present)return LivePrefixStart::Record;

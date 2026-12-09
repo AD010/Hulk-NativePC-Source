@@ -90,8 +90,14 @@ static void TestCheckpoints(){
   a=std::make_unique<uint64_t>(22);
   Check(q.Push({1,10,5,1,0},std::move(a))==NativePrefixAdmission::Accepted);
   Check(q.PushCheckpoint(1,{4,2,11},{})==NativePrefixAdmission::Full);
+  // Accepted chunks remain readable but cannot authorize another early
+  // recording after loss of the producer transport.
+  Check(!q.Active(1) && q.Size()==4u);
+  Check(SelectLivePrefixStart(1,1,1,0,false,false,q.Active(1))==LivePrefixStart::Ignore);
   Check(!q.Close(1,11,5));
   Check(q.Begin(2));
+  Check(q.Active(2) && !q.Active(1));
+  Check(SelectLivePrefixStart(2,0,2,0,false,false,q.Active(2))==LivePrefixStart::Record);
   auto first=q.Take();Check(first && !first->checkpoint && *first->payload==11);
   first=q.Take();Check(first && first->checkpoint==m1 && !first->payload && first->range==NativePrefixRange{1,10,5,0,0});
   first=q.Take();Check(first && first->checkpoint==m2 && !first->payload);

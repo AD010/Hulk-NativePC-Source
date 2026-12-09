@@ -32,6 +32,10 @@ inline void TestLivePrefixStorageTransfer() {
     check(SelectLivePrefixStart(n,n,n+1,n,false,true)==LivePrefixStart::Record);
     check(SelectLivePrefixStart(n,n-1,n,n-1,false,false)==LivePrefixStart::Ignore);
     check(SelectLivePrefixStart(n,n,n,0,true,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,0,n,0,false,false,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,n,n,0,false,false,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,0,n,n-1,false,false,false)==LivePrefixStart::Ignore);
+    check(SelectLivePrefixStart(n,n,n+1,n,false,true,false)==LivePrefixStart::Ignore);
   }
   using hulk::eor::gpu::LiveChunkEpoch;
   using hulk::eor::gpu::SelectLiveChunkEpoch;
