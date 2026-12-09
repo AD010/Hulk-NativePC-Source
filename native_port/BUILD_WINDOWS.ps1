@@ -367,15 +367,26 @@ try {
   }
   $CodegenCache = Join-Path (Split-Path $Source -Parent) 'ci/private_codegen_cache.py'
   $ReuseCodegen = $false
-  $CacheCodegen = $env:GITHUB_ACTIONS -eq 'true' -and $env:HULK_CODEGEN_CACHE_OUTPUT -and -not $PrivateInitialDataExport
-  if ($CacheCodegen -and $env:HULK_CODEGEN_CACHE_INPUT -and
-      (Test-Path -LiteralPath $env:HULK_CODEGEN_CACHE_INPUT -PathType Leaf)) {
-    & python $CodegenCache restore $Source $Codegen $env:HULK_CODEGEN_CACHE_INPUT
+  $CacheInput = $env:HULK_CODEGEN_CACHE_INPUT
+  $CacheOutput = $env:HULK_CODEGEN_CACHE_OUTPUT
+  $CacheRestoreMode = 'restore'
+  if ($env:GITHUB_ACTIONS -ne 'true') {
+    # A local incremental build keeps the same validated PPC sources and
+    # their timestamps. Private export remains explicitly uncached.
+    $CacheInput = Join-Path $Source 'out/cache/verified-codegen.zip'
+    $CacheOutput = $CacheInput
+    $CacheRestoreMode = 'reuse-local'
+  }
+  $CacheCodegen = $CacheOutput -and -not $PrivateInitialDataExport
+  if ($CacheCodegen -and $CacheInput -and
+      (Test-Path -LiteralPath $CacheInput -PathType Leaf)) {
+    & python $CodegenCache $CacheRestoreMode $Source $Codegen $CacheInput
     $ReuseCodegen = $LASTEXITCODE -eq 0
     if (-not $ReuseCodegen) { Write-Host '[HULK/CODEGEN-CACHE] Cache miss; regenerating verified input' }
   }
   try {
     if (-not $ReuseCodegen) {
+      Write-Host '[HULK/CODEGEN-CACHE] Running PPC codegen'
       Invoke-Checked $Codegen @('codegen', (Join-Path $Source 'incredible_hulk_manifest.toml')) $Source
     }
   } finally {
@@ -412,13 +423,13 @@ try {
   }
 
   if ($CacheCodegen -and -not $ReuseCodegen) {
-    & python $CodegenCache pack $Source $Codegen $env:HULK_CODEGEN_CACHE_OUTPUT
+    & python $CodegenCache pack $Source $Codegen $CacheOutput
     if ($LASTEXITCODE -ne 0) { Write-Warning 'Codegen cache write failed; continuing verified build' }
   }
   # Codegen has already completed and passed the real PPC and glue checks.
   # Avoid Ninja's fresh build-log/depfile rule from invoking it again in
   # this exact prepared build. Keep normal automatic generation for other
-  # direct CMake users (the generated glue is not edited on disk).
+  # direct CMake users; the exact generated glue guard is idempotent.
   $PreparedCodegen = $true
   Invoke-Checked 'python' @($CodegenCache, 'guard', $Source, $Codegen) $Source
 

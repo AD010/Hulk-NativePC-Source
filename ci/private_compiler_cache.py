@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-MAX_BYTES = 800 * 1024 * 1024
+MAX_BYTES = 1600 * 1024 * 1024  # 1536 MiB sccache plus bounded transport headroom
 MAX_ENTRIES = 100000
 KEY = re.compile(r'([0-9a-f])/([0-9a-f])/([0-9a-f]{64})\Z')
 

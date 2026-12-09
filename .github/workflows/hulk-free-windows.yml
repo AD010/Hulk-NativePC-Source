@@ -1142,7 +1142,7 @@ jobs:
             "HULK_SCCACHE_ASSET=$asset"
             "SCCACHE_DIR=$cacheDir"
             "SCCACHE_CONF=$conf"
-            'SCCACHE_CACHE_SIZE=768M'
+            'SCCACHE_CACHE_SIZE=1536M'
             'SCCACHE_GHA_ENABLED=false'
             'SCCACHE_DIRECT=false'
             'SCCACHE_IGNORE_SERVER_IO_ERROR=1'
@@ -1217,6 +1217,21 @@ jobs:
               & $env:HULK_SCCACHE_EXE --show-stats
               & $env:HULK_SCCACHE_EXE --stop-server *> $null
             }
+          }
+          # Report only fixed cache states, not private source/log content.
+          if (Select-String -LiteralPath $log -SimpleMatch '[HULK/CODEGEN-CACHE] Exact generated source restored:' -Quiet) {
+            Write-Host '[HULK/CODEGEN-CACHE] HIT: PPC generation skipped'
+          } elseif (Select-String -LiteralPath $log -SimpleMatch '[HULK/CODEGEN-CACHE] Running PPC codegen' -Quiet) {
+            Write-Host '[HULK/CODEGEN-CACHE] MISS: PPC generation invoked'
+            $reason = @()
+            foreach ($component in @('missing_funcs.toml','indirect_funcs.toml','incredible_hulk_manifest.toml','game/default.xex','codegen-exe','adjacent-dlls','working-root','format','legacy-key-only','other')) {
+              if (Select-String -LiteralPath $log -Pattern ('\[HULK/CODEGEN-CACHE\] Changed inputs:.*(?:^|[ ,])' + [regex]::Escape($component) + '(?:,|$)') -Quiet) {
+                $reason += $component
+              }
+            }
+            if ($reason.Count) { Write-Host ('[HULK/CODEGEN-CACHE] Changed components: ' + ($reason -join ', ')) }
+          } else {
+            Write-Host '[HULK/CODEGEN-CACHE] PPC stage not reached'
           }
           New-Item -ItemType Directory -Force -Path native_port/out | Out-Null
           Copy-Item -LiteralPath $log -Destination native_port/out/hulk-compiler-private.log -Force
