@@ -37,6 +37,28 @@ inline constexpr std::optional<uint32_t> NativeGuestExecutedPacketAddress(
   const auto header=read_offset>=packet_size?read_offset-packet_size:capacity-(packet_size-read_offset);
   return static_cast<uint32_t>(start+header);
 }
+// The five typed constant banks use the same register numbering for
+// ring and physical-memory uploads. Preserve extended register offsets;
+// the source SDK's WriteRegister owns their storage and side effects.
+inline constexpr std::optional<uint32_t> NativeGuestConstantRegister(uint32_t offset_type) noexcept {
+  constexpr uint32_t bases[]{0x4000u,0x4800u,0x4900u,0x4908u,0x2000u};
+  const uint32_t type=(offset_type>>16u)&0xffu;
+  if(type>=5u)return {};
+  return bases[type]+(offset_type&0x7ffu);
+}
+struct NativeGuestConstantLoad {
+  uint32_t address=0,first_register=0,words=0;
+};
+inline constexpr std::optional<NativeGuestConstantLoad> DecodeNativeGuestConstantLoad(
+    uint32_t address,uint32_t offset_type,uint32_t size) noexcept {
+  const auto first=NativeGuestConstantRegister(offset_type);
+  if(!first)return {};
+  address&=0x3fffffffu;
+  const uint32_t words=size&0xfffu;
+  constexpr uint32_t arena=0x20000000u;
+  if(uint64_t(words)*4u>arena-(address&(arena-1u)))return {};
+  return NativeGuestConstantLoad{address,*first,words};
+}
 // Provider-free Draw import owns register chronology, not geometry or
 // rasterization. DMA supplies two register words; immediate and auto
 // index modes leave their remaining payload to the original ring skip.

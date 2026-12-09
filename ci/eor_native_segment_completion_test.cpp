@@ -10,6 +10,32 @@
 #include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeGuestConstantImport(){
+  constexpr std::array<uint32_t,5> base{0x4000,0x4800,0x4900,0x4908,0x2000};
+  uint64_t mapping=0,loads=0;
+  for(uint32_t type=0;type<256;++type)
+    for(uint32_t index=0;index<2048;++index)
+      for(uint32_t ignored:{0u,0xff00f800u}){
+        auto got=NativeGuestConstantRegister((type<<16u)|index|ignored);
+        Check(bool(got)==(type<base.size()));
+        if(got)Check(*got==base[type]+index);
+        ++mapping;
+      }
+  for(uint32_t alias=0;alias<8;++alias)
+    for(uint32_t type=0;type<8;++type)
+      for(uint32_t remaining=1;remaining<=16384;++remaining) {
+        const uint32_t address=(alias<<29u)|(0x20000000u-remaining);
+        for(uint32_t words:{0u,1u,(remaining/4u)&4095u,(remaining/4u+1u)&4095u,4095u}) {
+          auto got=DecodeNativeGuestConstantLoad(address,(type<<16u)|0x7ffu,words|0xdeadf000u);
+          const bool valid=type<5u && uint64_t(words)*4u<=remaining;
+          Check(bool(got)==valid);
+          if(got)Check(got->address==(address&0x3fffffffu) &&
+              got->first_register==base[type]+2047u && got->words==words);
+          ++loads;
+        }
+      }
+  std::cout<<mapping<<" typed constant mappings and "<<loads<<" physical span checks passed\n";
+}
 static void TestNativeGuestDrawImport(){
   uint64_t cases=0;
   for(uint32_t source=0;source<4;++source)
@@ -959,6 +985,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestNativeGuestConstantImport();
   TestNativeGuestDrawImport();
   TestNativeShaderPointer();
   TestNativeImmediateWords();
