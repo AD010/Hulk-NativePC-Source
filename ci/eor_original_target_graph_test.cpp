@@ -92,7 +92,7 @@ int main() {
       return gpu::ImportOriginalSampleHandoffs(f,dev,{old,next},{shadow,ds},
           [&](uint32_t id){return id==old||id==next;});
     };
-    for(bool reverse:{false,true})for(unsigned mode=0;mode<35;++mode) {
+    for(bool reverse:{false,true})for(unsigned mode=0;mode<40;++mode) {
       Frame f;
       const auto w=reverse?640u:1280u,h=reverse?360u:720u;
       const auto nw=reverse?1280u:640u,nh=reverse?720u:360u;
@@ -155,7 +155,8 @@ int main() {
           break;}
         // #406: Draws between the new binding and the color Resolve.
         // Synthetic snapshots test initial contents, not mesh/shader ABI.
-        case 26:case 27:case 28:case 29:case 30:case 31:case 32:case 33:case 34:{
+        case 26:case 27:case 28:case 29:case 30:case 31:case 32:case 33:case 34:
+        case 35:case 36:case 37:case 38:case 39:{
           const auto add_draw=[&](unsigned variant) {
             RawDraw draw{Kind::DrawIndexedVertices,0x8288E318u,0x826676A8u,{dev,4,0,0,3}};
             draw.observed_vs_matrices=live(next,nw,nh,ds);
@@ -178,13 +179,52 @@ int main() {
           if(mode==31u)add_draw(27u);
           if(mode==32u)c.insert(c.end()-2,command(CommandKind::SetRenderTarget,0,next));
           if(mode==33u)c.insert(c.end()-2,clear(live(next,nw,nh,ds),fixed(b,0x400),1));
-          if(mode==34u)for(unsigned j=0;j<7u;++j)add_draw(26u);
+          if(mode>=34u)for(unsigned j=0;j<7u;++j)add_draw(26u);
+          if(mode>=35u) {
+            // Reconstruct the first 18 command kinds, owner IDs, LR and
+            // relevant RB state from #406 frame 1320. The frame suffix,
+            // shaders, device identity and reverse direction are synthetic.
+            // In particular there is NO intervening shadow Clear in that log.
+            c.erase(c.begin()+3,c.begin()+7);
+            c.insert(c.begin()+3,{
+                command(CommandKind::SetDepthStencilSurface),
+                command(CommandKind::SetDepthStencilSurface,ds),
+                command(CommandKind::SetRenderTarget),
+                command(CommandKind::SetRenderTarget,0,next)});
+            c.insert(c.begin(),command(CommandKind::SetRenderTarget));
+            constexpr std::array<uint32_t,18> source_lr{
+              0x8263B36Cu,0x8263B180u,0x82888DDCu,0x8263B1B8u,
+              0x8263BD40u,0x8263BD84u,0x8263BCC4u,0x8263BD14u,0x8263BC2Cu,
+              0x826676A8u,0x826676A8u,0x826676A8u,0x826676A8u,
+              0x826676A8u,0x826676A8u,0x826676A8u,0x826676A8u,0x8263BF50u};
+            assert(c.size()==19u && c[17].kind==CommandKind::Resolve);
+            for(size_t pos=0;pos<source_lr.size();++pos)c[pos].lr=source_lr[pos];
+            const auto exact_fixed=[&](uint32_t surface,uint32_t depth_control,uint32_t depth_info=0u) {
+              auto captured=fixed(surface,0x400u,depth_info);
+              captured.original_register_values[16u+4u]=0xfu;
+              captured.original_register_values[16u+21u+5u]=depth_control;
+              return std::make_shared<const OriginalXdkFixedGraphicsState>(captured);
+            };
+            c[2].captured_clear_fixed=exact_fixed(a,0x700734u);
+            c[8].captured_clear_fixed=exact_fixed(b,0x700736u,mode==36u?0x400u:0u);
+            c[17].captured_resolve_fixed=exact_fixed(b,0x700736u);
+            if(mode==37u)c.insert(c.end()-2,command(CommandKind::SetRenderTarget,0,old));
+            if(mode==38u)f.calls[4].observed_shader_constants.reset();
+            if(mode==39u) {
+              // Synthetic valid terminal Resolve and next-frame rebind.
+              auto tail=resolve(live(next,nw,nh,ds),fixed(b,0x400));
+              tail.gpr[3]=front;
+              c.insert(c.end()-1,tail);
+              c.insert(c.end()-1,command(CommandKind::SetRenderTarget,0,old));
+            }
+          }
           break;}
         default:break;
       }
       const auto p=plan(f);
       assert(p.depth.empty());
-      if(mode==0u || mode==16u || mode==22u || mode==26u || mode==34u)assert(p.color==expected);
+      if(mode==0u || mode==16u || mode==22u || mode==26u || mode==34u ||
+         mode==35u || mode==39u)assert(p.color==expected);
       else assert(p.color.empty());
       if(mode==0u) {
         std::map<uint32_t,uint32_t> existing{{99u,old}};
