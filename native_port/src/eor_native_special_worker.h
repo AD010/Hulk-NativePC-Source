@@ -38,7 +38,9 @@ template<class Ops> class NativeSpecialRingTransport {
   void CallOriginalDisposalCloseHandle(U h){if(!h||h>2u||!live_[h-1u])std::terminate();live_[h-1u]=false;}
 };
 struct NativeSpecialWorkerResult { NativeSpecialAdmission admission; std::uint32_t resource; };
-// Dedicated opcode-3 native lane; NOT the full original eight-opcode worker.
+struct NativeDisposalCallResult { NativeSpecialAdmission admission; std::uint32_t value; };
+// Native lane for opcodes 1/3/4/8; NOT the full eight-opcode worker.
+// Native opcode 1 is a retained FIFO marker, not an original semaphore.
 // Caller provides an unused manager/ring, valid borrowed storage (4*capacity
 // bytes), initialized resource owner and allocator. No external backing access,
 // stream mutation or reentrant callbacks while running. Callbacks/allocator
@@ -62,8 +64,22 @@ template<class Ops,class Load> class NativeSpecialWorker {
       cv_.wait(lock,[&]{return closing_||ops_.ReadWord(Queue()+28u)!=0u;});
       if(!ops_.ReadWord(Queue()+28u)){if(closing_)break;continue;}
       if(!DequeueOriginalDisposalRing(Queue(),scratch_,0u,ring_))std::terminate();
-      const auto cmd=ops_.ReadWord(scratch_);if(ops_.ReadWord(cmd)!=3u)std::terminate();
-      (void)CompleteNativeSpecialRequestAndPublish(cmd,ops_,load_);
+      const auto cmd=ops_.ReadWord(scratch_),opcode=ops_.ReadWord(cmd);
+      if(opcode==3u)(void)CompleteNativeSpecialRequestAndPublish(cmd,ops_,load_);
+      else if(opcode==1u)ops_.WriteWord(cmd+8u,1u);
+      else if(opcode==4u){
+        if constexpr(requires(Ops& o,U v){o.CallOriginalDisposalPrepare(v,v,v,v);o.CallOriginalDisposalExecute(v,v,v,v);}){
+          const bool retained=ops_.ReadByte(cmd+24u)!=0u;
+          ExecuteOriginalDisposalInvokeCommand(service_+4u,cmd,4u,ops_);
+          if(retained)ops_.WriteWord(cmd+8u,1u);
+        }else std::terminate();
+      }else if(opcode==8u){
+        if constexpr(requires(Ops& o,U v){o.CallOriginalDisposalFunction(v,v);}){
+          const bool retained=ops_.ReadByte(cmd+24u)!=0u;
+          ExecuteOriginalDisposalFunctionCommand(cmd,ops_);
+          if(retained)ops_.WriteWord(cmd+8u,1u);
+        }else std::terminate();
+      }else std::terminate();
       cv_.notify_all();
       // Give waiting producers a chance to acquire the gate between commands.
       lock.unlock();std::this_thread::yield();lock.lock();
@@ -103,7 +119,38 @@ template<class Ops,class Load> class NativeSpecialWorker {
     cv_.wait(lock,[&]{return ops_.ReadWord(cmd+28u)==0u;});
     const auto resource=ops_.ReadWord(cmd+32u);ops_.ReleaseVmValue(cmd,36u,36u);--waiters_;cv_.notify_all();return {sub.status,resource};
   }
+  // Native commands have an explicit completion word at +8, initialized
+  // before admission. A retained command cannot be freed by the consumer.
+  template<class Fill> NativeDisposalCallResult SubmitCall(U opcode,bool blocking,Fill fill){
+    if(active_==this)return {NativeSpecialAdmission::Invalid,0u};
+    std::unique_lock lock(gate_);
+    cv_.wait(lock,[&]{return !running_||closing_||ops_.ReadWord(Queue()+28u)<capacity_;});
+    if(!running_||closing_)return {NativeSpecialAdmission::QueueRejected,0u};
+    const auto cmd=ops_.AllocateVmValue(36u,36u);
+    if(!cmd)return {NativeSpecialAdmission::AllocationFailed,0u};
+    ops_.WriteWord(cmd,opcode);ops_.WriteWord(cmd+4u,0u);ops_.WriteWord(cmd+8u,0u);ops_.WriteWord(cmd+12u,0xffffffffu);
+    ops_.WriteWord(cmd+16u,0u);ops_.WriteWord(cmd+20u,0u);ops_.WriteByte(cmd+24u,blocking?1u:0u);ops_.WriteWord(cmd+28u,0u);ops_.WriteWord(cmd+32u,0u);
+    fill(cmd);
+    if(!EnqueueOriginalDisposalRing(Queue(),cmd,0u,ring_)){ops_.ReleaseVmValue(cmd,36u,36u);return {NativeSpecialAdmission::QueueRejected,0u};}
+    cv_.notify_all();if(!blocking)return {NativeSpecialAdmission::Queued,0u};
+    ++waiters_;cv_.wait(lock,[&]{return ops_.ReadWord(cmd+8u)!=0u;});
+    const auto value=ops_.ReadWord(cmd+20u);ops_.ReleaseVmValue(cmd,36u,36u);--waiters_;cv_.notify_all();return {NativeSpecialAdmission::Queued,value};
+  }
  public:
+  // Real FIFO completion marker; not a drain-until-empty polling loop.
+  bool Barrier(){return SubmitCall(1u,true,[](U){}).admission==NativeSpecialAdmission::Queued;}
+  // Only known, live source objects and callable source virtuals may be used.
+  // Source self-invocation is intentionally not exposed by this host lane.
+  NativeDisposalCallResult InvokeObject(U object,U argument,U prepare,U value)
+    requires requires(Ops& o,U v){o.CallOriginalDisposalPrepare(v,v,v,v);o.CallOriginalDisposalExecute(v,v,v,v);}{
+    if(!object)return {NativeSpecialAdmission::Invalid,0u};
+    return SubmitCall(4u,true,[&](U cmd){ops_.WriteWord(cmd+28u,object);ops_.WriteWord(cmd+32u,argument);ops_.WriteWord(cmd+16u,prepare);ops_.WriteWord(cmd+20u,value);});
+  }
+  NativeDisposalCallResult InvokeFunction(U function,U argument,bool blocking)
+    requires requires(Ops& o,U v){o.CallOriginalDisposalFunction(v,v);}{
+    if(!function)return {NativeSpecialAdmission::Invalid,0u};
+    return SubmitCall(8u,blocking,[&](U cmd){ops_.WriteWord(cmd+28u,function);ops_.WriteWord(cmd+32u,argument);});
+  }
   // Fast admission for callers that independently pin all stream objects.
   template<class Open> NativeSpecialWorkerResult Submit(U owner,U key,U prepare,U count,bool blocking,Open open){
     return SubmitImpl<false>(owner,key,prepare,count,blocking,open);

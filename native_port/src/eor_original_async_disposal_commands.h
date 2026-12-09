@@ -12,19 +12,9 @@ template<class Ops,class Resolve,class Release> void ExecuteOriginalDisposalReso
   ops.WriteWord(entry+92u,2u);
   if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
 }
-// USA 8260E3B8 switch table 82068F40. Recover cases 1,4,5,6,8;
-// case7 remains the existing exact body. Callbacks are synchronous source
-// ABI boundaries, not replacements for unresolved virtual/resource methods.
-// worker is the secondary thread object (complete manager +4).
-template<class Ops> bool ExecuteOriginalDisposalAdditionalCommand(std::uint32_t worker,std::uint32_t cmd,Ops& ops){
-  const auto opcode=ops.ReadWord(cmd);
-  if(opcode==1u){ // 8260E4D0: snapshot semaphore before command release
-    const auto semaphore=ops.ReadWord(cmd+32u);
-    ops.ReleaseVmValue(cmd,36u,36u);
-    (void)SignalOriginalDisposalSemaphore(semaphore,ops);
-    return true;
-  }
-  if(opcode==4u||opcode==5u){ // 8260E604 / 8260E644
+// Reusable source bodies; native transports can select these without
+// instantiating unrelated semaphore or resolver callbacks.
+template<class Ops> void ExecuteOriginalDisposalInvokeCommand(std::uint32_t worker,std::uint32_t cmd,std::uint32_t opcode,Ops& ops){
     std::uint32_t ticket=0u;
     if(opcode==5u){ticket=ops.ReadWord(cmd+12u);ops.WriteWord(worker+92u+12u*ticket,1u);}
     const auto object=ops.ReadWord(cmd+28u);
@@ -39,19 +29,31 @@ template<class Ops> bool ExecuteOriginalDisposalAdditionalCommand(std::uint32_t 
     if(opcode==5u)ops.WriteWord(worker+84u+12u*ticket,result);
     if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
     if(opcode==5u)ops.WriteWord(worker+92u+12u*ticket,2u);
-    return true;
-  }
-  if(opcode==6u){
-    ExecuteOriginalDisposalResolveCommand(worker,cmd,ops,[&](auto pointer,auto type){return ops.CallOriginalDisposalResolve(pointer,type);},[&](auto resource){ops.CallOriginalDisposalResolved(resource);});
-    return true;
-  }
-  if(opcode==8u){ // 8260E750: raw function pointer, not virtual dispatch
+}
+template<class Ops> void ExecuteOriginalDisposalFunctionCommand(std::uint32_t cmd,Ops& ops){
     const auto argument=ops.ReadWord(cmd+32u),function=ops.ReadWord(cmd+28u);
     const auto result=ops.CallOriginalDisposalFunction(function,argument);
     ops.WriteWord(cmd+20u,result);
     if(!ops.ReadByte(cmd+24u))ops.ReleaseVmValue(cmd,36u,36u);
+}
+// USA 8260E3B8 switch table 82068F40. Recover cases 1,4,5,6,8;
+// case7 remains the existing exact body. Callbacks are synchronous source
+// ABI boundaries, not replacements for unresolved virtual/resource methods.
+// worker is the secondary thread object (complete manager +4).
+template<class Ops> bool ExecuteOriginalDisposalAdditionalCommand(std::uint32_t worker,std::uint32_t cmd,Ops& ops){
+  const auto opcode=ops.ReadWord(cmd);
+  if(opcode==1u){ // 8260E4D0: snapshot semaphore before command release
+    const auto semaphore=ops.ReadWord(cmd+32u);
+    ops.ReleaseVmValue(cmd,36u,36u);
+    (void)SignalOriginalDisposalSemaphore(semaphore,ops);
     return true;
   }
+  if(opcode==4u||opcode==5u){ExecuteOriginalDisposalInvokeCommand(worker,cmd,opcode,ops);return true;}
+  if(opcode==6u){
+    ExecuteOriginalDisposalResolveCommand(worker,cmd,ops,[&](auto pointer,auto type){return ops.CallOriginalDisposalResolve(pointer,type);},[&](auto resource){ops.CallOriginalDisposalResolved(resource);});
+    return true;
+  }
+  if(opcode==8u){ExecuteOriginalDisposalFunctionCommand(cmd,ops);return true;}
   return false;
 }
 // Source ring + recovered cases; explicit caller owns cases 2/3 and unknown
