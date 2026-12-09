@@ -35,7 +35,7 @@ void WriteTexels(const uint8_t* p,uint32_t row,float scale,const xenos::TextureF
 }
 struct VulkanBackend {
     std::atomic<bool> lost_{false};
-    uint64_t value_=5;
+    uint64_t value_=5, completed_=5;
     std::unordered_map<uint32_t,CpuRead> cpu_reads_;
     bool fail_create=false, fail_wait=false, fail_begin=false, fail_submit=false;
     unsigned barriers=0, begins=0, waits=0, submits=0, retires=0;
@@ -46,7 +46,8 @@ struct VulkanBackend {
     void HostBarrier(){++barriers;}
     void Submit(bool wait){assert(!wait);++submits;if(fail_submit)lost_=true;else ++value_;}
     bool Begin(){++begins;if(fail_begin)lost_=true;return !fail_begin;}
-    bool WaitValue(uint64_t v){assert(v==value_);++waits;if(fail_wait)lost_=true;return !fail_wait;}
+    uint64_t Completed(){if(completed_>value_)lost_=true;return lost_ ? 0 : completed_;}
+    bool WaitValue(uint64_t v){assert(v<=value_);++waits;if(fail_wait)lost_=true;else if(completed_<v)completed_=v;return !fail_wait;}
     void LatchCpuRead(const uint32_t fetch[6]);
     void ReadBackResolve(CpuRead&,Resolved&);
     void LandCpuReads(uint64_t);
@@ -92,7 +93,7 @@ int main(){
         if(mode==11)v.LatchCpuRead(invalid);
         v.ReadBackResolve(r,from);
         assert(copies==unsigned(mode==0) && v.barriers==copies && bool(r.value[0])==(mode==0));
-        assert(v.lost_==(mode==10));++cases;
+        assert(v.lost_==(mode==8 || mode==10));++cases;
     }
     for(unsigned mode=0;mode<6;++mode){
         VulkanBackend v;Resolved from;written.clear();copies=0;
@@ -109,5 +110,32 @@ int main(){
     }
     {VulkanBackend v;v.LatchCpuRead(a);auto& r=v.cpu_reads_.at(1);r.generation=UINT64_MAX;v.LatchCpuRead(b);assert(v.lost_ && r.fetch[1]==4);++cases;}
     {VulkanBackend v;v.LatchCpuRead(invalid);assert(v.cpu_reads_.empty());++cases;}
-    std::cout<<cases<<" Vulkan readback lifetime and pre-Present event cases passed\n";
+    // Ring pressure: the next resolve must either retain a new copy or
+    // report failure. Exercise both recorded and already submitted prefixes.
+    for(unsigned mode=0;mode<10;++mode){
+        VulkanBackend v; Resolved from; written.clear(); copies=0;
+        v.LatchCpuRead(a);auto& r=v.cpu_reads_.at(1);
+        for(unsigned i=0;i<kReadSlots;++i)v.ReadBackResolve(r,from);
+        assert(copies==kReadSlots && r.next==0 && r.value[0]==6);
+        if(mode==1 || mode==2 || mode==5 || mode==8){++v.value_;}
+        if(mode==1)v.completed_=6;
+        if(mode==3)v.fail_submit=true;
+        if(mode==4)v.fail_begin=true;
+        if(mode==5)v.fail_wait=true;
+        if(mode==6)v.fail_wait=true;
+        if(mode==7){v.LatchCpuRead(b);}
+        if(mode==8)v.completed_=7;
+        if(mode==9)r.value[0]=7;
+        v.ReadBackResolve(r,from);
+        const bool success=mode<3 || mode==7;
+        assert(v.lost_==!success);
+        assert(copies==kReadSlots+unsigned(success));
+        assert(r.next==unsigned(success));
+        assert(v.submits==unsigned(mode==0 || mode==3 || mode==4 || mode==6 || mode==7));
+        assert(v.waits==unsigned(mode==0 || mode==2 || mode==5 || mode==6 || mode==7));
+        assert(written.size()==(mode<3 ? kReadSlots : 0u));
+        if(success){assert(r.value[0]==7);++v.value_;v.LandCpuReads(7);assert(written.size()==(mode==7 ? 1u : kReadSlots+1));}
+        ++cases;
+    }
+    std::cout<<cases<<" Vulkan readback lifetime, pre-Present event and pressure cases passed\n";
 }
