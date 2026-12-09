@@ -8,6 +8,28 @@
 #include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeShaderPointer(){
+  using hulk::eor::gpu::DecodeNativeGuestShaderPointer;
+  uint64_t cases=0;
+  for(uint32_t alias=0;alias<8;++alias)
+    for(uint32_t stage=0;stage<4;++stage)
+      for(uint32_t start:{0u,1u,65535u})
+        for(uint32_t remaining=1;remaining<=2048;++remaining)
+          for(uint32_t words:{0u,1u,remaining-1u,remaining,remaining+1u,65535u}) {
+            const uint32_t address=(alias<<29u)|(0x20000000u-remaining*4u);
+            const auto p=DecodeNativeGuestShaderPointer(address|stage,(start<<16u)|words);
+            const bool valid=stage<2u && start==0u && words<=remaining;
+            Check(bool(p)==valid);
+            if(p)Check(p->stage==stage && p->address==address && p->words==words);
+            ++cases;
+          }
+  for(uint32_t alias=0;alias<8;++alias)for(uint32_t stage=0;stage<2;++stage){
+    const auto p=DecodeNativeGuestShaderPointer((alias<<29u)|stage,65535u);
+    Check(p && p->address==(alias<<29u) && p->words==65535u);
+    ++cases;
+  }
+  std::cout<<cases<<" native shader pointer boundary cases passed\n";
+}
 static void TestNativeImmediateWords(){
   uint64_t cases=0;
   for(size_t words=1;words<=32;++words) {
@@ -914,6 +936,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestNativeShaderPointer();
   TestNativeImmediateWords();
   TestNativeGuestWaitPoll();
   TestNativeGuestRegisterRmw();

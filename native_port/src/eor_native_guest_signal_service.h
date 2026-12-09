@@ -37,6 +37,23 @@ inline constexpr std::optional<uint32_t> NativeGuestExecutedPacketAddress(
   const auto header=read_offset>=packet_size?read_offset-packet_size:capacity-(packet_size-read_offset);
   return static_cast<uint32_t>(start+header);
 }
+// Pointer-form IM_LOAD uses the low two bits as shader stage and the
+// remaining address as an aliased 512 MiB physical RAM address. Keep
+// the original address for shader identity, but validate the actual
+// translated span before changing active or pending shader state.
+struct NativeGuestShaderPointer {
+  uint32_t stage=0,address=0,words=0;
+};
+inline constexpr std::optional<NativeGuestShaderPointer> DecodeNativeGuestShaderPointer(
+    uint32_t address_type,uint32_t start_size) noexcept {
+  const uint32_t stage=address_type&3u;
+  const uint32_t address=address_type&~3u;
+  const uint32_t words=start_size&0xffffu;
+  constexpr uint32_t physical_size=0x20000000u;
+  const uint32_t offset=address&(physical_size-1u);
+  if(stage>1u || (start_size>>16u) || uint64_t(words)*4u>physical_size-offset)return {};
+  return NativeGuestShaderPointer{stage,address,words};
+}
 // Immediate shader uploads may cross the ring end. Keep the ordinary
 // contiguous path allocation-free; copy only a wrapped or unaligned span.
 // The consumer is synchronous and must not retain the temporary pointer.
