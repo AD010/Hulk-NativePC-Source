@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the actual pinned, patched Vulkan Begin method with failure injection."""
+"""Compile the actual pinned, patched Vulkan Begin and Submit methods with failure injection."""
 import argparse
 from pathlib import Path
 import re
@@ -22,6 +22,18 @@ def main():
         tmp = Path(directory)
         (tmp / "methods.inc").write_text(method + "\n", encoding="utf-8")
         exe = tmp / "vulkan_recording.exe"
+        subprocess.run([a.compiler, "-std=c++20", "-O1", "-UNDEBUG", "-Wall", "-Wextra",
+                        "-Werror", "-mno-avx", "-mno-avx2", "-I", str(tmp),
+                        str(fixture), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+        matches = list(re.finditer(r"(?m)^void VulkanBackend::Submit\(", source))
+        if len(matches) != 1:
+            raise ValueError("Unexpected Vulkan submission method")
+        start = matches[0].start()
+        method = source[start:source.index("\n}", start) + 2]
+        (tmp / "methods.inc").write_text(method + "\n", encoding="utf-8")
+        fixture = fixture.with_name("vulkan_submit_test.cpp")
+        exe = tmp / "vulkan_submit.exe"
         subprocess.run([a.compiler, "-std=c++20", "-O1", "-UNDEBUG", "-Wall", "-Wextra",
                         "-Werror", "-mno-avx", "-mno-avx2", "-I", str(tmp),
                         str(fixture), "-o", str(exe)], check=True)

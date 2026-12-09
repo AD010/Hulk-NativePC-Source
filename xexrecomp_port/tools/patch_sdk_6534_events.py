@@ -296,6 +296,18 @@ D3D12_EVENT_ANCHOR = "bool D3D12Backend::QueryResult(uint32_t q, uint32_t& sampl
 # Applied after the event/query changes; reversed before checking upstream.
 VULKAN_RECORDING_PAIRS = [
   [
+    "void VulkanBackend::Submit(bool wait, const Presenting* p) {\n    if (lost_) return;\n    EndRendering();",
+    "void VulkanBackend::Submit(bool wait, const Presenting* p) {\n    if (lost_) return;\n    // A timeline value is committed only after Vulkan accepts the submission.\n    if (value_ == UINT64_MAX) { lost_ = true; return; }\n    const uint64_t next = value_ + 1;\n    EndRendering();"
+  ],
+  [
+    "signals[0] = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, nullptr, timeline_, ++value_,",
+    "signals[0] = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, nullptr, timeline_, next,"
+  ],
+  [
+    "    f.value = value_;\n    for (uint32_t q : open_queries_) title_queries_[q].value = value_;",
+    "    value_ = next;\n    f.value = value_;\n    for (uint32_t q : open_queries_) title_queries_[q].value = value_;"
+  ],
+  [
     "    void Begin();",
     "    bool Begin();"
   ],
