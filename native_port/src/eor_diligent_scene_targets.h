@@ -255,6 +255,24 @@ inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand&
          size,1u,(*depth>>16u)&1u,true))return {};
   return live.original_depth_guest_object;
 }
+// Playback must consume the same independently verified layout contract
+// as the target planner. Still require the exact graph-owned source and
+// destination, including depth encoding, extent and sample count.
+inline std::optional<uint32_t> OriginalGraphDepthResolveSource(
+    const OriginalNativeTargetGraph& graph,const xdk::RawCommand& cmd,
+    bool independent_epochs) noexcept {
+  const auto id=OriginalDepthResolveSource(cmd,independent_epochs);
+  if(!id || !graph.HasDepthImage(*id) || !graph.HasDepthResolveSource(cmd.gpr[3],*id) ||
+     graph.Samples(*id,0u)!=1u || graph.Samples(cmd.gpr[3],0u)!=1u)return {};
+  const auto extent=graph.extents.find(*id);
+  if(extent==graph.extents.end() ||
+     extent->second!=*cmd.captured_resolve_targets->original_depth_extent)return {};
+  const auto encoding=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u);
+  const bool float24=((*encoding>>16u)&1u)!=0u;
+  if(graph.float24_depth_owners.contains(*id)!=float24 ||
+     graph.HasFloat24DepthResolve(cmd.gpr[3])!=float24)return {};
+  return id;
+}
 // RB_COLOR_MASK may retain write bits for an explicitly unbound slot.
 // Only the independently captured full XDK attachment shadow can prove
 // that those bits cannot write an image. Preserve the original mask when
@@ -557,6 +575,8 @@ struct VerifiedSceneFormat {
   VerifiedOriginalXdkScreen original_screen;
   OriginalNativeTargetGraph original_graph;
   OriginalFullColorOverwrites full_color_overwrites;
+  // A per-source admission result, not an allocation identity or a GPU setting.
+  bool original_independent_surface_epochs=false;
 };
 // Read genuine RB_COLOR0_INFO (0x2001), RB_DEPTH_INFO (0x2002) and
 // RB_SURFACE_INFO (0x2000) from the SAME original game XDK Draw.
@@ -853,6 +873,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   // The open path cannot depend on a future EDRAM handoff, terminal
   // backing equivalence, or a later change of sample-grid ownership.
   if(open && !independent_epochs)return reject("open prefix lacks independent surface lifetimes");
+  output.format.original_independent_surface_epochs=independent_epochs;
   OriginalSharedColorEvidence shared_color_evidence;
   auto register_extent=[&](uint32_t id,xdk::OriginalSurfaceExtent size) {
     if(!id || !size.width || !size.height || size.width>8192u || size.height>8192u)return false;
@@ -1867,6 +1888,7 @@ struct OriginalOpenTargetPlan {
   size_t commands=0,draws=0;
   uint32_t device=0,front=0;
   native::Size logical_screen{},physical{};
+  bool independent_surface_epochs=false;
 };
 // Only the open graph describes storage. These defaults are used for
 // backend validation, never as proof of a future color or front buffer.
@@ -1875,6 +1897,7 @@ inline VerifiedSceneFormat OriginalOpenSceneFormat(const OriginalOpenTargetPlan&
     const OriginalFullColorOverwrites* overwrites=nullptr) {
   VerifiedSceneFormat format{};
   format.original_graph=plan.graph;
+  format.original_independent_surface_epochs=plan.independent_surface_epochs;
   format.color=plan.graph.colors.empty()?NativeColorFormat::Unknown:
       plan.graph.ColorFormat(plan.graph.colors.front(),NativeColorFormat::Unknown);
   format.depth=plan.graph.depths.empty()?NativeDepthFormat::None:NativeDepthFormat::D24S8;
@@ -1931,7 +1954,8 @@ inline std::optional<OriginalOpenTargetPlan> PlanOriginalNativeTargetPrefix(
       rejection,overwrites,witness,physical,target_planning_detail::OpenScreen{device,front});
   if(!plan)return {};
   OriginalOpenTargetPlan result{std::move(plan->format.original_graph),source.sequence,
-      source.commands.size(),source.calls.size(),device,front,logical_screen,physical};
+      source.commands.size(),source.calls.size(),device,front,logical_screen,physical,
+      plan->format.original_independent_surface_epochs};
   if(!front && !IsFrontAgnosticOpenPlan(result))return {};
   return result;
 }
@@ -1957,7 +1981,8 @@ inline std::optional<OriginalOpenTargetPlan> PlanCapturedOriginalNativeTargetPre
 // the producer must still establish lossless immutable command prefixes.
 inline bool CanExtendOriginalOpenTargetStorage(const OriginalOpenTargetPlan& prior,
     const OriginalOpenTargetPlan& next) noexcept {
-  if(!prior.sequence || prior.sequence!=next.sequence ||
+  if(!prior.independent_surface_epochs || !next.independent_surface_epochs ||
+     !prior.sequence || prior.sequence!=next.sequence ||
      !prior.device || prior.device!=next.device ||
      (prior.front ? prior.front!=next.front : !IsFrontAgnosticOpenPlan(prior)) ||
      (!next.front && !IsFrontAgnosticOpenPlan(next)) ||

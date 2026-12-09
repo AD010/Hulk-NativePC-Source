@@ -410,6 +410,8 @@ DiligentEorDirectBackend::DiligentEorDirectBackend(
        !Same(live_open->physical,frame.world) || !Same(live_open->logical_screen,frame.original_guest) ||
        !OriginalTargetGraphFitsBudget(live_open->graph,frame,kMaxOriginalSceneImageBytes,true) ||
        formats.original_graph!=expected.original_graph ||
+       !expected.original_independent_surface_epochs ||
+       formats.original_independent_surface_epochs!=expected.original_independent_surface_epochs ||
        formats.color!=expected.color || formats.depth!=expected.depth ||
        formats.original_screen.guest_device!=expected.original_screen.guest_device ||
        !formats.original_screen.exact_guest_to_native_targets_verified ||
@@ -1713,6 +1715,7 @@ bool DiligentEorDirectBackend::ExtendLiveOpenReplay(const xdk::Frame& source,
      !CanExtendOriginalOpenTargetStorage(*s.live_open_plan,plan))return false;
   const auto verified=PlanCapturedOriginalNativeTargetPrefix(source,plan.front,s.frame.world,nullptr,&overwrites);
   if(!verified || verified->graph!=plan.graph || verified->device!=plan.device ||
+     verified->independent_surface_epochs!=plan.independent_surface_epochs ||
      !Same(verified->logical_screen,plan.logical_screen))return false;
   auto next=OriginalOpenSceneFormat(plan,&overwrites);
   auto saved=plan;

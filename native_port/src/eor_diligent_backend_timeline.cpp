@@ -45,7 +45,8 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkCommand(
                                         s.frame.original_guest.height);
     case xdk::CommandKind::Resolve:
       if(s.format.original_graph.active() && cmd.gpr[1]==4u) {
-        const auto id=OriginalDepthResolveSource(cmd);
+        const auto id=OriginalGraphDepthResolveSource(s.format.original_graph,cmd,
+            s.format.original_independent_surface_epochs);
         if(!id || !s.format.original_graph.HasDepthResolveSource(cmd.gpr[3],*id))return false;
         const auto src=s.format.original_graph.SourceExtent(*id,s.frame.original_guest);
         const auto dst=s.format.original_graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);
@@ -109,7 +110,8 @@ bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneForm
      a.guest_front_buffer==b.guest_front_buffer &&
      a.original_tiling_has_no_host_aliases_verified==
          b.original_tiling_has_no_host_aliases_verified &&
-     s.format.full_color_overwrites==verified.full_color_overwrites)return true;
+     s.format.full_color_overwrites==verified.full_color_overwrites &&
+     s.format.original_independent_surface_epochs==verified.original_independent_surface_epochs)return true;
   // Full-image overwrite witnesses belong to the current source sequence,
   // even if every native image and the front buffer are unchanged.
   // The Present identity or initial attachment selection can change
@@ -127,12 +129,14 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
     const xdk::Frame& source) const {
   if(!state_ || state_->live_open_plan || !xdk::ValidateOriginalCommandTimeline(source))return false;
   if(state_->format.original_graph.active()) {
+    const auto& s=*state_;
     const auto plan=PlanOriginalNativeTargets(source,state_->frame.original_guest.width,
         state_->frame.original_guest.height,nullptr,&state_->format.full_color_overwrites,
         nullptr,state_->frame.world);
     if(!plan || plan->samples!=state_->frame.samples ||
        plan->format.color!=state_->format.color || plan->format.depth!=state_->format.depth ||
        plan->format.original_graph!=state_->format.original_graph ||
+       plan->format.original_independent_surface_epochs!=state_->format.original_independent_surface_epochs ||
        plan->format.original_screen.guest_device!=state_->format.original_screen.guest_device)
       return false;
     // Physical copy mappings must also be proven before any GPU Draw.
@@ -160,7 +164,8 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
         // The logical source/destination coverage was checked by the
         // graph. Prove the physical copy as well before BeginScene:
         // differently scaled images cannot always map the same texels.
-        const auto depth=OriginalDepthResolveSource(cmd);
+        const auto depth=OriginalGraphDepthResolveSource(s.format.original_graph,cmd,
+            s.format.original_independent_surface_epochs);
         if(!depth || !graph.HasDepthResolveSource(cmd.gpr[3],*depth))return false;
         const auto a=graph.SourceExtent(*depth,state_->frame.original_guest);
         const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
@@ -352,7 +357,8 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
       // immediately after the final source Draw, not against guest EDRAM.
       if(s.source_resolve_recorded)return false;
       if(s.format.original_graph.active() && cmd.gpr[1]==4u) {
-        const auto id=OriginalDepthResolveSource(cmd);
+        const auto id=OriginalGraphDepthResolveSource(s.format.original_graph,cmd,
+            s.format.original_independent_surface_epochs);
         if(!id)return false;
         const auto src=s.format.original_graph.SourceExtent(*id,s.frame.original_guest);
         const auto dst=s.format.original_graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);

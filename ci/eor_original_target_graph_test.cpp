@@ -1005,6 +1005,23 @@ int main() {
     assert(native_depth && native_depth->graph==depth_only->graph);
     assert(!gpu::OriginalDepthResolveSource(shadow_logical.commands[3]));
     assert(gpu::OriginalDepthResolveSource(shadow_logical.commands[3],true)==8u);
+    // The actual backend consumes this flag on preflight and submission.
+    // Do not reintroduce the console pitch after a successful native plan.
+    const auto native_format=gpu::OriginalOpenSceneFormat(*native_depth);
+    assert(native_format.original_independent_surface_epochs);
+    assert(gpu::OriginalGraphDepthResolveSource(native_format.original_graph,
+        shadow_logical.commands[3],native_format.original_independent_surface_epochs)==8u);
+    assert(!gpu::OriginalGraphDepthResolveSource(native_format.original_graph,
+        shadow_logical.commands[3],false));
+    auto bad_graph=native_format.original_graph;
+    bad_graph.depth_resolves.clear();
+    assert(!gpu::OriginalGraphDepthResolveSource(bad_graph,shadow_logical.commands[3],true));
+    bad_graph=native_format.original_graph;bad_graph.sample_counts[8u]=4u;
+    assert(!gpu::OriginalGraphDepthResolveSource(bad_graph,shadow_logical.commands[3],true));
+    bad_graph=native_format.original_graph;bad_graph.extents[8u]={512u,1024u};
+    assert(!gpu::OriginalGraphDepthResolveSource(bad_graph,shadow_logical.commands[3],true));
+    bad_graph=native_format.original_graph;bad_graph.float24_depth_owners.insert(8u);
+    assert(!gpu::OriginalGraphDepthResolveSource(bad_graph,shadow_logical.commands[3],true));
     const auto no_front=gpu::PlanOriginalNativeTargetPrefix(
         shadow_prefix,1u,0u,{1280,720},{2560,1600});
     assert(no_front && !no_front->front && gpu::IsFrontAgnosticOpenDepthPlan(*no_front) &&
