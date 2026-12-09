@@ -160,46 +160,78 @@ std::vector<HostAttribute> DecodeAttributeBytes(
      vertex_count>SIZE_MAX/stride ||
      source.size()!=vertex_count*stride)
     throw std::invalid_argument("Unverified/out-of-range EoR vertex attribute layout");
-  std::vector<HostAttribute> out;
-  out.reserve(vertex_count);
-  for(size_t i=0;i<vertex_count;++i) {
-    HostAttribute value{};
-    const std::byte* p=source.data()+i*stride+layout.original_byte_offset;
-    if(packed) {
-      const uint32_t word=Read32(p);
-      for(uint32_t c=0;c<3;++c) {
-        const uint32_t raw=(word>>(c*10u))&1023u;
-        if(layout.encoding==AttributeEncoding::BigUInt10_10_10)value[c]=float(raw);
-        else {
-          const int32_t sn=(raw&512u)?int32_t(raw)-1024:int32_t(raw);
-          value[c]=std::max(-1.f,float(sn)/511.f);
+  // The encoding and live/static policy are invariant for this stream.
+  // Dispatch once instead of switching for every component of every vertex.
+  const auto decode=[&]<AttributeEncoding E,bool Runtime>() {
+    std::vector<HostAttribute> out;
+    out.reserve(vertex_count);
+    constexpr bool is_packed=E==AttributeEncoding::BigUInt10_10_10 ||
+                             E==AttributeEncoding::BigSNorm10_10_10;
+    constexpr bool is_float=E==AttributeEncoding::BigFloat32 || E==AttributeEncoding::BigFloat16;
+    for(size_t i=0;i<vertex_count;++i) {
+      HostAttribute value{};
+      const std::byte* p=source.data()+i*stride+layout.original_byte_offset;
+      if constexpr(is_packed) {
+        const uint32_t word=Read32(p);
+        for(uint32_t c=0;c<3;++c) {
+          const uint32_t raw=(word>>(c*10u))&1023u;
+          if constexpr(E==AttributeEncoding::BigUInt10_10_10)value[c]=float(raw);
+          else {
+            const int32_t sn=(raw&512u)?int32_t(raw)-1024:int32_t(raw);
+            value[c]=std::max(-1.f,float(sn)/511.f);
+          }
+        }
+      } else {
+        for(uint32_t c=0;c<layout.components;++c) {
+          // Preserve exact D3DCOLOR and original skin-index lane order.
+          const uint32_t component=E==AttributeEncoding::BigArgb8 ? (c+1u)%4u :
+              E==AttributeEncoding::XdkBlendIndicesUInt8x4 ? 3u-c : c;
+          const float v=Convert(p+component*bytes,E);
+          // Integer and normalized conversions are finite by construction.
+          // Live IEEE inputs preserve special bit patterns; static assets
+          // still reject them before any allocation can reach the GPU.
+          if constexpr(is_float && !Runtime) {
+            if(!OriginalVertexFloatFinite(std::bit_cast<uint32_t>(v)))
+              throw std::invalid_argument("Nonfinite original EoR vertex attribute");
+          }
+          value[c]=v;
         }
       }
       out.push_back(value);
-      continue;
     }
-    for(uint32_t c=0;c<layout.components;++c) {
-      // A big-endian D3DCOLOR word is A,R,G,B in memory. The XDK
-      // declaration fetch presents R,G,B,A to the shader.
-      // Build 361, private 12.rdc: the captured uint4 index lanes are
-      // reversed relative to their paired UNORM8 weights. All seven
-      // independent live skin streams agree (6027 vertices; six nontrivial).
-      // Fix the exact XDK skin semantic, not arbitrary UBYTE4 data.
-      const uint32_t component=layout.encoding==AttributeEncoding::BigArgb8 ? (c+1u)%4u :
-          layout.encoding==AttributeEncoding::XdkBlendIndicesUInt8x4 ? 3u-c : c;
-      const float v=Convert(p+component*bytes,layout.encoding);
-      // IEEE Float32/16 are actual shader inputs in the live Draw ABI.
-      // Only this path may retain a special value. Never synthesize
-      // a zero, clamp a source float, or admit a non-float encoding.
-      if(!OriginalVertexFloatFinite(std::bit_cast<uint32_t>(v)) &&
-         !(runtime_float && (layout.encoding==AttributeEncoding::BigFloat32 ||
-                            layout.encoding==AttributeEncoding::BigFloat16)))
-        throw std::invalid_argument("Nonfinite original EoR vertex attribute");
-      value[c]=v;
-    }
-    out.push_back(value);
+    return out;
+  };
+  switch(layout.encoding) {
+    case AttributeEncoding::BigFloat32:
+      return runtime_float?decode.template operator()<AttributeEncoding::BigFloat32,true>():
+          decode.template operator()<AttributeEncoding::BigFloat32,false>();
+    case AttributeEncoding::BigFloat16:
+      return runtime_float?decode.template operator()<AttributeEncoding::BigFloat16,true>():
+          decode.template operator()<AttributeEncoding::BigFloat16,false>();
+    case AttributeEncoding::BigUNorm16:
+      return decode.template operator()<AttributeEncoding::BigUNorm16,false>();
+    case AttributeEncoding::BigSNorm16:
+      return decode.template operator()<AttributeEncoding::BigSNorm16,false>();
+    case AttributeEncoding::BigSInt16:
+      return decode.template operator()<AttributeEncoding::BigSInt16,false>();
+    case AttributeEncoding::BigUInt16:
+      return decode.template operator()<AttributeEncoding::BigUInt16,false>();
+    case AttributeEncoding::BigUInt10_10_10:
+      return decode.template operator()<AttributeEncoding::BigUInt10_10_10,false>();
+    case AttributeEncoding::BigSNorm10_10_10:
+      return decode.template operator()<AttributeEncoding::BigSNorm10_10_10,false>();
+    case AttributeEncoding::BigArgb8:
+      return decode.template operator()<AttributeEncoding::BigArgb8,false>();
+    case AttributeEncoding::UNorm8:
+      return decode.template operator()<AttributeEncoding::UNorm8,false>();
+    case AttributeEncoding::SNorm8:
+      return decode.template operator()<AttributeEncoding::SNorm8,false>();
+    case AttributeEncoding::UInt8:
+      return decode.template operator()<AttributeEncoding::UInt8,false>();
+    case AttributeEncoding::XdkBlendIndicesUInt8x4:
+      return decode.template operator()<AttributeEncoding::XdkBlendIndicesUInt8x4,false>();
   }
-  return out;
+  throw std::invalid_argument("Unknown verified EoR vertex attribute encoding");
 }
 } // namespace
 std::vector<HostAttribute> DecodeVerifiedAttributeBytes(

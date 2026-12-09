@@ -31,6 +31,37 @@ NativeIndexedMesh Mesh() {
 }
 int main(){
  {
+   // Reference fingerprint measured against the unmodified decoder from
+   // main c6aecefe. Exercise all thirteen formats, both policies, varied
+   // stream offsets/strides and malformed layout rejection.
+   uint64_t hash=14695981039346656037ull;
+   const auto mix=[&](uint32_t x){hash=(hash^x)*1099511628211ull;};
+   uint32_t state=0x89123817u;
+   const auto rnd=[&](){state^=state<<13;state^=state>>17;state^=state<<5;return state;};
+   size_t accepted=0,rejected=0;
+   for(auto encoding:{AttributeEncoding::BigFloat32,AttributeEncoding::BigFloat16,
+       AttributeEncoding::BigUNorm16,AttributeEncoding::BigSNorm16,AttributeEncoding::BigSInt16,
+       AttributeEncoding::BigUInt16,AttributeEncoding::BigUInt10_10_10,AttributeEncoding::BigSNorm10_10_10,
+       AttributeEncoding::BigArgb8,AttributeEncoding::UNorm8,AttributeEncoding::SNorm8,
+       AttributeEncoding::UInt8,AttributeEncoding::XdkBlendIndicesUInt8x4}) {
+     for(unsigned trial=0;trial<100u;++trial) {
+       const unsigned stride=4u*(1u+rnd()%48u),count=1u+rnd()%256u;
+       const unsigned offset=rnd()%(stride+1u);
+       const auto components=static_cast<uint8_t>(1u+rnd()%4u);
+       std::vector<std::byte> bytes(stride*count);
+       for(auto& b:bytes)b=std::byte(rnd());
+       for(bool live:{false,true})try {
+         const VerifiedAttributeLayout layout{offset,components,encoding};
+         const auto values=live?DecodeRuntimeAttributeBytes(bytes,stride,count,layout):
+             DecodeVerifiedAttributeBytes(bytes,stride,count,layout);
+         ++accepted;
+         for(const auto& v:values)for(float x:v)mix(std::bit_cast<uint32_t>(x));
+       }catch(const std::invalid_argument&){++rejected;mix(0xdeadbeefu);}
+     }
+   }
+   assert(accepted==1657u && rejected==943u && hash==0xea2a0199380792d7ull);
+ }
+ {
    // Exhaust all IEEE binary16 encodings. Finite values have an
    // independent arithmetic reference; special encodings retain sign,
    // exponent and the expanded payload, never a fabricated finite value.
