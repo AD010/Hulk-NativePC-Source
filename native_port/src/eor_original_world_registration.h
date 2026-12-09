@@ -15,13 +15,17 @@ template<class Ops> void IndexOriginalWorldObject(std::uint32_t manager,std::uin
     if(radius!=zero||(flags&0x820u))ops.InsertOriginalWorldSpatial(manager,p);
   }
 }
-// USA 826C3828; allocation failure leaves the list unchanged.
-template<class Ops> void QueueOriginalWorldActivation(std::uint32_t list,std::uint32_t p,Ops& ops){
-  const auto n=ops.AllocateVmValue(12u,12u);if(!n)return;
+// USA 826C3828 list insertion, with an already allocated 12-byte node.
+// Native callers can reserve the node before constructing an owned object.
+template<class Ops> void AppendPreparedOriginalWorldActivation(std::uint32_t list,std::uint32_t p,std::uint32_t n,Ops& ops){
   ops.WriteWord(n,p);ops.WriteWord(n+8u,0u);
   if(const auto tail=ops.ReadWord(list)){
     const auto head=ops.ReadWord(tail+4u);ops.WriteWord(tail+4u,n);ops.WriteWord(n+4u,head);ops.WriteWord(head+8u,n);
   }else{ops.WriteWord(n+4u,n);ops.WriteWord(list,n);}
+}
+// USA 826C3828; allocation failure leaves the list unchanged.
+template<class Ops> void QueueOriginalWorldActivation(std::uint32_t list,std::uint32_t p,Ops& ops){
+  const auto n=ops.AllocateVmValue(12u,12u);if(n)AppendPreparedOriginalWorldActivation(list,p,n,ops);
 }
 template<class Ops> void RegisterOriginalWorldObject(std::uint32_t manager,std::uint32_t p,Ops& ops);
 // USA 825E6068. The manager's designated primary object is independent

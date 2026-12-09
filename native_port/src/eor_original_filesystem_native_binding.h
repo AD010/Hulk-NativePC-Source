@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_native_file_handles.h"
 #include "eor_original_filesystem_shutdown.h"
+#include "eor_native_filesystem_init.h"
 #include <stdexcept>
 
 namespace hulk::eor::source_fields {
@@ -37,14 +38,29 @@ template<class Backing> class OriginalNativeFileSystemBinding:public Backing {
     // string and newly owned streams on this native boundary.
     if(p)return 0u;
     if(!HasString(fmt,5u)||!HasString(path,260u))return 0u;
-    NativeFileStreamIoServices<OriginalNativeFileSystemBinding> services{{*this,access_scratch_}};
-    if(f==0x826f5968u)return CreateOriginalFileStreamWithServices(p,path,fmt,flags,third,kind,mode_scratch_,*this,services);
-    if(f==0x826f5d78u)return CreateOriginalBufferedFileStreamWithServices<true>(p,path,fmt,flags,third,kind,type,mode_scratch_,*this,services);
-    throw std::logic_error("unknown stream factory");
+    if(f!=0x826f5968u&&f!=0x826f5d78u)throw std::logic_error("unknown stream factory");
+    // Reserve the active-list node before the factory allocates the stream.
+    // The source silently skips registration on node OOM, but still opens
+    // the handle and increments the counter. Never admit such a stream.
+    const auto node=this->AllocateVmValue(12u,12u);if(!node)return 0u;
+    struct PreparedServices:NativeFileStreamIoServices<OriginalNativeFileSystemBinding>{
+      U node;
+      void CallOriginalFileStreamBaseConstruct(U stream){
+        auto& ops=this->ops;
+        (void)RegisterOriginalFileStreamWithQueue(stream,ops,[&](U list,U p){AppendPreparedOriginalWorldActivation(list,p,node,ops);node=0u;});
+      }
+    } services{{{*this,access_scratch_}},node};
+    const auto result=f==0x826f5968u?CreateOriginalFileStreamWithServices(p,path,fmt,flags,third,kind,mode_scratch_,*this,services):CreateOriginalBufferedFileStreamWithServices<true>(p,path,fmt,flags,third,kind,type,mode_scratch_,*this,services);
+    if(services.node)this->ReleaseVmValue(services.node,12u,12u);
+    return result;
   }
   bool Open(U fs,U out,U path,U fmt,U first,U flags,U third,U kind,U type){
     if(this->ReadWord(OriginalFileSystemGlobal)!=fs||this->ReadWord(fs)!=OriginalFileSystemVtable||!HasString(path,260u)||!HasString(fmt,5u)||this->WriteSpan(out,4u).size()!=4u||this->ReadWord(out))return false;
-    return OpenOriginalFileSystemStream(fs,out,path,fmt,first,flags,third,kind,type,fs_scratch_,*this,[&](auto f,auto self,auto a,auto b){if(f!=0x826ce030u)throw std::logic_error("unknown filesystem initializer");(void)InitializeOriginalFileSystemWithSharedBuffer(self,a,b,*this);});
+    if(!this->ReadByte(fs+52u)){
+      if(this->ReadWord(OriginalFileSystemVtable+12u)!=0x826ce030u)throw std::logic_error("unknown filesystem initializer");
+      if(!InitializeNativeFileSystemGuarded(fs,0u,0xffffffffu,*this))return false;
+    }
+    return OpenOriginalFileSystemStream(fs,out,path,fmt,first,flags,third,kind,type,fs_scratch_,*this,[](auto,auto,auto,auto){std::terminate();});
   }
   U CallOriginalDisposalFileSystem(){return this->ReadWord(OriginalFileSystemGlobal);}
   void CallOriginalDisposalOpenStream(U f,U fs,U out,U path,U fmt,U first,U flags,U third,U kind,U type){if(f!=0x826f4908u)throw std::logic_error("unknown filesystem open virtual");(void)Open(fs,out,path,fmt,first,flags,third,kind,type);}

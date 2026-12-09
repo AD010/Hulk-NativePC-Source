@@ -15,7 +15,7 @@
 inline void TestOriginalNativeFileSystemBinding(){
   using U=std::uint32_t;using namespace hulk::eor::source_fields;
   struct Backing{
-    std::map<U,std::vector<std::byte>> blocks;U next=0x100000u,reports=0,fail_size=0;std::vector<U> locks;
+    std::map<U,std::vector<std::byte>> blocks;U next=0x100000u,reports=0,fail_size=0,fail_at=0,alloc_attempts=0;std::vector<U> locks;
     static void Check(bool b,const std::source_location loc=std::source_location::current()){if(!b){std::fprintf(stderr,"check failed at %u\n",loc.line());std::abort();}}
     Backing(){blocks[0x82000000u].resize(0x74000u);blocks[0x82ed3000u].resize(0x1000u);blocks[0x10000u].resize(0x40000u);blocks[0x82e68000u].resize(0x1000u);}
     std::span<std::byte> WriteSpan(U a,U n){auto i=blocks.upper_bound(a);if(i==blocks.begin())return {};--i;auto offset=a-i->first;if(offset>i->second.size()||n>i->second.size()-offset)return {};return std::span<std::byte>(i->second).subspan(offset,n);}
@@ -26,7 +26,7 @@ inline void TestOriginalNativeFileSystemBinding(){
     void WriteWord(U a,U v){auto s=WriteSpan(a,4u);Check(s.size()==4u);for(unsigned i=0;i<4u;++i)s[i]=std::byte((v>>(24u-i*8u))&255u);}
     void Put(U p,const std::string& s){for(U i=0;i<s.size();++i)WriteByte(p+i,static_cast<unsigned char>(s[i]));WriteByte(p+static_cast<U>(s.size()),0u);}
     std::string Text(U p){std::string s;for(U i=0;i<260u;++i){auto c=ReadByte(p+i);if(!c)return s;s+=static_cast<char>(c);}std::abort();}
-    U Alloc(U n){if(fail_size==n)return 0u;auto p=next;next+=(n+255u)&~255u;Check(blocks.emplace(p,std::vector<std::byte>(n)).second);return p;}
+    U Alloc(U n){++alloc_attempts;if(fail_size==n||alloc_attempts==fail_at)return 0u;auto p=next;next+=(n+255u)&~255u;Check(blocks.emplace(p,std::vector<std::byte>(n)).second);return p;}
     void Free(U p){if(p)Check(p>=0x100000u&&blocks.erase(p)==1u);}
     // The fixture provides real bounded host storage, but not the game heap.
     // Exercise the production heap ABI adapter rather than bypassing it.
@@ -70,6 +70,19 @@ inline void TestOriginalNativeFileSystemBinding(){
     o.WriteWord(0x82073a94u,0u);o.WriteWord(0x82073a98u,1u);o.WriteWord(0x82073a9cu,2u);
     o.Put(0x82073a2cu,"r+b");o.Put(0x82073a28u,"r+");o.Put(0x82002dd0u,"rb");o.Put(0x82002e4cu,"r");o.Put(0x82073a24u,"w+b");o.Put(0x82073a20u,"w+");o.Put(0x82072f00u,"wb");o.Put(0x8204836cu,"w");
     o.Put(path,filename.string());o.Put(fmt,"rb");
+    // Fail each allocation in default registry initialization, then retry.
+    const auto before_init=o.blocks;U failed_init=0u;
+    o.fail_at=o.alloc_attempts+1u;Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type)&&o.blocks==before_init&&!o.Handles().Count());
+    for(U i=1u;i<=79u;++i){
+      o.fail_at=o.alloc_attempts+i;
+      if(InitializeNativeFileSystemGuarded(fs,0u,0xffffffffu,o)){Backing::Check(i==failed_init+1u);break;}
+      ++failed_init;Backing::Check(o.blocks==before_init&&!o.Handles().Count()&&!o.ReadWord(slot));
+    }
+    Backing::Check(failed_init>0u&&failed_init<79u&&o.ReadByte(fs+52u));o.fail_at=0u;
+    std::fprintf(stderr,"default registry allocation failures tested: %u\n",failed_init);
+    const auto initialized=o.blocks;
+    for(U fail:{12u,824u}){o.fail_size=fail;Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type)&&!o.Handles().Count()&&!o.ReadWord(fs+20u)&&!o.ReadWord(0x82ed3620u)&&o.blocks.size()==initialized.size());o.fail_size=0u;}
+    o.Put(fmt,"wb");o.fail_size=796u;Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type)&&!o.Handles().Count()&&!o.ReadWord(fs+20u)&&!o.ReadWord(0x82ed3620u)&&o.blocks.size()==initialized.size());o.fail_size=0u;o.Put(fmt,"rb");
     Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));U p=o.ReadWord(slot),handle=o.ReadWord(p+792u);
     Backing::Check(o.Handles().Count()==1u&&!o.Shutdown(fs)&&OriginalFileStreamSize(p,0x10600u,o)==payload.size());
     Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type)&&o.ReadWord(slot)==p&&o.Handles().Count()==1u);

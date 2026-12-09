@@ -50,11 +50,14 @@ template<class Ops> bool OpenOriginalFileStreamHandle(std::uint32_t p,std::uint3
 }
 // USA 826D90F0. Source global counters are updated outside the list lock;
 // callers must serialize construction/destruction for deterministic counts.
-template<class Ops> std::uint32_t RegisterOriginalFileStream(std::uint32_t p,Ops& ops){
+template<class Ops,class Queue> std::uint32_t RegisterOriginalFileStreamWithQueue(std::uint32_t p,Ops& ops,Queue queue){
   ops.WriteWord(p,0x82072f08u);const auto fs=GetOriginalFileSystem(ops);ops.LockOriginalDisposalTicket(fs+24u,0xffffffffu);
-  QueueOriginalWorldActivation(fs+20u,p,ops);ops.UnlockOriginalDisposalTicket(fs+24u);
+  queue(fs+20u,p);ops.UnlockOriginalDisposalTicket(fs+24u);
   const auto count=ops.ReadWord(0x82ed3620u)+1u,peak=ops.ReadWord(0x82ed3624u);ops.WriteWord(0x82ed3620u,count);
   const auto greater=(count^0x80000000u)>(peak^0x80000000u);ops.WriteWord(0x82ed3624u,greater?count:peak);return p;
+}
+template<class Ops> std::uint32_t RegisterOriginalFileStream(std::uint32_t p,Ops& ops){
+  return RegisterOriginalFileStreamWithQueue(p,ops,[&](auto list,auto stream){QueueOriginalWorldActivation(list,stream,ops);});
 }
 // USA 826F4B90 / 826D9048. Shared buffer forgets the stream before
 // unlinking its first list node. No payload deletion in the list routine.
