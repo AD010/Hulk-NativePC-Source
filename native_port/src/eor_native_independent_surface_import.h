@@ -2,6 +2,7 @@
 #include "eor_native_independent_surface_epochs.h"
 #include "eor_xdk_draw_capture.h"
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace hulk::eor::gpu {
@@ -156,7 +157,30 @@ inline std::optional<uint32_t> OriginalIndependentVertexReadMask(
   return witness->vertex_sampling->sampled_slots;
 }
 
-// Fast path based solely on logical attachment identities and full writes.
+// Bound the continuous original raster intersection OUTWARDS. Rounding
+// to the original pixel centres could lose a sliver that becomes visible
+// at higher physical resolution. Never turn a fractional interval into
+// an empty read. No raster proof leaves the original full-content rule.
+inline std::optional<OriginalClearCoverage::Rect> OriginalIndependentRasterReadRegion(
+    const xdk::OriginalRasterWindow& v,xdk::OriginalSurfaceExtent size) noexcept {
+  if(!size.width || !size.height || size.width>8192u || size.height>8192u ||
+     !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.width) ||
+     !std::isfinite(v.height) || v.width<0.f || v.height<0.f ||
+     !(v.min_depth>=0.f && v.min_depth<=1.f && v.max_depth>=0.f && v.max_depth<=1.f))return {};
+  double x0=std::clamp(double(v.x),0.0,double(size.width));
+  double y0=std::clamp(double(v.y),0.0,double(size.height));
+  double x1=std::clamp(double(v.x)+double(v.width),x0,double(size.width));
+  double y1=std::clamp(double(v.y)+double(v.height),y0,double(size.height));
+  if(v.scissor_enabled) {
+    x0=std::clamp(double(v.scissor[0]),x0,x1);y0=std::clamp(double(v.scissor[1]),y0,y1);
+    x1=std::clamp(double(v.scissor[2]),x0,x1);y1=std::clamp(double(v.scissor[3]),y0,y1);
+  }
+  if(x1<=x0 || y1<=y0)return OriginalClearCoverage::Rect{};
+  return OriginalClearCoverage::Rect{int32_t(std::floor(x0)),int32_t(std::floor(y0)),
+      int32_t(std::ceil(x1)),int32_t(std::ceil(y1))};
+}
+
+// Fast path based solely on logical attachment identities and proven writes.
 // The normal native graph still independently verifies formats, raster,
 // texture ownership, Draws and Resolve rectangles. If this proof fails,
 // the transitional original-content handoff importer remains necessary.
@@ -271,10 +295,39 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
           reads_stencil=OriginalStencilReadsPrior(*fixed,*control,faces);
         }
       }
-      if(!upper.Draw(color_mask,{extent(colors[1].extent),extent(colors[2].extent),extent(colors[3].extent)},reads&0xeu))return false;
-      if(verified_fixed && control ?
-          !epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil) :
-          !epochs.Draw())return false;
+      const std::array<NativeIndependentUpperSelections::Extent,3> upper_extents{
+          extent(colors[1].extent),extent(colors[2].extent),extent(colors[3].extent)};
+      const bool upper_full=upper.Draw(color_mask,upper_extents,reads&0xeu);
+      const bool main_full=verified_fixed && control ?
+          epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil) :
+          epochs.Draw();
+      if(!upper_full || !main_full) {
+        // Only the uncommon partial-content case needs raster math. The
+        // complete graph independently validates the physical coverage.
+        // Open-prefix ReadyForOpenPrefix remains unchanged.
+        if(!verified_fixed || !control)return false;
+        const auto raster_extent=live.original_rt0_guest_object?live.original_color_extent:live.original_depth_extent;
+        const auto region=live.raster && raster_extent?
+            OriginalIndependentRasterReadRegion(*live.raster,*raster_extent):std::nullopt;
+        if(!region)return false;
+        // A region from RT0 cannot authorize a read from a differently
+        // sized depth or upper attachment.
+        const auto same_extent=[&](const std::optional<xdk::OriginalSurfaceExtent>& size) {
+          return size && raster_extent && *size==*raster_extent;
+        };
+        if(!upper_full) {
+          for(uint32_t slot=1;slot<4u;++slot)
+            if(colors[slot].guest_object && (reads&(1u<<slot)) && !same_extent(colors[slot].extent))
+              return false;
+          if(!upper.Draw(color_mask,upper_extents,reads&0xeu,region))return false;
+        }
+        if(!main_full) {
+          if((reads_depth || reads_stencil) && (*control&3u) &&
+             !same_extent(live.original_depth_extent))return false;
+          if(!epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil,
+               region,extent(live.original_color_extent),extent(live.original_depth_extent)))return false;
+        }
+      }
       if(!epochs.MatchesClearExtents(extent(live.original_color_extent),
           extent(live.original_depth_extent),epochs.Color()!=0u,
           epochs.Depth()!=0u && (!control || (*control&3u))))return false;

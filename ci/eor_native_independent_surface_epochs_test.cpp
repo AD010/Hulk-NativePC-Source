@@ -283,7 +283,56 @@ static void TestExplicitDrawDependencies(){
   Check(!partial.Resolve(0) && !partial.Resolve(4));
   std::cout<<checks<<" explicit native Draw dependency cases passed\n";
 }
+// Compare independent aspect reads against an explicit per-texel oracle.
+// No Draw or read may enlarge coverage or initialize the whole image.
+static void TestRegionalReads() {
+  using E=NativeIndependentSurfaceEpochs;
+  using U=NativeIndependentUpperSelections;
+  constexpr E::Extent size{8,8};
+  constexpr std::array<uint32_t,3> aspects{1u,0x10u,0x20u};
+  uint32_t seed=0x1b76cde9u;
+  const auto next=[&](){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;};
+  const auto rect=[&](){const auto x=int32_t(next()%8),y=int32_t(next()%8);
+    return E::Rect{x,y,x+1+int32_t(next()%uint32_t(8-x)),y+1+int32_t(next()%uint32_t(8-y))};};
+  const auto bitmap=[](E::Rect r) {
+    uint64_t result=0;
+    for(int32_t y=r[1];y<r[3];++y)for(int32_t x=r[0];x<r[2];++x)
+      result|=1ull<<unsigned(y*8+x);
+    return result;
+  };
+  uint64_t cases=0;
+  for(unsigned trial=0;trial<4096;++trial) {
+    E e;Check(e.Observe(4,8));U u;Check(u.Observe({12,0,0}));
+    std::array<uint64_t,4> coverage{};
+    for(unsigned i=0;i<16;++i) {
+      const auto r=rect();const auto a=next()%4u;
+      if(a==3u)Check(u.Clear(1,r,size));
+      else Check(e.ClearRegion(aspects[a],r,size,size));
+      coverage[a]|=bitmap(r);
+    }
+    for(unsigned i=0;i<16;++i) {
+      auto r=rect();if(i==0)r={0,0,0,0};
+      const auto bits=bitmap(r);
+      for(uint32_t mask=0;mask<8;++mask) {
+        const bool expected=(!(mask&1u)||(coverage[0]&bits)==bits) &&
+          (!(mask&2u)||(coverage[1]&bits)==bits) &&
+          (!(mask&4u)||(coverage[2]&bits)==bits);
+        Check(e.DrawWithDependencies(3u,mask&1u,mask&2u,mask&4u,r,size,size)==expected);
+        ++cases;
+      }
+      Check(u.Draw(0xf0u,{{size,{},{}}},2u,r)==((coverage[3]&bits)==bits));++cases;
+      Check(e.Resolve(0)==(coverage[0]==UINT64_MAX));
+      Check(e.Resolve(4)==(coverage[1]==UINT64_MAX));
+      Check(u.Resolve(1,12,size)==(coverage[3]==UINT64_MAX));
+    }
+    e.BindColor(4);e.BindDepth(8);Check(u.Bind(1,12));
+    Check(!e.DrawWithDependencies(3,true,true,true,E::Rect{0,0,1,1},size,size));
+    Check(!u.Draw(0xf0u,{{size,{},{}}},2u,E::Rect{0,0,1,1}));
+  }
+  std::cout<<cases<<" regional color/depth/stencil/MRT read comparisons passed\n";
+}
 int main(){
+  TestRegionalReads();
   TestNativeSampledAttachmentAlias();
   TestIndependentPartialResolve();
   TestExplicitDrawDependencies();

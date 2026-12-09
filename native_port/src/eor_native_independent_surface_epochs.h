@@ -40,6 +40,21 @@ inline constexpr bool OriginalUpperColorWritesDisabled(
       return false;
   return true;
 }
+// A conservative logical raster interval can prove a dependent read
+// without promoting a partially cleared attachment to a fully initialized
+// one. The full target planner separately checks the physical viewport
+// (including fitted HUD and scaled sample grids) before GPU submission.
+inline bool NativeClearRegionAllowsRead(const OriginalClearCoverage& coverage,
+    bool ready,std::array<uint32_t,2> size,
+    const std::optional<OriginalClearCoverage::Rect>& region) noexcept {
+  if(ready)return true;
+  if(!region || !size[0] || !size[1] || size[0]>8192u || size[1]>8192u)return false;
+  const auto& r=*region;
+  if(r[0]<0 || r[1]<0 || r[2]<r[0] || r[3]<r[1] ||
+     uint32_t(r[2])>size[0] || uint32_t(r[3])>size[1])return false;
+  if(r[0]==r[2] || r[1]==r[3])return true;
+  return coverage.Covers(r,size[0],size[1]);
+}
 class NativeIndependentUpperSelections final {
  public:
   using Extent=std::array<uint32_t,2>;
@@ -93,7 +108,8 @@ class NativeIndependentUpperSelections final {
     return true;
   }
   bool Draw(std::optional<uint32_t> mask,
-            const std::array<Extent,3>& extents={},uint32_t read_slots=0xeu) const noexcept {
+            const std::array<Extent,3>& extents={},uint32_t read_slots=0xeu,
+            std::optional<Rect> region=std::nullopt) const noexcept {
     uint32_t bound=0;
     for(size_t i=0;i<selected_.size();++i) {
       if(!selected_[i])return false;
@@ -107,7 +123,8 @@ class NativeIndependentUpperSelections final {
         const auto& state=contents_[slot-1u];
         if(state.size[0] && state.size!=extents[slot-1u])return false;
         if((read_slots&(1u<<slot)) &&
-           !Resolve(slot,*selected_[slot-1u],extents[slot-1u]))return false;
+           !NativeClearRegionAllowsRead(state.coverage,state.ready && state.size==extents[slot-1u],
+                                        extents[slot-1u],region))return false;
       }
     return true;
   }
@@ -199,12 +216,13 @@ class NativeIndependentSurfaceEpochs final {
   // state as the final native graph. Enabled tests still require a real
   // depth/stencil attachment even when their operations read nothing.
   bool DrawWithDependencies(uint32_t control,bool reads_color,bool reads_depth,
-                            bool reads_stencil) const noexcept {
+                            bool reads_stencil,std::optional<Rect> region=std::nullopt,
+                            Extent color={},Extent depth={}) const noexcept {
     return color_known_ && depth_known_ && (color_ || depth_) &&
-        (!color_ || !reads_color || color_ready_) &&
+        (!color_ || !reads_color || NativeClearRegionAllowsRead(color_clear_,color_ready_,color,region)) &&
         (!(control&3u) || depth_) &&
-        (!(control&2u) || !reads_depth || depth_ready_) &&
-        (!(control&1u) || !reads_stencil || stencil_ready_);
+        (!(control&2u) || !reads_depth || NativeClearRegionAllowsRead(depth_clear_,depth_ready_,depth,region)) &&
+        (!(control&1u) || !reads_stencil || NativeClearRegionAllowsRead(stencil_clear_,stencil_ready_,depth,region));
   }
   bool DrawWithTests(uint32_t control,bool reads_color=true) const noexcept {
     return DrawWithDependencies(control,reads_color,OriginalDepthReadsPrior(control),(control&1u)!=0u);

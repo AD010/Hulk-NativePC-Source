@@ -1805,6 +1805,71 @@ int main() {
       RawCommand{CommandKind::DrawIndexedVertices,offscreen_draw.function,
                  offscreen_draw.lr,offscreen_draw.gpr,0});
   assert(gpu::PlanOriginalNativeTargets(region_only,1280,720));
+  // Complete the binding witnesses for this existing regional blend/Resolve
+  // fixture. No EDRAM import is needed for the initialized rectangle.
+  auto regional_native=region_only;
+  for(auto& d:regional_native.calls) {
+    auto& live=*d.observed_vs_matrices;
+    live.original_color_attachments.emplace();
+    (*live.original_color_attachments)[0]={live.original_rt0_guest_object,live.original_color_extent};
+  }
+  uint32_t regional_active=0;
+  for(auto& c:regional_native.commands) {
+    if(c.kind==CommandKind::SetRenderTarget && !c.gpr[1])regional_active=c.gpr[2];
+    if(c.kind==CommandKind::ClearF) {
+      auto live=std::make_shared<OriginalVsMatrices>(*c.captured_clear_targets);
+      live->original_color_attachments.emplace();
+      (*live->original_color_attachments)[0]={live->original_rt0_guest_object,live->original_color_extent};
+      c.captured_clear_targets=live;
+    }
+    if(c.kind==CommandKind::Resolve) {
+      const auto size=regional_active==4u?OriginalSurfaceExtent{1280u,720u}:OriginalSurfaceExtent{320u,180u};
+      auto live=std::make_shared<OriginalVsMatrices>(State(regional_active,size.width,size.height));
+      live->original_color_attachments.emplace();
+      (*live->original_color_attachments)[0]={regional_active,live->original_color_extent};
+      c.captured_resolve_color_owner=regional_active;
+      c.captured_resolve_targets=live;
+      c.captured_resolve_fixed=std::make_shared<OriginalXdkFixedGraphicsState>(Fixed(size.width));
+    }
+  }
+  const auto regional_plan=gpu::PlanOriginalNativeTargets(regional_native,1280,720);
+  assert(regional_plan);
+  assert(gpu::HasIndependentOriginalSurfaceEpochs(regional_native));
+  assert(regional_plan->format.original_independent_surface_epochs);
+  assert(regional_plan->format.original_graph.identical_color_backing.empty());
+  for(const auto physical:{native::Size{1280,720},native::Size{2560,1440},native::Size{2560,1600}}) {
+    const auto plan_at_size=gpu::PlanOriginalNativeTargets(regional_native,1280,720,nullptr,nullptr,nullptr,physical);
+    assert(plan_at_size && plan_at_size->format.original_independent_surface_epochs);
+  }
+  // The authenticated logical surface description is enough even when
+  // the legacy tile pitch is absent. Check the actual graph, not only
+  // the boolean importer proof. Removing the description must reject it.
+  auto regional_pitch=regional_native;
+  const auto describe=[](OriginalVsMatrices& live) {
+    auto& a=(*live.original_color_attachments)[0];
+    a.description=OriginalSurfaceObject{a.guest_object,*a.extent,1u,0u,0u};
+  };
+  describe(*regional_pitch.calls[0].observed_vs_matrices);
+  auto pitch_regs=std::make_shared<OriginalShaderRegisters>(*regional_pitch.calls[0].observed_shader_constants);
+  pitch_regs->fixed_graphics_state->original_register_values[0]&=~0x3fffu;
+  regional_pitch.calls[0].observed_shader_constants=pitch_regs;
+  const auto pitch_plan=gpu::PlanOriginalNativeTargets(regional_pitch,1280,720,nullptr,nullptr,nullptr,{2560,1600});
+  assert(pitch_plan && pitch_plan->format.original_independent_surface_epochs);
+  (*regional_pitch.calls[0].observed_vs_matrices->original_color_attachments)[0].description.reset();
+  assert(!gpu::PlanOriginalNativeTargets(regional_pitch,1280,720,nullptr,nullptr,nullptr,{2560,1600}));
+  // A thin fractional viewport is NOT empty merely because no original
+  // pixel centre lies inside it. It could be visible at 2560x1600.
+  auto fractional=OriginalRasterWindow{31.9f,8,0.01f,4,0,1,false,{}};
+  using Region=gpu::OriginalClearCoverage::Rect;
+  assert((gpu::OriginalIndependentRasterReadRegion(fractional,{320,180})==Region{31,8,32,12}));
+  fractional.x=320.f;
+  assert((gpu::OriginalIndependentRasterReadRegion(fractional,{320,180})==Region{}));
+  fractional.x=std::numeric_limits<float>::quiet_NaN();
+  assert(!gpu::OriginalIndependentRasterReadRegion(fractional,{320,180}));
+
+  regional_native.calls[0].observed_vs_matrices->raster->scissor[2]=33;
+  assert(!gpu::HasIndependentOriginalSurfaceEpochs(regional_native));
+  assert(!gpu::PlanOriginalNativeTargets(regional_native,1280,720));
   region_only.calls[0].observed_vs_matrices->raster->scissor[2]=33;
   assert(!gpu::PlanOriginalNativeTargets(region_only,1280,720));
   // Screen-space regional dependencies must use the physical pixel grid
