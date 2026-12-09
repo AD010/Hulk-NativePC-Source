@@ -562,7 +562,7 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     }
   }
   for(auto id:graph.partial_msaa_sources)
-    if(!graph.HasColor(id) || graph.Samples(id,0)<=1 || !charge(id,false,true))return false;
+    if(!graph.HasColor(id) || graph.Samples(id,0)<=1)return false; // direct region Resolve, no scratch
   // The final scene has an additional single-sample image only for MSAA.
   if(!open && graph.Samples(graph.final_color,0)>1 && !charge(graph.final_color,false,true))return false;
   return true;
@@ -1790,12 +1790,11 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
             destination.width,destination.height);
         if(!region)return reject("unsupported Resolve flags or region");
         const bool full=extent==destination && region->IsFull(extent.width,extent.height);
-        // A single-sample partial copy only consumes its exact source
-        // rectangle. The MSAA path resolves the entire image to scratch,
-        // so it must still prove full source initialization.
+        // Both single-sample Copy and native multisample regional Resolve
+        // consume only the requested source rectangle. Never admit a copy
+        // of an undefined region or credit untouched destination texels.
         if(!initialized_color.contains(graph.ColorBacking(source_color)) &&
-           (full || graph.sample_counts.at(source_color)>1u ||
-            !region_ready(initialized_color,source_color,1u,region->source)))
+           !region_ready(initialized_color,source_color,1u,region->source))
           return reject("Resolve requires initialized color target");
         // The original XDK rounds Resolve edges to its eight-texel grid.
         // Do not claim equivalence for unaligned/clipped copies. A partial
@@ -2198,8 +2197,7 @@ class DiligentSceneTargets {
   native::Size ActiveSourceExtent(native::Size fallback) const noexcept;
   bool SetOriginalDepthTarget(uint32_t guest);
   bool ResolveOriginalIntermediate(uint32_t guest_destination,
-      const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt,
-      bool reuse_msaa_scratch=false,bool* msaa_scratch_ready=nullptr);
+      const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt);
   bool ResolveOriginalDepthIntermediate(uint32_t destination,uint32_t source,
       const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt);
   Diligent::ITextureView* IntermediateColorSRV(uint32_t guest_destination,

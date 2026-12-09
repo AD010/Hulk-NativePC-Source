@@ -49,7 +49,7 @@ struct DiligentSceneTargets::State {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> context;
   Diligent::RefCntAutoPtr<Diligent::ITexture> color,depth,resolved;
-  std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITexture>> colors,depths,intermediates,partial_msaa_scratch;
+  std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITexture>> colors,depths,intermediates;
   std::set<uint32_t> completed_intermediates;
   std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITextureView>> depth_resolve_views,blue_first_views;
   std::map<uint32_t,OriginalClearCoverage> intermediate_coverage;
@@ -516,7 +516,7 @@ void DiligentSceneTargets::Reset() noexcept {
   state_->clear_frames.clear();state_->clear_passes.clear();
   state_->resolved.Release();state_->depth.Release();state_->color.Release();
   state_->depth_resolve_views.clear();state_->blue_first_views.clear();state_->float24_decode_targets.clear();
-  state_->colors.clear();state_->depths.clear();state_->intermediates.clear();state_->partial_msaa_scratch.clear();
+  state_->colors.clear();state_->depths.clear();state_->intermediates.clear();
   state_->active_color=state_->active_depth=0;
   state_->physical={};state_->original={};state_->formats={};state_->samples=0;
 }
@@ -629,7 +629,7 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
   // Transactional attachment allocation: a failure keeps the preceding
   // complete target set, rather than presenting an empty/half-size image.
   Diligent::RefCntAutoPtr<Diligent::ITexture> new_color,new_depth,new_resolved;
-  decltype(state_->colors) new_colors,new_depths,new_intermediates,new_partial_msaa_scratch;
+  decltype(state_->colors) new_colors,new_depths,new_intermediates;
   decltype(state_->depth_resolve_views) new_depth_resolve_views,new_blue_first_views;
   decltype(state_->float24_decode_targets) new_float24_decode_targets;
   Diligent::TextureDesc desc;
@@ -653,7 +653,6 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
     if(extending) {
       new_colors=state_->colors;new_depths=state_->depths;
       new_intermediates=state_->intermediates;
-      new_partial_msaa_scratch=state_->partial_msaa_scratch;
       new_depth_resolve_views=state_->depth_resolve_views;
       new_blue_first_views=state_->blue_first_views;
       new_float24_decode_targets=state_->float24_decode_targets;
@@ -701,20 +700,6 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
         if(!color || !color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
         if(!new_colors.emplace(guest,std::move(color)).second)return false;
       }
-    }
-    // Allocate only the exact MSAA surfaces proven to require a region
-    // resolve. Diligent's whole-subresource Resolve goes to scratch;
-    // CopyTexture then updates ONLY the original destination RECT.
-    if(graph.active())for(uint32_t guest:graph.partial_msaa_sources) {
-      if(new_partial_msaa_scratch.contains(guest))continue;
-      const auto source=new_colors.find(guest);
-      if(source==new_colors.end() || source->second->GetDesc().SampleCount<=1)return false;
-      auto scratch=source->second->GetDesc();
-      scratch.Name="EoR partial MSAA Resolve scratch";
-      scratch.SampleCount=1;scratch.BindFlags=Diligent::BIND_RENDER_TARGET;
-      Diligent::RefCntAutoPtr<Diligent::ITexture> image;
-      state_->device->CreateTexture(scratch,nullptr,&image);
-      if(!image || !new_partial_msaa_scratch.emplace(guest,std::move(image)).second)return false;
     }
     if(open) {
       for(auto id:graph.depths) {
@@ -848,7 +833,6 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
   state_->float24_decode_targets=std::move(new_float24_decode_targets);
   state_->blue_first_views=std::move(new_blue_first_views);
   state_->intermediates=std::move(new_intermediates);
-  state_->partial_msaa_scratch=std::move(new_partial_msaa_scratch);
   if(!extending)state_->active_color=state_->active_depth=0;
   if(!extending && graph.active()) {
     state_->active_color=graph.first_color;state_->active_depth=graph.first_depth;
@@ -1223,9 +1207,7 @@ bool DiligentSceneTargets::SetOriginalDepthTarget(uint32_t guest) {
   return true;
 }
 bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
-    const std::optional<xdk::OriginalResolveRegion>& source_region,
-    bool reuse_msaa_scratch,bool* msaa_scratch_ready) {
-  if(msaa_scratch_ready)*msaa_scratch_ready=false;
+    const std::optional<xdk::OriginalResolveRegion>& source_region) {
   using namespace Diligent;
   if(!state_ || !state_->bound || state_->mrt_bound || !state_->color ||
      !state_->formats.original_graph.active())return false;
@@ -1250,23 +1232,15 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
   const auto physical=mapped?MakeNativeTransferRegion(mapped->source,mapped->destination):std::nullopt;
   if(mapped && !physical)return false;
   const auto transfer=PlanNativeImageTransfer(TransferImage(src),TransferImage(dst),
-      physical,false,reuse_msaa_scratch);
+      physical,false);
   if(!transfer || state_->color.RawPtr()==it->second.RawPtr())return false;
-  Diligent::ITexture* scratch_image=nullptr;
-  if(transfer->UsesScratch()) {
-    const auto scratch=state_->partial_msaa_scratch.find(state_->active_color);
-    if(scratch==state_->partial_msaa_scratch.end() || !scratch->second ||
-       !NativeTransferScratchMatches(TransferImage(src),TransferImage(scratch->second->GetDesc())))return false;
-    scratch_image=scratch->second.RawPtr();
-    if(scratch_image==state_->color.RawPtr() || scratch_image==it->second.RawPtr())return false;
-  }
   try {
     // Each original Resolve captures the active host color contents at
     // this exact chronology point. A separate texture remains readable
     // while the source RT is rebound for subsequent original draws.
     state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
-    if(!SubmitNativeImageTransfer(state_->context.RawPtr(),state_->color.RawPtr(),
-        it->second.RawPtr(),scratch_image,*transfer)) {AbortScene();return false;}
+    if(!SubmitNativeImageTransfer(state_->device.RawPtr(),state_->context.RawPtr(),state_->color.RawPtr(),
+        it->second.RawPtr(),*transfer)) {AbortScene();return false;}
     if(!BindOriginalAttachments()) {AbortScene();return false;}
     const auto source=ActiveSourceExtent(state_->original);
     const auto destination=state_->formats.original_graph.SourceExtent(guest,state_->original);
@@ -1278,9 +1252,6 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
       state_->completed_intermediates.insert(guest);
       state_->intermediate_coverage.erase(guest);
     }
-    // Only an actual partial MSAA path populated (or reused) scratch.
-    // A full mapped rectangle resolves directly to the destination.
-    if(msaa_scratch_ready)*msaa_scratch_ready=transfer->UsesScratch();
     return true;
   } catch (...) {AbortScene();return false;}
 }
@@ -1328,8 +1299,8 @@ bool DiligentSceneTargets::ResolveOriginalDepthIntermediate(uint32_t guest,uint3
           RESOURCE_STATE_DEPTH_WRITE,STATE_TRANSITION_FLAG_UPDATE_STATE};
       state_->context->TransitionResourceStates(1,&barrier);
     }
-    if(!SubmitNativeImageTransfer(state_->context.RawPtr(),state_->depth.RawPtr(),
-        it->second.RawPtr(),nullptr,*transfer)) {AbortScene();return false;}
+    if(!SubmitNativeImageTransfer(state_->device.RawPtr(),state_->context.RawPtr(),state_->depth.RawPtr(),
+        it->second.RawPtr(),*transfer)) {AbortScene();return false;}
     if(!state_->completed_intermediates.contains(guest)) {
       auto& coverage=state_->intermediate_coverage[guest];
       const bool full=RecordOriginalResolveCoverage(coverage,region,
@@ -1462,8 +1433,8 @@ bool DiligentSceneTargets::ResolveScene() {
       const auto transfer=PlanNativeImageTransfer(TransferImage(state_->color->GetDesc()),
           TransferImage(state_->resolved->GetDesc()),std::nullopt,false);
       if(!transfer || transfer->op!=NativeTransferOp::Resolve ||
-         !SubmitNativeImageTransfer(state_->context.RawPtr(),state_->color.RawPtr(),
-            state_->resolved.RawPtr(),nullptr,*transfer)) {AbortScene();return false;}
+         !SubmitNativeImageTransfer(state_->device.RawPtr(),state_->context.RawPtr(),state_->color.RawPtr(),
+            state_->resolved.RawPtr(),*transfer)) {AbortScene();return false;}
     }
     state_->ready=true;
     state_->prepared=false; // require fresh frame validation before next BeginScene

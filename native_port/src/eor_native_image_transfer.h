@@ -15,18 +15,11 @@ struct NativeTransferRegion {
   std::array<uint32_t,4> source{}; // left, top, right, bottom
   std::array<uint32_t,2> destination{};
 };
-enum class NativeTransferOp : uint8_t { Copy, Resolve, ResolveThenCopy, CopyResolvedScratch };
+enum class NativeTransferOp : uint8_t { Copy, Resolve };
 struct NativeImageTransfer {
   NativeTransferOp op;
   NativeTransferRegion region;
   bool whole_images;
-  constexpr bool UsesScratch() const noexcept {
-    return op==NativeTransferOp::ResolveThenCopy || op==NativeTransferOp::CopyResolvedScratch;
-  }
-  constexpr bool Resolves() const noexcept {
-    return op==NativeTransferOp::Resolve || op==NativeTransferOp::ResolveThenCopy;
-  }
-  constexpr bool Copies() const noexcept {return op!=NativeTransferOp::Resolve;}
 };
 constexpr bool ValidNativeTransferImage(NativeTransferImage image) noexcept {
   return image.width && image.height && image.width<=INT32_MAX && image.height<=INT32_MAX &&
@@ -41,8 +34,7 @@ inline constexpr std::optional<NativeTransferRegion> MakeNativeTransferRegion(
 }
 inline constexpr std::optional<NativeImageTransfer> PlanNativeImageTransfer(
     NativeTransferImage src,NativeTransferImage dst,
-    const std::optional<NativeTransferRegion>& region,bool packed_depth,
-    bool scratch_current=false) noexcept {
+    const std::optional<NativeTransferRegion>& region,bool packed_depth) noexcept {
   if(!ValidNativeTransferImage(src) || !ValidNativeTransferImage(dst) ||
      src.format!=dst.format || dst.samples!=1u || (packed_depth && src.samples!=1u))return {};
   if(!region && (src.width!=dst.width || src.height!=dst.height))return {};
@@ -52,13 +44,8 @@ inline constexpr std::optional<NativeImageTransfer> PlanNativeImageTransfer(
      uint64_t(b[0])+a[2]-a[0]>dst.width || uint64_t(b[1])+a[3]-a[1]>dst.height)return {};
   const bool whole=!a[0] && !a[1] && a[2]==src.width && a[3]==src.height &&
       !b[0] && !b[1] && src.width==dst.width && src.height==dst.height;
-  if(src.samples==1u)return NativeImageTransfer{NativeTransferOp::Copy,r,whole};
-  if(whole)return NativeImageTransfer{NativeTransferOp::Resolve,r,true};
-  return NativeImageTransfer{scratch_current?NativeTransferOp::CopyResolvedScratch:
-      NativeTransferOp::ResolveThenCopy,r,false};
-}
-constexpr bool NativeTransferScratchMatches(NativeTransferImage src,NativeTransferImage scratch) noexcept {
-  return ValidNativeTransferImage(src) && src.samples>1u &&
-      scratch==NativeTransferImage{src.width,src.height,1u,src.format};
+  // Vulkan can resolve a color subregion directly. Never resolve unrelated
+  // (possibly undefined) samples into a full-image temporary allocation.
+  return NativeImageTransfer{src.samples==1u?NativeTransferOp::Copy:NativeTransferOp::Resolve,r,whole};
 }
 } // namespace hulk::eor::gpu
