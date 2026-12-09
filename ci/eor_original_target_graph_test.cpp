@@ -1544,6 +1544,21 @@ int main() {
   auto partial_copy=region;partial_copy.captured_resolve_color_owner=6u;
   region_only.commands.insert(region_only.commands.begin()+3,{bind,small_clear,partial_copy});
   assert(gpu::PlanOriginalNativeTargets(region_only,1280,720));
+  // A regional native multisample Resolve must not read outside its
+  // source RECT. The already complete destination remains sampleable.
+  // Repeat for 2x and 4x, then disprove source coverage by one texel.
+  for(const uint32_t sample_code:{1u,2u}) {
+    auto msaa_region=region_only;
+    auto msaa_fixed=Fixed(320);
+    msaa_fixed.original_register_values[0]|=sample_code<<16u;
+    msaa_region.commands[4].captured_clear_fixed=
+        std::make_shared<const OriginalXdkFixedGraphicsState>(msaa_fixed);
+    const auto msaa_plan=gpu::PlanOriginalNativeTargets(msaa_region,1280,720);
+    assert(msaa_plan && msaa_plan->format.original_graph.Samples(6u,0u)==(1u<<sample_code));
+    assert(msaa_plan->format.original_graph.partial_msaa_sources.contains(6u));
+    msaa_region.commands[4].captured_clear->rect[2]=31;
+    assert(!gpu::PlanOriginalNativeTargets(msaa_region,1280,720));
+  }
   region_only.commands[4].captured_clear->rect[2]=31;
   assert(!gpu::PlanOriginalNativeTargets(region_only,1280,720));
   region_only.commands[4].captured_clear->rect[2]=32;
