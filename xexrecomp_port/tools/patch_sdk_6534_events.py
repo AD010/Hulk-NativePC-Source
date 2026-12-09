@@ -289,6 +289,18 @@ PATCHES = [
   ]
 ]
 
+# All three direct native backends must consume the same original alpha
+# equation as EoR. Canonicalization is restricted to alpha fields; RGB
+# factors, blend operators, unknown bits and source register state stay intact.
+BLEND_PAIRS = [
+    ["#include \"gpu/xenos_format.h\"", "#include \"gpu/xenos_format.h\"\n#include \"eor_original_blend.h\""],
+    ["        uint32_t b = k.blend[i];", "        uint32_t b = ::hulk::eor::xdk::CanonicalOriginalAlphaBlend(k.blend[i]);"],
+]
+BLEND_RENDERERS = ("runtime/gpu/d3d11.cpp", "runtime/gpu/d3d12.cpp", "runtime/gpu/vulkan.cpp")
+for path, _, pairs in PATCHES:
+    if path in BLEND_RENDERERS:
+        pairs.extend(BLEND_PAIRS)
+
 # Previous D3D12 event-only patch, normalized before the new split-query ABI.
 D3D12_PREVIOUS_EVENT = "bool D3D12Backend::WaitForEventQuery() {\n    // An open D3D12 occlusion query cannot span command lists.\n    if (lost_ || open_queries_) return false;\n    if (FAILED(L().cl->Close())) { lost_ = true; return false; }\n    ID3D12CommandList* lists[] = {L().cl.Get()};\n    latency::Executed();\n    queue_->ExecuteCommandLists(1, lists);\n    const uint64_t value = ++fence_value_;\n    if (FAILED(queue_->Signal(fence_.Get(), value))) { lost_ = true; return false; }\n    CurrentFrame().fence = value;\n    // Same allocator/recording lifetime as upstream Kick, without\n    // resetting or recycling the allocator while work is in flight.\n    if (FAILED(L().cl->Reset(CurrentFrame().alloc.Get(), nullptr))) { lost_ = true; return false; }\n    Rebind();\n    const uint64_t until = GetTickCount64() + 5000u;\n    do {\n        const uint64_t done = fence_->GetCompletedValue();\n        if (done == UINT64_MAX || FAILED(dev_->GetDeviceRemovedReason())) { lost_ = true; return false; }\n        if (done >= value) return true;\n        Sleep(1);\n    } while (GetTickCount64() < until);\n    return false;\n}\n\nbool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"
 D3D12_EVENT_ANCHOR = "bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {"

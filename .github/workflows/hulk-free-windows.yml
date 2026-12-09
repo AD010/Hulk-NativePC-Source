@@ -362,6 +362,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight compile/link failed' }
           & $fontDraw
           if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight regression failed' }
+      - name: Verify shared direct XEXRecomp alpha equation before private codegen
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/test_blend_sdk.py --compiler clang++
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEX native alpha blend regression failed' }
       - name: Verify direct XEXRecomp indexed UP HLE before private codegen
         shell: pwsh
         run: |

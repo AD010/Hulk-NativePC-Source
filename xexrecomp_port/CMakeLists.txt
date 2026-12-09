@@ -47,6 +47,9 @@ configure_file("src/sdk/hulk_6534_query_samples.h"
     "${SDK}/runtime/gpu/hulk_6534_query_samples.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_fence_delivery.h"
     "${SDK}/runtime/gpu/hulk_6534_fence_delivery.h" COPYONLY)
+# Share the verified EoR alpha-equation semantics; no duplicate decoder.
+configure_file("../native_port/src/eor_original_blend.h"
+    "${SDK}/runtime/gpu/eor_original_blend.h" COPYONLY)
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534.py" "${SDK}"
     RESULT_VARIABLE sdk_patch_status)
@@ -70,6 +73,13 @@ if(NOT event_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native GPU event patch rejected")
 endif()
 if(HULK_XEX_BUILD_QA)
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_blend_sdk.py" --sdk "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE blend_test_status)
+    if(NOT blend_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk native blend equation regression failed")
+    endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_d3d12_query_segments.py" "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
