@@ -85,6 +85,31 @@ template<class Backing> class OriginalNativeFileSystemBinding:public Backing {
     }
     throw std::logic_error("unknown stream read virtual");
   }
+  // Known file-stream virtuals used by the recovered serialized reader.
+  // Only this filesystem's live streams are supported; compressed or other
+  // stream classes need their own dispatch. The reader's null destination
+  // skip path calls Seek, not Read. Operations remain externally serialized.
+  U CallOriginalDatasetTell(U f,U p){
+    if(f==0x826f53a8u)return TellOriginalFileStream(p,*this);
+    if(f==0x826f5b80u)return TellOriginalBufferedFileStream(p,*this);
+    throw std::logic_error("unknown dataset stream tell virtual");
+  }
+  U CallOriginalReaderStreamSeek(U f,U p,U off,U origin){
+    if(origin>2u)throw std::logic_error("invalid dataset stream seek origin");
+    if(f==0x826f52d8u)return SeekOriginalFileStream(p,off,origin,*this);
+    if(f==0x826f5bb8u)return SeekOriginalBufferedFileStream(p,off,origin,*this);
+    throw std::logic_error("unknown dataset stream seek virtual");
+  }
+  U CallOriginalReaderStreamRead(U f,U p,U dest,U count){
+    if(f!=0x826f5200u&&f!=0x826f6198u)throw std::logic_error("unknown dataset stream read virtual");
+    return Read(p,dest,count);
+  }
+  U CallOriginalReaderStreamWrite(U f,U p,U src,U count){
+    if(f==0x826f5bb0u)return 0u; // original buffered write leaf
+    if(f!=0x826f52a0u)throw std::logic_error("unknown dataset stream write virtual");
+    if(this->ReadSpan(src,count).size()!=count)return 0u;
+    return WriteOriginalFileStream(p,src,count,io_scratch_,*this);
+  }
   bool Shutdown(U fs){if(this->ReadWord(OriginalFileSystemGlobal)!=fs||this->ReadWord(fs)!=OriginalFileSystemVtable||Handles().Count())return false;return DestroyQuiescentOriginalFileSystem(fs,*this);}
 };
 // Exact allocation ABI mapping observed at 826B42E0/826B4450/826B4320,

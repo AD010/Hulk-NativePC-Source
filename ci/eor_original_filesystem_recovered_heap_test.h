@@ -2,6 +2,7 @@
 #include "eor_original_filesystem_native_binding.h"
 #include "eor_native_special_worker.h"
 #include "eor_original_vm_heap_backend.h"
+#include "eor_original_dataset_reader.h"
 #include <cstring>
 #include <array>
 #include <atomic>
@@ -65,6 +66,11 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
     U CallOriginalArchivePathAllocate(U n){return alloc.CallOriginalArchivePathAllocate(n);}void CallOriginalArchivePathFree(U p){alloc.CallOriginalArchivePathFree(p);}
     U CallOriginalSharedBufferAllocate(U n,U a){return alloc.CallOriginalSharedBufferAllocate(n,a);}void CallOriginalSharedBufferFree(U p){alloc.CallOriginalSharedBufferFree(p);}
     U CallOriginalDisposalDescriptorAllocate(U a,U b,U n,U align){return alloc.CallOriginalDisposalDescriptorAllocate(a,b,n,align);}void CallOriginalDisposalDescriptorRelease(U d){alloc.CallOriginalDisposalDescriptorRelease(d);}
+    U AllocateVmStringPool(U n,U b){return AllocateVmValue(n,b);}
+    void ReleaseVmStringPool(U p,U n,U b){ReleaseVmValue(p,n,b);}
+    U AllocateVmStringHeap(U a,U b,U n){return CallOriginalDisposalDescriptorAllocate(a,b,n,4u);}
+    void ReleaseVmStringHeap(U p){CallOriginalDisposalDescriptorRelease(p);}
+    void CopyVmStringBytes(U d,U s,U n){CopyOriginalFileStreamBytes(d,s,n);}
     U current_id=1u,publishes=0u,destroys=0u;
     bool native_threads=false;
     U CallOriginalThreadCurrentId(){if(!native_threads)return current_id;static std::atomic<U> ids{1u};thread_local const U id=ids.fetch_add(1u);return id;}
@@ -88,7 +94,7 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
     OriginalNativeFileSystemBinding<Backing> o(0x10000u,0x10400u,0x10500u,0x10600u);
     o.InitializeHeap();
     o.WriteWord(OriginalFileSystemGlobal,fs);o.WriteWord(fs,OriginalFileSystemVtable);o.WriteWord(OriginalFileSystemVtable+12u,0x826ce030u);o.WriteWord(OriginalFileSystemVtable+4u,0x826f4908u);o.WriteWord(OriginalFileSystemVtable+8u,0x826f4148u);
-    for(U vt:{0x82073a48u,0x82073aa0u}){const bool b=vt==0x82073aa0u;o.WriteWord(vt,b?0x826f5d18u:0x826f57d0u);o.WriteWord(vt+4u,b?0x826f6198u:0x826f5200u);o.WriteWord(vt+12u,b?0x826f5bb8u:0x826f52d8u);o.WriteWord(vt+28u,0x826f5488u);o.WriteWord(vt+40u,0x826f54a8u);o.WriteWord(vt+72u,b?0x826f5e80u:0x826f51a8u);}
+    for(U vt:{0x82073a48u,0x82073aa0u}){const bool b=vt==0x82073aa0u;o.WriteWord(vt,b?0x826f5d18u:0x826f57d0u);o.WriteWord(vt+4u,b?0x826f6198u:0x826f5200u);o.WriteWord(vt+8u,b?0x826f5bb0u:0x826f52a0u);o.WriteWord(vt+16u,b?0x826f5b80u:0x826f53a8u);o.WriteWord(vt+12u,b?0x826f5bb8u:0x826f52d8u);o.WriteWord(vt+28u,0x826f5488u);o.WriteWord(vt+40u,0x826f54a8u);o.WriteWord(vt+72u,b?0x826f5e80u:0x826f51a8u);}
     o.WriteWord(0x82073a94u,0u);o.WriteWord(0x82073a98u,1u);o.WriteWord(0x82073a9cu,2u);
     o.Put(0x82073a2cu,"r+b");o.Put(0x82073a28u,"r+");o.Put(0x82002dd0u,"rb");o.Put(0x82002e4cu,"r");o.Put(0x82073a24u,"w+b");o.Put(0x82073a20u,"w+");o.Put(0x82072f00u,"wb");o.Put(0x8204836cu,"w");
     o.Put(path,filename.string());o.Put(fmt,"rb");
@@ -103,6 +109,34 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
     Backing::Check(SeekOriginalBufferedFileStream(p,70016u,0u,o)==70016u&&o.Read(p,dst,20u)==3u&&o.Read(p,dst,20u)==0u);
     Backing::Check(o.Read(p,0xfffffff0u,32u)==0u);
     CloseOriginalFileSystemStream(slot,o);Backing::Check(!o.ReadWord(slot)&&!o.Handles().Count()&&!o.Handles().Close(handle));
+    // Real serialized reader over the recovered file and heap backends.
+    // Reuse source vtables and verify the original 80-byte truncation quirk.
+    constexpr U reader=0x24000u,namebuf=0x24200u,nameword=0x24700u,token=0x24704u;
+    o.WriteWord(OriginalReaderVtable+4u,0x826d8ef8u);o.WriteWord(OriginalReaderVtable+8u,0x826d8da8u);o.WriteWord(OriginalReaderVtable+12u,0x826d8e48u);
+    std::vector<unsigned char> names(65530u,0xabu);
+    for(U n:{0u,79u,80u,125u,126u,150u,1024u}){for(U i=0;i<n;++i)names.push_back(static_cast<unsigned char>('A'+i%26u));names.push_back(0u);}
+    for(U i=0;i<129u;++i){names.push_back(static_cast<unsigned char>(0x40u+i%3u));names.push_back(static_cast<unsigned char>(i+1u));}names.push_back(0u);names.push_back(0u);
+    auto namesfile=temp.path/"names.arc";
+    {std::ofstream f(namesfile,std::ios::binary);f.write(reinterpret_cast<const char*>(names.data()),static_cast<std::streamsize>(names.size()));Backing::Check(bool(f));}
+    o.Put(path,namesfile.string());Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));p=o.ReadWord(slot);
+    ConstructOriginalDatasetReader(reader,o);AttachOriginalDatasetReader(reader,p,0x1234u,65530u,0u,o);
+    auto read=[&](U f,U r,U d,U n){Backing::Check(f==0x826d8da8u);return ReadOriginalDatasetReader(r,d,n,o);};
+    o.WriteWord(token,kOriginalEmptyString);U pos=65530u;
+    for(U n:{0u,79u,80u,125u,126u,150u,1024u}){
+      Backing::Check(ReadOriginalDatasetResourceName(reader,token,namebuf,nameword,o,read)==reader);
+      pos+=n+1u;Backing::Check(TellOriginalDatasetReader(reader,o)==pos);
+      const U length=n==1024u?79u:n;auto value=o.ReadWord(token);
+      if(!length)Backing::Check(value==kOriginalEmptyString);
+      else{const U data=ResolveOriginalVmString(value,o);for(U i=0;i<length;++i)Backing::Check(o.ReadByte(data+i)==static_cast<U>('A'+i%26u));Backing::Check(!o.ReadByte(data+length));Backing::Check(length<=125u?bool(value&2u):!(value&3u));}
+    }
+    ClearOriginalVmStringStorage(token,o);
+    Backing::Check(ReadOriginalDatasetWideName(reader,namebuf,128u,nameword,o,read)==130u&&o.ReadHalf(namebuf+254u)==0u);
+    Backing::Check(TellOriginalDatasetReader(reader,o)==names.size()&&ReadOriginalDatasetName(reader,namebuf,128u,nameword,o,read)==1u&&!o.ReadByte(namebuf));
+    AttachOriginalDatasetReader(reader,p,0u,65530u,0u,o);Backing::Check(ReadOriginalDatasetReader(reader,0u,16u,o)==16u&&TellOriginalDatasetReader(reader,o)==65546u);
+    Backing::Check(!WriteOriginalDatasetReader(reader,namebuf,1u,o));
+    DestroyOriginalDatasetReader(reader,o);Backing::Check(o.Handles().Count()==1u);
+    ConstructOriginalDatasetReader(reader,o);AttachOriginalDatasetReader(reader,p,0u,0u,1u,o);
+    o.WriteWord(slot,0u);DestroyOriginalDatasetReader(reader,o);Backing::Check(!o.Handles().Count()&&!o.ReadWord(fs+20u));fsys::remove(namesfile);
     // Exhaust the actual descriptor free list at its source boundary. No
     // synthetic allocator return: the guarded heap sees an empty list.
     const U free_head=o.ReadWord(Backing::HeapManager()+196u);
@@ -114,7 +148,9 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
     o.Put(path,missing.string());Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type)&&!o.Handles().Count()&&!o.ReadWord(fs+20u));
     o.Put(fmt,"wb");Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));p=o.ReadWord(slot);Backing::Check(o.ReadWord(p)==0x82073a48u);
     for(U i=0;i<16u;++i)o.WriteByte(dst+i,payload[i]);
-    Backing::Check(WriteOriginalFileStream(p,dst,16u,0x10600u,o)==16u&&!FlushOriginalFileStreamFailed(p,o)&&TellOriginalFileStream(p,o)==16u&&SeekOriginalFileStream(p,0xfffffff8u,1u,o)==8u);
+    ConstructOriginalDatasetReader(reader,o);AttachOriginalDatasetReader(reader,p,0u,0u,0u,o);
+    Backing::Check(WriteOriginalDatasetReader(reader,dst,16u,o)==16u&&!FlushOriginalFileStreamFailed(p,o)&&TellOriginalDatasetReader(reader,o)==16u&&SeekOriginalFileStream(p,0xfffffff8u,1u,o)==8u);
+    DestroyOriginalDatasetReader(reader,o);
     CloseOriginalFileSystemStream(slot,o);{std::ifstream f(missing,std::ios::binary);std::vector<unsigned char> actual((std::istreambuf_iterator<char>(f)),{});Backing::Check(actual.size()==16u&&std::equal(actual.begin(),actual.end(),payload.begin()));}fsys::remove(missing);
 #ifndef _WIN32
     {std::ofstream f(large,std::ios::binary);}fsys::resize_file(large,0x100000007ull);o.Put(path,large.string());o.Put(fmt,"rb");Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));p=o.ReadWord(slot);Backing::Check(OriginalFileStreamSize(p,0x10600u,o)==0x100000007ull);CloseOriginalFileSystemStream(slot,o);fsys::remove(large);
