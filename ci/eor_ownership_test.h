@@ -337,6 +337,7 @@ inline void TestOriginalOwnership() {
   TestOriginalFileSystemShutdown();
   TestOriginalNativeFileSystemBinding();
   TestNativeSpecialRequestCompletion();
+  TestNativeSpecialGuardedPublication();
   TestNativeSpecialWorker();
   TestOriginalEffectAttachmentDestruction();
   TestOriginalWorldRemoval();

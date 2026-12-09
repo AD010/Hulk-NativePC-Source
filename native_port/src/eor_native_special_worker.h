@@ -42,8 +42,7 @@ struct NativeSpecialWorkerResult { NativeSpecialAdmission admission; std::uint32
 // Caller provides an unused manager/ring, valid borrowed storage (4*capacity
 // bytes), initialized resource owner and allocator. No external backing access,
 // stream mutation or reentrant callbacks while running. Callbacks/allocator
-// must be nonthrowing, and allocation for resource publication must succeed,
-// except construction of the host thread itself. Caller
+// must be nonthrowing, except construction of the host thread itself. Caller
 // owns resource lifetimes and must join producers before destroying this object.
 // A single gate intentionally serializes all source memory and heap operations.
 // Synchronous publication happens inside the worker before the next dequeue,
@@ -64,12 +63,7 @@ template<class Ops,class Load> class NativeSpecialWorker {
       if(!ops_.ReadWord(Queue()+28u)){if(closing_)break;continue;}
       if(!DequeueOriginalDisposalRing(Queue(),scratch_,0u,ring_))std::terminate();
       const auto cmd=ops_.ReadWord(scratch_);if(ops_.ReadWord(cmd)!=3u)std::terminate();
-      const bool retained=ops_.ReadByte(cmd+24u)!=0u;
-      const auto owner=ops_.ReadWord(cmd+4u),key=ops_.ReadWord(cmd+8u);
-      const auto completion=CompleteNativeSpecialRequest(cmd,ops_,load_);
-      if(retained&&completion==NativeSpecialCompletion::Loaded){
-        OriginalDisposalResourceServices<Ops> services(ops_);services.CallOriginalDisposalResourcePublish(owner,ops_.ReadWord(cmd+32u),key);
-      }
+      (void)CompleteNativeSpecialRequestAndPublish(cmd,ops_,load_);
       cv_.notify_all();
       // Give waiting producers a chance to acquire the gate between commands.
       lock.unlock();std::this_thread::yield();lock.lock();

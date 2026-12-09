@@ -30,6 +30,7 @@ inline void TestNativeSpecialWorker(){
     NativeSpecialWorker worker(o,load,service,0x60000u,0x61000u,1u+(mode&3u));
     Ops::Check(worker.Submit(owner,key,0u,0u,true,open).admission==NativeSpecialAdmission::QueueRejected&&worker.Start()&&!worker.Start());
     Ops::Check(worker.Submit(owner,key,0u,0u,true,open).admission==NativeSpecialAdmission::AllocationFailed);
+    auto oom=worker.Submit(owner,key,0u,0u,true,[&](U a,U i,U m){auto ok=open(a,i,m);o.fail_pending=true;return ok;});Ops::Check(oom.admission==NativeSpecialAdmission::Queued&&!oom.resource);
     auto failed=worker.Submit(owner,bad,0u,0u,true,open);Ops::Check(failed.admission==NativeSpecialAdmission::Queued&&!failed.resource);
     std::atomic<U> accepted{0u},rejected{0u};std::vector<std::thread> producers;
     for(U t=0;t<4u;++t)producers.emplace_back([&,t]{for(U i=0;i<32u;++i){const bool blocking=(i+t)%2u==0u;auto result=worker.Submit(owner,key,0u,0u,blocking,open);if(result.admission==NativeSpecialAdmission::Queued){Ops::Check(result.resource==(blocking?resource:0u));++accepted;}else{Ops::Check(result.admission==NativeSpecialAdmission::QueueRejected&&!result.resource);++rejected;}}});
