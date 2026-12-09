@@ -108,6 +108,38 @@ inline void TestOriginalNativeFileSystemBinding(){
     o.WriteWord(archive+8u,owned_path);o.WriteWord(archive+12u,original);o.WriteWord(archive+16u,0xffffffffu);o.WriteWord(archive+24u,1u);
     Backing::Check(o.TryOpenArchive(owner,0u,0u,0x13000u,0x13100u));p=o.ReadWord(archive+32u);handle=o.ReadWord(p+792u);
     Backing::Check(o.TryOpenArchive(owner,0u,0u,0x13000u,0x13100u)&&o.ReadWord(archive+32u)==p&&o.ReadWord(p+792u)==handle&&o.Handles().Count()==1u);
+    // Compare the one-allocation native path builder against the recovered
+    // 825B6710 algorithm, including signed decimal suffixes and ASCII case.
+    constexpr U comparison=0x13200u,base=0x13400u,prefix=0x13600u,original_name=0x13800u;
+    o.Put(0x82063468u,".arc");o.Put(original_name,"Keep/Original.arc");
+    o.WriteWord(comparison+4u,prefix);o.WriteWord(comparison+12u,original_name);
+    for(U m:{0u,1u,9u,10u,999u,12345678u,99999999u,0xffffffffu,0xfffffff6u,0xff676981u,10000000u,42u}){
+      for(U len:{0u,1u,2u,7u,8u,9u,15u,63u})for(U pre:{0u,1u,5u,23u}){
+        std::string stem(len,'a');for(U i=0;i<len;++i)stem[i]=static_cast<char>(i%3u==0u?0x80u:97u+i%26u);
+        o.Put(base,stem);o.Put(prefix,std::string(pre,'d'));o.WriteWord(comparison+8u,OriginalArchiveEmptyPath);o.WriteWord(comparison+20u,m);
+        Backing::Check(ReconfigureOriginalDisposalArchive(comparison,base,0x13a00u,o));
+        const auto native=PrepareNativeArchivePath(comparison,base,m,o);Backing::Check(native&&o.Text(native)==o.Text(o.ReadWord(comparison+8u)));
+        ReleaseOriginalArchivePath(native,o);ReleaseOriginalArchivePath(o.ReadWord(comparison+8u),o);
+      }
+    }
+    // The live archive must remain usable after an unsuccessful replacement.
+    const auto alternate_name=temp.path/"ALT1.ARC";
+    {std::ofstream f(alternate_name,std::ios::binary);for(auto c:payload)f.put(static_cast<char>(c^255u));Backing::Check(bool(f));}
+    o.Put(base,"alt");o.Put(prefix,temp.path.string()+"/");o.WriteWord(owner+48u,base);o.WriteWord(archive+4u,prefix);
+    const auto saved_path=o.ReadWord(archive+8u);const auto saved_blocks=o.blocks.size();
+    auto preserved=[&](){Backing::Check(o.ReadWord(archive+8u)==saved_path&&o.ReadWord(archive+16u)==0u&&o.ReadWord(archive+20u)==0u&&o.ReadWord(archive+32u)==p&&o.ReadWord(p+792u)==handle&&o.Handles().Count()==1u&&o.blocks.size()==saved_blocks&&!o.ReadWord(0x13100u)&&!o.ReadWord(0x82ed362cu));};
+    for(U failure:{static_cast<U>(alternate_name.string().size()+1u),12u,824u}){o.fail_size=failure;Backing::Check(!o.TryOpenArchive(owner,0u,1u,0x13000u,0x13100u));preserved();o.fail_size=0u;}
+    Backing::Check(!o.TryOpenArchive(owner,0u,2u,0x13000u,0x13100u));preserved();
+    Backing::Check(!o.TryOpenArchive(owner,0u,0x80000000u,0x13000u,0x13100u));preserved();
+    Backing::Check(!o.TryOpenArchive(owner,0u,1u,0x13000u,0x13000u));preserved();
+    o.Put(prefix,std::string(259u,'d'));Backing::Check(!o.TryOpenArchive(owner,0u,1u,0x13000u,0x13100u));preserved();o.Put(prefix,temp.path.string()+"/");
+    // Old content is intact, then replacement commits and closes the old handle.
+    Backing::Check(o.Read(p,dst,32u)==32u);for(U i=0;i<32u;++i)Backing::Check(o.ReadByte(dst+i)==payload[i]);
+    Backing::Check(o.TryOpenArchive(owner,0u,1u,0x13000u,0x13100u)&&o.ReadWord(archive+16u)==1u&&o.Handles().Count()==1u&&!o.Handles().Close(handle));
+    p=o.ReadWord(archive+32u);Backing::Check(o.Read(p,dst,32u)==32u);for(U i=0;i<32u;++i)Backing::Check(o.ReadByte(dst+i)==(payload[i]^255u));
+    Backing::Check(o.TryOpenArchive(owner,0u,0u,0x13000u,0x13100u));p=o.ReadWord(archive+32u);
+    fsys::remove(alternate_name);
+
     Backing::Check(o.Read(p,dst,32u)==32u);for(U i=0;i<32u;++i)Backing::Check(o.ReadByte(dst+i)==payload[i]);
     CloseOriginalDisposalArchiveWithServices(owner,0u,0x13000u,o,o);
     Backing::Check(!o.Handles().Count()&&!o.ReadWord(archive+32u)&&o.ReadWord(archive+16u)==0xffffffffu);

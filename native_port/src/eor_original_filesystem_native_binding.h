@@ -2,6 +2,7 @@
 #include "eor_native_file_handles.h"
 #include "eor_original_filesystem_shutdown.h"
 #include "eor_native_filesystem_init.h"
+#include "eor_native_archive_transaction.h"
 #include <stdexcept>
 
 namespace hulk::eor::source_fields {
@@ -65,12 +66,11 @@ template<class Backing> class OriginalNativeFileSystemBinding:public Backing {
   U CallOriginalDisposalFileSystem(){return this->ReadWord(OriginalFileSystemGlobal);}
   void CallOriginalDisposalOpenStream(U f,U fs,U out,U path,U fmt,U first,U flags,U third,U kind,U type){if(f!=0x826f4908u)throw std::logic_error("unknown filesystem open virtual");(void)Open(fs,out,path,fmt,first,flags,third,kind,type);}
   void CallOriginalDisposalCloseStream(U f,U,U slot){if(f!=0x826f4148u)throw std::logic_error("unknown filesystem close virtual");CloseOriginalFileSystemStream(slot,*this);}
-  // Native-only policy: a missing archive returns failure after one attempt,
-  // instead of the original unbounded manager recovery loop. The caller must
-  // propagate failure before building a special-load request from the stream.
+  // Native-only policy: failed replacement preserves the old live stream
+  // and path. The caller must propagate failure before request admission.
   bool TryOpenArchive(U owner,U index,U mode,U close_scratch,U path_scratch){
     const auto fs=CallOriginalDisposalFileSystem();if(!fs||this->ReadWord(fs)!=OriginalFileSystemVtable||!OriginalArchiveModeFits(mode))return false;
-    return OpenOriginalDisposalArchiveWithRetry(owner,index,mode,close_scratch,*this,[&](auto a,auto b){(void)ReconfigureOriginalDisposalArchive(a,b,path_scratch,*this);},*this,[](){return false;});
+    return TryOpenNativeArchiveTransactional(owner,index,mode,close_scratch,path_scratch,*this);
   }
   U Read(U p,U dest,U count){
     if(this->WriteSpan(dest,count).size()!=count)return 0u;
