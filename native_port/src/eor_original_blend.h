@@ -8,9 +8,9 @@
 
 namespace hulk::eor::xdk {
 // Xenos COLOR factors are RGBA vectors; the alpha equation consumes
-// only their A component. Canonicalize the four scalar aliases before
-// native PSO creation and destination-dependency analysis. Leave all
-// RGB fields, operators and unknown encodings unchanged.
+// only their A component. SRC_ALPHA_SATURATE is (f,f,f,1).
+// Canonicalize scalar aliases before native PSO creation and destination
+// dependency analysis. Preserve RGB fields, operators and unknown encodings.
 inline constexpr uint32_t CanonicalOriginalAlphaBlend(uint32_t word) noexcept {
   const auto scalar=[](uint32_t factor) constexpr noexcept {
     switch(factor) {
@@ -18,6 +18,7 @@ inline constexpr uint32_t CanonicalOriginalAlphaBlend(uint32_t word) noexcept {
       case 5u: return 7u;
       case 8u: return 10u;
       case 9u: return 11u;
+      case 16u: return 1u;
       default: return factor;
     }
   };

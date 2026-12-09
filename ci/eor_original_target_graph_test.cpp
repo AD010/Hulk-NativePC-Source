@@ -2522,7 +2522,7 @@ int main() {
   // Source-only alpha must not require an initialized color attachment;
   // the aliases of destination alpha still do.
   masked_regs->fixed_graphics_state->original_register_values[16+4]=8u;
-  for(uint32_t alias : {4u,5u}) {
+  for(uint32_t alias : {4u,5u,16u}) {
     masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=alias<<16u;
     assert(!gpu::OriginalColorReadsPrior(*masked_regs->fixed_graphics_state,0u));
     assert(gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
@@ -2532,6 +2532,15 @@ int main() {
     assert(gpu::OriginalColorReadsPrior(*masked_regs->fixed_graphics_state,0u));
     assert(!gpu::PlanOriginalNativeTargets(masked_before_clear,1280,720));
   }
+  // Alpha saturation is ONE, whereas RGB saturation depends on dst A.
+  // The same canonical slot state feeds both PSO and the coverage proof.
+  masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=(16u<<16u)|(16u<<24u);
+  const auto saturation_slot=ReadOriginalColorSlotState(*masked_regs->fixed_graphics_state,0u);
+  assert(saturation_slot && saturation_slot->blend==(1u|(1u<<16u)|(1u<<24u)));
+  assert(gpu::OriginalColorReadsPrior(*masked_regs->fixed_graphics_state,0u));
+  masked_regs->fixed_graphics_state->original_register_values[16+4]=7u;
+  masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=16u;
+  assert(gpu::OriginalColorReadsPrior(*masked_regs->fixed_graphics_state,0u));
   masked_regs->fixed_graphics_state->original_register_values[16+21+5+1]=0x00010001u;
   masked_regs->fixed_graphics_state->original_register_values[16+4]=0u;
   masked_before_clear.commands.erase(masked_before_clear.commands.begin()+5);
