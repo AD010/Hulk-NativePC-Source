@@ -1743,8 +1743,11 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         // A full original color clear initializes the entire image even
         // when the pass contains no visible geometry. Such a Resolve is
         // real source content, not an invented or uninitialized texture.
-        if(final_resolved || !colors.contains(source_color) || !dest ||
-           colors.contains(dest) || depth_owners.contains(dest))return reject("Resolve requires initialized color target");
+        if(final_resolved)return reject("color Resolve after terminal Resolve");
+        if(!colors.contains(source_color))return reject("color Resolve source not registered");
+        if(!dest)return reject("color Resolve destination missing");
+        if(colors.contains(dest) || depth_owners.contains(dest))
+          return reject("color Resolve destination aliases attachment");
         const auto extent=graph.extents.at(source_color);
         auto destination=extent;
         // The rotating front buffer keeps its established exact full-image

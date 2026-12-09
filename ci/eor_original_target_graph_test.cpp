@@ -95,6 +95,24 @@ int main() {
     assert(distinct.SharedOwners(owners).empty());
     shared.Invalidate();
     assert(shared.SharedOwners(owners).empty());
+    // A contradiction is permanent even if later Draws repeat a valid
+    // layout. Depth overlap is checked on the actual consumed range.
+    first.original_depth_extent=first.original_color_extent;
+    second.original_depth_extent=second.original_color_extent;
+    auto disjoint=fixed;
+    disjoint.original_register_values[2]=1000u;
+    gpu::OriginalSharedColorEvidence repeated;
+    for(unsigned repeat=0;repeat<4096u;++repeat) {
+      repeated.Observe(first,disjoint,1,true,true,1);
+      repeated.Observe(second,disjoint,1,true,true,1);
+    }
+    repeated.MarkResolve();
+    assert(repeated.SharedOwners(owners)==expected);
+    repeated.Observe(second,fixed,1,true,true,1);
+    repeated.Observe(second,disjoint,1,true,true,1);
+    assert(repeated.SharedOwners(owners).empty());
+    distinct.Observe(second,fixed,1,true,false,1);
+    assert(distinct.SharedOwners(owners).empty());
   }
   {
     // RT0-null does not imply PS-null. Preserve the real bound program,

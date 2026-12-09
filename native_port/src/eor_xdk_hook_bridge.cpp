@@ -6743,6 +6743,35 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
                 reg(0x2104u),reg(0x2200u),reg(0x2202u),reg(0x2000u),reg(0x2002u));
           }
         }
+        // A Resolve is not a Draw. The earlier Draw-only diagnostic
+        // omitted exactly the failing operations in retail run 401.
+        if(target_witness.command<frame->commands.size() &&
+           (last_rejection_!=detail || frame->sequence%120==0)) {
+          const auto& cmd=frame->commands[target_witness.command];
+          if(cmd.kind==CommandKind::Resolve) {
+            const auto* state=cmd.captured_resolve_targets.get();
+            const auto* fixed=cmd.captured_resolve_fixed.get();
+            const auto reg=[&](uint32_t id)->uint64_t {
+              if(fixed)if(const auto value=fixed->ReadOriginalXenosRegister(id))return *value;
+              return uint64_t(UINT32_MAX)+1u;
+            };
+            REXLOG_WARN("[HULK/EOR-RESOLVE-DETAIL] frame={} command={} phase={} selector={} lr={:08X} rt0={:08X} rt0_ready={} source_color={:08X} dsv={:08X} depth_ready={} destination={:08X} surface={:X} color_info={:X} source_rect_present={} destination_point_present={}",
+                frame->sequence,target_witness.command,target_witness.phase,cmd.gpr[1],cmd.lr,
+                target_witness.rt0,target_witness.color_ready,cmd.captured_resolve_color_owner,
+                target_witness.depth,target_witness.depth_ready,cmd.gpr[3],reg(0x2000u),
+                reg(0x2001u),bool(cmd.gpr[2]),bool(cmd.gpr[4]));
+            if(state && state->original_color_extent)
+              REXLOG_WARN("[HULK/EOR-RESOLVE-EXTENT] frame={} command={} rt0_extent={}x{}",
+                  frame->sequence,target_witness.command,state->original_color_extent->width,
+                  state->original_color_extent->height);
+            if(cmd.captured_resolve)
+              REXLOG_WARN("[HULK/EOR-RESOLVE-REGION] frame={} command={} rect={},{},{},{} point={},{}",
+                  frame->sequence,target_witness.command,cmd.captured_resolve->source[0],
+                  cmd.captured_resolve->source[1],cmd.captured_resolve->source[2],
+                  cmd.captured_resolve->source[3],cmd.captured_resolve->destination[0],
+                  cmd.captured_resolve->destination[1]);
+          }
+        }
         ReportRejected(frame->sequence,detail.c_str(),frame.get(),&target_witness);
         return;
       }
