@@ -6400,6 +6400,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     }
   }
 #endif
+  static std::string RejectionCategory(const char* reason) {
+    const std::string_view detail(reason);
+    if(detail.starts_with("Unowned direct XDK texture:"))return "Unowned direct XDK texture";
+    return std::string(detail);
+  }
   void SaveRejectedFrame(const Frame& frame,const char* reason,
       const gpu::OriginalTargetFailureWitness* witness) noexcept {
     try {
@@ -6410,15 +6415,16 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         if(size && size<32768 && std::filesystem::is_directory(value))qa_directory_=value;
       }
       if(qa_directory_.empty() || qa_count_>=12u)return;
-      // Sample each exact failure once, including the first late transition.
-      // A failed file write does not count as a successfully captured frame.
-      if(qa_reasons_.contains(reason))return;
+      // Sample each failure category once. Keep changing resource identities
+      // in the witness, not in the deduplication key.
+      const auto category=RejectionCategory(reason);
+      if(qa_reasons_.contains(category))return;
       const auto file=qa_directory_/("eor-rejected-"+std::to_string(frame.sequence)+".json");
       std::ofstream out(file,std::ios::binary|std::ios::trunc);
       if(!out)return;
       gpu::qa::WriteRejectedFrame(out,frame,reason,witness);
       out.close();
-      if(out) {qa_reasons_.insert(reason);++qa_count_;}
+      if(out) {qa_reasons_.insert(category);++qa_count_;}
     } catch(...) {}
   }
   void ReportRejected(uint64_t sequence,const char* reason,const Frame* source=nullptr,
@@ -6427,9 +6433,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     try {
       // Log transitions, including late first failures; never terminate
       // the noexcept window callback because logging allocated memory.
-      if(last_rejection_!=reason || sequence<=5 || sequence%120==0) {
+      const auto category=RejectionCategory(reason);
+      if(last_rejection_!=category || sequence<=5 || sequence%120==0) {
         REXLOG_WARN("[HULK/EOR-WIN32] frame={} not presented: {}",sequence,reason);
-        last_rejection_=reason;
+        last_rejection_=category;
       }
     } catch (...) {}
   }
@@ -6809,9 +6816,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
             // Record the complete short writer chronology for early loading/world
             // failures in the existing owner log, bounded to four per session.
             if(detail=="original target contract incomplete: Resolve requires initialized color target" &&
-               target_witness.command<32u && early_resolve_prefix_reports_<4u) {
+               early_resolve_prefix_reports_<4u) {
               ++early_resolve_prefix_reports_;
-              for(size_t i=0;i<=target_witness.command;++i) {
+              const size_t begin=target_witness.command<31u?0u:target_witness.command-31u;
+              for(size_t i=begin;i<=target_witness.command;++i) {
                 const auto& event=frame->commands[i];
                 const auto observed=xdk::target_epochs::Observe(*frame,event);
                 const auto* v=observed.targets;
