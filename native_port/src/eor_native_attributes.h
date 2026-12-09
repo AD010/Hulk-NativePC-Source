@@ -39,4 +39,9 @@ std::vector<HostAttribute> DecodeVerifiedAttribute(
 std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
     std::span<const std::byte> source, uint32_t stride, size_t vertex_count,
     VerifiedAttributeLayout verified_layout);
+// Live XDK floating vertex fetch: preserve its IEEE representation for
+// shader execution. Archive decoding above remains strictly finite.
+std::vector<HostAttribute> DecodeRuntimeAttributeBytes(
+    std::span<const std::byte> source,uint32_t stride,size_t vertex_count,
+    VerifiedAttributeLayout verified_layout);
 }

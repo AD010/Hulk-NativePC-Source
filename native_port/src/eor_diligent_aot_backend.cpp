@@ -986,7 +986,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
     } else {
       if(cpu.attributes[i].size()!=cpu.vertex_count || !cpu.integer_attributes[i].empty())
         throw std::invalid_argument("Transient float input incomplete");
-      buffers.host_vertex_slots[i]=add(s.meshes.UploadDecodedAttributes(cpu.attributes[i]));
+      buffers.host_vertex_slots[i]=add(s.meshes.UploadRuntimeDecodedAttributes(cpu.attributes[i]));
     }
   }
   if(!SourceRuntimeSlotMask(cpu.layout,buffers.host_vertex_slots))

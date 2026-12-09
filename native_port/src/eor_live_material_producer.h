@@ -7,6 +7,7 @@
 #include "eor_native_draw_geometry.h"
 #include "eor_clip_coverage.h"
 #include "eor_runtime_vertex_compaction.h"
+#include "eor_runtime_vertex_float.h"
 #include "eor_original_linearized_draw.h"
 #include "eor_spirv_vertex_float_bits.h"
 #include "eor_spirv_point_size.h"
@@ -788,14 +789,14 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
         stream.view=stream.gathered;
       }
     }
-    auto values=model::DecodeVerifiedAttributeBytes(it->second.view,stride,out.vertex_count,*format);
+    auto values=model::DecodeRuntimeAttributeBytes(it->second.view,stride,out.vertex_count,*format);
     if(format->components<4u)for(auto& v:values)v[3]=1.f;
     out.attributes.emplace_back();out.integer_attributes.emplace_back();
     if(input.location==9u) {
       auto& ints=out.integer_attributes.back();ints.reserve(values.size());
       for(const auto& v:values)ints.push_back({uint32_t(v[0]),uint32_t(v[1]),uint32_t(v[2]),uint32_t(v[3])});
     } else {
-      // Store finite IEEE float4 bytes. VK_FORMAT_R32G32B32A32_UINT
+      // Store the original IEEE float4 bytes. VK_FORMAT_R32G32B32A32_UINT
       // reads those SAME bytes for the original scalar asfloat input.
       // Do not send these bits through the 0..255 bone-index uploader.
       out.attributes.back()=std::move(values);
@@ -815,7 +816,7 @@ inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
   for(size_t i=0;i<6;++i) {
     if(g.indices[i]>=g.vertex_count)return false;
     const auto& v=g.attributes.front()[g.indices[i]];
-    if(!std::isfinite(v[3]) || v[3]<=0 ||
+    if(!std::isfinite(v[2]) || !std::isfinite(v[3]) || v[3]<=0 ||
        (v[0]!=v[3] && v[0]!=-v[3]) || (v[1]!=v[3] && v[1]!=-v[3]))return false;
     const unsigned corner=(v[0]>0?1u:0u)|(v[1]>0?2u:0u);
     if(masks[i/3]&(1u<<corner))return false;
@@ -828,6 +829,14 @@ inline bool CoversOriginalClipQuad(const DecodedRuntimeGeometry& g) noexcept {
 // single-triangle full-output pass only from decoded clip coordinates.
 inline bool CoversOriginalFullscreenGeometry(const DecodedRuntimeGeometry& g,
     bool rect_uniform_depth_proven=false) noexcept {
+  // Live float fetches may carry IEEE special values, but they cannot
+  // authorize an initialization proof that relies on shader execution.
+  // Check only candidate screen primitives, not the entire world mesh.
+  if(g.vertex_count>6u || g.indices.size()>6u)return false;
+  for(const auto& slot:g.attributes)
+    for(const auto& vertex:slot)
+      for(const float lane:vertex)
+        if(!model::OriginalVertexFloatFinite(std::bit_cast<uint32_t>(lane)))return false;
   // A genuine admitted RECTLIST has three inputs, not a CPU-expanded
   // six-index quad. Its geometry stage emits the fourth corner. Coverage
   // also requires the separate static VS depth and smooth interface proof.
@@ -936,7 +945,18 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
            (!owner.asset || !owner.wrapper ||
             owner.xdk!=live.original_texture_guest_objects[slot] ||
             !owner.hash || owner.hash!=call.original_pixel_texture_keys[slot]))
-          throw std::invalid_argument("Unowned direct XDK texture");
+          throw std::invalid_argument("Unowned direct XDK texture: draw="+
+              std::to_string(ordinal)+" lr="+std::to_string(call.lr)+
+              " slot="+std::to_string(slot)+" object="+
+              std::to_string(live.original_texture_guest_objects[slot])+
+              " asset="+std::to_string(owner.asset)+" wrapper="+std::to_string(owner.wrapper)+
+              " hash="+std::to_string(call.original_pixel_texture_keys[slot])+
+              " fetch0="+std::to_string(call.observed_shader_constants->pixel_fetch[slot][0])+
+              " fetch1="+std::to_string(call.observed_shader_constants->pixel_fetch[slot][1])+
+              " fetch2="+std::to_string(call.observed_shader_constants->pixel_fetch[slot][2])+
+              " fetch3="+std::to_string(call.observed_shader_constants->pixel_fetch[slot][3])+
+              " fetch4="+std::to_string(call.observed_shader_constants->pixel_fetch[slot][4])+
+              " fetch5="+std::to_string(call.observed_shader_constants->pixel_fetch[slot][5]));
       }
   }
   const auto vs=aot::ResolveOriginalLiveXdkShaderSource(identities,

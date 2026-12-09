@@ -1,4 +1,5 @@
 #include "eor_native_attributes.h"
+#include "eor_runtime_vertex_float.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -34,14 +35,7 @@ uint32_t Read32(const std::byte* p) noexcept {
   return (Read16(p)<<16)|Read16(p+2);
 }
 float HalfToFloat(uint32_t raw) noexcept {
-  const bool negative=(raw&0x8000)!=0;
-  const uint32_t exponent=(raw>>10)&31;
-  const uint32_t mantissa=raw&1023;
-  float v=0;
-  if(exponent==0) v=std::ldexp(float(mantissa),-24);
-  else if(exponent==31) return std::numeric_limits<float>::quiet_NaN();
-  else v=std::ldexp(float(1024+mantissa),int(exponent)-25);
-  return negative?-v:v;
+  return std::bit_cast<float>(OriginalVertexHalfBits(static_cast<uint16_t>(raw)));
 }
 float Convert(const std::byte* p, AttributeEncoding e) {
   switch(e) {
@@ -149,9 +143,10 @@ std::vector<HostAttribute> DecodeVerifiedAttribute(
   return DecodeVerifiedAttributeBytes(mesh.original_vertex_stream,
       mesh.original_vertex_stride,mesh.positions.size(),layout);
 }
-std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
+namespace {
+std::vector<HostAttribute> DecodeAttributeBytes(
     std::span<const std::byte> source,uint32_t stride,size_t vertex_count,
-    VerifiedAttributeLayout layout) {
+    VerifiedAttributeLayout layout,bool runtime_float) {
   const uint32_t bytes=ComponentBytes(layout.encoding);
   const bool packed=layout.encoding==AttributeEncoding::BigUInt10_10_10 ||
                     layout.encoding==AttributeEncoding::BigSNorm10_10_10;
@@ -193,12 +188,28 @@ std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
       const uint32_t component=layout.encoding==AttributeEncoding::BigArgb8 ? (c+1u)%4u :
           layout.encoding==AttributeEncoding::XdkBlendIndicesUInt8x4 ? 3u-c : c;
       const float v=Convert(p+component*bytes,layout.encoding);
-      if(!std::isfinite(v))
+      // IEEE Float32/16 are actual shader inputs in the live Draw ABI.
+      // Only this path may retain a special value. Never synthesize
+      // a zero, clamp a source float, or admit a non-float encoding.
+      if(!OriginalVertexFloatFinite(std::bit_cast<uint32_t>(v)) &&
+         !(runtime_float && (layout.encoding==AttributeEncoding::BigFloat32 ||
+                            layout.encoding==AttributeEncoding::BigFloat16)))
         throw std::invalid_argument("Nonfinite original EoR vertex attribute");
       value[c]=v;
     }
     out.push_back(value);
   }
   return out;
+}
+} // namespace
+std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
+    std::span<const std::byte> source,uint32_t stride,size_t vertex_count,
+    VerifiedAttributeLayout layout) {
+  return DecodeAttributeBytes(source,stride,vertex_count,layout,false);
+}
+std::vector<HostAttribute> DecodeRuntimeAttributeBytes(
+    std::span<const std::byte> source,uint32_t stride,size_t vertex_count,
+    VerifiedAttributeLayout layout) {
+  return DecodeAttributeBytes(source,stride,vertex_count,layout,true);
 }
 }

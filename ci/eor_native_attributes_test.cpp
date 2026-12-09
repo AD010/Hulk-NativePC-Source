@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_native_attributes.h"
+#include "../native_port/src/eor_runtime_vertex_float.h"
 #include <cassert>
 #include <bit>
 #include <cmath>
@@ -28,6 +29,40 @@ NativeIndexedMesh Mesh() {
 }
 }
 int main(){
+ {
+   // Exhaust all IEEE binary16 encodings. Finite values have an
+   // independent arithmetic reference; special encodings retain sign,
+   // exponent and the expanded payload, never a fabricated finite value.
+   std::vector<std::byte> data;
+   data.reserve(131072u);
+   for(uint32_t raw=0;raw<65536u;++raw)U16(data,static_cast<uint16_t>(raw));
+   const auto values=DecodeRuntimeAttributeBytes(data,4,32768u,{0,2,AttributeEncoding::BigFloat16});
+   for(uint32_t raw=0;raw<65536u;++raw) {
+     const uint32_t bits=std::bit_cast<uint32_t>(values[raw/2u][raw%2u]);
+     const uint32_t exponent=(raw>>10u)&31u,fraction=raw&1023u,sign=(raw&32768u)<<16u;
+     uint32_t expected=0;
+     if(exponent==31u)expected=sign|0x7f800000u|(fraction<<13u);
+     else {
+       const float magnitude=exponent?std::ldexp(float(1024u+fraction),int(exponent)-25):
+           std::ldexp(float(fraction),-24);
+       expected=std::bit_cast<uint32_t>(magnitude)|sign;
+     }
+     assert(bits==expected && OriginalVertexHalfBits(static_cast<uint16_t>(raw))==expected);
+   }
+   std::vector<std::byte> floats;
+   constexpr uint32_t patterns[]={0u,0x80000000u,1u,0x80000001u,0x7f800000u,
+       0xff800000u,0x7fc00001u,0xff812345u,0x7f7fffffu,0xff7fffffu};
+   for(auto bits:patterns)U32(floats,bits);
+   const auto exact=DecodeRuntimeAttributeBytes(floats,4,std::size(patterns),
+       {0,1,AttributeEncoding::BigFloat32});
+   for(size_t i=0;i<std::size(patterns);++i) {
+     assert(std::bit_cast<uint32_t>(exact[i][0])==patterns[i]);
+     if(!OriginalVertexFloatFinite(patterns[i]))
+       Reject([&]{(void)DecodeVerifiedAttributeBytes(
+           std::span<const std::byte>(floats).subspan(i*4u,4u),4,1,{0,1,AttributeEncoding::BigFloat32});});
+   }
+   Reject([&]{(void)DecodeRuntimeAttributeBytes(floats,4,1,{0,1,AttributeEncoding::BigFloat32});});
+ }
  {
    // #361 RDC: bone index 5 landed in w although the only weight
    // was x=1.  Do not change the byte order of unrelated UINT8 inputs.

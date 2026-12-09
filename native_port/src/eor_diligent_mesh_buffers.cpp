@@ -149,6 +149,11 @@ uint64_t DiligentMeshUploadBackend::UploadDecodedAttributes(
       if(!std::isfinite(value))return 0;
   return Create(values.data(),values.size_bytes(),3);
 }
+uint64_t DiligentMeshUploadBackend::UploadRuntimeDecodedAttributes(
+    std::span<const model::HostAttribute> values) {
+  if(values.empty() || values.size()>kMaxUploadBytes/sizeof(model::HostAttribute))return 0;
+  return Create(values.data(),values.size_bytes(),3);
+}
 uint64_t DiligentMeshUploadBackend::UploadDecodedIntegerAttributes(
     std::span<const std::array<uint32_t,4>> values) {
   if(values.empty() || values.size()>kMaxUploadBytes/sizeof(values[0]))return 0;

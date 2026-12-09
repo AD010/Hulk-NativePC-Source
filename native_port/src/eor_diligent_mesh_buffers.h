@@ -21,6 +21,9 @@ class DiligentMeshUploadBackend final : public model::NativeMeshUploadBackend {
   // Upload EoR attributes AFTER source-proven BE decoding. The raw Xbox
   // interleaved vertex stream above is never directly a host vertex layout.
   uint64_t UploadDecodedAttributes(std::span<const model::HostAttribute> values) override;
+  // Used only by the authenticated live Draw path, after exact typed
+  // vertex fetch conversion. Static archive uploads remain finite-only.
+  uint64_t UploadRuntimeDecodedAttributes(std::span<const model::HostAttribute> values);
   uint64_t UploadDecodedIntegerAttributes(
       std::span<const std::array<uint32_t,4>>) override;
   void ReleaseBuffer(uint64_t handle) noexcept override;
