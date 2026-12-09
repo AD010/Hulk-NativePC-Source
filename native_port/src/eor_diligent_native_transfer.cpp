@@ -65,10 +65,20 @@ bool SubmitNativeImageTransfer(Diligent::IRenderDevice* device,Diligent::IDevice
     return d.Type==RESOURCE_DIM_TEX_2D && d.ArraySize==1u && d.MipLevels==1u;
   };
   if(!valid(source->GetDesc()) || !valid(destination->GetDesc()))return false;
+  // Use the real host format, not a guest tile or caller-supplied aspect.
+  // All independently allocated scene colors/depths use these formats.
+  bool packed_depth=false;
+  switch(source->GetDesc().Format) {
+    case TEX_FORMAT_RGBA8_UNORM:
+    case TEX_FORMAT_RGBA16_FLOAT: break;
+    case TEX_FORMAT_D24_UNORM_S8_UINT:
+    case TEX_FORMAT_D32_FLOAT_S8X24_UINT:
+    case TEX_FORMAT_D32_FLOAT: packed_depth=true;break;
+    default:return false;
+  }
   const auto verified=PlanNativeImageTransfer(TransferImage(source->GetDesc()),
-      TransferImage(destination->GetDesc()),transfer.region,false);
-  if(!verified || verified->op!=transfer.op || verified->whole_images!=transfer.whole_images)
-    return false;
+      TransferImage(destination->GetDesc()),transfer.region,packed_depth);
+  if(!verified || *verified!=transfer)return false;
   if(transfer.op==NativeTransferOp::Resolve) {
     if(!transfer.whole_images)return ResolveNativeColorRegion(device,context,source,destination,transfer.region);
     ResolveTextureSubresourceAttribs args{};

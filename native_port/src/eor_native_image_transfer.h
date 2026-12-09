@@ -14,12 +14,18 @@ struct NativeTransferImage {
 struct NativeTransferRegion {
   std::array<uint32_t,4> source{}; // left, top, right, bottom
   std::array<uint32_t,2> destination{};
+  constexpr bool operator==(const NativeTransferRegion&) const noexcept=default;
 };
 enum class NativeTransferOp : uint8_t { Copy, Resolve };
 struct NativeImageTransfer {
   NativeTransferOp op;
   NativeTransferRegion region;
   bool whole_images;
+  // Preserve the physical image descriptors and aspect through submission.
+  // A plan for a different allocation shape or aspect is not interchangeable.
+  NativeTransferImage source_image,destination_image;
+  bool packed_depth;
+  constexpr bool operator==(const NativeImageTransfer&) const noexcept=default;
 };
 constexpr bool ValidNativeTransferImage(NativeTransferImage image) noexcept {
   return image.width && image.height && image.width<=INT32_MAX && image.height<=INT32_MAX &&
@@ -46,6 +52,6 @@ inline constexpr std::optional<NativeImageTransfer> PlanNativeImageTransfer(
       !b[0] && !b[1] && src.width==dst.width && src.height==dst.height;
   // Vulkan can resolve a color subregion directly. Never resolve unrelated
   // (possibly undefined) samples into a full-image temporary allocation.
-  return NativeImageTransfer{src.samples==1u?NativeTransferOp::Copy:NativeTransferOp::Resolve,r,whole};
+  return NativeImageTransfer{src.samples==1u?NativeTransferOp::Copy:NativeTransferOp::Resolve,r,whole,src,dst,packed_depth};
 }
 } // namespace hulk::eor::gpu

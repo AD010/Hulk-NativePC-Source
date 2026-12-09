@@ -25,6 +25,8 @@ int main(){
     Check(plan->whole_images==whole && plan->region.source==region.source &&
           plan->region.destination==region.destination);
     Check(plan->op==(samples==1u?NativeTransferOp::Copy:NativeTransferOp::Resolve));
+    Check(plan->source_image==NativeTransferImage{sw,sh,samples,1} &&
+          plan->destination_image==NativeTransferImage{dw,dh,1,1} && plan->packed_depth==depth);
   }
   const NativeTransferImage screen{2560,1600,4,1},resolve{2560,1600,1,1};
   auto p=PlanNativeImageTransfer(screen,resolve,{},false);
@@ -48,6 +50,17 @@ int main(){
   const auto atlas=PlanNativeImageTransfer({1024,1024,1,2},{2048,2048,1,2},
       NativeTransferRegion{{0,0,1024,1024},{1024,0}},true);
   Check(atlas && atlas->op==NativeTransferOp::Copy && !atlas->whole_images);
+  // The same legal copy rectangle is not authorization to use a different
+  // physical source/destination format, extent, or packed-depth aspect.
+  const auto color_atlas=PlanNativeImageTransfer({1024,1024,1,2},{2048,2048,1,2},atlas->region,false);
+  const auto larger_atlas=PlanNativeImageTransfer({1024,1024,1,2},{4096,2048,1,2},atlas->region,true);
+  const auto different_format=PlanNativeImageTransfer({1024,1024,1,3},{2048,2048,1,3},atlas->region,true);
+  Check(color_atlas && larger_atlas && different_format && *atlas!=*color_atlas &&
+        *atlas!=*larger_atlas && *atlas!=*different_format);
+  auto altered=*atlas;altered.region.destination[0]=0;
+  Check(altered!=*atlas);
+  altered=*atlas;altered.whole_images=true;Check(altered!=*atlas);
+  altered=*atlas;altered.op=NativeTransferOp::Resolve;Check(altered!=*atlas);
   const NativeTransferRegion partial{{320,160,960,480},{1280,800}};
   const auto sub=PlanNativeImageTransfer(screen,resolve,partial,false);
   Check(sub && sub->op==NativeTransferOp::Resolve && !sub->whole_images &&
