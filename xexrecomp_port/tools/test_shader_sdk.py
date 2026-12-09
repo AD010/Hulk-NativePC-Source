@@ -159,6 +159,13 @@ def run_indexed_up(methods, compiler, flags, td):
     subprocess.run([compiler, *flags, "-I", str(td), str(test), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
+def run_bound_index(method, compiler, flags, td):
+    (td / "methods.inc").write_text(method + "\n", encoding="utf-8")
+    test = Path(__file__).resolve().parents[1] / "tests" / "bound_index_sdk_test.cpp"
+    exe = td / "bound_index_sdk_test.exe"
+    subprocess.run([compiler, *flags, "-I", str(td), str(test), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("sdk", type=Path, nargs="?")
@@ -172,9 +179,10 @@ def main():
     if a.indexed_up_source_only:
         if a.sdk is not None:
             ap.error("source-only mode does not accept an SDK directory")
-        from patch_sdk_6534 import DRAW_UP_NEW, BEGIN_UP_NEW
+        from patch_sdk_6534 import DRAW_UP_NEW, BEGIN_UP_NEW, BOUND_INDEX_NEW
         with tempfile.TemporaryDirectory(prefix="hulk-indexed-up-") as td:
             run_indexed_up(DRAW_UP_NEW + "\n" + BEGIN_UP_NEW, a.compiler, flags, Path(td))
+            run_bound_index(BOUND_INDEX_NEW, a.compiler, flags, Path(td))
         return
     if a.sdk is None:
         ap.error("SDK directory is required")
@@ -209,6 +217,8 @@ def main():
         indexed = "\n".join(section(source, "HLE_FUNC(" + name + ") {")
             for name in ("D3DDevice_DrawIndexedVerticesUP", "D3DDevice_BeginIndexedVertices"))
         run_indexed_up(indexed, a.compiler, flags, td)
+        run_bound_index(section(source, "HLE_FUNC(D3DDevice_DrawIndexedVertices) {"),
+                        a.compiler, flags, td)
 
 if __name__ == "__main__":
     main()

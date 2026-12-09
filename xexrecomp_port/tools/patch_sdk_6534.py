@@ -14,11 +14,16 @@ INCLUDE_INDEXED = INCLUDE_NEW
 INCLUDE_NEW += '#include "hulk_6534_event.h"\n'
 INCLUDE_EVENT = INCLUDE_NEW
 INCLUDE_NEW += '#include "eor_native_gpu_watchdog.h"\n'
+INCLUDE_WATCHDOG = INCLUDE_NEW
+INCLUDE_NEW += '#include "eor_engine_index_allocation.h"\n'
 OLD = "    uint32_t select = uint32_t(ctx.r[4]);\n    GUEST_ORIG(D3DDevice_SetPredication)(ctx, base);\n    std::lock_guard lock(g_lock);\n    g_tiling.select = select;"
 NEW = "    (void)base;\n    uint32_t select = uint32_t(ctx.r[4]);\n    std::lock_guard lock(g_lock);\n    ::hulk::xex6534::SetPredication(uint32_t(ctx.r[3]), select,\n        [](uint32_t a) { return R8(a); },\n        [](uint32_t a) { return R32(a); },\n        [](uint32_t a, uint8_t v) { W8(a, v); },\n        [](uint32_t a, uint32_t v) { W32(a, v); });\n    g_tiling.select = select;"
 
 REGISTER_OLD = "            for (uint32_t k = 0; k < regs; k++) s.regs[at + k] = R32(dev + kDevBanks[b] + (i + k) * 4);"
 REGISTER_NEW = "            for (uint32_t k = 0; k < regs; k++) {\n                // 6534 emits zero PA_SC_WINDOW_OFFSET outside tiling\n                // (8287BDA0), or negative tile origin in its EDRAM path\n                // (8287BE74..8287BED0). Native tiling uses full surfaces\n                // and SelectedTiles scissoring instead of local tiles.\n                // Keep the real shadow scissor TL/BR; never read a tile\n                // displacement from an unproved guest device word.\n                s.regs[at + k] = (b == 1 && i + k == 0) ? 0u :\n                    R32(dev + kDevBanks[b] + (i + k) * 4);\n            }"
+
+BOUND_INDEX_OLD = "HLE_FUNC(D3DDevice_DrawIndexedVertices) {\n    uint32_t ib = R32(a[0] + kDevIndices);\n    if (!ib) return 0;\n    uint32_t format = R32(ib + XDK_IndexBuffer_Format);\n    gpu::DrawArgs d;\n    d.prim = a[1];\n    d.base_vertex = int32_t(a[2]);\n    d.count = a[4];\n    d.index32 = format >> 31 & 1;\n    // the format's endian where the library keeps one, else the index size's\n    if (XDK_IndexBuffer_Endian != xdk::kUnknown) {\n        d.index_endian = format >> XDK_IndexBuffer_Endian & 3;\n    } else {\n        d.index_endian = d.index32 ? 2 : 1;\n    }\n    // the buffer keeps its CPU address, the library converts it for the GPU itself\n    uint32_t first = R32(ib + XDK_IndexBuffer_Address) + a[3] * (d.index32 ? 4 : 2);\n    d.indices = static_cast<const uint8_t*>(HostPtr(first));\n    Draw(a[0], d);\n    return 0;\n}"
+BOUND_INDEX_NEW = "HLE_FUNC(D3DDevice_DrawIndexedVertices) {\n    // USA 8288E5CC..8288E654: use the same source allocation\n    // contract as EoR. No unchecked 32-bit pointer arithmetic.\n    using namespace ::hulk::eor::native;\n    const uint64_t field = uint64_t(a[0]) + kDevIndices;\n    if (!a[0] || !HulkShaderRange(field, 4)) return 0;\n    const uint32_t ib = R32(uint32_t(field));\n    if (!HulkShaderRange(ib, 32)) return 0;\n    const auto allocation = DecodeEngineIndexAllocation(ib, R32(ib + XDK_IndexBuffer_Format),\n        R32(ib + XDK_IndexBuffer_Address), R32(ib + 28u));\n    if (!allocation || !EngineIndexRangeFits(*allocation, a[3], a[4])) return 0;\n    const uint64_t first = uint64_t(allocation->address) + uint64_t(a[3]) * allocation->element_bytes;\n    const uint64_t bytes = uint64_t(a[4]) * allocation->element_bytes;\n    const uint32_t last = uint32_t(uint64_t(a[3]) + a[4] - 1u);\n    const uint64_t physical_first = uint64_t(allocation->address) + *EngineIndexElementOffset(*allocation, a[3]);\n    const uint64_t physical_last = uint64_t(allocation->address) + *EngineIndexElementOffset(*allocation, last);\n    const uint64_t begin = std::min(first, std::min(physical_first, physical_last));\n    const uint64_t end = std::max(first + bytes,\n        std::max(physical_first, physical_last) + allocation->element_bytes);\n    if (!HulkShaderRange(begin, end - begin)) return 0;\n    gpu::DrawArgs d;\n    d.prim = a[1];\n    d.base_vertex = int32_t(a[2]);\n    d.count = a[4];\n    d.index32 = allocation->element_bytes == 4u;\n    d.index_endian = allocation->endian;\n    // The backend still owns byte-order conversion and fenced memory\n    // lifetime. Preserve its existing representation, including the\n    // independently unresolved 16-bit lane-exchange modes.\n    d.indices = static_cast<const uint8_t*>(HostPtr(uint32_t(first)));\n    Draw(a[0], d);\n    return 0;\n}"
 
 DRAW_UP_OLD = "HLE_FUNC(D3DDevice_DrawIndexedVerticesUP) {\n    constexpr uint32_t kIndex32 = 4;  // the format's bit for D3DFMT_INDEX32\n    gpu::DrawArgs d;\n    d.prim = a[1];\n    d.count = a[4];\n    if (!a[5]) return 0;\n    d.indices = static_cast<const uint8_t*>(HostPtr(a[5]));\n    d.index32 = a[6] & kIndex32;\n    // the title's own big endian indices\n    d.index_endian = d.index32 ? 2 : 1;\n    uint32_t stride = a[8];\n    Draw(a[0], d, a[7], (a[2] + a[3]) * stride, stride);\n    return 0;\n}"
 DRAW_UP_PREV = "HLE_FUNC(D3DDevice_DrawIndexedVerticesUP) {\n    // 6534 wrapper 8288DE90 copies min*stride onward, and subtracts min\n    // from the original indices by passing a negative base vertex.\n    const auto p = ::hulk::xex6534::PlanIndexedUp(a[2], a[3], a[8],\n        a[4], a[6], a[7], a[5]);\n    if (!p) return 0;\n    gpu::DrawArgs d;\n    d.prim = a[1];\n    d.count = a[4];\n    d.base_vertex = p->base_vertex;\n    d.indices = static_cast<const uint8_t*>(HostPtr(a[5]));\n    d.index32 = p->room.index32;\n    d.index_endian = p->room.index_endian;\n    Draw(a[0], d, p->vertex_address, p->room.vertex_bytes, a[8]);\n    return 0;\n}"
@@ -72,6 +77,11 @@ SHADER_OBJECT_FIELDS = {
 }
 
 def validate_shader_object_layout(layout):
+    # The bound index draw shares the verified USA allocation reader.
+    for field, expected in {"Device_IndexBuffer": 0x3094, "IndexBuffer_Format": 0,
+                            "IndexBuffer_Address": 24, "IndexBuffer_Endian": 29}.items():
+        if type(layout.get(field)) is not int or layout[field] != expected:
+            raise ValueError(f"6534 index allocation layout mismatch: {field}")
     for field, expected in SHADER_OBJECT_FIELDS.items():
         if type(layout.get(field)) is not int or layout[field] != expected:
             raise ValueError(f"6534 shader layout mismatch: {field}")
@@ -113,7 +123,7 @@ def patch(source):
         if original.count(after) == 1:
             original = original.replace(after, before)
     if original.count(INCLUDE_NEW) == 0:
-        for previous in (INCLUDE_EVENT, INCLUDE_INDEXED, INCLUDE_PREV):
+        for previous in (INCLUDE_WATCHDOG, INCLUDE_EVENT, INCLUDE_INDEXED, INCLUDE_PREV):
             if original.count(previous) == 1:
                 original = original.replace(previous, INCLUDE)
                 break
@@ -130,7 +140,7 @@ def patch(source):
         if original.count(current) == 0 and original.count(previous) == 1:
             original = original.replace(previous, before)
     pairs = ((INCLUDE, INCLUDE_NEW), (OLD, NEW), (REGISTER_OLD, REGISTER_NEW),
-             (DRAW_UP_OLD, DRAW_UP_NEW), (BEGIN_UP_OLD, BEGIN_UP_NEW),
+             (BOUND_INDEX_OLD, BOUND_INDEX_NEW), (DRAW_UP_OLD, DRAW_UP_NEW), (BEGIN_UP_OLD, BEGIN_UP_NEW),
              (ROOM_OLD, ROOM_NEW), (VERT_OLD, VERT_NEW),
              (VERT_BYTES_OLD, VERT_BYTES_NEW), (VERT_DRAW_OLD, VERT_DRAW_NEW), (WAIT_OLD, WAIT_NEW), (PASS_OLD, PASS_NEW),
              (SHADER_HOOKS_OLD, SHADER_HOOKS_NEW),
