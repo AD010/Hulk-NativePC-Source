@@ -6225,7 +6225,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     const auto sequence=source->sequence;
     try {
       if(!live_source_.Extends(*source) || !ValidateOriginalCommandTimeline(*source) ||
-         NormalizeOriginalSurfaceEpochs(source)!=source)
+         NormalizeOriginalSurfaceEpochsWithProof(source,[&](const Frame& frame) {
+           return ProveOriginalFullColorOverwrites(frame,owner->pack);
+         },gpu::OriginalFullColorOverwriteState)!=source)
         throw std::runtime_error("Live source final epoch or surface identity changed");
       const auto physical=owner->contract.output.backbuffer;
       const auto closed=OriginalTargetContract(*source,physical,owner->pack);
@@ -6681,7 +6683,9 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // Normalize only the native replay copy, after original Draw
       // identity validation and before ALL graph/material/PSO consumers.
       // Keep the original capture intact for the source shader census.
-      const auto replay_frame=NormalizeOriginalSurfaceEpochs(frame);
+      const auto replay_frame=NormalizeOriginalSurfaceEpochsWithProof(frame,[&](const Frame& source) {
+        return ProveOriginalFullColorOverwrites(source,*current);
+      },gpu::OriginalFullColorOverwriteState);
       if(!replay_frame) {
         ReportRejected(frame->sequence,"original surface epoch rebind not proven",frame.get());
         return;

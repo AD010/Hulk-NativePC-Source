@@ -15,6 +15,7 @@
 #include <set>
 #include <vector>
 #include <algorithm>
+#include <utility>
 
 namespace hulk::eor::xdk {
 namespace target_epochs {
@@ -101,10 +102,12 @@ inline void Reserve(const OriginalVsMatrices& live,std::set<uint32_t>& used) {
 } // namespace target_epochs
 
 inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
-    std::shared_ptr<const Frame> source) {
+    std::shared_ptr<const Frame> source,
+    const gpu::OriginalFullColorOverwrites* overwrites=nullptr,
+    gpu::OriginalFullColorOverwriteValidator validate=nullptr) {
   using namespace target_epochs;
   if(!source)return {};
-  const bool independent=gpu::HasIndependentOriginalSurfaceEpochs(*source);
+  const bool independent=gpu::HasIndependentOriginalSurfaceEpochs(*source,overwrites,validate);
   // Ordinary single-layout frames stay on the original zero-copy path.
   std::map<uint32_t,Shape> initial;
   bool changed=false,invalid_shape=false;
@@ -267,5 +270,24 @@ inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochs(
     }
   }
   return ValidateOriginalCommandTimeline(*result)?result:nullptr;
+}
+
+// Avoid expensive shader/geometry analysis on ordinary unchanged frames.
+// If legacy placement would split or reject a source frame, the exact
+// same authenticated overwrite evidence used by the graph may establish
+// independent lifetimes before assigning replay-local image identities.
+template<class Prove>
+inline std::shared_ptr<const Frame> NormalizeOriginalSurfaceEpochsWithProof(
+    std::shared_ptr<const Frame> source,Prove&& prove,
+    gpu::OriginalFullColorOverwriteValidator validate) {
+  auto baseline=NormalizeOriginalSurfaceEpochs(source);
+  if(!source || baseline==source || !validate || !ValidateOriginalCommandTimeline(*source))
+    return baseline;
+  const auto proof=prove(*source);
+  if(proof.frame!=source->sequence || proof.ordinals.empty() ||
+     !gpu::HasIndependentOriginalSurfaceEpochs(*source,&proof,validate))return baseline;
+  // Contradictory logical descriptions must still fail. Do not rescue
+  // a rejected independent normalization with an obsolete backing path.
+  return NormalizeOriginalSurfaceEpochs(std::move(source),&proof,validate);
 }
 } // namespace hulk::eor::xdk

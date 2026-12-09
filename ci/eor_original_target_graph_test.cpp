@@ -2737,6 +2737,42 @@ int main() {
     assert(!gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite));
     assert(!gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite,&proof));
     assert(gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite,&proof,gpu::OriginalFullColorOverwriteState));
+    {
+      // Two explicit lifetimes of the same logical owner; both are
+      // initialized before consumption. The earlier actual Clear uses
+      // a different historical tile placement, the later authenticated
+      // Draw fully replaces it. Legacy placement is not an image identity.
+      auto changing=native_overwrite;
+      auto earlier=Clear(4u,1280u,720u);
+      earlier.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(
+          *changing.calls[0].observed_vs_matrices);
+      auto old_fixed=*overwrite_regs->fixed_graphics_state;
+      old_fixed.original_register_values[1]^=0x400u;
+      earlier.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(old_fixed);
+      const auto bind=changing.commands[3];
+      assert(bind.kind==CommandKind::SetRenderTarget && bind.gpr[2]==4u);
+      changing.commands.insert(changing.commands.begin()+4,{earlier,bind});
+      auto source=std::make_shared<const Frame>(std::move(changing));
+      assert(ValidateOriginalCommandTimeline(*source));
+      assert(gpu::HasIndependentOriginalSurfaceEpochs(*source,&proof,gpu::OriginalFullColorOverwriteState));
+      const auto legacy=NormalizeOriginalSurfaceEpochs(source);
+      assert(legacy && legacy!=source);
+      assert(NormalizeOriginalSurfaceEpochs(source,&proof,gpu::OriginalFullColorOverwriteState)==source);
+      unsigned analyzed=0;
+      const auto selected=NormalizeOriginalSurfaceEpochsWithProof(source,[&](const Frame& original) {
+        ++analyzed;assert(&original==source.get());return proof;
+      },gpu::OriginalFullColorOverwriteState);
+      assert(selected==source && analyzed==1u);
+      const auto stale=NormalizeOriginalSurfaceEpochsWithProof(source,[&](const Frame&) {
+        auto wrong=proof;++wrong.frame;return wrong;
+      },gpu::OriginalFullColorOverwriteState);
+      assert(stale && stale!=source);
+      const auto unchanged=std::make_shared<const Frame>(native_overwrite);
+      analyzed=0;
+      assert(NormalizeOriginalSurfaceEpochsWithProof(unchanged,[&](const Frame&) {
+        ++analyzed;return proof;
+      },gpu::OriginalFullColorOverwriteState)==unchanged && !analyzed);
+    }
     auto stale_overwrite_proof=proof;++stale_overwrite_proof.frame;
     assert(!gpu::HasIndependentOriginalSurfaceEpochs(native_overwrite,&stale_overwrite_proof,gpu::OriginalFullColorOverwriteState));
     auto overwrite_prefix=native_overwrite;overwrite_prefix.commands.resize(overwrite_prefix.commands.size()-2u);
