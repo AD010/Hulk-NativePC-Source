@@ -10,7 +10,7 @@
 using VkDeviceSize=uint64_t;
 using VkBuffer=uint64_t;
 constexpr VkBuffer VK_NULL_HANDLE=0;
-constexpr unsigned kChunkUsage=1,kHostWrite=2,kCbFetch=1;
+constexpr unsigned kChunkUsage=1,kHostWrite=2;
 struct Allocation{uint8_t* map=nullptr;};
 struct Buffer{VkBuffer buffer=0;Allocation mem{};VkDeviceSize size=0;};
 struct Alloc{VkBuffer buffer=0;VkDeviceSize offset=0;uint8_t* cpu=nullptr;};
@@ -29,14 +29,14 @@ struct VulkanBackend{
     Frame frame;
     std::vector<std::unique_ptr<uint8_t[]>> storage;
     std::array<KeptVertices,1> kept_vertices_{};
-    std::vector<VertexFetchConstant> stream_consts_,bound;
+    std::vector<VertexFetchConstant> stream_consts_;
     std::vector<StreamCopy> stream_copies_;
     std::vector<size_t> stream_copy_indices_;
     uint64_t upload_epoch_=1,const_epoch_now_=1,draw_set_=77;
     VkBuffer vertex_buffer_=0,next=1;
     VkDeviceSize ssbo_align_=16;
     struct {struct{uint32_t maxStorageBufferRange=1024;}limits;}props_;
-    unsigned creates=0,destroys=0,binds=0;
+    unsigned creates=0,destroys=0;
     bool fail=false,unmapped=false;
     Frame& CurrentFrame(){return frame;}
     bool CreateBuffer(VkDeviceSize size,unsigned usage,unsigned want,Buffer& b){
@@ -48,9 +48,8 @@ struct VulkanBackend{
     void DestroyBuffer(Buffer& b){++destroys;b={};}
     Alloc Take(ChunkRing&,VkDeviceSize,VkDeviceSize,VkDeviceSize=0);
     bool UploadStreams(const DrawArgs&,const ShaderInfo&,uint32_t,uint32_t);
-    void BindBuffer(uint32_t slot,const void* p,uint32_t size){assert(slot==kCbFetch&&size%sizeof(VertexFetchConstant)==0);auto* f=static_cast<const VertexFetchConstant*>(p);bound.assign(f,f+size/sizeof(*f));++binds;}
     const Buffer& VertexBuffer(){for(auto& b:frame.data.chunks)if(b.buffer==vertex_buffer_)return b;for(auto& b:frame.garbage.buffers)if(b.buffer==vertex_buffer_)return b;std::abort();}
-    void CheckBytes(size_t fetch,uint32_t first,const uint8_t* expected,size_t n){const auto& b=VertexBuffer();const uint32_t offset=uint32_t(bound.at(fetch).address+first);assert(offset<=b.size&&n<=b.size-offset);assert(std::memcmp(b.mem.map+offset,expected,n)==0);}
+    void CheckBytes(size_t fetch,uint32_t first,const uint8_t* expected,size_t n){const auto& b=VertexBuffer();const uint32_t offset=uint32_t(stream_consts_.at(fetch).address+first);assert(offset<=b.size&&n<=b.size-offset);assert(std::memcmp(b.mem.map+offset,expected,n)==0);}
 };
 #include "take.inc"
 #include "streams.inc"
@@ -65,8 +64,8 @@ int main(){
         if(mode==2)s[2].fetch.stride=8;
         if(mode==3)s[2].size=32;
         ShaderInfo vs{{0,1,2},anywhere};DrawArgs d{-2,s.data(),fenced};
-        assert(v.UploadStreams(d,vs,4,7));assert(v.stream_copies_.size()==2&&v.binds==1);
-        for(size_t k=0;k<s.size();++k){const auto stride=s[k].fetch.stride;const uint32_t first=anywhere?s[k].first:std::max(2u*stride,s[k].first);const uint32_t end=anywhere?s[k].size:std::min(6u*stride,s[k].size);v.CheckBytes(k,first-s[k].fetch.address,s[k].data+first-s[k].first,end-first);assert(v.bound[k].format==(s[k].fetch.format|(s[k].endian<<8)));}
+        assert(v.UploadStreams(d,vs,4,7));assert(v.stream_copies_.size()==2);
+        for(size_t k=0;k<s.size();++k){const auto stride=s[k].fetch.stride;const uint32_t first=anywhere?s[k].first:std::max(2u*stride,s[k].first);const uint32_t end=anywhere?s[k].size:std::min(6u*stride,s[k].size);v.CheckBytes(k,first-s[k].fetch.address,s[k].data+first-s[k].first,end-first);assert(v.stream_consts_[k].format==(s[k].fetch.format|(s[k].endian<<8)));}
         ++cases;
     }
     // Fully cached ordinary draw remains in the old chunk even at its end.
@@ -78,16 +77,16 @@ int main(){
     for(bool dedicated:{false,true})for(bool fenced:{false,true})for(unsigned failure=0;failure<3;++failure){
         VulkanBackend v;v.frame.data.size=dedicated?64:128;auto old=v.Take(v.frame.data,v.frame.data.size-16,16);assert(old.cpu);auto used=v.frame.data.used,epoch=v.upload_epoch_;std::array<StreamFetch,3> s{{{a.data(),0,32,0,{0,4,0,0}},{b.data(),0,32,0,{0,4,0,0}},{c.data(),0,32,0,{0,4,0,0}}}};ShaderInfo vs{{0,1,2},true};DrawArgs d{0,s.data(),fenced};v.fail=failure==1;v.unmapped=failure==2;
         assert(v.UploadStreams(d,vs,0,7)==(failure==0));
-        if(failure){assert(v.binds==0&&v.frame.data.at==0&&v.frame.data.used==used&&v.upload_epoch_==epoch&&v.frame.garbage.buffers.empty());}
-        else{assert(v.vertex_buffer_!=old.buffer&&v.binds==1);assert(v.frame.garbage.buffers.size()==unsigned(dedicated));for(unsigned k=0;k<3;++k)v.CheckBytes(k,0,s[k].data,32);if(dedicated)assert(v.frame.data.used==used&&v.upload_epoch_==epoch);else assert(v.frame.data.at==1&&v.frame.data.used==96);}
+        if(failure){assert(v.frame.data.at==0&&v.frame.data.used==used&&v.upload_epoch_==epoch&&v.frame.garbage.buffers.empty());}
+        else{assert(v.vertex_buffer_!=old.buffer);assert(v.frame.garbage.buffers.size()==unsigned(dedicated));for(unsigned k=0;k<3;++k)v.CheckBytes(k,0,s[k].data,32);if(dedicated)assert(v.frame.data.used==used&&v.upload_epoch_==epoch);else assert(v.frame.data.at==1&&v.frame.data.used==96);}
         ++cases;
     }
     // Two streams need a gap when alignment exceeds their byte size.
-    {VulkanBackend v;v.frame.data.size=64;v.ssbo_align_=32;std::array<StreamFetch,2>s{{{a.data(),0,20,0,{0,4,0,0}},{b.data(),0,8,0,{0,4,0,0}}}};ShaderInfo vs{{0,1},true};DrawArgs d{0,s.data(),false};assert(v.UploadStreams(d,vs,0,4));v.CheckBytes(0,0,a.data(),20);v.CheckBytes(1,0,b.data(),8);assert(v.bound[1].address==32&&v.frame.data.used==48);for(unsigned k=40;k<48;++k)assert(v.VertexBuffer().mem.map[k]==0);++cases;}
+    {VulkanBackend v;v.frame.data.size=64;v.ssbo_align_=32;std::array<StreamFetch,2>s{{{a.data(),0,20,0,{0,4,0,0}},{b.data(),0,8,0,{0,4,0,0}}}};ShaderInfo vs{{0,1},true};DrawArgs d{0,s.data(),false};assert(v.UploadStreams(d,vs,0,4));v.CheckBytes(0,0,a.data(),20);v.CheckBytes(1,0,b.data(),8);assert(v.stream_consts_[1].address==32&&v.frame.data.used==48);for(unsigned k=40;k<48;++k)assert(v.VertexBuffer().mem.map[k]==0);++cases;}
     // Empty and absent fetches are deterministic. Invalid inputs cannot bind.
-    for(unsigned mode=0;mode<7;++mode){VulkanBackend v;v.frame.data.size=64;StreamFetch s{nullptr,0,0,0,{0,4,0,0}};ShaderInfo vs{{0},true};DrawArgs d{0,&s,false};if(mode==0)vs.fetches.clear();if(mode==2)s.size=16;if(mode==3)d.streams=nullptr;if(mode==4)v.ssbo_align_=3;if(mode==5)v.props_.limits.maxStorageBufferRange=8;if(mode==6)v.fail=true;const bool ok=mode<2;assert(v.UploadStreams(d,vs,0,4)==ok&&v.binds==unsigned(ok));if(ok){for(unsigned k=0;k<16;++k)assert(v.VertexBuffer().mem.map[k]==0);}++cases;}
+    for(unsigned mode=0;mode<7;++mode){VulkanBackend v;v.frame.data.size=64;StreamFetch s{nullptr,0,0,0,{0,4,0,0}};ShaderInfo vs{{0},true};DrawArgs d{0,&s,false};if(mode==0)vs.fetches.clear();if(mode==2)s.size=16;if(mode==3)d.streams=nullptr;if(mode==4)v.ssbo_align_=3;if(mode==5)v.props_.limits.maxStorageBufferRange=8;if(mode==6)v.fail=true;const bool ok=mode<2;assert(v.UploadStreams(d,vs,0,4)==ok);if(ok){for(unsigned k=0;k<16;++k)assert(v.VertexBuffer().mem.map[k]==0);}++cases;}
     // Multiplying extreme indices by the stride must not wrap into a small valid range.
-    {VulkanBackend v;v.frame.data.size=64;StreamFetch s{a.data(),0,64,0,{0,UINT32_MAX,0,0}};ShaderInfo vs{{0},false};DrawArgs d{INT32_MAX,&s,false};assert(!v.UploadStreams(d,vs,UINT32_MAX,UINT32_MAX)&&v.binds==0&&v.creates==0);++cases;}
-    {VulkanBackend v;v.frame.data.size=64;v.props_.limits.maxStorageBufferRange=8;ShaderInfo vs{};DrawArgs d{};assert(!v.UploadStreams(d,vs,0,0)&&v.binds==0&&v.creates==0);++cases;}
+    {VulkanBackend v;v.frame.data.size=64;StreamFetch s{a.data(),0,64,0,{0,UINT32_MAX,0,0}};ShaderInfo vs{{0},false};DrawArgs d{INT32_MAX,&s,false};assert(!v.UploadStreams(d,vs,UINT32_MAX,UINT32_MAX)&&v.creates==0);++cases;}
+    {VulkanBackend v;v.frame.data.size=64;v.props_.limits.maxStorageBufferRange=8;ShaderInfo vs{};DrawArgs d{};assert(!v.UploadStreams(d,vs,0,0)&&v.creates==0);++cases;}
     std::cout<<cases<<" Vulkan vertex stream ownership cases passed\n";
 }

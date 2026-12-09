@@ -95,6 +95,13 @@ if(HULK_XEX_BUILD_QA)
         message(FATAL_ERROR "Hulk Vulkan query/retirement regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_uniforms.py" "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE vulkan_uniform_test_status)
+    if(NOT vulkan_uniform_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk Vulkan native constant binding regression failed")
+    endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_streams.py" "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
         RESULT_VARIABLE vulkan_stream_test_status)
