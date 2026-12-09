@@ -2707,6 +2707,45 @@ int main() {
     assert(json.find("\"index\":17,\"count\":4,\"reads_all\":1")!=std::string::npos);
     assert(json.find("\"omitted_commands\":503")!=std::string::npos);
   }
+  {
+    // Actual fixed-state coverage gate: stencil can be enabled without
+    // rejecting a fragment. This does NOT credit any DSV contents.
+    auto fixed=*overwrite_regs->fixed_graphics_state;
+    auto live=*overwrite.calls[0].observed_vs_matrices;
+    live.original_depth_guest_object=8u;
+    live.original_depth_extent=live.original_color_extent;
+    auto& control=fixed.original_register_values[16u+21u+5u];
+    auto& front=fixed.original_register_values[16u+13u];
+    auto& back=fixed.original_register_values[16u+12u];
+    for(uint32_t mask=0;mask<=255u;++mask) {
+      front=back=mask<<8u;
+      for(uint32_t cmp=0;cmp<8u;++cmp) {
+        bool always=true;
+        for(uint32_t a:{0u,255u})for(uint32_t b:{0u,255u}) {
+          const auto x=a&mask,y=b&mask;
+          const std::array<bool,8> predicates{false,x<y,x==y,x<=y,x>y,x!=y,x>=y,true};
+          always &= predicates[cmp];
+        }
+        assert(gpu::NativeStencilComparisonAlwaysPass(cmp,static_cast<uint8_t>(mask))==always);
+        control=1u|(cmp<<8u);
+        assert(gpu::OriginalStencilCannotReject(fixed,control)==always);
+        assert(gpu::OriginalFullColorOverwriteState(live,fixed)==always);
+        control=1u|0x80u|(cmp<<8u)|(7u<<20u);
+        assert(gpu::OriginalFullColorOverwriteState(live,fixed)==always);
+        back^=1u;
+        assert(!gpu::OriginalFullColorOverwriteState(live,fixed));
+        back^=1u;
+      }
+    }
+    control=1u|0x80u|(7u<<8u);
+    assert(!gpu::OriginalFullColorOverwriteState(live,fixed)); // back NEVER
+    control=1u|(7u<<8u)|2u|(1u<<4u);
+    assert(!gpu::OriginalFullColorOverwriteState(live,fixed)); // depth LESS
+    control=1u|(7u<<8u)|2u|(7u<<4u);
+    assert(gpu::OriginalFullColorOverwriteState(live,fixed));
+    live.original_depth_guest_object=0u;
+    assert(!gpu::OriginalFullColorOverwriteState(live,fixed)); // missing DSV
+  }
   gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
   {
     auto fixed=*overwrite_regs->fixed_graphics_state;

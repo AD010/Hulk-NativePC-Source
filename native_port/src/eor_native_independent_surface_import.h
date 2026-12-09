@@ -70,6 +70,21 @@ inline bool OriginalStencilMayPass(const xdk::OriginalXdkFixedGraphicsState& fix
   return ((faces&1u) && may_pass((control>>8u)&7u,fixed.ReadOriginalXenosRegister(0x210du))) ||
       ((faces&2u) && may_pass((control>>20u)&7u,fixed.ReadOriginalXenosRegister(0x210cu)));
 }
+// An enabled stencil test need not reject color fragments. Preserve the
+// actual native pipeline's shared reference/mask limitation in two-sided
+// mode. Full color coverage never implies initialized depth or stencil.
+inline bool OriginalStencilCannotReject(const xdk::OriginalXdkFixedGraphicsState& fixed,
+                                        uint32_t control) noexcept {
+  if(!(control&1u))return true;
+  const auto front=fixed.ReadOriginalXenosRegister(0x210du);
+  const auto back=fixed.ReadOriginalXenosRegister(0x210cu);
+  if(!front || !back)return false;
+  const bool two_sided=(control&0x80u)!=0u;
+  if(two_sided && ((*front^*back)&0x00ffffffu))return false;
+  const auto read_mask=static_cast<uint8_t>(*front>>8u);
+  return NativeStencilComparisonAlwaysPass((control>>8u)&7u,read_mask) &&
+      (!two_sided || NativeStencilComparisonAlwaysPass((control>>20u)&7u,read_mask));
+}
 inline constexpr bool OriginalDepthMayPass(uint32_t control) noexcept {
   return !(control&2u) || ((control>>4u)&7u)!=0u;
 }

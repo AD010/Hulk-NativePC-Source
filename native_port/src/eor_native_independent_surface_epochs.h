@@ -23,6 +23,12 @@ inline constexpr bool OriginalDepthReadsPrior(uint32_t control) noexcept {
   const uint32_t compare=(control>>4u)&7u;
   return (control&2u) && compare!=0u && compare!=7u;
 }
+// Native comparison truth table. A zero read mask reduces both operands
+// to zero. With any nonzero mask, only ALWAYS accepts every possible
+// stencil/reference pair. This proves color coverage, not stencil writes.
+inline constexpr bool NativeStencilComparisonAlwaysPass(uint32_t compare,uint8_t read_mask) noexcept {
+  return compare==7u || (!read_mask && (compare==2u || compare==3u || compare==6u));
+}
 // Bound upper targets with zero channel masks are logical selections,
 // not native image writes. The final graph and the independent importer
 // use exactly the same negative admission predicate.

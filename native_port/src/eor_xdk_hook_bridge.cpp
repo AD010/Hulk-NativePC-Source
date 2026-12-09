@@ -4809,7 +4809,7 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       if(!vertex || !pixel || !alpha || alpha->flags ||
          !aot::ScalarGuaranteedFullOutput(vertex->spirv,true) ||
          // OriginalFullColorOverwriteState above already proves stencil
-         // disabled and depth disabled or ALWAYS, with full color writes.
+         // cannot reject and depth disabled or ALWAYS, with full color writes.
          // A real original FragDepth export cannot reject color coverage
          // in this state. The target graph still tracks depth separately.
          !aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true,true))continue;
