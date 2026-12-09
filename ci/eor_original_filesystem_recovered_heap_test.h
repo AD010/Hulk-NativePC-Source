@@ -3,6 +3,7 @@
 #include "eor_native_special_worker.h"
 #include "eor_original_vm_heap_backend.h"
 #include "eor_original_dataset_reader.h"
+#include "eor_original_dataset_compressed_stream.h"
 #include <cstring>
 #include <array>
 #include <atomic>
@@ -81,6 +82,19 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
     U CallOriginalFileStreamErrorCode(){return 5u;}void CallOriginalFileStreamReport(U){++reports;}
     void CopyOriginalFileStreamBytes(U d,U s,U n){auto from=ReadSpan(s,n);auto to=WriteSpan(d,n);Check(from.size()==n&&to.size()==n);std::copy(from.begin(),from.end(),to.begin());}
   };
+  struct CompressedOps:OriginalNativeFileSystemBinding<Backing>{
+    using U=std::uint32_t;
+    using OriginalNativeFileSystemBinding<Backing>::OriginalNativeFileSystemBinding;
+    void CallOriginalCompressedRegister(U p){(void)RegisterOriginalFileStream(p,*this);}
+    void CallOriginalCompressedUnregister(U p){UnregisterOriginalFileStreamWithForget(p,*this,[&](U b,U stream){ForgetOriginalSharedFileBuffer(b,stream,*this);});}
+    U CallOriginalCompressedStreamMode(U f,U p){return CallOriginalFileStreamMode(f,p);}
+    void CopyOriginalCompressedBytes(U d,U s,U n){CopyOriginalFileStreamBytes(d,s,n);}
+    // This test contains only raw blocks. Compressed input must not be
+    // silently treated as decoded bytes by an invented codec.
+    U CallOriginalCompressedCodecConstruct(U){std::abort();}
+    void CallOriginalCompressedDecode(U,U,U,U){std::abort();}
+    void CallOriginalCompressedCodecDestroy(U){std::abort();}
+  };
   namespace fsys=std::filesystem;
   struct Temp{fsys::path path;Temp(){std::random_device rd;for(unsigned i=0;i<100u;++i){path=fsys::temp_directory_path()/("hulk-eor-"+std::to_string(rd()));if(fsys::create_directory(path))return;}std::abort();}~Temp(){std::error_code ec;fsys::remove_all(path,ec);}} temp;
   auto filename=temp.path/"payload.arc",missing=temp.path/"missing.arc";
@@ -91,7 +105,7 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
   {std::ofstream f(filename,std::ios::binary);f.write(reinterpret_cast<const char*>(payload.data()),static_cast<std::streamsize>(payload.size()));Backing::Check(bool(f));}
   constexpr U fs=OriginalFileSystemStorage,slot=0x10800u,path=0x11000u,fmt=0x11200u,dst=0x20000u;
   for(U type=0;type<3u;++type){
-    OriginalNativeFileSystemBinding<Backing> o(0x10000u,0x10400u,0x10500u,0x10600u);
+    CompressedOps o(0x10000u,0x10400u,0x10500u,0x10600u);
     o.InitializeHeap();
     o.WriteWord(OriginalFileSystemGlobal,fs);o.WriteWord(fs,OriginalFileSystemVtable);o.WriteWord(OriginalFileSystemVtable+12u,0x826ce030u);o.WriteWord(OriginalFileSystemVtable+4u,0x826f4908u);o.WriteWord(OriginalFileSystemVtable+8u,0x826f4148u);
     for(U vt:{0x82073a48u,0x82073aa0u}){const bool b=vt==0x82073aa0u;o.WriteWord(vt,b?0x826f5d18u:0x826f57d0u);o.WriteWord(vt+4u,b?0x826f6198u:0x826f5200u);o.WriteWord(vt+8u,b?0x826f5bb0u:0x826f52a0u);o.WriteWord(vt+16u,b?0x826f5b80u:0x826f53a8u);o.WriteWord(vt+12u,b?0x826f5bb8u:0x826f52d8u);o.WriteWord(vt+28u,0x826f5488u);o.WriteWord(vt+40u,0x826f54a8u);o.WriteWord(vt+72u,b?0x826f5e80u:0x826f51a8u);}
@@ -137,6 +151,26 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
     DestroyOriginalDatasetReader(reader,o);Backing::Check(o.Handles().Count()==1u);
     ConstructOriginalDatasetReader(reader,o);AttachOriginalDatasetReader(reader,p,0u,0u,1u,o);
     o.WriteWord(slot,0u);DestroyOriginalDatasetReader(reader,o);Backing::Check(!o.Handles().Count()&&!o.ReadWord(fs+20u));fsys::remove(namesfile);
+    // Actual block framing with raw (size-word zero) payloads. The physical
+    // stream crosses 64KiB in the first header; logical position excludes
+    // each 8-byte frame header. Wrapper and buffer are borrowed/owned apart.
+    constexpr U cap=4096u,base=65530u,wrapper=0x24800u,block_scratch=0x24840u;
+    const auto blockfile=temp.path/"blocks.arc";
+    auto sample=[](U i){return static_cast<unsigned char>(i*17u+(i>>8u));};
+    {std::ofstream f(blockfile,std::ios::binary);std::string prefix(base,'x');f.write(prefix.data(),static_cast<std::streamsize>(prefix.size()));
+      for(U block=0;block<5u;++block){const char header[8]={0,0,0,0,0,0,16,0};f.write(header,8);for(U i=0;i<cap;++i)f.put(static_cast<char>(sample(block*cap+i)));}Backing::Check(bool(f));}
+    o.Put(path,blockfile.string());Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));p=o.ReadWord(slot);
+    Backing::Check(o.CallOriginalReaderStreamSeek(o.ReadWord(o.ReadWord(p)+12u),p,base,0u)==base);
+    const auto buffer=o.CallOriginalSharedBufferAllocate(cap,16u);Backing::Check(buffer!=0u);
+    Backing::Check(ConstructOriginalCompressedStream(wrapper,p,buffer,cap,o)==wrapper&&o.ReadWord(0x82ed3620u)==2u&&o.ReadWord(wrapper+8u)==base);
+    U logical=0u;
+    for(U n:{3u,4095u,8192u}){Backing::Check(ReadOriginalCompressedStream(wrapper,dst,n,block_scratch,o)==n);for(U i=0;i<n;++i)Backing::Check(o.ReadByte(dst+i)==sample(logical+i));logical+=n;
+      Backing::Check(o.ReadWord(wrapper+8u)==base+logical&&o.ReadWord(wrapper+12u)==base+((logical+cap-1u)/cap)*(cap+8u));}
+    Backing::Check(SeekOriginalCompressedStream(wrapper,7u,1u,block_scratch,o)==base+logical+7u);logical+=7u;
+    Backing::Check(SeekOriginalCompressedStream(wrapper,base+logical+11u,0u,block_scratch,o)==base+logical+11u);logical+=11u;
+    Backing::Check(ReadOriginalCompressedStream(wrapper,dst,32u,block_scratch,o)==32u);for(U i=0;i<32u;++i)Backing::Check(o.ReadByte(dst+i)==sample(logical+i));
+    DestroyOriginalCompressedStream(wrapper,o);Backing::Check(o.Handles().Count()==1u&&o.ReadWord(0x82ed3620u)==1u);
+    o.CallOriginalSharedBufferFree(buffer);CloseOriginalFileSystemStream(slot,o);Backing::Check(!o.Handles().Count()&&!o.ReadWord(fs+20u)&&!o.ReadWord(0x82ed3620u));fsys::remove(blockfile);
     // Exhaust the actual descriptor free list at its source boundary. No
     // synthetic allocator return: the guarded heap sees an empty list.
     const U free_head=o.ReadWord(Backing::HeapManager()+196u);
