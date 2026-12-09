@@ -27,6 +27,29 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
   // The old wrapper must be retired within this frame. Otherwise a later
   // rebind could change overlapping original contents after the transfer.
   std::map<uint32_t,size_t> last_use;
+  // The final authenticated color Resolve ends this frame's raster work.
+  // Explicit target selections after it belong to the next frame, as in
+  // PlanCapturedOriginalNativeTargets. Do not count them as a reuse of
+  // the old wrapper. A malformed suffix or open prefix grants no waiver.
+  size_t raster_end=source.commands.size();
+  const auto& present=source.commands.back();
+  if(present.kind==Kind::Present && present.gpr[0]==device && present.gpr[1]) {
+    size_t i=source.commands.size()-1u;
+    while(i && source.commands[i-1u].gpr[0]==device &&
+          xdk::IsOriginalTerminalTargetSelection(source.commands[i-1u].kind,
+                                                 source.commands[i-1u].gpr[1]))--i;
+    if(i) {
+      const auto& terminal=source.commands[i-1u];
+      if(terminal.kind==Kind::Resolve && terminal.gpr[0]==device &&
+         !terminal.gpr[1] && terminal.gpr[3]==present.gpr[1] &&
+         terminal.captured_resolve_color_owner && terminal.captured_resolve_targets &&
+         terminal.captured_resolve_fixed &&
+         terminal.captured_resolve_targets->original_guest_device==device &&
+         terminal.captured_resolve_fixed->original_guest_device==device &&
+         terminal.captured_resolve_targets->original_rt0_guest_object==
+             terminal.captured_resolve_color_owner)raster_end=i;
+    }
+  }
   const auto remember=[&](const Live* live,size_t i) {
     if(!live)return;
     if(live->original_rt0_guest_object)last_use[live->original_rt0_guest_object]=i;
@@ -34,7 +57,7 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
       for(const auto& a:*live->original_color_attachments)
         if(a.guest_object)last_use[a.guest_object]=i;
   };
-  for(size_t i=0;i<source.commands.size();++i) {
+  for(size_t i=0;i<raster_end;++i) {
     const auto& cmd=source.commands[i];
     if(cmd.kind==Kind::SetRenderTarget && cmd.gpr[2])last_use[cmd.gpr[2]]=i;
     if(cmd.draw_ordinal<source.calls.size()) {
@@ -87,7 +110,7 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
     if(live.original_color_attachments)
       for(const auto& a:*live.original_color_attachments)if(a.guest_object)seen.insert(a.guest_object);
   };
-  for(size_t i=0;i<source.commands.size();++i) {
+  for(size_t i=0;i<raster_end;++i) {
     const auto& cmd=source.commands[i];
     if(cmd.gpr[0]!=device)return;
     if(cmd.kind==Kind::SetRenderTarget) {

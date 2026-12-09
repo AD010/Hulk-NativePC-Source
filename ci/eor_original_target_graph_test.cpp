@@ -92,7 +92,7 @@ int main() {
       return gpu::ImportOriginalSampleHandoffs(f,dev,{old,next},{shadow,ds},
           [&](uint32_t id){return id==old||id==next;});
     };
-    for(bool reverse:{false,true})for(unsigned mode=0;mode<22;++mode) {
+    for(bool reverse:{false,true})for(unsigned mode=0;mode<26;++mode) {
       Frame f;
       const auto w=reverse?640u:1280u,h=reverse?360u:720u;
       const auto nw=reverse?1280u:640u,nh=reverse?720u:360u;
@@ -142,11 +142,22 @@ int main() {
           c[8].captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(l);break;}
         case 20:c[4].gpr[0]=dev+4;break;
         case 21:c[7].captured_clear->flags=1;c[7].captured_clear->has_color=true;break;
+        // A captured terminal Resolve seals the current frame. A future
+        // bind of the old owner is not a use in the current frame.
+        case 22:case 23:case 24:case 25:{
+          auto terminal=resolve(live(next,nw,nh,ds),fixed(b,0x400));
+          terminal.gpr[3]=front;
+          if(mode==25)terminal.captured_resolve_fixed.reset();
+          if(mode==23)c.insert(c.end()-1,command(CommandKind::SetRenderTarget,0,old));
+          c.insert(c.end()-1,terminal);
+          if(mode!=23)c.insert(c.end()-1,command(CommandKind::SetRenderTarget,0,old));
+          if(mode==24)c.insert(c.end()-1,clear(live(old,w,h),fixed(a,0x400),1));
+          break;}
         default:break;
       }
       const auto p=plan(f);
       assert(p.depth.empty());
-      if(mode==0u || mode==16u)assert(p.color==expected);
+      if(mode==0u || mode==16u || mode==22u)assert(p.color==expected);
       else assert(p.color.empty());
       if(mode==0u) {
         std::map<uint32_t,uint32_t> existing{{99u,old}};
