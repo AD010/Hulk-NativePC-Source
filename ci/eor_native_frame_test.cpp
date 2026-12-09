@@ -107,9 +107,20 @@ int main() {
     const uint64_t exact=uint64_t(2560)*1600*(4*8+4*8+8)+uint64_t(19)*320*180*4;
     assert(OriginalTargetGraphFitsBudget(graph,frame,exact));
     assert(!OriginalTargetGraphFitsBudget(graph,frame,exact-1));
+    // Direct Vulkan regional Resolve writes the destination without a
+    // full-image scratch allocation. Preserve the exact budget boundary.
     graph.partial_msaa_sources.insert(1);
+    assert(OriginalTargetGraphFitsBudget(graph,frame,exact));
+    assert(!OriginalTargetGraphFitsBudget(graph,frame,exact-1));
+    graph.partial_msaa_sources.insert(2); // depth is not a color source
     assert(!OriginalTargetGraphFitsBudget(graph,frame,exact));
-    assert(OriginalTargetGraphFitsBudget(graph,frame,exact+uint64_t(2560)*1600*8));
+    graph.partial_msaa_sources.erase(2);
+    graph.partial_msaa_sources.insert(3); // Resolve destination, not RT
+    assert(!OriginalTargetGraphFitsBudget(graph,frame,exact));
+    graph.partial_msaa_sources.erase(3);
+    graph.sample_counts[1]=1;
+    assert(!OriginalTargetGraphFitsBudget(graph,frame,exact));
+    graph.sample_counts[1]=4;
     graph.partial_msaa_sources.clear();
     graph.extents.erase(3);
     assert(!OriginalTargetGraphFitsBudget(graph,frame));

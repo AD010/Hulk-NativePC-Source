@@ -25,9 +25,11 @@ void Put(xdk::OriginalShaderRegisters& data,xdk::OriginalShaderStage stage,
 }
 int main() {
   {
+    // SRC_ALPHA_SATURATE is (f,f,f,1); only its alpha factor maps
+    // to ONE. The exhaustive checks below also preserve every RGB bit.
     constexpr std::array<uint32_t,32> expected{
         0,1,2,3,6,7,6,7,10,11,10,11,12,13,14,15,
-        16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31};
+        1,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31};
     constexpr uint32_t mask=(31u<<16u)|(31u<<24u);
     for(uint32_t src=0;src<32;++src)
       for(uint32_t dst=0;dst<32;++dst)
