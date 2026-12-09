@@ -35,7 +35,7 @@ template<class Ops> void CloseOriginalDisposalArchive(std::uint32_t owner,std::u
 // the final stack argument. The original retries indefinitely until a stream
 // exists: caller must supply a progressing real filesystem/recovery service.
 // Archive topology must be externally serialized across unlock/reconfigure.
-template<class Ops,class Reconfigure,class FileSystem> bool OpenOriginalDisposalArchiveWithServices(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure,FileSystem& filesystem){
+template<class Ops,class Reconfigure,class FileSystem,class Retry> bool OpenOriginalDisposalArchiveWithRetry(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure,FileSystem& filesystem,Retry retry){
   ops.LockOriginalDisposalTicket(owner+4u,0xffffffffu);
   const auto archive=FindOriginalDisposalArchiveByIndex(owner,index,ops);
   // Original exits with the lock held on a missing archive. Preserve
@@ -53,9 +53,13 @@ template<class Ops,class Reconfigure,class FileSystem> bool OpenOriginalDisposal
     filesystem.CallOriginalDisposalOpenStream(ops.ReadWord(ops.ReadWord(fs)+4u),fs,archive+32u,path,0x82002dd0u,mode62?1u:0u,flags,mode61?1u:0u,8u,mode68?2u:1u);
     ops.WriteWord(0x82ed362cu,0u);
     if(ops.ReadWord(archive+32u))break;
-    const auto manager=ops.ReadWord(0x82e72ddcu);ops.CallOriginalDisposalOpenRetry(ops.ReadWord(ops.ReadWord(manager)+92u),manager);
+    if(!retry())return false;
   }while(!ops.ReadWord(archive+32u));
   return true;
+}
+// Default wrapper retains original unlimited retry and manager callback.
+template<class Ops,class Reconfigure,class FileSystem> bool OpenOriginalDisposalArchiveWithServices(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure,FileSystem& filesystem){
+  return OpenOriginalDisposalArchiveWithRetry(owner,index,mode,close_scratch,ops,reconfigure,filesystem,[&](){const auto manager=ops.ReadWord(0x82e72ddcu);ops.CallOriginalDisposalOpenRetry(ops.ReadWord(ops.ReadWord(manager)+92u),manager);return true;});
 }
 template<class Ops,class Reconfigure> bool OpenOriginalDisposalArchiveWithReconfigure(std::uint32_t owner,std::uint32_t index,std::uint32_t mode,std::uint32_t close_scratch,Ops& ops,Reconfigure reconfigure){
   return OpenOriginalDisposalArchiveWithServices(owner,index,mode,close_scratch,ops,reconfigure,ops);

@@ -1,0 +1,97 @@
+#pragma once
+#include "eor_original_filesystem_native_binding.h"
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <vector>
+
+inline void TestOriginalNativeFileSystemBinding(){
+  using U=std::uint32_t;using namespace hulk::eor::source_fields;
+  struct Backing{
+    std::map<U,std::vector<std::byte>> blocks;U next=0x100000u,reports=0;std::vector<U> locks;
+    static void Check(bool b){if(!b)std::abort();}
+    Backing(){blocks[0x82000000u].resize(0x74000u);blocks[0x82ed3000u].resize(0x1000u);blocks[0x10000u].resize(0x40000u);}
+    std::span<std::byte> WriteSpan(U a,U n){auto i=blocks.upper_bound(a);if(i==blocks.begin())return {};--i;auto offset=a-i->first;if(offset>i->second.size()||n>i->second.size()-offset)return {};return std::span<std::byte>(i->second).subspan(offset,n);}
+    std::span<const std::byte> ReadSpan(U a,U n){return WriteSpan(a,n);}
+    U ReadByte(U a){auto s=ReadSpan(a,1u);Check(s.size()==1u);return std::to_integer<U>(s[0]);}
+    U ReadWord(U a){auto s=ReadSpan(a,4u);Check(s.size()==4u);U v=0;for(auto b:s)v=(v<<8u)|std::to_integer<U>(b);return v;}
+    void WriteByte(U a,U v){auto s=WriteSpan(a,1u);Check(s.size()==1u);s[0]=std::byte(v&255u);}
+    void WriteWord(U a,U v){auto s=WriteSpan(a,4u);Check(s.size()==4u);for(unsigned i=0;i<4u;++i)s[i]=std::byte((v>>(24u-i*8u))&255u);}
+    void Put(U p,const std::string& s){for(U i=0;i<s.size();++i)WriteByte(p+i,static_cast<unsigned char>(s[i]));WriteByte(p+static_cast<U>(s.size()),0u);}
+    std::string Text(U p){std::string s;for(U i=0;i<260u;++i){auto c=ReadByte(p+i);if(!c)return s;s+=static_cast<char>(c);}std::abort();}
+    U Alloc(U n){auto p=next;next+=(n+255u)&~255u;Check(blocks.emplace(p,std::vector<std::byte>(n)).second);return p;}
+    void Free(U p){if(p)Check(p>=0x100000u&&blocks.erase(p)==1u);}
+    // The fixture provides real bounded host storage, but not the game heap.
+    // Exercise the production heap ABI adapter rather than bypassing it.
+    struct Heap{Backing& o;
+      U AcquireSmallPool(U n,U b){Check((n==b&&(n==12u||n==28u||n==32u))||(n==796u&&b==1u)||(n==824u&&b==29u));return o.Alloc(n);}
+      void ReleaseSmallPool(U p,U n,U b){Check((n==b||(n==796u&&b==1u)||(n==824u&&b==29u))&&o.blocks.at(p).size()==n);o.Free(p);}
+      U AllocateVmRaw(U n,U a,U m,U e){Check((a==4u||a==64u)&&!m&&e==1u);return o.Alloc(n);}
+      void ReleaseVmRawAllocation(U p){o.Free(p);}
+      U AllocateGuarded(U h,U a,U b,U n,U align,U m,U e,U scratch){Check(h==0x82ed2cc8u&&!a&&!b&&n==65536u&&align==64u&&!m&&!e&&scratch==0x10700u);return o.Alloc(n)|1u;}
+      void Release(U h,U d){Check(h==0x82ed2cc8u);o.Free(d&~1u);}
+    } heap{*this};
+    OriginalFileSystemHeapServices<Heap> alloc{heap,0x82ed2cc8u,0x10700u};
+    U AllocateVmValue(U n,U b){return alloc.AllocateVmValue(n,b);}void ReleaseVmValue(U p,U n,U b){alloc.ReleaseVmValue(p,n,b);}
+    U CallOriginalFileSystemAllocateRecord(U n){return alloc.CallOriginalFileSystemAllocateRecord(n);}void CallOriginalFileSystemFreeRecord(U p){alloc.CallOriginalFileSystemFreeRecord(p);}
+    U CallOriginalArchivePathAllocate(U n){return alloc.CallOriginalArchivePathAllocate(n);}void CallOriginalArchivePathFree(U p){alloc.CallOriginalArchivePathFree(p);}
+    U CallOriginalSharedBufferAllocate(U n,U a){return alloc.CallOriginalSharedBufferAllocate(n,a);}void CallOriginalSharedBufferFree(U p){alloc.CallOriginalSharedBufferFree(p);}
+    U CallOriginalDisposalDescriptorAllocate(U a,U b,U n,U align){return alloc.CallOriginalDisposalDescriptorAllocate(a,b,n,align);}void CallOriginalDisposalDescriptorRelease(U d){alloc.CallOriginalDisposalDescriptorRelease(d);}
+    void LockOriginalDisposalTicket(U a,U t){Check(t==0xffffffffu&&std::find(locks.begin(),locks.end(),a)==locks.end());locks.push_back(a);}void UnlockOriginalDisposalTicket(U a){Check(!locks.empty()&&locks.back()==a);locks.pop_back();}
+    void CallOriginalFileSystemInitializeAllocator(){std::abort();}void CallOriginalFileSystemLockInit(U){std::abort();}void CallOriginalFileSystemRegisterExit(U){std::abort();}
+    void CallOriginalFileStreamSplitPath(U p,U drive,U dir,U stem,U ext){auto s=Text(p);auto slash=s.find_last_of("/\\");auto start=slash==std::string::npos?0u:slash+1u;auto dot=s.find_last_of('.');if(dot==std::string::npos||dot<start)dot=s.size();auto prefix=s.size()>1u&&s[1]==':'?2u:0u;Put(drive,s.substr(0,prefix));Put(dir,s.substr(prefix,start-prefix));Put(stem,s.substr(start,dot-start));Put(ext,s.substr(dot));}
+    U CallOriginalFileStreamErrorCode(){return 5u;}void CallOriginalFileStreamReport(U){++reports;}
+    void CopyOriginalFileStreamBytes(U d,U s,U n){auto from=ReadSpan(s,n);auto to=WriteSpan(d,n);Check(from.size()==n&&to.size()==n);std::copy(from.begin(),from.end(),to.begin());}
+  };
+  namespace fsys=std::filesystem;
+  struct Temp{fsys::path path;Temp(){std::random_device rd;for(unsigned i=0;i<100u;++i){path=fsys::temp_directory_path()/("hulk-eor-"+std::to_string(rd()));if(fsys::create_directory(path))return;}std::abort();}~Temp(){std::error_code ec;fsys::remove_all(path,ec);}} temp;
+  auto filename=temp.path/"payload.arc",missing=temp.path/"missing.arc";
+#ifndef _WIN32
+  auto large=temp.path/"large.arc";
+#endif
+  std::vector<unsigned char> payload(70019u);for(U i=0;i<payload.size();++i)payload[i]=static_cast<unsigned char>(i*13u+(i>>8u));
+  {std::ofstream f(filename,std::ios::binary);f.write(reinterpret_cast<const char*>(payload.data()),static_cast<std::streamsize>(payload.size()));Backing::Check(bool(f));}
+  constexpr U fs=OriginalFileSystemStorage,slot=0x10800u,path=0x11000u,fmt=0x11200u,dst=0x20000u;
+  for(U type=0;type<3u;++type){
+    OriginalNativeFileSystemBinding<Backing> o(0x10000u,0x10400u,0x10500u,0x10600u);
+    o.WriteWord(OriginalFileSystemGlobal,fs);o.WriteWord(fs,OriginalFileSystemVtable);o.WriteWord(OriginalFileSystemVtable+12u,0x826ce030u);o.WriteWord(OriginalFileSystemVtable+4u,0x826f4908u);o.WriteWord(OriginalFileSystemVtable+8u,0x826f4148u);
+    for(U vt:{0x82073a48u,0x82073aa0u}){const bool b=vt==0x82073aa0u;o.WriteWord(vt,b?0x826f5d18u:0x826f57d0u);o.WriteWord(vt+4u,b?0x826f6198u:0x826f5200u);o.WriteWord(vt+12u,b?0x826f5bb8u:0x826f52d8u);o.WriteWord(vt+28u,0x826f5488u);o.WriteWord(vt+40u,0x826f54a8u);o.WriteWord(vt+72u,b?0x826f5e80u:0x826f51a8u);}
+    o.WriteWord(0x82073a94u,0u);o.WriteWord(0x82073a98u,1u);o.WriteWord(0x82073a9cu,2u);
+    o.Put(0x82073a2cu,"r+b");o.Put(0x82073a28u,"r+");o.Put(0x82002dd0u,"rb");o.Put(0x82002e4cu,"r");o.Put(0x82073a24u,"w+b");o.Put(0x82073a20u,"w+");o.Put(0x82072f00u,"wb");o.Put(0x8204836cu,"w");
+    o.Put(path,filename.string());o.Put(fmt,"rb");
+    Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));U p=o.ReadWord(slot),handle=o.ReadWord(p+792u);
+    Backing::Check(o.Handles().Count()==1u&&!o.Shutdown(fs)&&OriginalFileStreamSize(p,0x10600u,o)==payload.size());
+    Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type)&&o.ReadWord(slot)==p&&o.Handles().Count()==1u);
+    Backing::Check(SeekOriginalBufferedFileStream(p,65530u,0u,o)==65530u&&o.Read(p,dst,32u)==32u);
+    for(U i=0;i<32u;++i)Backing::Check(o.ReadByte(dst+i)==payload[65530u+i]);
+    Backing::Check(SeekOriginalBufferedFileStream(p,70016u,0u,o)==70016u&&o.Read(p,dst,20u)==3u&&o.Read(p,dst,20u)==0u);
+    Backing::Check(o.Read(p,0xfffffff0u,32u)==0u);
+    CloseOriginalFileSystemStream(slot,o);Backing::Check(!o.ReadWord(slot)&&!o.Handles().Count()&&!o.Handles().Close(handle));
+    // Type 3 opens, then rejects the owned stream. Native cleanup must close.
+    Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,3u)&&!o.Handles().Count()&&!o.ReadWord(fs+20u));
+    o.Put(path,missing.string());Backing::Check(!o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type)&&!o.Handles().Count()&&!o.ReadWord(fs+20u));
+    o.Put(fmt,"wb");Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));p=o.ReadWord(slot);Backing::Check(o.ReadWord(p)==0x82073a48u);
+    for(U i=0;i<16u;++i)o.WriteByte(dst+i,payload[i]);
+    Backing::Check(WriteOriginalFileStream(p,dst,16u,0x10600u,o)==16u&&!FlushOriginalFileStreamFailed(p,o)&&TellOriginalFileStream(p,o)==16u&&SeekOriginalFileStream(p,0xfffffff8u,1u,o)==8u);
+    CloseOriginalFileSystemStream(slot,o);{std::ifstream f(missing,std::ios::binary);std::vector<unsigned char> actual((std::istreambuf_iterator<char>(f)),{});Backing::Check(actual.size()==16u&&std::equal(actual.begin(),actual.end(),payload.begin()));}fsys::remove(missing);
+#ifndef _WIN32
+    {std::ofstream f(large,std::ios::binary);}fsys::resize_file(large,0x100000007ull);o.Put(path,large.string());o.Put(fmt,"rb");Backing::Check(o.Open(fs,slot,path,fmt,0u,1u,0u,8u,type));p=o.ReadWord(slot);Backing::Check(OriginalFileStreamSize(p,0x10600u,o)==0x100000007ull);CloseOriginalFileSystemStream(slot,o);fsys::remove(large);
+#endif
+    // Real archive owner/index path, not just direct stream factory calls.
+    constexpr U owner=0x12000u,node=0x12100u,archive=0x12200u,original=0x12300u;
+    o.WriteWord(owner+52u,node);o.WriteWord(node+12u,node);o.WriteWord(node+16u,0u);o.WriteWord(node+24u,archive);o.WriteWord(owner+72u,4096u);
+    o.Put(original,filename.string());const auto owned_path=o.CallOriginalArchivePathAllocate(static_cast<U>(filename.string().size()+1u));o.Put(owned_path,filename.string());
+    o.WriteWord(archive+8u,owned_path);o.WriteWord(archive+12u,original);o.WriteWord(archive+16u,0xffffffffu);o.WriteWord(archive+24u,1u);
+    Backing::Check(o.TryOpenArchive(owner,0u,0u,0x13000u,0x13100u));p=o.ReadWord(archive+32u);handle=o.ReadWord(p+792u);
+    Backing::Check(o.TryOpenArchive(owner,0u,0u,0x13000u,0x13100u)&&o.ReadWord(archive+32u)==p&&o.ReadWord(p+792u)==handle&&o.Handles().Count()==1u);
+    Backing::Check(o.Read(p,dst,32u)==32u);for(U i=0;i<32u;++i)Backing::Check(o.ReadByte(dst+i)==payload[i]);
+    CloseOriginalDisposalArchiveWithServices(owner,0u,0x13000u,o,o);
+    Backing::Check(!o.Handles().Count()&&!o.ReadWord(archive+32u)&&o.ReadWord(archive+16u)==0xffffffffu);
+    o.Put(original,missing.string());Backing::Check(!o.TryOpenArchive(owner,0u,0u,0x13000u,0x13100u)&&!o.ReadWord(archive+32u)&&!o.ReadWord(0x82ed362cu)&&!o.Handles().Count());
+    ReleaseOriginalArchivePath(o.ReadWord(archive+8u),o);
+    Backing::Check(!o.Handles().Count()&&!o.ReadWord(fs+20u)&&o.Shutdown(fs)&&!o.Shutdown(fs)&&o.blocks.size()==3u&&o.locks.empty());
+  }
+}
