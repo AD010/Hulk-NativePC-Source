@@ -2008,6 +2008,8 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     std::span<const float> ps=constants.ps_abi==FloatRegisterAbi::Direct256
         ? std::span<const float>(regs.pixel) : std::span<const float>(constants.pixel);
     std::vector<float> corrected_tone_pixel;
+    Diligent::ITextureView* corrected_tone_source=nullptr;
+    const VerifiedEorSampler* corrected_tone_identity=nullptr;
     const auto& tone_pass=s.selected->pipeline;
     const bool tone_composite=constants.ps_abi==FloatRegisterAbi::Direct256 &&
         OriginalToneComposite(tone_pass.original_effect_hash,tone_pass.original_pass_index,
@@ -2020,7 +2022,9 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
         const auto& id=image.identity;
         const auto guest=id.original_resolved_guest_object;
         if(id.stage!=OriginalSamplerStage::Pixel || id.original_fetch_register!=0u || !guest ||
+           !s.format.original_graph.HasResolve(guest) ||
            s.format.original_graph.HasDepthResolve(guest) ||
+           s.format.original_graph.HasFloat24DepthResolve(guest) ||
            !s.format.original_graph.extents.contains(guest))continue;
         const auto& fetch=regs.pixel_fetch[0];
         const auto view=ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],
@@ -2030,7 +2034,8 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
         if(!srv || !srv->GetTexture())continue;
         const auto logical=s.format.original_graph.SourceExtent(guest,s.frame.original_guest);
         const auto& actual=srv->GetTexture()->GetDesc();
-        if(actual.Type!=Diligent::RESOURCE_DIM_TEX_2D || actual.MipLevels!=1u)continue;
+        if(actual.Type!=Diligent::RESOURCE_DIM_TEX_2D || actual.MipLevels!=1u ||
+           actual.ArraySize!=1u || actual.SampleCount!=1u)continue;
         const auto correction=OriginalToneHalfTexelCorrection(
             tone_pass.original_effect_hash,tone_pass.original_pass_index,
             tone_pass.original_vertex_shader_sha256,tone_pass.original_pixel_shader_sha256,
@@ -2041,6 +2046,9 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
           corrected_tone_pixel[kToneSourceParamsRegister*4u]=(*correction)[0];
           corrected_tone_pixel[kToneSourceParamsRegister*4u+1u]=(*correction)[1];
           ps=std::span<const float>(corrected_tone_pixel);
+          // Preserve the exact resolved view identity for the actual binding.
+          corrected_tone_source=srv;
+          corrected_tone_identity=&id;
         }
         break;
       }
@@ -2085,6 +2093,9 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
       auto* variable=resources->GetVariableByName(stage,
           image.identity.exact_shader_variable_name.c_str());
       if(!srv || !variable)return false;
+      // The corrected Source0Map constants must describe the actual SRV
+      // bound to this draw, never a different resolved image.
+      if(&image.identity==corrected_tone_identity && srv!=corrected_tone_source)return false;
       // Legacy compiled banks lack the optional extent block. Preserve their
       // existing binding admission; only new 2D level-zero lowering needs it.
       const auto* extent_variable=resources->GetVariableByName(stage,
