@@ -164,10 +164,17 @@ struct DiligentEorDirectBackend::State {
       if(pc_prompt_images.size()>=128u)pc_prompt_images.clear();
       std::vector<uint8_t> pixels;
       const auto fit=[&](const ui::OriginalPcUiImage& image,bool animated) {
-        return selection->mash?
-            ui::FitPcMashPromptImage(image.rgba,image.width,image.height,animated,srgb):
-            ui::FitPcPromptImage(image.rgba,image.width,image.height,
-                                 original.Width,original.Height,srgb);
+        if(selection->mash) {
+          if(animated)return ui::FitPcMashPromptImage(image.rgba,image.width,image.height,true,srgb);
+          auto cell=ui::FitPcSingleKeyPromptImage(image.rgba,image.width,image.height,
+                                                 64u,64u,token,srgb);
+          return ui::FitPcMashPromptImage(cell,64u,64u,false,srgb);
+        }
+        if(!selection->directional && !selection->mouse_motion)
+          return ui::FitPcSingleKeyPromptImage(image.rgba,image.width,image.height,
+                                               original.Width,original.Height,token,srgb);
+        return ui::FitPcPromptImage(image.rgba,image.width,image.height,
+                                    original.Width,original.Height,srgb);
       };
       const auto asset=selection->asset;
       if(!asset.empty()) {

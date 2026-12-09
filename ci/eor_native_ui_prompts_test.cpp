@@ -247,6 +247,37 @@ int main(){
   Check(fit[(16u*64u)*4u+3u]==255);
   Check(fit[(48u*64u)*4u+3u]==0);
   Check(FitPcPromptImage(source,4,4,64,64).empty());
+  // The authentic PC Space art is 128x32. In a 32x32 A slot the old
+  // uniform fit made it only eight rows high. The compact native key
+  // remains in the same 32x32 slot, with opaque keyboard ink, not an
+  // enlarged or distorted copy of the original art.
+  const std::vector<uint8_t> wide_space(128u*32u*4u,255u);
+  for(uint32_t size:{16u,32u,64u}) {
+    const auto strip=FitPcPromptImage(wide_space,128,32,size,size);
+    const auto compact=FitPcSingleKeyPromptImage(wide_space,128,32,size,size,"Space");
+    Check(compact==RasterPcKeycap("Space",size,size));
+    Check(compact.size()==strip.size() && compact!=strip);
+    const auto height=[&](const std::vector<uint8_t>& image) {
+      uint32_t rows=0;
+      for(uint32_t y=0;y<size;++y) {
+        bool opaque=false;
+        for(uint32_t x=0;x<size;++x)opaque|=image[(size_t(y)*size+x)*4u+3u]!=0;
+        rows+=opaque?1u:0u;
+      }
+      return rows;
+    };
+    Check(height(compact)>2u*height(strip));
+    Check(FitPcSingleKeyPromptImage(wide_space,128,32,size,size,"MouseLeft")==strip);
+  }
+  Check(FitPcSingleKeyPromptImage(wide_space,128,32,128,32,"Space")==wide_space);
+  Check(FitPcSingleKeyPromptImage(wide_space,32,32,32,32,"Space").empty());
+  const auto compact_cell=FitPcSingleKeyPromptImage(wide_space,128,32,64,64,"Space");
+  const auto compact_atlas=FitPcMashPromptImage(compact_cell,64,64,false);
+  Check(compact_atlas.size()==256u*64u*4u);
+  for(uint32_t frame=0;frame<4u;++frame)for(uint32_t y=0;y<64u;++y)
+    Check(std::equal(compact_cell.data()+size_t(y)*64u*4u,
+      compact_cell.data()+size_t(y+1u)*64u*4u,
+      compact_atlas.data()+(size_t(y)*256u+frame*64u)*4u));
   auto mips=BuildPcPromptMips({255,0,0,255,0,0,0,0,0,0,0,0,0,0,0,0},2,2,2);
   Check(mips.size()==2 && mips[1].width==1 && mips[1].height==1);
   Check(mips[1].rgba==std::vector<uint8_t>({255,0,0,64}));

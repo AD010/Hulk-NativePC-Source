@@ -349,6 +349,21 @@ inline std::vector<uint8_t> FitPcPromptImage(const std::vector<uint8_t>& src,
   }
   return result;
 }
+// A wide PC Space/Enter texture can become a nearly unreadable strip
+// when the original controller button owns a square slot. Reuse the
+// existing compact PC keycap renderer in that specific case. This is a
+// native keyboard presentation choice, not a modification of the EoR
+// widget geometry, sampled mip lattice, action binding or source ring.
+inline std::vector<uint8_t> FitPcSingleKeyPromptImage(const std::vector<uint8_t>& src,
+    uint32_t sw,uint32_t sh,uint32_t w,uint32_t h,std::string_view token,bool srgb=false) {
+  if(!sw || !sh || sw>4096u || sh>4096u || !w || !h || w>256u || h>256u ||
+     src.size()!=size_t(sw)*sh*4u)return {};
+  if((token=="Space" || token=="Enter") && uint64_t(sw)*h>2ull*sh*w) {
+    auto compact=RasterPcKeycap(token,w,h);
+    if(!compact.empty())return compact;
+  }
+  return FitPcPromptImage(src,sw,sh,w,h,srgb);
+}
 // Actual retail PC mash textures have two horizontal frames; the USA
 // Xbox texture descriptor for all four buttons is 256x64, BC3, one mip,
 // four 64x64 frames. Preserve the source frame boundaries and sample the

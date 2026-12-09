@@ -218,6 +218,21 @@ int main(){
   Check(ClassifyPcSettingsFocus(false,std::nullopt,true)==PcSettingsFocus::Unknown);
   Check(ClassifyPcSettingsFocus(std::nullopt,std::nullopt,true)==PcSettingsFocus::Unknown);
   Check(ClassifyPcSettingsFocus(true,std::nullopt,true)==PcSettingsFocus::Lost);
+  // Actual #411 sequence: async held confirm can precede queued Win32
+  // action. It must be neutral to the old storage menu until the message
+  // arrives. Neither the unowned row nor a hidden selector is captured.
+  for(bool expanded:{false,true})for(bool queued:{false,true})for(bool held:{false,true}) {
+    Check(PcSettingsNeedsKeyInspection(expanded,queued,held)==(expanded||queued||held));
+    for(auto focus:{PcSettingsFocus::Owned,PcSettingsFocus::Lost,PcSettingsFocus::Unknown})
+      Check(PcSettingsConsumeIdleKeys(expanded,held,focus)==
+            (focus==PcSettingsFocus::Owned && (expanded||held)));
+  }
+  for(size_t i=0;i<kNativePcPageRows;++i) {
+    Check(OriginalPcVisualSlot(i,kSettingsDefinition)==i);
+    Check(OriginalPcVisualSlot(OriginalPcVisualSlot(i,kFrontendSettingsDefinition),kFrontendSettingsDefinition)==i);
+  }
+  Check(OriginalPcVisualSlot(3,kFrontendSettingsDefinition)==4);
+  Check(OriginalPcVisualSlot(4,kFrontendSettingsDefinition)==3);
   PcSettingsEscapeEdges escape;
   Check(!escape.Poll(true,true,false,false).consume);
   auto edge=escape.Poll(true,true,true,true);
@@ -509,6 +524,13 @@ int main(){
   Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_guest_swap_fps_cap"),"0")=="Unlimited");
   Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_original_music_volume"),"-1")=="Game default");
   Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_bind_primary"),"MouseLeft, F")=="LMB / F");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_city_far_plane"),"10000.000000")=="10000");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_city_lod_multiplier"),"5.000000")=="5");
+  Check(PcStorageDisplayValue(*FindPcMenuRow("hulk_mouse_sensitivity"),"0.250000")=="0.25");
+  Check(CompactPcDecimal("-0.0001000")=="-0.0001");
+  Check(CompactPcDecimal("1.00001")=="1.00001");
+  for(auto text:{"",".","-.0","1.","1.0.0","1.0e0","1x.000","nan","inf","2560x1600"})
+    Check(CompactPcDecimal(text)==text);
 
   // Actual selector loss during the shortcut poll restores the
   // native entry but leaves a new Escape tap for retail input.

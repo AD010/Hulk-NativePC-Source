@@ -936,7 +936,8 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
   if(shortcut.base!=base || !g_original_pc_storage_menu.Owns(shortcut.root.id.object,shortcut.row.id.object))
     return false;
   const bool expanded=g_original_pc_storage_menu.HasOpenPage();
-  if(!expanded && !(edges&(Space|Enter)))return false;
+  const bool confirm_held=(held&(Space|Enter))!=0u;
+  if(!ui::PcSettingsNeedsKeyInspection(expanded,(edges&(Space|Enter))!=0u,confirm_held))return false;
   try {
     const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
     const auto flags=ui::WidgetWord(root,16,read);
@@ -964,6 +965,9 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
       return g_original_pc_storage_menu.ReleaseFocus(root,row,restore);
     }
     if(visibility!=ui::PcSettingsFocus::Owned)return false;
+    // A simultaneous direction edge cannot authorize the legacy confirm.
+    if(!expanded && !(edges&(Space|Enter)))
+      return ui::PcSettingsConsumeIdleKeys(expanded,confirm_held,visibility);
     ui::PcEvent event=ui::PcEvent::None;
     if(expanded && (edges&(E|MouseRight)))event=ui::PcEvent::Back;
     else if(edges&(Space|Enter))event=ui::PcEvent::Select;
@@ -971,7 +975,8 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
     else if(edges&Down)event=ui::PcEvent::Down;
     else if(edges&Left)event=ui::PcEvent::Decrease;
     else if(edges&Right)event=ui::PcEvent::Increase;
-    if(event==ui::PcEvent::None)return expanded;
+    if(event==ui::PcEvent::None)
+      return ui::PcSettingsConsumeIdleKeys(expanded,confirm_held,visibility);
     auto paint=[&](const ui::PcMenuVisual& frame){
       return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
     };

@@ -207,6 +207,21 @@ inline std::string_view PcStorageNextValue(const options::PcMenuRow& row,
   }
   return forward?values.front():values.back();
 }
+// CVar reads use a fixed decimal spelling (e.g. 10000.000000).
+// Remove only insignificant trailing decimal zeroes, not any digits of
+// the actual value. Do not round, parse through floating point, truncate
+// a binding, or change the spelling persisted to TOML.
+inline std::string_view CompactPcDecimal(std::string_view value) noexcept {
+  const auto dot=value.find('.');
+  if(dot==std::string_view::npos || dot==0u || dot+1u==value.size())return value;
+  const size_t start=value.front()=='-'?1u:0u;
+  if(start==dot)return value;
+  for(size_t i=start;i<value.size();++i)
+    if(i!=dot && (value[i]<'0' || value[i]>'9'))return value;
+  while(value.size()>dot+1u && value.back()=='0')value.remove_suffix(1u);
+  if(value.size()==dot+1u)value.remove_suffix(1u);
+  return value;
+}
 // Presentation only: keep persisted/runtime values untouched. The retail
 // font accepts ASCII; do not feed its setter unsupported control bytes.
 inline std::string PcStorageDisplayValue(const options::PcMenuRow& row,std::string_view value) {
@@ -241,6 +256,8 @@ inline std::string PcStorageDisplayValue(const options::PcMenuRow& row,std::stri
     });
     if(!out.empty())return out;
   }
+  if(row.kind==options::PcMenuRowKind::Choice || row.kind==options::PcMenuRowKind::Number)
+    value=CompactPcDecimal(value);
   std::string out;
   for(unsigned char c:value) {
     if(out.size()>=100u)break;

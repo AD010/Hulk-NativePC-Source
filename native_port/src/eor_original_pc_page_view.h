@@ -12,6 +12,18 @@
 
 namespace hulk::eor::ui {
 inline constexpr size_t kNativePcPageRows=7;
+// The #411 USA frontend video shows the SFX label above Music, although
+// the stock property enumeration is Music, SFX, Dialog. Map the logical
+// row to the actual displayed order on this authenticated frontend only.
+// Keep its value widget paired with the same stock label. The separate
+// pause page is not proven to share this ordering.
+inline constexpr size_t OriginalPcVisualSlot(size_t row,uint32_t definition) noexcept {
+  if(definition==kFrontendSettingsDefinition) {
+    if(row==3u)return 4u;
+    if(row==4u)return 3u;
+  }
+  return row;
+}
 struct PcMenuVisual {
   std::string title,compact;
   std::array<std::string,kNativePcPageRows> rows{};
@@ -302,9 +314,10 @@ class OriginalPcNativePageView {
     std::array<OriginalPcTextSlot,kNativePcPageRows> labels,values;
     std::array<uint32_t,2*kNativePcPageRows> objects{};
     for(size_t i=0;i<kNativePcPageRows;++i) {
-      const auto group=i<3u?game->object:audio->object;
-      const auto row=find(group,WidgetSymbol(label_names[i]));
-      const auto value=find(group,WidgetSymbol(value_names[i]));
+      const size_t authored=OriginalPcVisualSlot(i,root->definition);
+      const auto group=authored<3u?game->object:audio->object;
+      const auto row=find(group,WidgetSymbol(label_names[authored]));
+      const auto value=find(group,WidgetSymbol(value_names[authored]));
       if(!row || row->definition!=kMenuItemTemplate || row->parent!=group)
         return Fail("MenuItemTxt identity",i);
       if(!value || value->parent!=group)return Fail("value identity",i);
