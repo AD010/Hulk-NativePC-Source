@@ -732,12 +732,12 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
      !scene.ResolveOriginalIntermediate(4) ||
      !scene.IntermediateColorSRV(4))
     throw std::runtime_error("Sequential native target initialization failed");
-  // Actual partial FP16 4x MSAA Resolve. Preserve red outside the
-  // destination region and update only its 16x8 bottom-right corner.
+  // Actual direct regional FP16 4x MSAA Resolves, no whole-image scratch.
+  // Preserve red outside both destination regions; the already initialized
+  // destination remains sampleable and every FP16 pixel is checked below.
   clear.color={0,0,1,1};
   const eor::xdk::OriginalResolveRegion region{{0,0,16,8},{16,8}};
   const eor::xdk::OriginalResolveRegion second_region{{16,0,32,8},{0,8}};
-  bool scratch_ready=false;
   auto combined=clear;
   combined.flags=0x11;
   combined.color={0,1,0,1};
@@ -749,10 +749,10 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
      !scene.ClearVerifiedOriginalXdk(clear,{w/2,h/2}) ||
      scene.ClearVerifiedOriginalXdk(combined,{w/2,h/2}) ||
      !scene.ClearVerifiedOriginalXdk(rect_clear,{w/2,h/2}) ||
-     !scene.ResolveOriginalIntermediate(4,region,false,&scratch_ready) ||
-     !scratch_ready ||
-     !scene.ResolveOriginalIntermediate(4,second_region,scratch_ready,&scratch_ready) ||
-     !scratch_ready)
+     !scene.ResolveOriginalIntermediate(4,region) ||
+     !scene.IntermediateColorSRV(4) ||
+     !scene.ResolveOriginalIntermediate(4,second_region) ||
+     !scene.IntermediateColorSRV(4))
     throw std::runtime_error("Partial FP16 MSAA Resolve failed");
   // A nonzero logical-only RT0 has no image. Only an explicit null RT0
   // can consume the separately authenticated depth surface for a ClearF.
