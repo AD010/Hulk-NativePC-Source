@@ -77,4 +77,35 @@ template<class Ops,class Open,class Queue> NativeSpecialSubmission SubmitNativeS
   if(!enqueue(service+3212u,cmd,1u)){DeleteOriginalDisposalResourceRequest(request,ops);ops.ReleaseVmValue(cmd,36u,36u);return fail(NativeSpecialAdmission::QueueRejected);}
   return {NativeSpecialAdmission::Queued,(blocking&255u)?cmd:0u};
 }
+// Native worker completion for commands admitted by SubmitNativeSpecialRequest.
+// The loader callback owns any partial resource construction on failure and
+// returns zero only after retiring those partial resources. No real resource
+// virtual is replaced here. Retained command ownership remains with producer.
+enum class NativeSpecialCompletion { Loaded, CacheHit, Cancelled, LoadFailed };
+template<class Ops,class Load> NativeSpecialCompletion CompleteNativeSpecialRequest(std::uint32_t cmd,Ops& ops,Load load){
+  const auto owner=ops.ReadWord(cmd+4u),key=ops.ReadWord(cmd+8u),request=ops.ReadWord(cmd+28u);
+  const bool retained=ops.ReadByte(cmd+24u)!=0u;
+  OriginalDisposalResourceServices<Ops> services(ops);
+  OriginalOwnerRegistryStorage<Ops> tree(ops);
+  const auto lookup=services.CallOriginalDisposalResourceLookup(owner,key);
+  auto outcome=NativeSpecialCompletion::Cancelled;
+  std::uint32_t result=0u;
+  if(lookup.existing_count){
+    if(lookup.resource){result=lookup.resource;outcome=NativeSpecialCompletion::CacheHit;}
+    else{
+      result=load(owner,request);
+      outcome=result?NativeSpecialCompletion::Loaded:NativeSpecialCompletion::LoadFailed;
+      if(!result)(void)ConsumeOriginalDisposalRequest(owner,key,ops,tree);
+    }
+  }
+  // The prepared request belongs to this command on every completion path,
+  // including hits and cancellation. Streams themselves remain owner-owned.
+  if(request)DeleteOriginalDisposalResourceRequest(request,ops);
+  ops.WriteWord(cmd+28u,0u);ops.WriteWord(cmd+32u,retained?result:0u);
+  if(!retained){
+    if(outcome==NativeSpecialCompletion::Loaded)services.CallOriginalDisposalResourcePublish(owner,result,key);
+    ops.ReleaseVmValue(cmd,36u,36u);
+  }
+  return outcome;
+}
 } // namespace hulk::eor::source_fields
