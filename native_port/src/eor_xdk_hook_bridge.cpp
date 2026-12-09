@@ -3340,7 +3340,10 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       }
     }
   }
-  if (draw.original_engine_shader_method && draw.observed_vs_matrices) {
+  const auto read_material_textures=[&](const std::array<uint32_t,16>& bound,
+      OriginalTextureOwners* witnesses) noexcept -> OriginalPixelTextureKeys {
+    if(witnesses)*witnesses={};
+    if(!draw.original_engine_shader_method || !draw.observed_vs_matrices)return {};
     const auto& owner=*draw.original_engine_shader_method;
     // A nested material can replace the thread's last descriptor before
     // this original Draw. Recover only the exact current material context;
@@ -3350,18 +3353,18 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     const auto applied=remembered.value_or(UsaAppliedMaterial{});
     if (owner.original_decal_item_material_binding_verified &&
         ValidOriginalDecalItemMaterialBinding(draw)) {
-      draw.original_pixel_texture_keys=ReadUsaMaterialPixelTextures(
+      return ReadUsaMaterialPixelTextures(
           owner.original_decal_material_context_guest,owner.original_decal_material_word0,
-          owner.original_decal_material_word8,draw.observed_vs_matrices->original_texture_guest_objects,
-          ReadGuest,guest_base,&draw.original_pixel_texture_owners);
+          owner.original_decal_material_word8,bound,
+          ReadGuest,guest_base,witnesses);
     } else if (owner.original_engine_item_abi_verified &&
                owner.original_engine_item_material_source_verified &&
                owner.original_pass_vs_ps_xdk_binding_verified) {
-      draw.original_pixel_texture_keys=ReadUsaItemPixelTextures(
+      return ReadUsaItemPixelTextures(
           applied,owner.original_pass_material_context_guest,
           owner.original_engine_render_item_material_guest,
-          draw.observed_vs_matrices->original_texture_guest_objects,ReadGuest,guest_base,
-          &draw.original_pixel_texture_owners);
+          bound,ReadGuest,guest_base,
+          witnesses);
     } else if (owner.original_pass_vs_ps_xdk_binding_verified &&
                owner.original_pass_sampler_slots_verified &&
                applied.context &&
@@ -3385,13 +3388,18 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // exact ERTexture -> live XDK object merely because no sampler
       // setter appeared for that slot in this pass. Actual shader
       // sampling and live fetch controls are still checked below.
-      draw.original_pixel_texture_keys=ReadUsaMaterialPixelTextures(
+      return ReadUsaMaterialPixelTextures(
           owner.original_pass_material_context_guest,
           applied.selector,applied.parameters,
-          draw.observed_vs_matrices->original_texture_guest_objects,
-          ReadGuest,guest_base,&draw.original_pixel_texture_owners);
+          bound,
+          ReadGuest,guest_base,witnesses);
     }
-  }
+    return {};
+  };
+  if(draw.observed_vs_matrices)
+    draw.original_pixel_texture_keys=read_material_textures(
+        draw.observed_vs_matrices->original_texture_guest_objects,
+        &draw.original_pixel_texture_owners);
   // Three source-defined USA geometry callsites have an engine owner even
   // when a virtual material method was not active. Validate the original
   // caller AND the wrapper's tail branch once per immutable guest image.
@@ -3600,9 +3608,18 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                         return ReadGuest(guest_base,address,out,size);
                       });
                   if(header && *header==retained->header) {
-                    const auto owner=g_original_texture_owners.Find(retained->object,ReadGuest,guest_base);
+                    auto owner=g_original_texture_owners.Find(retained->object,ReadGuest,guest_base);
                     const bool resolved=g_collector.HasPriorResolveDestination(
                         live.original_guest_device,retained->object);
+                    // The normal material snapshot skipped this zero CPU
+                    // slot. Re-run the exact live descriptor proof for
+                    // the authenticated retained object, not for a guessed
+                    // archive hash. A prior Resolve remains authoritative.
+                    if(!owner && !resolved) {
+                      owner=ReadOriginalMaterialSlotOwner(slot,retained->object,
+                          read_material_textures);
+                      if(owner)g_original_texture_owners.Remember(*owner,ReadGuest,guest_base);
+                    }
                     if(owner || resolved) {
                       live.original_texture_guest_objects[slot]=retained->object;
                       draw.original_retained_pixel_texture_mask|=bit;

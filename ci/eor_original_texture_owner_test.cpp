@@ -282,6 +282,34 @@ int main() {
   OriginalTextureOwners owners{};
   auto keys=ReadUsaMaterialPixelTextures(context,32,parameters,bound,Read,&row,&owners);
   assert(keys[3]==0x13572468u && keys[4]==0x24681357u && owners[4].asset==544u);
+  // A null software pointer normally suppresses this row lookup. When
+  // the actual SetTexture(NULL) witness retains its object and fetch,
+  // the same descriptor can prove its archive owner without a cache hit.
+  const auto material_row=[&](const std::array<uint32_t,16>& slots,
+      OriginalTextureOwners* output) noexcept {
+    return ReadUsaMaterialPixelTextures(context,32,parameters,slots,Read,&row,output);
+  };
+  for(uint32_t slot=0;slot<17u;++slot) {
+    for(uint32_t object:{0u,768u,832u,836u}) {
+      const auto owner=ReadOriginalMaterialSlotOwner(slot,object,material_row);
+      const bool matched=(slot==3u && object==768u)||(slot==4u && object==832u);
+      assert(bool(owner)==matched);
+      if(owner)assert(owner->xdk==object && owner->hash==(slot==3u?0x13572468u:0x24681357u));
+    }
+  }
+  Write(row,696u,836u);
+  assert(!ReadOriginalMaterialSlotOwner(4u,832u,material_row));
+  assert(ReadOriginalMaterialSlotOwner(4u,836u,material_row));
+  Write(row,696u,832u);
+  Write(row,parameters+16u,0u);
+  assert(!ReadOriginalMaterialSlotOwner(4u,832u,material_row));
+  Write(row,parameters+16u,544u);
+  // A reader that returns a mismatched owner/key is never accepted.
+  const auto inconsistent=[](const auto&,OriginalTextureOwners* output) noexcept {
+    OriginalPixelTextureKeys result{};result[4]=1u;
+    (*output)[4]={544u,672u,832u,2u};return result;
+  };
+  assert(!ReadOriginalMaterialSlotOwner(4u,832u,inconsistent));
   const auto sampled=SelectOriginalSampledArchiveKeys(keys,(1u<<3)|(1u<<4));
   assert(sampled && sampled->mask==24u && sampled->keys==keys);
   assert(!SelectOriginalSampledArchiveKeys(keys,0u));

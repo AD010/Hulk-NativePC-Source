@@ -319,6 +319,24 @@ inline OriginalPixelTextureKeys ReadUsaMaterialPixelTextures(
   if(witnesses)*witnesses=captured;
   return keys;
 }
+// SetTexture(NULL) can retain an actual sampled descriptor while the
+// software slot is zero. A separately authenticated retained object may
+// be checked against the CURRENT material row, even if it never appeared
+// in the archive owner cache. This is a single-slot lookup, not a guess
+// at the material or a promotion of the remaining unbound slots.
+template<class ReadMaterial>
+inline std::optional<OriginalTextureOwner> ReadOriginalMaterialSlotOwner(
+    uint32_t slot,uint32_t object,ReadMaterial&& read_material) noexcept {
+  if(slot>=16u || !object)return {};
+  std::array<uint32_t,16> bound{};
+  OriginalTextureOwners owners{};
+  bound[slot]=object;
+  const auto keys=read_material(bound,&owners);
+  const auto& owner=owners[slot];
+  if(!keys[slot] || !owner.asset || !owner.wrapper ||
+     owner.xdk!=object || owner.hash!=keys[slot])return {};
+  return owner;
+}
 inline OriginalPixelTextureKeys ReadUsaItemPixelTextures(
     const UsaAppliedMaterial& applied, uint32_t pass_context, uint32_t item_descriptor,
     const std::array<uint32_t,16>& bound, ReadGuestBytes read, void* user,
