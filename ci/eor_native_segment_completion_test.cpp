@@ -975,7 +975,51 @@ static void TestFailedFenceCannotReauthorizePhysicalWriter(){
     Check(calls==0u);
   }
 }
+static void TestNativeWritebackFlushBoundary(){
+  struct Device {};struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  Device d;Context c;
+  const std::array<NativeSegmentBoundary,2> marks{{
+      {4,2,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}},
+      {4,4,2,OriginalFenceWritebackIdentity{0x10000u,2,0x3000u}}}};
+  for(unsigned mode=0;mode<4u;++mode){
+    OriginalSegmentAuthority auth;G g(&d,&c,&auth);
+    unsigned calls=0;
+    auto commit=[&](const NativeSegmentBoundary&) noexcept {++calls;return true;};
+    Check(g.BeginSignal());
+    Check(g.completion.RecordSubmittedBatch(1,std::span(marks).first(1),1));
+    if(mode==0u){
+      // A direct ledger observation without a successfully flushed fence
+      // must not grant the physical writer permission to store either word.
+      Check(g.completion.Observe(1));
+      Check(!g.TryCommitWriteback(1,marks[0],commit));Check(calls==0u);
+      continue;
+    }
+    g.MarkFlushed();Check(g.Observe(1));
+    Check(g.BeginSignal());
+    Check(g.completion.RecordSubmittedBatch(1,std::span(marks).last(1),2));
+    if(mode==1u){
+      Check(g.TryCommitWriteback(1,marks[0],commit));
+      Check(!g.TryCommitWriteback(1,marks[1],commit));Check(calls==1u);
+      g.MarkFlushed();Check(g.Observe(2));
+      Check(g.TryCommitWriteback(1,marks[1],commit));Check(calls==2u);
+    }else if(mode==2u){
+      Check(g.completion.Observe(2));
+      Check(!g.TryCommitWriteback(1,marks[0],commit));
+      Check(!g.TryCommitWriteback(1,marks[1],commit));Check(calls==0u);
+    }else{
+      // A partial closed replay with an already flushed checkpoint must
+      // lose source authority just like an abandoned live replay.
+      g.MarkFlushed();Check(g.Observe(2));
+      g.AbandonSourceCheckpoints(marks.size());
+      Check(!g.TryCommitWriteback(1,marks[0],commit));
+      Check(!g.Completed(1,4,2));Check(calls==0u);
+      Check(!auth.Valid() && !g.failed);
+    }
+  }
+}
 int main(){
+  TestNativeWritebackFlushBoundary();
   TestFailedFenceCannotReauthorizePhysicalWriter();
   TestNativePhysicalFencePair();
   TestPhysicalWriterAbandonment();

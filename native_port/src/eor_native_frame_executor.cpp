@@ -637,6 +637,11 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
     catch(...){state_->SetFailure("Unknown native GPU replay exception");}
     state_->segment_sync->AbortUnflushedSignal();
     if(began_gpu) {
+      // A closed replay can also have flushed source checkpoints before a
+      // later Draw/Resolve fails. This epoch cannot be retried; do not let
+      // later tickets fill its abandoned source chronology. Keep native
+      // resource retirement independent of the revoked guest authority.
+      state_->segment_sync->AbandonSourceCheckpoints(source.native_segment_boundaries.size());
       // A partially submitted frame must never be replayed or replaced by
       // a competing renderer, even if the completion barrier itself fails.
       state_->last_submitted_frame=source.sequence;

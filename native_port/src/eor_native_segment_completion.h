@@ -329,9 +329,16 @@ struct NativeSegmentSyncGeneration {
   // This is the transaction boundary, not permission to seize PM4 ownership.
   template<class Commit>
   bool TryCommitWriteback(uint64_t frame,const NativeSegmentBoundary& expected,Commit&& commit) noexcept {
-    if(!authority || !HasSourceAuthority())return false;
+    // A ledger observation alone is not queue-submission authority. The
+    // completed value must also belong to a successfully flushed native
+    // signal. A later pending signal does not invalidate an older flush.
+    const auto flushed=[&]() noexcept {
+      return completion.LastCompleted()<=flushed_signal;
+    };
+    if(!authority || !HasSourceAuthority() || !flushed())return false;
     return authority->TryCommitPhysicalWriteback([&]() noexcept {
-      return HasSourceAuthority() && completion.TryCommitWriteback(frame,expected,commit);
+      return HasSourceAuthority() && flushed() &&
+          completion.TryCommitWriteback(frame,expected,commit);
     });
   }
   // The physical transaction is callable only by the queue owner after
