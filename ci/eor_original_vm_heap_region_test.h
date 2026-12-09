@@ -17,7 +17,7 @@ inline void TestOriginalVmHeapRegion(){
     void WriteByte(U a,U v){Check(a>=0x1000u&&a<mem.size());mem[a]=static_cast<unsigned char>(v);}
     void WriteHalf(U a,U v){WriteByte(a,v>>8);WriteByte(a+1u,v);}
     void WriteWord(U a,U v){if(a==0x82ed31b8u){count=v;return;}WriteHalf(a,v>>16);WriteHalf(a+2u,v);}
-    void ZeroMemory(U a,U n){Check(a>=0x1000u&&a<=mem.size()&&n<=mem.size()-a);std::fill_n(mem.begin()+a,n,0u);}
+    void ZeroVmHeapBytes(U a,U n){Check(a>=0x1000u&&a<=mem.size()&&n<=mem.size()-a);std::fill_n(mem.begin()+a,n,0u);}
     void LockVmHeap(U a,U t){Check(t==0xffffffffu);if(a==0x102cu){Check(!lock44);++lock44;}else{Check(a==0x1048u&&!lock72);++lock72;}}
     void UnlockVmHeap(U a){if(a==0x102cu){Check(lock44==1u&&!lock72);--lock44;}else{Check(a==0x1048u&&lock72==1u);--lock72;}}
     U CarveVmArenaBlock(U a,U p,U n,U node,U m){return CarveOriginalVmArenaBlock(a,p,n,node,m,*this);}
@@ -28,7 +28,7 @@ inline void TestOriginalVmHeapRegion(){
   } ops;
   const auto check=Ops::Check;
   constexpr U h=0x1000u,a=h+4u,scratch=0x2000u,base=0x4001u,bytes=0x30003fu;
-  ops.ZeroMemory(h,256u);
+  ops.ZeroVmHeapBytes(h,256u);
   InitializeOriginalVmHeapRegion(h,base,bytes,1u,ops);
   const U table=(base+3u)&~3u,start=table+kOriginalVmDescriptorRegionBytes;
   check(ops.ReadWord(h+184u)==table&&ops.ReadWord(h+188u)==table+kOriginalVmDescriptorBytes);

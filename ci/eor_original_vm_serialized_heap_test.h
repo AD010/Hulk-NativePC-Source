@@ -25,7 +25,7 @@ inline void TestOriginalVmSerializedHeap(){
     void WriteByte(U a,U v){if(a>=0x82000000u){globals.at(a)=v&255u;return;}Check(a>=0x1000u&&a<bytes.size());bytes[a]=static_cast<unsigned char>(v);}
     void WriteHalf(U a,U v){WriteByte(a,v>>8);WriteByte(a+1u,v);}
     void WriteWord(U a,U v){WriteHalf(a,v>>16);WriteHalf(a+2u,v);}
-    void ZeroMemory(U a,U n){Check(a>=0x1000u&&a<=bytes.size()&&n<=bytes.size()-a);std::fill_n(bytes.begin()+a,n,0u);}
+    void ZeroVmHeapBytes(U a,U n){Check(a>=0x1000u&&a<=bytes.size()&&n<=bytes.size()-a);std::fill_n(bytes.begin()+a,n,0u);}
     void MoveVmArenaBytes(U d,U s,U n){std::vector<U> copy;for(U i=0;i<n;++i)copy.push_back(ReadByte(s+i));for(U i=0;i<n;++i)WriteByte(d+i,copy[i]);}
     U VmFormatErrnoAddress(){return 0x3400u;}
     void VmFormatInvalidParameter(){std::abort();}

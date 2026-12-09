@@ -33,7 +33,7 @@ inline void TestOriginalNativeFileSystemRecoveredHeap(){
     static constexpr U PoolManager(){return 0x1a000u;}
     U ReadHalf(U a){return (ReadByte(a)<<8u)|ReadByte(a+1u);}
     void WriteHalf(U a,U v){WriteByte(a,v>>8u);WriteByte(a+1u,v);}
-    void ZeroMemory(U a,U n){auto s=WriteSpan(a,n);Check(s.size()==n);std::fill(s.begin(),s.end(),std::byte{0});}
+    void ZeroVmHeapBytes(U a,U n){auto s=WriteSpan(a,n);Check(s.size()==n);std::fill(s.begin(),s.end(),std::byte{0});}
     void MoveVmArenaBytes(U d,U s,U n){auto to=WriteSpan(d,n);auto from=ReadSpan(s,n);Check(to.size()==n&&from.size()==n);std::memmove(to.data(),from.data(),n);}
     void LockVmHeap(U a,U t){Check((a==HeapManager()+44u||a==HeapManager()+72u||a==PoolManager()+244u)&&(t==0u||t==0xffffffffu));locks.push_back(a);}
     void UnlockVmHeap(U a){auto it=std::find(locks.rbegin(),locks.rend(),a);Check(it!=locks.rend());locks.erase(std::next(it).base());}

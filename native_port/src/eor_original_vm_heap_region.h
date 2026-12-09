@@ -29,7 +29,7 @@ template<class Ops> void InitializeOriginalVmHeapRegion(std::uint32_t manager,
   const auto table=(base+3u)&~3u;
   ops.WriteWord(manager+184u,table);ops.WriteByte(manager,0u);
   ops.WriteWord(manager+188u,table+kOriginalVmDescriptorBytes);
-  ops.ZeroMemory(table,kOriginalVmDescriptorBytes);
+  ops.ZeroVmHeapBytes(table,kOriginalVmDescriptorBytes);
   ops.WriteWord(manager+192u,0u);ops.WriteWord(manager+228u,0u);
   PrependOriginalVmDescriptorSlots(manager+196u,12u,kOriginalVmDescriptorCount,table,ops);
   const auto start=table+kOriginalVmDescriptorRegionBytes;
