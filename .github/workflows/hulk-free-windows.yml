@@ -362,6 +362,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight compile/link failed' }
           & $fontDraw
           if ($LASTEXITCODE -ne 0) { throw 'Original EFont geometry preflight regression failed' }
+      - name: Verify direct XEXRecomp indexed UP HLE before private codegen
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/test_shader_sdk.py --indexed-up-source-only --compiler clang++
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEX indexed UP HLE regression failed' }
       - name: Compile and test actual native core with Windows Release toolchain
         shell: pwsh
         run: |
