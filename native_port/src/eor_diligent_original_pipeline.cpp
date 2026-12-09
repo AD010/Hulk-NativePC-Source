@@ -96,7 +96,10 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     const Diligent::GraphicsPipelineDesc& source_proven_attachments,
     bool original_rect_list) noexcept {
   using namespace Diligent;
+  // Ordinary source Draws have no independent host sample-mask override.
+  // Do not admit a masked PSO as a certified full-image producer.
   if(!source.original_guest_device ||
+     source_proven_attachments.SampleMask!=UINT32_MAX ||
      source_proven_attachments.NumRenderTargets>4u ||
      source_proven_attachments.NumRenderTargets>DILIGENT_MAX_RENDER_TARGETS ||
      (source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&

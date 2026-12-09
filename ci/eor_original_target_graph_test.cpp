@@ -2633,6 +2633,24 @@ int main() {
   }
   const auto overwrite_plan=gpu::PlanOriginalNativeTargets(overwrite,1280,720,nullptr,&proof);
   assert(overwrite_plan && overwrite_plan->format.full_color_overwrites==proof);
+  // A separately certified full-output shader/geometry pair initializes
+  // every native sample of a 2x/4x attachment. An uncertified Draw, a
+  // partial scissor, or alpha-to-coverage still cannot authorize Resolve.
+  for(uint32_t coverage_sample_code:{1u,2u}) {
+    auto coverage_frame=overwrite;
+    auto coverage_registers=std::make_shared<OriginalShaderRegisters>(*overwrite_regs);
+    coverage_registers->fixed_graphics_state->original_register_values[0]|=coverage_sample_code<<16u;
+    coverage_frame.calls[0].observed_shader_constants=coverage_registers;
+    assert(!gpu::PlanOriginalNativeTargets(coverage_frame,1280,720));
+    const auto coverage_plan=gpu::PlanOriginalNativeTargets(coverage_frame,1280,720,nullptr,&proof);
+    assert(coverage_plan && coverage_plan->samples==(1u<<coverage_sample_code));
+    coverage_frame.calls[0].observed_vs_matrices->raster->scissor_enabled=true;
+    coverage_frame.calls[0].observed_vs_matrices->raster->scissor={0,0,1279,720};
+    assert(!gpu::PlanOriginalNativeTargets(coverage_frame,1280,720,nullptr,&proof));
+    coverage_frame.calls[0].observed_vs_matrices->raster->scissor={0,0,1280,720};
+    coverage_registers->fixed_graphics_state->original_register_values[16+21+5+2]|=16u;
+    assert(!gpu::PlanOriginalNativeTargets(coverage_frame,1280,720,nullptr,&proof));
+  }
   auto next_epoch=overwrite;
   ++next_epoch.sequence;
   auto next_proof=proof;

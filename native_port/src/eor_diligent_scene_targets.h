@@ -777,11 +777,15 @@ inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
   if(!mask || !depth || !color || !raster || !clip || !surface)return false;
   if(rect_list)*raster=xdk::ReferenceRectRasterWord(*raster);
   const auto effective=EffectiveOriginalColorWriteMask(live,*mask);
+  // The independently verified fullscreen geometry covers all native
+  // sample positions, not only pixel centers. The actual PSO must keep
+  // SampleMask all ones, and the shader proof rejects coverage exports.
+  // Alpha-to-coverage, rejecting tests and partial masks still fail.
   return effective && *effective==15u && !OriginalColorReadsPrior(fixed,0u) &&
       !(*depth&1u) && (!(*depth&2u) || ((*depth>>4u)&7u)==7u) &&
       !(*color&16u) && (!(*color&8u) || (*color&7u)==7u) &&
       !(*raster&3u) && !(*raster&(3u<<3u)) && !(*raster&(7u<<11u)) &&
-      (rect_list || !xdk::RectPerspectiveDisabled(*raster)) && !(*clip&0x3fu) && !((*surface>>16u)&3u);
+      (rect_list || !xdk::RectPerspectiveDisabled(*raster)) && !(*clip&0x3fu) && ((*surface>>16u)&3u)<=2u;
 }
 // A continuous empty intersection remains empty at any positive native
 // scale, including the independently fitted HUD viewport. Unlike a
