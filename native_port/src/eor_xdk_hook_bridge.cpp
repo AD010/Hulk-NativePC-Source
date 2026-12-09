@@ -6770,6 +6770,32 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
                   cmd.captured_resolve->source[1],cmd.captured_resolve->source[2],
                   cmd.captured_resolve->source[3],cmd.captured_resolve->destination[0],
                   cmd.captured_resolve->destination[1]);
+            // Record the complete short writer chronology for early loading/world
+            // failures in the existing owner log, bounded to four per session.
+            if(detail=="original target contract incomplete: Resolve requires initialized color target" &&
+               target_witness.command<32u && early_resolve_prefix_reports_<4u) {
+              ++early_resolve_prefix_reports_;
+              for(size_t i=0;i<=target_witness.command;++i) {
+                const auto& event=frame->commands[i];
+                const auto observed=xdk::target_epochs::Observe(*frame,event);
+                const auto* v=observed.targets;
+                const auto read=[&](uint32_t id)->uint64_t {
+                  if(observed.fixed)if(const auto n=observed.fixed->ReadOriginalXenosRegister(id))return *n;
+                  return uint64_t(UINT32_MAX)+1u;
+                };
+                REXLOG_WARN("[HULK/EOR-RESOLVE-PREFIX] frame={} command={} kind={} lr={:08X} args={:08X},{:08X},{:08X} draw={} rt0={:08X} depth={:08X} color_extent={}x{} depth_extent={}x{} clear_flags={:X} clear_rect={} surface={:X} color_info={:X} depth_info={:X} mask={:X} depth_control={:X}",
+                    frame->sequence,i,static_cast<unsigned>(event.kind),event.lr,
+                    event.gpr[1],event.gpr[2],event.gpr[3],event.draw_ordinal,
+                    v?v->original_rt0_guest_object:0u,v?v->original_depth_guest_object:0u,
+                    v && v->original_color_extent?v->original_color_extent->width:0u,
+                    v && v->original_color_extent?v->original_color_extent->height:0u,
+                    v && v->original_depth_extent?v->original_depth_extent->width:0u,
+                    v && v->original_depth_extent?v->original_depth_extent->height:0u,
+                    event.captured_clear?event.captured_clear->flags:0u,
+                    event.captured_clear && event.captured_clear->has_rect,
+                    read(0x2000u),read(0x2001u),read(0x2002u),read(0x2104u),read(0x2200u));
+              }
+            }
           }
         }
         ReportRejected(frame->sequence,detail.c_str(),frame.get(),&target_witness);
@@ -6890,6 +6916,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   bool presented_=false;
   bool qa_directory_checked_=false;
   uint32_t qa_count_=0;
+  uint32_t early_resolve_prefix_reports_=0;
   std::filesystem::path qa_directory_;
   std::set<std::string> qa_reasons_;
   std::string last_rejection_;

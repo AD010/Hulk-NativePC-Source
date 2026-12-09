@@ -1,4 +1,4 @@
-One-time owner-requested NativePC Windows retry after run 404.
-Source parent: ac33425b018b36039e44ac4ccddfb3d6ddd83678
-Request: Owner-requested one-time Windows Release 2026-12-09 retry 404
+One-time owner-requested NativePC Windows build for loading Resolve regression after run 405.
+Source parent: 6fa5591e63b93d8cc814a64b4fa5b2496b9d8eaa
+Request: Owner-requested one-time Windows Release 2026-12-09 loading Resolve 405
 Only NativePC, no ordinary push builds.
