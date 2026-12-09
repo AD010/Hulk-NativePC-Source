@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_original_filesystem_native_binding.h"
+#include "eor_native_special_request_admission.h"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -11,9 +12,9 @@
 inline void TestOriginalNativeFileSystemBinding(){
   using U=std::uint32_t;using namespace hulk::eor::source_fields;
   struct Backing{
-    std::map<U,std::vector<std::byte>> blocks;U next=0x100000u,reports=0;std::vector<U> locks;
+    std::map<U,std::vector<std::byte>> blocks;U next=0x100000u,reports=0,fail_size=0;std::vector<U> locks;
     static void Check(bool b){if(!b)std::abort();}
-    Backing(){blocks[0x82000000u].resize(0x74000u);blocks[0x82ed3000u].resize(0x1000u);blocks[0x10000u].resize(0x40000u);}
+    Backing(){blocks[0x82000000u].resize(0x74000u);blocks[0x82ed3000u].resize(0x1000u);blocks[0x10000u].resize(0x40000u);blocks[0x82e68000u].resize(0x1000u);}
     std::span<std::byte> WriteSpan(U a,U n){auto i=blocks.upper_bound(a);if(i==blocks.begin())return {};--i;auto offset=a-i->first;if(offset>i->second.size()||n>i->second.size()-offset)return {};return std::span<std::byte>(i->second).subspan(offset,n);}
     std::span<const std::byte> ReadSpan(U a,U n){return WriteSpan(a,n);}
     U ReadByte(U a){auto s=ReadSpan(a,1u);Check(s.size()==1u);return std::to_integer<U>(s[0]);}
@@ -22,16 +23,16 @@ inline void TestOriginalNativeFileSystemBinding(){
     void WriteWord(U a,U v){auto s=WriteSpan(a,4u);Check(s.size()==4u);for(unsigned i=0;i<4u;++i)s[i]=std::byte((v>>(24u-i*8u))&255u);}
     void Put(U p,const std::string& s){for(U i=0;i<s.size();++i)WriteByte(p+i,static_cast<unsigned char>(s[i]));WriteByte(p+static_cast<U>(s.size()),0u);}
     std::string Text(U p){std::string s;for(U i=0;i<260u;++i){auto c=ReadByte(p+i);if(!c)return s;s+=static_cast<char>(c);}std::abort();}
-    U Alloc(U n){auto p=next;next+=(n+255u)&~255u;Check(blocks.emplace(p,std::vector<std::byte>(n)).second);return p;}
+    U Alloc(U n){if(fail_size==n)return 0u;auto p=next;next+=(n+255u)&~255u;Check(blocks.emplace(p,std::vector<std::byte>(n)).second);return p;}
     void Free(U p){if(p)Check(p>=0x100000u&&blocks.erase(p)==1u);}
     // The fixture provides real bounded host storage, but not the game heap.
     // Exercise the production heap ABI adapter rather than bypassing it.
     struct Heap{Backing& o;
-      U AcquireSmallPool(U n,U b){Check((n==b&&(n==12u||n==28u||n==32u))||(n==796u&&b==1u)||(n==824u&&b==29u));return o.Alloc(n);}
+      U AcquireSmallPool(U n,U b){Check((n==b&&(n==12u||n==28u||n==32u||n==36u))||(n==796u&&b==1u)||(n==824u&&b==29u));return o.Alloc(n);}
       void ReleaseSmallPool(U p,U n,U b){Check((n==b||(n==796u&&b==1u)||(n==824u&&b==29u))&&o.blocks.at(p).size()==n);o.Free(p);}
       U AllocateVmRaw(U n,U a,U m,U e){Check((a==4u||a==64u)&&!m&&e==1u);return o.Alloc(n);}
       void ReleaseVmRawAllocation(U p){o.Free(p);}
-      U AllocateGuarded(U h,U a,U b,U n,U align,U m,U e,U scratch){Check(h==0x82ed2cc8u&&!a&&!b&&n==65536u&&align==64u&&!m&&!e&&scratch==0x10700u);return o.Alloc(n)|1u;}
+      U AllocateGuarded(U h,U a,U b,U n,U align,U m,U e,U scratch){Check(h==0x82ed2cc8u&&!a&&!b&&((n==65536u&&align==64u)||(n==24u&&align==4u))&&!m&&!e&&scratch==0x10700u);const auto p=o.Alloc(n);return p?p|1u:0u;}
       void Release(U h,U d){Check(h==0x82ed2cc8u);o.Free(d&~1u);}
     } heap{*this};
     OriginalFileSystemHeapServices<Heap> alloc{heap,0x82ed2cc8u,0x10700u};
@@ -40,6 +41,8 @@ inline void TestOriginalNativeFileSystemBinding(){
     U CallOriginalArchivePathAllocate(U n){return alloc.CallOriginalArchivePathAllocate(n);}void CallOriginalArchivePathFree(U p){alloc.CallOriginalArchivePathFree(p);}
     U CallOriginalSharedBufferAllocate(U n,U a){return alloc.CallOriginalSharedBufferAllocate(n,a);}void CallOriginalSharedBufferFree(U p){alloc.CallOriginalSharedBufferFree(p);}
     U CallOriginalDisposalDescriptorAllocate(U a,U b,U n,U align){return alloc.CallOriginalDisposalDescriptorAllocate(a,b,n,align);}void CallOriginalDisposalDescriptorRelease(U d){alloc.CallOriginalDisposalDescriptorRelease(d);}
+    U current_id=1u;
+    U CallOriginalThreadCurrentId(){return current_id;}
     void LockOriginalDisposalTicket(U a,U t){Check(t==0xffffffffu&&std::find(locks.begin(),locks.end(),a)==locks.end());locks.push_back(a);}void UnlockOriginalDisposalTicket(U a){Check(!locks.empty()&&locks.back()==a);locks.pop_back();}
     void CallOriginalFileSystemInitializeAllocator(){std::abort();}void CallOriginalFileSystemLockInit(U){std::abort();}void CallOriginalFileSystemRegisterExit(U){std::abort();}
     void CallOriginalFileStreamSplitPath(U p,U drive,U dir,U stem,U ext){auto s=Text(p);auto slash=s.find_last_of("/\\");auto start=slash==std::string::npos?0u:slash+1u;auto dot=s.find_last_of('.');if(dot==std::string::npos||dot<start)dot=s.size();auto prefix=s.size()>1u&&s[1]==':'?2u:0u;Put(drive,s.substr(0,prefix));Put(dir,s.substr(prefix,start-prefix));Put(stem,s.substr(start,dot-start));Put(ext,s.substr(dot));}
@@ -92,6 +95,34 @@ inline void TestOriginalNativeFileSystemBinding(){
     Backing::Check(!o.Handles().Count()&&!o.ReadWord(archive+32u)&&o.ReadWord(archive+16u)==0xffffffffu);
     o.Put(original,missing.string());Backing::Check(!o.TryOpenArchive(owner,0u,0u,0x13000u,0x13100u)&&!o.ReadWord(archive+32u)&&!o.ReadWord(0x82ed362cu)&&!o.Handles().Count());
     ReleaseOriginalArchivePath(o.ReadWord(archive+8u),o);
-    Backing::Check(!o.Handles().Count()&&!o.ReadWord(fs+20u)&&o.Shutdown(fs)&&!o.Shutdown(fs)&&o.blocks.size()==3u&&o.locks.empty());
+    // Native admission: use two real archives and the actual pending tree.
+    constexpr U special=0x82e68584u,service=0x15000u,key=0xdeadbeefu;
+    constexpr U n0=0x15100u,n1=0x15200u,a0=0x15300u,a1=0x15400u,t0=0x15500u,t1=0x15600u;
+    o.WriteWord(service+12u,2u);o.WriteWord(special+52u,n0);o.WriteWord(n0+12u,n1);o.WriteWord(n0+16u,n1);o.WriteWord(n0+24u,a0);o.WriteWord(n1+12u,n0);o.WriteWord(n1+16u,0u);o.WriteWord(n1+24u,a1);
+    for(U i=0;i<2u;++i){auto a=i?a1:a0,t=i?t1:t0,name=0x16000u+0x200u*i;auto text=filename.string();o.Put(name,text);auto raw=o.CallOriginalArchivePathAllocate(static_cast<U>(text.size()+1u));o.Put(raw,text);o.WriteWord(a+8u,raw);o.WriteWord(a+12u,name);o.WriteWord(a+16u,0xffffffffu);o.WriteWord(a+24u,1u);o.WriteWord(a+28u,t);o.WriteWord(t,1u);o.WriteWord(t+4u,key);o.WriteWord(t+8u,i*100u);o.WriteWord(t+12u,20u);o.WriteWord(t+16u,0u);}
+    OriginalDisposalResourceServices<decltype(o)> resources(o);OriginalOwnerRegistryStorage<decltype(o)> tree(o);
+    auto pending=[&](){auto node=FindOriginalDisposalResourceNode(special+40u,key,o);return node?o.ReadWord(node+24u):0u;};
+    U queued=0u;bool accept=true;
+    auto enqueue=[&](U q,U c,U b){Backing::Check(q==service+3212u&&b==1u);if(!accept)return false;queued=c;return true;};
+    auto open=[&](U a,U i,U m){return o.TryOpenArchive(a,i,m,0x13000u,0x13100u);};
+    auto submit=[&](){Backing::Check(resources.Reserve(special,key)>0u);return SubmitNativeSpecialRequest(service,special,key,0u,0u,1u,o,open,enqueue);};
+    Backing::Check(resources.Reserve(special,key)==1u); // another caller's reservation
+    auto old_count=o.blocks.size();
+    o.WriteWord(t0+4u,0u);o.WriteWord(t1+4u,0u);auto result=submit();Backing::Check(result.status==NativeSpecialAdmission::NoMatch&&!queued&&pending()==1u&&o.blocks.size()==old_count);o.WriteWord(t0+4u,key);o.WriteWord(t1+4u,key);
+    o.current_id=2u;result=submit();Backing::Check(result.status==NativeSpecialAdmission::Invalid&&!queued&&pending()==1u&&o.blocks.size()==old_count);o.current_id=1u;
+    o.Put(0x16000u,missing.string());result=submit();Backing::Check(result.status==NativeSpecialAdmission::OpenFailed&&!queued&&pending()==1u&&o.Handles().Count()==1u&&!o.ReadWord(a0+32u)&&o.ReadWord(a1+32u));
+    o.Put(0x16000u,filename.string()); // mode0 failure cached path must be explicitly reconfigured
+    CloseOriginalDisposalArchiveWithServices(special,0u,0x13000u,o,o);
+    old_count=o.blocks.size();
+    for(U fail:{36u,12u,24u}){o.fail_size=fail;result=submit();Backing::Check(result.status==NativeSpecialAdmission::AllocationFailed&&!queued&&pending()==1u&&o.blocks.size()==old_count);o.fail_size=0u;}
+    accept=false;result=submit();Backing::Check(result.status==NativeSpecialAdmission::QueueRejected&&!queued&&pending()==1u&&o.Handles().Count()==2u);
+    old_count=o.blocks.size();
+    accept=true;result=submit();Backing::Check(result.status==NativeSpecialAdmission::Queued&&queued&&result.retained_command==queued&&pending()==2u);
+    auto req=o.ReadWord(queued+28u),data=OriginalDisposalArrayData(o.ReadWord(req),o);Backing::Check(o.ReadWord(req+4u)==2u&&o.ReadWord(data)==o.ReadWord(a1+32u)&&o.ReadWord(data+4u)==100u&&o.ReadWord(data+12u)==o.ReadWord(a0+32u)&&!o.ReadWord(data+16u));
+    // Test-only consumption of accepted command; not a claim of class loader execution.
+    DeleteOriginalDisposalResourceRequest(req,o);o.ReleaseVmValue(queued,36u,36u);Backing::Check(ConsumeOriginalDisposalRequest(special,key,o,tree)==2u&&ConsumeOriginalDisposalRequest(special,key,o,tree)==1u&&!pending()&&o.blocks.size()+1u==old_count);
+    queued=0u;Backing::Check(resources.Reserve(special,key)==1u);result=SubmitNativeSpecialRequest(service,special,key,0u,0u,0u,o,open,enqueue);Backing::Check(result.status==NativeSpecialAdmission::Queued&&!result.retained_command&&queued&&pending()==1u);DeleteOriginalDisposalResourceRequest(o.ReadWord(queued+28u),o);o.ReleaseVmValue(queued,36u,36u);Backing::Check(ConsumeOriginalDisposalRequest(special,key,o,tree)==1u&&!pending());
+    for(U i=0;i<2u;++i){CloseOriginalDisposalArchiveWithServices(special,i,0x13000u,o,o);ReleaseOriginalArchivePath(o.ReadWord((i?a1:a0)+8u),o);}
+    Backing::Check(!o.Handles().Count()&&!o.ReadWord(fs+20u)&&o.Shutdown(fs)&&!o.Shutdown(fs)&&o.blocks.size()==4u&&o.locks.empty());
   }
 }
