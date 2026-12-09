@@ -1,0 +1,123 @@
+#pragma once
+#include "eor_native_special_request_admission.h"
+#include <condition_variable>
+#include <exception>
+#include <mutex>
+#include <thread>
+
+namespace hulk::eor::source_fields {
+// Native-only transport for a borrowed source-width ring. All calls run
+// under the worker gate; the condition variable supplies blocking admission
+// and wakeup. The recovered ring operations consume these exact credits
+// without waiting while holding the gate. This is not an OS HANDLE table.
+template<class Ops> class NativeSpecialRingTransport {
+  using U=std::uint32_t;
+  Ops& ops_; U limits_[2]{}, credits_[2]{}; bool live_[2]{};
+ public:
+  explicit NativeSpecialRingTransport(Ops& ops):ops_(ops){}
+  U ReadWord(U a){return ops_.ReadWord(a);} void WriteWord(U a,U v){ops_.WriteWord(a,v);}
+  U ReadByte(U a){return ops_.ReadByte(a);} void WriteByte(U a,U v){ops_.WriteByte(a,v);}
+  void LockOriginalDisposalTicket(U a,U t){ops_.LockOriginalDisposalTicket(a,t);}
+  void UnlockOriginalDisposalTicket(U a){ops_.UnlockOriginalDisposalTicket(a);}
+  U CallOriginalDisposalTaggedAllocate(U){return 0u;} // borrowed only
+  void CallOriginalDisposalTaggedFree(U p){if(p)std::terminate();}
+  U CallOriginalDisposalCreateSemaphore(U,U initial,U maximum,U){
+    if(!maximum||initial>maximum)return 0u;
+    for(U i=0;i<2u;++i)if(!live_[i]){live_[i]=true;limits_[i]=maximum;credits_[i]=initial;return i+1u;}
+    return 0u;
+  }
+  U CallOriginalDisposalSemaphoreWait(U h,U timeout,U){
+    if(!h||h>2u||!live_[h-1u]||timeout)std::terminate();
+    if(!credits_[h-1u])return 258u;
+    --credits_[h-1u];return 0u;
+  }
+  U CallOriginalDisposalSemaphoreSignal(U h,U n,U){
+    if(!h||h>2u||!live_[h-1u]||n!=1u||credits_[h-1u]>=limits_[h-1u])std::terminate();
+    ++credits_[h-1u];return 1u;
+  }
+  void CallOriginalDisposalCloseHandle(U h){if(!h||h>2u||!live_[h-1u])std::terminate();live_[h-1u]=false;}
+};
+struct NativeSpecialWorkerResult { NativeSpecialAdmission admission; std::uint32_t resource; };
+// Dedicated opcode-3 native lane; NOT the full original eight-opcode worker.
+// Caller provides an unused manager/ring, valid borrowed storage (4*capacity
+// bytes), initialized resource owner and allocator. No external backing access,
+// stream mutation or reentrant callbacks while running. Callbacks/allocator
+// must be nonthrowing, and allocation for resource publication must succeed,
+// except construction of the host thread itself. Caller
+// owns resource lifetimes and must join producers before destroying this object.
+// A single gate intentionally serializes all source memory and heap operations.
+// Synchronous publication happens inside the worker before the next dequeue,
+// not on the waiting producer (native policy preventing duplicate loads).
+template<class Ops,class Load> class NativeSpecialWorker {
+  using U=std::uint32_t;
+  Ops& ops_; Load load_; U service_,scratch_,storage_,capacity_;
+  NativeSpecialRingTransport<Ops> ring_;
+  std::mutex gate_,lifecycle_;std::condition_variable cv_;std::thread thread_;
+  bool running_=false,closing_=false,started_=false,retired_=false;U waiters_=0;
+  inline static thread_local const NativeSpecialWorker* active_=nullptr;
+  U Queue() const{return service_+3212u;}
+  void Run(){
+    active_=this;std::unique_lock lock(gate_);
+    ops_.WriteWord(service_+12u,ops_.CallOriginalThreadCurrentId());started_=true;cv_.notify_all();
+    for(;;){
+      cv_.wait(lock,[&]{return closing_||ops_.ReadWord(Queue()+28u)!=0u;});
+      if(!ops_.ReadWord(Queue()+28u)){if(closing_)break;continue;}
+      if(!DequeueOriginalDisposalRing(Queue(),scratch_,0u,ring_))std::terminate();
+      const auto cmd=ops_.ReadWord(scratch_);if(ops_.ReadWord(cmd)!=3u)std::terminate();
+      const bool retained=ops_.ReadByte(cmd+24u)!=0u;
+      const auto owner=ops_.ReadWord(cmd+4u),key=ops_.ReadWord(cmd+8u);
+      const auto completion=CompleteNativeSpecialRequest(cmd,ops_,load_);
+      if(retained&&completion==NativeSpecialCompletion::Loaded){
+        OriginalDisposalResourceServices<Ops> services(ops_);services.CallOriginalDisposalResourcePublish(owner,ops_.ReadWord(cmd+32u),key);
+      }
+      cv_.notify_all();
+      // Give waiting producers a chance to acquire the gate between commands.
+      lock.unlock();std::this_thread::yield();lock.lock();
+    }
+    active_=nullptr;
+  }
+  bool Reserve(U owner,U key){
+    ops_.LockOriginalDisposalTicket(owner+4u,0xffffffffu);
+    auto n=FindOriginalDisposalResourceNode(owner+40u,key,ops_);bool ok=false;
+    if(n){auto count=ops_.ReadWord(n+24u);if(count&&count!=0xffffffffu){ops_.WriteWord(n+24u,count+1u);ok=true;}}
+    else{OriginalOwnerRegistryStorage<Ops> tree(ops_);ok=tree.InsertRegistryEntry(owner+40u,key,1u,0u)!=0u;}
+    ops_.UnlockOriginalDisposalTicket(owner+4u);return ok;
+  }
+ public:
+  NativeSpecialWorker(Ops& ops,Load load,U service,U scratch,U storage,U capacity):ops_(ops),load_(load),service_(service),scratch_(scratch),storage_(storage),capacity_(capacity),ring_(ops){}
+  NativeSpecialWorker(const NativeSpecialWorker&)=delete;NativeSpecialWorker& operator=(const NativeSpecialWorker&)=delete;
+  ~NativeSpecialWorker(){if(active_==this)std::terminate();(void)Stop();}
+  bool Start(){
+    if(active_==this)return false;
+    std::lock_guard life(lifecycle_);std::unique_lock lock(gate_);
+    if(running_||retired_||!storage_||!capacity_||capacity_>0x7fffffffu/4u)return false;
+    if(!InitializeOriginalDisposalRing(Queue(),capacity_,storage_,ring_))return false;
+    try{thread_=std::thread([this]{Run();});}catch(...){DestroyOriginalDisposalRing(Queue(),ring_);running_=false;return false;}
+    cv_.wait(lock,[&]{return started_;});running_=true;return true;
+  }
+  template<class Open> NativeSpecialWorkerResult Submit(U owner,U key,U prepare,U count,bool blocking,Open open){
+    if(active_==this||owner!=0x82e68584u)return {NativeSpecialAdmission::Invalid,0u};
+    std::unique_lock lock(gate_);
+    cv_.wait(lock,[&]{return !running_||closing_||ops_.ReadWord(Queue()+28u)<capacity_;});
+    if(!running_||closing_)return {NativeSpecialAdmission::QueueRejected,0u};
+    if(!Reserve(owner,key))return {NativeSpecialAdmission::AllocationFailed,0u};
+    auto sub=SubmitNativeSpecialRequest(service_,owner,key,prepare,count,blocking?1u:0u,ops_,open,[&](auto q,auto cmd,auto){return EnqueueOriginalDisposalRing(q,cmd,0u,ring_);});
+    if(sub.status!=NativeSpecialAdmission::Queued)return {sub.status,0u};
+    cv_.notify_all();if(!blocking)return {sub.status,0u};
+    ++waiters_;const auto cmd=sub.retained_command;
+    cv_.wait(lock,[&]{return ops_.ReadWord(cmd+28u)==0u;});
+    const auto resource=ops_.ReadWord(cmd+32u);ops_.ReleaseVmValue(cmd,36u,36u);--waiters_;cv_.notify_all();return {sub.status,resource};
+  }
+  // Drain accepted commands; reject new submissions before joining. Retained
+  // commands are freed by their producers before destruction of the ring.
+  // Original global manager/tree retirement and thread-exit ABI are not used.
+  bool Stop(){
+    if(active_==this)return false;
+    std::lock_guard life(lifecycle_);std::unique_lock lock(gate_);
+    if(!running_)return true;
+    closing_=true;cv_.notify_all();lock.unlock();thread_.join();lock.lock();
+    cv_.wait(lock,[&]{return waiters_==0u;});
+    DestroyOriginalDisposalRing(Queue(),ring_);running_=false;retired_=true;return true;
+  }
+};
+} // namespace hulk::eor::source_fields
