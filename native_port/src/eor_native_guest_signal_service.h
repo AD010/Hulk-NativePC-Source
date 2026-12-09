@@ -37,6 +37,20 @@ inline constexpr std::optional<uint32_t> NativeGuestExecutedPacketAddress(
   const auto header=read_offset>=packet_size?read_offset-packet_size:capacity-(packet_size-read_offset);
   return static_cast<uint32_t>(start+header);
 }
+// Provider-free Draw import owns register chronology, not geometry or
+// rasterization. DMA supplies two register words; immediate and auto
+// index modes leave their remaining payload to the original ring skip.
+// No legacy IndexBufferInfo or guest sample/result is constructed here.
+template<class Next,class Base,class Size>
+bool ImportNativeGuestDrawRegisters(uint32_t source,uint32_t& remaining,
+    Next&& next,Base&& write_base,Size&& write_size) {
+  if(source==1u || source==2u)return true;
+  if(source!=0u || !remaining)return false;
+  const auto base=next();--remaining;write_base(base);
+  if(!remaining)return false;
+  const auto size=next();--remaining;write_size(size);
+  return true;
+}
 // Pointer-form IM_LOAD uses the low two bits as shader stage and the
 // remaining address as an aliased 512 MiB physical RAM address. Keep
 // the original address for shader identity, but validate the actual

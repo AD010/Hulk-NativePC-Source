@@ -2,12 +2,35 @@
 #include "../native_port/src/eor_native_prefix_queue.h"
 #include "../native_port/src/eor_native_guest_signal_service.h"
 #include <cstdlib>
+#include <algorithm>
+#include <array>
 #include <deque>
 #include <iostream>
 #include <vector>
 #include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeGuestDrawImport(){
+  uint64_t cases=0;
+  for(uint32_t source=0;source<4;++source)
+    for(uint32_t count=0;count<64;++count)
+      for(uint32_t seed=0;seed<1024;++seed) {
+        const std::array<uint32_t,2> words{seed*0x9e3779b9u,~(seed*0x85ebca6bu)};
+        uint32_t remaining=count,reads=0;
+        std::vector<uint32_t> order;
+        const bool accepted=ImportNativeGuestDrawRegisters(source,remaining,[&](){
+          Check(reads<2u);order.push_back(0u);return words[reads++];
+        },[&](uint32_t v){Check(v==words[0]);order.push_back(1u);},
+          [&](uint32_t v){Check(v==words[1]);order.push_back(2u);});
+        const uint32_t consumed=source==0u?std::min(count,2u):0u;
+        Check(accepted==(source==1u || source==2u || (source==0u && count>=2u)));
+        Check(reads==consumed && remaining==count-consumed);
+        Check(order.size()==consumed*2u);
+        for(uint32_t i=0;i<consumed;++i)Check(order[i*2u]==0u && order[i*2u+1u]==i+1u);
+        ++cases;
+      }
+  std::cout<<cases<<" provider-free draw register import cases passed\n";
+}
 static void TestNativeShaderPointer(){
   using hulk::eor::gpu::DecodeNativeGuestShaderPointer;
   uint64_t cases=0;
@@ -936,6 +959,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestNativeGuestDrawImport();
   TestNativeShaderPointer();
   TestNativeImmediateWords();
   TestNativeGuestWaitPoll();
