@@ -53,6 +53,111 @@ Frame Source() {
 }
 int main() {
   {
+    // Prior private #306 clear at 1280x720, followed by shadow work.
+    // #405 identifies an early Resolve of the 640x360 4x wrapper with
+    // the same base 0x400. Synthetic chronology, not a claimed #405
+    // command dump. Exercise the actual importer in both grid directions.
+    constexpr uint32_t dev=0x40002880,old=0x7024fd20,next=0x82e78c74,
+        ds=0x82e78c44,shadow=0x7024e490,destination=0xf5a6e000,front=0xe2f3c000;
+    const auto command=[&](CommandKind k,uint32_t a=0,uint32_t b=0,uint32_t c=0) {
+      RawCommand cmd{};cmd.kind=k;cmd.gpr={dev,a,b,c};return cmd;
+    };
+    const auto live=[&](uint32_t color,uint32_t w,uint32_t h,uint32_t depth=0u) {
+      auto l=State(color,w,h);l.original_guest_device=dev;l.original_depth_guest_object=depth;
+      l.original_color_attachments.emplace();
+      if(color)(*l.original_color_attachments)[0]={color,l.original_color_extent};
+      else l.original_color_extent.reset();
+      if(depth)l.original_depth_extent=OriginalSurfaceExtent{w,h};
+      return l;
+    };
+    const auto fixed=[&](uint32_t surface,uint32_t c,uint32_t d=0u) {
+      auto f=Fixed(surface);f.original_guest_device=dev;
+      f.original_register_values[1]=c;f.original_register_values[2]=d;return f;
+    };
+    const auto clear=[&](const OriginalVsMatrices& l,const OriginalXdkFixedGraphicsState& f,uint32_t flags) {
+      auto c=command(CommandKind::ClearF,flags);c.captured_clear.emplace();
+      c.captured_clear->flags=flags;c.captured_clear->has_color=(flags&1u)!=0;
+      c.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(l);
+      c.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(f);
+      return c;
+    };
+    const auto resolve=[&](const OriginalVsMatrices& l,const OriginalXdkFixedGraphicsState& f) {
+      auto c=command(CommandKind::Resolve,0,0,destination);
+      c.captured_resolve_color_owner=l.original_rt0_guest_object;
+      c.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(l);
+      c.captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(f);return c;
+    };
+    const std::map<uint32_t,uint32_t> expected{{next,old}};
+    const auto plan=[&](const Frame& f) {
+      return gpu::ImportOriginalSampleHandoffs(f,dev,{old,next},{shadow,ds},
+          [&](uint32_t id){return id==old||id==next;});
+    };
+    for(bool reverse:{false,true})for(unsigned mode=0;mode<22;++mode) {
+      Frame f;
+      const auto w=reverse?640u:1280u,h=reverse?360u:720u;
+      const auto nw=reverse?1280u:640u,nh=reverse?720u:360u;
+      const auto a=(reverse?0xa020000u:0x14000000u)|w;
+      const auto b=(reverse?0x14000000u:0xa020000u)|nw;
+      f.commands={command(CommandKind::SetRenderTarget,0,old),
+        clear(live(old,w,h),fixed(a,0x400),1),
+        command(CommandKind::SetRenderTarget),
+        command(CommandKind::SetDepthStencilSurface,shadow),
+        clear(live(0,1024,1024,shadow),fixed(0x10000410,0x400),0x30),
+        command(CommandKind::SetRenderTarget,0,next),
+        command(CommandKind::SetDepthStencilSurface,ds),
+        clear(live(next,nw,nh,ds),fixed(b,0x400),0x30),
+        resolve(live(next,nw,nh,ds),fixed(b,0x400)),
+        command(CommandKind::Present,front)};
+      auto& c=f.commands;
+      auto previous=*c[1].captured_clear_fixed;
+      auto depth=*c[4].captured_clear_fixed;
+      auto target=*c[8].captured_resolve_fixed;
+      switch(mode) {
+        case 1:c[1].captured_clear->has_rect=true;c[1].captured_clear->rect={0,0,16,16};break;
+        case 2:c[1].captured_clear.reset();break;
+        case 3:depth.original_register_values[2]=0x400;
+          c[4].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(depth);break;
+        case 4:c[4].captured_clear_fixed.reset();break;
+        case 5:target.original_register_values[1]=0x401;
+          c[8].captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(target);break;
+        case 6:target.original_register_values[0]+=80;
+          c[8].captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(target);break;
+        case 7:c[8].captured_resolve_color_owner=old;break;
+        case 8:c[8].gpr[3]=front;break;
+        case 9:c[8].gpr[2]=1;break;
+        case 10:c[8].gpr[4]=1;break;
+        case 11:c.insert(c.begin(),command(CommandKind::SetRenderTarget,0,next));break;
+        case 12:c[5]=command(CommandKind::SetRenderTarget);break;
+        case 13:c.insert(c.end()-1,command(CommandKind::SetRenderTarget,0,old));break;
+        case 14:previous.original_register_values[1]|=7u<<16u;
+          c[1].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(previous);break;
+        case 15:c[1].captured_clear->color[0]=std::bit_cast<float>(0x7fc00000u);break;
+        case 16:c[1].captured_clear->has_rect=true;
+          c[1].captured_clear->rect={0,0,int32_t(w),int32_t(h)};break;
+        case 17:c[7].captured_clear_fixed.reset();break;
+        case 18:{auto v=*c[7].captured_clear_fixed;v.original_register_values[2]=0x400;
+          c[7].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(v);break;}
+        case 19:{auto l=*c[8].captured_resolve_targets;
+          (*l.original_color_attachments)[1]={12,l.original_color_extent};
+          c[8].captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(l);break;}
+        case 20:c[4].gpr[0]=dev+4;break;
+        case 21:c[7].captured_clear->flags=1;c[7].captured_clear->has_color=true;break;
+        default:break;
+      }
+      const auto p=plan(f);
+      assert(p.depth.empty());
+      if(mode==0u || mode==16u)assert(p.color==expected);
+      else assert(p.color.empty());
+      if(mode==0u) {
+        std::map<uint32_t,uint32_t> existing{{99u,old}};
+        const auto before=existing;
+        gpu::ImportOriginalClearColorHandoffs(f,dev,{old,next},
+            [&](uint32_t id){return id==old||id==next;},existing);
+        assert(existing==before);
+      }
+    }
+  }
+  {
     // An independently initialized object can identify its own lifetime
     // without a source register shadow. Legacy content handoffs cannot.
     auto live=State(4u,1280u,720u);

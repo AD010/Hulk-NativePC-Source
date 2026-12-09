@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_original_surface_backing.h"
+#include "eor_original_color_clear_handoff.h"
 #include "eor_xdk_draw_capture.h"
 #include <algorithm>
 #include <array>
@@ -289,6 +290,9 @@ OriginalSampleHandoffs ImportOriginalSampleHandoffs(const xdk::Frame& source,
         if(v->original_depth_guest_object)seen_depth.insert(v->original_depth_guest_object);
       }
     }
+  // Earlier full clears can establish color contents independently of
+  // the paired depth layout. Keep every existing paired handoff intact.
+  ImportOriginalClearColorHandoffs(source,device,colors,rgba8,result.color);
   return result;
 }
 } // namespace hulk::eor::gpu
