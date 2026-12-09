@@ -326,6 +326,30 @@ if(HULK_NATIVE_CORE_ONLY)
         endif()
         add_test(NAME ${_test} COMMAND ${_test})
     endforeach()
+    # Keep the existing Release preflight exercising the direct XEXRecomp
+    # migration even while its full host/game target is not certified.
+    # These are standalone, source-only ABI tests: no SDK fetch, private
+    # inputs, generated PPC code or legacy renderer dependency.
+    find_package(Threads REQUIRED)
+    foreach(_test IN ITEMS
+        event_test
+        indexed_up_test
+        fence_delivery_test
+        query_samples_test
+        test_tu1_semantics)
+        set(_xex_test "hulk_xex_${_test}")
+        add_executable(${_xex_test} "${CMAKE_CURRENT_SOURCE_DIR}/../xexrecomp_port/tests/${_test}.cpp")
+        set_target_properties(${_xex_test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+        if(MSVC)
+            target_compile_options(${_xex_test} PRIVATE /UNDEBUG)
+        else()
+            target_compile_options(${_xex_test} PRIVATE -UNDEBUG)
+        endif()
+        if(_test STREQUAL "event_test")
+            target_link_libraries(${_xex_test} PRIVATE Threads::Threads)
+        endif()
+        add_test(NAME ${_xex_test} COMMAND ${_xex_test})
+    endforeach()
     if(WIN32)
         add_executable(eor_mpeg_mft_test "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_mpeg_mft_test.cpp")
         target_link_libraries(eor_mpeg_mft_test PRIVATE hulk_native_core)
