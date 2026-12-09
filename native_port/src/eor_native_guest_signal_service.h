@@ -4,6 +4,7 @@
 #include <optional>
 #include <atomic>
 #include <cstring>
+#include <vector>
 
 namespace hulk::eor::gpu {
 // Typed host-side event delivery, independent of a PM4 ring, Xenos register
@@ -35,6 +36,27 @@ inline constexpr std::optional<uint32_t> NativeGuestExecutedPacketAddress(
   if((start&3u) || start>physical_size-capacity)return {};
   const auto header=read_offset>=packet_size?read_offset-packet_size:capacity-(packet_size-read_offset);
   return static_cast<uint32_t>(start+header);
+}
+// Immediate shader uploads may cross the ring end. Keep the ordinary
+// contiguous path allocation-free; copy only a wrapped or unaligned span.
+// The consumer is synchronous and must not retain the temporary pointer.
+template<class Consume>
+bool VisitNativeGuestImmediateWords(const uint8_t* ring,size_t capacity,
+    size_t offset,size_t available,uint32_t words,Consume&& consume) {
+  if(!ring || !capacity || (capacity&3u) || offset>=capacity || (offset&3u) ||
+     available>capacity || (available&3u) || uint64_t(words)*4u>available)return false;
+  const size_t bytes=size_t(words)*4u;
+  if(!bytes){consume(nullptr,0u);return true;}
+  const size_t first=capacity-offset;
+  if(bytes<=first && !(reinterpret_cast<uintptr_t>(ring+offset)%alignof(uint32_t))) {
+    consume(reinterpret_cast<const uint32_t*>(ring+offset),words);return true;
+  }
+  std::vector<uint32_t> copy(words);
+  const size_t head=bytes<first?bytes:first;
+  std::memcpy(copy.data(),ring+offset,head);
+  if(bytes>head)std::memcpy(reinterpret_cast<uint8_t*>(copy.data())+head,ring,bytes-head);
+  consume(copy.data(),words);
+  return true;
 }
 // Encoded-address writes align to a 32-bit word; the low two address
 // bits select the byte permutation, not an offset into the word.

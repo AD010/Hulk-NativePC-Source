@@ -8,6 +8,41 @@
 #include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeImmediateWords(){
+  uint64_t cases=0;
+  for(size_t words=1;words<=32;++words) {
+    std::vector<uint32_t> storage(words+1);
+    auto* raw=reinterpret_cast<uint8_t*>(storage.data());
+    for(size_t i=0;i<storage.size()*4u;++i)raw[i]=uint8_t(i*37u+19u);
+    for(size_t skew:{0u,1u})for(size_t at=0;at<words;++at)
+      for(size_t available=0;available<=words;++available)
+        for(size_t n=0;n<=words+1u;++n) {
+          const auto* ring=raw+skew;
+          unsigned calls=0;
+          const bool ok=VisitNativeGuestImmediateWords(ring,words*4u,at*4u,available*4u,uint32_t(n),
+              [&](const uint32_t* p,uint32_t count){
+                ++calls;Check(count==n);
+                if(!n){Check(!p);return;}
+                const auto* data=reinterpret_cast<const uint8_t*>(p);
+                for(size_t byte=0;byte<n*4u;++byte)Check(data[byte]==ring[(at*4u+byte)%(words*4u)]);
+                if(!skew && at+n<=words)Check(data==ring+at*4u);
+              });
+          Check(ok==(n<=available));Check(calls==unsigned(ok));++cases;
+        }
+  }
+  std::array<uint32_t,4> storage{};
+  const auto* p=reinterpret_cast<const uint8_t*>(storage.data());
+  const auto reject=[](const uint32_t*,uint32_t){std::abort();};
+  Check(!VisitNativeGuestImmediateWords(nullptr,16,0,8,2,reject));
+  Check(!VisitNativeGuestImmediateWords(p,0,0,0,0,reject));
+  Check(!VisitNativeGuestImmediateWords(p,15,0,8,2,reject));
+  Check(!VisitNativeGuestImmediateWords(p,16,16,8,2,reject));
+  Check(!VisitNativeGuestImmediateWords(p,16,1,8,2,reject));
+  Check(!VisitNativeGuestImmediateWords(p,16,0,20,2,reject));
+  Check(!VisitNativeGuestImmediateWords(p,16,0,7,1,reject));
+  Check(!VisitNativeGuestImmediateWords(p,16,0,16,UINT32_MAX,reject));
+  std::cout<<cases+8u<<" native immediate shader ring range cases passed\n";
+}
 static void TestNativeWaitSchedulingAndQuery(){
   uint64_t cases=0;
   for(uint32_t interval:{0u,1u,255u,256u,257u,UINT32_MAX})
@@ -879,6 +914,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestNativeImmediateWords();
   TestNativeGuestWaitPoll();
   TestNativeGuestRegisterRmw();
   TestOriginalIssueGuard();
