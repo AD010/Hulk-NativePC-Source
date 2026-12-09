@@ -544,11 +544,11 @@ static void TestWritebackGenerationReplacement(){
     auto fresh=AcquireNativeSegmentSyncGeneration(&d,&b,&persistent);
     Check(fresh!=old && auth.Valid());
     if(mode!=0 && mode!=3)Check(old->CompletedWriteback(1,4,2)==first);
-    if(mode==3){old->MarkFlushed();Check(old->Observe(1));}
-    if(mode==0){
-      Check(old->BeginSignal());Check(old->completion.RecordSubmittedBatch(1,std::span(&first,1),1));
-      old->MarkFlushed();Check(old->Observe(1));
-    }
+    // The old generation is read-only. A late Flush cannot certify an
+    // unflushed checkpoint, and even a pristine retired owner cannot enqueue.
+    Check(!old->BeginSignal() && !old->HasSourceAuthority());
+    if(mode==3){old->MarkFlushed();Check(!old->Observe(1) && old->failed);}
+    if(mode==0)Check(!old->Completed(1,4,2));
     Check(!old->TryCommitWriteback(1,first,commit));
     // Even a second replacement before recording anything must preserve
     // the lost-history state. Observation remains available for QA.
@@ -1018,7 +1018,71 @@ static void TestNativeWritebackFlushBoundary(){
     }
   }
 }
+// Exactly one active native fence generation owns submissions. A retired
+// generation may retain confirmed historical labels, never enqueue new
+// signals or certify an unflushed submission after replacement.
+static void TestRetiredGenerationSubmissionExclusion(){
+  struct Device {OriginalSegmentAuthority* authority;};struct Context {};
+  using Base=NativeSegmentSyncGeneration<Device,Context,int>;
+  struct G:Base {G(Device* d,Context* c):Base(d,c,d?d->authority:nullptr){}};
+  const NativeSegmentBoundary mark{4,2,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+  const NativeSegmentBoundary later{4,4,1,OriginalFenceWritebackIdentity{0x10000u,2,0x3000u}};
+  unsigned cases=0;
+  for(unsigned trial=0;trial<1024u;++trial)for(unsigned mode=0;mode<5u;++mode){
+    OriginalSegmentAuthority auth;Device device{&auth},replacement{&auth};Context a,b;
+    std::shared_ptr<G> persistent;
+    auto old=AcquireNativeSegmentSyncGeneration(&device,&a,&persistent);
+    if(mode){
+      Check(old->BeginSignal());
+      if(mode>=2)Check(old->completion.RecordSubmittedBatch(1,std::span(&mark,1),1));
+      if(mode>=3)old->MarkFlushed();
+      if(mode==4)Check(old->Observe(1));
+    }
+    // A failed/incomplete replacement must not retire the active owner.
+    auto invalid=AcquireNativeSegmentSyncGeneration<G>(&device,static_cast<Context*>(nullptr),&persistent);
+    Check(invalid!=old && persistent==old && old->HasSourceAuthority());
+    auto fresh=AcquireNativeSegmentSyncGeneration(trial&1u?&replacement:&device,&b,&persistent);
+    Check(fresh!=old && persistent==fresh && fresh->HasSourceAuthority());
+    Check(!old->HasSourceAuthority() && !old->BeginSignal() && !old->NeedsObservation());
+    old->MarkFlushed();
+    Check(!old->Observe(1));
+    Check(old->Completed(1,4,2)==(mode==4?std::optional<bool>{true}:std::nullopt));
+    Check(old->CompletedWriteback(1,4,2)==(mode==4?std::optional<NativeSegmentBoundary>{mark}:std::nullopt));
+    unsigned commits=0;
+    auto commit=[&](const NativeSegmentBoundary&) noexcept {++commits;return true;};
+    Check(!old->TryCommitWriteback(1,mark,commit));
+    Check(fresh->BeginSignal());
+    Check(fresh->completion.RecordSubmittedBatch(2,std::span(&later,1),1));
+    fresh->MarkFlushed();Check(fresh->Observe(1));
+    Check(fresh->TryCommitWriteback(2,later,commit)==(mode==0));
+    Check(commits==unsigned(mode==0));++cases;
+  }
+  std::cout<<cases<<" native fence owner exclusion transitions passed\n";
+}
+// A single real enqueue must correspond to one ledger signal. A missing
+// or extra record cannot be certified by an unrelated Flush call.
+static void TestExactNativeSignalFlush(){
+  struct Device {};struct Context {};
+  using G=NativeSegmentSyncGeneration<Device,Context,int>;
+  const NativeSegmentBoundary mark{4,2,1,OriginalFenceWritebackIdentity{0x10000u,1,0x2000u}};
+  const NativeSegmentBoundary second{4,4,2,OriginalFenceWritebackIdentity{0x10000u,2,0x3000u}};
+  Device d;Context c;
+  for(unsigned trial=0;trial<1024u;++trial)for(unsigned mode=0;mode<3u;++mode){
+    OriginalSegmentAuthority auth;G g(&d,&c,&auth);
+    Check(g.BeginSignal());
+    if(mode)Check(g.completion.RecordSubmittedBatch(1,std::span(&mark,1),1));
+    if(mode==2)Check(g.completion.RecordSubmittedBatch(1,std::span(&second,1),2));
+    g.MarkFlushed();
+    Check(g.failed==(mode!=1));
+    Check(g.flushed_signal==(mode==1?1u:0u));
+    Check(g.Observe(1)==(mode==1));
+    Check(auth.WritebackValid()==(mode==1));
+  }
+  std::cout<<3072u<<" exact native signal flush transitions passed\n";
+}
 int main(){
+  TestRetiredGenerationSubmissionExclusion();
+  TestExactNativeSignalFlush();
   TestNativeWritebackFlushBoundary();
   TestFailedFenceCannotReauthorizePhysicalWriter();
   TestNativePhysicalFencePair();

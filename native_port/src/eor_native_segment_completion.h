@@ -45,18 +45,19 @@ class NativeSegmentChronology final {
   bool Append(const NativeSegmentBoundary& mark,size_t command_count,uint32_t device) noexcept {
     if(!device || mark.device!=device || !mark.prefix || mark.prefix>command_count ||
        (mark.writeback && !mark.writeback->Valid()))return false;
-    if(last_) {
-      const uint32_t delta=mark.ticket-last_->ticket;
-      if(mark.device!=last_->device || mark.prefix<last_->prefix || !delta ||
+    if(last_device_) {
+      const uint32_t delta=mark.ticket-last_ticket_;
+      if(mark.device!=last_device_ || mark.prefix<last_prefix_ || !delta ||
          (delta&1u) || uint64_t(distance_)+delta>=0x80000000ull)return false;
       distance_+=delta;
     }
-    last_=mark;
+    last_device_=mark.device;last_ticket_=mark.ticket;last_prefix_=mark.prefix;
     return true;
   }
  private:
-  std::optional<NativeSegmentBoundary> last_;
-  uint32_t distance_=0;
+  // A valid mark always has a nonzero device. The chronology does not
+  // consume the writeback identity; retain only the initialized scalars.
+  uint32_t last_device_=0,last_ticket_=0,last_prefix_=0,distance_=0;
 };
 inline bool ValidNativeSegmentBoundaries(std::span<const NativeSegmentBoundary> marks,
     size_t command_count,uint32_t device) noexcept {
@@ -295,14 +296,26 @@ struct NativeSegmentSyncGeneration {
   Fence fence{};
   NativeSegmentCompletion completion;
   bool failed=false;
-  bool signal_pending=false;
+  uint64_t signal_pending=0; // exact reserved host signal, zero means none
   uint64_t flushed_signal=0;
   bool source_invalidated=false;
+  bool retired=false;
   OriginalSegmentAuthority* const authority;
   NativeSegmentSyncGeneration(Device* d,Context* c,OriginalSegmentAuthority* source=nullptr)
       :device(d),context(c),authority(source) {}
-  bool HasSourceAuthority() const noexcept {
+  bool HasRecordedAuthority() const noexcept {
     return !failed && !source_invalidated && (!authority || authority->Valid());
+  }
+  bool HasSourceAuthority() const noexcept {
+    return !retired && HasRecordedAuthority();
+  }
+  // Replacing the device/context makes this generation historical only.
+  // A still-referenced old executor cannot submit new source labels or
+  // confirm an unflushed signal on behalf of its replacement.
+  void RetireForReplacement() noexcept {
+    completion.AbandonWritebackHistory();
+    AbortUnflushedSignal();
+    retired=true;
   }
   // A contradicted or abandoned live prefix cannot authorize guest signals,
   // even if its Vulkan fence completed. Preserve the independent resource
@@ -363,11 +376,17 @@ struct NativeSegmentSyncGeneration {
   // an unrelated frame rejection after Flush does not.
   bool BeginSignal() noexcept {
     if(!HasSourceAuthority() || signal_pending)return false;
-    signal_pending=true;return true;
+    signal_pending=completion.NextSignal();
+    return signal_pending!=0;
   }
   void MarkFlushed() noexcept {
-    if(signal_pending)flushed_signal=completion.LastSubmitted();
-    signal_pending=false;
+    if(!signal_pending)return;
+    // Only the precise record associated with this enqueue may be
+    // certified. A missed or duplicate ledger append poisons the fence.
+    if(retired || completion.LastSubmitted()!=signal_pending) {
+      FailSourceFence();return;
+    }
+    flushed_signal=signal_pending;signal_pending=0;
   }
   // A failed native fence no longer proves a continuous source writeback
   // history. Retain the process-wide physical-writer prohibition even if
@@ -375,7 +394,7 @@ struct NativeSegmentSyncGeneration {
   // Observation on a later independent generation remains available for QA.
   void FailSourceFence() noexcept {
     failed=true;
-    signal_pending=false;
+    signal_pending=0;
     completion.AbandonWritebackHistory();
     if(authority)authority->AbandonPhysicalWriteback();
   }
@@ -393,15 +412,17 @@ struct NativeSegmentSyncGeneration {
     FailSourceFence();return false;
   }
   std::optional<bool> Completed(uint64_t frame,uint32_t device_id,uint32_t ticket) const noexcept {
-    if(!HasSourceAuthority())return {};
+    if(!HasRecordedAuthority())return {};
     const auto result=completion.Completed(frame,device_id,ticket);
-    return HasSourceAuthority()?result:std::nullopt;
+    // After retirement, report only facts observed before replacement.
+    if(retired && (!result || !*result))return {};
+    return HasRecordedAuthority()?result:std::nullopt;
   }
   std::optional<NativeSegmentBoundary> CompletedWriteback(uint64_t frame,uint32_t device_id,
       uint32_t ticket) const noexcept {
-    if(!HasSourceAuthority())return {};
+    if(!HasRecordedAuthority())return {};
     const auto result=completion.CompletedWriteback(frame,device_id,ticket);
-    return HasSourceAuthority()?result:std::nullopt;
+    return HasRecordedAuthority()?result:std::nullopt;
   }
 };
 template<class Generation,class Device,class Context>
@@ -418,7 +439,7 @@ std::shared_ptr<Generation> AcquireNativeSegmentSyncGeneration(Device* device,Co
       // Never permit two physical writers, and never treat an empty new
       // fence ledger as proof of a guest reset. A pristine old ledger is
       // the only replacement that does not discard source chronology.
-      previous.completion.AbandonWritebackHistory();
+      previous.RetireForReplacement();
       if(!pristine) {
         next->completion.AbandonWritebackHistory();
         // A new persistent owner must not accidentally reset the same

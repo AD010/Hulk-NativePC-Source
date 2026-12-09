@@ -160,7 +160,7 @@ struct EorNativeFrameExecutor::State {
   void SignalLiveMarks(std::span<const NativeSegmentBoundary> marks) {
     const auto signal=segment_completion.NextSignal();
     if(!segment_sync->BeginSignal()) {
-      if(!g_original_segment_authority.Valid())return; // discard labels, not graphics
+      if(!segment_sync->HasSourceAuthority())return; // discard labels, not graphics
       throw std::runtime_error("Native segment fence cannot be enqueued twice before Flush");
     }
     context->EnqueueSignal(segment_fence,signal);
@@ -549,8 +549,8 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
         if(restore && !state->backend->SuspendForRecordedSegment())
           throw std::runtime_error("Native segment attachment suspend failed");
         if(!state->segment_sync->BeginSignal()) {
-          if(!g_original_segment_authority.Valid()) {
-            // Recovery raced with attachment suspension. Finish the real
+          if(!state->segment_sync->HasSourceAuthority()) {
+            // Recovery or owner replacement invalidated source authority. Finish the real
             // graphics transition but never enqueue a source fence label.
             if(restore) {
               state->context->Flush();
