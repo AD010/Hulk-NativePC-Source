@@ -2749,9 +2749,9 @@ int main() {
     // Actual fixed-state coverage gate: stencil can be enabled without
     // rejecting a fragment. This does NOT credit any DSV contents.
     auto fixed=*overwrite_regs->fixed_graphics_state;
-    auto live=*overwrite.calls[0].observed_vs_matrices;
-    live.original_depth_guest_object=8u;
-    live.original_depth_extent=live.original_color_extent;
+    auto stencil_live=*overwrite.calls[0].observed_vs_matrices;
+    stencil_live.original_depth_guest_object=8u;
+    stencil_live.original_depth_extent=stencil_live.original_color_extent;
     auto& control=fixed.original_register_values[16u+21u+5u];
     auto& front=fixed.original_register_values[16u+13u];
     auto& back=fixed.original_register_values[16u+12u];
@@ -2767,22 +2767,22 @@ int main() {
         assert(gpu::NativeStencilComparisonAlwaysPass(cmp,static_cast<uint8_t>(mask))==always);
         control=1u|(cmp<<8u);
         assert(gpu::OriginalStencilCannotReject(fixed,control)==always);
-        assert(gpu::OriginalFullColorOverwriteState(live,fixed)==always);
+        assert(gpu::OriginalFullColorOverwriteState(stencil_live,fixed)==always);
         control=1u|0x80u|(cmp<<8u)|(7u<<20u);
-        assert(gpu::OriginalFullColorOverwriteState(live,fixed)==always);
+        assert(gpu::OriginalFullColorOverwriteState(stencil_live,fixed)==always);
         back^=1u;
-        assert(!gpu::OriginalFullColorOverwriteState(live,fixed));
+        assert(!gpu::OriginalFullColorOverwriteState(stencil_live,fixed));
         back^=1u;
       }
     }
     control=1u|0x80u|(7u<<8u);
-    assert(!gpu::OriginalFullColorOverwriteState(live,fixed)); // back NEVER
+    assert(!gpu::OriginalFullColorOverwriteState(stencil_live,fixed)); // back NEVER
     control=1u|(7u<<8u)|2u|(1u<<4u);
-    assert(!gpu::OriginalFullColorOverwriteState(live,fixed)); // depth LESS
+    assert(!gpu::OriginalFullColorOverwriteState(stencil_live,fixed)); // depth LESS
     control=1u|(7u<<8u)|2u|(7u<<4u);
-    assert(gpu::OriginalFullColorOverwriteState(live,fixed));
-    live.original_depth_guest_object=0u;
-    assert(!gpu::OriginalFullColorOverwriteState(live,fixed)); // missing DSV
+    assert(gpu::OriginalFullColorOverwriteState(stencil_live,fixed));
+    stencil_live.original_depth_guest_object=0u;
+    assert(!gpu::OriginalFullColorOverwriteState(stencil_live,fixed)); // missing DSV
   }
   gpu::OriginalFullColorOverwrites proof{overwrite.sequence,{0u}};
   {
@@ -2826,9 +2826,9 @@ int main() {
       auto old_fixed=*overwrite_regs->fixed_graphics_state;
       old_fixed.original_register_values[1]^=0x400u;
       earlier.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(old_fixed);
-      const auto bind=changing.commands[3];
-      assert(bind.kind==CommandKind::SetRenderTarget && bind.gpr[2]==4u);
-      changing.commands.insert(changing.commands.begin()+4,{earlier,bind});
+      const auto epoch_rebind=changing.commands[3];
+      assert(epoch_rebind.kind==CommandKind::SetRenderTarget && epoch_rebind.gpr[2]==4u);
+      changing.commands.insert(changing.commands.begin()+4,{earlier,epoch_rebind});
       auto source=std::make_shared<const Frame>(std::move(changing));
       assert(ValidateOriginalCommandTimeline(*source));
       assert(gpu::HasIndependentOriginalSurfaceEpochs(*source,&proof,gpu::OriginalFullColorOverwriteState));
