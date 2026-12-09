@@ -92,7 +92,8 @@ int main() {
       return gpu::ImportOriginalSampleHandoffs(f,dev,{old,next},{shadow,ds},
           [&](uint32_t id){return id==old||id==next;});
     };
-    for(bool reverse:{false,true})for(unsigned mode=0;mode<40;++mode) {
+    constexpr gpu::NativeUniformClearColor clear_rgba{.125f,.25f,.75f,.5f};
+    for(bool reverse:{false,true})for(unsigned mode=0;mode<42;++mode) {
       Frame f;
       const auto w=reverse?640u:1280u,h=reverse?360u:720u;
       const auto nw=reverse?1280u:640u,nh=reverse?720u:360u;
@@ -109,6 +110,7 @@ int main() {
         resolve(live(next,nw,nh,ds),fixed(b,0x400)),
         command(CommandKind::Present,front)};
       auto& c=f.commands;
+      c[1].captured_clear->color=clear_rgba;
       auto previous=*c[1].captured_clear_fixed;
       auto depth=*c[4].captured_clear_fixed;
       auto target=*c[8].captured_resolve_fixed;
@@ -219,19 +221,32 @@ int main() {
             }
           }
           break;}
+        // Out-of-range finite color keeps the generic transfer, while
+        // the last complete Clear must supply its own exact new value.
+        case 40:c[1].captured_clear->color[0]=2.f;break;
+        case 41:{
+          auto last=c[1];last.captured_clear->color[0]=.875f;
+          c.insert(c.begin()+2,last);break;}
         default:break;
       }
       const auto p=plan(f);
       assert(p.depth.empty());
       if(mode==0u || mode==16u || mode==22u || mode==26u || mode==34u ||
-         mode==35u || mode==39u)assert(p.color==expected);
+         mode==35u || mode==39u || mode==40u || mode==41u)assert(p.color==expected);
       else assert(p.color.empty());
+      if(p.color.empty() || mode==40u)assert(p.uniform_color.empty());
+      else {
+        auto expected_color=clear_rgba;
+        if(mode==41u)expected_color[0]=.875f;
+        assert(p.uniform_color.size()==1u && p.uniform_color.at(next)==expected_color);
+      }
       if(mode==0u) {
         std::map<uint32_t,uint32_t> existing{{99u,old}};
         const auto before=existing;
+        std::map<uint32_t,gpu::NativeUniformClearColor> uniform;
         gpu::ImportOriginalClearColorHandoffs(f,dev,{old,next},
-            [&](uint32_t id){return id==old||id==next;},existing);
-        assert(existing==before);
+            [&](uint32_t id){return id==old||id==next;},existing,&uniform);
+        assert(existing==before && uniform.empty());
       }
     }
   }

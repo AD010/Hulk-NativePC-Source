@@ -1160,7 +1160,28 @@ bool DiligentSceneTargets::SetOriginalColorTarget(uint32_t guest) {
       transfer!=transfers.end() && !state_->completed_color_relayouts.contains(guest)) {
     const auto source=state_->colors.find(transfer->second);
     try {
-      if(source==state_->colors.end() || !state_->Relayout(source->second,it->second,false)) {
+      if(source==state_->colors.end() || !source->second || !it->second ||
+         source->second.RawPtr()==it->second.RawPtr()) {
+        AbortScene();return false;
+      }
+      const auto& uniform=state_->formats.original_graph.uniform_color_relayouts;
+      if(const auto proof=uniform.find(guest);proof!=uniform.end()) {
+        // A complete uniform UNORM image has the same value in every
+        // sample. Populate the new VkImage by a native clear instead of
+        // binding the old image and executing 1/4 sample-permutation draws.
+        // All logical/physical extent and sample checks were performed by
+        // Prepare's target budget; retain the format and view checks here.
+        using namespace Diligent;
+        auto* target=it->second->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+        if(!target || source->second->GetDesc().Format!=TEX_FORMAT_RGBA8_UNORM ||
+           it->second->GetDesc().Format!=TEX_FORMAT_RGBA8_UNORM ||
+           !IsNativeUniformClearColor(proof->second)) {
+          AbortScene();return false;
+        }
+        state_->context->SetRenderTargets(1,&target,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        state_->context->ClearRenderTarget(target,proof->second.data(),RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        state_->physical_mrt_count=0;
+      } else if(!state_->Relayout(source->second,it->second,false)) {
         AbortScene();return false;
       }
       state_->completed_color_relayouts.insert(guest);

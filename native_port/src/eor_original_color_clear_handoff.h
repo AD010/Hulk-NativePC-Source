@@ -2,12 +2,23 @@
 #include "eor_original_surface_backing.h"
 #include "eor_xdk_draw_capture.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <optional>
 #include <set>
 
 namespace hulk::eor::gpu {
+// A full RGBA8 uniform initialization can be reproduced directly on a
+// new native image. Restrict this optimization to finite normalized
+// colors; the existing sampled transfer remains valid for other values.
+using NativeUniformClearColor=std::array<float,4>;
+inline bool IsNativeUniformClearColor(const NativeUniformClearColor& rgba) noexcept {
+  return std::all_of(rgba.begin(),rgba.end(),[](float value) {
+    return std::isfinite(value) && value>=0.f && value<=1.f;
+  });
+}
 // Source import only. An authenticated full RGBA8 Clear may precede a
 // different wrapper of the same complete 1x/4x sample rectangle. Keep
 // its proof across disjoint depth-only work, not across an overlapping
@@ -16,13 +27,15 @@ namespace hulk::eor::gpu {
 template<class IsRgba8>
 void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
     const std::set<uint32_t>& colors,IsRgba8&& rgba8,
-    std::map<uint32_t,uint32_t>& transfers) {
+    std::map<uint32_t,uint32_t>& transfers,
+    std::map<uint32_t,NativeUniformClearColor>* uniform_colors=nullptr) {
   if(!device || source.commands.empty())return;
   using Live=xdk::OriginalVsMatrices;
   using Fixed=xdk::OriginalXdkFixedGraphicsState;
   using Kind=xdk::CommandKind;
   struct Cleared {
     OriginalSampleLayout layout;uint32_t info;size_t command;
+    NativeUniformClearColor color;
     // After a Draw modifies the equivalent destination, this Clear is
     // evidence only of the initial contents at that exact destination bind.
     uint32_t retained_for=0;
@@ -170,7 +183,10 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
       if(!dst || !info){forget_retained();continue;}
       const auto from=find_source(*dst,*info);
       if(from) {
-        transfers.emplace(pending,from);
+        const auto& uniform=cleared.at(from).color;
+        if(transfers.emplace(pending,from).second && uniform_colors &&
+           IsNativeUniformClearColor(uniform))
+          uniform_colors->emplace(pending,uniform);
         cleared.erase(from);
       }
       forget_retained();
@@ -225,7 +241,7 @@ void ImportOriginalClearColorHandoffs(const xdk::Frame& source,uint32_t device,
       if(clear && color_writes==1u && clear->has_color && color && info &&
          !depth_used && !used_by_transfer(owner) &&
          xdk::IsOriginalFullTargetClear(*clear,color->width,color->height))
-        cleared.emplace(owner,Cleared{*color,*info,i});
+        cleared.emplace(owner,Cleared{*color,*info,i,clear->color});
     }
   }
 }

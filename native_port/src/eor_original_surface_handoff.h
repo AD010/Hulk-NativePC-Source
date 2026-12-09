@@ -202,6 +202,7 @@ class OriginalSharedColorEvidence {
   // The chronology below still proves the prior contents are initialized.
 struct OriginalSampleHandoffs {
   std::map<uint32_t,uint32_t> color,depth;
+  std::map<uint32_t,NativeUniformClearColor> uniform_color;
 };
 template<class IsRgba8>
 OriginalSampleHandoffs ImportOriginalSampleHandoffs(const xdk::Frame& source,
@@ -292,7 +293,7 @@ OriginalSampleHandoffs ImportOriginalSampleHandoffs(const xdk::Frame& source,
     }
   // Earlier full clears can establish color contents independently of
   // the paired depth layout. Keep every existing paired handoff intact.
-  ImportOriginalClearColorHandoffs(source,device,colors,rgba8,result.color);
+  ImportOriginalClearColorHandoffs(source,device,colors,rgba8,result.color,&result.uniform_color);
   return result;
 }
 } // namespace hulk::eor::gpu

@@ -1973,6 +1973,55 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   if(float24)std::cout<<"D24FS8 1x-4x-1x depth and stencil sample relayout readback passed\n";
   else std::cout<<"Native sample relayout distinct color and stencil pixels matched; depth transfers executed\n";
 }
+// Exercise the actual native uniform handoff in both grid directions.
+// Keep the prior distinct-pixel shader transfer regression unchanged.
+static void VerifyNativeUniformColorRelayout(IRenderDevice* device,IDeviceContext* context) {
+  namespace gpu=eor::gpu;
+  constexpr uint32_t w=16,h=16;
+  const eor::native::Size size{w,h};
+  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  constexpr gpu::NativeUniformClearColor rgba{17.f/255.f,73.f/255.f,199.f/255.f,231.f/255.f};
+  const std::array<std::byte,4> pixel{std::byte{17},std::byte{73},std::byte{199},std::byte{231}};
+  for(bool reverse:{false,true}) {
+    gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::None,
+        true,true,{1,6,0,12,true,true,false}};
+    auto& graph=format.original_graph;
+    graph.colors={4u,5u,6u};graph.first_color=4u;graph.final_color=6u;graph.front_buffer=12u;
+    graph.color_sample_relayouts={{5u,4u},{6u,5u}};
+    graph.uniform_color_relayouts.emplace(reverse?6u:5u,rgba);
+    for(const auto id:{4u,6u,12u}) {
+      graph.extents[id]={w,h};graph.sample_counts[id]=1u;
+    }
+    graph.extents[5u]={w/2u,h/2u};graph.sample_counts[5u]=4u;
+    for(const auto id:{4u,5u,6u,12u})graph.color_formats[id]=gpu::NativeColorFormat::Rgba8;
+    if(!gpu::OriginalTargetGraphFitsBudget(graph,frame))
+      throw std::runtime_error("Native uniform color handoff storage rejected");
+    auto invalid=graph;
+    invalid.uniform_color_relayouts.emplace(4u,rgba);
+    if(gpu::OriginalTargetGraphFitsBudget(invalid,frame))
+      throw std::runtime_error("Native uniform color handoff without a transfer admitted");
+    invalid=graph;
+    invalid.uniform_color_relayouts.begin()->second[0]=2.f;
+    if(gpu::OriginalTargetGraphFitsBudget(invalid,frame))
+      throw std::runtime_error("Invalid uniform UNORM color admitted");
+    gpu::DiligentSceneTargets scene(device,context);
+    eor::xdk::OriginalXdkClearF clear{};
+    clear.flags=1u;clear.has_color=true;clear.color=rgba;
+    if(!scene.Prepare(frame,format) || !scene.BeginScene() ||
+       !scene.ClearVerifiedOriginalXdk(clear,size) ||
+       !scene.SetOriginalColorTarget(0u) || !scene.SetOriginalColorTarget(5u) ||
+       !scene.SetOriginalColorTarget(0u) || !scene.SetOriginalColorTarget(6u) ||
+       !scene.ResolveScene() || !scene.ResolvedColorSRV())
+      throw std::runtime_error("Native uniform color relayout execution failed");
+    const auto pixels=ReadPixels(device,context,scene.ResolvedColorSRV()->GetTexture());
+    if(pixels.size()!=size_t(w)*h*pixel.size())
+      throw std::runtime_error("Native uniform color relayout extent mismatch");
+    for(size_t offset=0;offset<pixels.size();offset+=pixel.size())
+      if(!std::equal(pixel.begin(),pixel.end(),pixels.begin()+offset))
+        throw std::runtime_error("Native uniform color relayout RGBA mismatch");
+  }
+  std::cout<<"Native uniform RGBA8 1x/4x clear handoffs matched every readback pixel\n";
+}
 // Original uniform-color FillRect shader, with nonconstant raster depth.
 // The sample relayout exposes every 4x depth value as a separate 1x texel.
 static void VerifyOriginalImplicitFloat24MSAA(IRenderDevice* device,IDeviceContext* context,
@@ -2608,6 +2657,7 @@ int main(int argc,char** argv) {
       VerifySequentialTargets(device,context);
       VerifyOpenNativeTargets(device,context);
       VerifyNativeSampleRelayout(device,context);
+      VerifyNativeUniformColorRelayout(device,context);
       return 0;
     }
     if(argc==4 && std::strcmp(argv[1],"--frontend-meshes")==0) {

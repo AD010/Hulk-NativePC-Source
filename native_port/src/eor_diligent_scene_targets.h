@@ -122,6 +122,9 @@ struct OriginalNativeTargetGraph {
   // A verified first bind may consume the complete preceding attachment
   // through a different sample layout. These are copies, not aliases.
   std::map<uint32_t,uint32_t> color_sample_relayouts,depth_sample_relayouts;
+  // Per-frame values from authenticated full source Clears, not storage
+  // identity. A uniform transfer needs no sample permutation shader.
+  std::map<uint32_t,NativeUniformClearColor> uniform_color_relayouts;
   // Physical grid equivalence of authenticated simultaneous 4x attachments.
   // These owners share the screen lattice but do not imply a copy/alias.
   std::set<uint32_t> native_sample_grid_owners;
@@ -466,7 +469,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     uint64_t budget=kMaxOriginalSceneImageBytes,bool open=false) noexcept {
   if(open && (graph.final_color || graph.front_buffer ||
       !graph.identical_color_backing.empty() || !graph.color_sample_relayouts.empty() ||
-      !graph.depth_sample_relayouts.empty() || !graph.stencil_sample_relayouts.empty()))
+      !graph.depth_sample_relayouts.empty() || !graph.stencil_sample_relayouts.empty() ||
+      !graph.uniform_color_relayouts.empty()))
     return false;
   if(!graph.active() || (!open && !graph.HasColor(graph.final_color)) ||
      graph.colors.size()>kMaxOriginalColorTargets ||
@@ -516,6 +520,13 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     if(!graph.HasDepthImage(id) || (graph.Samples(id,0)!=1u && graph.Samples(id,0)!=2u && graph.Samples(id,0)!=4u))return false;
   if(!check_relayouts(graph.color_sample_relayouts,false) ||
      !check_relayouts(graph.depth_sample_relayouts,true))return false;
+  for(const auto& [dest,rgba]:graph.uniform_color_relayouts) {
+    const auto transfer=graph.color_sample_relayouts.find(dest);
+    if(transfer==graph.color_sample_relayouts.end() ||
+       graph.ColorBacking(dest)!=dest ||
+       graph.ColorBacking(transfer->second)!=transfer->second ||
+       !IsNativeUniformClearColor(rgba))return false;
+  }
   for(const auto id:graph.stencil_sample_relayouts)
     if(!graph.depth_sample_relayouts.contains(id))return false;
   for(const auto id:graph.native_sample_grid_owners)
@@ -1232,6 +1243,15 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         [&](uint32_t id) {return graph.ColorFormat(id,NativeColorFormat::Unknown)==NativeColorFormat::Rgba8;});
     graph.color_sample_relayouts=std::move(handoffs.color);
     graph.depth_sample_relayouts=std::move(handoffs.depth);
+    graph.uniform_color_relayouts=std::move(handoffs.uniform_color);
+    // The existing terminal backing alias path can share host storage.
+    // Keep its old sampled transfer contract, never clear an alias.
+    for(auto it=graph.uniform_color_relayouts.begin();it!=graph.uniform_color_relayouts.end();) {
+      const auto from=graph.color_sample_relayouts.at(it->first);
+      if(graph.ColorBacking(it->first)!=it->first || graph.ColorBacking(from)!=from)
+        it=graph.uniform_color_relayouts.erase(it);
+      else ++it;
+    }
   }
   // Build the complete native allocation equivalence before chronological
   // coverage checks. A proven 4x screen relayout can later be used with
