@@ -616,6 +616,12 @@ jobs:
             & $nativeTransferTest
             if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Independent native image transfer regression failed') }
           }
+          $vertexUpRangeTest = Join-Path $env:RUNNER_TEMP 'hulk-xex-vertex-up-range-test.exe'
+          Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$vertexUpRangeTest" xexrecomp_port/tests/vertex_up_range_test.cpp
+          if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Direct XEX user vertex range compile failed') } else {
+            & $vertexUpRangeTest
+            if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Direct XEX user vertex range regression failed') }
+          }
           $resolveReuseTest = Join-Path $env:RUNNER_TEMP 'hulk-eor-resolve-reuse-test.exe'
           Invoke-HulkRegressionCl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 "/Fe:$resolveReuseTest" ci/eor_original_resolve_reuse_test.cpp
           if ($LASTEXITCODE -ne 0) { $cppFailures.Add('Native exact color/depth Resolve reuse compile failed') } else {
