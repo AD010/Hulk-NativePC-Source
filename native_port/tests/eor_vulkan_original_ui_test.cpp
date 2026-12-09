@@ -702,10 +702,11 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
   gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,
       gpu::NativeDepthFormat::D24S8,true,true,{1,3,6,5,true,true,false}};
   auto& graph=format.original_graph;
-  graph.colors={2,3};graph.resolves={4};graph.depths={6};
-  graph.extents={{2,{w/2,h/2}},{3,{w,h}},{4,{w/2,h/2}},{6,{w,h}}};
-  graph.color_formats={{2,gpu::NativeColorFormat::Rgba16Float},{3,gpu::NativeColorFormat::Rgba8},{4,gpu::NativeColorFormat::Rgba16Float}};
-  graph.sample_counts={{2,4},{3,1},{4,1},{6,1}};
+  graph.colors={2,3,7};graph.resolves={4};graph.depths={6};
+  graph.color_resolve_sources={{4,{2}}};
+  graph.extents={{2,{w/2,h/2}},{3,{w,h}},{4,{w/2,h/2}},{6,{w,h}},{7,{w/2,h/2}}};
+  graph.color_formats={{2,gpu::NativeColorFormat::Rgba16Float},{3,gpu::NativeColorFormat::Rgba8},{4,gpu::NativeColorFormat::Rgba16Float},{7,gpu::NativeColorFormat::Rgba16Float}};
+  graph.sample_counts={{2,4},{3,1},{4,1},{6,1},{7,4}};
   graph.partial_msaa_sources.insert(2);
   graph.unused_color_bindings.insert(42);
   graph.first_color=2;graph.final_color=3;graph.front_buffer=5;
@@ -732,6 +733,14 @@ static void VerifySequentialTargets(IRenderDevice* device,IDeviceContext* contex
      !scene.ResolveOriginalIntermediate(4) ||
      !scene.IntermediateColorSRV(4))
     throw std::runtime_error("Sequential native target initialization failed");
+  // A second FP16 MSAA owner with identical physical dimensions is not
+  // the source authorized by this snapshot's original timeline.
+  auto foreign=clear;foreign.color={0,1,0,1};
+  if(!scene.SetOriginalColorTarget(7) ||
+     !scene.ClearVerifiedOriginalXdk(foreign,{w/2,h/2}) ||
+     scene.ResolveOriginalIntermediate(4) || !scene.IntermediateColorSRV(4) ||
+     !scene.SetOriginalColorTarget(2))
+    throw std::runtime_error("Unobserved compatible color owner supplied a Resolve");
   // Actual direct regional FP16 4x MSAA Resolves, no whole-image scratch.
   // Preserve red outside both destination regions; the already initialized
   // destination remains sampleable and every FP16 pixel is checked below.
@@ -2105,6 +2114,7 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
       true,true,{1,4,8,12,true,true,false}};
   auto& graph=fmt.original_graph;
   graph.colors={4};graph.depths={8,9};graph.resolves={16,20,24};graph.depth_resolves={{16,8},{24,8}};
+  graph.color_resolve_sources={{20,{4}}};
   graph.additional_depth_resolve_sources.emplace(16,9);
   graph.first_color=graph.final_color=4;graph.first_depth=8;graph.front_buffer=12;
   for(const auto id:{4u,8u,9u,16u,20u,24u}){graph.extents[id]={w,h};graph.sample_counts[id]=1;}
@@ -2203,6 +2213,7 @@ static void VerifyResolvedSampling(IRenderDevice* device,IDeviceContext* context
   rg.color_sample_relayouts={{5,4},{6,5}};
   rg.depth_sample_relayouts={{9,8},{10,9}};
   rg.depth_resolves={{16,10}};
+  rg.color_resolve_sources={{20,{6}}};
   for(const auto id:{4u,6u,8u,10u,12u,16u,20u}) {
     rg.extents[id]={w,h};rg.sample_counts[id]=1;
   }

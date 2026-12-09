@@ -2,6 +2,7 @@
 """Regression tests for the canonical source gate launcher (no private inputs)."""
 import contextlib
 import io
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -73,11 +74,13 @@ class SourceGateTests(unittest.TestCase):
                 script = Path(args[-1]).read_text(encoding='utf-8')
                 observed.append(script)
                 self.assertEqual(kwargs['cwd'], gate.ROOT)
+                self.assertEqual(kwargs['env']['GITHUB_WORKSPACE'], str(gate.ROOT))
                 self.assertTrue(script.startswith("$ErrorActionPreference = 'Stop'\n"))
                 self.assertIn('exit $LASTEXITCODE', script)
                 return subprocess.CompletedProcess(args, statuses[len(observed)-1])
             with self.subTest(statuses=statuses), \
                  mock.patch.object(sys, 'argv', ['source-gate']), \
+                 mock.patch.dict(os.environ, {'GITHUB_WORKSPACE': '/stale-checkout'}), \
                  mock.patch.object(gate.shutil, 'which', return_value='pwsh'), \
                  mock.patch.object(gate.subprocess, 'run', side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()):

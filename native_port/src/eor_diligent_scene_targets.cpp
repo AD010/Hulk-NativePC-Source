@@ -1231,7 +1231,8 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     const std::optional<xdk::OriginalResolveRegion>& source_region) {
   using namespace Diligent;
   if(!state_ || !state_->bound || state_->mrt_bound || !state_->color ||
-     !state_->formats.original_graph.active())return false;
+     !state_->formats.original_graph.active() ||
+     !state_->formats.original_graph.HasColorResolveSource(guest,state_->active_color))return false;
   const auto it=state_->intermediates.find(guest);
   if(it==state_->intermediates.end() || !it->second)return false;
   const auto& src=state_->color->GetDesc();const auto& dst=it->second->GetDesc();

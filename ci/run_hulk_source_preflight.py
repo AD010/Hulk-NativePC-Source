@@ -58,6 +58,9 @@ def main():
         if not pwsh:
             raise ValueError('PowerShell 7 (pwsh) is required for the identical Windows Release gate')
         env = dict(os.environ)
+        # The canonical Release script reads this Actions variable. Bind
+        # it to the checkout actually being tested, also outside Actions.
+        env['GITHUB_WORKSPACE'] = str(ROOT)
         # Prefer the Python installation used to launch this gate.
         env['PATH'] = str(Path(sys.executable).parent) + os.pathsep + env.get('PATH', '')
         with tempfile.TemporaryDirectory(prefix='hulk-source-gate-') as directory:

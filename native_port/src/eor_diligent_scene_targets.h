@@ -231,6 +231,16 @@ struct OriginalNativeTargetGraph {
   bool HasResolve(uint32_t id) const noexcept {
     return std::binary_search(resolves.begin(),resolves.end(),id);
   }
+  // Physical compatibility alone cannot establish the source of a color
+  // snapshot. Require the exact logical owner observed in this timeline.
+  bool HasColorResolveSource(uint32_t dest,uint32_t src) const noexcept {
+    if(!src || !dest || !HasColor(src) || !HasResolve(dest) || HasDepthResolve(dest))return false;
+    const auto it=color_resolve_sources.find(dest);
+    return it!=color_resolve_sources.end() && it->second.contains(src);
+  }
+  bool HasFinalColorResolveSource(uint32_t dest,uint32_t src) const noexcept {
+    return src && dest && dest==front_buffer && src==final_color && HasColor(src);
+  }
 };
 // Original USA selector 4: single-sample packed depth snapshot. The exact
 // rectangle and destination POINT may name a shadow atlas subregion.

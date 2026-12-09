@@ -177,7 +177,9 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
         continue;
       }
       const auto selected=xdk::OriginalColorResolveSource(cmd,active);
-      if(!selected || !graph.HasColor(*selected))return false;
+      if(!selected || (cmd.gpr[3]==graph.front_buffer ?
+          !graph.HasFinalColorResolveSource(cmd.gpr[3],*selected) :
+          !graph.HasColorResolveSource(cmd.gpr[3],*selected)))return false;
       const auto a=graph.SourceExtent(*selected,state_->frame.original_guest);
       const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
       const auto ha=graph.HostExtent(*selected,state_->frame);
@@ -383,7 +385,13 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
         const auto selected=xdk::OriginalColorResolveSource(cmd,rt0);
         if(!selected || !s.format.original_graph.HasColor(*selected))return false;
         const auto color=*selected,dest=cmd.gpr[3];
-        const auto backing=s.format.original_graph.ColorBacking(color);
+        const auto& graph=s.format.original_graph;
+        if(dest==s.format.original_screen.guest_front_buffer ?
+            !graph.HasFinalColorResolveSource(dest,color) :
+            !graph.HasColorResolveSource(dest,color))return false;
+        // Check before consulting reuse: a cached physical alias does not
+        // authorize an unobserved logical color owner.
+        const auto backing=graph.ColorBacking(color);
         const auto size=s.format.original_graph.SourceExtent(color,s.frame.original_guest);
         const auto destination=s.format.original_graph.SourceExtent(dest,s.frame.original_guest);
         const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,size.width,size.height,
