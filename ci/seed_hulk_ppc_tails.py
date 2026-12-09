@@ -33,6 +33,7 @@ PINNED_SOURCE_HOOKS = frozenset((
     0x826B45B8, 0x826B46B0,
     # Particle2 ERTexture wrapper ownership, original 80-byte shader data.
     0x82640930,
+    0x825F9D48,
     # Original ERTexture load / synchronous active-mip transitions (post-call).
     0x82688E98, 0x82688980, 0x82688B00, 0x82688038,
     # Indirect original texture relocation callback, registered by 82C112E8.
@@ -50,6 +51,7 @@ PINNED_SOURCE_HOOKS = frozenset((
     0x82841DB0,
     # Temporary atmosphere render-state builder, pinned in eor_original_fog.h.
     0x825E7668, 0x825EA070,
+    0x825B9FE8,
     # Original font wrapper entry, direct BL witnessed by the USA XDK callsite census.
     0x82676328,
     # Both original settings dispatchers and six widget/property call targets.

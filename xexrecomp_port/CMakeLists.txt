@@ -161,22 +161,67 @@ if(HULK_XEX_BUILD_QA)
     endif()
 endif()
 include("${SDK}/cmake/XexRecomp.cmake")
-add_custom_target(hulk_xex_scan
+# Hash only original-code override identities, not C++ implementation bodies.
+# This lightweight check runs each build; Ninja restat preserves all unchanged
+# generated outputs and object files. The actual SDK generator remains pinned.
+set(HULK_XEX_OVERRIDE_STAMP "${CMAKE_CURRENT_BINARY_DIR}/hulk-override-inputs.json")
+add_custom_target(hulk_xex_override_inventory
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/override_inventory.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/config/game.overrides"
+      "${HULK_XEX_OVERRIDE_STAMP}"
+    BYPRODUCTS "${HULK_XEX_OVERRIDE_STAMP}"
+    VERBATIM)
+file(GLOB_RECURSE HULK_XEX_CONFIG_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
+    "${CMAKE_CURRENT_SOURCE_DIR}/config/*.toml" "${SDK}/xdk/*.toml")
+# Source profile files are read independently by profile_check.py.
+set(HULK_XEX_PROFILE_INPUTS
+    "${CMAKE_CURRENT_SOURCE_DIR}/profile/6534/layout.toml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/profile/6534/signatures.toml")
+set(HULK_XEX_SCAN_STAMP "${CMAKE_CURRENT_BINARY_DIR}/hulk-scan.stamp")
+add_custom_command(OUTPUT "${HULK_XEX_SCAN_STAMP}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
       --scan "$<TARGET_FILE:xex_symbols>" --sdk "${SDK}" --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
-    DEPENDS xex_symbols
+    COMMAND "${CMAKE_COMMAND}" -E touch "${HULK_XEX_SCAN_STAMP}"
+    DEPENDS xex_symbols "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py" ${HULK_XEX_CONFIG_INPUTS} ${HULK_XEX_PROFILE_INPUTS}
     VERBATIM)
-# Run real upstream code generation while full runtime validation is
-# still gated. Do not produce a misleading executable or release ZIP.
-add_custom_target(hulk_xex_codegen
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
-      --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
-    COMMAND "$<TARGET_FILE:xex_recomp>" "${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
-      "${CMAKE_CURRENT_BINARY_DIR}/private-codegen-probe" --xdk "${SDK}/xdk"
-    DEPENDS xex_recomp hulk_xex_scan
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    VERBATIM)
+add_custom_target(hulk_xex_scan DEPENDS "${HULK_XEX_SCAN_STAMP}")
+# QA and the eventual retail build use the real codegen target below, not
+# a redundant second generated tree. Standalone scanner/recompiler research
+# still has a separately incremental private probe.
+if(NOT HULK_XEX_BUILD_GAME AND NOT HULK_XEX_BUILD_QA)
+    set(HULK_XEX_PROBE "${CMAKE_CURRENT_BINARY_DIR}/private-codegen-probe")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
+    file(STRINGS config/game.toml probe_partition_line REGEX "^partitions *=")
+    string(REGEX MATCH "^[ ]*partitions[ ]*=[ ]*([0-9]+)[ ]*$" probe_partition_match "${probe_partition_line}")
+    if(NOT probe_partition_match OR CMAKE_MATCH_1 LESS 1 OR CMAKE_MATCH_1 GREATER 1024)
+        message(FATAL_ERROR "Invalid or ambiguous game.toml partition count")
+    endif()
+    math(EXPR probe_last "${CMAKE_MATCH_1} - 1")
+    set(probe_outputs)
+    foreach(i RANGE ${probe_last})
+        list(APPEND probe_outputs "${HULK_XEX_PROBE}/ppc_recomp.${i}.cpp")
+    endforeach()
+    add_custom_command(OUTPUT "${HULK_XEX_PROBE}/codegen.stamp"
+        BYPRODUCTS ${probe_outputs}
+          "${HULK_XEX_PROBE}/ppc_func_mapping.cpp" "${HULK_XEX_PROBE}/host_bodies.cpp"
+          "${HULK_XEX_PROBE}/ppc_recomp_shared.h" "${HULK_XEX_PROBE}/image_symbols.h"
+          "${HULK_XEX_PROBE}/hook_exports.h" "${HULK_XEX_PROBE}/exports.def"
+          "${HULK_XEX_PROBE}/imports.def" "${HULK_XEX_PROBE}/overrides.txt"
+          "${HULK_XEX_PROBE}/stubs.txt" "${HULK_XEX_PROBE}/image_sha1.cpp"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
+          --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+        COMMAND "$<TARGET_FILE:xex_recomp>" "${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml"
+          "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex" "${HULK_XEX_PROBE}" --xdk "${SDK}/xdk"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${HULK_XEX_PROBE}/codegen.stamp"
+        DEPENDS xex_recomp "${HULK_XEX_SCAN_STAMP}" "${HULK_XEX_OVERRIDE_STAMP}"
+          hulk_xex_override_inventory "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+          ${HULK_XEX_CONFIG_INPUTS} ${HULK_XEX_PROFILE_INPUTS}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        VERBATIM)
+    add_custom_target(hulk_xex_codegen DEPENDS "${HULK_XEX_PROBE}/codegen.stamp")
+    add_dependencies(hulk_xex_codegen hulk_xex_scan hulk_xex_override_inventory)
+endif()
 if(HULK_XEX_BUILD_GAME OR HULK_XEX_BUILD_QA)
     if(HULK_XEX_BUILD_GAME)
         set(profile_gate --require-runtime)
@@ -206,5 +251,13 @@ if(HULK_XEX_BUILD_GAME OR HULK_XEX_BUILD_QA)
     target_link_libraries(HulkXexNative PRIVATE shell32 ole32 uuid)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
-    add_dependencies(recompile_HulkXexNative hulk_xex_scan)
+    # Pinned upstream FindOverrides scans all title src files and the optional
+    # saved address list. Its original CMake rule omits this input. Append
+    # the exact semantic inventory to that rule without editing upstream.
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/game/codegen.stamp"
+        APPEND DEPENDS "${HULK_XEX_OVERRIDE_STAMP}" hulk_xex_override_inventory
+          "${HULK_XEX_SCAN_STAMP}")
+    add_dependencies(recompile_HulkXexNative hulk_xex_scan hulk_xex_override_inventory)
+    add_custom_target(hulk_xex_codegen)
+    add_dependencies(hulk_xex_codegen recompile_HulkXexNative)
 endif()

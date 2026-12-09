@@ -1468,6 +1468,34 @@ int main() {
           RawCommand{CommandKind::SetDepthStencilSurface,0x8287F628u,0x8263A010u,{1,0}}});
       const auto mixed_plan=gpu::PlanOriginalNativeTargets(mixed,1280,720);
       assert(mixed_plan && mixed_plan->format.original_graph.ColorBacking(4u)==2u);
+      {
+        auto read_before_terminal=mixed;
+        auto read=shared_resolve;
+        read.lr=0x8263BC84u;
+        read.gpr[3]=12u;
+        read.captured_resolve_color_owner=2u;
+        read.captured_resolve_targets=shared_clear.captured_clear_targets;
+        read_before_terminal.commands[read_before_terminal.commands.size()-2u].lr=0x8263B344u;
+        read_before_terminal.commands.insert(read_before_terminal.commands.begin()+4,read);
+        const auto handoff=gpu::OriginalTerminalColorHandoff(read_before_terminal);
+        assert(handoff && handoff->first==4u && handoff->second==2u);
+        const auto plan_with_read=gpu::PlanOriginalNativeTargets(read_before_terminal,1280,720);
+        assert(plan_with_read && plan_with_read->format.original_graph.ColorBacking(4u)==2u);
+        for(size_t arg:{1u,2u,4u,5u,6u,7u}) {
+          auto bad=read_before_terminal;
+          bad.commands[4].gpr[arg]=1u;
+          assert(!gpu::OriginalTerminalColorHandoff(bad));
+        }
+        auto bad=read_before_terminal;
+        bad.commands[4].lr=0x8263A014u;
+        assert(!gpu::OriginalTerminalColorHandoff(bad));
+        bad=read_before_terminal;
+        bad.commands[4].captured_resolve_color_owner=4u;
+        assert(!gpu::OriginalTerminalColorHandoff(bad));
+        bad=read_before_terminal;
+        bad.commands[4].captured_resolve_fixed.reset();
+        assert(!gpu::OriginalTerminalColorHandoff(bad));
+      }
       auto conflict=shared_fixed;conflict.original_register_values[2]=1024u;
       mixed.commands[5].captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(conflict);
       // Index 5 is the inserted depth Clear, not a color write.

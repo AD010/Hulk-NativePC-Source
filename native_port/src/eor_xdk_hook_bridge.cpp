@@ -30,7 +30,9 @@
 #include "eor_original_havok_catchup.h"
 #include "eor_guest_memory_range.h"
 #include "eor_original_fog.h"
+#include "eor_original_city_lod.h"
 #include "eor_usa_material_textures.h"
+#include "eor_original_pixel_group_owners.h"
 #include "eor_material_sampled_archive_keys.h"
 #include "eor_live_pass_selector.h"
 #include "eor_diligent_aot_backend.h"
@@ -1909,6 +1911,57 @@ void RestoreOriginalSubtitleOption(const PPCContext& ctx,uint8_t* base) noexcept
 #endif
 }
 
+// Preserve successful original property reads, including legacy archive LOD
+// overrides. Correct only the independently verified missing-property path.
+void ApplyOriginalCityLodFallback(uint32_t output,uint32_t stack,uint32_t property,
+    uint32_t lr,uint32_t getter_result,uint8_t* base) noexcept {
+#ifdef _WIN32
+  using namespace hulk::eor::world;
+  if(!base || getter_result || !CityLodFallbackCall(lr,stack,property,output))return;
+  try {
+    const double scale=rex::cvar::Query<double>("hulk_city_lod_multiplier");
+    if(!std::isfinite(scale) || scale<=1.0 || scale>5.0)return;
+    const auto read=[&](uint32_t a,std::byte* p,size_t n) noexcept {
+      return ReadGuest(base,a,p,n);
+    };
+    static thread_local uint8_t* verified_base=nullptr;
+    static thread_local bool verified=false;
+    if(verified_base!=base) {
+      verified=VerifyCityLodFallbackSource(read);
+      verified_base=base;
+    }
+    if(!verified)return;
+    std::array<std::byte,4> before{},replacement{};
+    if(!read(output,before.data(),before.size()))return;
+    uint32_t bits=0;
+    for(auto byte:before)bits=(bits<<8)|std::to_integer<uint8_t>(byte);
+    const auto scaled=ScaleCityLodFallback(getter_result,bits,scale);
+    if(!scaled)return;
+    for(unsigned i=0;i<4;++i)replacement[i]=std::byte(*scaled>>(24u-8u*i));
+    const uint64_t offset=uint64_t(output)+(output>=0xe0000000u?4096u:0u);
+    if(offset>UINTPTR_MAX-uintptr_t(base))return;
+    const auto start=uintptr_t(base)+uintptr_t(offset);
+    if(before.size()>UINTPTR_MAX-start)return;
+    MEMORY_BASIC_INFORMATION info{};
+    if(VirtualQuery(reinterpret_cast<void*>(start),&info,sizeof(info))!=sizeof(info)||
+       info.State!=MEM_COMMIT||(info.Protect&PAGE_GUARD))return;
+    const auto protection=info.Protect&0xffu;
+    if(protection!=PAGE_READWRITE&&protection!=PAGE_WRITECOPY&&
+       protection!=PAGE_EXECUTE_READWRITE&&protection!=PAGE_EXECUTE_WRITECOPY)return;
+    const auto region=uintptr_t(info.BaseAddress);
+    if(start<region||start-region>info.RegionSize||info.RegionSize-(start-region)<before.size())return;
+    auto* dst=reinterpret_cast<std::byte*>(start);
+    if(std::memcmp(dst,before.data(),before.size()))return;
+    std::memcpy(dst,replacement.data(),replacement.size());
+    static std::atomic<bool> logged{false};
+    if(!logged.exchange(true,std::memory_order_relaxed))
+      REXLOG_INFO("[HULK/CITY-LOD] original city-block missing property fallback 50 -> {}",std::bit_cast<float>(*scaled));
+  } catch(...) { /* The original getter and its local value remain authoritative on failure. */ }
+#else
+  (void)output;(void)stack;(void)property;(void)lr;(void)getter_result;(void)base;
+#endif
+}
+
 void ApplyOriginalFogRenderDistance(uint32_t owner,uint32_t stack,uint32_t lr,uint8_t* base) noexcept {
 #ifdef _WIN32
   const int scale=REXCVAR_GET(hulk_original_fog_distance_multiplier);
@@ -2321,6 +2374,30 @@ void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {
   if(!CaptureEnabled() || !original_guest_base)return;
+  if(original_method_guest==0x825F9D48u) {
+    const auto lr=static_cast<uint32_t>(original_ctx.lr);
+    if(!native::OriginalPixelGroupCaller(lr))return;
+    const auto read=[&](uint32_t address,std::byte* data,size_t size) noexcept {
+      return ReadGuest(original_guest_base,address,data,size);
+    };
+    static thread_local uint8_t* verified_base=nullptr;
+    static thread_local bool verified=false;
+    if(verified_base!=original_guest_base) {
+      verified=native::VerifyOriginalPixelGroupSource(read);
+      verified_base=original_guest_base;
+    }
+    if(!verified)return;
+    const auto candidates=native::ReadOriginalPixelGroupAssets(
+        original_ctx.r3.u32,original_ctx.r5.u32,original_ctx.r6.u32,original_ctx.r7.u32,read);
+    if(!candidates)return;
+    // Independent original material binding, including calls outside the
+    // observed virtual shader scope. Cache validates the real asset,
+    // active wrapper and XDK object; each Draw revalidates again.
+    std::lock_guard lock(g_mutex);
+    for(const auto asset:candidates->assets)
+      if(asset)RememberOriginalTextureAsset(asset,g_original_texture_owners,ReadGuest,original_guest_base);
+    return;
+  }
   if(original_method_guest==0x82640930u) {
     std::lock_guard lock(g_mutex);
     RememberOriginalParticleTextureOwners(original_ctx.r4.u32,
@@ -3595,6 +3672,7 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
               const auto bit=uint16_t(1u<<slot);
               if(!(pixel->pixel_sampling->sampled_slots&bit))continue;
               auto& witness=draw.original_pixel_texture_owners[slot];
+              uint32_t retained_runtime_object=0;
               // Original SetTexture(NULL) clears the software pointer,
               // not the hardware fetch. Admit the retained owner only
               // when its live header and the actual six fetch words agree.
@@ -3627,6 +3705,11 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                         witness=*owner;
                         draw.original_pixel_texture_keys[slot]=owner->hash;
                       }
+                    } else {
+                      // CPU-produced images have neither an archive owner
+                      // nor a prior Resolve. Preserve only the authenticated
+                      // candidate until the existing capture path proves it.
+                      retained_runtime_object=retained->object;
                     }
                   }
                 }
@@ -3646,10 +3729,12 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
               const bool frontend_quad=kind==Kind::DrawVertices &&
                   draw.function==0x8288DF30u && draw.lr==0x8268BFE4u &&
                   draw.gpr[1]==6u && draw.gpr[2]==0u && draw.gpr[3]==4u;
-              if((kind==Kind::EndVertices || frontend_quad) &&
+              const auto runtime_object=live.original_texture_guest_objects[slot]?
+                  live.original_texture_guest_objects[slot]:retained_runtime_object;
+              if((kind==Kind::EndVertices || frontend_quad) && runtime_object &&
                  !witness.asset && !draw.original_pixel_texture_keys[slot] &&
                  !g_collector.HasPriorResolveDestination(live.original_guest_device,
-                     live.original_texture_guest_objects[slot]) &&
+                     runtime_object) &&
                  (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
                 static RuntimePixelFrameCache images;
                 static RuntimePixelDecodeCache decoded;
@@ -3657,12 +3742,16 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
                 const auto epoch=g_collector.NextFrameSequence();
                 images.Begin(epoch);reads.Begin(epoch);
                 const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
-                auto image=CaptureRuntimePixelImage(live.original_texture_guest_objects[slot],fetch,
-                    [&](uint32_t address,std::byte* data,size_t size){
-                      return (!frontend_quad || reads.Charge(size)) &&
-                          ReadOriginalPhysical(guest_base,address,data,size);
-                    },frontend_quad ? std::min<size_t>(16u<<20,reads.Remaining()) : size_t{16u<<20},&decoded);
-                draw.original_runtime_pixel_images[slot]=images.Adopt(std::move(image));
+                draw.original_runtime_pixel_images[slot]=CaptureOriginalRuntimePixelBinding(
+                    live.original_texture_guest_objects[slot],draw.original_retained_pixel_texture_mask,
+                    slot,retained_runtime_object,[&](uint32_t object) {
+                      auto image=CaptureRuntimePixelImage(object,fetch,
+                          [&](uint32_t address,std::byte* data,size_t size){
+                            return (!frontend_quad || reads.Charge(size)) &&
+                                ReadOriginalPhysical(guest_base,address,data,size);
+                          },frontend_quad ? std::min<size_t>(16u<<20,reads.Remaining()) : size_t{16u<<20},&decoded);
+                      return images.Adopt(std::move(image));
+                    });
               }
             }
           }

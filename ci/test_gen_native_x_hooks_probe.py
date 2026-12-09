@@ -190,7 +190,7 @@ from unittest.mock import patch
 import hashlib
 expected_hooks = {0x82338A00,0x82338A18,0x82885FF8,0x82886428,
                   0x82339C18,0x82339C90,0x82338AE8,0x82338B20,0x82738B58,
-                  0x825BAAC8,0x825BAC08,0x82667648,0x826676C0,0x8268BF98,0x82841DB0,0x825E7668,0x825EA070,0x82676328,0x826B45B8,0x826B46B0,0x82640930,0x82688E98,0x82688980,0x82688B00,0x82688038,0x82687E58,0x826896A8}
+                  0x825BAAC8,0x825BAC08,0x82667648,0x826676C0,0x8268BF98,0x82841DB0,0x825E7668,0x825B9FE8,0x825EA070,0x82676328,0x826B45B8,0x826B46B0,0x82640930,0x825F9D48,0x82688E98,0x82688980,0x82688B00,0x82688038,0x82687E58,0x826896A8}
 # Direct original widget routines must have codegen bodies but must not
 # become XDK hooks. Seed them automatically from the menu dispatcher.
 menu_calls = {0x825B8270,0x825BDEE0,0x825B9528,0x825B9D98,0x8271D340,0x8271AA60}
@@ -220,8 +220,12 @@ assert "HULK_NATIVE_X_HOOK(826896A8," not in cpp
 destruction = cpp[cpp.index("#define HULK_EOR_TEXTURE_DESTRUCTION_HOOK"):cpp.index("#define HULK_EOR_RENDER_ITEM_TRACE_HOOK")]
 assert destruction.index("const auto asset=ctx.r3.u32") < destruction.index("ForgetOriginalEorTextureDestruction") < destruction.index("__imp__sub_##addr(ctx,base)") < destruction.rindex("ForgetOriginalEorTextureDestruction")
 assert "native_x_renderer::detail::Enter" not in destruction
+assert "HULK_EOR_MATERIAL_TRACE_HOOK(825F9D48)" in cpp
+assert "HULK_NATIVE_X_HOOK(825F9D48," not in cpp
 assert "HULK_EOR_MATERIAL_TRACE_HOOK(82640930)" in cpp
 assert "HULK_NATIVE_X_HOOK(82640930," not in cpp
+assert "HULK_EOR_CITY_LOD_FALLBACK_HOOK(825B9FE8)" in cpp
+assert "HULK_NATIVE_X_HOOK(825B9FE8," not in cpp
 assert "HULK_EOR_FOG_RENDER_HOOK(825E7668)" in cpp
 assert "HULK_NATIVE_X_HOOK(825E7668," not in cpp
 assert "HULK_EOR_FMOD_UPDATE_HOOK(82841DB0)" in cpp

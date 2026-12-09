@@ -27,7 +27,10 @@
 using namespace hulk::eor::world;
 static void Check(bool ok){if(!ok)std::abort();}
 static FogRange R(float a,float b){return {std::bit_cast<uint32_t>(a),std::bit_cast<uint32_t>(b)};}
+
+#include "city_lod_fallback_test.h"
 int main(){
+  TestCityLodFallback();
   const auto s=R(100,500);
   Check(ScaleOriginalFogCopies(s,s,s,2)==R(200,1000));
   Check(ScaleOriginalFogCopies(s,s,s,4)==R(400,2000));

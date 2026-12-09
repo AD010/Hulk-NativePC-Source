@@ -24,6 +24,7 @@ SOURCE_EOR_NOTIFICATION_CALLS = {"8234B108", "8234B200", "8234B310", "8234B350",
 SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS = {"82667648", "826676C0", "8268BF98"}
 SOURCE_EOR_FMOD_UPDATE = {"82841DB0"}
 SOURCE_EOR_FOG_RENDER = {"825E7668"}
+SOURCE_EOR_CITY_LOD_FALLBACK = {"825B9FE8"}
 SOURCE_EOR_SAVE_CRC = {"826B45B8", "826B46B0"}
 SOURCE_EOR_SAVE_EXTENT = {"8230D200"}
 # Original USA fence leaves, optional until unique generated bodies exist.
@@ -37,6 +38,7 @@ SOURCE_EOR_FENCE_ISSUE = {"82885958"}
 SOURCE_EOR_FENCE_RECOVERY = {"828946A0", "828941E8"}
 # Original Particle2 parameter preparation; original body and XEX are pinned.
 SOURCE_EOR_PARTICLE_TEXTURE_METHODS = {"82640930"}
+SOURCE_EOR_PIXEL_GROUP_METHODS = {"825F9D48"}
 # Original ERTexture load and mip changes publish the active wrapper after entry.
 SOURCE_EOR_TEXTURE_LIFECYCLE = {"82688E98", "82688980", "82688B00", "82688038"}
 SOURCE_EOR_TEXTURE_RELOCATION = {"82687E58"}
@@ -99,7 +101,7 @@ a=[]
 for line in entries:
  line=line.split('#',1)[0].strip().removeprefix('0x').upper()
  if not line:continue
- if not re.fullmatch('[89A-F][0-9A-F]{7}',line) or (line not in valid and line not in SOURCE_PINNED_SEGMENT_HOOKS and line not in SOURCE_EOR_CAMERA_GETTERS and line not in SOURCE_EOR_HAVOK_FLOOR and line not in SOURCE_EOR_CAMERA_SPEED and line not in SOURCE_EOR_PC_MENU_EVENTS and line not in SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS and line not in SOURCE_EOR_FMOD_UPDATE and line not in SOURCE_EOR_FOG_RENDER and line not in SOURCE_EOR_VM_DISPATCH and line not in SOURCE_EOR_FONT_WRAPPER and line not in SOURCE_EOR_SAVE_CRC and line not in SOURCE_EOR_PARTICLE_TEXTURE_METHODS and line not in SOURCE_EOR_TEXTURE_LIFECYCLE and line not in SOURCE_EOR_TEXTURE_RELOCATION and line not in SOURCE_EOR_TEXTURE_DESTRUCTION):raise SystemExit('Not a mapped Hulk guest address: '+line)
+ if not re.fullmatch('[89A-F][0-9A-F]{7}',line) or (line not in valid and line not in SOURCE_PINNED_SEGMENT_HOOKS and line not in SOURCE_EOR_CAMERA_GETTERS and line not in SOURCE_EOR_HAVOK_FLOOR and line not in SOURCE_EOR_CAMERA_SPEED and line not in SOURCE_EOR_PC_MENU_EVENTS and line not in SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS and line not in SOURCE_EOR_FMOD_UPDATE and line not in SOURCE_EOR_FOG_RENDER and line not in SOURCE_EOR_CITY_LOD_FALLBACK and line not in SOURCE_EOR_VM_DISPATCH and line not in SOURCE_EOR_FONT_WRAPPER and line not in SOURCE_EOR_SAVE_CRC and line not in SOURCE_EOR_PARTICLE_TEXTURE_METHODS and line not in SOURCE_EOR_PIXEL_GROUP_METHODS and line not in SOURCE_EOR_TEXTURE_LIFECYCLE and line not in SOURCE_EOR_TEXTURE_RELOCATION and line not in SOURCE_EOR_TEXTURE_DESTRUCTION):raise SystemExit('Not a mapped Hulk guest address: '+line)
  if line in a:raise SystemExit('Duplicate hook: '+line)
  a.append(line)
 mandatory = {}
@@ -129,7 +131,7 @@ fence_recovery_hooks = []
 notification_update_hooks = []
 retained_texture_hooks = []
 if len(sys.argv) == 6:
-    pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_PARTICLE_TEXTURE_METHODS | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)
+    pinned = set(a) & (SOURCE_PINNED_SEGMENT_HOOKS.keys() | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_HAVOK_FLOOR | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_PC_MENU_EVENTS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_CITY_LOD_FALLBACK | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_PARTICLE_TEXTURE_METHODS | SOURCE_EOR_PIXEL_GROUP_METHODS | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         pinned |= SOURCE_EOR_PC_MENU_CALLS | SOURCE_EOR_NOTIFICATION_CALLS
     symbols = verify_pinned_codegen(Path(sys.argv[5]), pinned)
@@ -216,7 +218,7 @@ SOURCE_EOR_HAVOK_STEP_METHODS = {"82508F60", "82509C18"}
 SOURCE_EOR_HAVOK_CATCHUP_METHODS = SOURCE_EOR_HAVOK_FLOOR
 # 0x825F8A50 is original Decal item-material setter, independently verified
 # from PPC bl 0x82642CB0 and its native shader context ABI.
-SOURCE_EOR_MATERIAL_METHODS = {"825F8A50"} | SOURCE_EOR_PARTICLE_TEXTURE_METHODS
+SOURCE_EOR_MATERIAL_METHODS = {"825F8A50"} | SOURCE_EOR_PARTICLE_TEXTURE_METHODS | SOURCE_EOR_PIXEL_GROUP_METHODS
 # True original 92-byte per-pass EoR dual-stage source resolver.
 SOURCE_EOR_PASS_METHODS = {"825F84C0"}
 if len(sys.argv) >= 5 and (set(mandatory) &
@@ -224,7 +226,7 @@ if len(sys.argv) >= 5 and (set(mandatory) &
                              SOURCE_EOR_VM_METHODS | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_CAMERA_OPTION_METHODS | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_SUBTITLE_GETTER | SOURCE_EOR_AUDIO_MENU_METHODS |
                              SOURCE_EOR_HAVOK_STEP_METHODS | SOURCE_EOR_HAVOK_CATCHUP_METHODS | SOURCE_EOR_MATERIAL_METHODS |
                              SOURCE_EOR_PASS_METHODS |
-                             SOURCE_EOR_RENDER_ITEM_METHODS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)):
+                             SOURCE_EOR_RENDER_ITEM_METHODS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_CITY_LOD_FALLBACK | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)):
     raise SystemExit("Original EoR shader/VM method incorrectly declared an XDK profile entry")
 
 h="""// GENERATED by gen_native_x_hooks.py. Do not assign method roles without evidence.
@@ -512,6 +514,15 @@ h += r"""
         ::hulk::eor::xdk::ApplyOriginalFogRenderDistance(owner,stack,lr,base); \
     }
 """
+h += r"""
+#define HULK_EOR_CITY_LOD_FALLBACK_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        const auto output=ctx.r5.u32,stack=ctx.r1.u32,property=ctx.r4.u32,lr=static_cast<uint32_t>(ctx.lr); \
+        __imp__sub_##addr(ctx,base); \
+        ::hulk::eor::xdk::ApplyOriginalCityLodFallback(output,stack,property,lr,ctx.r3.u32,base); \
+    }
+"""
 # Original save CRC calls use the native implementation only at proven LRs.
 h += r"""
 #define HULK_EOR_SAVE_CRC_HOOK(addr) \
@@ -593,6 +604,7 @@ generated = h + '\n'.join(
     'HULK_EOR_TEXTURE_LIFECYCLE_HOOK('+addr+')' if addr in SOURCE_EOR_TEXTURE_LIFECYCLE else
     'HULK_EOR_SAVE_CRC_HOOK('+addr+')' if addr in SOURCE_EOR_SAVE_CRC else
     'HULK_EOR_VM_DISPATCH_HOOK('+addr+')' if addr in SOURCE_EOR_VM_DISPATCH else
+    'HULK_EOR_CITY_LOD_FALLBACK_HOOK('+addr+')' if addr in SOURCE_EOR_CITY_LOD_FALLBACK else
     'HULK_EOR_FOG_RENDER_HOOK('+addr+')' if addr in SOURCE_EOR_FOG_RENDER else
     'HULK_EOR_PC_MENU_HOOK('+addr+')' if addr in SOURCE_EOR_PC_MENU_EVENTS else
     'HULK_EOR_FONT_WRAPPER_HOOK('+addr+')' if addr in SOURCE_EOR_FONT_WRAPPER else

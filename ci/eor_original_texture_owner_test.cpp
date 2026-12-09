@@ -5,6 +5,8 @@
 #include "../native_port/src/eor_live_pass_selector.h"
 #include <cassert>
 #include <cstring>
+#include <new>
+#include <optional>
 using namespace hulk::eor::xdk;
 struct Memory {std::array<std::byte,1024> bytes{};};
 bool Read(void* p,uint32_t at,std::byte* out,size_t n) noexcept {
@@ -51,8 +53,64 @@ static void TestRetainedTextureHistory() {
   h.Finish(&base1,a,after);h.Finish(&base2,b,after);
   assert(!h.Find(&base1,0x10000,0,fetch));assert(h.Find(&base2,0x10000,0,fetch));
 }
+static void TestRetainedRuntimePixelBinding() {
+  unsigned cases=0;
+  // Real source history feeds the same candidate selector as the hook.
+  int base=0;
+  OriginalRetainedTextureHistory history;
+  const RetainedTextureWords fetch{2,0x1000,0x4002,0,0,0x200};
+  const RetainedTextureSlotSnapshot before{0x1234,fetch},after{0,fetch};
+  for(uint32_t slot=0;slot<18u;++slot) {
+    const auto call=history.Begin(&base,0x10000,slot,0,before,fetch);
+    history.Finish(&base,call,after);
+    for(bool header_matches:{false,true})for(bool fetch_matches:{false,true}) {
+      auto actual=fetch;
+      if(!fetch_matches)actual[3]^=1u;
+      const auto witness=history.Find(&base,0x10000,slot,actual);
+      const uint32_t candidate=witness && header_matches ? witness->object:0u;
+      for(uint32_t direct:{0u,0x4321u})for(bool capture_ok:{false,true}) {
+        uint32_t bound=direct;
+        uint16_t mask=0x8000u;
+        const uint16_t oldmask=mask;
+        unsigned calls=0;
+        const auto result=CaptureOriginalRuntimePixelBinding(bound,mask,slot,candidate,
+            [&](uint32_t object)->std::optional<uint32_t>{
+              ++calls;
+              assert(object==(direct?direct:candidate));
+              if(capture_ok)return object;
+              return {};
+            });
+        const bool eligible=slot<16u && (direct || candidate);
+        const bool success=eligible && capture_ok;
+        assert(calls==unsigned(eligible));
+        assert(bool(result)==success);
+        if(success)assert(*result==(direct?direct:candidate));
+        assert(bound==(direct?direct:success?candidate:0u));
+        const uint16_t expected=success && !direct?uint16_t(oldmask|(1u<<slot)):oldmask;
+        assert(mask==expected);
+        ++cases;
+      }
+    }
+  }
+  for(uint32_t slot=0;slot<16u;++slot) {
+    uint32_t bound=0;
+    uint16_t mask=0;
+    bool thrown=false;
+    try {
+      (void)CaptureOriginalRuntimePixelBinding(bound,mask,slot,0x1234u,
+          [](uint32_t)->std::optional<uint32_t>{throw std::bad_alloc();});
+    } catch(const std::bad_alloc&) {thrown=true;}
+    assert(thrown && !bound && !mask);
+    ++cases;
+  }
+  assert(cases==304u);
+}
+
+#include "eor_pixel_group_owners_test.h"
 int main() {
+  hulk::eor::tests::TestOriginalPixelGroupOwners();
   TestRetainedTextureHistory();
+  TestRetainedRuntimePixelBinding();
   hulk::eor::tests::TestEngineTextureIdentity();
   {
     Memory m;

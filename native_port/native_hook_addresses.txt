@@ -185,11 +185,15 @@
 
 # Original USA temporary atmosphere render-state builder; caller and bytes pinned.
 825E7668
+# Original city-block missing LODDistance property getter; exact callsite only.
+825B9FE8
 # Native save CRC methods: original USA serializer direct calls only.
 826B45B8
 826B46B0
 # Original USA Particle2 ERTexture parameter setter (not XDK).
 82640930
+# Original pixel-group binder common to both material setters.
+825F9D48
 
 # Original ERTexture load and synchronous mip switch, post-call owner witness.
 82688E98

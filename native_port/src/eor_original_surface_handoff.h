@@ -67,7 +67,7 @@ inline std::optional<std::pair<uint32_t,uint32_t>> OriginalTerminalColorHandoff(
   // The only newly shared owner is the terminal, read-only wrapper.
   size_t terminal_index=static_cast<size_t>(terminal-source.commands.begin());
   bool terminal_bind=false;
-  uint32_t writer=0;
+  uint32_t writer=0,intermediate_read_owner=0;
   for(size_t i=terminal_index;i>0;) {
     const auto& cmd=source.commands[--i];
     if(cmd.kind==xdk::CommandKind::SetRenderTarget) {
@@ -80,7 +80,27 @@ inline std::optional<std::pair<uint32_t,uint32_t>> OriginalTerminalColorHandoff(
     }
     if(cmd.kind==xdk::CommandKind::SetDepthStencilSurface)continue;
     if(cmd.kind==xdk::CommandKind::Resolve) {
-      if(!writer)return {}; // no intervening copy/clear semantics inferred
+      // #410 frames 317/337: original 8263BC84 performs a full RT0
+      // copy before the depth-only clear and final 8263B344 Resolve.
+      // Admit only that source-authenticated read, not a clear, a
+      // partial transfer, another attachment, or an inferred writer.
+      if(!terminal_bind || terminal->function!=0x828897F8u ||
+         terminal->lr!=0x8263B344u || terminal->gpr[2] || terminal->gpr[4] ||
+         terminal->gpr[5] || terminal->gpr[6] || terminal->gpr[7] ||
+         cmd.function!=0x828897F8u || cmd.lr!=0x8263BC84u ||
+         cmd.gpr[0]!=live.original_guest_device ||
+         cmd.gpr[1] || cmd.gpr[2] || !cmd.gpr[3] || cmd.gpr[3]==front ||
+         cmd.gpr[3]==dest || cmd.gpr[4] || cmd.gpr[5] || cmd.gpr[6] || cmd.gpr[7] ||
+         !cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)return {};
+      const auto& read_state=*cmd.captured_resolve_targets;
+      const auto read_owner=read_state.original_rt0_guest_object;
+      if(!read_owner || read_owner==dest || read_owner==cmd.gpr[3] ||
+         read_owner!=cmd.captured_resolve_color_owner ||
+         read_state.original_guest_device!=live.original_guest_device ||
+         read_state.original_depth_guest_object ||
+         layout(read_state,*cmd.captured_resolve_fixed)!=expected ||
+         (intermediate_read_owner && intermediate_read_owner!=read_owner))return {};
+      intermediate_read_owner=read_owner;
       continue;
     }
     const xdk::OriginalVsMatrices* s=nullptr;
@@ -115,6 +135,7 @@ inline std::optional<std::pair<uint32_t,uint32_t>> OriginalTerminalColorHandoff(
     if(writes_color) {
       if(!terminal_bind || layout(*s,*f)!=expected)return {};
       writer=s->original_rt0_guest_object;
+      if(intermediate_read_owner && writer!=intermediate_read_owner)return {};
       // Earlier passes are checked only for reuse of the terminal ID.
       // They may include shadow storage and other attachment extents.
       for(size_t j=0;j<i;++j) {

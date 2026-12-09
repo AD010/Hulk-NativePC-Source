@@ -119,4 +119,23 @@ class OriginalRetainedTextureHistory {
   uint32_t device_=0;
   uint64_t epoch_=1;
 };
+// A source-proven retained candidate is not itself a usable image. Keep the
+// null software pointer until the existing physical-image capture and frame
+// cache have actually admitted the image. Never replace a live nonzero slot.
+// The caller supplies a candidate only after the exact SetTexture history,
+// six fetch words and current object header have been authenticated.
+template<class Capture>
+auto CaptureOriginalRuntimePixelBinding(uint32_t& bound,uint16_t& retained_mask,
+    uint32_t slot,uint32_t retained_object,Capture&& capture)
+    -> decltype(capture(uint32_t{})) {
+  if(slot>=16u)return {};
+  const uint32_t object=bound?bound:retained_object;
+  if(!object)return {};
+  auto image=capture(object);
+  if(image && !bound) {
+    bound=object;
+    retained_mask|=uint16_t(1u<<slot);
+  }
+  return image;
+}
 } // namespace hulk::eor::xdk
