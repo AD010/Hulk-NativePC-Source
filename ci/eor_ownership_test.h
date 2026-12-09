@@ -148,6 +148,7 @@
 #include "eor_original_filesystem_shared_buffer_test.h"
 #include "eor_original_filesystem_shutdown_test.h"
 #include "eor_original_filesystem_native_binding_test.h"
+#include "eor_original_filesystem_recovered_heap_test.h"
 #include "eor_native_special_request_completion_test.h"
 #include "eor_native_special_worker_test.h"
 #include "eor_original_effect_attachment_destruction_test.h"
@@ -336,6 +337,7 @@ inline void TestOriginalOwnership() {
   TestOriginalSharedFileBuffer();
   TestOriginalFileSystemShutdown();
   TestOriginalNativeFileSystemBinding();
+  TestOriginalNativeFileSystemRecoveredHeap();
   TestNativeSpecialRequestCompletion();
   TestNativeSpecialGuardedPublication();
   TestNativeSpecialWorker();
