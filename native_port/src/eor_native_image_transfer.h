@@ -23,7 +23,7 @@ struct NativeImageTransfer {
 };
 constexpr bool ValidNativeTransferImage(NativeTransferImage image) noexcept {
   return image.width && image.height && image.width<=INT32_MAX && image.height<=INT32_MAX &&
-      image.format && (image.samples==1u || image.samples==2u || image.samples==4u);
+      image.format && (image.samples==1u || image.samples==2u || image.samples==4u || image.samples==8u);
 }
 inline constexpr std::optional<NativeTransferRegion> MakeNativeTransferRegion(
     const std::array<int32_t,4>& src,const std::array<int32_t,2>& dst) noexcept {
