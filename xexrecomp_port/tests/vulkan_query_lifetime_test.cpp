@@ -61,6 +61,9 @@ struct VulkanBackend {
     bool submit_fail = false, begin_fail = false, submit_no_progress = false;
     void Submit(bool wait) {assert(!wait); ++submits; if (submit_fail) lost_ = true; else if (!submit_no_progress) ++value_;}
     bool Begin() {++begins; if (begin_fail) lost_ = true; return !begin_fail;}
+    unsigned lands = 0;
+    bool land_fail = false;
+    void LandCpuReads(uint64_t value) {assert(value == value_); ++lands; if (land_fail) lost_ = true;}
     bool WaitForEventQuery();
     void BeginQuery(uint32_t);
     void EndQuery(uint32_t);
@@ -123,7 +126,7 @@ int main() {
         ++cases;
     }
     // The native event marker is a submission prefix, not CPU queue drainage.
-    for (unsigned mode = 0; mode < 9; ++mode) {
+    for (unsigned mode = 0; mode < 10; ++mode) {
         VulkanBackend backend;
         expected_wait_value = 6;
         counter_value = mode == 0 ? 6 : mode == 8 ? 7 : 5;
@@ -132,11 +135,13 @@ int main() {
         backend.submit_fail = mode == 5;
         backend.begin_fail = mode == 6;
         backend.submit_no_progress = mode == 7;
+        backend.land_fail = mode == 9;
         reads = waits = resets = descriptor_resets = 0;
         const bool success = backend.WaitForEventQuery();
         assert(success == (mode < 2) && backend.lost_ == !success);
         assert(backend.submits == 1 && backend.begins == unsigned(mode != 5 && mode != 7));
-        assert(waits == unsigned(mode == 1 || mode == 2 || mode == 3));
+        assert(waits == unsigned(mode == 1 || mode == 2 || mode == 3 || mode == 9));
+        assert(backend.lands == unsigned(mode < 2 || mode == 9));
         assert(!resets && !descriptor_resets);
         if (!success) {
             assert(!backend.WaitForEventQuery() && backend.submits == 1);

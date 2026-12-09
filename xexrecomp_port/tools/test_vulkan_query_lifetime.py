@@ -26,5 +26,23 @@ def main():
         exe = tmp / "vulkan_lifetime.exe"
         subprocess.run([a.compiler, "-std=c++20", "-O1", "-UNDEBUG", "-Wall", "-Wextra", "-Werror", "-mno-avx", "-mno-avx2", "-I", str(tmp), str(fixture), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
+        methods = []
+        for name in ("LatchCpuRead", "ReadBackResolve", "LandCpuReads", "WaitForEventQuery"):
+            matches = list(re.finditer(r"(?m)^(?:bool|void) VulkanBackend::" + name + r"\(", source))
+            if len(matches) != 1:
+                raise ValueError("Unexpected Vulkan readback method: " + name)
+            start = matches[0].start()
+            methods.append(source[start:source.index("\n}", start) + 2])
+        # Compile the actual production CpuRead layout, not a duplicate fixture.
+        start = source.index("struct CpuRead {")
+        layout = source[start:source.index("\n};", start) + 3]
+        (tmp / "readback_layout.inc").write_text(layout + "\n", encoding="utf-8")
+        (tmp / "methods.inc").write_text("\n\n".join(methods) + "\n", encoding="utf-8")
+        fixture = fixture.with_name("vulkan_readback_test.cpp")
+        exe = tmp / "vulkan_readback.exe"
+        subprocess.run([a.compiler, "-std=c++20", "-O1", "-UNDEBUG", "-Wall", "-Wextra",
+                        "-Werror", "-mno-avx", "-mno-avx2", "-I", str(tmp),
+                        str(fixture), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
 if __name__ == "__main__":
     main()
