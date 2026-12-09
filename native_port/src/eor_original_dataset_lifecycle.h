@@ -60,7 +60,7 @@ template<class Ops> void LoadOriginalDatasetReferences(std::uint32_t p,std::uint
 // are caller-owned private storage. Format 3 and higher have no body.
 // Reader, compressed stream, name deserialization and entry loader 82671790
 // remain typed original boundaries; no substitute for their algorithms.
-template<class Ops,class Release> void LoadOriginalDatasetPayload(std::uint32_t p,std::uint32_t stream,std::uint32_t size,std::uint32_t scratch,Ops& ops,Release release){
+template<class Ops,class Release,class Entries> void LoadOriginalDatasetPayloadWithEntries(std::uint32_t p,std::uint32_t stream,std::uint32_t size,std::uint32_t scratch,Ops& ops,Release release,Entries entries){
   const auto start=ops.CallOriginalDatasetTell(ops.ReadWord(ops.ReadWord(stream)+16u),stream);
   const auto prior=ops.ReadByte(0x82e2c6dcu);ops.WriteWord(0x82e68584u+84u,ops.ReadWord(0x820005a0u));ops.WriteByte(0x82e2c6dcu,0u);
   ClearOriginalDatasetResources(p,ops,release);
@@ -72,19 +72,22 @@ template<class Ops,class Release> void LoadOriginalDatasetPayload(std::uint32_t 
   read(scratch+12u,4u);read(scratch,1u);read(scratch+8u,4u);read(scratch+4u,4u);
   ops.CallOriginalDatasetReadResourceName(reader,p+4u);ClearOriginalVmStringStorage(p+4u,ops);
   const auto mode=ops.ReadByte(scratch);
-  if(!mode)ops.CallOriginalDatasetLoadEntries(p,stream,reader,start,size,ops.ReadWord(scratch+4u),0xffffffffu);
+  if(!mode)entries(p,stream,reader,start,size,ops.ReadWord(scratch+4u),0xffffffffu);
   else if(mode==1u){
     const auto end=ops.ReadWord(scratch+12u);auto remaining=ops.ReadWord(scratch+4u);
-    if(ops.CallOriginalDatasetReaderTell(reader)-start<end)remaining=ops.CallOriginalDatasetLoadEntries(p,stream,reader,start,size,remaining,end);
+    if(ops.CallOriginalDatasetReaderTell(reader)-start<end)remaining=entries(p,stream,reader,start,size,remaining,end);
     if(remaining){
       auto world=ops.ReadWord(0x82e680c0u);
       if(!ops.ReadWord(world+376u)){ops.CallOriginalDatasetAllocateWorkspace(ops.ReadWord(ops.ReadWord(world)+80u),world,ops.ReadWord(scratch+8u));world=ops.ReadWord(0x82e680c0u);}
       ops.CallOriginalDatasetCompressedConstruct(compressed,stream,ops.ReadWord(world+376u),ops.ReadWord(scratch+8u));
       ops.CallOriginalDatasetReaderConstruct(second);attach(second,compressed);
-      ops.CallOriginalDatasetLoadEntries(p,compressed,second,start,size,remaining,0xffffffffu);
+      entries(p,compressed,second,start,size,remaining,0xffffffffu);
       ops.CallOriginalDatasetReaderDestroy(second);ops.CallOriginalDatasetCompressedDestroy(compressed);
     }
   }else if(mode==2u)LoadOriginalDatasetReferences(p,reader,ops.ReadWord(scratch+4u),scratch+256u,ops);
   ops.WriteByte(0x82e2c6dcu,prior);ops.WriteWord(0x82e68584u+84u,ops.ReadWord(0x820005d0u));ops.CallOriginalDatasetReaderDestroy(reader);
+}
+template<class Ops,class Release> void LoadOriginalDatasetPayload(std::uint32_t p,std::uint32_t stream,std::uint32_t size,std::uint32_t scratch,Ops& ops,Release release){
+  LoadOriginalDatasetPayloadWithEntries(p,stream,size,scratch,ops,release,[&](auto... args){return ops.CallOriginalDatasetLoadEntries(args...);});
 }
 } // namespace hulk::eor::source_fields
