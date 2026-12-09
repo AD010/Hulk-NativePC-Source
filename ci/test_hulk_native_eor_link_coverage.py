@@ -849,7 +849,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertRegex(backend, r"const auto storage=OriginalVertexStorageKind\(e.BufferSlot,e.InputIndex,\s*e.ValueType==Diligent::VT_UINT32,true,false\);")
         self.assertIn("if(storage==4u) {", backend)
         self.assertIn("UploadDecodedIntegerAttributes(cpu.integer_attributes[i])", backend)
-        self.assertIn("UploadDecodedAttributes(cpu.attributes[i])", backend)
+        self.assertIn("UploadRuntimeDecodedAttributes(cpu.attributes[i])", backend)
+        producer=(ROOT / "native_port/src/eor_live_material_producer.h").read_text()
+        self.assertIn("model::DecodeRuntimeAttributeBytes(it->second.view", producer)
+        decoder=(ROOT / "native_port/src/eor_native_attributes.cpp").read_text()
+        self.assertIn("DecodeAttributeBytes(source,stride,vertex_count,layout,false)", decoder)
+        self.assertIn("DecodeAttributeBytes(source,stride,vertex_count,layout,true)", decoder)
+        self.assertIn("OriginalVertexFloatFinite(std::bit_cast<uint32_t>(lane))", producer)
+        upload=(ROOT / "native_port/src/eor_diligent_mesh_buffers.cpp").read_text()
+        finite=upload.split("DiligentMeshUploadBackend::UploadDecodedAttributes(",1)[1].split("\n}",1)[0]
+        self.assertIn("if(!std::isfinite(value))return 0;",finite)
         preflight = backend.split("bool DiligentEorDirectBackend::PreflightOriginalScene(", 1)[1].split("bool DiligentEorDirectBackend::BeginScene(", 1)[0]
         self.assertRegex(preflight, r"OriginalVertexStorageKind\(slot,element.InputIndex,\s*element.ValueType==Diligent::VT_UINT32,runtime,is_font\)")
         self.assertIn("s.meshes.KindOf(mesh->second.host_vertex_slots[slot])!=kind", preflight)

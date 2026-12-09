@@ -19,6 +19,8 @@
 #include "eor_spirv_texture_bindings.h"
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <set>

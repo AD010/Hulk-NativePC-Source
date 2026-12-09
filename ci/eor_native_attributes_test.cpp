@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 using namespace hulk::eor::model;
