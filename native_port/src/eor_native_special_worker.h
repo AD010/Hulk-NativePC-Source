@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_native_special_request_admission.h"
+#include <array>
 #include <condition_variable>
 #include <exception>
 #include <mutex>
@@ -39,7 +40,10 @@ template<class Ops> class NativeSpecialRingTransport {
 };
 struct NativeSpecialWorkerResult { NativeSpecialAdmission admission; std::uint32_t resource; };
 struct NativeDisposalCallResult { NativeSpecialAdmission admission; std::uint32_t value; };
-// Native lane for opcodes 1/3/4/8; NOT the full eight-opcode worker.
+struct NativeDisposalTicket { NativeSpecialAdmission admission; std::uint64_t token; };
+enum class NativeDisposalTicketState { Invalid, Pending, Complete };
+struct NativeDisposalTicketResult { NativeDisposalTicketState state; std::uint32_t value; };
+// Native lane for opcodes 1/3/4/5/6/7/8; stop is native drain/join.
 // Native opcode 1 is a retained FIFO marker, not an original semaphore.
 // Caller provides an unused manager/ring, valid borrowed storage (4*capacity
 // bytes), initialized resource owner and allocator. No external backing access,
@@ -55,6 +59,9 @@ template<class Ops,class Load> class NativeSpecialWorker {
   NativeSpecialRingTransport<Ops> ring_;
   std::mutex gate_,lifecycle_;std::condition_variable cv_;std::thread thread_;
   bool running_=false,closing_=false,started_=false,retired_=false;U waiters_=0;
+  std::array<std::uint64_t,256> tickets_{};
+  std::uint64_t serial_=0;
+  bool tickets_initialized_=false;
   inline static thread_local const NativeSpecialWorker* active_=nullptr;
   U Queue() const{return service_+3212u;}
   void Run(){
@@ -67,11 +74,19 @@ template<class Ops,class Load> class NativeSpecialWorker {
       const auto cmd=ops_.ReadWord(scratch_),opcode=ops_.ReadWord(cmd);
       if(opcode==3u)(void)CompleteNativeSpecialRequestAndPublish(cmd,ops_,load_);
       else if(opcode==1u)ops_.WriteWord(cmd+8u,1u);
-      else if(opcode==4u){
+      else if(opcode==4u||opcode==5u){
         if constexpr(requires(Ops& o,U v){o.CallOriginalDisposalPrepare(v,v,v,v);o.CallOriginalDisposalExecute(v,v,v,v);}){
           const bool retained=ops_.ReadByte(cmd+24u)!=0u;
-          ExecuteOriginalDisposalInvokeCommand(service_+4u,cmd,4u,ops_);
+          ExecuteOriginalDisposalInvokeCommand(service_+4u,cmd,opcode,ops_);
           if(retained)ops_.WriteWord(cmd+8u,1u);
+        }else std::terminate();
+      }else if(opcode==6u){
+        if constexpr(requires(Ops& o,U v){o.CallOriginalDisposalResolve(v,v);o.CallOriginalDisposalResolved(v);}){
+          ExecuteOriginalDisposalResolveCommand(service_+4u,cmd,ops_,[&](U p,U type){return ops_.CallOriginalDisposalResolve(p,type);},[&](U r){ops_.CallOriginalDisposalResolved(r);});
+        }else std::terminate();
+      }else if(opcode==7u){
+        if constexpr(requires(Ops& o,U v){o.CallOriginalDisposalDelete(v,v);o.CallOriginalDisposalDestructor(v,v,v);}){
+          (void)ExecuteOriginalDisposalTicketCommand(service_,cmd,ops_);
         }else std::terminate();
       }else if(opcode==8u){
         if constexpr(requires(Ops& o,U v){o.CallOriginalDisposalFunction(v,v);}){
@@ -96,7 +111,11 @@ template<class Ops,class Load> class NativeSpecialWorker {
  public:
   NativeSpecialWorker(Ops& ops,Load load,U service,U scratch,U storage,U capacity):ops_(ops),load_(load),service_(service),scratch_(scratch),storage_(storage),capacity_(capacity),ring_(ops){}
   NativeSpecialWorker(const NativeSpecialWorker&)=delete;NativeSpecialWorker& operator=(const NativeSpecialWorker&)=delete;
-  ~NativeSpecialWorker(){if(active_==this)std::terminate();(void)Stop();}
+  ~NativeSpecialWorker(){
+    if(active_==this)std::terminate();
+    (void)Stop();
+    for(U i=0;i<256u;++i)if(tickets_[i])ReleaseOriginalDisposalTicketNative(service_,i,ops_);
+  }
   bool Start(){
     if(active_==this)return false;
     std::lock_guard life(lifecycle_);std::unique_lock lock(gate_);
@@ -136,7 +155,63 @@ template<class Ops,class Load> class NativeSpecialWorker {
     ++waiters_;cv_.wait(lock,[&]{return ops_.ReadWord(cmd+8u)!=0u;});
     const auto value=ops_.ReadWord(cmd+20u);ops_.ReleaseVmValue(cmd,36u,36u);--waiters_;cv_.notify_all();return {NativeSpecialAdmission::Queued,value};
   }
+  // The source ticket index is eight bits; generation protects native callers
+  // from observing an unrelated request after slot reuse. Do not expose source
+  // ticket operations concurrently. All ticket metadata is gate-owned.
+  template<class Fill> NativeDisposalTicket SubmitTicket(U opcode,Fill fill){
+    if(active_==this)return {NativeSpecialAdmission::Invalid,0u};
+    std::unique_lock lock(gate_);
+    cv_.wait(lock,[&]{return !running_||closing_||ops_.ReadWord(Queue()+28u)<capacity_;});
+    if(!running_||closing_)return {NativeSpecialAdmission::QueueRejected,0u};
+    if(!tickets_initialized_){
+      ops_.WriteWord(service_+3160u,0u);
+      for(U i=0;i<256u;++i){ops_.WriteWord(service_+88u+12u*i,0u);ops_.WriteWord(service_+92u+12u*i,0u);ops_.WriteWord(service_+96u+12u*i,0u);}
+      tickets_initialized_=true;
+    }
+    bool free=false;for(auto t:tickets_)if(!t){free=true;break;}
+    if(!free||serial_==0x00ffffffffffffffull)return {NativeSpecialAdmission::QueueRejected,0u};
+    const auto cmd=ops_.AllocateVmValue(36u,36u);
+    if(!cmd)return {NativeSpecialAdmission::AllocationFailed,0u};
+    const auto i=ReserveOriginalDisposalTicket(service_,ops_);
+    if(tickets_[i])std::terminate();
+    const auto token=(++serial_<<8u)|i;tickets_[i]=token;
+    ops_.WriteWord(service_+88u+12u*i,0u);ops_.WriteWord(service_+96u+12u*i,0u);
+    ops_.WriteWord(cmd,opcode);ops_.WriteWord(cmd+4u,0u);ops_.WriteWord(cmd+8u,0u);ops_.WriteWord(cmd+12u,i);
+    ops_.WriteWord(cmd+16u,0u);ops_.WriteWord(cmd+20u,0u);ops_.WriteByte(cmd+24u,0u);ops_.WriteWord(cmd+28u,0u);ops_.WriteWord(cmd+32u,0u);
+    fill(cmd);
+    if(!EnqueueOriginalDisposalRing(Queue(),cmd,0u,ring_)){
+      ReleaseOriginalDisposalTicketNative(service_,i,ops_);tickets_[i]=0u;ops_.ReleaseVmValue(cmd,36u,36u);return {NativeSpecialAdmission::QueueRejected,0u};
+    }
+    cv_.notify_all();return {NativeSpecialAdmission::Queued,token};
+  }
  public:
+  // Poll or consume a completed ticket, including after Stop. Early consume
+  // does not release the slot. Tokens are local to this worker's lifetime.
+  NativeDisposalTicketResult ReadTicket(std::uint64_t token,bool consume=false){
+    if(active_==this||!token)return {NativeDisposalTicketState::Invalid,0u};
+    std::lock_guard lock(gate_);const U i=static_cast<U>(token&255u);
+    if(tickets_[i]!=token)return {NativeDisposalTicketState::Invalid,0u};
+    if(!PollOriginalDisposalTicketNative(service_,i,ops_))return {NativeDisposalTicketState::Pending,0u};
+    const auto value=ReadOriginalDisposalTicketResult(service_,i,ops_);
+    if(consume){ReleaseOriginalDisposalTicketNative(service_,i,ops_);tickets_[i]=0u;}
+    return {NativeDisposalTicketState::Complete,value};
+  }
+  NativeDisposalTicket InvokeObjectAsync(U object,U argument,U prepare,U value)
+    requires requires(Ops& o,U v){o.CallOriginalDisposalPrepare(v,v,v,v);o.CallOriginalDisposalExecute(v,v,v,v);}{
+    if(!object)return {NativeSpecialAdmission::Invalid,0u};
+    return SubmitTicket(5u,[&](U cmd){ops_.WriteWord(cmd+28u,object);ops_.WriteWord(cmd+32u,argument);ops_.WriteWord(cmd+16u,prepare);ops_.WriteWord(cmd+20u,value);});
+  }
+  NativeDisposalTicket ResolveResourceAsync(U pointer)
+    requires requires(Ops& o,U v){o.CallOriginalDisposalResolve(v,v);o.CallOriginalDisposalResolved(v);}{
+    if(!pointer)return {NativeSpecialAdmission::Invalid,0u};
+    return SubmitTicket(6u,[&](U cmd){ops_.WriteWord(cmd+32u,pointer);});
+  }
+  // Ownership of the entire list transfers only on successful admission.
+  NativeDisposalTicket DisposeListAsync(U list)
+    requires requires(Ops& o,U v){o.CallOriginalDisposalDelete(v,v);o.CallOriginalDisposalDestructor(v,v,v);}{
+    if(!list)return {NativeSpecialAdmission::Invalid,0u};
+    return SubmitTicket(7u,[&](U cmd){ops_.WriteWord(cmd+28u,list);});
+  }
   // Real FIFO completion marker; not a drain-until-empty polling loop.
   bool Barrier(){return SubmitCall(1u,true,[](U){}).admission==NativeSpecialAdmission::Queued;}
   // Only known, live source objects and callable source virtuals may be used.
