@@ -393,11 +393,11 @@ bool DiligentEorDirectBackend::ReplayOriginalXdkCommand(
           bool scratch_ready=false;
           if(!s.scene.SetOriginalColorTarget(color) ||
              !s.scene.ResolveOriginalIntermediate(dest,region,
-                !full && s.resolve_reuse.CanReuseScratch(backing),&scratch_ready) ||
+                !full && s.resolve_reuse.CanReuseScratch(backing,color),&scratch_ready) ||
              !s.scene.SetOriginalColorTarget(rt0)) {
             s.scene.AbortScene();return false;
           }
-          if(scratch_ready)s.resolve_reuse.ScratchResolved(backing);
+          if(scratch_ready)s.resolve_reuse.ScratchResolved(backing,color);
           if(full)s.resolve_reuse.Resolved(backing,dest,full);
           else s.resolve_reuse.ResolvedExact(backing,dest,exact);
           return true;

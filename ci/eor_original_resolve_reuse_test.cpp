@@ -61,7 +61,49 @@ static void TestExactRegions(){
     }
   }
 }
+static void TestScratchOwners(){
+  OriginalResolveReuse cache;
+  cache.ColorWritten(1);
+  cache.ScratchResolved(1,101);
+  Check(cache.CanReuseScratch(1,101));
+  Check(!cache.CanReuseScratch(1,102));
+  cache.ScratchResolved(1,102);
+  Check(cache.CanReuseScratch(1,101) && cache.CanReuseScratch(1,102));
+  cache.DrawColorWritten(1,0);
+  Check(cache.CanReuseScratch(1,101) && cache.CanReuseScratch(1,102));
+  cache.ColorWritten(1);
+  Check(!cache.CanReuseScratch(1,101) && !cache.CanReuseScratch(1,102));
+  cache.ScratchResolved(1,101);
+  cache.ColorWritten(2);cache.ScratchResolved(2,101);
+  Check(!cache.CanReuseScratch(1,101) && cache.CanReuseScratch(2,101));
+  cache.ScratchResolved(0,101);
+  Check(!cache.CanReuseScratch(2,101));
+  cache.ScratchResolved(2,0);Check(!cache.CanReuseScratch(2,0));
+  cache.ScratchResolved(2,101);cache.Reset();
+  cache.ColorWritten(2);Check(!cache.CanReuseScratch(2,101));
+  for(uint32_t width:{16u,96u}){
+    cache.Reset();uint32_t rng=0x628aa19bu;
+    const auto next=[&](){rng=rng*1664525u+1013904223u;return rng>>8;};
+    std::map<uint32_t,uint64_t> writes;
+    struct Copy {uint32_t backing;uint64_t generation;};
+    std::map<uint32_t,Copy> scratch;
+    for(unsigned i=0;i<200000;++i){
+      const auto backing=1u+next()%width,owner=101u+next()%width,op=next()%5u;
+      if(op==0){cache.ColorWritten(backing);++writes[backing];}
+      else if(op==1){cache.ScratchResolved(backing,owner);scratch[owner]={backing,writes[backing]};}
+      else if(op==2 && i%257u==0u){cache.Reset();writes.clear();scratch.clear();}
+      else {
+        const auto at=scratch.find(owner);
+        const bool expected=writes[backing] && at!=scratch.end() &&
+            at->second.backing==backing && at->second.generation==writes[backing];
+        const bool actual=cache.CanReuseScratch(backing,owner);
+        Check(!actual || expected);if(width==16u)Check(actual==expected);
+      }
+    }
+  }
+}
 int main(){
+  TestScratchOwners();
   TestExactRegions();
   OriginalResolveReuse cache;
   Check(!cache.CanReuse(1,2,true));

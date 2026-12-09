@@ -10,7 +10,7 @@ namespace hulk::eor::gpu {
 // from resurrecting a cached resolve when it returns to the table.
 class OriginalResolveReuse {
  public:
-  void Reset() noexcept {colors_={};resolves_={};epoch_=0;next_resolve_=0;}
+  void Reset() noexcept {colors_={};resolves_={};scratch_={};epoch_=0;next_resolve_=next_scratch_=0;}
   void ColorWritten(uint32_t source) noexcept {
     if(!source)return;
     if(epoch_==UINT64_MAX)Reset();
@@ -26,19 +26,30 @@ class OriginalResolveReuse {
   void DrawColorWritten(uint32_t source,std::optional<uint32_t> color_mask) noexcept {
     if(!color_mask || *color_mask!=0u)ColorWritten(source);
   }
-  // A partial MSAA resolve uses a full, single-sample scratch image of
-  // the original color owner. Later region copies may share that image
-  // only while the same source write epoch is still resident.
-  bool CanReuseScratch(uint32_t source) const noexcept {
-    if(source)for(const auto& color:colors_)
-      if(color.id==source)return color.generation &&
-          color.scratch_generation==color.generation;
+  // Contents are tracked by backing, but each logical color owner has
+  // its own physical scratch allocation. Aliasing the source does NOT
+  // initialize another owner's scratch. Track both identities and epoch.
+  bool CanReuseScratch(uint32_t backing,uint32_t owner) const noexcept {
+    const auto generation=Generation(backing);
+    if(!owner || !generation)return false;
+    for(const auto& entry:scratch_)
+      if(entry.owner==owner)return entry.backing==backing && entry.generation==generation;
     return false;
   }
-  void ScratchResolved(uint32_t source) noexcept {
-    if(source)for(auto& color:colors_)
-      if(color.id==source){color.scratch_generation=color.generation;return;}
+  void ScratchResolved(uint32_t backing,uint32_t owner) noexcept {
+    const auto generation=Generation(backing);
+    if(!owner)return;
+    Scratch* free=nullptr;
+    for(auto& entry:scratch_) {
+      if(entry.owner==owner){entry=generation?Scratch{owner,backing,generation}:Scratch{};return;}
+      if(!entry.owner && !free)free=&entry;
+    }
+    if(!generation)return;
+    if(!free){free=&scratch_[next_scratch_];next_scratch_=(next_scratch_+1)%scratch_.size();}
+    *free={owner,backing,generation};
   }
+  bool CanReuseScratch(uint32_t source) const noexcept {return CanReuseScratch(source,source);}
+  void ScratchResolved(uint32_t source) noexcept {ScratchResolved(source,source);}
   // Region coordinates are in the validated immutable source frame
   // lattice. No entry is reused across frame/physical allocation changes.
   using Region=std::array<int32_t,6>; // source RECT followed by destination POINT
@@ -77,7 +88,8 @@ class OriginalResolveReuse {
     *free={dest,source,generation,dest_generation,region};
   }
  private:
-  struct Color {uint32_t id=0;uint64_t generation=0,scratch_generation=0;};
+  struct Color {uint32_t id=0;uint64_t generation=0;};
+  struct Scratch {uint32_t owner=0,backing=0;uint64_t generation=0;};
   struct Resolve {
     uint32_t dest=0,source=0;
     uint64_t generation=0,dest_generation=0;
@@ -89,7 +101,8 @@ class OriginalResolveReuse {
   }
   std::array<Color,64> colors_{};
   std::array<Resolve,64> resolves_{};
+  std::array<Scratch,64> scratch_{};
   uint64_t epoch_=0;
-  std::size_t next_resolve_=0;
+  std::size_t next_resolve_=0,next_scratch_=0;
 };
 } // namespace hulk::eor::gpu
