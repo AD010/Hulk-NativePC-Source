@@ -12,6 +12,7 @@
 #include <utility>
 #include "eor_original_blend.h"
 #include "eor_original_surface_object.h"
+#include "eor_original_register_window.h"
 
 namespace hulk::eor::xdk {
 struct OriginalRasterWindow {
@@ -513,6 +514,31 @@ inline bool CaptureUsaAllShaderRegisters(
   }
   candidate.complete_float_banks=true;
   destination=std::move(candidate);
+  return true;
+}
+// One validated device-shadow read at this Draw, instead of five
+// separate guest mappings. All offsets and endian decoding remain the
+// existing USA routines. A sparse/unreadable gap must never reject a
+// previously admissible Draw: fall back to the original separate reads.
+inline bool CaptureUsaReplayShaderRegisters(uint32_t device,ReadGuestBytes read,
+    void* state,OriginalShaderRegisters& registers,
+    const std::optional<OriginalXdkFixedGraphicsState>& early_fixed={}) noexcept {
+  constexpr uint32_t end=OriginalXdkFixedGraphicsState::kGuestOffsets.back()+
+      4u*static_cast<uint32_t>(OriginalXdkFixedGraphicsState::kCounts.back());
+  using Window=OriginalRegisterReadWindow<0x480u,end>;
+  static_assert(Window::Size==9712u);
+  Window window;
+  if(window.Capture(device,read,state)) {
+    read=&Window::Read;state=&window;
+  }
+  if(!CaptureUsaAllShaderRegisters(device,read,state,registers))return false;
+  CaptureUsaPixelFetches(device,read,state,registers);
+  CaptureUsaVertexFetches(device,read,state,registers);
+  CaptureUsaBooleanRegisters(device,read,state,registers);
+  // The vertex-only classifier already authenticated its fixed state.
+  // Do not replace that same-Draw snapshot with a later read.
+  registers.fixed_graphics_state=early_fixed?early_fixed:
+      CaptureUsaFixedGraphicsState(device,read,state);
   return true;
 }
 inline std::optional<std::array<float,4>> ReadOriginalShaderFloat4(

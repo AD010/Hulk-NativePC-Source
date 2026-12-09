@@ -2,6 +2,7 @@
 #include "../native_port/src/eor_xdk_draw_capture.h"
 #include "../native_port/src/eor_clip_coverage.h"
 #include "eor_rectlist_post_vs_test.h"
+#include "eor_original_register_window_test.h"
 #include "eor_engine_index_allocation_test.h"
 #include "eor_engine_vertex_declaration_test.h"
 #include "eor_engine_material_pass_test.h"
@@ -43,6 +44,70 @@ bool ReadFake(void* state,uint32_t address,std::byte* output,size_t size) noexce
 void W(GuestMemory& m,uint32_t address,uint32_t v) {
   auto* p=m.bytes.data()+address;
   for(int i=0;i<4;++i)p[i]=std::byte(uint8_t(v>>(24-8*i)));
+}
+void CheckReplayRegisterWindow() {
+  constexpr uint32_t device=0x100u;
+  GuestMemory memory;
+  struct Trace {GuestMemory* memory;unsigned mode,reads=0;uint32_t device;};
+  const auto reader=[](void* state,uint32_t address,std::byte* output,size_t size) noexcept {
+    auto& trace=*static_cast<Trace*>(state);
+    ++trace.reads;
+    if(size==9712u && trace.mode!=0u && trace.mode!=4u)return false;
+    if(trace.mode==2u && address==trace.device+1152u && size==384u)return false;
+    if(trace.mode==3u && address==trace.device+1920u)return false;
+    if(trace.mode==6u && address==trace.device+10368u && size==496u)return false;
+    if(trace.mode==7u && address==trace.device+0x2780u && size==32u)return false;
+    return ReadFake(trace.memory,address,output,size);
+  };
+  uint32_t random=0x6534be32u;
+  for(unsigned trial=0;trial<128u;++trial) {
+    for(auto& byte:memory.bytes) {
+      random=random*1664525u+1013904223u;
+      byte=std::byte(static_cast<uint8_t>(random>>24u));
+    }
+    for(unsigned mode=0;mode<8u;++mode) {
+      Trace trace{&memory,mode,0u,device};
+      OriginalShaderRegisters actual,expected;
+      assert(CaptureUsaAllShaderRegisters(device,ReadFake,&memory,expected));
+      CaptureUsaPixelFetches(device,ReadFake,&memory,expected);
+      CaptureUsaVertexFetches(device,ReadFake,&memory,expected);
+      CaptureUsaBooleanRegisters(device,ReadFake,&memory,expected);
+      expected.fixed_graphics_state=CaptureUsaFixedGraphicsState(device,ReadFake,&memory);
+      std::optional<OriginalXdkFixedGraphicsState> early_fixed;
+      if(mode==4u || mode==5u) {
+        early_fixed=expected.fixed_graphics_state;
+        early_fixed->original_register_values[0]^=1u;
+        expected.fixed_graphics_state=early_fixed;
+      }
+      actual.vertex[0]=42.f;actual.complete_float_banks=true;
+      const auto ok=CaptureUsaReplayShaderRegisters(device,reader,&trace,actual,early_fixed);
+      if(mode==3u) {
+        assert(!ok && actual.vertex[0]==42.f && actual.complete_float_banks);
+        continue;
+      }
+      assert(ok && actual.complete_float_banks);
+      if(mode==2u) {expected.valid_pixel_fetch=0u;expected.pixel_fetch={};}
+      if(mode==7u)expected.original_boolean_words.reset();
+      for(size_t index=0;index<actual.vertex.size();++index) {
+        assert(std::bit_cast<uint32_t>(actual.vertex[index])==std::bit_cast<uint32_t>(expected.vertex[index]));
+        assert(std::bit_cast<uint32_t>(actual.pixel[index])==std::bit_cast<uint32_t>(expected.pixel[index]));
+      }
+      assert(actual.finite_vertex==expected.finite_vertex && actual.finite_pixel==expected.finite_pixel);
+      assert(actual.pixel_fetch==expected.pixel_fetch && actual.valid_pixel_fetch==expected.valid_pixel_fetch);
+      assert(actual.vertex_fetch==expected.vertex_fetch && actual.valid_vertex_fetch==expected.valid_vertex_fetch);
+      assert(actual.original_boolean_words==expected.original_boolean_words);
+      assert(actual.fixed_graphics_state && expected.fixed_graphics_state &&
+          actual.fixed_graphics_state->original_guest_device==expected.fixed_graphics_state->original_guest_device &&
+          actual.fixed_graphics_state->original_register_values==expected.fixed_graphics_state->original_register_values);
+      const auto reads=mode==0u || mode==4u?1u:mode==5u?5u:mode==6u?13u:6u;
+      assert(trace.reads==reads);
+    }
+  }
+  OriginalShaderRegisters unchanged;
+  unchanged.vertex[0]=123.f;
+  assert(!CaptureUsaReplayShaderRegisters(UINT32_MAX,ReadFake,&memory,unchanged));
+  assert(unchanged.vertex[0]==123.f);
+  std::puts("1024 replay register capture paths: exact BE bits, validity and read counts");
 }
 void CheckOriginalColorAttachmentCapture() {
   GuestMemory m;
@@ -407,6 +472,8 @@ void CheckBufferSnapshots() {
 }
 }
 int main() {
+  TestOriginalRegisterReadWindow();
+  CheckReplayRegisterWindow();
   // The visual mailbox may drop a frame, but it must never silently
   // transfer physical writeback across a lost source checkpoint.
   for(unsigned mode=0;mode<7u;++mode)for(bool labelled:{false,true}) {

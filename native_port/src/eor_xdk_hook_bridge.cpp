@@ -3533,17 +3533,10 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
       // exact per-Draw shader parameters without another guest memory read.
       try {
         auto constants=std::make_shared<OriginalShaderRegisters>();
-        if(CaptureUsaAllShaderRegisters(ctx.r3.u32,ReadGuest,
-                                        guest_base,*constants)) {
-          if(REXCVAR_GET(hulk_eor_vulkan_replay)) {
-            CaptureUsaPixelFetches(ctx.r3.u32,ReadGuest,guest_base,*constants);
-            CaptureUsaVertexFetches(ctx.r3.u32,ReadGuest,guest_base,*constants);
-            CaptureUsaBooleanRegisters(ctx.r3.u32,ReadGuest,guest_base,*constants);
-            constants->fixed_graphics_state=stage_fixed?std::move(stage_fixed):
-                CaptureUsaFixedGraphicsState(ctx.r3.u32,ReadGuest,guest_base);
-          }
-          draw.observed_shader_constants=std::move(constants);
-        }
+        const bool captured=REXCVAR_GET(hulk_eor_vulkan_replay)?
+            CaptureUsaReplayShaderRegisters(ctx.r3.u32,ReadGuest,guest_base,*constants,stage_fixed):
+            CaptureUsaAllShaderRegisters(ctx.r3.u32,ReadGuest,guest_base,*constants);
+        if(captured)draw.observed_shader_constants=std::move(constants);
       } catch (const std::bad_alloc&) {
         // Never crash game logic on a diagnostic snapshot allocation.
       }
