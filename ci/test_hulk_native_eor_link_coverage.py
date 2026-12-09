@@ -33,6 +33,44 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativeEorLinkCoverage(unittest.TestCase):
+
+    def test_native_regional_resolve_pixel_fixture_uses_current_api(self):
+        # #404: the Vulkan pixel fixture is outside core CTest.
+        # Reject the obsolete scratch-buffer ABI before private codegen.
+        root = ROOT / "native_port"
+        header = (root / "src/eor_diligent_scene_targets.h").read_text(encoding="utf-8")
+        self.assertRegex(header, r"bool ResolveOriginalIntermediate\(\s*uint32_t guest_destination,\s*const std::optional<xdk::OriginalResolveRegion>& source_region=std::nullopt\s*\);")
+        def check_calls(source):
+            calls = list(re.finditer(r"\.\s*ResolveOriginalIntermediate\s*\(", source))
+            self.assertTrue(calls)
+            for call in calls:
+                depth = ["("]
+                commas = 0
+                for token in re.finditer(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/|[(){}\[\],]', source[call.end():]):
+                    ch = token.group()
+                    if ch in ("(", "{", "["):
+                        depth.append(ch)
+                    elif ch in (")", "}", "]"):
+                        self.assertEqual(depth.pop(), {")":"(", "}":"{", "]":"["}[ch])
+                        if not depth:
+                            break
+                    elif ch == "," and len(depth) == 1:
+                        commas += 1
+                self.assertFalse(depth, "Unclosed native color Resolve call")
+                self.assertLessEqual(commas, 1, "Obsolete native color Resolve call")
+        pixel = (root / "tests/eor_vulkan_original_ui_test.cpp").read_text(encoding="utf-8")
+        timeline = (root / "src/eor_diligent_backend_timeline.cpp").read_text(encoding="utf-8")
+        check_calls(pixel)
+        check_calls(timeline)
+        for region in ("region", "second_region"):
+            self.assertIn("scene.ResolveOriginalIntermediate(4," + region + ")", pixel)
+        self.assertIn("Partial MSAA Resolve changed pixels outside exact region", pixel)
+        check_calls("scene.ResolveOriginalIntermediate(4, Region{{0,0,16,8},{16,8}})")
+        for stale in ("scene.ResolveOriginalIntermediate(4,region,false,&scratch_ready)",
+                      "scene.ResolveOriginalIntermediate(4,second_region,scratch_ready,&scratch_ready)"):
+            with self.assertRaises(AssertionError):
+                check_calls(stale)
+
     def test_native_segment_fences_follow_actual_native_recording(self):
         root = ROOT / "native_port/src"
         bridge = (root / "eor_aot_draw_bridge.cpp").read_text()
@@ -1387,7 +1425,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         # triggers; normal Release remains manual after the marker is consumed.
         prefix, manual = guard.split("github.event_name", 1)
         manual = "github.event_name" + manual
-        request = "Owner-requested one-time Windows Release 2026-12-08 retry 394"
+        request = "Owner-requested one-time Windows Release 2026-12-09 retry 404"
         armed = (prefix + "((" + manual + ") || (github.event_name == 'push' && "
                  "github.event.head_commit.message == '" + request + "'))")
         guards = [line for line in job.splitlines() if line.startswith("    if:")]
@@ -1448,7 +1486,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_owner_requested_release_marker_is_narrow_and_cloud_off(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         manual = "github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'"
-        request = "Owner-requested one-time Windows Release 2026-12-08 retry 394"
+        request = "Owner-requested one-time Windows Release 2026-12-09 retry 404"
         marker = "    paths: ['ci/hulk-release-request-2026-11-30.txt']"
         if request not in workflow:
             workflow = workflow.replace("  workflow_dispatch:\n",
