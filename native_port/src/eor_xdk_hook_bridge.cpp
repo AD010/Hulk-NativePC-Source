@@ -546,15 +546,18 @@ void ResetFrontendPointer() noexcept {
   hulk::NativeInputSetMenuPointerActive(false);
 }
 struct PcDispatchScope {
+  const bool previous=g_pc_menu_dispatching;
   PcDispatchScope(){g_pc_menu_dispatching=true;}
-  ~PcDispatchScope(){g_pc_menu_dispatching=false;}
+  ~PcDispatchScope(){g_pc_menu_dispatching=previous;}
+  PcDispatchScope(const PcDispatchScope&)=delete;
+  PcDispatchScope& operator=(const PcDispatchScope&)=delete;
 };
 // The original manager owns allocation, instance creation, committed
 // state, input callbacks and release. Never write its globals or invent
 // a guest callback pointer to host code.
 template<class Read>
 void DiscardFrontendNotification(PcMenuGuestScratch& scratch,Read& read) {
-  if(scratch.stack && g_frontend_notification.RootOwned(read))
+  if(scratch.stack && g_frontend_notification.MayDestroy(read))
     (void)scratch.Invoke(ui::kNotificationDestroy,std::span<const uint32_t>{});
   g_frontend_notification={};
 }
@@ -642,13 +645,15 @@ bool CompleteFrontendNotification(PcMenuGuestScratch& scratch,Read& read,
   const uint32_t object=g_frontend_notification.Object();
   auto reply=ui::ReadOriginalNotificationReply(object,read);
   if(!reply)return fail("read-response");
+  std::optional<bool> issued;
   if(explicit_accept && !reply->responded) {
-    if(!scratch.Invoke(*explicit_accept?ui::kNotificationAccept:ui::kNotificationDecline,
+    issued=explicit_accept;
+    if(!scratch.Invoke(*issued?ui::kNotificationAccept:ui::kNotificationDecline,
         std::span<const uint32_t>{}) || !g_frontend_notification.RequestOwned(read))return fail("native-response");
     reply=ui::ReadOriginalNotificationReply(object,read);
   }
   if(!reply || !ui::OriginalNotificationMayDeliver(*reply))return fail("response-not-ready");
-  if(explicit_accept && reply->result!=(*explicit_accept?0u:1u))return fail("response-mismatch");
+  if(!ui::OriginalNotificationResponseMatches(*reply,issued))return fail("response-mismatch");
   // Commit using the original one-shot callback guard before dispatching
   // the PC-only host response. The guest callback is deliberately null.
   const uint32_t result=reply->result;

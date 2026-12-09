@@ -139,9 +139,16 @@ struct OriginalNotificationOwner {
     return initialized && RootOwned(read) && OriginalNotificationRequestMatches(
         Object(),OriginalNotificationRequest::DesktopExit(),read);
   }
+  // Before Initialize, only the created root is ours. After it, the
+  // original manager can recycle that root for another queued request.
+  // Destruction must authenticate the copied request too.
+  template<class Read>
+  bool MayDestroy(Read& read) const {
+    return initialized?RequestOwned(read):RootOwned(read);
+  }
   template<class Read>
   bool Owned(Read& read) const {
-    return (initialized?RequestOwned(read):RootOwned(read)) && brief.id.parent==Object() &&
+    return MayDestroy(read) && brief.id.parent==Object() &&
         brief.id.symbol==kNotificationBrief && brief.id.definition==0x595598dcu &&
         brief.vtable==kOriginalPcTextVariableIntVtable &&
         OriginalPcOwnerStillOwned(brief,read);
@@ -152,6 +159,14 @@ struct OriginalNotificationOwner {
 // The native Win32 callback must only run for this owned explicit response.
 inline constexpr bool OriginalNotificationMayDeliver(const OriginalNotificationReply& reply) noexcept {
   return reply.responded && !reply.callback_called && !reply.closing && reply.result<=1u;
+}
+// A native reply already recorded by UI_Notify is authoritative. A
+// later host key cannot overwrite or discard it. When we issue the
+// original callback ourselves, its observed result must match that key.
+inline constexpr bool OriginalNotificationResponseMatches(
+    const OriginalNotificationReply& reply,std::optional<bool> issued) noexcept {
+  return OriginalNotificationMayDeliver(reply) &&
+      (!issued || reply.result==(*issued?0u:1u));
 }
 inline constexpr bool OriginalNotificationCommitted(const OriginalNotificationReply& reply,uint32_t result) noexcept {
   return result<=1u && reply.result==result && reply.responded && reply.closing && reply.callback_called;

@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_original_committed_state.h"
 #include "../native_port/src/eor_original_pc_menu.h"
 #include "../native_port/src/eor_original_frontend_exit.h"
+#include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/native_resize_request.h"
 #include "eor_pc_menu_row_text_test.h"
 #include <cstdlib>
@@ -84,8 +85,62 @@ static void CheckWidgetCallbackOwnership(){
   Check(!WriteStillOwnedPcWidget(owned,[]{return false;}));
   Check(WriteStillOwnedPcWidget(owned,write) && calls==3u);
 }
+static void CheckNotificationOwnershipAndResponse(){
+  // Model the actual copied USA request words and root identity. No
+  // code pins are fabricated; this only exercises lifecycle decisions.
+  std::map<uint32_t,uint8_t> mem;
+  const auto put=[&](uint32_t p,uint32_t value){
+    for(unsigned i=0;i<4u;++i)mem[p+i]=uint8_t(value>>(24u-8u*i));
+  };
+  auto read=[&](uint32_t p,void* out,size_t n){
+    auto* bytes=static_cast<uint8_t*>(out);
+    for(size_t i=0;i<n;++i){
+      const auto it=mem.find(p+static_cast<uint32_t>(i));
+      if(it==mem.end())return false;
+      bytes[i]=it->second;
+    }
+    return true;
+  };
+  constexpr uint32_t object=0x1000u,resource=0x2000u,definition=0x3000u;
+  put(kNotificationActive,object);
+  put(object,kNotificationVtable);put(object+12u,WidgetSymbol("Notification_Box"));
+  put(object+116u,0x4000u);put(object+124u,resource);
+  put(resource+8u,definition);put(definition,0x8206A4D0u);
+  put(definition+12u,kNotificationDefinition);
+  const auto id=ReadOriginalWidget(object,read);Check(id.has_value());
+  const auto root=CaptureOriginalPcOwner(*id,read);Check(root.has_value());
+  OriginalNotificationOwner notification;
+  notification.root=*root;
+  Check(notification.MayDestroy(read) && !notification.RequestOwned(read));
+  const auto request=OriginalNotificationRequest::DesktopExit();
+  for(uint32_t i=0;i<6u;++i)put(object+kNotificationRequestOffset+i*4u,request.words[i]);
+  notification.initialized=true;
+  Check(notification.MayDestroy(read) && notification.RequestOwned(read));
+  for(uint32_t i=0;i<6u;++i) {
+    const auto address=object+kNotificationRequestOffset+i*4u;
+    put(address,request.words[i]^1u);
+    Check(notification.RootOwned(read) && !notification.MayDestroy(read));
+    put(address,request.words[i]);
+    Check(notification.MayDestroy(read));
+    mem.erase(address);
+    Check(!notification.MayDestroy(read));
+    put(address,request.words[i]);
+  }
+  put(kNotificationActive,0u);Check(!notification.MayDestroy(read));
+  put(kNotificationActive,object);Check(notification.MayDestroy(read));
+  for(uint32_t result=0;result<4u;++result)
+    for(unsigned flags=0;flags<8u;++flags)
+      for(unsigned mode=0;mode<3u;++mode) {
+        const OriginalNotificationReply reply{result,bool(flags&1u),bool(flags&2u),bool(flags&4u)};
+        const auto issued=mode?std::optional<bool>{mode==1u}:std::nullopt;
+        const bool ready=result<=1u && flags==1u;
+        Check(OriginalNotificationResponseMatches(reply,issued)==
+              (ready && (!mode || result==mode-1u)));
+      }
+}
 int main(){
   TestNativePcRowText();
+  CheckNotificationOwnershipAndResponse();
   {
     const std::array<uint16_t,4> exit_label{'E','x','i','t'};
     const std::array<uint16_t,6> selected_label{'>',' ','E','x','i','t'};
