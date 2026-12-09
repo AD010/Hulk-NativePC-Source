@@ -95,10 +95,11 @@ template<class Ops,class Load> class NativeSpecialWorker {
     try{thread_=std::thread([this]{Run();});}catch(...){DestroyOriginalDisposalRing(Queue(),ring_);running_=false;return false;}
     cv_.wait(lock,[&]{return started_;});running_=true;return true;
   }
-  template<class Open> NativeSpecialWorkerResult Submit(U owner,U key,U prepare,U count,bool blocking,Open open){
+ private:
+  template<bool ExclusiveArchiveMutation,class Open> NativeSpecialWorkerResult SubmitImpl(U owner,U key,U prepare,U count,bool blocking,Open open){
     if(active_==this||owner!=0x82e68584u)return {NativeSpecialAdmission::Invalid,0u};
     std::unique_lock lock(gate_);
-    cv_.wait(lock,[&]{return !running_||closing_||ops_.ReadWord(Queue()+28u)<capacity_;});
+    cv_.wait(lock,[&]{return !running_||closing_||(ExclusiveArchiveMutation?ops_.ReadWord(Queue()+28u)==0u:ops_.ReadWord(Queue()+28u)<capacity_);});
     if(!running_||closing_)return {NativeSpecialAdmission::QueueRejected,0u};
     if(!Reserve(owner,key))return {NativeSpecialAdmission::AllocationFailed,0u};
     auto sub=SubmitNativeSpecialRequest(service_,owner,key,prepare,count,blocking?1u:0u,ops_,open,[&](auto q,auto cmd,auto){return EnqueueOriginalDisposalRing(q,cmd,0u,ring_);});
@@ -107,6 +108,20 @@ template<class Ops,class Load> class NativeSpecialWorker {
     ++waiters_;const auto cmd=sub.retained_command;
     cv_.wait(lock,[&]{return ops_.ReadWord(cmd+28u)==0u;});
     const auto resource=ops_.ReadWord(cmd+32u);ops_.ReleaseVmValue(cmd,36u,36u);--waiters_;cv_.notify_all();return {sub.status,resource};
+  }
+ public:
+  // Fast admission for callers that independently pin all stream objects.
+  template<class Open> NativeSpecialWorkerResult Submit(U owner,U key,U prepare,U count,bool blocking,Open open){
+    return SubmitImpl<false>(owner,key,prepare,count,blocking,open);
+  }
+  // Archive opening can replace a cached stream and invalidate its source
+  // address. Drain prior queued requests before the open callback runs.
+  // The worker holds gate_ throughout load; empty queue under that same
+  // gate also means there is no in-flight consumer. This policy trades
+  // queue depth for safe archive mutation; use it for every mutating open.
+  // External code must not close/reconfigure archives during the worker's life.
+  template<class Open> NativeSpecialWorkerResult SubmitWithExclusiveOpen(U owner,U key,U prepare,U count,bool blocking,Open open){
+    return SubmitImpl<true>(owner,key,prepare,count,blocking,open);
   }
   // Drain accepted commands; reject new submissions before joining. Retained
   // commands are freed by their producers before destruction of the ring.
