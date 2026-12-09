@@ -95,6 +95,13 @@ if(HULK_XEX_BUILD_QA)
         message(FATAL_ERROR "Hulk Vulkan query/retirement regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_upload.py" "${SDK}"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE vulkan_upload_test_status)
+    if(NOT vulkan_upload_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk Vulkan native upload ownership regression failed")
+    endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_recording.py" "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
         RESULT_VARIABLE vulkan_recording_test_status)
