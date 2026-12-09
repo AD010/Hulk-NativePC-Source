@@ -6,9 +6,11 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace hulk::eor::aot {
-inline std::bitset<256> AnalyzeScalarRegisterReads(std::span<const uint32_t> words) {
+inline std::bitset<256> AnalyzeScalarRegisterReads(std::span<const uint32_t> words,
+    std::string_view block_name="HulkVertexConstants") {
   if(words.size()<5 || words[0]!=0x07230203u)return {};
   std::map<uint32_t,uint32_t> constants;
   std::set<uint32_t> blocks;
@@ -21,7 +23,7 @@ inline std::bitset<256> AnalyzeScalarRegisterReads(std::span<const uint32_t> wor
       if(n<3)return {};
       const auto name=DecodeTerminalSpirvString(words.subspan(i+2,n-2));
       if(!name)return {};
-      if(*name=="HulkVertexConstants")blocks.insert(w[1]);
+      if(*name==block_name)blocks.insert(w[1]);
     } else if(op==43u && n==4u)constants.emplace(w[2],w[3]);
     i+=n;
   }

@@ -1,6 +1,7 @@
 #include <limits>
 #include "../native_port/src/eor_native_shader_constants.h"
 #include "../native_port/src/eor_live_projection.h"
+#include "../native_port/src/eor_original_tone_texel.h"
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -24,6 +25,67 @@ void Put(xdk::OriginalShaderRegisters& data,xdk::OriginalShaderStage stage,
 }
 }
 int main() {
+  {
+    using namespace gpu;
+    for(bool dof:{false,true}) {
+      const auto effect=dof?kToneDofEffect:kToneBloomEffect;
+      const auto vs=dof?kToneDofVs:kToneBloomVs;
+      const auto ps=dof?kToneDofPs:kToneBloomPs;
+      VerifiedEorSampler image{};
+      image.original_effect_hash=effect;image.original_pass_index=0;
+      image.stage=OriginalSamplerStage::Pixel;image.original_fetch_register=0;
+      image.exact_shader_variable_name="HulkTexture2D_s0";
+      image.original_material_ownership_verified=true;
+      image.original_shader_fetch_slot_verified=true;
+      image.original_texture_format_and_mips_verified=true;
+      image.original_resolved_guest_object=42;
+      xdk::OriginalShaderRegisters regs{};
+      regs.complete_float_banks=true;regs.valid_pixel_fetch=1;
+      Put(regs,xdk::OriginalShaderStage::Pixel,kToneSourceParamsRegister,7.f);
+      const auto setup=[&](uint32_t w,uint32_t h) {
+        regs.pixel_fetch[0][2]=(w-1u)|((h-1u)<<13u);
+        regs.pixel[84]=0.5f/float(w);regs.pixel[85]=0.5f/float(h);
+      };
+      const auto correct=[&](uint32_t w,uint32_t h,uint32_t pw,uint32_t ph) {
+        return OriginalToneHalfTexelCorrection(effect,0,vs,ps,image,42,regs,w,h,pw,ph);
+      };
+      for(uint32_t w=1;w<=8192;++w) {
+        const uint32_t h=8193u-w;
+        setup(w,h);const auto before=regs.pixel;
+        assert(!correct(w,h,w,h));
+        for(const auto scale:{2u,3u}) {
+          if(w*scale>16384 || h*scale>16384)continue;
+          const auto result=correct(w,h,w*scale,h*scale);
+          assert(result && (*result)[0]==float(0.5/double(w*scale)) &&
+                 (*result)[1]==float(0.5/double(h*scale)) && regs.pixel==before);
+        }
+      }
+      setup(1280,720);
+      const auto result=correct(1280,720,2560,1600);
+      assert(result && (*result)[0]==0.5f/2560 && (*result)[1]==0.5f/1600);
+      assert(correct(1280,720,1280,1600));
+      assert(!correct(1280,720,0,1600));assert(!correct(1280,720,2560,16385));
+      assert(!correct(1279,720,2560,1600));assert(!correct(1280,721,2560,1600));
+      assert(!OriginalToneHalfTexelCorrection(effect,0,vs,ps,image,43,regs,1280,720,2560,1600));
+      assert(!OriginalToneHalfTexelCorrection(effect,1,vs,ps,image,42,regs,1280,720,2560,1600));
+      auto wrong=ps;wrong[0]^=1;
+      assert(!OriginalToneHalfTexelCorrection(effect,0,vs,wrong,image,42,regs,1280,720,2560,1600));
+      const auto admitted=image;
+      image.original_texture_hash=1;assert(!correct(1280,720,2560,1600));image=admitted;
+      image.original_runtime_texture_guest_object=1;assert(!correct(1280,720,2560,1600));image=admitted;
+      image.original_material_ownership_verified=false;assert(!correct(1280,720,2560,1600));image=admitted;
+      image.original_shader_fetch_slot_verified=false;assert(!correct(1280,720,2560,1600));image=admitted;
+      image.original_texture_format_and_mips_verified=false;assert(!correct(1280,720,2560,1600));image=admitted;
+      image.stage=OriginalSamplerStage::Vertex;assert(!correct(1280,720,2560,1600));image=admitted;
+      image.original_fetch_register=1;assert(!correct(1280,720,2560,1600));image=admitted;
+      image.exact_shader_variable_name="HulkTexture2D_s1";assert(!correct(1280,720,2560,1600));image=admitted;
+      regs.valid_pixel_fetch=0;assert(!correct(1280,720,2560,1600));regs.valid_pixel_fetch=1;
+      regs.complete_float_banks=false;assert(!correct(1280,720,2560,1600));regs.complete_float_banks=true;
+      regs.pixel[84]=0.f;assert(!correct(1280,720,2560,1600));
+      regs.pixel[84]=std::numeric_limits<float>::quiet_NaN();assert(!correct(1280,720,2560,1600));
+      setup(1280,720);regs.finite_pixel.fill(0);assert(!correct(1280,720,2560,1600));
+    }
+  }
   {
     // SRC_ALPHA_SATURATE is (f,f,f,1); only its alpha factor maps
     // to ONE. The exhaustive checks below also preserve every RGB bit.

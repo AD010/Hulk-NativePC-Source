@@ -11,6 +11,7 @@
 #include "native_resolution.h"
 #include "eor_native_ui_prompts.h"
 #include "eor_original_sampler_mips.h"
+#include "eor_original_tone_texel.h"
 #include "eor_ui_original_dds.h"
 #include "eor_pc_prompt_bank.h"
 #include "eor_archive.h"
@@ -2004,8 +2005,46 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     // relatively indexed registers. Legacy translators can use compact UBOs.
     const std::span<const float> vs=constants.vs_abi==FloatRegisterAbi::Direct256 && constants.vertex.empty()
         ? std::span<const float>(regs.vertex) : std::span<const float>(constants.vertex);
-    const std::span<const float> ps=constants.ps_abi==FloatRegisterAbi::Direct256
+    std::span<const float> ps=constants.ps_abi==FloatRegisterAbi::Direct256
         ? std::span<const float>(regs.pixel) : std::span<const float>(constants.pixel);
+    std::vector<float> corrected_tone_pixel;
+    const auto& tone_pass=s.selected->pipeline;
+    const bool tone_composite=constants.ps_abi==FloatRegisterAbi::Direct256 &&
+        OriginalToneComposite(tone_pass.original_effect_hash,tone_pass.original_pass_index,
+            tone_pass.original_vertex_shader_sha256,tone_pass.original_pixel_shader_sha256);
+    // Source0Map has already been admitted by the actual material and
+    // Resolve timeline. Inspect its completed native SRV before uploading
+    // c21, so even fractional output scales use the real sampled lattice.
+    if(tone_composite && draw.guest_vs_matrices) {
+      for(const auto& image:s.selected->original_textures) {
+        const auto& id=image.identity;
+        const auto guest=id.original_resolved_guest_object;
+        if(id.stage!=OriginalSamplerStage::Pixel || id.original_fetch_register!=0u || !guest ||
+           s.format.original_graph.HasDepthResolve(guest) ||
+           !s.format.original_graph.extents.contains(guest))continue;
+        const auto& fetch=regs.pixel_fetch[0];
+        const auto view=ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],
+            s.format.original_graph.ColorFormat(guest,s.format.color)==NativeColorFormat::Rgba16Float,
+            false,false);
+        auto* srv=s.scene.IntermediateColorSRV(guest,view);
+        if(!srv || !srv->GetTexture())continue;
+        const auto logical=s.format.original_graph.SourceExtent(guest,s.frame.original_guest);
+        const auto& actual=srv->GetTexture()->GetDesc();
+        if(actual.Type!=Diligent::RESOURCE_DIM_TEX_2D || actual.MipLevels!=1u)continue;
+        const auto correction=OriginalToneHalfTexelCorrection(
+            tone_pass.original_effect_hash,tone_pass.original_pass_index,
+            tone_pass.original_vertex_shader_sha256,tone_pass.original_pixel_shader_sha256,
+            id,draw.guest_vs_matrices->original_texture_guest_objects[0],regs,
+            logical.width,logical.height,actual.Width,actual.Height);
+        if(correction) {
+          corrected_tone_pixel.assign(regs.pixel.begin(),regs.pixel.end());
+          corrected_tone_pixel[kToneSourceParamsRegister*4u]=(*correction)[0];
+          corrected_tone_pixel[kToneSourceParamsRegister*4u+1u]=(*correction)[1];
+          ps=std::span<const float>(corrected_tone_pixel);
+        }
+        break;
+      }
+    }
     if(!s.bind_constants(resources,s.vertex,s.pixel,draw,*matrices,regs,vs,ps)) {
       s.constants_ready=false;
       s.program_ready=false;

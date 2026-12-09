@@ -14,6 +14,8 @@
 #include "../native_port/src/eor_runtime_pixel_view.h"
 #include "../native_port/src/eor_spirv_cube_gamma.h"
 #include "../native_port/src/eor_original_sampler_mips.h"
+#include "../native_port/src/eor_original_tone_texel.h"
+#include "../native_port/src/eor_spirv_static_registers.h"
 #include "../native_port/src/eor_original_scalar_fetch_signs.h"
 #include <algorithm>
 #include <array>
@@ -52,6 +54,24 @@ int main(int argc,char** argv) {
     Require(bank.HasFullArchiveCoverage() && bank.size()==5194u &&
         reflection.size()==5194u && effects.PairCount()==2597u,
         "Original shader bank census changed");
+    // Authenticated source pair and scalar ABI for the native half-texel fix.
+    for(bool dof:{false,true}) {
+      const auto effect=dof?gpu::kToneDofEffect:gpu::kToneBloomEffect;
+      const auto& vs=dof?gpu::kToneDofVs:gpu::kToneBloomVs;
+      const auto& ps=dof?gpu::kToneDofPs:gpu::kToneBloomPs;
+      Require(effects.HasPair(effect,0,vs,ps),"Tone composite original pair mismatch");
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      const auto* p=bank.Find(ps,aot::Stage::Pixel);
+      Require(v && p && aot::AnalyzeScalarRegisterReads(p->spirv,"HulkPixelConstants")
+          .test(gpu::kToneSourceParamsRegister),
+          "Tone composite pixel constant missing");
+      const auto images=bank.Images(ps,aot::Stage::Pixel);
+      Require(std::count_if(images->begin(),images->end(),[](const auto& image) {
+          return image.exact_variable_name=="HulkTexture2D_s0" && image.spirv_dim==1u &&
+              !image.image_arrayed && !image.image_multisampled;
+        })==1,"Tone composite Source0Map missing");
+    }
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Original tone composite pair and register ABI verified\n";
     // Run 396: rejected gameplay/pause transition draws. Test exact
     // original private programs rather than synthetic SPIR-V alone.
     unsigned run396_count=0;
