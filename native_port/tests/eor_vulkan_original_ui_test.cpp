@@ -616,7 +616,7 @@ static void VerifyNativeColorTransfer(IRenderDevice* device,IDeviceContext* cont
   RefCntAutoPtr<ITexture> source,converted;
   device->CreateTexture(desc,&initial,&source);
   desc.Format=TEX_FORMAT_BGRA8_UNORM;
-  desc.BindFlags=BIND_RENDER_TARGET;
+  desc.BindFlags=BIND_RENDER_TARGET|BIND_SHADER_RESOURCE;
   device->CreateTexture(desc,nullptr,&converted);
   if(!source || !converted ||
      !transfer.Copy(source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
@@ -665,6 +665,18 @@ static void VerifyNativeColorTransfer(IRenderDevice* device,IDeviceContext* cont
       throw std::runtime_error("Spatial AA modified center alpha");
   }
   if(!changed)throw std::runtime_error("Spatial AA performed no edge filtering");
+  // An already-rendered backbuffer cannot sample itself. That frame is
+  // skipped, not a permanent failure of the optional shader pipeline.
+  if(!transfer.Copy(converted->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
+                    converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),true) ||
+     transfer.SpatialAaApplied() || transfer.SpatialAaUnavailable() ||
+     ReadPixels(device,context,converted)!=filtered)
+    throw std::runtime_error("Aliased native frame incorrectly reported AA failure");
+  if(!transfer.Copy(source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
+                    converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),true) ||
+     !transfer.SpatialAaApplied() || transfer.SpatialAaUnavailable() ||
+     ReadPixels(device,context,converted)!=filtered)
+    throw std::runtime_error("Native spatial AA did not resume after skipped frame");
   // Turning the option off must again preserve exact unfiltered pixels.
   if(!transfer.Copy(source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
                     converted->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET)) ||
