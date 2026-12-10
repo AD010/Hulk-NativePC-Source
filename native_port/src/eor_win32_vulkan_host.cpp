@@ -308,6 +308,9 @@ void EorWin32VulkanHost::SetSpatialAa(bool enabled) noexcept {
 bool EorWin32VulkanHost::SpatialAaApplied() const noexcept {
   return state_ && state_->color_transfer.SpatialAaApplied();
 }
+bool EorWin32VulkanHost::SpatialAaUnavailable() const noexcept {
+  return state_ && state_->color_transfer.SpatialAaUnavailable();
+}
 bool EorWin32VulkanHost::PresentOriginalColor(
     Diligent::ITextureView* source,bool vsync) noexcept {
   if(!state_ || !source || !source->GetTexture() ||
