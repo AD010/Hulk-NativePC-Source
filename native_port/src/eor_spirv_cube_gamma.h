@@ -117,7 +117,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
       // Xenos selects the higher segment at the exact 64/96/192 byte
       // thresholds. Its offsets are negative; the truncation correction
       // is added to the piecewise-linear value (not subtracted).
-      const auto p=binary(194,boolean,x,c64),q=binary(194,boolean,x,c96),r=binary(194,boolean,x,c192);
+      const auto p=binary(190,boolean,x,c64),q=binary(190,boolean,x,c96),r=binary(190,boolean,x,c192);
       const auto mul=select(r,eight,select(q,four,select(p,two,one)));
       const auto offset=select(r,negative1024,select(q,negative256,select(p,negative64,zero)));
       const auto lin=binary(129,fp,binary(133,fp,x,mul),offset);
