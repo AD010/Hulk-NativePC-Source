@@ -72,18 +72,26 @@ def normalized_gpu_output(output):
     return re.sub(r'\x1b\[[0-9;]*m', '', output)
 
 
+def has_required_marker(output, marker):
+    lines = normalized_gpu_output(output).splitlines()
+    if marker in lines:
+        return True
+    # The sample-relayout fixture emits one successful line per image size,
+    # formatted as "<width>x<height>: <marker>". Accept only that exact
+    # dimension prefix; a generic substring match could hide a failed test.
+    return (marker == FLOAT24_RELAYOUT_MARKER
+            and any(re.fullmatch(r'\d+x\d+: ' + re.escape(marker), line)
+                    for line in lines))
+
+
 def successful_readback(returncode, output):
-    output = normalized_gpu_output(output)
-    return (returncode == 0 and MARKER in output.splitlines()
-            and D32_MARKER in output.splitlines()
-            and FLOAT24_MARKER in output.splitlines()
-            and FLOAT24_RESOLVE_MARKER in output.splitlines()
-            and FLOAT24_RELAYOUT_MARKER in output.splitlines()
-            and FLOAT24_IMPLICIT_MARKER in output.splitlines()
-            and FLOAT24_INACTIVE_MARKER in output.splitlines()
+    required = (MARKER, D32_MARKER, FLOAT24_MARKER, FLOAT24_RESOLVE_MARKER,
+                FLOAT24_RELAYOUT_MARKER, FLOAT24_IMPLICIT_MARKER,
+                FLOAT24_INACTIVE_MARKER)
+    return (returncode == 0
+            and all(has_required_marker(output, marker) for marker in required)
             and re.search(r'llvmpipe|lavapipe', output, re.IGNORECASE) is not None
             and re.search(r'Validation Error|SYNC-HAZARD-', output) is None)
-
 
 def record_stage(log, stage):
     with log.open('a', encoding='utf-8') as out:
@@ -112,7 +120,7 @@ def run_readback_phases(test, paths, root, env, log):
         output = gpu_output.read_text(encoding='utf-8', errors='replace') if gpu_output.is_file() else ''
         output = normalized_gpu_output(output)
         combined.append(output)
-        missing = [marker for marker in markers if marker not in output.splitlines()]
+        missing = [marker for marker in markers if not has_required_marker(output, marker)]
         passed = (returncode == 0 and not missing
                   and re.search(r'llvmpipe|lavapipe', output, re.IGNORECASE) is not None
                   and re.search(r'Validation Error|SYNC-HAZARD-', output) is None)
