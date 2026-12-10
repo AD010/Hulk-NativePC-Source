@@ -311,8 +311,14 @@ inline std::optional<uint32_t> OriginalGraphDepthResolveSource(
 // that snapshot is absent; legacy callers must retain their shader proof.
 inline std::optional<uint32_t> EffectiveOriginalColorWriteMask(
     const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
-  if(mask&~0xffffu)return {};
-  if(xdk::HasOriginalDepthOnlyFramebuffer(live))return mask?std::nullopt:std::optional<uint32_t>{0u};
+  // RB_COLOR_MASK defines four 4-bit render-target fields. Bits above the
+  // low 16 are reserved and ignored by Xenos; they are present in the
+  // authentic USA shadow-pass register snapshot.
+  mask &= 0xffffu;
+  // With every color slot independently observed unbound, no RB_COLOR_MASK
+  // field can produce a color write. Do not reject a valid detached DSV pass
+  // merely because stale per-slot masks remain set.
+  if(xdk::HasOriginalDepthOnlyFramebuffer(live))return std::optional<uint32_t>{0u};
   if(!live.original_color_attachments)return mask;
   const auto& colors=*live.original_color_attachments;
   if(!live.original_rt0_guest_object ||
