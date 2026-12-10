@@ -52,7 +52,9 @@ inline NativeWorldMipBinding PlanNativeWorldMipBinding(
     uint32_t width,uint32_t height,uint32_t guest_width,uint32_t guest_height,
     OriginalMipWindow window,OriginalSamplerMipRange range,bool eligible) noexcept {
   const NativeWorldMipBinding original{window,range};
-  if(!eligible || !std::has_single_bit(width) || !std::has_single_bit(height) ||
+  // NPOT extents are equally valid if both axes have the exact same
+  // scale; the checked shifts below reject rounding or a saturated axis.
+  if(!eligible || !width || !height || !guest_width || !guest_height ||
      !window.base || window.base>=16u || window.count<=1u ||
      window.count>32u-window.base || range.lo || !range.hi || range.hi>=window.count ||
      (uint64_t(guest_width)<<window.base)!=width ||
