@@ -102,7 +102,45 @@ static void TestNativeWorldMips() {
     assert(plan.window.base==1u);
   std::cout<<"World mip binding and physical LOD comparisons: "<<cases<<" PASS\n";
 }
+static void TestNativeWorldNpotMips() {
+  uint64_t cases=0, promoted=0, npot=0;
+  for(uint32_t w=1;w<=256;++w)for(uint32_t h=1;h<=256;++h) {
+    const auto levels=static_cast<uint32_t>(std::bit_width(std::max(w,h)));
+    for(uint32_t b=1;b<levels;++b) {
+      const uint32_t gw=std::max(1u,w>>b),gh=std::max(1u,h>>b);
+      const auto window=PlanOriginalMipWindow(w,h,levels,gw,gh);
+      assert(window && window->base==b);
+      for(uint32_t hi=0;hi<window->count;++hi)for(bool eligible:{false,true}) {
+        const bool promote=eligible && hi && (uint64_t(gw)<<b)==w && (uint64_t(gh)<<b)==h;
+        const auto plan=PlanNativeWorldMipBinding(w,h,gw,gh,*window,{0,hi},eligible);
+        assert(plan.window.base==(promote?0u:b));
+        assert(plan.window.count==(promote?levels:window->count));
+        assert(plan.range.lo==0 && plan.range.hi+plan.window.base==hi+b);
+        if(promote) {
+          ++promoted;
+          if(!std::has_single_bit(w)||!std::has_single_bit(h))++npot;
+          for(uint32_t l=0;l<window->count;++l) {
+            assert(std::max(1u,w>>(b+l))==std::max(1u,gw>>l));
+            assert(std::max(1u,h>>(b+l))==std::max(1u,gh>>l));
+          }
+          for(double lod:{-double(b),0.,.25,1.,double(hi),double(hi)+1.}) {
+            const double expected=lod<0?std::max(0.,lod+b):b+std::clamp(lod,0.,double(hi));
+            assert(std::abs(expected-std::clamp(lod+b,0.,double(plan.range.hi)))<1e-10);
+          }
+        }
+        ++cases;
+      }
+    }
+  }
+  for(auto plan:{PlanNativeWorldMipBinding(513,257,256,128,{1,9},{0,8},true),
+                 PlanNativeWorldMipBinding(512,1,256,1,{1,9},{0,8},true),
+                 PlanNativeWorldMipBinding(0,384,0,192,{1,8},{0,7},true),
+                 PlanNativeWorldMipBinding(768,384,384,192,{1,9},{1,8},true),
+                 PlanNativeWorldMipBinding(768,384,384,192,{1,9},{0,9},true)})assert(plan.window.base==1u);
+  std::cout<<cases<<" cases, "<<promoted<<" promoted, "<<npot<<" NPOT promoted\n";
+}
 int main() {
+  TestNativeWorldNpotMips();
   TestNativeWorldMips();
   TestRun350SamplerFetches();
   TestSignedExpandedFloat();
