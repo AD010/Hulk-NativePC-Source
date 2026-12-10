@@ -28,7 +28,7 @@ on:
         type: boolean
         default: true
       cloud_visual_test:
-        description: 'Run the original-game cloud Vulkan visual QA; host-only fallback is reported explicitly'
+        description: 'Require original USA game data and run full-game cloud Vulkan visual QA'
         type: boolean
         default: true
 permissions:
@@ -1401,7 +1401,7 @@ jobs:
             if ($LASTEXITCODE -eq 0 -and $encoded) {
               [IO.File]::WriteAllBytes((Join-Path $root 'private-drive-source.json'), [Convert]::FromBase64String(($encoded -join '')))
               Write-Host '[HULK/CLOUD-QA] Existing owner cloud source configured.'
-            } else { Write-Host '[HULK/CLOUD-QA] Full game data unavailable; host probe only.' }
+            } else { throw 'Private full game data unavailable; host-only QA is disabled.' }
           }
       - name: Verify original cloud game input before gameplay QA
         id: cloud_input_verify
