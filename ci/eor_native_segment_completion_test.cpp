@@ -10,6 +10,17 @@
 #include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeGuestDirectConstants(){
+  uint64_t cases=0;
+  for(uint32_t index=0;index<65536u;++index)for(uint32_t high:{0u,0x10000u,0x12340000u,0xffff0000u})
+    for(uint32_t count:{0u,1u,2u,3u,63u,256u,16384u}){
+      unsigned phase=0;
+      const bool ok=ImportNativeGuestDirectConstants(count,[&](){Check(phase==0);++phase;return high|index;},
+          [&](uint32_t first,uint32_t words){Check(phase==1);++phase;Check(first==index && words==count-1u);});
+      Check(ok==(count!=0u));Check(phase==(count?2u:0u));++cases;
+    }
+  std::cout<<cases<<" direct constant packet cases passed\n";
+}
 static void TestNativeGuestConstantImport(){
   constexpr std::array<uint32_t,5> base{0x4000,0x4800,0x4900,0x4908,0x2000};
   uint64_t mapping=0,loads=0;
@@ -1113,6 +1124,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestNativeGuestDirectConstants();
   TestNativeGuestConstantImport();
   TestNativeGuestDrawImport();
   TestNativeShaderPointer();
