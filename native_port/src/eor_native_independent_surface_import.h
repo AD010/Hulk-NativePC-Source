@@ -277,7 +277,11 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       // A fixed-function shadow from another device cannot authenticate
       // the color mask, a constant comparison, or an overwrite.
       if(fixed && fixed->original_guest_device!=device)return false;
-      const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;
+      uint32_t control=0;
+      bool has_control=false;
+      if(fixed)if(const auto observed=fixed->ReadOriginalXenosRegister(0x2200u)) {
+        control=*observed;has_control=true;
+      }
       const auto color_mask=fixed?fixed->ReadOriginalXenosRegister(0x2104u):std::nullopt;
       const auto& live=*d.observed_vs_matrices;
       const auto& colors=*live.original_color_attachments;
@@ -287,25 +291,25 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
       if(verified_fixed) {
         for(uint32_t slot=0;slot<4u;++slot)
           if(!OriginalColorReadsPrior(*fixed,slot))reads&=~(1u<<slot);
-        if(control) {
+        if(has_control) {
           const auto faces=OriginalStencilRasterFaces(d,*fixed);
-          const bool stencil_may_pass=OriginalStencilMayPass(*fixed,*control,faces);
-          if(!stencil_may_pass || !OriginalDepthMayPass(*control))reads=0u;
-          reads_depth=stencil_may_pass && OriginalDepthReadsPrior(*control);
-          reads_stencil=OriginalStencilReadsPrior(*fixed,*control,faces);
+          const bool stencil_may_pass=OriginalStencilMayPass(*fixed,control,faces);
+          if(!stencil_may_pass || !OriginalDepthMayPass(control))reads=0u;
+          reads_depth=stencil_may_pass && OriginalDepthReadsPrior(control);
+          reads_stencil=OriginalStencilReadsPrior(*fixed,control,faces);
         }
       }
       const std::array<NativeIndependentUpperSelections::Extent,3> upper_extents{
           extent(colors[1].extent),extent(colors[2].extent),extent(colors[3].extent)};
       const bool upper_full=upper.Draw(color_mask,upper_extents,reads&0xeu);
-      const bool main_full=verified_fixed && control ?
-          epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil) :
+      const bool main_full=verified_fixed && has_control ?
+          epochs.DrawWithDependencies(control,(reads&1u)!=0u,reads_depth,reads_stencil) :
           epochs.Draw();
       if(!upper_full || !main_full) {
         // Only the uncommon partial-content case needs raster math. The
         // complete graph independently validates the physical coverage.
         // Open-prefix ReadyForOpenPrefix remains unchanged.
-        if(!verified_fixed || !control)return false;
+        if(!verified_fixed || !has_control)return false;
         const auto raster_extent=live.original_rt0_guest_object?live.original_color_extent:live.original_depth_extent;
         const auto region=live.raster && raster_extent?
             OriginalIndependentRasterReadRegion(*live.raster,*raster_extent):std::nullopt;
@@ -322,15 +326,15 @@ inline bool HasIndependentOriginalSurfaceEpochsImpl(const xdk::Frame& source,
           if(!upper.Draw(color_mask,upper_extents,reads&0xeu,region))return false;
         }
         if(!main_full) {
-          if((reads_depth || reads_stencil) && (*control&3u) &&
+          if((reads_depth || reads_stencil) && (control&3u) &&
              !same_extent(live.original_depth_extent))return false;
-          if(!epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil,
+          if(!epochs.DrawWithDependencies(control,(reads&1u)!=0u,reads_depth,reads_stencil,
                region,extent(live.original_color_extent),extent(live.original_depth_extent)))return false;
         }
       }
       if(!epochs.MatchesClearExtents(extent(live.original_color_extent),
           extent(live.original_depth_extent),epochs.Color()!=0u,
-          epochs.Depth()!=0u && (!control || (*control&3u))))return false;
+          epochs.Depth()!=0u && (!has_control || (control&3u))))return false;
       const auto is_attachment=[&](uint32_t id){return owners.contains(id);};
       if(NativeSampledAttachmentAlias(live.original_texture_guest_objects,
             OriginalIndependentPixelReadMask(d,source.sequence,c.draw_ordinal),is_attachment) ||

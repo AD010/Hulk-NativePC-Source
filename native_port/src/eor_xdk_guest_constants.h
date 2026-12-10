@@ -258,11 +258,50 @@ inline std::optional<OriginalLogicalSurfaceShape> ReadLogicalColorSnapshot(
   const auto& a=(*live.original_color_attachments)[slot];
   if(a.guest_object!=owner || !a.extent || !a.description ||
      (!slot && (live.original_rt0_guest_object!=owner || live.original_color_extent!=a.extent)))return {};
-  const auto surface=fixed?fixed->ReadOriginalXenosRegister(0x2000u):std::nullopt;
-  const auto format=fixed?fixed->ReadOriginalXenosRegister(color_registers[slot]):std::nullopt;
-  const auto shape=ReadIndependentLogicalSurfaceShape(*a.description,owner,*a.extent,false,surface,format);
+  const auto shape=fixed?ReadIndependentLogicalSurfaceShape(*a.description,owner,*a.extent,false,
+      fixed->ReadOriginalXenosRegister(0x2000u),fixed->ReadOriginalXenosRegister(color_registers[slot])):
+      ReadIndependentLogicalSurfaceShape(*a.description,owner,*a.extent,false);
   if(!shape || (shape->encoding!=0u && shape->encoding!=7u))return {};
   return shape;
+}
+// ClearF's original wrapper supplies explicit aspects and rectangle.
+// Allocation of independently initialized images requires their actual
+// logical formats/samples, not a console raster-state snapshot.
+struct OriginalLogicalClearImages {
+  std::array<std::optional<OriginalLogicalSurfaceShape>,4> colors{};
+  std::optional<OriginalLogicalSurfaceShape> depth{};
+};
+inline std::optional<OriginalLogicalClearImages> ReadLogicalClearImages(
+    const OriginalVsMatrices& live,uint32_t flags) noexcept {
+  if(!live.original_guest_device || !flags || (flags&~0x3fu) ||
+     !live.original_color_attachments)return {};
+  const auto& slots=*live.original_color_attachments;
+  OriginalLogicalClearImages result;
+  if(live.original_rt0_guest_object) {
+    result.colors[0]=ReadLogicalColorSnapshot(live,0u,live.original_rt0_guest_object);
+    if(!result.colors[0] || (live.original_rt0_guest_object&3u))return {};
+  } else if((flags&0xfu) || slots[0].guest_object || live.original_color_extent) return {};
+  for(uint32_t slot=1;slot<4u;++slot) {
+    if(!(flags&(1u<<slot)))continue;
+    const auto owner=slots[slot].guest_object;
+    if(!owner || (owner&3u) || owner==live.original_depth_guest_object)return {};
+    for(uint32_t prior=0;prior<slot;++prior)
+      if(slots[prior].guest_object==owner)return {};
+    auto shape=ReadLogicalColorSnapshot(live,slot,owner);
+    if(!shape || !result.colors[0] || shape->extent!=result.colors[0]->extent ||
+       shape->samples!=result.colors[0]->samples)return {};
+    result.colors[slot]=shape;
+  }
+  if(flags&0x30u) {
+    const auto owner=live.original_depth_guest_object;
+    if(!owner || (owner&3u) || owner==live.original_rt0_guest_object ||
+       !live.original_depth_description || !live.original_depth_extent)return {};
+    result.depth=ReadIndependentLogicalSurfaceShape(*live.original_depth_description,
+        owner,*live.original_depth_extent,true);
+    if(!result.depth || (result.colors[0] && (result.depth->extent!=result.colors[0]->extent ||
+        result.depth->samples!=result.colors[0]->samples)))return {};
+  }
+  return result;
 }
 // RB_COLOR_INFO and RB_BLENDCONTROL have non-contiguous register IDs.
 // Each slot has its own four-bit component mask and independent blending.

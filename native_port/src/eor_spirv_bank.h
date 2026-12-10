@@ -35,13 +35,39 @@ struct SpirvImageResource {
 // immutable resident bytecode may publish its own reflection.
 struct SpirvImageCache {
   using Value=std::shared_ptr<const std::vector<SpirvImageResource>>;
-  mutable std::atomic<Value> value{};
   SpirvImageCache() noexcept=default;
   SpirvImageCache(const SpirvImageCache&) noexcept {}
   SpirvImageCache& operator=(const SpirvImageCache&) noexcept {
-    value.store(Value{},std::memory_order_relaxed);
+#if defined(__cpp_lib_atomic_shared_ptr) && __cpp_lib_atomic_shared_ptr >= 201711L
+    value_.store(Value{},std::memory_order_relaxed);
+#else
+    std::atomic_store_explicit(&value_,Value{},std::memory_order_relaxed);
+#endif
     return *this;
   }
+  Value Load() const noexcept {
+#if defined(__cpp_lib_atomic_shared_ptr) && __cpp_lib_atomic_shared_ptr >= 201711L
+    return value_.load(std::memory_order_acquire);
+#else
+    return std::atomic_load_explicit(&value_,std::memory_order_acquire);
+#endif
+  }
+  bool Publish(Value& expected,const Value& parsed) const noexcept {
+#if defined(__cpp_lib_atomic_shared_ptr) && __cpp_lib_atomic_shared_ptr >= 201711L
+    return value_.compare_exchange_strong(expected,parsed,std::memory_order_acq_rel,std::memory_order_acquire);
+#else
+    return std::atomic_compare_exchange_strong_explicit(&value_,&expected,parsed,
+        std::memory_order_acq_rel,std::memory_order_acquire);
+#endif
+  }
+ private:
+#if defined(__cpp_lib_atomic_shared_ptr) && __cpp_lib_atomic_shared_ptr >= 201711L
+  mutable std::atomic<Value> value_{};
+#else
+  // libc++ still implements the standard shared_ptr atomic free functions
+  // even when the C++20 atomic<shared_ptr> specialization is unavailable.
+  mutable Value value_{};
+#endif
 };
 // Static fullscreen shader evidence. The caller still checks live alpha,
 // depth/stencil, vertex coordinates, render targets and material ownership.

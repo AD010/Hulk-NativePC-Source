@@ -1041,6 +1041,28 @@ int main() {
       shadowless.commands[shadowless.commands.size()-3u].captured_resolve_fixed.reset();
       const auto no_shadow=gpu::PlanOriginalNativeTargets(shadowless,1280,720);
       assert(no_shadow && no_shadow->format.original_graph==logical_plan->format.original_graph);
+      // Independently owned MRT Clear and Resolve can run without a
+      // register snapshot. The original object describes each image.
+      auto native_clears=shadowless;
+      for(auto& event:native_clears.commands)if(event.captured_clear_targets) {
+        auto live=std::make_shared<OriginalVsMatrices>(*event.captured_clear_targets);
+        for(auto& attachment:*live->original_color_attachments)if(attachment.guest_object && attachment.extent)
+          attachment.description=OriginalSurfaceObject{attachment.guest_object,*attachment.extent,1u,0u,0u};
+        event.captured_clear_targets=live;
+        event.captured_clear_fixed.reset();
+        assert(ReadLogicalClearImages(*live,event.captured_clear->flags));
+      }
+      assert(ValidateOriginalCommandTimeline(native_clears));
+      const auto clear_plan=gpu::PlanOriginalNativeTargets(native_clears,1280,720);
+      assert(clear_plan && clear_plan->format.original_graph==logical_plan->format.original_graph);
+      auto bad_clear=native_clears;
+      for(auto& event:bad_clear.commands)if(event.captured_clear_targets) {
+        auto live=std::make_shared<OriginalVsMatrices>(*event.captured_clear_targets);
+        (*live->original_color_attachments)[slot].description->samples=4u;
+        event.captured_clear_targets=live;
+        assert(!ReadLogicalClearImages(*live,event.captured_clear->flags));
+      }
+      assert(!gpu::PlanOriginalNativeTargets(bad_clear,1280,720));
       auto invalid_shadowless=shadowless;
       auto invalid_object=std::make_shared<OriginalVsMatrices>(*logical_copy.captured_resolve_targets);
       invalid_shadowless.commands[invalid_shadowless.commands.size()-3u].captured_resolve_targets=invalid_object;
@@ -1267,6 +1289,16 @@ int main() {
     assert(logical_plan && logical_plan->graph==native_depth->graph);
     assert(gpu::OriginalGraphDepthResolveSource(logical_plan->graph,logical_resolve,true)==8u);
     assert(!gpu::OriginalDepthResolveSource(logical_resolve,false));
+    auto depth_clear_no_registers=shadow_no_registers;
+    depth_clear_no_registers.commands[2].captured_clear_fixed.reset();
+    const auto depth_clear_plan=gpu::PlanOriginalNativeTargetPrefix(
+        depth_clear_no_registers,1u,5u,{1280,720},{2560,1600});
+    assert(depth_clear_plan && depth_clear_plan->graph==native_depth->graph);
+    auto missing_depth_clear=depth_clear_no_registers;
+    auto missing_depth=std::make_shared<OriginalVsMatrices>(*missing_depth_clear.commands[2].captured_clear_targets);
+    missing_depth->original_depth_description.reset();
+    missing_depth_clear.commands[2].captured_clear_targets=missing_depth;
+    assert(!gpu::PlanOriginalNativeTargetPrefix(missing_depth_clear,1u,5u,{1280,720},{2560,1600}));
     auto logical_bad=logical_resolve;
     auto wrong_desc=std::make_shared<OriginalVsMatrices>(*logical_resolve.captured_resolve_targets);
     logical_bad.captured_resolve_targets=wrong_desc;

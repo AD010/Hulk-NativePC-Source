@@ -229,7 +229,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertEqual(set(accesses), {"0x2205u", "0x210du", "0x210cu", "0x2200u", "0x2104u"})
         self.assertIn("const bool upper_full=upper.Draw(color_mask,upper_extents,reads&0xeu);", importer)
         self.assertIn("if(!upper.Draw(color_mask,upper_extents,reads&0xeu,region))return false;", importer)
-        self.assertIn("if(!verified_fixed || !control)return false;", importer)
+        self.assertIn("if(!verified_fixed || !has_control)return false;", importer)
         self.assertIn("if(!region)return false;", importer)
         self.assertIn("!same_extent(colors[slot].extent)", importer)
         self.assertIn("!same_extent(live.original_depth_extent)", importer)
@@ -249,11 +249,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("else if(!upper.Bind(c.gpr[1],c.gpr[2]))return false;", importer)
         self.assertIn("if(attachment.guest_object)owners.insert(attachment.guest_object);", importer)
         self.assertNotIn("inline constexpr bool OriginalUpperColorWritesDisabled(", planner)
-        self.assertIn("const auto control=fixed?fixed->ReadOriginalXenosRegister(0x2200u):std::nullopt;", importer)
-        self.assertIn("const bool main_full=verified_fixed && control ?", importer)
-        self.assertIn("epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil) :", importer)
+        self.assertIn("if(fixed)if(const auto observed=fixed->ReadOriginalXenosRegister(0x2200u)) {", importer)
+        self.assertIn("bool has_control=false;", importer)
+        self.assertIn("control=*observed;has_control=true;", importer)
+        self.assertIn("const bool main_full=verified_fixed && has_control ?", importer)
+        self.assertIn("epochs.DrawWithDependencies(control,(reads&1u)!=0u,reads_depth,reads_stencil) :", importer)
         self.assertIn("epochs.Draw();", importer)
-        self.assertIn("!epochs.DrawWithDependencies(*control,(reads&1u)!=0u,reads_depth,reads_stencil,", importer)
+        self.assertIn("!epochs.DrawWithDependencies(control,(reads&1u)!=0u,reads_depth,reads_stencil,", importer)
         self.assertIn("region,extent(live.original_color_extent),extent(live.original_depth_extent)))return false;", importer)
         self.assertIn("epochs.ClearRegion(clear.flags,region,extent(live.original_color_extent)", importer)
         self.assertEqual(importer.count("epochs.MatchesClearExtents("), 2)
@@ -277,6 +279,26 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("(!(control&1u) || !reads_stencil || NativeClearRegionAllowsRead(stencil_clear_,stencil_ready_,depth,region))", logical)
         self.assertIn("(!depth_ || (depth_ready_ && stencil_ready_))", logical)
         self.assertIn("ci/eor_native_independent_surface_epochs_test.cpp", WORKFLOW.read_text())
+
+    def test_independent_clear_uses_logical_images_at_capture_and_planning(self):
+        root = ROOT / "native_port/src"
+        capture = (root / "eor_xdk_hook_bridge.cpp").read_text()
+        planner = (root / "eor_diligent_scene_targets.h").read_text()
+        timeline = (root / "eor_xdk_draw_capture.cpp").read_text()
+        logical = (root / "eor_xdk_guest_constants.h").read_text()
+        self.assertIn("fixed || ReadLogicalClearImages(*targets,event.captured_clear->flags)", capture)
+        self.assertIn("independent_epochs && !cmd.captured_clear_fixed", planner)
+        self.assertIn("xdk::ReadLogicalClearImages(live,flags)", planner)
+        self.assertIn("else if(!cmd.captured_clear_fixed ||", planner)
+        self.assertIn("event.captured_clear_fixed || ReadLogicalClearImages(*event.captured_clear_targets,event.captured_clear->flags)", timeline)
+        helper = logical.split("inline std::optional<OriginalLogicalClearImages> ReadLogicalClearImages(", 1)[1].split("// RB_COLOR_INFO", 1)[0]
+        self.assertNotIn("ReadOriginalXenosRegister", helper)
+        self.assertIn("shape->samples!=result.colors[0]->samples", helper)
+        self.assertIn("result.depth->samples!=result.colors[0]->samples", helper)
+        test = (ROOT / "ci/eor_original_target_graph_test.cpp").read_text()
+        self.assertIn("depth_clear_no_registers.commands[2].captured_clear_fixed.reset();", test)
+        self.assertIn("clear_plan->format.original_graph==logical_plan->format.original_graph", test)
+        self.assertIn("!gpu::PlanOriginalNativeTargets(bad_clear,1280,720)", test)
 
     def test_native_target_planner_consumes_only_imported_owner_relationships(self):
         root = ROOT / "native_port/src"

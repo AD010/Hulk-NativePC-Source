@@ -263,17 +263,19 @@ inline std::optional<OriginalDepthSnapshotSource> OriginalDepthResolveLayout(
   const auto size=*live.original_depth_extent;
   const auto owner=live.original_depth_guest_object;
   if(!size.width || !size.height || size.width>8192u || size.height>8192u)return {};
-  const auto surface=fixed?fixed->ReadOriginalXenosRegister(0x2000u):std::nullopt;
-  const auto depth=fixed?fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
   if(independent_epochs && live.original_depth_description) {
     // The exact logical image owns its depth encoding and sample count.
     // The captured register shadow only corroborates this when present.
-    const auto logical=xdk::ReadIndependentLogicalSurfaceShape(*live.original_depth_description,
-        owner,size,true,surface,depth);
+    const auto logical=fixed?xdk::ReadIndependentLogicalSurfaceShape(*live.original_depth_description,
+        owner,size,true,fixed->ReadOriginalXenosRegister(0x2000u),fixed->ReadOriginalXenosRegister(0x2002u)):
+        xdk::ReadIndependentLogicalSurfaceShape(*live.original_depth_description,owner,size,true);
     if(!logical || logical->samples!=1u)return {};
     return OriginalDepthSnapshotSource{owner,size,logical->encoding};
   }
   // Retained compatibility handoffs still require original backing proof.
+  if(!fixed)return {};
+  const auto surface=fixed->ReadOriginalXenosRegister(0x2000u);
+  const auto depth=fixed->ReadOriginalXenosRegister(0x2002u);
   if(!surface || !depth || ((*surface>>16u)&3u) || (*surface&0x3fffu)<size.width)return {};
   const auto encoding=(*depth>>16u)&1u;
   if(live.original_depth_description &&
@@ -595,7 +597,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
     if(graph.HasFloat24DepthResolve(id)) {
       const auto size=graph.HostExtent(id,frame);
       const auto bytes=uint64_t(size.width)*size.height*4u;
-      if(bytes>remaining)return false;remaining-=bytes;
+      if(bytes>remaining)return false;
+      remaining-=bytes;
     }
   }
   for(auto id:graph.partial_msaa_sources)
@@ -1135,11 +1138,48 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         return reject(surface_failure?surface_failure:"Draw surface format, extent, samples or raster");
     } else if(cmd.kind==xdk::CommandKind::ClearF &&
               (cmd.captured_clear_targets || cmd.captured_clear_fixed)) {
-      if(!cmd.captured_clear_targets || !cmd.captured_clear_fixed ||
-         cmd.captured_clear_targets->original_guest_device!=cmd.gpr[0] ||
-         !cmd.captured_clear ||
-         !register_targets(*cmd.captured_clear_targets,*cmd.captured_clear_fixed,nullptr,
-                           (cmd.captured_clear->flags&0x30u)!=0,cmd.captured_clear->flags))
+      if(!cmd.captured_clear_targets || !cmd.captured_clear ||
+         cmd.captured_clear_targets->original_guest_device!=cmd.gpr[0])
+        return reject("Clear lacks original logical target or arguments");
+      const auto& live=*cmd.captured_clear_targets;
+      const auto flags=cmd.captured_clear->flags;
+      if(independent_epochs && !cmd.captured_clear_fixed) {
+        const auto images=xdk::ReadLogicalClearImages(live,flags);
+        if(!images)return reject("independent Clear logical image layout unavailable");
+        if(!output.samples) {
+          output.samples=images->colors[0]?images->colors[0]->samples:images->depth->samples;
+          if(images->colors[0]) {
+            output.format.color=images->colors[0]->encoding?
+                NativeColorFormat::Rgba16Float:NativeColorFormat::Rgba8;
+            output.format.depth=NativeDepthFormat::None;
+          }
+          screen.guest_device=live.original_guest_device;
+          graph.first_color=live.original_rt0_guest_object;
+          graph.first_depth=live.original_depth_guest_object;
+        }
+        if(screen.guest_device!=live.original_guest_device)return reject("independent Clear device changed");
+        for(uint32_t slot=0;slot<4u;++slot) {
+          if(!images->colors[slot])continue;
+          const auto& shape=*images->colors[slot];
+          const auto owner=(*live.original_color_attachments)[slot].guest_object;
+          if(!register_extent(owner,shape.extent) || !register_samples(owner,shape.samples) ||
+             !register_color(owner,shape.encoding?NativeColorFormat::Rgba16Float:NativeColorFormat::Rgba8))
+            return reject("independent Clear color image layout changed");
+          colors.insert(owner);
+        }
+        if(images->depth) {
+          const auto& shape=*images->depth;
+          const auto owner=live.original_depth_guest_object;
+          if(!register_extent(owner,shape.extent) || !register_samples(owner,shape.samples) ||
+             !register_depth(owner,shape.encoding?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8))
+            return reject("independent Clear depth image layout changed");
+          depths.insert(owner);output.format.depth=NativeDepthFormat::D24S8;
+        } else if(live.original_depth_guest_object) {
+          deferred_depth.push_back({live.original_depth_guest_object,live.original_depth_extent});
+        }
+        shared_color_evidence.Invalidate();
+      } else if(!cmd.captured_clear_fixed ||
+         !register_targets(live,*cmd.captured_clear_fixed,nullptr,(flags&0x30u)!=0,flags))
         return reject(surface_failure?surface_failure:"Clear surface format, extent or samples");
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
       if(cmd.gpr[1]==4u) {

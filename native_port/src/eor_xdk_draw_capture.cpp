@@ -799,7 +799,8 @@ bool ValidateOriginalTimelineImpl(const Frame& frame,bool open) noexcept {
     const auto& event=frame.commands[i];
     if(!event.function || presented)return false;
     if(event.kind==CommandKind::ClearF && event.captured_clear &&
-       event.captured_clear_targets && event.captured_clear_fixed &&
+       event.captured_clear_targets &&
+       (event.captured_clear_fixed || ReadLogicalClearImages(*event.captured_clear_targets,event.captured_clear->flags)) &&
        (event.captured_clear->flags&15u))has_color_clear=true;
     if(event.kind==CommandKind::Resolve && event.gpr[3] &&
        event.gpr[3]==frame.commands.back().gpr[1])has_front_resolve=true;

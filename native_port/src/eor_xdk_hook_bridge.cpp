@@ -3979,10 +3979,10 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
        g_frame_shader_complete.load(std::memory_order_relaxed)) {
       auto targets=CaptureUsaVsMatrices(event.gpr[0],ReadGuest,guest_base);
       auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base);
-      if(targets && fixed) {
+      if(targets && (fixed || ReadLogicalClearImages(*targets,event.captured_clear->flags))) {
         try {
           event.captured_clear_targets=std::make_shared<const OriginalVsMatrices>(std::move(*targets));
-          event.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(std::move(*fixed));
+          if(fixed)event.captured_clear_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(std::move(*fixed));
         } catch(const std::bad_alloc&) {
           // Preserve the original ClearF call-through. An incomplete
           // snapshot must never authorize a partially captured scene.
@@ -3990,7 +3990,7 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
           event.captured_clear_fixed.reset();
         }
       }
-      if(!event.captured_clear_targets || !event.captured_clear_fixed)
+      if(!event.captured_clear_targets)
         g_frame_shader_complete.store(false,std::memory_order_relaxed);
     }
   }

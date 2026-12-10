@@ -15,6 +15,7 @@
 #include <string_view>
 #include <stdexcept>
 #include <vector>
+#include <thread>
 using namespace hulk::eor::aot;
 void Dword(std::vector<uint8_t>& out, uint32_t n) {
   for (unsigned i=0; i<4; ++i) out.push_back(uint8_t(n>>(i*8)));
@@ -510,7 +511,24 @@ int main() {
   assert(!pixel->scalar_rect_fullscreen_depth.has_value());
   assert(!OriginalRectFullscreenDepthProof(*pixel));
   assert(!OriginalFullscreenVertexProof(*pixel).admitted);
+  // Concurrent first reflection must publish one immutable shared owner.
+  // Keep every reference alive so pointer equality cannot be allocator reuse.
+  std::array<SpirvImageCache::Value,16> results{};
+  std::atomic<bool> start=false;
+  std::vector<std::thread> readers;
+  for(size_t i=0;i<results.size();++i)readers.emplace_back([&,i] {
+    while(!start.load(std::memory_order_acquire))std::this_thread::yield();
+    results[i]=bank.Images(one,Stage::Vertex);
+  });
+  start.store(true,std::memory_order_release);
+  for(auto& reader:readers)reader.join();
+  for(const auto& result:results)assert(result && result==results.front());
   const auto images=bank.Images(one,Stage::Vertex);
+  assert(images==results.front());
+  Blob copy=*vertex;
+  assert(!copy.cached_images.Load());
+  copy.cached_images=vertex->cached_images;
+  assert(!copy.cached_images.Load());
   assert(images && images->empty());
   assert(bank.Images(one,Stage::Vertex)==images);
   const auto pixel_images=bank.Images(two,Stage::Pixel);
