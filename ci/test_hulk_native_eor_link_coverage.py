@@ -294,6 +294,14 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("graph.depth_sample_relayouts=std::move(handoffs.depth);", planner)
         self.assertIn("Original32BitSampleRange", importer)
         self.assertNotIn("Diligent::", importer)
+        backend = (root / "eor_diligent_aot_backend.cpp").read_text()
+        self.assertIn("s.format.original_graph.SharesNativeSampleGrid(target)", backend)
+        self.assertNotIn("s.format.original_graph.RelayoutParticipant(target)", backend)
+        scene = (root / "eor_diligent_scene_targets.cpp").read_text()
+        self.assertEqual(scene.count("MatchesNativeFourSampleGrid({a.Width,a.Height},{b.Width,b.Height})"), 2)
+        self.assertEqual(scene.count("MatchesNativeFourSampleGrid({b.Width,b.Height},{a.Width,a.Height})"), 2)
+        self.assertEqual(scene.count("const uint32_t module=to_four?(padded?5u+i:i):4u;"), 2)
+        self.assertIn("return NativeFourSampleGrid(physical);", native_grid)
 
     def test_native_fence_fast_paths_do_not_complete_pending_gpu_work(self):
         root = ROOT / "native_port/src"

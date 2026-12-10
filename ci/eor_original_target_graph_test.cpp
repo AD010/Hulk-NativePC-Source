@@ -2019,10 +2019,10 @@ int main() {
     assert(clear.CoversMapped({0,0,640,400},640,360,scaled.width,scaled.height));
     assert(!clear.CoversMapped({0,0,641,400},640,360,scaled.width,scaled.height));
     native_frame.world={2561,1600};
-    const auto invalid=grid.HostExtent(2u,native_frame);
-    assert(!invalid.width && !invalid.height);
+    const auto padded=grid.HostExtent(2u,native_frame);
+    assert(padded.width==1281 && padded.height==800);
     assert(grid.HostExtent(3u,native_frame).width==640);
-    assert(!grid.HostExtent(5u,native_frame).width);
+    assert(grid.HostExtent(5u,native_frame).width==1281);
     assert(grid.HostExtent(6u,native_frame).width==640);
     // A different half-size DSV and MRT image can share the original
     // framebuffer. Merely matching 640x360/4x does not prove this:
@@ -2044,8 +2044,13 @@ int main() {
     assert(grid.HostExtent(9u,native_frame).width==640);
     const auto joined_resolve=grid.HostExtent(7u,native_frame);
     assert(joined_resolve.width==1280 && joined_resolve.height==800);
-    native_frame.world={2561,1600};
-    assert(!grid.HasCompatibleNativeDepthImage(2u,8u,native_frame));
+    native_frame.world={2561,1601};
+    assert(grid.HasCompatibleNativeDepthImage(2u,8u,native_frame));
+    assert(grid.HasCompatibleNativeDepthImage(3u,8u,native_frame));
+    assert(!grid.HasCompatibleNativeDepthImage(2u,9u,native_frame));
+    assert(!grid.RelayoutParticipant(3u) && grid.SharesNativeSampleGrid(3u));
+    const auto joined_odd=grid.HostExtent(7u,native_frame);
+    assert(joined_odd.width==1281 && joined_odd.height==801);
   }
   // Explicit disabling of unused higher color slots cannot change RT0,
   // its initialization, or its subsequent Resolve.

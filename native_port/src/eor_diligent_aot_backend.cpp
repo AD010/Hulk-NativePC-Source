@@ -1241,7 +1241,9 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
             {source_extent.width,source_extent.height},
             {s.frame.original_guest.width,s.frame.original_guest.height},
             {s.frame.world.width,s.frame.world.height},
-            s.format.original_graph.RelayoutParticipant(target),
+            // Simultaneous attachment closure must use the SAME predicate
+            // as HostExtent. A paired MRT/DSV need not perform a relayout.
+            s.format.original_graph.SharesNativeSampleGrid(target),
             s.format.original_graph.Samples(target,0));
         if(!original_offscreen || !expected || expected->width!=host_extent.width ||
            expected->height!=host_extent.height)return false;

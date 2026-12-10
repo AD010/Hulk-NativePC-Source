@@ -163,14 +163,18 @@ int main() try {
          "Portrait host resolution should be saved");
   Expect(hulk::options::SaveWindowSize(config, 7680, 4320),
          "Native 8K host resolution should be saved");
+  Expect(hulk::options::SaveWindowSize(config, 400, 8000) &&
+         hulk::options::SaveWindowSize(config, 8000, 400) &&
+         hulk::options::SaveWindowSize(config, 2561, 1601),
+         "Physical custom dimensions must not be filtered by aspect or parity");
   Expect(hulk::options::SaveWindowSize(config, 2560, 1600),
          "Selecting a known resolution after custom edit should work");
   Expect(!hulk::options::SaveWindowSize(config, 0, 999) &&
          !hulk::options::SaveWindowSize(config, 1920, 0) &&
          !hulk::options::SaveWindowSize(config, 1920, 60) &&
          !hulk::options::SaveWindowSize(config, 16384, 16384) &&
-         !hulk::options::SaveWindowSize(config, 400, 8000),
-         "Unsafe zero, excessive memory or extreme aspect must be refused");
+         !hulk::options::SaveWindowSize(config, 8193, 400),
+         "Unsafe zero or unsupported window extent must be refused");
   Expect(!Save(config, "window_width", "1024"),
          "A single window-width update would split the W/H transaction");
   const auto changed = Read(config);
@@ -337,10 +341,16 @@ int main() try {
   Expect(fit_other_source.valid && fit_other_source.width==490 &&
          fit_other_source.height==275,
          "The limiting axis must use the entire physical client");
-  for(const auto size:std::array<hulk::display::HostSize,12>{{
+  for(const auto size:std::array<hulk::display::HostSize,18>{{
       {800,600},{1280,1024},{1366,768},{1920,1080},{1920,1200},
       {2560,1600},{3440,1440},{3840,2160},{5120,1440},{7680,4320},
-      {1080,1920},{1920,1920}}}) {
+      {1080,1920},{1920,1920},{2561,1601},{1234,999},{8000,400},
+      {400,8000},{320,8192},{8192,200}}}) {
+    const auto full=hulk::display::FullScreen3DContract(size.width,size.height);
+    Expect(full.valid && full.host_width==size.width && full.host_height==size.height &&
+           std::abs(full.scale_x*full.projection_x_multiplier-
+                    full.scale_y*full.projection_y_multiplier)<1e-8,
+           "Native physical projection must preserve pixel aspect without crop");
     const auto fit=hulk::display::FitOriginalPicture(size.width,size.height);
     Expect(fit.valid && fit.width<=size.width && fit.height<=size.height &&
            (fit.width==size.width || fit.height==size.height),

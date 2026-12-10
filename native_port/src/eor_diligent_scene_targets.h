@@ -520,9 +520,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
                       graph.ColorFormat(src,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8)))return false;
       const auto a=graph.HostExtent(src,frame),b=graph.HostExtent(dest,frame);
       const auto sa=graph.Samples(src,0),sb=graph.Samples(dest,0);
-      if(!a.width || !a.height || !b.width || !b.height ||
-         !((sa==1u && sb==4u && uint64_t(b.width)*2u==a.width && uint64_t(b.height)*2u==a.height) ||
-           (sa==4u && sb==1u && uint64_t(a.width)*2u==b.width && uint64_t(a.height)*2u==b.height)))return false;
+      if(!((sa==1u && sb==4u && MatchesNativeFourSampleGrid({a.width,a.height},{b.width,b.height})) ||
+           (sa==4u && sb==1u && MatchesNativeFourSampleGrid({b.width,b.height},{a.width,a.height}))))return false;
     }
     return true;
   };

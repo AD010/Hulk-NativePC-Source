@@ -295,8 +295,8 @@ class PcMenu final : public rex::ui::ImGuiDialog {
                         double(custom_size_[0])/custom_size_[1]);
           ImGui::TextWrapped(
               "Fullscreen uses desktop resolution. Windowed sizes are host-only. "
-              "16:10, 21:9, 32:9, 4:3, square and portrait are accepted. "
-              "Without a verified USA camera the scene is centered, not stretched.");
+              "Any aspect within the physical size limits is accepted. "
+              "Native 3D output requires verified USA camera projection; HUD keeps its authored aspect.");
           ImGui::Separator();
       const int32_t guest_fps_limit = PendingInt("hulk_guest_swap_fps_cap");
       if (guest_fps_limit == 0) {

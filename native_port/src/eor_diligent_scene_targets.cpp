@@ -261,9 +261,10 @@ bool DiligentSceneTargets::State::Relayout(Diligent::ITexture* source,
   if(!source || !destination || source==destination)return false;
   const auto& a=source->GetDesc();const auto& b=destination->GetDesc();
   const bool to_four=a.SampleCount==1u && b.SampleCount==4u &&
-      uint64_t(b.Width)*2u==a.Width && uint64_t(b.Height)*2u==a.Height;
+      MatchesNativeFourSampleGrid({a.Width,a.Height},{b.Width,b.Height});
   const bool to_single=a.SampleCount==4u && b.SampleCount==1u &&
-      uint64_t(a.Width)*2u==b.Width && uint64_t(a.Height)*2u==b.Height;
+      MatchesNativeFourSampleGrid({b.Width,b.Height},{a.Width,a.Height});
+  const bool padded=to_four && NeedsNativeSampleEdgePadding({a.Width,a.Height});
   if((!to_four && !to_single) ||
      a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u ||
      !(a.BindFlags&BIND_SHADER_RESOURCE))return false;
@@ -301,19 +302,27 @@ bool DiligentSceneTargets::State::Relayout(Diligent::ITexture* source,
     {relayout::kColorToFour1,sizeof(relayout::kColorToFour1)},
     {relayout::kColorToFour2,sizeof(relayout::kColorToFour2)},
     {relayout::kColorToFour3,sizeof(relayout::kColorToFour3)},
-    {relayout::kColorToSingle,sizeof(relayout::kColorToSingle)}};
+    {relayout::kColorToSingle,sizeof(relayout::kColorToSingle)},
+    {relayout::kColorToFourPadded0,sizeof(relayout::kColorToFourPadded0)},
+    {relayout::kColorToFourPadded1,sizeof(relayout::kColorToFourPadded1)},
+    {relayout::kColorToFourPadded2,sizeof(relayout::kColorToFourPadded2)},
+    {relayout::kColorToFourPadded3,sizeof(relayout::kColorToFourPadded3)}};
   const std::pair<const uint32_t*,size_t> depth_modules[]={
     {relayout::kDepthToFour0,sizeof(relayout::kDepthToFour0)},
     {relayout::kDepthToFour1,sizeof(relayout::kDepthToFour1)},
     {relayout::kDepthToFour2,sizeof(relayout::kDepthToFour2)},
     {relayout::kDepthToFour3,sizeof(relayout::kDepthToFour3)},
-    {relayout::kDepthToSingle,sizeof(relayout::kDepthToSingle)}};
+    {relayout::kDepthToSingle,sizeof(relayout::kDepthToSingle)},
+    {relayout::kDepthToFourPadded0,sizeof(relayout::kDepthToFourPadded0)},
+    {relayout::kDepthToFourPadded1,sizeof(relayout::kDepthToFourPadded1)},
+    {relayout::kDepthToFourPadded2,sizeof(relayout::kDepthToFourPadded2)},
+    {relayout::kDepthToFourPadded3,sizeof(relayout::kDepthToFourPadded3)}};
   // Build every required PSO and binding before changing GPU attachments.
   std::array<IPipelineState*,4> pipelines{};
   std::array<RefCntAutoPtr<IShaderResourceBinding>,4> bindings{};
   const uint32_t count=to_four?4u:1u;
   for(uint32_t i=0;i<count;++i) {
-    const uint32_t module=to_four?i:4u;
+    const uint32_t module=to_four?(padded?5u+i:i):4u;
     const RelayoutKey key{depth_transfer,b.Format,b.SampleCount,module};
     auto it=relayout_pipelines.find(key);
     if(it==relayout_pipelines.end()) {
@@ -373,9 +382,10 @@ bool DiligentSceneTargets::State::RelayoutStencil(Diligent::ITexture* source,
   if(!source || !destination || source==destination || !relayout_vs)return false;
   const auto& a=source->GetDesc();const auto& b=destination->GetDesc();
   const bool to_four=a.SampleCount==1u && b.SampleCount==4u &&
-      uint64_t(b.Width)*2u==a.Width && uint64_t(b.Height)*2u==a.Height;
+      MatchesNativeFourSampleGrid({a.Width,a.Height},{b.Width,b.Height});
   const bool to_single=a.SampleCount==4u && b.SampleCount==1u &&
-      uint64_t(a.Width)*2u==b.Width && uint64_t(a.Height)*2u==b.Height;
+      MatchesNativeFourSampleGrid({b.Width,b.Height},{a.Width,a.Height});
+  const bool padded=to_four && NeedsNativeSampleEdgePadding({a.Width,a.Height});
   if((!to_four && !to_single) ||
      a.MipLevels!=1u || b.MipLevels!=1u || a.ArraySize!=1u || b.ArraySize!=1u ||
      !(a.BindFlags&BIND_SHADER_RESOURCE) || !(b.BindFlags&BIND_DEPTH_STENCIL) ||
@@ -392,7 +402,11 @@ bool DiligentSceneTargets::State::RelayoutStencil(Diligent::ITexture* source,
     {relayout::kStencilToFour1,sizeof(relayout::kStencilToFour1)},
     {relayout::kStencilToFour2,sizeof(relayout::kStencilToFour2)},
     {relayout::kStencilToFour3,sizeof(relayout::kStencilToFour3)},
-    {relayout::kStencilToSingle,sizeof(relayout::kStencilToSingle)}};
+    {relayout::kStencilToSingle,sizeof(relayout::kStencilToSingle)},
+    {relayout::kStencilToFourPadded0,sizeof(relayout::kStencilToFourPadded0)},
+    {relayout::kStencilToFourPadded1,sizeof(relayout::kStencilToFourPadded1)},
+    {relayout::kStencilToFourPadded2,sizeof(relayout::kStencilToFourPadded2)},
+    {relayout::kStencilToFourPadded3,sizeof(relayout::kStencilToFourPadded3)}};
   const uint32_t count=to_four?4u:1u;
   std::array<IPipelineState*,32> pipelines{};
   std::array<RefCntAutoPtr<IShaderResourceBinding>,32> bindings{};
@@ -413,7 +427,7 @@ bool DiligentSceneTargets::State::RelayoutStencil(Diligent::ITexture* source,
     }
   }
   for(uint32_t i=0;i<count;++i) {
-    const uint32_t module=to_four?i:4u;
+    const uint32_t module=to_four?(padded?5u+i:i):4u;
     RefCntAutoPtr<IShader> ps;
     for(uint32_t bit=0;bit<8u;++bit) {
       const auto index=i*8u+bit;

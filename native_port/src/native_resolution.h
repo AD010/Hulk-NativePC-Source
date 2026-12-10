@@ -57,12 +57,12 @@ inline bool IsWindowPreset(uint32_t width, uint32_t height) noexcept {
  // 32:9 and 8K) are allowed. Guest 1280x720 video mode and native
  // world/screen GPU resources are NEVER resized based on this selection.
  // A bounded physical pixel budget avoids a 16Kx16K allocation bomb.
+ // Aspect itself is not an allocation constraint; verified projection,
+ // viewport limits and the actual render graph separately gate execution.
 inline bool IsSupportedHostSize(uint32_t width,uint32_t height) noexcept {
   return width>=320 && height>=200 &&
          width<=16384 && height<=16384 &&
-         uint64_t(width)*height<=uint64_t(64)*1024*1024 &&
-         uint64_t(width)*4>=height &&
-         uint64_t(width)<=uint64_t(height)*8;
+         uint64_t(width)*height<=uint64_t(64)*1024*1024;
 }
 struct HostSize {
   uint32_t width=0,height=0;

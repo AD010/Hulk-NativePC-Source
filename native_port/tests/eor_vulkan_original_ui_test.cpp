@@ -1893,7 +1893,8 @@ static void VerifyFloat24SceneResolve(IRenderDevice* device,IDeviceContext* cont
   std::cout<<"D24FS8 native scene Clear Draw Resolve color depth stencil readback passed\n";
 }
 
-static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context,bool float24=false) {
+static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* context,bool float24=false,
+    uint32_t w=16u,uint32_t h=16u) {
   namespace gpu=eor::gpu;
   // A device can support D24S8 at 1x but require D32S8 at 4x. The
   // shader transfer must use the actual SOURCE aspect and independently
@@ -1914,9 +1915,9 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
       TEX_FORMAT_R32_FLOAT_X8X24_TYPELESS);
   static_assert(gpu::GetPhysicalDepthStencilAspectViews(TEX_FORMAT_D32_FLOAT_S8X24_UINT).stencil==
       TEX_FORMAT_X32_TYPELESS_G8X24_UINT);
-  constexpr uint32_t w=16,h=16;
-  const eor::native::Size size{w,h};
-  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,false,true,size};
+  constexpr uint32_t sw=16,sh=16;
+  const eor::native::Size size{w,h},original{sw,sh};
+  const eor::native::FrameGeometry frame{size,size,{0,0,w,h},1,w!=h,true,original};
   gpu::VerifiedSceneFormat format{gpu::NativeColorFormat::Rgba8,gpu::NativeDepthFormat::D24S8,
       true,true,{1,6,10,12,true,true,false}};
   auto& g=format.original_graph;
@@ -1927,10 +1928,10 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   g.stencil_sample_relayouts={9,10};
   if(float24)g.float24_depth_owners={8,9,10};
   for(const auto id:{4u,6u,8u,10u,12u,16u}) {
-    g.extents[id]={w,h};g.sample_counts[id]=1;
+    g.extents[id]={sw,sh};g.sample_counts[id]=1;
   }
   for(const auto id:{5u,9u}) {
-    g.extents[id]={w/2u,h/2u};g.sample_counts[id]=4;
+    g.extents[id]={sw/2u,sh/2u};g.sample_counts[id]=4;
   }
   for(const auto id:{4u,5u,6u,12u})g.color_formats[id]=gpu::NativeColorFormat::Rgba8;
   gpu::DiligentSceneTargets scene(device,context);
@@ -1940,21 +1941,30 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   clear.flags=0x31;clear.has_color=true;clear.has_rect=true;
   std::vector<std::byte> expected,expected_stencil;
   std::vector<uint32_t> expected_float24;
-  for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
-    const auto value=x+y*w;
-    const std::array<uint32_t,4> bytes{(value*7u)&255u,255u-((value*3u)&255u),(value*5u)&255u,255u};
-    for(size_t j=0;j<bytes.size();++j) {
-      clear.color[j]=float(bytes[j])/255.f;
-      expected.push_back(std::byte(bytes[j]));
-    }
+  const auto colors=[](uint32_t value) {
+    return std::array<uint32_t,4>{(value*7u)&255u,255u-((value*3u)&255u),(value*5u)&255u,255u};
+  };
+  for(uint32_t y=0;y<sh;++y)for(uint32_t x=0;x<sw;++x) {
+    const auto value=x+y*sw;
+    const auto bytes=colors(value);
+    for(size_t j=0;j<bytes.size();++j)clear.color[j]=float(bytes[j])/255.f;
     clear.rect={int32_t(x),int32_t(y),int32_t(x+1u),int32_t(y+1u)};
     clear.depth=float(value)/255.f;
-    if(float24)expected_float24.push_back(std::bit_cast<uint32_t>(eor::xdk::DecodeDepth20e4(
-        eor::xdk::EncodeDepth20e4(clear.depth,eor::xdk::Depth20e4Rounding::NearestEven))));
     clear.stencil=static_cast<uint8_t>((value*37u)&255u);
-    expected_stencil.insert(expected_stencil.end(),{std::byte(clear.stencil),std::byte{0},std::byte{0},std::byte{255}});
-    if(!scene.ClearVerifiedOriginalXdk(clear,size))
+    if(!scene.ClearVerifiedOriginalXdk(clear,original))
       throw std::runtime_error("Native sample relayout distinct source pixel setup failed");
+  }
+  // Independent center-coordinate oracle for the actual physical pixels.
+  // The last column/row must survive the 1x -> 4x -> 1x transition.
+  for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x) {
+    const uint32_t sx=uint32_t((2ull*x+1u)*sw/(2ull*w));
+    const uint32_t sy=uint32_t((2ull*y+1u)*sh/(2ull*h));
+    const auto value=sx+sy*sw;
+    for(auto v:colors(value))expected.push_back(std::byte(v));
+    const float depth=float(value)/255.f;
+    if(float24)expected_float24.push_back(std::bit_cast<uint32_t>(eor::xdk::DecodeDepth20e4(
+        eor::xdk::EncodeDepth20e4(depth,eor::xdk::Depth20e4Rounding::NearestEven))));
+    expected_stencil.insert(expected_stencil.end(),{std::byte((value*37u)&255u),std::byte{0},std::byte{0},std::byte{255}});
   }
   if(!scene.SetOriginalColorTarget(0) || !scene.SetOriginalColorTarget(5) ||
      !scene.SetOriginalDepthTarget(0) || !scene.SetOriginalDepthTarget(9) ||
@@ -1979,6 +1989,7 @@ static void VerifyNativeSampleRelayout(IRenderDevice* device,IDeviceContext* con
   if(!image)throw std::runtime_error("Stencil readback depth snapshot missing");
   if(ReadPackedStencil(device,context,image)!=expected_stencil)
     throw std::runtime_error("Native stencil relayout byte roundtrip mismatch");
+  std::cout<<w<<"x"<<h<<": ";
   if(float24)std::cout<<"D24FS8 1x-4x-1x depth and stencil sample relayout readback passed\n";
   else std::cout<<"Native sample relayout distinct color and stencil pixels matched; depth transfers executed\n";
 }
@@ -2668,6 +2679,10 @@ int main(int argc,char** argv) {
       VerifySequentialTargets(device,context);
       VerifyOpenNativeTargets(device,context);
       VerifyNativeSampleRelayout(device,context);
+      VerifyNativeSampleRelayout(device,context,false,17,16);
+      VerifyNativeSampleRelayout(device,context,false,16,17);
+      VerifyNativeSampleRelayout(device,context,false,17,19);
+      VerifyNativeSampleRelayout(device,context,false,15,13);
       VerifyNativeUniformColorRelayout(device,context);
       return 0;
     }
@@ -2712,6 +2727,10 @@ int main(int argc,char** argv) {
       if(phase=="all" || phase=="relayout") {
         std::cout<<"[GPU PHASE] 1x-4x-1x relayout\n";
         VerifyNativeSampleRelayout(device,context,true);
+        VerifyNativeSampleRelayout(device,context,true,17,16);
+        VerifyNativeSampleRelayout(device,context,true,16,17);
+        VerifyNativeSampleRelayout(device,context,true,17,19);
+        VerifyNativeSampleRelayout(device,context,true,15,13);
       }
       if(phase=="all" || phase=="implicit-msaa") {
         std::cout<<"[GPU PHASE] implicit float24 MSAA\n";

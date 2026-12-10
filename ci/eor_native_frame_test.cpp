@@ -512,6 +512,16 @@ int main() {
   const auto original_4_3=PlanFrame(s);
   assert(original_4_3.direct_engine_path_ready &&
          original_4_3.world.width==1024 && original_4_3.world.height==768);
+  // Every valid host aspect uses its exact physical extent; no bars or
+  // truncation to the nearest even/preset resolution in the native scene.
+  for(const Size mode: {Size{2561,1601},Size{1234,999},Size{8192,200},Size{320,8192},
+                        Size{8000,400},Size{400,8000},Size{16384,320},Size{320,16384}}) {
+    s.backbuffer=mode;
+    const auto custom=PlanFrame(s);
+    ValidateNativeSceneGeometry(custom);
+    assert(custom.world.width==mode.width && custom.world.height==mode.height &&
+           HasFullNativeCompositePixels(custom.world,custom.composite,mode));
+  }
   s.backbuffer={16384,16384};
   MustThrow([&] { (void)PlanFrame(s); });
   s.backbuffer={1920,1080};  // isolate invalid MSAA from invalid 16K^2

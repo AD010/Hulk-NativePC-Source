@@ -1,6 +1,6 @@
-// Exact perspective aspect math for a future verified Hulk USA camera hook.
+// Exact perspective aspect math for verified Hulk USA clip-output matrices.
 // Pure C++20, no guessed PPC offsets, no Xenos surface mutation.
-// IMPORTANT: not called by the game until a real XEX projection ABI is found.
+// The live renderer validates the source program, matrix and ABI separately.
 #pragma once
 
 #include <array>
@@ -36,7 +36,7 @@ inline std::optional<ProjectionAspect> AspectForView(
     return std::nullopt;
 
   const double aspect = target_width / target_height;
-  if (!std::isfinite(aspect) || aspect < 0.25 || aspect > 8.0)
+  if (!std::isfinite(aspect) || aspect <= 0.0)
     return std::nullopt;
 
   const double base_horizontal =
@@ -131,7 +131,7 @@ inline std::optional<MainViewAspectScale> ExpandAspectNoCrop(
      !width || !height || width>16384 || height>16384)
     return std::nullopt;
   const double target=double(width)/double(height);
-  if(!std::isfinite(target) || target<0.25 || target>8.0)
+  if(!std::isfinite(target) || target<=0.0)
     return std::nullopt;
   // For ultrawide use Hor+, for 4:3/16:10/portrait use Vert+.
   // Exactly one clip axis may scale down, never both and never above 1.

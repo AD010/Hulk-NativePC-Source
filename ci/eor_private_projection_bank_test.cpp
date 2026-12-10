@@ -36,9 +36,14 @@ void Require(bool ok,const char* message) {
   }
 }
 struct OutputCase {uint32_t width,height;double x,y;};
-constexpr std::array<OutputCase,4> outputs{{
+constexpr std::array<OutputCase,12> outputs{{
   {1280,720,1.,1.},{2560,1600,1.,.9},
-  {3440,1440,32./43.,1.},{1920,1440,1.,.75}
+  {3440,1440,32./43.,1.},{1920,1440,1.,.75},
+  {2561,1601,1.,2561.*9./(1601.*16.)},
+  {1234,999,1.,1234.*9./(999.*16.)},
+  {5120,1440,.5,1.},{1080,1920,1.,81./256.},
+  {1280,1024,1.,45./64.},{1920,1920,1.,9./16.},
+  {8000,400,4./45.,1.},{400,8000,1.,9./320.}
 }};
 }
 int main(int argc,char** argv) {
@@ -357,7 +362,7 @@ int main(int argc,char** argv) {
       Require(!aot::IdentifyLiveScalarProjection(*vertex,*reflected,captured,16./9.),
           "Empty original matrix accepted");
     });
-    Require(emissive_covered && menu_covered && matched.size()==200u && checks==3200u,
+    Require(emissive_covered && menu_covered && matched.size()==200u && checks==9600u,
         "Audited original shader family coverage changed");
     const auto& emissive_words=bank.Find(emissive_source,aot::Stage::Vertex)->spirv;
     const auto& menu_words=bank.Find(menu_source,aot::Stage::Vertex)->spirv;
