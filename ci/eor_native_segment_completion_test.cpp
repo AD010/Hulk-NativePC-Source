@@ -270,6 +270,26 @@ static void TestNativeGuestPacketAddress(){
   Check(!NativeGuestExecutedPacketAddress(base,base,17,0));
   Check(!NativeGuestExecutedPacketAddress(base,base,0x20000004u,0));
   Check(!NativeGuestExecutedPacketAddress(base,UINTPTR_MAX,16,0));
+  constexpr uintptr_t arena=0x20000000u;
+  constexpr uintptr_t top=UINTPTR_MAX-(arena-1u);
+  Check(!NativeGuestExecutedPacketAddress(top+4u,top+4u,16,0));
+  Check(!NativeGuestExecutedPacketAddress(base+1u,base+1u,16,0));
+  for(uintptr_t origin:{base,top,top-4u}) {
+    for(size_t cap=16;cap<=1024;cap+=4) {
+      for(size_t header=0;header<cap;header+=4) {
+        const size_t after=(header+16u)%cap;
+        for(uintptr_t start:{uintptr_t(0),arena-cap}) {
+          const auto got=NativeGuestExecutedPacketAddress(origin,origin+start,cap,after);
+          Check(got && *got==start+header);++trials;
+        }
+      }
+    }
+  }
+  for(uintptr_t d=0;d<=4096;d+=4) {
+    const auto origin=top+d;
+    const auto got=NativeGuestExecutedPacketAddress(origin,origin,16,0);
+    Check(bool(got)==(d==0));++trials;
+  }
   std::cout<<trials<<" wrapped physical packet positions passed\n";
 }
 static void TestAbandonedSourceCheckpoints(){
