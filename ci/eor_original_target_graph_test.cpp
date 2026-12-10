@@ -433,6 +433,14 @@ int main() {
     assert(OriginalDrawRasterExtent(live)==live.original_depth_extent);
     assert(gpu::OriginalDrawColorAttachmentCount(live,0u)==0u);
     assert(gpu::EffectiveOriginalColorWriteMask(live,0u)==0u);
+    // Observed USA shadow Draw 6 uses RB_COLOR_MASK=0x00FFFF00:
+    // nonzero nibbles for unbound RT2/RT3 are inert when every color
+    // attachment is detached. They must not reject its real DSV-only path.
+    constexpr uint32_t kUsaDetachedShadowMask=0x00FFFF00u;
+    assert(gpu::EffectiveOriginalColorWriteMask(live,kUsaDetachedShadowMask)==0u);
+    assert(gpu::OriginalDrawColorAttachmentCount(live,kUsaDetachedShadowMask)==0u);
+    assert(gpu::EffectiveOriginalColorWriteMask(live,0xFFFFFFFFu)==0u);
+    assert(gpu::OriginalDrawColorAttachmentCount(live,0xFFFFFFFFu)==0u);
     assert(!gpu::OriginalDrawColorAttachmentCount(live,15u));
     (*live.original_color_attachments)[1].guest_object=16u;
     assert(!HasOriginalDepthOnlyFramebuffer(live));
