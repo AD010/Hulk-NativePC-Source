@@ -1079,9 +1079,10 @@ void DiligentEorDirectBackend::RetireCompletedOriginalFontDraws(
   }
 }
 bool DiligentEorDirectBackend::SetHostPresentationOptions(int32_t anisotropy,
-    std::map<std::string,std::string,std::less<>> bindings) {
+    std::map<std::string,std::string,std::less<>> bindings,bool full_world_mips) {
   if(!state_ || state_->scene_open || state_->frame_preflight_ready)return false;
   state_->world_anisotropy=anisotropy>=-1 && anisotropy<=5?anisotropy:-1;
+  state_->world_full_mips=full_world_mips;
   state_->pc_bindings=std::move(bindings);
   return true;
 }
@@ -1587,6 +1588,8 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
       } else if(!item.original_pixel_sampling || item.original_pixel_sampling->source!=item.pixel_source_sha256)
         return false;
       const auto* controls=item.original_pixel_sampling ? &*item.original_pixel_sampling : nullptr;
+      const auto* mip_program=s.world_full_mips && controls && controls->implicit_2d_slots?
+          s.bank.Find(item.pixel_source_sha256,aot::Stage::Pixel):nullptr;
       const auto& captured=*item.draw.guest_shader_constants;
       auto& binding=prepared.draw_bindings;
       // A runtime material is already owned exclusively by this immutable
@@ -1669,7 +1672,9 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
                                    captured.pixel_fetch[image->slot],(controls->point_slots&bit)!=0,
                                    (pass.original_xbox_cube_gamma_mask&bit)!=0,
                                    world?s.world_anisotropy:-1,
-                                   s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]));
+                                   s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]),
+                                   world && mip_program && mip_program->scalar_implicit_texture_samples &&
+                                   (controls->implicit_2d_slots&bit)!=0);
         }
         bound|=bit;
       }

@@ -65,7 +65,7 @@ void BindUsaFontMainAtlas(Diligent::IRenderDevice* device,
 static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& texture,
     uint32_t slot,const std::array<uint32_t,6>& fetch,bool force_point,bool xbox_gamma_lowered,
-    int32_t world_anisotropy,Diligent::ITextureView* verified_pc_prompt) {
+    int32_t world_anisotropy,Diligent::ITextureView* verified_pc_prompt,bool full_world_mips) {
   using namespace Diligent;
   if(!device || !bindings || slot>=16 || !texture.host_texture || !texture.SRV() ||
      (texture.view_kind!=OriginalTextureViewKind::Native2D &&
@@ -73,7 +73,7 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
       texture.view_kind!=OriginalTextureViewKind::NativeCube))
     throw std::invalid_argument("Missing original scalar pixel shader image");
   if(stage==OriginalSamplerStage::Vertex && (slot>=4u || texture.view_kind!=OriginalTextureViewKind::Native2D ||
-      force_point || xbox_gamma_lowered || world_anisotropy>=0 || verified_pc_prompt))
+      force_point || xbox_gamma_lowered || world_anisotropy>=0 || verified_pc_prompt || full_world_mips))
     throw std::invalid_argument("Unsupported original vertex scalar sampler mode");
   const bool one_dimensional=texture.view_kind==OriginalTextureViewKind::Native1D;
   const bool cube=texture.view_kind==OriginalTextureViewKind::NativeCube;
@@ -165,6 +165,15 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
     desc.MaxAnisotropy=effective;
     desc.MinFilter=desc.MagFilter=desc.MipFilter=FILTER_TYPE_ANISOTROPIC;
   }
+  const auto native_mips=PlanNativeWorldMipBinding(image.Width,image.Height,guest_width,guest_height,
+      *window,*range,full_world_mips && stage==OriginalSamplerStage::Pixel && !cube && !one_dimensional &&
+      texture.original_texture_hash && !texture.original_runtime_texture_guest_object && !verified_pc_prompt &&
+      !xbox_gamma_lowered && !force_point && linear && mip==1u &&
+      (image.Format==TEX_FORMAT_BC1_UNORM || image.Format==TEX_FORMAT_BC2_UNORM || image.Format==TEX_FORMAT_BC3_UNORM) &&
+      (fetch[1]>>12&0x1ffffu)!=0 && (fetch[5]>>12&0x1ffffu)!=0 &&
+      (fetch[4]>>22)==0 && (fetch[5]>>5&15u)==0);
+  desc.MinLOD=static_cast<float>(native_mips.range.lo);
+  desc.MaxLOD=static_cast<float>(native_mips.range.hi);
   const auto suffix=std::to_string(slot);
   auto* resource=bindings->GetVariableByName(Stage(stage),((cube?"HulkTextureCube_s":one_dimensional?"HulkTexture1D_s":"HulkTexture2D_s")+suffix).c_str());
   auto* sampler=bindings->GetVariableByName(Stage(stage),("HulkSampler_s"+suffix).c_str());
@@ -176,7 +185,7 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
   // The guest's active base may be a smaller original streamed level.
   // Preserve normalized coordinates and explicit relative LOD using a
   // view of the verified suffix, not a rescaled or fabricated image.
-  auto* resident_view=texture.MipSuffixSRV(window->base,window->count);
+  auto* resident_view=texture.MipSuffixSRV(native_mips.window.base,native_mips.window.count);
   if(!resident_view)throw std::runtime_error("Original streamed mip view unavailable");
   if(verified_pc_prompt) {
     const auto* replacement=verified_pc_prompt->GetTexture();
@@ -199,15 +208,15 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
 void BindOriginalPixelImage2D(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& texture,
     uint32_t slot,const std::array<uint32_t,6>& fetch,bool force_point,bool xbox_gamma_lowered,
-    int32_t world_anisotropy,Diligent::ITextureView* verified_pc_prompt) {
+    int32_t world_anisotropy,Diligent::ITextureView* verified_pc_prompt,bool full_world_mips) {
   BindOriginalScalarImage2D(OriginalSamplerStage::Pixel,device,bindings,texture,slot,fetch,
-      force_point,xbox_gamma_lowered,world_anisotropy,verified_pc_prompt);
+      force_point,xbox_gamma_lowered,world_anisotropy,verified_pc_prompt,full_world_mips);
 }
 void BindOriginalVertexImage2D(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& texture,
     uint32_t slot,const std::array<uint32_t,6>& fetch) {
   BindOriginalScalarImage2D(OriginalSamplerStage::Vertex,device,bindings,texture,slot,fetch,
-      false,false,-1,nullptr);
+      false,false,-1,nullptr,false);
 }
 
 static void PrepareOriginalResolvedSampler(OriginalSamplerStage stage,Diligent::IRenderDevice* device,

@@ -104,7 +104,7 @@ class OriginalVirtualShaderIdentity {
 // cannot establish the microcode digest.
 struct OriginalPixelSamplerControls {
   Digest source{};
-  uint16_t sampled_slots=0, point_slots=0;
+  uint16_t sampled_slots=0, point_slots=0, implicit_2d_slots=0;
 };
 // Decode the filter controls in executable CF EXEC fetches only. A whole
 // source SHA match is required before any override can affect native draws.
@@ -138,7 +138,7 @@ struct OriginalLiveXdkShaderHeaderWitness {
   std::optional<OriginalPixelSamplerControls> pixel_sampling{};
   // Present only for an independently source-authenticated debug-path
   // alias. These are actual live physical bytes, never copied from ARC.
-  std::vector<uint8_t> alias_live_physical;
+  std::vector<uint8_t> alias_live_physical{};
   // Set only when exact metadata + physical code were ambiguous alone.
   // The real paired VS and HEORMAT2 must confirm this digest at Draw.
   std::optional<Digest> alias_paired_pixel_source{};

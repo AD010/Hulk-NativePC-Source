@@ -2,6 +2,8 @@
 #include "../native_port/src/eor_original_scalar_fetch_signs.h"
 #undef NDEBUG
 #include <cassert>
+#include <cmath>
+#include <iostream>
 using namespace hulk::eor::gpu;
 static void TestSignedExpandedFloat() {
   constexpr std::array<uint32_t,6> observed{0x82004956u,0x1637d01du,0x001fe0ffu,0x00280d11u,3u,0xa00u};
@@ -67,7 +69,41 @@ static void TestRun350SamplerFetches() {
         if(got)assert(got->lo==ref->lo && got->hi==ref->hi);
       }
 }
+static void TestNativeWorldMips() {
+  uint64_t cases=0;
+  for(uint32_t w=2;w<=8192;w*=2)for(uint32_t h=2;h<=8192;h*=2) {
+    const auto levels=static_cast<uint32_t>(std::bit_width(std::max(w,h)));
+    for(uint32_t base=1;base<levels;++base) {
+      const uint32_t gw=std::max(1u,w>>base),gh=std::max(1u,h>>base);
+      const auto window=PlanOriginalMipWindow(w,h,levels,gw,gh);
+      assert(window && window->base==base);
+      for(uint32_t hi=0;hi<window->count;++hi)for(bool eligible:{false,true}) {
+        const auto plan=PlanNativeWorldMipBinding(w,h,gw,gh,*window,{0,hi},eligible);
+        const bool promote=eligible && hi && (uint64_t(gw)<<base)==w && (uint64_t(gh)<<base)==h;
+        assert(plan.window.base==(promote?0u:base));
+        assert(plan.window.count==(promote?levels:window->count));
+        assert(plan.range.lo==0 && plan.range.hi+plan.window.base==hi+base);
+        if(promote) {
+          for(int q=0;q<=int(hi*4)+8;++q) {
+            const double lod=double(q)/4;
+            assert(base+std::clamp(lod,0.,double(hi))==std::clamp(lod+base,0.,double(plan.range.hi)));
+            ++cases;
+          }
+          // A full-size texel footprint may access the original top mip.
+          assert(std::clamp(-double(base)+base,0.,double(plan.range.hi))==0.);
+        }
+        ++cases;
+      }
+    }
+  }
+  for(auto plan:{PlanNativeWorldMipBinding(513,257,256,128,{1,9},{0,8},true),
+                 PlanNativeWorldMipBinding(512,256,256,128,{1,9},{1,8},true),
+                 PlanNativeWorldMipBinding(512,256,256,128,{1,9},{0,9},true)})
+    assert(plan.window.base==1u);
+  std::cout<<"World mip binding and physical LOD comparisons: "<<cases<<" PASS\n";
+}
 int main() {
+  TestNativeWorldMips();
   TestRun350SamplerFetches();
   TestSignedExpandedFloat();
   auto top=PlanOriginalMipWindow(2048,1024,12,2048,1024);

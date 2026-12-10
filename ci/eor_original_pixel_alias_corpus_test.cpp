@@ -1,8 +1,9 @@
 // Private corpus regression: pass HEORVRT1.bin HEORMAT2.bin and the
-// directory containing the owner's original USA SHADEREF.ARC.
+// directory containing the owner's original USA SHADEREF.ARC and HEORSPV1 bank.
 // No original game bytes or private archive contents are embedded.
 #include "../native_port/src/eor_original_virtual_shader_identity.h"
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -15,7 +16,7 @@ uint32_t Be(const uint8_t* p) {return uint32_t(p[0])<<24|uint32_t(p[1])<<16|uint
 void Put(std::vector<uint8_t>& b,size_t at,uint32_t v){for(unsigned i=0;i<4;++i)b[at+i]=uint8_t(v>>(24-8*i));}
 bool Read(void* s,uint32_t at,std::byte* out,size_t n){auto& b=*static_cast<std::vector<uint8_t>*>(s);if(uint64_t(at)+n>b.size())return false;std::memcpy(out,b.data()+at,n);return true;}
 int main(int argc,char** argv){
- assert(argc==4);OriginalVirtualShaderIdentity ids;ids.Load(argv[1]);EffectCatalog effects;effects.Load(argv[2]);
+ assert(argc==4 || argc==5);ShaderBank bank;if(argc==5)bank.Load(argv[4]);OriginalVirtualShaderIdentity ids;ids.Load(argv[1]);EffectCatalog effects;effects.Load(argv[2]);
  const std::filesystem::path root=argv[3];assert(ids.LoadOriginalPixelDebugAliases(root)==2595 && ids.PixelMetadataAliasCount()==1601);
  std::ifstream f(root/"SHADEREF.ARC",std::ios::binary);std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)),{});
  std::map<Digest,std::span<const uint8_t>> vs_headers,ps_containers;std::map<Digest,Digest> pair;
@@ -30,7 +31,7 @@ int main(int argc,char** argv){
  }
  assert(vs_headers.size()==2597 && ps_containers.size()==2597 && pair.size()==2597);
  std::vector<uint8_t> guest(3u<<20);constexpr uint32_t vo=0x1000,po=0x110000,code=0x220000;
- size_t paired=0,unpaired=0,sampling=0,sampling_unsupported=0,joint_recovered=0,joint_ambiguous=0;OriginalPixelSamplerCache cache;
+ size_t paired=0,unpaired=0,sampling=0,sampling_unsupported=0,implicit_programs=0,implicit_slots=0,joint_recovered=0,joint_ambiguous=0;OriginalPixelSamplerCache cache;
  for(const auto& [ps,full]:ps_containers){
   const auto vs=pair.at(ps);const auto vh=vs_headers.at(vs);
   const auto v=Be(full.data()+4),ctab=Be(full.data()+16),defs=Be(full.data()+20),desc=Be(full.data()+24),removed=ctab-36u;
@@ -57,7 +58,10 @@ int main(int argc,char** argv){
   }
   auto native=ReadOriginalPixelSamplerControls(full,ps);
   auto recovered=CaptureOriginalPixelSamplerControls(*observed_ps,ps,Read,&guest,cache,&ids);
-  assert(bool(native)==bool(recovered));if(native){assert(native->sampled_slots==recovered->sampled_slots&&native->point_slots==recovered->point_slots);++sampling;}else ++sampling_unsupported;
+  assert(bool(native)==bool(recovered));if(native){assert(native->sampled_slots==recovered->sampled_slots&&native->point_slots==recovered->point_slots && native->implicit_2d_slots==recovered->implicit_2d_slots);
+   const auto* module=argc==5?bank.Find(ps,Stage::Pixel):nullptr;assert(argc==4 || module);
+   if(native->implicit_2d_slots && module && module->scalar_implicit_texture_samples) {++implicit_programs;implicit_slots+=std::popcount(native->implicit_2d_slots);}
+   ++sampling;}else ++sampling_unsupported;
   auto corrupt=*observed_ps;corrupt.alias_live_physical[0]^=1;assert(!ResolveOriginalLiveEorEffectPass(ids,effects,*observed_vs,corrupt,vo,po,7,0));
   corrupt=*observed_ps;corrupt.exact_original_guest_virtual_header.back()^=1;assert(!ResolveOriginalLiveEorEffectPass(ids,effects,*observed_vs,corrupt,vo,po,7,0));
   // Both live XDK objects may have lost their UPDB directory. Exercise the
@@ -101,5 +105,7 @@ int main(int argc,char** argv){
   }
  }
  assert(unpaired==1601 && paired==996 && sampling==2597 && sampling_unsupported==0);
+ assert(argc==4 || (implicit_programs && implicit_slots));
+ std::cout<<"Verified implicit mip programs="<<implicit_programs<<" slots="<<implicit_slots<<"\n";
  std::cout<<"PASS: 2597 original stripped PS, "<<paired<<" newly disambiguated, "<<unpaired<<" unambiguous, sampler decoder supported="<<sampling<<" unsupported="<<sampling_unsupported<<" joint recovered="<<joint_recovered<<" joint ambiguous="<<joint_ambiguous<<"\n";
 }

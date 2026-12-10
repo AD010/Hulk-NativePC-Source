@@ -2394,6 +2394,22 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(submit,color.index("state_->capture.Save(evidence)"))
         self.assertNotIn("Present(vsync);",color)
 
+    def test_full_world_mips_require_source_and_translated_shader_proof(self):
+        root=ROOT / "native_port/src"
+        backend=(root / "eor_diligent_aot_backend.cpp").read_text()
+        binder=(root / "eor_diligent_material_textures.cpp").read_text()
+        source=(root / "eor_original_virtual_shader_identity.cpp").read_text()
+        bank=(root / "eor_spirv_bank.cpp").read_text()
+        self.assertIn("world && mip_program && mip_program->scalar_implicit_texture_samples",backend)
+        self.assertIn("(controls->implicit_2d_slots&bit)!=0",backend)
+        self.assertIn("gradient_helper?0u:static_cast<uint16_t>(controls.sampled_slots&~unsafe_implicit)",source)
+        self.assertIn("blob.scalar_implicit_texture_samples=OnlyImplicitTextureSamples(blob.spirv)",bank)
+        self.assertIn("texture.MipSuffixSRV(native_mips.window.base,native_mips.window.count)",binder)
+        self.assertIn("!texture.original_runtime_texture_guest_object && !verified_pc_prompt",binder)
+        self.assertIn("!xbox_gamma_lowered && !force_point && linear && mip==1u",binder)
+        for file in ("native_pc_menu_rows.h","native_pc_menu_actions.h","native_pc_options_store.cpp","eor_xdk_hook_bridge.cpp"):
+            self.assertIn('"hulk_world_full_mips"',(root / file).read_text())
+
     def test_native_spatial_aa_has_real_present_consumer(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         host=(ROOT / "native_port/src/eor_win32_vulkan_host.cpp").read_text()

@@ -577,6 +577,8 @@ std::optional<OriginalPixelSamplerControls> ReadOriginalPixelSamplerControls(
   const uint32_t count=bytes/12;
   uint32_t cf_end=count;
   OriginalPixelSamplerControls controls{expected_source};
+  uint16_t unsafe_implicit=0;
+  bool gradient_helper=false;
   for(uint32_t i=0;i<cf_end;++i) {
     const auto a=Be32(code+i*12),b=Be32(code+i*12+4),c=Be32(code+i*12+8);
     const uint32_t words[]={a,(b>>16)|(c<<16)},ops[]={(b>>12)&15u,c>>28};
@@ -591,7 +593,9 @@ std::optional<OriginalPixelSamplerControls> ReadOriginalPixelSamplerControls(
         const auto* inst=code+12*(addr+j);
         const auto f0=Be32(inst),f1=Be32(inst+4),f2=Be32(inst+8);
         const auto opcode=f0&31u;
-        if(opcode==19 || opcode==25 || opcode==26)continue; // weights, set gradients
+        if(opcode==19 || opcode==25 || opcode==26) {
+          gradient_helper=true;continue; // weights or explicit gradient state
+        }
         // Pinned XenosRecomp getCompTexLod2D emits a real pixel-stage
         // CalculateLevelOfDetailUnclamped using this image and sampler.
         // Retain the same sampler slot in the live material witness.
@@ -608,6 +612,11 @@ std::optional<OriginalPixelSamplerControls> ReadOriginalPixelSamplerControls(
              (f2>>14&3u)!=1u || filters!=63u)return {};
         } else if(filters!=0u && filters!=63u)return {};
         const auto mask=static_cast<uint16_t>(1u<<(f0>>20&15u));
+        // Original TFETCH must inherit filters, use normalized implicit
+        // 2D derivatives and have no register LOD, offsets or sample shift.
+        // Any other use of this slot forbids expanding its resident view.
+        if(opcode!=1u || filters!=63u || (f1&(3u<<28))!=(1u<<28) ||
+           (f2&3u) || (f2>>14&3u)!=1u || (f2&0x7fff0000u))unsafe_implicit|=mask;
         const bool point=filters==0;
         if((controls.sampled_slots&mask) && bool(controls.point_slots&mask)!=point)
           return {}; // Same sampler object cannot implement two different policies.
@@ -617,6 +626,7 @@ std::optional<OriginalPixelSamplerControls> ReadOriginalPixelSamplerControls(
     }
   }
   if(cf_end==count)return {};
+  controls.implicit_2d_slots=gradient_helper?0u:static_cast<uint16_t>(controls.sampled_slots&~unsafe_implicit);
   return controls;
 }
 

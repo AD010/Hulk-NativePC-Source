@@ -29,7 +29,8 @@ void BindUsaFontMainAtlas(Diligent::IRenderDevice* device,
 void BindOriginalPixelImage2D(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& texture,
     uint32_t slot,const std::array<uint32_t,6>& fetch,bool force_point,bool xbox_gamma_lowered=false,
-    int32_t world_anisotropy=-1,Diligent::ITextureView* verified_pc_prompt=nullptr);
+    int32_t world_anisotropy=-1,Diligent::ITextureView* verified_pc_prompt=nullptr,
+    bool full_world_mips=false);
 void BindOriginalVertexImage2D(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& texture,
     uint32_t slot,const std::array<uint32_t,6>& fetch);

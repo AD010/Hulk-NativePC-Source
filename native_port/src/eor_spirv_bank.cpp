@@ -173,6 +173,25 @@ bool OriginalFullscreenPixelProof(const Blob& pixel) {
   return ScalarGuaranteedFullOutput(pixel.spirv,false,true,true);
 }
 
+// Conservatively require ordinary implicit image samples throughout the
+// authenticated module. Explicit LOD, queries, gathers and sparse access
+// may observe a changed base view, even with normalized coordinates.
+bool OnlyImplicitTextureSamples(std::span<const uint32_t> words) noexcept {
+  if(words.size()<5u || words[0]!=0x07230203u)return false;
+  bool sampled=false;
+  for(size_t i=5;i<words.size();) {
+    const auto n=words[i]>>16u,op=words[i]&0xffffu;
+    if(!n || n>words.size()-i)return false;
+    if(op==87u) {
+      if(n!=5u && !(n==6u && words[i+5u]==0u))return false;
+      sampled=true;
+    } else if((op>=88u && op<=107u) || (op>=305u && op<=316u) || op==320u)
+      return false;
+    i+=n;
+  }
+  return sampled;
+}
+
 bool OriginalRectFullscreenDepthProof(const Blob& vertex) {
   if(vertex.stage!=Stage::Vertex)return false;
   if(vertex.scalar_rect_fullscreen_depth)return *vertex.scalar_rect_fullscreen_depth;
@@ -243,6 +262,7 @@ void ShaderBank::Load(const std::filesystem::path& path) {
       }
     } else {
       blob.scalar_fullscreen_pixel=OriginalFullscreenPixelProof(blob);
+      blob.scalar_implicit_texture_samples=OnlyImplicitTextureSamples(blob.spirv);
       blob.fragment_output_mask=OriginalFragmentOutputMask(blob.spirv);
       blob.scalar_rt0_only=blob.fragment_output_mask && !(*blob.fragment_output_mask&0xfff0u);
     }

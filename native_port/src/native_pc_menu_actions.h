@@ -20,7 +20,7 @@ inline bool IsLivePcMenuOption(std::string_view key) noexcept {
       key=="hulk_mouse_sensitivity" ||
       key=="hulk_mouse_horizontal_multiplier" || key=="hulk_mouse_vertical_multiplier" ||
       key=="vsync" || key=="hulk_guest_swap_fps_cap" ||
-      key=="hulk_world_anisotropy" || key=="hulk_eor_spatial_aa" ||
+      key=="hulk_world_anisotropy" || key=="hulk_world_full_mips" || key=="hulk_eor_spatial_aa" ||
       // The original scheduler reads this flag at each authenticated floor
       // callback and resets its thread-local debt when disabled.
       key=="hulk_original_havok_catchup" ||

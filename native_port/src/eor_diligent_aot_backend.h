@@ -181,7 +181,7 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   // Capture host options once per immutable frame, independent of the
   // SDK CVar implementation. Standalone offscreen tests use defaults.
   bool SetHostPresentationOptions(int32_t anisotropy,
-      std::map<std::string,std::string,std::less<>> bindings);
+      std::map<std::string,std::string,std::less<>> bindings,bool full_world_mips=false);
   bool PreflightOriginalScene(
       std::span<const aot::BoundIndexedDraw> draws) override;
   bool AppendOriginalScenePreflight(uint64_t frame,uint32_t first,

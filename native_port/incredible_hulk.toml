@@ -35,6 +35,7 @@ hulk_eor_xdk_capture = true
 hulk_eor_vulkan_replay = true
 hulk_eor_exclusive_vulkan = true
 hulk_world_anisotropy = 16
+hulk_world_full_mips = true
 hulk_city_far_plane = 6000.0
 hulk_city_zone_buffer = 300.0
 hulk_city_lod_multiplier = 4.0

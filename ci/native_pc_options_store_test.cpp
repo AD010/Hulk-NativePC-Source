@@ -107,6 +107,14 @@ int main() try {
          "Original fixed-step Havok option failed to persist");
   Expect(!Save(config, "hulk_original_havok_catchup", "60"),
          "Invalid Havok option value was accepted");
+  Expect(Save(config,"hulk_world_full_mips","true") &&
+         Save(config,"hulk_world_full_mips","false") &&
+         !Save(config,"hulk_world_full_mips","4") &&
+         Read(config).find("hulk_world_full_mips = false")!=std::string::npos,
+         "Original full-resolution world texture preference failed persistence");
+  const auto* mip_row=hulk::options::FindPcMenuRow("hulk_world_full_mips");
+  Expect(mip_row && hulk::options::IsPcMenuChoice(*mip_row,"true") &&
+         hulk::options::IsPcMenuChoice(*mip_row,"false"),"World mip preference missing from native menu");
   Expect(Save(config, "hulk_guest_swap_fps_cap", "30"),
          "Native guest FPS cap update failed");
 

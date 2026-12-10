@@ -43,7 +43,22 @@ void Write(const std::filesystem::path& p,const std::vector<uint8_t>& bytes){
              static_cast<std::streamsize>(bytes.size()));
 }
 void Bad(std::function<void()> f) {bool threw=false;try{f();}catch(const std::invalid_argument&){threw=true;} assert(threw);}
+static void TestImplicitTextureSamples() {
+  std::vector<uint32_t> module{0x07230203u,0x10000u,0,32,0};
+  assert(!OnlyImplicitTextureSamples(module));
+  module.insert(module.end(),{(5u<<16)|87u,1,2,3,4});
+  assert(OnlyImplicitTextureSamples(module));
+  for(uint32_t opcode=88;opcode<=107;++opcode) {
+    auto unsafe=module;unsafe.push_back((1u<<16)|opcode);
+    assert(!OnlyImplicitTextureSamples(unsafe));
+  }
+  auto mask=module;mask[5]=(6u<<16)|87u;mask.push_back(0);
+  assert(OnlyImplicitTextureSamples(mask));
+  mask.back()=1;assert(!OnlyImplicitTextureSamples(mask));
+  module.pop_back();assert(!OnlyImplicitTextureSamples(module));
+}
 int main() {
+  TestImplicitTextureSamples();
   {
     // Synthetic SSA dataflow, never a dump of the private source.
     std::vector<uint32_t> w{0x07230203u,0x10500u,0u,300u,0u};

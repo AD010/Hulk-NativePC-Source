@@ -64,6 +64,7 @@ bool Allowed(std::string_view key, std::string_view value) {
       key == "hulk_original_havok_catchup" ||
       key == "hulk_native_pc_saves" ||
       key == "hulk_eor_vulkan_replay" || key == "hulk_eor_spatial_aa" ||
+      key == "hulk_world_full_mips" ||
       key == "hulk_eor_xdk_capture" ||
       key == "hulk_eor_xdk_source_mesh_capture" ||
       key == "hulk_mouse_invert_x" || key == "hulk_mouse_invert_y")

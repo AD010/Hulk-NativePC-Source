@@ -280,11 +280,22 @@ int main() {
   put(program,0,0x102a1100);put(program,4,60);put(program,8,36);
   put(program,24,36);put(program,40,36);
   put(program,60,1|(2u<<12)|(5u<<16));put(program,64,2u<<12);
-  put(program,72,1);put(program,76,(63u<<12)|(7u<<18));
+  put(program,72,1);put(program,76,(63u<<12)|(7u<<18)|(1u<<28));put(program,80,1u<<14);
   put(program,84,1|(3u<<20));put(program,88,7u<<18);
   const auto source=SourceSha256(program);
   const auto policy=ReadOriginalPixelSamplerControls(program,source);
-  assert(policy && policy->source==source && policy->sampled_slots==9 && policy->point_slots==8);
+  assert(policy && policy->source==source && policy->sampled_slots==9 && policy->point_slots==8 && policy->implicit_2d_slots==1);
+  for(const auto& [offset,bit]:std::array<std::pair<size_t,uint32_t>,7>{{
+      {76,1u<<28},{76,1u<<29},{80,1u},{80,2u},{80,1u<<14},{80,1u<<16},{80,1u<<30}}}) {
+    auto unsafe=program;
+    const auto* b=unsafe.data()+offset;
+    put(unsafe,offset,(uint32_t(b[0])<<24|uint32_t(b[1])<<16|uint32_t(b[2])<<8|b[3])^bit);
+    const auto decoded=ReadOriginalPixelSamplerControls(unsafe,SourceSha256(unsafe));
+    assert(decoded && !decoded->implicit_2d_slots);
+  }
+  auto helper=program;put(helper,84,25u);
+  const auto no_gradient=ReadOriginalPixelSamplerControls(helper,SourceSha256(helper));
+  assert(no_gradient && !no_gradient->implicit_2d_slots);
   assert(!ReadOriginalPixelSamplerControls(program,expected_pixel));
   auto bad=program;
   put(bad,84,1); // Two incompatible filters for the same slot.

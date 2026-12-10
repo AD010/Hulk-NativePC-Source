@@ -125,6 +125,8 @@ REXCVAR_DEFINE_BOOL(hulk_original_havok_catchup, false, "Hulk/Physics",
                     "Experimental bounded catch-up in original 60Hz EoR physics scheduler");
 REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,false,"Hulk/Graphics",
                     "Optional native physical-pixel spatial edge antialiasing");
+REXCVAR_DEFINE_BOOL(hulk_world_full_mips,true,"Hulk/Graphics",
+                    "Use resident original full-resolution world mips for verified implicit sampling");
 REXCVAR_DEFINE_INT32(hulk_world_anisotropy,16,"Hulk/Graphics",
                     "Native Vulkan world texture anisotropy: -1 original, 1/2/4/8/16x").range(-1,16);
 REXCVAR_DEFINE_INT32(hulk_original_fog_distance_multiplier,1,"Hulk/Graphics",
@@ -5749,7 +5751,8 @@ struct AutomaticEorOwner {
     const auto native_af=rex::cvar::Query<int32_t>("hulk_world_anisotropy");
     const int32_t encoded_af=native_af==16?5:native_af==8?4:native_af==4?3:
         native_af==2?2:native_af==1?1:-1;
-    if(!backend->SetHostPresentationOptions(encoded_af,std::move(pc_bindings)))
+    if(!backend->SetHostPresentationOptions(encoded_af,std::move(pc_bindings),
+        rex::cvar::Query<bool>("hulk_world_full_mips")))
       throw std::runtime_error("Native host settings cannot change during an active scene");
     }
     std::vector<aot::BoundIndexedDraw> ordered;

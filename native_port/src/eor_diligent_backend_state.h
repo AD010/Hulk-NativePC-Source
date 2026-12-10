@@ -99,6 +99,7 @@ struct DiligentEorDirectBackend::State {
   using PromptKey=std::tuple<std::string,uint32_t,uint32_t,uint32_t,uint32_t,Diligent::TEXTURE_FORMAT>;
   std::map<PromptKey,Diligent::RefCntAutoPtr<Diligent::ITexture>> pc_prompt_images;
   int32_t world_anisotropy=-1;
+  bool world_full_mips=false;
   ui::PcPromptBindings pc_bindings;
   OriginalResolveReuse resolve_reuse,depth_resolve_reuse;
   Diligent::ITextureView* AcquirePcPrompt(const UploadedEorTexture& source,
