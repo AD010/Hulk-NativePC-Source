@@ -123,7 +123,7 @@ REXCVAR_DEFINE_BOOL(hulk_original_havok_step_probe, false, "Hulk/Diagnostics",
                     "Verify original Havok world and split-step delta; does not modify timing");
 REXCVAR_DEFINE_BOOL(hulk_original_havok_catchup, false, "Hulk/Physics",
                     "Experimental bounded catch-up in original 60Hz EoR physics scheduler");
-REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,false,"Hulk/Graphics",
+REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,true,"Hulk/Graphics",
                     "Optional native physical-pixel spatial edge antialiasing");
 REXCVAR_DEFINE_BOOL(hulk_world_full_mips,true,"Hulk/Graphics",
                     "Use resident original full-resolution world mips for verified implicit sampling");
