@@ -72,6 +72,31 @@ int main(int argc,char** argv) {
         })==1,"Tone composite Source0Map missing");
     }
     std::cout<<"[HULK/PRIVATE-PROJECTION] Original tone composite pair and register ABI verified\n";
+    // Check every original pair against the pre-cache shader analysis.
+    // The live Draw gate still applies the original per-draw conditions.
+    size_t coverage_pairs=0,coverage_vertices=0,coverage_pixels=0;
+    effects.ForEachPair([&](uint32_t,uint32_t,const aot::Digest& vs,const aot::Digest& ps) {
+      const auto* v=bank.Find(vs,aot::Stage::Vertex);
+      const auto* p=bank.Find(ps,aot::Stage::Pixel);
+      Require(v && p && v->scalar_fullscreen_vertex && p->scalar_fullscreen_pixel,
+          "Missing immutable fullscreen shader evidence");
+      bool depth_requires_w=true,strict=false,admitted=false;
+      if(aot::ScalarGuaranteedFullOutput(v->spirv,true)) {
+        strict=aot::ScalarPreservesClipXYW(v->spirv,true,false,&depth_requires_w);
+        admitted=strict || aot::ScalarPreservesClipXYW(v->spirv,true,true,&depth_requires_w);
+      }
+      const auto proof=aot::OriginalFullscreenVertexProof(*v);
+      Require(proof==aot::FullscreenVertexProof{admitted,strict,depth_requires_w},
+          "Cached fullscreen vertex semantics differ");
+      const bool pixel=aot::OriginalFullscreenPixelProof(*p);
+      Require(pixel==aot::ScalarGuaranteedFullOutput(p->spirv,false,true,true),
+          "Cached fullscreen pixel semantics differ");
+      ++coverage_pairs;coverage_vertices+=admitted;coverage_pixels+=pixel;
+    });
+    Require(coverage_pairs==2597u && coverage_vertices && coverage_pixels,
+        "Original fullscreen evidence census changed");
+    std::cout<<"[HULK/PRIVATE-PROJECTION] Cached fullscreen evidence equivalent across "
+             <<coverage_pairs<<" original pairs\n";
     // Run 396: rejected gameplay/pause transition draws. Test exact
     // original private programs rather than synthetic SPIR-V alone.
     unsigned run396_count=0;

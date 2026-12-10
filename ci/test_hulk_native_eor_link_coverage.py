@@ -556,6 +556,16 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertLess(gate.index(proof), gate.index("HasVerifiedPixelSpaceUi("))
         self.assertLess(gate.index(proof), gate.index("IdentifyLiveScalarProjection("))
         self.assertIn("contract.format.full_color_overwrites.Contains(frame.sequence,ordinal)", source)
+        # A cached aspect proof intentionally sets vertex=nullptr. RECTLIST
+        # coverage must still inspect the same original shader, rather than
+        # misclassifying a full-output postprocess as a fitted HUD.
+        self.assertIn("const auto* vertex=proof ? nullptr : pack.shaders->Find(digest,aot::Stage::Vertex)", source)
+        self.assertIn("if(decoded.rect_list && pipeline.original_rect_list) {", source)
+        self.assertIn("const auto* rect_vertex=vertex?vertex:pack.shaders->Find(digest,aot::Stage::Vertex)", source)
+        self.assertIn("aot::InspectRectStageInterface(rect_vertex->spirv,0u)", source)
+        self.assertNotIn("if(decoded.rect_list && pipeline.original_rect_list && vertex)", source)
+        self.assertIn("aot::OriginalFullscreenVertexProof(*vertex)", source)
+        self.assertIn("aot::OriginalFullscreenPixelProof(*pixel)", source)
 
     def test_standalone_input_tests_require_explicit_cpp_standard(self):
         # BUILD_WINDOWS configures native_port/tests as a separate CMake

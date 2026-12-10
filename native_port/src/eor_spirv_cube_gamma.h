@@ -100,6 +100,8 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     }
     emit(80,{type,original,components[0],components[1],components[2],components[3]});
   }
-  if(handled!=mask)fail();out[3]=next;return out;
+  if(handled!=mask)fail();
+  out[3]=next;
+  return out;
 }
 }

@@ -154,6 +154,24 @@ bool SupportsOriginalUnitWClipProgram(const Blob& vertex) {
          ScalarGuaranteedFullOutput(vertex.spirv,true);
 }
 
+FullscreenVertexProof OriginalFullscreenVertexProof(const Blob& vertex) {
+  if(vertex.stage!=Stage::Vertex)return {};
+  if(vertex.scalar_fullscreen_vertex)return *vertex.scalar_fullscreen_vertex;
+  FullscreenVertexProof proof;
+  if(!ScalarGuaranteedFullOutput(vertex.spirv,true))return proof;
+  proof.strict_clip=ScalarPreservesClipXYW(vertex.spirv,true,false,
+      &proof.depth_requires_w_at_least_one);
+  proof.admitted=proof.strict_clip || ScalarPreservesClipXYW(vertex.spirv,true,true,
+      &proof.depth_requires_w_at_least_one);
+  return proof;
+}
+bool OriginalFullscreenPixelProof(const Blob& pixel) {
+  if(pixel.stage!=Stage::Pixel)return false;
+  if(pixel.scalar_fullscreen_pixel)return *pixel.scalar_fullscreen_pixel;
+  // Only admissible with zero shared alpha flags and nonrejecting depth/stencil.
+  return ScalarGuaranteedFullOutput(pixel.spirv,false,true,true);
+}
+
 void ShaderBank::Load(const std::filesystem::path& path) {
   std::ifstream f(path, std::ios::binary | std::ios::ate);
   if (!f) throw std::invalid_argument("Private AOT shader bank missing");
@@ -202,6 +220,7 @@ void ShaderBank::Load(const std::filesystem::path& path) {
       blob.scalar_register_reads=AnalyzeScalarRegisterReads(blob.spirv);
       blob.scalar_preserves_clip_xyw=ScalarPreservesClipXYW(blob.spirv);
       blob.scalar_unit_w_clip_program=SupportsOriginalUnitWClipProgram(blob);
+      blob.scalar_fullscreen_vertex=OriginalFullscreenVertexProof(blob);
       blob.scalar_verified_world_view_position=VerifiedWorldViewPositionProgram(key,blob.spirv);
       if(const auto rows=Run396VerifiedPositionRows(key,blob.spirv)) {
         // 53DE807E uses the same World c7 and clip rows c11 ABI.
@@ -211,6 +230,7 @@ void ShaderBank::Load(const std::filesystem::path& path) {
         else blob.scalar_verified_clip_row_base=*rows;
       }
     } else {
+      blob.scalar_fullscreen_pixel=OriginalFullscreenPixelProof(blob);
       blob.fragment_output_mask=OriginalFragmentOutputMask(blob.spirv);
       blob.scalar_rt0_only=blob.fragment_output_mask && !(*blob.fragment_output_mask&0xfff0u);
     }

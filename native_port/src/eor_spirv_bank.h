@@ -43,6 +43,12 @@ struct SpirvImageCache {
     return *this;
   }
 };
+// Static fullscreen shader evidence. The caller still checks live alpha,
+// depth/stencil, vertex coordinates, render targets and material ownership.
+struct FullscreenVertexProof {
+  bool admitted=false,strict_clip=false,depth_requires_w_at_least_one=true;
+  bool operator==(const FullscreenVertexProof&) const=default;
+};
 struct Blob {
   Stage stage = Stage::Vertex;
   std::vector<uint32_t> spirv;
@@ -65,6 +71,8 @@ struct Blob {
   // Independently proved reflected Position rows. Unlike the historic
   // c11 family, these may occupy another register span in the USA bank.
   std::optional<uint32_t> scalar_verified_clip_row_base{};
+  std::optional<FullscreenVertexProof> scalar_fullscreen_vertex{};
+  std::optional<bool> scalar_fullscreen_pixel{};
 };
 inline std::optional<uint32_t> VerifiedPositionRowBase(const Blob& vertex) noexcept {
   if(vertex.stage!=Stage::Vertex)return {};
@@ -136,6 +144,8 @@ inline bool SameAuditedWorldViewProgram(const Blob& candidate,const Blob& audite
       SamePositionExecutable(candidate.spirv,audited.spirv);
 }
 bool SupportsOriginalUnitWClipProgram(const Blob& vertex);
+FullscreenVertexProof OriginalFullscreenVertexProof(const Blob& vertex);
+bool OriginalFullscreenPixelProof(const Blob& pixel);
 // Four bits per original color location; nullopt is an unsupported interface.
 std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> words);
 bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words);

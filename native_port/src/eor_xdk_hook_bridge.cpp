@@ -4926,18 +4926,15 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
       const auto* pixel=pack.shaders->Find(*ps,aot::Stage::Pixel);
       const auto alpha=gpu::ResolveOriginalScalarAlpha(*call.observed_shader_constants->fixed_graphics_state);
       if(!vertex || !pixel || !alpha || alpha->flags ||
-         !aot::ScalarGuaranteedFullOutput(vertex->spirv,true) ||
          // OriginalFullColorOverwriteState above already proves stencil
          // cannot reject and depth disabled or ALWAYS, with full color writes.
-         // A real original FragDepth export cannot reject color coverage
-         // in this state. The target graph still tracks depth separately.
-         !aot::ScalarGuaranteedFullOutput(pixel->spirv,false,true,true))continue;
-      // The fullscreen overwrite proof must use the same real unit-W
-      // screen programs as the projection gate. A shader replacing W
-      // with one is admissible only after validating every input W.
-      bool depth_requires_w_at_least_one=true;
-      const bool strict_clip=aot::ScalarPreservesClipXYW(vertex->spirv,true,false,&depth_requires_w_at_least_one);
-      if(!strict_clip && !aot::ScalarPreservesClipXYW(vertex->spirv,true,true,&depth_requires_w_at_least_one))continue;
+         !aot::OriginalFullscreenPixelProof(*pixel))continue;
+      // Static proof belongs to the immutable bank generation. Live geometry,
+      // alpha, depth/stencil and exact effect ownership remain per Draw.
+      const auto clip=aot::OriginalFullscreenVertexProof(*vertex);
+      if(!clip.admitted)continue;
+      const bool strict_clip=clip.strict_clip;
+      const bool depth_requires_w_at_least_one=clip.depth_requires_w_at_least_one;
       const auto interface=gpu::live::InspectScalarInterface(*vertex);
       const auto geometry=gpu::live::DecodeOriginalRuntimeGeometry(call,interface);
       // The existing depth proof's false flag means exact input Z, zero
@@ -5987,13 +5984,19 @@ struct AutomaticEorOwner {
                         scalar_analysis.Get(*pack.shaders,digest,aot::Stage::Vertex).interface);
                   const auto& decoded=prepared_geometry?*prepared_geometry:*owned_geometry;
                   bool rect_depth_proven=false;
-                  if(decoded.rect_list && pipeline.original_rect_list && vertex) {
-                    bool requires_w_at_least_one=true;
-                    const auto rect_interface=aot::InspectRectStageInterface(vertex->spirv,0u);
-                    rect_depth_proven=rect_interface && !rect_interface->clip_count &&
-                        aot::ScalarPreservesClipXYW(
-                            vertex->spirv,true,true,&requires_w_at_least_one) &&
-                        !requires_w_at_least_one;
+                  if(decoded.rect_list && pipeline.original_rect_list) {
+                    // ProjectionAt deliberately skips fetching vertex on a cache
+                    // hit. That proof does not include RECTLIST depth/interface
+                    // semantics; recover the same immutable VS in either path.
+                    const auto* rect_vertex=vertex?vertex:pack.shaders->Find(digest,aot::Stage::Vertex);
+                    if(rect_vertex) {
+                      bool requires_w_at_least_one=true;
+                      const auto rect_interface=aot::InspectRectStageInterface(rect_vertex->spirv,0u);
+                      rect_depth_proven=rect_interface && !rect_interface->clip_count &&
+                          aot::ScalarPreservesClipXYW(
+                              rect_vertex->spirv,true,true,&requires_w_at_least_one) &&
+                          !requires_w_at_least_one;
+                    }
                   }
                   if(gpu::live::CoversOriginalFullscreenGeometry(decoded,rect_depth_proven))
                     pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::FullOutputPost;
