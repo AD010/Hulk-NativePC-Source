@@ -692,34 +692,37 @@ inline DecodedRuntimeGeometry DecodeOriginalRuntimeGeometry(
   const auto index_count=xdk::VerifiedRuntimeIndexCount(call,primitive,count);
   if(!index_count || count>1048576u || *index_count>3145728u)
     throw std::invalid_argument("Unsupported transient topology or draw size");
-  std::vector<uint32_t> sequence;sequence.reserve(count);
-  if(indexed && !xdk::HasRequiredReplayIndexPayload(call))
-    throw std::invalid_argument("Unverified transient index buffer");
-  for(uint32_t i=0;i<count;++i) {
-    int64_t effective=0;
-    if(indexed) {
+  std::vector<uint32_t> sequence,owners;
+  if(indexed) {
+    if(!xdk::HasRequiredReplayIndexPayload(call))
+      throw std::invalid_argument("Unverified transient index buffer");
+    sequence.reserve(count);
+    for(uint32_t i=0;i<count;++i) {
       if(uint64_t(indexed->first_index)+i>UINT32_MAX)
         throw std::invalid_argument("Transient index offset overflow");
       const auto value=call.index_binding->Read(call.source_ib->bytes,indexed->first_index+i);
       if(!value)throw std::invalid_argument("Transient index outside source allocation");
-      effective=int64_t(*value)+indexed->base_vertex;
-    } else effective=int64_t(vertices->start_vertex)+i;
-    if(effective<0 || effective>UINT32_MAX)
-      throw std::invalid_argument("Transient effective vertex outside range");
-    sequence.push_back(static_cast<uint32_t>(effective));
-  }
-  const auto owners=CompactRuntimeIndices(sequence);
+      const int64_t effective=int64_t(*value)+indexed->base_vertex;
+      if(effective<0 || effective>UINT32_MAX)
+        throw std::invalid_argument("Transient effective vertex outside range");
+      sequence.push_back(static_cast<uint32_t>(effective));
+    }
+    owners=CompactRuntimeIndices(sequence);
+  } else owners=LinearRuntimeIndices(vertices->start_vertex,count,sequence);
   DecodedRuntimeGeometry out;out.vertex_count=static_cast<uint32_t>(owners.size());
   out.point_list=xdk::IsOriginalRuntimePointDraw(call);
   out.line_list=xdk::IsOriginalRuntimeLineDraw(call);
   out.rect_list=xdk::IsOriginalRuntimeRectDraw(call);
-  out.indices.reserve(*index_count);
-  if(out.point_list || out.rect_list || primitive==xdk::kOriginalTriangleList)out.indices=sequence;
-  else for(uint32_t i=0;i<*index_count;++i) {
-    const auto position=out.line_list?xdk::OriginalLineListSourcePosition(primitive,i):
-        xdk::OriginalTriangleListSourcePosition(primitive,i);
-    if(position>=sequence.size())throw std::logic_error("Transient topology outside source sequence");
-    out.indices.push_back(sequence[position]);
+  if(out.point_list || out.rect_list || primitive==xdk::kOriginalTriangleList)
+    out.indices=std::move(sequence);
+  else {
+    out.indices.reserve(*index_count);
+    for(uint32_t i=0;i<*index_count;++i) {
+      const auto position=out.line_list?xdk::OriginalLineListSourcePosition(primitive,i):
+          xdk::OriginalTriangleListSourcePosition(primitive,i);
+      if(position>=sequence.size())throw std::logic_error("Transient topology outside source sequence");
+      out.indices.push_back(sequence[position]);
+    }
   }
   if(out.indices.size()!=*index_count)throw std::logic_error("Transient index count mismatch");
   struct DecodingStream {

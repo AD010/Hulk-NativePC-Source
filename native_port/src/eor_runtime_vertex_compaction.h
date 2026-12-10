@@ -10,6 +10,21 @@
 #include <vector>
 
 namespace hulk::eor::gpu::live {
+// DrawVertices already defines a strictly increasing effective sequence.
+// Generate its exact owner and compact-index arrays directly, without
+// sorting or reinterpreting the original start vertex as a buffer offset.
+inline std::vector<uint32_t> LinearRuntimeIndices(uint32_t first,uint32_t count,
+    std::vector<uint32_t>& indices) {
+  if(!count || count>1048576u || uint64_t(first)+count>uint64_t(UINT32_MAX)+1u)
+    throw std::invalid_argument("Invalid original transient linear vertex range");
+  std::vector<uint32_t> owners(count);
+  indices.resize(count);
+  for(uint32_t i=0;i<count;++i) {
+    owners[i]=first+i;
+    indices[i]=i;
+  }
+  return owners;
+}
 // Compact exact effective indices. Keep the source order of unique
 // vertices stable across Draws, without decoding unused vertex holes.
 // The scalar vertex ABI rejects VertexIndex builtins before calling this.

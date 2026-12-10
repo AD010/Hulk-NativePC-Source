@@ -54,6 +54,35 @@ static void Run(){
 
 int main(){
   linearized_test::Run();
+  // The old generic sequence/compaction path is the differential oracle.
+  // Cover the full unsigned vertex range, including a last vertex at UINT32_MAX.
+  uint32_t linear_rng=0x9e3779b9u;
+  for(uint32_t trial=0;trial<8192u;++trial) {
+    const uint32_t count=1u+trial%1024u;
+    linear_rng=linear_rng*1664525u+1013904223u;
+    const uint32_t first=trial%4u==0 ? UINT32_MAX-count+1u :
+        static_cast<uint32_t>(uint64_t(linear_rng)%(uint64_t(UINT32_MAX)-count+2u));
+    std::vector<uint32_t> reference;
+    reference.reserve(count);
+    for(uint32_t i=0;i<count;++i)reference.push_back(first+i);
+    const auto expected=CompactRuntimeIndices(reference);
+    std::vector<uint32_t> sequence{99u,100u};
+    const auto actual=LinearRuntimeIndices(first,count,sequence);
+    Check(actual==expected && sequence==reference);
+  }
+  std::vector<uint32_t> maximum;
+  auto largest=LinearRuntimeIndices(UINT32_MAX-1048575u,1048576u,maximum);
+  Check(largest.front()==UINT32_MAX-1048575u && largest.back()==UINT32_MAX &&
+        maximum.front()==0u && maximum.back()==1048575u);
+  for(auto invalid: {std::array<uint32_t,2>{0u,0u}, {0u,1048577u},
+      {UINT32_MAX,2u}, {UINT32_MAX-1048574u,1048576u}}) {
+    std::vector<uint32_t> untouched{123u};
+    bool failed=false;
+    try{(void)LinearRuntimeIndices(invalid[0],invalid[1],untouched);}
+    catch(const std::invalid_argument&){failed=true;}
+    Check(failed && untouched==std::vector<uint32_t>{123u});
+  }
+  std::cout<<"8192 linear sequence differentials and overflow boundaries PASS\n";
   using hulk::eor::gpu::OriginalVertexStorageKind;
   for(bool runtime:{false,true}) {
     Check(OriginalVertexStorageKind(1,1,true,runtime,false)==3);
