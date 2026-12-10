@@ -244,29 +244,46 @@ struct OriginalNativeTargetGraph {
 };
 // Original USA selector 4: single-sample packed depth snapshot. The exact
 // rectangle and destination POINT may name a shadow atlas subregion.
-inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand& cmd,
-    bool independent_epochs=false) noexcept {
-  if(cmd.kind!=xdk::CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[3] ||
+struct OriginalDepthSnapshotSource {
+  uint32_t owner=0;
+  xdk::OriginalSurfaceExtent extent{};
+  uint32_t encoding=0;
+};
+inline std::optional<OriginalDepthSnapshotSource> OriginalDepthResolveLayout(
+    const xdk::RawCommand& cmd,bool independent_epochs=false) noexcept {
+  if(cmd.kind!=xdk::CommandKind::Resolve || cmd.gpr[1]!=4u || !cmd.gpr[0] || !cmd.gpr[3] ||
      cmd.gpr[5] || cmd.gpr[6] ||
      ((cmd.gpr[2] || cmd.gpr[4]) && !cmd.captured_resolve) ||
-     !cmd.captured_resolve_targets || !cmd.captured_resolve_fixed)return {};
+     !cmd.captured_resolve_targets)return {};
   const auto& live=*cmd.captured_resolve_targets;
+  const auto* fixed=cmd.captured_resolve_fixed.get();
   if(live.original_guest_device!=cmd.gpr[0] ||
-     cmd.captured_resolve_fixed->original_guest_device!=cmd.gpr[0] || !live.original_depth_guest_object ||
+     (fixed && fixed->original_guest_device!=cmd.gpr[0]) || !live.original_depth_guest_object ||
      !live.original_depth_extent)return {};
   const auto size=*live.original_depth_extent;
-  const auto surface=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2000u);
-  const auto depth=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u);
-  if(!size.width || !size.height || size.width>8192u || size.height>8192u ||
-     !surface || !depth || ((*surface>>16u)&3u))return {};
-  const bool independent_storage=independent_epochs && live.original_depth_description &&
-      xdk::ReadIndependentLogicalSurfaceShape(*live.original_depth_description,
-          live.original_depth_guest_object,size,true,surface,depth).has_value();
-  if(!independent_storage && (*surface&0x3fffu)<size.width)return {};
+  const auto owner=live.original_depth_guest_object;
+  if(!size.width || !size.height || size.width>8192u || size.height>8192u)return {};
+  const auto surface=fixed?fixed->ReadOriginalXenosRegister(0x2000u):std::nullopt;
+  const auto depth=fixed?fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
+  if(independent_epochs && live.original_depth_description) {
+    // The exact logical image owns its depth encoding and sample count.
+    // The captured register shadow only corroborates this when present.
+    const auto logical=xdk::ReadIndependentLogicalSurfaceShape(*live.original_depth_description,
+        owner,size,true,surface,depth);
+    if(!logical || logical->samples!=1u)return {};
+    return OriginalDepthSnapshotSource{owner,size,logical->encoding};
+  }
+  // Retained compatibility handoffs still require original backing proof.
+  if(!surface || !depth || ((*surface>>16u)&3u) || (*surface&0x3fffu)<size.width)return {};
+  const auto encoding=(*depth>>16u)&1u;
   if(live.original_depth_description &&
-     !xdk::MatchesLogicalSurface(*live.original_depth_description,live.original_depth_guest_object,
-         size,1u,(*depth>>16u)&1u,true))return {};
-  return live.original_depth_guest_object;
+     !xdk::MatchesLogicalSurface(*live.original_depth_description,owner,size,1u,encoding,true))return {};
+  return OriginalDepthSnapshotSource{owner,size,encoding};
+}
+inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand& cmd,
+    bool independent_epochs=false) noexcept {
+  const auto layout=OriginalDepthResolveLayout(cmd,independent_epochs);
+  return layout?std::optional<uint32_t>{layout->owner}:std::nullopt;
 }
 // Playback must consume the same independently verified layout contract
 // as the target planner. Still require the exact graph-owned source and
@@ -274,15 +291,15 @@ inline std::optional<uint32_t> OriginalDepthResolveSource(const xdk::RawCommand&
 inline std::optional<uint32_t> OriginalGraphDepthResolveSource(
     const OriginalNativeTargetGraph& graph,const xdk::RawCommand& cmd,
     bool independent_epochs) noexcept {
-  const auto id=OriginalDepthResolveSource(cmd,independent_epochs);
-  if(!id || !graph.HasDepthImage(*id) || !graph.HasDepthResolveSource(cmd.gpr[3],*id) ||
-     graph.Samples(*id,0u)!=1u || graph.Samples(cmd.gpr[3],0u)!=1u)return {};
-  const auto extent=graph.extents.find(*id);
-  if(extent==graph.extents.end() ||
-     extent->second!=*cmd.captured_resolve_targets->original_depth_extent)return {};
-  const auto encoding=cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u);
-  const bool float24=((*encoding>>16u)&1u)!=0u;
-  if(graph.float24_depth_owners.contains(*id)!=float24 ||
+  const auto layout=OriginalDepthResolveLayout(cmd,independent_epochs);
+  if(!layout)return {};
+  const auto id=layout->owner;
+  if(!graph.HasDepthImage(id) || !graph.HasDepthResolveSource(cmd.gpr[3],id) ||
+     graph.Samples(id,0u)!=1u || graph.Samples(cmd.gpr[3],0u)!=1u)return {};
+  const auto extent=graph.extents.find(id);
+  if(extent==graph.extents.end() || extent->second!=layout->extent)return {};
+  const bool float24=layout->encoding!=0u;
+  if(graph.float24_depth_owners.contains(id)!=float24 ||
      graph.HasFloat24DepthResolve(cmd.gpr[3])!=float24)return {};
   return id;
 }
@@ -924,12 +941,9 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   // If the depth destination is bound by the original game, its exact
   // live texture-fetch descriptor proves the allocation extent independently
   // of the DSV. Never infer a larger shadow atlas from the RECT/POINT alone.
-  const auto observed_depth_destination=[&](const xdk::RawCommand& resolve,bool& conflict)
+  const auto observed_depth_destination=[&](const xdk::RawCommand& resolve,uint32_t expected_format,bool& conflict)
       ->std::optional<xdk::OriginalSurfaceExtent> {
     std::optional<xdk::OriginalSurfaceExtent> found;
-    const auto encoding=resolve.captured_resolve_fixed?resolve.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
-    if(!encoding){conflict=true;return {};}
-    const auto expected_format=((*encoding>>16u)&1u)?23u:22u;
     if(const auto& live=resolve.captured_resolve_destination) {
       if(live->object!=resolve.gpr[3] || live->format!=expected_format ||
          !live->width || !live->height || live->width>8192u || live->height>8192u) {
@@ -1130,11 +1144,10 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
     } else if(cmd.kind==xdk::CommandKind::Resolve) {
       if(cmd.gpr[1]==4u) {
         shared_color_evidence.Invalidate();
-        const auto id=OriginalDepthResolveSource(cmd,independent_epochs);
-        const auto encoding=cmd.captured_resolve_fixed?cmd.captured_resolve_fixed->ReadOriginalXenosRegister(0x2002u):std::nullopt;
-        if(!id || !encoding || !register_extent(*id,*cmd.captured_resolve_targets->original_depth_extent) ||
-           !register_samples(*id,1u) || !register_depth(*id,((*encoding>>16u)&1u)?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8))return reject("unverified original depth Resolve surface or encoding");
-        depths.insert(*id);output.format.depth=NativeDepthFormat::D24S8;
+        const auto layout=OriginalDepthResolveLayout(cmd,independent_epochs);
+        if(!layout || !register_extent(layout->owner,layout->extent) ||
+           !register_samples(layout->owner,1u) || !register_depth(layout->owner,layout->encoding?NativeDepthFormat::D24FS8:NativeDepthFormat::D24S8))return reject("unverified original depth Resolve surface or encoding");
+        depths.insert(layout->owner);output.format.depth=NativeDepthFormat::D24S8;
         continue;
       }
       // The selected upper slot owns its own format and extent. RT0
@@ -1709,7 +1722,8 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           // The first copy to this destination validates all later VS/PS reads.
           // Subsequent tiles reuse that extent and still check their source and region.
           std::optional<xdk::OriginalSurfaceExtent> sampled_extent;
-          if(!graph.HasDepthResolve(dest))sampled_extent=observed_depth_destination(cmd,conflict);
+          if(!graph.HasDepthResolve(dest))sampled_extent=observed_depth_destination(cmd,
+              graph.float24_depth_owners.contains(*id)?23u:22u,conflict);
           else if(const auto& live=cmd.captured_resolve_destination) {
             const auto expected_format=graph.float24_depth_owners.contains(*id)?23u:22u;
             if(live->object!=dest || live->format!=expected_format ||

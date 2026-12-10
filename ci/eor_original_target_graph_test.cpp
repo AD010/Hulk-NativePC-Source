@@ -1211,6 +1211,34 @@ int main() {
         shadow_logical.commands[3],native_format.original_independent_surface_epochs)==8u);
     assert(!gpu::OriginalGraphDepthResolveSource(native_format.original_graph,
         shadow_logical.commands[3],false));
+    // A native depth snapshot has no fixed-function draw state. Remove
+    // the console shadow only at Resolve, preserving the real clear and
+    // original object/destination identities. Both planner and executor
+    // must use the same authenticated independent shape.
+    auto shadow_no_registers=shadow_logical;
+    auto& logical_resolve=shadow_no_registers.commands[3];
+    logical_resolve.captured_resolve_fixed.reset();
+    const auto logical_plan=gpu::PlanOriginalNativeTargetPrefix(
+        shadow_no_registers,1u,5u,{1280,720},{2560,1600});
+    assert(logical_plan && logical_plan->graph==native_depth->graph);
+    assert(gpu::OriginalGraphDepthResolveSource(logical_plan->graph,logical_resolve,true)==8u);
+    assert(!gpu::OriginalDepthResolveSource(logical_resolve,false));
+    auto logical_bad=logical_resolve;
+    auto wrong_desc=std::make_shared<OriginalVsMatrices>(*logical_resolve.captured_resolve_targets);
+    logical_bad.captured_resolve_targets=wrong_desc;
+    wrong_desc->original_depth_description.reset();
+    assert(!gpu::OriginalDepthResolveSource(logical_bad,true));
+    wrong_desc->original_depth_description=OriginalSurfaceObject{8u,{1024u,1024u},4u,0u,0u};
+    assert(!gpu::OriginalDepthResolveSource(logical_bad,true));
+    wrong_desc->original_depth_description=OriginalSurfaceObject{9u,{1024u,1024u},1u,0u,0u};
+    assert(!gpu::OriginalDepthResolveSource(logical_bad,true));
+    wrong_desc->original_depth_description=OriginalSurfaceObject{8u,{1024u,1024u},1u,0u,1u};
+    assert(!gpu::OriginalGraphDepthResolveSource(logical_plan->graph,logical_bad,true));
+    logical_bad.captured_resolve_fixed=shadow_logical.commands[3].captured_resolve_fixed;
+    assert(!gpu::OriginalDepthResolveSource(logical_bad,true)); // conflicting encoding
+    auto incompatible=shadow_no_registers;
+    incompatible.commands[3].captured_resolve_destination->format=23u;
+    assert(!gpu::PlanOriginalNativeTargetPrefix(incompatible,1u,5u,{1280,720},{2560,1600}));
     auto bad_graph=native_format.original_graph;
     bad_graph.depth_resolves.clear();
     assert(!gpu::OriginalGraphDepthResolveSource(bad_graph,shadow_logical.commands[3],true));

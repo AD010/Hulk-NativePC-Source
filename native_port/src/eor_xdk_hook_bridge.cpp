@@ -4016,10 +4016,18 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
         else if(!slot)event.captured_resolve_color_owner=state->original_rt0_guest_object;
         if(((slot<4u && event.captured_resolve_color_owner) ||
             (slot==4u && state->original_depth_guest_object)) && REXCVAR_GET(hulk_eor_vulkan_replay)) {
-          if(const auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base)) {
+          const auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base);
+          // Selector 4 consumes a single-sample logical depth image, not
+          // the raster pipeline. Preserve its authentic object if the
+          // compatibility register shadow is unavailable. Only the
+          // independent lifetime/graph proof can authorize that copy.
+          const auto logical_depth=slot==4u && state->original_depth_description && state->original_depth_extent?
+              ReadIndependentLogicalSurfaceShape(*state->original_depth_description,
+                  state->original_depth_guest_object,*state->original_depth_extent,true):std::nullopt;
+          if(fixed || (logical_depth && logical_depth->samples==1u)) {
             try {
               event.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(std::move(*state));
-              event.captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(*fixed);
+              if(fixed)event.captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(*fixed);
             } catch(const std::bad_alloc&) {
               event.captured_resolve_targets.reset();
               event.captured_resolve_fixed.reset();
