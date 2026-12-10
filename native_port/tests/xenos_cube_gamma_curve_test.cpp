@@ -26,7 +26,7 @@ int main() {
   }
 
   // Exhaustively check every source byte: output must remain bounded and
-  // monotonic, with no discontinuity or >1 overshoot near the upper segment.
+  // monotonic, with no range violation or non-monotonic boundary step.
   float previous=-1.0f;
   for(unsigned code=0;code<=255;++code) {
     const float gamma=static_cast<float>(code)/255.0f;
