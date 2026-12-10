@@ -3631,6 +3631,20 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
         const bool captured=REXCVAR_GET(hulk_eor_vulkan_replay)?
             CaptureUsaReplayShaderRegisters(ctx.r3.u32,ReadGuest,guest_base,*constants,stage_fixed):
             CaptureUsaAllShaderRegisters(ctx.r3.u32,ReadGuest,guest_base,*constants);
+        if(captured && constants->fixed_graphics_state && draw.original_engine_shader_method) {
+          const auto& owner=*draw.original_engine_shader_method;
+          const auto& live=*draw.observed_vs_matrices;
+          auto& fixed=*constants->fixed_graphics_state;
+          if(owner.original_pass_vs_ps_xdk_binding_verified && owner.original_pass_state_record_captured &&
+             fixed.original_guest_device==live.original_guest_device) {
+            const auto writes=g_source_pass_history.FindDepthWrites(guest_base,owner.original_pass_material_context_guest,
+                owner.original_pass_state_one_based,live.original_guest_device,owner.original_pass_state_record,
+                owner.original_pass_vertex_handle_entry_guest,owner.original_pass_pixel_handle_entry_guest);
+            const auto control=fixed.ReadOriginalXenosRegister(0x2200u);
+            if(writes && writes->fields && control && writes->Matches(native::DecodeLegacyDepthControl(*control)))
+              fixed.original_engine_depth_writes=writes;
+          }
+        }
         if(captured)draw.observed_shader_constants=std::move(constants);
       } catch (const std::bad_alloc&) {
         // Never crash game logic on a diagnostic snapshot allocation.

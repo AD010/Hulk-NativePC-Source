@@ -65,7 +65,33 @@ class OriginalObservedPassHistory {
     entries_.erase(context);
     if(entries_.size()>=4096u)return;
     if(const auto tables=ReadTables(base,context,read)) {
-      try {entries_.emplace(context,Entry{state,*tables});}
+      Entry entry{state,*tables};
+      // Read the render-state records at the actual setter invocation,
+      // not once per Draw. Later Draws only match this bounded witness
+      // against the current pass/stages and the real fixed-state snapshot.
+      if(state && state<=512u) {
+        const uint64_t start=uint64_t((*tables)[0])+uint64_t(state-1u)*92u;
+        DepthWitness depth{};
+        if(start+depth.record.size()<=0x100000000ull &&
+           read(base,uint32_t(start),depth.record.data(),depth.record.size()) &&
+           depth.record[88]!=std::byte{}) {
+          const auto reader=[&](uint32_t address,std::byte* data,size_t size) {
+            return read(base,address,data,size);
+          };
+          const auto device=native::ReadOriginalEorRenderDevice(reader);
+          if(device) {
+            const auto dsv=native::ReadNativeDepthSourceWord(uint64_t(*device)+0x30a8u,reader);
+            if(dsv) {
+              const auto writes=native::ReadEngineDepthWrites(context,depth.record,*device,*dsv!=0u,reader);
+              if(writes && writes->fields) {
+                depth.device=*device;depth.writes=*writes;
+                entry.depth=depth;
+              }
+            }
+          }
+        }
+      }
+      try {entries_.emplace(context,std::move(entry));}
       catch(...) {} // absence is safer than reusing a stale setter
     }
   }
@@ -81,9 +107,27 @@ class OriginalObservedPassHistory {
     // rejects it rather than falling back to an older shader-method scope.
     return entry.state;
   }
+  std::optional<native::NativeDepthWrites> FindDepthWrites(void* base,uint32_t context,
+      uint32_t state,uint32_t device,const std::array<std::byte,92>& record,
+      uint32_t vertex_entry,uint32_t pixel_entry) const noexcept {
+    if(!base || base_!=base || !context || !device)return {};
+    const auto found=entries_.find(context);
+    if(found==entries_.end())return {};
+    const auto& entry=found->second;
+    if(entry.state!=state || !entry.depth || entry.depth->device!=device ||
+       entry.depth->record!=record ||
+       uint64_t(entry.tables[1])+8u*std::to_integer<uint32_t>(record[84])!=vertex_entry ||
+       uint64_t(entry.tables[2])+8u*std::to_integer<uint32_t>(record[85])!=pixel_entry)return {};
+    return entry.depth->writes;
+  }
  private:
   using Tables=std::array<uint32_t,3>;
-  struct Entry {uint32_t state=0;Tables tables{};};
+  struct DepthWitness {
+    uint32_t device=0;
+    std::array<std::byte,92> record{};
+    native::NativeDepthWrites writes{};
+  };
+  struct Entry {uint32_t state=0;Tables tables{};std::optional<DepthWitness> depth{};};
   static std::optional<Tables> ReadTables(void* base,uint32_t context,
                                          ReadGuestBytes read) noexcept {
     std::array<std::byte,28> bytes{};

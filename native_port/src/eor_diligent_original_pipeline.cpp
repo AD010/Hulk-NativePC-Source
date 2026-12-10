@@ -48,14 +48,14 @@ std::optional<Diligent::COMPARISON_FUNCTION> OriginalCompare(
       COMPARISON_FUNC_ALWAYS};
   return encoded<values.size()?std::optional{values[encoded]}:std::nullopt;
 }
-Diligent::StencilOpDesc OriginalStencilFace(uint32_t encoded) noexcept {
+Diligent::StencilOpDesc OriginalStencilFace(const native::NativeStencilFace& face) noexcept {
   using namespace Diligent;
   constexpr std::array<STENCIL_OP,8> ops{
       STENCIL_OP_KEEP,STENCIL_OP_ZERO,STENCIL_OP_REPLACE,
       STENCIL_OP_INCR_SAT,STENCIL_OP_DECR_SAT,STENCIL_OP_INVERT,
       STENCIL_OP_INCR_WRAP,STENCIL_OP_DECR_WRAP};
-  return {ops[(encoded>>3u)&7u],ops[(encoded>>9u)&7u],
-          ops[(encoded>>6u)&7u],*OriginalCompare(encoded&7u)};
+  return {ops[uint32_t(face.fail)],ops[uint32_t(face.depth_fail)],
+          ops[uint32_t(face.pass)],*OriginalCompare(uint32_t(face.compare))};
 }
 std::optional<Diligent::BLEND_FACTOR> OriginalBlend(uint32_t encoded,
                                                    bool alpha) noexcept {
@@ -114,10 +114,11 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   const auto clip=source.ReadOriginalXenosRegister(0x2204u);
   if(!depth || !color || !raster || !samples || !original_depth_rt || !clip)
     return {};
+  auto depth_state=native::ResolveNativeDepthControl(*depth,source.original_engine_depth_writes);
   if(original_rect_list) {
     if(source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)return {};
     *raster=xdk::ReferenceRectRasterWord(*raster);
-    *depth=xdk::ReferenceRectDepthWord(*depth);
+    depth_state.two_sided=false;
   }
   // A source-proven physical attachment is required for every active
   // slot. Validate formats independently from the captured XDK words.
@@ -139,8 +140,8 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   const bool float24=((*original_depth_rt>>16u)&1u)!=0u;
   if(source_proven_attachments.DSVFormat!=TEX_FORMAT_UNKNOWN) {
     if(source_proven_attachments.DSVFormat==TEX_FORMAT_D32_FLOAT_S8X24_UINT) {
-      if(((*depth&3u) && !float24) || !source_proven_attachments.NumRenderTargets)return {};
-    } else if(source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT || ((*depth&3u) && float24))return {};
+      if(((depth_state.depth_test || depth_state.stencil_test) && !float24) || !source_proven_attachments.NumRenderTargets)return {};
+    } else if(source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT || ((depth_state.depth_test || depth_state.stencil_test) && float24))return {};
   }
   if(source_proven_attachments.PrimitiveTopology==PRIMITIVE_TOPOLOGY_LINE_LIST) {
     const auto width=source.ReadOriginalXenosRegister(0x2282u);
@@ -165,37 +166,37 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     return {};
   if(!source_proven_attachments.NumRenderTargets) {
     const auto mask=source.ReadOriginalXenosRegister(0x2104u);
-    if(!mask || *mask || !(*depth&3u) || (*color&0x10u) ||
+    if(!mask || *mask || !(depth_state.depth_test || depth_state.stencil_test) || (*color&0x10u) ||
        source_proven_attachments.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT)return {};
     for(const auto format:source_proven_attachments.RTVFormats)
       if(format!=TEX_FORMAT_UNKNOWN)return {};
   } else if(!xdk::ResolveOriginalBlendConstants(source,source_proven_attachments.NumRenderTargets))return {};
-  const auto compare=OriginalCompare((*depth>>4u)&7u);
+  const auto compare=OriginalCompare(uint32_t(depth_state.compare));
   if(!compare)return {};
   auto result=source_proven_attachments;
   result.SmplDesc.Count=static_cast<Uint8>(*samples);
   // Attachments are source-owned by the caller. A depth-enabled original
   // game Draw cannot be represented by an absent Vulkan depth attachment.
-  const bool z_enabled=(*depth&2u)!=0u;
+  const bool z_enabled=depth_state.depth_test;
   if(z_enabled && result.DSVFormat==TEX_FORMAT_UNKNOWN)return {};
   result.DepthStencilDesc.DepthEnable=z_enabled;
-  result.DepthStencilDesc.DepthWriteEnable=z_enabled && ((*depth&4u)!=0u);
+  result.DepthStencilDesc.DepthWriteEnable=z_enabled && depth_state.depth_write;
   result.DepthStencilDesc.DepthFunc=*compare;
   auto& stencil=result.DepthStencilDesc;
-  stencil.StencilEnable=(*depth&1u)!=0u;
+  stencil.StencilEnable=depth_state.stencil_test;
   if(stencil.StencilEnable) {
     if(result.DSVFormat!=TEX_FORMAT_D24_UNORM_S8_UINT && result.DSVFormat!=TEX_FORMAT_D32_FLOAT_S8X24_UINT)return {};
     const auto front=source.ReadOriginalXenosRegister(0x210du);
     const auto back=source.ReadOriginalXenosRegister(0x210cu);
     if(!front || !back)return {};
-    const bool two_sided=(*depth&0x80u)!=0;
+    const bool two_sided=depth_state.two_sided;
     // Diligent exposes a single dynamic reference and shared masks.
     // Preserve independent front/back ops; don't merge distinct masks.
     if(two_sided && ((*front^*back)&0x00ffffffu))return {};
     stencil.StencilReadMask=static_cast<Uint8>(*front>>8u);
     stencil.StencilWriteMask=static_cast<Uint8>(*front>>16u);
-    stencil.FrontFace=OriginalStencilFace(*depth>>8u);
-    stencil.BackFace=two_sided ? OriginalStencilFace(*depth>>20u) : stencil.FrontFace;
+    stencil.FrontFace=OriginalStencilFace(depth_state.front);
+    stencil.BackFace=two_sided ? OriginalStencilFace(depth_state.back) : stencil.FrontFace;
   }
   if(original_rect_list) {
     const auto bias=xdk::DecodeRectDepthBias(*raster,

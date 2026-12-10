@@ -13,6 +13,7 @@
 #include "eor_original_blend.h"
 #include "eor_original_surface_object.h"
 #include "eor_original_register_window.h"
+#include "eor_native_depth_control.h"
 
 namespace hulk::eor::xdk {
 struct OriginalRasterWindow {
@@ -232,6 +233,7 @@ struct OriginalXdkFixedGraphicsState {
   static constexpr size_t kTotalRegisters=121u;
   uint32_t original_guest_device=0;
   std::array<uint32_t,kTotalRegisters> original_register_values{};
+  std::optional<native::NativeDepthWrites> original_engine_depth_writes{};
   std::optional<uint32_t> ReadOriginalXenosRegister(
       uint32_t source_register) const noexcept {
     size_t base=0;
