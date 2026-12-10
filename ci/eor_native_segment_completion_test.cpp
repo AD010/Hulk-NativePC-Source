@@ -10,6 +10,19 @@
 #include <thread>
 using namespace hulk::eor::gpu;
 static void Check(bool v){if(!v)std::abort();}
+static void TestNativeGuestEventFlag(){
+  uint64_t cases=0;
+  for(uint32_t low=0;low<64u;++low)for(uint32_t high=0;high<1024u;++high)
+    for(uint32_t count:{0u,1u,2u,3u,16384u,0xffffffffu}){
+      const uint32_t word=((high*0x9e3779b9u)&~0x3fu)|low;
+      unsigned phase=0;
+      const bool accepted=ImportNativeGuestEventFlag(count,[&](){Check(phase==0);++phase;return word;},
+          [&](uint32_t bits){Check(phase==1 && bits==low);++phase;});
+      Check(accepted==(count==1u) && phase==(accepted?2u:0u));
+      ++cases;
+    }
+  std::cout<<cases<<" native event flag import cases passed\n";
+}
 static void TestNativeGuestDirectConstants(){
   uint64_t cases=0;
   for(uint32_t index=0;index<65536u;++index)for(uint32_t high:{0u,0x10000u,0x12340000u,0xffff0000u})
@@ -1124,6 +1137,7 @@ int main(){
   TestNativeGuestSignalDelivery();
   TestNativeGuestMemoryDelivery();
   TestNativeGuestPacketAddress();
+  TestNativeGuestEventFlag();
   TestNativeGuestDirectConstants();
   TestNativeGuestConstantImport();
   TestNativeGuestDrawImport();
