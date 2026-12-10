@@ -5577,7 +5577,7 @@ struct AutomaticEorOwner {
         const bool requested=rex::cvar::Query<bool>("hulk_eor_spatial_aa");
         window->SetSpatialAa(requested);
         const bool presented=window->CompositeOriginalColor(color,rect,size,rex::cvar::Query<bool>("vsync"));
-        if(presented && requested && !window->SpatialAaApplied()) {
+        if(presented && requested && window->SpatialAaUnavailable()) {
           // An unavailable optional pass must not make the settings UI
           // claim it ran. Disable only the live preference; leave the
           // stored preference available for a future supported device.
