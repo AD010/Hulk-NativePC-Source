@@ -353,7 +353,7 @@ inline bool VerifiedOriginalColorAttachmentPrefix(
 }
 inline std::optional<uint32_t> OriginalDrawColorAttachmentCount(
     const xdk::OriginalVsMatrices& live,uint32_t mask) noexcept {
-  if(!mask && xdk::HasOriginalDepthOnlyFramebuffer(live))return 0u;
+  if(xdk::HasOriginalDepthOnlyFramebuffer(live))return 0u;
   const auto effective=EffectiveOriginalColorWriteMask(live,mask);
   if(!effective)return {};
   if(!live.original_color_attachments)return 1u;
