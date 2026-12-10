@@ -1150,6 +1150,28 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         depths.insert(layout->owner);output.format.depth=NativeDepthFormat::D24S8;
         continue;
       }
+      // Independent color snapshots consume only their logical native
+      // image. Blend masks, EDRAM pitch and tile placement are not a
+      // property of the copy. Contradictory optional shadows still fail.
+      if(independent_epochs && cmd.gpr[1]<4u && cmd.captured_resolve_targets) {
+        const auto& live=*cmd.captured_resolve_targets;
+        const auto slot=cmd.gpr[1];
+        if(live.original_color_attachments && (*live.original_color_attachments)[slot].description) {
+          const auto owner=cmd.captured_resolve_color_owner;
+          const auto shape=xdk::ReadLogicalColorSnapshot(live,slot,owner,cmd.captured_resolve_fixed.get());
+          if(!shape || live.original_guest_device!=cmd.gpr[0] || !output.samples ||
+             screen.guest_device!=live.original_guest_device)
+            return reject("independent color Resolve logical image identity or format");
+          const auto format=shape->encoding==0u?NativeColorFormat::Rgba8:NativeColorFormat::Rgba16Float;
+          if(!register_extent(owner,shape->extent) || !register_samples(owner,shape->samples) ||
+             !register_color(owner,format))return reject("independent color Resolve image layout changed");
+          colors.insert(owner);
+          if(!slot && live.original_depth_guest_object)
+            deferred_depth.push_back({live.original_depth_guest_object,live.original_depth_extent});
+          shared_color_evidence.Invalidate();
+          continue;
+        }
+      }
       // The selected upper slot owns its own format and extent. RT0
       // may be detached or have an unrelated layout. Capture and check
       // the actual RB_COLOR_INFO for that slot, not the RT0 register.
@@ -1196,6 +1218,8 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         continue;
       }
       if(!cmd.captured_resolve_targets || !cmd.captured_resolve_fixed || cmd.gpr[1]) {
+        if(cmd.captured_resolve_targets && !cmd.captured_resolve_fixed)
+          return reject("color Resolve lacks independent layout or compatibility shadow");
         shared_color_evidence.Invalidate();
         continue;
       }

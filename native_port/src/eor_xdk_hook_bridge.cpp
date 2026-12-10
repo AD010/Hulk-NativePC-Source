@@ -4017,14 +4017,16 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
         if(((slot<4u && event.captured_resolve_color_owner) ||
             (slot==4u && state->original_depth_guest_object)) && REXCVAR_GET(hulk_eor_vulkan_replay)) {
           const auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base);
-          // Selector 4 consumes a single-sample logical depth image, not
-          // the raster pipeline. Preserve its authentic object if the
-          // compatibility register shadow is unavailable. Only the
-          // independent lifetime/graph proof can authorize that copy.
+          // A Resolve consumes a logical image, not the raster pipeline.
+          // Preserve its authentic object if the compatibility register
+          // shadow is unavailable. Only the independent lifetime/graph
+          // proof can authorize that copy.
           const auto logical_depth=slot==4u && state->original_depth_description && state->original_depth_extent?
               ReadIndependentLogicalSurfaceShape(*state->original_depth_description,
                   state->original_depth_guest_object,*state->original_depth_extent,true):std::nullopt;
-          if(fixed || (logical_depth && logical_depth->samples==1u)) {
+          const auto logical_color=slot<4u?ReadLogicalColorSnapshot(*state,slot,
+              event.captured_resolve_color_owner):std::nullopt;
+          if(fixed || logical_color || (logical_depth && logical_depth->samples==1u)) {
             try {
               event.captured_resolve_targets=std::make_shared<const OriginalVsMatrices>(std::move(*state));
               if(fixed)event.captured_resolve_fixed=std::make_shared<const OriginalXdkFixedGraphicsState>(*fixed);

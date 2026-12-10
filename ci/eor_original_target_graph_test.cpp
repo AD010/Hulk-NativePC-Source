@@ -251,6 +251,29 @@ int main() {
     }
   }
   {
+    // Actual snapshot selection depends on the selected object, not an
+    // unused MRT's format or stale blend/write-mask state.
+    for(uint32_t slot=0;slot<4u;++slot)for(uint32_t samples:{1u,2u,4u})for(uint32_t encoding:{0u,7u}) {
+      auto live=State(4u,1280u,720u);
+      auto& a=live.original_color_attachments.emplace()[slot];
+      const uint32_t owner=slot?8u:4u;
+      a={owner,OriginalSurfaceExtent{1280u,720u},OriginalSurfaceObject{owner,{1280u,720u},samples,encoding,0u}};
+      auto fixed=Fixed(1280u);
+      fixed.original_register_values[0]=1280u | ((samples==4u?2u:samples==2u?1u:0u)<<16u);
+      const uint32_t color_reg=slot?slot+2u:1u;
+      fixed.original_register_values[color_reg]=encoding<<16u;
+      fixed.original_register_values[16u+4u]=0xffffffffu; // no raster operation
+      const auto proof=ReadLogicalColorSnapshot(live,slot,owner);
+      assert(proof && proof->samples==samples && proof->encoding==encoding);
+      assert(ReadLogicalColorSnapshot(live,slot,owner,&fixed)==proof);
+      fixed.original_register_values[color_reg]^=1u<<16u;
+      assert(!ReadLogicalColorSnapshot(live,slot,owner,&fixed));
+      assert(!ReadLogicalColorSnapshot(live,slot,owner+4u));
+      a.description->color_encoding=1u;
+      assert(!ReadLogicalColorSnapshot(live,slot,owner));
+    }
+  }
+  {
     // An independently initialized object can identify its own lifetime
     // without a source register shadow. Legacy content handoffs cannot.
     auto live=State(4u,1280u,720u);
@@ -1013,6 +1036,18 @@ int main() {
           <<(logical_rejection?logical_rejection:"unclassified")<<'\n';
       assert(logical_plan && logical_plan->format.original_graph.HasResolve(0x200u) &&
              logical_plan->format.original_graph.ColorBacking(upper_id)==upper_id);
+      // The independent copy no longer needs any register shadow.
+      auto shadowless=logical_upper;
+      shadowless.commands[shadowless.commands.size()-3u].captured_resolve_fixed.reset();
+      const auto no_shadow=gpu::PlanOriginalNativeTargets(shadowless,1280,720);
+      assert(no_shadow && no_shadow->format.original_graph==logical_plan->format.original_graph);
+      auto invalid_shadowless=shadowless;
+      auto invalid_object=std::make_shared<OriginalVsMatrices>(*logical_copy.captured_resolve_targets);
+      invalid_shadowless.commands[invalid_shadowless.commands.size()-3u].captured_resolve_targets=invalid_object;
+      (*invalid_object->original_color_attachments)[slot].description->color_encoding=7u;
+      assert(!gpu::PlanOriginalNativeTargets(invalid_shadowless,1280,720));
+      (*invalid_object->original_color_attachments)[slot].description.reset();
+      assert(!gpu::PlanOriginalNativeTargets(invalid_shadowless,1280,720));
       auto mismatch=logical_upper;
       auto wrong_shape=std::make_shared<OriginalVsMatrices>(*logical_copy.captured_resolve_targets);
       (*wrong_shape->original_color_attachments)[slot].description->samples=4u;
@@ -1097,6 +1132,15 @@ int main() {
       if(cmd.captured_clear_targets || cmd.captured_resolve_targets)logical_color(cmd);
     const auto native_pitch=gpu::PlanOriginalNativeTargets(logical_pitch,1280,720);
     assert(native_pitch && native_pitch->format.original_graph==independent_plan->format.original_graph);
+    auto shadowless_color=logical_pitch;
+    shadowless_color.commands[shadowless_color.commands.size()-2u].captured_resolve_fixed.reset();
+    const auto logical_final=gpu::PlanOriginalNativeTargets(shadowless_color,1280,720);
+    assert(logical_final && logical_final->format.original_graph==native_pitch->format.original_graph);
+    auto absent_color=shadowless_color;
+    auto absent_object=std::make_shared<OriginalVsMatrices>(*absent_color.commands[absent_color.commands.size()-2u].captured_resolve_targets);
+    (*absent_object->original_color_attachments)[0].description.reset();
+    absent_color.commands[absent_color.commands.size()-2u].captured_resolve_targets=absent_object;
+    assert(!gpu::PlanOriginalNativeTargets(absent_color,1280,720));
     auto legacy_pitch=logical_pitch;
     legacy_pitch.commands.erase(legacy_pitch.commands.begin()+3);
     assert(!gpu::HasIndependentOriginalSurfaceEpochs(legacy_pitch));

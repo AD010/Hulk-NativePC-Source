@@ -245,6 +245,25 @@ struct OriginalXdkFixedGraphicsState {
     return std::nullopt;
   }
 };
+// Resolve reads the logical image, not the blend or raster pipeline.
+// The original per-slot object description is sufficient for independent
+// storage; any observed format/sample shadow must still corroborate it.
+inline std::optional<OriginalLogicalSurfaceShape> ReadLogicalColorSnapshot(
+    const OriginalVsMatrices& live,uint32_t slot,uint32_t owner,
+    const OriginalXdkFixedGraphicsState* fixed=nullptr) noexcept {
+  constexpr std::array<uint32_t,4> color_registers{0x2001u,0x2003u,0x2004u,0x2005u};
+  if(slot>=color_registers.size() || !owner || !live.original_guest_device ||
+     !live.original_color_attachments ||
+     (fixed && fixed->original_guest_device!=live.original_guest_device))return {};
+  const auto& a=(*live.original_color_attachments)[slot];
+  if(a.guest_object!=owner || !a.extent || !a.description ||
+     (!slot && (live.original_rt0_guest_object!=owner || live.original_color_extent!=a.extent)))return {};
+  const auto surface=fixed?fixed->ReadOriginalXenosRegister(0x2000u):std::nullopt;
+  const auto format=fixed?fixed->ReadOriginalXenosRegister(color_registers[slot]):std::nullopt;
+  const auto shape=ReadIndependentLogicalSurfaceShape(*a.description,owner,*a.extent,false,surface,format);
+  if(!shape || (shape->encoding!=0u && shape->encoding!=7u))return {};
+  return shape;
+}
 // RB_COLOR_INFO and RB_BLENDCONTROL have non-contiguous register IDs.
 // Each slot has its own four-bit component mask and independent blending.
 // The XDK capture already includes every register in these arrays.
