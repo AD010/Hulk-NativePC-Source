@@ -30,6 +30,9 @@ constexpr uint32_t NativeGuestWordForHost(uint32_t value,uint32_t encoded_addres
 inline constexpr std::optional<uint32_t> NativeGuestExecutedPacketAddress(
     uintptr_t physical_base,uintptr_t ring_base,size_t capacity,size_t read_offset) noexcept {
   constexpr size_t physical_size=0x20000000u,packet_size=16u;
+  // Authenticate a representable aligned host arena, not merely a small
+  // difference between two arbitrary uintptr_t values near address wrap.
+  if((physical_base&3u) || physical_base>UINTPTR_MAX-(physical_size-1u))return {};
   if(!physical_base || ring_base<physical_base || capacity<packet_size ||
      capacity>physical_size || (capacity&3u) || read_offset>=capacity || (read_offset&3u))return {};
   const auto start=ring_base-physical_base;
