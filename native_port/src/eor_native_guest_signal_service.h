@@ -49,6 +49,16 @@ inline constexpr std::optional<uint32_t> NativeGuestConstantRegister(uint32_t of
   if(type>=5u)return {};
   return bases[type]+(offset_type&0x7ffu);
 }
+// Direct constant packets both carry the low 16-bit start register and
+// count includes the header. The original range writer owns all payload
+// reads, endian conversion and register side effects.
+template<class Header,class Range>
+bool ImportNativeGuestDirectConstants(uint32_t count,Header&& read_header,Range&& write_range) {
+  if(!count)return false;
+  const uint32_t first=read_header()&0xffffu;
+  write_range(first,count-1u);
+  return true;
+}
 struct NativeGuestConstantLoad {
   uint32_t address=0,first_register=0,words=0;
 };
