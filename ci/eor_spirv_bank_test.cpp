@@ -494,6 +494,8 @@ int main() {
   assert(vertex->scalar_fullscreen_vertex.has_value());
   assert(*vertex->scalar_fullscreen_vertex==OriginalFullscreenVertexProof(Blob{Stage::Vertex,vertex->spirv}));
   assert(!vertex->scalar_fullscreen_pixel.has_value());
+  assert(vertex->scalar_rect_fullscreen_depth.has_value());
+  assert(*vertex->scalar_rect_fullscreen_depth==OriginalRectFullscreenDepthProof(Blob{Stage::Vertex,vertex->spirv}));
   assert(!OriginalFullscreenPixelProof(*vertex));
   assert(!bank.Find(one,Stage::Pixel));
   Digest two{};two.fill(2);
@@ -505,6 +507,8 @@ int main() {
   assert(pixel->scalar_fullscreen_pixel.has_value());
   assert(*pixel->scalar_fullscreen_pixel==OriginalFullscreenPixelProof(Blob{Stage::Pixel,pixel->spirv}));
   assert(!pixel->scalar_fullscreen_vertex.has_value());
+  assert(!pixel->scalar_rect_fullscreen_depth.has_value());
+  assert(!OriginalRectFullscreenDepthProof(*pixel));
   assert(!OriginalFullscreenVertexProof(*pixel).admitted);
   const auto images=bank.Images(one,Stage::Vertex);
   assert(images && images->empty());

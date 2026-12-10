@@ -116,20 +116,20 @@ struct RawCommand {
   uint32_t function=0, lr=0;
   std::array<uint32_t,8> gpr{};  // original r3..r10
   uint32_t draw_ordinal=UINT32_MAX; // populated only for Draw commands
-  std::optional<OriginalXdkClearF> captured_clear;
-  std::optional<OriginalResolveRegion> captured_resolve;
-  std::optional<OriginalRasterWindow> captured_resolve_raster;
+  std::optional<OriginalXdkClearF> captured_clear{};
+  std::optional<OriginalResolveRegion> captured_resolve{};
+  std::optional<OriginalRasterWindow> captured_resolve_raster{};
   uint32_t captured_resolve_color_owner=0;
   // Clear-only passes may have no Draw from which to learn their surface.
   // Snapshot the real bound device and RB format state at ClearF entry.
   // Only ClearF owns these snapshots. Embedding them in every Draw,
   // Resolve and Present inflated the entire command stream by more than
   // a kilobyte per command; immutable shared storage keeps copies cheap.
-  std::shared_ptr<const OriginalVsMatrices> captured_clear_targets;
-  std::shared_ptr<const OriginalXdkFixedGraphicsState> captured_clear_fixed;
+  std::shared_ptr<const OriginalVsMatrices> captured_clear_targets{};
+  std::shared_ptr<const OriginalXdkFixedGraphicsState> captured_clear_fixed{};
   // Resolve-only targets need independent source layout evidence too.
-  std::shared_ptr<const OriginalVsMatrices> captured_resolve_targets;
-  std::shared_ptr<const OriginalXdkFixedGraphicsState> captured_resolve_fixed;
+  std::shared_ptr<const OriginalVsMatrices> captured_resolve_targets{};
+  std::shared_ptr<const OriginalXdkFixedGraphicsState> captured_resolve_fixed{};
   // Actual r6 texture header at Resolve entry, not a later sampler's view.
   // Missing witness cannot authorize an otherwise unproved destination.
   std::optional<OriginalResolveDestination> captured_resolve_destination{};
@@ -686,14 +686,14 @@ struct RawDraw {
   std::array<uint32_t, 8> gpr{}; // r3..r10 from original USA PPC call.
   // Read BEFORE the guest Draw mutates the XDK device shadow state.
   // A missing snapshot is not a verified camera or constant ABI.
-  std::optional<OriginalVsMatrices> observed_vs_matrices;
+  std::optional<OriginalVsMatrices> observed_vs_matrices{};
   // Optional immutable full 256*float4 VS and PS banks. A shared pointer
   // avoids copying 8 KiB of guest data during mailbox/frame handoff.
   // Required for arbitrary original lighting/material constants, separate
   // from the c7..c25 camera/transform reflection.
-  std::shared_ptr<const OriginalShaderRegisters> observed_shader_constants;
-  std::shared_ptr<const OriginalGuestBufferBytes> source_vb0;
-  std::shared_ptr<const OriginalGuestBufferBytes> source_ib;
+  std::shared_ptr<const OriginalShaderRegisters> observed_shader_constants{};
+  std::shared_ptr<const OriginalGuestBufferBytes> source_vb0{};
+  std::shared_ptr<const OriginalGuestBufferBytes> source_ib{};
   // The original 6534 XDK device can bind 16 independent vertex-stream
   // objects. Capture actual bytes at every USED slot during opt-in direct
   // EoR Vulkan replay; do not mistake VB0 for the other vertex attributes.
@@ -703,36 +703,36 @@ struct RawDraw {
   // Source-proven original shader virtual-method scope, if the actual
   // source Draw occurred before the corresponding engine method returned.
   // This is NOT a fabricated VerifiedXdkResourceWitness.
-  std::optional<OriginalEorShaderMethodAtDraw> original_engine_shader_method;
+  std::optional<OriginalEorShaderMethodAtDraw> original_engine_shader_method{};
   // Runtime content-addressed shader source identity from SAME Draw's
   // device stage objects, using their inline USA ShaderContainer headers.
   std::optional<aot::OriginalLiveXdkShaderHeaderWitness>
-      observed_live_vertex_shader_header;
+      observed_live_vertex_shader_header{};
   std::optional<aot::OriginalLiveXdkShaderHeaderWitness>
-      observed_live_pixel_shader_header;
+      observed_live_pixel_shader_header{};
   // Determined from TWO original live stage headers and the private
   // HEORMAT2 reverse VS/PS catalog at this exact PPC Draw, never inferred
   // from an unrelated shader class or adjacent EoR archive record.
-  std::optional<aot::OriginalEffectPass> observed_live_eor_effect_pass;
+  std::optional<aot::OriginalEffectPass> observed_live_eor_effect_pass{};
   std::array<uint32_t,16> original_pixel_texture_keys{};
   // Captured actual ERTexture identity at this Draw, including bindings
   // outside a material scope. A bare archive hash cannot authorize it.
   OriginalTextureOwners original_pixel_texture_owners{};
-  std::optional<OriginalInlineGlyphBatch> inline_glyphs;
+  std::optional<OriginalInlineGlyphBatch> inline_glyphs{};
   // Pixel fetch constant s0, copied at the same Font_Main Draw as its atlas.
-  std::optional<std::array<uint32_t,6>> original_font_fetch;
+  std::optional<std::array<uint32_t,6>> original_font_fetch{};
   bool captured_vertex_bindings=false;
   std::array<std::optional<UsaVertexStreamBinding>,16> vertex_bindings{};
-  std::optional<UsaIndexBufferBinding> index_binding;
-  std::optional<UsaVertexDeclaration> vertex_declaration;
-  std::optional<OriginalGeometryWrapperOwner> original_geometry_wrapper;
+  std::optional<UsaIndexBufferBinding> index_binding{};
+  std::optional<UsaVertexDeclaration> vertex_declaration{};
+  std::optional<OriginalGeometryWrapperOwner> original_geometry_wrapper{};
   OriginalPixelStageKind original_pixel_stage=OriginalPixelStageKind::Unknown;
   std::array<OriginalTextureOwner,4> original_vertex_texture_owners{};
   // Non-owning static reason from the inline capture function. Never
   // retain an exception pointer, a guest address or a transient string.
   const char* inline_capture_failure=nullptr;
-  std::optional<OriginalInlineVertexBatch> inline_vertices;
-  std::optional<OriginalInlineTopologyWitness> inline_topology_witness;
+  std::optional<OriginalInlineVertexBatch> inline_vertices{};
+  std::optional<OriginalInlineTopologyWitness> inline_topology_witness{};
   std::array<std::shared_ptr<const RuntimePixelImage>,16> original_runtime_pixel_images{};
   // These software pointers were null at capture; replay recovered the
   // exact still-programmed fetch owner via the source SetTexture witness.
@@ -1436,17 +1436,32 @@ inline std::optional<uint32_t> VerifiedRuntimeIndexCount(
   }
   return VerifiedRuntimeTriangleListCount(primitive,count);
 }
+// The supported full-output geometry certificates require exactly one
+// triangle, two triangles, or one RECTLIST. Reject only impossible shapes
+// here; index payload, vertex bytes and shader ownership still need proof.
+inline bool MayCoverOriginalFullscreen(const RawDraw& call) noexcept {
+  const auto indexed=DecodeOriginalIndexedXdkCall(call);
+  const auto vertices=DecodeOriginalRuntimeVertices(call);
+  if(!indexed && !vertices)return false;
+  const uint32_t primitive=indexed?indexed->primitive:vertices->primitive;
+  const uint32_t count=indexed?indexed->index_count:vertices->vertex_count;
+  if(count>6u || primitive==1u || primitive==kOriginalLineList || primitive==kOriginalLineStrip)
+    return false;
+  const auto indices=VerifiedRuntimeIndexCount(call,primitive,count);
+  return indices && (primitive==kOriginalRectList ? *indices==3u :
+      (*indices==3u || *indices==6u));
+}
 struct Frame {
   uint64_t sequence = 0;
   uint32_t dropped = 0;
-  std::vector<RawDraw> calls;
+  std::vector<RawDraw> calls{};
   // Explicit interleaved original XDK command order, optional only for
   // historical diagnostics. Required for future independent presentation.
-  std::vector<RawCommand> commands;
+  std::vector<RawCommand> commands{};
   uint32_t dropped_commands = 0;
   // Optional authentic standalone ticket issues, in original command-prefix order.
-  std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries;
-  std::shared_ptr<const uint8_t> native_prefix_epoch;
+  std::vector<gpu::NativeSegmentBoundary> native_segment_boundaries{};
+  std::shared_ptr<const uint8_t> native_prefix_epoch{};
 };
 // Immutable source command delta. It preserves absolute Draw ordinals,
 // including ranges captured before Present. It is never GPU completion.

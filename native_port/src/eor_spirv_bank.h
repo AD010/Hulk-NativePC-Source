@@ -73,6 +73,7 @@ struct Blob {
   std::optional<uint32_t> scalar_verified_clip_row_base{};
   std::optional<FullscreenVertexProof> scalar_fullscreen_vertex{};
   std::optional<bool> scalar_fullscreen_pixel{};
+  std::optional<bool> scalar_rect_fullscreen_depth{};
 };
 inline std::optional<uint32_t> VerifiedPositionRowBase(const Blob& vertex) noexcept {
   if(vertex.stage!=Stage::Vertex)return {};
@@ -146,6 +147,8 @@ inline bool SameAuditedWorldViewProgram(const Blob& candidate,const Blob& audite
 bool SupportsOriginalUnitWClipProgram(const Blob& vertex);
 FullscreenVertexProof OriginalFullscreenVertexProof(const Blob& vertex);
 bool OriginalFullscreenPixelProof(const Blob& pixel);
+// Static RECTLIST depth/interface condition, not a coverage certificate.
+bool OriginalRectFullscreenDepthProof(const Blob& vertex);
 // Four bits per original color location; nullopt is an unsupported interface.
 std::optional<uint32_t> OriginalFragmentOutputMask(std::span<const uint32_t> words);
 bool HasOnlyRt0FragmentOutputs(std::span<const uint32_t> words);

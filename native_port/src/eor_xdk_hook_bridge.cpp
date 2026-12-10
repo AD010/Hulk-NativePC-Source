@@ -4901,7 +4901,7 @@ gpu::OriginalFullColorOverwrites ProveOriginalFullColorOverwrites(
   for(size_t i=0;i<frame.calls.size();++i) {
     const auto& call=frame.calls[i];
     if(i>=UINT32_MAX || !HasOriginalDrawProgram(call) ||
-       IsVerifiedVertexOnlyDraw(call) ||
+       !xdk::MayCoverOriginalFullscreen(call) || IsVerifiedVertexOnlyDraw(call) ||
        (call.original_engine_shader_method &&
         call.original_engine_shader_method->original_shader_method_guest==0x8266a0c0u) ||
        !call.observed_vs_matrices || !call.observed_shader_constants ||
@@ -5971,7 +5971,8 @@ struct AutomaticEorOwner {
                   resolved=true;
               // A fullscreen post pass must actually cover the entire
               // original viewport. Do not infer that from its effect name.
-              if(resolved && (call.captured_vertex_bindings || call.inline_vertices)) {
+              if(resolved && xdk::MayCoverOriginalFullscreen(call) &&
+                 (call.captured_vertex_bindings || call.inline_vertices)) {
                 try {
                   // The transient producer already decoded this exact immutable
                   // Draw with the same shader interface. Avoid repeating all
@@ -5989,14 +5990,7 @@ struct AutomaticEorOwner {
                     // hit. That proof does not include RECTLIST depth/interface
                     // semantics; recover the same immutable VS in either path.
                     const auto* rect_vertex=vertex?vertex:pack.shaders->Find(digest,aot::Stage::Vertex);
-                    if(rect_vertex) {
-                      bool requires_w_at_least_one=true;
-                      const auto rect_interface=aot::InspectRectStageInterface(rect_vertex->spirv,0u);
-                      rect_depth_proven=rect_interface && !rect_interface->clip_count &&
-                          aot::ScalarPreservesClipXYW(
-                              rect_vertex->spirv,true,true,&requires_w_at_least_one) &&
-                          !requires_w_at_least_one;
-                    }
+                    rect_depth_proven=rect_vertex && aot::OriginalRectFullscreenDepthProof(*rect_vertex);
                   }
                   if(gpu::live::CoversOriginalFullscreenGeometry(decoded,rect_depth_proven))
                     pipeline.original_view_space=gpu::VerifiedOriginalViewSpace::FullOutputPost;

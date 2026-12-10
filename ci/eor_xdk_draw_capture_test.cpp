@@ -543,12 +543,33 @@ int main() {
   TestDepth20e4Spirv();
   TestRectSmoothSpirvBuilder();
   {
+    // Differential shape test against the old complete geometry count
+    // gate. No actual vertex coverage is inferred by this prefilter.
+    for(auto kind:{Kind::DrawVertices,Kind::DrawIndexedVertices}) {
+      for(uint32_t primitive=0;primitive<32u;++primitive) {
+        for(uint32_t count=0;count<=128u;++count) {
+          RawDraw draw{};draw.kind=kind;draw.lr=0x82676344u;
+          draw.function=kind==Kind::DrawVertices?0x8288DF30u:0x8288E318u;
+          draw.gpr={1u,primitive,0u,0u,0u,0u,0u,0u};
+          draw.gpr[kind==Kind::DrawVertices?3:4]=count;
+          const auto indices=VerifiedRuntimeIndexCount(draw,primitive,count);
+          const bool expected=indices && !IsOriginalRuntimePointDraw(draw) &&
+              !IsOriginalRuntimeLineDraw(draw) &&
+              (IsOriginalRuntimeRectDraw(draw)?*indices==3u:
+               (*indices==3u || *indices==6u));
+          assert(MayCoverOriginalFullscreen(draw)==expected);
+        }
+      }
+    }
+  }
+  {
     using namespace hulk::eor::xdk;
     RawDraw rect{};
     rect.kind=Kind::DrawVertices;rect.function=0x8288DF30u;rect.lr=0x82676344u;
     rect.gpr={1u,kOriginalRectList,0u,6u,0u,0u,0u,0u};
     assert(IsOriginalRuntimeRectDraw(rect));
     assert(VerifiedRuntimeIndexCount(rect,kOriginalRectList,6u)==6u);
+    assert(!MayCoverOriginalFullscreen(rect));
     assert(!VerifiedRuntimeIndexCount(rect,kOriginalRectList,3u));
     assert(!VerifiedTriangleListCount(kOriginalRectList,6u));
     rect.gpr[3]=5u;assert(!IsOriginalRuntimeRectDraw(rect));
@@ -577,6 +598,7 @@ int main() {
     assert(!IsOriginalRuntimeRectDraw(rect));
     rect.inline_topology_witness=OriginalInlineTopologyWitness{
       kOriginalRectList,16u,3u,b.original_rect_entry_lr};
+    assert(MayCoverOriginalFullscreen(rect));
     assert(IsOriginalRuntimeRectDraw(rect));
     assert(VerifiedRuntimeIndexCount(rect,kOriginalRectList,3u)==3u);
     assert(!VerifiedRuntimeIndexCount(rect,kOriginalRectList,6u));

@@ -5,6 +5,7 @@
 #include "eor_spirv_static_registers.h"
 #include "eor_spirv_clip_position.h"
 #include "eor_spirv_full_color_write.h"
+#include "eor_spirv_rectlist_interface.h"
 #include <cstring>
 #include <fstream>
 #include <bit>
@@ -172,6 +173,16 @@ bool OriginalFullscreenPixelProof(const Blob& pixel) {
   return ScalarGuaranteedFullOutput(pixel.spirv,false,true,true);
 }
 
+bool OriginalRectFullscreenDepthProof(const Blob& vertex) {
+  if(vertex.stage!=Stage::Vertex)return false;
+  if(vertex.scalar_rect_fullscreen_depth)return *vertex.scalar_rect_fullscreen_depth;
+  bool requires_w_at_least_one=true;
+  const auto signature=InspectRectStageInterface(vertex.spirv,0u);
+  return signature && !signature->clip_count &&
+      ScalarPreservesClipXYW(vertex.spirv,true,true,&requires_w_at_least_one) &&
+      !requires_w_at_least_one;
+}
+
 void ShaderBank::Load(const std::filesystem::path& path) {
   std::ifstream f(path, std::ios::binary | std::ios::ate);
   if (!f) throw std::invalid_argument("Private AOT shader bank missing");
@@ -221,6 +232,7 @@ void ShaderBank::Load(const std::filesystem::path& path) {
       blob.scalar_preserves_clip_xyw=ScalarPreservesClipXYW(blob.spirv);
       blob.scalar_unit_w_clip_program=SupportsOriginalUnitWClipProgram(blob);
       blob.scalar_fullscreen_vertex=OriginalFullscreenVertexProof(blob);
+      blob.scalar_rect_fullscreen_depth=OriginalRectFullscreenDepthProof(blob);
       blob.scalar_verified_world_view_position=VerifiedWorldViewPositionProgram(key,blob.spirv);
       if(const auto rows=Run396VerifiedPositionRows(key,blob.spirv)) {
         // 53DE807E uses the same World c7 and clip rows c11 ABI.

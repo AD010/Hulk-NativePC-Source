@@ -5,6 +5,7 @@
 #include "../native_port/src/eor_effect_catalog.h"
 #include "../native_port/src/eor_live_projection.h"
 #include "../native_port/src/eor_spirv_clip_position.h"
+#include "../native_port/src/eor_spirv_rectlist_interface.h"
 #include "../native_port/src/eor_spirv_clip_row_proof.h"
 #include "../native_port/src/eor_spirv_full_color_write.h"
 #include "../native_port/src/eor_spirv_sample_depth20e4.h"
@@ -79,7 +80,7 @@ int main(int argc,char** argv) {
     std::cout<<"[HULK/PRIVATE-PROJECTION] Original tone composite pair and register ABI verified\n";
     // Check every original pair against the pre-cache shader analysis.
     // The live Draw gate still applies the original per-draw conditions.
-    size_t coverage_pairs=0,coverage_vertices=0,coverage_pixels=0;
+    size_t coverage_pairs=0,coverage_vertices=0,coverage_pixels=0,rect_vertices=0;
     effects.ForEachPair([&](uint32_t,uint32_t,const aot::Digest& vs,const aot::Digest& ps) {
       const auto* v=bank.Find(vs,aot::Stage::Vertex);
       const auto* p=bank.Find(ps,aot::Stage::Pixel);
@@ -96,9 +97,17 @@ int main(int argc,char** argv) {
       const bool pixel=aot::OriginalFullscreenPixelProof(*p);
       Require(pixel==aot::ScalarGuaranteedFullOutput(p->spirv,false,true,true),
           "Cached fullscreen pixel semantics differ");
+      bool requires_w=true;
+      const auto rect=aot::InspectRectStageInterface(v->spirv,0u);
+      const bool rect_proven=rect && !rect->clip_count &&
+          aot::ScalarPreservesClipXYW(v->spirv,true,true,&requires_w) && !requires_w;
+      Require(v->scalar_rect_fullscreen_depth &&
+          aot::OriginalRectFullscreenDepthProof(*v)==rect_proven,
+          "Cached RECTLIST depth semantics differ");
+      rect_vertices+=rect_proven;
       ++coverage_pairs;coverage_vertices+=admitted;coverage_pixels+=pixel;
     });
-    Require(coverage_pairs==2597u && coverage_vertices && coverage_pixels,
+    Require(coverage_pairs==2597u && coverage_vertices && coverage_pixels && rect_vertices,
         "Original fullscreen evidence census changed");
     std::cout<<"[HULK/PRIVATE-PROJECTION] Cached fullscreen evidence equivalent across "
              <<coverage_pairs<<" original pairs\n";
