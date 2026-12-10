@@ -88,6 +88,7 @@ bool VulkanColorTransfer::DrawSpatialAa(ITextureView* source,ITextureView* desti
 }
 bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bool spatial_aa) {
   spatial_aa_applied_=false;
+  spatial_aa_unavailable_=false;
   if(!context_ || !source || !destination)return false;
   auto* src=source->GetTexture();
   auto* dst=destination->GetTexture();
@@ -127,6 +128,9 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bo
     if(DrawSpatialAa(source,destination)) {
       spatial_aa_applied_=true;return true;
     }
+    // Only an admitted pass that fails before recording is unavailable.
+    // A frame already in its backbuffer never attempted the pass.
+    spatial_aa_unavailable_=true;
   }
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   if(path==NativeColorPresentPath::AlreadyBackbuffer)return true;
