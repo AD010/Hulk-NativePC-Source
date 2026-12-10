@@ -1380,10 +1380,9 @@ jobs:
           Write-Host "ZIP SHA256: $digest"
           Write-Host 'Previous private Hulk-NativePC-Vulkan.zip remains unchanged.'
           Write-Host 'No public downloadable game artifact or guest PPC sources were uploaded.'
-      - name: Prepare optional owner-only full game data for cloud visual test
+      - name: Prepare required owner-only full game data for cloud visual test
         id: cloud_input_prepare
         if: inputs.cloud_visual_test
-        continue-on-error: true
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -1407,7 +1406,6 @@ jobs:
       - name: Verify original cloud game input before gameplay QA
         id: cloud_input_verify
         if: inputs.cloud_visual_test && steps.cloud_input_prepare.outcome == 'success'
-        continue-on-error: true
         shell: pwsh
         timeout-minutes: 55
         run: |
@@ -1427,7 +1425,7 @@ jobs:
           Write-Host '[HULK/CLOUD-INPUT] Original full game data verified for gameplay QA.'
       - name: Free cloud Vulkan visual smoke test (not a Release certification)
         id: cloud_visual
-        if: inputs.cloud_visual_test
+        if: inputs.cloud_visual_test && steps.cloud_input_verify.outcome == 'success'
         shell: pwsh
         timeout-minutes: 55
         env:
@@ -1436,11 +1434,10 @@ jobs:
           # No private repository credential is passed to the game or driver.
           python ci/test_configure_hulk_cloud_case.py
           if ($LASTEXITCODE -ne 0) { throw 'Cloud QA test configuration regression failed' }
-          $hostOnly = '${{ steps.cloud_input_verify.outcome }}' -ne 'success'
-          if ($hostOnly) {
-            Write-Warning 'Full game input not verified. Run host-only QA; do not retry or execute partial original data.'
+          if ('${{ steps.cloud_input_verify.outcome }}' -ne 'success') {
+            throw 'Full original USA game data was not verified; refusing host-only QA as gameplay evidence.'
           }
-          & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual') -HostOnly:$hostOnly
+          & ./ci/run_hulk_cloud_visual.ps1 -Workspace $env:GITHUB_WORKSPACE -Scratch (Join-Path $env:RUNNER_TEMP 'hulk-cloud-visual')
       - name: Save cloud visual diagnostics privately
         if: always() && inputs.cloud_visual_test
         shell: pwsh
