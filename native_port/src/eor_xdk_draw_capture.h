@@ -775,7 +775,9 @@ inline bool MatchesOriginalVertexOnlyFixedState(const RawDraw& draw) noexcept {
 }
 // A bound PS can perform discard/alpha test/depth output without any
 // color attachment. Never replace it with a vertex-only pipeline.
-// Admit only the exact captured VS/PS effect, zero color mask and D24S8.
+// Admit only the exact captured VS/PS effect and D24S8. RB_COLOR_MASK is
+// per-slot: nonzero bits for unbound upper RT slots are inert, so the
+// independently captured empty attachment array is the relevant proof.
 inline bool MatchesOriginalDetachedDepthDraw(const RawDraw& draw) noexcept {
   if(!draw.observed_vs_matrices || !draw.observed_shader_constants ||
      !draw.observed_shader_constants->fixed_graphics_state)return false;
@@ -791,7 +793,7 @@ inline bool MatchesOriginalDetachedDepthDraw(const RawDraw& draw) noexcept {
   const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
   const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
   const auto encoding=fixed.ReadOriginalXenosRegister(0x2002u);
-  return mask && !*mask && depth && (*depth&3u) &&
+  return mask && depth && (*depth&3u) &&
          encoding && !(*encoding&(1u<<16u));
 }
 inline bool HasOriginalDrawProgram(const RawDraw& draw) noexcept {
