@@ -324,8 +324,12 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
     throw std::invalid_argument("Original scalar depth attachment unsupported");
   state.PrimitiveTopology=point_list?PRIMITIVE_TOPOLOGY_POINT_LIST:
       line_list?PRIMITIVE_TOPOLOGY_LINE_LIST:PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  const auto native_samples=format.original_graph.active()?
+      PlanOriginalNativePipelineSamples(format.original_graph,*call.observed_vs_matrices,*count):
+      std::optional<uint32_t>{0u};
+  if(!native_samples)throw std::invalid_argument("Original scalar native attachment grid unavailable");
   const auto derived=DeriveOriginalXdkGraphicsPipelineState(
-      *call.observed_shader_constants->fixed_graphics_state,state,xdk::IsOriginalRuntimeRectDraw(call));
+      *call.observed_shader_constants->fixed_graphics_state,state,xdk::IsOriginalRuntimeRectDraw(call),*native_samples);
   if(!derived)throw std::invalid_argument("Original scalar fixed graphics state unsupported");
   state=*derived;
   if(!pass.original_depth_unbound && depth_encoding==NativeDepthFormat::D24FS8)

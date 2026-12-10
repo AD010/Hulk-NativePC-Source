@@ -245,6 +245,18 @@ struct OriginalXdkFixedGraphicsState {
     return std::nullopt;
   }
 };
+// A source-proven native attachment count is authoritative for the PSO.
+// The original Draw shadow still corroborates it during migration.
+inline std::optional<uint32_t> OriginalPipelineSamples(
+    const OriginalXdkFixedGraphicsState& source,uint32_t native_samples=0u) noexcept {
+  const auto surface=source.ReadOriginalXenosRegister(0x2000u);
+  if(!source.original_guest_device || !surface)return {};
+  const auto code=(*surface>>16u)&3u;
+  if(code>2u)return {};
+  const uint32_t observed=1u<<code;
+  if(native_samples && native_samples!=observed)return {};
+  return native_samples?native_samples:observed;
+}
 // Resolve reads the logical image, not the blend or raster pipeline.
 // The original per-slot object description is sufficient for independent
 // storage; any observed format/sample shadow must still corroborate it.

@@ -1019,6 +1019,21 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("else if(!s.scene.EnsureOriginalSingleDrawTarget())return false;",backend)
         self.assertIn("s.context->DrawIndexed(command);",backend)
 
+    def test_native_pipeline_samples_use_graph_for_cached_and_new_pso(self):
+        root = ROOT / "native_port/src"
+        producer = (root / "eor_live_material_producer.h").read_text()
+        backend = (root / "eor_diligent_aot_backend.cpp").read_text()
+        pipeline = (root / "eor_diligent_original_pipeline.cpp").read_text()
+        self.assertIn("PlanOriginalNativePipelineSamples(format.original_graph,*call.observed_vs_matrices,*count)", producer)
+        self.assertIn("xdk::IsOriginalRuntimeRectDraw(call),*native_samples", producer)
+        font = backend.split("DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(", 1)[1]
+        self.assertLess(font.index("PlanOriginalNativePipelineSamples"), font.index("CreateOriginalVulkanPipeline"))
+        batch = backend.split("DiligentEorDirectBackend::PreflightOriginalDrawBatch(", 1)[1]
+        self.assertLess(batch.index("PlanOriginalNativePipelineSamples"), batch.index("if(!same_attachments || !MatchesOriginalXdkGraphicsState"))
+        self.assertIn("attachments.SmplDesc.Count==pass.exact_render_state.SmplDesc.Count", batch)
+        self.assertIn("live_state,attachments,pass.original_rect_list,*native_samples", batch)
+        self.assertIn("xdk::OriginalPipelineSamples(source,native_samples)", pipeline)
+
     def test_original_vertex_only_pipeline_preserves_null_pixel_semantics(self):
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         modules=(ROOT / "native_port/src/eor_diligent_spirv_shaders.cpp").read_text()

@@ -787,6 +787,13 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
      owner->original_textures[0].identity.original_fetch_register!=0 ||
      owner->original_textures[0].identity.exact_shader_variable_name!="HulkTexture2D_s0")
     throw std::invalid_argument("Original EFont pixel atlas does not belong to live material");
+  const auto native_samples=s.format.original_graph.active()?
+      PlanOriginalNativePipelineSamples(s.format.original_graph,live,pass.exact_render_state.NumRenderTargets,&s.frame):
+      std::optional<uint32_t>{s.frame.samples};
+  const auto& fixed=call.observed_shader_constants->fixed_graphics_state;
+  if(!native_samples || !fixed || fixed->original_guest_device!=live.original_guest_device ||
+     !xdk::OriginalPipelineSamples(*fixed,*native_samples) || pass.exact_render_state.SmplDesc.Count!=*native_samples)
+    throw std::invalid_argument("Original EFont PSO does not own the native attachment grid");
   const State::DrawKey draw_key{frame,ordinal};
   if(s.font_uploads.contains(draw_key))
     throw std::invalid_argument("Original EFont frame/ordinal already uploaded");
@@ -799,12 +806,9 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
   // The atlas can be shared by text in different original depth/blend/
   // color-mask states. Bind this glyph's SRB to the exact live PSO, not
   // the first glyph's cached material state.
-  const auto& fixed=call.observed_shader_constants->fixed_graphics_state;
-  if(!fixed || fixed->original_guest_device!=live.original_guest_device)
-    throw std::invalid_argument("Original EFont draw lacks fixed graphics state");
   auto* font_pipeline=pipeline->second.pipeline.RawPtr();
   if(!MatchesOriginalXdkGraphicsState(pass,*fixed)) {
-    const auto derived=DeriveOriginalXdkGraphicsPipelineState(*fixed,pass.exact_render_state);
+    const auto derived=DeriveOriginalXdkGraphicsPipelineState(*fixed,pass.exact_render_state,false,*native_samples);
     const auto variant=OriginalPipelineVariantKey(material,*fixed,pass.exact_render_state.NumRenderTargets);
     if(!derived || !variant ||
        derived->SmplDesc.Count!=s.format.original_graph.Samples(live.original_rt0_guest_object,s.frame.samples))
@@ -1296,7 +1300,12 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
       if(!count || (!*count && (pass.original_depth_unbound ||
           !pass.original_detached_depth_owner || pass.original_detached_depth_owner!=live.original_depth_guest_object ||
           !xdk::HasOriginalDepthOnlyFramebuffer(live))))return false;
+      const auto native_samples=s.format.original_graph.active()?
+          PlanOriginalNativePipelineSamples(s.format.original_graph,live,*count,&s.frame):
+          std::optional<uint32_t>{s.frame.samples};
+      if(!native_samples || !xdk::OriginalPipelineSamples(live_state,*native_samples))return false;
       auto attachments=pass.exact_render_state;
+      attachments.SmplDesc.Count=static_cast<Diligent::Uint8>(*native_samples);
       attachments.NumRenderTargets=static_cast<Diligent::Uint8>(*count);
       std::array<uint32_t,4> mrt_owners{};
       if(*count>1u) {
@@ -1309,7 +1318,8 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
       }
       for(uint32_t slot=*count;slot<std::size(attachments.RTVFormats);++slot)
         attachments.RTVFormats[slot]=Diligent::TEX_FORMAT_UNKNOWN;
-      bool same_attachments=attachments.NumRenderTargets==pass.exact_render_state.NumRenderTargets;
+      bool same_attachments=attachments.NumRenderTargets==pass.exact_render_state.NumRenderTargets &&
+          attachments.SmplDesc.Count==pass.exact_render_state.SmplDesc.Count;
       for(uint32_t slot=0;slot<*count;++slot)
         same_attachments=same_attachments && attachments.RTVFormats[slot]==pass.exact_render_state.RTVFormats[slot];
       if(!d.original_vertex_only) {
@@ -1339,7 +1349,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
         // EFont stages its own SRB against the same exact variant key.
         if(!pass.original_render_state_verified || pass.original_vertex_only)return false;
         const auto derived=DeriveOriginalXdkGraphicsPipelineState(
-            live_state,attachments,pass.original_rect_list);
+            live_state,attachments,pass.original_rect_list,*native_samples);
         const auto variant=OriginalPipelineVariantKey(key,live_state,*count,pass.original_rect_list);
         // Render-pass attachments and sample count are owned by the
         // established scene; a PSO variant must not change that contract.

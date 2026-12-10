@@ -53,6 +53,89 @@ Frame Source() {
 }
 int main() {
   {
+    // The PSO consumes the actual native attachment grid on every Draw,
+    // not just on a newly compiled variant. Use logical owners independent
+    // of the console pitch/tile fields, including a depth-only pass.
+    const auto host=native::PlanFrame({{2561,1601},{1280,720},true,true,true,1u});
+    uint32_t cases=0;
+    for(uint32_t samples:{1u,2u,4u})for(uint32_t count=0;count<=4u;++count)
+      for(uint32_t encoding:{0u,1u}) {
+        gpu::OriginalNativeTargetGraph g;
+        auto live=State(count?4u:0u,1280,720);
+        live.original_vs_guest_object=0x100u;
+        live.original_color_attachments.emplace();
+        if(!count)live.original_color_extent.reset();
+        live.original_depth_guest_object=32u;
+        live.original_depth_extent=OriginalSurfaceExtent{1280,720};
+        live.original_depth_description=OriginalSurfaceObject{32u,{1280,720},samples,0u,encoding};
+        g.depths={32u};g.extents[32u]={1280,720};g.sample_counts[32u]=samples;
+        if(encoding)g.float24_depth_owners.insert(32u);
+        for(uint32_t slot=0;slot<count;++slot) {
+          const uint32_t owner=4u+4u*slot;
+          const uint32_t color=slot%2u?7u:0u;
+          g.colors.push_back(owner);g.extents[owner]={1280,720};g.sample_counts[owner]=samples;
+          g.color_formats[owner]=color?gpu::NativeColorFormat::Rgba16Float:gpu::NativeColorFormat::Rgba8;
+          (*live.original_color_attachments)[slot]={owner,OriginalSurfaceExtent{1280,720},
+              OriginalSurfaceObject{owner,{1280,720},samples,color,0u}};
+        }
+        assert(gpu::PlanOriginalNativePipelineSamples(g,live,count)==samples);
+        assert(gpu::PlanOriginalNativePipelineSamples(g,live,count,&host)==samples);
+        auto fixed=Fixed(1280u);
+        for(uint32_t code=0;code<4u;++code) {
+          fixed.original_register_values[0]=0xfff00000u|(code<<16u); // unrelated placement bits
+          const auto proof=OriginalPipelineSamples(fixed,samples);
+          assert(bool(proof)==(samples==(1u<<code)));
+          if(proof)assert(*proof==samples);
+          const auto legacy=OriginalPipelineSamples(fixed);
+          assert(bool(legacy)==(code<3u));
+          if(legacy)assert(*legacy==(1u<<code));
+          ++cases;
+        }
+        auto bad=live;
+        bad.original_depth_description->depth_encoding^=1u;
+        assert(!gpu::PlanOriginalNativePipelineSamples(g,bad,count,&host));
+        bad=live;
+        bad.original_depth_extent->width--;
+        assert(!gpu::PlanOriginalNativePipelineSamples(g,bad,count,&host));
+        if(count) {
+          bad=live;
+          (*bad.original_color_attachments)[count-1u].description->color_encoding^=1u;
+          assert(!gpu::PlanOriginalNativePipelineSamples(g,bad,count,&host));
+          bad=live;
+          (*bad.original_color_attachments)[count-1u].description->samples=8u;
+          assert(!gpu::PlanOriginalNativePipelineSamples(g,bad,count,&host));
+          auto missing=g;
+          missing.sample_counts.erase(4u+4u*(count-1u));
+          assert(!gpu::PlanOriginalNativePipelineSamples(missing,live,count,&host));
+          if(count>1u) {
+            auto incompatible=g;
+            incompatible.sample_counts[8u]=samples==1u?2u:1u;
+            assert(!gpu::PlanOriginalNativePipelineSamples(incompatible,live,count,&host));
+          }
+        }
+      }
+    assert(cases==120u);
+    // Equal guest extents and sample counts do NOT imply equal host
+    // extents at nonuniform output scale. Both simultaneous attachments
+    // must belong to the same physical native sample grid.
+    gpu::OriginalNativeTargetGraph g;
+    g.colors={4u,8u};g.depths={12u};
+    for(auto owner:{4u,8u,12u}) {g.extents[owner]={640,360};g.sample_counts[owner]=4u;}
+    g.color_formats={{4u,gpu::NativeColorFormat::Rgba8},{8u,gpu::NativeColorFormat::Rgba8}};
+    auto live=State(4u,640,360);live.original_depth_guest_object=12u;
+    live.original_depth_extent=OriginalSurfaceExtent{640,360};live.original_color_attachments.emplace();
+    (*live.original_color_attachments)[0]={4u,live.original_color_extent};
+    (*live.original_color_attachments)[1]={8u,live.original_color_extent};
+    g.native_sample_grid_owners={4u,12u};
+    assert(gpu::PlanOriginalNativePipelineSamples(g,live,2u)==4u);
+    assert(!gpu::PlanOriginalNativePipelineSamples(g,live,2u,&host));
+    g.native_sample_grid_owners.insert(8u);
+    assert(gpu::PlanOriginalNativePipelineSamples(g,live,2u,&host)==4u);
+    g.native_sample_grid_owners.erase(12u);
+    assert(!gpu::PlanOriginalNativePipelineSamples(g,live,2u,&host));
+    std::cout<<"Native PSO attachment grid: 120 source sample comparisons, MRT/DSV and odd host extents PASS\n";
+  }
+  {
     // Prior private #306 clear at 1280x720, followed by shadow work.
     // #405 identifies an early Resolve of the 640x360 4x wrapper with
     // the same base 0x400. Synthetic chronology, not a claimed #405

@@ -113,7 +113,7 @@ struct OriginalVulkanPipeline {
 std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineState(
     const xdk::OriginalXdkFixedGraphicsState& source,
     const Diligent::GraphicsPipelineDesc& source_proven_attachments,
-    bool original_rect_list=false) noexcept;
+    bool original_rect_list=false,uint32_t native_samples=0u) noexcept;
 // The compiled scalar PS uses clip(alpha-reference), equivalent to
 // GREATER_EQUAL (and ALWAYS with the flag disabled). Other comparisons
 // require additional original shader lowering, not threshold guesses.

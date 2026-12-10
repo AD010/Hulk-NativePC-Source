@@ -635,6 +635,60 @@ inline bool OriginalDrawDepthAttachment(const OriginalNativeTargetGraph& graph,
   return graph.active() ? graph.HasCompatibleDepthImage(live.original_rt0_guest_object,
       live.original_depth_guest_object) : live.original_depth_guest_object!=0;
 }
+// The native render pass owns its attachment samples and physical grid.
+// Do not inherit a material's cached PSO sample count, or use a console
+// surface register as the allocation descriptor. A graph without a native
+// owner must stay on the separately validated compatibility path.
+inline std::optional<uint32_t> PlanOriginalNativePipelineSamples(
+    const OriginalNativeTargetGraph& graph,const xdk::OriginalVsMatrices& live,
+    uint32_t count,const native::FrameGeometry* frame=nullptr) noexcept {
+  if(!graph.active() || !live.original_guest_device || count>4u)return {};
+  uint32_t samples=0;
+  xdk::OriginalSurfaceExtent logical{};
+  native::Size host{};
+  const auto check=[&](uint32_t owner,const std::optional<xdk::OriginalSurfaceExtent>& extent,
+      const std::optional<xdk::OriginalSurfaceObject>& description,bool depth) {
+    if(!owner || !extent || !extent->width || !extent->height ||
+       (depth ? !graph.HasDepthImage(owner) : !graph.HasColor(owner)))return false;
+    const auto size=graph.extents.find(owner);
+    const auto n=graph.Samples(owner,0u);
+    if(size==graph.extents.end() || size->second!=*extent ||
+       (n!=1u && n!=2u && n!=4u))return false;
+    uint32_t encoding=0;
+    if(depth)encoding=graph.float24_depth_owners.contains(owner)?1u:0u;
+    else {
+      const auto format=graph.ColorFormat(owner,NativeColorFormat::Unknown);
+      if(format!=NativeColorFormat::Rgba8 && format!=NativeColorFormat::Rgba16Float)return false;
+      encoding=format==NativeColorFormat::Rgba16Float?7u:0u;
+    }
+    if(description && !xdk::MatchesLogicalSurface(*description,owner,*extent,n,encoding,depth))return false;
+    if(samples && (samples!=n || logical!=*extent))return false;
+    if(frame) {
+      const auto physical=graph.HostExtent(owner,*frame);
+      if(!physical.width || !physical.height ||
+         (samples && (host.width!=physical.width || host.height!=physical.height)))return false;
+      host=physical;
+    }
+    samples=n;logical=*extent;
+    return true;
+  };
+  if(count) {
+    if(count>1u && !VerifiedOriginalColorAttachmentPrefix(live,count))return {};
+    if(live.original_color_attachments) {
+      const auto& slots=*live.original_color_attachments;
+      if(slots[0].guest_object!=live.original_rt0_guest_object || slots[0].extent!=live.original_color_extent)return {};
+      for(uint32_t slot=0;slot<count;++slot) {
+        const auto& a=slots[slot];
+        if(!check(a.guest_object,a.extent,a.description,false))return {};
+      }
+    } else if(count!=1u || !check(live.original_rt0_guest_object,live.original_color_extent,{},false))return {};
+  } else if(!xdk::HasOriginalDepthOnlyFramebuffer(live))return {};
+  const bool depth_bound=OriginalDrawDepthAttachment(graph,live);
+  if(!count && !depth_bound)return {};
+  if(depth_bound && !check(live.original_depth_guest_object,live.original_depth_extent,
+                           live.original_depth_description,true))return {};
+  return samples?std::optional<uint32_t>{samples}:std::nullopt;
+}
 struct OriginalSourceTargetFormat {
   VerifiedSceneFormat format;
   uint32_t samples=0;

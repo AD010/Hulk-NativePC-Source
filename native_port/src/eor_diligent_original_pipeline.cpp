@@ -94,7 +94,7 @@ std::optional<Diligent::BLEND_OPERATION> OriginalBlendOp(
 std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineState(
     const xdk::OriginalXdkFixedGraphicsState& source,
     const Diligent::GraphicsPipelineDesc& source_proven_attachments,
-    bool original_rect_list) noexcept {
+    bool original_rect_list,uint32_t native_samples) noexcept {
   using namespace Diligent;
   // Ordinary source Draws have no independent host sample-mask override.
   // Do not admit a masked PSO as a certified full-image producer.
@@ -109,10 +109,10 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   auto depth=source.ReadOriginalXenosRegister(0x2200u);
   const auto color=source.ReadOriginalXenosRegister(0x2202u);
   auto raster=source.ReadOriginalXenosRegister(0x2205u);
-  const auto surface=source.ReadOriginalXenosRegister(0x2000u);
+  const auto samples=xdk::OriginalPipelineSamples(source,native_samples);
   const auto original_depth_rt=source.ReadOriginalXenosRegister(0x2002u);
   const auto clip=source.ReadOriginalXenosRegister(0x2204u);
-  if(!depth || !color || !raster || !surface || !original_depth_rt || !clip)
+  if(!depth || !color || !raster || !samples || !original_depth_rt || !clip)
     return {};
   if(original_rect_list) {
     if(source_proven_attachments.PrimitiveTopology!=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)return {};
@@ -170,12 +170,10 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     for(const auto format:source_proven_attachments.RTVFormats)
       if(format!=TEX_FORMAT_UNKNOWN)return {};
   } else if(!xdk::ResolveOriginalBlendConstants(source,source_proven_attachments.NumRenderTargets))return {};
-  const uint32_t samples=(*surface>>16u)&3u;
-  if(samples>2u)return {};
   const auto compare=OriginalCompare((*depth>>4u)&7u);
   if(!compare)return {};
   auto result=source_proven_attachments;
-  result.SmplDesc.Count=1u<<samples;
+  result.SmplDesc.Count=static_cast<Uint8>(*samples);
   // Attachments are source-owned by the caller. A depth-enabled original
   // game Draw cannot be represented by an absent Vulkan depth attachment.
   const bool z_enabled=(*depth&2u)!=0u;
@@ -245,7 +243,7 @@ bool MatchesOriginalXdkGraphicsState(
      !original.original_render_state_verified ||
      !source.original_guest_device)return false;
   const auto derived=DeriveOriginalXdkGraphicsPipelineState(
-      source,original.exact_render_state,original.original_rect_list);
+      source,original.exact_render_state,original.original_rect_list,original.exact_render_state.SmplDesc.Count);
   const auto alpha=ResolveOriginalScalarAlpha(source);
   if(!derived || !alpha || (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
   if((derived->DSVFormat==Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT)!=
@@ -482,7 +480,7 @@ OriginalVulkanPipeline CreateOriginalVertexOnlyVulkanPipeline(
     throw std::invalid_argument("Original Draw is not a verified vertex-only pass");
   const auto digest=aot::ResolveOriginalLiveXdkShaderSource(identities,witness,
       live.original_vs_guest_object,aot::Stage::Vertex,frame,ordinal);
-  auto graphics=DeriveOriginalXdkGraphicsPipelineState(fixed,attachments,original_rect_list);
+  auto graphics=DeriveOriginalXdkGraphicsPipelineState(fixed,attachments,original_rect_list,attachments.SmplDesc.Count);
   if(!digest || !graphics || !graphics->InputLayout.NumElements ||
      !graphics->InputLayout.LayoutElements)
     throw std::invalid_argument("Original vertex-only source or attachment state unavailable");
