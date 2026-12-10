@@ -13,6 +13,13 @@ add_executable(hulk_input_test native_input_map_test.cpp ../src/launcher/native_
 target_compile_features(hulk_input_test PRIVATE cxx_std_23)
 add_test(NAME native_input_map COMMAND hulk_input_test)
 
+# Exact Xbox 360 Xenos piecewise gamma transfer regression. This checks the
+# production CPU reference over every 8-bit code, including segment edges.
+add_executable(hulk_xenos_cube_gamma_curve_test xenos_cube_gamma_curve_test.cpp)
+target_compile_features(hulk_xenos_cube_gamma_curve_test PRIVATE cxx_std_20)
+target_include_directories(hulk_xenos_cube_gamma_curve_test PRIVATE ../src)
+add_test(NAME xenos_cube_gamma_curve COMMAND hulk_xenos_cube_gamma_curve_test)
+
 option(HULK_REQUIRE_NATIVE_PROFILE_TEST "Require the pinned NativeX profile headers" ON)
 if(HULK_REQUIRE_NATIVE_PROFILE_TEST)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../native_x_renderer_git/include/native_x_renderer/native_x_renderer.h")

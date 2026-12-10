@@ -4,6 +4,7 @@
 // Post-filter original RGB piecewise gamma conversion, specialized by authenticated live image slots.
 // The original bank remains immutable. No texture re-encoding or sRGB approximation.
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <span>
@@ -12,6 +13,29 @@
 #include <string_view>
 #include <vector>
 namespace hulk::eor::aot {
+// CPU reference for the Xbox 360 Xenos piecewise gamma-to-linear transfer.
+// Segment coefficients follow PWLGammaToLinear in Xenia's xenos.cc:
+// scale = {1,2,4,8}/1024 and offsets = {0,-64,-256,-1024}.
+struct OriginalXenosGammaSegment {
+  float multiplier;
+  float offset;
+};
+inline constexpr OriginalXenosGammaSegment OriginalXenosGammaSegmentFor(
+    float gamma) noexcept {
+  if(gamma>=192.0f/255.0f)return {8.0f,-1024.0f};
+  if(gamma>=96.0f/255.0f)return {4.0f,-256.0f};
+  if(gamma>=64.0f/255.0f)return {2.0f,-64.0f};
+  return {1.0f,0.0f};
+}
+inline float OriginalXenosGammaToLinearReference(float gamma) noexcept {
+  // Match Xenia's saturate behavior for finite inputs and flush NaN to zero.
+  if(!(gamma>0.0f))gamma=0.0f;
+  else if(gamma>1.0f)gamma=1.0f;
+  const auto segment=OriginalXenosGammaSegmentFor(gamma);
+  float linear=gamma*(255.0f*segment.multiplier)+segment.offset;
+  linear+=std::trunc(linear*(segment.multiplier/1024.0f));
+  return linear/1023.0f;
+}
 inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> src,uint16_t mask) {
   if(!mask)return {src.begin(),src.end()};
   auto fail=[](){throw std::invalid_argument("Unsupported original RGB gamma SPIR-V ABI");};
@@ -57,7 +81,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
   out.insert(out.end(),src.begin()+memory_model,src.begin()+function);
   if(!boolean){boolean=next++;emit(20,{boolean});}
   auto constant=[&](float v){uint32_t id=next++;emit(43,{fp,id,std::bit_cast<uint32_t>(v)});return id;};
-  const auto zero=constant(0),one=constant(1),c255=constant(255),c64=constant(64),c96=constant(96),c192=constant(192),two=constant(2),four=constant(4),eight=constant(8),c256=constant(256),c1024=constant(1024),inv1024=constant(1.f/1024),inv1023=constant(1.f/1023);
+  const auto zero=constant(0),one=constant(1),c255=constant(255),c64=constant(64),c96=constant(96),c192=constant(192),two=constant(2),four=constant(4),eight=constant(8),negative64=constant(-64),negative256=constant(-256),negative1024=constant(-1024),inv1024=constant(1.f/1024),inv1023=constant(1.f/1023);
   auto binary=[&](uint32_t op,uint32_t type,uint32_t a,uint32_t b){uint32_t id=next++;emit(op,{type,id,a,b});return id;};
   auto select=[&](uint32_t cond,uint32_t a,uint32_t b){uint32_t id=next++;emit(169,{fp,id,cond,a,b});return id;};
   for(size_t i=function;i<src.size();) {
@@ -90,10 +114,13 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     for(unsigned c=0;c<4;++c){const uint32_t val=next++;emit(81,{fp,val,raw,c});if(c==3){components[c]=val;continue;}
       uint32_t clamp=next++;emit(12,{fp,clamp,glsl,43,val,zero,one});
       const auto x=binary(133,fp,clamp,c255);
-      const auto p=binary(190,boolean,x,c64),q=binary(190,boolean,x,c96),r=binary(190,boolean,x,c192);
+      // Xenos selects the higher segment at the exact 64/96/192 byte
+      // thresholds. Its offsets are negative; the truncation correction
+      // is added to the piecewise-linear value (not subtracted).
+      const auto p=binary(194,boolean,x,c64),q=binary(194,boolean,x,c96),r=binary(194,boolean,x,c192);
       const auto mul=select(r,eight,select(q,four,select(p,two,one)));
-      const auto offset=select(r,c1024,select(q,c256,select(p,c64,zero)));
-      const auto lin=binary(131,fp,binary(133,fp,x,mul),offset);
+      const auto offset=select(r,negative1024,select(q,negative256,select(p,negative64,zero)));
+      const auto lin=binary(129,fp,binary(133,fp,x,mul),offset);
       const auto frac=binary(133,fp,binary(133,fp,lin,mul),inv1024);
       const uint32_t truncated=next++;emit(12,{fp,truncated,glsl,3,frac});
       components[c]=binary(133,fp,binary(129,fp,lin,truncated),inv1023);
