@@ -161,19 +161,27 @@ static int CheckPhysicsPrefix(const char *source,const char *candidate){
  if(a==(HANDLE)(-1))return 0;
  HANDLE b=CreateFileA(candidate,0x80000000u,1u,0,HB_OPEN_EXISTING,0,0);
  if(b==(HANDLE)(-1)){CloseHandle(a);return 0;}
- unsigned char p[4096],q[4096];DWORD x=0,y=0,left=0;int ok=0;
+ // Keep the bounded comparison buffer off the freestanding x86 stack.
+ // Allocation failure must reject the package before any hook is installed.
+ const DWORD chunk=4096u;
+ HANDLE heap=GetProcessHeap();
+ unsigned char *p=(unsigned char*)HeapAlloc(heap,0,2u*chunk);
+ if(!p){CloseHandle(b);CloseHandle(a);return 0;}
+ unsigned char *q=p+chunk;
+ DWORD x=0,y=0,left=0;int ok=0;
  if(ReadFile(a,p,4,&x,0)&&x==4&&ReadFile(b,q,4,&y,0)&&y==4){
   const uint32_t oldEnd=HbU32(p),newEnd=HbU32(q);
   if(oldEnd>=4&&oldEnd<=512u*1024u*1024u&&newEnd>oldEnd){
    left=oldEnd-4;ok=1;
    while(left&&ok){
-    const DWORD count=left>sizeof(p)?(DWORD)sizeof(p):left;
+    const DWORD count=left>chunk?chunk:left;
     ok=ReadFile(a,p,count,&x,0)&&x==count&&
        ReadFile(b,q,count,&y,0)&&y==count&&HbEqual(p,q,count);
     left-=count;
    }
   }
  }
+ HeapFree(heap,0,p);
  CloseHandle(b);CloseHandle(a);return ok;
 }
 static int CheckPackageIndex(unsigned mask){
