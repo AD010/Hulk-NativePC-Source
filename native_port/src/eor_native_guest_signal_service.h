@@ -212,6 +212,15 @@ void DeliverNativeGuestConditionalWord(NativeGuestConditionalWord event,
   if(event.control&0x100u)StoreNativeGuestWord(event.destination,event.value,store);
   else write_register(event.destination,event.value);
 }
+// The single-word event changes only the initiator register. It carries
+// no address, memory write, fence completion or interrupt. The adapter
+// preserves ownership of unsupported payloads in the original path.
+template<class Read,class Register>
+bool ImportNativeGuestEventFlag(uint32_t count,Read&& read,Register&& write_initiator) {
+  if(count!=1u)return false;
+  write_initiator(read()&0x3fu);
+  return true;
+}
 template<class Register,class Counter,class Store>
 void DeliverNativeGuestCompletionWord(NativeGuestCompletionWord event,
     Register&& write_initiator,Counter&& read_counter,Store&& store) {
