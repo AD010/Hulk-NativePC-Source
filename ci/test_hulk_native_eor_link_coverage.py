@@ -2417,7 +2417,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         rows=(ROOT / "native_port/src/native_pc_menu_rows.h").read_text()
         actions=(ROOT / "native_port/src/native_pc_menu_actions.h").read_text()
         store=(ROOT / "native_port/src/native_pc_options_store.cpp").read_text()
-        self.assertIn('REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,false',bridge)
+        self.assertIn('REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,true',bridge)
         self.assertIn('const bool requested=rex::cvar::Query<bool>("hulk_eor_spatial_aa")',bridge)
         self.assertIn('window->SetSpatialAa(requested)',bridge)
         self.assertIn('presented && requested && !window->SpatialAaApplied()',bridge)
