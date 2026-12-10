@@ -24,13 +24,13 @@ on:
         type: boolean
         default: true
       embedded_guest_sync:
-        description: 'Experimental Xbox NativePC QA: no legacy GPU DLL (not a published release)'
+        description: 'Run embedded guest-sync QA without packaging the legacy GPU DLL (QA only)'
         type: boolean
-        default: false
+        default: true
       cloud_visual_test:
-        description: 'Optional deep cloud graphics diagnostics (OFF by default; slow, use local RenderDoc instead)'
+        description: 'Run the original-game cloud Vulkan visual QA; host-only fallback is reported explicitly'
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
 concurrency:
