@@ -132,7 +132,30 @@ SET_CONSTANT2 = "bool CommandProcessor::ExecutePacketType3_SET_CONSTANT2(memory:
 NATIVE_SET_CONSTANT2 = "bool CommandProcessor::ExecutePacketType3_SET_CONSTANT2(memory::RingBuffer* reader, uint32_t packet,\n                                                        uint32_t count) {\n  if (!host_rendering()) {\n    return ::hulk::eor::gpu::ImportNativeGuestDirectConstants(count,\n        [&]() { return reader->ReadAndSwap<uint32_t>(); },\n        [&](uint32_t first, uint32_t words) { WriteRegisterRangeFromRing(reader, first, words); });\n  }\n  uint32_t offset_type = reader->ReadAndSwap<uint32_t>();\n  uint32_t index = offset_type & 0xFFFF;\n  WriteRegisterRangeFromRing(reader, index, count - 1);\n  return true;\n}\n"
 SET_SHADER_CONSTANTS = "bool CommandProcessor::ExecutePacketType3_SET_SHADER_CONSTANTS(memory::RingBuffer* reader,\n                                                               uint32_t packet, uint32_t count) {\n  uint32_t offset_type = reader->ReadAndSwap<uint32_t>();\n  uint32_t index = offset_type & 0xFFFF;\n  WriteRegisterRangeFromRing(reader, index, count - 1);\n  return true;\n}\n"
 NATIVE_SET_SHADER_CONSTANTS = "bool CommandProcessor::ExecutePacketType3_SET_SHADER_CONSTANTS(memory::RingBuffer* reader,\n                                                               uint32_t packet, uint32_t count) {\n  if (!host_rendering()) {\n    return ::hulk::eor::gpu::ImportNativeGuestDirectConstants(count,\n        [&]() { return reader->ReadAndSwap<uint32_t>(); },\n        [&](uint32_t first, uint32_t words) { WriteRegisterRangeFromRing(reader, first, words); });\n  }\n  uint32_t offset_type = reader->ReadAndSwap<uint32_t>();\n  uint32_t index = offset_type & 0xFFFF;\n  WriteRegisterRangeFromRing(reader, index, count - 1);\n  return true;\n}\n"
-EXTRA_REPLACEMENTS = ((SET_CONSTANT2, NATIVE_SET_CONSTANT2), (SET_SHADER_CONSTANTS, NATIVE_SET_SHADER_CONSTANTS), (SET_TYPED_CONSTANT, NATIVE_SET_TYPED_CONSTANT), (LOAD_TYPED_CONSTANT, NATIVE_LOAD_TYPED_CONSTANT), (DRAW_REGISTER_IMPORT, NATIVE_DRAW_REGISTER_IMPORT), (POINTER_SHADER, NATIVE_POINTER_SHADER), (IMMEDIATE_SHADER, NATIVE_IMMEDIATE_SHADER), (EVENT_ZPD, NATIVE_EVENT_ZPD), (REG_RMW, NATIVE_REG_RMW), (WAIT_REG_MEM, NATIVE_WAIT_REG_MEM), (REG_TO_MEM, NATIVE_REG_TO_MEM), (MEM_WRITE, NATIVE_MEM_WRITE), (COND_WRITE, NATIVE_COND_WRITE), (READ_POINTER, NATIVE_READ_POINTER), (SCRATCH, NATIVE_SCRATCH))
+EVENT_FLAG = """bool CommandProcessor::ExecutePacketType3_EVENT_WRITE(memory::RingBuffer* reader, uint32_t packet,
+                                                      uint32_t count) {
+  // generate an event that creates a write to memory when completed
+  uint32_t initiator = reader->ReadAndSwap<uint32_t>();
+  // Writeback initiator.
+  WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, initiator & 0x3F);
+  if (count == 1) {
+    // Just an event flag? Where does this write?
+  } else {
+    // Write to an address.
+    assert_always();
+    reader->AdvanceRead((count - 1) * sizeof(uint32_t));
+  }
+  return true;
+}
+"""
+NATIVE_EVENT_FLAG = EVENT_FLAG.replace('  // generate an event that creates a write to memory when completed\n', '''  if (!host_rendering() && ::hulk::eor::gpu::ImportNativeGuestEventFlag(count,
+        [&]() { return reader->ReadAndSwap<uint32_t>(); },
+        [this](uint32_t bits) { WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, bits); })) {
+    return true;
+  }
+  // generate an event that creates a write to memory when completed
+''', 1)
+EXTRA_REPLACEMENTS = ((EVENT_FLAG, NATIVE_EVENT_FLAG), (SET_CONSTANT2, NATIVE_SET_CONSTANT2), (SET_SHADER_CONSTANTS, NATIVE_SET_SHADER_CONSTANTS), (SET_TYPED_CONSTANT, NATIVE_SET_TYPED_CONSTANT), (LOAD_TYPED_CONSTANT, NATIVE_LOAD_TYPED_CONSTANT), (DRAW_REGISTER_IMPORT, NATIVE_DRAW_REGISTER_IMPORT), (POINTER_SHADER, NATIVE_POINTER_SHADER), (IMMEDIATE_SHADER, NATIVE_IMMEDIATE_SHADER), (EVENT_ZPD, NATIVE_EVENT_ZPD), (REG_RMW, NATIVE_REG_RMW), (WAIT_REG_MEM, NATIVE_WAIT_REG_MEM), (REG_TO_MEM, NATIVE_REG_TO_MEM), (MEM_WRITE, NATIVE_MEM_WRITE), (COND_WRITE, NATIVE_COND_WRITE), (READ_POINTER, NATIVE_READ_POINTER), (SCRATCH, NATIVE_SCRATCH))
 EXTRA_GATES = ("    case PM4_EVENT_WRITE_ZPD:\n      PassSignalGate(system::GpuSignalKind::kOcclusionQuery);\n      result = ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);\n      break;", "    case PM4_REG_RMW:\n      result = ExecutePacketType3_REG_RMW(reader, packet, count);\n      break;", "    case PM4_WAIT_REG_MEM:\n      result = ExecutePacketType3_WAIT_REG_MEM(reader, packet, count);\n      break;", "    case PM4_REG_TO_MEM:\n      PassSignalGate(system::GpuSignalKind::kMemoryWrite);\n      result = ExecutePacketType3_REG_TO_MEM(reader, packet, count);\n      break;", "    case PM4_MEM_WRITE:\n      PassSignalGate(system::GpuSignalKind::kMemoryWrite);\n      result = ExecutePacketType3_MEM_WRITE(reader, packet, count);\n      break;", "    case PM4_COND_WRITE:\n      PassSignalGate(system::GpuSignalKind::kMemoryWrite);\n      result = ExecutePacketType3_COND_WRITE(reader, packet, count);\n      break;")
 
 
