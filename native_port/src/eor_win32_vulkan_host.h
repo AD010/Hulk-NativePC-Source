@@ -35,6 +35,7 @@ class EorWin32VulkanHost final {
   // Render-owner setting, sampled at the final native composite.
   void SetSpatialAa(bool enabled) noexcept;
   bool SpatialAaApplied() const noexcept;
+  bool SpatialAaUnavailable() const noexcept;
   // Diagnostic-only. Sample the current real frame before Submit; normal
   // launches never read phase files or scan source matrices for QA.
   bool BeginCloudFrameEvidence(uint64_t sequence) noexcept;
