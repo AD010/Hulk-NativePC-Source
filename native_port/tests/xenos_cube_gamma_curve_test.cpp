@@ -16,7 +16,7 @@ int main() {
   assert(close(OriginalXenosGammaToLinearReference(64.0f/255.0f),64.0f/1023.0f));
   assert(close(OriginalXenosGammaToLinearReference(96.0f/255.0f),128.0f/1023.0f));
   assert(close(OriginalXenosGammaToLinearReference(192.0f/255.0f),516.0f/1023.0f));
-  for(const float edge:{64.0f/255.0f,96.0f/255.0f,192.0f/255.0f}) {
+  for(const float edge:std::array<float,3>{64.0f/255.0f,96.0f/255.0f,192.0f/255.0f}) {
     const float below=std::nextafter(edge,0.0f);
     const float at=OriginalXenosGammaToLinearReference(edge);
     const float before=OriginalXenosGammaToLinearReference(below);
