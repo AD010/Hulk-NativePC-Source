@@ -71,4 +71,64 @@ inline std::optional<std::array<float,2>> OriginalToneHalfTexelCorrection(
      (*original)[1]!=0.5f/float(source_height))return {};
   return std::array<float,2>{0.5f/float(physical_width),0.5f/float(physical_height)};
 }
+inline constexpr aot::Digest kSwizzleMsaaVs{
+  0x2bu,0xcau,0xd7u,0xc5u,0xb3u,0x3au,0x78u,0xc8u,
+  0x04u,0x33u,0xc4u,0xebu,0x38u,0x6cu,0xe0u,0xb6u,
+  0x19u,0x51u,0x0fu,0x0cu,0x81u,0xf0u,0x05u,0xafu,
+  0xe7u,0x0bu,0x1fu,0x15u,0xeau,0x20u,0x07u,0x3eu,
+};
+inline constexpr aot::Digest kSwizzleMsaaPs{
+  0x91u,0x89u,0xf0u,0x57u,0xa6u,0x72u,0x21u,0x1fu,
+  0x8fu,0xf1u,0x3bu,0x22u,0xc9u,0x9fu,0x5cu,0x4au,
+  0x18u,0xb5u,0x26u,0x99u,0xb8u,0x91u,0x4fu,0x3eu,
+  0x69u,0x8au,0x33u,0xa8u,0x85u,0xcdu,0x9fu,0x8cu,
+};
+inline constexpr uint32_t kSwizzleMsaaEffect=0x4eb3ed3cu;
+inline constexpr bool OriginalMsaaSwizzle(uint32_t effect,uint32_t pass,
+    const aot::Digest& vs,const aot::Digest& ps) noexcept {
+  return effect==kSwizzleMsaaEffect && pass==0u && vs==kSwizzleMsaaVs && ps==kSwizzleMsaaPs;
+}
+struct OriginalSwizzleImageGrid {
+  const VerifiedEorSampler* identity=nullptr;
+  uint32_t observed_owner=0;
+  xdk::OriginalSurfaceExtent logical{},physical{};
+};
+// USA PPSwizzleMSAA4x: the original PS computes the period-four signed
+// permutation from physical FragCoord and multiplies it by c21.xy before
+// sampling BOTH Source0Map and Source1Map. The original binding routine
+// 8268B040 writes Source0TexelSize=(1/w,1/h,w,h). A scaled native copy
+// retaining the original reciprocal turns a one-pixel swap into a multi-
+// pixel displacement. Only identical, independently resolved grids and
+// a full-output target can authorize adapting this physical-pixel offset.
+// This does not infer the layout of an unproved MSAA source or replace
+// the original shader's color/depth permutation, blending or alpha test.
+inline std::optional<std::array<float,2>> OriginalSwizzleTexelCorrection(
+    uint32_t effect,uint32_t pass,const aot::Digest& vs,const aot::Digest& ps,
+    const std::array<OriginalSwizzleImageGrid,2>& images,
+    const xdk::OriginalShaderRegisters& registers,
+    xdk::OriginalSurfaceExtent logical_target,xdk::OriginalSurfaceExtent physical_target) noexcept {
+  if(!OriginalMsaaSwizzle(effect,pass,vs,ps) || !registers.complete_float_banks ||
+     (registers.valid_pixel_fetch&3u)!=3u || logical_target==physical_target ||
+     !logical_target.width || !logical_target.height || logical_target.width>8192u || logical_target.height>8192u ||
+     !physical_target.width || !physical_target.height || physical_target.width>16384u || physical_target.height>16384u ||
+     images[0].observed_owner==images[1].observed_owner)return {};
+  constexpr std::array<std::string_view,2> names{"HulkTexture2D_s0","HulkTexture2D_s1"};
+  for(uint32_t slot=0;slot<2u;++slot) {
+    const auto& grid=images[slot];
+    if(!grid.identity || !grid.observed_owner || grid.logical!=logical_target || grid.physical!=physical_target)return {};
+    const auto& image=*grid.identity;
+    if(image.original_effect_hash!=effect || image.original_pass_index!=pass ||
+       image.stage!=OriginalSamplerStage::Pixel || image.original_fetch_register!=slot ||
+       image.exact_shader_variable_name!=names[slot] ||
+       !image.original_material_ownership_verified || !image.original_shader_fetch_slot_verified ||
+       !image.original_texture_format_and_mips_verified || image.original_texture_hash ||
+       image.original_runtime_texture_guest_object || image.original_resolved_guest_object!=grid.observed_owner)return {};
+    const auto& fetch=registers.pixel_fetch[slot];
+    if((fetch[2]&8191u)+1u!=grid.logical.width || ((fetch[2]>>13)&8191u)+1u!=grid.logical.height)return {};
+  }
+  const auto original=xdk::ReadOriginalShaderFloat4(registers,xdk::OriginalShaderStage::Pixel,kToneSourceParamsRegister);
+  if(!original || (*original)[0]!=1.f/float(logical_target.width) || (*original)[1]!=1.f/float(logical_target.height) ||
+     (*original)[2]!=float(logical_target.width) || (*original)[3]!=float(logical_target.height))return {};
+  return std::array<float,2>{1.f/float(physical_target.width),1.f/float(physical_target.height)};
+}
 } // namespace hulk::eor::gpu

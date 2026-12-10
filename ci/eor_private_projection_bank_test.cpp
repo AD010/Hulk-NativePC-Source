@@ -78,6 +78,38 @@ int main(int argc,char** argv) {
         })==1,"Tone composite Source0Map missing");
     }
     std::cout<<"[HULK/PRIVATE-PROJECTION] Original tone composite pair and register ABI verified\n";
+    {
+      Require(effects.HasPair(gpu::kSwizzleMsaaEffect,0,gpu::kSwizzleMsaaVs,gpu::kSwizzleMsaaPs),
+          "Original MSAA swizzle pair mismatch");
+      const auto* p=bank.Find(gpu::kSwizzleMsaaPs,aot::Stage::Pixel);
+      Require(p && aot::AnalyzeScalarRegisterReads(p->spirv,"HulkPixelConstants")
+          .test(gpu::kToneSourceParamsRegister),"MSAA swizzle texel register missing");
+      const auto images=bank.Images(gpu::kSwizzleMsaaPs,aot::Stage::Pixel);
+      Require(images && images->size()==2u,"MSAA swizzle image count changed");
+      for(const auto name:{"HulkTexture2D_s0","HulkTexture2D_s1"})
+        Require(std::count_if(images->begin(),images->end(),[&](const auto& image) {
+          return image.exact_variable_name==name && image.spirv_dim==1u &&
+              !image.image_arrayed && !image.image_multisampled;
+        })==1,"MSAA swizzle original image missing");
+      // The exact bank program samples both sources with the same UV ID.
+      uint32_t sample_count=0,coordinate=0;
+      bool frag_coord=false,frag_depth=false;
+      for(size_t i=5;i<p->spirv.size();) {
+        const auto word=p->spirv[i],n=word>>16u,op=word&0xffffu;
+        Require(n && n<=p->spirv.size()-i,"MSAA swizzle SPIR-V instruction extent");
+        if(op==71u && n==4u && p->spirv[i+2]==11u) {
+          frag_coord|=p->spirv[i+3]==15u;frag_depth|=p->spirv[i+3]==22u;
+        }
+        if(op==87u) {
+          Require(n>=5u,"MSAA swizzle sample operands");
+          if(sample_count)Require(coordinate==p->spirv[i+4],"MSAA swizzle sample UV differs");
+          coordinate=p->spirv[i+4];++sample_count;
+        }
+        i+=n;
+      }
+      Require(sample_count==2u && frag_coord && frag_depth,"MSAA swizzle physical-grid ABI changed");
+      std::cout<<"[HULK/PRIVATE-PROJECTION] Original MSAA swizzle pair, two shared-UV images and physical grid verified\n";
+    }
     // Check every original pair against the pre-cache shader analysis.
     // The live Draw gate still applies the original per-draw conditions.
     size_t coverage_pairs=0,coverage_vertices=0,coverage_pixels=0,rect_vertices=0;

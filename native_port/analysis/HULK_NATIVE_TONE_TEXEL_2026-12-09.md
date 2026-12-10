@@ -43,3 +43,48 @@ scaled frames before/after the final pass, identical menu and city camera,
 retain bloom/DOF and tone mapping, and inspect texture ownership and
 native extents. This correction alone does not establish the cause of
 all pixel-grid, black-surface, orange-sky, water or shadow artifacts.
+
+## 2026-12-10: independent physical-grid correction for PPSwizzleMSAA4x
+
+The USA registry allocation sequence at 825DDB60..825DDC54 creates the
+full-size source (registry+0x7c) and quarter-width/quarter-height source
+(+0x80). The registry selector at 825DE168 selects these as slots 4/5;
+82637BEC/82637C00 assign the corresponding wrappers. The original tone
+pass binds full-size Source0Map and reduced Source3Map, so increasing the
+DOF source to full size indiscriminately is not equivalent to the game.
+
+The original texture binder at 8268B040 writes the reciprocal dimensions
+and dimensions via 825F6BB8/8268B0D0. The constant at 82000428 is 1.0f;
+8268C368..8268C378 resolves Source0TexelSize into the shader object.
+PPSwizzleMSAA4x (4eb3ed3c, pass 0) binds its two sources at original
+call sites 826389DC/826389F0 and 82638B58/82638B6C, also
+8263C790/8263C7A8 and 8263C95C/8263C974. Original CTAB binds s0/s1
+and c21. The exact scalar PS in the authenticated bank uses physical
+FragCoord minus 0.5, absolute value and a period-four permutation
+(0,+1,-1,0), multiplies by c21.xy, adds interpolated UV, and samples both
+2D images at the same coordinate. Source1 red is exported as depth.
+At 2x a logical reciprocal gives offsets (0,+2,-2,0) in physical pixels,
+which is not the original adjacent-pixel permutation.
+
+The native draw adapts only c21.xy for the exact shader pair and verified
+completed, distinct resolved images matching both logical and physical
+full-target extents. It requires a full native viewport and Direct256,
+matching captured fetch sizes and the original (1/w,1/h,w,h) register.
+Both eventual texture bindings must match the inspected SRVs. The PS,
+other constants, sampler state, color/depth output, tone mapping, bloom,
+DOF and other effects are preserved. No generalized blur/downsample
+radius adjustment is inferred from this result. Other image layouts and
+unverified inputs are unchanged. Odd edge samples retain the original
+sampler address mode; no guessed edge clamp is introduced.
+
+Regression tests cover 8192 complementary logical extents at 1x/2x,
+nonuniform, portrait, odd and large physical sizes, the actual period-four
+sample displacement and inverse on complete pairs, and rejection of
+mismatched owners, descriptors, fetch dimensions and register values.
+The private-bank test verifies the exact pair, c21 read, two non-MS 2D
+resources, shared sample coordinate, FragCoord and FragDepth. The two
+modules pass spirv-val Vulkan 1.0. This identifies a real numerical error
+under the admitted scaled layout, not proof of its frequency in live
+frames or complete visual correctness. Windows Vulkan gameplay capture
+is required to establish visible results; the prior gamma-bypass result
+is not equivalent to retaining these effects.

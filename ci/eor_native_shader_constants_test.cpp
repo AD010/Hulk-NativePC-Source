@@ -87,6 +87,80 @@ int main() {
     }
   }
   {
+    using namespace gpu;
+    using xdk::OriginalSurfaceExtent;
+    std::array<VerifiedEorSampler,2> ids{};
+    std::array<OriginalSwizzleImageGrid,2> grids{};
+    xdk::OriginalShaderRegisters regs{};
+    regs.complete_float_banks=true;regs.valid_pixel_fetch=3u;
+    Put(regs,xdk::OriginalShaderStage::Pixel,kToneSourceParamsRegister,0.f);
+    const auto setup=[&](OriginalSurfaceExtent logical,OriginalSurfaceExtent physical) {
+      for(uint32_t slot=0;slot<2u;++slot) {
+        auto& id=ids[slot];id={};
+        id.original_effect_hash=kSwizzleMsaaEffect;id.original_pass_index=0u;
+        id.stage=OriginalSamplerStage::Pixel;id.original_fetch_register=slot;
+        id.exact_shader_variable_name=slot?"HulkTexture2D_s1":"HulkTexture2D_s0";
+        id.original_material_ownership_verified=true;id.original_shader_fetch_slot_verified=true;
+        id.original_texture_format_and_mips_verified=true;id.original_resolved_guest_object=42u+slot;
+        grids[slot]={&id,42u+slot,logical,physical};
+        regs.pixel_fetch[slot][2]=(logical.width-1u)|((logical.height-1u)<<13u);
+      }
+      regs.pixel[84]=1.f/float(logical.width);regs.pixel[85]=1.f/float(logical.height);
+      regs.pixel[86]=float(logical.width);regs.pixel[87]=float(logical.height);
+    };
+    const auto correct=[&](OriginalSurfaceExtent logical,OriginalSurfaceExtent physical) {
+      return OriginalSwizzleTexelCorrection(kSwizzleMsaaEffect,0u,kSwizzleMsaaVs,kSwizzleMsaaPs,
+          grids,regs,logical,physical);
+    };
+    for(uint32_t w=1;w<=8192u;++w) {
+      const OriginalSurfaceExtent logical{w,8193u-w};
+      setup(logical,logical);assert(!correct(logical,logical));
+      const OriginalSurfaceExtent physical{2u*w,2u*logical.height};
+      setup(logical,physical);const auto before=regs.pixel;
+      const auto result=correct(logical,physical);
+      assert(result && (*result)[0]==1.f/float(physical.width) &&
+          (*result)[1]==1.f/float(physical.height) && regs.pixel==before);
+    }
+    const OriginalSurfaceExtent logical{1280u,720u};
+    for(const OriginalSurfaceExtent physical: {OriginalSurfaceExtent{2560u,1600u},
+        {2561u,1601u},{3840u,2160u},{720u,1280u},{7680u,4320u},{16384u,1u}}) {
+      setup(logical,physical);const auto result=correct(logical,physical);assert(result);
+      // The authenticated PS computes period-four offsets 0,+1,-1,0.
+      // Test the actual displacement in physical pixels, not an image hash.
+      constexpr std::array<int,4> offsets{0,1,-1,0};
+      for(uint32_t axis=0;axis<2u;++axis) {
+        const uint32_t n=axis?physical.height:physical.width;
+        for(uint32_t i=0;i<n;++i) {
+          const double uv=(double(i)+0.5)/double(n);
+          const int expected=int(i)+offsets[i%4u];
+          const int actual=int(std::floor((uv+double(offsets[i%4u])*(*result)[axis])*double(n)));
+          assert(actual==expected);
+          if(expected>=0 && expected<int(n))assert(expected+offsets[uint32_t(expected)%4u]==int(i));
+        }
+      }
+    }
+    const OriginalSurfaceExtent physical{2560u,1600u};
+    setup(logical,physical);assert(correct(logical,physical));
+    const auto good=grids;const auto saved=regs;
+    grids[1].physical.width--;assert(!correct(logical,physical));grids=good;
+    grids[1].logical.height--;assert(!correct(logical,physical));grids=good;
+    grids[1].observed_owner=42;assert(!correct(logical,physical));grids=good;
+    grids[0].identity=nullptr;assert(!correct(logical,physical));grids=good;
+    const auto id=ids[1];
+    ids[1].original_fetch_register=0;assert(!correct(logical,physical));ids[1]=id;
+    ids[1].original_resolved_guest_object=44;assert(!correct(logical,physical));ids[1]=id;
+    ids[1].original_texture_format_and_mips_verified=false;assert(!correct(logical,physical));ids[1]=id;
+    ids[1].original_runtime_texture_guest_object=44;assert(!correct(logical,physical));ids[1]=id;
+    regs.valid_pixel_fetch=1;assert(!correct(logical,physical));regs=saved;
+    regs.pixel_fetch[1][2]^=1;assert(!correct(logical,physical));regs=saved;
+    for(size_t i=84;i<88;++i) {
+      regs.pixel[i]=0.f;assert(!correct(logical,physical));regs=saved;
+    }
+    auto wrong=kSwizzleMsaaPs;wrong[0]^=1;
+    assert(!OriginalSwizzleTexelCorrection(kSwizzleMsaaEffect,0u,kSwizzleMsaaVs,wrong,grids,regs,logical,physical));
+    assert(!OriginalSwizzleTexelCorrection(kSwizzleMsaaEffect,1u,kSwizzleMsaaVs,kSwizzleMsaaPs,grids,regs,logical,physical));
+  }
+  {
     // SRC_ALPHA_SATURATE is (f,f,f,1); only its alpha factor maps
     // to ONE. The exhaustive checks below also preserve every RGB bit.
     constexpr std::array<uint32_t,32> expected{

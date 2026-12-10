@@ -2055,6 +2055,52 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
         break;
       }
     }
+    std::array<OriginalSwizzleImageGrid,2> swizzle_grids{};
+    std::array<Diligent::ITextureView*,2> swizzle_views{};
+    bool corrected_swizzle=false;
+    if(constants.ps_abi==FloatRegisterAbi::Direct256 && draw.guest_vs_matrices &&
+       OriginalMsaaSwizzle(tone_pass.original_effect_hash,tone_pass.original_pass_index,
+           tone_pass.original_vertex_shader_sha256,tone_pass.original_pixel_shader_sha256)) {
+      const auto& graph=s.format.original_graph;
+      const auto target=draw.guest_vs_matrices->original_rt0_guest_object;
+      const auto host=s.scene.ActiveHostExtent();
+      const auto logical=graph.SourceExtent(target,s.frame.original_guest);
+      const auto& raster=constants.raster;
+      if(target && target==s.scene.ActiveOriginalColor() && graph.HasColor(target) && graph.extents.contains(target) &&
+         raster.x==0.f && raster.y==0.f && raster.width==float(host.width) && raster.height==float(host.height)) {
+        for(const auto& image:s.selected->original_textures) {
+          const auto& id=image.identity;
+          const auto guest=id.original_resolved_guest_object;
+          const auto slot=id.original_fetch_register;
+          if(id.stage!=OriginalSamplerStage::Pixel || slot>=2u || !guest ||
+             !graph.HasResolve(guest) || !graph.extents.contains(guest) || (slot==0u && graph.HasDepthResolve(guest)))continue;
+          const auto& fetch=regs.pixel_fetch[slot];
+          const auto view=ClassifyOriginalResolvedView(fetch[1]&63u,fetch[3],
+              graph.ColorFormat(guest,s.format.color)==NativeColorFormat::Rgba16Float,
+              graph.HasDepthResolve(guest),graph.HasFloat24DepthResolve(guest));
+          auto* srv=s.scene.IntermediateColorSRV(guest,view);
+          if(!srv || !srv->GetTexture())continue;
+          const auto& actual=srv->GetTexture()->GetDesc();
+          if(actual.Type!=Diligent::RESOURCE_DIM_TEX_2D || actual.MipLevels!=1u ||
+             actual.ArraySize!=1u || actual.SampleCount!=1u)continue;
+          const auto source=graph.SourceExtent(guest,s.frame.original_guest);
+          swizzle_grids[slot]={&id,draw.guest_vs_matrices->original_texture_guest_objects[slot],
+              {source.width,source.height},{actual.Width,actual.Height}};
+          swizzle_views[slot]=srv;
+        }
+        const auto correction=OriginalSwizzleTexelCorrection(
+            tone_pass.original_effect_hash,tone_pass.original_pass_index,
+            tone_pass.original_vertex_shader_sha256,tone_pass.original_pixel_shader_sha256,
+            swizzle_grids,regs,{logical.width,logical.height},{host.width,host.height});
+        if(correction) {
+          corrected_tone_pixel.assign(regs.pixel.begin(),regs.pixel.end());
+          corrected_tone_pixel[kToneSourceParamsRegister*4u]=(*correction)[0];
+          corrected_tone_pixel[kToneSourceParamsRegister*4u+1u]=(*correction)[1];
+          ps=std::span<const float>(corrected_tone_pixel);
+          corrected_swizzle=true;
+        }
+      }
+    }
     if(!s.bind_constants(resources,s.vertex,s.pixel,draw,*matrices,regs,vs,ps)) {
       s.constants_ready=false;
       s.program_ready=false;
@@ -2098,6 +2144,8 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
       // The corrected Source0Map constants must describe the actual SRV
       // bound to this draw, never a different resolved image.
       if(&image.identity==corrected_tone_identity && srv!=corrected_tone_source)return false;
+      if(corrected_swizzle && !vertex && slot<2u &&
+         (&image.identity!=swizzle_grids[slot].identity || srv!=swizzle_views[slot]))return false;
       // Legacy compiled banks lack the optional extent block. Preserve their
       // existing binding admission; only new 2D level-zero lowering needs it.
       const auto* extent_variable=resources->GetVariableByName(stage,
