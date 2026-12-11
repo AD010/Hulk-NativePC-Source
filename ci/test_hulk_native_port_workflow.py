@@ -18,7 +18,7 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_native_port_actions_expressions_are_not_escaped(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
-        self.assertNotIn("\\\\${{", job)
+        self.assertNotIn(r"\${{", job)
         self.assertIn("ref: ${{ github.sha }}", job)
         self.assertIn("GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}", job)
 
