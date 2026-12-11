@@ -3803,9 +3803,9 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                     slot,retained_runtime_object,[&](uint32_t object) {
                       auto image=CaptureRuntimePixelImage(object,fetch,
                           [&](uint32_t address,std::byte* data,size_t size){
-                            return (!frontend_quad || reads.Charge(size)) &&
+                            return reads.Charge(size) &&
                                 ReadOriginalPhysical(guest_base,address,data,size);
-                          },frontend_quad ? std::min<size_t>(16u<<20,reads.Remaining()) : size_t{16u<<20},&decoded);
+                          },std::min<size_t>(16u<<20,reads.Remaining()),&decoded);
                       return images.Adopt(std::move(image));
                     });
               }
