@@ -54,9 +54,14 @@ def main() -> None:
         "g_hulk_gpu_fence_failed.store(true, std::memory_order_release);",
         "std::atomic_ref<uint32_t> at(*where);",
         "at.compare_exchange_weak(",
+        "uint32_t g_hulk_gpu_fence_barrier = 0;",
+        "std::atomic<uint32_t> g_hulk_gpu_fence_barrier_value{0};",
+        "Backend()->Signal(&g_hulk_gpu_fence_barrier, __builtin_bswap32(marker));",
     )
-    if any(token not in fence_body for token in fence_required):
+    if any(token not in fence_body and token not in source for token in fence_required):
         raise SystemExit("Hulk guest fence is not gated by native GPU completion")
+    if fence_body.find("Backend()->Run(") > fence_body.find("Backend()->Signal(&g_hulk_gpu_fence_barrier"):
+        raise SystemExit("private queue marker must be enqueued after the physical-wait job")
 
     wait_body = extract_body(source, "PPC_FUNC(GUEST(D3D_WaitForGpu))")
     if wait_body.find("g_backend->PassSignals();") < 0:
@@ -96,6 +101,10 @@ def main() -> None:
 
     threaded_execute = extract_body(threaded, "void Execute(Command& c)")
     threaded_pass = extract_body(threaded, "void PassSignals() override")
+    if "if (!signal_where_) return;" not in threaded_pass:
+        raise SystemExit("ThreadedBackend::PassSignals no longer requires a marker signal")
+    if threaded_pass.find("Flush()") > threaded_pass.find("if (!signal_where_) return;"):
+        raise SystemExit("ThreadedBackend must flush before checking the marker")
     threaded_run = extract_body(threaded, "void Run(std::function<void(Backend&, uint64_t)> job) override")
     if "c.job(*inner_, fences_.load(std::memory_order_acquire))" not in threaded_execute:
         raise SystemExit("ThreadedBackend no longer runs the job on the selected native renderer")
