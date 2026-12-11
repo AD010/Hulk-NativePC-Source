@@ -197,13 +197,29 @@ semantics are traced. `hulk_6534_gpu_ring_layout.h` is an offset-only
 big-endian guest ABI view; production readers must use guest-memory accessors.
 The compiler regression and profile gate reject offset drift.
 
-The original guest segmented allocator is now retained through the
+The original guest segmented allocator is retained through the
 `D3D_MakeSpace` PPC dispatch wrapper described below; the generic 64-KiB
-scratch-ring reset is no longer used for this title path. The ring view
-only documents the guest ABI offsets and does not prove kernel allocation
-or physical-fence behavior. The host renderer still does not consume guest
-PM4 packets as a hardware ring, and the `WaitForGpu` recovery path remains
-uncertified. The game-runtime gate stays closed.
+scratch-ring reset is no longer used for this title path.
+
+The adjacent bytes have distinct roles: `+0x2ABC` is `Device_TilingFlags`
+(the original PPC tests its top bit for the tiled path), while `+0x2ABD` is
+`Device_GpuFlags`; its `0x02` mask is `Device_GpuFlagCpuFences`. These exact
+offsets and mask are now checked by the QA source guard, not inferred from
+their proximity.
+
+The wrapper sets CPU-fence mode before entering the original PPC body. The
+guest path therefore waits on the previous fence using its own wait helper;
+after the guest body returns, the wrapper mirrors the generic HLE's native
+completion handoff: when `XDK_Device_KickFences == 1`, it advances the
+device fence by two, then queues `PassFence(writeback, fence - 2)` when the
+device has a writeback pointer. No guest return register is overwritten.
+This preserves the host renderer's physical-completion publication while
+retaining the original segmented allocator.
+
+This does not certify the kernel allocation path, physical-fence timing, or
+guest PM4 packet consumption. The host renderer still does not consume
+guest PM4 packets as a hardware ring, and the `WaitForGpu` recovery path
+remains uncertified. The game-runtime gate stays closed.
 
 Type 9 extended 16-byte results and type 10 remain unresolved at the
 host-runtime boundary. The original CPU-side type-9 reduction is now
