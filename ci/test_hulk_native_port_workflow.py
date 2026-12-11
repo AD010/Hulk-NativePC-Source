@@ -73,9 +73,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("Get-FileHash -LiteralPath $remotePath -Algorithm SHA256", delivery)
         self.assertIn("$remoteHash -cne $localDigest", delivery)
         self.assertIn("Start-Sleep -Seconds", delivery)
-        self.assertNotRegex(delivery, r"gh release upload[^\\r\\n]*--clobber")
-        self.assertNotIn("actions/upload-artifact@", job)
-        self.assertNotIn("Hulk-NativePC-Compiled-", job)
+        self.assertNotRegex(delivery, r"gh release upload[^\r\n]*--clobber")
         self.assertNotIn("actions/upload-artifact@", job)
         self.assertNotIn("Hulk-NativePC-Compiled-", job)
 
