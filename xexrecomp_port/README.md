@@ -164,7 +164,7 @@ producer.
 ## USA type-9 occlusion record reduction (CPU-side only)
 
 The USA D3DQuery_GetData body at 0x82882618 reads the query's backing
-record pointer at query+0x1C and iterates the tile count stored at
+record-address field at query+0x1C and iterates the tile count stored at
 query+0x94. Each tile record is 0x40 bytes (16 DWORDs). The routine always
 computes the first result DWORD and computes the remaining three only when
 the supplied output size is at least 16 bytes. The byte-order conversions
@@ -175,7 +175,7 @@ src/sdk/hulk_6534_occlusion_record.h now reproduces the four original
 The final component is `word[1] + word[0] - word[8] - word[9]`; this
 was checked instruction-by-instruction against the loads and arithmetic
 at 0x82882748..0x828827E4, not inferred from the layout names.
-The profile records the two query-field offsets. A standalone test is wired
+The profile and scanner gate record and validate both query-field offsets. A standalone test is wired
 into the normal QA configure stage and has passed locally with GCC and
 Clang, -Wall -Wextra -Werror -pedantic and sanitizers.
 
