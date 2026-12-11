@@ -1,6 +1,6 @@
 # Current follow-up checkpoint — 2026-12-11
 
-**Current `main` HEAD at this record:** `c3d39b5633364f5de797a82fa7547d7420da9e5e`.
+**Last code/CI revision inspected for this record:** `c3d39b5633364f5de797a82fa7547d7420da9e5e`.
 
 ## Direct XEX build follow-up
 
@@ -8,7 +8,7 @@
 - `xexrecomp_port/tools/verify_xex_sha256.py` now validates a 64-character hexadecimal digest and compares it with the file's streamed SHA-256. `test_verify_xex_sha256.py` has seven local Python tests covering valid case/whitespace, mismatch, malformed value, missing file, directory input, and successful/failed CLI calls. These seven tests passed locally in this session.
 - The manual Windows workflow now invokes that verifier and runs its regression tests before fetching private build inputs. A stale reference to the removed PowerShell `$actual` variable was removed.
 - Five existing direct USA ABI regression programs (`event_test`, `indexed_up_test`, `fence_delivery_test`, `query_samples_test`, `test_tu1_semantics`) are now registered in `xexrecomp_port/CMakeLists.txt` behind the runtime/testing options. The manual Windows workflow builds and executes them in a distinct `abi-tests` phase before XDK scan/PPC codegen.
-- The five C++ ABI programs were not compiled or executed in this environment. No Windows Actions run exists for the latest commits, and no new runtime package has been produced or tested. The workflow is still manual (`workflow_dispatch`).
+- The five C++ ABI source programs were not compiled or executed in this environment because GitHub source downloads were unavailable to the local container. A separate local CMake harness with mock sources verified the new CMake target/CTest wiring (5/5 mock executables); it does not validate the real ABI programs. No Windows Actions run exists for the latest commits, and no new runtime package has been produced or tested. The workflow is still manual (`workflow_dispatch`).
 
 ## Visual integration status — unchanged and not certified
 
