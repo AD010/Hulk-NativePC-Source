@@ -2,6 +2,12 @@ name: Hulk - Direct XEXRecomp Windows Build
 on:
   # One game target only: direct XEXRecomp on Windows, without ReXGlue.
   # The original PC 2008 ASI remains a separate project target.
+  push:
+    branches: [main]
+    paths:
+      - 'xexrecomp_port/**'
+      - 'native_port/src/**'
+      - '.github/workflows/hulk-free-windows.yml'
   workflow_dispatch:
     inputs:
       target:
@@ -29,7 +35,7 @@ concurrency:
 jobs:
   build:
     name: Hulk NativePC - direct XEXRecomp Windows build (no ReXGlue)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc') || github.event_name == 'push')
     runs-on: windows-2022
     timeout-minutes: 240
     env:
