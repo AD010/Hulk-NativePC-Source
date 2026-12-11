@@ -7,6 +7,8 @@ from patch_sdk_6534 import (
 
     EOR_DISPATCH_PAIRS,
     EOR_DISPATCH_ENTRY_PREVIOUS,
+    STATE_SETTER_HOOKS_OLD,
+    STATE_SETTER_HOOKS_NEW,
     patch_eor_dispatch,
     unpatch_eor_dispatch,
 )
