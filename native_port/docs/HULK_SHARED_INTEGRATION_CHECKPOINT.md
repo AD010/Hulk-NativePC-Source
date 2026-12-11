@@ -1,3 +1,24 @@
+# Current follow-up checkpoint — 2026-12-11
+
+**Current `main` HEAD at this record:** `c3d39b5633364f5de797a82fa7547d7420da9e5e`.
+
+## Direct XEX build follow-up
+
+- The previous two direct-runtime runs (#417 and #418) failed at USA XEX hash authentication before CMake or compilation. The diagnostic printed an actual digest identical to the pinned value, so the prior PowerShell expression was defective.
+- `xexrecomp_port/tools/verify_xex_sha256.py` now validates a 64-character hexadecimal digest and compares it with the file's streamed SHA-256. `test_verify_xex_sha256.py` has seven local Python tests covering valid case/whitespace, mismatch, malformed value, missing file, directory input, and successful/failed CLI calls. These seven tests passed locally in this session.
+- The manual Windows workflow now invokes that verifier and runs its regression tests before fetching private build inputs. A stale reference to the removed PowerShell `$actual` variable was removed.
+- Five existing direct USA ABI regression programs (`event_test`, `indexed_up_test`, `fence_delivery_test`, `query_samples_test`, `test_tu1_semantics`) are now registered in `xexrecomp_port/CMakeLists.txt` behind the runtime/testing options. The manual Windows workflow builds and executes them in a distinct `abi-tests` phase before XDK scan/PPC codegen.
+- The five C++ ABI programs were not compiled or executed in this environment. No Windows Actions run exists for the latest commits, and no new runtime package has been produced or tested. The workflow is still manual (`workflow_dispatch`).
+
+## Visual integration status — unchanged and not certified
+
+- `xexrecomp_port/src/common/` currently contains only `game_info.cpp`; `xexrecomp_port/src/game/` contains the USA TU1 hooks and TU1 semantics header. There is no EoR AOT/Diligent renderer implementation in the direct XEX target.
+- `xexrecomp_port/CMakeLists.txt` imports selected shared helpers (GPU watchdog, engine index allocation, alpha blend semantics, save helpers) into the pinned XEX SDK. This is not equivalent to integrating the original EoR shader/material/texture/scene/render-target pipeline.
+- The full NativeX/Diligent EoR implementation remains under `native_port/` as reference/source work and is not selected or linked by the primary Direct XEXRecomp build. Do not claim that its shader bank, live FIFO, MRT/depth/resolve path, native menu, or captured game-frame work is present in the direct executable.
+- The direct SDK still includes its upstream ImGui implementation. The requested no-ImGui PC frontend, original EoR visual parity, captured authentic gameplay frame, native input/menu, audio, Havok, saves and stable performance have not passed acceptance.
+- Do not call the port complete, publish a playable release, or claim visible in-game improvement until the latest manual Windows workflow succeeds, first-launch recompilation reaches a real scene, and the real game frame is captured and checked against the original EoR assets/shaders.
+
+---
 # Current verified continuation — 2026-12-11
 
 **Source baseline inspected for this record:** `63cf9261b0e404ae83ed7938d4002b783c866f25`. This checkpoint was committed as `9d2376d1095536580084470776ec6e23dc2290da`.
