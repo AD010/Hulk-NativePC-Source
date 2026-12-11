@@ -307,3 +307,9 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 
 - The HLE-dispatch regression now receives the fetched USA SDK path from CMake, reads the actual runtime/xdk/d3d9.cpp after patch_sdk_6534.py, and requires the complete patch function to reproduce the file byte-for-byte. It also verifies that every admitted handler is present exactly once.
 - This is a configure-time safety gate on the real pinned source, in addition to the isolated synthetic anchor/status/range-order tests. It has been wired into CMake but has not been run on a Windows runner in this session.
+
+
+### Windows Actions run closure — 2026-12-11
+
+- Manual run [#48872924906](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/48872924906), pinned to the older source SHA `a254686035c621f3343b371892c7d9ed7e645008`, has now completed with conclusion `cancelled`. Its NativePC job passed checkout, toolchain verification, source/entrypoint validation, private EoR-bank authentication and USA XEX SHA validation; the Windows application build step itself was cancelled. Packaging and private delivery were skipped and no artifacts were produced.
+- This run provides no build evidence for commits after `a254686`, including the USA 6534 HLE-to-EoR source-dispatch changes. The current manual-only workflow has not been run against the current `main` head `627977d3d6e27062bff594ba6105f2f2b53718bf`. Do not infer a successful Windows build from the completed preflight steps.
