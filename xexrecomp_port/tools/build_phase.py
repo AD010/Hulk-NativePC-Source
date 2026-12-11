@@ -31,9 +31,9 @@ CMAKE_ERROR = re.compile(
     r"^\s*CMake Error:\s*(.*)$"
 )
 PYTHON_EXCEPTION = re.compile(
-    r"^\s*(?P<kind>AssertionError|CalledProcessError|IndexError|KeyError|"
+    r"^\s*(?P<kind>(?:[A-Za-z_][\w.]*\.)?(?:AssertionError|CalledProcessError|IndexError|KeyError|"
     r"RuntimeError|SystemExit|TypeError|ValueError|OSError|ImportError|"
-    r"ModuleNotFoundError|FileNotFoundError):\s*(?P<message>.*)$"
+    r"ModuleNotFoundError|FileNotFoundError)):\s*(?P<message>.*)$"
 )
 TEMP_CPP = re.compile(
     r"(?i)(?:^|[\\/])(?P<file>(?:constructors|metadata|draw|cache|"
