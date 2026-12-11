@@ -1,5 +1,6 @@
 #include "xex_guest_runtime_api.h"
 #include "eor_xex_source_capture.h"
+#include "eor_xex_runtime_mode.h"
 
 #include <cstdint>
 
@@ -25,5 +26,13 @@ extern "C" int32_t HulkNativeBuildXexHostServicesV1(
     services->struct_size=sizeof(HulkXexHostServicesV1);
     services->abi_version=HULK_XEX_GUEST_BRIDGE_ABI_V1;
     services->source_call=&HulkNativeCaptureXexSourceCall;
+    // Registering these services explicitly selects the native XEX -> EoR path.
+    // Capture and replay gates no longer depend on ReX CVar state.
+    hulk::eor::xdk::xex_runtime::ActivateDirectEor();
+    return HULK_XEX_BRIDGE_OK;
+}
+
+extern "C" int32_t HulkNativeDisableXexHostServicesV1(void) {
+    hulk::eor::xdk::xex_runtime::DeactivateDirectEor();
     return HULK_XEX_BRIDGE_OK;
 }

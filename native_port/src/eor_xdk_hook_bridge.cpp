@@ -3,6 +3,7 @@
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
 #include "eor_xex_source_capture.h"
+#include "eor_xex_runtime_mode.h"
 #include "eor_xex_guest_context_view.h"
 #include "eor_original_retained_texture.h"
 #include "eor_engine_material_pass.h"
@@ -2752,14 +2753,37 @@ std::shared_ptr<const OriginalGuestBufferBytes> SourceIndexBuffer(
   return g_original_buffers.Capture(object,binding->address,binding->bytes,ReadGuest,guest_base);
 }
 
-bool CaptureEnabled() { return REXCVAR_GET(hulk_eor_xdk_capture); }
+bool CaptureEnabled() noexcept {
+  return xex_runtime::DirectEorSourceCallsActive() ||
+         REXCVAR_GET(hulk_eor_xdk_capture);
+}
+bool EorReplayEnabled() noexcept {
+  return xex_runtime::NativeEorReplayActive() ||
+         REXCVAR_GET(hulk_eor_vulkan_replay);
+}
+bool SourceMeshCaptureEnabled() noexcept {
+  return !xex_runtime::DirectEorSourceCallsActive() &&
+         REXCVAR_GET(hulk_eor_xdk_source_mesh_capture);
+}
+bool SignalWitnessEnabled() noexcept {
+  return !xex_runtime::DirectEorSourceCallsActive() &&
+         REXCVAR_GET(hulk_eor_signal_witness);
+}
+bool CallsiteLedgerEnabled() noexcept {
+  return !xex_runtime::DirectEorSourceCallsActive() &&
+         REXCVAR_GET(hulk_eor_xdk_callsite_ledger);
+}
+bool PassLedgerEnabled() noexcept {
+  return !xex_runtime::DirectEorSourceCallsActive() &&
+         REXCVAR_GET(hulk_eor_pass_ledger);
+}
 namespace {
 // Caller holds g_mutex. The completed call scope, not a packet cursor,
 // authorizes copying the immutable source prefix. No GPU completion is
 // implied by publication, including at a standalone ticket boundary.
 void PublishNativePrefixLocked(bool force) noexcept {
 #if defined(_WIN32) && defined(HULK_EOR_ONLY)
-  if(!g_notify_exclusive_frame || !REXCVAR_GET(hulk_eor_vulkan_replay))return;
+  if(!g_notify_exclusive_frame || !EorReplayEnabled())return;
   const auto frame=g_collector.NextFrameSequence();
   if(g_native_prefixes.Frame()!=frame && !g_native_prefixes.Begin(frame))return;
   if(!g_native_prefixes.Active(frame))return;
@@ -2896,7 +2920,7 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned
     g_collector.RecordNativeSegmentBoundary(issue.frame,issue.boundary);
     if(!g_collector.HasRecordedNativeSegmentBoundary(issue.boundary))return;
     issue_guard.Recorded();
-    if(REXCVAR_GET(hulk_eor_signal_witness)) {
+    if(SignalWitnessEnabled()) {
       // Translate the actual issued packet through the pinned memory service.
       // Do not confuse its physical location with the two destination words.
       static uint32_t witness_count=0; // guarded by g_mutex
@@ -2925,7 +2949,7 @@ void EndOriginalFenceIssue(OriginalFenceIssueObservation issue,uint32_t returned
     // A standalone ticket can label commands already transferred by the
     // periodic producer. Publish the label even when no new Draw exists.
     // This event only proves original issue, not native GPU completion.
-    if(g_notify_exclusive_frame && REXCVAR_GET(hulk_eor_vulkan_replay) &&
+    if(g_notify_exclusive_frame && EorReplayEnabled() &&
        g_native_prefixes.Frame()==issue.frame && g_native_prefixes.Active(issue.frame)) {
       if(!g_collector.HasRecordedNativeSegmentBoundary(issue.boundary) ||
          !g_source_scopes.Matches({issue.activity},g_source_local_segments)) {
@@ -2957,7 +2981,7 @@ bool ReplayNextVerifiedPpcFrame(
   // Refuse incomplete engine/host provenance BEFORE consuming the only
   // immutable guest Present snapshot. No guest memory, GPU render targets,
   // or Vulkan swapchain may be touched by a rejected candidate.
-  if (!CaptureEnabled() || !REXCVAR_GET(hulk_eor_vulkan_replay) ||
+  if (!CaptureEnabled() || !EorReplayEnabled() ||
       !output.direct_engine_path_ready ||
       !native::HasFullNativeCompositePixels(
           output.world,output.composite,output.backbuffer) ||
@@ -2999,7 +3023,7 @@ bool ReplayNextVerifiedPpcFrame(
     // This eligibility check is read-only: no PSO, RT or GPU writes.
     if(!gpu.CanReplayOriginalXdkTimeline(*preview))return false;
   } catch (...) {return false;}
-  if(!CaptureEnabled() || !REXCVAR_GET(hulk_eor_vulkan_replay))
+  if(!CaptureEnabled() || !EorReplayEnabled())
     return false;
   // A concurrent Present can replace the candidate while the GPU backend
   // checks the timeline. Reject stale sequence and any overwritten frames.
@@ -3275,9 +3299,9 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
   // Direct rendering takes priority over the separate research-only full
   // buffer dump. A persisted diagnostic checkbox must not force megabytes
   // of copies for each Draw in a frame already rejected by the shader gate.
-  const bool replay=REXCVAR_GET(hulk_eor_vulkan_replay);
+  const bool replay=EorReplayEnabled();
   const bool diagnostic_mesh=!replay &&
-      REXCVAR_GET(hulk_eor_xdk_source_mesh_capture);
+      SourceMeshCaptureEnabled();
   // A failed Present must not starve the genuine texture owner cache.
   // Original EoR material scopes can establish immutable archive ownership
   // even if another Draw made this frame ineligible for presentation.
@@ -3311,7 +3335,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
        !draw.original_engine_shader_method &&
        kind!=Kind::EndVertices &&
        draw.lr!=0x826676A8u && draw.lr!=0x8268BFE4u &&
-       !REXCVAR_GET(hulk_eor_xdk_source_mesh_capture)) {
+       !SourceMeshCaptureEnabled()) {
       // The already-ineligible frame still retains authentic live VS/PS
       // objects and exact source identities. A parentless ordinary Draw
       // cannot acquire an EoR material/geometry owner by reading its
@@ -3633,7 +3657,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
       // exact per-Draw shader parameters without another guest memory read.
       try {
         auto constants=std::make_shared<OriginalShaderRegisters>();
-        const bool captured=REXCVAR_GET(hulk_eor_vulkan_replay)?
+        const bool captured=EorReplayEnabled()?
             CaptureUsaReplayShaderRegisters(ctx.r3.u32,ReadGuest,guest_base,*constants,stage_fixed):
             CaptureUsaAllShaderRegisters(ctx.r3.u32,ReadGuest,guest_base,*constants);
         if(captured && constants->fixed_graphics_state && draw.original_engine_shader_method) {
@@ -3683,7 +3707,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
       } catch(const std::bad_alloc&) { /* No source policy means no verified VS texture draw. */ }
     }
     if(auto& pixel=draw.observed_live_pixel_shader_header;
-       pixel && REXCVAR_GET(hulk_eor_vulkan_replay) && draw.observed_shader_constants) {
+       pixel && EorReplayEnabled() && draw.observed_shader_constants) {
       try {
         if(const auto sha=aot::ResolveOriginalLiveXdkShaderSource(
               sources,*pixel,draw.observed_vs_matrices->original_ps_guest_object,
@@ -3989,7 +4013,7 @@ void CapturePpcCommandWithContext(CommandKind kind,uint32_t guest,
   // The engine publishes the logical screen at actual device creation.
   // Capture only at Clear/Resolve, not thousands of Draws, and retain
   // the original device ownership witness in the immutable FIFO entry.
-  if(REXCVAR_GET(hulk_eor_vulkan_replay) &&
+  if(EorReplayEnabled() &&
      (kind==CommandKind::ClearF || kind==CommandKind::Resolve))
     event.captured_engine_screen=ReadOriginalEngineScreen(event.gpr[0],
         [guest_base](uint32_t address,std::byte* out,size_t size) noexcept {
@@ -4000,7 +4024,7 @@ void CapturePpcCommandWithContext(CommandKind kind,uint32_t guest,
   if(kind==CommandKind::ClearF) {
     event.captured_clear=CaptureOriginalXdkClearF(
         event.gpr,ctx.f1.f64,ReadGuest,guest_base);
-    if(event.captured_clear && REXCVAR_GET(hulk_eor_vulkan_replay) &&
+    if(event.captured_clear && EorReplayEnabled() &&
        g_frame_shader_complete.load(std::memory_order_relaxed)) {
       auto targets=CaptureUsaVsMatrices(event.gpr[0],ReadGuest,guest_base);
       auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base);
@@ -4025,14 +4049,14 @@ void CapturePpcCommandWithContext(CommandKind kind,uint32_t guest,
     // any copy. Capture the independently allocated 2D color/depth
     // destination here, not just the shape of the source attachment.
     if(event.captured_resolve && event.gpr[1]<=4u &&
-       REXCVAR_GET(hulk_eor_vulkan_replay)) {
+       EorReplayEnabled()) {
       event.captured_resolve_destination=ReadOriginalResolveDestination(event.gpr[3],
           [guest_base](uint32_t address,std::byte* out,size_t size) noexcept {
             return ReadGuest(guest_base,address,out,size);
           });
     }
     if(event.captured_resolve && event.gpr[1]<=4u &&
-       (event.gpr[1] || event.gpr[2] || event.gpr[4] || REXCVAR_GET(hulk_eor_vulkan_replay))) {
+       (event.gpr[1] || event.gpr[2] || event.gpr[4] || EorReplayEnabled())) {
       if(auto state=CaptureUsaVsMatrices(event.gpr[0],ReadGuest,guest_base)) {
         event.captured_resolve_raster=state->raster;
         const auto slot=event.gpr[1];
@@ -4040,7 +4064,7 @@ void CapturePpcCommandWithContext(CommandKind kind,uint32_t guest,
           event.captured_resolve_color_owner=(*state->original_color_attachments)[slot].guest_object;
         else if(!slot)event.captured_resolve_color_owner=state->original_rt0_guest_object;
         if(((slot<4u && event.captured_resolve_color_owner) ||
-            (slot==4u && state->original_depth_guest_object)) && REXCVAR_GET(hulk_eor_vulkan_replay)) {
+            (slot==4u && state->original_depth_guest_object)) && EorReplayEnabled()) {
           const auto fixed=CaptureUsaFixedGraphicsState(event.gpr[0],ReadGuest,guest_base);
           // A Resolve consumes a logical image, not the raster pipeline.
           // Preserve its authentic object if the compatibility register
@@ -4065,7 +4089,7 @@ void CapturePpcCommandWithContext(CommandKind kind,uint32_t guest,
     }
   }
   std::lock_guard lock(g_mutex);
-  if(REXCVAR_GET(hulk_eor_vulkan_replay) && kind==CommandKind::ClearF &&
+  if(EorReplayEnabled() && kind==CommandKind::ClearF &&
      (!event.captured_clear || event.captured_clear->flags!=event.gpr[1]))
     g_frame_shader_complete.store(false,std::memory_order_relaxed);
   g_collector.RecordCommand(event);
@@ -4155,8 +4179,8 @@ void FinishOriginalPresent() {
   Frame frame;
   // Observer-only mode remains a research tool. The retail native path
   // must not build a cumulative PPC caller database on every Present.
-  const bool callsite_ledger=!REXCVAR_GET(hulk_eor_vulkan_replay) ||
-      REXCVAR_GET(hulk_eor_xdk_callsite_ledger);
+  const bool callsite_ledger=!EorReplayEnabled() ||
+      CallsiteLedgerEnabled();
   bool complete_timeline=false;
   std::vector<CallsiteEvidenceRecord> hot;
   uint64_t untracked=0;
@@ -4370,7 +4394,7 @@ void FinishOriginalPresent() {
   // immutable snapshot BEFORE publication; otherwise transient menu,
   // loading or world material passes can disappear without ever reaching
   // the incremental compiler. This never admits an incomplete GPU frame.
-  if(REXCVAR_GET(hulk_eor_vulkan_replay))
+  if(EorReplayEnabled())
     RecordObservedOriginalAotPairDemand(frame);
   // The actual guest Present boundary is the only source of completed
   // original frames. The native Vulkan consumer receives this real,
@@ -5722,7 +5746,7 @@ struct AutomaticEorOwner {
     else native_executor=std::make_unique<gpu::EorNativeFrameExecutor>(
         host.device(),host.context(),host.swap_chain(),*backend,
         *pack.shaders,*pack.effects,*pack.reflection,&resources->segment_sync);
-    if(REXCVAR_GET(hulk_eor_signal_witness)) {
+    if(SignalWitnessEnabled()) {
       native_executor->SetSourceCompletionObserver([](const gpu::NativeSegmentCompletion::Record& record,
           uint64_t observed) noexcept {
         static std::atomic<uint32_t> emitted{0};
@@ -7868,7 +7892,7 @@ void StopExclusiveEorFrames() noexcept {
 native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
     native_x_renderer::Device& host) noexcept {
   using Result=native_x_renderer::HulkEorPresentResult;
-  if(!CaptureEnabled() || !REXCVAR_GET(hulk_eor_vulkan_replay))
+  if(!CaptureEnabled() || !EorReplayEnabled())
     return Result::kNotReady;
   std::shared_ptr<const VerifiedWorkerEorFrame> ready;
   std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> owner_catalog;
@@ -7976,7 +8000,7 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
       // FH1 Native Renderer R0 inspired: use only the immutable original
       // command chronology, never insert packets, skip passes or admit a
       // previously rejected frame. No per-Draw instrumentation.
-      if(REXCVAR_GET(hulk_eor_pass_ledger)) {
+      if(PassLedgerEnabled()) {
         const auto ordinal=static_cast<uint64_t>(missing-calls.begin());
         const auto ledger=hulk::eor::xdk::SummarizeObservedPasses(
             source_snapshot->commands,

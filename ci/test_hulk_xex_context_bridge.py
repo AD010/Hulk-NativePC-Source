@@ -37,6 +37,17 @@ class XexContextBridgeTests(unittest.TestCase):
         ):
             self.assertIn(symbol, source)
 
+    def test_direct_xex_mode_owns_capture_and_replay_gates(self):
+        source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        self.assertIn('#include "eor_xex_runtime_mode.h"', source)
+        self.assertIn("xex_runtime::DirectEorSourceCallsActive()", source)
+        self.assertIn("xex_runtime::NativeEorReplayActive()", source)
+        self.assertIn("bool CaptureEnabled() noexcept", source)
+        self.assertIn("bool EorReplayEnabled() noexcept", source)
+        host = (ROOT / "native_port/src/eor_xex_host_bridge.cpp").read_text()
+        self.assertIn("ActivateDirectEor();", host)
+        self.assertIn("HulkNativeDisableXexHostServicesV1", host)
+
     def test_old_capture_api_remains_behind_compatibility_wrappers(self):
         source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         self.assertIn("void CapturePpcDraw(Kind kind", source)

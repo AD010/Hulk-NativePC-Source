@@ -72,6 +72,8 @@ typedef struct HulkXexHostServicesV1 {
 
 /* Implemented by the existing NativePC host, not the XEX guest module. */
 int32_t HulkNativeBuildXexHostServicesV1(HulkXexHostServicesV1* services);
+/* Disable direct host mode on guest-runtime shutdown or failed startup. */
+int32_t HulkNativeDisableXexHostServicesV1(void);
 
 #ifdef __cplusplus
 } /* extern "C" */
