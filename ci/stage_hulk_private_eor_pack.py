@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Append only the six verified USA EoR banks to a private Windows ZIP.
+"""Build the authenticated private NativePC ZIP from a verified runtime ZIP.
 
-The flat executable ZIP is verified separately first. No source bank is
-added to a public artifact or accepted from an unverified archive.
+The flat executable ZIP is verified separately first. The final archive adds
+six pinned USA EoR banks, the authenticated PC UI bank, the staged game/
+directory, and a source/file-hash manifest. It is uploaded only to hulk-cloud.
 """
 import argparse
 import base64
@@ -33,6 +34,7 @@ PC_UI_PATH = 'eor_offline/HEORPCU1.bin'
 PC_UI_SIZE = 143756
 PC_UI_SHA = 'f5a12728f15536fd4c91bf0da8af38ef80c78c2c3fdf583ef2deb9cc71c1703e'
 PC_UI_XZ_SHA = '3ea81bf2373b489c5a52a47491c263b9bef1c35646c397c7e7977488be4a456f'
+USA_XEX_SHA256 = '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0'
 
 
 def verify_pc_ui_bank(data):
@@ -103,7 +105,70 @@ def recover_private_pack(previous_release, output):
             tmp.unlink(missing_ok=True)
 
 
-def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_bank=None, *, embedded_guest_sync=False):
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def valid_game_archive_name(name):
+    """Accept only ordinary files strictly below the portable game/ root."""
+    if not isinstance(name, str) or not name.startswith('game/'):
+        return False
+    parts = name.split('/')
+    if len(parts) < 2:
+        return False
+    for part in parts:
+        if (not part or part in ('.', '..') or ':' in part or '\\\\' in part
+                or part.endswith((' ', '.')) or any(ord(ch) < 32 for ch in part)):
+            return False
+        stem = part.split('.', 1)[0].upper()
+        if stem in {'CON', 'PRN', 'AUX', 'NUL'} or re.fullmatch(r'COM[1-9]|LPT[1-9]', stem):
+            return False
+    return True
+
+
+def collect_game_files(game_root):
+    """Return safe archive-name -> file-path entries without loading game data into RAM."""
+    root_arg = Path(game_root)
+    if root_arg.is_symlink() or not root_arg.is_dir():
+        raise ValueError('Portable game root is missing or is a symbolic link')
+    root = root_arg.resolve(strict=True)
+    result = {}
+    seen = set()
+    for current, directories, filenames in os.walk(root, topdown=True, followlinks=False):
+        base = Path(current)
+        directories.sort(key=str.casefold)
+        filenames.sort(key=str.casefold)
+        for directory in directories:
+            candidate = base / directory
+            if candidate.is_symlink():
+                raise ValueError('Symbolic link in portable game directory: ' + directory)
+        for filename in filenames:
+            source = base / filename
+            if source.is_symlink() or not source.is_file():
+                raise ValueError('Non-regular file in portable game directory')
+            archive_name = 'game/' + source.relative_to(root).as_posix()
+            if not valid_game_archive_name(archive_name):
+                raise ValueError('Unsafe portable game path: ' + archive_name)
+            folded = archive_name.casefold()
+            if folded in seen:
+                raise ValueError('Case-insensitive duplicate portable game path: ' + archive_name)
+            seen.add(folded)
+            if source.stat().st_size <= 0:
+                raise ValueError('Empty portable game file: ' + archive_name)
+            result[archive_name] = source
+    xex = result.get('game/default.xex')
+    if xex is None:
+        raise ValueError('Portable game directory is missing game/default.xex')
+    if sha256_file(xex) != USA_XEX_SHA256:
+        raise ValueError('Portable game/default.xex does not match the authenticated USA XEX')
+    return result
+
+
+def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_bank=None, *, game_root, embedded_guest_sync=False):
     if bool(source_sha) != bool(source_tree):
         raise ValueError('Source commit and tree must be recorded together')
     if source_sha and not all(re.fullmatch(r'[0-9a-f]{40}', value) for value in (source_sha, source_tree)):
@@ -111,18 +176,22 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
     data = verified_pack(pack)
     if pc_ui_bank is not None:
         data[PC_UI_PATH] = verify_pc_ui_bank(Path(pc_ui_bank).read_bytes())
+    game_files = collect_game_files(game_root)
     release = Path(release)
     verify(release, embedded_guest_sync=embedded_guest_sync)
     with zipfile.ZipFile(release) as z:
         names = z.namelist()
-        if len(names) != len({n.casefold() for n in names}) or any('/' in n or '\\' in n for n in names):
+        if len(names) != len({n.casefold() for n in names}) or any('/' in n or '\\\\' in n for n in names):
             raise ValueError('Expected already-verified flat Windows release ZIP')
         if not {'incredible_hulk.exe', 'incredible_hulk.toml'}.issubset(names):
             raise ValueError('Windows game files absent')
         if 'build_manifest.json' in {n.casefold() for n in names}:
             raise ValueError('Unexpected old build manifest')
         fingerprints = {n: hashlib.sha256(z.read(n)).hexdigest() for n in names}
+    if set(game_files) & (set(names) | set(data)):
+        raise ValueError('Portable game files collide with runtime or authenticated bank paths')
     fingerprints.update({n: hashlib.sha256(payload).hexdigest() for n, payload in data.items()})
+    fingerprints.update({n: sha256_file(path) for n, path in game_files.items()})
     if source_sha:
         data['build_manifest.json'] = (json.dumps({
             'schema': 1, 'source_commit': source_sha, 'source_tree': source_tree,
@@ -130,6 +199,8 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
             'runtime_status': 'development_build_not_gameplay_certified',
             'embedded_guest_sync': embedded_guest_sync,
         }, indent=2, sort_keys=True) + '\n').encode('utf-8')
+    elif not source_sha:
+        raise ValueError('Final private game ZIP requires source commit and source tree provenance')
     fd, name = tempfile.mkstemp(prefix='hulk-private-', suffix='.zip', dir=release.parent)
     os.close(fd)
     tmp = Path(name)
@@ -138,13 +209,20 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
         with zipfile.ZipFile(tmp, 'a', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for name, payload in sorted(data.items()):
                 z.writestr(name, payload)
+            for name, path in sorted(game_files.items()):
+                z.write(path, arcname=name)
+        expected_names = set(names) | set(data) | set(game_files)
         with zipfile.ZipFile(tmp) as z:
-            if set(z.namelist()) != set(names) | set(data) or z.testzip() is not None:
+            if set(z.namelist()) != expected_names or z.testzip() is not None:
                 raise ValueError('Combined private release ZIP failed verification')
-            for name, digest in fingerprints.items():
-                if hashlib.sha256(z.read(name)).hexdigest() != digest:
+            for name, expected_digest in fingerprints.items():
+                digest = hashlib.sha256()
+                with z.open(name) as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b''):
+                        digest.update(block)
+                if digest.hexdigest() != expected_digest:
                     raise ValueError('Combined private file changed: ' + name)
-            if source_sha and z.read('build_manifest.json') != data['build_manifest.json']:
+            if z.read('build_manifest.json') != data['build_manifest.json']:
                 raise ValueError('Build manifest changed')
         os.replace(tmp, release)
     finally:
@@ -152,16 +230,25 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
 
 
 def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=False):
-    """Verify the actual delivered ZIP, not just the intermediate executable ZIP."""
+    """Verify the delivered portable ZIP, exact runtime inventory, game input and provenance."""
     if not all(re.fullmatch(r'[0-9a-f]{40}', value)
                for value in (source_sha, source_tree)):
         raise ValueError('Invalid expected source commit/tree')
-    required = runtime_files(embedded_guest_sync) | set(BANKS) | {PC_UI_PATH, 'build_manifest.json'}
+    required = runtime_files(embedded_guest_sync) | set(BANKS) | {
+        PC_UI_PATH, 'build_manifest.json', 'game/default.xex'
+    }
     with zipfile.ZipFile(path) as z:
         entries = z.infolist()
         names = [entry.filename for entry in entries]
-        expected = set(names)
-        check_inventory(names, required, OPTIONAL)
+        if len(names) != len({name.casefold() for name in names}):
+            raise ValueError('Duplicate final archive entries (case-insensitive)')
+        game_names = {name for name in names if name.startswith('game/')}
+        if 'game/default.xex' not in game_names:
+            raise ValueError('Final portable ZIP is missing game/default.xex')
+        if any(not valid_game_archive_name(name) for name in game_names):
+            raise ValueError('Unsafe path in final portable game directory')
+        fixed_names = [name for name in names if not name.startswith('game/')]
+        check_inventory(fixed_names, required - {'game/default.xex'}, OPTIONAL)
         if any(entry.is_dir() or not entry.file_size for entry in entries):
             raise ValueError('Empty or non-file final game entry')
         if z.getinfo('incredible_hulk.toml').file_size > 2 * 1024 * 1024:
@@ -182,6 +269,7 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
                 or manifest.get('embedded_guest_sync', False) is not embedded_guest_sync):
             raise ValueError('Final release provenance mismatch')
         fingerprints = manifest.get('files_sha256')
+        expected = set(names)
         if not isinstance(fingerprints, dict) or set(fingerprints) != expected - {'build_manifest.json'}:
             raise ValueError('Final manifest file inventory mismatch')
         for name in sorted(fingerprints):
@@ -192,6 +280,8 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
             actual = digest.hexdigest()
             if actual != fingerprints[name]:
                 raise ValueError('Final manifest fingerprint mismatch: ' + name)
+            if name == 'game/default.xex' and actual != USA_XEX_SHA256:
+                raise ValueError('Final USA XEX fingerprint mismatch')
             if name in BANKS and actual != BANKS[name][1]:
                 raise ValueError('Final authenticated bank fingerprint mismatch: ' + name)
             if name == PC_UI_PATH and actual != PC_UI_SHA:
@@ -211,6 +301,7 @@ def main():
     parser.add_argument('--decode-pc-ui', type=Path)
     parser.add_argument('--output-pc-ui', type=Path)
     parser.add_argument('--pc-ui-bank', type=Path)
+    parser.add_argument('--game-root', type=Path)
     parser.add_argument('--verify-final', type=Path)
     parser.add_argument('--embedded-guest-sync', action='store_true')
     args = parser.parse_args()
@@ -243,8 +334,10 @@ def main():
         return
     if not args.release or not args.pack:
         parser.error('release and pack are required')
+    if not args.game_root:
+        parser.error('final private game ZIP requires --game-root')
     append_private_pack(args.release, args.pack, args.source_sha, args.source_tree, args.pc_ui_bank,
-                        embedded_guest_sync=args.embedded_guest_sync)
+                        game_root=args.game_root, embedded_guest_sync=args.embedded_guest_sync)
     print('[HULK/PRIVATE-PACK] All six authenticated EoR banks included in private release')
 
 
