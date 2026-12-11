@@ -87,12 +87,14 @@ def main() -> None:
         raise SystemExit("D3D_WaitForGpu checks native completion failure before the queue wait")
     if "!g_hulk_gpu_fence_failed.load(std::memory_order_acquire)" not in wait_body:
         raise SystemExit("D3D_WaitForGpu must fail closed after a native wait failure")
-    cpu_fence_guard = wait_body.find("bool cpu_fence_mode = true;")
-    watchdog_guard = wait_body.find("if (!cpu_fence_mode && !g_hulk_gpu_fence_failed.load")
+    cpu_fence_guard = wait_body.find("const auto cpu_fence_active = [&]() noexcept")
+    watchdog_guard = wait_body.find("if (!cpu_fence_active() && !g_hulk_gpu_fence_failed.load")
     if cpu_fence_guard < 0 or watchdog_guard <= cpu_fence_guard:
         raise SystemExit("CPU-fence mode must fall back to original WaitForGpu before watchdog emulation")
-    if "cpu_fence_mode = (R8(device + 10941u) & 0x02u) != 0;" not in wait_body:
+    if "R8(device + 10941u) & 0x02u" not in wait_body:
         raise SystemExit("WaitForGpu CPU-fence bit is not read from the USA 6534 device byte")
+    if wait_body.count("if (cpu_fence_active())") != 1:
+        raise SystemExit("WaitForGpu must recheck CPU-fence mode before committing watchdog writes")
 
     if "gpu::Threaded(app::Get().renderer)" not in source:
         raise SystemExit("Hulk native backend must be the ordered ThreadedBackend")
