@@ -141,6 +141,18 @@ def main() -> None:
     resolve_body = extract_body(source, "HLE_FUNC(D3DDevice_Resolve)")
     if "ResolveTo(a[0], c);" not in resolve_body:
         raise SystemExit("D3DDevice_Resolve no longer reaches the native ResolveTo path")
+    resolve_to = extract_body(source, "void ResolveTo(uint32_t dev, const ResolveCall& c)")
+    if "ReadRegisters(dev, s);" not in resolve_to or "Backend()->Resolve(s, r);" not in resolve_to:
+        raise SystemExit("ResolveTo no longer imports guest state and submits a native resolve")
+
+    selected_tiles = extract_body(source, "gpu::Rect SelectedTiles()")
+    draw_tiles = extract_body(source, "void DrawTiles(gpu::Backend* backend, gpu::State& s, const gpu::DrawArgs& a)")
+    if "g_tiling.select >> (2 * i) & 3" not in selected_tiles:
+        raise SystemExit("SelectedTiles no longer decodes the original tile-selection bits")
+    if "s.predicated = g_tiling.on ? SelectedTiles() : gpu::Rect{};" not in read_registers:
+        raise SystemExit("ReadRegisters no longer maps PPC predication into native draw state")
+    if "gpu::Rect selected = s.predicated;" not in draw_tiles or "backend->Draw(s, a);" not in draw_tiles:
+        raise SystemExit("DrawTiles no longer applies the selected tile rectangle to native draws")
 
     predication_body = extract_body(source, "PPC_FUNC(GUEST(D3DDevice_SetPredication))")
     predication_guest = predication_body.find("GUEST_ORIG(D3DDevice_SetPredication)(ctx, base);")
