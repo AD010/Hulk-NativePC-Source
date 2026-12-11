@@ -415,3 +415,20 @@ configure. This is not a full kernel compile, actual title call trace,
 concurrent stress test or proof of crash-safe cross-process saving.
 The broader path/transfer changes were checked against the pinned
 upstream anchors, not exercised with the actual Windows runtime.
+
+
+## Static guest-code linkage research
+
+The pinned XEXRecomp dispatcher normally resolves generated guest code from a
+separate game-code DLL on Windows. For Hulk's native host, a second internal
+game-code DLL is not inherently necessary: the generated translation units can
+be linked into the CPU-runtime module itself. The new
+tools/patch_sdk_static_dispatch.py adds a Windows dispatch::LoadBuiltin()
+path that binds the linked PPC mapping/import/body/symbol tables, exact-call
+map, image bounds, entry address and optional XDK layout directly. The
+upstream dispatch::Load(dll) path remains available for research tools.
+
+This patch is an SDK integration primitive only. It does not yet build the
+Hulk guest-runtime module, boot the USA image through Hulk's existing data
+locator, or connect XDK D3D HLE to the EoR Vulkan host. It is not a release
+executable or a game package.

@@ -59,6 +59,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'USA XEX SHA-256 verifier regression failed.' }
           python xexrecomp_port/tools/test_build_phase.py
           if ($LASTEXITCODE -ne 0) { throw 'Private-log diagnostic redaction regression failed.' }
+          python xexrecomp_port/tools/test_patch_sdk_static_dispatch.py
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp static builtin dispatch patch regression failed.' }
       - name: Configure MSVC and clang-cl
         uses: ilammy/msvc-dev-cmd@v1
         with:
