@@ -174,26 +174,14 @@ are source-anchor checked; they have not been built or run on Windows.
     g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -mno-avx -mno-avx2 -fsanitize=address,undefined tests/event_test.cpp -o event-test
     ./event-test
 
-## Private Windows compile/link gate
+## Primary Windows runtime build
 
-The previous unconditional certification gate prevented even compiling
-the game. HULK_XEX_BUILD_QA now allows the real host and game-code DLL
-to be built privately after static profile validation and the original
-SDK scanner. HULK_XEX_BUILD_GAME remains gated on gameplay certification.
-The single manual workflow's only game target is now `xbox_nativepc`.
-The ReXGlue/NativeXRenderer path is not a workflow target. The XEX
-job stages the authenticated USA XEX privately, builds scanner, recompiler,
-codegen, Windows host and generated game DLL in isolated phases, then uploads
-an allowlisted compile-QA package and raw diagnostics only to the private
-`hulk-cloud` release. No public artifact or public game-derived diagnostic
-log is created. This job has not yet passed a Windows run.
+The Windows workflow now has one game target, `xbox_nativepc`, which builds the standalone XEXRecomp NativePC runtime without ReXGlue. CMake uses `HULK_XEX_BUILD_RUNTIME=ON`; the separately named `HULK_XEX_BUILD_CERTIFIED` remains closed until the complete USA 6534 ABI and gameplay acceptance gates are implemented and verified. The runtime build performs the source-level compiler regressions, validates the pinned USA layout, and builds the real scanner, PPC recompiler, generated game code, Windows host and game-code DLL in separate Windows build phases.
 
-    cmake --preset release -DHULK_XEX_BUILD_QA=ON
+    cmake --preset release -DHULK_XEX_BUILD_RUNTIME=ON
     cmake --build --preset release --target HulkXexNative HulkXexNative_code
 
-The QA runner needs the existing private USA XEX asset and the existing
-private token. It publishes only its compiler log to the private
-hulk-cloud release. The QA target is not a playable or certified build. It does not yet prove first-launch compilation on the user's machine, menu/input migration, EoR render-target fidelity, original shader/material correctness, physics timing or stable gameplay.
+The workflow authenticates the existing private USA XEX and stores the first-launch NativePC runtime ZIP only in the owner-private `hulk-cloud` release. The ZIP includes the native Windows host, runtime dependencies and the pinned first-launch compiler; it excludes original copyrighted game data and generated game code. The user's matching USA `default.xex` and game data are required under `assets/`. A successful Windows compile or first-launch code generation is not gameplay or rendering certification.
 
 ## Vulkan occlusion query generations and pre-Present submission
 
@@ -229,7 +217,7 @@ The portable regression now mixes ordinary and saturating sample counts,
 and checks partial result reads and retry: 100002 scenarios per compiler
 (GCC and Clang, ASan/UBSan). Windows integration is not yet tested.
 
-## Host-owned physical fence publication (QA)
+## Host-owned physical fence publication
 
 In the pinned threaded backend, the normal Signal command previously
 published when the CPU render owner processed the command, and PassSignals
@@ -242,7 +230,7 @@ uses the existing NoRenderer error path instead of endless false progress.
 
 Scope: this does NOT remove the original CPU-fence flag, pre-backend
 PassFence fallback, segment cursor metadata, or remaining 6534 watchdog
-ABI differences. A failed native fence currently ends QA rather than
+ABI differences. A failed native fence currently fails the runtime operation rather than
 performing original recovery. A wait per Signal can add overhead and
 DX12 open occlusion scopes still need safe handling. No certified release
 or gameplay claim is made.
@@ -250,25 +238,21 @@ or gameplay claim is made.
 The portable state machine was compiled and run with GCC and Clang,
 C++20, ASan/UBSan, no AVX/AVX2: 1,048,576 transitions per compiler,
 including ordered failure and prohibition of subsequent publication.
-The test is added to the existing manual XEXRecomp QA target.
+The source regression runs as part of the direct XEXRecomp runtime build.
 
-## Owner runtime QA package
+## Owner NativePC runtime package
 
-After the real Windows host and game DLL compile/link, the existing manual
-xexrecomp_qa target builds and uploads a private Hulk-XEX-Runtime-QA ZIP
-to AD010/hulk-cloud, instead of discarding all usable runtime output.
+After the real Windows host and game DLL compile/link, the single manual
+`xbox_nativepc` target builds and uploads a private Hulk-NativePC-XEXRecomp-Runtime ZIP
+to AD010/hulk-cloud. This is the runtime distribution artifact, not a second build target.
 The host, native backend dependencies and first-launch compiler follow
 the upstream Saints Row release approach. No generated game DLL, XEX,
 assets, compiler work or legacy GPU DLL is archived. A SHA256 inventory
 records each included file and the exact source commit. The runtime
 rejects any other base XEX or external title update before code generation.
-See QA-README.txt for the owner's test procedure.
+See `NATIVEPC-RUNTIME-README.txt` for the install and first-launch procedure.
 
-The packager's fixture regression was run locally: allowed members,
-manifest hashes, forbidden-file exclusions, duplicate dependency rejection
-and missing import-library rejection. It does not prove actual Windows
-compilation or successful first-launch compilation/gameplay. The manual
-workflow and existing default release target are unchanged.
+The package contains a SHA256 inventory and exact source revision. It does not contain the user's original XEX/data or the generated game DLL: the included compiler translates the user's own authenticated XEX on first launch. A Windows build has not yet confirmed that the runtime package starts and reaches gameplay.
 
 ## Shared USA watchdog and first-fence ownership
 
@@ -292,7 +276,7 @@ differentially verified; the Windows wrapper itself is not yet
 compiled or runtime-tested. The CPU-fence flag, legacy recovery
 path and segmented allocator still need independent migration.
 
-## Windows QA failure isolation
+## Windows build failure isolation
 
 Run 392 (48045092267) at 3385a19be582 passed portable helpers, USA
 input verification and the official scanner, but failed in the former
@@ -301,7 +285,7 @@ release; the public log did not identify the failing C++ target.
 Do not claim that this failure is repaired without reading the detailed
 diagnostic and passing a new Windows run.
 
-The existing QA target now builds scanner, recompiler, private codegen,
+The direct runtime build now builds scanner, recompiler, private codegen,
 host executable and code DLL in distinct phases, using a two-job cap
 for memory pressure. Its raw logs remain private; public output contains
 only phase/exit status and bounded compiler diagnostics from hand-written
@@ -310,7 +294,7 @@ private symbol details. CMake also derives the partition count from the
 same TOML as the recompiler and separates the independent codegen probe
 output from the actual game target, avoiding conflicting generated files.
 
-No changes to the existing release target or manual-only trigger.
+The Windows workflow now selects only the direct XEXRecomp NativePC runtime as its game target; the manual trigger is retained.
 
 ## Native Vulkan query restart and timeline failure handling
 
@@ -322,7 +306,7 @@ Vulkan counter reads, waits, command buffer end and submission failures
 now prevent premature frame retirement, resource reset, Present or CPU
 readback. Device-loss recovery remains the existing render-owner path.
 The patched methods were reconstructed for a local C++ mock, passing
-1035 scenarios each on GCC and Clang with ASan/UBSan. Configure-time QA
+1035 scenarios each on GCC and Clang with ASan/UBSan. Runtime configuration
 extracts the real five method bodies and compiles the same fixture.
 Source anchors and reverse normalization checked against pinned SDK.
 No actual Vulkan-driver, Windows runtime or game validation in this pass.
