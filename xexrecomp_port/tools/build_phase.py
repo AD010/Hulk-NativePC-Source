@@ -54,7 +54,7 @@ def diagnostics(log):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--phase', required=True, choices=('configure','scanner','recompiler','codegen','host','game-dll'))
+    p.add_argument('--phase', required=True, choices=('configure','abi-tests','scanner','recompiler','codegen','host','game-dll'))
     p.add_argument('--log', required=True, type=Path)
     p.add_argument('command', nargs=argparse.REMAINDER)
     a = p.parse_args()
