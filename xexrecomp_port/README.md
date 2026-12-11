@@ -1,18 +1,27 @@
-# Hulk: primary direct XEXRecomp Windows runtime
+# Hulk: direct XEXRecomp migration candidate
 
-Uses TGP482's pinned MIT SDK f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e, not a second
-PM4 renderer or a copy of the game. This is the sole NativePC game path in the
-Windows workflow: `xbox_nativepc`. It does not call `rexglue_setup_target`
-and does not link ReXGlue or NativeXRenderer. The old NativeX/EoR implementation
-remains source/reference material in `native_port/`, not another build option.
+Uses TGP482's pinned MIT SDK `f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e` for
+the guest-code/runtime migration. It is not a replacement for the project's
+primary native EoR Vulkan renderer in `native_port/`.
 
-The Windows workflow builds the authenticated USA XEX through the pinned
-recompiler and produces the independent Windows host plus first-launch compiler.
-The upstream runtime provides D3D11, D3D12, Vulkan, XAudio2 and kernel API
-services, but those facilities do not automatically reproduce every original
-EoR engine behavior. The only game-build mode used by the workflow is
-`HULK_XEX_BUILD_RUNTIME`; `HULK_XEX_BUILD_CERTIFIED` remains blocked until the
-USA 6534 ABI and gameplay gates below are actually resolved.
+The existing EoR production game target builds and links
+`hulk_eor_native_resources`, `hulk_eor_native_gpu` and the independent
+Win32 Vulkan host. Its Windows startup selects `EorInitialize` and exclusive
+EoR presentation. That renderer owns original EoR Draw/material/shader/texture
+and frame execution work; it is not merely reference code and must remain the
+primary renderer in the finished migration.
+
+The current `xbox_nativepc` workflow candidate builds the pinned XEXRecomp host
+and its upstream GPU/UI runtime, but does not link the EoR GPU libraries or
+the EoR XDK Draw/Present bridge. Consequently it is not yet the unified
+XEXRecomp + EoR renderer executable. The integration task is to connect the
+direct XEXRecomp guest/HLE execution and authenticated source calls to the
+existing EoR frame capture/execution path, preserving EoR as sole presenter;
+do not substitute the upstream renderer or ImGui as the final game path.
+
+The only mode currently selected by this workflow is
+`HULK_XEX_BUILD_RUNTIME`; `HULK_XEX_BUILD_CERTIFIED` remains blocked until
+the USA 6534 ABI and gameplay gates below are actually resolved.
 
 The initial 6534 profile uses the established USA EoR device layout and
 nine independently matched XDK function signatures. The masked FNV-1a
@@ -78,7 +87,7 @@ under the renderer lock. The header and diff test are in this directory.
 GCC and Clang each matched 50,000 cases against the USA mapped PPC
 instructions, including exact order of all shadow stores. The command
 ring packet and cursor update are intentionally not executed by this HLE.
-The NativeXRenderer source path is retained as reference, but it is no longer selected by the primary game build.
+The direct XEXRecomp HLE has its own shader/runtime changes, but they do not replace or modify the primary EoR renderer. The final migration must keep the EoR Vulkan path as the rendering backend.
 
     g++ -std=c++20 -O2 -Wall -Wextra -Werror -shared -fPIC tests/predication_bridge.cpp -o predication.so
     python tests/predication_diff.py /private/mapped.pe ./predication.so
@@ -117,7 +126,7 @@ New independent codegen target (does not need HULK_XEX_BUILD_CERTIFIED):
 The target invokes the actual pinned upstream compiler after its symbol
 scan and input hash check. The Windows codegen target has not been run
 here. The certified game target is still gated on HLE ABI, completion, query,
-tiling and gameplay validation. The primary workflow now builds only this direct XEXRecomp path.
+tiling and gameplay validation. The current workflow builds only this direct XEXRecomp migration candidate; it is not yet the unified EoR-rendered game.
 
 ## Indexed user-pointer draw ABI correction
 
@@ -176,7 +185,7 @@ are source-anchor checked; they have not been built or run on Windows.
     g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -mno-avx -mno-avx2 -fsanitize=address,undefined tests/event_test.cpp -o event-test
     ./event-test
 
-## Primary Windows runtime build
+## Direct XEXRecomp Windows candidate build
 
 The Windows workflow now has one game target, `xbox_nativepc`, which builds the standalone XEXRecomp NativePC runtime without ReXGlue. CMake uses `HULK_XEX_BUILD_RUNTIME=ON`; the separately named `HULK_XEX_BUILD_CERTIFIED` remains closed until the complete USA 6534 ABI and gameplay acceptance gates are implemented and verified. The runtime build performs the source-level compiler regressions, validates the pinned USA layout, and builds the real scanner, PPC recompiler, generated game code, Windows host and game-code DLL in separate Windows build phases.
 
