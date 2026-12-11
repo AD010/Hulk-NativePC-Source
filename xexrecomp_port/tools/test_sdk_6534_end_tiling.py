@@ -37,9 +37,21 @@ def main() -> None:
         raise SystemExit("original MakeSpace import missing or duplicated")
     if "HLE_FUNC(D3D_MakeSpace)" in source:
         raise SystemExit("generic scratch-ring MakeSpace HLE must not remain active")
-    if "GUEST_ORIG(D3D_MakeSpace)(ctx, base);" not in make_space:
-        raise SystemExit("MakeSpace must dispatch to the original USA PPC body")
-    if "return" in make_space:
+    make_space_required = (
+        "const uint32_t dev = uint32_t(ctx.r[3]);",
+        "UseCpuFences(dev);",
+        "GUEST_ORIG(D3D_MakeSpace)(ctx, base);",
+        "if (XDK_Device_KickFences == 1)",
+        "W32(dev + kDevFence, R32(dev + kDevFence) + 2);",
+        "const uint32_t writeback = R32(dev + kDevWriteback);",
+        "PassFence(writeback, R32(dev + kDevFence) - 2);",
+    )
+    make_space_positions = [make_space.find(token) for token in make_space_required]
+    if any(position < 0 for position in make_space_positions):
+        raise SystemExit("MakeSpace wrapper is missing original allocation or native fence stages")
+    if make_space_positions != sorted(make_space_positions):
+        raise SystemExit("MakeSpace allocation/fence ordering changed")
+    if "ctx.r[3] =" in make_space or "return" in make_space:
         raise SystemExit("MakeSpace wrapper must preserve the guest return register")
     if "HLE_FUNC(D3DDevice_EndTiling)" in source:
         raise SystemExit("generic union-of-tiles HLE must not remain active")
