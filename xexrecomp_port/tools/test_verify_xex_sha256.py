@@ -52,7 +52,7 @@ class VerifyXexSha256Tests(unittest.TestCase):
         workflow = repository_root / ".github" / "workflows" / "hulk-free-windows.yml"
         content = workflow.read_text(encoding="utf-8")
         configured = re.findall(
-            r"^\\s*HULK_PINNED_XEX_SHA256:\\s*['\\"]?([0-9a-fA-F]{64})['\\"]?\\s*$",
+            r"^\s*HULK_PINNED_XEX_SHA256:\s*'([0-9a-fA-F]{64})'\s*$",
             content,
             flags=re.MULTILINE,
         )
