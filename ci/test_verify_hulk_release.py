@@ -140,15 +140,22 @@ class EmbeddedSyncImportTests(unittest.TestCase):
 
 
 class FinalPrivateReleaseTests(unittest.TestCase):
-    def test_final_inventory_provenance_and_banks(self):
+    def test_final_inventory_provenance_banks_and_portable_game_folder(self):
         source_sha, source_tree = 'a' * 40, 'b' * 40
         bank_name = 'eor_offline/test.bin'
         bank = b'bank'
         ui = b'ui'
+        game_xex = b'xex'
+        game_arc = b'original archive fixture'
         digest = lambda data: hashlib.sha256(data).hexdigest()
         files = {name: CONFIG.encode() if name.endswith('.toml') else b'test'
                  for name in CORE}
-        files.update({bank_name: bank, private_pack.PC_UI_PATH: ui})
+        files.update({
+            bank_name: bank,
+            private_pack.PC_UI_PATH: ui,
+            'game/default.xex': game_xex,
+            'game/DATA/test.arc': game_arc,
+        })
         manifest = {'schema': 1, 'source_commit': source_sha,
                     'source_tree': source_tree,
                     'runtime_status': 'development_build_not_gameplay_certified',
@@ -156,12 +163,15 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         files['build_manifest.json'] = json.dumps(manifest).encode()
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(
                 private_pack, BANKS={bank_name: (len(bank), digest(bank))},
-                PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui)):
+                PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui),
+                USA_XEX_SHA256=digest(game_xex)):
             path = Path(tmp) / 'final.zip'
+
             def write(entries):
                 with zipfile.ZipFile(path, 'w') as archive:
                     for name, data in entries.items():
                         archive.writestr(name, data)
+
             write(files)
             self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
                              set(files))
@@ -182,10 +192,19 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             for altered in ({**files, 'sdk/tool.exe': b'tool'},
                             {**files, 'stale.dll': b'old'},
                             {**files, bank_name: b'fake'},
-                            {n: d for n, d in files.items() if n != private_pack.PC_UI_PATH}):
+                            {n: d for n, d in files.items() if n != private_pack.PC_UI_PATH},
+                            {**files, 'game/../escape.arc': b'unsafe'}):
                 write(altered)
                 with self.assertRaises(ValueError):
                     private_pack.verify_final_release(path, source_sha, source_tree)
+            # A self-consistent manifest still cannot authorize a different XEX.
+            changed_xex = {**files, 'game/default.xex': b'wrong-xex'}
+            bad_manifest = {**manifest, 'files_sha256': {
+                **manifest['files_sha256'], 'game/default.xex': digest(b'wrong-xex')}}
+            changed_xex['build_manifest.json'] = json.dumps(bad_manifest).encode()
+            write(changed_xex)
+            with self.assertRaisesRegex(ValueError, 'USA XEX fingerprint'):
+                private_pack.verify_final_release(path, source_sha, source_tree)
             # Even a changed manifest cannot authorize unpinned bank bytes.
             changed = {**files, bank_name: b'fake'}
             bad = {**manifest, 'files_sha256': {**manifest['files_sha256'],
@@ -194,6 +213,39 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             write(changed)
             with self.assertRaisesRegex(ValueError, 'authenticated bank'):
                 private_pack.verify_final_release(path, source_sha, source_tree)
+
+    def test_append_pipeline_stages_game_folder_and_manifest_without_flattening(self):
+        source_sha, source_tree = 'a' * 40, 'b' * 40
+        bank_name, bank, ui, game_xex = 'eor_offline/test.bin', b'bank', b'ui', b'xex'
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime_zip = root / 'runtime.zip'
+            pack_zip = root / 'banks.zip'
+            ui_file = root / 'HEORPCU1.bin'
+            game_root = root / 'game'
+            game_root.mkdir()
+            (game_root / 'DATA').mkdir()
+            (game_root / 'default.xex').write_bytes(game_xex)
+            (game_root / 'DATA' / 'test.arc').write_bytes(b'original archive fixture')
+            ui_file.write_bytes(ui)
+            with zipfile.ZipFile(runtime_zip, 'w') as archive:
+                for name in CORE:
+                    archive.writestr(name, CONFIG.encode() if name.endswith('.toml') else b'test')
+            with zipfile.ZipFile(pack_zip, 'w') as archive:
+                archive.writestr(bank_name, bank)
+            with patch.multiple(
+                    private_pack, BANKS={bank_name: (len(bank), digest(bank))},
+                    PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui),
+                    USA_XEX_SHA256=digest(game_xex)):
+                private_pack.append_private_pack(
+                    runtime_zip, pack_zip, source_sha, source_tree, ui_file,
+                    game_root=game_root)
+                names = set(private_pack.verify_final_release(runtime_zip, source_sha, source_tree))
+            self.assertIn('game/default.xex', names)
+            self.assertIn('game/DATA/test.arc', names)
+            self.assertIn(private_pack.PC_UI_PATH, names)
+            self.assertIn('build_manifest.json', names)
 
 
 if __name__ == "__main__":
