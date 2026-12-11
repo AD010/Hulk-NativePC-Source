@@ -1426,6 +1426,16 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
       }
       return true;
     }
+    // Diligent's Vulkan depth/stencil clear may leave the active render pass
+    // to perform an image clear. End the color+depth attachment scope first:
+    // a depth-only ClearF after a color-only Draw must not invalidate or
+    // discard the color attachment's stored pixels. Rebind the exact logical
+    // EoR attachment selection only after all requested clears have finished.
+    const bool suspend_color_for_depth_clear =
+        state_->color && (source.flags&0x30u);
+    if(suspend_color_for_depth_clear)
+      state_->context->SetRenderTargets(0,nullptr,nullptr,
+          Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     if(source.flags&1u) {
       // Bind only the consumed color attachment for this clear; the
       // original incompatible depth selection remains logically intact.
@@ -1444,7 +1454,8 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
           depth_view,flags,physical.depth,physical.stencil,
           Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     }
-    if(mismatched_depth && !BindOriginalAttachments()) {
+    if((suspend_color_for_depth_clear || mismatched_depth) &&
+       !BindOriginalAttachments()) {
       AbortScene();
       return false;
     }
