@@ -33,7 +33,7 @@ constexpr bool HasExtendedOcclusionRecord(std::uint32_t byte_count) noexcept {
 // word[0] += +0x10 +0x14 -0x30 -0x34
 // word[1] += +0x0C +0x08 -0x28 -0x2C
 // word[2] += +0x1C +0x18 -0x38 -0x3C
-// word[3] += +0x04 +0x1C -0x20 -0x24
+// word[3] += +0x04 +0x00 -0x20 -0x24
 //
 // This computes the CPU-side reduction only. It does not allocate or read
 // the original GPU query pages, perform cache invalidation, track the
@@ -46,7 +46,7 @@ constexpr ExtendedOcclusionRecord AccumulateOcclusionTiles(
         result.words[0] += w[4] + w[5] - w[12] - w[13];
         result.words[1] += w[3] + w[2] - w[10] - w[11];
         result.words[2] += w[7] + w[6] - w[14] - w[15];
-        result.words[3] += w[1] + w[7] - w[8] - w[9];
+        result.words[3] += w[1] + w[0] - w[8] - w[9];
     }
     return result;
 }
