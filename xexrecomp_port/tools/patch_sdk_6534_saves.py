@@ -16,6 +16,9 @@ SYMBOLIC_LINK_FILES = {
     "runtime/kernel/kernel.h": 1,    # helper declaration
     "runtime/xam/content.cpp": 1,    # normal XAM content mount call
 }
+BOOT_PIN = "e49987a56c2984d49b6d9963f4facdd90d049d88"
+BOOT_UNDEF_OLD = "#undef CreateSymbolicLink  // windows.h's would rename kernel::CreateSymbolicLink"
+BOOT_UNDEF_NEW = "// The kernel's symbolic-link helper is distinct from the Win32 API."
 
 def normalize_symbolic_link_name(source):
     old_count = len(SYMBOLIC_LINK_OLD_RE.findall(source))
@@ -23,6 +26,21 @@ def normalize_symbolic_link_name(source):
     if old_count and new_count:
         raise ValueError("Mixed old/new kernel symbolic-link helper names")
     return SYMBOLIC_LINK_NEW_RE.sub(SYMBOLIC_LINK_OLD, source)
+
+def patch_boot(source):
+    # Normalize our own patch first so the exact upstream hash remains pinned
+    # on repeat configure runs. The old undef existed only to defend the old
+    # helper name from windows.h's UNICODE alias; it is no longer needed.
+    original = source
+    if original.count(BOOT_UNDEF_NEW) == 1:
+        original = original.replace(BOOT_UNDEF_NEW, BOOT_UNDEF_OLD)
+    original = normalize_symbolic_link_name(original)
+    if blob_hash(original) != BOOT_PIN or original.count(BOOT_UNDEF_OLD) != 1:
+        raise ValueError("Unexpected pinned kernel boot source")
+    original = original.replace(BOOT_UNDEF_OLD, BOOT_UNDEF_NEW)
+    if len(SYMBOLIC_LINK_OLD_RE.findall(original)) != 1:
+        raise ValueError("Unexpected kernel boot symbolic-link call")
+    return SYMBOLIC_LINK_OLD_RE.sub(SYMBOLIC_LINK_NEW, original)
 
 PAIRS = [
   [
@@ -263,6 +281,8 @@ if __name__ == "__main__":
     for path, pin, pairs in KERNEL_STAGE_PATCHES:
         p = sdk / path
         changes.append((p, checked_patch(p.read_text(encoding="utf-8"), pin, pairs)))
+    p = sdk / "runtime/kernel/boot.cpp"
+    changes.append((p, patch_boot(p.read_text(encoding="utf-8"))))
     for p, result in changes:
         if p.read_text(encoding="utf-8") != result:
             p.write_text(result, encoding="utf-8", newline="\n")
