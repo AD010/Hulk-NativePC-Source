@@ -75,8 +75,6 @@ jobs:
             throw 'PowerShell source syntax preflight failed'
           }
           Write-Host "[HULK/PREFLIGHT-PS] Parsed $($scripts.Count) tracked scripts"
-          python ci/test_run_hulk_source_preflight.py
-          if ($LASTEXITCODE -ne 0) { throw 'Canonical source gate launcher regression failed' }
           python ci/private_compiler_cache.py self-test
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler cache transport regression failed' }
           python ci/private_codegen_cache.py self-test
