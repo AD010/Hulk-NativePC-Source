@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +45,18 @@ class VerifyXexSha256Tests(unittest.TestCase):
             capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Authenticated USA XEX SHA-256", result.stdout)
+
+    def test_workflow_pinned_digest_matches_authenticated_usa_xex(self):
+        expected = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0"
+        repository_root = Path(__file__).resolve().parents[2]
+        workflow = repository_root / ".github" / "workflows" / "hulk-free-windows.yml"
+        content = workflow.read_text(encoding="utf-8")
+        configured = re.findall(
+            r"^\\s*HULK_PINNED_XEX_SHA256:\\s*['\\"]?([0-9a-fA-F]{64})['\\"]?\\s*$",
+            content,
+            flags=re.MULTILINE,
+        )
+        self.assertEqual(configured, [expected.upper()])
 
     def test_cli_rejects_mismatching_file(self):
         script = Path(__file__).with_name("verify_xex_sha256.py")
