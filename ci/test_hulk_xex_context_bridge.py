@@ -27,6 +27,7 @@ class XexContextBridgeTests(unittest.TestCase):
         for symbol in (
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES",
             "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES",
+            "HULK_XEX_D3DDEVICE_END_VERTICES",
             "HULK_XEX_D3DDEVICE_SET_RENDER_TARGET",
             "HULK_XEX_D3DDEVICE_SET_DEPTH_STENCIL_SURFACE",
             "HULK_XEX_D3DDEVICE_CLEAR_F",
@@ -36,6 +37,12 @@ class XexContextBridgeTests(unittest.TestCase):
             "HULK_XEX_D3DDEVICE_SWAP",
         ):
             self.assertIn(symbol, source)
+
+    def test_end_vertices_uses_the_existing_native_end_draw_capture_kind(self):
+        source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        case = source.split("case HULK_XEX_D3DDEVICE_END_VERTICES:", 1)[1].split("break;", 1)[0]
+        self.assertIn("CapturePpcDrawWithContext(Kind::EndVertices,function,context,base);", case)
+        self.assertNotIn("CapturePpcCommandWithContext", case)
 
     def test_direct_xex_mode_owns_capture_and_replay_gates(self):
         source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()

@@ -4138,6 +4138,9 @@ int32_t CaptureOriginalXexSourceCall(
       case HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP:
         CapturePpcDrawWithContext(Kind::DrawVerticesUP,function,context,base);
         break;
+      case HULK_XEX_D3DDEVICE_END_VERTICES:
+        CapturePpcDrawWithContext(Kind::EndVertices,function,context,base);
+        break;
       case HULK_XEX_D3DDEVICE_SET_RENDER_TARGET:
         CapturePpcCommandWithContext(CommandKind::SetRenderTarget,function,context,base);
         break;
