@@ -60,8 +60,8 @@ class SourceGateTests(unittest.TestCase):
         # push on main. The ordinary workflow remains manual.
         if re.search(r'(?m)^  push:', header):
             self.assertEqual(len(re.findall(r'(?m)^  push:', header)), 1)
-            self.assertIn("  push:\\n    branches: [main]\\n"
-                          "    paths: ['ci/hulk-release-request-2026-11-30.txt']\\n", header)
+            self.assertIn("  push:\n    branches: [main]\n"
+                          "    paths: ['ci/hulk-release-request-2026-11-30.txt']\n", header)
             self.assertIn("github.event.head_commit.message == 'Owner-requested one-time Windows Release 2026-12-09 after 408 native corrections'", jobs)
         else:
             self.assertNotIn("github.event.head_commit.message ==", jobs)
