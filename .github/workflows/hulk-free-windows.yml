@@ -87,7 +87,7 @@ jobs:
           $target = Join-Path $env:GITHUB_WORKSPACE 'xexrecomp_port/assets'
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           Copy-Item -LiteralPath $xex -Destination (Join-Path $target 'default.xex') -Force
-          Write-Host "[HULK/XEXRECOMP] Authenticated USA XEX: $actual"
+          Write-Host '[HULK/XEXRECOMP] Original USA XEX passed SHA-256 authentication.'
       - name: Configure the primary direct XEXRecomp runtime
         shell: pwsh
         run: |
