@@ -4103,7 +4103,7 @@ int32_t CaptureOriginalXexSourceCall(
     // exposes only registers consumed by EoR source capture; it does not
     // construct or alias the old ReXGlue PPCContext.
     auto registers=source;
-    XexPpcContextView<HulkXexPpcRegistersV1> context(registers);
+    guest::XexPpcContextView<HulkXexPpcRegistersV1> context(registers);
     switch(function) {
       case HULK_XEX_D3DDEVICE_DRAW_VERTICES:
         CapturePpcDrawWithContext(Kind::DrawVertices,function,context,base);
