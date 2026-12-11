@@ -114,11 +114,11 @@ def _with_eor_source_dispatch(body, function, address):
     if body.count(opening) != 1:
         raise ValueError(f"USA 6534 HLE anchor mismatch: {function}")
     guard = (
-        "    const int32_t eor_dispatch = ::hulk::xex6534::DispatchSourceCall(\\n"
-        f"        {address}, ctx, base);\\n"
-        "    if (eor_dispatch == HULK_XEX_BRIDGE_OK) return 0;\\n"
-        "    if (eor_dispatch != HULK_XEX_BRIDGE_CAPTURE_DISABLED &&\\n"
-        "        eor_dispatch != HULK_XEX_BRIDGE_UNHANDLED) gpu::NoRenderer();\\n"
+        "    const int32_t eor_dispatch = ::hulk::xex6534::DispatchSourceCall(\n"
+        f"        {address}, ctx, mem::Base());\n"
+        "    if (eor_dispatch == HULK_XEX_BRIDGE_OK) return 0;\n"
+        "    if (eor_dispatch != HULK_XEX_BRIDGE_CAPTURE_DISABLED &&\n"
+        "        eor_dispatch != HULK_XEX_BRIDGE_UNHANDLED) gpu::NoRenderer();\n"
     )
     return body.replace(opening, opening + guard, 1)
 
@@ -156,7 +156,6 @@ def blob_hash(source):
 
 def unpatch_eor_dispatch(source):
     original = source
-    original = unpatch_eor_dispatch(original)
     for before, after in reversed(EOR_DISPATCH_PAIRS):
         count = original.count(after)
         if count > 1:
@@ -183,6 +182,7 @@ def patch(source):
     # predication-only patch, or the complete current patch. Normalize
     # first, and reject all unrelated local SDK edits.
     original = source
+    original = unpatch_eor_dispatch(original)
     for before, after in OCCLUSION_PAIRS:
         if original.count(after) == 1:
             original = original.replace(after, before)

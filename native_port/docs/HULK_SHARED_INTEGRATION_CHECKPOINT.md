@@ -287,3 +287,10 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 - The pinned SDK patch remains hash/anchor checked and idempotent. Added test_patch_sdk_6534_eor_dispatch.py and made it a configure-time regression gate.
 - Scope is deliberately limited: D3DDevice_Swap is not rerouted yet because FlushVertices/CPU-fence ordering must be separated from its XEX Present side effect; EndVertices still has no verified USA 6534 signature in game.toml/signatures.toml; BeginTiling/EndTiling, render-target setters and query/GetData still need their CPU-state and completion adapters. The host-service install call and XEX runtime linkage into incredible_hulk.exe are still absent. This change therefore connects real HLE callsites to the existing callback, but does not yet provide a bootable integrated runtime or a proven EoR Present frame.
 - Source and test changes are committed on the existing main; no second executable, workflow, or project directory was added. No Windows build or game QA is claimed by this source-only commit.
+
+
+### HLE wrapper ABI correction — 2026-12-11
+
+- The upstream HLE_FUNC macro passes PPCContext and Args to its static handler, not the PPC_FUNC wrapper's base parameter. The source bridge now obtains the guest base through mem::Base(), as required by the HLE ABI.
+- Fixed the EoR-dispatch patcher's normalization entry: an accidental recursive call was removed from unpatch_eor_dispatch and placed in patch(source), so a previously patched SDK is normalized before the exact pinned-source hash check.
+- Corrected newline escaping in the generated HLE source strings. Added a regression assertion for the guest-base accessor. This is a source correction; tests and Windows compilation have not yet been executed in this session.

@@ -37,6 +37,7 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", after)
             self.assertIn("HULK_XEX_BRIDGE_UNHANDLED", after)
             self.assertIn("gpu::NoRenderer()", after)
+            self.assertIn("mem::Base()", after)
 
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (
