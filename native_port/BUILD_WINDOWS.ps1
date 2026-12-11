@@ -114,6 +114,10 @@ try {
   # Fail early if a future update reintroduces PAL data acceptance or unbounded GPU.
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_us_gpu_defaults.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_pc_menu.py')) $Source
+  # The direct guest callback must remain ABI-separated from the retired ReX context adapter.
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_xex_context_bridge.py')) $Source
+  # The portable Windows folder keeps the executable beside its original game data.
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_nativepc_layout.py')) $Source
   # Source-only original EoR PC/Xbox index regression (no game archives in Git).
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_audit_hulk_pc_x360_ui_assets.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_pc_menu_win32.py')) $Source
@@ -829,6 +833,25 @@ try {
   if (Test-Path $Deliver) { Remove-Item -LiteralPath $Deliver -Recurse -Force }
   New-Item -ItemType Directory -Force -Path $Deliver | Out-Null
   Copy-Item $exe $Deliver -Force
+  # Keep the original NativePC portable layout: executable and DLLs at the
+  # root, the authenticated user's complete game installation under game\.
+  # assets_locator.cpp already resolves <exe-dir>\\game before opening a picker.
+  $DeliverGame = Join-Path $Deliver 'game'
+  New-Item -ItemType Directory -Force -Path $DeliverGame | Out-Null
+  $GameItems = @(Get-ChildItem -LiteralPath $GameRoot -Force)
+  if ($GameItems.Count -eq 0) { throw 'The original game data folder is empty.' }
+  foreach ($item in $GameItems) {
+    $destination = Join-Path $DeliverGame $item.Name
+    Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+  }
+  $StagedXex = Join-Path $DeliverGame 'default.xex'
+  if (-not (Test-Path -LiteralPath $StagedXex -PathType Leaf)) {
+    throw 'Portable game folder is missing default.xex.'
+  }
+  $StagedXexSha = (Get-FileHash -LiteralPath $StagedXex -Algorithm SHA256).Hash.ToUpperInvariant()
+  if ($StagedXexSha -ne $ExpectedUsaXex) {
+    throw 'The staged game/default.xex does not match the authenticated USA source.'
+  }
   $RuntimeDlls = @('rexruntime.dll')
   if (-not $EmbeddedGuestSync) { $RuntimeDlls += 'rexgpu-xenos.dll' }
   foreach ($dll in $RuntimeDlls) {
@@ -851,19 +874,27 @@ try {
 
   $ReleaseFiles = @(Get-ChildItem -LiteralPath $Deliver -Force)
   $ExpectedFiles = @('incredible_hulk.exe','incredible_hulk.toml') + $RuntimeDlls
+  $ExpectedDirectories = @('game')
   $InvalidFiles = @($ReleaseFiles | Where-Object {
-    $_.PSIsContainer -or $_.Name -cnotin $ExpectedFiles -or $_.Length -eq 0
+    if ($_.PSIsContainer) { $_.Name -cnotin $ExpectedDirectories }
+    else { $_.Name -cnotin $ExpectedFiles -or $_.Length -eq 0 }
   })
-  if ($InvalidFiles.Count -ne 0 -or $ReleaseFiles.Count -ne $ExpectedFiles.Count) {
-    throw 'Unexpected, empty, or missing game delivery files'
+  if ($InvalidFiles.Count -ne 0 -or
+      $ReleaseFiles.Count -ne ($ExpectedFiles.Count + $ExpectedDirectories.Count)) {
+    throw 'Unexpected, empty, or missing NativePC delivery files/folders'
   }
   foreach ($name in $ExpectedFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $Deliver $name) -PathType Leaf)) {
       throw ("Missing game delivery file: " + $name)
     }
   }
-  Write-Host "SUCCESS: portable EXE + DLLs + one TOML at $Deliver"
-  Write-Host 'Run incredible_hulk.exe directly; edit game_data_root in incredible_hulk.toml if necessary.'
+  foreach ($name in $ExpectedDirectories) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Deliver $name) -PathType Container)) {
+      throw ("Missing NativePC data directory: " + $name)
+    }
+  }
+  Write-Host "SUCCESS: incredible_hulk.exe + game\\ data + runtime DLLs + TOML at $Deliver"
+  Write-Host 'Run incredible_hulk.exe directly; it finds the USA game in .\\game without another launcher.'
 
   try { Stop-Transcript | Out-Null } catch {}
   exit 0
