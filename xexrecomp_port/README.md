@@ -432,3 +432,19 @@ This patch is an SDK integration primitive only. It does not yet build the
 Hulk guest-runtime module, boot the USA image through Hulk's existing data
 locator, or connect XDK D3D HLE to the EoR Vulkan host. It is not a release
 executable or a game package.
+
+
+## Existing Hulk host bridge contract
+
+The existing `native_port` now has a versioned C ABI for the future direct
+XEX guest-to-EoR host bridge. The XEX module will pass a copied register
+snapshot, the guest memory base and a synchronous nested-guest-call callback.
+The Hulk host validates that contract and forwards the known USA 6534
+Draw/target/depth/Clear/Resolve/tiling/Present entrypoints into its existing
+EoR source-capture timeline. The guest memory map was verified against the
+existing guarded EoR address translator, so no second guest address-space copy
+is required.
+
+This is only the host side of the boundary. No HLE wrappers call it yet, and
+the original XDK device shadow side effects, queries/fences and nested guest
+calls remain to be integrated. It does not produce a running game by itself.

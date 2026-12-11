@@ -314,7 +314,8 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_world_request_order_test
         eor_vm_integer_ops_test
         eor_native_lod_test
-        eor_xex_guest_context_view_test)
+        eor_xex_guest_context_view_test
+        eor_xex_guest_runtime_api_test)
         add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
         target_link_libraries(${_test} PRIVATE hulk_native_core)
         # Keep the existing assert-based regression checks active in Release.
@@ -500,6 +501,7 @@ if(HULK_WITH_NATIVE_X)
     target_sources(incredible_hulk PRIVATE src/eor_xdk_hook_bridge.cpp
         src/eor_xdk_guest_memory.cpp
         src/eor_xdk_fmod_bridge.cpp
+        src/eor_xex_host_bridge.cpp
         "${_hulk_hooks}")
     if(HULK_NATIVE_GPU_HOOK_PROBE)
         target_sources(incredible_hulk PRIVATE src/native_gpu_hook_probe.cpp)
