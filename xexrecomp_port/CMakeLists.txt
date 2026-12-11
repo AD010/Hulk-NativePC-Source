@@ -79,6 +79,7 @@ if(HULK_XEX_BUILD_QA)
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_sdk_6534_end_tiling.py"
         --sdk "${SDK}"
         --layout "${CMAKE_CURRENT_SOURCE_DIR}/profile/6534/layout.toml"
+        --game-config "${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml"
         RESULT_VARIABLE end_tiling_test_status)
     if(NOT end_tiling_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk USA EndTiling/physical fence source regression failed")
