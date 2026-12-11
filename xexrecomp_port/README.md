@@ -156,7 +156,33 @@ host wait limit, invalid output rejection, and explicit DEVICELOST
 on failed completion are new host safety decisions, not claims of
 bit-exact original failure semantics. Open DX12 occlusion scopes
 are rejected instead of submitting an invalid command list.
-Type 9 extended 16-byte results and type 10 remain unresolved.
+Type 9 extended 16-byte results and type 10 remain unresolved at the
+host-runtime boundary. The original CPU-side type-9 reduction is now
+reconstructed separately; it is not yet connected to a real host query-page
+producer.
+
+## USA type-9 occlusion record reduction (CPU-side only)
+
+The USA D3DQuery_GetData body at 0x82882618 reads the query's backing
+record pointer at query+0x1C and iterates the tile count stored at
+query+0x94. Each tile record is 0x40 bytes (16 DWORDs). The routine always
+computes the first result DWORD and computes the remaining three only when
+the supplied output size is at least 16 bytes. The byte-order conversions
+remain the responsibility of the guest-memory reader.
+
+src/sdk/hulk_6534_occlusion_record.h now reproduces the four original
+32-bit accumulator expressions, including PPC modulo-2^32 wraparound.
+The profile records the two query-field offsets. A standalone test is wired
+into the normal QA configure stage and has passed locally with GCC and
+Clang, -Wall -Wextra -Werror -pedantic and sanitizers.
+
+This is deliberately not presented as a working GPU query implementation.
+The host backend still needs to own and read the original per-tile query
+records, preserve their fence and lifetime rules, perform the correct
+byte-order conversion/cache visibility, and return the original pending /
+completed status. The existing scalar host occlusion result cannot stand in
+for the complete 16-byte record; type 9 remains gated from game-runtime use.
+
 
 Source hashes:
 - 82882618..828829C8: 88c3954779691f877f6f8f6636ee1474cd3eb1d234e695a2469778517d63f63f
