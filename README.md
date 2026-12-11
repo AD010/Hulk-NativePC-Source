@@ -4,26 +4,31 @@ This public repository contains project source code and build scripts, not game 
 
 **The Incredible Hulk (2008)** is owned by its respective rights holders. No Xbox 360 `default.xex`, XEXP Title Update, ARC/IND files, game assets, decrypted PPC images, or generated guest-code output may be committed here.
 
-The legacy ReXGlue/NativeXRenderer host work is based on the [TekRantGaming community project](https://github.com/TekRantGaming/incredible-hulk-recompiled) (MIT license). The primary migration target uses the separately pinned [TGP482 Xbox360XEXRecomp SDK](https://github.com/TGP482/Xbox360XEXRecomp). See `LICENSE`, `native_port/LICENSE` and `xexrecomp_port/LICENSE.upstream.txt`; preserve all upstream notices.
+The project's production rendering implementation is the **native EoR Vulkan renderer** in `native_port/`: the Windows game target builds and links its original EoR resource, shader/material, Diligent/Vulkan and frame-execution components. The direct XEXRecomp work under `xexrecomp_port/` is the migration of the guest/runtime side; it must retain EoR as the primary renderer rather than silently replace it with the upstream SDK renderer.
 
-## Manual Windows Build
+## Current Windows build state
 
-The **single** Windows GitHub Actions workflow has one game target: `xbox_nativepc`, built from the direct XEXRecomp runtime and pinned USA XDK 6534 profile. The game build does not select or link ReXGlue/NativeXRenderer. The former NativeX/EoR renderer source remains in the repository for reverse-engineering reference and shared source evidence, not as a selectable game build. The separate `pc2008_asi` target is the unrelated original-PC bridge.
+There are two relevant source/build layers, not two equivalent finished game releases:
 
-The Windows job privately authenticates the original USA XEX, runs PPC code generation, builds the Windows host and generated game-code DLL, and stores its candidate package only in the owner-private `hulk-cloud` release. A compiled candidate is not by itself proof of complete gameplay, original EoR render parity, menu/input parity or release certification.
+- `native_port/CMakeLists.txt` defines the existing `incredible_hulk` game target. On Windows, `HULK_EOR_ONLY` defaults on. The app forces `hulk_eor_vulkan_replay` and `hulk_eor_exclusive_vulkan`, calls `EorInitialize`, and the target links `hulk_eor_native_resources`, `hulk_eor_native_gpu` and the independent Win32 Vulkan host. In this mode the EoR Vulkan host is the sole presentation owner; NativeX's renderer is not the selected renderer. This production path still relies on the transitional ReXGlue guest/runtime integration.
+- `hulk-free-windows.yml` currently selects `xbox_nativepc`, a direct XEXRecomp runtime candidate. That target does **not** link the EoR renderer libraries or the EoR XDK capture/Draw bridge. It is therefore not yet the unified EoR-rendered XEXRecomp game and must not be described as a replacement for the EoR production path or as a visually complete release.
+
+The engineering target is one Windows game: direct XEXRecomp guest/runtime execution feeding the existing native EoR Vulkan renderer and its verified original Draw/material/texture/depth/Resolve/Present path. Do not remove or demote the EoR renderer to make the XEXRecomp candidate build appear complete. The separate `pc2008_asi` target is the unrelated original-PC bridge.
+
+A successful compiler/package run is not proof of an authentic gameplay frame. EoR source capture, complete material ownership, live GPU submission, native Present, original menu/input, audio/save and gameplay acceptance remain separate gates.
 
 ## Repository layout
 
 | Directory | Purpose |
 | --- | --- |
-| [xexrecomp_port/](xexrecomp_port/) | Primary direct XEXRecomp game path: PPC/VMX128 codegen, USA XDK 6534 HLE, Windows host and private runtime candidate; remaining runtime/visual/gameplay gates are documented |
-| [native_port/](native_port/) | Retained NativeXRenderer/EoR source and reverse-engineering evidence; not a selectable or compiled game target in the primary Windows workflow |
+| [native_port/](native_port/) | Production EoR Vulkan renderer, source-verified Draw/frame execution, native Win32 host, original assets/materials/shaders and transitional ReXGlue guest bridge |
+| [xexrecomp_port/](xexrecomp_port/) | Direct XEXRecomp migration candidate: PPC/VMX128 codegen, USA XDK 6534 HLE and standalone Windows runtime; EoR renderer integration is not yet complete |
 | [pc2008_mod/](pc2008_mod/) | Separate Win32 Direct3D 9 modification for the original PC release |
 | [ci/](ci/) | Build-time transformations, source checks, tests and private-input tooling |
 | [tools/](tools/) | Optional reverse-engineering and GPU inspection tools |
 
-Read [CLAUDE.md](CLAUDE.md) for the engineering contract, the [direct XEXRecomp README](xexrecomp_port/README.md) for the primary runtime architecture and its remaining release gates, and [Actions](https://github.com/AD010/Hulk-NativePC-Source/actions) for actual build results. The [shared checkpoint](native_port/docs/HULK_SHARED_INTEGRATION_CHECKPOINT.md) is dated evidence, not a live build status.
+Read [CLAUDE.md](CLAUDE.md) for the engineering contract, the [EoR integration checkpoint](native_port/docs/HULK_SHARED_INTEGRATION_CHECKPOINT.md) for the renderer/runtime boundary and remaining acceptance evidence, and [Actions](https://github.com/AD010/Hulk-NativePC-Source/actions) for actual build results. The [direct XEXRecomp README](xexrecomp_port/README.md) describes the migration candidate, not a finished EoR-rendered release.
 
-The direct XEXRecomp runtime is now the only game build selected by the Windows workflow, but it is not yet a certified playable release. The current candidate build is blocked from certified release mode while 6534 synchronization/tiling/query semantics and game regressions remain incomplete; authentic EoR rendering, original PC-style UI/input, full gameplay, saves/audio and stable performance still require validation. The NativeXRenderer/EoR implementation is retained as source reference only, not as a fallback build choice. Do not apply an incompatible European TU1 to the pinned USA executable.
+Do not apply an incompatible European TU1 to the pinned USA executable. Keep public source free of copyrighted game assets and credentials.
 
-**Start here:** [SECURE_BUILD_SETUP_RU.md](SECURE_BUILD_SETUP_RU.md). Keep source-only contributions free of copyrighted game assets and credentials.
+**Start here:** [SECURE_BUILD_SETUP_RU.md](SECURE_BUILD_SETUP_RU.md).
