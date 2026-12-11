@@ -42,6 +42,19 @@ TEMP_CPP = re.compile(
     r"bound_index_sdk_test)\.cpp|methods\.inc):"
     r"(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>fatal error|error):\s*(?P<msg>.*)$"
 )
+ANY_CPP = re.compile(
+    r"(?i)(?:^|[\\/])(?P<path>[A-Za-z0-9_.\\/-]+\.(?:cpp|cc|c|h|hpp)):"
+    r"(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>fatal error|error):\s*(?P<msg>.*)$"
+)
+DRIVER_ERROR = re.compile(
+    r"(?i)^\s*(?P<tool>clang(?:\+\+|-cl)?|lld-link|link|ninja|cmake)(?:\.exe)?"
+    r":\s*(?:fatal )?error:\s*(?P<message>.*)$"
+)
+BUILD_TOOL_FAILURE = re.compile(
+    r"(?i)^\s*(?:ninja|cmake)(?:\.exe)?:\s*"
+    r"(?P<message>build stopped:.*|subcommand failed.*)$"
+)
+
 PYTHON_FRAME = re.compile(
     r"(?i)File [\"'].*?[\\/]xexrecomp_port[\\/]tools[\\/](?P<file>[A-Za-z0-9_.-]+\.py)"
     r"[\"'], line (?P<line>\d+), in (?P<function>[^\"']+)"
@@ -86,11 +99,7 @@ def diagnostics(log):
             components = full_path.split("/")
             if not any(part in PRIVATE_PATH_COMPONENTS for part in components):
                 path = match["path"].replace("\\", "/")
-                message = match["msg"].strip()
-                if not MESSAGE.match(message):
-                    message = "compiler diagnostic withheld; see private log"
-                else:
-                    message = sanitize(message)
+                message = sanitize(match["msg"].strip())
                 emit(
                     f'{path}:{match["line"]}:{match["col"]}: '
                     f'{match["kind"]}: {message}'
@@ -100,15 +109,42 @@ def diagnostics(log):
 
         fixture = TEMP_CPP.search(line)
         if fixture:
-            message = fixture["msg"].strip()
-            if not MESSAGE.match(message):
-                message = "fixture compiler diagnostic withheld; see private log"
-            else:
-                message = sanitize(message)
+            message = sanitize(fixture["msg"].strip())
             emit(
                 f'{fixture["file"]}:{fixture["line"]}:{fixture["col"]}: '
                 f'{fixture["kind"]}: {message}'
             )
+            index += 1
+            continue
+
+        any_cpp = ANY_CPP.search(line)
+        if any_cpp:
+            source_path = any_cpp["path"].replace("\\", "/")
+            components = [part.lower() for part in source_path.split("/")]
+            basename = source_path.rsplit("/", 1)[-1]
+            if any(part in PRIVATE_PATH_COMPONENTS for part in components):
+                emit(
+                    f"Generated/private game-code compile failure: "
+                    f'{basename}:{any_cpp["line"]}:{any_cpp["col"]} '
+                    "(source details withheld)"
+                )
+            else:
+                emit(
+                    f'{basename}:{any_cpp["line"]}:{any_cpp["col"]}: '
+                    f'{any_cpp["kind"]}: {sanitize(any_cpp["msg"])}'
+                )
+            index += 1
+            continue
+
+        driver = DRIVER_ERROR.match(line)
+        if driver:
+            emit(f'{driver["tool"]}: error: {sanitize(driver["message"])}')
+            index += 1
+            continue
+
+        stopped = BUILD_TOOL_FAILURE.match(line)
+        if stopped:
+            emit(f"Build tool: {sanitize(stopped['message'])}")
             index += 1
             continue
 

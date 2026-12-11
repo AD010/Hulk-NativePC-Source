@@ -35,6 +35,25 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertIn("'fopen' is deprecated", records[0])
         self.assertNotIn("D:\\a\\_temp", records[0])
 
+
+    def test_reports_unusual_public_cpp_diagnostics(self):
+        log = r"D:\a\Hulk\Hulk\native_port\src\eor_runtime.cpp:31:4: error: call to deleted function 'Submit'"
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 1)
+        self.assertIn("eor_runtime.cpp:31:4: error: call to deleted function", records[0])
+
+    def test_classifies_private_generated_game_code_without_source_text(self):
+        log = r"D:\a\Hulk\Hulk\generated\game\ppc_recomp.27.cpp:1902:5: error: use of undeclared identifier 'private_symbol'"
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 1)
+        self.assertIn("Generated/private game-code compile failure: ppc_recomp.27.cpp:1902:5", records[0])
+        self.assertNotIn("private_symbol", records[0])
+        self.assertNotIn("generated\\game", records[0])
+
+    def test_reports_compiler_driver_errors(self):
+        log = "clang++: error: unsupported option '-funknown-flag'"
+        self.assertEqual(list(diagnostics(log)), ["clang++: error: unsupported option '-funknown-flag'"])
+
     def test_reports_safe_python_exception_summary(self):
         log = (
             "Traceback (most recent call last):\n"
@@ -81,13 +100,14 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         records = list(diagnostics("[HULK_SHADER_QA] metadata fixture compile"))
         self.assertEqual(records, ["[HULK_SHADER_QA] metadata fixture compile"])
 
-    def test_suppresses_generated_and_private_game_source(self):
-        log = (
-            r"D:\a\Hulk\Hulk\assets\runtime\private.cpp:1:1: error: no matching function call"
-            "\n"
-            r"D:\a\Hulk\Hulk\generated\runtime\private.cpp:2:1: error: no matching function call"
+    def test_suppresses_asset_sources_but_classifies_generated_code(self):
+        asset = r"D:\a\Hulk\Hulk\assets\runtime\private.cpp:1:1: error: no matching function call"
+        generated = r"D:\a\Hulk\Hulk\generated\runtime\private.cpp:2:1: error: no matching function call"
+        self.assertEqual(list(diagnostics(asset)), [])
+        self.assertEqual(
+            list(diagnostics(generated)),
+            ["Generated/private game-code compile failure: private.cpp:2:1 (source details withheld)"],
         )
-        self.assertEqual(list(diagnostics(log)), [])
 
 
 if __name__ == "__main__":
