@@ -63,6 +63,7 @@ if(HULK_XEX_BUILD_QA)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_sdk_6534_end_tiling.py"
         --sdk "${SDK}"
+        --layout "${CMAKE_CURRENT_SOURCE_DIR}/profile/6534/layout.toml"
         RESULT_VARIABLE end_tiling_test_status)
     if(NOT end_tiling_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk USA EndTiling source regression failed")
