@@ -40,7 +40,7 @@ jobs:
       - name: Checkout exact public source revision
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -96,7 +96,7 @@ jobs:
       - name: Authenticate private USA EoR banks
         shell: pwsh
         env:
-          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not $env:GH_TOKEN) { throw 'Missing HULK_PRIVATE_REPO_TOKEN for private EoR build inputs.' }
@@ -114,7 +114,7 @@ jobs:
       - name: Download and authenticate original USA XEX
         shell: pwsh
         env:
-          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not $env:GH_TOKEN) { throw 'Missing private USA XEX access token.' }
@@ -174,7 +174,7 @@ jobs:
       - name: Deliver compiled NativePC package to the private release
         shell: pwsh
         env:
-          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not $env:GH_TOKEN) { throw 'Missing private release upload token.' }
@@ -193,7 +193,7 @@ jobs:
         continue-on-error: true
         shell: pwsh
         env:
-          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           if (-not $env:GH_TOKEN) { exit 0 }
           $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log') |
