@@ -18,7 +18,7 @@ Device_Fence Device_GpuFlags Device_GpuFlagCpuFences Device_VertexDeclaration
 Device_IndexBuffer Device_RenderTargets Device_DepthStencil Device_StreamStrides
 Device_PixelShader Device_VertexShader Device_RingWrite Device_RingSegmentStart
 Texture_FetchConstant VertexDeclaration_Count VertexDeclaration_Elements
-IndexBuffer_Format IndexBuffer_Address Query_Type Shader_Magic Shader_Info
+IndexBuffer_Format IndexBuffer_Address Query_Type Query_OcclusionDataAddress Query_OcclusionTileCount Shader_Magic Shader_Info
 ShaderInfo_ProgramControl ShaderInfo_ContextMisc ShaderInfo_Interpolators
 PixelInfo_Inputs VertexInfo_Skip VertexInfo_ElementCount VertexInfo_Elements""".split()
 TILING = """Device_TilingFlags Device_TilingOn Device_TileCount Device_TileRects
@@ -78,6 +78,10 @@ def main():
     layout = read(ROOT / "profile/6534/layout.toml")["layout"]
     sigs = read(ROOT / "profile/6534/signatures.toml")["symbols"]
     symbols = cfg["symbols"]
+    expected_query_layout = {"Query_OcclusionDataAddress": 0x1C, "Query_OcclusionTileCount": 0x94}
+    for key, value in expected_query_layout.items():
+        if layout.get(key) != value:
+            raise ValueError(f"USA XDK 6534 query layout mismatch: {key}")
     if set(sigs) != set(symbols):
         raise ValueError("Signature/config divergence")
     if a.scan:
