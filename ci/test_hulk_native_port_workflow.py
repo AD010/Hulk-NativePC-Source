@@ -38,6 +38,40 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@", job)
         self.assertIn("HULK_PINNED_XEX_SHA256", job)
 
+    def test_private_eor_inputs_restore_bank_recovery_and_pc_ui_authentication(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        self.assertIn("Hulk-EoR-Offline-USA.zip", job)
+        self.assertIn("--check-pack", job)
+        self.assertIn("--recover-from-release", job)
+        self.assertIn("--decode-pc-ui", job)
+        self.assertIn("HEORPCU1.bin", job)
+        self.assertIn("e757e92c5751917fdfec5d18417a454aabfc4c85", job)
+
+    def test_verified_private_portable_zip_pipeline_is_restored(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        for required in (
+            "git diff --quiet HEAD -- native_port/src native_port/CMakeLists.txt native_port/incredible_hulk.toml",
+            "artifacts/Hulk-NativePC-Vulkan.zip",
+            "python ci/test_verify_hulk_release.py",
+            "python ci/verify_hulk_release.py $runtimeZip",
+            "Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip",
+            "--pc-ui-bank $rawUi --game-root $deliverGame",
+            "--verify-final",
+            "build_manifest.json",
+            "game/default.xex",
+            "ZIP SHA256:",
+        ):
+            self.assertIn(required, job)
+        delivery = job.split("      - name: Deliver verified NativePC ZIP", 1)[1].split(
+            "      - name: Save NativePC diagnostics privately on failure", 1)[0]
+        self.assertIn("gh release upload hulk-ci-input-on-publish", delivery)
+        self.assertIn("Refusing to overwrite an existing versioned NativePC ZIP", delivery)
+        self.assertNotIn("--clobber", delivery)
+        self.assertNotIn("actions/upload-artifact@", job)
+        self.assertNotIn("Hulk-NativePC-Compiled-", job)
+
     def test_manual_workflow_remains_the_only_trigger(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
