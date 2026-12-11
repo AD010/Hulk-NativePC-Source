@@ -1,11 +1,12 @@
-# Hulk: direct XEXRecomp Windows port (primary migration target)
+# Hulk: direct XEXRecomp migration candidate
 
 Uses TGP482's pinned MIT SDK f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e, not a second
-PM4 renderer or a copy of the game. This is now the primary Windows migration
-path in the existing repository. The single manual Actions workflow defaults
-to its private compile-QA target; the previous ReXGlue/NativeXRenderer build is
-renamed as a legacy rollback target. This CMake path does not call
-`rexglue_setup_target` and does not link ReXGlue. The upstream runtime provides
+PM4 renderer or a copy of the game. This is the independent migration candidate
+inside the existing repository. The single manual Actions workflow currently
+defaults to the accumulated NativeXRenderer/EoR Vulkan baseline; this path is
+an optional private compile-QA target until it proves equal-or-better graphics,
+menus and gameplay. This CMake path does not call `rexglue_setup_target` and
+does not link ReXGlue. The upstream runtime provides
 first-launch game-code compilation, D3D11, D3D12, Vulkan, XAudio2 and kernel API
 services, but those facilities are not automatically equivalent to Hulk's
 original EoR engine behavior.
