@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install native Documents storage for the pinned direct XEXRecomp USA slot."""
 from pathlib import Path
+import re
 import sys
 from patch_sdk_6534 import blob_hash
 PIN = "644a9fabb9f5f12a8c3d0173d385df920359f93c"
@@ -8,6 +9,8 @@ PIN = "644a9fabb9f5f12a8c3d0173d385df920359f93c"
 # kernel::CreateSymbolicLinkW in callers while the definition remains unsuffixed.
 SYMBOLIC_LINK_OLD = "CreateSymbolicLink"
 SYMBOLIC_LINK_NEW = "CreateKernelSymbolicLink"
+SYMBOLIC_LINK_OLD_RE = re.compile(r"(?<![A-Za-z0-9_])CreateSymbolicLink(?![A-Za-z0-9_])")
+SYMBOLIC_LINK_NEW_RE = re.compile(r"(?<![A-Za-z0-9_])CreateKernelSymbolicLink(?![A-Za-z0-9_])")
 SYMBOLIC_LINK_FILES = {
     "runtime/kernel/files.cpp": 2,   # helper definition and ObCreateSymbolicLink call
     "runtime/kernel/kernel.h": 1,    # helper declaration
@@ -15,11 +18,11 @@ SYMBOLIC_LINK_FILES = {
 }
 
 def normalize_symbolic_link_name(source):
-    old_count = source.count(SYMBOLIC_LINK_OLD)
-    new_count = source.count(SYMBOLIC_LINK_NEW)
+    old_count = len(SYMBOLIC_LINK_OLD_RE.findall(source))
+    new_count = len(SYMBOLIC_LINK_NEW_RE.findall(source))
     if old_count and new_count:
         raise ValueError("Mixed old/new kernel symbolic-link helper names")
-    return source.replace(SYMBOLIC_LINK_NEW, SYMBOLIC_LINK_OLD)
+    return SYMBOLIC_LINK_NEW_RE.sub(SYMBOLIC_LINK_OLD, source)
 
 PAIRS = [
   [
@@ -269,13 +272,14 @@ if __name__ == "__main__":
     for relative, expected_count in SYMBOLIC_LINK_FILES.items():
         p = sdk / relative
         source = normalize_symbolic_link_name(p.read_text(encoding="utf-8"))
-        if source.count(SYMBOLIC_LINK_OLD) != expected_count:
+        actual_count = len(SYMBOLIC_LINK_OLD_RE.findall(source))
+        if actual_count != expected_count:
             raise ValueError(
                 f"Unexpected kernel symbolic-link helper count in {relative}: "
-                f"{source.count(SYMBOLIC_LINK_OLD)}"
+                f"{actual_count}"
             )
         p.write_text(
-            source.replace(SYMBOLIC_LINK_OLD, SYMBOLIC_LINK_NEW),
+            SYMBOLIC_LINK_OLD_RE.sub(SYMBOLIC_LINK_NEW, source),
             encoding="utf-8",
             newline="\n",
         )
