@@ -90,6 +90,13 @@ if(HULK_XEX_BUILD_QA)
         message(FATAL_ERROR "Hulk D3D12 query segmentation regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_occlusion_record.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE occlusion_record_test_status)
+    if(NOT occlusion_record_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk USA type-9 query record regression failed")
+    endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_query_lifetime.py" "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
         RESULT_VARIABLE vulkan_lifetime_test_status)
