@@ -1,5 +1,7 @@
 import hashlib
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -33,6 +35,24 @@ class VerifyXexSha256Tests(unittest.TestCase):
     def test_directory_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "regular file"):
             verify_xex(Path(self.temp.name), self.digest)
+
+    def test_cli_accepts_authenticated_file(self):
+        script = Path(__file__).with_name("verify_xex_sha256.py")
+        result = subprocess.run(
+            [sys.executable, str(script), "--file", str(self.path),
+             "--expected", self.digest.upper()],
+            capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Authenticated USA XEX SHA-256", result.stdout)
+
+    def test_cli_rejects_mismatching_file(self):
+        script = Path(__file__).with_name("verify_xex_sha256.py")
+        result = subprocess.run(
+            [sys.executable, str(script), "--file", str(self.path),
+             "--expected", "0" * 64],
+            capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SHA-256 mismatch", result.stderr)
 
 
 if __name__ == "__main__":
