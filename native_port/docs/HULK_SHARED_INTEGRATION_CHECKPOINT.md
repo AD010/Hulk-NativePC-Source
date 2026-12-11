@@ -1,6 +1,6 @@
 # Current verified continuation — 2026-12-11
 
-**Current `main` HEAD:** `63cf9261b0e404ae83ed7938d4002b783c866f25`.
+**Source baseline inspected for this record:** `63cf9261b0e404ae83ed7938d4002b783c866f25`. This checkpoint was committed as `9d2376d1095536580084470776ec6e23dc2290da`.
 Project continues in-place. Do not restart extraction, replace verified source evidence with guesses, or create another repository/workflow.
 
 ## Current integration rule
