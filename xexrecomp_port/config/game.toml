@@ -76,3 +76,18 @@ at = 0x822885BC
 call = "HulkTULedgeRegion"
 on_true = 0x8228870C
 regs = ["f30", "f29", "f28"]
+
+# EndVertices (0x8288D8F8) is a 3-instruction helper without a .pdata entry.
+# Capture at the first instruction after each BL, so the original helper
+# completes its guest-memory write before the host reads the dynamic stream.
+# The capture callback reads these PPCContext registers; spills/reloads keep
+# the recompiled locals coherent across the host call.
+[[hook]]
+at = 0x82676344
+call = "HulkCaptureEndVertices"
+regs = ["r1", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r27", "r28", "r31", "lr"]
+
+[[hook]]
+at = 0x82676518
+call = "HulkCaptureEndVertices"
+regs = ["r1", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r27", "r28", "r31", "lr"]
