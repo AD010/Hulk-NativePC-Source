@@ -1508,7 +1508,7 @@ jobs:
     name: Hulk direct XEXRecomp - private Windows QA (no ReXGlue)
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_xexrecomp_qa'
     runs-on: windows-2022
-    timeout-minutes: 150
+    timeout-minutes: 240
     env:
       HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89BFEE320630B11F0'
     steps:
@@ -1526,6 +1526,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           git config --global core.longpaths true
+      - name: Verify private QA package allowlist before compilation
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/test_package_qa.py
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp private package allowlist regression failed.' }
       - name: Configure MSVC and clang-cl
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -1563,19 +1568,39 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $build = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-release'
-          cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_QA=ON '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
-          if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake configure or pinned SDK/profile gate failed.' }
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private.log'
+          python xexrecomp_port/tools/qa_phase.py --phase configure --log $log -- cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_QA=ON '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake configure or pinned SDK/profile gate failed; private log retained.' }
           "HULK_XEX_BUILD_DIR=$build" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-      - name: Compile complete direct XEXRecomp Windows host and generated game code
+          "HULK_XEX_PRIVATE_LOG=$log" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Build pinned XDK signature scanner
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          cmake --build $env:HULK_XEX_BUILD_DIR --config Release --parallel 2
-          if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp Windows host/runtime/game-code compile failed.' }
-          $exe = Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative.exe'
-          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'HulkXexNative.exe was not produced.' }
+          python xexrecomp_port/tools/qa_phase.py --phase scanner --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target xex_symbols --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp XDK scanner build failed; private log retained.' }
+      - name: Build PPC to C++ recompiler
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/qa_phase.py --phase recompiler --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target xex_recomp --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp PPC recompiler build failed; private log retained.' }
+      - name: Generate Hulk USA native code from authenticated XEX
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/qa_phase.py --phase codegen --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target recompile_HulkXexNative --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Hulk USA PPC code generation failed; private log retained.' }
+      - name: Compile independent Windows host runtime
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/qa_phase.py --phase host --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'HulkXexNative Windows host compile/link failed; private log retained.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative.exe') -PathType Leaf)) { throw 'HulkXexNative.exe was not produced.' }
+      - name: Compile generated Hulk game-code DLL
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/qa_phase.py --phase game-dll --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative_code --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Hulk USA recompiled game DLL compile/link failed; private log retained.' }
           if (-not (Test-Path -LiteralPath (Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative_code.dll') -PathType Leaf)) { throw 'HulkXexNative_code.dll was not produced.' }
-          Write-Host '[HULK/XEXRECOMP] Windows host and initial recompiled game DLL compiled.'
+          Write-Host '[HULK/XEXRECOMP] Scanner, PPC recompiler, generated title code, Windows host and game DLL compiled.';
       - name: Package allowlisted private XEXRecomp compile-QA runtime
         shell: pwsh
         run: |
@@ -1590,6 +1615,22 @@ jobs:
           python xexrecomp_port/tools/package_qa.py --build $env:HULK_XEX_BUILD_DIR --crt $crt --project xexrecomp_port --output $out --revision $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp allowlisted QA packaging failed.' }
           "HULK_XEX_QA_ZIP=$out" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Retain raw XEXRecomp diagnostics in private release only
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN -or -not $env:HULK_XEX_PRIVATE_LOG -or -not (Test-Path -LiteralPath $env:HULK_XEX_PRIVATE_LOG)) {
+            Write-Host '[HULK/XEXRECOMP] No private compiler log was produced.'
+            exit 0
+          }
+          $short = $env:GITHUB_SHA.Substring(0,12)
+          $zip = Join-Path $env:RUNNER_TEMP "Hulk-XEXRecomp-Diagnostics-$short.zip"
+          Compress-Archive -LiteralPath $env:HULK_XEX_PRIVATE_LOG -DestinationPath $zip -Force
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'Raw XEXRecomp diagnostics could not be retained privately.' }
       - name: Deliver compile-QA package to owner-private release only
         shell: pwsh
         env:
