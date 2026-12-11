@@ -6,15 +6,14 @@ import re
 import subprocess
 import sys
 
-# Only emit compiler diagnostics whose primary source is hand-authored
-# runtime/tool code. No compiler command lines, source excerpts, notes,
-# generated symbols, generated source or private game paths are printed.
+# Primary-source diagnostics are restricted to authored project code,
+# including the isolated regression fixtures which execute during configure.
 SOURCE = re.compile(
-    r"(?i)(?:^|[\\/])(?P<path>(?:runtime|tools[\\/]recomp|tools[\\/]symbols|src[\\/]game|src[\\/]common)"
-    r"[\\/][A-Za-z0-9_.\\/-]+\.(?:cpp|cc|c|h|hpp)):(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>fatal error|error):\s*(?P<msg>.*)$"
+    r"(?i)(?:^|[\\/])(?P<path>(?:runtime|tools[\\/](?:recomp|symbols)|"
+    r"src[\\/](?:game|common)|xexrecomp_port[\\/](?:tests|tools)|"
+    r"native_port[\\/]src)[\\/][A-Za-z0-9_.\\/-]+\.(?:cpp|cc|c|h|hpp)):"
+    r"(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>fatal error|error):\s*(?P<msg>.*)$"
 )
-# Messages must be source/compiler API diagnostics, not arbitrary stderr.
-# Limit to single lines and reject references to generated/game content.
 MESSAGE = re.compile(
     r"(?i)^(?:use of undeclared identifier|no member named|no matching function|no viable|"
     r"cannot initialize|cannot assign|cannot convert|cannot bind|incompatible|"
@@ -27,60 +26,142 @@ MESSAGE = re.compile(
     r"cannot form|does not refer to|explicit specialization|template argument|"
     r"unable to resolve|cannot take|default argument)"
 )
-PRIVATE = re.compile(r"(?i)generated[/\\]|assets[/\\]|default\.xex|ppc_recomp\.\d+|__imp__sub_[0-9a-f]+|\bsub_[0-9a-f]{8}\b|https?://|token|password|[A-Z]:[\\/]|[\x00-\x1f]")
+CMAKE_ERROR = re.compile(
+    r"(?i)^\s*CMake Error at (.+?):(\d+)\s+\(([^)]+)\):\s*(.*)$|"
+    r"^\s*CMake Error:\s*(.*)$"
+)
+PYTHON_EXCEPTION = re.compile(
+    r"^\s*(?P<kind>AssertionError|CalledProcessError|IndexError|KeyError|"
+    r"RuntimeError|SystemExit|TypeError|ValueError|OSError|ImportError|"
+    r"ModuleNotFoundError|FileNotFoundError):\s*(?P<message>.*)$"
+)
+PRIVATE_PATH_COMPONENTS = {"generated", "assets", "private-codegen-probe", ".."}
+
+
+def sanitize(text):
+    """Remove runner-local paths, download URLs and credential-like values."""
+    value = re.sub(r"https?://[^\s)]+", "<remote URL withheld>", text)
+    value = re.sub(
+        r"(?i)\b(gh_token|token|password|authorization)\s*[:=]\s*[^\s,;]+",
+        r"\1=<redacted>",
+        value,
+    )
+    value = re.sub(r"\b[A-Z]:[\\/][^\s)]+", "<runner path withheld>", value)
+    value = re.sub(r"(?i)\bdefault\.xex\b", "<private game input>", value)
+    value = re.sub(r"(?i)\b(?:assets|generated)[\\/][^\s)]+", "<private build input>", value)
+    value = re.sub(r"\s+", " ", value).strip()
+    return value[:400]
+
 
 def diagnostics(log):
+    """Yield only actionable, sanitized diagnostics from an otherwise private log."""
+    lines = log.splitlines()
     emitted = set()
-    for line in log.splitlines():
-        match = SOURCE.search(line)
-        if not match:
-            continue
-        # A relative public suffix by itself is insufficient if the
-        # preceding path points into generated or private directories.
-        full_path = line[:match.end('path')].replace('\\', '/').lower()
-        components = full_path.split('/')
-        if any(part in ('generated', 'assets', 'private-codegen-probe', '..') for part in components):
-            continue
-        path = match['path'].replace('\\', '/')
-        message = match['msg'].strip()
-        if not MESSAGE.match(message) or PRIVATE.search(message) or len(message) > 400:
-            message = 'compiler diagnostic withheld; see private log'
-        record = f"{path}:{match['line']}:{match['col']}: {match['kind']}: {message}"
-        if record not in emitted:
+
+    def emit(record):
+        if record and record not in emitted and len(emitted) < 30:
             emitted.add(record)
-            yield record
-        if len(emitted) >= 30:
-            break
+
+    index = 0
+    while index < len(lines) and len(emitted) < 30:
+        line = lines[index]
+        match = SOURCE.search(line)
+        if match:
+            full_path = line[:match.end("path")].replace("\\", "/").lower()
+            components = full_path.split("/")
+            if not any(part in PRIVATE_PATH_COMPONENTS for part in components):
+                path = match["path"].replace("\\", "/")
+                message = match["msg"].strip()
+                if not MESSAGE.match(message):
+                    message = "compiler diagnostic withheld; see private log"
+                else:
+                    message = sanitize(message)
+                emit(
+                    f'{path}:{match["line"]}:{match["col"]}: '
+                    f'{match["kind"]}: {message}'
+                )
+            index += 1
+            continue
+
+        cmake = CMAKE_ERROR.match(line)
+        if cmake:
+            if cmake.group(1) is not None:
+                cmake_file = re.split(r"[\\/]", cmake.group(1))[-1]
+                header = (
+                    f"CMake Error at {cmake_file}:{cmake.group(2)} "
+                    f"({cmake.group(3)})"
+                )
+                first_message = cmake.group(4)
+            else:
+                header = "CMake Error"
+                first_message = cmake.group(5)
+            details = []
+            if first_message:
+                details.append(sanitize(first_message))
+            cursor = index + 1
+            while cursor < len(lines) and len(details) < 4:
+                candidate = lines[cursor].strip()
+                if (
+                    not candidate
+                    or candidate.startswith(("Call Stack", "CMake Error", "CMake Warning", "-- "))
+                ):
+                    break
+                if candidate:
+                    details.append(sanitize(candidate))
+                cursor += 1
+            detail = " | ".join(part for part in details if part)
+            emit(f"{header}: {detail}" if detail else header)
+            index = max(index + 1, cursor)
+            continue
+
+        exception = PYTHON_EXCEPTION.match(line)
+        if exception:
+            kind = exception.group("kind")
+            message = exception.group("message").strip()
+            if kind == "CalledProcessError":
+                message = "subprocess command failed; arguments withheld"
+            else:
+                message = sanitize(message)
+            emit(f"Python {kind}: {message}" if message else f"Python {kind}")
+        index += 1
+
+    yield from emitted
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--phase', required=True, choices=('configure','abi-tests','scanner','recompiler','codegen','host','game-dll'))
-    p.add_argument('--log', required=True, type=Path)
-    p.add_argument('command', nargs=argparse.REMAINDER)
+    p.add_argument(
+        "--phase",
+        required=True,
+        choices=("configure", "abi-tests", "scanner", "recompiler", "codegen", "host", "game-dll"),
+    )
+    p.add_argument("--log", required=True, type=Path)
+    p.add_argument("command", nargs=argparse.REMAINDER)
     a = p.parse_args()
-    cmd = a.command[1:] if a.command[:1] == ['--'] else a.command
+    cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
     if not cmd:
-        p.error('missing command')
+        p.error("missing command")
     a.log.parent.mkdir(parents=True, exist_ok=True)
-    print(f'XEXRecomp build phase: {a.phase}', flush=True)
-    with a.log.open('ab') as stream:
-        stream.write(f'\n===== {a.phase} =====\n'.encode())
+    print(f"XEXRecomp build phase: {a.phase}", flush=True)
+    with a.log.open("ab") as stream:
+        stream.write(f"\n===== {a.phase} =====\n".encode())
         stream.flush()
         begin = stream.tell()
         result = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT, check=False)
-        stream.write(f'\n===== {a.phase}: exit {result.returncode} =====\n'.encode())
+        stream.write(f"\n===== {a.phase}: exit {result.returncode} =====\n".encode())
     if result.returncode:
-        with a.log.open('rb') as stream:
+        with a.log.open("rb") as stream:
             stream.seek(begin)
-            data = stream.read().decode('utf-8', errors='replace')
+            data = stream.read().decode("utf-8", errors="replace")
         count = 0
         for record in diagnostics(data):
             print(record, flush=True)
             count += 1
-        print(f'FAILED BUILD_PHASE={a.phase}; exit={result.returncode}; public-source diagnostics={count}', flush=True)
+        print(f"FAILED BUILD_PHASE={a.phase}; exit={result.returncode}; actionable diagnostics={count}", flush=True)
     else:
-        print(f'COMPLETED BUILD_PHASE={a.phase}', flush=True)
+        print(f"COMPLETED BUILD_PHASE={a.phase}", flush=True)
     return result.returncode
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     sys.exit(main())
