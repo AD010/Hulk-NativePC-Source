@@ -1599,7 +1599,7 @@ jobs:
         run: |
           python xexrecomp_port/tools/qa_phase.py --phase game-dll --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative_code --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'Hulk USA recompiled game DLL compile/link failed; private log retained.' }
-          if (-not (Test-Path -LiteralPath (Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative_code.dll') -PathType Leaf)) { throw 'HulkXexNative_code.dll was not produced.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative.dll') -PathType Leaf)) { throw 'HulkXexNative.dll was not produced.' }
           Write-Host '[HULK/XEXRECOMP] Scanner, PPC recompiler, generated title code, Windows host and game DLL compiled.';
       - name: Package allowlisted private XEXRecomp compile-QA runtime
         shell: pwsh
