@@ -262,3 +262,33 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     add_custom_target(hulk_xex_codegen)
     add_dependencies(hulk_xex_codegen recompile_HulkXexNative)
 endif()
+# Portable USA 6534 ABI regressions belong to the direct XEX runtime path.
+# Build and run them explicitly before scanner/codegen; assertions remain active in Release.
+include(CTest)
+if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
+    find_package(Threads REQUIRED)
+    set(HULK_XEX_ABI_TEST_TARGETS)
+    foreach(_test IN ITEMS
+        event_test
+        indexed_up_test
+        fence_delivery_test
+        query_samples_test
+        test_tu1_semantics)
+        set(_target "hulk_xex_${_test}")
+        add_executable(${_target} "${CMAKE_CURRENT_SOURCE_DIR}/tests/${_test}.cpp")
+        set_target_properties(${_target} PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON)
+        if(MSVC)
+            target_compile_options(${_target} PRIVATE /UNDEBUG)
+        else()
+            target_compile_options(${_target} PRIVATE -UNDEBUG)
+        endif()
+        if(_test STREQUAL "event_test")
+            target_link_libraries(${_target} PRIVATE Threads::Threads)
+        endif()
+        add_test(NAME ${_target} COMMAND ${_target})
+        list(APPEND HULK_XEX_ABI_TEST_TARGETS ${_target})
+    endforeach()
+    add_custom_target(hulk_xex_abi_tests DEPENDS ${HULK_XEX_ABI_TEST_TARGETS})
+endif()
