@@ -27,6 +27,14 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("https://", rendered)
         self.assertNotIn("C:\\hostedtoolcache", rendered)
 
+
+    def test_reports_windows_crt_deprecation_without_paths(self):
+        log = r"D:\a\_temp\hulk-native-stage\methods.inc:12:8: error: 'fopen' is deprecated: This function may be unsafe"
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 1)
+        self.assertIn("'fopen' is deprecated", records[0])
+        self.assertNotIn("D:\\a\\_temp", records[0])
+
     def test_reports_safe_python_exception_summary(self):
         log = (
             "Traceback (most recent call last):\n"

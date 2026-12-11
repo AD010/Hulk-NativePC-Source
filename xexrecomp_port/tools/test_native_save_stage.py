@@ -25,7 +25,8 @@ def main():
         (tmp / "methods.inc").write_text("\n\n".join(methods) + "\n", encoding="utf-8")
         exe = tmp / "native_stage.exe"
         subprocess.run([a.compiler, "-std=c++20", "-O1", "-UNDEBUG", "-Wall", "-Wextra",
-                        "-Werror", "-mno-avx", "-mno-avx2", "-I", str(tmp),
+                        "-Werror", "-D_CRT_SECURE_NO_WARNINGS", "-mno-avx", "-mno-avx2",
+                        "-I", str(tmp),
                         str(fixture), "-o", str(exe)], check=True)
         run = tmp / "run"
         run.mkdir()

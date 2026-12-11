@@ -24,7 +24,8 @@ MESSAGE = re.compile(
     r"out-of-line definition|member reference|return type|expression is not assignable|"
     r"implicit instantiation|incomplete type|not a member|"
     r"cannot form|does not refer to|explicit specialization|template argument|"
-    r"unable to resolve|cannot take|default argument)"
+    r"unable to resolve|cannot take|default argument|use of deprecated|deprecated declaration|"
+    r"'.*' is deprecated|declaration of .* is deprecated)"
 )
 CMAKE_ERROR = re.compile(
     r"(?i)^\s*CMake Error at (.+?):(\d+)\s+\(([^)]+)\):\s*(.*)$|"
