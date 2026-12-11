@@ -346,3 +346,10 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 - Added post-execution wrappers to the existing pinned USA 6534 SDK patcher. Each wrapper snapshots entry PPCContext, calls the exact GUEST_ORIG implementation unchanged, then dispatches the saved register tuple to the existing EoR source-capture bridge. No CPU-side setter body, guest device state or original return register is replaced.
 - The wrapper is built only when the corresponding generated SUB_ symbol exists. It treats CAPTURE_DISABLED as the legacy pass-through state and fails closed on an unexpected active-bridge error. The EoR command is therefore chronological before the next guest instruction while the original setter executes fully.
 - Extended the existing patcher regression to verify original-body-before-dispatch ordering for both setters. This source patch is committed but has not yet been run through a complete Windows XEX runtime/codegen build or gameplay.
+
+
+### Parallel main-branch reconciliation — 2026-12-11
+
+- Before the render-target setter commit, main had advanced from the prior handoff SHA 23cf024 to f8f82bd through two commits by AD010. Those commits modified only the private release workflow and its regression tests plus the pinned XEX digest test; they did not touch the USA 6534 patcher, its HLE regression, or the integration checkpoint.
+- The setter hook was committed directly on top of f8f82bd, preserving those newer release-delivery changes. No unrelated workflow or QA changes were reverted.
+- Tightened the setter regression so it rejects writing the returned guest r3 back from the saved snapshot, and the pinned-SDK test now requires the new wrappers exactly once and the original anchor absent. Current validation remains source-level until the Windows XEX runtime build runs.

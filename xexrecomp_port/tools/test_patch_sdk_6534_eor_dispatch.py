@@ -69,6 +69,8 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertEqual(patch(source), source)
         for _, handler in EOR_DISPATCH_PAIRS:
             self.assertEqual(source.count(handler), 1)
+        self.assertEqual(source.count(STATE_SETTER_HOOKS_NEW), 1)
+        self.assertEqual(source.count(STATE_SETTER_HOOKS_OLD), 0)
 
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (
@@ -103,7 +105,8 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertLess(original_call, dispatch_call)
             self.assertIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", wrapper)
             self.assertIn("gpu::NoRenderer();", wrapper)
-            self.assertNotIn("ctx =", wrapper)
+            self.assertNotIn("ctx = original", wrapper)
+            self.assertNotIn("ctx.r[3] =", wrapper)
 
 if __name__ == "__main__":
     unittest.main()
