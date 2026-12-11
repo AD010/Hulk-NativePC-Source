@@ -197,10 +197,13 @@ semantics are traced. `hulk_6534_gpu_ring_layout.h` is an offset-only
 big-endian guest ABI view; production readers must use guest-memory accessors.
 The compiler regression and profile gate reject offset drift.
 
-This does not yet implement the original segmented allocator, packet
-emission, GPU-visible fence delivery or full MakeSpace/WaitForGpu behavior.
-The pinned SDK's scratch-ring reset and CPU-fence shortcut remain unsuitable
-as a certified 6534 implementation. The game-runtime gate stays closed.
+The original guest segmented allocator is now retained through the
+`D3D_MakeSpace` PPC dispatch wrapper described below; the generic 64-KiB
+scratch-ring reset is no longer used for this title path. The ring view
+only documents the guest ABI offsets and does not prove kernel allocation
+or physical-fence behavior. The host renderer still does not consume guest
+PM4 packets as a hardware ring, and the `WaitForGpu` recovery path remains
+uncertified. The game-runtime gate stays closed.
 
 Type 9 extended 16-byte results and type 10 remain unresolved at the
 host-runtime boundary. The original CPU-side type-9 reduction is now
