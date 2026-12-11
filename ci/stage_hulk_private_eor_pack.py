@@ -122,6 +122,7 @@ def valid_game_archive_name(name):
         return False
     for part in parts:
         if (not part or part in ('.', '..') or ':' in part or chr(92) in part
+                or any(ch in part for ch in '<>\"|?*')
                 or part.endswith((' ', '.')) or any(ord(ch) < 32 for ch in part)):
             return False
         stem = part.split('.', 1)[0].upper()
