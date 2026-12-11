@@ -172,6 +172,9 @@ remain the responsibility of the guest-memory reader.
 
 src/sdk/hulk_6534_occlusion_record.h now reproduces the four original
 32-bit accumulator expressions, including PPC modulo-2^32 wraparound.
+The final component is `word[1] + word[0] - word[8] - word[9]`; this
+was checked instruction-by-instruction against the loads and arithmetic
+at 0x82882748..0x828827E4, not inferred from the layout names.
 The profile records the two query-field offsets. A standalone test is wired
 into the normal QA configure stage and has passed locally with GCC and
 Clang, -Wall -Wextra -Werror -pedantic and sanitizers.
