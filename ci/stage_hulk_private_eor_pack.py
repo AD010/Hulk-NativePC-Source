@@ -121,7 +121,7 @@ def valid_game_archive_name(name):
     if len(parts) < 2:
         return False
     for part in parts:
-        if (not part or part in ('.', '..') or ':' in part or '\\\\' in part
+        if (not part or part in ('.', '..') or ':' in part or chr(92) in part
                 or part.endswith((' ', '.')) or any(ord(ch) < 32 for ch in part)):
             return False
         stem = part.split('.', 1)[0].upper()
@@ -174,14 +174,15 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
     if source_sha and not all(re.fullmatch(r'[0-9a-f]{40}', value) for value in (source_sha, source_tree)):
         raise ValueError('Invalid source commit/tree')
     data = verified_pack(pack)
-    if pc_ui_bank is not None:
-        data[PC_UI_PATH] = verify_pc_ui_bank(Path(pc_ui_bank).read_bytes())
+    if pc_ui_bank is None:
+        raise ValueError('Final private game ZIP requires the authenticated PC UI bank')
+    data[PC_UI_PATH] = verify_pc_ui_bank(Path(pc_ui_bank).read_bytes())
     game_files = collect_game_files(game_root)
     release = Path(release)
     verify(release, embedded_guest_sync=embedded_guest_sync)
     with zipfile.ZipFile(release) as z:
         names = z.namelist()
-        if len(names) != len({n.casefold() for n in names}) or any('/' in n or '\\\\' in n for n in names):
+        if len(names) != len({n.casefold() for n in names}) or any('/' in n or chr(92) in n for n in names):
             raise ValueError('Expected already-verified flat Windows release ZIP')
         if not {'incredible_hulk.exe', 'incredible_hulk.toml'}.issubset(names):
             raise ValueError('Windows game files absent')
