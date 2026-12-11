@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Direct XEXRecomp QA (default, no ReXGlue), legacy ReXGlue NativePC, or original PC ASI bridge'
+        description: 'Current best NativePC renderer (legacy ReXGlue/NativeXRenderer), direct XEXRecomp compile-QA, or original PC ASI bridge'
         required: true
-        default: xbox_xexrecomp_qa
+        default: xbox_nativepc_legacy
         type: choice
         options:
           - xbox_xexrecomp_qa
