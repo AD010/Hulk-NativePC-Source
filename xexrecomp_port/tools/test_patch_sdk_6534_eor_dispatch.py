@@ -44,7 +44,7 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertIn("mem::Base()", after)
 
     def test_gpu_dispatch_does_not_bypass_guest_argument_validation(self):
-        by_id = {next(token for token in ("DRAW_VERTICES", "DRAW_INDEXED_VERTICES", "DRAW_VERTICES_UP", "CLEAR_F", "RESOLVE") if token in after): after
+        by_id = {next(token for token in ("DRAW_VERTICES_UP", "DRAW_INDEXED_VERTICES", "DRAW_VERTICES", "CLEAR_F", "RESOLVE") if token in after): after
                  for _, after in EOR_DISPATCH_PAIRS}
         self.assertLess(by_id["DRAW_INDEXED_VERTICES"].index("HulkShaderRange(begin"),
                         by_id["DRAW_INDEXED_VERTICES"].index("DispatchSourceCall("))
