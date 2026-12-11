@@ -718,6 +718,10 @@ struct RawDraw {
   // Captured actual ERTexture identity at this Draw, including bindings
   // outside a material scope. A bare archive hash cannot authorize it.
   OriginalTextureOwners original_pixel_texture_owners{};
+  // Source parameter+4 raw wrappers for null-asset entries. These are not
+  // archive hashes; they authorize runtime byte capture only after wrapper+24
+  // is rechecked against the same Draw's live XDK sampler object.
+  xdk::OriginalRawTextureWrappers original_pixel_texture_raw_wrappers{};
   std::optional<OriginalInlineGlyphBatch> inline_glyphs{};
   // Pixel fetch constant s0, copied at the same Font_Main Draw as its atlas.
   std::optional<std::array<uint32_t,6>> original_font_fetch{};

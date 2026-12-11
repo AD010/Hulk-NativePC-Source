@@ -10,6 +10,7 @@
 
 namespace hulk::eor::xdk {
 using OriginalPixelTextureKeys = std::array<uint32_t,16>;
+using OriginalRawTextureWrappers = std::array<uint32_t,16>;
 
 struct UsaAppliedMaterial {
   uint32_t context=0, descriptor=0, selector=0, parameters=0;
@@ -149,6 +150,14 @@ struct OriginalTextureOwner {
   bool operator==(const OriginalTextureOwner&) const=default;
 };
 using OriginalTextureOwners=std::array<OriginalTextureOwner,16>;
+inline bool MatchesOriginalRawTextureWrapper(
+    uint32_t wrapper,uint32_t bound,ReadGuestBytes read,void* user) noexcept {
+  if(!wrapper || !bound || (wrapper&3u) ||
+     uint64_t(wrapper)+28u>(uint64_t{1}<<32) || !read)return false;
+  std::array<std::byte,4> word{};
+  if(!read(user,wrapper+24u,word.data(),word.size()))return false;
+  return MaterialWord(word.data())==bound;
+}
 inline std::optional<OriginalTextureOwner> ReadOriginalTextureOwner(
     uint32_t asset,uint32_t bound,ReadGuestBytes read,void* user) noexcept {
   if(!read || !bound)return {};
@@ -340,10 +349,13 @@ class OriginalObservedMaterialHistory {
 inline OriginalPixelTextureKeys ReadUsaMaterialPixelTextures(
     uint32_t material, uint32_t selector, uint32_t parameters,
     const std::array<uint32_t,16>& bound, ReadGuestBytes read, void* user,
-    OriginalTextureOwners* witnesses=nullptr) noexcept {
+    OriginalTextureOwners* witnesses=nullptr,
+    OriginalRawTextureWrappers* raw_wrappers=nullptr) noexcept {
   OriginalPixelTextureKeys keys{};
   if(witnesses)*witnesses={};
+  if(raw_wrappers)*raw_wrappers={};
   OriginalTextureOwners captured{};
+  OriginalRawTextureWrappers raw{};
   if (!read || !material || !selector || !parameters) return keys;
   uint16_t requested=0;
   for(size_t slot=0;slot<bound.size();++slot)
@@ -354,13 +366,24 @@ inline OriginalPixelTextureKeys ReadUsaMaterialPixelTextures(
       },requested);
   if(!selected)return keys;
   for(size_t slot=0;slot<bound.size();++slot) {
-    if(!bound[slot] || !selected->asset[slot])continue;
-    const auto owner=ReadOriginalTextureOwner(selected->asset[slot],bound[slot],read,user);
-    if(!owner)continue;
-    keys[slot]=owner->hash;
-    captured[slot]=*owner;
+    if(!bound[slot])continue;
+    if(selected->asset[slot]) {
+      const auto owner=ReadOriginalTextureOwner(selected->asset[slot],bound[slot],read,user);
+      if(!owner)continue;
+      keys[slot]=owner->hash;
+      captured[slot]=*owner;
+      continue;
+    }
+    // Raw-wrapper parameters have no ERTexture asset or archive hash.
+    // Retain them only when wrapper+24 is the exact live XDK object in this
+    // Draw's sampler slot. The native runtime image reader will separately
+    // validate every fetch word and physical byte range.
+    if(MatchesOriginalRawTextureWrapper(selected->raw_wrapper[slot],
+          bound[slot],read,user))
+      raw[slot]=selected->raw_wrapper[slot];
   }
   if(witnesses)*witnesses=captured;
+  if(raw_wrappers)*raw_wrappers=raw;
   return keys;
 }
 // SetTexture(NULL) can retain an actual sampled descriptor while the
@@ -384,11 +407,14 @@ inline std::optional<OriginalTextureOwner> ReadOriginalMaterialSlotOwner(
 inline OriginalPixelTextureKeys ReadUsaItemPixelTextures(
     const UsaAppliedMaterial& applied, uint32_t pass_context, uint32_t item_descriptor,
     const std::array<uint32_t,16>& bound, ReadGuestBytes read, void* user,
-    OriginalTextureOwners* witnesses=nullptr) noexcept {
+    OriginalTextureOwners* witnesses=nullptr,
+    OriginalRawTextureWrappers* raw_wrappers=nullptr) noexcept {
   if(witnesses)*witnesses={};
+  if(raw_wrappers)*raw_wrappers={};
   if (!applied.selector || !applied.parameters || applied.context!=pass_context ||
       applied.descriptor!=item_descriptor ||
       applied!=ReadUsaAppliedMaterial(pass_context,item_descriptor,read,user)) return {};
-  return ReadUsaMaterialPixelTextures(pass_context,applied.selector,applied.parameters,bound,read,user,witnesses);
+  return ReadUsaMaterialPixelTextures(pass_context,applied.selector,applied.parameters,
+      bound,read,user,witnesses,raw_wrappers);
 }
 } // namespace hulk::eor::xdk

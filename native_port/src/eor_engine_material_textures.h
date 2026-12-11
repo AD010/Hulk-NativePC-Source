@@ -9,6 +9,9 @@ namespace hulk::eor::native {
 // These are original material data, not device registers or GPU commands.
 struct EnginePixelTextureParameters {
   std::array<uint32_t,16> asset{};
+  // USA 825F9D48 uses parameter+4 as a raw wrapper when asset is null.
+  // This is an object pointer, never an archive resource hash.
+  std::array<uint32_t,16> raw_wrapper{};
   uint16_t written=0;
 };
 inline constexpr uint32_t EngineTextureWord(const std::byte* p) noexcept {
@@ -51,9 +54,12 @@ ReadEnginePixelTextureParameters(uint32_t material,uint32_t selector,
       if(!(requested&(1u<<slot)))continue;
       out.written|=uint16_t(1u<<slot);
       out.asset[slot]=0;
-      std::array<std::byte,4> resource{};
-      if(bytes(parameters,(uint64_t(packed>>16)+j)*16u,resource))
+      std::array<std::byte,8> resource{};
+      if(bytes(parameters,(uint64_t(packed>>16)+j)*16u,resource)) {
         out.asset[slot]=EngineTextureWord(resource.data());
+        if(!out.asset[slot])
+          out.raw_wrapper[slot]=EngineTextureWord(resource.data()+4u);
+      }
     }
   }
   return out;

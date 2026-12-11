@@ -3452,8 +3452,10 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
     }
   }
   const auto read_material_textures=[&](const std::array<uint32_t,16>& bound,
-      OriginalTextureOwners* witnesses) noexcept -> OriginalPixelTextureKeys {
+      OriginalTextureOwners* witnesses,
+      OriginalRawTextureWrappers* raw_wrappers) noexcept -> OriginalPixelTextureKeys {
     if(witnesses)*witnesses={};
+    if(raw_wrappers)*raw_wrappers={};
     if(!draw.original_engine_shader_method || !draw.observed_vs_matrices)return {};
     const auto& owner=*draw.original_engine_shader_method;
     // A nested material can replace the thread's last descriptor before
@@ -3467,7 +3469,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
       return ReadUsaMaterialPixelTextures(
           owner.original_decal_material_context_guest,owner.original_decal_material_word0,
           owner.original_decal_material_word8,bound,
-          ReadGuest,guest_base,witnesses);
+          ReadGuest,guest_base,witnesses,raw_wrappers);
     } else if (owner.original_engine_item_abi_verified &&
                owner.original_engine_item_material_source_verified &&
                owner.original_pass_vs_ps_xdk_binding_verified) {
@@ -3475,7 +3477,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
           applied,owner.original_pass_material_context_guest,
           owner.original_engine_render_item_material_guest,
           bound,ReadGuest,guest_base,
-          witnesses);
+          witnesses,raw_wrappers);
     } else if (owner.original_pass_vs_ps_xdk_binding_verified &&
                owner.original_pass_sampler_slots_verified &&
                applied.context &&
@@ -3503,14 +3505,15 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
           owner.original_pass_material_context_guest,
           applied.selector,applied.parameters,
           bound,
-          ReadGuest,guest_base,witnesses);
+          ReadGuest,guest_base,witnesses,raw_wrappers);
     }
     return {};
   };
   if(draw.observed_vs_matrices)
     draw.original_pixel_texture_keys=read_material_textures(
         draw.observed_vs_matrices->original_texture_guest_objects,
-        &draw.original_pixel_texture_owners);
+        &draw.original_pixel_texture_owners,
+        &draw.original_pixel_texture_raw_wrappers);
   // Three source-defined USA geometry callsites have an engine owner even
   // when a virtual material method was not active. Validate the original
   // caller AND the wrapper's tail branch once per immutable guest image.
@@ -3779,8 +3782,13 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                   draw.gpr[1]==6u && draw.gpr[2]==0u && draw.gpr[3]==4u;
               const auto runtime_object=live.original_texture_guest_objects[slot]?
                   live.original_texture_guest_objects[slot]:retained_runtime_object;
-              if((kind==Kind::EndVertices || frontend_quad) && runtime_object &&
-                 !witness.asset && !draw.original_pixel_texture_keys[slot] &&
+              const auto raw_wrapper=draw.original_pixel_texture_raw_wrappers[slot];
+              const bool raw_wrapper_verified=raw_wrapper &&
+                  MatchesOriginalRawTextureWrapper(raw_wrapper,runtime_object,
+                      ReadGuest,guest_base);
+              if((kind==Kind::EndVertices || frontend_quad || raw_wrapper_verified) &&
+                 runtime_object && !witness.asset &&
+                 !draw.original_pixel_texture_keys[slot] &&
                  !g_collector.HasPriorResolveDestination(live.original_guest_device,
                      runtime_object) &&
                  (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
