@@ -142,6 +142,8 @@ def main() -> None:
     make_space_required = (
         "const uint32_t dev = uint32_t(ctx.r[3]);",
         "UseCpuFences(dev);",
+        "std::lock_guard lock(g_lock);",
+        "FlushVertices(dev);",
         "GUEST_ORIG(D3D_MakeSpace)(ctx, base);",
         "if (XDK_Device_KickFences == 1)",
         "W32(dev + kDevFence, R32(dev + kDevFence) + 2);",
