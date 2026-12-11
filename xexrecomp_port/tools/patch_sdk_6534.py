@@ -16,6 +16,8 @@ INCLUDE_EVENT = INCLUDE_NEW
 INCLUDE_NEW += '#include "eor_native_gpu_watchdog.h"\n'
 INCLUDE_WATCHDOG = INCLUDE_NEW
 INCLUDE_NEW += '#include "eor_engine_index_allocation.h"\n'
+INCLUDE_EOR_GUEST_PREVIOUS = INCLUDE_NEW
+INCLUDE_NEW += '#include "hulk_eor_guest_bridge.h"\n'
 OLD = "    uint32_t select = uint32_t(ctx.r[4]);\n    GUEST_ORIG(D3DDevice_SetPredication)(ctx, base);\n    std::lock_guard lock(g_lock);\n    g_tiling.select = select;"
 NEW = "    (void)base;\n    uint32_t select = uint32_t(ctx.r[4]);\n    std::lock_guard lock(g_lock);\n    ::hulk::xex6534::SetPredication(uint32_t(ctx.r[3]), select,\n        [](uint32_t a) { return R8(a); },\n        [](uint32_t a) { return R32(a); },\n        [](uint32_t a, uint8_t v) { W8(a, v); },\n        [](uint32_t a, uint32_t v) { W32(a, v); });\n    g_tiling.select = select;"
 
@@ -107,12 +109,74 @@ SHADER_CACHE_NEW = "    auto it = g_shaders.find(object);\n    if (it != g_shade
 SHADER_FIND_STAGE_OLD = "    return it != g_shaders.end() && it->second.shader ? &it->second : nullptr;"
 SHADER_FIND_STAGE_NEW = "    return it != g_shaders.end() && it->second.shader && it->second.vertex == vertex ? &it->second : nullptr;"
 
+def _with_eor_source_dispatch(body, function, address):
+    opening = f"HLE_FUNC({function}) {{\n"
+    if body.count(opening) != 1:
+        raise ValueError(f"USA 6534 HLE anchor mismatch: {function}")
+    guard = (
+        "    const int32_t eor_dispatch = ::hulk::xex6534::DispatchSourceCall(\\n"
+        f"        {address}, ctx, base);\\n"
+        "    if (eor_dispatch == HULK_XEX_BRIDGE_OK) return 0;\\n"
+        "    if (eor_dispatch != HULK_XEX_BRIDGE_CAPTURE_DISABLED &&\\n"
+        "        eor_dispatch != HULK_XEX_BRIDGE_UNHANDLED) gpu::NoRenderer();\\n"
+    )
+    return body.replace(opening, opening + guard, 1)
+
+# Source-authenticated USA 6534 HLE -> existing NativePC EoR source-capture route.
+# Only functions with a matching host dispatcher are admitted here. The host
+# callback is synchronous; a missing bridge preserves the original XEX path.
+DRAW_VERTICES_OLD = "HLE_FUNC(D3DDevice_DrawVertices) {\n    gpu::DrawArgs d;\n    d.prim = a[1];\n    d.start = a[2];\n    d.count = a[3];\n    Draw(a[0], d);\n    return 0;\n}"
+DRAW_VERTICES_NEW = _with_eor_source_dispatch(
+    DRAW_VERTICES_OLD, "D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES")
+BOUND_INDEX_EOR_NEW = _with_eor_source_dispatch(
+    BOUND_INDEX_NEW, "D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES")
+VERT_DRAW_EOR_NEW = _with_eor_source_dispatch(
+    VERT_DRAW_NEW, "D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP")
+CLEAR_F_OLD = "HLE_FUNC(D3DDevice_ClearF) {\n    gpu::Rect rect{};\n    if (a[2]) rect = ReadRect(a[2]);\n    ClearBound(a[0], a[1], a[3], float(a.Float(0)), a[5], a[2] ? &rect : nullptr);\n    return 0;\n}"
+CLEAR_F_NEW = _with_eor_source_dispatch(
+    CLEAR_F_OLD, "D3DDevice_ClearF", "HULK_XEX_D3DDEVICE_CLEAR_F")
+RESOLVE_OLD = "HLE_FUNC(D3DDevice_Resolve) {\n    constexpr uint32_t kClearStencilArg = 9;  // after the float's slot\n    gpu::Rect rect{};\n    if (a[2]) rect = ReadRect(a[2]);\n    ResolveCall c;\n    c.flags = a[1];\n    c.tex = a[3];\n    c.rect = a[2] ? &rect : nullptr;\n    if (a[4]) {\n        c.dst_x = int32_t(R32(a[4]));\n        c.dst_y = int32_t(R32(a[4] + 4));\n    }\n    c.face = a[6];\n    c.color = a[7];\n    c.z = float(a.Float(0));\n    c.stencil = a[kClearStencilArg];\n    ResolveTo(a[0], c);\n    return 0;\n}"
+RESOLVE_NEW = _with_eor_source_dispatch(
+    RESOLVE_OLD, "D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE")
+EOR_DISPATCH_PAIRS = (
+    (DRAW_VERTICES_OLD, DRAW_VERTICES_NEW),
+    (BOUND_INDEX_NEW, BOUND_INDEX_EOR_NEW),
+    (VERT_DRAW_NEW, VERT_DRAW_EOR_NEW),
+    (CLEAR_F_OLD, CLEAR_F_NEW),
+    (RESOLVE_OLD, RESOLVE_NEW),
+)
+
+
 # Normalize these dependent edits before the base event patch.
 OCCLUSION_PAIRS = [["std::unordered_map<uint32_t, uint32_t> g_queries;  // the library's query to its own host slot, kept for life","::hulk::xex6534::OcclusionSlots<gpu::kQuerySlots> g_queries;"],["    if (flags & 2) {\n        uint32_t slot = g_queries.try_emplace(query, uint32_t(g_queries.size())).first->second;\n        backend->BeginQuery(slot);\n    }\n    auto it = g_queries.find(query);\n    if (flags & 1 && it != g_queries.end()) backend->EndQuery(it->second);","    if (flags & 2) {\n        const auto lease = g_queries.Begin(query);\n        if (!lease) {\n            LOGE(\"Hulk: no free native occlusion slot\");\n            gpu::NoRenderer();\n        }\n        backend->BeginQuery(lease->slot);\n    }\n    if (flags & 1) {\n        const auto lease = g_queries.End(query);\n        if (lease) backend->EndQuery(lease->slot);\n    }"],["    auto it = g_queries.find(query);\n    uint32_t samples = 0;\n    bool done = it == g_queries.end() || Backend()->QueryResult(it->second, samples);","    const auto lease = g_queries.Find(query);\n    uint32_t samples = 0;\n    bool done = !lease || Backend()->QueryResult(lease->slot, samples);"],["    ::hulk::xex6534::EventTable::Ticket ticket;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n    }","    ::hulk::xex6534::EventTable::Ticket ticket;\n    std::optional<decltype(g_queries)::Lease> occlusion;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n        occlusion = g_queries.Find(query);\n    }"],["    if (!uint32_t(ctx.r[3]) && ticket) {\n        std::lock_guard lock(g_lock);\n        g_events.Release(query, ticket);\n    }","    if (!uint32_t(ctx.r[3])) {\n        std::lock_guard lock(g_lock);\n        if (ticket) g_events.Release(query, ticket);\n        if (occlusion) {\n            const auto released = g_queries.Release(query, *occlusion);\n            // Close a still-open native query before allowing this slot\n            // to be reused. The render FIFO keeps End before the next Begin.\n            if (released && released->open) Backend()->EndQuery(released->slot);\n        }\n    }"]]
 
 def blob_hash(source):
     raw = source.encode("utf-8")
     return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+
+def unpatch_eor_dispatch(source):
+    original = source
+    original = unpatch_eor_dispatch(original)
+    for before, after in reversed(EOR_DISPATCH_PAIRS):
+        count = original.count(after)
+        if count > 1:
+            raise ValueError("Duplicate USA 6534 EoR dispatch handler")
+        if count == 1:
+            original = original.replace(after, before, 1)
+    return original
+
+
+def patch_eor_dispatch(source):
+    original = source
+    for before, after in EOR_DISPATCH_PAIRS:
+        after_count = original.count(after)
+        if after_count == 1:
+            continue
+        if after_count or original.count(before) != 1:
+            raise ValueError("USA 6534 EoR HLE dispatch source mismatch")
+        original = original.replace(before, after, 1)
+    return original
+
 
 def patch(source):
     # Accept the pristine pinned source, or the preceding verified
@@ -123,7 +187,7 @@ def patch(source):
         if original.count(after) == 1:
             original = original.replace(after, before)
     if original.count(INCLUDE_NEW) == 0:
-        for previous in (INCLUDE_WATCHDOG, INCLUDE_EVENT, INCLUDE_INDEXED, INCLUDE_PREV):
+        for previous in (INCLUDE_EOR_GUEST_PREVIOUS, INCLUDE_WATCHDOG, INCLUDE_EVENT, INCLUDE_INDEXED, INCLUDE_PREV):
             if original.count(previous) == 1:
                 original = original.replace(previous, INCLUDE)
                 break
@@ -164,6 +228,7 @@ def patch(source):
         if original.count(before) != 1:
             raise ValueError("Unexpected 6534 native query ownership source")
         original = original.replace(before, after)
+    original = patch_eor_dispatch(original)
     return original
 
 if __name__ == "__main__":

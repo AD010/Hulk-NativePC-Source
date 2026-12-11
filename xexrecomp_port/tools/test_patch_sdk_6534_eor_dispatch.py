@@ -1,0 +1,55 @@
+import unittest
+
+from patch_sdk_6534 import (
+    EOR_DISPATCH_PAIRS,
+    patch_eor_dispatch,
+    unpatch_eor_dispatch,
+)
+
+
+class EorHleDispatchTests(unittest.TestCase):
+    def test_exact_usa_hle_handlers_are_dispatched(self):
+        source = "\n\n".join(before for before, _ in EOR_DISPATCH_PAIRS)
+        patched = patch_eor_dispatch(source)
+        for before, after in EOR_DISPATCH_PAIRS:
+            self.assertEqual(patched.count(after), 1)
+            self.assertEqual(patched.count(before), 0)
+        self.assertEqual(patch_eor_dispatch(patched), patched)
+
+    def test_dispatch_normalization_is_idempotent(self):
+        source = "\n\n".join(before for before, _ in EOR_DISPATCH_PAIRS)
+        patched = patch_eor_dispatch(source)
+        self.assertEqual(unpatch_eor_dispatch(patched), source)
+        self.assertEqual(patch_eor_dispatch(unpatch_eor_dispatch(patched)), patched)
+
+    def test_unrecognized_or_duplicate_hle_source_is_rejected(self):
+        source = "\n\n".join(before for before, _ in EOR_DISPATCH_PAIRS)
+        missing = source.replace(EOR_DISPATCH_PAIRS[0][0], "", 1)
+        with self.assertRaises(ValueError):
+            patch_eor_dispatch(missing)
+        duplicate = source + "\n" + EOR_DISPATCH_PAIRS[0][0]
+        with self.assertRaises(ValueError):
+            patch_eor_dispatch(duplicate)
+
+    def test_routes_fail_closed_after_an_active_bridge_error(self):
+        for _, after in EOR_DISPATCH_PAIRS:
+            self.assertIn("HULK_XEX_BRIDGE_OK", after)
+            self.assertIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", after)
+            self.assertIn("HULK_XEX_BRIDGE_UNHANDLED", after)
+            self.assertIn("gpu::NoRenderer()", after)
+
+    def test_routes_use_only_supported_source_call_ids(self):
+        expected = (
+            "HULK_XEX_D3DDEVICE_DRAW_VERTICES",
+            "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES",
+            "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP",
+            "HULK_XEX_D3DDEVICE_CLEAR_F",
+            "HULK_XEX_D3DDEVICE_RESOLVE",
+        )
+        actual = tuple(after.split("DispatchSourceCall(", 1)[1].split(",", 1)[0].strip()
+                       for _, after in EOR_DISPATCH_PAIRS)
+        self.assertEqual(actual, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
