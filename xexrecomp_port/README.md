@@ -1,15 +1,18 @@
-# Hulk: direct XEXRecomp migration candidate
+# Hulk: primary direct XEXRecomp Windows runtime
 
 Uses TGP482's pinned MIT SDK f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e, not a second
-PM4 renderer or a copy of the game. This is the independent migration candidate
-inside the existing repository. The single manual Actions workflow currently
-defaults to the accumulated NativeXRenderer/EoR Vulkan baseline; this path is
-an optional private compile-QA target until it proves equal-or-better graphics,
-menus and gameplay. This CMake path does not call `rexglue_setup_target` and
-does not link ReXGlue. The upstream runtime provides
-first-launch game-code compilation, D3D11, D3D12, Vulkan, XAudio2 and kernel API
-services, but those facilities are not automatically equivalent to Hulk's
-original EoR engine behavior.
+PM4 renderer or a copy of the game. This is the sole NativePC game path in the
+Windows workflow: `xbox_nativepc`. It does not call `rexglue_setup_target`
+and does not link ReXGlue or NativeXRenderer. The old NativeX/EoR implementation
+remains source/reference material in `native_port/`, not another build option.
+
+The Windows candidate compiles the authenticated USA XEX through the pinned
+recompiler and builds the independent host/game-code DLL. The upstream runtime
+provides D3D11, D3D12, Vulkan, XAudio2 and kernel API services, but those
+facilities do not automatically reproduce every original EoR engine behavior.
+The CMake compile-candidate mode is enabled in the workflow; the separately
+named `HULK_XEX_BUILD_GAME` certified-release mode remains blocked until the
+USA 6534 ABI and gameplay gates below are actually resolved.
 
 The initial 6534 profile uses the established USA EoR device layout and
 nine independently matched XDK function signatures. The masked FNV-1a
@@ -73,7 +76,7 @@ under the renderer lock. The header and diff test are in this directory.
 GCC and Clang each matched 50,000 cases against the USA mapped PPC
 instructions, including exact order of all shadow stores. The command
 ring packet and cursor update are intentionally not executed by this HLE.
-The original active NativePC release is untouched.
+The NativeXRenderer source path is retained as reference, but it is no longer selected by the primary game build.
 
     g++ -std=c++20 -O2 -Wall -Wextra -Werror -shared -fPIC tests/predication_bridge.cpp -o predication.so
     python tests/predication_diff.py /private/mapped.pe ./predication.so
@@ -112,7 +115,7 @@ New independent codegen target (does not need HULK_XEX_BUILD_GAME):
 The target invokes the actual pinned upstream compiler after its symbol
 scan and input hash check. The Windows codegen target has not been run
 here. The full game target is still gated on HLE ABI, completion, query,
-tiling and gameplay validation. Existing NativePC release is unaffected.
+tiling and gameplay validation. The primary workflow now builds only this direct XEXRecomp path.
 
 ## Indexed user-pointer draw ABI correction
 
@@ -177,8 +180,8 @@ The previous unconditional certification gate prevented even compiling
 the game. HULK_XEX_BUILD_QA now allows the real host and game-code DLL
 to be built privately after static profile validation and the original
 SDK scanner. HULK_XEX_BUILD_GAME remains gated on gameplay certification.
-The existing single manual workflow now defaults to `xbox_xexrecomp_qa`.
-The old ReXGlue target is available only as `xbox_nativepc_legacy`. The XEX
+The single manual workflow's only game target is now `xbox_nativepc`.
+The ReXGlue/NativeXRenderer path is not a workflow target. The XEX
 job stages the authenticated USA XEX privately, builds scanner, recompiler,
 codegen, Windows host and generated game DLL in isolated phases, then uploads
 an allowlisted compile-QA package and raw diagnostics only to the private
