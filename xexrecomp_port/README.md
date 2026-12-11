@@ -1,11 +1,14 @@
-# Hulk: direct XEXRecomp migration (experimental source target)
+# Hulk: direct XEXRecomp Windows port (primary migration target)
 
 Uses TGP482's pinned MIT SDK f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e, not a second
-PM4 renderer or a copy of the game. This directory is part of the existing
-main repository; the established NativePC build and Release are unchanged.
-The upstream runtime handles first-launch game-code compilation, D3D11,
-D3D12, Vulkan, XAudio2 and kernel API services. None are claimed to work in
-Hulk yet.
+PM4 renderer or a copy of the game. This is now the primary Windows migration
+path in the existing repository. The single manual Actions workflow defaults
+to its private compile-QA target; the previous ReXGlue/NativeXRenderer build is
+renamed as a legacy rollback target. This CMake path does not call
+`rexglue_setup_target` and does not link ReXGlue. The upstream runtime provides
+first-launch game-code compilation, D3D11, D3D12, Vulkan, XAudio2 and kernel API
+services, but those facilities are not automatically equivalent to Hulk's
+original EoR engine behavior.
 
 The initial 6534 profile uses the established USA EoR device layout and
 nine independently matched XDK function signatures. The masked FNV-1a
@@ -23,17 +26,17 @@ privately in assets/:
     cmake --build --preset release --target hulk_xex_scan
 
 This runs the original SDK symbol scanner against the new profile and
-requires an exact match to the curated addresses. The game target is
-deliberately not enabled: several required layout fields and HLE entries
-remain unresolved, including the segmented ring/CPU completion ABI.
-Even filling the tables does not certify the runtime.
+requires an exact match to the curated addresses. The certified game target remains deliberately gated: although the core
+layout and symbol inventory are present, several required HLE semantics remain
+unresolved, including the segmented ring/CPU completion ABI. Even filling the
+tables does not certify the runtime.
 
 The four existing USA Title Update corrections (water origin, trajectory,
 exit and ledge-region rejection) have equivalent XEXRecomp instruction
 hooks in config/game.toml and src/game/tu1_hooks.cpp. They are not an EU
-package applied to USA. These new hooks are source implementations awaiting
-actual upstream codegen/Windows/game verification; existing working
-Title Update patches are untouched. No new Release workflow or ZIP.
+package applied to USA. The hooks still require actual codegen, Windows and
+gameplay verification; legacy-path patches remain available until the direct
+runtime passes acceptance.
 
 ## Additional source validation
 
@@ -173,17 +176,20 @@ The previous unconditional certification gate prevented even compiling
 the game. HULK_XEX_BUILD_QA now allows the real host and game-code DLL
 to be built privately after static profile validation and the original
 SDK scanner. HULK_XEX_BUILD_GAME remains gated on gameplay certification.
-The existing manual Release workflow has a new xexrecomp_qa target,
-with its own concurrency group; the default xbox_nativepc job and
-release publishing remain unchanged. No extra workflow, public
-artifact, or public game-derived diagnostic log is created.
+The existing single manual workflow now defaults to `xbox_xexrecomp_qa`.
+The old ReXGlue target is available only as `xbox_nativepc_legacy`. The XEX
+job stages the authenticated USA XEX privately, builds scanner, recompiler,
+codegen, Windows host and generated game DLL in isolated phases, then uploads
+an allowlisted compile-QA package and raw diagnostics only to the private
+`hulk-cloud` release. No public artifact or public game-derived diagnostic
+log is created. This job has not yet passed a Windows run.
 
     cmake --preset release -DHULK_XEX_BUILD_QA=ON
     cmake --build --preset release --target HulkXexNative HulkXexNative_code
 
 The QA runner needs the existing private USA XEX asset and the existing
 private token. It publishes only its compiler log to the private
-hulk-cloud release. The QA target is not a playable or certified build.
+hulk-cloud release. The QA target is not a playable or certified build. It does not yet prove first-launch compilation on the user's machine, menu/input migration, EoR render-target fidelity, original shader/material correctness, physics timing or stable gameplay.
 
 ## Vulkan occlusion query generations and pre-Present submission
 
