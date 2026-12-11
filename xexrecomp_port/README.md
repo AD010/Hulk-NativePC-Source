@@ -78,25 +78,45 @@ The original active NativePC release is untouched.
     python tests/predication_diff.py /private/mapped.pe ./predication.so
 
 Eight additional layout entries are verified by original source:
-stream stride, six tiling fields, query type. The original USA 6534 `D3DDevice_EndTiling` and `D3D_MakeSpace` bodies are now
+stream stride, six tiling fields, query type. The original USA 6534 `D3DDevice_EndTiling` and `D3D_MakeSpace` bodies are
 kept active through source-anchored `GUEST_ORIG` dispatch wrappers instead
-of the generic HLE implementations. This preserves EndTiling's original
-per-tile predication/Resolve loop, viewport restoration and
-`E_OUTOFMEMORY` return register, and routes MakeSpace through the original
-segmented allocation/state-update code instead of a 64-KiB scratch-ring
-reset. A QA source guard verifies that neither generic HLE remains in the
-patched SDK translation unit and that the original PPC calls are preserved.
+of the generic HLE implementations.
 
-This is not yet runtime certification. The original MakeSpace body still
-depends on the guest memory/allocation and kernel-export implementations;
-the host renderer does not consume guest PM4 packets as a hardware ring.
-Per-tile guest Resolve calls are expected to enter the existing native
-Resolve HLE, but this dispatch has not yet been validated in the full
-Windows runtime. `GetData` type 9 still needs the original GPU query-page
-producer/readback, endian/cache visibility and fence/lifetime path; its
-CPU-side reduction alone is insufficient. `WaitForGpu` still has remaining
-native-vs-guest recovery and physical completion cases. The game runtime
-remains gated, not a tested release.
+EndTiling's original PPC call edges were decoded from the USA image:
+
+- `0x8288AE80` -> `D3DDevice_SetPredication` (`0x8288A788`);
+- `0x8288AEF8` and `0x8288AF28` -> `D3DDevice_Resolve` (`0x828897F8`);
+- `0x8288AF4C` and `0x8288AFEC` -> `D3DDevice_SetPredication`;
+- `0x8288B224` -> `D3DDevice_SetViewport` (`0x8287F188`).
+
+The source guard checks those exact profile symbol values. In the pinned
+SDK, `D3DDevice_Resolve` constructs a `ResolveCall` and calls `ResolveTo`,
+which reads the guest render state and queues `Backend()->Resolve`. The
+title's `SetPredication` wrapper calls the original PPC routine first and
+then updates `g_tiling.select`, which feeds `ReadRegisters` / `DrawTiles`.
+`SetViewport` remains original guest PPC; the draw path imports its
+resulting device register shadow through `ReadDevice` / `ReadRegisters`.
+This establishes the intended host mapping for the per-tile resolves and
+state changes at source level. It is not a claim that raw guest PM4 ring
+packets are consumed by the host renderer.
+
+`D3D_MakeSpace` now runs the original segmented allocation/state-update
+body instead of the generic 64-KiB scratch-ring reset. The wrapper flushes
+pending BeginVertices work before entering the PPC body, enables the
+original CPU-fence mode, and schedules its writeback after the guest
+allocator has returned.
+
+The source guard verifies the title symbol addresses, Resolve-to-ResolveTo
+mapping, predication-to-host-selection mapping, viewport register path,
+and the two original PPC dispatch wrappers.
+
+This remains source-level integration, not a certified Windows runtime.
+The original MakeSpace path still depends on guest memory/allocation and
+kernel exports; physical PM4 ring consumption is not implemented. Type-9
+still lacks the real tiled GPU query-page producer/readback, endian/cache
+visibility and query lifetime. The native GPU fence bridge is source-wired
+to D3D11 event, D3D12 fence and Vulkan timeline waits but has not run on
+Windows or hardware. The full game target remains gated.
 
 ## Complete required layout key set (not full runtime certification)
 
