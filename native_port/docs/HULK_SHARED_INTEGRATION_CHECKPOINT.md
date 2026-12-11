@@ -337,3 +337,12 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 
 - Current main is `32bdc1a5315f56ab2809a682e4440ba73d986d05`. The `verify_endvertices_call_sites.py` escape-sequence correction is included in this SHA. Its local working-copy implementation has already returned PASS on the pinned mapped image; CMake/Windows builds remain outstanding.
 - The durable offline-toolchain and binary-analysis handoff is `native_port/docs/HULK_OFFLINE_TOOLCHAIN_HANDOFF_2026-12-11.md`. It records the 16 verified installers, tool versions, exact original binary hashes, Ghidra output locations and the remaining compiler/runtime limits. Do not re-extract or re-run the earlier research from scratch.
+
+
+### USA 6534 render-target setter observation hooks — 2026-12-11
+
+- D3DDevice_SetRenderTarget (0x8287F2C0, PDATA length 0xD9) and D3DDevice_SetDepthStencilSurface (0x8287F628, PDATA length 0xB6) are already present in the USA game.toml and signatures.toml; both signatures were included in the prior 20/20 mapped-image verification.
+- NativePC already records and replays these commands through CapturePpcCommandWithContext, CommandKind::SetRenderTarget / SetDepthStencilSurface, CanReplayOriginalXdkCommand and ReplayOriginalXdkCommand. The source timeline and Diligent backend validate their guest device, slot and surface identities.
+- Added post-execution wrappers to the existing pinned USA 6534 SDK patcher. Each wrapper snapshots entry PPCContext, calls the exact GUEST_ORIG implementation unchanged, then dispatches the saved register tuple to the existing EoR source-capture bridge. No CPU-side setter body, guest device state or original return register is replaced.
+- The wrapper is built only when the corresponding generated SUB_ symbol exists. It treats CAPTURE_DISABLED as the legacy pass-through state and fails closed on an unexpected active-bridge error. The EoR command is therefore chronological before the next guest instruction while the original setter executes fully.
+- Extended the existing patcher regression to verify original-body-before-dispatch ordering for both setters. This source patch is committed but has not yet been run through a complete Windows XEX runtime/codegen build or gameplay.

@@ -82,5 +82,28 @@ class EorHleDispatchTests(unittest.TestCase):
                        for _, after in EOR_DISPATCH_PAIRS)
         self.assertEqual(actual, expected)
 
+
+    def test_render_target_setters_keep_original_cpu_state_execution(self):
+        from patch_sdk_6534 import STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW
+
+        self.assertIn(STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW)
+        for name, call_id in (
+            ("D3DDevice_SetRenderTarget", "HULK_XEX_D3DDEVICE_SET_RENDER_TARGET"),
+            ("D3DDevice_SetDepthStencilSurface", "HULK_XEX_D3DDEVICE_SET_DEPTH_STENCIL_SURFACE"),
+        ):
+            start = STATE_SETTER_HOOKS_NEW.index(f"#ifdef SUB_{name}")
+            end = STATE_SETTER_HOOKS_NEW.index("#endif", start)
+            wrapper = STATE_SETTER_HOOKS_NEW[start:end]
+            self.assertIn(f"PPC_EXTERN_FUNC(GUEST_ORIG({name}));", wrapper)
+            self.assertIn(f"PPC_FUNC(GUEST({name}))", wrapper)
+            self.assertIn("PPCContext original = ctx;", wrapper)
+            original_call = wrapper.index(f"GUEST_ORIG({name})(ctx, base);")
+            dispatch_call = wrapper.index(f"{call_id}, original, base")
+            self.assertLess(wrapper.index("PPCContext original = ctx;"), original_call)
+            self.assertLess(original_call, dispatch_call)
+            self.assertIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", wrapper)
+            self.assertIn("gpu::NoRenderer();", wrapper)
+            self.assertNotIn("ctx =", wrapper)
+
 if __name__ == "__main__":
     unittest.main()

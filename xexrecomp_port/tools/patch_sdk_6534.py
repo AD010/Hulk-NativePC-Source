@@ -154,6 +154,38 @@ RESOLVE_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     RESOLVE_OLD, "D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE")
 RESOLVE_NEW = _with_eor_source_dispatch(
     RESOLVE_OLD, "    ResolveTo(a[0], c);\n", "D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE")
+
+# Preserve both original USA device-state setters. They update the guest XDK
+# device/command state; the EoR renderer receives a source snapshot only after
+# the original recompiled body has completed.
+STATE_SETTER_HOOKS_OLD = "// (device, primitive, start vertex, vertex count)\n"
+STATE_SETTER_HOOKS_NEW = r'''#ifdef SUB_D3DDevice_SetRenderTarget
+PPC_EXTERN_FUNC(GUEST_ORIG(D3DDevice_SetRenderTarget));
+PPC_FUNC(GUEST(D3DDevice_SetRenderTarget)) {
+    PPCContext original = ctx;
+    GUEST_ORIG(D3DDevice_SetRenderTarget)(ctx, base);
+    const int32_t status = ::hulk::xex6534::DispatchSourceCall(
+        HULK_XEX_D3DDEVICE_SET_RENDER_TARGET, original, base);
+    if (status != HULK_XEX_BRIDGE_OK &&
+        status != HULK_XEX_BRIDGE_CAPTURE_DISABLED) gpu::NoRenderer();
+}
+#endif
+
+#ifdef SUB_D3DDevice_SetDepthStencilSurface
+PPC_EXTERN_FUNC(GUEST_ORIG(D3DDevice_SetDepthStencilSurface));
+PPC_FUNC(GUEST(D3DDevice_SetDepthStencilSurface)) {
+    PPCContext original = ctx;
+    GUEST_ORIG(D3DDevice_SetDepthStencilSurface)(ctx, base);
+    const int32_t status = ::hulk::xex6534::DispatchSourceCall(
+        HULK_XEX_D3DDEVICE_SET_DEPTH_STENCIL_SURFACE, original, base);
+    if (status != HULK_XEX_BRIDGE_OK &&
+        status != HULK_XEX_BRIDGE_CAPTURE_DISABLED) gpu::NoRenderer();
+}
+#endif
+
+// (device, primitive, start vertex, vertex count)
+'''
+
 EOR_DISPATCH_ENTRY_PREVIOUS = (
     (DRAW_VERTICES_OLD, DRAW_VERTICES_EOR_ENTRY_PREVIOUS),
     (BOUND_INDEX_NEW, BOUND_INDEX_EOR_ENTRY_PREVIOUS),
@@ -245,7 +277,8 @@ def patch(source):
              (SHADER_STAGE_OLD, SHADER_STAGE_NEW),
              (SHADER_CTOR_STAGE_OLD, SHADER_CTOR_STAGE_NEW),
              (SHADER_CACHE_OLD, SHADER_CACHE_NEW),
-             (SHADER_FIND_STAGE_OLD, SHADER_FIND_STAGE_NEW)) + tuple(EVENT_PAIRS)
+             (SHADER_FIND_STAGE_OLD, SHADER_FIND_STAGE_NEW),
+             (STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW)) + tuple(EVENT_PAIRS)
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)
