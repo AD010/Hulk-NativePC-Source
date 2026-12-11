@@ -37,6 +37,28 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertTrue(any("ValueError: Unexpected Vulkan source anchor" in x for x in records))
         self.assertFalse(any("D:\\a\\" in x for x in records))
 
+
+    def test_reports_temporary_shader_fixture_compiler_errors(self):
+        log = r"D:\a\_temp\hulk-sdk-shader-123\metadata.cpp:41:7: error: no member named 'shader' in 'ShaderEntry'"
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 1)
+        self.assertIn("metadata.cpp:41:7: error:", records[0])
+        self.assertIn("no member named", records[0])
+        self.assertNotIn("D:\\a\\_temp", records[0])
+
+    def test_reports_shader_test_python_failure_frame(self):
+        log = (
+            '  File "D:\\a\\Hulk\\Hulk\\xexrecomp_port\\tools\\test_shader_sdk.py", line 221, in main\n'
+            "subprocess.CalledProcessError: Command failed\n"
+        )
+        rendered = "\n".join(diagnostics(log))
+        self.assertIn("test_shader_sdk.py:221 (main)", rendered)
+        self.assertIn("subprocess command failed", rendered)
+
+    def test_reports_safe_shader_progress_marker(self):
+        records = list(diagnostics("[HULK_SHADER_QA] metadata fixture compile"))
+        self.assertEqual(records, ["[HULK_SHADER_QA] metadata fixture compile"])
+
     def test_suppresses_generated_and_private_game_source(self):
         log = (
             r"D:\a\Hulk\Hulk\assets\runtime\private.cpp:1:1: error: no matching function call"

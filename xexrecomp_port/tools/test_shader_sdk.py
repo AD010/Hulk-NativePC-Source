@@ -147,6 +147,7 @@ void CreateShader(uint32_t,uint32_t,bool) {}
             exe = td / "constructors.exe"
             cpp.write_text(prefix+"\n"+"\n".join(definitions+originals)+"\n"+guards+
                            "\nint main(){"+ "".join(calls)+"}\n", encoding="utf-8")
+            print(f"[HULK_SHADER_QA] constructors vertex_mode={v} pixel_mode={p}", flush=True)
             subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror",
                             str(cpp), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
@@ -156,6 +157,7 @@ def run_indexed_up(methods, compiler, flags, td):
     (td / "methods.inc").write_text(methods + "\n", encoding="utf-8")
     test = Path(__file__).resolve().parents[1] / "tests" / "indexed_up_sdk_test.cpp"
     exe = td / "indexed_up_sdk_test.exe"
+    print("[HULK_SHADER_QA] indexed UP fixture compile/run", flush=True)
     subprocess.run([compiler, *flags, "-I", str(td), str(test), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
@@ -163,6 +165,7 @@ def run_bound_index(method, compiler, flags, td):
     (td / "methods.inc").write_text(method + "\n", encoding="utf-8")
     test = Path(__file__).resolve().parents[1] / "tests" / "bound_index_sdk_test.cpp"
     exe = td / "bound_index_sdk_test.exe"
+    print("[HULK_SHADER_QA] bound index fixture compile/run", flush=True)
     subprocess.run([compiler, *flags, "-I", str(td), str(test), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
@@ -193,15 +196,20 @@ def main():
         ("ShaderEntry* ObjectShader(", "bool ShadersKnown(", "ShaderEntry* FindShader("))
     with tempfile.TemporaryDirectory(prefix="hulk-sdk-shader-") as td:
         td = Path(td)
+        print("[HULK_SHADER_QA] constructor guards begin", flush=True)
         test_constructor_guards(source, a.compiler, td)
+        print("[HULK_SHADER_QA] constructor guards passed", flush=True)
         for name, code in (("metadata", METADATA_PREFIX + metadata + METADATA_SUFFIX),
                            ("draw", DRAW_PREFIX + draw + DRAW_SUFFIX),
                            ("cache", CACHE_PREFIX + cache + CACHE_SUFFIX)):
             cpp = td / (name + ".cpp")
             exe = td / (name + ".exe")
             cpp.write_text(code, encoding="utf-8")
+            print(f"[HULK_SHADER_QA] {name} fixture compile", flush=True)
             subprocess.run([a.compiler, *flags, str(cpp), "-o", str(exe)], check=True)
+            print(f"[HULK_SHADER_QA] {name} fixture run", flush=True)
             subprocess.run([str(exe)], check=True)
+            print(f"[HULK_SHADER_QA] {name} fixture passed", flush=True)
         # Compile the actual non-indexed UP hooks, and the shared
         # checked geometry arithmetic, from the same production patch.
         methods = "\n".join(section(source, "HLE_FUNC(" + name + ") {")
@@ -210,6 +218,7 @@ def main():
         tests = Path(__file__).resolve().parents[1] / "tests"
         for name in ("vertex_up_range_test", "vertex_up_sdk_test"):
             exe = td / (name + ".exe")
+            print(f"[HULK_SHADER_QA] {name} compile/run", flush=True)
             subprocess.run([a.compiler, *flags, "-I", str(td),
                             str(tests / (name + ".cpp")), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)

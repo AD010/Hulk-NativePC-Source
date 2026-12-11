@@ -35,6 +35,18 @@ PYTHON_EXCEPTION = re.compile(
     r"RuntimeError|SystemExit|TypeError|ValueError|OSError|ImportError|"
     r"ModuleNotFoundError|FileNotFoundError):\s*(?P<message>.*)$"
 )
+TEMP_CPP = re.compile(
+    r"(?i)(?:^|[\\/])(?P<file>(?:constructors|metadata|draw|cache|"
+    r"vertex_up_range_test|vertex_up_sdk_test|indexed_up_sdk_test|"
+    r"bound_index_sdk_test)\.cpp|methods\.inc):"
+    r"(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>fatal error|error):\s*(?P<msg>.*)$"
+)
+PYTHON_FRAME = re.compile(
+    r"(?i)File [\"'].*?[\\/]xexrecomp_port[\\/]tools[\\/](?P<file>[A-Za-z0-9_.-]+\.py)"
+    r"[\"'], line (?P<line>\d+), in (?P<function>[^\"']+)"
+)
+SAFE_PROGRESS = re.compile(r"^\[HULK_SHADER_QA\] [A-Za-z0-9 _=.-]{1,160}$")
+ASSERTION = re.compile(r"(?i)^Assertion failed:\s*(.*?)(?:,\s*(?:file|function)\s+.*)?$")
 PRIVATE_PATH_COMPONENTS = {"generated", "assets", "private-codegen-probe", ".."}
 
 
@@ -83,6 +95,41 @@ def diagnostics(log):
             index += 1
             continue
 
+        fixture = TEMP_CPP.search(line)
+        if fixture:
+            message = fixture["msg"].strip()
+            if not MESSAGE.match(message):
+                message = "fixture compiler diagnostic withheld; see private log"
+            else:
+                message = sanitize(message)
+            emit(
+                f'{fixture["file"]}:{fixture["line"]}:{fixture["col"]}: '
+                f'{fixture["kind"]}: {message}'
+            )
+            index += 1
+            continue
+
+        frame = PYTHON_FRAME.search(line)
+        if frame:
+            emit(
+                f'Python frame: xexrecomp_port/tools/{frame["file"]}:'
+                f'{frame["line"]} ({frame["function"].strip()})'
+            )
+            index += 1
+            continue
+
+        progress = SAFE_PROGRESS.match(line.strip())
+        if progress:
+            emit(progress.group(0))
+            index += 1
+            continue
+
+        assertion = ASSERTION.match(line.strip())
+        if assertion:
+            emit(f'C++ test assertion failed: {sanitize(assertion.group(1))}')
+            index += 1
+            continue
+
         cmake = CMAKE_ERROR.match(line)
         if cmake:
             if cmake.group(1) is not None:
@@ -118,7 +165,7 @@ def diagnostics(log):
         if exception:
             kind = exception.group("kind")
             message = exception.group("message").strip()
-            if kind == "CalledProcessError":
+            if kind.endswith("CalledProcessError"):
                 message = "subprocess command failed; arguments withheld"
             else:
                 message = sanitize(message)
