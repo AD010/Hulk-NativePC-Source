@@ -361,3 +361,9 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 - The existing EndVertices callback now calls `HulkXexConsumePendingVerticesV1(device, captured_by_eor=1)` only after the EoR callback has returned OK. The pinned SDK helper erases the pending allocation and updates `g_pending_count`; it returns OK only when the guest EndVertices helper advanced the ring pointer and the draw was not part of a command-buffer recording. An unfinished or command-buffer pending draw is erased and rejected, never forwarded to the XEX backend.
 - The direct Swap route is changed from the XEX host HLE Present to a wrapper around the exact recompiled USA `GUEST_ORIG(D3DDevice_Swap)`. It preserves the guest flip/interrupt/fence/device-state path and app focus/splash/pacing hooks. Before requesting the EoR Swap/Present event it requires that no uncaptured XEX pending dynamic draw remains. Direct mode never calls `Backend()->Present`; the legacy path retains that call only when host services have not been installed.
 - Source-level regression assertions verify capture-before-pending-consume, original guest Swap-before-EoR Present, and absence of XEX Present in the direct branch. These additions are integrated into the existing pinned SDK patch/test pipeline; a Windows codegen/runtime build and an authentic game frame are still required before the route is called runtime-verified.
+
+
+### Pinned SDK source-anchor regression correction — 2026-12-11
+
+- Corrected the configure-time assertions for marker strings that are intentionally retained inside their replacement blocks. The setter, pending-buffer and namespace-export anchors each remain once inside the new patched text; only the original Swap HLE block is completely replaced and therefore must be absent.
+- This keeps the patcher's normalization path testable: the complete replacement is converted back to its original anchor before the pinned source hash check, then applied once.

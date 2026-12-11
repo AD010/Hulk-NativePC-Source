@@ -78,11 +78,13 @@ class EorHleDispatchTests(unittest.TestCase):
         for _, handler in EOR_DISPATCH_PAIRS:
             self.assertEqual(source.count(handler), 1)
         self.assertEqual(source.count(STATE_SETTER_HOOKS_NEW), 1)
-        self.assertEqual(source.count(STATE_SETTER_HOOKS_OLD), 0)
+        # Original marker comments are deliberately retained inside their
+        # replacements so patch_sdk_6534 can normalize the patched SDK.
+        self.assertEqual(source.count(STATE_SETTER_HOOKS_OLD), 1)
         self.assertEqual(source.count(PENDING_DISCARD_NEW), 1)
-        self.assertEqual(source.count(PENDING_DISCARD_OLD), 0)
+        self.assertEqual(source.count(PENDING_DISCARD_OLD), 1)
         self.assertEqual(source.count(PENDING_EXPORT_NEW), 1)
-        self.assertEqual(source.count(PENDING_EXPORT_OLD), 0)
+        self.assertEqual(source.count(PENDING_EXPORT_OLD), 1)
         self.assertEqual(source.count(SWAP_NEW), 1)
         self.assertEqual(source.count(SWAP_OLD), 0)
 
@@ -116,7 +118,6 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertLess(pending_guard, present_dispatch)
         direct = SWAP_NEW[SWAP_NEW.index("PPCContext original = ctx;"):]
         self.assertNotIn("Backend()->Present(front)", direct)
-        self.assertIn("Finish", self.__class__.__name__ if False else "Finish") if False else None
         self.assertIn("g_host_services.Enabled()", SWAP_NEW)
         self.assertIn("Backend()->Present(front)", SWAP_NEW[:SWAP_NEW.index("PPCContext original = ctx;")])
         self.assertEqual(SWAP_NEW.count("GUEST_ORIG(D3DDevice_Swap)(ctx, base);"), 1)
