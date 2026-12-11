@@ -142,3 +142,12 @@ on static code evidence alone. Do not call a synthetic Vulkan scene a full game 
 No archive re-extraction from scratch. Keep private data separate from source.
 Before claiming release, record exact SHA, Actions run, full game visual/functional
 proof and measured FPS. This is the shared checkpoint to update as evidence changes.
+
+
+## 2026-12-11 — standalone EoR Vulkan gate added to the single Windows workflow
+
+- `main` renderer candidate: `4769cf816934c7ae5c949f224aa047f2e8e8b6b9` suspends the original color/depth attachment scope before a depth/stencil image clear and restores the exact original attachments. This specifically targets the previously observed FillRect DSV detach/reattach pixel mismatch. It is not yet certified until the Lavapipe pixel readback passes.
+- `native_port/CMakeLists.txt` commit `f6ce1f525bedb11c319f0752001dc596b9244d00` exposes `hulk_cloud_vulkan_pixel_test` inside `HULK_NATIVE_EOR_VULKAN_ONLY`. This links the existing production `hulk_eor_native_gpu` target, not a substitute renderer, and returns before ReXGlue/NativeX/XEX game targets.
+- Existing single workflow commit `6a497fb43e7e88ed33f0db2d2733e2816e48e644` adds a mandatory independent EoR build/readback stage after direct XEXRecomp compilation. It fetches the pinned DiligentCore revision `074060cfd1db73064d7a18cf40df86af6531520c`, authenticates the existing private `Hulk-EoR-Offline-USA.zip`, builds the EoR GPU pixel test, and requires the five Lavapipe readback phases to pass before delivering the XEXRecomp candidate package. Private logs remain in `AD010/hulk-cloud`.
+- Action run `48799465572` checks commit `6a497fb43e7e88ed33f0db2d2733e2816e48e644`. At checkpoint update time the source checkout, toolchain verification, private USA XEX authentication, direct XEX configure, five 6534 ABI tests, XDK scanner, PPC recompiler and USA codegen had passed; Windows host compile was still running. No EoR Vulkan GPU readback result exists yet.
+- This gate proves only that the same EoR GPU libraries compile without ReXGlue/NativeX and that their isolated pixel fixtures preserve the specified pixels. It does not yet connect the direct XEXRecomp guest/HLE Draw calls to EoR material/Draw/Resolve/Present and is not a full-game runtime or gameplay/FPS acceptance test. Keep the final integration gate closed.
