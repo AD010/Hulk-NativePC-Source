@@ -15,6 +15,13 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("- native_port", text)
         self.assertIn("inputs.target == 'native_port'", text)
 
+    def test_native_port_actions_expressions_are_not_escaped(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        self.assertNotIn("\\\\${{", job)
+        self.assertIn("ref: ${{ github.sha }}", job)
+        self.assertIn("GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}", job)
+
     def test_existing_application_builder_is_invoked(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", text)
