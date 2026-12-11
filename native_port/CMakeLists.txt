@@ -313,7 +313,8 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_original_fog_test
         eor_world_request_order_test
         eor_vm_integer_ops_test
-        eor_native_lod_test)
+        eor_native_lod_test
+        eor_xex_guest_context_view_test)
         add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
         target_link_libraries(${_test} PRIVATE hulk_native_core)
         # Keep the existing assert-based regression checks active in Release.
