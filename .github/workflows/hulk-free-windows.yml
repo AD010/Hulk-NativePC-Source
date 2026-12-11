@@ -98,6 +98,13 @@ jobs:
           "HULK_XEX_PRIVATE_LOG=$log" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           python xexrecomp_port/tools/build_phase.py --phase configure --log $log -- cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_RUNTIME=ON '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake configure or pinned SDK/profile gate failed; private log retained.' }
+      - name: Compile and run direct USA 6534 ABI regressions
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/build_phase.py --phase abi-tests --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target hulk_xex_abi_tests --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp USA ABI regression compilation failed; private log retained.' }
+          python xexrecomp_port/tools/build_phase.py --phase abi-tests --log $env:HULK_XEX_PRIVATE_LOG -- ctest --test-dir $env:HULK_XEX_BUILD_DIR -C Release --output-on-failure -R '^hulk_xex_'
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp USA ABI regression suite failed; private log retained.' }
       - name: Build pinned XDK signature scanner
         shell: pwsh
         run: |
