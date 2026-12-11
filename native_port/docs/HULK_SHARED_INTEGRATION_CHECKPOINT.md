@@ -294,3 +294,10 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 - The upstream HLE_FUNC macro passes PPCContext and Args to its static handler, not the PPC_FUNC wrapper's base parameter. The source bridge now obtains the guest base through mem::Base(), as required by the HLE ABI.
 - Fixed the EoR-dispatch patcher's normalization entry: an accidental recursive call was removed from unpatch_eor_dispatch and placed in patch(source), so a previously patched SDK is normalized before the exact pinned-source hash check.
 - Corrected newline escaping in the generated HLE source strings. Added a regression assertion for the guest-base accessor. This is a source correction; tests and Windows compilation have not yet been executed in this session.
+
+
+### USA 6534 HLE validation ordering — 2026-12-11
+
+- Moved each EoR dispatch immediately before the XEX GPU side effect, after the pinned HLE's existing index allocation/range checks, UP vertex range checks, ClearF rectangle read and Resolve argument preparation. Invalid guest ranges therefore retain their prior rejection path instead of being forwarded to the host callback first.
+- Added cache normalization for the previous entry-injected bridge form so an already configured SDK tree can be safely re-patched into the post-validation form.
+- Added test assertions for this ordering. These tests are registered but remain unexecuted until the NativePC/XEX CMake configure is run.

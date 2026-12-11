@@ -109,35 +109,55 @@ SHADER_CACHE_NEW = "    auto it = g_shaders.find(object);\n    if (it != g_shade
 SHADER_FIND_STAGE_OLD = "    return it != g_shaders.end() && it->second.shader ? &it->second : nullptr;"
 SHADER_FIND_STAGE_NEW = "    return it != g_shaders.end() && it->second.shader && it->second.vertex == vertex ? &it->second : nullptr;"
 
-def _with_eor_source_dispatch(body, function, address):
-    opening = f"HLE_FUNC({function}) {{\n"
-    if body.count(opening) != 1:
-        raise ValueError(f"USA 6534 HLE anchor mismatch: {function}")
-    guard = (
+def _eor_dispatch_guard(address):
+    return (
         "    const int32_t eor_dispatch = ::hulk::xex6534::DispatchSourceCall(\n"
         f"        {address}, ctx, mem::Base());\n"
         "    if (eor_dispatch == HULK_XEX_BRIDGE_OK) return 0;\n"
         "    if (eor_dispatch != HULK_XEX_BRIDGE_CAPTURE_DISABLED &&\n"
         "        eor_dispatch != HULK_XEX_BRIDGE_UNHANDLED) gpu::NoRenderer();\n"
     )
-    return body.replace(opening, opening + guard, 1)
 
-# Source-authenticated USA 6534 HLE -> existing NativePC EoR source-capture route.
-# Only functions with a matching host dispatcher are admitted here. The host
-# callback is synchronous; a missing bridge preserves the original XEX path.
+def _with_eor_source_dispatch_at_entry(body, function, address):
+    opening = f"HLE_FUNC({function}) {{\n"
+    if body.count(opening) != 1:
+        raise ValueError(f"USA 6534 HLE anchor mismatch: {function}")
+    return body.replace(opening, opening + _eor_dispatch_guard(address), 1)
+
+def _with_eor_source_dispatch(body, marker, function, address):
+    if body.count(marker) != 1:
+        raise ValueError(f"USA 6534 HLE operation anchor mismatch: {function}")
+    return body.replace(marker, _eor_dispatch_guard(address) + marker, 1)
+
+# Keep normalization for the previous entry-injected form. New routes go
+# immediately before the GPU side effect, after the HLE's validation.
 DRAW_VERTICES_OLD = "HLE_FUNC(D3DDevice_DrawVertices) {\n    gpu::DrawArgs d;\n    d.prim = a[1];\n    d.start = a[2];\n    d.count = a[3];\n    Draw(a[0], d);\n    return 0;\n}"
 DRAW_VERTICES_NEW = _with_eor_source_dispatch(
-    DRAW_VERTICES_OLD, "D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES")
-BOUND_INDEX_EOR_NEW = _with_eor_source_dispatch(
+    DRAW_VERTICES_OLD, "    Draw(a[0], d);\n", "D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES")
+BOUND_INDEX_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     BOUND_INDEX_NEW, "D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES")
-VERT_DRAW_EOR_NEW = _with_eor_source_dispatch(
+VERT_DRAW_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     VERT_DRAW_NEW, "D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP")
+BOUND_INDEX_EOR_NEW = _with_eor_source_dispatch(
+    BOUND_INDEX_NEW, "    Draw(a[0], d);\n", "D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES")
+VERT_DRAW_EOR_NEW = _with_eor_source_dispatch(
+    VERT_DRAW_NEW, "    Draw(a[0], d, a[3], *bytes, a[4]);\n", "D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP")
 CLEAR_F_OLD = "HLE_FUNC(D3DDevice_ClearF) {\n    gpu::Rect rect{};\n    if (a[2]) rect = ReadRect(a[2]);\n    ClearBound(a[0], a[1], a[3], float(a.Float(0)), a[5], a[2] ? &rect : nullptr);\n    return 0;\n}"
-CLEAR_F_NEW = _with_eor_source_dispatch(
+CLEAR_F_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     CLEAR_F_OLD, "D3DDevice_ClearF", "HULK_XEX_D3DDEVICE_CLEAR_F")
+CLEAR_F_NEW = _with_eor_source_dispatch(
+    CLEAR_F_OLD, "    ClearBound(a[0], a[1], a[3], float(a.Float(0)), a[5], a[2] ? &rect : nullptr);\n", "D3DDevice_ClearF", "HULK_XEX_D3DDEVICE_CLEAR_F")
 RESOLVE_OLD = "HLE_FUNC(D3DDevice_Resolve) {\n    constexpr uint32_t kClearStencilArg = 9;  // after the float's slot\n    gpu::Rect rect{};\n    if (a[2]) rect = ReadRect(a[2]);\n    ResolveCall c;\n    c.flags = a[1];\n    c.tex = a[3];\n    c.rect = a[2] ? &rect : nullptr;\n    if (a[4]) {\n        c.dst_x = int32_t(R32(a[4]));\n        c.dst_y = int32_t(R32(a[4] + 4));\n    }\n    c.face = a[6];\n    c.color = a[7];\n    c.z = float(a.Float(0));\n    c.stencil = a[kClearStencilArg];\n    ResolveTo(a[0], c);\n    return 0;\n}"
-RESOLVE_NEW = _with_eor_source_dispatch(
+RESOLVE_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     RESOLVE_OLD, "D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE")
+RESOLVE_NEW = _with_eor_source_dispatch(
+    RESOLVE_OLD, "    ResolveTo(a[0], c);\n", "D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE")
+EOR_DISPATCH_ENTRY_PREVIOUS = (
+    (BOUND_INDEX_NEW, BOUND_INDEX_EOR_ENTRY_PREVIOUS),
+    (VERT_DRAW_NEW, VERT_DRAW_EOR_ENTRY_PREVIOUS),
+    (CLEAR_F_OLD, CLEAR_F_ENTRY_PREVIOUS),
+    (RESOLVE_OLD, RESOLVE_ENTRY_PREVIOUS),
+)
 EOR_DISPATCH_PAIRS = (
     (DRAW_VERTICES_OLD, DRAW_VERTICES_NEW),
     (BOUND_INDEX_NEW, BOUND_INDEX_EOR_NEW),
@@ -156,6 +176,12 @@ def blob_hash(source):
 
 def unpatch_eor_dispatch(source):
     original = source
+    for before, after in reversed(EOR_DISPATCH_ENTRY_PREVIOUS):
+        count = original.count(after)
+        if count > 1:
+            raise ValueError("Duplicate previous USA 6534 EoR dispatch handler")
+        if count == 1:
+            original = original.replace(after, before, 1)
     for before, after in reversed(EOR_DISPATCH_PAIRS):
         count = original.count(after)
         if count > 1:

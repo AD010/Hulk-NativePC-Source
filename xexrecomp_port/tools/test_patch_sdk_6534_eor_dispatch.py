@@ -16,10 +16,13 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertEqual(patched.count(before), 0)
         self.assertEqual(patch_eor_dispatch(patched), patched)
 
-    def test_dispatch_normalization_is_idempotent(self):
+    def test_dispatch_normalization_is_idempotent_and_accepts_old_entry_patch(self):
         source = "\n\n".join(before for before, _ in EOR_DISPATCH_PAIRS)
         patched = patch_eor_dispatch(source)
         self.assertEqual(unpatch_eor_dispatch(patched), source)
+        legacy = "\n\n".join(after for _, after in EOR_DISPATCH_ENTRY_PREVIOUS)
+        legacy_base = "\n\n".join(before for before, _ in EOR_DISPATCH_ENTRY_PREVIOUS)
+        self.assertEqual(unpatch_eor_dispatch(legacy), legacy_base)
         self.assertEqual(patch_eor_dispatch(unpatch_eor_dispatch(patched)), patched)
 
     def test_unrecognized_or_duplicate_hle_source_is_rejected(self):
@@ -39,6 +42,18 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertIn("gpu::NoRenderer()", after)
             self.assertIn("mem::Base()", after)
 
+    def test_gpu_dispatch_does_not_bypass_guest_argument_validation(self):
+        by_id = {next(token for token in ("DRAW_VERTICES", "DRAW_INDEXED_VERTICES", "DRAW_VERTICES_UP", "CLEAR_F", "RESOLVE") if token in after): after
+                 for _, after in EOR_DISPATCH_PAIRS}
+        self.assertLess(by_id["DRAW_INDEXED_VERTICES"].index("HulkShaderRange(begin"),
+                        by_id["DRAW_INDEXED_VERTICES"].index("DispatchSourceCall("))
+        self.assertLess(by_id["DRAW_VERTICES_UP"].index("ValidVertexRange"),
+                        by_id["DRAW_VERTICES_UP"].index("DispatchSourceCall("))
+        self.assertLess(by_id["CLEAR_F"].index("ReadRect"),
+                        by_id["CLEAR_F"].index("DispatchSourceCall("))
+        self.assertLess(by_id["RESOLVE"].index("c.stencil"),
+                        by_id["RESOLVE"].index("DispatchSourceCall("))
+
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES",
@@ -50,7 +65,6 @@ class EorHleDispatchTests(unittest.TestCase):
         actual = tuple(after.split("DispatchSourceCall(", 1)[1].split(",", 1)[0].strip()
                        for _, after in EOR_DISPATCH_PAIRS)
         self.assertEqual(actual, expected)
-
 
 if __name__ == "__main__":
     unittest.main()
