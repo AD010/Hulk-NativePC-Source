@@ -156,6 +156,34 @@ host wait limit, invalid output rejection, and explicit DEVICELOST
 on failed completion are new host safety decisions, not claims of
 bit-exact original failure semantics. Open DX12 occlusion scopes
 are rejected instead of submitting an invalid command list.
+## USA XDK 6534 command-ring object layout (offset-only)
+
+The original USA PPC initializes and snapshots the command-ring fields; this
+is not an imported 7978 layout. `D3D_MakeSpace` at 0x82886428 calls the
+segment helpers at 0x828854A8, 0x82885A40 and 0x828862A0. The original init
+path stores the backing base/segment fields at 0x82886C44 and 0x82886C54,
+and its current-segment start at 0x82886C50. The snapshot/restore pair
+0x82884AA0 / 0x82884AD8 moves the main ring pointers and segment state
+between the device object and the saved state block.
+
+The profile now explicitly records:
+
+- `+0x30/+0x34/+0x38`: write pointer, segment end and ring limit;
+- `+0x3A38/+0x3A40/+0x3A50`: backing base, segment size and segment start;
+- `+0x3A54/+0x3A58`: the auxiliary segment reservation cursor and its limit.
+
+`+0x3A54` is advanced by `count << 4` and compared with `+0x3A58` in the
+original helper at 0x828854A8. These are not interchangeable with the main
+write/end/limit triplet. Reserved gaps remain unnamed until their precise
+semantics are traced. `hulk_6534_gpu_ring_layout.h` is an offset-only
+big-endian guest ABI view; production readers must use guest-memory accessors.
+The compiler regression and profile gate reject offset drift.
+
+This does not yet implement the original segmented allocator, packet
+emission, GPU-visible fence delivery or full MakeSpace/WaitForGpu behavior.
+The pinned SDK's scratch-ring reset and CPU-fence shortcut remain unsuitable
+as a certified 6534 implementation. The game-runtime gate stays closed.
+
 Type 9 extended 16-byte results and type 10 remain unresolved at the
 host-runtime boundary. The original CPU-side type-9 reduction is now
 reconstructed separately; it is not yet connected to a real host query-page
