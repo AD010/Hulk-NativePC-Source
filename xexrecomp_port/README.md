@@ -213,9 +213,12 @@ After the guest body returns, the wrapper advances the device fence by two
 when `XDK_Device_KickFences == 1` and queues the writeback ticket. The ticket
 is an ordered `ThreadedBackend::Run` job; it calls `WaitForEventQuery()` on
 the selected native renderer and publishes the big-endian guest fence only
-when that physical wait succeeds. D3D11 uses an event query, D3D12 waits on
-its native fence (including the open-query segmentation path), and Vulkan
-waits on the timeline semaphore. A timeout/device-lost/unsupported result
+when that physical wait succeeds. A separate private marker signal is then
+queued because `ThreadedBackend::PassSignals()` otherwise returns when no
+signal pointer has been registered; that marker is runtime storage and is
+not the game's writeback. D3D11 uses an event query, D3D12 waits on its native
+fence (including the open-query segmentation path), and Vulkan waits on the
+timeline semaphore. A timeout/device-lost/unsupported result
 sets a sticky failure and does not publish completion; the native watchdog
 path then falls back to the original PPC body. No guest return register is
 overwritten.
