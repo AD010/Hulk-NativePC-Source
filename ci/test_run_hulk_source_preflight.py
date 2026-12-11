@@ -37,36 +37,13 @@ class SourceGateTests(unittest.TestCase):
             for forbidden in ('gh release download', 'HULK_PRIVATE_REPO_TOKEN', 'gh release upload'):
                 self.assertNotIn(forbidden, body)
 
-    def test_manual_targets_match_isolated_workflow_jobs(self):
+    def test_only_two_manual_build_targets(self):
         workflow = gate.WORKFLOW.read_text(encoding='utf-8')
         header, jobs = workflow.split('\njobs:\n', 1)
-
-        # The direct XEXRecomp option is explicitly compile-QA only; it is
-        # not the default and must remain isolated from the visual baseline.
-        options = re.findall(r'(?m)^          - ([a-z_0-9]+)$', header)
-        self.assertEqual(options, [
-            'xbox_xexrecomp_qa',
-            'xbox_nativepc_legacy',
-            'pc2008_asi',
-        ])
-        self.assertRegex(header, r'(?m)^        default: xbox_nativepc_legacy$')
-
-        job_targets = {
-            'build': 'xbox_nativepc_legacy',
-            'xexrecomp': 'xbox_xexrecomp_qa',
-            'pc2008_asi': 'pc2008_asi',
-        }
-        job_ids = re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs)
-        self.assertEqual(job_ids, list(job_targets))
-        for job_id, target in job_targets.items():
-            match = re.search(
-                r'(?ms)^  ' + re.escape(job_id) +
-                r':[ \t]*\n(.*?)(?=^  [\w-]+:[ \t]*\n|\Z)',
-                jobs,
-            )
-            self.assertIsNotNone(match, job_id)
-            self.assertIn(f"inputs.target == '{target}'", match.group(1))
-
+        self.assertEqual(re.findall(r'(?m)^          - ([a-z_0-9]+)$', header),
+                         ['xbox_nativepc', 'pc2008_asi'])
+        self.assertEqual(re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs),
+                         ['build', 'pc2008_asi'])
         # A user-requested remote build may arm exactly one marker-only
         # push on main. The ordinary workflow remains manual.
         if re.search(r'(?m)^  push:', header):
