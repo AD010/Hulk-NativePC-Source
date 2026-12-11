@@ -17,11 +17,11 @@ struct DeviceCommandRingView {
     std::array<std::byte, 0x3A38 - 0x3C> reserved_003c{};
     std::uint32_t backing_base;          // device + 0x3A38
     std::array<std::byte, 4> reserved_3a3c{};
-    std::uint32_t segment_size;          // device + 0x3A40
+    std::uint32_t segment_size;          // device + 0x3A40, bytes
     std::array<std::byte, 0x0C> reserved_3a44{};
     std::uint32_t segment_start;         // device + 0x3A50
-    std::uint32_t segment_cursor;        // device + 0x3A54
-    std::uint32_t segment_cursor_limit;  // device + 0x3A58
+    std::uint32_t segment_cursor;        // device + 0x3A54, DWORD units
+    std::uint32_t segment_cursor_limit;  // device + 0x3A58, DWORD units
 };
 static_assert(offsetof(DeviceCommandRingView, write) == 0x30);
 static_assert(offsetof(DeviceCommandRingView, segment_end) == 0x34);
