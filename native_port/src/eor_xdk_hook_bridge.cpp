@@ -3746,7 +3746,10 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                     // archive hash. A prior Resolve remains authoritative.
                     if(!owner && !resolved) {
                       owner=ReadOriginalMaterialSlotOwner(slot,retained->object,
-                          read_material_textures);
+                          [&](const std::array<uint32_t,16>& bound,
+                              OriginalTextureOwners* witnesses) noexcept {
+                            return read_material_textures(bound,witnesses,nullptr);
+                          });
                       if(owner)g_original_texture_owners.Remember(*owner,ReadGuest,guest_base);
                     }
                     if(owner || resolved) {
