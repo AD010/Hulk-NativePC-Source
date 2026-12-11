@@ -144,6 +144,21 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
+# Keep the generic upstream DLL loader for research builds, but expose the
+# same dispatcher entry point required by Hulk's eventual statically linked
+# guest-runtime module. The patch must match the exact pinned SDK source.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_static_dispatch.py"
+    RESULT_VARIABLE static_dispatch_test_status)
+if(NOT static_dispatch_test_status EQUAL 0)
+    message(FATAL_ERROR "Hulk static XEX dispatcher patch regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_static_dispatch.py" "${SDK}"
+    RESULT_VARIABLE static_dispatch_patch_status)
+if(NOT static_dispatch_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XEX static builtin dispatcher patch rejected")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
