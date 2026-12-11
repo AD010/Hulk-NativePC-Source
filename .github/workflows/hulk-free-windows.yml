@@ -1,4 +1,4 @@
-name: Hulk NativePC - Manual Windows Release
+name: Hulk - Manual Windows Build and QA
 on:
   # User directive 2026-11-21: do not start another failing Windows
   # Release while native EoR/Vulkan, in-game UI and actual source issues
@@ -1644,7 +1644,7 @@ jobs:
           $name = "Hulk-XEXRecomp-QA-$short.zip"
           $versioned = Join-Path $env:RUNNER_TEMP $name
           Copy-Item -LiteralPath $env:HULK_XEX_QA_ZIP -Destination $versioned -Force
-          gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
+          gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Private XEXRecomp QA upload failed.' }
           $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash
           Write-Host "[HULK/XEXRECOMP] Private compile-QA package: $name"
