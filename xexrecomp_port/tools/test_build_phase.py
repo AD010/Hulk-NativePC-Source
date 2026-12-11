@@ -55,6 +55,20 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertIn("test_shader_sdk.py:221 (main)", rendered)
         self.assertIn("subprocess command failed", rendered)
 
+
+    def test_preserves_diagnostic_execution_order(self):
+        log = (
+            "[HULK_SHADER_QA] constructors vertex_mode=0 pixel_mode=0\n"
+            "[HULK_SHADER_QA] constructors vertex_mode=0 pixel_mode=2\n"
+        )
+        self.assertEqual(
+            list(diagnostics(log)),
+            [
+                "[HULK_SHADER_QA] constructors vertex_mode=0 pixel_mode=0",
+                "[HULK_SHADER_QA] constructors vertex_mode=0 pixel_mode=2",
+            ],
+        )
+
     def test_reports_safe_shader_progress_marker(self):
         records = list(diagnostics("[HULK_SHADER_QA] metadata fixture compile"))
         self.assertEqual(records, ["[HULK_SHADER_QA] metadata fixture compile"])

@@ -69,10 +69,12 @@ def diagnostics(log):
     """Yield only actionable, sanitized diagnostics from an otherwise private log."""
     lines = log.splitlines()
     emitted = set()
+    records = []
 
     def emit(record):
         if record and record not in emitted and len(emitted) < 30:
             emitted.add(record)
+            records.append(record)
 
     index = 0
     while index < len(lines) and len(emitted) < 30:
@@ -172,7 +174,7 @@ def diagnostics(log):
             emit(f"Python {kind}: {message}" if message else f"Python {kind}")
         index += 1
 
-    yield from emitted
+    yield from records
 
 
 def main():
