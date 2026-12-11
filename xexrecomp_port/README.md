@@ -240,6 +240,8 @@ Source hashes:
 - 82882618..828829C8: 88c3954779691f877f6f8f6636ee1474cd3eb1d234e695a2469778517d63f63f
 - 82882390..82882618: a73d4ed40fa14eac2f44c3d65fde0586c7c214b5f1b3413ab0088edf9916cdb5
 - 8263B468..8263B4A4: 31f94b7dd96a5b9ac01c86aec2059303a383b728f5e50bc6c8a129aaff2e3472
+- 8288AD98..8288B258 (USA EndTiling full PPC body): 123b585c8b1009b5544c014c80fc5c1dbf4e27f6cbc038d9c027a43c3cbfbe98
+- 82886428..82886524 (USA MakeSpace full PPC body): b84fc4331563e192a0b7733d833fa594b1c79e5bbc400167eb673abc8b541da6
 
 Portable tests: 100254 ABI/generation/publication scenarios on each of
 GCC and Clang, C++20, ASan/UBSan, no AVX/AVX2. The backend patches
