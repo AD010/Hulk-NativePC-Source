@@ -145,6 +145,7 @@ def main() -> None:
     if "ReadRegisters(dev, s);" not in resolve_to or "Backend()->Resolve(s, r);" not in resolve_to:
         raise SystemExit("ResolveTo no longer imports guest state and submits a native resolve")
 
+    read_registers = extract_body(source, "void ReadRegisters(uint32_t dev, gpu::State& s, uint32_t* raw = nullptr, bool tiling = true)")
     selected_tiles = extract_body(source, "gpu::Rect SelectedTiles()")
     draw_tiles = extract_body(source, "void DrawTiles(gpu::Backend* backend, gpu::State& s, const gpu::DrawArgs& a)")
     if "g_tiling.select >> (2 * i) & 3" not in selected_tiles:
@@ -162,7 +163,6 @@ def main() -> None:
 
     if "HLE_FUNC(D3DDevice_SetViewport)" in source:
         raise SystemExit("SetViewport should remain the original guest PPC function")
-    read_registers = extract_body(source, "void ReadRegisters(uint32_t dev, gpu::State& s, uint32_t* raw = nullptr, bool tiling = true)")
     read_device = extract_body(source, "void ReadDevice(uint32_t dev, gpu::State& s, uint32_t* raw, bool tiling)")
     draw_body = extract_body(source, "void Draw(uint32_t dev, gpu::DrawArgs& a, uint32_t up_data = 0, uint32_t up_bytes = 0, uint32_t up_stride = 0)")
     if "ReadRegisters(dev, s, raw, tiling);" not in read_device:
