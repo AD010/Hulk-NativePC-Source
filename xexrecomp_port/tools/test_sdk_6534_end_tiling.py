@@ -25,6 +25,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--layout", type=Path, required=True)
+    parser.add_argument("--game-config", type=Path, required=True)
     args = parser.parse_args()
     with args.layout.open("rb") as stream:
         layout = tomllib.load(stream)["layout"]
@@ -41,6 +42,21 @@ def main() -> None:
 
     source_path = args.sdk / "runtime" / "xdk" / "d3d9.cpp"
     source = source_path.read_text(encoding="utf-8")
+    with args.game_config.open("rb") as stream:
+        game_config = tomllib.load(stream)
+    symbols = game_config["symbols"]
+    expected_symbols = {
+        "D3DDevice_EndTiling": 0x8288AD98,
+        "D3DDevice_Resolve": 0x828897F8,
+        "D3DDevice_SetPredication": 0x8288A788,
+        "D3DDevice_SetViewport": 0x8287F188,
+        "D3D_MakeSpace": 0x82886428,
+        "D3D_WaitForGpu": 0x8287B230,
+    }
+    for name, expected in expected_symbols.items():
+        if symbols.get(name) != expected:
+            raise SystemExit(f"USA 6534 EndTiling call-target mismatch: {name}")
+
     backend_header = (args.sdk / "runtime" / "gpu" / "backend.h").read_text(encoding="utf-8")
     d3d11 = (args.sdk / "runtime" / "gpu" / "d3d11.cpp").read_text(encoding="utf-8")
     d3d12 = (args.sdk / "runtime" / "gpu" / "d3d12.cpp").read_text(encoding="utf-8")
@@ -121,6 +137,28 @@ def main() -> None:
     for token in ("Flush()", "ran_.load(std::memory_order_acquire) < reading"):
         if token not in threaded_pass:
             raise SystemExit("ThreadedBackend::PassSignals no longer waits for ordered native job completion")
+
+    resolve_body = extract_body(source, "HLE_FUNC(D3DDevice_Resolve)")
+    if "ResolveTo(a[0], c);" not in resolve_body:
+        raise SystemExit("D3DDevice_Resolve no longer reaches the native ResolveTo path")
+
+    predication_body = extract_body(source, "PPC_FUNC(GUEST(D3DDevice_SetPredication))")
+    predication_guest = predication_body.find("GUEST_ORIG(D3DDevice_SetPredication)(ctx, base);")
+    predication_host = predication_body.find("g_tiling.select = select;")
+    if predication_guest < 0 or predication_host <= predication_guest:
+        raise SystemExit("SetPredication must execute original PPC before updating host tile selection")
+
+    if "HLE_FUNC(D3DDevice_SetViewport)" in source:
+        raise SystemExit("SetViewport should remain the original guest PPC function")
+    read_registers = extract_body(source, "void ReadRegisters(uint32_t dev, gpu::State& s, uint32_t* raw = nullptr, bool tiling = true)")
+    read_device = extract_body(source, "void ReadDevice(uint32_t dev, gpu::State& s, uint32_t* raw, bool tiling)")
+    draw_body = extract_body(source, "void Draw(uint32_t dev, gpu::DrawArgs& a, uint32_t up_data = 0, uint32_t up_bytes = 0, uint32_t up_stride = 0)")
+    if "ReadRegisters(dev, s, raw, tiling);" not in read_device:
+        raise SystemExit("ReadDevice no longer imports the guest register shadow")
+    if "ReadDevice(dev, s, raw, true);" not in draw_body:
+        raise SystemExit("Draw no longer consumes the guest viewport/register shadow")
+    if "s.tiled_width" not in read_registers or "s.tiled_height" not in read_registers:
+        raise SystemExit("ReadRegisters lost the tiled dimensions used by native Draw")
 
     marker = "PPC_FUNC(GUEST(D3DDevice_EndTiling))"
     body = extract_body(source, marker)
