@@ -206,7 +206,7 @@ Portable test: GCC and Clang, C++20, ASan/UBSan, no AVX or AVX2:
 
 Before a new Draw prepares any state, a busy oldest query slot is
 submitted if necessary, then waited for on its actual Vulkan timeline
-value. The five-second existing QA timeout bounds this rare pressure
+value. The five-second native wait bound applies only to this rare pool-pressure path
 path. No active Draw or its local bindings are interrupted. Device
 loss and an unavailable result remain distinct from success. The
 threaded renderer's two sample-carry additions now saturate instead
@@ -312,7 +312,7 @@ Source anchors and reverse normalization checked against pinned SDK.
 No actual Vulkan-driver, Windows runtime or game validation in this pass.
 The production EoR target remains unchanged.
 
-## Shared native Documents slot (direct XEXRecomp QA)
+## Shared native Documents slot (direct XEXRecomp runtime)
 
 The pinned XAM content source (blob 644a9fabb9f5f12a8c3d0173d385df920359f93c) previously used its own
 Content/XUID/title/type folder and destructive dispositions. The title-specific
@@ -342,13 +342,13 @@ ASan/UBSan, strict warnings, on actual temporary files on Linux. The tests
 cover first publication, replacement and previous backup, invalid save
 mutations, intervening snapshot changes, invalid metadata, legacy metadata,
 unknown staged files, unrelated stage and symlink rejection and preservation
-of a separate retail file. The same fixture is wired to Windows QA; Windows
+of a separate retail file. The same fixture is wired into the Windows runtime build; Windows
 and real title save lifecycle have not been tested yet.
 
 ### Native Vulkan recording admission regression
 
 The six checked Begin call sites from 69c08333c339 now have a configure-time
-QA regression that extracts the actual patched method. The fixture is the
+build-time regression that extracts the actual patched method. The fixture is the
 same Git blob ef998e1b4e33bd742730220b99221ad874ef132a that passed locally;
 the method body FNV-1a32 was 2788fc32 (1455 bytes without the final newline).
 GCC and Clang C++20 with ASan/UBSan and strict warnings each reran 4608
@@ -375,7 +375,7 @@ Local GCC and Clang C++20 strict warnings, ASan/UBSan, no AVX: 7168
 Acquire scenarios per compiler passed with a mocked Vulkan API.
 Fixture Git blob 9e276f9539e2f5d9041fb2ac2d1827d8f5644008 and exact
 patched method FNV-1a32 78a27cad (980 bytes without newline).
-The fixture extracts the actual method during QA configure. Other
+The fixture extracts the actual method during runtime configuration. Other
 WSI changes checked by pinned source anchor reversal, not executed on
 a Vulkan device. No Windows or live Alt+Tab validation, no EoR changes.
 
@@ -399,7 +399,7 @@ passed 512 real-filesystem scenarios covering mount collisions, stale
 identities, resize success/failure, unrelated file preservation and
 refusal to publish on altered ownership or latched failure. Local test
 blob ccc170ac87caa4884af68854a6b4d46045ded15f, extracted methods
-3034 bytes, FNV-1a32 a3ae44b5. QA extracts the same methods during
+3034 bytes, FNV-1a32 a3ae44b5. Runtime configuration extracts the same methods during
 configure. This is not a full kernel compile, actual title call trace,
 concurrent stress test or proof of crash-safe cross-process saving.
 The broader path/transfer changes were checked against the pinned
