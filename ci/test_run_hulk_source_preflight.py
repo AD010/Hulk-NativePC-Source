@@ -37,19 +37,31 @@ class SourceGateTests(unittest.TestCase):
             for forbidden in ('gh release download', 'HULK_PRIVATE_REPO_TOKEN', 'gh release upload'):
                 self.assertNotIn(forbidden, body)
 
-    def test_only_two_manual_build_targets(self):
+    def test_manual_targets_match_isolated_workflow_jobs(self):
         workflow = gate.WORKFLOW.read_text(encoding='utf-8')
         header, jobs = workflow.split('\njobs:\n', 1)
-        self.assertEqual(re.findall(r'(?m)^          - ([a-z_0-9]+)$', header),
-                         ['xbox_nativepc', 'pc2008_asi'])
-        self.assertEqual(re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs),
-                         ['build', 'pc2008_asi'])
+
+        # The direct XEXRecomp option is explicitly compile-QA only; it is
+        # not the default and must remain isolated from the visual baseline.
+        options = re.findall(r'(?m)^          - ([a-z_0-9]+)$', header)
+        self.assertEqual(options, [
+            'xbox_xexrecomp_qa',
+            'xbox_nativepc_legacy',
+            'pc2008_asi',
+        ])
+        self.assertRegex(header, r'(?m)^        default: xbox_nativepc_legacy$')
+
+        job_ids = re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs)
+        self.assertEqual(job_ids, ['build', 'xexrecomp', 'pc2008_asi'])
+        for target in options:
+            self.assertIn(f"inputs.target == '{target}'", jobs)
+
         # A user-requested remote build may arm exactly one marker-only
         # push on main. The ordinary workflow remains manual.
         if re.search(r'(?m)^  push:', header):
             self.assertEqual(len(re.findall(r'(?m)^  push:', header)), 1)
-            self.assertIn("  push:\n    branches: [main]\n"
-                          "    paths: ['ci/hulk-release-request-2026-11-30.txt']\n", header)
+            self.assertIn("  push:\\n    branches: [main]\\n"
+                          "    paths: ['ci/hulk-release-request-2026-11-30.txt']\\n", header)
             self.assertIn("github.event.head_commit.message == 'Owner-requested one-time Windows Release 2026-12-09 after 408 native corrections'", jobs)
         else:
             self.assertNotIn("github.event.head_commit.message ==", jobs)
