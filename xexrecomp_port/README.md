@@ -172,8 +172,13 @@ The profile now explicitly records:
 - `+0x3A38/+0x3A40/+0x3A50`: backing base, segment size and segment start;
 - `+0x3A54/+0x3A58`: the auxiliary segment reservation cursor and its limit.
 
-`+0x3A54` is advanced by `count << 4` and compared with `+0x3A58` in the
-original helper at 0x828854A8. These are not interchangeable with the main
+`+0x3A54` is a cursor measured in DWORDs: helper 0x828854A8 performs
+`cursor += count << 2`, then compares it with `+0x3A58`, whose initial value
+is the backing-area byte size divided by four. Thus each requested unit
+consumes four DWORDs (16 bytes); for the `count=4` call in `D3D_MakeSpace`,
+the cursor advances by 16 DWORDs (64 bytes). The separate `+0x3A40` field is
+the main ring segment size in bytes (initialized from the ring size / 32).
+These are not interchangeable with the main
 write/end/limit triplet. Reserved gaps remain unnamed until their precise
 semantics are traced. `hulk_6534_gpu_ring_layout.h` is an offset-only
 big-endian guest ABI view; production readers must use guest-memory accessors.
