@@ -104,8 +104,9 @@ def diagnostics(log):
                     f'{path}:{match["line"]}:{match["col"]}: '
                     f'{match["kind"]}: {message}'
                 )
-            index += 1
-            continue
+                index += 1
+                continue
+            # Let the private-path classifier below emit only a safe label.
 
         fixture = TEMP_CPP.search(line)
         if fixture:
