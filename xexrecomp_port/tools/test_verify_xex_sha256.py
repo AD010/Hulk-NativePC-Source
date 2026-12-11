@@ -56,7 +56,12 @@ class VerifyXexSha256Tests(unittest.TestCase):
             content,
             flags=re.MULTILINE,
         )
-        self.assertEqual(configured, [expected.upper()])
+        self.assertTrue(configured, "workflow must pin the USA XEX digest in every runtime job")
+        self.assertEqual(
+            [value.upper() for value in configured],
+            [expected.upper()] * len(configured),
+            "every workflow job must use the same authenticated USA XEX digest",
+        )
 
     def test_cli_rejects_mismatching_file(self):
         script = Path(__file__).with_name("verify_xex_sha256.py")

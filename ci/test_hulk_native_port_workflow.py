@@ -68,7 +68,14 @@ class NativePortWorkflowTests(unittest.TestCase):
             "      - name: Save NativePC diagnostics privately on failure", 1)[0]
         self.assertIn("gh release upload hulk-ci-input-on-publish", delivery)
         self.assertIn("Refusing to overwrite an existing versioned NativePC ZIP", delivery)
-        self.assertNotIn("--clobber", delivery)
+        self.assertIn("for ($attempt = 1; $attempt -le 5; $attempt++)", delivery)
+        self.assertIn("gh release download hulk-ci-input-on-publish", delivery)
+        self.assertIn("Get-FileHash -LiteralPath $remotePath -Algorithm SHA256", delivery)
+        self.assertIn("$remoteHash -cne $localDigest", delivery)
+        self.assertIn("Start-Sleep -Seconds", delivery)
+        self.assertNotRegex(delivery, r"gh release upload[^\\r\\n]*--clobber")
+        self.assertNotIn("actions/upload-artifact@", job)
+        self.assertNotIn("Hulk-NativePC-Compiled-", job)
         self.assertNotIn("actions/upload-artifact@", job)
         self.assertNotIn("Hulk-NativePC-Compiled-", job)
 

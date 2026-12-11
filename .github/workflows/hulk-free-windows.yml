@@ -302,12 +302,63 @@ jobs:
           $existing = ($assetJson | ConvertFrom-Json).assets | Where-Object { $_.name -ceq $versionedName }
           if ($existing) { throw "Refusing to overwrite an existing versioned NativePC ZIP: $versionedName" }
 
-          gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
-          if ($LASTEXITCODE -ne 0) { throw 'Private NativePC ZIP upload failed' }
-          $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash.ToLowerInvariant()
+          $localDigest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedLength = (Get-Item -LiteralPath $versioned).Length
+          $verifyDir = Join-Path $env:RUNNER_TEMP "hulk-nativepc-release-verify-$($env:GITHUB_RUN_ID)"
+          $uploadVerified = $false
+          $lastUploadError = 'Private release asset was not visible after upload.'
+          # GitHub's uploads endpoint can return HTTP 5xx after accepting or
+          # while processing an asset. Re-list after EVERY attempt, and only
+          # accept a published file whose downloaded bytes match this ZIP.
+          # Never overwrite an existing versioned asset.
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            $assetJson = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
+            if ($LASTEXITCODE -ne 0) {
+              $lastUploadError = "Private release asset listing failed on attempt $attempt."
+            } else {
+              $published = ($assetJson | ConvertFrom-Json).assets |
+                Where-Object { $_.name -ceq $versionedName }
+              if ($published) {
+                if ([int64]$published.size -ne [int64]$expectedLength) {
+                  throw "Published NativePC ZIP size differs from the verified local file: $versionedName"
+                }
+                if (Test-Path -LiteralPath $verifyDir) {
+                  Remove-Item -LiteralPath $verifyDir -Recurse -Force
+                }
+                New-Item -ItemType Directory -Path $verifyDir -Force | Out-Null
+                gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $versionedName --dir $verifyDir
+                if ($LASTEXITCODE -eq 0) {
+                  $remotePath = Join-Path $verifyDir $versionedName
+                  if (-not (Test-Path -LiteralPath $remotePath -PathType Leaf)) {
+                    throw "GitHub reported the NativePC ZIP but did not download the named asset: $versionedName"
+                  }
+                  $remoteHash = (Get-FileHash -LiteralPath $remotePath -Algorithm SHA256).Hash.ToLowerInvariant()
+                  if ($remoteHash -cne $localDigest) {
+                    throw "Downloaded private NativePC ZIP digest differs from the verified local file: $versionedName"
+                  }
+                  $uploadVerified = $true
+                  break
+                }
+                $lastUploadError = "Published NativePC ZIP could not be downloaded for verification on attempt $attempt."
+              } else {
+                gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
+                if ($LASTEXITCODE -ne 0) {
+                  $lastUploadError = "Private NativePC ZIP upload returned an error on attempt $attempt."
+                } else {
+                  $lastUploadError = "Upload returned success but the asset was not yet visible on attempt $attempt."
+                }
+              }
+            }
+            if (-not $uploadVerified -and $attempt -lt 5) {
+              $delay = [int][Math]::Min(2 * [Math]::Pow(2, $attempt - 1), 16)
+              Start-Sleep -Seconds $delay
+            }
+          }
+          if (-not $uploadVerified) { throw $lastUploadError }
+          $digest = $localDigest
           Write-Host "[HULK/NATIVE_PORT] Private release asset: $versionedName"
           Write-Host "[HULK/NATIVE_PORT] ZIP SHA256: $digest"
-          Write-Host '[HULK/NATIVE_PORT] Previous private game ZIPs remain unchanged; no public game release or Actions artifact was created.'
+          Write-Host '[HULK/NATIVE_PORT] Downloaded private asset matched the locally verified ZIP byte-for-byte; no public game release or Actions artifact was created.'
       - name: Save NativePC diagnostics privately on failure
         if: failure()
         continue-on-error: true
