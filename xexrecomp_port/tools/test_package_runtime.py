@@ -19,7 +19,7 @@ class PackageTests(unittest.TestCase):
                     p.write_bytes(name.encode())
             put(build, 'HulkXexNative.exe dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt avcodec-62.dll avutil-60.dll swresample-6.dll compiler/clang.exe compiler/lld-link.exe compiler/xex_recomp.exe compiler/LLVM-LICENSE.txt compiler/HulkXexNative.lib compiler/config/game.toml compiler/config/game.overrides compiler/config/game.stubs compiler/xdk/6534/layout.toml compiler/include/cpu/ppc_ops.h compiler/include/cpu/ppc_vmx.h compiler/include/cpu/ppc_context.h compiler/include/freestanding/cstdint HulkXexNative.dll assets/default.xex generated/game/ppc_recomp.0.cpp compiler/work/game/default.xex compiler/work/game/game.obj rexgpu-xenos.dll')
             put(crt, 'msvcp140.dll vcruntime140.dll vcruntime140_1.dll')
-            put(project, 'LICENSE.upstream.txt QA-README.txt')
+            put(project, 'LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt')
             package(build, crt, project, output, 'a' * 40)
             with zipfile.ZipFile(output) as z:
                 names = set(z.namelist())
@@ -30,7 +30,7 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(manifest['revision'], 'a' * 40)
                 for n, sha in manifest['sha256'].items():
                     self.assertEqual(hashlib.sha256(z.read(n)).hexdigest(), sha)
-                self.assertEqual(names, set(manifest['sha256']) | {'assets/', 'QA-MANIFEST.json'})
+                self.assertEqual(names, set(manifest['sha256']) | {'assets/', 'NATIVEPC-MANIFEST.json'})
             original = output.read_bytes()
             put(build, 'avcodec-99.dll')
             with self.assertRaises(ValueError): package(build, crt, project, output, 'a' * 40)
