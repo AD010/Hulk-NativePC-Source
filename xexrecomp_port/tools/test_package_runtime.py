@@ -9,6 +9,16 @@ from package_runtime import package
 
 
 class PackageTests(unittest.TestCase):
+    def test_release_target_and_cpu_isa_are_portable(self):
+        root = Path(__file__).resolve().parents[1]
+        cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+        game_info = (root / "src/common/game_info.cpp").read_text(encoding="utf-8")
+        game_config = (root / "config/game.toml").read_text(encoding="utf-8")
+        self.assertIn("target_compile_options(Hulk_code PRIVATE -march=x86-64-v3)", cmake)
+        self.assertIn('.images = {{"default.xex", "Hulk"}}', game_info)
+        self.assertIn('library = "Hulk.dll"', game_config)
+        self.assertNotIn('library = "HulkXexNative.dll"', game_config)
+
     def test_standalone_allowlist_and_manifest(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -49,6 +59,7 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(manifest["game_code"], "Hulk.dll")
                 self.assertEqual(manifest["authenticated_input"]["sha256"], "b" * 64)
                 self.assertEqual(manifest["game_code_mode"], "prebuilt-only; no end-user compiler")
+                self.assertEqual(manifest["cpu_baseline"], "x86-64-v3 (AVX2)")
                 for name, digest in manifest["sha256"].items():
                     self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest)
                 self.assertEqual(names, set(manifest["sha256"]) | {"assets/", "NATIVEPC-MANIFEST.json"})

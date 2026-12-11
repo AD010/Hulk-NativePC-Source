@@ -42,6 +42,7 @@ def package(build, crt, project, output, revision, xex_sha256):
         "executable": "Hulk.exe",
         "game_code": "Hulk.dll",
         "game_code_mode": "prebuilt-only; no end-user compiler",
+        "cpu_baseline": "x86-64-v3 (AVX2)",
         "authenticated_input": {"filename": "default.xex", "sha256": xex_sha256.lower()},
         "status": "standalone XEXRecomp integration candidate; EoR/gameplay parity not certified",
         "sha256": hashes,

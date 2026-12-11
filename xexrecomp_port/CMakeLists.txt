@@ -258,6 +258,10 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     add_xex_image(Hulk default.xex game.toml ${GAME_PARTITIONS} game)
     target_link_libraries(Hulk PRIVATE shell32 ole32 uuid)
     target_compile_definitions(Hulk PRIVATE HULK_PREBUILT_GAME_CODE_ONLY=1)
+    # This DLL is built on CI but runs on the user's CPU. Override upstream's
+    # -march=native so the artifact never inherits the Actions runner ISA.
+    # x86-64-v3 retains AVX2 while making the required baseline explicit.
+    target_compile_options(Hulk_code PRIVATE -march=x86-64-v3)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
     # Pinned upstream FindOverrides scans all title src files and the optional

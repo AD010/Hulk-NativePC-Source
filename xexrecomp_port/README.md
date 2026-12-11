@@ -439,3 +439,12 @@ Draw/Resolve/Present pipeline. The candidate also still inherits the upstream
 SDK ImGui/settings layer. Do not describe this package as EoR-rendered or as
 the completed PC release until those systems and the acceptance matrix below
 are satisfied.
+
+
+### Prebuilt game-code CPU target
+
+The retail-shaped candidate compiles the generated game-code DLL for the
+explicit `x86-64-v3` baseline (AVX2), overriding upstream `-march=native`.
+That prevents a binary produced on a hosted Actions runner from accidentally
+depending on that runner's exact CPU model. The package manifest records the
+baseline; CPUs without AVX2 are outside this candidate's support floor.

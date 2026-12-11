@@ -54,6 +54,10 @@ It is not yet the final retail game release:
   migration, PC input/menu parity and stable gameplay performance are not
   certified by a successful compile or isolated GPU pixel tests.
 
-The manifest records the source revision, authenticated USA XEX fingerprint
-and SHA-256 of every packaged file. Do not mix Hulk.exe and Hulk.dll from
-different builds. Keep existing game data and saves separate.
+The prebuilt game-code DLL targets the explicit x86-64-v3 CPU baseline
+(AVX2), not the build runner's native CPU. A CPU without AVX2 cannot run this
+candidate package.
+
+The manifest records the source revision, authenticated USA XEX fingerprint,
+CPU baseline and SHA-256 of every packaged file. Do not mix Hulk.exe and
+Hulk.dll from different builds. Keep existing game data and saves separate.
