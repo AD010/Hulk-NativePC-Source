@@ -38,7 +38,7 @@ def package(build, crt, project, output, revision):
         add(name, crt / name)
         add('compiler/' + name, crt / name)
     add('LICENSE.upstream.txt', project / 'LICENSE.upstream.txt')
-    add('NATIVEPC-RUNTIME-README.txt', project / 'QA-README.txt')
+    add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
     # Never traverse assets, generated code, compiler/work, or the build root.
     # A complete game DLL is deliberately excluded: the user's own XEX
     # is translated by the included compiler on first start.
@@ -56,7 +56,7 @@ def package(build, crt, project, output, revision):
             z.writestr('assets/', '')
             z.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2) + '\n')
         with zipfile.ZipFile(temp) as z:
-            if z.testzip() or set(z.namelist()) != set(files) | {'assets/', 'QA-MANIFEST.json'}:
+            if z.testzip() or set(z.namelist()) != set(files) | {'assets/', 'NATIVEPC-MANIFEST.json'}:
                 raise ValueError('NativePC runtime archive verification failed')
         temp.replace(output)
     finally:
