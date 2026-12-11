@@ -92,27 +92,39 @@ static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
     case 29:format=TEX_FORMAT_RGBA16_FLOAT;break;
     default:throw std::invalid_argument("Runtime pixel format unsupported");
   }
-  std::vector<std::byte> expanded;
-  TextureSubResData initial{};
-  initial.pData=image.pixels.data();initial.Stride=image.row_pitch;
-  // Original format 2 remains one byte per texel. The exact RRRR
-  // shader view is created after allocation, just like archive R8.
-  if(xdk::RuntimePixelOpaqueAlpha(image)) {
-    expanded=xdk::PrepareRuntimeOpaqueAlpha(image);
-    if(expanded.size()!=image.pixels.size())
-      throw std::invalid_argument("Invalid original opaque-alpha runtime image");
-    initial.pData=expanded.data();
-  }
+  if(one_dimensional && !image.lower_mips.empty())
+    throw std::invalid_argument("Original runtime 1D row unexpectedly has lower mip levels");
+  // Every real guest level is uploaded separately. Do not synthesize a
+  // lower mip from the base image: the XDK fetch has already supplied the
+  // exact address/layout and CaptureRuntimePixelImage retained those bytes.
+  std::vector<std::vector<std::byte>> expanded;
+  std::vector<TextureSubResData> subresources;
+  subresources.reserve(1u+image.lower_mips.size());
+  const bool opaque_alpha=xdk::RuntimePixelOpaqueAlpha(image);
+  const auto append=[&](const std::vector<std::byte>& pixels,uint32_t row_pitch) {
+    TextureSubResData sub{};
+    sub.pData=pixels.data();sub.Stride=row_pitch;
+    if(opaque_alpha) {
+      expanded.push_back(pixels);
+      for(size_t i=3;i<expanded.back().size();i+=4)expanded.back()[i]=std::byte{255};
+      sub.pData=expanded.back().data();
+    }
+    subresources.push_back(sub);
+  };
+  append(image.pixels,image.row_pitch);
+  for(const auto& mip:image.lower_mips)append(mip.pixels,mip.row_pitch);
   TextureDesc desc{};
-  desc.Name="Original EoR captured runtime pixel image";
+  desc.Name="Original EoR captured runtime pixel mip chain";
   desc.Type=one_dimensional?RESOURCE_DIM_TEX_1D:RESOURCE_DIM_TEX_2D;
   desc.Width=image.width;desc.Height=image.height;
-  desc.Format=format;desc.ArraySize=1;desc.MipLevels=1;desc.SampleCount=1;
+  desc.Format=format;desc.ArraySize=1;
+  desc.MipLevels=static_cast<Uint32>(subresources.size());desc.SampleCount=1;
   desc.Usage=USAGE_IMMUTABLE;desc.BindFlags=BIND_SHADER_RESOURCE;
-  TextureData data{};data.pSubResources=&initial;data.NumSubresources=1;
+  TextureData data{};data.pSubResources=subresources.data();
+  data.NumSubresources=static_cast<Uint32>(subresources.size());
   UploadedEorTexture result;
   result.original_runtime_texture_guest_object=image.guest_object;
-  result.original_runtime_fetch=image.fetch;result.original_mip_levels=1;
+  result.original_runtime_fetch=image.fetch;result.original_mip_levels=desc.MipLevels;
   result.view_kind=view;
   device->CreateTexture(desc,&data,&result.host_texture);
   if(format==TEX_FORMAT_R8_UNORM && !result.InitializeReplicatedR8View())
