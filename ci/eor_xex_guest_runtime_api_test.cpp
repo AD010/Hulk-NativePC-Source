@@ -32,6 +32,7 @@ int main() {
     static_assert(HULK_XEX_GUEST_ADDRESS_SPACE_BYTES == (uint64_t{1} << 32));
     static_assert(HULK_XEX_GUEST_PHYSICAL_4K_WINDOW == 0xE0000000u);
     static_assert(HULK_XEX_GUEST_PHYSICAL_4K_HOST_BIAS == 0x1000u);
+    static_assert(HULK_XEX_D3DDEVICE_END_VERTICES == 0x8288D8F8u);
     static_assert(std::is_standard_layout_v<HulkXexHostServicesV1>);
     static_assert(std::is_trivially_copyable_v<HulkXexGuestCallV1>);
 
