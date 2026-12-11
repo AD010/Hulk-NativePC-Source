@@ -45,6 +45,15 @@ int main() {
     hulk::eor::guest::XexPpcContextView<HulkXexPpcRegistersV1> view(registers);
     assert(view.r1.u32 == 1u);
     assert(view.r3.u64 == registers.r[3]);
+    assert(view.r4.u64 == registers.r[4]);
+    assert(view.r5.u64 == registers.r[5]);
+    assert(view.r6.u64 == registers.r[6]);
+    assert(view.r7.u64 == registers.r[7]);
+    assert(view.r8.u64 == registers.r[8]);
+    assert(view.r9.u64 == registers.r[9]);
+    assert(view.r10.u64 == registers.r[10]);
+    assert(view.r27.u64 == registers.r[27]);
+    assert(view.r28.u64 == registers.r[28]);
     assert(view.r31.u64 == registers.r[31]);
     assert(view.f1.f64 == 123.25);
     assert(view.lr == 0x82401234u);

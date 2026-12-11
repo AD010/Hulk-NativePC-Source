@@ -2,6 +2,8 @@
 // Never writes guest memory, never bypasses the original NativeX or Xenos.
 // This is an input provenance oracle, not a completed Vulkan renderer.
 #include "eor_xdk_hook_bridge.h"
+#include "eor_xex_source_capture.h"
+#include "eor_xex_guest_context_view.h"
 #include "eor_original_retained_texture.h"
 #include "eor_engine_material_pass.h"
 #include "eor_engine_index_allocation.h"
@@ -3260,8 +3262,9 @@ void DispatchOriginalRetainedSetTexture(PPCContext& ctx,uint8_t* base,PPCFunc* o
     g_retained_texture_bindings.Finish(base,call,after);
   }
 }
-void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
-                    uint8_t* guest_base) {
+template <typename Context>
+void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
+                               uint8_t* guest_base) {
   if (!CaptureEnabled()) return;
   const EorHookTimer profile{g_draw_hook_cost};
   EorDrawPhaseTimer phases;
@@ -3969,8 +3972,14 @@ void CapturePpcDraw(Kind kind, uint32_t guest, const PPCContext& ctx,
     g_frame_shader_complete.store(false,std::memory_order_relaxed);
   g_collector.Record(std::move(draw));
 }
-void CapturePpcCommand(CommandKind kind,uint32_t guest,
-                       const PPCContext& ctx,uint8_t* guest_base) {
+
+void CapturePpcDraw(Kind kind,uint32_t guest,const PPCContext& ctx,
+                    uint8_t* guest_base) {
+  CapturePpcDrawWithContext(kind,guest,ctx,guest_base);
+}
+template <typename Context>
+void CapturePpcCommandWithContext(CommandKind kind,uint32_t guest,
+                       const Context& ctx,uint8_t* guest_base) {
   if(!CaptureEnabled())return;
   const EorHookTimer profile{g_command_hook_cost};
   RawCommand event{kind,guest,static_cast<uint32_t>(ctx.lr),
@@ -4061,6 +4070,11 @@ void CapturePpcCommand(CommandKind kind,uint32_t guest,
     g_frame_shader_complete.store(false,std::memory_order_relaxed);
   g_collector.RecordCommand(event);
 }
+
+void CapturePpcCommand(CommandKind kind,uint32_t guest,
+                       const PPCContext& ctx,uint8_t* guest_base) {
+  CapturePpcCommandWithContext(kind,guest,ctx,guest_base);
+}
 void CaptureOriginalSourceCall(OriginalSourceCall role,uint32_t guest,
     const PPCContext& ctx,uint8_t* base) {
   if(!CaptureEnabled())return;
@@ -4076,6 +4090,58 @@ void CaptureOriginalSourceCall(OriginalSourceCall role,uint32_t guest,
     case OriginalSourceCall::EndTiling: CapturePpcCommand(CommandKind::EndTiling,guest,ctx,base); break;
     case OriginalSourceCall::Present: CapturePpcCommand(CommandKind::Present,guest,ctx,base); break;
     default: break;
+  }
+}
+
+int32_t CaptureOriginalXexSourceCall(
+    uint32_t function,const HulkXexPpcRegistersV1& source,
+    uint8_t* base) noexcept {
+  if(!base)return HULK_XEX_BRIDGE_INVALID_ARGUMENT;
+  if(!CaptureEnabled())return HULK_XEX_BRIDGE_CAPTURE_DISABLED;
+  try {
+    // Preserve the XEX guest's native r[32]/f[32]/lr layout. The view
+    // exposes only registers consumed by EoR source capture; it does not
+    // construct or alias the old ReXGlue PPCContext.
+    auto registers=source;
+    XexPpcContextView<HulkXexPpcRegistersV1> context(registers);
+    switch(function) {
+      case HULK_XEX_D3DDEVICE_DRAW_VERTICES:
+        CapturePpcDrawWithContext(Kind::DrawVertices,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES:
+        CapturePpcDrawWithContext(Kind::DrawIndexedVertices,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP:
+        CapturePpcDrawWithContext(Kind::DrawVerticesUP,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_SET_RENDER_TARGET:
+        CapturePpcCommandWithContext(CommandKind::SetRenderTarget,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_SET_DEPTH_STENCIL_SURFACE:
+        CapturePpcCommandWithContext(CommandKind::SetDepthStencilSurface,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_CLEAR_F:
+        CapturePpcCommandWithContext(CommandKind::ClearF,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_RESOLVE:
+        CapturePpcCommandWithContext(CommandKind::Resolve,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_BEGIN_TILING:
+        CapturePpcCommandWithContext(CommandKind::BeginTiling,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_END_TILING:
+        CapturePpcCommandWithContext(CommandKind::EndTiling,function,context,base);
+        break;
+      case HULK_XEX_D3DDEVICE_SWAP:
+        CapturePpcCommandWithContext(CommandKind::Present,function,context,base);
+        FinishOriginalPresent();
+        break;
+      default:
+        return HULK_XEX_BRIDGE_UNHANDLED;
+    }
+    return HULK_XEX_BRIDGE_OK;
+  } catch(...) {
+    return HULK_XEX_BRIDGE_EXCEPTION;
   }
 }
 #if !defined(HULK_EOR_ONLY)
