@@ -116,7 +116,10 @@ kernel exports; physical PM4 ring consumption is not implemented. Type-9
 still lacks the real tiled GPU query-page producer/readback, endian/cache
 visibility and query lifetime. The native GPU fence bridge is source-wired
 to D3D11 event, D3D12 fence and Vulkan timeline waits but has not run on
-Windows or hardware. The full game target remains gated.
+Windows or hardware. In CPU-fence mode the patched `WaitForGpu` deliberately
+falls back to original PPC after draining the native queue; the watchdog
+shortcut is denied unless the guest CPU-fence bit is proven clear, preserving
+its requested-ticket comparison and original timeout/recovery. The full game target remains gated.
 
 ## Complete required layout key set (not full runtime certification)
 
