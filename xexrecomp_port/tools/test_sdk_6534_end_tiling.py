@@ -53,6 +53,7 @@ def main() -> None:
         "renderer.WaitForEventQuery()",
         "g_hulk_gpu_fence_failed.store(true, std::memory_order_release);",
         "std::atomic_ref<uint32_t> at(*where);",
+        "if (!where || (reinterpret_cast<uintptr_t>(where) & 3u))",
         "at.compare_exchange_weak(",
         "uint32_t g_hulk_gpu_fence_barrier = 0;",
         "std::atomic<uint32_t> g_hulk_gpu_fence_barrier_value{0};",
@@ -106,6 +107,13 @@ def main() -> None:
     if threaded_pass.find("Flush()") > threaded_pass.find("if (!signal_where_) return;"):
         raise SystemExit("ThreadedBackend must flush before checking the marker")
     threaded_run = extract_body(threaded, "void Run(std::function<void(Backend&, uint64_t)> job) override")
+    threaded_take = extract_body(threaded, "void Take(std::vector<std::unique_ptr<Command>>& batch, bool gather)")
+    if "c->op == Op::Job) reading_ = c->seq" not in threaded_take:
+        raise SystemExit("ThreadedBackend::Take no longer marks the job sequence as a read barrier")
+    if "if (c->op == Op::Job) job = c->seq;" not in threaded_pass:
+        raise SystemExit("PassSignals no longer selects the queued job sequence")
+    if "reading = std::max(reading_, job);" not in threaded_pass:
+        raise SystemExit("PassSignals no longer joins the queued job sequence")
     if "c.job(*inner_, fences_.load(std::memory_order_acquire))" not in threaded_execute:
         raise SystemExit("ThreadedBackend no longer runs the job on the selected native renderer")
     if "New(Op::Job)" not in threaded_run or "Push(std::move(c))" not in threaded_run:
