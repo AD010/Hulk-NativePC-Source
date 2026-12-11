@@ -244,8 +244,9 @@ inline std::optional<RuntimePixelMipPlan> BuildRuntimePixelMipPlan(
       const auto height=std::max(1u,base.height>>level);
       if(std::min(width,height)<=16u) {packed_start=level;break;}
     }
-    if(packed_start>base.mip_max_level)return {};
   }
+  const bool has_packed_tail=base.packed_mips &&
+      packed_start<=base.mip_max_level;
   uint64_t cursor=0,packed_end=0;
   for(uint32_t level=1;level<=base.mip_max_level;++level) {
     RuntimePixelLayout mip{};
@@ -256,7 +257,7 @@ inline std::optional<RuntimePixelMipPlan> BuildRuntimePixelMipPlan(
     const uint32_t blocks_x=(mip.width+mip.block-1u)/mip.block;
     const uint32_t blocks_y=(mip.height+mip.block-1u)/mip.block;
     mip.storage_height=RuntimeRoundUp(blocks_y,32u);
-    const bool packed_level=base.packed_mips && level>=packed_start;
+    const bool packed_level=has_packed_tail && level>=packed_start;
     if(packed_level) {
       mip.pitch=32u;mip.storage_height=32u;
       if(!RuntimePackedMipOrigin(mip.width,mip.height,mip.block,
@@ -279,9 +280,9 @@ inline std::optional<RuntimePixelMipPlan> BuildRuntimePixelMipPlan(
          cursor>UINT64_MAX-allocation)return {};
       // Each non-tail level preceding another level occupies its complete
       // Xenos padded allocation. The packed tail shares one final tile.
-      if((base.packed_mips && level<packed_start) ||
-         (!base.packed_mips && level<base.mip_max_level))cursor+=allocation;
-      else if(!base.packed_mips) {
+      if((has_packed_tail && level<packed_start) ||
+         (!has_packed_tail && level<base.mip_max_level))cursor+=allocation;
+      else if(!has_packed_tail) {
         const auto end=RuntimePixelLevelEnd(mip);
         if(!end || cursor>UINT64_MAX-end)return {};
         plan.lower_source_bytes=cursor+end;
@@ -289,7 +290,7 @@ inline std::optional<RuntimePixelMipPlan> BuildRuntimePixelMipPlan(
     }
     plan.layouts.push_back(mip);
   }
-  if(base.packed_mips) {
+  if(has_packed_tail) {
     if(!packed_end || cursor>UINT64_MAX-packed_end)return {};
     plan.lower_source_bytes=cursor+packed_end;
   }
