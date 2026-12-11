@@ -168,7 +168,7 @@ jobs:
           $versioned = Join-Path $env:RUNNER_TEMP $name
           Copy-Item -LiteralPath $env:HULK_XEX_RUNTIME_ZIP -Destination $versioned -Force
           gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private XEXRecomp candidate upload failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Private NativePC runtime upload failed.' }
           $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash
           Write-Host "[HULK/XEXRECOMP] Private NativePC runtime package: $name"
           Write-Host "[HULK/XEXRECOMP] SHA256: $digest"
