@@ -58,7 +58,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
-# Exercise the real patched shader functions before the expensive host build.
+# Exercise patched USA guest dispatch and native shader functions before the host build.
 if(HULK_XEX_BUILD_QA)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_sdk_6534_end_tiling.py"
