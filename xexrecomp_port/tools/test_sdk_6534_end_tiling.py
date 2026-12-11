@@ -29,9 +29,18 @@ def main() -> None:
 
     marker = "PPC_FUNC(GUEST(D3DDevice_EndTiling))"
     body = extract_body(source, marker)
+    make_space = extract_body(source, "PPC_FUNC(GUEST(D3D_MakeSpace))")
 
     if source.count("PPC_EXTERN_FUNC(GUEST_ORIG(D3DDevice_EndTiling));") != 1:
         raise SystemExit("original EndTiling import missing or duplicated")
+    if source.count("PPC_EXTERN_FUNC(GUEST_ORIG(D3D_MakeSpace));") != 1:
+        raise SystemExit("original MakeSpace import missing or duplicated")
+    if "HLE_FUNC(D3D_MakeSpace)" in source:
+        raise SystemExit("generic scratch-ring MakeSpace HLE must not remain active")
+    if "GUEST_ORIG(D3D_MakeSpace)(ctx, base);" not in make_space:
+        raise SystemExit("MakeSpace must dispatch to the original USA PPC body")
+    if "return" in make_space:
+        raise SystemExit("MakeSpace wrapper must preserve the guest return register")
     if "HLE_FUNC(D3DDevice_EndTiling)" in source:
         raise SystemExit("generic union-of-tiles HLE must not remain active")
     required = (
@@ -49,7 +58,7 @@ def main() -> None:
         raise SystemExit("wrapper must leave per-tile resolve logic in original PPC")
     if "ctx.r[3] =" in body or "return 0" in body:
         raise SystemExit("wrapper must preserve the original PPC return value")
-    print("USA EndTiling wrapper: original PPC dispatch and result preservation verified")
+    print("USA EndTiling/MakeSpace wrappers: original PPC dispatch and result preservation verified")
 
 
 if __name__ == "__main__":
