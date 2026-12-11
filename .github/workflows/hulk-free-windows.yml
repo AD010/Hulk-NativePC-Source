@@ -93,24 +93,70 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'EoR Vulkan readback preflight regression failed.' }
           python ci/check_public_source.py
           if ($LASTEXITCODE -ne 0) { throw 'Public source audit failed.' }
-      - name: Authenticate private USA EoR banks
+      - name: Authenticate private USA EoR banks and original PC UI bank
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:GH_TOKEN) { throw 'Missing HULK_PRIVATE_REPO_TOKEN for private EoR build inputs.' }
-          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
-          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'EoR input repository is not verified private.' }
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Release checkout differs from requested source SHA' }
+          if (-not $env:GH_TOKEN) { throw 'Missing private release token' }
           $packDir = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack'
-          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
-          $pack = Join-Path $packDir 'Hulk-EoR-Offline-USA.zip'
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $packDir --clobber
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pack -PathType Leaf)) {
-            throw 'Authenticated Hulk-EoR-Offline-USA.zip is missing from the private hulk-cloud release.'
+          New-Item -ItemType Directory -Path $packDir -Force | Out-Null
+          $packName = 'Hulk-EoR-Offline-USA.zip'
+          $pack = Join-Path $packDir $packName
+          $assetJson = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
+          if ($LASTEXITCODE -ne 0) { throw 'Private release asset listing failed' }
+          $assets = ($assetJson | ConvertFrom-Json).assets
+          if ($assets | Where-Object { $_.name -eq $packName }) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $packName --dir $packDir --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Existing private EoR pack download failed' }
+          } else {
+            # Look for separately uploaded owner packs (including browser
+            # filename suffixes) before older private game ZIPs. Never use
+            # public artifacts, trust an old EXE, or accept unpinned banks.
+            $releaseIds = @(gh api --paginate 'repos/AD010/hulk-cloud/releases?per_page=100' --jq '.[].id')
+            if ($LASTEXITCODE -ne 0) { throw 'Private release enumeration failed' }
+            $allAssets = @(
+              foreach ($releaseId in $releaseIds) {
+                $rows = gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | {id,name,created_at,size}'
+                if ($LASTEXITCODE -ne 0) { throw 'Private asset enumeration failed' }
+                foreach ($row in $rows) { $row | ConvertFrom-Json }
+              }
+            )
+            $packs = @($allAssets | Where-Object { $_.name -match '^Hulk-EoR-Offline-USA.*\.zip$' } | Sort-Object created_at -Descending)
+            $builds = @($allAssets | Where-Object { $_.name -match '^Hulk-NativePC-Vulkan(?:-PresentFix-[0-9a-f]{12})?\.zip$' } | Sort-Object created_at -Descending)
+            foreach ($candidate in @($packs + $builds)) {
+              $oldZip = Join-Path $packDir ("candidate-" + $candidate.id + ".zip")
+              try {
+                # Use the exact private asset ID, not a wildcard filename.
+                try {
+                  Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.id)" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' } -OutFile $oldZip -ErrorAction Stop
+                } catch { Write-Host '[HULK/PRIVATE-PACK] Private candidate download failed'; continue }
+                python ci/stage_hulk_private_eor_pack.py --recover-from-release $oldZip --output-pack $pack
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $pack)) { break }
+              } finally {
+                Remove-Item -LiteralPath $oldZip -Force -ErrorAction SilentlyContinue
+              }
+            }
+            if (-not (Test-Path -LiteralPath $pack)) { throw 'No authenticated EoR banks found in private release assets. Upload the original Hulk-EoR-Offline-USA.zip to AD010/hulk-cloud release hulk-ci-input-on-publish, then start a new Release run.' }
+            python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+            if ($LASTEXITCODE -ne 0) { throw 'Recovered pack failed fingerprint validation' }
+            gh release upload hulk-ci-input-on-publish $pack --repo AD010/hulk-cloud
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to persist recovered pack in private release without overwriting an asset' }
           }
           python ci/stage_hulk_private_eor_pack.py --check-pack $pack
-          if ($LASTEXITCODE -ne 0) { throw 'Private USA EoR bank fingerprint validation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Required EoR pack failed fingerprint validation' }
+          # Fetch the owner-only PC artwork at an immutable private commit.
+          $encodedUi = Join-Path $packDir 'HEORPCU1.xz.b64'
+          $rawUi = Join-Path $packDir 'HEORPCU1.bin'
+          $uiResponse = gh api 'repos/AD010/hulk-cloud/contents/private_ui/HEORPCU1.xz.b64?ref=e757e92c5751917fdfec5d18417a454aabfc4c85' --jq '.content'
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank download failed' }
+          [IO.File]::WriteAllBytes($encodedUi, [Convert]::FromBase64String(($uiResponse -join '')))
+          python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $encodedUi --output-pc-ui $rawUi
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank validation failed' }
+          Write-Host "[HULK/RELEASE-SOURCE] $actual"
       - name: Download and authenticate original USA XEX
         shell: pwsh
         env:
@@ -158,36 +204,106 @@ jobs:
           $dirs = @(Get-ChildItem -LiteralPath $deliver -Directory | ForEach-Object { $_.Name })
           if ($dirs.Count -ne 1 -or $dirs[0] -cne 'game') { throw 'NativePC output contains unexpected root folders.' }
           Write-Host '[HULK/NATIVE_PORT] Existing incredible_hulk.exe target and EoR Vulkan pixel-readback gate completed.'
-      - name: Package the NativePC folder for private owner retrieval
+      - name: Verify source-free NativePC runtime ZIP
+        id: verify_runtime_zip
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Source revision changed during NativePC build' }
+          # Codegen may update generated metadata, but must not alter authored
+          # engine/render/menu/audio sources or the release configuration.
+          git diff --quiet HEAD -- native_port/src native_port/CMakeLists.txt native_port/incredible_hulk.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Hand-written NativePC source or configuration changed during build' }
+
           $deliver = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST'
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          $short = $env:GITHUB_SHA.Substring(0,12)
-          $name = "Hulk-NativePC-Compiled-$short-$env:GITHUB_RUN_ID.zip"
-          $zip = Join-Path $env:GITHUB_WORKSPACE "artifacts/$name"
-          Compress-Archive -Path (Join-Path $deliver '*') -DestinationPath $zip -Force
-          "HULK_NATIVE_PORT_PACKAGE=$zip" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-          Write-Host "[HULK/NATIVE_PORT] Prepared private folder package: $name"
-          Write-Host '[HULK/NATIVE_PORT] CI game/ contains only the authenticated default.xex; add the complete original USA game-data contents before running.'
-      - name: Deliver compiled NativePC package to the private release
+          $runtimeNames = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')
+          foreach ($name in $runtimeNames) {
+            if (-not (Test-Path -LiteralPath (Join-Path $deliver $name) -PathType Leaf)) {
+              throw "NativePC runtime ZIP is missing $name"
+            }
+          }
+          $gameRoot = Join-Path $deliver 'game'
+          $stagedXex = Join-Path $gameRoot 'default.xex'
+          if (-not (Test-Path -LiteralPath $stagedXex -PathType Leaf)) {
+            throw 'Portable NativePC output is missing game/default.xex'
+          }
+          $stagedHash = (Get-FileHash -LiteralPath $stagedXex -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($stagedHash -ne $env:HULK_PINNED_XEX_SHA256.ToLowerInvariant()) {
+            throw 'Portable game/default.xex differs from the authenticated USA source'
+          }
+
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+          $runtimeZip = Join-Path $env:GITHUB_WORKSPACE 'artifacts/Hulk-NativePC-Vulkan.zip'
+          Push-Location -LiteralPath $deliver
+          try {
+            Compress-Archive -Path $runtimeNames -DestinationPath $runtimeZip -Force
+          } finally {
+            Pop-Location
+          }
+          python ci/test_verify_hulk_release.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC runtime ZIP and final-package regressions failed' }
+          python ci/verify_hulk_release.py $runtimeZip
+          if ($LASTEXITCODE -ne 0) { throw 'Source-free NativePC runtime ZIP verification failed' }
+          Write-Host '[HULK/NATIVE_PORT] Flat runtime ZIP passed exact inventory, TOML, retired-import and PE dependency audit.'
+
+      - name: Assemble versioned private NativePC game ZIP
+        id: package_private_release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shortSha = $env:GITHUB_SHA.Substring(0, 12)
+          $runtimeZip = Join-Path $env:GITHUB_WORKSPACE 'artifacts/Hulk-NativePC-Vulkan.zip'
+          $versioned = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
+          if (-not (Test-Path -LiteralPath $runtimeZip -PathType Leaf)) { throw 'Verified runtime ZIP is missing' }
+          Copy-Item -LiteralPath $runtimeZip -Destination $versioned
+
+          $pack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
+          $rawUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
+          $deliverGame = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST/game'
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to record the exact NativePC source tree' }
+          if (-not (Test-Path -LiteralPath $pack -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $rawUi -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $deliverGame -PathType Container)) {
+            throw 'Authenticated USA EoR banks, PC UI bank or staged portable game folder is missing'
+          }
+          python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi --game-root $deliverGame
+          if ($LASTEXITCODE -ne 0) { throw 'Private EoR bank merge, portable game staging or provenance manifest creation failed' }
+          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Final private NativePC ZIP inventory, XEX fingerprint or file manifest verification failed' }
+          Write-Host "[HULK/NATIVE_PORT] Final portable game archive verified: $([IO.Path]::GetFileName($versioned))"
+          Write-Host '[HULK/NATIVE_PORT] Final archive contains the app root, game/ tree, six authenticated USA EoR banks, original PC UI bank and source/file-hash manifest.'
+
+      - name: Deliver verified NativePC ZIP to the owner-private release
+        if: success() && steps.package_private_release.outcome == 'success'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:GH_TOKEN) { throw 'Missing private release upload token.' }
+          if (-not $env:GH_TOKEN) { throw 'Missing private release token' }
+          $versionedName = "Hulk-NativePC-Vulkan-PresentFix-$($env:GITHUB_SHA.Substring(0,12)).zip"
+          $versioned = Join-Path $env:GITHUB_WORKSPACE "artifacts/$versionedName"
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to verify final NativePC source tree' }
+          if (-not (Test-Path -LiteralPath $versioned -PathType Leaf)) { throw 'Verified versioned NativePC ZIP is missing' }
+          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Final NativePC ZIP changed after verification' }
+
           $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
-          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to upload NativePC binary to a non-private repository.' }
-          if (-not $env:HULK_NATIVE_PORT_PACKAGE -or -not (Test-Path -LiteralPath $env:HULK_NATIVE_PORT_PACKAGE -PathType Leaf)) {
-            throw 'NativePC private package is missing.'
-          }
-          gh release upload hulk-ci-input-on-publish $env:HULK_NATIVE_PORT_PACKAGE --repo AD010/hulk-cloud
-          if ($LASTEXITCODE -ne 0) { throw 'Private NativePC package upload failed.' }
-          $digest = (Get-FileHash -LiteralPath $env:HULK_NATIVE_PORT_PACKAGE -Algorithm SHA256).Hash
-          Write-Host "[HULK/NATIVE_PORT] Private package SHA256: $digest"
-          Write-Host '[HULK/NATIVE_PORT] A successful compile/readback run is not gameplay certification.'
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to upload NativePC ZIP outside the verified private repository' }
+          $assetJson = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
+          if ($LASTEXITCODE -ne 0) { throw 'Private release asset listing failed before upload' }
+          $existing = ($assetJson | ConvertFrom-Json).assets | Where-Object { $_.name -ceq $versionedName }
+          if ($existing) { throw "Refusing to overwrite an existing versioned NativePC ZIP: $versionedName" }
+
+          gh release upload hulk-ci-input-on-publish $versioned --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private NativePC ZIP upload failed' }
+          $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "[HULK/NATIVE_PORT] Private release asset: $versionedName"
+          Write-Host "[HULK/NATIVE_PORT] ZIP SHA256: $digest"
+          Write-Host '[HULK/NATIVE_PORT] Previous private game ZIPs remain unchanged; no public game release or Actions artifact was created.'
       - name: Save NativePC diagnostics privately on failure
         if: failure()
         continue-on-error: true
