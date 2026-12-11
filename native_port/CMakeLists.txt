@@ -241,12 +241,18 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # Every source is the SAME file used in the current game executable,
     # compiled without a generated PPC table, ReXGlue or NativeX.
     hulk_add_eor_native_resources_target()
-    # Compile the actual existing native EoR DrawIndexed, SPIR-V/PSO,
-    # textures, model buffers and intermediate Resolve pipeline here too.
-    # This reuses SAME sources as the current game; it imports NO ReXGlue,
-    # NativeX renderer device, Xenia or guest OS services. No second game
-    # executable or automated release workflow is introduced.
+    # Compile the actual production EoR DrawIndexed, SPIR-V/PSO, textures,
+    # model buffers and intermediate Resolve pipeline without any guest runtime.
     hulk_add_eor_native_gpu_target()
+    # The GPU readback executable links the SAME production renderer library.
+    # It is a validation harness, not an alternate renderer or game executable.
+    # The authenticated private shader banks are supplied only at test time.
+    add_executable(hulk_cloud_vulkan_pixel_test EXCLUDE_FROM_ALL
+        tests/eor_vulkan_original_ui_test.cpp)
+    target_link_libraries(hulk_cloud_vulkan_pixel_test PRIVATE
+        hulk_eor_native_gpu volk::volk Vulkan::Headers)
+    target_compile_definitions(hulk_cloud_vulkan_pixel_test PRIVATE
+        NOMINMAX WIN32_LEAN_AND_MEAN)
     return()
 endif()
 if(HULK_NATIVE_CORE_ONLY)
