@@ -1,11 +1,17 @@
+import sys
 import unittest
+from pathlib import Path
 
 from patch_sdk_6534 import (
+    patch,
+
     EOR_DISPATCH_PAIRS,
     EOR_DISPATCH_ENTRY_PREVIOUS,
     patch_eor_dispatch,
     unpatch_eor_dispatch,
 )
+
+SDK_ROOT = Path(sys.argv.pop(1)) if len(sys.argv) > 1 else None
 
 
 class EorHleDispatchTests(unittest.TestCase):
@@ -54,6 +60,15 @@ class EorHleDispatchTests(unittest.TestCase):
                         by_id["CLEAR_F"].index("DispatchSourceCall("))
         self.assertLess(by_id["RESOLVE"].index("c.stencil"),
                         by_id["RESOLVE"].index("DispatchSourceCall("))
+
+    def test_pinned_sdk_patch_is_idempotent(self):
+        if SDK_ROOT is None:
+            self.skipTest("CMake SDK argument not provided")
+        source_path = SDK_ROOT / "runtime" / "xdk" / "d3d9.cpp"
+        source = source_path.read_text(encoding="utf-8")
+        self.assertEqual(patch(source), source)
+        for _, handler in EOR_DISPATCH_PAIRS:
+            self.assertEqual(source.count(handler), 1)
 
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (

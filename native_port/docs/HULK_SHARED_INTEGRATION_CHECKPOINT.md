@@ -301,3 +301,9 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 - Moved each EoR dispatch immediately before the XEX GPU side effect, after the pinned HLE's existing index allocation/range checks, UP vertex range checks, ClearF rectangle read and Resolve argument preparation. Invalid guest ranges therefore retain their prior rejection path instead of being forwarded to the host callback first.
 - Added cache normalization for the previous entry-injected bridge form so an already configured SDK tree can be safely re-patched into the post-validation form.
 - Added test assertions for this ordering. These tests are registered but remain unexecuted until the NativePC/XEX CMake configure is run.
+
+
+### Pinned SDK patch idempotency gate — 2026-12-11
+
+- The HLE-dispatch regression now receives the fetched USA SDK path from CMake, reads the actual runtime/xdk/d3d9.cpp after patch_sdk_6534.py, and requires the complete patch function to reproduce the file byte-for-byte. It also verifies that every admitted handler is present exactly once.
+- This is a configure-time safety gate on the real pinned source, in addition to the isolated synthetic anchor/status/range-order tests. It has been wired into CMake but has not been run on a Windows runner in this session.

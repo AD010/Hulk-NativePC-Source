@@ -162,7 +162,7 @@ if(NOT static_dispatch_test_status EQUAL 0)
     message(FATAL_ERROR "Hulk static XEX dispatcher patch regression failed")
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_6534_eor_dispatch.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_6534_eor_dispatch.py" "${SDK}"
     RESULT_VARIABLE eor_dispatch_test_status)
 if(NOT eor_dispatch_test_status EQUAL 0)
     message(FATAL_ERROR "Hulk USA 6534 EoR HLE dispatch regression failed")
