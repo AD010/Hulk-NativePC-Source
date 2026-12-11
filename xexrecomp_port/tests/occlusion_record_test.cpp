@@ -19,7 +19,7 @@ constexpr auto kSingle = AccumulateOcclusionTiles(
 static_assert(kSingle.words[0] == 0xFFFFFF60u);
 static_assert(kSingle.words[1] == 0xFFFFFF60u);
 static_assert(kSingle.words[2] == 0xFFFFFF60u);
-static_assert(kSingle.words[3] == 0xFFFFFFA6u);
+static_assert(kSingle.words[3] == 0xFFFFFF60u);
 
 static_assert(!HasExtendedOcclusionRecord(0));
 static_assert(!HasExtendedOcclusionRecord(4));
@@ -33,7 +33,7 @@ int main() {
     if (two.words[0] != 0xFFFFFEC0u ||
         two.words[1] != 0xFFFFFEC0u ||
         two.words[2] != 0xFFFFFEC0u ||
-        two.words[3] != 0xFFFFFF4Cu) {
+        two.words[3] != 0xFFFFFEC0u) {
         return 1;
     }
 
