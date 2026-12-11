@@ -1510,7 +1510,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 150
     env:
-      HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBFEE320630B11F0'
+      HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89BFEE320630B11F0'
     steps:
       - name: Checkout exact public source revision
         uses: actions/checkout@v4
@@ -1583,7 +1583,7 @@ jobs:
           $crtRoot = $env:VCToolsRedistDir
           if (-not $crtRoot -or -not (Test-Path -LiteralPath $crtRoot)) { throw 'MSVC redistributable root unavailable.' }
           $crt = Get-ChildItem -LiteralPath $crtRoot -Filter msvcp140.dll -File -Recurse |
-            Where-Object { $_.FullName -match '\x64\Microsoft\.VC[0-9]+\.CRT\' } |
+            Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC[0-9]+\.CRT\\' } |
             Select-Object -First 1 -ExpandProperty DirectoryName
           if (-not $crt) { throw 'Matching x64 MSVC runtime directory not found.' }
           $out = Join-Path $env:RUNNER_TEMP 'Hulk-XEXRecomp-QA.zip'
