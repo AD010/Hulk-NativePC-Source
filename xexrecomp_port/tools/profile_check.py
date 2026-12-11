@@ -81,6 +81,19 @@ def main():
     sigs = read(ROOT / "profile/6534/signatures.toml")["symbols"]
     symbols = cfg["symbols"]
     expected_query_layout = {"Query_OcclusionDataAddress": 0x1C, "Query_OcclusionTileCount": 0x94}
+    expected_ring_layout = {
+        "Device_RingWrite": 0x30,
+        "Device_RingSegmentEnd": 0x34,
+        "Device_RingLimit": 0x38,
+        "Device_RingBase": 0x3A38,
+        "Device_RingSegment": 0x3A40,
+        "Device_RingSegmentStart": 0x3A50,
+        "Device_RingSegmentCursor": 0x3A54,
+        "Device_RingSegmentCursorLimit": 0x3A58,
+    }
+    for key, value in expected_ring_layout.items():
+        if layout.get(key) != value:
+            raise ValueError(f"USA XDK 6534 ring layout mismatch: {key}")
     for key, value in expected_query_layout.items():
         if layout.get(key) != value:
             raise ValueError(f"USA XDK 6534 query layout mismatch: {key}")
