@@ -14,6 +14,9 @@ extern "C" int32_t HulkNativeCaptureXexSourceCall(
        guest_call->guest_memory_size!=HULK_XEX_GUEST_ADDRESS_SPACE_BYTES)
         return HULK_XEX_BRIDGE_INVALID_ARGUMENT;
 
+    // Enable direct EoR mode only after an installed runtime delivers a
+    // structurally valid callback, not when a table is merely constructed.
+    hulk::eor::xdk::xex_runtime::ActivateDirectEor();
     return hulk::eor::xdk::CaptureOriginalXexSourceCall(
         guest_call->guest_function,guest_call->registers,
         static_cast<uint8_t*>(guest_call->guest_memory_base));
@@ -26,9 +29,7 @@ extern "C" int32_t HulkNativeBuildXexHostServicesV1(
     services->struct_size=sizeof(HulkXexHostServicesV1);
     services->abi_version=HULK_XEX_GUEST_BRIDGE_ABI_V1;
     services->source_call=&HulkNativeCaptureXexSourceCall;
-    // Registering these services explicitly selects the native XEX -> EoR path.
-    // Capture and replay gates no longer depend on ReX CVar state.
-    hulk::eor::xdk::xex_runtime::ActivateDirectEor();
+    // Constructing a callback table alone does not take renderer ownership.
     return HULK_XEX_BRIDGE_OK;
 }
 

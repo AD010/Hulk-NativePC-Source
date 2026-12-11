@@ -22,6 +22,7 @@ extern "C" {
 #define HULK_XEX_D3DDEVICE_BEGIN_TILING UINT32_C(0x8288A900)
 #define HULK_XEX_D3DDEVICE_END_TILING UINT32_C(0x8288AD98)
 #define HULK_XEX_D3DDEVICE_SWAP UINT32_C(0x82880778)
+#define HULK_XEX_D3DDEVICE_END_VERTICES UINT32_C(0x8288D8F8)
 
 #define HULK_XEX_BRIDGE_OK 0
 #define HULK_XEX_BRIDGE_UNHANDLED 1
@@ -74,6 +75,10 @@ typedef struct HulkXexHostServicesV1 {
 int32_t HulkNativeBuildXexHostServicesV1(HulkXexHostServicesV1* services);
 /* Disable direct host mode on guest-runtime shutdown or failed startup. */
 int32_t HulkNativeDisableXexHostServicesV1(void);
+
+/* Implemented inside the XEXRecomp runtime module. */
+int32_t HulkXexRuntimeInstallHostServicesV1(const HulkXexHostServicesV1* services);
+int32_t HulkXexRuntimeDisableHostServicesV1(void);
 
 #ifdef __cplusplus
 } /* extern "C" */

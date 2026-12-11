@@ -219,7 +219,7 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 ### Direct XEX capture-mode ownership — 2026-12-11
 
 - Added `native_port/src/eor_xex_runtime_mode.h`: the direct XEX host-service registration owns atomic source-capture and Native EoR replay flags. The existing ReX CVar checks remain only as the compatibility fallback when the direct mode is inactive.
-- `HulkNativeBuildXexHostServicesV1` activates the direct-mode flags after constructing the callback table; `HulkNativeDisableXexHostServicesV1` explicitly resets them during shutdown or failed startup.
+- `HulkNativeBuildXexHostServicesV1` only constructs the ABI table. Direct mode is enabled by the first structurally valid XEX source callback, after runtime installation; `HulkNativeDisableXexHostServicesV1` resets host-side direct mode during shutdown or failed startup.
 - The XEX capture path no longer reads ReX CVar state for its primary capture/replay gates or optional source-mesh, pass-ledger and signal-witness diagnostics. The latter remain disabled in direct mode rather than silently depending on old diagnostic state.
 - Added `ci/eor_xex_runtime_mode_test.cpp` and registered it in `HULK_NATIVE_CORE_ONLY`; the test was compiled and executed locally with `g++ -std=c++20 -Wall -Wextra -Werror` and passed.
 - This is a control-plane decoupling step, not yet the guest-runtime integration: no XEXRecomp HLE currently installs the table or calls the callback, and the old ReX guest execution/hook path remains in the normal NativePC build. Do not remove its runtime dependency or claim a direct-XEX gameplay frame until the source-method hooks, 6534 device-state model, query/fence semantics and sole Present path are connected and validated.

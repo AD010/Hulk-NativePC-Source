@@ -47,6 +47,10 @@ class XexContextBridgeTests(unittest.TestCase):
         host = (ROOT / "native_port/src/eor_xex_host_bridge.cpp").read_text()
         self.assertIn("ActivateDirectEor();", host)
         self.assertIn("HulkNativeDisableXexHostServicesV1", host)
+        api = (ROOT / "native_port/src/xex_guest_runtime_api.h").read_text()
+        self.assertIn("HulkXexRuntimeInstallHostServicesV1", api)
+        build = host.split('extern "C" int32_t HulkNativeBuildXexHostServicesV1', 1)[1].split('extern "C" int32_t HulkNativeDisableXexHostServicesV1', 1)[0]
+        self.assertNotIn("ActivateDirectEor();", build)
 
     def test_old_capture_api_remains_behind_compatibility_wrappers(self):
         source = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()

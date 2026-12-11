@@ -40,6 +40,14 @@ configure_file("src/sdk/hulk_6534_indexed_up.h"
     "${SDK}/runtime/xdk/hulk_6534_indexed_up.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_event.h"
     "${SDK}/runtime/xdk/hulk_6534_event.h" COPYONLY)
+configure_file("../native_port/src/xex_guest_runtime_api.h"
+    "${SDK}/runtime/xdk/xex_guest_runtime_api.h" COPYONLY)
+configure_file("src/sdk/hulk_eor_host_services.h"
+    "${SDK}/runtime/xdk/hulk_eor_host_services.h" COPYONLY)
+configure_file("src/sdk/hulk_eor_guest_bridge.h"
+    "${SDK}/runtime/xdk/hulk_eor_guest_bridge.h" COPYONLY)
+configure_file("src/sdk/hulk_eor_guest_bridge.cpp"
+    "${SDK}/runtime/xdk/hulk_eor_guest_bridge.cpp" COPYONLY)
 # Reuse the same verified USA watchdog as the active EoR port.
 configure_file("../native_port/src/eor_native_gpu_watchdog.h"
     "${SDK}/runtime/xdk/eor_native_gpu_watchdog.h" COPYONLY)
@@ -288,7 +296,8 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         indexed_up_test
         fence_delivery_test
         query_samples_test
-        test_tu1_semantics)
+        test_tu1_semantics
+        eor_guest_bridge_state_test)
         set(_target "hulk_xex_${_test}")
         add_executable(${_target} "${CMAKE_CURRENT_SOURCE_DIR}/tests/${_test}.cpp")
         set_target_properties(${_target} PROPERTIES
