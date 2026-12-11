@@ -6,12 +6,12 @@ Windows workflow: `xbox_nativepc`. It does not call `rexglue_setup_target`
 and does not link ReXGlue or NativeXRenderer. The old NativeX/EoR implementation
 remains source/reference material in `native_port/`, not another build option.
 
-The Windows candidate compiles the authenticated USA XEX through the pinned
-recompiler and builds the independent host/game-code DLL. The upstream runtime
-provides D3D11, D3D12, Vulkan, XAudio2 and kernel API services, but those
-facilities do not automatically reproduce every original EoR engine behavior.
-The CMake compile-candidate mode is enabled in the workflow; the separately
-named `HULK_XEX_BUILD_GAME` certified-release mode remains blocked until the
+The Windows workflow builds the authenticated USA XEX through the pinned
+recompiler and produces the independent Windows host plus first-launch compiler.
+The upstream runtime provides D3D11, D3D12, Vulkan, XAudio2 and kernel API
+services, but those facilities do not automatically reproduce every original
+EoR engine behavior. The only game-build mode used by the workflow is
+`HULK_XEX_BUILD_RUNTIME`; `HULK_XEX_BUILD_CERTIFIED` remains blocked until the
 USA 6534 ABI and gameplay gates below are actually resolved.
 
 The initial 6534 profile uses the established USA EoR device layout and
@@ -30,7 +30,7 @@ privately in assets/:
     cmake --build --preset release --target hulk_xex_scan
 
 This runs the original SDK symbol scanner against the new profile and
-requires an exact match to the curated addresses. The certified game target remains deliberately gated: although the core
+requires an exact match to the curated addresses. The fully certified game target remains deliberately gated: although the core
 layout and symbol inventory are present, several required HLE semantics remain
 unresolved, including the segmented ring/CPU completion ABI. Even filling the
 tables does not certify the runtime.
@@ -58,8 +58,10 @@ instruction dispatch or an actual game session.
     g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/test_tu1_semantics.cpp -o tu1-test
     ./tu1-test
 
-Unknown register bank 2080, remaining shader metadata, stream layout and
-completion ABI are not filled with guesses. The runtime gate remains closed.
+The logical 2080 bank base has a USA-derived shadow mapping, but its hardware
+window offset is synthesized by the native full-surface model. Remaining shader
+metadata, stream layout and completion ABI are not filled with guesses. The
+certified runtime gate remains closed.
 
 ## 6534 predication: native API replacement
 
@@ -108,13 +110,13 @@ compile or execute any shaders.
 
     python tools/audit_shader_layout.py /private/mapped.pe /private/SHADEREF.ARC
 
-New independent codegen target (does not need HULK_XEX_BUILD_GAME):
+New independent codegen target (does not need HULK_XEX_BUILD_CERTIFIED):
 
     cmake --build --preset release --target hulk_xex_codegen
 
 The target invokes the actual pinned upstream compiler after its symbol
 scan and input hash check. The Windows codegen target has not been run
-here. The full game target is still gated on HLE ABI, completion, query,
+here. The certified game target is still gated on HLE ABI, completion, query,
 tiling and gameplay validation. The primary workflow now builds only this direct XEXRecomp path.
 
 ## Indexed user-pointer draw ABI correction
