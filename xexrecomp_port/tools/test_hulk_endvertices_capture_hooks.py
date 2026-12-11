@@ -33,8 +33,11 @@ class EndVerticesCaptureHookTests(unittest.TestCase):
         self.assertIn("#include \"gpu/backend.h\"", HOOK_SOURCE)
         self.assertIn("PPC_HOST_API void HulkCaptureEndVertices(PPCContext& ctx, uint8_t* base)", HOOK_SOURCE)
         self.assertIn("DispatchSourceCall(\n        HULK_XEX_D3DDEVICE_END_VERTICES, ctx, base)", HOOK_SOURCE)
-        self.assertIn("status == HULK_XEX_BRIDGE_OK", HOOK_SOURCE)
+        self.assertIn("HulkXexConsumePendingVerticesV1(", HOOK_SOURCE)
+        self.assertLess(HOOK_SOURCE.index("DispatchSourceCall("),
+                        HOOK_SOURCE.index("HulkXexConsumePendingVerticesV1("))
         self.assertIn("status == HULK_XEX_BRIDGE_CAPTURE_DISABLED", HOOK_SOURCE)
+        self.assertIn("status == HULK_XEX_BRIDGE_OK ? 1 : 0", HOOK_SOURCE)
         self.assertIn("gpu::NoRenderer();", HOOK_SOURCE)
         self.assertIn("case HULK_XEX_D3DDEVICE_END_VERTICES:", NATIVE_BRIDGE)
         self.assertIn("CapturePpcDrawWithContext(Kind::EndVertices,function,context,base)", NATIVE_BRIDGE)

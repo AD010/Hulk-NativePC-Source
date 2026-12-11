@@ -186,6 +186,121 @@ PPC_FUNC(GUEST(D3DDevice_SetDepthStencilSurface)) {
 // (device, primitive, start vertex, vertex count)
 '''
 
+
+# The original runtime owns BeginVertices' temporary allocation. Once the
+# source-verified EndVertices hook has captured it, remove the pending record
+# before any later XEX FlushVertices can submit the same draw again.
+PENDING_DISCARD_OLD = """// false while the title may still be writing the device's BeginVertices draw
+bool VerticesEnded(uint32_t dev) {
+    auto it = g_pending.find(dev);
+    return it != g_pending.end() && R32(dev + kDevRingWrite) != it->second.ring_at;
+}"""
+PENDING_DISCARD_NEW = r'''// false while the title may still be writing the device's BeginVertices draw
+bool VerticesEnded(uint32_t dev) {
+    auto it = g_pending.find(dev);
+    return it != g_pending.end() && R32(dev + kDevRingWrite) != it->second.ring_at;
+}
+
+// EoR owns the captured EndVertices draw. Remove the XEX runtime's pending
+// copy before FlushVertices can submit it through the legacy GPU backend.
+// A command-buffer recording is not in the EoR live timeline yet: discard
+// its pending copy and reject the frame rather than replaying it twice.
+int32_t DiscardCompletedPendingVertices(uint32_t dev, bool captured_by_eor) noexcept {
+    if (!dev || (dev & 3u)) return HULK_XEX_BRIDGE_INVALID_ARGUMENT;
+    try {
+        std::lock_guard lock(g_lock);
+        auto it = g_pending.find(dev);
+        if (it == g_pending.end()) return HULK_XEX_BRIDGE_OK;
+        const bool completed = VerticesEnded(dev);
+        const bool recording = it->second.buffer != 0;
+        g_pending.erase(it);
+        g_pending_count.store(g_pending.size(), std::memory_order_release);
+        return completed && !recording && captured_by_eor ?
+            HULK_XEX_BRIDGE_OK : HULK_XEX_BRIDGE_UNHANDLED;
+    } catch (...) {
+        return HULK_XEX_BRIDGE_EXCEPTION;
+    }
+}'''
+PENDING_EXPORT_OLD = "}  // namespace d3d\n"
+PENDING_EXPORT_NEW = r'''}  // namespace d3d
+
+extern "C" int32_t HulkXexConsumePendingVerticesV1(
+    uint32_t dev, int32_t captured_by_eor) noexcept {
+    if (captured_by_eor != 0 && captured_by_eor != 1)
+        return HULK_XEX_BRIDGE_INVALID_ARGUMENT;
+    return d3d::DiscardCompletedPendingVertices(dev, captured_by_eor != 0);
+}
+'''
+
+SWAP_OLD = r'''// (device, front buffer texture, parameters)
+HLE_FUNC(D3DDevice_Swap) {
+    app::WaitWhileUnfocused();
+    app::SplashFirstFrame();
+    app::HandoverSwap();
+    {
+        std::lock_guard lock(g_lock);
+        // another thread may swap while the title writes them
+        if (VerticesEnded(a[0])) FlushVertices(a[0]);
+        UseCpuFences(a[0]);
+        if (a[1]) {
+            uint32_t front[6];
+            for (uint32_t i = 0; i < 6; i++) front[i] = R32(a[1] + XDK_Texture_FetchConstant + i * 4);
+            front[1] = mem::PhysicalFromVirtual(front[1] & 0xFFFFF000) | (front[1] & 0xFFF);
+            Backend()->Present(front);
+        }
+    }
+    app::Pace();
+    return 0;
+}'''
+SWAP_NEW = r'''// (device, front buffer texture, parameters)
+PPC_EXTERN_FUNC(GUEST_ORIG(D3DDevice_Swap));
+PPC_FUNC(GUEST(D3DDevice_Swap)) {
+    const uint32_t dev = uint32_t(ctx.r[3]);
+    const uint32_t front_texture = uint32_t(ctx.r[4]);
+    if (!::hulk::xex6534::g_host_services.Enabled()) {
+        // Legacy standalone XEXRecomp mode retains its original renderer.
+        app::WaitWhileUnfocused();
+        app::SplashFirstFrame();
+        app::HandoverSwap();
+        {
+            std::lock_guard lock(g_lock);
+            if (VerticesEnded(dev)) FlushVertices(dev);
+            UseCpuFences(dev);
+            if (front_texture) {
+                uint32_t front[6];
+                for (uint32_t i = 0; i < 6; i++)
+                    front[i] = R32(front_texture + XDK_Texture_FetchConstant + i * 4);
+                front[1] = mem::PhysicalFromVirtual(front[1] & 0xFFFFF000) | (front[1] & 0xFFF);
+                Backend()->Present(front);
+            }
+        }
+        app::Pace();
+        ctx.r[3] = 0;
+        return;
+    }
+
+    // In direct mode, preserve the real USA PPC Swap body (flip state,
+    // interrupt/queue transitions and guest fence ordering). It runs before
+    // the one EoR Present callback; the XEX backend is never asked to Present.
+    PPCContext original = ctx;
+    app::WaitWhileUnfocused();
+    app::SplashFirstFrame();
+    app::HandoverSwap();
+    GUEST_ORIG(D3DDevice_Swap)(ctx, base);
+
+    // Every completed BeginVertices allocation must already have been
+    // consumed by its successful EndVertices EoR hook. A surviving pending
+    // record means capture was missed or the draw belongs to an unsupported
+    // command-buffer path; reject before publishing a native Present.
+    const int32_t pending = ::HulkXexConsumePendingVerticesV1(dev, 0);
+    if (pending != HULK_XEX_BRIDGE_OK) gpu::NoRenderer();
+
+    const int32_t status = ::hulk::xex6534::DispatchSourceCall(
+        HULK_XEX_D3DDEVICE_SWAP, original, base);
+    if (status != HULK_XEX_BRIDGE_OK) gpu::NoRenderer();
+    app::Pace();
+}'''
+
 EOR_DISPATCH_ENTRY_PREVIOUS = (
     (DRAW_VERTICES_OLD, DRAW_VERTICES_EOR_ENTRY_PREVIOUS),
     (BOUND_INDEX_NEW, BOUND_INDEX_EOR_ENTRY_PREVIOUS),
@@ -278,7 +393,10 @@ def patch(source):
              (SHADER_CTOR_STAGE_OLD, SHADER_CTOR_STAGE_NEW),
              (SHADER_CACHE_OLD, SHADER_CACHE_NEW),
              (SHADER_FIND_STAGE_OLD, SHADER_FIND_STAGE_NEW),
-             (STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW)) + tuple(EVENT_PAIRS)
+             (STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW),
+             (PENDING_DISCARD_OLD, PENDING_DISCARD_NEW),
+             (PENDING_EXPORT_OLD, PENDING_EXPORT_NEW),
+             (SWAP_OLD, SWAP_NEW)) + tuple(EVENT_PAIRS)
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)

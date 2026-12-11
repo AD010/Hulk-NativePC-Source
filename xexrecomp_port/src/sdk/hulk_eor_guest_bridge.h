@@ -30,3 +30,9 @@ inline int32_t DispatchSourceCall(uint32_t fn,PPCContext& ctx,uint8_t* base) noe
     return g_host_services.Dispatch(&call);
 }
 } // namespace hulk::xex6534
+
+// Consume the XEX runtime's pending BeginVertices copy only after EoR
+// captured the corresponding EndVertices source draw. A pending command-buffer
+// draw or a draw not yet ended is discarded and reported as unsupported.
+extern "C" int32_t HulkXexConsumePendingVerticesV1(
+    uint32_t device, int32_t captured_by_eor) noexcept;

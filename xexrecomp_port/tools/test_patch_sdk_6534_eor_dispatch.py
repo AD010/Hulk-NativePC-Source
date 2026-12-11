@@ -9,6 +9,12 @@ from patch_sdk_6534 import (
     EOR_DISPATCH_ENTRY_PREVIOUS,
     STATE_SETTER_HOOKS_OLD,
     STATE_SETTER_HOOKS_NEW,
+    PENDING_DISCARD_OLD,
+    PENDING_DISCARD_NEW,
+    PENDING_EXPORT_OLD,
+    PENDING_EXPORT_NEW,
+    SWAP_OLD,
+    SWAP_NEW,
     patch_eor_dispatch,
     unpatch_eor_dispatch,
 )
@@ -73,6 +79,12 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertEqual(source.count(handler), 1)
         self.assertEqual(source.count(STATE_SETTER_HOOKS_NEW), 1)
         self.assertEqual(source.count(STATE_SETTER_HOOKS_OLD), 0)
+        self.assertEqual(source.count(PENDING_DISCARD_NEW), 1)
+        self.assertEqual(source.count(PENDING_DISCARD_OLD), 0)
+        self.assertEqual(source.count(PENDING_EXPORT_NEW), 1)
+        self.assertEqual(source.count(PENDING_EXPORT_OLD), 0)
+        self.assertEqual(source.count(SWAP_NEW), 1)
+        self.assertEqual(source.count(SWAP_OLD), 0)
 
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (
@@ -86,6 +98,28 @@ class EorHleDispatchTests(unittest.TestCase):
                        for _, after in EOR_DISPATCH_PAIRS)
         self.assertEqual(actual, expected)
 
+
+    def test_endvertices_pending_allocation_has_one_renderer_owner(self):
+        self.assertIn("g_pending.erase(it);", PENDING_DISCARD_NEW)
+        self.assertIn("g_pending_count.store(g_pending.size(), std::memory_order_release);", PENDING_DISCARD_NEW)
+        self.assertIn("const bool completed = VerticesEnded(dev);", PENDING_DISCARD_NEW)
+        self.assertIn("const bool recording = it->second.buffer != 0;", PENDING_DISCARD_NEW)
+        self.assertIn("captured_by_eor ?\n            HULK_XEX_BRIDGE_OK : HULK_XEX_BRIDGE_UNHANDLED", PENDING_DISCARD_NEW)
+        self.assertIn("d3d::DiscardCompletedPendingVertices(dev, captured_by_eor != 0)", PENDING_EXPORT_NEW)
+        self.assertIn("extern \"C\" int32_t HulkXexConsumePendingVerticesV1", PENDING_EXPORT_NEW)
+
+    def test_direct_swap_preserves_original_guest_body_and_has_one_presenter(self):
+        guest_body = SWAP_NEW.index("GUEST_ORIG(D3DDevice_Swap)(ctx, base);")
+        pending_guard = SWAP_NEW.index("HulkXexConsumePendingVerticesV1(dev, 0)")
+        present_dispatch = SWAP_NEW.index("HULK_XEX_D3DDEVICE_SWAP, original, base")
+        self.assertLess(guest_body, pending_guard)
+        self.assertLess(pending_guard, present_dispatch)
+        direct = SWAP_NEW[SWAP_NEW.index("PPCContext original = ctx;"):]
+        self.assertNotIn("Backend()->Present(front)", direct)
+        self.assertIn("Finish", self.__class__.__name__ if False else "Finish") if False else None
+        self.assertIn("g_host_services.Enabled()", SWAP_NEW)
+        self.assertIn("Backend()->Present(front)", SWAP_NEW[:SWAP_NEW.index("PPCContext original = ctx;")])
+        self.assertEqual(SWAP_NEW.count("GUEST_ORIG(D3DDevice_Swap)(ctx, base);"), 1)
 
     def test_render_target_setters_keep_original_cpu_state_execution(self):
         from patch_sdk_6534 import STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW

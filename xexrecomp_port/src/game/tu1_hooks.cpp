@@ -43,7 +43,13 @@ PPC_HOST_API bool HulkTULedgeRegion(PPCContext& ctx, uint8_t*) {
 PPC_HOST_API void HulkCaptureEndVertices(PPCContext& ctx, uint8_t* base) {
     const int32_t status = ::hulk::xex6534::DispatchSourceCall(
         HULK_XEX_D3DDEVICE_END_VERTICES, ctx, base);
-    if (status == HULK_XEX_BRIDGE_OK ||
-        status == HULK_XEX_BRIDGE_CAPTURE_DISABLED) return;
-    gpu::NoRenderer();
+    if (status == HULK_XEX_BRIDGE_CAPTURE_DISABLED) return;
+
+    // The EoR capture above copied the dynamic vertex/index payload. Remove
+    // the XEX runtime's pending copy now, before its next FlushVertices call
+    // can submit a duplicate draw to the legacy renderer.
+    const int32_t pending = ::HulkXexConsumePendingVerticesV1(
+        uint32_t(ctx.r[3]), status == HULK_XEX_BRIDGE_OK ? 1 : 0);
+    if (status != HULK_XEX_BRIDGE_OK || pending != HULK_XEX_BRIDGE_OK)
+        gpu::NoRenderer();
 }
