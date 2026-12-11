@@ -61,6 +61,13 @@ endif()
 # Exercise the real patched shader functions before the expensive host build.
 if(HULK_XEX_BUILD_QA)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_sdk_6534_end_tiling.py"
+        --sdk "${SDK}"
+        RESULT_VARIABLE end_tiling_test_status)
+    if(NOT end_tiling_test_status EQUAL 0)
+        message(FATAL_ERROR "Hulk USA EndTiling source regression failed")
+    endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_shader_sdk.py" "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
         RESULT_VARIABLE shader_test_status)
