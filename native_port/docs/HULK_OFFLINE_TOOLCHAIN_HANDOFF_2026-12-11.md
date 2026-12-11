@@ -128,6 +128,6 @@ The offline research has not closed the full NativePC migration:
 5. ReXGlue/XDK/Xenos dependencies remain in the established NativePC build and cannot yet be removed.
 6. No authentic game frame through the sole EoR Vulkan Present, nor gameplay QA for audio, input/menu, Havok, saves or TU1 fixes, has been certified.
 
-Current main after this handoff's commits: `77545b87dd1fb3d2d62e23f3e33a284c8b463690`. The last Windows Actions run `#48872924906` was cancelled at the Windows Build step on an older SHA; it is not validation for these commits.
+Current main after this handoff's commits: `32bdc1a5315f56ab2809a682e4440ba73d986d05`. This commit also corrects the verifier's PE/null/newline string escapes; its source is saved at `xexrecomp_port/tools/verify_endvertices_call_sites.py`. The last Windows Actions run `#48872924906` was cancelled at the Windows Build step on an older SHA; it is not validation for these commits.
 
 Future work must start from this state. Do not re-extract original archives, regenerate mapped.bin, re-run all earlier branch cherry-picks, create a second workflow or product folder, or infer a completed game from successful tool smoke tests.

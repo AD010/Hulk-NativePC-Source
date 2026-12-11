@@ -331,3 +331,9 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 - Corrected the EndVertices integration: `0x8288D8F8` is a three-instruction helper with no .pdata entry, not a normal exported HLE function. The exact two BL sites are `0x82676340` and `0x82676514`; the safe capture hook positions are the following instructions `0x82676344` and `0x82676518`. The two codegen hooks and host callback are now committed with the precise register spill list. Do not add a fictitious EndVertices row to `[symbols]` or `signatures.toml`.
 - Added `xexrecomp_port/tools/verify_endvertices_call_sites.py`, an offline verifier for the pinned mapped image which checks its SHA, PE layout, .pdata ownership, three helper instructions and exactly two callsites. It completed with `PASS` on the local private mapped image.
 - The EndVertices hook regression executed locally against a reconstructed fixture and passed 4/4 assertions. It has also been registered in the XEX CMake configure path; the complete CMake/Windows codegen build has not been run. The current Windows Actions run remains cancelled on the older revision; no Windows build claim is made here.
+
+
+### Final handoff state after verifier correction — 2026-12-11
+
+- Current main is `32bdc1a5315f56ab2809a682e4440ba73d986d05`. The `verify_endvertices_call_sites.py` escape-sequence correction is included in this SHA. Its local working-copy implementation has already returned PASS on the pinned mapped image; CMake/Windows builds remain outstanding.
+- The durable offline-toolchain and binary-analysis handoff is `native_port/docs/HULK_OFFLINE_TOOLCHAIN_HANDOFF_2026-12-11.md`. It records the 16 verified installers, tool versions, exact original binary hashes, Ghidra output locations and the remaining compiler/runtime limits. Do not re-extract or re-run the earlier research from scratch.
