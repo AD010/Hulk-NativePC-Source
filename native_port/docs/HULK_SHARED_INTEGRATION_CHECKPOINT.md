@@ -223,3 +223,12 @@ proof and measured FPS. This is the shared checkpoint to update as evidence chan
 - The XEX capture path no longer reads ReX CVar state for its primary capture/replay gates or optional source-mesh, pass-ledger and signal-witness diagnostics. The latter remain disabled in direct mode rather than silently depending on old diagnostic state.
 - Added `ci/eor_xex_runtime_mode_test.cpp` and registered it in `HULK_NATIVE_CORE_ONLY`; the test was compiled and executed locally with `g++ -std=c++20 -Wall -Wextra -Werror` and passed.
 - This is a control-plane decoupling step, not yet the guest-runtime integration: no XEXRecomp HLE currently installs the table or calls the callback, and the old ReX guest execution/hook path remains in the normal NativePC build. Do not remove its runtime dependency or claim a direct-XEX gameplay frame until the source-method hooks, 6534 device-state model, query/fence semantics and sole Present path are connected and validated.
+
+
+### NativePC Windows Actions target restored — 2026-12-11
+
+- Restored `native_port` as the default manually selectable target in the single `.github/workflows/hulk-free-windows.yml` workflow. The workflow remains manual-only; ordinary source pushes do not launch a long Windows build.
+- The `native_port` job calls the established `native_port/BUILD_WINDOWS.ps1 -GameRoot native_port/game -EorNative` entrypoint and verifies the existing `incredible_hulk.exe` output under `native_port/out/HULK_NATIVE_PC_TEST`. It authenticates the USA XEX and private EoR shader banks; the existing build script retains its EoR Vulkan readback gate.
+- The isolated `xbox_nativepc` choice remains available for XEXRecomp runtime research, but is no longer the default and is explicitly labelled as not being the established NativePC application. The original-PC ASI target is retained.
+- The compiled NativePC folder is uploaded only to the verified private `AD010/hulk-cloud` release. No public Actions artifact or public game release is generated. CI stages only `default.xex` in `game/\`; the complete original USA game-data contents must be supplied in that folder before running the game.
+- This restores the familiar compile path, not the final Xbox detachment: `BUILD_WINDOWS.ps1 -EorNative` still builds the transitional ReXGlue/XDK guest runtime alongside EoR Vulkan. It is a real NativePC application build and regression gate, not gameplay certification or the final standalone retail runtime.

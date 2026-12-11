@@ -1,4 +1,4 @@
-name: Hulk - Direct XEXRecomp Windows Build
+name: Hulk - NativePC Windows Build and XEXRecomp Research
 on:
   # Manual verification only until the direct XEX guest runtime is integrated
   # into the existing EoR NativePC executable. Push builds of the isolated
@@ -6,11 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Direct XEXRecomp NativePC runtime (no ReXGlue) or separate original PC ASI bridge'
+        description: 'Existing native_port EoR application, isolated XEXRecomp research runtime, or original PC ASI bridge'
         required: true
-        default: xbox_nativepc
+        default: native_port
         type: choice
         options:
+          - native_port
           - xbox_nativepc
           - pc2008_asi
       pc2008_toolchain:
@@ -24,12 +25,190 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-native-public-windows' }}
+  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || inputs.target == 'native_port' && 'hulk-native-port-windows' || 'hulk-xexrecomp-research-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
+  native_port:
+    name: Hulk NativePC - existing EoR Vulkan application
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'
+    runs-on: windows-2022
+    timeout-minutes: 330
+    env:
+      HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
+    steps:
+      - name: Checkout exact public source revision
+        uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned audit dependency
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check numpy==2.2.6
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned NumPy dependency installation failed.' }
+      - name: Enable Windows long paths
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.longpaths true
+      - name: Configure MSVC and clang-cl
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Verify NativePC Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('clang++','clang','cmake','ctest','ninja','git','python','gh')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing native_port tool: $tool" }
+          }
+          cmake --version
+          ninja --version
+          clang++ --version
+      - name: Validate NativePC source and build entrypoint
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE 'native_port/BUILD_WINDOWS.ps1'), [ref]$tokens, [ref]$parseErrors)
+          if ($parseErrors.Count) { throw 'native_port/BUILD_WINDOWS.ps1 syntax validation failed.' }
+          python ci/test_hulk_us_gpu_defaults.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC USA GPU defaults regression failed.' }
+          python ci/test_hulk_pc_menu.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC menu regression failed.' }
+          python ci/test_hulk_xex_context_bridge.py
+          if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
+          python ci/test_hulk_nativepc_layout.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC portable-folder layout regression failed.' }
+          python ci/test_hulk_native_port_workflow.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC Actions target regression failed.' }
+          python ci/test_hulk_rectlist_gpu_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'EoR Vulkan readback preflight regression failed.' }
+          python ci/check_public_source.py
+          if ($LASTEXITCODE -ne 0) { throw 'Public source audit failed.' }
+      - name: Authenticate private USA EoR banks
+        shell: pwsh
+        env:
+          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Missing HULK_PRIVATE_REPO_TOKEN for private EoR build inputs.' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'EoR input repository is not verified private.' }
+          $packDir = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack'
+          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+          $pack = Join-Path $packDir 'Hulk-EoR-Offline-USA.zip'
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $packDir --clobber
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pack -PathType Leaf)) {
+            throw 'Authenticated Hulk-EoR-Offline-USA.zip is missing from the private hulk-cloud release.'
+          }
+          python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+          if ($LASTEXITCODE -ne 0) { throw 'Private USA EoR bank fingerprint validation failed.' }
+      - name: Download and authenticate original USA XEX
+        shell: pwsh
+        env:
+          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Missing private USA XEX access token.' }
+          $gameRoot = Join-Path $env:GITHUB_WORKSPACE 'native_port/game'
+          New-Item -ItemType Directory -Force -Path $gameRoot | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern default.xex --dir $gameRoot --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA default.xex download failed.' }
+          $xex = Join-Path $gameRoot 'default.xex'
+          $actual = (Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($actual -ne $env:HULK_PINNED_XEX_SHA256) { throw "USA XEX SHA-256 mismatch: $actual" }
+          Write-Host '[HULK/NATIVE_PORT] Authenticated exact USA XEX input.'
+      - name: Build the existing native_port EoR Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-native-port-private.log'
+          $gameRoot = Join-Path $env:GITHUB_WORKSPACE 'native_port/game'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative *> $log
+          $rc = $LASTEXITCODE
+          New-Item -ItemType Directory -Force -Path native_port/out | Out-Null
+          if (Test-Path -LiteralPath $log -PathType Leaf) {
+            Copy-Item -LiteralPath $log -Destination 'native_port/out/hulk-native-port-private.log' -Force
+          }
+          if ($rc -ne 0) {
+            if (Test-Path -LiteralPath $log -PathType Leaf) { python ci/report_hulk_compiler_failure.py $log }
+            throw "native_port/BUILD_WINDOWS.ps1 failed with exit code $rc; raw diagnostics remain private."
+          }
+          $deliver = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST'
+          $exe = Join-Path $deliver 'incredible_hulk.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'native_port did not produce incredible_hulk.exe.' }
+          $stagedXex = Join-Path $deliver 'game/default.xex'
+          if (-not (Test-Path -LiteralPath $stagedXex -PathType Leaf)) { throw 'NativePC output is missing game/default.xex.' }
+          $stagedHash = (Get-FileHash -LiteralPath $stagedXex -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($stagedHash -ne $env:HULK_PINNED_XEX_SHA256) { throw 'NativePC output contains a different default.xex.' }
+          $requiredFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')
+          $actualFiles = @(Get-ChildItem -LiteralPath $deliver -File | ForEach-Object { $_.Name })
+          if ($actualFiles.Count -ne $requiredFiles.Count -or @(Compare-Object $requiredFiles $actualFiles).Count -ne 0) {
+            throw 'NativePC output root differs from the established EoR folder inventory.'
+          }
+          $dirs = @(Get-ChildItem -LiteralPath $deliver -Directory | ForEach-Object { $_.Name })
+          if ($dirs.Count -ne 1 -or $dirs[0] -cne 'game') { throw 'NativePC output contains unexpected root folders.' }
+          Write-Host '[HULK/NATIVE_PORT] Existing incredible_hulk.exe target and EoR Vulkan pixel-readback gate completed.'
+      - name: Package the NativePC folder for private owner retrieval
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $deliver = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST'
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $short = $env:GITHUB_SHA.Substring(0,12)
+          $name = "Hulk-NativePC-Compiled-$short-$env:GITHUB_RUN_ID.zip"
+          $zip = Join-Path $env:GITHUB_WORKSPACE "artifacts/$name"
+          Compress-Archive -Path (Join-Path $deliver '*') -DestinationPath $zip -Force
+          "HULK_NATIVE_PORT_PACKAGE=$zip" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Host "[HULK/NATIVE_PORT] Prepared private folder package: $name"
+          Write-Host '[HULK/NATIVE_PORT] CI game/ contains only the authenticated default.xex; add the complete original USA game-data contents before running.'
+      - name: Deliver compiled NativePC package to the private release
+        shell: pwsh
+        env:
+          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Missing private release upload token.' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to upload NativePC binary to a non-private repository.' }
+          if (-not $env:HULK_NATIVE_PORT_PACKAGE -or -not (Test-Path -LiteralPath $env:HULK_NATIVE_PORT_PACKAGE -PathType Leaf)) {
+            throw 'NativePC private package is missing.'
+          }
+          gh release upload hulk-ci-input-on-publish $env:HULK_NATIVE_PORT_PACKAGE --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private NativePC package upload failed.' }
+          $digest = (Get-FileHash -LiteralPath $env:HULK_NATIVE_PORT_PACKAGE -Algorithm SHA256).Hash
+          Write-Host "[HULK/NATIVE_PORT] Private package SHA256: $digest"
+          Write-Host '[HULK/NATIVE_PORT] A successful compile/readback run is not gameplay certification.'
+      - name: Save NativePC diagnostics privately on failure
+        if: failure()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) { exit 0 }
+          $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log') |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+          if ($files.Count -eq 0) { Write-Host '[HULK/NATIVE_PORT] No private build log was produced.'; exit 0 }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to upload NativePC diagnostics to a non-private repository.' }
+          $short = $env:GITHUB_SHA.Substring(0,12)
+          $zip = Join-Path $env:RUNNER_TEMP "Hulk-NativePC-Diagnostics-$short-$env:GITHUB_RUN_ID.zip"
+          Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'NativePC diagnostic upload failed.' }
+
   build:
-    name: Hulk NativePC - direct XEXRecomp Windows build (no ReXGlue)
+    name: Hulk XEXRecomp - isolated runtime research build (not native_port)
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
     timeout-minutes: 240
