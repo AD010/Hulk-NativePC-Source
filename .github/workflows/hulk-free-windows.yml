@@ -89,6 +89,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC portable-folder layout regression failed.' }
           python ci/test_hulk_native_port_workflow.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Actions target regression failed.' }
+          python ci/test_verify_hulk_release.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC private ZIP and provenance regressions failed.' }
           python ci/test_hulk_rectlist_gpu_preflight.py
           if ($LASTEXITCODE -ne 0) { throw 'EoR Vulkan readback preflight regression failed.' }
           python ci/check_public_source.py
@@ -229,7 +231,8 @@ jobs:
             throw 'Portable NativePC output is missing game/default.xex'
           }
           $stagedHash = (Get-FileHash -LiteralPath $stagedXex -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($stagedHash -ne $env:HULK_PINNED_XEX_SHA256.ToLowerInvariant()) {
+          $expectedXexHash = ([string]$env:HULK_PINNED_XEX_SHA256).ToLowerInvariant()
+          if ($stagedHash -ne $expectedXexHash) {
             throw 'Portable game/default.xex differs from the authenticated USA source'
           }
 
@@ -272,6 +275,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR bank merge, portable game staging or provenance manifest creation failed' }
           python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final private NativePC ZIP inventory, XEX fingerprint or file manifest verification failed' }
+          Write-Host '[HULK/NATIVE_PORT] build_manifest.json verified against every runtime, bank, PC UI and game/ file.'
           Write-Host "[HULK/NATIVE_PORT] Final portable game archive verified: $([IO.Path]::GetFileName($versioned))"
           Write-Host '[HULK/NATIVE_PORT] Final archive contains the app root, game/ tree, six authenticated USA EoR banks, original PC UI bank and source/file-hash manifest.'
 
