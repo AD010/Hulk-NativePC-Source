@@ -78,12 +78,25 @@ The original active NativePC release is untouched.
     python tests/predication_diff.py /private/mapped.pe ./predication.so
 
 Eight additional layout entries are verified by original source:
-stream stride, six tiling fields, query type. Important remaining ABI
-differences: 6534 EndTiling can return E_OUTOFMEMORY, while the generic
-implementation returns zero; GetData writes an extended 16-byte record
-when requested; MakeSpace and WaitForGpu carry original segment/recovery
-semantics. Do not activate them without resolving those differences.
-The game runtime remains gated, not a tested release.
+stream stride, six tiling fields, query type. The original USA 6534 `D3DDevice_EndTiling` and `D3D_MakeSpace` bodies are now
+kept active through source-anchored `GUEST_ORIG` dispatch wrappers instead
+of the generic HLE implementations. This preserves EndTiling's original
+per-tile predication/Resolve loop, viewport restoration and
+`E_OUTOFMEMORY` return register, and routes MakeSpace through the original
+segmented allocation/state-update code instead of a 64-KiB scratch-ring
+reset. A QA source guard verifies that neither generic HLE remains in the
+patched SDK translation unit and that the original PPC calls are preserved.
+
+This is not yet runtime certification. The original MakeSpace body still
+depends on the guest memory/allocation and kernel-export implementations;
+the host renderer does not consume guest PM4 packets as a hardware ring.
+Per-tile guest Resolve calls are expected to enter the existing native
+Resolve HLE, but this dispatch has not yet been validated in the full
+Windows runtime. `GetData` type 9 still needs the original GPU query-page
+producer/readback, endian/cache visibility and fence/lifetime path; its
+CPU-side reduction alone is insufficient. `WaitForGpu` still has remaining
+native-vs-guest recovery and physical completion cases. The game runtime
+remains gated, not a tested release.
 
 ## Complete required layout key set (not full runtime certification)
 
