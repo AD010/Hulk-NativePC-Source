@@ -51,10 +51,21 @@ class SourceGateTests(unittest.TestCase):
         ])
         self.assertRegex(header, r'(?m)^        default: xbox_nativepc_legacy$')
 
+        job_targets = {
+            'build': 'xbox_nativepc_legacy',
+            'xexrecomp': 'xbox_xexrecomp_qa',
+            'pc2008_asi': 'pc2008_asi',
+        }
         job_ids = re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs)
-        self.assertEqual(job_ids, ['build', 'xexrecomp', 'pc2008_asi'])
-        for target in options:
-            self.assertIn(f"inputs.target == '{target}'", jobs)
+        self.assertEqual(job_ids, list(job_targets))
+        for job_id, target in job_targets.items():
+            match = re.search(
+                r'(?ms)^  ' + re.escape(job_id) +
+                r':[ \t]*\n(.*?)(?=^  [\w-]+:[ \t]*\n|\Z)',
+                jobs,
+            )
+            self.assertIsNotNone(match, job_id)
+            self.assertIn(f"inputs.target == '{target}'", match.group(1))
 
         # A user-requested remote build may arm exactly one marker-only
         # push on main. The ordinary workflow remains manual.
