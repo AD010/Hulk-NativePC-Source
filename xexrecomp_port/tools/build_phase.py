@@ -122,7 +122,9 @@ def diagnostics(log):
             source_path = any_cpp["path"].replace("\\", "/")
             components = [part.lower() for part in source_path.split("/")]
             basename = source_path.rsplit("/", 1)[-1]
-            if any(part in PRIVATE_PATH_COMPONENTS for part in components):
+            if "assets" in components:
+                pass  # Original private asset sources are never summarized.
+            elif any(part in {"generated", "private-codegen-probe", ".."} for part in components):
                 emit(
                     f"Generated/private game-code compile failure: "
                     f'{basename}:{any_cpp["line"]}:{any_cpp["col"]} '
