@@ -60,6 +60,9 @@ Device_TilingTargets = 0x31B4
 Device_TilingExtent = 0x337C
 # USA query Issue/GetData both test query+4 == 9 for occlusion.
 Query_Type = 4
+# USA D3DQuery_GetData(type 9): backing tile records and count.
+Query_OcclusionData = 0x1C
+Query_OcclusionTileCount = 0x94
 
 # USA loop constants setters/getters 82873E78 / 82873F28.
 Device_LoopConstants = 0x27A0
