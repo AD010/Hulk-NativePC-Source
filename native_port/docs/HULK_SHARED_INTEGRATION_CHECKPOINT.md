@@ -1,6 +1,6 @@
 # Current follow-up checkpoint — 2026-12-11
 
-**Last code/CI revision inspected for this record:** `c3d39b5633364f5de797a82fa7547d7420da9e5e`.
+**Direct XEX code/CI revision inspected for this record:** `c3d39b5633364f5de797a82fa7547d7420da9e5e`. Renderer ownership was re-audited against the current `native_port/CMakeLists.txt`, `main.cpp`, `incredible_hulk_app.h` and EoR startup implementation on 2026-12-11.
 
 ## Direct XEX build follow-up
 
@@ -10,13 +10,23 @@
 - Five existing direct USA ABI regression programs (`event_test`, `indexed_up_test`, `fence_delivery_test`, `query_samples_test`, `test_tu1_semantics`) are now registered in `xexrecomp_port/CMakeLists.txt` behind the runtime/testing options. The manual Windows workflow builds and executes them in a distinct `abi-tests` phase before XDK scan/PPC codegen.
 - The five C++ ABI source programs were not compiled or executed in this environment because GitHub source downloads were unavailable to the local container. A separate local CMake harness with mock sources verified the new CMake target/CTest wiring (5/5 mock executables); it does not validate the real ABI programs. No Windows Actions run exists for the latest commits, and no new runtime package has been produced or tested. The workflow is still manual (`workflow_dispatch`).
 
-## Visual integration status — unchanged and not certified
+## Renderer ownership correction — 2026-12-11
 
-- `xexrecomp_port/src/common/` currently contains only `game_info.cpp`; `xexrecomp_port/src/game/` contains the USA TU1 hooks and TU1 semantics header. There is no EoR AOT/Diligent renderer implementation in the direct XEX target.
-- `xexrecomp_port/CMakeLists.txt` imports selected shared helpers (GPU watchdog, engine index allocation, alpha blend semantics, save helpers) into the pinned XEX SDK. This is not equivalent to integrating the original EoR shader/material/texture/scene/render-target pipeline.
-- The full NativeX/Diligent EoR implementation remains under `native_port/` as reference/source work and is not selected or linked by the primary Direct XEXRecomp build. Do not claim that its shader bank, live FIFO, MRT/depth/resolve path, native menu, or captured game-frame work is present in the direct executable.
-- The direct SDK still includes its upstream ImGui implementation. The requested no-ImGui PC frontend, original EoR visual parity, captured authentic gameplay frame, native input/menu, audio, Havok, saves and stable performance have not passed acceptance.
-- Do not call the port complete, publish a playable release, or claim visible in-game improvement until the latest manual Windows workflow succeeds, first-launch recompilation reaches a real scene, and the real game frame is captured and checked against the original EoR assets/shaders.
+The previous note incorrectly described the EoR renderer as reference-only. That statement is superseded by this correction.
+
+- The production Windows game target in `native_port/CMakeLists.txt` compiles and links `hulk_eor_native_resources`, `hulk_eor_native_gpu` and `hulk_eor_win32_vulkan_host`. The resource target includes original EoR model, material, texture, shader-bank, font and frame sources. The GPU target includes the Diligent original pipeline, AOT backend, scene targets, textures, materials and the Windows frame executor.
+- `HULK_EOR_ONLY` defaults to `${WIN32}`. The Windows app forces `hulk_eor_vulkan_replay=true` and `hulk_eor_exclusive_vulkan=true` before presentation setup. `IncredibleHulkApp` routes initialization through `EorInitialize`; `native_port/src/eor_win32_startup.cpp` creates `EorWin32VulkanHost` and calls `StartExclusiveEorFrames`. `native_port/src/eor_native_frame_executor.cpp` owns actual verified EoR frame submission. In this mode the independent EoR Vulkan presenter is the primary/sole rendering path; NativeX's renderer is not the selected rasterizer.
+- This production renderer is not yet a fully independent XEXRecomp runtime: the current `native_port` game still uses the transitional ReXGlue guest/runtime and XDK wrapper integration to obtain original PPC execution/call evidence. That dependency is the migration work to remove, not a reason to demote or discard EoR.
+- The current `hulk-free-windows.yml` workflow selects the separate `xbox_nativepc` XEXRecomp candidate. `xexrecomp_port/CMakeLists.txt` does not link `hulk_eor_native_resources`, `hulk_eor_native_gpu`, `eor_xdk_hook_bridge` or the EoR Win32 host. The direct candidate therefore does not currently carry the primary EoR renderer into its executable. It must not be presented as a replacement or visual release until the two are integrated.
+- The integration goal remains one game executable using direct XEXRecomp for guest/runtime execution and the existing EoR Vulkan renderer as the primary presenter, with authenticated Draw/material/texture/depth/MRT/Resolve ownership. Do not replace EoR with the upstream XEX SDK renderer or upstream ImGui.
+
+### Direct XEX migration candidate — remaining gates
+
+- `xexrecomp_port/src/common/` contains `game_info.cpp`; `xexrecomp_port/src/game/` contains the USA TU1 hooks and semantics. Selected shared helpers are copied into the SDK, but the complete EoR capture/renderer path is not part of this target.
+- The XEX candidate still needs a verified bridge from its native guest/HLE Draw, state, resource and Present paths into the existing EoR source-frame capture and `EorNativeFrameExecutor`. The adapter must preserve original source ownership and actual Vulkan completion semantics; linking libraries without connecting this call path would not be integration.
+- The upstream XEX runtime includes ImGui and its own renderer. Neither is accepted as the finished PC frontend or renderer.
+- The original EoR renderer's complete authentic gameplay-frame acceptance, original menu/input, audio, Havok, saves and stable performance still require proof. The source implementation being primary does not itself prove every game frame is already accepted or visually complete.
+- Do not call the overall port complete or publish the direct candidate as the EoR-rendered game until the integrated Windows workflow succeeds and a real original gameplay frame is captured through the EoR Vulkan presenter.
 
 ---
 # Current verified continuation — 2026-12-11
@@ -26,7 +36,7 @@ Project continues in-place. Do not restart extraction, replace verified source e
 
 ## Current integration rule
 
-- There is one NativePC game build: **direct XEXRecomp**, selected as `xbox_nativepc` in the existing manual Windows workflow. The ReXGlue/NativeXRenderer game build is no longer a workflow option.
+- The manual Windows workflow currently selects one `xbox_nativepc` direct XEXRecomp candidate. Separately, the production EoR Vulkan game target remains in `native_port/CMakeLists.txt` and still uses the transitional ReXGlue guest/runtime integration. The candidate workflow is not yet the unified EoR-rendered XEXRecomp executable.
 - `pc2008_asi` remains a separate original-PC 2008 project target; it is not an alternative Hulk Xbox 360 port.
 - Keep private original USA game data and generated PPC code in `hulk-cloud`. Public `main` remains source-only.
 - Do not call the runtime fully migrated or release-certified until first-launch code generation, the full game, EoR rendering, original menu/input, saves/audio and gameplay have been verified.
@@ -42,16 +52,16 @@ Project continues in-place. Do not restart extraction, replace verified source e
 ## Source/branch audit — 2026-12-11
 
 - `migration/xexrecomp-primary-qa` is eight commits ahead of its merge base, but its changes are limited to the existing workflow and documentation. The XEXRecomp CMake and source/HLE files checked against `main` are identical; there are no additional C++ fixes to merge from that branch.
-- The `qa/eor-*` branches are hundreds of commits behind `main` and their changes are in the old `native_port/` NativeX/Diligent path. Do not merge them wholesale into the direct XEXRecomp runtime.
-- `fix/eor-*`, `integration/eor-swapchain-headroom` and `hotfix/build-363-window-responsive` also modify the old NativeX UI/render path, not the direct XEXRecomp HLE.
+- The `qa/eor-*` branches are hundreds of commits behind `main` and their changes are in the `native_port/` EoR/Diligent renderer path. Do not merge them wholesale into the direct XEXRecomp candidate; inspect each renderer change against the current EoR source/ABI before selective integration.
+- `fix/eor-*`, `integration/eor-swapchain-headroom` and `hotfix/build-363-window-responsive` modify the production EoR UI/presenter path in `native_port/`; they are not direct XEXRecomp HLE changes.
 - `fix/xenos-cube-gamma-transfer-20261210` is not safe to merge: it changes the SPIR-V comparison instruction from opcode 190 to 194. In the Khronos SPIR-V grammar, 190 is `OpFOrdGreaterThanEqual`; 194 is `OpShiftRightLogical`. Main's opcode 190 is correct for the threshold comparisons. The branch change would introduce invalid shader semantics.
 - `integration/xex-native-ui-20261129` is already behind main; it has no additional direct XEXRecomp implementation to bring forward.
 
 ## Renderer and shared-source boundary
 
-- The accumulated NativeXRenderer/EoR renderer source remains in `native_port/` as reverse-engineering/reference source. It is **not** selected or linked by the single direct XEXRecomp game target.
+- The native EoR Vulkan renderer is the primary rendering implementation in the `native_port` production game target, linked through `hulk_eor_native_resources`, `hulk_eor_native_gpu` and `hulk_eor_win32_vulkan_host`. It is not reference-only. It is not yet linked into the separate `xexrecomp_port` candidate.
 - The direct build currently imports specific shared helpers: `eor_native_gpu_watchdog.h`, `eor_engine_index_allocation.h`, `eor_original_blend.h`, and the native save-root/commit/metadata helpers. This does not mean the full legacy AOT shader bank, Diligent material/PSO pipeline, NativeX depth/resolve or spatial-AA implementation has been ported to the direct runtime.
-- Preserve the historical NativeX gamma, shadow, MSAA/resolve, mip/residency and render-target work as source evidence; port each piece only where the direct XEXRecomp backend has a matching execution point and an authenticated ABI. Do not copy shader code into an unrelated path just to claim feature parity.
+- Preserve and continue the EoR Vulkan gamma, shadow, MSAA/resolve, mip/residency, material and render-target implementation as the primary renderer. Port the direct XEXRecomp guest/HLE calls into this renderer only through verified ABI adapters; do not substitute the upstream renderer or claim integration from merely copying shared helper headers.
 - The 5,194 original shader sources and four private HEOR metadata banks remain private in `hulk-cloud`; never republish them to public GitHub.
 
 ## XDK 6534 runtime gates still open
