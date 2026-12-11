@@ -40,7 +40,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_private_eor_inputs_restore_bank_recovery_and_pc_ui_authentication(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         self.assertIn("Hulk-EoR-Offline-USA.zip", job)
         self.assertIn("--check-pack", job)
         self.assertIn("--recover-from-release", job)
@@ -50,7 +50,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_verified_private_portable_zip_pipeline_is_restored(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         for required in (
             "git diff --quiet HEAD -- native_port/src native_port/CMakeLists.txt native_port/incredible_hulk.toml",
             "artifacts/Hulk-NativePC-Vulkan.zip",
