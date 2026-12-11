@@ -7,10 +7,10 @@ if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)
-option(HULK_XEX_BUILD_GAME "Certified direct XEX runtime release target" OFF)
-option(HULK_XEX_BUILD_QA "Private compilation-only XEXRecomp integration test" OFF)
-if(HULK_XEX_BUILD_GAME AND HULK_XEX_BUILD_QA)
-    message(FATAL_ERROR "QA and certified release modes are mutually exclusive")
+option(HULK_XEX_BUILD_CERTIFIED "Build a fully certified direct XEX runtime only after all ABI/gameplay gates pass" OFF)
+option(HULK_XEX_BUILD_RUNTIME "Build the standalone direct XEXRecomp NativePC runtime" OFF)
+if(HULK_XEX_BUILD_CERTIFIED AND HULK_XEX_BUILD_RUNTIME)
+    message(FATAL_ERROR "Certified and runtime-candidate build modes are mutually exclusive")
 endif()
 include(FetchContent)
 # Same runtime and three backends as upstream, without rexglue_setup_target.
@@ -59,7 +59,7 @@ if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
 # Exercise the real patched shader functions before the expensive host build.
-if(HULK_XEX_BUILD_QA)
+if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_shader_sdk.py" "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
@@ -74,7 +74,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT event_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native GPU event patch rejected")
 endif()
-if(HULK_XEX_BUILD_QA)
+if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_blend_sdk.py" --sdk "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
@@ -144,7 +144,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
-if(HULK_XEX_BUILD_QA)
+if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
         --compiler "${CMAKE_CXX_COMPILER}"
@@ -186,10 +186,10 @@ add_custom_command(OUTPUT "${HULK_XEX_SCAN_STAMP}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py" ${HULK_XEX_CONFIG_INPUTS} ${HULK_XEX_PROFILE_INPUTS}
     VERBATIM)
 add_custom_target(hulk_xex_scan DEPENDS "${HULK_XEX_SCAN_STAMP}")
-# QA and the eventual retail build use the real codegen target below, not
-# a redundant second generated tree. Standalone scanner/recompiler research
-# still has a separately incremental private probe.
-if(NOT HULK_XEX_BUILD_GAME AND NOT HULK_XEX_BUILD_QA)
+# The runtime and certified game build use the same actual generated-code
+# target below, not a redundant second generated tree. Scanner/recompiler
+# research alone keeps a separately incremental private probe.
+if(NOT HULK_XEX_BUILD_CERTIFIED AND NOT HULK_XEX_BUILD_RUNTIME)
     set(HULK_XEX_PROBE "${CMAKE_CURRENT_BINARY_DIR}/private-codegen-probe")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
     file(STRINGS config/game.toml probe_partition_line REGEX "^partitions *=")
@@ -222,20 +222,21 @@ if(NOT HULK_XEX_BUILD_GAME AND NOT HULK_XEX_BUILD_QA)
     add_custom_target(hulk_xex_codegen DEPENDS "${HULK_XEX_PROBE}/codegen.stamp")
     add_dependencies(hulk_xex_codegen hulk_xex_scan hulk_xex_override_inventory)
 endif()
-if(HULK_XEX_BUILD_GAME OR HULK_XEX_BUILD_QA)
-    if(HULK_XEX_BUILD_GAME)
+if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
+    if(HULK_XEX_BUILD_CERTIFIED)
         set(profile_gate --require-runtime)
     else()
-        # Static profile completeness allows the integration to compile.
-        # This is not a release eligibility or gameplay assertion.
+        # The runtime candidate is built from the complete static USA 6534
+        # layout. This does not assert that every runtime ABI or game path
+        # has passed certification; profile_check keeps that gate separate.
         set(profile_gate --require-layout)
-        message(STATUS "Private XEXRecomp QA only: do not publish this executable")
+        message(STATUS "Building the direct XEXRecomp NativePC runtime candidate; gameplay certification remains separate.")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_check.py"
         ${profile_gate} --xex "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
         RESULT_VARIABLE profile_status)
     if(NOT profile_status EQUAL 0)
-        message(FATAL_ERROR "Incomplete 6534 runtime profile: see profile_check output. Existing NativePC release is unaffected.")
+        message(FATAL_ERROR "Incomplete 6534 profile: see profile_check output; no runtime candidate will be packaged.")
     endif()
     file(GLOB XEX_HOST_SOURCES CONFIGURE_DEPENDS src/common/*.cpp)
     # Same partition source as the pinned upstream template. The CMake
