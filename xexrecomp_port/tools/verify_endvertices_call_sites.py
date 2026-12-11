@@ -48,7 +48,7 @@ def verify(path: Path) -> dict:
         raise ValueError("mapped image is not a PE image")
 
     nt = u32le(data, 0x3C)
-    if nt + 24 > len(data) or data[nt:nt + 4] != b"PE\\0\\0":
+    if nt + 24 > len(data) or data[nt:nt + 4] != b"PE\0\0":
         raise ValueError("invalid PE signature")
     machine = u16le(data, nt + 4)
     section_count = u16le(data, nt + 6)
@@ -70,7 +70,7 @@ def verify(path: Path) -> dict:
     executable_sections = []
     for i in range(section_count):
         off = section_table + i * 40
-        name = data[off:off + 8].split(b"\\0", 1)[0].decode("ascii", "replace")
+        name = data[off:off + 8].split(b"\0", 1)[0].decode("ascii", "replace")
         virtual_size = u32le(data, off + 8)
         rva = u32le(data, off + 12)
         flags = u32le(data, off + 36)
@@ -157,7 +157,7 @@ def main() -> int:
     except (OSError, ValueError, struct.error) as error:
         print(f"EndVertices call-site audit failed: {error}", file=sys.stderr)
         return 1
-    rendered = json.dumps(report, indent=2) + "\\n"
+    rendered = json.dumps(report, indent=2) + "\n"
     print(rendered, end="")
     if args.json:
         args.json.write_text(rendered, encoding="utf-8")
