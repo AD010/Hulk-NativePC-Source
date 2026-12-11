@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_xenos_texture_mips.h"
 #include "../native_port/src/eor_texture_format_info.h"
 #include "../native_port/src/eor_runtime_pixel_image.h"
+#include "../native_port/src/eor_usa_material_textures.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -447,5 +448,108 @@ int main() {
   auto incompatible=movie;
   incompatible[3]=0x281014u; // B,G,R,ZERO is not the ONE contract
   assert(!DecodeRuntimePixelLayout(incompatible));
+
+  // A real 128x128 BC3 XDK descriptor with six non-packed LODs. Base and
+  // mip storage are separate 4-KiB-addressed allocations; each lower tiled
+  // level has its own padded 32x32-block footprint, including the last LOD.
+  {
+    const std::array<uint32_t,6> mip_fetch{
+        0x810000feu, 0x00001014u, 0x000fe07fu, 0x00a80d10u,
+        5u<<6, (1u<<9)|(0x20u<<12)};
+    const auto layout=DecodeRuntimePixelLayout(mip_fetch);
+    assert(layout && layout->width==128u && layout->height==128u &&
+        layout->format==20u && layout->mip_max_level==5u &&
+        layout->address==0x1000u && layout->mip_address==0x20000u &&
+        layout->tiled && !layout->packed_mips);
+    std::vector<std::byte> base_storage(32u*32u*16u);
+    std::vector<std::byte> mip_storage(5u*32u*32u*16u);
+    for(size_t i=0;i<base_storage.size();++i)base_storage[i]=std::byte((i*3u+7u)&255u);
+    for(size_t i=0;i<mip_storage.size();++i)mip_storage[i]=std::byte((i*5u+11u)&255u);
+    const auto captured=CaptureRuntimePixelImage(0xe9945000u,mip_fetch,
+        [&](uint32_t address,std::byte* out,size_t count) {
+          const std::vector<std::byte>* source=nullptr;
+          if(address==0x1000u)source=&base_storage;
+          else if(address==0x20000u)source=&mip_storage;
+          else return false;
+          if(count>source->size())return false;
+          std::copy_n(source->data(),count,out);return true;
+        },16u<<20);
+    assert(captured && captured->lower_mips.size()==5u);
+    assert(captured->pixels.size()==128u*128u/16u*16u);
+    const uint32_t dims[]{64u,32u,16u,8u,4u};
+    const size_t sizes[]{4096u,1024u,256u,64u,16u};
+    for(size_t i=0;i<5u;++i) {
+      assert(captured->lower_mips[i].width==dims[i] &&
+          captured->lower_mips[i].height==dims[i] &&
+          captured->lower_mips[i].pixels.size()==sizes[i]);
+      assert(captured->lower_mips[i].pixels[0]==mip_storage[i*32u*32u*16u]);
+    }
+    assert(captured->lower_mips.back().pixels[0]==mip_storage[4u*32u*32u*16u]);
+    assert(MatchesRuntimePixelImage(*captured,0xe9945000u,mip_fetch));
+    assert(!MatchesRuntimePixelImage(*captured,0xe9945004u,mip_fetch));
+    auto broken=mip_fetch;broken[4]|=1u<<2; // non-zero MIP_MIN_LEVEL
+    assert(!CaptureRuntimePixelImage(0xe9945000u,broken,
+        [&](uint32_t,std::byte*,size_t){return false;},16u<<20));
+    auto no_mips=mip_fetch;no_mips[5]&=0x00000fffu; // no mip address
+    const auto base_only=CaptureRuntimePixelImage(0xe9945000u,no_mips,
+        [&](uint32_t address,std::byte* out,size_t count) {
+          if(address!=0x1000u || count>base_storage.size())return false;
+          std::copy_n(base_storage.data(),count,out);return true;
+        },16u<<20);
+    assert(base_only && base_only->lower_mips.empty());
+  }
+
+  // USA null-asset material entries keep the parameter+4 raw wrapper
+  // separate from archive hashes. It is usable only when wrapper+24 is the
+  // same live XDK object selected by the current pixel sampler slot.
+  {
+    struct GuestFixture { uint32_t base=0x00100000u; std::vector<std::byte> bytes=std::vector<std::byte>(0x2000); };
+    const auto put=[&](GuestFixture& g,uint32_t address,uint32_t value) {
+      const size_t at=address-g.base;
+      assert(at+4u<=g.bytes.size());
+      g.bytes[at]=std::byte(value>>24);g.bytes[at+1]=std::byte(value>>16);
+      g.bytes[at+2]=std::byte(value>>8);g.bytes[at+3]=std::byte(value);
+    };
+    const auto read=[](void* opaque,uint32_t address,std::byte* out,size_t count) noexcept {
+      auto& g=*static_cast<GuestFixture*>(opaque);
+      if(address<g.base || uint64_t(address-g.base)+count>g.bytes.size())return false;
+      std::copy_n(g.bytes.data()+(address-g.base),count,out);return true;
+    };
+    GuestFixture g;
+    const uint32_t material=g.base+0x100u,selector=g.base+0x200u;
+    const uint32_t parameters=g.base+0x300u,row=g.base+0x400u;
+    const uint32_t groups=g.base+0x500u,wrapper=g.base+0x600u;
+    const uint32_t texture=g.base+0x700u;
+    put(g,selector,0u);
+    put(g,material+160u,groups);put(g,material+164u,1u);
+    put(g,material+184u,row);put(g,material+188u,1u);
+    put(g,material+232u,1u);
+    put(g,row,0u);
+    g.bytes[row-g.base+8u]=std::byte{0};
+    g.bytes[row-g.base+9u]=std::byte{1};
+    put(g,groups,0x00000200u); // slot 0, count 1, parameter record 0
+    put(g,parameters,0u);put(g,parameters+4u,wrapper);
+    put(g,wrapper+24u,texture);
+    const auto selected=native::ReadEnginePixelTextureParameters(
+        material,selector,parameters,
+        [&](uint32_t address,std::byte* out,size_t count) {
+          return read(&g,address,out,count);
+        });
+    assert(selected && selected->asset[0]==0u &&
+        selected->raw_wrapper[0]==wrapper && (selected->written&1u));
+    std::array<uint32_t,16> bound{};bound[0]=texture;
+    xdk::OriginalTextureOwners owners{};
+    xdk::OriginalRawTextureWrappers raw{};
+    const auto keys=xdk::ReadUsaMaterialPixelTextures(
+        material,selector,parameters,bound,read,&g,&owners,&raw);
+    assert(keys[0]==0u && owners[0].asset==0u && raw[0]==wrapper);
+    bound[0]=texture+4u;
+    const auto mismatch=xdk::ReadUsaMaterialPixelTextures(
+        material,selector,parameters,bound,read,&g,&owners,&raw);
+    assert(mismatch[0]==0u && raw[0]==0u);
+    bound[0]=texture;
+    assert(!xdk::MatchesOriginalRawTextureWrapper(
+        wrapper,texture+4u,read,&g));
+  }
 
 }
