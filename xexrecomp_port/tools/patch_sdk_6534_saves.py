@@ -4,6 +4,23 @@ from pathlib import Path
 import sys
 from patch_sdk_6534 import blob_hash
 PIN = "644a9fabb9f5f12a8c3d0173d385df920359f93c"
+# Avoid the Windows.h UNICODE macro remapping this SDK-internal name to
+# kernel::CreateSymbolicLinkW in callers while the definition remains unsuffixed.
+SYMBOLIC_LINK_OLD = "CreateSymbolicLink"
+SYMBOLIC_LINK_NEW = "CreateKernelSymbolicLink"
+SYMBOLIC_LINK_FILES = {
+    "runtime/kernel/files.cpp": 2,   # helper definition and ObCreateSymbolicLink call
+    "runtime/kernel/kernel.h": 1,    # helper declaration
+    "runtime/xam/content.cpp": 1,    # normal XAM content mount call
+}
+
+def normalize_symbolic_link_name(source):
+    old_count = source.count(SYMBOLIC_LINK_OLD)
+    new_count = source.count(SYMBOLIC_LINK_NEW)
+    if old_count and new_count:
+        raise ValueError("Mixed old/new kernel symbolic-link helper names")
+    return source.replace(SYMBOLIC_LINK_NEW, SYMBOLIC_LINK_OLD)
+
 PAIRS = [
   [
     "#include <algorithm>",
@@ -201,7 +218,7 @@ PREVIOUS_STAGE_CONTENT = [
 ]
 
 def checked_patch(source, pin, pairs):
-    original = source
+    original = normalize_symbolic_link_name(source)
     for before, after in reversed(pairs):
         if original.count(after) == 1:
             original = original.replace(after, before)
@@ -216,7 +233,7 @@ def checked_patch(source, pin, pairs):
     return original
 
 def patch(source):
-    original = source
+    original = normalize_symbolic_link_name(source)
     for before, after in reversed(CONTENT_STAGE_PAIRS):
         if original.count(after) == 1:
             original = original.replace(after, before)
@@ -246,4 +263,20 @@ if __name__ == "__main__":
     for p, result in changes:
         if p.read_text(encoding="utf-8") != result:
             p.write_text(result, encoding="utf-8", newline="\n")
-    print("Pinned native Hulk Documents save route and stage lifetime verified")
+
+    # Keep the SDK's internal mount helper distinct from the Win32
+    # CreateSymbolicLinkW macro selected by UNICODE/_UNICODE.
+    for relative, expected_count in SYMBOLIC_LINK_FILES.items():
+        p = sdk / relative
+        source = normalize_symbolic_link_name(p.read_text(encoding="utf-8"))
+        if source.count(SYMBOLIC_LINK_OLD) != expected_count:
+            raise ValueError(
+                f"Unexpected kernel symbolic-link helper count in {relative}: "
+                f"{source.count(SYMBOLIC_LINK_OLD)}"
+            )
+        p.write_text(
+            source.replace(SYMBOLIC_LINK_OLD, SYMBOLIC_LINK_NEW),
+            encoding="utf-8",
+            newline="\n",
+        )
+    print("Pinned native Hulk Documents save route, stage lifetime, and Unicode-safe kernel link ABI verified")
