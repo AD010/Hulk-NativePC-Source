@@ -2,6 +2,7 @@ import unittest
 
 from patch_sdk_6534 import (
     EOR_DISPATCH_PAIRS,
+    EOR_DISPATCH_ENTRY_PREVIOUS,
     patch_eor_dispatch,
     unpatch_eor_dispatch,
 )

@@ -134,6 +134,8 @@ def _with_eor_source_dispatch(body, marker, function, address):
 DRAW_VERTICES_OLD = "HLE_FUNC(D3DDevice_DrawVertices) {\n    gpu::DrawArgs d;\n    d.prim = a[1];\n    d.start = a[2];\n    d.count = a[3];\n    Draw(a[0], d);\n    return 0;\n}"
 DRAW_VERTICES_NEW = _with_eor_source_dispatch(
     DRAW_VERTICES_OLD, "    Draw(a[0], d);\n", "D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES")
+DRAW_VERTICES_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
+    DRAW_VERTICES_OLD, "D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES")
 BOUND_INDEX_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     BOUND_INDEX_NEW, "D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES")
 VERT_DRAW_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
@@ -153,6 +155,7 @@ RESOLVE_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
 RESOLVE_NEW = _with_eor_source_dispatch(
     RESOLVE_OLD, "    ResolveTo(a[0], c);\n", "D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE")
 EOR_DISPATCH_ENTRY_PREVIOUS = (
+    (DRAW_VERTICES_OLD, DRAW_VERTICES_EOR_ENTRY_PREVIOUS),
     (BOUND_INDEX_NEW, BOUND_INDEX_EOR_ENTRY_PREVIOUS),
     (VERT_DRAW_NEW, VERT_DRAW_EOR_ENTRY_PREVIOUS),
     (CLEAR_F_OLD, CLEAR_F_ENTRY_PREVIOUS),
