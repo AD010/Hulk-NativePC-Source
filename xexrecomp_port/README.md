@@ -190,7 +190,7 @@ are source-anchor checked; they have not been built or run on Windows.
 The Windows workflow now has one game target, `xbox_nativepc`, which builds the standalone XEXRecomp NativePC runtime without ReXGlue. CMake uses `HULK_XEX_BUILD_RUNTIME=ON`; the separately named `HULK_XEX_BUILD_CERTIFIED` remains closed until the complete USA 6534 ABI and gameplay acceptance gates are implemented and verified. The runtime build performs the source-level compiler regressions, validates the pinned USA layout, and builds the real scanner, PPC recompiler, generated game code, Windows host and game-code DLL in separate Windows build phases.
 
     cmake --preset release -DHULK_XEX_BUILD_RUNTIME=ON
-    cmake --build --preset release --target HulkXexNative HulkXexNative_code
+    cmake --build --preset release --target Hulk Hulk_code
 
 The workflow authenticates the existing private USA XEX and stores the first-launch NativePC runtime ZIP only in the owner-private `hulk-cloud` release. The ZIP includes the native Windows host, runtime dependencies and the pinned first-launch compiler; it excludes original copyrighted game data and generated game code. The user's matching USA `default.xex` and game data are required under `assets/`. A successful Windows compile or first-launch code generation is not gameplay or rendering certification.
 
@@ -415,3 +415,27 @@ configure. This is not a full kernel compile, actual title call trace,
 concurrent stress test or proof of crash-safe cross-process saving.
 The broader path/transfer changes were checked against the pinned
 upstream anchors, not exercised with the actual Windows runtime.
+
+
+## 2026-12-11 — prebuilt standalone package layout
+
+The Windows host target and game-code module are now named **Hulk.exe** and
+**Hulk.dll**, matching a conventional PC game layout rather than exposing the
+internal XEXRecomp project name. The workflow compiles the game-code DLL from
+the authenticated USA XEX before packaging. The resulting candidate ZIP has no
+end-user `compiler/` directory, recompiler binaries, generated C++ sources,
+intermediate objects, or private build inputs. It contains only the host, its
+runtime dependencies, the matched game-code DLL, licenses and a SHA-256
+manifest; original game files remain user-supplied.
+
+The SDK startup path is patched for a strict prebuilt-only mode: it verifies
+the XEX identity, rejects unsupported updates, requires the matching DLL and
+loads it. A missing or mismatched DLL is a hard error; it does not silently
+re-enter first-launch compilation.
+
+This is a packaging and startup improvement, **not a final retail certification**.
+The direct XEX guest/HLE path still does not call the existing production EoR
+Draw/Resolve/Present pipeline. The candidate also still inherits the upstream
+SDK ImGui/settings layer. Do not describe this package as EoR-rendered or as
+the completed PC release until those systems and the acceptance matrix below
+are satisfied.

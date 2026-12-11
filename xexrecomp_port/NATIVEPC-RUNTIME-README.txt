@@ -1,47 +1,59 @@
-HULK NATIVEPC — DIRECT XEXRECOMP WINDOWS RUNTIME
-=================================================
+HULK NATIVEPC — PREBUILT WINDOWS STANDALONE CANDIDATE
+=======================================================
 
-This is the single direct-XEXRecomp NativePC runtime package. It does not
-load ReXGlue, NativeXRenderer or the legacy Xbox GPU runtime.
+EXECUTABLES
+-----------
+Hulk.exe is the Windows host.
+Hulk.dll is the game-code module generated and compiled by the pinned CI toolchain
+from the authenticated original USA default.xex. The two files are a matched pair.
+
+This ZIP intentionally has no compiler/ directory and no first-launch code
+generation. The runtime checks the USA executable identity and loads Hulk.dll.
+It fails with an explicit message if the supplied XEX is wrong, the module is
+missing, or an unsupported Title Update is present. It will not fall back to
+a bundled compiler.
 
 REQUIRED ORIGINAL GAME DATA
 ---------------------------
-Use your own legally obtained USA release. Place the original default.xex
-and the matching extracted USA game data under this package's assets folder.
-Do not substitute a European executable or apply a European title update.
+Use your own legally obtained USA release. Place default.xex and its matching
+extracted USA game data under this package's assets folder. Do not substitute
+a European executable or apply a European Title Update.
 
 Required default.xex SHA-256:
 346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0
 
-FIRST LAUNCH
-------------
+START
+-----
 1. Extract the complete ZIP into a writable folder.
-2. Put default.xex and the original matching game data in assets/.
-3. Start HulkXexNative.exe.
-4. The bundled first-launch compiler translates the authenticated game code
-   locally. Keep compiler/ intact until compilation and first launch finish.
-5. Keep logs/ if startup or compilation fails; include compile.log and the
-   NATIVEPC-MANIFEST.json when reporting the failure.
+2. Put the original matching default.xex and game data in assets/.
+3. Start Hulk.exe.
+4. Keep logs/ if startup fails; include hulk.log and NATIVEPC-MANIFEST.json
+   when reporting the failure.
 
 PACKAGE CONTENTS
 ----------------
-The ZIP contains the native Windows host, its runtime dependencies, the
-pinned first-launch compiler and its required configuration. It intentionally
-does not contain the copyrighted original XEX, game archives, generated game
-code, or a prebuilt game DLL. The executable creates the generated game DLL
-from the user's own XEX at first launch.
+The ZIP contains Hulk.exe, its matched prebuilt Hulk.dll, only the runtime
+DLLs needed by the host, license files and the manifest. The compiler,
+recompiler, intermediate objects, generated C++ sources, private shader banks,
+original XEX and copyrighted game archives are not included.
 
-SCOPE
------
-This is the primary migrated Windows runtime path using the pinned
-TGP482 XEXRecomp SDK and USA XDK 6534 profile. It is built without ReXGlue.
+CURRENT TECHNICAL SCOPE
+----------------------
+This is a compiler-free direct-XEXRecomp standalone candidate using the pinned
+TGP482 SDK and USA XDK 6534 profile. It does not load ReXGlue, NativeXRenderer,
+or the legacy Xbox GPU runtime.
 
-The four USA-specific Title Update behavior corrections are represented by
-the existing instruction hooks. Their gameplay effects still require
-in-game verification.
+It is not yet the final retail game release:
+- the direct XEX guest/HLE Draw path is not integrated with the production
+  Edge of Reality Vulkan Draw/Resolve/Present path;
+- this host still inherits the upstream SDK renderer/settings UI, including
+  its ImGui layer, rather than the original EoR PC frontend and keyboard/mouse UI;
+- remaining USA 6534 synchronization, tiling, query and gameplay semantics
+  still need actual in-game verification;
+- full EoR graphics parity, audio event playback, Havok behaviour, save
+  migration, PC input/menu parity and stable gameplay performance are not
+  certified by a successful compile or isolated GPU pixel tests.
 
-The current source does not yet certify complete EoR graphics parity,
-all 6534 synchronization/tiling/query edge cases, original PC-style menu
-and mouse/keyboard parity, full audio/save migration, or stable gameplay
-performance. A successful compile or first-launch code generation alone
-does not certify those systems. Do not overwrite another build or saves.
+The manifest records the source revision, authenticated USA XEX fingerprint
+and SHA-256 of every packaged file. Do not mix Hulk.exe and Hulk.dll from
+different builds. Keep existing game data and saves separate.

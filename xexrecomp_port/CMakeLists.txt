@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(HulkXexNative LANGUAGES C CXX)
+project(Hulk LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -144,6 +144,13 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
+# Retail-shaped packages ship the CI-built game-code DLL; no end-user compiler.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_prebuilt_runtime.py" "${SDK}"
+    RESULT_VARIABLE prebuilt_runtime_patch_status)
+if(NOT prebuilt_runtime_patch_status EQUAL 0)
+    message(FATAL_ERROR "Hulk prebuilt game-code runtime patch rejected")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
@@ -248,8 +255,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         message(FATAL_ERROR "Invalid or ambiguous game.toml partition count")
     endif()
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
-    add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
-    target_link_libraries(HulkXexNative PRIVATE shell32 ole32 uuid)
+    add_xex_image(Hulk default.xex game.toml ${GAME_PARTITIONS} game)
+    target_link_libraries(Hulk PRIVATE shell32 ole32 uuid)
+    target_compile_definitions(Hulk PRIVATE HULK_PREBUILT_GAME_CODE_ONLY=1)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
     # Pinned upstream FindOverrides scans all title src files and the optional
@@ -258,9 +266,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/game/codegen.stamp"
         APPEND DEPENDS "${HULK_XEX_OVERRIDE_STAMP}" hulk_xex_override_inventory
           "${HULK_XEX_SCAN_STAMP}")
-    add_dependencies(recompile_HulkXexNative hulk_xex_scan hulk_xex_override_inventory)
+    add_dependencies(recompile_Hulk hulk_xex_scan hulk_xex_override_inventory)
     add_custom_target(hulk_xex_codegen)
-    add_dependencies(hulk_xex_codegen recompile_HulkXexNative)
+    add_dependencies(hulk_xex_codegen recompile_Hulk)
 endif()
 # Portable USA 6534 ABI regressions belong to the direct XEX runtime path.
 # Build and run them explicitly before scanner/codegen; assertions remain active in Release.
