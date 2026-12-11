@@ -41,6 +41,69 @@ def main() -> None:
 
     source_path = args.sdk / "runtime" / "xdk" / "d3d9.cpp"
     source = source_path.read_text(encoding="utf-8")
+    backend_header = (args.sdk / "runtime" / "gpu" / "backend.h").read_text(encoding="utf-8")
+    d3d11 = (args.sdk / "runtime" / "gpu" / "d3d11.cpp").read_text(encoding="utf-8")
+    d3d12 = (args.sdk / "runtime" / "gpu" / "d3d12.cpp").read_text(encoding="utf-8")
+    vulkan = (args.sdk / "runtime" / "gpu" / "vulkan.cpp").read_text(encoding="utf-8")
+    threaded = (args.sdk / "runtime" / "gpu" / "threaded.cpp").read_text(encoding="utf-8")
+
+    fence_body = extract_body(source, "void PassFence(uint32_t writeback, uint32_t fence)")
+    fence_required = (
+        "Backend()->Run([writeback, guest_value](gpu::Backend& renderer, uint64_t)",
+        "renderer.WaitForEventQuery()",
+        "g_hulk_gpu_fence_failed.store(true, std::memory_order_release);",
+        "std::atomic_ref<uint32_t> at(*where);",
+        "at.compare_exchange_weak(",
+    )
+    if any(token not in fence_body for token in fence_required):
+        raise SystemExit("Hulk guest fence is not gated by native GPU completion")
+
+    wait_body = extract_body(source, "PPC_FUNC(GUEST(D3D_WaitForGpu))")
+    if wait_body.find("g_backend->PassSignals();") < 0:
+        raise SystemExit("D3D_WaitForGpu must drain the ordered render-owner job")
+    if wait_body.find("g_backend->PassSignals();") > wait_body.find("g_hulk_gpu_fence_failed.load(std::memory_order_acquire)"):
+        raise SystemExit("D3D_WaitForGpu checks native completion failure before the queue wait")
+    if "!g_hulk_gpu_fence_failed.load(std::memory_order_acquire)" not in wait_body:
+        raise SystemExit("D3D_WaitForGpu must fail closed after a native wait failure")
+
+    if "gpu::Threaded(app::Get().renderer)" not in source:
+        raise SystemExit("Hulk native backend must be the ordered ThreadedBackend")
+    if "virtual bool WaitForEventQuery() { return false; }" not in backend_header:
+        raise SystemExit("unsupported renderer must fail closed by default")
+
+    d3d11_wait = extract_body(d3d11, "bool D3D11Backend::WaitForEventQuery()")
+    for token in ("D3D11_QUERY_EVENT", "ctx_->End(event.Get())", "ctx_->Flush()",
+                  "ctx_->GetData(event.Get()", "GetDeviceRemovedReason()"):
+        if token not in d3d11_wait:
+            raise SystemExit("D3D11 event-query wait is not a physical completion wait")
+
+    d3d12_wait = extract_body(d3d12, "bool D3D12Backend::WaitForEventQuery()")
+    d3d12_kick = extract_body(d3d12, "bool D3D12Backend::KickNative(bool wait)")
+    d3d12_collect = extract_body(d3d12, "bool D3D12Backend::CollectOpenQuerySegments(uint64_t value)")
+    d3d12_native = extract_body(d3d12, "bool D3D12Backend::WaitNativeFence(uint64_t value)")
+    if "KickNative(true)" not in d3d12_wait:
+        raise SystemExit("D3D12 event wait does not submit and wait")
+    for token in ("CollectOpenQuerySegments(value)", "WaitNativeFence(value)"):
+        if token not in d3d12_kick:
+            raise SystemExit("D3D12 kick lost its physical fence wait path")
+    if "WaitNativeFence(value)" not in d3d12_collect or "GetCompletedValue()" not in d3d12_native:
+        raise SystemExit("D3D12 open-query path does not wait for native fence completion")
+
+    vulkan_wait = extract_body(vulkan, "bool VulkanBackend::WaitForEventQuery()")
+    for token in ("Submit(false)", "VkSemaphoreWaitInfo", "vkWaitSemaphores(device_, &wi, 5000000000ull)"):
+        if token not in vulkan_wait:
+            raise SystemExit("Vulkan event wait does not wait on the submitted timeline value")
+
+    threaded_execute = extract_body(threaded, "void Execute(Command& c)")
+    threaded_pass = extract_body(threaded, "void PassSignals() override")
+    threaded_run = extract_body(threaded, "void Run(std::function<void(Backend&, uint64_t)> job) override")
+    if "c.job(*inner_, fences_.load(std::memory_order_acquire))" not in threaded_execute:
+        raise SystemExit("ThreadedBackend no longer runs the job on the selected native renderer")
+    if "New(Op::Job)" not in threaded_run or "Push(std::move(c))" not in threaded_run:
+        raise SystemExit("ThreadedBackend::Run no longer enqueues the completion job")
+    for token in ("Flush()", "ran_.load(std::memory_order_acquire) < reading"):
+        if token not in threaded_pass:
+            raise SystemExit("ThreadedBackend::PassSignals no longer waits for ordered native job completion")
 
     marker = "PPC_FUNC(GUEST(D3DDevice_EndTiling))"
     body = extract_body(source, marker)
@@ -92,7 +155,7 @@ def main() -> None:
         raise SystemExit("wrapper must leave per-tile resolve logic in original PPC")
     if "ctx.r[3] =" in body or "return 0" in body:
         raise SystemExit("wrapper must preserve the original PPC return value")
-    print("USA EndTiling/MakeSpace wrappers: original PPC dispatch, native-fence handoff and 6534 byte offsets verified")
+    print("USA EndTiling/MakeSpace wrappers: PPC semantics, physical GPU fence completion and 6534 ABI verified")
 
 
 if __name__ == "__main__":
