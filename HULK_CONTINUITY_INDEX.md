@@ -34,9 +34,9 @@ These are distinct projects and must never be merged into one architecture:
 
 - Repository: `AD010/Hulk-NativePC-Source`
 - Default branch: `main`
-- Current `main` HEAD at this checkpoint: `457e1fb089a34c4ee461c786d913588b17a94405` (2026-12-12).
+- Current `main` HEAD at this checkpoint: `101dcba010342047e97bf090438e158baabbd40c` (2026-12-12).
 - Latest verified Windows NativePC build/package revision: `bc53210a4f446d10980914fa258cfcf729cb0623`. This is an ancestor of current `main`, not its HEAD.
-- Commits after the tested revision include city-distance setting/documentation changes (`e806d484`), NativeX/diagnostic source moves (`7ba4f340`), legacy ImGui menu source moves (`51365b92`), a compatibility include-path correction (`40f4604f`), and the later main-only policy/documentation commits (`2b09d3d3`, `b301a1f1`, `457e1fb0`). The structural CMake/PowerShell/source-move changes were **not** included in the successful #468 checkout and have no returned Actions run for those commit SHAs. Treat current `main` as not yet Windows-build-verified after those structural changes.
+- Commits after the tested revision include city-distance setting/documentation changes (`e806d484`), NativeX/diagnostic source moves (`7ba4f340`), legacy ImGui menu source moves (`51365b92`), a compatibility include-path correction (`40f4604f`), and the later main-only policy/documentation commits (`2b09d3d3`, `b301a1f1`, `457e1fb0`). The structural CMake/PowerShell/source-move changes were **not** included in the successful #468 checkout and have no returned Actions run for those commit SHAs. Commit `101dcba0` then corrected five stale legacy-menu paths/expectations in `ci/test_hulk_native_eor_link_coverage.py`; that test edit was source-inspected but not executed in this session. Treat current `main` as not yet Windows-build-verified after the structural changes.
 - Always fetch the actual current `main` HEAD before work and before every write; use the expected-HEAD ref lease.
 - Root instructions already present: `AGENTS.md`, `CLAUDE.md`.
 - Relevant durable source pointers already present:
@@ -126,10 +126,10 @@ Therefore:
 - Policy document: `BRANCH_POLICY.md`. Agent instructions: `AGENTS.md`, `CLAUDE.md`, this index and `README.md`.
 - Executable enforcement: `ci/require_main_branch.py`; regression coverage: `ci/test_main_branch_policy.py`. Both `native_port/BUILD_WINDOWS.ps1` and `ci/run_hulk_source_preflight.py` invoke the guard and policy tests before their normal work.
 - Policy commit: `2b09d3d3c74c031965dab5d690d0a4edfe10cf89` ("Enforce one shared main branch across all project sessions"). Eight isolated policy unit tests passed. This is **not** a full source-preflight or Windows Release result.
-- The prior shader-cache/rectlist work branch (`work/2026-12-12-fix-native-shader-cache-rectlist`) was fast-forwarded into `main` before the policy commit. Its tip `bc53210a4f446d10980914fa258cfcf729cb0623` has zero unique commits relative to current `main`, and a query of all PR states returned no PR using that head ref. Do not continue work there.
-- That historical branch still exists as a Git ref. The available GitHub connection exposes ref reads and ref updates, but no branch-ref deletion or branch-protection/ruleset mutation. It has therefore **not** been deleted, and server-side ref-creation restrictions have **not** been installed. Do not claim either operation has happened. Repository-admin access is required for those actions.
-- Other non-main refs have not all been reviewed for unique content or active dependencies; do not delete them in bulk. Do not check out or push any non-main ref.
-- Actions run `49029094073` (#468) is now completed successfully on `bc53210a4f446d10980914fa258cfcf729cb0623`. It does not validate the later structural cleanup commits or the current policy-only HEAD `457e1fb089a34c4ee461c786d913588b17a94405`.
+- The historical shader-cache/rectlist branch `work/2026-12-12-fix-native-shader-cache-rectlist` remains present at `bc53210a4f446d10980914fa258cfcf729cb0623`; it has zero unique commits relative to current `main`, and no matching PR was found. It has not been deleted because this GitHub connection has no branch-ref DELETE capability. Do not work on it or claim it is removed.
+- Other non-main refs were not all reviewed for unique content or active dependencies and must not be deleted in bulk. The available connection also does not expose branch-protection/ruleset mutation. No server-side restriction has been installed; only the committed policy and executable guard are present.
+- Actions run `49029094073` (#468) completed successfully on `bc53210a4f446d10980914fa258cfcf729cb0623`. It does not validate the later structural cleanup or the post-build test-path correction.
+- **Source-preflight blocker:** `ci/run_hulk_source_preflight.py` still searches for workflow job `build` and two old step names, while the current workflow has job `native_port` and step `Validate NativePC source and build entrypoint`. The current `workflow_dispatch` inputs contain no `source_preflight` target. Therefore the documented source-preflight route is stale and has not passed. Repair and test the runner/contract before claiming source-gate success.
 
 ## Mandatory first response in a new chat or agent session
 
