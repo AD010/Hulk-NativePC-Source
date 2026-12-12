@@ -121,6 +121,66 @@ int main() {
   assert(f.positions[2][0]==0.f && f.positions[2][1]==1.f);
   assert(f.texcoords[2][0]==0.f && f.texcoords[2][1]==1.f);
   assert(f.colors[0][0]==1.f);
+  // A buffered indexed source Draw is eligible for direct texture
+  // byte capture only when its original engine wrapper and live XDK
+  // device/VB/IB/declaration are all the same objects from this Draw.
+  {
+    xdk::RawDraw indexed_owner{};
+    indexed_owner.kind=xdk::Kind::DrawIndexedVertices;
+    indexed_owner.function=0x8288E318u;
+    indexed_owner.lr=0x826676A8u;
+    indexed_owner.gpr[0]=0x83001000u;
+    indexed_owner.gpr[1]=4u;
+    indexed_owner.gpr[2]=0u;
+    indexed_owner.gpr[3]=0u;
+    indexed_owner.gpr[4]=3u;
+    xdk::OriginalVsMatrices live{};
+    live.original_guest_device=indexed_owner.gpr[0];
+    live.original_vertex_declaration_guest_object=0x83000300u;
+    live.original_vertex_buffer_guest_objects[0]=0x83000400u;
+    live.original_index_buffer_guest_object=0x83000600u;
+    indexed_owner.observed_vs_matrices=live;
+    indexed_owner.observed_shader_constants=
+        std::make_shared<xdk::OriginalShaderRegisters>();
+    xdk::OriginalGeometryWrapperOwner wrapper{};
+    wrapper.geometry=0x83000700u;
+    wrapper.engine=0x83000800u;
+    wrapper.device=indexed_owner.gpr[0];
+    wrapper.vertex=live.original_vertex_buffer_guest_objects[0];
+    wrapper.index=live.original_index_buffer_guest_object;
+    wrapper.declaration=live.original_vertex_declaration_guest_object;
+    wrapper.element_count=3u;
+    wrapper.vertex_stride=24u;
+    indexed_owner.original_geometry_wrapper=wrapper;
+    assert(xdk::HasVerifiedOriginalEngineIndexedGeometry(indexed_owner));
+
+    auto reject=[&](auto mutate) {
+      auto bad=indexed_owner;
+      mutate(bad);
+      assert(!xdk::HasVerifiedOriginalEngineIndexedGeometry(bad));
+    };
+    reject([](auto& bad){bad.lr^=4u;});
+    reject([](auto& bad){bad.function^=4u;});
+    reject([](auto& bad){bad.kind=xdk::Kind::DrawVertices;});
+    reject([](auto& bad){bad.gpr[0]^=4u;});
+    reject([](auto& bad){bad.gpr[1]=6u;});
+    reject([](auto& bad){bad.gpr[2]=1u;});
+    reject([](auto& bad){bad.gpr[3]=1u;});
+    reject([](auto& bad){bad.gpr[4]=6u;});
+    reject([](auto& bad){bad.original_geometry_wrapper->geometry=0u;});
+    reject([](auto& bad){bad.original_geometry_wrapper->engine=0u;});
+    reject([](auto& bad){bad.original_geometry_wrapper->screen_quad=true;});
+    reject([](auto& bad){bad.original_geometry_wrapper->point_list=true;});
+    reject([](auto& bad){bad.original_geometry_wrapper->index=0u;});
+    reject([](auto& bad){bad.original_geometry_wrapper->element_count=4u;});
+    reject([](auto& bad){bad.original_geometry_wrapper->vertex_stride=23u;});
+    reject([](auto& bad){bad.observed_vs_matrices->original_vertex_buffer_guest_objects[0]^=4u;});
+    reject([](auto& bad){bad.observed_vs_matrices->original_index_buffer_guest_object^=4u;});
+    reject([](auto& bad){bad.observed_vs_matrices->original_vertex_declaration_guest_object^=4u;});
+    reject([](auto& bad){bad.observed_vs_matrices.reset();});
+    reject([](auto& bad){bad.original_geometry_wrapper.reset();});
+    reject([](auto& bad){bad.observed_shader_constants.reset();});
+  }
   FakeUpload gpu;
   {
     auto uploaded=ui::UploadOriginalLiveFontDraw(f,gpu);

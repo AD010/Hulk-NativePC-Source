@@ -1001,6 +1001,35 @@ inline std::optional<OriginalGeometryWrapperOwner> ValidateEngineGeometrySubmiss
       prepared.device,prepared.vertex,prepared.index,prepared.declaration,
       quad,points,prepared.count,prepared.vertex_stride};
 }
+// This authorization is deliberately narrower than "an indexed Draw".
+// It is valid only after the original engine geometry wrapper has been
+// re-read after its setters and matched against THIS Draw's live XDK device,
+// declaration, VB0 and IB. It permits byte capture of a currently sampled
+// XDK texture when an optional shader/material parent is absent; it does
+// not derive an archive hash or a material owner.
+inline bool HasVerifiedOriginalEngineIndexedGeometry(const RawDraw& call) noexcept {
+  if(call.kind!=Kind::DrawIndexedVertices ||
+     call.function!=0x8288E318u || call.lr!=0x826676A8u ||
+     !call.original_geometry_wrapper || !call.observed_vs_matrices ||
+     !call.observed_shader_constants)
+    return false;
+  const auto& geometry=*call.original_geometry_wrapper;
+  const auto& live=*call.observed_vs_matrices;
+  return geometry.geometry && geometry.engine && geometry.device &&
+      geometry.vertex && geometry.index && geometry.declaration &&
+      !geometry.screen_quad && !geometry.point_list &&
+      geometry.element_count && geometry.element_count%3u==0u &&
+      geometry.element_count<=INT32_MAX &&
+      geometry.vertex_stride && geometry.vertex_stride<=1020u &&
+      geometry.vertex_stride%4u==0u &&
+      geometry.device==call.gpr[0] &&
+      live.original_guest_device==geometry.device &&
+      live.original_vertex_declaration_guest_object==geometry.declaration &&
+      live.original_vertex_buffer_guest_objects[0]==geometry.vertex &&
+      live.original_index_buffer_guest_object==geometry.index &&
+      call.gpr[1]==4u && call.gpr[2]==0u && call.gpr[3]==0u &&
+      call.gpr[4]==geometry.element_count;
+}
 inline std::optional<OriginalGeometryWrapperOwner> ReadOriginalGeometryWrapperOwner(
     const RawDraw& call,uint32_t r30,uint32_t r31,ReadGuestBytes read,void* user) noexcept {
   if(!read || !r30 || !r31 || !call.observed_vs_matrices)return {};

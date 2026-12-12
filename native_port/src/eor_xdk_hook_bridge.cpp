@@ -3789,7 +3789,13 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
               const bool raw_wrapper_verified=raw_wrapper &&
                   MatchesOriginalRawTextureWrapper(raw_wrapper,runtime_object,
                       ReadGuest,guest_base);
-              if((kind==Kind::EndVertices || frontend_quad || raw_wrapper_verified) &&
+              // Buffered USA indexed world/decal Draws can outlive the
+              // optional engine material-method scope. Capture their
+              // current XDK fetch only when the original geometry wrapper
+              // and the same Draw's device/VB/IB/declaration all match.
+              const bool engine_indexed=HasVerifiedOriginalEngineIndexedGeometry(draw);
+              if((kind==Kind::EndVertices || frontend_quad || raw_wrapper_verified ||
+                  engine_indexed) &&
                  runtime_object && !witness.asset &&
                  !draw.original_pixel_texture_keys[slot] &&
                  !g_collector.HasPriorResolveDestination(live.original_guest_device,
