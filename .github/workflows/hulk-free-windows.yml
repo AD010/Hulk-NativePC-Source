@@ -1,12 +1,23 @@
 name: Hulk - NativePC Windows Build and XEXRecomp Research
 on:
-  # A workflow-definition change triggers one EoR NativePC validation/package
-  # on main. Ordinary source commits remain manual-only; XEXRecomp and PC ASI
-  # targets are still workflow_dispatch-only.
+  # Renderer, graphics-capture and ownership-boundary changes receive the
+  # existing Windows NativePC build/readback gate. Unrelated source commits
+  # remain manual-only; isolated XEXRecomp and PC ASI targets are unchanged.
   push:
     branches: [main]
     paths:
       - '.github/workflows/hulk-free-windows.yml'
+      - 'ci/eor_native_prefix_queue_test.cpp'
+      - 'ci/eor_native_guest_signal_service_test.cpp'
+      - 'ci/eor_runtime_pixel_image_test.cpp'
+      - 'ci/test_hulk_xex_context_bridge.py'
+      - 'ci/test_hulk_rectlist_gpu_preflight.py'
+      - 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
+      - 'native_port/src/eor_diligent_*'
+      - 'native_port/src/eor_runtime_pixel_image.*'
+      - 'native_port/src/eor_native_frame_executor.*'
+      - 'native_port/src/eor_xdk_*'
+      - 'native_port/src/eor_usa_material_textures.*'
   workflow_dispatch:
     inputs:
       target:
