@@ -434,6 +434,8 @@ jobs:
         run: |
           python xexrecomp_port/tools/test_package_runtime.py
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp private package allowlist regression failed.' }
+          python xexrecomp_port/tools/test_audit_static_runtime_package.py
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp static runtime PE import-policy regression failed.' }
           python xexrecomp_port/tools/test_verify_xex_sha256.py
           if ($LASTEXITCODE -ne 0) { throw 'USA XEX SHA-256 verifier regression failed.' }
           python xexrecomp_port/tools/test_build_phase.py
@@ -536,7 +538,7 @@ jobs:
         run: |
           python xexrecomp_port/tools/audit_static_runtime_package.py $env:HULK_XEX_RUNTIME_ZIP
           if ($LASTEXITCODE -ne 0) { throw 'Packaged static runtime PE import audit failed.' }
-          Write-Host '[HULK/XEXRECOMP] Exact runtime ZIP has no unresolved, ReX/Xenos or sidecar PE imports.'
+          Write-Host '[HULK/XEXRECOMP] Exact runtime ZIP dependency audit passed.'
       - name: Compile and pixel-test the production EoR Vulkan renderer without Xbox runtime
         shell: pwsh
         env:
