@@ -179,6 +179,12 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT static_dispatch_patch_status EQUAL 0)
     message(FATAL_ERROR "Pinned XEX static builtin dispatcher patch rejected")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_static_dispatch.py" "${SDK}"
+    RESULT_VARIABLE static_dispatch_sdk_test_status)
+if(NOT static_dispatch_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XEX static single-executable SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
