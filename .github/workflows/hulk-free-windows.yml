@@ -86,6 +86,14 @@ jobs:
           & $gammaTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Xenos PWL gamma/FP16 fetch-sign regression failed.' }
           Write-Host '[HULK/NATIVE-GAMMA] 256-byte PWL curve and signed-FP16 fetch separation passed.'
+          $runtimeTextureTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_runtime_pixel_image_test.cpp'
+          $runtimeTextureTestExe = Join-Path $env:RUNNER_TEMP 'eor-runtime-pixel-image-test.exe'
+          $runtimeTextureDecoder = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_xenos_texture_mips.cpp'
+          clang++ -std=c++23 -O2 -UNDEBUG $runtimeTextureTestSource $runtimeTextureDecoder -o $runtimeTextureTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime XDK texture ownership/decoder regression did not compile.' }
+          & $runtimeTextureTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime XDK texture ownership/decoder regression failed.' }
+          Write-Host '[HULK/RUNTIME-TEXTURE] Frame-062 BC3 owner, tiled base and packed mip capture regression passed.'
           python ci/test_hulk_us_gpu_defaults.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC USA GPU defaults regression failed.' }
           python ci/test_hulk_pc_menu.py
