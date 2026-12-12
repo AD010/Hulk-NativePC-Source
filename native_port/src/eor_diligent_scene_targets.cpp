@@ -1287,7 +1287,7 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
   if(mapped && !physical)return false;
   const auto transfer=PlanNativeImageTransfer(TransferImage(src),TransferImage(dst),
       physical,false);
-  if(!transfer || state_->color.RawPtr()==it->second.RawPtr())return false;
+  if((!gamma_resolve && !transfer) || state_->color.RawPtr()==it->second.RawPtr())return false;
   try {
     // Each original Resolve captures the active host color contents at
     // this exact chronology point. A separate texture remains readable
