@@ -43,7 +43,7 @@ Summary
         self.assertEqual(classify("libwinpthread-1.dll", bundled), "unresolved_external")
 
     def test_windows_native_audio_and_retired_import_policy(self):
-        for dll in ("xaudio2_9.dll", "mfreadwrite.dll", "avrt.dll", "mmdevapi.dll"):
+        for dll in ("xaudio2_9.dll", "mfreadwrite.dll", "avrt.dll", "mmdevapi.dll", "windowscodecs.dll"):
             self.assertEqual(classify(dll, set()), "windows_system")
         report = {"binaries": {"game.exe": {"vulkan-1.dll": "vulkan_loader_driver",
                                           "xaudio2_9.dll": "windows_system"},
