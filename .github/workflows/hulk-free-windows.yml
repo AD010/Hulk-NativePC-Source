@@ -1,8 +1,12 @@
 name: Hulk - NativePC Windows Build and XEXRecomp Research
 on:
-  # Manual verification only until the direct XEX guest runtime is integrated
-  # into the existing EoR NativePC executable. Push builds of the isolated
-  # XEXRecomp candidate are not retail-release evidence and must not publish ZIPs.
+  # A workflow-definition change triggers one EoR NativePC validation/package
+  # on main. Ordinary source commits remain manual-only; XEXRecomp and PC ASI
+  # targets are still workflow_dispatch-only.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/hulk-free-windows.yml'
   workflow_dispatch:
     inputs:
       target:
@@ -25,13 +29,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || inputs.target == 'native_port' && 'hulk-native-port-windows' || 'hulk-xexrecomp-research-windows' }}
+  group: ${{ (github.event_name == 'push' || inputs.target == 'native_port') && 'hulk-native-port-windows' || inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-xexrecomp-research-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: true
 jobs:
   native_port:
     name: Hulk NativePC - existing EoR Vulkan application
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'))
     runs-on: windows-2022
     timeout-minutes: 330
     env:
