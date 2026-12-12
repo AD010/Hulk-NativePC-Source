@@ -8,10 +8,12 @@
 using namespace hulk::eor::gpu;
 static void Check(bool value){if(!value)std::abort();}
 static void TestCheckpoints();
+static void TestCheckpointBurst();
 static void TestPrefetchBudget();
 int main(){
   TestLivePrefixStorageTransfer();
   TestCheckpoints();
+  TestCheckpointBurst();
   TestPrefetchBudget();
   using Q=NativePrefixQueue<std::unique_ptr<uint64_t>,4,32,16>;
   Q q;
@@ -196,6 +198,38 @@ static void TestCheckpoints(){
   }
   Check(q.Empty());Check(accepted>0 && rejected>0);
   std::cout<<"300000 mixed FIFO transitions; checkpoint batches accepted="<<accepted<<" rejected="<<rejected<<"\n";
+}
+
+
+static void TestCheckpointBurst(){
+  using Q=NativePrefixQueue<std::unique_ptr<uint64_t>,32,32,16>;
+  Q q;
+  Check(q.Begin(1));
+  auto payload=std::make_unique<uint64_t>(1);
+  Check(q.Push({1,0,0,1,0},std::move(payload))==NativePrefixAdmission::Accepted);
+  for(uint32_t i=0;i<NativeSegmentCompletion::Capacity;++i) {
+    const NativeSegmentBoundary mark{
+        7u,uint32_t(0xfffffffeu+2u*i),1u};
+    Check(q.PushCheckpoint(1,mark,{})==NativePrefixAdmission::Accepted);
+  }
+  // 256 source labels survive in 16 checkpoint batches plus one command
+  // payload entry; they do not exhaust a FIFO with 128 transport slots.
+  Check(q.Size()==17u && q.Active(1));
+  auto first=q.Take();
+  Check(first && !first->checkpoint && first->range==NativePrefixRange{1,0,0,1,0});
+  uint32_t expected=0xfffffffeu;
+  uint32_t delivered=0;
+  while(auto batch=q.Take()) {
+    Check(batch->checkpoint && batch->CheckpointCount()==Q::CheckpointsPerEntry &&
+          batch->range.command_begin==1u);
+    for(std::size_t i=0;i<batch->CheckpointCount();++i) {
+      const auto& mark=batch->CheckpointAt(i);
+      Check(mark.device==7u && mark.ticket==expected && mark.prefix==1u);
+      expected+=2u;++delivered;
+    }
+  }
+  Check(delivered==NativeSegmentCompletion::Capacity && q.Empty());
+  Check(q.Close(1,1,0));
 }
 
 static void TestPrefetchBudget(){
