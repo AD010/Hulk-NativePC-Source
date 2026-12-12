@@ -301,6 +301,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_original_archive_layout_test
         eor_snapshot_budget_test
         eor_guest_memory_range_test
+        eor_native_guest_signal_service_test
         eor_exit_confirmation_test
         eor_original_pc_menu_input_test
         eor_native_startup_test
