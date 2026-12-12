@@ -131,4 +131,197 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
   out[3]=next;
   return out;
 }
+// CPU reference for Xenos k_8_8_8_8_GAMMA render-target conversion.
+// This is the forward transfer (linear shader output -> stored gamma bytes),
+// distinct from OriginalXenosGammaToLinearReference used for texture fetches.
+// Coefficients and branch points follow Xenia's LinearToPWLGamma.
+inline float OriginalLinearToXenosGammaReference(float linear) noexcept {
+  if(!(linear>0.0f))linear=0.0f;
+  else if(linear>1.0f)linear=1.0f;
+  float scale=1023.0f,offset=0.0f;
+  if(linear>=64.0f/1023.0f){scale=1023.0f/2.0f;offset=32.0f/255.0f;}
+  if(linear>=128.0f/1023.0f){scale=1023.0f/4.0f;offset=64.0f/255.0f;}
+  if(linear>=512.0f/1023.0f){scale=1023.0f/8.0f;offset=128.0f/255.0f;}
+  return std::trunc(linear*scale)/255.0f+offset;
+}
+
+// Convert only the RGB components stored to outputs whose Xenos
+// RB_COLOR_INFO format is k_8_8_8_8_GAMMA (format 1). Alpha is preserved.
+// Output locations are SPIR-V Location decorations, matching SV_TargetN.
+// Only full float4 output stores are accepted; component-pointer writes or
+// calls that escape an output pointer fail closed rather than bypassing gamma.
+inline std::vector<uint32_t> LowerOriginalRenderTargetGamma(
+    std::span<const uint32_t> src,uint8_t target_mask) {
+  if(!target_mask)return {src.begin(),src.end()};
+  auto fail=[](){throw std::invalid_argument("Unsupported original Xenos gamma render-target SPIR-V ABI");};
+  if((target_mask&~0x0fu) || src.size()<5 || src[0]!=0x07230203u ||
+     !src[3] || src[3]>0x1000000u)fail();
+
+  struct PointerType {uint32_t storage=0,pointee=0;};
+  std::map<uint32_t,PointerType> pointers;
+  std::map<uint32_t,std::pair<uint32_t,uint32_t>> variables;
+  std::map<uint32_t,uint32_t> vector4_components,locations;
+  uint32_t fp=0,boolean=0,glsl=0;
+  size_t memory_model=0,function=0;
+
+  for(size_t i=5;i<src.size();) {
+    const uint32_t count=src[i]>>16u,op=src[i]&65535u;
+    if(!count || count>src.size()-i)fail();
+    const auto w=src.subspan(i,count);
+    if(op==11u) {
+      if(count<3u)fail();
+      const auto name=DecodeTerminalSpirvString(w.subspan(2));
+      if(!name)fail();
+      if(*name=="GLSL.std.450")glsl=w[1];
+    } else if(op==14u && count==3u) {
+      if(memory_model)fail();
+      memory_model=i;
+    } else if(op==20u && count==2u) {
+      boolean=w[1];
+    } else if(op==22u && count==3u && w[2]==32u) {
+      if(fp && fp!=w[1])fail();
+      fp=w[1];
+    } else if(op==23u && count==4u && w[3]==4u) {
+      vector4_components[w[1]]=w[2];
+    } else if(op==32u && count==4u) {
+      pointers[w[1]]={w[2],w[3]};
+    } else if(op==59u && count>=4u && w[3]==3u) {
+      variables[w[2]]={w[1],w[3]};
+    } else if(op==71u && count==4u && w[2]==30u) {
+      if(locations.contains(w[1]) && locations.at(w[1])!=w[3])fail();
+      locations[w[1]]=w[3];
+    } else if(op==54u && !function) {
+      function=i;
+    }
+    i+=count;
+  }
+  if(!fp || !function || !memory_model || memory_model>=function)fail();
+
+  // Validate the exact Output variable -> Output pointer -> float4 chain.
+  std::map<uint32_t,uint32_t> gamma_outputs; // variable ID -> location
+  std::map<uint32_t,uint32_t> output_locations; // location -> variable ID
+  for(const auto& [id,variable]:variables) {
+    const auto location=locations.find(id);
+    if(location==locations.end() || location->second>=4u ||
+       !(target_mask&(1u<<location->second)))continue;
+    const auto pointer=pointers.find(variable.first);
+    if(pointer==pointers.end() || pointer->second.storage!=3u)fail();
+    const auto vector=vector4_components.find(pointer->second.pointee);
+    if(vector==vector4_components.end() || vector->second!=fp)fail();
+    if(output_locations.contains(location->second))fail();
+    gamma_outputs.emplace(id,location->second);
+    output_locations.emplace(location->second,id);
+  }
+
+  std::vector<uint32_t> out(src.begin(),src.begin()+memory_model);
+  uint32_t next=src[3];
+  auto emit=[&](uint32_t op,std::initializer_list<uint32_t> args) {
+    out.push_back((uint32_t(args.size()+1u)<<16u)|op);
+    out.insert(out.end(),args.begin(),args.end());
+  };
+  if(!glsl) {
+    glsl=next++;
+    emit(11u,{glsl,0x4c534c47u,0x6474732eu,0x3035342eu,0u});
+  }
+  out.insert(out.end(),src.begin()+memory_model,src.begin()+function);
+  if(!boolean) {
+    boolean=next++;
+    emit(20u,{boolean});
+  }
+  auto constant=[&](float value) {
+    const uint32_t id=next++;
+    emit(43u,{fp,id,std::bit_cast<uint32_t>(value)});
+    return id;
+  };
+  const uint32_t zero=constant(0.0f),one=constant(1.0f);
+  const uint32_t t64=constant(64.0f/1023.0f);
+  const uint32_t t128=constant(128.0f/1023.0f);
+  const uint32_t t512=constant(512.0f/1023.0f);
+  const uint32_t scale1=constant(1023.0f);
+  const uint32_t scale2=constant(1023.0f/2.0f);
+  const uint32_t scale4=constant(1023.0f/4.0f);
+  const uint32_t scale8=constant(1023.0f/8.0f);
+  const uint32_t offset32=constant(32.0f/255.0f);
+  const uint32_t offset64=constant(64.0f/255.0f);
+  const uint32_t offset128=constant(128.0f/255.0f);
+  const uint32_t inv255=constant(1.0f/255.0f);
+  auto binary=[&](uint32_t op,uint32_t type,uint32_t a,uint32_t b) {
+    const uint32_t id=next++;
+    emit(op,{type,id,a,b});
+    return id;
+  };
+  auto select=[&](uint32_t condition,uint32_t yes,uint32_t no) {
+    const uint32_t id=next++;
+    emit(169u,{fp,id,condition,yes,no});
+    return id;
+  };
+  auto convert=[&](uint32_t input) {
+    const uint32_t clamped=next++;
+    emit(12u,{fp,clamped,glsl,43u,input,zero,one}); // GLSL.std.450 FClamp
+    const uint32_t ge64=next++,ge128=next++,ge512=next++;
+    emit(190u,{boolean,ge64,clamped,t64});
+    emit(190u,{boolean,ge128,clamped,t128});
+    emit(190u,{boolean,ge512,clamped,t512});
+    const uint32_t scale=select(ge512,scale8,select(ge128,scale4,select(ge64,scale2,scale1)));
+    const uint32_t offset=select(ge512,offset128,select(ge128,offset64,select(ge64,offset32,zero)));
+    const uint32_t scaled=binary(133u,fp,clamped,scale); // OpFMul
+    const uint32_t truncated=next++;
+    emit(12u,{fp,truncated,glsl,3u,scaled}); // GLSL.std.450 Trunc
+    return binary(129u,fp,binary(133u,fp,truncated,inv255),offset); // OpFAdd
+  };
+
+  std::map<uint32_t,uint32_t> derived_output_pointers;
+  uint32_t transformed_stores=0;
+  for(size_t i=function;i<src.size();) {
+    const uint32_t count=src[i]>>16u,op=src[i]&65535u;
+    if(!count || count>src.size()-i)fail();
+    const auto w=src.subspan(i,count);
+    i+=count;
+
+    // Do not silently leave a partial component store in encoded space.
+    if((op==65u || op==66u || op==67u || op==68u || op==69u || op==70u) && count>=4u) {
+      if(gamma_outputs.contains(w[3]) || derived_output_pointers.contains(w[3]))fail();
+      out.insert(out.end(),w.begin(),w.end());
+      continue;
+    }
+    if(op==83u && count==4u &&
+       (gamma_outputs.contains(w[3]) || derived_output_pointers.contains(w[3])))fail();
+    if(op==57u && count>=4u) {
+      for(size_t arg=4u;arg<count;++arg)
+        if(gamma_outputs.contains(w[arg]) || derived_output_pointers.contains(w[arg]))fail();
+    }
+    if((op==63u || op==64u) && count>=3u &&
+       (gamma_outputs.contains(w[1]) || derived_output_pointers.contains(w[1])))fail();
+
+    if(op==62u && count>=3u && gamma_outputs.contains(w[1])) {
+      const uint32_t vector_type=pointers.at(variables.at(w[1]).first).pointee;
+      const uint32_t original=w[2];
+      uint32_t components[4]{};
+      for(uint32_t component=0;component<4u;++component) {
+        components[component]=next++;
+        emit(81u,{fp,components[component],original,component});
+      }
+      components[0]=convert(components[0]);
+      components[1]=convert(components[1]);
+      components[2]=convert(components[2]);
+      const uint32_t encoded=next++;
+      emit(80u,{vector_type,encoded,components[0],components[1],components[2],components[3]});
+      out.push_back((count<<16u)|62u);
+      out.push_back(w[1]);
+      out.push_back(encoded);
+      out.insert(out.end(),w.begin()+3,w.end());
+      ++transformed_stores;
+      continue;
+    }
+    out.insert(out.end(),w.begin(),w.end());
+  }
+  if(!transformed_stores) {
+    // No direct color store means that this shader does not produce a
+    // gamma-encoded target in this module. Preserve the validated original.
+    return {src.begin(),src.end()};
+  }
+  out[3]=next;
+  return out;
+}
+
 }
