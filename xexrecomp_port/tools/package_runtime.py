@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a private first-launch NativePC runtime ZIP from an actual Windows build."""
+"""Build a private single-executable static USA guest runtime ZIP from a Windows build."""
 import argparse
 import hashlib
 import json
@@ -11,11 +11,21 @@ import zipfile
 def package(build, crt, project, output, revision):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Expected exact source commit SHA')
+    # A sidecar game DLL or ReX/Xenos runtime means the static single-EXE
+    # configuration was not used. Do not silently publish a mixed package.
+    forbidden = ('HulkXexNative.dll', 'HulkXexNative_code.dll',
+                 'HulkXexNative.lib', 'rexruntime.dll', 'rexgpu-xenos.dll')
+    present = [name for name in forbidden if (build / name).exists()]
+    if present:
+        raise ValueError('Single-executable build contains forbidden sidecars: ' + ', '.join(present))
+
     files = {}
+
     def add(name, path):
         if name in files or not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
             raise ValueError(f'Missing, duplicate or invalid runtime member: {name}')
         files[name] = path
+
     for name in ('HulkXexNative.exe', 'dxcompiler.dll', 'dxil.dll', 'FFmpeg-LICENSE.txt'):
         add(name, build / name)
     for pattern in ('avcodec-*.dll', 'avutil-*.dll', 'swresample-*.dll'):
@@ -23,30 +33,22 @@ def package(build, crt, project, output, revision):
         if len(matches) != 1:
             raise ValueError(f'Expected exactly one {pattern}')
         add(matches[0].name, matches[0])
-    for name in ('clang.exe', 'lld-link.exe', 'xex_recomp.exe', 'LLVM-LICENSE.txt',
-                 'HulkXexNative.lib', 'config/game.toml', 'config/game.overrides',
-                 'config/game.stubs', 'xdk/6534/layout.toml'):
-        add('compiler/' + name, build / 'compiler' / name)
-    for name in ('ppc_ops.h', 'ppc_vmx.h', 'ppc_context.h'):
-        add('compiler/include/cpu/' + name, build / 'compiler/include/cpu' / name)
-    free = sorted((build / 'compiler/include/freestanding').iterdir())
-    if not free:
-        raise ValueError('Missing freestanding headers')
-    for p in free:
-        add('compiler/include/freestanding/' + p.name, p)
     for name in ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
         add(name, crt / name)
-        add('compiler/' + name, crt / name)
     add('LICENSE.upstream.txt', project / 'LICENSE.upstream.txt')
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
-    # Never traverse assets, generated code, compiler/work, or the build root.
-    # A complete game DLL is deliberately excluded: the user's own XEX
-    # is translated by the included compiler on first start.
+
+    # Never traverse compiler tools, generated sources, the original XEX or
+    # private build roots. The translated PPC guest is already in the EXE.
     hashes = {}
     for name, path in files.items():
         with path.open('rb') as stream:
             hashes[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
-    manifest = {'revision': revision, 'status': 'first-launch NativePC runtime candidate; gameplay and render parity not certified', 'sha256': hashes}
+    manifest = {
+        'revision': revision,
+        'status': 'single-executable USA 6534 static PPC runtime candidate; EoR renderer and gameplay parity not certified',
+        'sha256': hashes,
+    }
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.with_suffix('.tmp')
     try:
@@ -71,6 +73,7 @@ def main():
     p.add_argument('--revision', required=True)
     a = p.parse_args()
     package(a.build, a.crt, a.project, a.output, a.revision)
+
 
 if __name__ == '__main__':
     main()
