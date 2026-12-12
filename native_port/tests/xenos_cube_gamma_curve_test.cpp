@@ -1,4 +1,5 @@
 #include "../src/eor_spirv_cube_gamma.h"
+#include "../src/eor_original_scalar_fetch_signs.h"
 #include <array>
 #include <cassert>
 #include <cmath>
