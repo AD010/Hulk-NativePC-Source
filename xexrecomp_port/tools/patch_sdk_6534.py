@@ -337,7 +337,7 @@ def unpatch_eor_dispatch(source):
     )
     original = source
     for function, address in handlers:
-        opening = f"HLE_FUNC({function}) {{\\n"
+        opening = f"HLE_FUNC({function}) {{\n"
         if original.count(opening) != 1:
             raise ValueError(f"USA 6534 HLE unpatch anchor mismatch: {function}")
         guard = _eor_dispatch_guard(address)
