@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as d:
     mapping.write_text("guest_address,native_entry\n0x8289D730,0x140001000\n0x8289D888,0x140002000\n")
     # The old build allowed a profile to name hooks that were never compiled,
     # then silently returned to Xenos despite native_x_renderer=true.
-    profile = root / "hulk_native_x_profile.ini"
+    profile = root / "dev/legacy_native_x/hulk_native_x_profile.ini"
     profile.write_text("[hooks]\n0x8289D730=Clear\n0x8289D888=ClearF\n")
     addresses.write_text("8289D730\n8289D888\n")
     subprocess.run([sys.executable,str(s),str(addresses),str(mapping),str(generated),str(profile)],check=True)
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as d:
     assert "option(HULK_NATIVE_GPU_HOOK_PROBE" in cmake
     assert "HULK_NATIVE_GPU_HOOK_PROBE=1" in cmake
     assert "if(HULK_NATIVE_GPU_HOOK_PROBE)" in cmake
-    assert "src/native_gpu_hook_probe.cpp" in cmake
+    assert "dev/diagnostics/native_gpu_hook_probe.cpp" in cmake
     assert "ctx.r3.u32, ctx.r4.u32, ctx.r5.u32" not in cpp
     assert "__imp__sub_##addr(ctx,base)" in cpp
     assert "case 0x8289D730u: return true;" in cpp
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as d:
 from configparser import ConfigParser
 project = Path(__file__).resolve().parents[1] / "native_port"
 cfg = ConfigParser(interpolation=None)
-assert cfg.read(project / "hulk_native_x_profile.ini", encoding="utf-8")
+assert cfg.read(project / "dev/legacy_native_x/hulk_native_x_profile.ini", encoding="utf-8")
 required = {key.removeprefix("0x").upper():method for key,method in cfg.items("hooks")}
 compiled = {line.split("#",1)[0].strip().removeprefix("0x").upper()
             for line in (project / "native_hook_addresses.txt").read_text().splitlines()}
@@ -169,7 +169,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp) / "hooks.cpp"
     subprocess.run([sys.executable, str(s), str(project / "native_hook_addresses.txt"),
         str(project / "analysis/guest_host_mapping.csv"), str(out),
-        str(project / "hulk_native_x_profile.ini")], check=True)
+        str(project / "dev/legacy_native_x/hulk_native_x_profile.ini")], check=True)
     cpp = out.read_text()
     for address in ("82338A00","82338A18"):
         assert "HULK_EOR_CAMERA_GETTER_HOOK(" + address + ")" in cpp

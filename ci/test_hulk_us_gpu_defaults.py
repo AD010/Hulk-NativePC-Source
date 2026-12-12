@@ -18,7 +18,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertNotIn('REXCVAR_DEFINE_INT32(hulk_guest_swap_fps_cap', sdk_patch)
         self.assertIn('rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")', sdk_patch)
         # Only the native application owns the register call.
-        app = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        app = (ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         self.assertEqual(app.count('REXCVAR_DEFINE_INT32(hulk_guest_swap_fps_cap,'), 1)
         self.assertIs(config["hulk_native_pc_saves"], True)
         self.assertIs(config["vsync"], False)
@@ -74,7 +74,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         # Vulkan swapchain for 16:9, 16:10, 4K and ultrawide outputs.
         # Guest output stays 1280x720 until game-owned projections are
         # explicitly reverse engineered; not emulator 720p upscaling.
-        renderer = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        renderer = (ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         self.assertIn("[HULK/WIDESCREEN-GUARD]", renderer)
         self.assertIn("!candidate->profile.widens_cameras", renderer)
         self.assertIn('SetFlagByName("native_x_renderer_fill_screen", "false")', renderer)
@@ -104,10 +104,10 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("native_x_renderer_hulk_mip_probe", fetch_patch)
         import configparser
         scene_profile = configparser.ConfigParser(interpolation=None)
-        scene_profile.read(ROOT / "native_port/hulk_native_x_profile.ini")
+        scene_profile.read(ROOT / "native_port/dev/legacy_native_x/hulk_native_x_profile.ini")
         self.assertEqual(int(scene_profile["profile"]["scene_resolve_caller"], 0),
                          0x8263BF50)
-        source = (ROOT / "native_port/src/native_x_hulk_profile.cpp").read_text()
+        source = (ROOT / "native_port/dev/legacy_native_x/native_x_hulk_profile.cpp").read_text()
         self.assertIn("HULK/SCENE-RESOLVE-CALLER-6534", source)
         self.assertIn("v!=0x8263BF50u", source)
         self.assertEqual(config["hulk_city_lod_multiplier"], 4.0)
@@ -128,7 +128,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("Full setter PM4 gap capture enforced (lean OFF)", app)
         self.assertLess(app.index("Unsafe D140 lean setters remain enabled"),
                         app.index('native_x_renderer::Initialize('))
-        module = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        module = (ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         self.assertIn('if (verify_only && !native_x_renderer::Renders())', module)
         self.assertIn("[HULK/VERIFY] Xenos visible", module)
     def test_full_shader_bank_boot_authorizes_authenticated_scroll_projection(self):

@@ -462,10 +462,10 @@ if(HULK_WITH_NATIVE_X)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_native_x_hooks.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/native_hook_addresses.txt"
             "${CMAKE_CURRENT_SOURCE_DIR}/analysis/guest_host_mapping.csv" "${_hulk_hooks}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/hulk_native_x_profile.ini"
+            "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x/hulk_native_x_profile.ini"
             "${CMAKE_CURRENT_SOURCE_DIR}/generated/default"
         DEPENDS tools/gen_native_x_hooks.py native_hook_addresses.txt analysis/guest_host_mapping.csv
-                hulk_native_x_profile.ini "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
+                dev/legacy_native_x/hulk_native_x_profile.ini "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
         VERBATIM COMMENT "Generate guest-function NativeX hook wrappers")
     if(HULK_EOR_ONLY)
         # Pinned DiligentCore is fetched directly; no NativeX checkout,
@@ -499,7 +499,7 @@ if(HULK_WITH_NATIVE_X)
         message(STATUS "Hulk Windows: independent EoR Vulkan; compatibility renderer not linked")
     else()
         add_subdirectory("${HULK_NATIVE_X_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_x_renderer")
-        target_sources(incredible_hulk PRIVATE src/native_x_hulk_profile.cpp src/native_x_renderer_hulk.cpp)
+        target_sources(incredible_hulk PRIVATE dev/legacy_native_x/native_x_hulk_profile.cpp dev/legacy_native_x/native_x_renderer_hulk.cpp)
     endif()
     target_sources(incredible_hulk PRIVATE src/eor_xdk_hook_bridge.cpp
         src/eor_xdk_guest_memory.cpp
@@ -507,7 +507,7 @@ if(HULK_WITH_NATIVE_X)
         src/eor_xex_host_bridge.cpp
         "${_hulk_hooks}")
     if(HULK_NATIVE_GPU_HOOK_PROBE)
-        target_sources(incredible_hulk PRIVATE src/native_gpu_hook_probe.cpp)
+        target_sources(incredible_hulk PRIVATE dev/diagnostics/native_gpu_hook_probe.cpp)
         target_compile_definitions(incredible_hulk PRIVATE HULK_NATIVE_GPU_HOOK_PROBE=1)
     endif()
     # Native EoR GPU sources are compiled outside the ReXGlue executable
@@ -536,7 +536,10 @@ if(HULK_WITH_NATIVE_X)
     endif()
     target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_gpu
         Diligent-GraphicsEngineVkInterface Diligent-Common volk::volk Vulkan::Headers)
-    target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(incredible_hulk PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x"
+        "${CMAKE_CURRENT_SOURCE_DIR}/dev/diagnostics")
     if(NOT HULK_EOR_ONLY)
         target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)
         target_include_directories(incredible_hulk PRIVATE "${HULK_NATIVE_X_SOURCE_DIR}/src")
@@ -549,13 +552,13 @@ if(HULK_WITH_NATIVE_X)
         # RCDATA path in src/incredible_hulk.rc fails from Ninja build dirs.
         # Generate a separate Windows resource with a deterministic absolute
         # forward-slash filename. No extra INI is shipped beside the EXE.
-        file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/hulk_native_x_profile.ini" _hulk_profile_asset)
+        file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x/hulk_native_x_profile.ini" _hulk_profile_asset)
         set(_hulk_profile_resource "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_profile.rc")
         file(WRITE "${_hulk_profile_resource}" "3001 RCDATA \"${_hulk_profile_asset}\"\n")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/hulk_native_x_profile.ini")
+            "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x/hulk_native_x_profile.ini")
         set_source_files_properties("${_hulk_profile_resource}" PROPERTIES
-            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/hulk_native_x_profile.ini")
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x/hulk_native_x_profile.ini")
         target_sources(incredible_hulk PRIVATE "${_hulk_profile_resource}")
     endif()
 endif()
@@ -563,14 +566,14 @@ endif()
 # PM4 address evidence only; this never redirects drawing. opt-in developer tool.
 option(HULK_XDK_PM4_PROBE "Log limited hits at candidate XDK PM4 builders" OFF)
 if(HULK_XDK_PM4_PROBE)
-    target_sources(incredible_hulk PRIVATE src/xdk_pm4_probe.cpp)
+    target_sources(incredible_hulk PRIVATE dev/diagnostics/xdk_pm4_probe.cpp)
 endif()
 
 # Read-only diagnostics: Xbox controller pollers identified in the supplied recomp EXE.
 # These probes ONLY log and call through. They do not provide direct mouse/camera input.
 option(HULK_GAME_INPUT_PROBE "Trace controller polling callsites (developer only)" OFF)
 if(HULK_GAME_INPUT_PROBE)
-    target_sources(incredible_hulk PRIVATE src/game_input_probe.cpp)
+    target_sources(incredible_hulk PRIVATE dev/diagnostics/game_input_probe.cpp)
 endif()
 
 # Record the exact checked-out revision in the executable itself. A stale

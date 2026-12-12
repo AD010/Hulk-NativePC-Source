@@ -1215,7 +1215,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_portable_eor_pack_root_shared_between_app_and_worker(self):
         header = (ROOT / "native_port/src/eor_source_pack_paths.h").read_text()
         app = (ROOT / "native_port/src/incredible_hulk_app.h").read_text()
-        worker = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        worker = (ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         bridge = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         self.assertIn('HULK_EOR_SOURCE_BANK_DIR', header)
         self.assertIn('config_dir/"eor_offline"', header)
@@ -1455,9 +1455,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         app = (ROOT / "native_port/src/incredible_hulk_app.h").read_text()
         build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
         native = (ROOT / "native_port/src/eor_win32_startup.cpp").read_text()
-        legacy = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        legacy = (ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         self.assertIn("target_sources(incredible_hulk PRIVATE src/eor_win32_startup.cpp)", cmake)
-        self.assertIn("target_sources(incredible_hulk PRIVATE src/native_x_hulk_profile.cpp src/native_x_renderer_hulk.cpp)", cmake)
+        self.assertIn("target_sources(incredible_hulk PRIVATE dev/legacy_native_x/native_x_hulk_profile.cpp dev/legacy_native_x/native_x_renderer_hulk.cpp)", cmake)
         self.assertNotIn("src/eor_xdk_hook_bridge.cpp src/native_x_renderer_hulk.cpp", cmake)
         self.assertIn("'eor_native_frame_executor.cpp', 'eor_win32_startup.cpp'", build)
         self.assertIn("hulk::EorInitialize(", app)
@@ -1481,7 +1481,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertNotIn("independent Vulkan host initialized without NativeX renderer linkage", legacy)
 
     def test_direct_eor_request_never_forces_native_x(self):
-        source=(ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        source=(ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         self.assertIn('rex::cvar::Query<bool>("hulk_eor_vulkan_replay")',source)
         block=source.split("if(direct_eor_requested && !native_requested)",1)[1].split("const bool verify_only",1)[0]
         self.assertIn("refusing NativeX fallback",block)
@@ -2750,7 +2750,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("frame->witnesses.empty() || frame->residents.empty()", bridge)
 
     def test_diagnostic_eor_optin_uses_single_immediate_host_present(self):
-        game = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        game = (ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         toml = (ROOT / "native_port/incredible_hulk.toml").read_text()
         upstream = (ROOT / "ci/patch_native_x_hulk_present_semantics.py").read_text()
         self.assertNotIn("native_x_renderer_present_with_swaps", toml)
@@ -2764,7 +2764,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_active_native_vulkan_worker_reaches_original_ppc_replay(self):
         hook = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         header = (ROOT / "native_port/src/eor_xdk_hook_bridge.h").read_text()
-        game = (ROOT / "native_port/src/native_x_renderer_hulk.cpp").read_text()
+        game = (ROOT / "native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         app = (ROOT / "native_port/src/incredible_hulk_app.h").read_text()
         begin = game.index("native_x_renderer::SetHulkEorPresentCallback(")
         launch = game.index("native_x_renderer::Initialize(", begin)

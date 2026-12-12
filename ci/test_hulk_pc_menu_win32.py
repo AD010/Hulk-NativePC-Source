@@ -55,7 +55,7 @@ class TestWin32Menu(unittest.TestCase):
     def test_independent_input_window_uses_actual_vulkan_hwnd(self):
         win=(R/"native_port/src/launcher/game_window.cpp").read_text()
         independent=(R/"native_port/src/eor_win32_startup.cpp").read_text()
-        legacy=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        legacy=(R/"native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         cmake=(R/"native_port/CMakeLists.txt").read_text()
         attach=win.split("void Attach() {",1)[1].split("}  // namespace",1)[0]
         self.assertIn("HWND hwnd=g_renderer_window.load",attach)
@@ -160,7 +160,7 @@ class TestWin32Menu(unittest.TestCase):
             self.assertIn(f"AnyBindingKey(REXCVAR_GET(hulk_bind_{key}),matches)) actions|=input::{action};",keyboard)
 
     def test_observer_inactive_message(self):
-        source=(R/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        source=(R/"native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         # A source-only XDK observer may run with Xenos rendering; the
         # old unconditional F11-inactive log no longer describes this path.
         self.assertIn("optional XDK observer disabled",source)

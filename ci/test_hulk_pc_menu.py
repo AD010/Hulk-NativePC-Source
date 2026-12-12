@@ -96,7 +96,7 @@ class TestHulkPcMenu(unittest.TestCase):
     def test_native_host_resolution_aspect_and_safe_guest_mode(self):
         menu = (ROOT/"native_port/src/pc_menu.cpp").read_text()
         config = (ROOT/"native_port/incredible_hulk.toml").read_text()
-        gpu = (ROOT/"native_port/src/native_x_renderer_hulk.cpp").read_text()
+        gpu = (ROOT/"native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         store = (ROOT/"native_port/src/native_pc_options_store.cpp").read_text()
         host = (ROOT/"native_port/src/native_resolution.h").read_text()
         test_cpp = (ROOT/"ci/native_pc_options_store_test.cpp").read_text()

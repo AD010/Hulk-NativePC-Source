@@ -456,7 +456,7 @@ try {
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/hulk_engine_render_callgraph.py'),
     '--generated', (Join-Path $Source 'generated/default'),
     '--source-xex', $LocalXex,
-    '--profile', (Join-Path $Source 'hulk_native_x_profile.ini'),
+    '--profile', (Join-Path $Source 'dev\legacy_native_x\hulk_native_x_profile.ini'),
     '--output', (Join-Path $Source 'out/analysis/hulk_engine_render_callgraph.json')) $Source
   # When a real Hulk PC owner runtime trace is available, triangulate its
   # exact PPC LR with genuine USA guest direct-bl callsites. This diagnostic
@@ -468,7 +468,7 @@ try {
     Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/hulk_eor_xdk_callsite_crosswalk.py'),
       '--generated', (Join-Path $Source 'generated/default'),
       '--source-xex', $LocalXex,
-      '--profile', (Join-Path $Source 'hulk_native_x_profile.ini'),
+      '--profile', (Join-Path $Source 'dev\legacy_native_x\hulk_native_x_profile.ini'),
       '--log', $env:HULK_EOR_XDK_RUNTIME_LOG,
       '--output', (Join-Path $Source 'out/analysis/hulk_eor_xdk_verified_callsites.json')) $Source
   }
