@@ -30,6 +30,18 @@ bool WaitForNativeFence(Observe&& observe) {
     std::this_thread::sleep_for(milliseconds(1));return true;
   });
 }
+class AccumulateMilliseconds final {
+ public:
+  explicit AccumulateMilliseconds(double& total) noexcept
+      :total_(total),start_(std::chrono::steady_clock::now()) {}
+  ~AccumulateMilliseconds() noexcept {
+    total_+=std::chrono::duration<double,std::milli>(
+        std::chrono::steady_clock::now()-start_).count();
+  }
+ private:
+  double& total_;
+  std::chrono::steady_clock::time_point start_;
+};
 }
 // The actual fence and its issued values survive target graph recreation.
 // Access is restricted to the existing sole Vulkan render owner.
@@ -67,6 +79,12 @@ struct EorNativeFrameExecutor::State {
     std::memcpy(failure.data(),message,n);failure[n]=0;
   }
   NativeGpuCompletionQueue pending;
+  NativeFrameExecutorTiming timing{};
+  void FlushMeasured() {
+    ++timing.gpu_flush_calls;
+    AccumulateMilliseconds elapsed(timing.gpu_flush_ms);
+    context->Flush();
+  }
   std::unique_ptr<aot::OriginalOpenAotRecorder> live;
   uint64_t live_sequence=0;
   uint32_t live_device=0;
@@ -106,13 +124,16 @@ struct EorNativeFrameExecutor::State {
   // Diligent's unchecked WaitForIdle or its emulated fence Wait(): the
   // pinned Vulkan backend can advance a fence even after a failed wait.
   bool WaitForOwners(bool all) noexcept {
+    ++timing.gpu_wait_calls;
+    AccumulateMilliseconds elapsed(timing.gpu_wait_ms);
+    bool complete=false;
     try {
-      const bool complete=WaitForNativeFence([&]()->std::optional<bool> {
+      complete=WaitForNativeFence([&]()->std::optional<bool> {
         if(!PollFrameFence())return {};
         return all?pending.Empty():!pending.Full();
       });
-      if(complete)return true;
     } catch(...) {}
+    if(complete)return true;
     FailResourceCompletion();return false;
   }
   bool CompletePending() noexcept {
@@ -127,7 +148,7 @@ struct EorNativeFrameExecutor::State {
         context->EnqueueSignal(fence,signal);
         if(!pending.CommitFence(signal)) {FailResourceCompletion();return false;}
       }
-      context->Flush();
+      FlushMeasured();
       return WaitForOwners(true);
     } catch(...) {FailResourceCompletion();return false;}
   }
@@ -246,6 +267,9 @@ uint64_t EorNativeFrameExecutor::LiveFrame() const noexcept {return state_?state
 size_t EorNativeFrameExecutor::LiveRecordedCommands() const noexcept {return state_?state_->live_commands:0;}
 size_t EorNativeFrameExecutor::LiveRecordedDraws() const noexcept {return state_?state_->live_draws:0;}
 bool EorNativeFrameExecutor::CompletionFailed() const noexcept {return !state_ || state_->completion_failed;}
+NativeFrameExecutorTiming EorNativeFrameExecutor::LastTiming() const noexcept {
+  return state_?state_->timing:NativeFrameExecutorTiming{};
+}
 bool EorNativeFrameExecutor::AbortLive() noexcept {
   if(!state_ || !state_->live_sequence)return !CompletionFailed();
   auto& s=*state_;const auto sequence=s.live_sequence;
@@ -272,6 +296,7 @@ NativePrefixSubmission EorNativeFrameExecutor::AppendLivePrefix(
     const xdk::Frame& prefix,std::vector<std::shared_ptr<const void>> retained) noexcept {
   if(!state_ || state_->completion_failed)return NativePrefixSubmission::FailedAfterGpu;
   auto& s=*state_;s.SetFailure("");
+  if(!s.live_sequence)s.timing={};
   const auto fail=[&](const char* detail) noexcept {
     s.SetFailure(detail);const bool touched=s.live_began_gpu;
     const bool recovered=AbortLive();
@@ -309,7 +334,7 @@ NativePrefixSubmission EorNativeFrameExecutor::AppendLivePrefix(
     s.live_commands=prefix.commands.size();s.live_draws=prefix.calls.size();
     // Actual queue submission before receiving the terminal source.
     if(!s.backend->SuspendForRecordedSegment())return fail("Live native segment suspend failed");
-    s.context->Flush();
+    s.FlushMeasured();
     if(!s.backend->ResumeAfterRecordedSegment())return fail("Live native segment restore failed");
     return NativePrefixSubmission::Recorded;
   } catch(const std::exception& e) {return fail(e.what());}
@@ -338,7 +363,7 @@ bool EorNativeFrameExecutor::SubmitLiveCheckpoints(uint64_t frame,
     if(!s.segment_completion.CanRecordBatch(frame,marks))return false;
     if(!s.backend->SuspendForRecordedSegment())throw std::runtime_error("Live ticket suspend failed");
     s.SignalLiveMarks(marks);
-    s.context->Flush();
+    s.FlushMeasured();
     s.segment_sync->MarkFlushed();
     if(!s.backend->ResumeAfterRecordedSegment())throw std::runtime_error("Live ticket restore failed");
     // Submission is committed; a failed observation must not retry its labels.
@@ -377,7 +402,7 @@ NativeFrameSubmission EorNativeFrameExecutor::FinishLive(const xdk::Frame& sourc
     if(s.fence && s.pending.NextSignal()) {
       const auto signal=s.pending.NextSignal();s.context->EnqueueSignal(s.fence,signal);
       if(!s.pending.CommitFence(signal))throw std::runtime_error("Native live final fence invariant failed");
-      s.context->Flush();
+      s.FlushMeasured();
       s.segment_sync->MarkFlushed();
       s.last_submitted_frame=source.sequence;s.ResetLive();RetireCompleted();
     } else throw std::runtime_error("Native resource fence unavailable at live terminal");
@@ -396,7 +421,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
     state_->SetFailure("Cannot submit a closed frame while a native live source owns the scene");
     return NativeFrameSubmission::IncompleteSource;
   }
-  if(state_) {state_->SetFailure("");state_->last_used_open_replay=false;}
+  if(state_) {state_->SetFailure("");state_->last_used_open_replay=false;state_->timing={};}
   bool began_gpu=false;
   // A previous GPU failure is NOT proof that this new source frame was
   // submitted. Release only the never-submitted current epoch, including
@@ -553,7 +578,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
             // Recovery or owner replacement invalidated source authority. Finish the real
             // graphics transition but never enqueue a source fence label.
             if(restore) {
-              state->context->Flush();
+              state->FlushMeasured();
               if(!state->backend->ResumeAfterRecordedSegment())
                 throw std::runtime_error("Native segment attachment restore failed after source recovery");
             }
@@ -566,7 +591,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
           throw std::runtime_error("Native segment fence identity invariant failed");
         committed=next;
         if(submit_now && !final) {
-          state->context->Flush();
+          state->FlushMeasured();
           state->segment_sync->MarkFlushed();
           if(restore && !state->backend->ResumeAfterRecordedSegment())
             throw std::runtime_error("Native segment attachment restore failed");
@@ -587,6 +612,8 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
     // Use the append-only recorder for a genuine captured epoch. The
     // diagnostic producer still owns a complete source here; Append itself
     // neither receives nor consults its future terminal command.
+    {
+      AccumulateMilliseconds replay_elapsed(state_->timing.replay_record_ms);
     if(open && source.native_prefix_epoch && open->extended.draws==draws.size()) {
       aot::OriginalOpenAotRecorder recording(frame,source.sequence,source.commands.back().gpr[0],
           source.commands.back().gpr[1],source.native_prefix_epoch,*state_->shaders,
@@ -610,6 +637,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       aot::ReplayAotScene(frame,draws,*state_->shaders,*state_->effects,
           *state_->reflection,*state_->backend,&source,&began_gpu,progress);
     }
+    }
     if(open && (!segments.extended || !segments.sealed))
       throw std::runtime_error("Native open scene replay did not reach both source boundaries");
     auto* context=state_->context;
@@ -620,7 +648,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       // barrier still owns this exact reservation.
       if(!state_->pending.CommitFence(signal))
         throw std::runtime_error("Native GPU fence sequence invariant failed");
-      context->Flush();
+      FlushMeasured();
       state_->segment_sync->MarkFlushed();
       RetireCompleted();
       // Admission already bounded outstanding owners before this Draw.
