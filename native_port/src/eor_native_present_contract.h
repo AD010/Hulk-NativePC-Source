@@ -39,7 +39,7 @@ constexpr bool HasFullNativeCompositePixels(
 
 namespace hulk::eor::gpu {
 enum class NativeColorPresentPath : uint8_t {
-  Reject, AlreadyBackbuffer, ExactCopy, ColorConvert
+  Reject, AlreadyBackbuffer, ExactCopy, ColorConvert, XenosGammaEncode
 };
 struct NativeColorSurface {
   uint32_t width=0, height=0, format=0, view_format=0;
