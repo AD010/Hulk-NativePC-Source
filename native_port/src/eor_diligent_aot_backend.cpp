@@ -810,11 +810,14 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
   if(!MatchesOriginalXdkGraphicsState(pass,*fixed)) {
     const auto derived=DeriveOriginalXdkGraphicsPipelineState(*fixed,pass.exact_render_state,false,*native_samples);
     const auto variant=OriginalPipelineVariantKey(material,*fixed,pass.exact_render_state.NumRenderTargets);
-    if(!derived || !variant ||
+    const auto target_gamma=xdk::ReadOriginalRenderTargetGammaMask(
+        *fixed,pass.exact_render_state.NumRenderTargets);
+    if(!derived || !variant || !target_gamma ||
        derived->SmplDesc.Count!=s.format.original_graph.Samples(live.original_rt0_guest_object,s.frame.samples))
       throw std::invalid_argument("Original EFont PSO variant changes target contract");
     auto exact=pass;
     exact.exact_render_state=*derived;
+    exact.original_render_target_gamma_mask=*target_gamma;
     if(!MatchesOriginalXdkGraphicsState(exact,*fixed))
       throw std::invalid_argument("Original EFont PSO variant does not match live state");
     auto found_variant=s.pipeline_variants.find(*variant);
@@ -1352,12 +1355,14 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
         const auto derived=DeriveOriginalXdkGraphicsPipelineState(
             live_state,attachments,pass.original_rect_list,*native_samples);
         const auto variant=OriginalPipelineVariantKey(key,live_state,*count,pass.original_rect_list);
+        const auto target_gamma=xdk::ReadOriginalRenderTargetGammaMask(live_state,*count);
         // Render-pass attachments and sample count are owned by the
         // established scene; a PSO variant must not change that contract.
-        if(!derived || !variant ||
+        if(!derived || !variant || !target_gamma ||
            derived->SmplDesc.Count!=s.format.original_graph.Samples(target,s.frame.samples))return false;
         auto verified_variant=pass;
         verified_variant.exact_render_state=*derived;
+        verified_variant.original_render_target_gamma_mask=*target_gamma;
         if(verified_variant.original_rect_list) {
           const auto raster=live_state.ReadOriginalXenosRegister(0x2205u);
           if(!raster)return false;
