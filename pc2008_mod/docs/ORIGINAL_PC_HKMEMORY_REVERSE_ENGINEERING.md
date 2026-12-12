@@ -146,3 +146,19 @@ The PC bootstrap's cleanup path at `0x5AAD3F` also releases regions with sizes `
 **Not proven by the static audit:** a live non-null allocate/free cycle in the retail process, real `TlsGetValue`/`TlsSetValue` behavior under the game's thread scheduler, concurrent free-list contention, resource-manager residency, Havok world construction or collision behavior. The earlier Advance494 replay only exercised a null-free path and substituted the TLS lookup; it is not a dynamic allocator validation.
 
 The next runtime proof must use the original 32-bit PC process and its actual TLS value: capture the provider and per-thread allocator instances, execute allocate/free with a non-null pointer for several size classes (including a request above `0x2000`), verify the correct owning backend on release, then verify thread-exit cache flush. No bridge code should replace or emulate this allocator until that ownership trace is captured.
+
+## Dynamic original-code replay
+
+The static findings above are now complemented by a reproducible Unicorn replay of
+the original retail x86 constructors and allocator methods. See
+`docs/PC_HKMEMORY_DYNAMIC_REPLAY.md` and
+`tools/replay_pc_hkmemory_allocator.py`.
+
+The replay executes the original `hkFixedMemoryBlockServer`,
+`hkFreeListMemory`, and `hkThreadMemory` constructors; performs non-null
+allocation/free/reuse across all 16 size classes; exercises the 16-entry local
+cache and large-allocation bypass; runs the TLS ownership helper
+`0x6640B0`, stack spill/restore, aligned allocation/free and final local-cache
+flush. Two runs produced byte-identical reports. The replay uses a deterministic
+preallocated test arena and models narrow Win32 TLS/critical-section imports.
+It is not a live Windows game-process or concurrency test.
