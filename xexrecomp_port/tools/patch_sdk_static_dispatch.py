@@ -222,7 +222,7 @@ def patch_dispatch(source: str) -> str:
             'GetProcAddress(m, "PPCImageEnd")',
             "uint32_t ImageBase() { return g_image_lo; }",
             "uint32_t ImageEnd() { return g_image_hi; }",
-            "g_image_lo = PPCImageBase;\\n    g_image_hi = PPCImageEnd;",
+            "g_image_lo = PPCImageBase;\n    g_image_hi = PPCImageEnd;",
         )
         if all(token in source for token in required):
             return source
