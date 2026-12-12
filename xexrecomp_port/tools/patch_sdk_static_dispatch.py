@@ -141,6 +141,11 @@ PPC_OPS_BRANCH_NEW = """#ifdef HULK_XEX_STATIC_BUILTIN
 #define PPC_WEAK_FUNC(name, impl) __pragma(comment(linker, "/alternatename:" #name "=" #impl))
 #elif defined(PPC_GAME_CODE)"""
 
+GAME_CODE_HOOK_EXPORTS_OLD = '#include "hook_exports.h"  // exports the [[hook]] functions the DLL imports'
+GAME_CODE_HOOK_EXPORTS_NEW = """#ifndef HULK_XEX_STATIC_BUILTIN
+#include "hook_exports.h"  // exports the [[hook]] functions the DLL imports
+#endif"""
+
 GAME_CODE_START = "bool PrepareGameCode(const GameFiles& game) {"
 GAME_CODE_END = "\n}\n\n}  // namespace app"
 GAME_CODE_STATIC = """bool PrepareGameCode(const GameFiles& game) {
@@ -241,9 +246,15 @@ def patch_ppc_ops(source: str) -> str:
 
 def patch_game_code(source: str) -> str:
     if "dispatch::LoadBuiltin()" in source:
-        if "HULK_XEX_STATIC_BUILTIN" in source and "Sha1(game.xex) != kImageSha1" in source:
+        required = (
+            "Sha1(game.xex) != kImageSha1",
+            "#ifndef HULK_XEX_STATIC_BUILTIN\\n#include \"hook_exports.h\"",
+        )
+        if all(token in source for token in required):
             return source
         raise ValueError("A partial or conflicting game_code.cpp static startup patch already exists")
+    source = _replace_once(source, GAME_CODE_HOOK_EXPORTS_OLD,
+                           GAME_CODE_HOOK_EXPORTS_NEW, "game_code.cpp DLL hook exports")
     start = source.find(GAME_CODE_START)
     if start < 0 or source.count(GAME_CODE_START) != 1:
         raise ValueError("Pinned game_code.cpp PrepareGameCode anchor mismatch")
