@@ -41,12 +41,12 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertEqual(patch_eor_dispatch(unpatch_eor_dispatch(patched)), patched)
 
     def test_unpatch_strips_only_guard_after_independent_body_edits(self):
-        source = "\\n\\n".join(after for _, after in EOR_DISPATCH_PAIRS)
-        marker = "    Draw(a[0], d, a[3], *bytes, a[4]);\\n"
+        source = "\n\n".join(after for _, after in EOR_DISPATCH_PAIRS)
+        marker = "    Draw(a[0], d, a[3], *bytes, a[4]);\n"
         self.assertEqual(source.count(marker), 1)
         edited = source.replace(
             marker,
-            "    // Independent USA bounds validation retained.\\n" + marker,
+            "    // Independent USA bounds validation retained.\n" + marker,
             1,
         )
         normalized = unpatch_eor_dispatch(edited)
