@@ -87,11 +87,12 @@ bool VulkanColorTransfer::DrawSpatialAa(ITextureView* source,ITextureView* desti
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   return true;
 }
-bool VulkanColorTransfer::DrawXenosGammaPresent(ITextureView* source,ITextureView* destination) {
+bool VulkanColorTransfer::DrawXenosGammaPresent(
+    ITextureView* source,ITextureView* destination,const NativeTransferRegion& region) {
   if(!device_ || !context_ || !source || !destination)return false;
   auto* src=source->GetTexture();
   auto* dst=destination->GetTexture();
-  if(!src || !dst)return false;
+  if(!src || !dst || src==dst)return false;
   const auto& source_desc=src->GetDesc();
   const auto& destination_desc=dst->GetDesc();
   const auto& source_view=source->GetDesc();
@@ -105,22 +106,40 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(ITextureView* source,ITextureVie
       destination_desc.Format!=TEX_FORMAT_BGRA8_UNORM) ||
      destination_view.Format!=destination_desc.Format ||
      destination_view.ViewType!=TEXTURE_VIEW_RENDER_TARGET ||
-     source_desc.Width!=destination_desc.Width ||
-     source_desc.Height!=destination_desc.Height ||
      source_desc.SampleCount!=1u || destination_desc.SampleCount!=1u ||
      source_desc.ArraySize!=1u || destination_desc.ArraySize!=1u ||
      source_desc.MipLevels!=1u || destination_desc.MipLevels!=1u ||
      source_view.MostDetailedMip || source_view.NumMipLevels!=1u ||
      source_view.FirstArraySlice || source_view.NumArraySlices!=1u ||
      destination_view.MostDetailedMip || destination_view.NumMipLevels!=1u ||
-     destination_view.FirstArraySlice || destination_view.NumArraySlices!=1u ||
-     src==dst)return false;
+     destination_view.FirstArraySlice || destination_view.NumArraySlices!=1u)
+    return false;
 
-  auto& pso=gamma_present_pipelines_[destination_desc.Format==TEX_FORMAT_BGRA8_UNORM?1u:0u];
-  if(!pso) {
+  const auto& s=region.source;
+  const auto& d=region.destination;
+  if(s[0]>=s[2] || s[1]>=s[3] ||
+     s[2]>source_desc.Width || s[3]>source_desc.Height ||
+     uint64_t(d[0])+s[2]-s[0]>destination_desc.Width ||
+     uint64_t(d[1])+s[3]-s[1]>destination_desc.Height ||
+     s[2]-s[0]!=s[2]-s[0] || s[3]-s[1]!=s[3]-s[1])
+    return false;
+  const int64_t delta_x=int64_t(s[0])-int64_t(d[0]);
+  const int64_t delta_y=int64_t(s[1])-int64_t(d[1]);
+  if(delta_x<INT32_MIN || delta_x>INT32_MAX ||
+     delta_y<INT32_MIN || delta_y>INT32_MAX)return false;
+  const auto key=std::make_tuple(int32_t(delta_x),int32_t(delta_y),
+                                 uint32_t(destination_desc.Format));
+  auto cached=gamma_present_pipelines_.find(key);
+  RefCntAutoPtr<IPipelineState> pso;
+  if(cached!=gamma_present_pipelines_.end()) {
+    pso=cached->second;
+  } else {
+    // Keep the specialized program cache bounded. A region key is just a
+    // source-to-destination pixel translation, not per-frame surface state.
+    if(gamma_present_pipelines_.size()>=64u)return false;
     const auto make_shader=[&](const uint32_t* words,size_t bytes,SHADER_TYPE type) {
       ShaderCreateInfo ci{};
-      ci.Desc.Name="Hulk Xenos gamma final-present conversion";
+      ci.Desc.Name="Hulk Xenos gamma region transfer";
       ci.Desc.ShaderType=type;ci.Desc.UseCombinedTextureSamplers=false;
       ci.EntryPoint="main";ci.ByteCode=words;ci.ByteCodeSize=bytes;
       RefCntAutoPtr<IShader> shader;
@@ -128,12 +147,13 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(ITextureView* source,ITextureVie
       if(shader && shader->GetStatus(true)!=SHADER_STATUS_READY)shader.Release();
       return shader;
     };
-    const auto code=BuildNativeXenosGammaPresentSpirv();
+    const auto code=BuildNativeXenosGammaPresentSpirv(
+        int32_t(delta_x),int32_t(delta_y));
     auto vs=make_shader(relayout::kRelayoutVS,sizeof(relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
     auto ps=make_shader(code.data(),code.size()*sizeof(uint32_t),SHADER_TYPE_PIXEL);
     if(!vs || !ps)return false;
     GraphicsPipelineStateCreateInfo ci{};
-    ci.PSODesc.Name="Hulk Xenos gamma final-present conversion";
+    ci.PSODesc.Name="Hulk Xenos gamma region transfer";
     ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
     ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
     ci.pVS=vs;ci.pPS=ps;
@@ -146,12 +166,14 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(ITextureView* source,ITextureVie
     RefCntAutoPtr<IPipelineState> created;
     device_->CreateGraphicsPipelineState(ci,&created);
     if(!created || created->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return false;
+    const auto inserted=gamma_present_pipelines_.emplace(key,created);
+    if(!inserted.second)return false;
     pso=std::move(created);
   }
 
-  // Resolve all shader, PSO and binding requirements before the first
-  // attachment mutation. Once Draw is recorded, exceptions propagate;
-  // never retry the frame through a raw blit or a second Present.
+  // All shader, PSO and binding requirements precede the first attachment
+  // mutation. The viewport/scissor write only the mapped destination region;
+  // previously resolved regions in the same image remain untouched.
   RefCntAutoPtr<IShaderResourceBinding> binding;
   pso->CreateShaderResourceBinding(&binding,true);
   if(!binding)return false;
@@ -160,8 +182,10 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(ITextureView* source,ITextureVie
   variable->Set(source);
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   context_->SetRenderTargets(1,&destination,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-  const Viewport viewport{0.f,0.f,float(destination_desc.Width),float(destination_desc.Height),0.f,1.f};
-  const Rect clip{0,0,int(destination_desc.Width),int(destination_desc.Height)};
+  const auto width=s[2]-s[0],height=s[3]-s[1];
+  const Viewport viewport{float(d[0]),float(d[1]),float(width),float(height),0.f,1.f};
+  const Rect clip{int32_t(d[0]),int32_t(d[1]),
+      int32_t(uint64_t(d[0])+width),int32_t(uint64_t(d[1])+height)};
   context_->SetViewports(1,&viewport,destination_desc.Width,destination_desc.Height);
   context_->SetScissorRects(1,&clip,destination_desc.Width,destination_desc.Height);
   context_->SetPipelineState(pso);
@@ -169,6 +193,19 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(ITextureView* source,ITextureVie
   context_->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   return true;
+}
+bool VulkanColorTransfer::CopyXenosGammaRegion(
+    ITextureView* source,ITextureView* destination,const NativeTransferRegion& region) {
+  if(!context_ || !source || !destination)return false;
+  auto* src=source->GetTexture();
+  auto* dst=destination->GetTexture();
+  if(!src || !dst || src==dst ||
+     src->GetState()==RESOURCE_STATE_UNKNOWN ||
+     src->GetState()==RESOURCE_STATE_UNDEFINED)return false;
+  RefCntAutoPtr<ITextureVk> input(src,IID_TextureVk),output(dst,IID_TextureVk);
+  if(!input || !output || !input->GetVkImage() || !output->GetVkImage() ||
+     input->GetVkImage()==output->GetVkImage())return false;
+  return DrawXenosGammaPresent(source,destination,region);
 }
 bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bool spatial_aa) {
   spatial_aa_applied_=false;
@@ -211,8 +248,10 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bo
   if((dst->GetState()==RESOURCE_STATE_UNKNOWN ||
       dst->GetState()==RESOURCE_STATE_UNDEFINED) &&
      path!=NativeColorPresentPath::XenosGammaEncode)return false;
-  if(path==NativeColorPresentPath::XenosGammaEncode)
-    return DrawXenosGammaPresent(source,destination);
+  if(path==NativeColorPresentPath::XenosGammaEncode) {
+    const NativeTransferRegion full{{0u,0u,from.width,from.height},{0u,0u}};
+    return DrawXenosGammaPresent(source,destination,full);
+  }
   if(spatial_aa && path!=NativeColorPresentPath::AlreadyBackbuffer &&
      linear8(from.format) && linear8(to.format) &&
      from.format==from.view_format && to.format==to.view_format) {
