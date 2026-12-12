@@ -152,9 +152,9 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
-# Keep the generic upstream DLL loader for research builds, but expose the
-# same dispatcher entry point required by Hulk's eventual statically linked
-# guest-runtime module. The patch must match the exact pinned SDK source.
+# Patch the pinned SDK into the single-executable USA guest runtime.
+# Exercise synthetic patch fixtures before changing upstream files, then
+# verify idempotency against every real patched SDK boundary below.
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_static_dispatch.py"
     RESULT_VARIABLE static_dispatch_test_status)
