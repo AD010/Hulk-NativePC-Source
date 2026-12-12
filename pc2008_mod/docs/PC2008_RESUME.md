@@ -1,3 +1,5 @@
+> **Cross-project continuity:** read [HULK_CONTINUITY_INDEX.md](../../HULK_CONTINUITY_INDEX.md) first. This dated public file is a pointer, not the newest complete PC2008 state. The current private continuation is `AD010/hulk-cloud/main/research/2026-12-05/pc2008/PC2008_RESUME.md`; as of 2026-12-12 its latest recorded section is `tank403`. Do not restart extraction or use older counters where superseded.
+
 # PC2008 continuation checkpoint — 2026-12-05
 
 Read this before starting any new PC2008 chat or agent session. Fetch actual
