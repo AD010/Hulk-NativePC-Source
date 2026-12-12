@@ -216,6 +216,21 @@ int main() {
     i+=count;
   }
   assert(region_add_result && region_fetch_coordinate==region_add_result);
+  const auto msaa_present=
+      hulk::eor::gpu::BuildNativeXenosGammaPresentSpirv(0,0,4u);
+  uint32_t msaa_type=0,msaa_fetches=0,msaa_average=0;
+  for(size_t i=5;i<msaa_present.size();) {
+    const uint32_t count=msaa_present[i]>>16u,op=msaa_present[i]&65535u;
+    assert(count && count<=msaa_present.size()-i);
+    if(op==25u)msaa_type=msaa_present[i+6u]; // OpTypeImage MS operand.
+    if(op==95u) {
+      ++msaa_fetches;
+      assert(count==7u && msaa_present[i+5u]==64u); // Sample operand.
+    }
+    if(op==142u)++msaa_average; // OpVectorTimesScalar.
+    i+=count;
+  }
+  assert(msaa_type==1u && msaa_fetches==4u && msaa_average==1u);
   assert(present.size()>100u && present[0]==0x07230203u && present[3]>1u);
   uint32_t present_fetches=0,present_stores=0,present_clamps=0,present_truncs=0;
   uint32_t present_compares=0,present_alpha=0,present_output_alpha=0;
