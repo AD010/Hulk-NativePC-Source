@@ -1267,9 +1267,8 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
   if((src.Format!=dst.Format && !gamma_resolve) || dst.SampleCount!=1 ||
      (!source_region && (src.Width!=dst.Width || src.Height!=dst.Height)))return false;
   if(gamma_resolve && (src.Format!=TEX_FORMAT_RGBA16_UNORM ||
-      dst.Format!=TEX_FORMAT_RGBA8_UNORM || src.Width!=dst.Width || src.Height!=dst.Height ||
-      !(dst.BindFlags&BIND_RENDER_TARGET) ||
-      (source_region && !source_region->IsFull(src.Width,src.Height))))return false;
+      dst.Format!=TEX_FORMAT_RGBA8_UNORM || !(dst.BindFlags&BIND_RENDER_TARGET) ||
+      (!source_region && (src.Width!=dst.Width || src.Height!=dst.Height))))return false;
   // Color-only resolve is legal with a temporarily incompatible depth
   // binding. It runs detached; rebind through the same deferred-pair
   // mechanism as SetOriginalColorTarget/SetOriginalDepthTarget.
@@ -1302,8 +1301,11 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
       }
       auto* source_view=state_->color->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
       auto* destination_view=it->second->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+      const NativeTransferRegion conversion_region=physical.value_or(
+          NativeTransferRegion{{0u,0u,src.Width,src.Height},{0u,0u}});
       copied=source_view && destination_view &&
-          state_->gamma_transfer.Copy(source_view,destination_view,false);
+          state_->gamma_transfer.CopyXenosGammaRegion(
+              source_view,destination_view,conversion_region);
     } else {
       copied=SubmitNativeImageTransfer(state_->device.RawPtr(),state_->context.RawPtr(),
           state_->color.RawPtr(),it->second.RawPtr(),*transfer);
