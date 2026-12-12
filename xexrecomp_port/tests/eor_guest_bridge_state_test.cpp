@@ -98,5 +98,46 @@ int main() {
     assert(dispatch_result.load(std::memory_order_acquire)==HULK_XEX_BRIDGE_OK);
     assert(disable_finished.load(std::memory_order_acquire));
     assert(blocking.calls==1u);
+
+    // Re-installation must also wait for the previous callback lease before
+    // atomically replacing both callback and host_user.
+    BlockingProbe install_blocking{};
+    blocking_services.host_user=&install_blocking;
+    assert(state.Install(&blocking_services)==HULK_XEX_BRIDGE_OK);
+    std::atomic<int32_t> old_dispatch_result{HULK_XEX_BRIDGE_EXCEPTION};
+    std::thread old_caller([&]{
+        old_dispatch_result.store(state.Dispatch(&call),std::memory_order_release);
+    });
+    {
+        std::unique_lock<std::mutex> lock(install_blocking.mutex);
+        install_blocking.changed.wait(lock,[&]{return install_blocking.entered;});
+    }
+    std::atomic<bool> install_started{false};
+    std::atomic<bool> install_finished{false};
+    std::atomic<int32_t> install_result{HULK_XEX_BRIDGE_EXCEPTION};
+    std::thread installer([&]{
+        install_started.store(true,std::memory_order_release);
+        install_result.store(state.Install(&services),std::memory_order_release);
+        install_finished.store(true,std::memory_order_release);
+    });
+    while(!install_started.load(std::memory_order_acquire))std::this_thread::yield();
+    const auto install_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(state.Enabled() && std::chrono::steady_clock::now()<install_deadline)
+        std::this_thread::yield();
+    assert(!state.Enabled());
+    assert(!install_finished.load(std::memory_order_acquire));
+    {
+        std::lock_guard<std::mutex> lock(install_blocking.mutex);
+        install_blocking.release=true;
+    }
+    install_blocking.changed.notify_all();
+    old_caller.join();
+    installer.join();
+    assert(old_dispatch_result.load(std::memory_order_acquire)==HULK_XEX_BRIDGE_OK);
+    assert(install_result.load(std::memory_order_acquire)==HULK_XEX_BRIDGE_OK);
+    assert(install_finished.load(std::memory_order_acquire) && state.Enabled());
+    assert(state.Dispatch(&call)==HULK_XEX_BRIDGE_OK);
+    assert(probe.calls==2u && probe.function==HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES);
+    state.Disable();
     assert(state.Dispatch(&call)==HULK_XEX_BRIDGE_CAPTURE_DISABLED);
 }
