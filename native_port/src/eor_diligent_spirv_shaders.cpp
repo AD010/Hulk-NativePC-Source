@@ -299,10 +299,8 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
     }
   }
   auto lowered=xbox_cube_gamma_mask ? aot::LowerOriginalCubeGamma(binary->spirv,xbox_cube_gamma_mask) : std::vector<uint32_t>{};
-  if(original_render_target_gamma_mask)
-    lowered=aot::LowerOriginalRenderTargetGamma(
-        lowered.empty()?std::span<const uint32_t>(binary->spirv):std::span<const uint32_t>(lowered),
-        original_render_target_gamma_mask);
+  // Xenos format-1 targets are stored as linear RGBA16_UNORM. Do not
+  // gamma-encode in the pixel shader: Vulkan must blend the linear values.
   if(signature) {
     if(signature->front_facing) {
       const auto specialized=aot::RectFrontFacingConstantTrue(
