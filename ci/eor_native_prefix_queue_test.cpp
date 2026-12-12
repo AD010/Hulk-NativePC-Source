@@ -240,11 +240,14 @@ static void TestCapturedPrefixWorstCase(){
   using LegacyQ=NativePrefixQueue<std::unique_ptr<uint64_t>,128,65536,8192>;
   // The old 128-entry FIFO fails at the 65th distinct-prefix ticket even
   // though the source segment ledger still has capacity for 192 more.
-  LegacyQ legacy;Check(legacy.Begin(1));
+  // The 2048-slot fixture plus the legacy fixture exceed Windows' default
+  // test-thread stack reserve. Keep both large test-only queues on the heap;
+  // this changes no FIFO behavior or assertions.
+  auto legacy=std::make_unique<LegacyQ>();Check(legacy->Begin(1));
   uint32_t legacy_commands=0;
   for(uint32_t i=0;i<64u;++i) {
     auto data=std::make_unique<uint64_t>(i+1u);
-    Check(legacy.Push({1,legacy_commands,0,1,0},std::move(data))==
+    Check(legacy->Push({1,legacy_commands,0,1,0},std::move(data))==
           NativePrefixAdmission::Accepted);
     ++legacy_commands;
     Check(legacy.PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),legacy_commands},{})==
@@ -256,14 +259,14 @@ static void TestCapturedPrefixWorstCase(){
         NativePrefixAdmission::Full);
   Check(extra && !legacy.Active(1));
 
-  Q q;Check(q.Begin(1));
+  auto q=std::make_unique<Q>();Check(q->Begin(1));
   uint32_t commands=0;
   uint64_t payload_id=0;
   // Worst-case forced publication: every one of the 256 source tickets
   // arrives at a different command prefix, so no checkpoint batching applies.
   for(uint32_t i=0;i<NativeSegmentCompletion::Capacity;++i) {
     auto data=std::make_unique<uint64_t>(++payload_id);
-    Check(q.Push({1,commands,0,1,0},std::move(data))==NativePrefixAdmission::Accepted);
+    Check(q->Push({1,commands,0,1,0},std::move(data))==NativePrefixAdmission::Accepted);
     ++commands;
     Check(q.PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),commands},{})==
           NativePrefixAdmission::Accepted);
