@@ -52,9 +52,9 @@ int main() {
       [&]{memory_order.push_back(0x10000000u+next_word);return ++next_word;},
       [&](uint32_t a,uint32_t v){memory_order.push_back(a);memory_order.push_back(v);});
   assert((memory_order==std::vector<uint32_t>{
-      0x10000000u,0x300u,0x01000000u,
-      0x10000001u,0x304u,0x02000000u,
-      0x10000002u,0x308u,0x03000000u}));
+      0x10000000u,0x300u,1u,
+      0x10000001u,0x304u,2u,
+      0x10000002u,0x308u,3u}));
 
   assert(!NativeGuestCompare(0u,0x50u,0xffu,0x50u));
   assert(NativeGuestCompare(1u,0x40u,0xffu,0x50u));
@@ -75,14 +75,14 @@ int main() {
   uint32_t loaded_address=0;
   const bool memory_ready=PollNativeGuestWait(0x13u,0x205u,0x50u,0xffu,9u,
       [&](uint32_t){assert(false);return 0u;},
-      [&](uint32_t a){loaded_address=a;return 0x50u;},
+      [&](uint32_t a){loaded_address=a;return 0x00005000u;},
       [&]{assert(false);});
   assert(memory_ready && loaded_address==0x204u);
 
   uint32_t conditional_address=0,conditional_value=0;
   DeliverNativeGuestConditionalWord({0x113u,0x205u,0x50u,0xffu,0x303u,word},
       [&](uint32_t){assert(false);return 0u;},
-      [&](uint32_t a){assert(a==0x204u);return 0x50u;},
+      [&](uint32_t a){assert(a==0x204u);return 0x00005000u;},
       [&](uint32_t,uint32_t){assert(false);},
       [&](uint32_t a,uint32_t v){conditional_address=a;conditional_value=v;});
   assert(conditional_address==0x300u && conditional_value==expected[3]);
@@ -182,7 +182,7 @@ int main() {
         assert(words && n==2u);
         immediate={words[0],words[1]};
       }));
-  assert(immediate[0]==0x44332211u && immediate[1]==0x07060504u);
+  assert(immediate[0]==0x44332211u && immediate[1]==0x03020100u);
 
   Counts counts{};
   counts.ZPass_A=0xedfeffffu;
