@@ -671,7 +671,7 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
     if(graph.ColorFormat(owner,NativeColorFormat::Unknown)!=
        NativeColorFormat::GammaRgba16Unorm)return false;
     for(const auto& [destination,sources]:graph.color_resolve_sources)
-      if(sources.contains(owner))return true;
+      if(destination!=graph.front_buffer && sources.contains(owner))return true;
     return false;
   };
   try {
