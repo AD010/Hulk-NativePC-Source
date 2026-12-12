@@ -64,7 +64,7 @@ bool LoadBuiltin() {
 uint32_t EntryPoint()"""
 
 PPC_OPS_BRANCH_OLD = "#ifdef PPC_GAME_CODE"
-PPC_OPS_BRANCH_NEW = """#ifdef PPC_XEX_STATIC_BUILTIN
+PPC_OPS_BRANCH_NEW = """#ifdef HULK_XEX_STATIC_BUILTIN
 #define PPC_HOST_API
 #define PPC_HOST_EXPORT
 #define PPC_WEAK_FUNC(name, impl) __pragma(comment(linker, "/alternatename:" #name "=" #impl))
@@ -141,7 +141,7 @@ def patch_dispatch(source: str) -> str:
     return _replace_once(source, LOAD_FUNCTION_OLD, LOAD_FUNCTION_NEW, "dispatch.cpp static builtin binding")
 
 def patch_ppc_ops(source: str) -> str:
-    if "PPC_XEX_STATIC_BUILTIN" in source:
+    if "HULK_XEX_STATIC_BUILTIN" in source:
         if "#define PPC_HOST_API\n#define PPC_HOST_EXPORT" in source and "PPC_WEAK_FUNC(name, impl)" in source:
             return source
         raise ValueError("A partial or conflicting ppc_ops.h static ABI patch already exists")
