@@ -34,9 +34,10 @@ These are distinct projects and must never be merged into one architecture:
 
 - Repository: `AD010/Hulk-NativePC-Source`
 - Default branch: `main`
-- Latest code/build-tested revision: `39520a2b5c01cfb85b2d656d406299d8f0d218ea`, message `Fix NativePC workflow path-list YAML formatting`.
-- All commits after that tested revision through the continuity-index update are documentation-only changes to the continuity index, AGENTS retrieval rule, and PC2008/decomp resume pointers. They do not change game code or build configuration.
-- Always fetch the actual current `main` HEAD before work; this index intentionally does not pretend that its own commit is the live HEAD.
+- Current `main` HEAD at this checkpoint: `457e1fb089a34c4ee461c786d913588b17a94405` (2026-12-12).
+- Latest verified Windows NativePC build/package revision: `bc53210a4f446d10980914fa258cfcf729cb0623`. This is an ancestor of current `main`, not its HEAD.
+- Commits after the tested revision include city-distance setting/documentation changes (`e806d484`), NativeX/diagnostic source moves (`7ba4f340`), legacy ImGui menu source moves (`51365b92`), a compatibility include-path correction (`40f4604f`), and the later main-only policy/documentation commits (`2b09d3d3`, `b301a1f1`, `457e1fb0`). The structural CMake/PowerShell/source-move changes were **not** included in the successful #468 checkout and have no returned Actions run for those commit SHAs. Treat current `main` as not yet Windows-build-verified after those structural changes.
+- Always fetch the actual current `main` HEAD before work and before every write; use the expected-HEAD ref lease.
 - Root instructions already present: `AGENTS.md`, `CLAUDE.md`.
 - Relevant durable source pointers already present:
   - `native_port/docs/NATIVE_PORT_REFERENCE_2026-11-25.md`
@@ -46,12 +47,21 @@ These are distinct projects and must never be merged into one architecture:
 
 ### Latest observed NativePC Actions result
 
-- Run: [48984627650](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/48984627650)
-- Head SHA: `39520a2b5c01cfb85b2d656d406299d8f0d218ea`
+- Run: [49029094073 — run #468](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/49029094073)
+- Head SHA: `bc53210a4f446d10980914fa258cfcf729cb0623`
 - Result: **success**.
-- The `Hulk NativePC - existing EoR Vulkan application` job completed successfully, including Windows toolchain validation, source/build-entrypoint validation, private input authentication, Windows EoR application build, source-free runtime ZIP verification, versioned private game ZIP assembly, and delivery to the owner-private release.
-- The separate `Original PC 2008 - Win32 ASI Release candidate` and `Hulk XEXRecomp - isolated runtime research build` jobs were **skipped** in this run.
-- This is verified Windows build/package evidence. It is **not**, by itself, proof of a complete playthrough, visually correct full EoR rendering, or final independent retail runtime.
+- The `Hulk NativePC - existing EoR Vulkan application` job completed successfully: Windows toolchain validation, source/build-entrypoint checks, private USA EoR/PC UI bank authentication, pinned USA XEX authentication, EoR Vulkan Windows application compilation, source-free runtime ZIP verification, versioned private game ZIP assembly and delivery all passed.
+- The separate `Original PC 2008 - Win32 ASI Release candidate` and `Hulk XEXRecomp - isolated runtime research build` jobs were **skipped**.
+- Private release asset: `Hulk-NativePC-Vulkan-PresentFix-bc53210a4f44.zip`; size `52,183,509` bytes; SHA-256 `fdb5cdefd041af91045afd986e42c2297980c1e61d25bd5dcc163054df219291`; private release tag `hulk-ci-input-on-publish`, asset ID `871929536`.
+- This proves compilation and private ZIP assembly for the exact tested SHA only. It does **not** prove correct gamma pixels, a complete in-game EoR frame, playthrough, HDR correctness or final independent retail runtime.
+
+### 2026-12-12 — Xenos gamma target implementation checkpoint
+
+- Xenos color format 1 is represented by a distinct logical `GammaRgba16Unorm` state and linear physical `RGBA16_UNORM` working attachment. Format 0 remains `RGBA8_UNORM`; format 7 remains true `RGBA16_FLOAT`.
+- The gamma path carried into tested revision `bc53210a4f446d10980914fa258cfcf729cb0623` includes source format propagation and PSO attachment mapping, shader-cache key/RECTLIST fixes, linear fragment outputs for fixed-function blending, gamma-aware full/rectangular `ClearF`, intermediate Resolve conversion back to gamma-encoded RGBA8 (including region offsets and an MSAA per-sample path), and a PWL RGB/alpha-preserving output conversion shader.
+- The Windows #468 job compiled and packaged that revision. Its gamma test compiled and ran as part of the Windows source/build-entrypoint step. This is not a GPU readback or proof that the generated gamma conversion SPIR-V executes correctly in a real Hulk frame.
+- Remaining validation: run the exact current `main` checkout through the existing approved Windows build gate after the post-`bc53210` source-layout/CMake changes are reviewed; verify `RGBA16_UNORM` sampled/color-attachment/blending and MSAA support on the actual Vulkan adapter; exercise clear, blend, partial Resolve, final Present and alpha in a captured game scene. No new workflow or release run is authorized by this checkpoint.
+- Preserve the existing gamma changes; do not replace them with shader-side gamma encoding before blending or repeat the original XEX/resource extraction.
 
 ### NativePC architecture status — read current source, do not infer completion
 
@@ -116,10 +126,10 @@ Therefore:
 - Policy document: `BRANCH_POLICY.md`. Agent instructions: `AGENTS.md`, `CLAUDE.md`, this index and `README.md`.
 - Executable enforcement: `ci/require_main_branch.py`; regression coverage: `ci/test_main_branch_policy.py`. Both `native_port/BUILD_WINDOWS.ps1` and `ci/run_hulk_source_preflight.py` invoke the guard and policy tests before their normal work.
 - Policy commit: `2b09d3d3c74c031965dab5d690d0a4edfe10cf89` ("Enforce one shared main branch across all project sessions"). Eight isolated policy unit tests passed. This is **not** a full source-preflight or Windows Release result.
-- The prior shader-cache/rectlist work branch was fast-forwarded into `main` before the policy commit. At this checkpoint it has no unique commits relative to `main`; do not continue work there.
-- At this checkpoint GitHub listed 27 refs in total: `main` plus 26 historical/parallel refs. Do not check out or push any non-main ref. Branches containing open PR work or unique parallel GPU/runtime experiments must remain untouched unless the owner explicitly schedules their safe integration.
-- The GitHub connection available to this session exposes ref reads and ref updates, but no branch-ref deletion or branch-protection/ruleset mutation. The ruleset listing returned empty; the branch-protection endpoint was not readable by this connection. Therefore historical refs have **not** been deleted and server-side ref-creation restrictions have **not** been installed. Do not claim either operation has happened. The executable guard and agent instructions are committed, but a repository-admin capable GitHub session is required to delete refs or install server-side branch restrictions.
-- Latest inspected Actions run `49029094073` was still in progress on older source SHA `bc53210a4f446d10980914fa258cfcf729cb0623`; it does not validate the later structural cleanup or this policy commit. Re-fetch its result and the actual `main` HEAD before reporting CI status.
+- The prior shader-cache/rectlist work branch (`work/2026-12-12-fix-native-shader-cache-rectlist`) was fast-forwarded into `main` before the policy commit. Its tip `bc53210a4f446d10980914fa258cfcf729cb0623` has zero unique commits relative to current `main`, and a query of all PR states returned no PR using that head ref. Do not continue work there.
+- That historical branch still exists as a Git ref. The available GitHub connection exposes ref reads and ref updates, but no branch-ref deletion or branch-protection/ruleset mutation. It has therefore **not** been deleted, and server-side ref-creation restrictions have **not** been installed. Do not claim either operation has happened. Repository-admin access is required for those actions.
+- Other non-main refs have not all been reviewed for unique content or active dependencies; do not delete them in bulk. Do not check out or push any non-main ref.
+- Actions run `49029094073` (#468) is now completed successfully on `bc53210a4f446d10980914fa258cfcf729cb0623`. It does not validate the later structural cleanup commits or the current policy-only HEAD `457e1fb089a34c4ee461c786d913588b17a94405`.
 
 ## Mandatory first response in a new chat or agent session
 
