@@ -157,7 +157,6 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       if(!witness)s.timeline_witness.phase=phase;
       s.timeline_witness.command=command_index;
       s.timeline_witness.draw=draw;
-    }
       std::snprintf(s.timeline_failure.data(),s.timeline_failure.size(),
           "%s: %s; target-phase=%s; command=%zu; draw=%u; kind=%u; function=%08x",
           phase,reason?reason:"unspecified rejection",target_phase,command_index,
