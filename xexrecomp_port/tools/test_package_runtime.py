@@ -25,17 +25,21 @@ class PackageTests(unittest.TestCase):
                 'HulkXexNative.exe dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt '
                 'avcodec-62.dll avutil-60.dll swresample-6.dll '
                 'assets/default.xex generated/game/ppc_recomp.0.cpp '
-                'compiler/clang.exe compiler/xex_recomp.exe '
-                'HulkXexNative.dll rexgpu-xenos.dll'
+                'compiler/clang.exe compiler/xex_recomp.exe'
             ))
             put(crt, 'msvcp140.dll vcruntime140.dll vcruntime140_1.dll')
             put(project, 'LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt')
 
-            # The package refuses a build that still contains the old DLL path.
-            with self.assertRaisesRegex(ValueError, 'forbidden sidecars'):
-                package(build, crt, project, output, 'a' * 40)
-            (build / 'HulkXexNative.dll').unlink()
-            (build / 'rexgpu-xenos.dll').unlink()
+            # Every obsolete sidecar is independently rejected, not merely
+            # excluded from the ZIP allowlist.
+            for sidecar in (
+                'HulkXexNative.dll', 'HulkXexNative_code.dll',
+                'HulkXexNative.lib', 'rexruntime.dll', 'rexgpu-xenos.dll',
+            ):
+                put(build, sidecar)
+                with self.assertRaisesRegex(ValueError, 'forbidden sidecars'):
+                    package(build, crt, project, output, 'a' * 40)
+                (build / sidecar).unlink()
 
             package(build, crt, project, output, 'a' * 40)
             with zipfile.ZipFile(output) as archive:
