@@ -15,7 +15,7 @@ bool Load(const std::filesystem::path& dll);  // optional development DLL loader
 #endif"""
 
 DISPATCH_LOAD_START_OLD = """#ifdef _WIN32
-// the recompiled code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
+// the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {"""
 DISPATCH_LOAD_START_NEW = """#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)
 // Optional development loader. The shipped Hulk target compiles this path out.
