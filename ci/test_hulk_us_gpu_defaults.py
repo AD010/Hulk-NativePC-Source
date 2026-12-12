@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Gate USA region, baseline guest pacing and PC display defaults."""
 from pathlib import Path
+import re
 import tomllib
 import unittest
 
@@ -54,7 +55,11 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertTrue(config["ignore_thread_affinities"])
         self.assertTrue(config["ignore_thread_priorities"])
         raw=(ROOT / "native_port/incredible_hulk.toml").read_text()
-        self.assertFalse(any(row.lstrip().startswith("#") for row in raw.splitlines()))
+        # Descriptive TOML comments are valid; only commented-out settings
+        # are forbidden because they look active but are silently ignored.
+        commented_options = [row for row in raw.splitlines()
+                             if re.match(r"^\\s*#\\s*[A-Za-z_][A-Za-z0-9_]*\\s*=", row)]
+        self.assertEqual(commented_options, [])
         self.assertEqual(config["hulk_bind_back"], "F")
         self.assertEqual(config["hulk_bind_secondary"], "MouseRight")
         self.assertNotIn("hulk_guest_thread_probe", config)
