@@ -141,14 +141,20 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
       const xdk::RawCommand* command,const OriginalTargetFailureWitness* witness)->bool {
     const size_t command_index=witness && witness->command!=SIZE_MAX?
         witness->command:index;
-    const uint32_t draw=command?command->draw_ordinal:
+    const auto* diagnostic_command=command;
+    if(!diagnostic_command && command_index<source.commands.size())
+      diagnostic_command=&source.commands[command_index];
+    const uint32_t draw=diagnostic_command?diagnostic_command->draw_ordinal:
         witness?witness->draw:UINT32_MAX;
-    const uint32_t kind=command?static_cast<uint32_t>(command->kind):UINT32_MAX;
-    const uint32_t function=command?command->function:0u;
+    const uint32_t kind=diagnostic_command?
+        static_cast<uint32_t>(diagnostic_command->kind):UINT32_MAX;
+    const uint32_t function=diagnostic_command?diagnostic_command->function:0u;
     const char* target_phase=witness && witness->phase?witness->phase:"n/a";
     s.timeline_witness=witness?*witness:OriginalTargetFailureWitness{};
-    if(command_index!=SIZE_MAX) {
-      s.timeline_witness.phase=phase;
+    if(diagnostic_command) {
+      // The planner's phase identifies the exact failed graph pass and
+      // must survive copying the witness into the backend for QA output.
+      if(!witness)s.timeline_witness.phase=phase;
       s.timeline_witness.command=command_index;
       s.timeline_witness.draw=draw;
     }
