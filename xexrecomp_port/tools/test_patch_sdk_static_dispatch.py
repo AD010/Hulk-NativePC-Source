@@ -289,13 +289,13 @@ class StaticDispatchPatchTests(unittest.TestCase):
         patch_sdk(SDK_ROOT)
         after = {path: path.read_text(encoding="utf-8") for path in paths}
         self.assertEqual(before, after)
-        self.assertIn("g_image_lo = PPCImageBase;", after[0])
-        self.assertIn("g_image_hi = PPCImageEnd;", after[0])
-        self.assertIn("bool LoadBuiltin()", after[0])
-        self.assertIn("Sha1(game.xex) != kImageSha1", after[3])
-        self.assertIn("dispatch::ImageEnd()", after[4])
-        self.assertNotIn("add_library(${target}_code SHARED", after[5])
-        self.assertNotIn("/delayload:${target}.dll", after[5])
+        self.assertIn("g_image_lo = PPCImageBase;", after[paths[0]])
+        self.assertIn("g_image_hi = PPCImageEnd;", after[paths[0]])
+        self.assertIn("bool LoadBuiltin()", after[paths[0]])
+        self.assertIn("Sha1(game.xex) != kImageSha1", after[paths[3]])
+        self.assertIn("dispatch::ImageEnd()", after[paths[4]])
+        self.assertNotIn("add_library(${target}_code SHARED", after[paths[5]])
+        self.assertNotIn("/delayload:${target}.dll", after[paths[5]])
 
     def test_patch_sdk_updates_all_pinned_boundaries_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as td:
