@@ -121,8 +121,8 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
     depth_state.two_sided=false;
   }
   // A source-proven physical attachment is required for every active
-  // slot. Validate formats independently from the captured XDK words.
-  // No sparse MRT, gamma, FP10 or other unimplemented formats are inferred.
+  // slot. Format 1 has an explicit linear RGBA16_UNORM path; FP10, sparse MRT
+  // and other unimplemented formats are still rejected rather than inferred.
   std::array<xdk::OriginalColorSlotState,4> slots{};
   for(uint32_t slot=0;slot<source_proven_attachments.NumRenderTargets;++slot) {
     const auto state=xdk::ReadOriginalColorSlotState(source,slot);
