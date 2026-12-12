@@ -28,7 +28,7 @@ class VulkanColorTransfer {
       Diligent::ITextureView* destination,const NativeTransferRegion& region);
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;
   std::array<Diligent::RefCntAutoPtr<Diligent::IPipelineState>,2> spatial_pipelines_;
-  std::map<std::tuple<int32_t,int32_t,uint32_t>,
+  std::map<std::tuple<int32_t,int32_t,uint32_t,uint32_t>,
       Diligent::RefCntAutoPtr<Diligent::IPipelineState>> gamma_present_pipelines_;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContextVk> context_;
   PFN_vkCmdBlitImage blit_=nullptr;
