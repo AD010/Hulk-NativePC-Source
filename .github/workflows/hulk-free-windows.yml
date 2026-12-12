@@ -17,7 +17,8 @@ on:
       - 'native_port/src/eor_runtime_pixel_image.*'
       - 'native_port/src/eor_native_frame_executor.*'
       - 'native_port/src/eor_xdk_*'
-      - 'native_port/src/eor_usa_material_textures.*'
+      - 'native_port/src/eor_usa_material_textures.*'      - 'ci/test_hulk_native_port_workflow.py'
+
   workflow_dispatch:
     inputs:
       target:
