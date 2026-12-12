@@ -40,6 +40,22 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertEqual(unpatch_eor_dispatch(legacy), legacy_base)
         self.assertEqual(patch_eor_dispatch(unpatch_eor_dispatch(patched)), patched)
 
+    def test_unpatch_strips_only_guard_after_independent_body_edits(self):
+        source = "\\n\\n".join(after for _, after in EOR_DISPATCH_PAIRS)
+        marker = "    Draw(a[0], d, a[3], *bytes, a[4]);\\n"
+        self.assertEqual(source.count(marker), 1)
+        edited = source.replace(
+            marker,
+            "    // Independent USA bounds validation retained.\\n" + marker,
+            1,
+        )
+        normalized = unpatch_eor_dispatch(edited)
+        self.assertIn("// Independent USA bounds validation retained.", normalized)
+        for _, handler in EOR_DISPATCH_PAIRS:
+            self.assertEqual(normalized.count(handler), 0)
+        self.assertNotIn("DispatchSourceCall(", normalized)
+        self.assertIn("Draw(a[0], d, a[3], *bytes, a[4]);", normalized)
+
     def test_unrecognized_or_duplicate_hle_source_is_rejected(self):
         source = "\n\n".join(before for before, _ in EOR_DISPATCH_PAIRS)
         missing = source.replace(EOR_DISPATCH_PAIRS[0][0], "", 1)
