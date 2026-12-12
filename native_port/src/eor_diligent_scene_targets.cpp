@@ -3,6 +3,7 @@
 #include "eor_physical_depth_attachment.h"
 #include "eor_depth20e4.h"
 #include "eor_spirv_depth20e4_resolve.h"
+#include "eor_spirv_cube_gamma.h"
 #include "volk.h"
 #include "RenderDeviceVk.h"
 #include "DeviceContextVk.h"
@@ -1400,6 +1401,17 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
   // Apply the same encoding as the fragment shader to both full and
   // regional clears, without mutating the original captured ClearF.
   auto physical=source;
+  // k_8_8_8_8_GAMMA targets are physically stored as linear RGBA16_UNORM.
+  // XDK ClearF supplies the original gamma-domain 8-bit color, so decode RGB
+  // before both the full-image and rectangular Vulkan clear. Alpha is not
+  // gamma transformed. This is the same conversion used by Xenos PWL fetch.
+  const auto color_encoding=state_->formats.original_graph.ColorFormat(
+      state_->active_color,state_->formats.color);
+  if((source.flags&1u) && color_encoding==NativeColorFormat::GammaRgba16Unorm) {
+    for(uint32_t component=0;component<3u;++component)
+      physical.color[component]=aot::OriginalXenosGammaToLinearReference(
+          source.color[component]);
+  }
   if((source.flags&0x10u) && encoding==NativeDepthFormat::D24FS8)
     physical.depth=xdk::Depth20e4ToHostD32(xdk::EncodeDepth20e4(source.depth,xdk::Depth20e4Rounding::NearestEven));
   // Validate both attachments before the first GPU clear so a missing depth
