@@ -127,12 +127,11 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   for(uint32_t slot=0;slot<source_proven_attachments.NumRenderTargets;++slot) {
     const auto state=xdk::ReadOriginalColorSlotState(source,slot);
     if(!state)return {};
-    // Xenos format 1 is gamma-encoded 8:8:8:8, but its physical
-    // storage is still linear-format RGBA8_UNORM. The matching PS module
-    // applies the original forward PWL transfer before writing this target.
-    const auto expected_color=(state->format==0u || state->format==1u) ?
-        TEX_FORMAT_RGBA8_UNORM : state->format==7u ?
-        TEX_FORMAT_RGBA16_FLOAT : TEX_FORMAT_UNKNOWN;
+    // Xenos format 1 uses a separate linear UNORM16 host allocation so
+    // fixed-function blending operates on linear values. Format 7 remains FP16.
+    const auto expected_color=state->format==0u ? TEX_FORMAT_RGBA8_UNORM :
+        state->format==1u ? TEX_FORMAT_RGBA16_UNORM :
+        state->format==7u ? TEX_FORMAT_RGBA16_FLOAT : TEX_FORMAT_UNKNOWN;
     if(expected_color==TEX_FORMAT_UNKNOWN ||
        source_proven_attachments.RTVFormats[slot]!=expected_color)
       return {};
