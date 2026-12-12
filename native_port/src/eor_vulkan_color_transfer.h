@@ -19,8 +19,10 @@ class VulkanColorTransfer {
   bool spatial_aa_applied_=false;
   bool spatial_aa_unavailable_=false;
   bool DrawSpatialAa(Diligent::ITextureView* source,Diligent::ITextureView* destination);
+  bool DrawXenosGammaPresent(Diligent::ITextureView* source,Diligent::ITextureView* destination);
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;
   std::array<Diligent::RefCntAutoPtr<Diligent::IPipelineState>,2> spatial_pipelines_;
+  std::array<Diligent::RefCntAutoPtr<Diligent::IPipelineState>,2> gamma_present_pipelines_;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContextVk> context_;
   PFN_vkCmdBlitImage blit_=nullptr;
   VkFormatFeatureFlags rgba_=0,bgra_=0;
