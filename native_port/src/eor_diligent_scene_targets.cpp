@@ -30,6 +30,7 @@ Diligent::TEXTURE_FORMAT Color(NativeColorFormat format) {
   switch (format) {
     case NativeColorFormat::Rgba8: return Diligent::TEX_FORMAT_RGBA8_UNORM;
     case NativeColorFormat::Rgba16Float: return Diligent::TEX_FORMAT_RGBA16_FLOAT;
+    case NativeColorFormat::GammaRgba16Unorm: return Diligent::TEX_FORMAT_RGBA16_UNORM;
     default: return Diligent::TEX_FORMAT_UNKNOWN;
   }
 }
