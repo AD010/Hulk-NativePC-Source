@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from patch_sdk_static_dispatch import (
+    patch_boot,
     patch_cmake,
     patch_dispatch,
     patch_game_code,
@@ -19,10 +20,30 @@ namespace dispatch {
 bool Load(const std::filesystem::path& dll);  // the game code DLL
 #endif
 void Init();
+uint32_t EntryPoint();
+bool InCode(uint32_t va);
 }
 """
 
 DISPATCH = """#include "cpu/dispatch.h"
+namespace {
+uint32_t g_lo = 0;
+uint32_t g_hi = 0;
+#ifdef _WIN32
+const PPCFuncMapping* g_mappings = nullptr;
+const PPCImport* g_import_list = nullptr;
+PPCFunc* const* g_bodies = nullptr;
+const uint8_t* g_exact = nullptr;
+const uint32_t* g_symbols = nullptr;
+uint32_t g_entry = 0;
+#else
+const PPCFuncMapping* g_mappings = PPCFuncMappings;
+const PPCImport* g_import_list = PPCImports;
+PPCFunc* const* g_bodies = PPCBodies;
+const uint32_t* g_symbols = PPCSymbols;
+uint32_t g_entry = PPCEntryPoint;
+#endif
+}
 namespace dispatch {
 #ifdef _WIN32
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
@@ -46,7 +67,18 @@ bool Load(const std::filesystem::path& dll) {
 }
 #endif
 
-uint32_t EntryPoint();
+uint32_t EntryPoint() { return g_entry; }
+bool InCode(uint32_t va) { return va >= g_lo && va < g_hi; }
+
+void Init() {
+#ifndef _WIN32
+    g_lo = PPCCodeBase;
+    g_hi = PPCCodeEnd;
+#ifdef IMAGE_LAYOUT_KEYS
+    if (!TakeLayout(PPCLayout)) std::abort();
+#endif
+#endif
+}
 }
 """
 
@@ -90,6 +122,23 @@ GAME_CODE = """bool PrepareGameCode(const GameFiles& game) {
 }  // namespace app
 """
 
+BOOT = """bool Boot(const std::vector<uint8_t>& xex, const std::vector<uint8_t>& update,
+          const std::string& xex_name, const std::string& game_dir, const std::string& data_dir) {
+    if (!g_image.Load(xex, err)) return false;
+    const xex::Image& img = g_image;
+    if (img.entry != dispatch::EntryPoint()) {
+        LOGE("boot: %s entry %08X does not match the recompiled entry %08X, wrong executable",
+             xex_name.c_str(), img.entry, dispatch::EntryPoint());
+        return false;
+    }
+    LogImage(img);
+    std::memcpy(g_base + img.base, img.memory.data(), img.memory.size());
+    InitKernelData(img);
+    dispatch::Init();
+    return true;
+}
+"""
+
 XEX_CMAKE = """add_custom_target(compiler_files ALL
     COMMAND copy-tool
     VERBATIM)
@@ -125,29 +174,53 @@ endfunction()
 
 
 class StaticDispatchPatchTests(unittest.TestCase):
-    def test_static_dispatch_and_loader_exclusion(self):
+    def test_static_dispatch_checks_code_and_image_ranges(self):
         header = patch_header(HEADER)
         source = patch_dispatch(DISPATCH)
         self.assertIn("#if defined(HULK_XEX_STATIC_BUILTIN)", header)
         self.assertIn("bool LoadBuiltin();", header)
-        self.assertIn("optional development DLL loader", header)
+        self.assertIn("uint32_t ImageBase();", header)
+        self.assertIn("uint32_t ImageEnd();", header)
         self.assertIn("#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)", source)
         self.assertIn("#if defined(_WIN32) && defined(HULK_XEX_STATIC_BUILTIN)", source)
-        self.assertIn("g_mappings = PPCFuncMappings;", source)
-        self.assertIn("g_import_list = PPCImports;", source)
-        self.assertIn("g_bodies = PPCBodies;", source)
-        self.assertIn("g_exact = PPCExactCallees;", source)
-        self.assertIn("g_symbols = PPCSymbols;", source)
-        self.assertIn("const uint32_t* lo = &PPCCodeBase;", source)
-        self.assertIn("const uint32_t* hi = &PPCCodeEnd;", source)
-        self.assertIn("const uint32_t* entry = &PPCEntryPoint;", source)
-        self.assertIn("if (!TakeLayout(PPCLayout)) return false;", source)
-        self.assertIn("*entry < *lo || *entry >= *hi", source)
+        for token in (
+            "g_mappings = PPCFuncMappings;",
+            "g_import_list = PPCImports;",
+            "g_bodies = PPCBodies;",
+            "g_exact = PPCExactCallees;",
+            "g_symbols = PPCSymbols;",
+            "g_lo = PPCCodeBase;",
+            "g_hi = PPCCodeEnd;",
+            "g_image_lo = PPCImageBase;",
+            "g_image_hi = PPCImageEnd;",
+            "g_entry = PPCEntryPoint;",
+            "g_lo < g_image_lo",
+            "g_hi > g_image_hi",
+            "g_entry < g_lo",
+            "uint32_t ImageBase() { return g_image_lo; }",
+            "uint32_t ImageEnd() { return g_image_hi; }",
+        ):
+            self.assertIn(token, source)
+        self.assertEqual(source.count("uint32_t EntryPoint() { return g_entry; }"), 1)
+        self.assertIn('GetProcAddress(m, "PPCImageBase")', source)
+        self.assertIn('GetProcAddress(m, "PPCImageEnd")', source)
         dll_guard = source.index("#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)")
         static_guard = source.index("#if defined(_WIN32) && defined(HULK_XEX_STATIC_BUILTIN)")
         self.assertLess(dll_guard, source.index("LoadLibraryW"))
         self.assertLess(dll_guard, source.index("GetProcAddress"))
         self.assertGreater(static_guard, source.index("GetProcAddress"))
+
+    def test_boot_rejects_xex_with_different_loaded_image_extent(self):
+        source = patch_boot(BOOT)
+        self.assertIn("dispatch::ImageBase()", source)
+        self.assertIn("dispatch::ImageEnd()", source)
+        self.assertIn("img.memory.empty()", source)
+        self.assertIn("image_end > 0xFFFFFFFFull", source)
+        self.assertLess(source.index("dispatch::ImageEnd()"),
+                        source.index("if (img.entry != dispatch::EntryPoint())"))
+        self.assertLess(source.index("img.memory.empty()"),
+                        source.index("std::memcpy(g_base + img.base"))
+        self.assertEqual(patch_boot(source), source)
 
     def test_static_abi_does_not_import_host_hooks_from_a_dll(self):
         source = patch_ppc_ops(PPC_OPS)
@@ -183,16 +256,17 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertEqual(patch_cmake(source), source)
 
     def test_rejects_unrecognised_upstream_anchors(self):
-        with self.assertRaises(ValueError):
-            patch_header("namespace dispatch { void Init(); }\n")
-        with self.assertRaises(ValueError):
-            patch_dispatch("namespace dispatch { void Init(); }\n")
-        with self.assertRaises(ValueError):
-            patch_ppc_ops("namespace ppc { }\n")
-        with self.assertRaises(ValueError):
-            patch_game_code("bool PrepareGameCode() { return true; }\n")
-        with self.assertRaises(ValueError):
-            patch_cmake("function(add_xex_image target)\nendfunction()\n")
+        for function, invalid in (
+            (patch_header, "namespace dispatch { void Init(); }\n"),
+            (patch_dispatch, "namespace dispatch { void Init(); }\n"),
+            (patch_ppc_ops, "namespace ppc { }\n"),
+            (patch_game_code, "bool PrepareGameCode() { return true; }\n"),
+            (patch_boot, "bool Boot() { return true; }\n"),
+            (patch_cmake, "function(add_xex_image target)\nendfunction()\n"),
+        ):
+            with self.subTest(function=function.__name__):
+                with self.assertRaises(ValueError):
+                    function(invalid)
 
     def test_patch_sdk_updates_all_pinned_boundaries_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as td:
@@ -202,6 +276,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
                 root / "runtime/cpu/dispatch.h": HEADER,
                 root / "runtime/cpu/ppc_ops.h": PPC_OPS,
                 root / "runtime/app/game_code.cpp": GAME_CODE,
+                root / "runtime/kernel/boot.cpp": BOOT,
                 root / "cmake/XexRecomp.cmake": XEX_CMAKE,
             }
             for path, content in files.items():
@@ -211,7 +286,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
             patched = {path: path.read_text(encoding="utf-8") for path in files}
             self.assertIn("bool LoadBuiltin();", patched[root / "runtime/cpu/dispatch.h"])
             self.assertIn("dispatch::LoadBuiltin()", patched[root / "runtime/app/game_code.cpp"])
-            self.assertIn("add_executable", patched[root / "cmake/XexRecomp.cmake"])
+            self.assertIn("dispatch::ImageEnd()", patched[root / "runtime/kernel/boot.cpp"])
             self.assertIn("${GEN_SOURCES}", patched[root / "cmake/XexRecomp.cmake"])
             patch_sdk(root)
             for path in files:
