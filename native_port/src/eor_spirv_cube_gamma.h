@@ -1,7 +1,7 @@
 #pragma once
 #include "eor_spirv_literal_string.h"
 #include <initializer_list>
-// Post-filter original RGBA piecewise gamma conversion, specialized by authenticated live image slots.
+// Post-filter original RGB piecewise gamma conversion, specialized by authenticated live image slots.
 // The original bank remains immutable. No texture re-encoding or sRGB approximation.
 #include <bit>
 #include <cmath>
@@ -38,7 +38,7 @@ inline float OriginalXenosGammaToLinearReference(float gamma) noexcept {
 }
 inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> src,uint16_t mask) {
   if(!mask)return {src.begin(),src.end()};
-  auto fail=[](){throw std::invalid_argument("Unsupported original RGBA gamma SPIR-V ABI");};
+  auto fail=[](){throw std::invalid_argument("Unsupported original RGB gamma SPIR-V ABI");};
   if(src.size()<5 || src[0]!=0x07230203u || !src[3] || src[3]>0x1000000u)fail();
   std::map<uint32_t,uint32_t> cubes,loads,sampled,extracted_images,vector_types;
   uint32_t fp=0,boolean=0,glsl=0;size_t function=0,memory_model=0;uint16_t declared=0,handled=0;
@@ -111,13 +111,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     const uint32_t raw=next++,type=w[1],original=w[2];
     auto start=out.size();out.insert(out.end(),w.begin(),w.end());out[start+2]=raw;
     uint32_t components[4]{};
-    // Xenos fetch signs are per RGBA component. The live 0xFE gamma
-    // signature authenticates all four lanes, and Xenos applies the PWL
-    // conversion to every sampled lane that the shader consumes. Alpha is
-    // not exempt: leaving it encoded changes alpha-test/blend coverage.
-    for(unsigned c=0;c<4;++c){
-      const uint32_t val=next++;
-      emit(81,{fp,val,raw,c});
+    for(unsigned c=0;c<4;++c){const uint32_t val=next++;emit(81,{fp,val,raw,c});if(c==3){components[c]=val;continue;}
       uint32_t clamp=next++;emit(12,{fp,clamp,glsl,43,val,zero,one});
       const auto x=binary(133,fp,clamp,c255);
       // Xenos selects the higher segment at the exact 64/96/192 byte
