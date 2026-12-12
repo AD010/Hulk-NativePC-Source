@@ -203,8 +203,14 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bo
   if(!input || !output || !input->GetVkImage() || !output->GetVkImage() ||
      (src!=dst && input->GetVkImage()==output->GetVkImage()))return false;
   if(src->GetState()==RESOURCE_STATE_UNKNOWN ||
-     dst->GetState()==RESOURCE_STATE_UNKNOWN ||
      src->GetState()==RESOURCE_STATE_UNDEFINED)return false;
+  // A newly allocated Resolve destination legitimately has UNKNOWN state:
+  // the fullscreen conversion pass establishes its first COLOR_ATTACHMENT
+  // use through Diligent's transition path. Other transfer modes still
+  // require an already tracked destination image.
+  if((dst->GetState()==RESOURCE_STATE_UNKNOWN ||
+      dst->GetState()==RESOURCE_STATE_UNDEFINED) &&
+     path!=NativeColorPresentPath::XenosGammaEncode)return false;
   if(path==NativeColorPresentPath::XenosGammaEncode)
     return DrawXenosGammaPresent(source,destination);
   if(spatial_aa && path!=NativeColorPresentPath::AlreadyBackbuffer &&
