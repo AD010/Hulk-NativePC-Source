@@ -348,35 +348,75 @@ inline std::optional<RuntimePixelMip> DecodeRuntimePixelLevel(
   }
   return image;
 }
+enum class RuntimePixelCaptureFailure : uint8_t {
+  None, InvalidInput, UnsupportedFetch, InvalidMipPlan, InvalidBaseLayout,
+  ImageBudgetExceeded, PhysicalRangeInvalid, BaseReadFailed, MipReadFailed,
+  BaseDecodeFailed, MipRangeInvalid, MipDecodeFailed
+};
+inline const char* RuntimePixelCaptureFailureName(RuntimePixelCaptureFailure reason) noexcept {
+  switch(reason) {
+    case RuntimePixelCaptureFailure::None:return "none";
+    case RuntimePixelCaptureFailure::InvalidInput:return "invalid-input";
+    case RuntimePixelCaptureFailure::UnsupportedFetch:return "unsupported-fetch";
+    case RuntimePixelCaptureFailure::InvalidMipPlan:return "invalid-mip-plan";
+    case RuntimePixelCaptureFailure::InvalidBaseLayout:return "invalid-base-layout";
+    case RuntimePixelCaptureFailure::ImageBudgetExceeded:return "image-budget-exceeded";
+    case RuntimePixelCaptureFailure::PhysicalRangeInvalid:return "physical-range-invalid";
+    case RuntimePixelCaptureFailure::BaseReadFailed:return "base-read-failed";
+    case RuntimePixelCaptureFailure::MipReadFailed:return "mip-read-failed";
+    case RuntimePixelCaptureFailure::BaseDecodeFailed:return "base-decode-failed";
+    case RuntimePixelCaptureFailure::MipRangeInvalid:return "mip-range-invalid";
+    case RuntimePixelCaptureFailure::MipDecodeFailed:return "mip-decode-failed";
+  }
+  return "unknown";
+}
 template<class ReadPhysical>
 std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
     uint32_t owner,const std::array<uint32_t,6>& fetch,ReadPhysical read,size_t budget,
-    RuntimePixelDecodeCache* decoded=nullptr) {
+    RuntimePixelDecodeCache* decoded=nullptr,
+    RuntimePixelCaptureFailure* failure=nullptr) {
+  if(failure)*failure=RuntimePixelCaptureFailure::None;
+  const auto reject=[&](RuntimePixelCaptureFailure why) {
+    if(failure)*failure=why;
+    return std::shared_ptr<const RuntimePixelImage>{};
+  };
+  if(!owner || !read)return reject(RuntimePixelCaptureFailure::InvalidInput);
   const auto base=DecodeRuntimePixelLayout(fetch);
-  if(!owner || !base || !read)return {};
-  const auto plan=BuildRuntimePixelMipPlan(*base);
-  if(!plan)return {};
-  const auto base_end=RuntimePixelLevelEnd(*base);
-  const auto total=base_end+plan->lower_source_bytes;
+  if(!base)return reject(RuntimePixelCaptureFailure::UnsupportedFetch);
+  std::optional<RuntimePixelMipPlan> plan;
+  try {plan=BuildRuntimePixelMipPlan(*base);}
+  catch(...) {return reject(RuntimePixelCaptureFailure::InvalidMipPlan);}
+  if(!plan)return reject(RuntimePixelCaptureFailure::InvalidMipPlan);
+  uint64_t base_end=0;
+  try {base_end=RuntimePixelLevelEnd(*base);}
+  catch(...) {return reject(RuntimePixelCaptureFailure::InvalidBaseLayout);}
+  const uint64_t total=base_end+plan->lower_source_bytes;
   constexpr uint64_t max_image=16u<<20;
-  if(!base_end || total>max_image || total>budget ||
-     uint64_t(base->address)+base_end>0x20000000ull ||
+  if(!base_end)return reject(RuntimePixelCaptureFailure::InvalidBaseLayout);
+  if(total>max_image || total>budget)
+    return reject(RuntimePixelCaptureFailure::ImageBudgetExceeded);
+  if(uint64_t(base->address)+base_end>0x20000000ull ||
      (plan->lower_source_bytes &&
-       uint64_t(base->mip_address)+plan->lower_source_bytes>0x20000000ull))return {};
+       uint64_t(base->mip_address)+plan->lower_source_bytes>0x20000000ull))
+    return reject(RuntimePixelCaptureFailure::PhysicalRangeInvalid);
   std::vector<std::byte> base_source(static_cast<size_t>(base_end));
-  if(!read(base->address,base_source.data(),base_source.size()))return {};
+  if(!read(base->address,base_source.data(),base_source.size()))
+    return reject(RuntimePixelCaptureFailure::BaseReadFailed);
   std::vector<std::byte> mip_source;
   if(plan->lower_source_bytes) {
     mip_source.resize(static_cast<size_t>(plan->lower_source_bytes));
-    if(!read(base->mip_address,mip_source.data(),mip_source.size()))return {};
+    if(!read(base->mip_address,mip_source.data(),mip_source.size()))
+      return reject(RuntimePixelCaptureFailure::MipReadFailed);
   }
   std::vector<std::byte> raw;
   raw.reserve(static_cast<size_t>(total));
   raw.insert(raw.end(),base_source.begin(),base_source.end());
   raw.insert(raw.end(),mip_source.begin(),mip_source.end());
   if(decoded)if(auto known=decoded->Find(owner,fetch,raw))return known;
-  const auto first=DecodeRuntimePixelLevel(*base,base_source);
-  if(!first)return {};
+  std::optional<RuntimePixelMip> first;
+  try {first=DecodeRuntimePixelLevel(*base,base_source);}
+  catch(...) {return reject(RuntimePixelCaptureFailure::BaseDecodeFailed);}
+  if(!first)return reject(RuntimePixelCaptureFailure::BaseDecodeFailed);
   auto image=std::make_shared<RuntimePixelImage>();
   image->guest_object=owner;image->format=base->format;
   image->width=base->width;image->height=base->height;
@@ -385,12 +425,18 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
   for(uint32_t level=1;level<=base->mip_max_level;++level) {
     const auto& layout=plan->layouts[level];
     const auto offset=plan->mip_offsets[level];
-    const auto end=RuntimePixelLevelEnd(layout);
-    if(offset>mip_source.size() || end>mip_source.size()-offset)return {};
-    const auto decoded_level=DecodeRuntimePixelLevel(
-        layout,std::span<const std::byte>(mip_source).subspan(
-            static_cast<size_t>(offset),static_cast<size_t>(end)));
-    if(!decoded_level)return {};
+    uint64_t end=0;
+    try {end=RuntimePixelLevelEnd(layout);}
+    catch(...) {return reject(RuntimePixelCaptureFailure::MipRangeInvalid);}
+    if(offset>mip_source.size() || end>mip_source.size()-offset)
+      return reject(RuntimePixelCaptureFailure::MipRangeInvalid);
+    std::optional<RuntimePixelMip> decoded_level;
+    try {
+      decoded_level=DecodeRuntimePixelLevel(
+          layout,std::span<const std::byte>(mip_source).subspan(
+              static_cast<size_t>(offset),static_cast<size_t>(end)));
+    } catch(...) {return reject(RuntimePixelCaptureFailure::MipDecodeFailed);}
+    if(!decoded_level)return reject(RuntimePixelCaptureFailure::MipDecodeFailed);
     image->lower_mips.push_back(*decoded_level);
   }
   if(decoded)decoded->Remember(std::move(raw),image);
