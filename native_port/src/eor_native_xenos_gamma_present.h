@@ -13,7 +13,7 @@ namespace hulk::eor::gpu {
 // Alpha is copied unchanged. It uses an immutable SPIR-V module; no runtime
 // GLSL/HLSL compiler is required.
 inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv(
-    int32_t source_delta_x=0,int32_t source_delta_y=0) {
+    int32_t source_delta_x=0,int32_t source_delta_y=0,uint32_t source_samples=1u) {
   std::vector<uint32_t> w{0x07230203u,0x00010000u,0u,0u,0u};
   uint32_t next=1;
   const auto id=[&] {return next++;};
@@ -53,7 +53,9 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv(
   emit(23,{type_float4,type_float,4u});
   emit(21,{type_int,32u,1u});
   emit(23,{type_int2,type_int,2u});
-  emit(25,{type_image,type_float,1u,0u,0u,0u,1u,0u});
+  if(source_samples!=1u && source_samples!=2u &&
+     source_samples!=4u && source_samples!=8u)return {};
+  emit(25,{type_image,type_float,1u,0u,0u,source_samples>1u?1u:0u,1u,0u});
   emit(32,{ptr_image,0u,type_image});
   emit(32,{ptr_input,1u,type_float4});
   emit(32,{ptr_output,3u,type_float4});
@@ -77,6 +79,12 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv(
     return result(43u,type_int,{uint32_t(value)});
   };
   const auto lod_zero=iconst(0);
+  std::vector<uint32_t> sample_indices;
+  if(source_samples>1u) {
+    sample_indices.reserve(source_samples);
+    for(uint32_t sample=0;sample<source_samples;++sample)
+      sample_indices.push_back(iconst(static_cast<int32_t>(sample)));
+  }
   const auto source_delta=result(44u,type_int2,{
       iconst(source_delta_x),iconst(source_delta_y)});
 
@@ -89,14 +97,26 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv(
   emit(54,{type_void,main,0u,type_function});
   emit(248,{id()});
 
-  // Fetch precisely the corresponding source pixel. The presentation
-  // contract has already proved equal extents and one sample per pixel.
+  // Fetch the corresponding source pixel. A single-sample texture uses Lod;
+  // an MSAA gamma target explicitly fetches and averages each linear sample.
   const auto frag=result(61u,type_float4,{frag_coord});
   const auto pixel_f=result(79u,type_float2,{frag,frag,0u,1u});
   const auto pixel_i=result(110u,type_int2,{pixel_f});
   const auto source_pixel=result(128u,type_int2,{pixel_i,source_delta}); // OpIAdd
   const auto image=result(61u,type_image,{source});
-  const auto color=result(95u,type_float4,{image,source_pixel,2u,lod_zero});
+  uint32_t color=0;
+  if(source_samples==1u) {
+    color=result(95u,type_float4,{image,source_pixel,2u,lod_zero});
+  } else {
+    color=result(95u,type_float4,{image,source_pixel,64u,sample_indices[0]});
+    for(uint32_t sample=1u;sample<source_samples;++sample) {
+      const auto value=result(95u,type_float4,
+          {image,source_pixel,64u,sample_indices[sample]});
+      color=result(129u,type_float4,{color,value}); // OpFAdd.
+    }
+    color=result(142u,type_float4,
+        {color,fconst(1.0f/static_cast<float>(source_samples))});
+  }
   const auto component=[&](uint32_t index) {
     return result(81u,type_float,{color,index});
   };
