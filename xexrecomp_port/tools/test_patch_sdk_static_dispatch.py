@@ -101,7 +101,8 @@ extern "C" __attribute__((used)) inline int _fltused = 0;
 #endif
 """
 
-GAME_CODE = """bool PrepareGameCode(const GameFiles& game) {
+GAME_CODE = """#include "hook_exports.h"  // exports the [[hook]] functions the DLL imports
+bool PrepareGameCode(const GameFiles& game) {
     // one build at a time: a second copy of the game started meanwhile waits for the DLL
     std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
     HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
@@ -238,6 +239,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
         source = patch_game_code(GAME_CODE)
         self.assertIn("Sha1(game.xex) != kImageSha1", source)
         self.assertIn("dispatch::LoadBuiltin()", source)
+        self.assertIn("#ifndef HULK_XEX_STATIC_BUILTIN", source)
+        self.assertIn("#endif", source)
         self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("#else", source)
         self.assertIn("dispatch::Load(CodeDll(image))", source)
