@@ -390,6 +390,7 @@ else()
 endif()
 
 target_link_libraries(incredible_hulk PRIVATE hulk_native_core hulk_eor_native_resources)
+target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x")
 # Optional, unvalidated Windows developer path: keep real guest sync,
 # but avoid loading the old rasterizer DLL into the process.
 option(HULK_EOR_EMBEDDED_GUEST_SYNC "Statically embed guest synchronization" OFF)
@@ -538,7 +539,6 @@ if(HULK_WITH_NATIVE_X)
         Diligent-GraphicsEngineVkInterface Diligent-Common volk::volk Vulkan::Headers)
     target_include_directories(incredible_hulk PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x"
         "${CMAKE_CURRENT_SOURCE_DIR}/dev/diagnostics")
     if(NOT HULK_EOR_ONLY)
         target_link_libraries(incredible_hulk PRIVATE native_x_renderer::native_x_renderer)
