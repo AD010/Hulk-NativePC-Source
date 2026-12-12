@@ -281,8 +281,9 @@ bool DiligentSceneTargets::State::Relayout(Diligent::ITexture* source,
     source->CreateView(view,&depth_srv);
     srv=depth_srv.RawPtr();
   } else {
-    if(a.Format!=TEX_FORMAT_RGBA8_UNORM || b.Format!=TEX_FORMAT_RGBA8_UNORM ||
-       !(b.BindFlags&BIND_RENDER_TARGET))return false;
+    const bool rgba8=a.Format==TEX_FORMAT_RGBA8_UNORM && b.Format==TEX_FORMAT_RGBA8_UNORM;
+    const bool gamma16=a.Format==TEX_FORMAT_RGBA16_UNORM && b.Format==TEX_FORMAT_RGBA16_UNORM;
+    if((!rgba8 && !gamma16) || !(b.BindFlags&BIND_RENDER_TARGET))return false;
     srv=source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
   }
   auto* target=destination->GetDefaultView(depth_transfer?TEXTURE_VIEW_DEPTH_STENCIL:TEXTURE_VIEW_RENDER_TARGET);
