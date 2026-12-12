@@ -51,6 +51,17 @@ constexpr uint32_t XenosColorEncodingFromNative(NativeColorFormat format) noexce
     default:return 0xffffffffu;
   }
 }
+constexpr NativeColorFormat NativeResolvedColorFormat(NativeColorFormat source) noexcept {
+  // Xenos Resolve writes the guest texture representation, not the private
+  // linear working attachment. Gamma targets are encoded back to RGBA8 so
+  // the original TFETCH kGamma sign performs its normal inverse PWL transfer.
+  switch(source) {
+    case NativeColorFormat::Rgba8:
+    case NativeColorFormat::GammaRgba16Unorm:return NativeColorFormat::Rgba8;
+    case NativeColorFormat::Rgba16Float:return NativeColorFormat::Rgba16Float;
+    default:return NativeColorFormat::Unknown;
+  }
+}
 enum class NativeDepthFormat : uint8_t { Unknown, D24S8, D32Float, None, D24FS8 };
 // A scalar AOT sampler consumes the logical components returned by its
 // source TFETCH. For a native RGBA Resolve, the original format-6 B,G,R,A
@@ -2016,7 +2027,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         // between SetRenderTarget and SetDepthStencilSurface. Unlike a
         // Draw or a combined Clear, no depth attachment is consumed here.
         if(!register_extent(dest,destination) || !register_samples(dest,1u) ||
-           !register_color(dest,graph.color_formats.at(source_color)))return {};
+           !register_color(dest,NativeResolvedColorFormat(graph.color_formats.at(source_color))))return {};
         if(dest==front) {
           if(open)return reject("terminal Resolve requires closing the open prefix");
           if(width && (extent.width!=width || extent.height!=height))return {};
