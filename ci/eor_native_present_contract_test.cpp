@@ -51,6 +51,23 @@ int main() {
   assert(SelectNativeColorPresentPath(native,converted,false)==NativeColorPresentPath::Reject);
   assert(SelectNativeColorPresentPath(native,converted,false,true)==NativeColorPresentPath::ColorConvert);
   assert(SelectNativeColorPresentPath(native,converted,true,true)==NativeColorPresentPath::Reject);
+  // Xenos gamma targets are internally linear RGBA16_UNORM. They require a
+  // dedicated PWL RGB encode into an eight-bit backbuffer, never a raw blit.
+  auto gamma16=native;gamma16.format=100;gamma16.view_format=100;
+  assert(SelectNativeColorPresentPath(gamma16,converted,false)==NativeColorPresentPath::Reject);
+  assert(SelectNativeColorPresentPath(gamma16,converted,false,false,true)==
+         NativeColorPresentPath::XenosGammaEncode);
+  assert(SelectNativeColorPresentPath(gamma16,converted,true,false,true)==
+         NativeColorPresentPath::Reject);
+  auto invalid_gamma16=gamma16;invalid_gamma16.sample_count=4;
+  assert(SelectNativeColorPresentPath(invalid_gamma16,converted,false,false,true)==
+         NativeColorPresentPath::Reject);
+  invalid_gamma16=gamma16;invalid_gamma16.shader_resource=false;
+  assert(SelectNativeColorPresentPath(invalid_gamma16,converted,false,false,true)==
+         NativeColorPresentPath::Reject);
+  auto invalid_gamma_dst=converted;invalid_gamma_dst.render_target=false;
+  assert(SelectNativeColorPresentPath(gamma16,invalid_gamma_dst,false,false,true)==
+         NativeColorPresentPath::Reject);
   // A claimed conversion capability cannot authenticate an unknown destination.
   for(unsigned mask=1;mask<=3;++mask) {
     auto unknown=converted;
