@@ -57,10 +57,6 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv() {
   emit(32,{ptr_input,1u,type_float4});
   emit(32,{ptr_output,3u,type_float4});
   emit(33,{type_function,type_void});
-  emit(59,{ptr_image,source,0u});
-  emit(59,{ptr_input,frag_coord,1u});
-  emit(59,{ptr_output,output,3u});
-
   const auto fconst=[&](float value) {
     return result(43u,type_float,{std::bit_cast<uint32_t>(value)});
   };
@@ -80,6 +76,12 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv() {
     return result(43u,type_int,{uint32_t(value)});
   };
   const auto lod_zero=iconst(0);
+
+  // SPIR-V module logical layout requires all constants before global
+  // OpVariable declarations.
+  emit(59,{ptr_image,source,0u});
+  emit(59,{ptr_input,frag_coord,1u});
+  emit(59,{ptr_output,output,3u});
 
   emit(54,{type_void,main,0u,type_function});
   emit(248,{id()});
