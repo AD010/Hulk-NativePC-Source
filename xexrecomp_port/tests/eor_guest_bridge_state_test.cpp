@@ -1,6 +1,11 @@
 #include "../src/sdk/hulk_eor_host_services.h"
 #include <cassert>
 #include <cstdint>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 namespace {
 struct Probe { uint32_t calls=0; uint32_t function=0; };
 int32_t Callback(void* user,const HulkXexGuestCallV1* c) {
@@ -35,4 +40,63 @@ int main() {
     assert(!state.Enabled());
     assert(state.Dispatch(&call)==HULK_XEX_BRIDGE_CAPTURE_DISABLED);
     assert(probe.calls==1u);
+
+    // Disable must revoke new calls and wait for an already-entered callback
+    // before returning. Otherwise the host could destroy the renderer while
+    // a guest HLE callback still holds the old host_user pointer.
+    struct BlockingProbe {
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool entered=false;
+        bool release=false;
+        uint32_t calls=0;
+    } blocking;
+    const auto blocker=[](void* user,const HulkXexGuestCallV1* c)->int32_t {
+        auto& p=*static_cast<BlockingProbe*>(user);
+        if(!c)return HULK_XEX_BRIDGE_INVALID_ARGUMENT;
+        std::unique_lock<std::mutex> lock(p.mutex);
+        ++p.calls;
+        p.entered=true;
+        p.changed.notify_all();
+        p.changed.wait(lock,[&]{return p.release;});
+        return HULK_XEX_BRIDGE_OK;
+    };
+    HulkXexHostServicesV1 blocking_services{};
+    blocking_services.struct_size=sizeof(blocking_services);
+    blocking_services.abi_version=HULK_XEX_GUEST_BRIDGE_ABI_V1;
+    blocking_services.host_user=&blocking;
+    blocking_services.source_call=blocker;
+    assert(state.Install(&blocking_services)==HULK_XEX_BRIDGE_OK);
+    std::atomic<int32_t> dispatch_result{HULK_XEX_BRIDGE_EXCEPTION};
+    std::thread caller([&]{dispatch_result.store(state.Dispatch(&call),std::memory_order_release);});
+    {
+        std::unique_lock<std::mutex> lock(blocking.mutex);
+        blocking.changed.wait(lock,[&]{return blocking.entered;});
+    }
+    std::atomic<bool> disable_started{false};
+    std::atomic<bool> disable_finished{false};
+    std::thread disabler([&]{
+        disable_started.store(true,std::memory_order_release);
+        state.Disable();
+        disable_finished.store(true,std::memory_order_release);
+    });
+    while(!disable_started.load(std::memory_order_acquire))std::this_thread::yield();
+    // Enabled() takes the same lock; false means Disable has closed admission
+    // and is waiting for the entered callback to release its lease.
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(state.Enabled() && std::chrono::steady_clock::now()<deadline)
+        std::this_thread::yield();
+    assert(!state.Enabled());
+    assert(!disable_finished.load(std::memory_order_acquire));
+    {
+        std::lock_guard<std::mutex> lock(blocking.mutex);
+        blocking.release=true;
+    }
+    blocking.changed.notify_all();
+    caller.join();
+    disabler.join();
+    assert(dispatch_result.load(std::memory_order_acquire)==HULK_XEX_BRIDGE_OK);
+    assert(disable_finished.load(std::memory_order_acquire));
+    assert(blocking.calls==1u);
+    assert(state.Dispatch(&call)==HULK_XEX_BRIDGE_CAPTURE_DISABLED);
 }
