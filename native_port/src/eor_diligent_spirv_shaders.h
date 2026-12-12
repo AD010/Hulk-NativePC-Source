@@ -7,6 +7,7 @@
 #include "eor_depth20e4_mode.h"
 #include "eor_resolve_texel_extents.h"
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 
 namespace Diligent {
@@ -35,7 +36,8 @@ class DiligentAotShaderModules final {
   Diligent::IShader* GetOrCreate(const aot::ShaderBank& bank,
                                 const aot::Digest& original_source_sha256,
                                 aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,bool rect_nonpolygonal=false,
-                                bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None);
+                                bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None,
+                                uint8_t original_render_target_gamma_mask=0);
   // Immutable GPU PSOs may be shared by exact shader-module and graphics
   // state identity. The caller must allocate a fresh mutable SRB per owner.
   // An optional, already verified, resource-free post-VS geometry stage
@@ -47,7 +49,8 @@ class DiligentAotShaderModules final {
   Diligent::IShader* GetRectGeometry(std::span<const rectlist::SmoothVarying> signature);
   FloatRegisterAbi GetFloatRegisterAbi(const aot::ShaderBank& bank,
       const aot::Digest& digest,aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,
-      bool rect_nonpolygonal=false,bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None);
+      bool rect_nonpolygonal=false,bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None,
+      uint8_t original_render_target_gamma_mask=0);
   // Immediately before CommitShaderResources, rename the stage's dynamic
   // uniform allocation. Earlier draws retain their previous GPU contents.
   void BindDirectFloatRegisters(Diligent::IDeviceContext* context,
