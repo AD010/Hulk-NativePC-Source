@@ -6648,6 +6648,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   static std::string RejectionCategory(const char* reason) {
     const std::string_view detail(reason);
     if(detail.starts_with("Unowned direct XDK texture:"))return "Unowned direct XDK texture";
+    if(detail.starts_with("backend cannot replay complete original timeline:"))
+      return "backend cannot replay complete original timeline";
     return std::string(detail);
   }
   void SaveRejectedFrame(const Frame& frame,const char* reason,
