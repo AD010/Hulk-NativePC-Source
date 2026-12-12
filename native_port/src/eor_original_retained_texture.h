@@ -48,6 +48,15 @@ template<class Read> std::optional<RetainedTextureWords> ReadRetainedTextureHead
   for(size_t i=0;i<words.size();++i)words[i]=RetainedTextureWord(bytes.data()+4*i);
   return words;
 }
+// Authenticate a currently-bound XDK texture object from the exact six fetch words
+// copied into the same Draw's device shadow. This does not infer an archive hash:
+// it proves only object+0x1c ownership of the descriptor we are about to decode.
+template<class Read> bool OriginalTextureObjectHeaderMatchesFetch(
+    uint32_t object,const RetainedTextureWords& fetch,Read&& read) noexcept {
+  if(!RetainedTextureFetchValid(fetch))return false;
+  const auto header=ReadRetainedTextureHeader(object,read);
+  return header && *header==fetch;
+}
 template<class Read> std::optional<RetainedTextureSlotSnapshot> ReadRetainedTextureSlot(
     uint32_t device,uint32_t slot,Read&& read) noexcept {
   if(!device || (device&3u) || slot>=16u || uint64_t(device)+0x3140u>0x100000000ull)return {};
