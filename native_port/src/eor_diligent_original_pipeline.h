@@ -80,6 +80,8 @@ struct VerifiedOriginalGraphicsPass {
   // caller must bind the current reference and enable flag per Draw.
   bool original_scalar_alpha_test_verified=false;
   uint16_t original_xbox_cube_gamma_mask=0;
+  // Xenos RB_COLOR_INFO format 1: apply forward PWL gamma to this PS output location.
+  uint8_t original_render_target_gamma_mask=0;
   bool original_runtime_draw_verified=false;
   uint32_t original_detached_depth_owner=0; // exact DSV of a verified zero-color Draw
   uint32_t original_color_owner=0; // exact target graph owner, zero for legacy single-target fixtures
