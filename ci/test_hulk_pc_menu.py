@@ -9,7 +9,7 @@ class TestHulkPcMenu(unittest.TestCase):
     def test_nativepc_sections_are_functional_and_no_mock_controls(self):
         # Present real, owner-controlled PC CVars rather than decorative
         # sliders disconnected from the XDK guest or audio engine.
-        menu = (ROOT/"native_port/src/pc_menu.cpp").read_text()
+        menu = (ROOT/"native_port/dev/legacy_native_x/pc_menu.cpp").read_text()
         for section in ("Display", "Graphics", "Post-processing",
                         "Audio", "Controls", "Accessibility", "Enhancements"):
             self.assertIn('"' + section + '"', menu)
@@ -59,7 +59,7 @@ class TestHulkPcMenu(unittest.TestCase):
         self.assertIn("Xbox pause-menu", menu)
 
     def test_native_keyboard_mouse_rebind_options_match_real_input(self):
-        menu = (ROOT/"native_port/src/pc_menu.cpp").read_text()
+        menu = (ROOT/"native_port/dev/legacy_native_x/pc_menu.cpp").read_text()
         bindings = (ROOT/"native_port/src/native_pc_bindings.h").read_text()
         input_code = (ROOT/"native_port/src/launcher/native_input_win.cpp").read_text()
         store = (ROOT/"native_port/src/native_pc_options_store.cpp").read_text()
@@ -94,7 +94,7 @@ class TestHulkPcMenu(unittest.TestCase):
             store)
 
     def test_native_host_resolution_aspect_and_safe_guest_mode(self):
-        menu = (ROOT/"native_port/src/pc_menu.cpp").read_text()
+        menu = (ROOT/"native_port/dev/legacy_native_x/pc_menu.cpp").read_text()
         config = (ROOT/"native_port/incredible_hulk.toml").read_text()
         gpu = (ROOT/"native_port/dev/legacy_native_x/native_x_renderer_hulk.cpp").read_text()
         store = (ROOT/"native_port/src/native_pc_options_store.cpp").read_text()
@@ -137,7 +137,7 @@ class TestHulkPcMenu(unittest.TestCase):
 
     def test_overlay_and_close(self):
         app = (ROOT/"native_port/src/incredible_hulk_app.h").read_text()
-        menu = (ROOT/"native_port/src/pc_menu.cpp").read_text()
+        menu = (ROOT/"native_port/dev/legacy_native_x/pc_menu.cpp").read_text()
         window = (ROOT/"native_port/src/launcher/game_window.cpp").read_text()
         cmake = (ROOT/"native_port/CMakeLists.txt").read_text()
         self.assertIn("void OnCreateDialogs", app)
@@ -201,7 +201,7 @@ class TestHulkPcMenu(unittest.TestCase):
         self.assertIn("HULK/FPS-CHOICES", menu)
         self.assertIn("Selecting a higher FPS does not change the physics timestep", menu)
         self.assertIn("hulk_guest_swap_fps_cap = 0", config)
-        self.assertIn("src/pc_menu.cpp", cmake)
+        self.assertIn("dev/legacy_native_x/pc_menu.cpp", cmake)
         self.assertIn("src/native_pc_options_store.cpp", cmake)
         self.assertIn("native_pc_config_ = paths.config_path;", app)
         self.assertIn("native_pc_config_, [this]", app)

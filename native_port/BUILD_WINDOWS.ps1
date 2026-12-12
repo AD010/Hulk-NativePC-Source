@@ -748,7 +748,7 @@ try {
     'launcher/native_input_win.cpp', 'launcher/input_hook.cpp',
     'eor_native_audio_xaudio2.cpp', 'native_pc_save_format.cpp',
     'eor_native_frame.cpp', 'eor_aot_draw_bridge.cpp', 'eor_xdk_draw_capture.cpp')
-  if (-not $NativeXLink) { $nativeSources += 'pc_menu.cpp' }
+  if (-not $NativeXLink) { $nativeSources += 'dev/legacy_native_x/pc_menu.cpp' }
   if ($NativeXLink) {
     $nativeSources += @('eor_xdk_hook_bridge.cpp', 'eor_diligent_aot_backend.cpp',
       'eor_diligent_original_pipeline.cpp', 'eor_diligent_spirv_shaders.cpp',
@@ -775,7 +775,8 @@ try {
   $nativeOwnerPattern = '(?:incredible_hulk|hulk_native_core|hulk_eor_native_resources|hulk_eor_native_gpu|hulk_eor_win32_vulkan_host)'
   $nativeObjectTargets = @()
   foreach ($unit in $nativeSources) {
-    $pattern = '^CMakeFiles/' + $nativeOwnerPattern + '[.]dir/src/' + [regex]::Escape($unit) + '[.](obj|o):'
+    $relativeSource = if ($unit.StartsWith('dev/')) { $unit } else { 'src/' + $unit }
+    $pattern = '^CMakeFiles/' + $nativeOwnerPattern + '[.]dir/' + [regex]::Escape($relativeSource) + '[.](obj|o):'
     $hits = @($targetLines | Where-Object { ($_ -replace '\\','/') -match $pattern })
     if ($hits.Count -ne 1) { throw "Expected one Release compile target for $unit; found $($hits.Count)" }
     $nativeObjectTargets += (($hits[0] -split ': ', 2)[0])

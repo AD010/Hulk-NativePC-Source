@@ -4,4 +4,4 @@ This directory contains the retained, non-production NativeX compatibility adapt
 
 The supported Windows production path is the independent EoR Vulkan path (`HULK_EOR_ONLY=ON`). These files are not part of that path. Do not add them to the default Release target or treat their presence as evidence that the compatibility renderer is supported.
 
-The profile is loaded only by the legacy path. Its inclusion here makes that boundary visible and keeps compatibility-only implementation out of `native_port/src/`.
+The profile and the old ImGui-based `pc_menu.cpp/.h` debug overlay are used only by the legacy path. `incredible_hulk_app.h` excludes that menu header from `HULK_EOR_ONLY` builds. Its inclusion here makes that boundary visible and keeps compatibility-only implementation out of `native_port/src/`.

@@ -24,7 +24,9 @@
 #include "native_pc_save_format.h"
 #include "native_pc_save_recovery.h"
 #include "native_gpu_autodiag.h"
+#if !defined(HULK_EOR_ONLY)
 #include "pc_menu.h"
+#endif
 
 #include <rex/rex_app.h>
 #include <rex/cvar.h>
