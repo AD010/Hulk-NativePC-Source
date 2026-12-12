@@ -4,6 +4,42 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <initializer_list>
+#include <vector>
+
+
+namespace {
+void EmitSpirv(std::vector<uint32_t>& words,uint16_t opcode,
+               std::initializer_list<uint32_t> operands) {
+  words.push_back((uint32_t(operands.size()+1u)<<16u)|opcode);
+  words.insert(words.end(),operands.begin(),operands.end());
+}
+std::vector<uint32_t> MinimalGammaTargetShader() {
+  std::vector<uint32_t> words{0x07230203u,0x00010000u,0u,14u,0u};
+  EmitSpirv(words,17u,{1u});                         // Shader capability
+  EmitSpirv(words,14u,{0u,1u});                     // Logical GLSL450 memory model
+  EmitSpirv(words,15u,{4u,12u,0x6e69616du,0u,6u}); // Fragment main, output interface
+  EmitSpirv(words,16u,{12u,7u});                    // OriginUpperLeft
+  EmitSpirv(words,71u,{6u,30u,0u});                 // Location 0
+  EmitSpirv(words,19u,{1u});                        // void
+  EmitSpirv(words,22u,{2u,32u});                    // float
+  EmitSpirv(words,23u,{3u,2u,4u});                  // float4
+  EmitSpirv(words,32u,{4u,3u,3u});                  // Output pointer to float4
+  EmitSpirv(words,33u,{5u,1u});                     // void()
+  EmitSpirv(words,59u,{4u,6u,3u});                  // output variable
+  EmitSpirv(words,43u,{2u,7u,std::bit_cast<uint32_t>(0.25f)});
+  EmitSpirv(words,43u,{2u,8u,std::bit_cast<uint32_t>(0.50f)});
+  EmitSpirv(words,43u,{2u,9u,std::bit_cast<uint32_t>(0.75f)});
+  EmitSpirv(words,43u,{2u,10u,std::bit_cast<uint32_t>(0.40f)});
+  EmitSpirv(words,44u,{3u,11u,7u,8u,9u,10u});       // RGBA output value
+  EmitSpirv(words,54u,{1u,12u,0u,5u});              // main
+  EmitSpirv(words,248u,{13u});                      // label
+  EmitSpirv(words,62u,{6u,11u});                    // store SV_Target0
+  EmitSpirv(words,253u,{});                         // return
+  EmitSpirv(words,56u,{});                          // function end
+  return words;
+}
+}
 
 int main() {
   using hulk::eor::aot::OriginalXenosGammaToLinearReference;
@@ -41,6 +77,71 @@ int main() {
   assert(close(OriginalXenosGammaToLinearReference(2.0f),1.0f));
   assert(close(OriginalXenosGammaToLinearReference(
       std::numeric_limits<float>::quiet_NaN()),0.0f));
+
+  // The reverse transfer belongs to Xenos gamma render-target format 1,
+  // not to standard sRGB. Verify every 10-bit linear input code is bounded
+  // and monotonic through all three hardware segment transitions.
+  using hulk::eor::aot::OriginalLinearToXenosGammaReference;
+  assert(close(OriginalLinearToXenosGammaReference(0.0f),0.0f));
+  assert(close(OriginalLinearToXenosGammaReference(1.0f),1.0f));
+  assert(close(OriginalLinearToXenosGammaReference(-1.0f),0.0f));
+  assert(close(OriginalLinearToXenosGammaReference(2.0f),1.0f));
+  assert(close(OriginalLinearToXenosGammaReference(
+      std::numeric_limits<float>::quiet_NaN()),0.0f));
+  previous=-1.0f;
+  for(unsigned code=0;code<=1023;++code) {
+    const float linear=static_cast<float>(code)/1023.0f;
+    const float gamma=OriginalLinearToXenosGammaReference(linear);
+    assert(std::isfinite(gamma) && gamma>=0.0f && gamma<=1.0f);
+    assert(gamma>=previous);
+    previous=gamma;
+  }
+  for(const float edge:std::array<float,3>{
+      64.0f/1023.0f,128.0f/1023.0f,512.0f/1023.0f}) {
+    const float before=OriginalLinearToXenosGammaReference(std::nextafter(edge,0.0f));
+    const float at=OriginalLinearToXenosGammaReference(edge);
+    assert(before<=at && at-before<0.006f);
+  }
+
+  // A native gamma RT must transform RGB at the actual SV_Target location
+  // while preserving alpha. This exercises SPIR-V output-interface parsing
+  // and proves the stored value is replaced before the OpStore.
+  const auto source=MinimalGammaTargetShader();
+  assert(hulk::eor::aot::LowerOriginalRenderTargetGamma(source,0u)==source);
+  const auto target_gamma=hulk::eor::aot::LowerOriginalRenderTargetGamma(source,1u);
+  uint32_t transformed_value=0,alpha_value=0,store_count=0;
+  uint32_t gamma_clamp_count=0,gamma_trunc_count=0,gamma_compare_count=0;
+  for(size_t i=5;i<target_gamma.size();) {
+    const uint32_t count=target_gamma[i]>>16u,op=target_gamma[i]&65535u;
+    assert(count && count<=target_gamma.size()-i);
+    if(op==12u && count>=5u) {
+      if(target_gamma[i+4u]==43u)++gamma_clamp_count;
+      if(target_gamma[i+4u]==3u)++gamma_trunc_count;
+    } else if(op==190u)++gamma_compare_count;
+    else if(op==80u && count==7u && target_gamma[i+1u]==3u) {
+      transformed_value=target_gamma[i+2u];
+      alpha_value=target_gamma[i+6u];
+    } else if(op==62u && count==3u && target_gamma[i+1u]==6u) {
+      assert(target_gamma[i+2u]!=11u);
+      assert(target_gamma[i+2u]==transformed_value);
+      ++store_count;
+    }
+    i+=count;
+  }
+  assert(store_count==1u && transformed_value && alpha_value);
+  assert(gamma_clamp_count==3u && gamma_trunc_count==3u && gamma_compare_count==9u);
+  bool alpha_is_unmodified_component_three=false;
+  for(size_t i=5;i<target_gamma.size();) {
+    const uint32_t count=target_gamma[i]>>16u,op=target_gamma[i]&65535u;
+    if(op==81u && count==5u && target_gamma[i+2u]==alpha_value &&
+       target_gamma[i+4u]==3u)alpha_is_unmodified_component_three=true;
+    i+=count;
+  }
+  assert(alpha_is_unmodified_component_three);
+  bool invalid_mask_rejected=false;
+  try { (void)hulk::eor::aot::LowerOriginalRenderTargetGamma(source,0x10u); }
+  catch(const std::invalid_argument&) { invalid_mask_rejected=true; }
+  assert(invalid_mask_rejected);
 
   // The USA frontend_lightmap_dir uses signed-expanded FP16, not PWL gamma.
   // Keep this storage/sign contract separate from gamma-lowered color fetches.
