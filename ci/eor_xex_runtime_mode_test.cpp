@@ -29,6 +29,26 @@ int main() {
     assert(GetMode() == kDirectEorMode);
 
     DeactivateDirectEor();
+    const auto unhandled=RunDirectEorSourceCapture([] {
+        assert(DirectEorSourceCallsActive() && NativeEorReplayActive());
+        return 1; // HULK_XEX_BRIDGE_UNHANDLED
+    });
+    assert(unhandled==1 && GetMode()==0);
+
+    SetMode(kCaptureSourceCalls);
+    const auto rejected=RunDirectEorSourceCapture([] {
+        assert(GetMode()==kDirectEorMode);
+        return -3; // capture exception
+    });
+    assert(rejected==-3 && GetMode()==kCaptureSourceCalls);
+
+    const auto accepted=RunDirectEorSourceCapture([] {
+        assert(GetMode()==kDirectEorMode);
+        return 0;
+    });
+    assert(accepted==0 && GetMode()==kDirectEorMode);
+
+    DeactivateDirectEor();
     assert(GetMode() == 0);
     return 0;
 }
