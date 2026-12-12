@@ -1,5 +1,6 @@
 #include "../src/eor_spirv_cube_gamma.h"
 #include "../src/eor_original_scalar_fetch_signs.h"
+#include "../src/eor_native_xenos_gamma_present.h"
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -178,5 +179,31 @@ int main() {
   assert(s1.multiplier==2.0f && s1.offset==-64.0f);
   assert(s2.multiplier==4.0f && s2.offset==-256.0f);
   assert(s3.multiplier==8.0f && s3.offset==-1024.0f);
+  // The final-present shader is the only place a linear gamma target is
+  // encoded back to Xenos PWL bytes. Validate its image-fetch, three RGB
+  // conversions, and unchanged alpha component before Vulkan pipeline use.
+  const auto present=hulk::eor::gpu::BuildNativeXenosGammaPresentSpirv();
+  assert(present.size()>100u && present[0]==0x07230203u && present[3]>1u);
+  uint32_t present_fetches=0,present_stores=0,present_clamps=0,present_truncs=0;
+  uint32_t present_compares=0,present_alpha=0,present_output_alpha=0;
+  for(size_t i=5;i<present.size();) {
+    const uint32_t count=present[i]>>16u,op=present[i]&65535u;
+    assert(count && count<=present.size()-i);
+    if(op==95u)++present_fetches; // one-to-one OpImageFetch
+    else if(op==62u)++present_stores;
+    else if(op==12u && count>=6u) {
+      if(present[i+4u]==43u)++present_clamps; // GLSL FClamp
+      if(present[i+4u]==3u)++present_truncs;  // GLSL Trunc
+    } else if(op==190u)++present_compares;
+    else if(op==81u && count==5u && present[i+4u]==3u)
+      present_alpha=present[i+2u];
+    else if(op==80u && count==7u && present[i+1u]==8u)
+      present_output_alpha=present[i+6u];
+    i+=count;
+  }
+  assert(present_fetches==1u && present_stores==1u);
+  assert(present_clamps==3u && present_truncs==3u && present_compares==9u);
+  assert(present_alpha && present_output_alpha==present_alpha);
+
   return 0;
 }
