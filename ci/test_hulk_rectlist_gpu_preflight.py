@@ -44,12 +44,12 @@ class PreflightTests(unittest.TestCase):
         dimensions = ("16x16", "17x16", "16x17", "17x19", "15x13")
         lines = ["llvmpipe (LLVM 23.1.5, 256 bits)"]
         lines.extend(
-            ("\\x1b[39m" if index == 0 else "") +
+            ("\x1b[39m" if index == 0 else "") +
             f"{dimension}: {gate.FLOAT24_RELAYOUT_MARKER}"
             for index, dimension in enumerate(dimensions))
         lines.extend(marker for marker in MARKERS
                      if marker != gate.FLOAT24_RELAYOUT_MARKER)
-        output = "\\n".join(lines)
+        output = "\n".join(lines)
         self.assertTrue(gate.successful_readback(0, output))
         self.assertFalse(gate.successful_readback(1, output))
         self.assertFalse(gate.has_required_marker(
