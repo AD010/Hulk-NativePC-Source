@@ -87,7 +87,6 @@ bool LoadBuiltin() {
 }
 #endif
 
-uint32_t EntryPoint()
 uint32_t EntryPoint()"""
 
 DISPATCH_ACCESSORS_OLD = """uint32_t EntryPoint()"""
