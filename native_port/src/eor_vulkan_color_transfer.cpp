@@ -120,8 +120,7 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(
   if(s[0]>=s[2] || s[1]>=s[3] ||
      s[2]>source_desc.Width || s[3]>source_desc.Height ||
      uint64_t(d[0])+s[2]-s[0]>destination_desc.Width ||
-     uint64_t(d[1])+s[3]-s[1]>destination_desc.Height ||
-     s[2]-s[0]!=s[2]-s[0] || s[3]-s[1]!=s[3]-s[1])
+     uint64_t(d[1])+s[3]-s[1]>destination_desc.Height)
     return false;
   const int64_t delta_x=int64_t(s[0])-int64_t(d[0]);
   const int64_t delta_y=int64_t(s[1])-int64_t(d[1]);
