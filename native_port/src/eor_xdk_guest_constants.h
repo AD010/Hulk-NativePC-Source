@@ -340,6 +340,21 @@ inline std::optional<OriginalColorSlotState> ReadOriginalColorSlotState(
   return OriginalColorSlotState{(*format>>16u)&15u,components,
       CanonicalOriginalAlphaBlend(effective_blend)};
 }
+// Xenos RB_COLOR_INFO format 1 is the distinct 8:8:8:8 gamma target.
+// Its native storage remains RGBA8_UNORM; the pixel shader performs the
+// Xenos piecewise linear-to-gamma conversion on RGB before the color write.
+inline std::optional<uint8_t> ReadOriginalRenderTargetGammaMask(
+    const OriginalXdkFixedGraphicsState& source,uint32_t count) noexcept {
+  if(count>4u)return {};
+  uint8_t mask=0;
+  for(uint32_t slot=0;slot<count;++slot) {
+    const auto state=ReadOriginalColorSlotState(source,slot);
+    if(!state)return {};
+    if(state->format==1u)mask|=static_cast<uint8_t>(1u<<slot);
+    else if(state->format!=0u && state->format!=7u)return {};
+  }
+  return mask;
+}
 inline std::optional<OriginalBlendConstantPlan> ResolveOriginalBlendConstants(
     const OriginalXdkFixedGraphicsState& source,uint32_t count) noexcept {
   if(!count || count>4u)return {};
