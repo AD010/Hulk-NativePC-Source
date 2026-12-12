@@ -115,7 +115,7 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         source = (ROOT / "native_port/dev/legacy_native_x/native_x_hulk_profile.cpp").read_text()
         self.assertIn("HULK/SCENE-RESOLVE-CALLER-6534", source)
         self.assertIn("v!=0x8263BF50u", source)
-        self.assertEqual(config["hulk_city_lod_multiplier"], 4.0)
+        self.assertEqual(config["hulk_city_lod_multiplier"], 5.0)
         self.assertEqual(config["hulk_original_fog_distance_multiplier"], 2)
         self.assertNotIn("hulk_world_stream_trace", config)
         # Source verification and trace are developer-only: they execute
