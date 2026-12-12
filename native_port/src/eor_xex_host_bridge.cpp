@@ -14,12 +14,14 @@ extern "C" int32_t HulkNativeCaptureXexSourceCall(
        guest_call->guest_memory_size!=HULK_XEX_GUEST_ADDRESS_SPACE_BYTES)
         return HULK_XEX_BRIDGE_INVALID_ARGUMENT;
 
-    // Enable direct EoR mode only after an installed runtime delivers a
-    // structurally valid callback, not when a table is merely constructed.
-    hulk::eor::xdk::xex_runtime::ActivateDirectEor();
-    return hulk::eor::xdk::CaptureOriginalXexSourceCall(
-        guest_call->guest_function,guest_call->registers,
-        static_cast<uint8_t*>(guest_call->guest_memory_base));
+    // CaptureEnabled() consults DirectEorSourceCallsActive(), so activate
+    // for the duration of this candidate call. An unhandled/rejected guest
+    // function rolls the mode back instead of stealing renderer ownership.
+    return hulk::eor::xdk::xex_runtime::RunDirectEorSourceCapture([&] {
+        return hulk::eor::xdk::CaptureOriginalXexSourceCall(
+            guest_call->guest_function,guest_call->registers,
+            static_cast<uint8_t*>(guest_call->guest_memory_base));
+    });
 }
 
 extern "C" int32_t HulkNativeBuildXexHostServicesV1(
