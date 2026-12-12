@@ -400,3 +400,12 @@ This section supersedes the older 2026-12-11 handoff state above. It is an addit
 7. Gate completion on authentic in-game tests: boot/title/menu, representative world frames and post-processing, save/reload, audio playback/streaming, Havok physics/collision at variable frame rate, Alt+Tab/window recreation, and long-run stability. Only then mark the port standalone/retail-ready.
 
 No PM4/XDK guest semantics, EDRAM compatibility state, guest IRQ or CPU wait path may be removed as a cosmetic cleanup. Keep this checkpoint current whenever a Windows run adds new compiler or runtime evidence.
+
+
+### NativePC Windows preflight compile fixes — 2026-12-12
+
+- Run #48967776941 (SHA 4320d2de78635a74b63e6dececd41770ad98b9e4) failed in mandatory source/preflight before game compilation. Clang's GCC-compatible cpuid.h defined function-like __cpuid; Windows UCRT intrin.h later declared __cpuid(int[4], int), and the leaked macro expanded the declaration into an invalid five-argument invocation. The unused __cpuid macro is now undefined immediately after including cpuid.h; __get_cpuid_max and __cpuid_count remain available.
+- The same translation unit failed because CaptureRuntimePixelImage evaluated !read for every template argument. Capturing lambdas have no bool conversion. The template now checks owner separately and tests null only for callable types with an explicit bool conversion; null function pointers remain rejected.
+- Added Windows intrin.h include-order / macro-leak assertions and a null function-pointer regression beside the existing lambda tests. Added a workflow regression ensuring the compile test remains in mandatory preflight.
+- The code change is committed below; no post-fix Windows Actions run exists yet, so it is not called a green build.
+- Previous full NativePC run #48962046033 reached eor_diligent_backend_timeline.cpp and reported 19 redacted compile errors plus one source-unavailable diagnostic. Its private diagnostic ZIP exists in hulk-cloud (Hulk-NativePC-Diagnostics-2a6a00a626b1-48962046033.zip, SHA-256 bb46a05cc9473aff322eca2deafea70e34ff3c88aad6e0cd92fbed2352ddd82c), but the available connector exposes only metadata, not ZIP bytes. No speculative source edit has been applied for those 19 errors.

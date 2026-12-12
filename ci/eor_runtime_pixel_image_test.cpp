@@ -1,5 +1,11 @@
 #include "../native_port/src/eor_runtime_pixel_image.h"
 #include "../native_port/src/eor_original_retained_texture.h"
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+#ifdef __cpuid
+#error "Clang cpuid.h macro leaked into Windows intrinsic declarations"
+#endif
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -83,6 +89,11 @@ int main() {
                                                   nullptr,&failure);
   assert(!unreadable);
   assert(failure==RuntimePixelCaptureFailure::BaseReadFailed);
+  using ReadPhysical = bool (*)(uint32_t,std::byte*,size_t);
+  ReadPhysical null_reader=nullptr;
+  const auto missing_reader=CaptureRuntimePixelImage(object,fetch,null_reader,16u<<20,
+                                                       nullptr,&failure);
+  assert(!missing_reader && failure==RuntimePixelCaptureFailure::InvalidInput);
   auto unsupported=fetch;
   unsupported[3]=0u;
   const auto invalid=CaptureRuntimePixelImage(object,unsupported,read_physical,

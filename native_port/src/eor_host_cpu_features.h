@@ -3,6 +3,11 @@
 // XGETBV is legal only after CPUID proves XSAVE, OSXSAVE and AVX.
 #if (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(__i386__))
 #include <cpuid.h>
+// Clang's cpuid.h defines __cpuid as a five-argument macro. Do not leak
+// it into Windows SDK headers, where intrin.h declares a two-argument function.
+#ifdef __cpuid
+#undef __cpuid
+#endif
 #endif
 namespace hulk::eor::cpu {
 constexpr bool CanReadAvxXcr0(unsigned leaf1_ecx) noexcept {

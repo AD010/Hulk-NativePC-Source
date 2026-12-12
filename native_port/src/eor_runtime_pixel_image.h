@@ -380,7 +380,12 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
     if(failure)*failure=why;
     return std::shared_ptr<const RuntimePixelImage>{};
   };
-  if(!owner || !read)return reject(RuntimePixelCaptureFailure::InvalidInput);
+  if(!owner)return reject(RuntimePixelCaptureFailure::InvalidInput);
+  // Capturing lambdas are valid readers but do not convert to bool.
+  // Check null only for callable types that explicitly support conversion.
+  if constexpr (requires { static_cast<bool>(read); }) {
+    if(!static_cast<bool>(read))return reject(RuntimePixelCaptureFailure::InvalidInput);
+  }
   const auto base=DecodeRuntimePixelLayout(fetch);
   if(!base)return reject(RuntimePixelCaptureFailure::UnsupportedFetch);
   std::optional<RuntimePixelMipPlan> plan;

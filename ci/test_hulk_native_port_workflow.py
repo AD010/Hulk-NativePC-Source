@@ -30,6 +30,16 @@ class NativePortWorkflowTests(unittest.TestCase):
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         self.assertNotIn("HulkXexNative.exe", job)
 
+    def test_runtime_texture_compile_regression_is_in_preflight(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        self.assertIn("ci/eor_runtime_pixel_image_test.cpp", job)
+        self.assertIn("native_port/src/eor_xenos_texture_mips.cpp", job)
+        self.assertIn("Runtime XDK texture ownership/decoder regression did not compile", job)
+        source = (ROOT / "ci" / "eor_runtime_pixel_image_test.cpp").read_text(encoding="utf-8")
+        self.assertIn("#ifdef __cpuid", source)
+        self.assertIn("ReadPhysical null_reader=nullptr", source)
+
     def test_native_port_binary_delivery_is_private_only(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
