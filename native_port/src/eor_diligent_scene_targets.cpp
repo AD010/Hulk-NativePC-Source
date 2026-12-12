@@ -667,6 +667,13 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
     const auto size=graph.HostExtent(id,frame);
     desc.Width=size.width;desc.Height=size.height;
   };
+  const auto needs_gamma_resolve_srv=[&](uint32_t owner) {
+    if(graph.ColorFormat(owner,NativeColorFormat::Unknown)!=
+       NativeColorFormat::GammaRgba16Unorm)return false;
+    for(const auto& [destination,sources]:graph.color_resolve_sources)
+      if(sources.contains(owner))return true;
+    return false;
+  };
   try {
     // Copy references only; existing VkImages and all initialized
     // contents remain owned. A failed new allocation cannot replace them.
@@ -693,7 +700,9 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
       } else if(!supported(0u,frame.samples))return false;
     }
     if(!open) {
-      if(graph.RelayoutParticipant(graph.final_color))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
+      if(graph.RelayoutParticipant(graph.final_color) ||
+         needs_gamma_resolve_srv(graph.final_color))
+        desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
       state_->device->CreateTexture(desc,nullptr,&new_color);
       if(!new_color || !new_color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
     }
@@ -715,7 +724,8 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
         desc.BindFlags=desc.SampleCount==1 ?
             Diligent::BIND_FLAGS(Diligent::BIND_RENDER_TARGET|Diligent::BIND_SHADER_RESOURCE) :
             Diligent::BIND_RENDER_TARGET;
-        if(graph.RelayoutParticipant(guest))desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
+        if(graph.RelayoutParticipant(guest) || needs_gamma_resolve_srv(guest))
+          desc.BindFlags|=Diligent::BIND_SHADER_RESOURCE;
         state_->device->CreateTexture(desc,nullptr,&color);
         if(!color || !color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET))return false;
         if(!new_colors.emplace(guest,std::move(color)).second)return false;
