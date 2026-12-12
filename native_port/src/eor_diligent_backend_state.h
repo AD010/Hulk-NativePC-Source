@@ -277,6 +277,8 @@ struct DiligentEorDirectBackend::State {
   std::vector<PackedConstants> packed_constants;
   size_t recorded_draws=0; // advance only after actual successful DrawIndexed
   std::array<char,512> preflight_failure{};
+  // Exact source-timeline rejection, kept separate from per-Draw preflight.
+  std::array<char,512> timeline_failure{};
   std::optional<OriginalOpenTargetPlan> armed_open_replay;
   std::optional<OriginalOpenTargetPlan> live_open_plan;
   bool CanStageLiveResources() const noexcept {

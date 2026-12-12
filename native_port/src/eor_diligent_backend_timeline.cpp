@@ -125,88 +125,147 @@ bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneForm
   s.format=std::move(next);
   return true;
 }
+const char* DiligentEorDirectBackend::LastOriginalTimelineFailure() const noexcept {
+  return state_ ? state_->timeline_failure.data() : "backend state unavailable";
+}
 bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
     const xdk::Frame& source) const {
-  if(!state_ || state_->live_open_plan || !xdk::ValidateOriginalCommandTimeline(source))return false;
-  if(state_->format.original_graph.active()) {
-    const auto& s=*state_;
-    const auto plan=PlanOriginalNativeTargets(source,state_->frame.original_guest.width,
-        state_->frame.original_guest.height,nullptr,&state_->format.full_color_overwrites,
-        nullptr,state_->frame.world);
-    if(!plan || plan->samples!=state_->frame.samples ||
-       plan->format.color!=state_->format.color || plan->format.depth!=state_->format.depth ||
-       plan->format.original_graph!=state_->format.original_graph ||
-       plan->format.original_independent_surface_epochs!=state_->format.original_independent_surface_epochs ||
-       plan->format.original_screen.guest_device!=state_->format.original_screen.guest_device)
-      return false;
-    // Physical copy mappings must also be proven before any GPU Draw.
+  if(!state_)return false;
+  auto& s=*state_;
+  s.timeline_failure[0]='\0';
+  const auto fail=[&](const char* phase,const char* reason,size_t index,
+      const xdk::RawCommand* command,const OriginalTargetFailureWitness* witness)->bool {
+    const size_t command_index=witness && witness->command!=SIZE_MAX?
+        witness->command:index;
+    const uint32_t draw=command?command->draw_ordinal:
+        witness?witness->draw:UINT32_MAX;
+    const uint32_t kind=command?static_cast<uint32_t>(command->kind):UINT32_MAX;
+    const uint32_t function=command?command->function:0u;
+    const char* target_phase=witness && witness->phase?witness->phase:"n/a";
+    if(command_index!=SIZE_MAX) {
+      std::snprintf(s.timeline_failure.data(),s.timeline_failure.size(),
+          "%s: %s; target-phase=%s; command=%zu; draw=%u; kind=%u; function=%08x",
+          phase,reason?reason:"unspecified rejection",target_phase,command_index,
+          draw,kind,function);
+    } else {
+      std::snprintf(s.timeline_failure.data(),s.timeline_failure.size(),
+          "%s: %s; target-phase=%s",
+          phase,reason?reason:"unspecified rejection",target_phase);
+    }
+    return false;
+  };
+  if(s.live_open_plan)
+    return fail("frame mode","closed timeline validation called for a live open prefix",
+        SIZE_MAX,nullptr,nullptr);
+  if(!xdk::ValidateOriginalCommandTimeline(source))
+    return fail("command chronology","original command timeline failed source validation",
+        SIZE_MAX,nullptr,nullptr);
+  if(s.format.original_graph.active()) {
+    const char* rejection=nullptr;
+    OriginalTargetFailureWitness target_witness{};
+    const auto plan=PlanOriginalNativeTargets(source,s.frame.original_guest.width,
+        s.frame.original_guest.height,&rejection,&s.format.full_color_overwrites,
+        &target_witness,s.frame.world);
+    if(!plan)
+      return fail("target graph planning",rejection?rejection:
+          "source target graph could not be planned",SIZE_MAX,nullptr,&target_witness);
+    if(plan->samples!=s.frame.samples)
+      return fail("target graph comparison","native sample count differs from the active scene",
+          SIZE_MAX,nullptr,nullptr);
+    if(plan->format.color!=s.format.color)
+      return fail("target graph comparison","native color format differs from the active scene",
+          SIZE_MAX,nullptr,nullptr);
+    if(plan->format.depth!=s.format.depth)
+      return fail("target graph comparison","native depth format differs from the active scene",
+          SIZE_MAX,nullptr,nullptr);
+    if(plan->format.original_graph!=s.format.original_graph)
+      return fail("target graph comparison","source attachment/resolve ownership differs from allocated graph",
+          SIZE_MAX,nullptr,nullptr);
+    if(plan->format.original_independent_surface_epochs!=s.format.original_independent_surface_epochs)
+      return fail("target graph comparison","independent surface-lifetime proof changed",
+          SIZE_MAX,nullptr,nullptr);
+    if(plan->format.original_screen.guest_device!=s.format.original_screen.guest_device)
+      return fail("target graph comparison","original XDK device identity changed",
+          SIZE_MAX,nullptr,nullptr);
     const auto& graph=plan->format.original_graph;
     uint32_t active=graph.first_color;
     bool final_resolved=false;
-    for(const auto& cmd:source.commands) {
+    for(size_t index=0;index<source.commands.size();++index) {
+      const auto& cmd=source.commands[index];
       if(cmd.draw_ordinal!=UINT32_MAX)continue;
-      // The planner verified these terminal state changes and their
-      // device. Do not require a native allocation for a future frame.
       if(final_resolved && xdk::IsOriginalTerminalTargetSelection(cmd.kind,cmd.gpr[1])) {
-        if(!CanReplayOriginalXdkTerminalSelection(cmd))return false;
+        if(!CanReplayOriginalXdkTerminalSelection(cmd))
+          return fail("terminal target selection","terminal front/depth selection rejected",
+              index,&cmd,nullptr);
         continue;
       }
-      // A source graph can have valid texture mappings while containing
-      // unsupported tiling, ClearF or target-binding commands. Reject them
-      // BEFORE BeginScene instead of abandoning a partially written
-      // backbuffer and losing the compatible frame after GPU submission.
-      if(!CanReplayOriginalXdkCommand(cmd))return false;
-      if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0)active=cmd.gpr[2];
+      if(!CanReplayOriginalXdkCommand(cmd))
+        return fail("source command admission","command is not supported by the verified native target contract",
+            index,&cmd,nullptr);
+      if(cmd.kind==xdk::CommandKind::SetRenderTarget && cmd.gpr[1]==0)
+        active=cmd.gpr[2];
       if(cmd.kind==xdk::CommandKind::ClearF &&
-         !PlanOriginalNativeClearOperations(graph,cmd,active))return false;
+         !PlanOriginalNativeClearOperations(graph,cmd,active))
+        return fail("ClearF target mapping","clear flags or selected native attachment set is not representable",
+            index,&cmd,nullptr);
       if(cmd.kind!=xdk::CommandKind::Resolve)continue;
       if(cmd.gpr[1]==4u) {
-        // The logical source/destination coverage was checked by the
-        // graph. Prove the physical copy as well before BeginScene:
-        // differently scaled images cannot always map the same texels.
-        const auto depth=OriginalGraphDepthResolveSource(s.format.original_graph,cmd,
+        const auto depth=OriginalGraphDepthResolveSource(graph,cmd,
             s.format.original_independent_surface_epochs);
-        if(!depth || !graph.HasDepthResolveSource(cmd.gpr[3],*depth))return false;
-        const auto a=graph.SourceExtent(*depth,state_->frame.original_guest);
-        const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
-        const auto ha=graph.HostExtent(*depth,state_->frame);
-        const auto hd=graph.HostExtent(cmd.gpr[3],state_->frame);
+        if(!depth)
+          return fail("depth Resolve source","no uniquely authenticated original depth source",
+              index,&cmd,nullptr);
+        if(!graph.HasDepthResolveSource(cmd.gpr[3],*depth))
+          return fail("depth Resolve ownership","destination is not owned by this exact source depth epoch",
+              index,&cmd,nullptr);
+        const auto a=graph.SourceExtent(*depth,s.frame.original_guest);
+        const auto d=graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);
+        const auto ha=graph.HostExtent(*depth,s.frame);
+        const auto hd=graph.HostExtent(cmd.gpr[3],s.frame);
         const auto region=xdk::DecodeOriginalDepthResolveRegion(cmd,a.width,a.height,d.width,d.height);
-        if(!region || !xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
-                                    ha.width,ha.height,hd.width,hd.height))return false;
+        if(!region)
+          return fail("depth Resolve region","logical depth copy region or flags are unsupported",
+              index,&cmd,nullptr);
+        if(!xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
+                                    ha.width,ha.height,hd.width,hd.height))
+          return fail("depth Resolve physical mapping","logical depth region has no valid native image mapping",
+              index,&cmd,nullptr);
         continue;
       }
       const auto selected=xdk::OriginalColorResolveSource(cmd,active);
-      if(!selected || (cmd.gpr[3]==graph.front_buffer ?
-          !graph.HasFinalColorResolveSource(cmd.gpr[3],*selected) :
-          !graph.HasColorResolveSource(cmd.gpr[3],*selected)))return false;
-      const auto a=graph.SourceExtent(*selected,state_->frame.original_guest);
-      const auto d=graph.SourceExtent(cmd.gpr[3],state_->frame.original_guest);
-      const auto ha=graph.HostExtent(*selected,state_->frame);
-      const auto hd=graph.HostExtent(cmd.gpr[3],state_->frame);
+      if(!selected)
+        return fail("color Resolve source","no unique source color owner for this Resolve",
+            index,&cmd,nullptr);
+      if(cmd.gpr[3]==graph.front_buffer) {
+        if(!graph.HasFinalColorResolveSource(cmd.gpr[3],*selected))
+          return fail("final color Resolve ownership","front buffer is not the verified final color destination",
+              index,&cmd,nullptr);
+      } else if(!graph.HasColorResolveSource(cmd.gpr[3],*selected))
+        return fail("intermediate color Resolve ownership","destination is not mapped to this exact source color owner",
+            index,&cmd,nullptr);
+      const auto a=graph.SourceExtent(*selected,s.frame.original_guest);
+      const auto d=graph.SourceExtent(cmd.gpr[3],s.frame.original_guest);
+      const auto ha=graph.HostExtent(*selected,s.frame);
+      const auto hd=graph.HostExtent(cmd.gpr[3],s.frame);
       const auto region=xdk::DecodeOriginalColorResolveRegion(cmd,a.width,a.height,d.width,d.height);
-      if(!region || !xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
-                                  ha.width,ha.height,hd.width,hd.height))return false;
+      if(!region)
+        return fail("color Resolve region","logical color copy region or flags are unsupported",
+            index,&cmd,nullptr);
+      if(!xdk::MapOriginalResolveRegion(*region,a.width,a.height,d.width,d.height,
+                                  ha.width,ha.height,hd.width,hd.height))
+        return fail("color Resolve physical mapping","logical color region has no valid native image mapping",
+            index,&cmd,nullptr);
       final_resolved=cmd.gpr[3]==graph.front_buffer;
     }
     return true;
   }
-  // This native EoR backend owns ONE verified main RT0/depth and ONE final
-  // resolve. Other original passes (shadows, MRT, chained post-processing)
-  // require distinct native target mappings; rejecting them is safer than
-  // pretending a single host RT is equivalent to all guest EDRAM tiles.
-  // D3D/XDK render-target binds persist across Present. The original
-  // game may Clear and Draw without issuing SetRenderTarget/SetDepthStencil
-  // again on *every* frame. Admit inherited bindings ONLY if the first
-  // captured real Draw's device shadow independently proves the same
-  // guest device, RT0, depth and shader/declaration owners as this host
-  // target. A pre-Draw rebinding must establish its own source identity
-  // before any Clear; no retroactive proof from a later Draw is allowed.
-  if(source.calls.empty())return false; // only the verified graph supports Clear-only epochs
+  if(source.calls.empty())
+    return fail("single-target timeline","no original Draw exists; this path cannot prove a presentable frame",
+        SIZE_MAX,nullptr,nullptr);
   const auto& first=source.calls.front();
   const bool inherited=first.observed_vs_matrices &&
       MatchesVerifiedOriginalXdkMainDrawTargets(
-          *first.observed_vs_matrices,state_->format.original_screen,
+          *first.observed_vs_matrices,s.format.original_screen,
           first.observed_vs_matrices->original_depth_guest_object!=0,
           xdk::IsVerifiedVertexOnlyDraw(first));
   bool pre_draw_rt_change=false,pre_draw_depth_change=false;
@@ -221,51 +280,77 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
   std::optional<uint32_t> depth;
   if(inherited && !pre_draw_depth_change)depth=first.observed_vs_matrices->original_depth_guest_object;
   bool cleared=false,drew=false,resolved=false,tiling=false;
-  for(const auto& cmd:source.commands) {
+  for(size_t index=0;index<source.commands.size();++index) {
+    const auto& cmd=source.commands[index];
     if(cmd.draw_ordinal!=UINT32_MAX) {
+      if(cmd.draw_ordinal>=source.calls.size())
+        return fail("Draw chronology","Draw ordinal is outside the captured source-call table",
+            index,&cmd,nullptr);
       const auto& call=source.calls[cmd.draw_ordinal];
       if(!rt || !depth || !cleared || resolved || !call.observed_vs_matrices ||
          call.observed_vs_matrices->original_depth_guest_object!=*depth ||
          !MatchesVerifiedOriginalXdkMainDrawTargets(*call.observed_vs_matrices,
-             state_->format.original_screen,*depth!=0,
-             xdk::IsVerifiedVertexOnlyDraw(call)))return false;
+             s.format.original_screen,*depth!=0,
+             xdk::IsVerifiedVertexOnlyDraw(call)))
+        return fail("single-target Draw ownership","Draw does not match the initialized RT0/depth epoch",
+            index,&cmd,nullptr);
       drew=true;
       continue;
     }
-    if(!CanReplayOriginalXdkCommand(cmd))return false;
+    if(!CanReplayOriginalXdkCommand(cmd))
+      return fail("source command admission","command is not supported by the verified single-target contract",
+          index,&cmd,nullptr);
     switch(cmd.kind) {
       case xdk::CommandKind::SetRenderTarget:
-        if(resolved)return false;
+        if(resolved)
+          return fail("render-target chronology","RT0 changed after final Resolve",
+              index,&cmd,nullptr);
         if(xdk::IsUnusedOriginalColorSlotUnbind(cmd.kind,cmd.gpr[1],cmd.gpr[2]))break;
         rt=true;break;
       case xdk::CommandKind::SetDepthStencilSurface:
-        if(resolved)return false;
+        if(resolved)
+          return fail("depth-target chronology","depth selection changed after final Resolve",
+              index,&cmd,nullptr);
         depth=cmd.gpr[1];break;
       case xdk::CommandKind::ClearF:
         if(resolved || ((cmd.captured_clear->flags&1u) && !rt) ||
            ((cmd.captured_clear->flags&0x30u) && (!depth || !*depth)))
-          return false;
-        // A stencil/depth-only source Clear does not initialize this
-        // independent host color target. Never present undefined pixels
-        // under an otherwise valid original text/UI Draw.
+          return fail("ClearF chronology","clear targets are not initialized/selected before Resolve",
+              index,&cmd,nullptr);
         if(cmd.captured_clear->flags&1u)cleared=true;
         break;
       case xdk::CommandKind::BeginTiling:
-        if(tiling || resolved || !rt)return false;
+        if(tiling || resolved || !rt)
+          return fail("tiling chronology","BeginTiling conflicts with active target/Resolve state",
+              index,&cmd,nullptr);
         tiling=true;break;
       case xdk::CommandKind::EndTiling:
-        if(!tiling || resolved)return false;
+        if(!tiling || resolved)
+          return fail("tiling chronology","EndTiling has no matching active tiling scope",
+              index,&cmd,nullptr);
         tiling=false;break;
       case xdk::CommandKind::Resolve:
-        if(!drew || tiling || resolved)return false;
+        if(!drew || tiling || resolved)
+          return fail("Resolve chronology","final Resolve requires Draws and a closed tiling scope",
+              index,&cmd,nullptr);
         resolved=true;break;
       case xdk::CommandKind::Present:
-        if(!resolved || !drew || tiling)return false;
+        if(!resolved || !drew || tiling)
+          return fail("Present chronology","Present precedes a complete resolved source frame",
+              index,&cmd,nullptr);
         break;
-      default:return false;
+      default:
+        return fail("source command kind","command kind has no implementation in the single-target path",
+            index,&cmd,nullptr);
     }
   }
-  return rt && depth && cleared && drew && resolved && !tiling;
+  if(!rt)return fail("frame completion","no verified RT0 is selected",SIZE_MAX,nullptr,nullptr);
+  if(!depth)return fail("frame completion","no verified depth selection is available",SIZE_MAX,nullptr,nullptr);
+  if(!cleared)return fail("frame completion","no color Clear initializes the host frame",SIZE_MAX,nullptr,nullptr);
+  if(!drew)return fail("frame completion","no original Draw was recorded",SIZE_MAX,nullptr,nullptr);
+  if(!resolved)return fail("frame completion","no final Resolve was recorded",SIZE_MAX,nullptr,nullptr);
+  if(tiling)return fail("frame completion","tiling scope remains open at Present",SIZE_MAX,nullptr,nullptr);
+  return true;
 }
 bool DiligentEorDirectBackend::SuspendForRecordedSegment() {
   return state_ && state_->scene_open && !state_->finished &&

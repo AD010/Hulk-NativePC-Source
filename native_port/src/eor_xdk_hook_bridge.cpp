@@ -7116,7 +7116,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
             OriginalFrameGpu{nullptr,host.get()},resources,*contract);
       }
       if(!owner->backend->CanReplayOriginalXdkTimeline(*frame)) {
-        ReportRejected(frame->sequence,"backend cannot replay complete original timeline");
+        const char* detail=owner->backend->LastOriginalTimelineFailure();
+        std::string reason="backend cannot replay complete original timeline";
+        if(detail && *detail) {reason+=": ";reason+=detail;}
+        ReportRejected(frame->sequence,reason.c_str());
         return;
       }
       profile.Mark(3);
