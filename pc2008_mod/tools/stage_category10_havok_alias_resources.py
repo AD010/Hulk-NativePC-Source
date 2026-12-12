@@ -140,8 +140,7 @@ def stage(source, overlay, output):
                   'typed_stage_reference_rewrites':21,'source_direct_dependency_closure':162,
                   'source_breakable_total':818,'offline_validated':True,'asi_included':False,
                   'runtime_verified':False,'installation_approved':False}
-        (candidate/'report.json').write_text(json.dumps(result, indent=2)+'
-', encoding='utf-8')
+        (candidate/'report.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
         candidate.rename(output)
     return result
 
