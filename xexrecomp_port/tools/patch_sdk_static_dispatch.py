@@ -14,12 +14,32 @@ bool Load(const std::filesystem::path& dll);  // optional development DLL loader
 #endif
 #endif"""
 
+DISPATCH_GLOBALS_OLD = """uint32_t g_lo = 0;
+uint32_t g_hi = 0;
+#ifdef _WIN32"""
+DISPATCH_GLOBALS_NEW = """uint32_t g_lo = 0;
+uint32_t g_hi = 0;
+uint32_t g_image_lo = 0;
+uint32_t g_image_hi = 0;
+#ifdef _WIN32"""
+
 DISPATCH_LOAD_START_OLD = """#ifdef _WIN32
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {"""
 DISPATCH_LOAD_START_NEW = """#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)
 // Optional development loader. The shipped Hulk target compiles this path out.
 bool Load(const std::filesystem::path& dll) {"""
+
+DISPATCH_DLL_IMAGE_OLD = """    auto* hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCCodeEnd"));
+    auto* entry = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCEntryPoint"));"""
+DISPATCH_DLL_IMAGE_NEW = """    auto* hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCCodeEnd"));
+    auto* image_lo = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCImageBase"));
+    auto* image_hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCImageEnd"));
+    auto* entry = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCEntryPoint"));"""
+
+DISPATCH_DLL_VALIDATE_OLD = """    if (!g_mappings || !g_import_list || !lo || !hi || !entry || !g_bodies || !g_exact || !g_symbols) return false;"""
+DISPATCH_DLL_VALIDATE_NEW = """    if (!g_mappings || !g_import_list || !lo || !hi || !image_lo || !image_hi ||
+        !entry || !g_bodies || !g_exact || !g_symbols) return false;"""
 
 LOAD_FUNCTION_OLD = """    g_lo = *lo;
     g_hi = *hi;
@@ -31,7 +51,12 @@ LOAD_FUNCTION_OLD = """    g_lo = *lo;
 uint32_t EntryPoint()"""
 LOAD_FUNCTION_NEW = """    g_lo = *lo;
     g_hi = *hi;
+    g_image_lo = *image_lo;
+    g_image_hi = *image_hi;
     g_entry = *entry;
+    if (g_image_hi <= g_image_lo || g_lo < g_image_lo || g_hi > g_image_hi ||
+        g_hi <= g_lo || g_entry < g_lo || g_entry >= g_hi)
+        return false;
     return true;
 }
 #endif
@@ -45,23 +70,70 @@ bool LoadBuiltin() {
     g_bodies = PPCBodies;
     g_exact = PPCExactCallees;
     g_symbols = PPCSymbols;
-    const uint32_t* lo = &PPCCodeBase;
-    const uint32_t* hi = &PPCCodeEnd;
-    const uint32_t* entry = &PPCEntryPoint;
-    if (!g_mappings[0].host || *hi <= *lo || (*lo & 3u) || (*hi & 3u) ||
-        *entry < *lo || *entry >= *hi || (*entry & 3u))
+    g_lo = PPCCodeBase;
+    g_hi = PPCCodeEnd;
+    g_image_lo = PPCImageBase;
+    g_image_hi = PPCImageEnd;
+    g_entry = PPCEntryPoint;
+    if (!g_mappings[0].host || g_image_hi <= g_image_lo ||
+        g_lo < g_image_lo || g_hi > g_image_hi || g_hi <= g_lo ||
+        (g_lo & 3u) || (g_hi & 3u) ||
+        g_entry < g_lo || g_entry >= g_hi || (g_entry & 3u))
         return false;
 #ifdef IMAGE_LAYOUT_KEYS
     if (!TakeLayout(PPCLayout)) return false;
 #endif
-    g_lo = *lo;
-    g_hi = *hi;
-    g_entry = *entry;
     return true;
 }
 #endif
 
+uint32_t EntryPoint()
 uint32_t EntryPoint()"""
+
+DISPATCH_ACCESSORS_OLD = """uint32_t EntryPoint()"""
+DISPATCH_ACCESSORS_NEW = """uint32_t EntryPoint()"""  # completed below by the exact accessor replacement
+DISPATCH_ACCESSORS_TAIL_OLD = """uint32_t EntryPoint() { return g_entry; }
+bool InCode(uint32_t va)"""
+DISPATCH_ACCESSORS_TAIL_NEW = """uint32_t EntryPoint() { return g_entry; }
+uint32_t ImageBase() { return g_image_lo; }
+uint32_t ImageEnd() { return g_image_hi; }
+bool InCode(uint32_t va)"""
+
+DISPATCH_INIT_OLD = """#ifndef _WIN32
+    g_lo = PPCCodeBase;
+    g_hi = PPCCodeEnd;
+#ifdef IMAGE_LAYOUT_KEYS"""
+DISPATCH_INIT_NEW = """#ifndef _WIN32
+    g_lo = PPCCodeBase;
+    g_hi = PPCCodeEnd;
+    g_image_lo = PPCImageBase;
+    g_image_hi = PPCImageEnd;
+    if (g_image_hi <= g_image_lo || g_lo < g_image_lo ||
+        g_hi > g_image_hi || g_hi <= g_lo)
+        std::abort();
+#ifdef IMAGE_LAYOUT_KEYS"""
+
+DISPATCH_HEADER_ACCESSORS_OLD = """uint32_t EntryPoint();
+bool InCode(uint32_t va);"""
+DISPATCH_HEADER_ACCESSORS_NEW = """uint32_t EntryPoint();
+uint32_t ImageBase();
+uint32_t ImageEnd();
+bool InCode(uint32_t va);"""
+
+BOOT_IMAGE_ANCHOR = """    const xex::Image& img = g_image;
+    if (img.entry != dispatch::EntryPoint())"""
+BOOT_IMAGE_NEW = """    const xex::Image& img = g_image;
+    const uint64_t image_end = uint64_t(img.base) + img.memory.size();
+    if (img.memory.empty() || image_end > 0xFFFFFFFFull ||
+        img.base != dispatch::ImageBase() ||
+        uint32_t(image_end) != dispatch::ImageEnd()) {
+        LOGE("boot: %s image range %08X..%08X does not match compiled USA image %08X..%08X",
+             xex_name.c_str(), img.base, uint32_t(image_end),
+             dispatch::ImageBase(), dispatch::ImageEnd());
+        return false;
+    }
+    if (img.entry != dispatch::EntryPoint())"""
+BOOT_IMAGE_ALREADY = "does not match compiled USA image"
 
 PPC_OPS_BRANCH_OLD = "#ifdef PPC_GAME_CODE"
 PPC_OPS_BRANCH_NEW = """#ifdef HULK_XEX_STATIC_BUILTIN
@@ -125,20 +197,41 @@ def _replace_once(source: str, old: str, new: str, label: str) -> str:
 
 def patch_header(source: str) -> str:
     if "bool LoadBuiltin();" in source:
-        if "HULK_XEX_STATIC_BUILTIN" in source and "optional development DLL loader" in source:
+        if ("HULK_XEX_STATIC_BUILTIN" in source and
+            "optional development DLL loader" in source and
+            "uint32_t ImageBase();" in source and "uint32_t ImageEnd();" in source):
             return source
         raise ValueError("A partial or conflicting dispatch.h patch already exists")
-    return _replace_once(source, DISPATCH_DECL_OLD, DISPATCH_DECL_NEW, "dispatch.h")
+    source = _replace_once(source, DISPATCH_DECL_OLD, DISPATCH_DECL_NEW, "dispatch.h")
+    return _replace_once(source, DISPATCH_HEADER_ACCESSORS_OLD,
+                         DISPATCH_HEADER_ACCESSORS_NEW, "dispatch.h image accessors")
 
 def patch_dispatch(source: str) -> str:
     if "bool LoadBuiltin()" in source:
-        if ("g_mappings = PPCFuncMappings;" in source and
-            "#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)" in source and
-            "#if defined(_WIN32) && defined(HULK_XEX_STATIC_BUILTIN)" in source):
+        required = (
+            "g_mappings = PPCFuncMappings;",
+            "g_image_lo = PPCImageBase;",
+            "g_image_hi = PPCImageEnd;",
+            "uint32_t ImageBase() { return g_image_lo; }",
+            "uint32_t ImageEnd() { return g_image_hi; }",
+        )
+        if all(token in source for token in required):
             return source
-        raise ValueError("A partial or conflicting dispatch.cpp patch already exists")
+        raise ValueError("A partial or conflicting dispatch.cpp static-image patch already exists")
+    source = _replace_once(source, DISPATCH_GLOBALS_OLD, DISPATCH_GLOBALS_NEW, "dispatch.cpp image state")
     source = _replace_once(source, DISPATCH_LOAD_START_OLD, DISPATCH_LOAD_START_NEW, "dispatch.cpp DLL-loader guard")
-    return _replace_once(source, LOAD_FUNCTION_OLD, LOAD_FUNCTION_NEW, "dispatch.cpp static builtin binding")
+    source = _replace_once(source, DISPATCH_DLL_IMAGE_OLD, DISPATCH_DLL_IMAGE_NEW, "dispatch.cpp DLL image exports")
+    source = _replace_once(source, DISPATCH_DLL_VALIDATE_OLD, DISPATCH_DLL_VALIDATE_NEW, "dispatch.cpp DLL image validation")
+    source = _replace_once(source, LOAD_FUNCTION_OLD, LOAD_FUNCTION_NEW, "dispatch.cpp static builtin binding")
+    source = _replace_once(source, DISPATCH_ACCESSORS_TAIL_OLD, DISPATCH_ACCESSORS_TAIL_NEW, "dispatch.cpp image accessors")
+    return _replace_once(source, DISPATCH_INIT_OLD, DISPATCH_INIT_NEW, "dispatch.cpp linked image state")
+
+def patch_boot(source: str) -> str:
+    if BOOT_IMAGE_ALREADY in source:
+        if "dispatch::ImageBase()" in source and "dispatch::ImageEnd()" in source:
+            return source
+        raise ValueError("A partial or conflicting kernel boot image-range patch already exists")
+    return _replace_once(source, BOOT_IMAGE_ANCHOR, BOOT_IMAGE_NEW, "kernel/boot.cpp compiled image range")
 
 def patch_ppc_ops(source: str) -> str:
     if "HULK_XEX_STATIC_BUILTIN" in source:
@@ -204,6 +297,7 @@ def patch_sdk(root: Path) -> None:
         "dispatch.h": root / "runtime" / "cpu" / "dispatch.h",
         "ppc_ops.h": root / "runtime" / "cpu" / "ppc_ops.h",
         "game_code.cpp": root / "runtime" / "app" / "game_code.cpp",
+        "boot.cpp": root / "runtime" / "kernel" / "boot.cpp",
         "XexRecomp.cmake": root / "cmake" / "XexRecomp.cmake",
     }
     for name, path in paths.items():
@@ -215,6 +309,7 @@ def patch_sdk(root: Path) -> None:
         "dispatch.h": patch_header(old["dispatch.h"]),
         "ppc_ops.h": patch_ppc_ops(old["ppc_ops.h"]),
         "game_code.cpp": patch_game_code(old["game_code.cpp"]),
+        "boot.cpp": patch_boot(old["boot.cpp"]),
         "XexRecomp.cmake": patch_cmake(old["XexRecomp.cmake"]),
     }
     for name, path in paths.items():
@@ -230,7 +325,7 @@ def main() -> int:
     except (OSError, ValueError) as error:
         print(f"XEXRecomp static single-executable patch rejected: {error}", file=sys.stderr)
         return 1
-    print("XEXRecomp static single-executable guest binding verified")
+    print("XEXRecomp static USA single-executable image binding verified")
     return 0
 
 if __name__ == "__main__":
