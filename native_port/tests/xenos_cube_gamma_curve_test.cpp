@@ -179,6 +179,28 @@ int main() {
   assert(s1.multiplier==2.0f && s1.offset==-64.0f);
   assert(s2.multiplier==4.0f && s2.offset==-256.0f);
   assert(s3.multiplier==8.0f && s3.offset==-1024.0f);
+  // Match the exact forward PWL transfer for the full UNORM16 input
+  // lattice, including every piecewise boundary and monotonicity.
+  using hulk::eor::aot::OriginalLinearToXenosGammaReference;
+  const auto encode_reference=[](float linear) {
+    if(!(linear>0.0f))linear=0.0f;
+    else if(linear>1.0f)linear=1.0f;
+    float scale=1023.0f,offset=0.0f;
+    if(linear>=64.0f/1023.0f){scale=1023.0f/2.0f;offset=32.0f/255.0f;}
+    if(linear>=128.0f/1023.0f){scale=1023.0f/4.0f;offset=64.0f/255.0f;}
+    if(linear>=512.0f/1023.0f){scale=1023.0f/8.0f;offset=128.0f/255.0f;}
+    return std::trunc(linear*scale)/255.0f+offset;
+  };
+  float previous_encoded=0.0f;
+  for(uint32_t i=0;i<=65535u;++i) {
+    const float linear=float(i)/65535.0f;
+    const float actual=encode_reference(linear);
+    const float expected=OriginalLinearToXenosGammaReference(linear);
+    assert(std::fabs(actual-expected)<1.0e-7f);
+    assert(actual>=previous_encoded && actual<=1.0f);
+    previous_encoded=actual;
+  }
+
   // The final-present shader is the only place a linear gamma target is
   // encoded back to Xenos PWL bytes. Validate its image-fetch, three RGB
   // conversions, and unchanged alpha component before Vulkan pipeline use.
