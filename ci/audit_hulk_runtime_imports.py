@@ -28,7 +28,7 @@ SYSTEM_DLLS = frozenset({
     "setupapi.dll", "shell32.dll", "shcore.dll", "shlwapi.dll",
     "uxtheme.dll", "ucrtbase.dll", "user32.dll", "userenv.dll",
     "version.dll", "winhttp.dll", "wininet.dll", "winmm.dll",
-    "ws2_32.dll", "xinput1_4.dll", "xaudio2_9.dll", "mfreadwrite.dll",
+    "ws2_32.dll", "xinput1_4.dll", "xaudio2_9.dll", "mfreadwrite.dll", "windowscodecs.dll",
     "avrt.dll", "mmdevapi.dll", "audioses.dll", "hid.dll", "normaliz.dll",
 })
 VC_RUNTIME = re.compile(
