@@ -171,7 +171,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
         source = patch_cmake(XEX_CMAKE)
         self.assertIn("${GEN_SOURCES} ${GEN}/image_sha1.cpp", source)
         self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
-        self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
+        self.assertIn("-mllvm;-inline-threshold=500", source)
         self.assertIn("-march=x86-64-v2", source)
         self.assertIn("add_dependencies(${target} recompile_${target})", source)
         self.assertNotIn("compiler_files ALL", source)
