@@ -6835,18 +6835,26 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         deferred_live_chunk_=std::move(chunk);break;
       }
       if(chunk->checkpoint) {
-        // The exclusive owner now receives exact standalone source labels
-        // in FIFO order, including multiple labels at the same prefix.
-        // The live executor may signal only after the labelled prefix
-        // has actually been recorded and flushed to the native GPU.
-        const auto& mark=*chunk->checkpoint;
-        if(chunk->range.frame && !chunk->range.command_count && !chunk->range.draw_count &&
-           chunk->payload.commands.empty() && chunk->payload.calls.empty() &&
-           mark.device && mark.prefix && mark.prefix==chunk->range.command_begin) {
+        // Several exact source tickets at the same command prefix share one
+        // transport entry, but retain their complete FIFO chronology. Every
+        // label is still independently admitted by LiveCheckpointContinuity.
+        bool checkpoint_entry=chunk->range.frame && !chunk->range.command_count &&
+            !chunk->range.draw_count && chunk->payload.commands.empty() &&
+            chunk->payload.calls.empty() && chunk->CheckpointCount()!=0u;
+        for(std::size_t n=0;checkpoint_entry && n<chunk->CheckpointCount();++n) {
+          const auto& mark=chunk->CheckpointAt(n);
+          checkpoint_entry=mark.device && mark.prefix &&
+              mark.prefix==chunk->range.command_begin;
+        }
+        if(checkpoint_entry) {
           try {
             if(chunk->range.frame<=10u || chunk->range.frame%120u==0u)
-              REXLOG_INFO("[HULK/EOR-NATIVE-TICKET] frame={} device={:08X} ticket={:08X} command_prefix={} source_received=true gpu_completed=false",
-                  chunk->range.frame,mark.device,mark.ticket,mark.prefix);
+              for(std::size_t n=0;n<chunk->CheckpointCount();++n) {
+                const auto& mark=chunk->CheckpointAt(n);
+                REXLOG_INFO("[HULK/EOR-NATIVE-TICKET] frame={} device={:08X} ticket={:08X} command_prefix={} batch_index={} batch_count={} source_received=true gpu_completed=false",
+                    chunk->range.frame,mark.device,mark.ticket,mark.prefix,n,
+                    chunk->CheckpointCount());
+              }
           } catch(...) {}
           ConsumeLiveChunk(*chunk);
         } else if(LiveFifoEnabled() && live_source_.Sequence()==chunk->range.frame) {
