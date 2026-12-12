@@ -596,8 +596,9 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
          !graph.extents.contains(id) || !graph.extents.contains(backing) ||
          graph.extents.at(id)!=graph.extents.at(backing) ||
          graph.Samples(id,0)!=1u || graph.Samples(backing,0)!=1u ||
-         graph.ColorFormat(id,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8 ||
-         graph.ColorFormat(backing,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8)return false;
+         graph.ColorFormat(id,NativeColorFormat::Unknown)!=graph.ColorFormat(backing,NativeColorFormat::Unknown) ||
+         (graph.ColorFormat(id,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8 &&
+          graph.ColorFormat(id,NativeColorFormat::Unknown)!=NativeColorFormat::GammaRgba16Unorm))return false;
       continue;
     }
     if(!charge(id,false,false))return false;
