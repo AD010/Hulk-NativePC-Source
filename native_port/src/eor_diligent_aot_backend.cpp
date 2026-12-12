@@ -192,7 +192,9 @@ static void ValidateSourceOriginalMaterialPass(
       native_color==NativeColorFormat::Rgba8 ?
           Diligent::TEX_FORMAT_RGBA8_UNORM :
       native_color==NativeColorFormat::Rgba16Float ?
-          Diligent::TEX_FORMAT_RGBA16_FLOAT : Diligent::TEX_FORMAT_UNKNOWN;
+          Diligent::TEX_FORMAT_RGBA16_FLOAT :
+      native_color==NativeColorFormat::GammaRgba16Unorm ?
+          Diligent::TEX_FORMAT_RGBA16_UNORM : Diligent::TEX_FORMAT_UNKNOWN;
   const Diligent::TEXTURE_FORMAT depth =
       formats.depth==NativeDepthFormat::D24S8 ?
           Diligent::TEX_FORMAT_D24_UNORM_S8_UINT :
@@ -311,7 +313,9 @@ static void ValidateSourceOriginalMaterialPass(
         const auto extent=graph.extents.find(id);
         const auto fmt=graph.ColorFormat(id,NativeColorFormat::Unknown);
         const auto native_format=fmt==NativeColorFormat::Rgba8 ? Diligent::TEX_FORMAT_RGBA8_UNORM :
-            fmt==NativeColorFormat::Rgba16Float ? Diligent::TEX_FORMAT_RGBA16_FLOAT : Diligent::TEX_FORMAT_UNKNOWN;
+            fmt==NativeColorFormat::Rgba16Float ? Diligent::TEX_FORMAT_RGBA16_FLOAT :
+            fmt==NativeColorFormat::GammaRgba16Unorm ? Diligent::TEX_FORMAT_RGBA16_UNORM :
+            Diligent::TEX_FORMAT_UNKNOWN;
         if(!graph.HasColor(id) || extent==graph.extents.end() ||
            extent->second!=graph.extents.at(target) || graph.Samples(id,0)!=samples ||
            native_format==Diligent::TEX_FORMAT_UNKNOWN || gpu.RTVFormats[slot]!=native_format ||
@@ -398,7 +402,9 @@ DiligentEorDirectBackend::DiligentEorDirectBackend(
       formats.color==NativeColorFormat::Rgba8 ?
           Diligent::TEX_FORMAT_RGBA8_UNORM :
       formats.color==NativeColorFormat::Rgba16Float ?
-          Diligent::TEX_FORMAT_RGBA16_FLOAT : Diligent::TEX_FORMAT_UNKNOWN;
+          Diligent::TEX_FORMAT_RGBA16_FLOAT :
+      formats.color==NativeColorFormat::GammaRgba16Unorm ?
+          Diligent::TEX_FORMAT_RGBA16_UNORM : Diligent::TEX_FORMAT_UNKNOWN;
   const Diligent::TEXTURE_FORMAT depth =
       formats.depth==NativeDepthFormat::D24S8 ?
           Diligent::TEX_FORMAT_D24_UNORM_S8_UINT :
@@ -1318,7 +1324,9 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
         mrt_owners=mrt->owners;
         for(uint32_t slot=0;slot<*count;++slot)
           attachments.RTVFormats[slot]=mrt->formats[slot]==NativeColorFormat::Rgba8 ?
-              Diligent::TEX_FORMAT_RGBA8_UNORM : Diligent::TEX_FORMAT_RGBA16_FLOAT;
+              Diligent::TEX_FORMAT_RGBA8_UNORM :
+              mrt->formats[slot]==NativeColorFormat::GammaRgba16Unorm ?
+                  Diligent::TEX_FORMAT_RGBA16_UNORM : Diligent::TEX_FORMAT_RGBA16_FLOAT;
       }
       for(uint32_t slot=*count;slot<std::size(attachments.RTVFormats);++slot)
         attachments.RTVFormats[slot]=Diligent::TEX_FORMAT_UNKNOWN;
