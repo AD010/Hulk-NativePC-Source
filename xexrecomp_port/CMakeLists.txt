@@ -66,6 +66,14 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
+# Verify that the EoR HLE dispatcher can be removed from the SDK fixture
+# without depending on unrelated body text before compiling shader/UP tests.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_6534_eor_dispatch.py" "${SDK}"
+    RESULT_VARIABLE eor_dispatch_test_status)
+if(NOT eor_dispatch_test_status EQUAL 0)
+    message(FATAL_ERROR "USA 6534 EoR HLE dispatch normalization regression failed")
+endif()
 # Exercise the real patched shader functions before the expensive host build.
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
