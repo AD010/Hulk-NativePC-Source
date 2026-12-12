@@ -32,7 +32,25 @@ struct GraphicsPipelineDesc;
 namespace hulk::eor::gpu {
 // Explicit original EoR game color/depth format evidence must be converted
 // to these host formats by the caller; never select one from surface size.
-enum class NativeColorFormat : uint8_t { Unknown, Rgba8, Rgba16Float };
+// Xenos format 1 is kept in linear 16-bit UNORM so host blending stays
+// linear. It is distinct from ordinary RGBA8 and true FP16.
+enum class NativeColorFormat : uint8_t { Unknown, Rgba8, Rgba16Float, GammaRgba16Unorm };
+constexpr NativeColorFormat NativeColorFormatFromXenos(uint32_t format) noexcept {
+  switch(format) {
+    case 0u:return NativeColorFormat::Rgba8;
+    case 1u:return NativeColorFormat::GammaRgba16Unorm;
+    case 7u:return NativeColorFormat::Rgba16Float;
+    default:return NativeColorFormat::Unknown;
+  }
+}
+constexpr uint32_t XenosColorEncodingFromNative(NativeColorFormat format) noexcept {
+  switch(format) {
+    case NativeColorFormat::Rgba8:return 0u;
+    case NativeColorFormat::GammaRgba16Unorm:return 1u;
+    case NativeColorFormat::Rgba16Float:return 7u;
+    default:return 0xffffffffu;
+  }
+}
 enum class NativeDepthFormat : uint8_t { Unknown, D24S8, D32Float, None, D24FS8 };
 // A scalar AOT sampler consumes the logical components returned by its
 // source TFETCH. For a native RGBA Resolve, the original format-6 B,G,R,A
@@ -465,7 +483,8 @@ inline std::optional<OriginalNativeMrtAttachments> PlanOriginalNativeMrtAttachme
     const auto samples=graph.sample_counts.find(id);
     if(extent==graph.extents.end() || extent->second!=*a.extent ||
        format==graph.color_formats.end() ||
-       (format->second!=NativeColorFormat::Rgba8 && format->second!=NativeColorFormat::Rgba16Float) ||
+       (format->second!=NativeColorFormat::Rgba8 && format->second!=NativeColorFormat::Rgba16Float &&
+         format->second!=NativeColorFormat::GammaRgba16Unorm) ||
        samples==graph.sample_counts.end() ||
        (samples->second!=1u && samples->second!=2u && samples->second!=4u))return {};
     if(slot && result.samples!=samples->second)return {};
@@ -529,7 +548,8 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
        (samples!=1 && samples!=2 && samples!=4 && samples!=8))return false;
     const auto format=graph.ColorFormat(id,NativeColorFormat::Unknown);
     if(!depth && format!=NativeColorFormat::Rgba8 &&
-       format!=NativeColorFormat::Rgba16Float)return false;
+       format!=NativeColorFormat::Rgba16Float &&
+       format!=NativeColorFormat::GammaRgba16Unorm)return false;
     const uint64_t bytes=uint64_t(size.width)*size.height*samples*
         (depth?8u:format==NativeColorFormat::Rgba8?4u:8u);
     if(bytes>remaining)return false;
@@ -664,8 +684,9 @@ inline std::optional<uint32_t> PlanOriginalNativePipelineSamples(
     if(depth)encoding=graph.float24_depth_owners.contains(owner)?1u:0u;
     else {
       const auto format=graph.ColorFormat(owner,NativeColorFormat::Unknown);
-      if(format!=NativeColorFormat::Rgba8 && format!=NativeColorFormat::Rgba16Float)return false;
-      encoding=format==NativeColorFormat::Rgba16Float?7u:0u;
+      if(format!=NativeColorFormat::Rgba8 && format!=NativeColorFormat::Rgba16Float &&
+         format!=NativeColorFormat::GammaRgba16Unorm)return false;
+      encoding=XenosColorEncodingFromNative(format);
     }
     if(description && !xdk::MatchesLogicalSurface(*description,owner,*extent,n,encoding,depth))return false;
     if(samples && (samples!=n || logical!=*extent))return false;
@@ -740,9 +761,8 @@ ResolveOriginalXdkSurfaceFormats(
   // Xbox original color format 1 is GAMMA, not RGBA8 linear.
   // 7 is true FP16x4; 0 is UNORM8x4. Other original Xenos formats
   // (10:10:10:2, signed FP10, 16:16 etc.) require explicit conversion.
-  if(color_code==0u)result.format.color=NativeColorFormat::Rgba8;
-  else if(color_code==7u)result.format.color=NativeColorFormat::Rgba16Float;
-  else return std::nullopt;
+  result.format.color=NativeColorFormatFromXenos(color_code);
+  if(result.format.color==NativeColorFormat::Unknown)return std::nullopt;
   if(guest.original_depth_guest_object && depth_consumed) {
     // Multisampled storage is independent of shader execution. The graph
     // planner authenticates the attachment here; the immutable pixel
