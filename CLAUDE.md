@@ -18,13 +18,18 @@ agents. It is not a claim that the native port is complete.
    assets, keep reversible INI/install/rollback. Never treat Xbox XEX
    callsites or texture formats as original PC source evidence.
 
-Work only inside the existing `AD010/Hulk-NativePC-Source` branch `main`
-unless the owner explicitly requests another branch or repository. The
-owner's actual USA XEX, game assets, title updates, saves and copyrighted
-outputs belong **only in private local/runner storage**. Never publish game
+Work only inside the existing `AD010/Hulk-NativePC-Source` branch `main`. This is a mandatory single-branch rule for every agent, all parallel chats, both workstreams and future sessions; do not create or use feature, work, fix, experiment, chat-specific branches, worktrees, forks or pull requests. Read `BRANCH_POLICY.md` and run `python ci/require_main_branch.py` before code work/builds. Re-fetch `main` before every commit and use an expected-HEAD check; on a concurrent update, re-apply the patch to the new HEAD and never force-push. The owner may change this policy only by editing `BRANCH_POLICY.md` on `main`. The owner's actual USA XEX, game assets, title updates, saves and copyrighted outputs belong **only in private local/runner storage**. Never publish game
 binaries, GPU captures containing game assets, generated guest PPC source,
 private original SPIR-V/shader bytes, private logs, secrets or token values.
 Preserve upstream licenses and notices.
+
+## Mandatory single-branch operation
+
+- `main` is the only writable branch for NativePC, PC2008 Bridge, decompilation, documentation, tests and CI.
+- Never create/switch/push task branches, worktrees or forks, and do not open PRs for normal work. Experiments stay opt-in and explicitly separated under the existing `native_port/dev/` or `ci/` paths on `main`; disposable experiments stay outside the repository.
+- All parallel chats share `main`: fetch current HEAD immediately before every write; the new commit must parent that exact HEAD and the ref update must use an expected-SHA lease. If the lease fails, inspect intervening commits and re-apply only the still-needed patch. Never force-push, reset or overwrite.
+- The build and source-preflight entrypoints enforce this rule through `ci/require_main_branch.py`. Keep GitHub Actions jobs restricted to `refs/heads/main`.
+- Existing non-main refs are historical read-only references. Do not revive them. Remove one only after proving no open PR, unique unmerged content or active parallel-session dependency.
 
 ## Actual source layout (no unnecessary new repositories)
 

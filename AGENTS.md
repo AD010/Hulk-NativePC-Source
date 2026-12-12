@@ -20,7 +20,7 @@ the newest compatible private checkpoint, verifying hashes. If a particular
 source is inaccessible, name that exact locator and permission boundary and
 continue with all other available evidence.
 
-Resume at actual main HEAD, inspect recent changes, and preserve concurrent work.
+Resume at the actual main HEAD and follow BRANCH_POLICY.md: main is the only writable branch for every chat and workstream. Never create or switch to feature/work/experiment branches, worktrees or PRs. Before every write, re-fetch main and use an expected-HEAD check; if another chat advanced it, rebase the patch logically onto the new main and retry without force. The executable guard is ci/require_main_branch.py. Preserve concurrent work.
 Use the existing source tests and one manual Release workflow. Do not dispatch
 a build without owner approval. Keep original game data and captures private.
 Before publishing NativePC changes that affect code, tests, build configuration

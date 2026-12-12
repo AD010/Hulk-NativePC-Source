@@ -65,6 +65,11 @@ function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$dir) {
   } finally { Pop-Location }
 }
 try {
+  # All workstreams and agents use the one shared main branch. Reject task branches.
+  Require-Command 'git'
+  Require-Command 'python'
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/require_main_branch.py')) $Source
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_main_branch_policy.py')) $Source
   # EU PAL+TU1 is a NEW PPC codegen target, NOT a drop-in USA XEX.
   # Keep its original executable, real 30 overlay archives and decoded
   # delta resources isolated from main's USA generated C++, profile and ZIP.

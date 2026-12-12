@@ -7,6 +7,8 @@
 
 Continue from the newest verified state. A new chat, context limit, model change, subscription change, or missing local workspace is **not** a reason to restart a completed operation.
 
+**Single-branch rule for all sessions:** `main` is the only writable branch in `AD010/Hulk-NativePC-Source`, including the PC2008 Bridge and decompilation workstreams. All ChatGPT chats and coding agents must edit and commit directly to the latest `main`; never create/use feature, work, fix, experiment or chat-specific branches, worktrees, forks or routine PRs. Read `BRANCH_POLICY.md` and run `python ci/require_main_branch.py` before source/build work. Re-fetch `main` before each commit, require the expected HEAD to match and re-apply after concurrent commits. Never force-push, reset or overwrite. Existing non-main refs are read-only historical references until safely removed.
+
 Before saying that prior files or context are unavailable:
 
 1. Search the ChatGPT Library for the latest Hulk NativePC, PC2008, Bridge, and decompilation handoffs.

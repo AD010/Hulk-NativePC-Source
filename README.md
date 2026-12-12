@@ -2,6 +2,8 @@
 
 This public repository contains project source code and build scripts, not game data.
 
+**Contribution rule:** `main` is the only writable branch for every agent, chat and workstream. Do not create feature/experiment branches, worktrees, forks or routine pull requests. Read [BRANCH_POLICY.md](BRANCH_POLICY.md); the source-preflight and Windows build entrypoints enforce the main-only rule.
+
 **The Incredible Hulk (2008)** is owned by its respective rights holders. No Xbox 360 `default.xex`, XEXP Title Update, ARC/IND files, game assets, decrypted PPC images, or generated guest-code output may be committed here.
 
 The project's production rendering implementation is the **native EoR Vulkan renderer** in `native_port/`: the Windows game target builds and links its original EoR resource, shader/material, Diligent/Vulkan and frame-execution components. The direct XEXRecomp work under `xexrecomp_port/` is the migration of the guest/runtime side; it must retain EoR as the primary renderer rather than silently replace it with the upstream SDK renderer.

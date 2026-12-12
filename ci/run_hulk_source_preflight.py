@@ -54,6 +54,13 @@ def main():
             for name, script in scripts:
                 print(name + '\n' + script)
             return 0
+        # Enforce the same single-branch rule as the Windows build entrypoint.
+        for check in ('require_main_branch.py', 'test_main_branch_policy.py'):
+            result = subprocess.run(
+                [sys.executable, str(ROOT / 'ci' / check)], cwd=ROOT, check=False,
+            )
+            if result.returncode:
+                return result.returncode
         pwsh = shutil.which('pwsh')
         if not pwsh:
             raise ValueError('PowerShell 7 (pwsh) is required for the identical Windows Release gate')
