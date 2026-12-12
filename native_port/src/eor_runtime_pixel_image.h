@@ -82,7 +82,7 @@ inline std::optional<RuntimePixelLayout> DecodeRuntimePixelLayout(
      uint64_t(p.height+p.block-1u)/p.block>8192u ||
      p.mip_max_level>max_valid_mip ||
      (p.mip_max_level && (!p.mip_address || p.mip_address>=0x20000000u)) ||
-     (p.mip_max_level && ((p.width&(p.width-1u)) || (p.height&(p.height-1u))) ||
+     (p.mip_max_level && ((p.width&(p.width-1u)) || (p.height&(p.height-1u)))) ||
      (p.mip_max_level && p.packed_mips && !p.tiled))return {};
   if(p.packed_mips && std::min(p.width,p.height)<=16u) {
     const auto log_w=std::bit_width(p.width-1u),log_h=std::bit_width(p.height-1u);
