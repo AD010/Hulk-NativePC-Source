@@ -87,11 +87,31 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@", job)
         self.assertNotIn("Hulk-NativePC-Compiled-", job)
 
-    def test_manual_workflow_remains_the_only_trigger(self):
+    def test_renderer_changes_get_a_bounded_native_port_push_gate(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
-        self.assertNotIn("\n  push:", text)
+        self.assertIn("\n  push:", text)
         self.assertNotIn("\n  pull_request:", text)
+        push = text.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        for required in (
+            ".github/workflows/hulk-free-windows.yml",
+            "ci/eor_native_prefix_queue_test.cpp",
+            "ci/eor_native_guest_signal_service_test.cpp",
+            "ci/eor_runtime_pixel_image_test.cpp",
+            "ci/test_hulk_xex_context_bridge.py",
+            "ci/test_hulk_rectlist_gpu_preflight.py",
+            "native_port/tests/xenos_cube_gamma_curve_test.cpp",
+            "native_port/src/eor_diligent_*",
+            "native_port/src/eor_runtime_pixel_image.*",
+            "native_port/src/eor_native_frame_executor.*",
+            "native_port/src/eor_xdk_*",
+            "native_port/src/eor_usa_material_textures.*",
+        ):
+            self.assertIn(required, push)
+        self.assertIn("github.event_name == 'push'", text)
+        # Other release candidates must remain manual-only.
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'", text)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)
 
 
 if __name__ == "__main__":
