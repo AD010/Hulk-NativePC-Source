@@ -62,7 +62,20 @@ class NativePrefixQueue final {
   static_assert(Slots>0 && Commands>0 && Draws>0);
   static_assert(std::is_nothrow_move_constructible_v<Payload>);
  public:
-  struct Entry {NativePrefixRange range;Payload payload;std::optional<NativeSegmentBoundary> checkpoint{};};
+  static constexpr std::size_t CheckpointsPerEntry=16;
+  struct Entry {
+    NativePrefixRange range;
+    Payload payload;
+    std::optional<NativeSegmentBoundary> checkpoint{};
+    std::array<NativeSegmentBoundary,CheckpointsPerEntry-1> checkpoint_tail{};
+    uint8_t checkpoint_tail_count=0;
+    std::size_t CheckpointCount() const noexcept {
+      return checkpoint?1u+checkpoint_tail_count:0u;
+    }
+    const NativeSegmentBoundary& CheckpointAt(std::size_t index) const noexcept {
+      return index?checkpoint_tail[index-1u]:*checkpoint;
+    }
+  };
   bool Begin(uint64_t frame) noexcept {
     if(!frame || frame<=frame_ || (frame_ && !closed_))return false;
     frame_=frame;position_={};chronology_=NativeSegmentChronology{};valid_=true;closed_=false;return true;
@@ -97,6 +110,18 @@ class NativePrefixQueue final {
     if(!Active(frame) || mark.prefix!=position_.command ||
        !chronology.Append(mark,position_.command,mark.device)) {
       Invalidate(frame);return NativePrefixAdmission::Invalid;
+    }
+    // Ticket issues commonly arrive in bursts without an intervening
+    // Draw delta. Keep their exact order in one bounded FIFO entry instead
+    // of spending one of the 128 transport slots per ticket.
+    if(count_) {
+      auto& tail=entries_[(first_+count_-1u)%Slots];
+      if(tail && tail->range.frame==frame && tail->checkpoint &&
+         tail->range.command_begin==position_.command &&
+         tail->checkpoint_tail_count<tail->checkpoint_tail.size()) {
+        tail->checkpoint_tail[tail->checkpoint_tail_count++]=mark;
+        chronology_=chronology;return NativePrefixAdmission::Accepted;
+      }
     }
     if(count_==Slots) {Invalidate(frame);return NativePrefixAdmission::Full;}
     entries_[(first_+count_)%Slots].emplace(Entry{
