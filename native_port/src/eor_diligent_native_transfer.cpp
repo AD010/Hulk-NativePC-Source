@@ -17,7 +17,8 @@ bool ResolveNativeColorRegion(Diligent::IRenderDevice* device,Diligent::IDeviceC
   // Same format and usage class as the existing full color Resolve.
   // Diligent allocates TRANSFER_SRC and TRANSFER_DST for these images.
   const auto format=source->GetDesc().Format;
-  if(!device || (format!=TEX_FORMAT_RGBA8_UNORM && format!=TEX_FORMAT_RGBA16_FLOAT) ||
+  if(!device || (format!=TEX_FORMAT_RGBA8_UNORM &&
+      format!=TEX_FORMAT_RGBA16_UNORM && format!=TEX_FORMAT_RGBA16_FLOAT) ||
      source->GetState()==RESOURCE_STATE_UNKNOWN || source->GetState()==RESOURCE_STATE_UNDEFINED ||
      destination->GetState()==RESOURCE_STATE_UNKNOWN)return false;
   RefCntAutoPtr<IRenderDeviceVk> vk_device(device,IID_RenderDeviceVk);
@@ -70,6 +71,7 @@ bool SubmitNativeImageTransfer(Diligent::IRenderDevice* device,Diligent::IDevice
   bool packed_depth=false;
   switch(source->GetDesc().Format) {
     case TEX_FORMAT_RGBA8_UNORM:
+    case TEX_FORMAT_RGBA16_UNORM:
     case TEX_FORMAT_RGBA16_FLOAT: break;
     case TEX_FORMAT_D24_UNORM_S8_UINT:
     case TEX_FORMAT_D32_FLOAT_S8X24_UINT:
