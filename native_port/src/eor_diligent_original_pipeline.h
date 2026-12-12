@@ -18,6 +18,22 @@ struct IPipelineState;
 struct IShaderResourceBinding;
 }
 namespace hulk::eor::gpu {
+// Map the exact Xenos render-target encoding to its native working attachment.
+// Format 1 is gamma-coded RGBA8 in guest memory, but the live Vulkan target is
+// linear RGBA16_UNORM until the post-blend PWL resolve. It is NOT FP16.
+inline constexpr Diligent::TEXTURE_FORMAT OriginalXenosRenderTargetTextureFormat(
+    uint32_t xenos_color_format) noexcept {
+  switch(xenos_color_format) {
+    case 0u: return Diligent::TEX_FORMAT_RGBA8_UNORM;
+    case 1u: return Diligent::TEX_FORMAT_RGBA16_UNORM;
+    case 7u: return Diligent::TEX_FORMAT_RGBA16_FLOAT;
+    default: return Diligent::TEX_FORMAT_UNKNOWN;
+  }
+}
+static_assert(OriginalXenosRenderTargetTextureFormat(0u)==Diligent::TEX_FORMAT_RGBA8_UNORM);
+static_assert(OriginalXenosRenderTargetTextureFormat(1u)==Diligent::TEX_FORMAT_RGBA16_UNORM);
+static_assert(OriginalXenosRenderTargetTextureFormat(7u)==Diligent::TEX_FORMAT_RGBA16_FLOAT);
+static_assert(OriginalXenosRenderTargetTextureFormat(2u)==Diligent::TEX_FORMAT_UNKNOWN);
 // The native presenter draws a WORLD viewport over every host output but
 // centers ORIGINAL 16:9 console HUD to preserve readable, unstretched UI.
 // Only live-source-verified owners may select a nondefault viewport. Offscreen

@@ -34,6 +34,22 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 class NativeEorLinkCoverage(unittest.TestCase):
 
+    def test_live_material_pipeline_uses_exact_xenos_attachment_formats(self):
+        root = ROOT / "native_port" / "src"
+        pipeline = (root / "eor_diligent_original_pipeline.h").read_text(encoding="utf-8")
+        producer = (root / "eor_live_material_producer.h").read_text(encoding="utf-8")
+        self.assertIn("case 1u: return Diligent::TEX_FORMAT_RGBA16_UNORM;", pipeline)
+        self.assertIn("OriginalXenosRenderTargetTextureFormat(1u)==Diligent::TEX_FORMAT_RGBA16_UNORM", pipeline)
+        body = producer.split("inline VerifiedOriginalGraphicsPass OriginalScalarPass(", 1)[1].split(
+            "inline std::vector<VerifiedNativeMaterialImage> OriginalScalarVertexImages(", 1
+        )[0]
+        self.assertIn("state.RTVFormats[0]=OriginalXenosRenderTargetTextureFormat(", body)
+        self.assertIn("XenosColorEncodingFromNative(color)", body)
+        self.assertIn("state.RTVFormats[slot]=OriginalXenosRenderTargetTextureFormat(", body)
+        self.assertIn("XenosColorEncodingFromNative(mrt->formats[slot])", body)
+        self.assertNotIn("TEX_FORMAT_RGBA16_FLOAT", body)
+
+
     def test_native_regional_resolve_pixel_fixture_uses_current_api(self):
         # #404: the Vulkan pixel fixture is outside core CTest.
         # Reject the obsolete scratch-buffer ABI before private codegen.

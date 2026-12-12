@@ -293,9 +293,8 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   const auto color=format.original_graph.ColorFormat(pass.original_color_owner,format.color);
   auto& state=pass.exact_render_state;
   state.NumRenderTargets=1;
-  state.RTVFormats[0]=color==NativeColorFormat::Rgba8 ?
-      TEX_FORMAT_RGBA8_UNORM : color==NativeColorFormat::Rgba16Float ?
-      TEX_FORMAT_RGBA16_FLOAT : TEX_FORMAT_UNKNOWN;
+  state.RTVFormats[0]=OriginalXenosRenderTargetTextureFormat(
+      XenosColorEncodingFromNative(color));
   const auto mask=call.observed_shader_constants->fixed_graphics_state->ReadOriginalXenosRegister(0x2104u);
   const auto count=mask ? OriginalDrawColorAttachmentCount(*call.observed_vs_matrices,*mask) : std::nullopt;
   if(!count)throw std::invalid_argument("Original scalar MRT selection unavailable");
@@ -312,8 +311,8 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
     state.NumRenderTargets=static_cast<Uint8>(mrt->count);
     pass.original_mrt_color_owners=mrt->owners;
     for(uint32_t slot=0;slot<mrt->count;++slot)
-      state.RTVFormats[slot]=mrt->formats[slot]==NativeColorFormat::Rgba8 ?
-          TEX_FORMAT_RGBA8_UNORM : TEX_FORMAT_RGBA16_FLOAT;
+      state.RTVFormats[slot]=OriginalXenosRenderTargetTextureFormat(
+          XenosColorEncodingFromNative(mrt->formats[slot]));
   }
   const auto depth_encoding=format.original_graph.DepthFormat(
       call.observed_vs_matrices->original_depth_guest_object,format.depth);
