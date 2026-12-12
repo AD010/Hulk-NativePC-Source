@@ -12,7 +12,8 @@ namespace hulk::eor::gpu {
 // completed scene is copied to an ordinary 8-bit Windows presentation image.
 // Alpha is copied unchanged. It uses an immutable SPIR-V module; no runtime
 // GLSL/HLSL compiler is required.
-inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv() {
+inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv(
+    int32_t source_delta_x=0,int32_t source_delta_y=0) {
   std::vector<uint32_t> w{0x07230203u,0x00010000u,0u,0u,0u};
   uint32_t next=1;
   const auto id=[&] {return next++;};
@@ -76,6 +77,8 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv() {
     return result(43u,type_int,{uint32_t(value)});
   };
   const auto lod_zero=iconst(0);
+  const auto source_delta=result(44u,type_int2,{
+      iconst(source_delta_x),iconst(source_delta_y)});
 
   // SPIR-V module logical layout requires all constants before global
   // OpVariable declarations.
@@ -91,8 +94,9 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv() {
   const auto frag=result(61u,type_float4,{frag_coord});
   const auto pixel_f=result(79u,type_float2,{frag,frag,0u,1u});
   const auto pixel_i=result(110u,type_int2,{pixel_f});
+  const auto source_pixel=result(128u,type_int2,{pixel_i,source_delta}); // OpIAdd
   const auto image=result(61u,type_image,{source});
-  const auto color=result(95u,type_float4,{image,pixel_i,2u,lod_zero});
+  const auto color=result(95u,type_float4,{image,source_pixel,2u,lod_zero});
   const auto component=[&](uint32_t index) {
     return result(81u,type_float,{color,index});
   };
