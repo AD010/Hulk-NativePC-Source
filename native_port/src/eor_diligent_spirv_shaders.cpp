@@ -306,7 +306,7 @@ Diligent::IShader* DiligentAotShaderModules::GetOrCreate(
   if(signature) {
     if(signature->front_facing) {
       const auto specialized=aot::RectFrontFacingConstantTrue(
-          xbox_cube_gamma_mask?std::span<const uint32_t>(lowered):std::span<const uint32_t>(binary->spirv));
+          !lowered.empty()?std::span<const uint32_t>(lowered):std::span<const uint32_t>(binary->spirv));
       if(!specialized)throw std::invalid_argument("RECTLIST FrontFacing lowering unsupported");
       lowered=*specialized;
     }
@@ -547,7 +547,7 @@ void DiligentAotShaderModules::CheckpointDriverCache() noexcept {
 }
 bool DiligentAotShaderModules::HasBaseModule(const aot::Digest& digest,aot::Stage stage) const noexcept {
   return state_ && state_->modules.contains(std::make_tuple(
-      digest,stage,uint16_t{0},false,false,Depth20e4Mode::None));
+      digest,stage,uint16_t{0},false,false,Depth20e4Mode::None,uint8_t{0}));
 }
 std::size_t DiligentAotShaderModules::ModuleCount() const noexcept {
   return state_ ? state_->modules.size() : 0;
