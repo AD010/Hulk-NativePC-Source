@@ -25,7 +25,7 @@ void Init();
 DISPATCH = """#include "cpu/dispatch.h"
 namespace dispatch {
 #ifdef _WIN32
-// the recompiled code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
+// the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {
     g_mappings = reinterpret_cast<const PPCFuncMapping*>(GetProcAddress(m, "PPCFuncMappings"));
     g_import_list = reinterpret_cast<const PPCImport*>(GetProcAddress(m, "PPCImports"));
