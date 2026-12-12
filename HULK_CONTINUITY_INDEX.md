@@ -110,6 +110,17 @@ Therefore:
 - Keep proprietary game data and generated game-derived payloads out of the public source repository.
 - No duplicate project copies, new repositories, parallel workflows, or unrelated experimental directories.
 
+## Single-branch enforcement status — 2026-12-12
+
+- The repository owner requires `main` to be the only writable branch for all future chats, agents and workstreams. This includes `native_port/`, `pc2008_mod/`, XEX/PC decompilation, CI, tests and documentation.
+- Policy document: `BRANCH_POLICY.md`. Agent instructions: `AGENTS.md`, `CLAUDE.md`, this index and `README.md`.
+- Executable enforcement: `ci/require_main_branch.py`; regression coverage: `ci/test_main_branch_policy.py`. Both `native_port/BUILD_WINDOWS.ps1` and `ci/run_hulk_source_preflight.py` invoke the guard and policy tests before their normal work.
+- Policy commit: `2b09d3d3c74c031965dab5d690d0a4edfe10cf89` ("Enforce one shared main branch across all project sessions"). Eight isolated policy unit tests passed. This is **not** a full source-preflight or Windows Release result.
+- The prior shader-cache/rectlist work branch was fast-forwarded into `main` before the policy commit. At this checkpoint it has no unique commits relative to `main`; do not continue work there.
+- At this checkpoint GitHub listed 27 refs in total: `main` plus 26 historical/parallel refs. Do not check out or push any non-main ref. Branches containing open PR work or unique parallel GPU/runtime experiments must remain untouched unless the owner explicitly schedules their safe integration.
+- The GitHub connection available to this session exposes ref reads and ref updates, but no branch-ref deletion or branch-protection/ruleset mutation. The ruleset listing returned empty; the branch-protection endpoint was not readable by this connection. Therefore historical refs have **not** been deleted and server-side ref-creation restrictions have **not** been installed. Do not claim either operation has happened. The executable guard and agent instructions are committed, but a repository-admin capable GitHub session is required to delete refs or install server-side branch restrictions.
+- Latest inspected Actions run `49029094073` was still in progress on older source SHA `bc53210a4f446d10980914fa258cfcf729cb0623`; it does not validate the later structural cleanup or this policy commit. Re-fetch its result and the actual `main` HEAD before reporting CI status.
+
 ## Mandatory first response in a new chat or agent session
 
 Do not ask the owner to restate the project or upload old files before checking the sources above. First establish:
