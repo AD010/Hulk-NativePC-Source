@@ -103,8 +103,9 @@ class NativePrefixQueue final {
     return NativePrefixAdmission::Accepted;
   }
   // Tickets may arrive after their command delta was already accepted.
-  // Preserve them as independent FIFO entries without advancing draw or
-  // command positions. A checkpoint is not evidence of GPU completion.
+  // Preserve each ticket and its ordering, but batch adjacent labels at the
+  // same command prefix into one FIFO entry. A checkpoint is not evidence
+  // of GPU completion and never advances Draw/command positions.
   NativePrefixAdmission PushCheckpoint(uint64_t frame,NativeSegmentBoundary mark,Payload&& empty) noexcept {
     auto chronology=chronology_;
     if(!Active(frame) || mark.prefix!=position_.command ||
