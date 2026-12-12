@@ -127,7 +127,10 @@ std::optional<Diligent::GraphicsPipelineDesc> DeriveOriginalXdkGraphicsPipelineS
   for(uint32_t slot=0;slot<source_proven_attachments.NumRenderTargets;++slot) {
     const auto state=xdk::ReadOriginalColorSlotState(source,slot);
     if(!state)return {};
-    const auto expected_color=state->format==0u ?
+    // Xenos format 1 is gamma-encoded 8:8:8:8, but its physical
+    // storage is still linear-format RGBA8_UNORM. The matching PS module
+    // applies the original forward PWL transfer before writing this target.
+    const auto expected_color=(state->format==0u || state->format==1u) ?
         TEX_FORMAT_RGBA8_UNORM : state->format==7u ?
         TEX_FORMAT_RGBA16_FLOAT : TEX_FORMAT_UNKNOWN;
     if(expected_color==TEX_FORMAT_UNKNOWN ||
@@ -246,7 +249,12 @@ bool MatchesOriginalXdkGraphicsState(
   const auto derived=DeriveOriginalXdkGraphicsPipelineState(
       source,original.exact_render_state,original.original_rect_list,original.exact_render_state.SmplDesc.Count);
   const auto alpha=ResolveOriginalScalarAlpha(source);
-  if(!derived || !alpha || (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
+  const auto target_gamma=derived ?
+      xdk::ReadOriginalRenderTargetGammaMask(source,derived->NumRenderTargets) :
+      std::optional<uint8_t>{};
+  if(!derived || !alpha || !target_gamma ||
+     *target_gamma!=original.original_render_target_gamma_mask ||
+     (alpha->flags && !original.original_scalar_alpha_test_verified))return false;
   if((derived->DSVFormat==Diligent::TEX_FORMAT_D32_FLOAT_S8X24_UINT)!=
      (original.original_depth20e4_mode!=Depth20e4Mode::None))return false;
   if(original.original_depth20e4_mode!=Depth20e4Mode::None &&
@@ -399,7 +407,9 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
     throw std::invalid_argument("Unverified implicit D24FS8 sample raster contract");
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex,0,false,false,
       implicit_sample?*mode:Depth20e4Mode::None);
-  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,pass.original_xbox_cube_gamma_mask,pass.original_rect_list,pass.original_rect_perspective_disabled,*mode);
+  auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,
+      pass.original_xbox_cube_gamma_mask,pass.original_rect_list,
+      pass.original_rect_perspective_disabled,*mode,pass.original_render_target_gamma_mask);
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");
   auto graphics=state;
