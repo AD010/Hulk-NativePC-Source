@@ -1322,7 +1322,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_native_eor_actual_worker_backbuffer_feedback(self):
         hook = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
         header = (ROOT / "native_port/src/eor_xdk_hook_bridge.h").read_text()
-        menu = (ROOT / "native_port/src/pc_menu.cpp").read_text()
+        menu = (ROOT / "native_port/dev/legacy_native_x/pc_menu.cpp").read_text()
         options = (ROOT / "native_port/src/native_pc_options_store.cpp").read_text()
         self.assertIn("EorWorkerStatus GetEorWorkerStatus() noexcept", header)
         self.assertIn("g_eor_ready_backbuffers.fetch_add(1", hook)
@@ -2012,13 +2012,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
     def test_original_menu_is_default_and_exit_posts_real_window_close(self):
         app=(ROOT / "native_port/src/incredible_hulk_app.h").read_text()
         bridge=(ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
-        overlay=(ROOT / "native_port/src/pc_menu.h").read_text()
+        overlay=(ROOT / "native_port/dev/legacy_native_x/pc_menu.h").read_text()
         window=(ROOT / "native_port/src/launcher/game_window.cpp").read_text()
         self.assertIn("if(!hulk::PcDebugOverlayEnabled())return;",app)
         self.assertIn("HULK_DEBUG_IMGUI_MENU",overlay)
         self.assertIn("#if defined(HULK_EOR_ONLY)",overlay)
         self.assertIn("inline bool PcMenuIsOpen() noexcept {return false;}",overlay)
-        self.assertIn("if(NOT HULK_EOR_ONLY)\n    target_sources(incredible_hulk PRIVATE src/pc_menu.cpp)",TARGET.read_text())
+        self.assertIn("if(NOT HULK_EOR_ONLY)\n    target_sources(incredible_hulk PRIVATE dev/legacy_native_x/pc_menu.cpp)",TARGET.read_text())
         self.assertIn("PcDebugOverlayEnabled() && key_down && wp == VK_F10",window)
         self.assertIn("PostMessageW(hwnd,WM_CLOSE,0,0)",window)
         self.assertIn("if(hulk::GameWindowRequestClose())",bridge)
@@ -2229,9 +2229,9 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertEqual(cmake.count(link_target),1)
         self.assertEqual(cmake.count(copy_runtime),1)
         self.assertIn(copy_runtime,links[0])
-        self.assertTrue(any("target_sources(incredible_hulk PRIVATE src/pc_menu.cpp)" in block
+        self.assertTrue(any("target_sources(incredible_hulk PRIVATE dev/legacy_native_x/pc_menu.cpp)" in block
                             for block in legacy_blocks))
-        self.assertNotIn("target_sources(incredible_hulk PRIVATE src/pc_menu.cpp)",links[0])
+        self.assertNotIn("target_sources(incredible_hulk PRIVATE dev/legacy_native_x/pc_menu.cpp)",links[0])
         self.assertIn('if(WIN32 AND NOT HULK_EOR_ONLY)',cmake)
         generator=(ROOT / "native_port/tools/gen_native_x_hooks.py").read_text()
         direct=generator.split('#if defined(HULK_EOR_ONLY)',1)[1].split('#else',1)[0]
