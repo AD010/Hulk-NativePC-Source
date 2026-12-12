@@ -6933,6 +6933,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       size_t draw_count;
       EorProfileClock::time_point start=EorProfileClock::now(),phase_start=start;
       std::array<double,6> ms{};
+      double native_wait_ms=0.0,native_flush_ms=0.0,native_replay_record_ms=0.0;
+      uint32_t native_wait_calls=0,native_flush_calls=0;
       unsigned phase=0;
       void Mark(unsigned next) noexcept {
         const auto now=EorProfileClock::now();
@@ -6948,8 +6950,10 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
              (total>=50.0 && (last_report==EorProfileClock::time_point{} ||
                               now-last_report>=std::chrono::seconds(1)))) {
             last_report=now;
-            REXLOG_INFO("[HULK/EOR-CONSUMER-TIME] frame={} draws={} total_ms={:.3f} validate_ms={:.3f} target_ms={:.3f} resources_ms={:.3f} prepare_ms={:.3f} submit_ms={:.3f} finish_ms={:.3f} last_phase={}",
-                sequence,draw_count,total,ms[0],ms[1],ms[2],ms[3],ms[4],ms[5],phase);
+            REXLOG_INFO("[HULK/EOR-CONSUMER-TIME] frame={} draws={} total_ms={:.3f} validate_ms={:.3f} target_ms={:.3f} resources_ms={:.3f} prepare_ms={:.3f} submit_ms={:.3f} finish_ms={:.3f} native_wait_ms={:.3f} native_flush_ms={:.3f} native_replay_record_ms={:.3f} native_wait_calls={} native_flush_calls={} last_phase={}",
+                sequence,draw_count,total,ms[0],ms[1],ms[2],ms[3],ms[4],ms[5],
+                native_wait_ms,native_flush_ms,native_replay_record_ms,
+                native_wait_calls,native_flush_calls,phase);
           }
         } catch(...) {}
       }
@@ -7216,6 +7220,12 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       profile.Mark(4);
       const auto result=owner->native_executor->Submit(
           owner->contract.output,draws,*frame,std::move(retained));
+      const auto native_timing=owner->native_executor->LastTiming();
+      profile.native_wait_ms=native_timing.gpu_wait_ms;
+      profile.native_flush_ms=native_timing.gpu_flush_ms;
+      profile.native_replay_record_ms=native_timing.replay_record_ms;
+      profile.native_wait_calls=native_timing.gpu_wait_calls;
+      profile.native_flush_calls=native_timing.gpu_flush_calls;
       profile.Mark(5);
       if(result==gpu::NativeFrameSubmission::Submitted &&
          owner->native_executor->LastUsedOpenReplay() &&
