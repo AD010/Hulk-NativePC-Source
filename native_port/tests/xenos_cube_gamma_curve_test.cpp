@@ -205,6 +205,17 @@ int main() {
   // encoded back to Xenos PWL bytes. Validate its image-fetch, three RGB
   // conversions, and unchanged alpha component before Vulkan pipeline use.
   const auto present=hulk::eor::gpu::BuildNativeXenosGammaPresentSpirv();
+  const auto region_present=
+      hulk::eor::gpu::BuildNativeXenosGammaPresentSpirv(13,-7);
+  uint32_t region_add_result=0,region_fetch_coordinate=0;
+  for(size_t i=5;i<region_present.size();) {
+    const uint32_t count=region_present[i]>>16u,op=region_present[i]&65535u;
+    assert(count && count<=region_present.size()-i);
+    if(op==128u)region_add_result=region_present[i+2u]; // OpIAdd.
+    if(op==95u)region_fetch_coordinate=region_present[i+4u]; // OpImageFetch coordinate.
+    i+=count;
+  }
+  assert(region_add_result && region_fetch_coordinate==region_add_result);
   assert(present.size()>100u && present[0]==0x07230203u && present[3]>1u);
   uint32_t present_fetches=0,present_stores=0,present_clamps=0,present_truncs=0;
   uint32_t present_compares=0,present_alpha=0,present_output_alpha=0;
