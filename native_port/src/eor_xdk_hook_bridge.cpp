@@ -3825,6 +3825,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                             return reads.Charge(size) &&
                                 ReadOriginalPhysical(guest_base,address,data,size);
                           },std::min<size_t>(16u<<20,reads.Remaining()),&decoded,&failure);
+                      const bool decoded_image=bool(image);
                       auto admitted=images.Adopt(std::move(image));
                       if(live_texture_header_verified && !admitted) {
                         static thread_local uint64_t last_failure_key=0;
@@ -3837,7 +3838,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                         if(key!=last_failure_key) {
                           REXLOG_WARN("[HULK/EOR-RUNTIME-TEXTURE] Draw={} LR=0x{:08X} slot={} object=0x{:08X} capture={} fetch={:08X}/{:08X}/{:08X}/{:08X}/{:08X}/{:08X}",
                               g_collector.NextDrawOrdinal(),draw.lr,slot,object,
-                              image? "frame-cache-budget" : RuntimePixelCaptureFailureName(failure),
+                              decoded_image? "frame-cache-budget" : RuntimePixelCaptureFailureName(failure),
                               fetch[0],fetch[1],fetch[2],fetch[3],fetch[4],fetch[5]);
                           last_failure_key=key;
                         }
