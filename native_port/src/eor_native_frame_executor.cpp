@@ -648,7 +648,7 @@ NativeFrameSubmission EorNativeFrameExecutor::Submit(
       // barrier still owns this exact reservation.
       if(!state_->pending.CommitFence(signal))
         throw std::runtime_error("Native GPU fence sequence invariant failed");
-      FlushMeasured();
+      state_->FlushMeasured();
       state_->segment_sync->MarkFlushed();
       RetireCompleted();
       // Admission already bounded outstanding owners before this Draw.
