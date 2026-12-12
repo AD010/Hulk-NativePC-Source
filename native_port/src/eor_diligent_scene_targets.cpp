@@ -1486,7 +1486,7 @@ bool DiligentSceneTargets::ClearVerifiedOriginalXdk(
         state_->context->SetRenderTargets(1,&color_view,nullptr,
             Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
       state_->context->ClearRenderTarget(
-          color_view,source.color.data(),
+          color_view,physical.color.data(),
           Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     }
     if(source.flags&0x30u) {
