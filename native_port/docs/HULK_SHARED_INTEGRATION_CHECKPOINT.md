@@ -415,3 +415,12 @@ No PM4/XDK guest semantics, EDRAM compatibility state, guest IRQ or CPU wait pat
 
 - The reader validation introduced for the Windows lambda error is restricted to raw pointers via std::is_pointer_v. This still rejects null function pointers while never attempting bool conversion on either capturing or noncapturing lambdas (which can otherwise trigger -Waddress under GCC -Werror).
 - A standalone Clang and GCC C++23 smoke test compiled and ran with -Wall -Wextra -Werror using a capturing lambda, a noncapturing lambda, a null function pointer and __cpuid_count after undefining the conflicting __cpuid macro. The exact Windows clang-cl integration test remains the CI gate.
+
+
+### Cross-run build failure classification — 2026-12-12
+
+- Run #48958730751 (source SHA 53c4e5ac1a63dd22db42be3237b114153f63eeaa) failed with three redacted diagnostics attributed to eor_runtime_pixel_image.h and one source-unavailable diagnostic. This is the same runtime-texture header area corrected in this change set; no second independent cause is visible in the public job log.
+- Run #48967776941 is the later reproduction with compiler locations. Its two independent causes are the leaked CPUID macro and the invalid bool-check of a capturing lambda. Both have source fixes and dedicated compile-time/regression coverage.
+- The XEX shader fixture failure in #48962063168 is already fixed on current main: test_shader_sdk.py normalizes the SDK's injected HLE dispatcher wrapper via unpatch_eor_dispatch before compiling isolated methods.inc fixtures. The wrapper is separately covered by its dedicated dispatch regression.
+- The old XEX SHA verifier failure in #48880160489 / #48884123715 is already fixed on current main: test_verify_xex_sha256.py now verifies every configured runtime pin equals the authenticated USA SHA, rather than requiring exactly one occurrence. Current workflow contains six identical runtime pins.
+- A previous NativePC compile of eor_diligent_backend_timeline.cpp in #48962046033 remains a separate unresolved source-build failure: public logs expose a count of 19 compiler errors but redact the actual diagnostics. Do not conflate that with the two now-corrected preflight errors. The associated private ZIP's bytes are not downloadable through the available connector in this session.
