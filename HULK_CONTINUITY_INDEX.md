@@ -32,8 +32,9 @@ These are distinct projects and must never be merged into one architecture:
 
 - Repository: `AD010/Hulk-NativePC-Source`
 - Default branch: `main`
-- Latest observed HEAD: `39520a2b5c01cfb85b2d656d406299d8f0d218ea`
-- Latest observed commit message: `Fix NativePC workflow path-list YAML formatting`
+- Current observed HEAD: `72634253fe7fbdd672afaf1c9711097a28b49fcd`.
+- The four commits after the last code/build-tested revision are continuity-documentation-only updates: index creation, AGENTS retrieval rule, and PC2008/decomp resume pointers. They do not change game code or build configuration.
+- Latest code/build-tested HEAD: `39520a2b5c01cfb85b2d656d406299d8f0d218ea`, message `Fix NativePC workflow path-list YAML formatting`.
 - Root instructions already present: `AGENTS.md`, `CLAUDE.md`.
 - Relevant durable source pointers already present:
   - `native_port/docs/NATIVE_PORT_REFERENCE_2026-11-25.md`
