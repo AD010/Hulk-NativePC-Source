@@ -1160,8 +1160,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         if(a.description && !xdk::MatchesLogicalSurface(*a.description,a.guest_object,
             *a.extent,format->samples,color->format,false))
           return fail("MRT logical image description differs from source draw");
-        const auto native_format=color->format==0u ? NativeColorFormat::Rgba8 :
-            color->format==7u ? NativeColorFormat::Rgba16Float : NativeColorFormat::Unknown;
+        const auto native_format=NativeColorFormatFromXenos(color->format);
         if(native_format==NativeColorFormat::Unknown ||
            !register_extent(a.guest_object,*a.extent) ||
            !register_samples(a.guest_object,format->samples) ||
@@ -1229,8 +1228,9 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         if(!output.samples) {
           output.samples=images->colors[0]?images->colors[0]->samples:images->depth->samples;
           if(images->colors[0]) {
-            output.format.color=images->colors[0]->encoding?
-                NativeColorFormat::Rgba16Float:NativeColorFormat::Rgba8;
+            output.format.color=NativeColorFormatFromXenos(images->colors[0]->encoding);
+            if(output.format.color==NativeColorFormat::Unknown)
+              return reject("independent Clear has unsupported Xenos color encoding");
             output.format.depth=NativeDepthFormat::None;
           }
           screen.guest_device=live.original_guest_device;
@@ -1243,7 +1243,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           const auto& shape=*images->colors[slot];
           const auto owner=(*live.original_color_attachments)[slot].guest_object;
           if(!register_extent(owner,shape.extent) || !register_samples(owner,shape.samples) ||
-             !register_color(owner,shape.encoding?NativeColorFormat::Rgba16Float:NativeColorFormat::Rgba8))
+             !register_color(owner,NativeColorFormatFromXenos(shape.encoding)))
             return reject("independent Clear color image layout changed");
           colors.insert(owner);
         }
@@ -1282,7 +1282,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           if(!shape || live.original_guest_device!=cmd.gpr[0] || !output.samples ||
              screen.guest_device!=live.original_guest_device)
             return reject("independent color Resolve logical image identity or format");
-          const auto format=shape->encoding==0u?NativeColorFormat::Rgba8:NativeColorFormat::Rgba16Float;
+          const auto format=NativeColorFormatFromXenos(shape->encoding);
           if(!register_extent(owner,shape->extent) || !register_samples(owner,shape->samples) ||
              !register_color(owner,format))return reject("independent color Resolve image layout changed");
           colors.insert(owner);
@@ -1325,8 +1325,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         if(a.description && !xdk::MatchesLogicalSurface(*a.description,a.guest_object,*a.extent,
              1u<<((*surface>>16u)&3u),color->format,false))
           return reject("upper color Resolve logical image description");
-        const auto format=color->format==0u?NativeColorFormat::Rgba8:
-            color->format==7u?NativeColorFormat::Rgba16Float:NativeColorFormat::Unknown;
+        const auto format=NativeColorFormatFromXenos(color->format);
         if(format==NativeColorFormat::Unknown ||
            !register_extent(a.guest_object,*a.extent) ||
            !register_samples(a.guest_object,1u<<((*surface>>16u)&3u)) ||
@@ -1972,7 +1971,9 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
             return reject("original color Resolve destination identity or extent");
           destination={live.width,live.height};
           if(destination!=extent) {
-            const auto expected=graph.color_formats.at(source_color)==NativeColorFormat::Rgba8?6u:29u;
+            const auto source_format=graph.color_formats.at(source_color);
+            const auto expected=(source_format==NativeColorFormat::Rgba8 ||
+                source_format==NativeColorFormat::GammaRgba16Unorm)?6u:29u;
             if(live.format!=expected)return reject("original regional color Resolve destination format");
           }
         }
