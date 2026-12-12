@@ -1,0 +1,124 @@
+# Hulk project continuity index
+
+**Last verified:** 2026-12-12 (UTC)  
+**Purpose:** durable resume pointer for ChatGPT chats, coding agents, and human contributors. This file is an index, not a replacement for the source repositories or private evidence archives.
+
+## Non-negotiable resume rule
+
+Continue from the newest verified state. A new chat, context limit, model change, subscription change, or missing local workspace is **not** a reason to restart a completed operation.
+
+Before saying that prior files or context are unavailable:
+
+1. Search the ChatGPT Library for the latest Hulk NativePC, PC2008, Bridge, and decompilation handoffs.
+2. Inspect the current GitHub repositories, branches, HEAD commits, recent diffs, and Actions results using the available GitHub connection.
+3. Read the workstream-specific resume document linked below and follow its private checkpoint pointer.
+4. Restore only missing authenticated files from the newest compatible private checkpoint, verifying SHA-256. Never re-extract or regenerate data merely because the current chat workspace is empty.
+5. If one source genuinely cannot be accessed, identify the exact inaccessible repository/file/permission boundary. Continue all independent work that is available; do not claim that all context is missing.
+
+Do not ask the owner to re-upload files already present in Library, a connected private repository, or an authorized runner. Do not assume a prior conversation's temporary `/mnt/data` path still exists; use the Library/repository locators and verify before materializing.
+
+## Workstream boundaries
+
+These are distinct projects and must never be merged into one architecture:
+
+1. **NativePC recomp:** Xbox 360 USA game logic migrated to Windows x64, with the existing native EoR Vulkan renderer. Public source repository: [`AD010/Hulk-NativePC-Source`](https://github.com/AD010/Hulk-NativePC-Source), branch `main`. Private inputs and build artifacts: [`AD010/hulk-cloud`](https://github.com/AD010/hulk-cloud).
+2. **Original PC2008 Bridge:** modification of the original Windows x86/D3D9 game. Source lives under `pc2008_mod/` in the same public source repository. Private research/resources live in `AD010/hulk-cloud` and the ChatGPT Library. This is not the XEX recomp.
+3. **XEX/PC decompilation and matching:** authenticated reverse-engineering evidence, instruction-level reproducers, matching ledgers, and private mapped images. This supports the other projects but is not a separate game build and must not be repeated from extraction.
+4. **Retail Bridge Advance-series checkpoint:** `Hulk_Retail_Bridge_SHARED_HANDOFF_499.md` is an additional private research checkpoint. Do not confuse its Advance-series experimental banks with the installable PC2008 ASI or with NativePC. It is explicitly not an installable/gameplay-validated package.
+
+## Verified repository state — 2026-12-12
+
+### Public source repository
+
+- Repository: `AD010/Hulk-NativePC-Source`
+- Default branch: `main`
+- Latest observed HEAD: `39520a2b5c01cfb85b2d656d406299d8f0d218ea`
+- Latest observed commit message: `Fix NativePC workflow path-list YAML formatting`
+- Root instructions already present: `AGENTS.md`, `CLAUDE.md`.
+- Relevant durable source pointers already present:
+  - `native_port/docs/NATIVE_PORT_REFERENCE_2026-11-25.md`
+  - `native_port/analysis/DECOMP_RESUME.md`
+  - `pc2008_mod/docs/PC2008_RESUME.md`
+  - `pc2008_mod/bridge/IMPLEMENTATION.md`
+
+### Latest observed NativePC Actions result
+
+- Run: [48984627650](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/48984627650)
+- Head SHA: `39520a2b5c01cfb85b2d656d406299d8f0d218ea`
+- Result: **success**.
+- The `Hulk NativePC - existing EoR Vulkan application` job completed successfully, including Windows toolchain validation, source/build-entrypoint validation, private input authentication, Windows EoR application build, source-free runtime ZIP verification, versioned private game ZIP assembly, and delivery to the owner-private release.
+- The separate `Original PC 2008 - Win32 ASI Release candidate` and `Hulk XEXRecomp - isolated runtime research build` jobs were **skipped** in this run.
+- This is verified Windows build/package evidence. It is **not**, by itself, proof of a complete playthrough, visually correct full EoR rendering, or final independent retail runtime.
+
+### NativePC architecture status — read current source, do not infer completion
+
+The current public README states that `native_port/` contains the production EoR Vulkan renderer and that the EoR host is the selected sole presentation owner in the Windows game target. It also explicitly records remaining transitional ReXGlue/XDK guest-runtime integration and staging of `rexruntime.dll` plus `rexgpu-xenos.dll` in the existing build. `xexrecomp_port/` is a separate research candidate and is not yet connected to the EoR GPU/Present path. The independent final target remains direct XEXRecomp game/runtime execution feeding the existing EoR Vulkan renderer, without Xenia/PM4/EDRAM runtime rendering.
+
+Therefore:
+
+- Preserve the existing EoR renderer; do not replace it with NativeX, an emulator renderer, a new backend, or a simplified demo renderer.
+- Do not describe the project as a completed independent retail port solely because the Windows build or ZIP succeeded.
+- The next implementation priority remains the first complete, authenticated in-game EoR frame through the real Draw/material/shader/texture/depth/Resolve/Present path, followed by visual correctness and the remaining runtime systems.
+- Keep the existing one manual Release workflow and current validation gates. Do not create another workflow or launch expensive release/package jobs without the owner's authorization.
+
+## NativePC continuation sources
+
+1. Fetch current `main` first. Never reset it to a historical handoff commit.
+2. Read `native_port/docs/NATIVE_PORT_REFERENCE_2026-11-25.md` for architectural decisions and acceptance criteria, but treat it as a dated reference rather than proof of current status.
+3. Read `native_port/analysis/DECOMP_RESUME.md`; its public header is older than the current private checkpoint. Follow the private pointer in the next section.
+4. Preserve original user assets, XEX, XEXP, ARC/IND, private shader banks, generated proprietary outputs, and game-bearing captures in private storage only.
+
+## Decompilation continuation — current private pointer
+
+- Public pointer: `native_port/analysis/DECOMP_RESUME.md`.
+- Private canonical resume: [`AD010/hulk-cloud/main/research/2026-12-04/pc_usa_vm/DECOMP_RESUME.md`](https://github.com/AD010/hulk-cloud/blob/main/research/2026-12-04/pc_usa_vm/DECOMP_RESUME.md).
+- Private repository `main` latest observed HEAD: `7929a6dfe6164fa14a4be7fe82542c34f0c090a4` (2026-12-12), which corrected the mapped-image hash in the checkpoint 244 record.
+- Latest checkpoint referenced by that private resume: checkpoint 244; ZIP SHA-256 `5a2926bd67e0ca35da41fa1df36b6433ae4d9ef9922b575bb6489bf63988fca8`.
+- Reuse the authenticated mapped USA image from checkpoint 241 and the existing source/test/reproducer history. Do not decompress/extract the XEX again.
+- The private resume's latest recorded update is Update 22: USA kernel virtual-memory imports and original region acquisition, with bounded PPC interpreter comparisons for `824C74C8` and explicit modeled kernel API boundaries. It is not a live Xbox kernel or full-game validation.
+- The 2015/2399 exact-body matching ledger is a scoped historical count from checkpoint 03, not global decompilation coverage and not a current overall percentage. Keep exact machine matching, semantic reconstruction, and runtime integration separate.
+
+## Original PC2008 Bridge continuation — current private pointer
+
+- Public pointer: `pc2008_mod/docs/PC2008_RESUME.md`.
+- Private canonical resume: [`AD010/hulk-cloud/main/research/2026-12-05/pc2008/PC2008_RESUME.md`](https://github.com/AD010/hulk-cloud/blob/main/research/2026-12-05/pc2008/PC2008_RESUME.md).
+- Latest observed section in that private resume: `tank403` (latest archive catalog and destruction-audio verification). It supersedes older `364`, `365`, `372`, `386`, `392`, `393`, and `402` snapshots where they conflict.
+- Latest recorded offline counters in `tank403`: 818 physical dependency graphs, 471 direct resource chains, 403 structural chains. These are offline evidence, not live game integration or gameplay completion.
+- The original PC Bridge is x86/Win32/D3D9. Keep its original PC executable ABI, resource resolver, ASI/DLL architecture, and PC asset index semantics. Do not feed Xbox XEX callsites or raw Xenos shader bytecode into the PC D3D9 runtime.
+- `pc2008_mod/bridge/IMPLEMENTATION.md` documents the current ASI framework and its limitations. File redirection is not a completed Xbox asset port: Xbox-only texture/TexStream types, full shader translation, materials, geometry, Havok lifecycle, and real gameplay still require verified integration.
+- Do not promote an offline candidate archive, shader bank, model bank, or synthetic test to an installable/gameplay-validated mod.
+
+## Separate Retail Bridge Advance-series research checkpoint
+
+- ChatGPT Library file: `Hulk_Retail_Bridge_SHARED_HANDOFF_499.md` (latest located in Library on 2026-12-12).
+- Advance499 checkpoint SHA-256: `07603c3051e7f30d270aafbb7e43602b85e20844ce642449bb056c5eaa86774b`.
+- Advance499 is additive experimental research, **not installable**. It reports 2574/2597 VS candidates, 1800/2597 PS candidates and 1788 interface-screened pairs, but no GPU validation, no Windows/gameplay validation, no ASI update, and no promotion to the active retail archive set. The active retail Advance485 package remains unchanged in that handoff.
+- The private `retail-bridge-452` branch was observed at `374d09a1b42a39d4557b2de6eae6f92cf91ca5fd`; do not mistake that old branch name/HEAD for the later Library Advance499 checkpoint.
+- Search the Library for a later `Hulk_Retail_Bridge_SHARED_HANDOFF_*` before using Advance499 as current.
+
+## Evidence and implementation discipline
+
+- Distinguish **source inspection**, **unit/regression tests**, **Windows compilation**, **GPU readback/capture**, and **actual gameplay/visual acceptance**. They are different evidence levels.
+- Every claimed fix must identify source path/function, defect, root cause, patch, exact tests executed, tested commit, and result.
+- Do not reuse a historical log/capture as current evidence unless its executable/build identity matches the source revision under test.
+- Do not weaken fail-closed validation, invent guest ABI/layouts, invent shader mappings, or substitute placeholder shaders/resources.
+- Before restoring a private artifact, verify its exact manifest and SHA-256. Restore missing authenticated bytes; do not regenerate completed extraction or conversion work.
+- Preserve concurrent commits. Re-fetch current HEAD before writes; never force-push, reset, or overwrite unexpected work.
+- Keep proprietary game data and generated game-derived payloads out of the public source repository.
+- No duplicate project copies, new repositories, parallel workflows, or unrelated experimental directories.
+
+## Mandatory first response in a new chat or agent session
+
+Do not ask the owner to restate the project or upload old files before checking the sources above. First establish:
+
+1. current public and private repository HEADs;
+2. latest Library handoff/checkpoint for each workstream;
+3. exact last completed and first unpassed implementation gate;
+4. whether the needed original inputs already exist in Library/private storage;
+5. what can be continued with currently available access.
+
+Then continue the first unpassed gate. If access is genuinely missing, state the exact failed locator and permission boundary and continue independent work. Never respond with a generic “files/context are unavailable” when the repository or Library has not been searched.
+
+## Important limitation
+
+This index makes continuity durable and discoverable; it cannot force every new ChatGPT conversation or third-party agent to automatically load private Library files or inherit every connector permission. Each new session must read this index and resolve its private pointers. Do not promise automatic access where the platform has not granted it.
