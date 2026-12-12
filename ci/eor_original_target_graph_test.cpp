@@ -10,6 +10,15 @@
 #include <string_view>
 using namespace hulk::eor;
 using namespace hulk::eor::xdk;
+static_assert(gpu::NativeColorFormatFromXenos(0u)==gpu::NativeColorFormat::Rgba8);
+static_assert(gpu::NativeColorFormatFromXenos(1u)==gpu::NativeColorFormat::GammaRgba16Unorm);
+static_assert(gpu::NativeColorFormatFromXenos(7u)==gpu::NativeColorFormat::Rgba16Float);
+static_assert(gpu::NativeColorFormatFromXenos(2u)==gpu::NativeColorFormat::Unknown);
+static_assert(gpu::XenosColorEncodingFromNative(gpu::NativeColorFormat::GammaRgba16Unorm)==1u);
+static_assert(gpu::NativeResolvedColorFormat(gpu::NativeColorFormat::GammaRgba16Unorm)==
+              gpu::NativeColorFormat::Rgba8);
+static_assert(gpu::NativeResolvedColorFormat(gpu::NativeColorFormat::Rgba16Float)==
+              gpu::NativeColorFormat::Rgba16Float);
 namespace {
 OriginalVsMatrices State(uint32_t target,uint32_t width,uint32_t height) {
   OriginalVsMatrices s{};
@@ -72,9 +81,13 @@ int main() {
         if(encoding)g.float24_depth_owners.insert(32u);
         for(uint32_t slot=0;slot<count;++slot) {
           const uint32_t owner=4u+4u*slot;
-          const uint32_t color=slot%2u?7u:0u;
+          // Exercise the three physically distinct original Xenos color
+          // layouts across simultaneous attachments, especially format 1:
+          // linear RGBA16_UNORM working storage for PWL gamma.
+          constexpr uint32_t color_formats[]={0u,1u,7u};
+          const uint32_t color=color_formats[slot%3u];
           g.colors.push_back(owner);g.extents[owner]={1280,720};g.sample_counts[owner]=samples;
-          g.color_formats[owner]=color?gpu::NativeColorFormat::Rgba16Float:gpu::NativeColorFormat::Rgba8;
+          g.color_formats[owner]=gpu::NativeColorFormatFromXenos(color);
           (*live.original_color_attachments)[slot]={owner,OriginalSurfaceExtent{1280,720},
               OriginalSurfaceObject{owner,{1280,720},samples,color,0u}};
         }
