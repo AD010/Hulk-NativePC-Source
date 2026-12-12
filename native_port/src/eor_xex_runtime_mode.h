@@ -39,4 +39,16 @@ inline void DeactivateDirectEor() noexcept {
     SetMode(0);
 }
 
+// Activate the direct route only for the duration of a candidate source
+// capture. Unsupported or failed calls must not silently take ownership of
+// the whole renderer; restore the exact prior mode, not just an active bit.
+template<class Capture>
+auto RunDirectEorSourceCapture(Capture&& capture) {
+    const uint32_t previous=GetMode();
+    ActivateDirectEor();
+    const auto result=capture();
+    if(result!=0)SetMode(previous);
+    return result;
+}
+
 } // namespace hulk::eor::xdk::xex_runtime
