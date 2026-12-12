@@ -385,7 +385,7 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
   // Raw function pointers are the only nullable callback form used here.
   // Lambdas (capturing or not) remain valid callable objects and must not
   // be tested via a bool conversion to avoid -Waddress on noncapturing ones.
-  if constexpr (std::is_pointer_v<Read>) {
+  if constexpr (std::is_pointer_v<ReadPhysical>) {
     if(read==nullptr)return reject(RuntimePixelCaptureFailure::InvalidInput);
   }
   const auto base=DecodeRuntimePixelLayout(fetch);
