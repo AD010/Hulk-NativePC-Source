@@ -325,19 +325,27 @@ def blob_hash(source):
     return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
 
 def unpatch_eor_dispatch(source):
+    # Strip only the exact dispatch guard inserted by this patcher. Do not
+    # require the entire HLE body to match: later independent USA validation
+    # edits may legitimately change the code around the dispatch point.
+    handlers = (
+        ("D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES"),
+        ("D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES"),
+        ("D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP"),
+        ("D3DDevice_ClearF", "HULK_XEX_D3DDEVICE_CLEAR_F"),
+        ("D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE"),
+    )
     original = source
-    for before, after in reversed(EOR_DISPATCH_ENTRY_PREVIOUS):
-        count = original.count(after)
+    for function, address in handlers:
+        opening = f"HLE_FUNC({function}) {{\\n"
+        if original.count(opening) != 1:
+            raise ValueError(f"USA 6534 HLE unpatch anchor mismatch: {function}")
+        guard = _eor_dispatch_guard(address)
+        count = original.count(guard)
         if count > 1:
-            raise ValueError("Duplicate previous USA 6534 EoR dispatch handler")
+            raise ValueError(f"Duplicate USA 6534 EoR dispatch guard: {function}")
         if count == 1:
-            original = original.replace(after, before, 1)
-    for before, after in reversed(EOR_DISPATCH_PAIRS):
-        count = original.count(after)
-        if count > 1:
-            raise ValueError("Duplicate USA 6534 EoR dispatch handler")
-        if count == 1:
-            original = original.replace(after, before, 1)
+            original = original.replace(guard, "", 1)
     return original
 
 
