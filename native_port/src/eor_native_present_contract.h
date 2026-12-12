@@ -74,7 +74,8 @@ constexpr NativeColorPresentPath SelectNativeColorPresentPath(
   // The caller must PROVE both formats are linear 8-bit UNORM color.
   // No guessed HDR tonemapping, sRGB conversion, sample resolve or
   // incompatible VkImage copy disguised as native EoR output.
-  return native_eight_bit_color_compatible?
-      NativeColorPresentPath::ColorConvert:NativeColorPresentPath::Reject;
+  if(native_eight_bit_color_compatible)return NativeColorPresentPath::ColorConvert;
+  return native_xenos_gamma16_to_eight_bit_compatible?
+      NativeColorPresentPath::XenosGammaEncode:NativeColorPresentPath::Reject;
 }
 } // namespace hulk::eor::gpu
