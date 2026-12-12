@@ -16,6 +16,7 @@
 #include <utility>
 #include <optional>
 #include <vector>
+#include <type_traits>
 namespace hulk::eor::xdk {
 struct RuntimePixelMip {
   uint32_t width=0,height=0,row_pitch=0;
@@ -381,10 +382,11 @@ std::shared_ptr<const RuntimePixelImage> CaptureRuntimePixelImage(
     return std::shared_ptr<const RuntimePixelImage>{};
   };
   if(!owner)return reject(RuntimePixelCaptureFailure::InvalidInput);
-  // Capturing lambdas are valid readers but do not convert to bool.
-  // Check null only for callable types that explicitly support conversion.
-  if constexpr (requires { static_cast<bool>(read); }) {
-    if(!static_cast<bool>(read))return reject(RuntimePixelCaptureFailure::InvalidInput);
+  // Raw function pointers are the only nullable callback form used here.
+  // Lambdas (capturing or not) remain valid callable objects and must not
+  // be tested via a bool conversion to avoid -Waddress on noncapturing ones.
+  if constexpr (std::is_pointer_v<Read>) {
+    if(read==nullptr)return reject(RuntimePixelCaptureFailure::InvalidInput);
   }
   const auto base=DecodeRuntimePixelLayout(fetch);
   if(!base)return reject(RuntimePixelCaptureFailure::UnsupportedFetch);

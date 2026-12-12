@@ -409,3 +409,9 @@ No PM4/XDK guest semantics, EDRAM compatibility state, guest IRQ or CPU wait pat
 - Added Windows intrin.h include-order / macro-leak assertions and a null function-pointer regression beside the existing lambda tests. Added a workflow regression ensuring the compile test remains in mandatory preflight.
 - The code change is committed below; no post-fix Windows Actions run exists yet, so it is not called a green build.
 - Previous full NativePC run #48962046033 reached eor_diligent_backend_timeline.cpp and reported 19 redacted compile errors plus one source-unavailable diagnostic. Its private diagnostic ZIP exists in hulk-cloud (Hulk-NativePC-Diagnostics-2a6a00a626b1-48962046033.zip, SHA-256 bb46a05cc9473aff322eca2deafea70e34ff3c88aad6e0cd92fbed2352ddd82c), but the available connector exposes only metadata, not ZIP bytes. No speculative source edit has been applied for those 19 errors.
+
+
+### Generic texture-reader warning refinement — 2026-12-12
+
+- The reader validation introduced for the Windows lambda error is restricted to raw pointers via std::is_pointer_v. This still rejects null function pointers while never attempting bool conversion on either capturing or noncapturing lambdas (which can otherwise trigger -Waddress under GCC -Werror).
+- A standalone Clang and GCC C++23 smoke test compiled and ran with -Wall -Wextra -Werror using a capturing lambda, a noncapturing lambda, a null function pointer and __cpuid_count after undefining the conflicting __cpuid macro. The exact Windows clang-cl integration test remains the CI gate.
