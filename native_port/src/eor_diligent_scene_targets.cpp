@@ -1,5 +1,6 @@
 #include "eor_diligent_scene_targets.h"
 #include "eor_diligent_native_transfer.h"
+#include "eor_vulkan_color_transfer.h"
 #include "eor_physical_depth_attachment.h"
 #include "eor_depth20e4.h"
 #include "eor_spirv_depth20e4_resolve.h"
@@ -51,6 +52,8 @@ struct DiligentSceneTargets::State {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> context;
   Diligent::RefCntAutoPtr<Diligent::ITexture> color,depth,resolved;
+  VulkanColorTransfer gamma_transfer;
+  bool gamma_transfer_ready=false;
   std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITexture>> colors,depths,intermediates;
   std::set<uint32_t> completed_intermediates;
   std::map<uint32_t,Diligent::RefCntAutoPtr<Diligent::ITextureView>> depth_resolve_views,blue_first_views;
@@ -787,8 +790,14 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
             Color(graph.ColorFormat(guest,verified.color));
         if(depth)for(const auto& [dest,src]:graph.additional_depth_resolve_sources)
           if(dest==guest && new_depths.at(src)->GetDesc().Format!=desc.Format)return false;
+        const auto resolve_sources=graph.color_resolve_sources.find(guest);
+        const bool gamma_resolve=resolve_sources!=graph.color_resolve_sources.end() &&
+            std::any_of(resolve_sources->second.begin(),resolve_sources->second.end(),
+                [&](uint32_t source){return graph.ColorFormat(source,NativeColorFormat::Unknown)==
+                    NativeColorFormat::GammaRgba16Unorm;});
         desc.BindFlags=depth?Diligent::BIND_FLAGS(Diligent::BIND_DEPTH_STENCIL|Diligent::BIND_SHADER_RESOURCE):
-            Diligent::BIND_SHADER_RESOURCE;
+            gamma_resolve?Diligent::BIND_FLAGS(Diligent::BIND_RENDER_TARGET|Diligent::BIND_SHADER_RESOURCE):
+                Diligent::BIND_SHADER_RESOURCE;
         if(const auto retained=new_intermediates.find(guest);retained!=new_intermediates.end()) {
           if(!retained->second || retained->second->GetDesc().Format!=desc.Format)return false;
           continue;
@@ -1253,8 +1262,14 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
   const auto it=state_->intermediates.find(guest);
   if(it==state_->intermediates.end() || !it->second)return false;
   const auto& src=state_->color->GetDesc();const auto& dst=it->second->GetDesc();
-  if(src.Format!=dst.Format || dst.SampleCount!=1 ||
+  const bool gamma_resolve=state_->formats.original_graph.ColorFormat(
+      state_->active_color,state_->formats.color)==NativeColorFormat::GammaRgba16Unorm;
+  if((src.Format!=dst.Format && !gamma_resolve) || dst.SampleCount!=1 ||
      (!source_region && (src.Width!=dst.Width || src.Height!=dst.Height)))return false;
+  if(gamma_resolve && (src.Format!=TEX_FORMAT_RGBA16_UNORM ||
+      dst.Format!=TEX_FORMAT_RGBA8_UNORM || src.Width!=dst.Width || src.Height!=dst.Height ||
+      !(dst.BindFlags&BIND_RENDER_TARGET) ||
+      (source_region && !source_region->IsFull(src.Width,src.Height))))return false;
   // Color-only resolve is legal with a temporarily incompatible depth
   // binding. It runs detached; rebind through the same deferred-pair
   // mechanism as SetOriginalColorTarget/SetOriginalDepthTarget.
@@ -1278,8 +1293,22 @@ bool DiligentSceneTargets::ResolveOriginalIntermediate(uint32_t guest,
     // this exact chronology point. A separate texture remains readable
     // while the source RT is rebound for subsequent original draws.
     state_->context->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
-    if(!SubmitNativeImageTransfer(state_->device.RawPtr(),state_->context.RawPtr(),state_->color.RawPtr(),
-        it->second.RawPtr(),*transfer)) {AbortScene();return false;}
+    bool copied=false;
+    if(gamma_resolve) {
+      if(!state_->gamma_transfer_ready) {
+        state_->gamma_transfer_ready=state_->gamma_transfer.Initialize(
+            state_->device.RawPtr(),state_->context.RawPtr());
+        if(!state_->gamma_transfer_ready){AbortScene();return false;}
+      }
+      auto* source_view=state_->color->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+      auto* destination_view=it->second->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+      copied=source_view && destination_view &&
+          state_->gamma_transfer.Copy(source_view,destination_view,false);
+    } else {
+      copied=SubmitNativeImageTransfer(state_->device.RawPtr(),state_->context.RawPtr(),
+          state_->color.RawPtr(),it->second.RawPtr(),*transfer);
+    }
+    if(!copied) {AbortScene();return false;}
     if(!BindOriginalAttachments()) {AbortScene();return false;}
     const auto source=ActiveSourceExtent(state_->original);
     const auto destination=state_->formats.original_graph.SourceExtent(guest,state_->original);
