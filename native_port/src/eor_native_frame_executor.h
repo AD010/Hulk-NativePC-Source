@@ -21,9 +21,11 @@ enum class NativeFrameSubmission : uint8_t {
 enum class NativePrefixSubmission : uint8_t { IncompleteSource, Recorded, FailedAfterGpu };
 struct NativeFrameExecutorTiming {
   double gpu_wait_ms=0.0;
+  double segment_wait_ms=0.0;
   double gpu_flush_ms=0.0;
   double replay_record_ms=0.0;
   uint32_t gpu_wait_calls=0;
+  uint32_t segment_wait_calls=0;
   uint32_t gpu_flush_calls=0;
 };
 class EorNativeFrameExecutor final {
