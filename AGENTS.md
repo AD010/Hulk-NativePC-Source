@@ -24,7 +24,7 @@ Resume at the actual main HEAD and follow BRANCH_POLICY.md: main is the only wri
 Use the existing source tests and one manual Release workflow. Do not dispatch
 a build without owner approval. Keep original game data and captures private.
 Before publishing NativePC changes that affect code, tests, build configuration
-or the workflow, run `python ci/run_hulk_source_preflight.py` in the candidate
+or the workflow, run `python ci/run_hulk_source_preflight.py` from the latest `main`
 checkout (Python and PowerShell 7 required). The exact same checks run in the
 manual `source_preflight` target of the existing workflow without private
 downloads or compilation. Record the tested revision, rerun after concurrent
