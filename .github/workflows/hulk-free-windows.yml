@@ -100,7 +100,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native source-prefix/checkpoint FIFO regression did not compile.' }
           & $prefixQueueTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Native source-prefix/checkpoint FIFO regression failed.' }
-          Write-Host '[HULK/NATIVE-PREFIX] 300000 FIFO transitions and checkpoint batching regression passed.'
+          Write-Host '[HULK/NATIVE-PREFIX] 300000 FIFO transitions, 256-ticket wrap and 1536-entry worst-case source transport passed.'
           python ci/test_hulk_us_gpu_defaults.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC USA GPU defaults regression failed.' }
           python ci/test_hulk_pc_menu.py
