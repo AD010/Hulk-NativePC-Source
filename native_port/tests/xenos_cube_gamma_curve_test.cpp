@@ -41,6 +41,31 @@ int main() {
   assert(close(OriginalXenosGammaToLinearReference(
       std::numeric_limits<float>::quiet_NaN()),0.0f));
 
+  // The USA frontend_lightmap_dir uses signed-expanded FP16, not PWL gamma.
+  // Keep this storage/sign contract separate from gamma-lowered color fetches.
+  using hulk::eor::gpu::IsOriginalSignedExpandedFloat2D;
+  using hulk::eor::gpu::OriginalScalarFetchSignsMatch;
+  std::array<uint32_t,6> lightmap_fetch{};
+  lightmap_fetch[0]=0x156u;
+  lightmap_fetch[1]=29u;
+  lightmap_fetch[3]=0xd11u;
+  lightmap_fetch[5]=1u<<9u;
+  assert(IsOriginalSignedExpandedFloat2D(lightmap_fetch));
+  assert(OriginalScalarFetchSignsMatch(lightmap_fetch,false,true));
+  assert(!OriginalScalarFetchSignsMatch(lightmap_fetch,false,false));
+  assert(!OriginalScalarFetchSignsMatch(lightmap_fetch,true,true));
+
+  auto gamma_fetch=lightmap_fetch;
+  gamma_fetch[0]=254u;
+  assert(!IsOriginalSignedExpandedFloat2D(gamma_fetch));
+  assert(OriginalScalarFetchSignsMatch(gamma_fetch,true,false));
+  assert(!OriginalScalarFetchSignsMatch(gamma_fetch,false,true));
+  auto linear_fetch=lightmap_fetch;
+  linear_fetch[0]=2u;
+  assert(!IsOriginalSignedExpandedFloat2D(linear_fetch));
+  assert(OriginalScalarFetchSignsMatch(linear_fetch,false,false));
+  assert(!OriginalScalarFetchSignsMatch(linear_fetch,true,false));
+
   // The segment coefficients themselves are part of the regression ABI.
   using hulk::eor::aot::OriginalXenosGammaSegmentFor;
   const auto s0=OriginalXenosGammaSegmentFor(63.0f/255.0f);

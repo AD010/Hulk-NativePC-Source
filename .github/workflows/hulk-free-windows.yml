@@ -79,6 +79,13 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $env:GITHUB_WORKSPACE 'native_port/BUILD_WINDOWS.ps1'), [ref]$tokens, [ref]$parseErrors)
           if ($parseErrors.Count) { throw 'native_port/BUILD_WINDOWS.ps1 syntax validation failed.' }
+          $gammaTestSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
+          $gammaTestExe = Join-Path $env:RUNNER_TEMP 'xenos-cube-gamma-curve-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG $gammaTestSource -o $gammaTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Xenos PWL gamma/FP16 fetch-sign regression did not compile.' }
+          & $gammaTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Xenos PWL gamma/FP16 fetch-sign regression failed.' }
+          Write-Host '[HULK/NATIVE-GAMMA] 256-byte PWL curve and signed-FP16 fetch separation passed.'
           python ci/test_hulk_us_gpu_defaults.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC USA GPU defaults regression failed.' }
           python ci/test_hulk_pc_menu.py
