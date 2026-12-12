@@ -1,9 +1,24 @@
 # Hulk engineering instructions
 
-Read CLAUDE.md first: it is the canonical project contract for both workstreams.
+**First read [HULK_CONTINUITY_INDEX.md](HULK_CONTINUITY_INDEX.md).** It is the cross-chat, cross-agent resume index for NativePC, original PC2008 Bridge, and decompilation. It records the current private checkpoint locators and evidence boundaries.
+
+Read CLAUDE.md next: it is the canonical project contract for both workstreams.
 For NativePC also read native_port/docs/NATIVE_PORT_REFERENCE_2026-11-25.md.
 Select the relevant skill under .agents/skills/; Claude Code and Work can read
 the same SKILL.md explicitly. Do not assume a local tool is connected.
+
+## Mandatory continuity retrieval
+
+Before any new work, search the ChatGPT Library for the newest Hulk handoffs and
+inspect current GitHub HEADs, recent diffs, private checkpoint pointers, and
+Actions results. Read the matching workstream resume file. Do not say files or
+context are unavailable until these sources have actually been searched.
+A new conversation, context limit, or empty temporary workspace is never a
+reason to repeat extraction, rebuild an existing research bank, or restart
+completed reverse engineering. Restore only missing authenticated files from
+the newest compatible private checkpoint, verifying hashes. If a particular
+source is inaccessible, name that exact locator and permission boundary and
+continue with all other available evidence.
 
 Resume at actual main HEAD, inspect recent changes, and preserve concurrent work.
 Use the existing source tests and one manual Release workflow. Do not dispatch
