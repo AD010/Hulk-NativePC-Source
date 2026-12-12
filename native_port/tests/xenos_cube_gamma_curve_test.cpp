@@ -197,7 +197,7 @@ int main() {
     } else if(op==190u)++present_compares;
     else if(op==81u && count==5u && present[i+4u]==3u)
       present_alpha=present[i+2u];
-    else if(op==80u && count==7u && present[i+1u]==8u)
+    else if(op==80u && count==7u)
       present_output_alpha=present[i+6u];
     i+=count;
   }
