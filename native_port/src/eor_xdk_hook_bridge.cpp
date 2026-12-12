@@ -3785,37 +3785,64 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                   draw.gpr[1]==6u && draw.gpr[2]==0u && draw.gpr[3]==4u;
               const auto runtime_object=live.original_texture_guest_objects[slot]?
                   live.original_texture_guest_objects[slot]:retained_runtime_object;
+              const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
+              const bool valid_fetch=(draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))!=0u;
+              // The object pointer alone is not enough. The original USA
+              // ERTexture stores the same six fetch words at object+0x1c;
+              // require an exact readable match before allowing physical
+              // RAM capture for an otherwise unowned direct XDK sampler.
+              const bool live_texture_header_verified=runtime_object && valid_fetch &&
+                  OriginalTextureObjectHeaderMatchesFetch(runtime_object,fetch,
+                      [&](uint32_t address,std::byte* out,size_t size) noexcept {
+                        return ReadGuest(guest_base,address,out,size);
+                      });
               const auto raw_wrapper=draw.original_pixel_texture_raw_wrappers[slot];
               const bool raw_wrapper_verified=raw_wrapper &&
                   MatchesOriginalRawTextureWrapper(raw_wrapper,runtime_object,
                       ReadGuest,guest_base);
-              // Buffered USA indexed world/decal Draws can outlive the
-              // optional engine material-method scope. Capture their
-              // current XDK fetch only when the original geometry wrapper
-              // and the same Draw's device/VB/IB/declaration all match.
+              // The exact live ERTexture header is an independent resource
+              // ownership witness. It permits a normal buffered world Draw
+              // to snapshot its real texture without inventing an archive
+              // hash or relying on one of three unrelated geometry wrappers.
               const bool engine_indexed=HasVerifiedOriginalEngineIndexedGeometry(draw);
               if((kind==Kind::EndVertices || frontend_quad || raw_wrapper_verified ||
-                  engine_indexed) &&
+                  engine_indexed || live_texture_header_verified) &&
                  runtime_object && !witness.asset &&
                  !draw.original_pixel_texture_keys[slot] &&
                  !g_collector.HasPriorResolveDestination(live.original_guest_device,
-                     runtime_object) &&
-                 (draw.observed_shader_constants->valid_pixel_fetch&(1u<<slot))) {
+                     runtime_object) && valid_fetch) {
                 static RuntimePixelFrameCache images;
                 static RuntimePixelDecodeCache decoded;
                 static RuntimePixelReadBudget reads;
                 const auto epoch=g_collector.NextFrameSequence();
                 images.Begin(epoch);reads.Begin(epoch);
-                const auto& fetch=draw.observed_shader_constants->pixel_fetch[slot];
                 draw.original_runtime_pixel_images[slot]=CaptureOriginalRuntimePixelBinding(
                     live.original_texture_guest_objects[slot],draw.original_retained_pixel_texture_mask,
                     slot,retained_runtime_object,[&](uint32_t object) {
+                      RuntimePixelCaptureFailure failure=RuntimePixelCaptureFailure::None;
                       auto image=CaptureRuntimePixelImage(object,fetch,
                           [&](uint32_t address,std::byte* data,size_t size){
                             return reads.Charge(size) &&
                                 ReadOriginalPhysical(guest_base,address,data,size);
-                          },std::min<size_t>(16u<<20,reads.Remaining()),&decoded);
-                      return images.Adopt(std::move(image));
+                          },std::min<size_t>(16u<<20,reads.Remaining()),&decoded,&failure);
+                      auto admitted=images.Adopt(std::move(image));
+                      if(live_texture_header_verified && !admitted) {
+                        static thread_local uint64_t last_failure_key=0;
+                        uint64_t key=0xcbf29ce484222325ull;
+                        const auto mix=[&](uint32_t word) {
+                          for(unsigned b=0;b<4;++b)
+                            key=(key^uint8_t(word>>(b*8u)))*0x100000001b3ull;
+                        };
+                        mix(object);for(const auto word:fetch)mix(word);
+                        if(key!=last_failure_key) {
+                          REXLOG_WARN("[HULK/EOR-RUNTIME-TEXTURE] Draw={} LR=0x{:08X} slot={} object=0x{:08X} capture={} fetch={:08X}/{:08X}/{:08X}/{:08X}/{:08X}/{:08X}",
+                              g_collector.NextDrawOrdinal(),draw.lr,slot,object,
+                              image? "frame-cache-budget" : RuntimePixelCaptureFailureName(failure),
+                              fetch[0],fetch[1],fetch[2],fetch[3],fetch[4],fetch[5]);
+                          last_failure_key=key;
+                        }
+                      }
+                      return admitted;
                     });
               }
             }
