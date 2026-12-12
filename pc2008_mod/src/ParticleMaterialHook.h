@@ -1,5 +1,6 @@
 #pragma once
 #include "ParticleMaterialRoutes.h"
+#include "Category10PinPolicy.h"
 #include "TextureCacheBridge.h"
 #include <windows.h>
 #include <bcrypt.h>
@@ -92,8 +93,20 @@ inline bool Install(const wchar_t* ini) {
    {L"DATASETS.ARC",L"94eae4e1ec8ff2a2a592cc8da6d89b44b2c197db87b95a685b6a43346208dcf3"}
   };
   static_assert(sizeof(pins)/sizeof(pins[0])+1==sizeof(pinnedFiles)/sizeof(pinnedFiles[0]));
+  // Select one complete, SHA-pinned Category 10 generation before pinning
+  // its remaining archives. A bad overlay archive causes the normal fail-closed
+  // cleanup below; it can never fall through to a base-generation file.
+  bool category10AliasGeneration=false;
   for(unsigned i=0;i<sizeof(pins)/sizeof(pins[0]);++i){
    const wchar_t* digest=pins[i].sha;
+   if(category==10 && std::wcscmp(pins[i].name,L"index.ind")==0){
+    HANDLE aliasIndex=PinFile(root+pins[i].name,category10::kAliasIndexSha);
+    if(aliasIndex!=INVALID_HANDLE_VALUE){
+     pinnedFiles[i]=aliasIndex;
+     category10AliasGeneration=true;
+     continue;
+    }
+   }
    if(category>=7){
     if(std::wcscmp(pins[i].name,L"index.ind")==0)digest=L"fcb9417966204842736271b0672a499bedcd329c6325d5333dd0c8a268f61cb7";
     else if(std::wcscmp(pins[i].name,L"DATASETS.ARC")==0)digest=L"ba6517ef946f341f3614d78de2a0c3f589159746f1de54708528cf9ed029b7be";
@@ -113,6 +126,8 @@ inline bool Install(const wchar_t* ini) {
     else if(std::wcscmp(pins[i].name,L"MODELS.ARC")==0)digest=L"9d8ff4a0ad127b29f77fa7bc94b7514e22f160550d97583451b67424f42683b8";
     else if(std::wcscmp(pins[i].name,L"QUICKDAT.ARC")==0)digest=L"a178b18ca3144d233748ad8c6864efca17dfa23446117a3b65501b4298f9c220";
    }
+   if(category10AliasGeneration)
+    digest=category10::AliasArchiveDigest(pins[i].name,digest);
    pinnedFiles[i]=PinFile(root+pins[i].name,digest);
    if(pinnedFiles[i]==INVALID_HANDLE_VALUE){Unpin();return false;}
   }

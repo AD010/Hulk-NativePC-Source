@@ -34,12 +34,38 @@ as a repository checkout. Output identities:
 - QUICKDAT.ARC: 2668352 bytes, 3ab31b75976422a49831ce6c9374532ac73682b2ea2fc219d6bc865540023b72
 
 All outputs and report uploaded to owner Library, see private checkpoint.
-No Category 10 pins or runtime allowlist changes. This is a separate
-candidate, not an installable generation. The resource manager must
-still prove alias loading in gameplay, including dataset residency and
-native Havok initialization; the aliases do not demonstrate collision
-parity with Xbox geometry. No new direct BreakableData closure, no
-MOPP/particle runtime replacement or full ASI build. Do not treat the
-source-only alias mechanism as completion of 818 destruction records.
+
+## Category 10 alias runtime selection
+
+The production ParticleMaterialHook::Install now accepts two explicitly
+pinned Category 10 generations. It first attempts the exact alias
+index.ind SHA-256. When that matches, it holds that file handle and selects
+the matching alias SHA-256 values for HAVOKS.ARC and QUICKDAT.ARC; all
+other archive pins remain the original Category 10 pins. If the alias
+index matches but either changed archive does not, the generation is
+rejected and all pins are released. If the alias index does not match,
+the original Category 10 index and archive hashes remain the only
+accepted fallback. This prevents a partial alias/base mixture.
+
+The new tools/stage_category10_havok_alias_resources.py composes the
+13-file Category 10 package with exactly the three-file alias overlay.
+It validates the alias report census, exact index group delta,
+preservation of all original Havok and QuickData IDs, the 20 appended
+Havok aliases, the 12 modified QuickData rows, the 21 typed Stage
+references, byte-identical original archive payload prefixes,
+append-only changed records and all final ARC directories. Its output
+remains a private staging candidate and explicitly records
+runtime_verified=false, asi_included=false and installation_approved=false.
+
+The complete offline package was independently staged and hashed:
+2,097,811,936 archive bytes; 1,746 Havok entries; 20 aliases; 12
+QuickData replacements; 21 typed Stage rewrites. The C++ generation-pin
+policy and Python index/archive invariants have regression tests.
+No in-game resource-manager load, dataset residency, native Havok
+initialization, collision parity, or gameplay acceptance is claimed.
+The remaining 656 source BreakableData records are still outside the
+validated direct dependency closure; this is not completion of all 818
+destruction records.
+
 Parallel ordered-table/allocator/SharedAnimManager decompilation changes
-are retained; those are not a recovered Havok world consumer.
+are retained; those are not a recovered PC Havok world consumer.
