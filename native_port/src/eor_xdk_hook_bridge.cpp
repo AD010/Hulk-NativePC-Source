@@ -6489,22 +6489,35 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
     if(epoch==gpu::LiveChunkEpoch::Ignore)return false;
     if(epoch==gpu::LiveChunkEpoch::Begin)ResetLiveSource();
     if(chunk.checkpoint) {
-      if(live_source_.Sequence()!=sequence || !live_checkpoint_continuity_.CanSignal())return false;
+      if(live_source_.Sequence()!=sequence || !live_checkpoint_continuity_.CanSignal() ||
+         !chunk.CheckpointCount())return false;
       const auto* assembled=live_source_.Source();
-      const auto& mark=*chunk.checkpoint;
-      if(!assembled || !live_checkpoint_continuity_.Accept(
-          assembled->commands.size(),mark.prefix,mark.device,
-          assembled->commands.front().gpr[0],live_marks_.size(),
-          gpu::NativeSegmentCompletion::Capacity,true)) {
+      if(!assembled || assembled->commands.empty()) {
         live_checkpoint_continuity_.Block();return false;
       }
+      const auto first_mark=live_marks_.size();
       try {
-        live_marks_.push_back(mark);
-        if(!gpu::ValidNativeSegmentBoundaries(live_marks_,assembled->commands.size(),mark.device)) {
-          live_marks_.pop_back();live_checkpoint_continuity_.Block();return false;
+        for(std::size_t i=0;i<chunk.CheckpointCount();++i) {
+          const auto& mark=chunk.CheckpointAt(i);
+          if(!live_checkpoint_continuity_.CanSignal() ||
+             !live_checkpoint_continuity_.Accept(
+                assembled->commands.size(),mark.prefix,mark.device,
+                assembled->commands.front().gpr[0],live_marks_.size(),
+                gpu::NativeSegmentCompletion::Capacity,true)) {
+            live_marks_.resize(first_mark);
+            live_checkpoint_continuity_.Block();return false;
+          }
+          live_marks_.push_back(mark);
+          if(!gpu::ValidNativeSegmentBoundaries(live_marks_,assembled->commands.size(),mark.device)) {
+            live_marks_.resize(first_mark);
+            live_checkpoint_continuity_.Block();return false;
+          }
         }
         SignalLiveMarks();
-      } catch(...) {live_checkpoint_continuity_.Block();}
+      } catch(...) {
+        live_marks_.resize(first_mark);
+        live_checkpoint_continuity_.Block();
+      }
       return false;
     }
     if(!live_source_.Append(chunk.range,std::move(chunk.payload))) {
