@@ -38,6 +38,24 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(gate.successful_readback(0, output.replace(MARKERS[0], MARKERS[0] + ' NOT')))
         self.assertFalse(gate.successful_readback(0, output.replace(MARKERS[0], 'not ' + MARKERS[0])))
 
+    def test_dimension_qualified_relayout_markers_are_accepted(self):
+        # The real Diligent fixture emits one line per image size, rather
+        # than the unqualified aggregate marker used by other GPU phases.
+        dimensions = ("16x16", "17x16", "16x17", "17x19", "15x13")
+        lines = ["llvmpipe (LLVM 23.1.5, 256 bits)"]
+        lines.extend(
+            ("\\x1b[39m" if index == 0 else "") +
+            f"{dimension}: {gate.FLOAT24_RELAYOUT_MARKER}"
+            for index, dimension in enumerate(dimensions))
+        lines.extend(marker for marker in MARKERS
+                     if marker != gate.FLOAT24_RELAYOUT_MARKER)
+        output = "\\n".join(lines)
+        self.assertTrue(gate.successful_readback(0, output))
+        self.assertFalse(gate.successful_readback(1, output))
+        self.assertFalse(gate.has_required_marker(
+            "15x13 : " + gate.FLOAT24_RELAYOUT_MARKER,
+            gate.FLOAT24_RELAYOUT_MARKER))
+
     def test_gpu_failure_does_not_hide_later_phases(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
