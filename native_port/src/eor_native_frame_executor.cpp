@@ -169,6 +169,8 @@ struct EorNativeFrameExecutor::State {
     if(!needed)return false;
     if(!*needed)return true;
     if(*needed>segment_sync->flushed_signal || segment_sync->signal_pending)return false;
+    ++timing.segment_wait_calls;
+    AccumulateMilliseconds elapsed(timing.segment_wait_ms);
     try {
       return WaitForNativeFence([&]()->std::optional<bool> {
         if(!PollSegmentFence())return {};
