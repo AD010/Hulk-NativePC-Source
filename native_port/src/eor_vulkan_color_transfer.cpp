@@ -106,7 +106,9 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(
       destination_desc.Format!=TEX_FORMAT_BGRA8_UNORM) ||
      destination_view.Format!=destination_desc.Format ||
      destination_view.ViewType!=TEXTURE_VIEW_RENDER_TARGET ||
-     source_desc.SampleCount!=1u || destination_desc.SampleCount!=1u ||
+     (source_desc.SampleCount!=1u && source_desc.SampleCount!=2u &&
+      source_desc.SampleCount!=4u && source_desc.SampleCount!=8u) ||
+     destination_desc.SampleCount!=1u ||
      source_desc.ArraySize!=1u || destination_desc.ArraySize!=1u ||
      source_desc.MipLevels!=1u || destination_desc.MipLevels!=1u ||
      source_view.MostDetailedMip || source_view.NumMipLevels!=1u ||
@@ -127,7 +129,7 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(
   if(delta_x<INT32_MIN || delta_x>INT32_MAX ||
      delta_y<INT32_MIN || delta_y>INT32_MAX)return false;
   const auto key=std::make_tuple(int32_t(delta_x),int32_t(delta_y),
-                                 uint32_t(destination_desc.Format));
+      uint32_t(destination_desc.Format),source_desc.SampleCount);
   auto cached=gamma_present_pipelines_.find(key);
   RefCntAutoPtr<IPipelineState> pso;
   if(cached!=gamma_present_pipelines_.end()) {
@@ -147,7 +149,8 @@ bool VulkanColorTransfer::DrawXenosGammaPresent(
       return shader;
     };
     const auto code=BuildNativeXenosGammaPresentSpirv(
-        int32_t(delta_x),int32_t(delta_y));
+        int32_t(delta_x),int32_t(delta_y),source_desc.SampleCount);
+    if(code.empty())return false;
     auto vs=make_shader(relayout::kRelayoutVS,sizeof(relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
     auto ps=make_shader(code.data(),code.size()*sizeof(uint32_t),SHADER_TYPE_PIXEL);
     if(!vs || !ps)return false;
