@@ -507,7 +507,7 @@ jobs:
       - name: Compile statically linked USA guest code and Windows host
         shell: pwsh
         run: |
-          python xexrecomp_port/tools/build_phase.py --phase static-host --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative --parallel 2
+          python xexrecomp_port/tools/build_phase.py --phase host --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'HulkXexNative static USA guest/host compile-link failed; private log retained.' }
           $exe = Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'HulkXexNative.exe was not produced.' }
