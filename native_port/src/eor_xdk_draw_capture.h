@@ -1507,7 +1507,19 @@ struct CapturedNativePrefix {
 };
 bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
     const CapturedNativePrefix& prefix) noexcept;
-using CapturedNativePrefixQueue=gpu::NativePrefixQueue<CapturedNativePrefix>;
+// Bound the production transport from the source protocol, not an
+// arbitrary 128-entry cap. FrameCapture::NativePrefixReady emits a normal
+// delta every 64 commands (65,536 / 64 = 1,024). A frame may force one
+// additional delta for each of the 256 authentic segment tickets and each
+// ticket may then occupy one checkpoint entry at a distinct command prefix.
+// Four slots cover short terminal Clear/Resolve/Present fragments.
+// Worst-case single-frame source transport: 1,024 + 256 + 256 + 4 = 1,540.
+inline constexpr std::size_t CapturedNativePrefixQueueCapacity=2048u;
+inline constexpr std::size_t CapturedNativePrefixWorstCaseEntries=
+    (65536u+63u)/64u+2u*gpu::NativeSegmentCompletion::Capacity+4u;
+static_assert(CapturedNativePrefixQueueCapacity>=CapturedNativePrefixWorstCaseEntries);
+using CapturedNativePrefixQueue=gpu::NativePrefixQueue<
+    CapturedNativePrefix,CapturedNativePrefixQueueCapacity,65536u,8192u>;
 // A complete native frame must include EXACTLY the recorded Draw subsequence
 // and one terminal Present; discarded commands invalidate the full scene.
 bool ValidateOriginalCommandTimeline(const Frame& original) noexcept;
