@@ -520,3 +520,17 @@ Next action after this checkpoint: rerun the existing `native_port` and `xbox_na
 - Source checks performed for the current #449 fix: the unpatch helper was simulated against five synthetic HLE functions containing their exact guards plus unrelated body edits; all five guards were removed while the independent edits remained. The new test is committed and the CMake order/count is checked. This does NOT replace running the full Python test suite against the actual Windows-fetched SDK or a new Windows workflow.
 - Latest known Actions list has no run for `71d4de4b...`; the newest recorded Windows runs are still #452/#451 against older SHAs. The current callback fix and HLE-unpatch fix are committed but **not yet Windows-verified**. Do not rerun #452 as proof: its immutable SHA predates both corrections. The GitHub connection available to this session has no workflow-dispatch creation capability.
 - Root-cause summary: there were multiple genuine source regressions in the preflight and renderer diagnostics, one SDK-fixture normalization bug, one over-strict digest test, and one HTTP 500 upload failure. They are independent. Do not describe them as one hardware/driver issue or treat the old #444 success as proof that newer revisions compile.
+
+
+### Windows Actions #453/#454 — native prefix FIFO test stack overflow and correction — 2026-12-12
+
+- Runs `48982379411` (#453) and `48983478781` (#454) both built immutable source SHA `4b8c240a5fd1f81103847e49fc3d6c09ebb0b292` and failed in workflow step `Validate NativePC source and build entrypoint`, after the PWL/FP16 and BC3 runtime texture regression executables had passed. The exact failing command was execution of `ci/eor_native_prefix_queue_test.cpp` after Clang compilation had succeeded; PowerShell reported `Native source-prefix/checkpoint FIFO regression failed`. No CMake application configure, NativePC link, Vulkan build, package, or retail test was reached.
+- Root cause: `TestCapturedPrefixWorstCase()` instantiated two large queues as automatic locals:
+  - `NativePrefixQueue<...,2048,65536,8192>` for the 1,536-entry worst-case FIFO;
+  - `NativePrefixQueue<...,128,65536,8192>` for the old-capacity overflow fixture.
+  Each entry contains checkpoint metadata and a 15-element checkpoint-tail array. Together, these stack-resident queue arrays exceed the default Windows test-thread stack reserve. The executable therefore terminates while entering/running the worst-case fixture; this is not a GPU driver error or NativePC renderer compile error.
+- Correction is already present on current `main`:
+  - `6c5f1c50c9232c7f7fef61a3d5663f6088f7a9fa`: move both large test-only queues to `std::make_unique` heap storage; keep FIFO capacity and test assertions unchanged.
+  - `00802d3abb703ec740b609f1c62c2817687f0f39`: fix all member accesses to use the owning `unique_ptr` after that relocation.
+- Re-read current `ci/eor_native_prefix_queue_test.cpp` at blob `b9a59b577bdef1b2e1413e4a4c4dfb704eb5e424`: both large queues are heap-allocated and every access in the worst-case fixture uses `->`. The 4-slot/32-slot property-test queues remain small automatic locals. Current main HEAD is `00802d3abb703ec740b609f1c62c2817687f0f39`.
+- Verification boundary: no workflow run is recorded for HEAD `00802d3...` yet. #453/#454 cannot validate it because they checked out `4b8c240a...` before the two fixes. Thus the stack-allocation defect is corrected in source, but the Windows regression rerun is still unverified. Do not claim the full NativePC build is green based on this.
