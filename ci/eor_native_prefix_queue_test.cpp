@@ -9,11 +9,13 @@ using namespace hulk::eor::gpu;
 static void Check(bool value){if(!value)std::abort();}
 static void TestCheckpoints();
 static void TestCheckpointBurst();
+static void TestCapturedPrefixWorstCase();
 static void TestPrefetchBudget();
 int main(){
   TestLivePrefixStorageTransfer();
   TestCheckpoints();
   TestCheckpointBurst();
+  TestCapturedPrefixWorstCase();
   TestPrefetchBudget();
   using Q=NativePrefixQueue<std::unique_ptr<uint64_t>,4,32,16>;
   Q q;
@@ -230,6 +232,83 @@ static void TestCheckpointBurst(){
   }
   Check(delivered==NativeSegmentCompletion::Capacity && q.Empty());
   Check(q.Close(1,1,0));
+}
+
+
+static void TestCapturedPrefixWorstCase(){
+  using Q=NativePrefixQueue<std::unique_ptr<uint64_t>,2048,65536,8192>;
+  using LegacyQ=NativePrefixQueue<std::unique_ptr<uint64_t>,128,65536,8192>;
+  // The old 128-entry FIFO fails at the 65th distinct-prefix ticket even
+  // though the source segment ledger still has capacity for 192 more.
+  LegacyQ legacy;Check(legacy.Begin(1));
+  uint32_t legacy_commands=0;
+  for(uint32_t i=0;i<64u;++i) {
+    auto data=std::make_unique<uint64_t>(i+1u);
+    Check(legacy.Push({1,legacy_commands,0,1,0},std::move(data))==
+          NativePrefixAdmission::Accepted);
+    ++legacy_commands;
+    Check(legacy.PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),legacy_commands},{})==
+          NativePrefixAdmission::Accepted);
+  }
+  Check(legacy.Size()==128u && legacy.Active(1));
+  auto extra=std::make_unique<uint64_t>(65u);
+  Check(legacy.Push({1,legacy_commands,0,1,0},std::move(extra))==
+        NativePrefixAdmission::Full);
+  Check(extra && !legacy.Active(1));
+
+  Q q;Check(q.Begin(1));
+  uint32_t commands=0;
+  uint64_t payload_id=0;
+  // Worst-case forced publication: every one of the 256 source tickets
+  // arrives at a different command prefix, so no checkpoint batching applies.
+  for(uint32_t i=0;i<NativeSegmentCompletion::Capacity;++i) {
+    auto data=std::make_unique<uint64_t>(++payload_id);
+    Check(q.Push({1,commands,0,1,0},std::move(data))==NativePrefixAdmission::Accepted);
+    ++commands;
+    Check(q.PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),commands},{})==
+          NativePrefixAdmission::Accepted);
+  }
+  // The remaining 65,280 commands normally fit in 1,020 64-command
+  // prefixes. Four short terminal prefixes can split four of those into
+  // two chunks each, giving 1,024 additional data entries.
+  for(uint32_t i=0;i<1020u;++i) {
+    const uint32_t pieces=i<4u?2u:1u;
+    const uint32_t piece_size=pieces==2u?32u:64u;
+    for(uint32_t part=0;part<pieces;++part) {
+      auto data=std::make_unique<uint64_t>(++payload_id);
+      Check(q.Push({1,commands,0,piece_size,0},std::move(data))==
+            NativePrefixAdmission::Accepted);
+      commands+=piece_size;
+    }
+  }
+  Check(commands==65536u);
+  Check(q.Size()==1536u && q.Active(1));
+  Check(q.Close(1,65536u,0u));
+  uint32_t consumed_commands=0,consumed_marks=0,consumed_payloads=0;
+  uint64_t prior_payload=0;
+  uint32_t ticket=0xfffffffeu;
+  while(auto entry=q.Take()) {
+    if(entry->checkpoint) {
+      Check(entry->CheckpointCount()==1u && !entry->payload);
+      Check(entry->range.command_begin==consumed_commands);
+      Check(entry->CheckpointAt(0).device==7u);
+      Check(entry->CheckpointAt(0).ticket==ticket);
+      Check(entry->CheckpointAt(0).prefix==consumed_commands);
+      ticket+=2u;++consumed_marks;
+    } else {
+      Check(entry->payload && entry->range.command_begin==consumed_commands &&
+            entry->range.draw_begin==0u);
+      Check(*entry->payload==prior_payload+1u);
+      prior_payload=*entry->payload;
+      consumed_commands+=entry->range.command_count;
+      ++consumed_payloads;
+    }
+  }
+  Check(q.Empty() && consumed_commands==65536u);
+  Check(consumed_marks==NativeSegmentCompletion::Capacity);
+  Check(consumed_payloads==1280u);
+  std::cout<<"Captured source FIFO worst-case entries=1536; 256 distinct tickets; "
+              "old 128-slot transport overflow reproduced; all payloads and marks preserved\n";
 }
 
 static void TestPrefetchBudget(){
