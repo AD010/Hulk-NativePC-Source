@@ -10,10 +10,10 @@
 using namespace hulk::eor::xdk;
 
 static void StoreBigEndian(uint32_t value,std::byte* out) {
-  out[0]=std::byte(value>>24u);
-  out[1]=std::byte(value>>16u);
-  out[2]=std::byte(value>>8u);
-  out[3]=std::byte(value);
+  out[0]=static_cast<std::byte>(value>>24u);
+  out[1]=static_cast<std::byte>(value>>16u);
+  out[2]=static_cast<std::byte>(value>>8u);
+  out[3]=static_cast<std::byte>(value);
 }
 
 int main() {
