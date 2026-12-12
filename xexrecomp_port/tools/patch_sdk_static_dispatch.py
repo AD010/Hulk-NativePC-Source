@@ -89,8 +89,6 @@ bool LoadBuiltin() {
 
 uint32_t EntryPoint()"""
 
-DISPATCH_ACCESSORS_OLD = """uint32_t EntryPoint()"""
-DISPATCH_ACCESSORS_NEW = """uint32_t EntryPoint()"""  # completed below by the exact accessor replacement
 DISPATCH_ACCESSORS_TAIL_OLD = """uint32_t EntryPoint() { return g_entry; }
 bool InCode(uint32_t va)"""
 DISPATCH_ACCESSORS_TAIL_NEW = """uint32_t EntryPoint() { return g_entry; }
@@ -213,11 +211,18 @@ def patch_header(source: str) -> str:
 def patch_dispatch(source: str) -> str:
     if "bool LoadBuiltin()" in source:
         required = (
+            "#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)",
+            "#if defined(_WIN32) && defined(HULK_XEX_STATIC_BUILTIN)",
             "g_mappings = PPCFuncMappings;",
             "g_image_lo = PPCImageBase;",
             "g_image_hi = PPCImageEnd;",
+            "g_hi > g_image_hi",
+            "g_entry < g_lo",
+            'GetProcAddress(m, "PPCImageBase")',
+            'GetProcAddress(m, "PPCImageEnd")',
             "uint32_t ImageBase() { return g_image_lo; }",
             "uint32_t ImageEnd() { return g_image_hi; }",
+            "g_image_lo = PPCImageBase;\\n    g_image_hi = PPCImageEnd;",
         )
         if all(token in source for token in required):
             return source
@@ -232,7 +237,14 @@ def patch_dispatch(source: str) -> str:
 
 def patch_boot(source: str) -> str:
     if BOOT_IMAGE_ALREADY in source:
-        if "dispatch::ImageBase()" in source and "dispatch::ImageEnd()" in source:
+        required = (
+            "img.memory.empty()",
+            "image_end > 0xFFFFFFFFull",
+            "dispatch::ImageBase()",
+            "dispatch::ImageEnd()",
+            "uint32_t(image_end) != dispatch::ImageEnd()",
+        )
+        if all(token in source for token in required):
             return source
         raise ValueError("A partial or conflicting kernel boot image-range patch already exists")
     return _replace_once(source, BOOT_IMAGE_ANCHOR, BOOT_IMAGE_NEW, "kernel/boot.cpp compiled image range")
@@ -271,9 +283,14 @@ def patch_cmake(source: str) -> str:
         required = (
             "${GEN_SOURCES} ${GEN}/image_sha1.cpp",
             "-march=x86-64-v2",
+            "-mllvm;-inline-threshold=500",
+            "target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)",
             "add_dependencies(${target} recompile_${target})",
         )
         if (all(token in source for token in required) and
+            "compiler_files ALL" not in source and
+            "ENABLE_EXPORTS ON" not in source and
+            "delayimp" not in source and
             "add_library(${target}_code SHARED" not in source and
             "${GEN}/code.lib" not in source and
             "/delayload:${target}.dll" not in source):
