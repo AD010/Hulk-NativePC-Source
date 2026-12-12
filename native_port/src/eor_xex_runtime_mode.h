@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 
 namespace hulk::eor::xdk::xex_runtime {
 
@@ -14,8 +15,12 @@ inline constexpr uint32_t kDirectEorMode =
     kCaptureSourceCalls | kNativeEorReplay;
 
 inline std::atomic<uint32_t> g_mode{0};
+// Mode ownership must be serialized with temporary source-capture scopes.
+// A failed concurrent capture must never roll back another thread's success.
+inline std::recursive_mutex g_mode_mutex;
 
 inline void SetMode(uint32_t mode) noexcept {
+    std::lock_guard<std::recursive_mutex> lock(g_mode_mutex);
     g_mode.store(mode & kDirectEorMode, std::memory_order_release);
 }
 
@@ -44,6 +49,7 @@ inline void DeactivateDirectEor() noexcept {
 // the whole renderer; restore the exact prior mode, not just an active bit.
 template<class Capture>
 auto RunDirectEorSourceCapture(Capture&& capture) {
+    std::lock_guard<std::recursive_mutex> lock(g_mode_mutex);
     const uint32_t previous=GetMode();
     ActivateDirectEor();
     const auto result=capture();
