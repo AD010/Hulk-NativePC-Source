@@ -10,12 +10,12 @@ from patch_sdk_hulk_world_stream_trace import OLD_READ, NEW_READ as TRACE_READ, 
 
 INCLUDE = '#include <rex/filesystem/devices/host_path_file.h>\n'
 CITY_HEADER = '#include <rex/filesystem/hulk_city_distance.h>\n'
-CVAR_NEW = '''REXCVAR_DEFINE_DOUBLE(hulk_city_far_plane, 6000.0, "Hulk/World",
+CVAR_NEW = '''REXCVAR_DEFINE_DOUBLE(hulk_city_far_plane, 10000.0, "Hulk/World",
                      "Original USA city camera far clip (2000 = retail)").range(2000.0, 10000.0);
-REXCVAR_DEFINE_DOUBLE(hulk_city_zone_buffer, 300.0, "Hulk/World",
+REXCVAR_DEFINE_DOUBLE(hulk_city_zone_buffer, 750.0, "Hulk/World",
                      "Original USA city streaming buffer (50 = retail)").range(50.0, 750.0);
-REXCVAR_DEFINE_DOUBLE(hulk_city_lod_multiplier, 4.0, "Hulk/World",
-                     "Original city block and rooftop LODDistance multiplier").range(1.0, 5.0);
+REXCVAR_DEFINE_DOUBLE(hulk_city_lod_multiplier, 5.0, "Hulk/World",
+                     "Original city-block plus two rooftop LODDistance records; not global city LOD").range(1.0, 5.0);
 
 '''
 INCLUDE_NEW = INCLUDE + CITY_HEADER + '''\n#include <rex/cvar.h>\n#include <rex/logging.h>\n#include <algorithm>\n#include <array>\n#include <atomic>\n#include <bit>\n#include <cctype>\n#include <cstdint>\n#include <string>\n\n''' + CVAR_NEW

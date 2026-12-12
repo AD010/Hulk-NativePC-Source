@@ -37,9 +37,12 @@ hulk_eor_exclusive_vulkan = true
 hulk_world_anisotropy = 16
 hulk_world_full_mips = true
 hulk_eor_spatial_aa = true
-hulk_city_far_plane = 6000.0
-hulk_city_zone_buffer = 300.0
-hulk_city_lod_multiplier = 4.0
+# USA archive-backed city controls. Restart required. CameraFarPlane and ZoneBuffer
+# are exact Levels fields; LODDistance is only three fingerprinted city/roof records.
+hulk_city_far_plane = 10000.0
+hulk_city_zone_buffer = 750.0
+hulk_city_lod_multiplier = 5.0
+# Original atmosphere FogNear/FogFar copies only; this does not load geometry.
 hulk_original_fog_distance_multiplier = 2
 hulk_native_pc_saves = true
 hulk_bind_back = "F"
