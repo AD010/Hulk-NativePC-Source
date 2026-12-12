@@ -52,11 +52,24 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("bool CaptureEnabled() noexcept", source)
         self.assertIn("bool EorReplayEnabled() noexcept", source)
         host = (ROOT / "native_port/src/eor_xex_host_bridge.cpp").read_text()
-        self.assertIn("ActivateDirectEor();", host)
+        # A candidate source call temporarily enables direct EoR capture.
+        # Unsupported/failed calls restore the previous mode; only a
+        # successfully captured source call may leave native replay enabled.
+        self.assertIn("RunDirectEorSourceCapture([&]", host)
+        self.assertIn("CaptureOriginalXexSourceCall(", host)
         self.assertIn("HulkNativeDisableXexHostServicesV1", host)
+        self.assertIn("DeactivateDirectEor();", host)
+        self.assertNotIn("ActivateDirectEor();", host)
+        mode = (ROOT / "native_port/src/eor_xex_runtime_mode.h").read_text()
+        self.assertIn("if(result!=0)SetMode(previous);", mode)
+        mode_test = (ROOT / "ci/eor_xex_runtime_mode_test.cpp").read_text()
+        self.assertIn("const auto unhandled=RunDirectEorSourceCapture", mode_test)
+        self.assertIn("const auto accepted=RunDirectEorSourceCapture", mode_test)
+        self.assertIn("Two guest callbacks may be concurrent", mode_test)
         api = (ROOT / "native_port/src/xex_guest_runtime_api.h").read_text()
         self.assertIn("HulkXexRuntimeInstallHostServicesV1", api)
         build = host.split('extern "C" int32_t HulkNativeBuildXexHostServicesV1', 1)[1].split('extern "C" int32_t HulkNativeDisableXexHostServicesV1', 1)[0]
+        self.assertNotIn("RunDirectEorSourceCapture", build)
         self.assertNotIn("ActivateDirectEor();", build)
 
     def test_old_capture_api_remains_behind_compatibility_wrappers(self):
