@@ -2,6 +2,9 @@
 
 #include <cassert>
 #include <cstdint>
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 int main() {
     using namespace hulk::eor::xdk::xex_runtime;
@@ -48,7 +51,53 @@ int main() {
     });
     assert(accepted==0 && GetMode()==kDirectEorMode);
 
+    // Two guest callbacks may be concurrent on the PPC runtime. A failed
+    // capture must not roll back a successful capture on another thread.
     DeactivateDirectEor();
+    std::atomic<bool> first_entered{false};
+    std::atomic<bool> release_first{false};
+    std::atomic<bool> first_inside{false};
+    std::atomic<bool> first_finished{false};
+    std::atomic<bool> second_entered{false};
+    std::atomic<int> first_result{-99};
+    std::atomic<int> second_result{-99};
+    std::thread first_thread([&] {
+        first_result.store(RunDirectEorSourceCapture([&] {
+            first_inside.store(true,std::memory_order_release);
+            first_entered.store(true,std::memory_order_release);
+            while(!release_first.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            first_inside.store(false,std::memory_order_release);
+            return 1; // unhandled: restore the prior disabled state
+        }),std::memory_order_release);
+        first_finished.store(true,std::memory_order_release);
+    });
+    while(!first_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    std::thread second_thread([&] {
+        second_result.store(RunDirectEorSourceCapture([&] {
+            assert(!first_inside.load(std::memory_order_acquire));
+            assert(first_finished.load(std::memory_order_acquire));
+            second_entered.store(true,std::memory_order_release);
+            return 0; // success: leave direct EoR enabled
+        }),std::memory_order_release);
+    });
+    const auto second_deadline=std::chrono::steady_clock::now()+
+        std::chrono::milliseconds(50);
+    while(!second_entered.load(std::memory_order_acquire) &&
+          std::chrono::steady_clock::now()<second_deadline)
+        std::this_thread::yield();
+    assert(!second_entered.load(std::memory_order_acquire));
+    release_first.store(true,std::memory_order_release);
+    first_thread.join();
+    second_thread.join();
+    assert(first_result.load(std::memory_order_acquire)==1);
+    assert(second_result.load(std::memory_order_acquire)==0);
+    assert(second_entered.load(std::memory_order_acquire));
+    assert(GetMode()==kDirectEorMode);
+
+    DeactivateDirectEor();
+
     assert(GetMode() == 0);
     return 0;
 }
