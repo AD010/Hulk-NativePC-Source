@@ -49,7 +49,8 @@ struct NativeColorSurface {
 };
 constexpr NativeColorPresentPath SelectNativeColorPresentPath(
     const NativeColorSurface& src,const NativeColorSurface& dst,
-    bool same_texture,bool native_eight_bit_color_compatible=false) noexcept {
+    bool same_texture,bool native_eight_bit_color_compatible=false,
+    bool native_xenos_gamma16_to_eight_bit_compatible=false) noexcept {
   if(!src.width || !src.height || !src.format || !src.view_format ||
      !dst.format || !dst.view_format ||
      src.width!=dst.width || src.height!=dst.height ||
