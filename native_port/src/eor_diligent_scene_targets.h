@@ -561,8 +561,10 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
       if(dest==src || !(depth ? graph.HasDepthImage(dest) && graph.HasDepthImage(src) :
           graph.HasColor(dest) && graph.HasColor(src)) ||
           (depth && graph.float24_depth_owners.contains(dest)!=graph.float24_depth_owners.contains(src)) ||
-          (!depth && (graph.ColorFormat(dest,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8 ||
-                      graph.ColorFormat(src,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8)))return false;
+          (!depth && (graph.ColorFormat(dest,NativeColorFormat::Unknown)!=
+                          graph.ColorFormat(src,NativeColorFormat::Unknown) ||
+                      (graph.ColorFormat(dest,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8 &&
+                       graph.ColorFormat(dest,NativeColorFormat::Unknown)!=NativeColorFormat::GammaRgba16Unorm))))return false;
       const auto a=graph.HostExtent(src,frame),b=graph.HostExtent(dest,frame);
       const auto sa=graph.Samples(src,0),sb=graph.Samples(dest,0);
       if(!((sa==1u && sb==4u && MatchesNativeFourSampleGrid({a.width,a.height},{b.width,b.height})) ||
