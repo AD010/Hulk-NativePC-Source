@@ -128,11 +128,15 @@ bool DiligentEorDirectBackend::RebindOriginalFrontBuffer(const VerifiedSceneForm
 const char* DiligentEorDirectBackend::LastOriginalTimelineFailure() const noexcept {
   return state_ ? state_->timeline_failure.data() : "backend state unavailable";
 }
+const OriginalTargetFailureWitness* DiligentEorDirectBackend::LastOriginalTimelineWitness() const noexcept {
+  return state_ ? &state_->timeline_witness : nullptr;
+}
 bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
     const xdk::Frame& source) const {
   if(!state_)return false;
   auto& s=*state_;
   s.timeline_failure[0]='\0';
+  s.timeline_witness={};
   const auto fail=[&](const char* phase,const char* reason,size_t index,
       const xdk::RawCommand* command,const OriginalTargetFailureWitness* witness)->bool {
     const size_t command_index=witness && witness->command!=SIZE_MAX?
@@ -142,7 +146,12 @@ bool DiligentEorDirectBackend::CanReplayOriginalXdkTimeline(
     const uint32_t kind=command?static_cast<uint32_t>(command->kind):UINT32_MAX;
     const uint32_t function=command?command->function:0u;
     const char* target_phase=witness && witness->phase?witness->phase:"n/a";
+    s.timeline_witness=witness?*witness:OriginalTargetFailureWitness{};
     if(command_index!=SIZE_MAX) {
+      s.timeline_witness.phase=phase;
+      s.timeline_witness.command=command_index;
+      s.timeline_witness.draw=draw;
+    }
       std::snprintf(s.timeline_failure.data(),s.timeline_failure.size(),
           "%s: %s; target-phase=%s; command=%zu; draw=%u; kind=%u; function=%08x",
           phase,reason?reason:"unspecified rejection",target_phase,command_index,

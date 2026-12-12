@@ -279,6 +279,7 @@ struct DiligentEorDirectBackend::State {
   std::array<char,512> preflight_failure{};
   // Exact source-timeline rejection, kept separate from per-Draw preflight.
   std::array<char,512> timeline_failure{};
+  OriginalTargetFailureWitness timeline_witness{};
   std::optional<OriginalOpenTargetPlan> armed_open_replay;
   std::optional<OriginalOpenTargetPlan> live_open_plan;
   bool CanStageLiveResources() const noexcept {

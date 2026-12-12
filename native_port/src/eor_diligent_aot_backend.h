@@ -190,6 +190,7 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   bool PreflightOriginalOpenClearPrefix(const xdk::Frame& source) override;
   const char* LastOriginalPreflightFailure() const noexcept override;
   const char* LastOriginalTimelineFailure() const noexcept;
+  const OriginalTargetFailureWitness* LastOriginalTimelineWitness() const noexcept;
   bool CanReplayOriginalXdkTimeline(const xdk::Frame& source) const override;
   bool CanReplayOriginalXdkCommand(
       const xdk::RawCommand& command) const override;

@@ -7119,7 +7119,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         const char* detail=owner->backend->LastOriginalTimelineFailure();
         std::string reason="backend cannot replay complete original timeline";
         if(detail && *detail) {reason+=": ";reason+=detail;}
-        ReportRejected(frame->sequence,reason.c_str());
+        ReportRejected(frame->sequence,reason.c_str(),frame.get(),
+            owner->backend->LastOriginalTimelineWitness());
         return;
       }
       profile.Mark(3);
