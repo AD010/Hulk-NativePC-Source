@@ -517,23 +517,6 @@ jobs:
             }
           }
           Write-Host '[HULK/XEXRECOMP] USA PPC guest code and host were linked into one EXE; no sidecar guest DLL was produced.';
-      - name: Audit the actual executable PE imports
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $report = Join-Path $env:RUNNER_TEMP 'hulk-xex-static-pe-imports.json'
-          python ci/audit_hulk_runtime_imports.py $env:HULK_XEX_BUILD_DIR --strict --output $report
-          if ($LASTEXITCODE -ne 0) { throw 'Static XEX executable has unresolved PE dependencies; private build log retained.' }
-          $imports = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-          $forbidden = @('HulkXexNative.dll','HulkXexNative_code.dll','rexruntime.dll','rexgpu-xenos.dll','xenia.exe','xenia-canary.exe')
-          foreach ($binary in $imports.binaries.PSObject.Properties) {
-            foreach ($dependency in $binary.Value.PSObject.Properties.Name) {
-              if ($forbidden -contains $dependency) {
-                throw "Static executable still imports forbidden runtime $dependency from $($binary.Name)"
-              }
-            }
-          }
-          Write-Host '[HULK/XEXRECOMP] dumpbin dependency audit: no unresolved or ReX/Xenos/sidecar imports.';
       - name: Package direct XEXRecomp NativePC runtime
         shell: pwsh
         run: |
@@ -548,6 +531,12 @@ jobs:
           python xexrecomp_port/tools/package_runtime.py --build $env:HULK_XEX_BUILD_DIR --crt $crt --project xexrecomp_port --output $out --revision $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'NativePC runtime packaging failed.' }
           "HULK_XEX_RUNTIME_ZIP=$out" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Audit the exact packaged runtime PE imports
+        shell: pwsh
+        run: |
+          python xexrecomp_port/tools/audit_static_runtime_package.py $env:HULK_XEX_RUNTIME_ZIP
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged static runtime PE import audit failed.' }
+          Write-Host '[HULK/XEXRECOMP] Exact runtime ZIP has no unresolved, ReX/Xenos or sidecar PE imports.'
       - name: Compile and pixel-test the production EoR Vulkan renderer without Xbox runtime
         shell: pwsh
         env:
