@@ -80,7 +80,6 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv() {
     return result(43u,type_int,{uint32_t(value)});
   };
   const auto lod_zero=iconst(0);
-  const auto zero2=result(44u,type_int2,{lod_zero,lod_zero});
 
   emit(54,{type_void,main,0u,type_function});
   emit(248,{id()});
