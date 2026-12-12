@@ -248,7 +248,7 @@ def patch_game_code(source: str) -> str:
     if "dispatch::LoadBuiltin()" in source:
         required = (
             "Sha1(game.xex) != kImageSha1",
-            "#ifndef HULK_XEX_STATIC_BUILTIN\\n#include \"hook_exports.h\"",
+            "#ifndef HULK_XEX_STATIC_BUILTIN\n#include \"hook_exports.h\"",
         )
         if all(token in source for token in required):
             return source
