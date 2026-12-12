@@ -6,6 +6,7 @@
 #include "Shader.h"
 #include "ShaderResourceBinding.h"
 #include "eor_native_spatial_aa.h"
+#include "eor_native_xenos_gamma_present.h"
 #include "eor_native_sample_relayout_spirv.h"
 
 namespace hulk::eor::gpu {
@@ -86,6 +87,89 @@ bool VulkanColorTransfer::DrawSpatialAa(ITextureView* source,ITextureView* desti
   context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
   return true;
 }
+bool VulkanColorTransfer::DrawXenosGammaPresent(ITextureView* source,ITextureView* destination) {
+  if(!device_ || !context_ || !source || !destination)return false;
+  auto* src=source->GetTexture();
+  auto* dst=destination->GetTexture();
+  if(!src || !dst)return false;
+  const auto& source_desc=src->GetDesc();
+  const auto& destination_desc=dst->GetDesc();
+  const auto& source_view=source->GetDesc();
+  const auto& destination_view=destination->GetDesc();
+  if(source_desc.Type!=RESOURCE_DIM_TEX_2D ||
+     destination_desc.Type!=RESOURCE_DIM_TEX_2D ||
+     source_desc.Format!=TEX_FORMAT_RGBA16_UNORM ||
+     source_view.Format!=TEX_FORMAT_RGBA16_UNORM ||
+     source_view.ViewType!=TEXTURE_VIEW_SHADER_RESOURCE ||
+     (destination_desc.Format!=TEX_FORMAT_RGBA8_UNORM &&
+      destination_desc.Format!=TEX_FORMAT_BGRA8_UNORM) ||
+     destination_view.Format!=destination_desc.Format ||
+     destination_view.ViewType!=TEXTURE_VIEW_RENDER_TARGET ||
+     source_desc.Width!=destination_desc.Width ||
+     source_desc.Height!=destination_desc.Height ||
+     source_desc.SampleCount!=1u || destination_desc.SampleCount!=1u ||
+     source_desc.ArraySize!=1u || destination_desc.ArraySize!=1u ||
+     source_desc.MipLevels!=1u || destination_desc.MipLevels!=1u ||
+     source_view.MostDetailedMip || source_view.NumMipLevels!=1u ||
+     source_view.FirstArraySlice || source_view.NumArraySlices!=1u ||
+     destination_view.MostDetailedMip || destination_view.NumMipLevels!=1u ||
+     destination_view.FirstArraySlice || destination_view.NumArraySlices!=1u ||
+     src==dst)return false;
+
+  auto& pso=gamma_present_pipelines_[destination_desc.Format==TEX_FORMAT_BGRA8_UNORM?1u:0u];
+  if(!pso) {
+    const auto make_shader=[&](const uint32_t* words,size_t bytes,SHADER_TYPE type) {
+      ShaderCreateInfo ci{};
+      ci.Desc.Name="Hulk Xenos gamma final-present conversion";
+      ci.Desc.ShaderType=type;ci.Desc.UseCombinedTextureSamplers=false;
+      ci.EntryPoint="main";ci.ByteCode=words;ci.ByteCodeSize=bytes;
+      RefCntAutoPtr<IShader> shader;
+      device_->CreateShader(ci,&shader);
+      if(shader && shader->GetStatus(true)!=SHADER_STATUS_READY)shader.Release();
+      return shader;
+    };
+    const auto code=BuildNativeXenosGammaPresentSpirv();
+    auto vs=make_shader(relayout::kRelayoutVS,sizeof(relayout::kRelayoutVS),SHADER_TYPE_VERTEX);
+    auto ps=make_shader(code.data(),code.size()*sizeof(uint32_t),SHADER_TYPE_PIXEL);
+    if(!vs || !ps)return false;
+    GraphicsPipelineStateCreateInfo ci{};
+    ci.PSODesc.Name="Hulk Xenos gamma final-present conversion";
+    ci.PSODesc.PipelineType=PIPELINE_TYPE_GRAPHICS;
+    ci.PSODesc.ResourceLayout.DefaultVariableType=SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+    ci.pVS=vs;ci.pPS=ps;
+    auto& g=ci.GraphicsPipeline;
+    g.PrimitiveTopology=PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    g.RasterizerDesc.CullMode=CULL_MODE_NONE;
+    g.DepthStencilDesc.DepthEnable=false;g.DepthStencilDesc.DepthWriteEnable=false;
+    g.DepthStencilDesc.StencilEnable=false;
+    g.NumRenderTargets=1;g.RTVFormats[0]=destination_desc.Format;g.SmplDesc.Count=1;
+    RefCntAutoPtr<IPipelineState> created;
+    device_->CreateGraphicsPipelineState(ci,&created);
+    if(!created || created->GetStatus(true)!=PIPELINE_STATE_STATUS_READY)return false;
+    pso=std::move(created);
+  }
+
+  // Resolve all shader, PSO and binding requirements before the first
+  // attachment mutation. Once Draw is recorded, exceptions propagate;
+  // never retry the frame through a raw blit or a second Present.
+  RefCntAutoPtr<IShaderResourceBinding> binding;
+  pso->CreateShaderResourceBinding(&binding,true);
+  if(!binding)return false;
+  auto* variable=binding->GetVariableByName(SHADER_TYPE_PIXEL,"Source");
+  if(!variable)return false;
+  variable->Set(source);
+  context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  context_->SetRenderTargets(1,&destination,nullptr,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const Viewport viewport{0.f,0.f,float(destination_desc.Width),float(destination_desc.Height),0.f,1.f};
+  const Rect clip{0,0,int(destination_desc.Width),int(destination_desc.Height)};
+  context_->SetViewports(1,&viewport,destination_desc.Width,destination_desc.Height);
+  context_->SetScissorRects(1,&clip,destination_desc.Width,destination_desc.Height);
+  context_->SetPipelineState(pso);
+  context_->CommitShaderResources(binding,RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context_->Draw(DrawAttribs{3,DRAW_FLAG_NONE});
+  context_->SetRenderTargets(0,nullptr,nullptr,RESOURCE_STATE_TRANSITION_MODE_NONE);
+  return true;
+}
 bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bool spatial_aa) {
   spatial_aa_applied_=false;
   spatial_aa_unavailable_=false;
@@ -106,9 +190,12 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bo
   const auto linear8=[](uint32_t format) {
     return format==TEX_FORMAT_RGBA8_UNORM || format==TEX_FORMAT_BGRA8_UNORM;
   };
+  const bool gamma16_to_eight=from.format==TEX_FORMAT_RGBA16_UNORM &&
+      from.format==from.view_format && linear8(to.format) && to.format==to.view_format;
   const auto path=SelectNativeColorPresentPath(from,to,src==dst,
       linear8(from.format) && linear8(to.format) &&
-      from.format==from.view_format && to.format==to.view_format);
+      from.format==from.view_format && to.format==to.view_format,
+      gamma16_to_eight);
   if(path==NativeColorPresentPath::Reject)return false;
   // Distinct interface objects may still wrap the same underlying VkImage.
   // Never submit a copy/blit with overlapping source and destination images.
@@ -118,6 +205,8 @@ bool VulkanColorTransfer::Copy(ITextureView* source,ITextureView* destination,bo
   if(src->GetState()==RESOURCE_STATE_UNKNOWN ||
      dst->GetState()==RESOURCE_STATE_UNKNOWN ||
      src->GetState()==RESOURCE_STATE_UNDEFINED)return false;
+  if(path==NativeColorPresentPath::XenosGammaEncode)
+    return DrawXenosGammaPresent(source,destination);
   if(spatial_aa && path!=NativeColorPresentPath::AlreadyBackbuffer &&
      linear8(from.format) && linear8(to.format) &&
      from.format==from.view_format && to.format==to.view_format) {
