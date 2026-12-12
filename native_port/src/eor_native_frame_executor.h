@@ -19,6 +19,13 @@ enum class NativeFrameSubmission : uint8_t {
   IncompleteSource, Submitted, FailedAfterGpu
 };
 enum class NativePrefixSubmission : uint8_t { IncompleteSource, Recorded, FailedAfterGpu };
+struct NativeFrameExecutorTiming {
+  double gpu_wait_ms=0.0;
+  double gpu_flush_ms=0.0;
+  double replay_record_ms=0.0;
+  uint32_t gpu_wait_calls=0;
+  uint32_t gpu_flush_calls=0;
+};
 class EorNativeFrameExecutor final {
  public:
   EorNativeFrameExecutor(
@@ -63,6 +70,7 @@ class EorNativeFrameExecutor final {
   size_t LiveRecordedCommands() const noexcept;
   size_t LiveRecordedDraws() const noexcept;
   bool CompletionFailed() const noexcept;
+  NativeFrameExecutorTiming LastTiming() const noexcept;
 
   // Poll on the same native Vulkan render thread as Submit; never retire
   // transient font/debris buffers just because the source frame advanced.
