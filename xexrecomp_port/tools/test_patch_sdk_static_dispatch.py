@@ -1,6 +1,9 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+SDK_ROOT = Path(sys.argv.pop(1)) if len(sys.argv) > 1 else None
 
 from patch_sdk_static_dispatch import (
     patch_boot,
@@ -267,6 +270,29 @@ class StaticDispatchPatchTests(unittest.TestCase):
             with self.subTest(function=function.__name__):
                 with self.assertRaises(ValueError):
                     function(invalid)
+
+    def test_pinned_sdk_static_patch_is_idempotent(self):
+        if SDK_ROOT is None:
+            self.skipTest("CMake SDK root argument not provided")
+        paths = (
+            SDK_ROOT / "runtime/cpu/dispatch.cpp",
+            SDK_ROOT / "runtime/cpu/dispatch.h",
+            SDK_ROOT / "runtime/cpu/ppc_ops.h",
+            SDK_ROOT / "runtime/app/game_code.cpp",
+            SDK_ROOT / "runtime/kernel/boot.cpp",
+            SDK_ROOT / "cmake/XexRecomp.cmake",
+        )
+        before = {path: path.read_text(encoding="utf-8") for path in paths}
+        patch_sdk(SDK_ROOT)
+        after = {path: path.read_text(encoding="utf-8") for path in paths}
+        self.assertEqual(before, after)
+        self.assertIn("g_image_lo = PPCImageBase;", after[0])
+        self.assertIn("g_image_hi = PPCImageEnd;", after[0])
+        self.assertIn("bool LoadBuiltin()", after[0])
+        self.assertIn("Sha1(game.xex) != kImageSha1", after[3])
+        self.assertIn("dispatch::ImageEnd()", after[4])
+        self.assertNotIn("add_library(${target}_code SHARED", after[5])
+        self.assertNotIn("/delayload:${target}.dll", after[5])
 
     def test_patch_sdk_updates_all_pinned_boundaries_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as td:
