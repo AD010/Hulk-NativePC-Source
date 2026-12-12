@@ -1,3 +1,5 @@
+> **Cross-project continuity:** read [HULK_CONTINUITY_INDEX.md](../../HULK_CONTINUITY_INDEX.md) first. This dated public file is a pointer, not the newest complete decompilation state. The current private continuation is `AD010/hulk-cloud/main/research/2026-12-04/pc_usa_vm/DECOMP_RESUME.md`, whose latest recorded state is checkpoint 244 / Update 22. Do not restart XEX extraction or treat the historical checkpoint-03 matching counts as global coverage.
+
 # Current EoR decompilation continuation point — 2026-12-05, checkpoint 03
 
 Fetch current main first. Never reset parallel NativePC or PC2008 work.
