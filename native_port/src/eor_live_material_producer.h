@@ -293,7 +293,7 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
   const auto color=format.original_graph.ColorFormat(pass.original_color_owner,format.color);
   auto& state=pass.exact_render_state;
   state.NumRenderTargets=1;
-  state.RTVFormats[0]=OriginalXenosRenderTargetTextureFormat(
+  state.RTVFormats[0]=XenosRenderTargetTextureFormat(
       XenosColorEncodingFromNative(color));
   const auto mask=call.observed_shader_constants->fixed_graphics_state->ReadOriginalXenosRegister(0x2104u);
   const auto count=mask ? OriginalDrawColorAttachmentCount(*call.observed_vs_matrices,*mask) : std::nullopt;
@@ -311,7 +311,7 @@ inline VerifiedOriginalGraphicsPass OriginalScalarPass(
     state.NumRenderTargets=static_cast<Uint8>(mrt->count);
     pass.original_mrt_color_owners=mrt->owners;
     for(uint32_t slot=0;slot<mrt->count;++slot)
-      state.RTVFormats[slot]=OriginalXenosRenderTargetTextureFormat(
+      state.RTVFormats[slot]=XenosRenderTargetTextureFormat(
           XenosColorEncodingFromNative(mrt->formats[slot]));
   }
   const auto depth_encoding=format.original_graph.DepthFormat(

@@ -1,4 +1,5 @@
 #include "eor_diligent_scene_targets.h"
+#include "eor_diligent_original_pipeline.h"
 #include "eor_diligent_native_transfer.h"
 #include "eor_vulkan_color_transfer.h"
 #include "eor_physical_depth_attachment.h"
@@ -29,12 +30,7 @@
 namespace hulk::eor::gpu {
 namespace {
 Diligent::TEXTURE_FORMAT Color(NativeColorFormat format) {
-  switch (format) {
-    case NativeColorFormat::Rgba8: return Diligent::TEX_FORMAT_RGBA8_UNORM;
-    case NativeColorFormat::Rgba16Float: return Diligent::TEX_FORMAT_RGBA16_FLOAT;
-    case NativeColorFormat::GammaRgba16Unorm: return Diligent::TEX_FORMAT_RGBA16_UNORM;
-    default: return Diligent::TEX_FORMAT_UNKNOWN;
-  }
+  return XenosRenderTargetTextureFormat(XenosColorEncodingFromNative(format));
 }
 Diligent::TEXTURE_FORMAT Depth(NativeDepthFormat format) {
   switch (format) {
