@@ -504,19 +504,19 @@ jobs:
         run: |
           python xexrecomp_port/tools/build_phase.py --phase codegen --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target recompile_HulkXexNative --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'Hulk USA PPC code generation failed; private log retained.' }
-      - name: Compile independent Windows host runtime
+      - name: Compile statically linked USA guest code and Windows host
         shell: pwsh
         run: |
-          python xexrecomp_port/tools/build_phase.py --phase host --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative --parallel 2
-          if ($LASTEXITCODE -ne 0) { throw 'HulkXexNative Windows host compile/link failed; private log retained.' }
-          if (-not (Test-Path -LiteralPath (Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative.exe') -PathType Leaf)) { throw 'HulkXexNative.exe was not produced.' }
-      - name: Compile generated Hulk game-code DLL
-        shell: pwsh
-        run: |
-          python xexrecomp_port/tools/build_phase.py --phase game-dll --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative_code --parallel 2
-          if ($LASTEXITCODE -ne 0) { throw 'Hulk USA recompiled game DLL compile/link failed; private log retained.' }
-          if (-not (Test-Path -LiteralPath (Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative.dll') -PathType Leaf)) { throw 'HulkXexNative.dll was not produced.' }
-          Write-Host '[HULK/XEXRECOMP] Scanner, PPC recompiler, generated title code, Windows host and game DLL compiled.';
+          python xexrecomp_port/tools/build_phase.py --phase static-host --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target HulkXexNative --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'HulkXexNative static USA guest/host compile-link failed; private log retained.' }
+          $exe = Join-Path $env:HULK_XEX_BUILD_DIR 'HulkXexNative.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'HulkXexNative.exe was not produced.' }
+          foreach ($sidecar in @('HulkXexNative.dll','HulkXexNative_code.dll','HulkXexNative.lib','rexruntime.dll','rexgpu-xenos.dll')) {
+            if (Test-Path -LiteralPath (Join-Path $env:HULK_XEX_BUILD_DIR $sidecar)) {
+              throw "Static single-executable build unexpectedly produced $sidecar"
+            }
+          }
+          Write-Host '[HULK/XEXRECOMP] USA PPC guest code and host were linked into one EXE; no sidecar guest DLL was produced.';
       - name: Package direct XEXRecomp NativePC runtime
         shell: pwsh
         run: |
