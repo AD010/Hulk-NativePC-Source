@@ -3791,11 +3791,30 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
               // ERTexture stores the same six fetch words at object+0x1c;
               // require an exact readable match before allowing physical
               // RAM capture for an otherwise unowned direct XDK sampler.
-              const bool live_texture_header_verified=runtime_object && valid_fetch &&
+              const bool has_native_resolve=runtime_object &&
+                  g_collector.HasPriorResolveDestination(live.original_guest_device,runtime_object);
+              const bool unowned_runtime_candidate=runtime_object && valid_fetch &&
+                  !witness.asset && !draw.original_pixel_texture_keys[slot] && !has_native_resolve;
+              const bool live_texture_header_verified=unowned_runtime_candidate &&
                   OriginalTextureObjectHeaderMatchesFetch(runtime_object,fetch,
                       [&](uint32_t address,std::byte* out,size_t size) noexcept {
                         return ReadGuest(guest_base,address,out,size);
                       });
+              if(unowned_runtime_candidate && !live_texture_header_verified) {
+                static thread_local uint64_t last_header_failure_key=0;
+                uint64_t key=0xcbf29ce484222325ull;
+                const auto mix=[&](uint32_t word) {
+                  for(unsigned b=0;b<4;++b)
+                    key=(key^uint8_t(word>>(b*8u)))*0x100000001b3ull;
+                };
+                mix(runtime_object);for(const auto word:fetch)mix(word);
+                if(key!=last_header_failure_key) {
+                  REXLOG_WARN("[HULK/EOR-RUNTIME-TEXTURE] Draw={} LR=0x{:08X} slot={} object=0x{:08X} capture=object-header-unreadable-or-mismatched fetch={:08X}/{:08X}/{:08X}/{:08X}/{:08X}/{:08X}",
+                      g_collector.NextDrawOrdinal(),draw.lr,slot,runtime_object,
+                      fetch[0],fetch[1],fetch[2],fetch[3],fetch[4],fetch[5]);
+                  last_header_failure_key=key;
+                }
+              }
               const auto raw_wrapper=draw.original_pixel_texture_raw_wrappers[slot];
               const bool raw_wrapper_verified=raw_wrapper &&
                   MatchesOriginalRawTextureWrapper(raw_wrapper,runtime_object,
@@ -3809,8 +3828,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                   engine_indexed || live_texture_header_verified) &&
                  runtime_object && !witness.asset &&
                  !draw.original_pixel_texture_keys[slot] &&
-                 !g_collector.HasPriorResolveDestination(live.original_guest_device,
-                     runtime_object) && valid_fetch) {
+                 !has_native_resolve && valid_fetch) {
                 static RuntimePixelFrameCache images;
                 static RuntimePixelDecodeCache decoded;
                 static RuntimePixelReadBudget reads;
