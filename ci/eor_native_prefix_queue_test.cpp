@@ -250,14 +250,14 @@ static void TestCapturedPrefixWorstCase(){
     Check(legacy->Push({1,legacy_commands,0,1,0},std::move(data))==
           NativePrefixAdmission::Accepted);
     ++legacy_commands;
-    Check(legacy.PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),legacy_commands},{})==
+    Check(legacy->PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),legacy_commands},{})==
           NativePrefixAdmission::Accepted);
   }
-  Check(legacy.Size()==128u && legacy.Active(1));
+  Check(legacy->Size()==128u && legacy->Active(1));
   auto extra=std::make_unique<uint64_t>(65u);
-  Check(legacy.Push({1,legacy_commands,0,1,0},std::move(extra))==
+  Check(legacy->Push({1,legacy_commands,0,1,0},std::move(extra))==
         NativePrefixAdmission::Full);
-  Check(extra && !legacy.Active(1));
+  Check(extra && !legacy->Active(1));
 
   auto q=std::make_unique<Q>();Check(q->Begin(1));
   uint32_t commands=0;
@@ -268,7 +268,7 @@ static void TestCapturedPrefixWorstCase(){
     auto data=std::make_unique<uint64_t>(++payload_id);
     Check(q->Push({1,commands,0,1,0},std::move(data))==NativePrefixAdmission::Accepted);
     ++commands;
-    Check(q.PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),commands},{})==
+    Check(q->PushCheckpoint(1,{7u,uint32_t(0xfffffffeu+2u*i),commands},{})==
           NativePrefixAdmission::Accepted);
   }
   // The remaining 65,280 commands normally fit in 1,020 64-command
@@ -279,18 +279,18 @@ static void TestCapturedPrefixWorstCase(){
     const uint32_t piece_size=pieces==2u?32u:64u;
     for(uint32_t part=0;part<pieces;++part) {
       auto data=std::make_unique<uint64_t>(++payload_id);
-      Check(q.Push({1,commands,0,piece_size,0},std::move(data))==
+      Check(q->Push({1,commands,0,piece_size,0},std::move(data))==
             NativePrefixAdmission::Accepted);
       commands+=piece_size;
     }
   }
   Check(commands==65536u);
-  Check(q.Size()==1536u && q.Active(1));
-  Check(q.Close(1,65536u,0u));
+  Check(q->Size()==1536u && q->Active(1));
+  Check(q->Close(1,65536u,0u));
   uint32_t consumed_commands=0,consumed_marks=0,consumed_payloads=0;
   uint64_t prior_payload=0;
   uint32_t ticket=0xfffffffeu;
-  while(auto entry=q.Take()) {
+  while(auto entry=q->Take()) {
     if(entry->checkpoint) {
       Check(entry->CheckpointCount()==1u && !entry->payload);
       Check(entry->range.command_begin==consumed_commands);
@@ -307,7 +307,7 @@ static void TestCapturedPrefixWorstCase(){
       ++consumed_payloads;
     }
   }
-  Check(q.Empty() && consumed_commands==65536u);
+  Check(q->Empty() && consumed_commands==65536u);
   Check(consumed_marks==NativeSegmentCompletion::Capacity);
   Check(consumed_payloads==1280u);
   std::cout<<"Captured source FIFO worst-case entries=1536; 256 distinct tickets; "
