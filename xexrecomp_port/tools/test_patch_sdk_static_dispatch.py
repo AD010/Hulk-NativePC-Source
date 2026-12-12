@@ -143,15 +143,19 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("const uint32_t* entry = &PPCEntryPoint;", source)
         self.assertIn("if (!TakeLayout(PPCLayout)) return false;", source)
         self.assertIn("*entry < *lo || *entry >= *hi", source)
-        self.assertNotIn("LoadLibraryW", source)
-        self.assertNotIn("GetProcAddress", source)
+        dll_guard = source.index("#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)")
+        static_guard = source.index("#if defined(_WIN32) && defined(HULK_XEX_STATIC_BUILTIN)")
+        self.assertLess(dll_guard, source.index("LoadLibraryW"))
+        self.assertLess(dll_guard, source.index("GetProcAddress"))
+        self.assertGreater(static_guard, source.index("GetProcAddress"))
 
     def test_static_abi_does_not_import_host_hooks_from_a_dll(self):
         source = patch_ppc_ops(PPC_OPS)
-        self.assertIn("#ifdef PPC_XEX_STATIC_BUILTIN", source)
+        self.assertIn("#ifdef HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("#define PPC_HOST_API\n#define PPC_HOST_EXPORT", source)
         self.assertIn("PPC_WEAK_FUNC(name, impl)", source)
-        self.assertNotIn("PPC_HOST_API __declspec(dllimport)", source)
+        self.assertLess(source.index("#ifdef HULK_XEX_STATIC_BUILTIN"),
+                        source.index("#elif defined(PPC_GAME_CODE)"))
         self.assertEqual(patch_ppc_ops(source), source)
 
     def test_prepare_game_code_admits_only_the_pinned_static_image(self):
@@ -166,7 +170,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
     def test_cmake_links_generated_guest_sources_into_one_executable(self):
         source = patch_cmake(XEX_CMAKE)
         self.assertIn("${GEN_SOURCES} ${GEN}/image_sha1.cpp", source)
-        self.assertIn("PPC_XEX_STATIC_BUILTIN", source)
+        self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("-march=x86-64-v2", source)
         self.assertIn("add_dependencies(${target} recompile_${target})", source)
