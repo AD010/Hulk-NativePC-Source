@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from patch_sdk_6534 import unpatch_eor_dispatch
+
 METADATA_PREFIX = r'''
 #include <cstdint>
 #include <cstdlib>
@@ -189,7 +191,12 @@ def main():
         return
     if a.sdk is None:
         ap.error("SDK directory is required")
-    source = (a.sdk / "runtime/xdk/d3d9.cpp").read_text(encoding="utf-8")
+    # This fixture validates the original 6534 shader/UP HLE bodies and their
+    # memory/range behavior. The EoR host-dispatch wrapper intentionally uses
+    # the live PPCContext and installed bridge ABI; it is independently
+    # checked by test_patch_sdk_6534_eor_dispatch.py, not by this local mock.
+    patched_source = (a.sdk / "runtime/xdk/d3d9.cpp").read_text(encoding="utf-8")
+    source = unpatch_eor_dispatch(patched_source)
     metadata = section(source, "bool HulkShaderRange(") + "\n" + section(source, "bool ReadContainer(")
     draw = section(source, "bool ReadShaders(")
     cache = "\n".join(section(source, start) for start in
