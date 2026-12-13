@@ -2,30 +2,35 @@
 // The fake host only tests ownership, lifetime and failure sequencing.
 #include "../native_port/src/eor_native_startup.h"
 #include "../native_port/src/eor_win32_vulkan_host.h"
+#include <algorithm>
 #include <cstdlib>
 #include <utility>
 #include <vector>
 
 namespace {
 void Check(bool ok) { if(!ok)std::abort(); }
-enum Step { Roles, Pack, Load, Identity, Enable, Capture, Material, Window,
-            Relinquish, Create, Start, Post, Register, Error, Ready };
+enum Step { Roles, Pack, Load, Identity, Enable, Disable, Capture, Material, Window,
+            Relinquish, Create, Start, Post, Stop, Register, Error, Ready };
 std::vector<Step> steps;
 bool roles_ok=true,pack_ok=true,load_ok=true,identity_ok=true,capture_ok=true;
+bool capture_was_enabled=false,enable_throws=false,register_ok=true;
+unsigned capture_checks=0;
 bool window_ok=true,relinquish_ok=true,create_ok=true,start_ok=true;
 int window_token=0;
 void Reset() {
   steps.clear();
   roles_ok=pack_ok=load_ok=identity_ok=capture_ok=window_ok=
       relinquish_ok=create_ok=start_ok=true;
+  capture_was_enabled=false;enable_throws=false;register_ok=true;capture_checks=0;
 }
 hulk::NativeEorStartupServices Services() {
-  return {[]{steps.push_back(Enable);},
+  return {[ ]{steps.push_back(Enable);if(enable_throws)throw 1;},
           []()->void* {steps.push_back(Window);return window_ok?&window_token:nullptr;},
           []{steps.push_back(Relinquish);return relinquish_ok;},
           [](std::function<void()> task){steps.push_back(Post);task();return true;},
-          [](void* handle){Check(handle==&window_token);steps.push_back(Register);},
-          [](bool error,const char*){steps.push_back(error?Error:Ready);}};
+          [](void* handle){Check(handle==&window_token);steps.push_back(Register);if(!register_ok)throw 1;},
+          [](bool error,const char*){steps.push_back(error?Error:Ready);},
+          []{steps.push_back(Disable);}};
 }
 bool Run() {return hulk::StartNativeEorHost(Services(),{},"source");}
 }
@@ -43,7 +48,10 @@ bool InstallVerifiedSourceShaderPackFromDirectory(const std::filesystem::path& r
   Check(root=="source");steps.push_back(Load);return load_ok;
 }
 bool HasVerifiedOriginalShaderCaptureIndex() noexcept {steps.push_back(Identity);return identity_ok;}
-bool CaptureEnabled() {steps.push_back(Capture);return capture_ok;}
+bool CaptureEnabled() {
+  steps.push_back(Capture);
+  return capture_checks++==0u?capture_was_enabled:capture_ok;
+}
 void InstallOriginalEorMaterialCandidateIndexPath(const std::filesystem::path& path) {
   Check(path==std::filesystem::path("source")/"HEORCND1.bin");steps.push_back(Material);
 }
@@ -52,6 +60,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
   Check(bool(host));steps.push_back(Start);
   return start_ok && post([]{});
 }
+void StopExclusiveEorFrames() noexcept { steps.push_back(Stop); }
 }
 namespace hulk::eor::gpu {
 struct EorWin32VulkanHost::State {};
@@ -63,17 +72,35 @@ bool EorWin32VulkanHost::Create(void* handle) noexcept {
 }
 int main() {
   Reset();Check(Run());
-  Check(steps==std::vector<Step>{Roles,Roles,Roles,Pack,Enable,Capture,Material,
-                                Window,Relinquish,Create,Start,Post,Register,Ready});
+  Check(steps==std::vector<Step>{Roles,Roles,Roles,Pack,Material,Window,
+                                Create,Start,Post,Capture,Enable,Capture,
+                                Register,Relinquish,Ready});
   Reset();roles_ok=false;Check(!Run());Check(steps==std::vector<Step>{Roles,Error});
   Reset();pack_ok=load_ok=identity_ok=false;Check(!Run());
   Check(steps==std::vector<Step>{Roles,Roles,Roles,Pack,Load,Identity,Error});
-  Reset();capture_ok=false;Check(!Run());Check(steps.back()==Error && steps[5]==Capture);
-  Reset();window_ok=false;Check(!Run());Check(steps.back()==Error && steps[7]==Window);
-  Reset();relinquish_ok=false;Check(!Run());Check(steps.back()==Error && steps[8]==Relinquish);
-  Reset();create_ok=false;Check(!Run());Check(steps.back()==Error && steps[9]==Create);
+  Reset();capture_ok=false;Check(!Run());
+  Check(steps==std::vector<Step>{Roles,Roles,Roles,Pack,Material,Window,
+      Create,Start,Post,Capture,Enable,Capture,Stop,Disable,Error});
+  Reset();capture_was_enabled=true;capture_ok=false;Check(!Run());
+  Check(steps[steps.size()-2]==Stop && steps.back()==Error);
+  Check(std::find(steps.begin(),steps.end(),Disable)==steps.end());
+  Reset();enable_throws=true;Check(!Run());
+  Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
+  Reset();register_ok=false;Check(!Run());
+  Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
+  Check(std::find(steps.begin(),steps.end(),Relinquish)==steps.end());
+  Reset();window_ok=false;Check(!Run());Check(steps.back()==Error && steps[5]==Window);
+  Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
+  Reset();relinquish_ok=false;Check(!Run());
+  Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
+  Check(std::find(steps.begin(),steps.end(),Enable)!=steps.end());
+  Reset();create_ok=false;Check(!Run());Check(steps.back()==Error && steps[6]==Create);
+  Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();start_ok=false;Check(!Run());Check(steps.back()==Start);
+  Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();pack_ok=load_ok=false;Check(Run());Check(steps[5]==Identity);
   Reset();auto missing=Services();missing.post={};
   Check(!hulk::StartNativeEorHost(std::move(missing),{},"source"));Check(steps.empty());
+  Reset();auto no_rollback=Services();no_rollback.disable_capture={};
+  Check(!hulk::StartNativeEorHost(std::move(no_rollback),{},"source"));Check(steps.empty());
 }

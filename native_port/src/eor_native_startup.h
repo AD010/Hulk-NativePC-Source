@@ -37,6 +37,8 @@ struct NativeEorStartupServices {
   std::function<bool(std::function<void()>)> post;
   std::function<void(void*)> register_window;
   std::function<void(bool,const char*)> report; // true = error
+  // Required rollback when startup enabled capture but could not retain the host.
+  std::function<void()> disable_capture;
 };
 bool StartNativeEorHost(NativeEorStartupServices services,
     const std::filesystem::path& cache,

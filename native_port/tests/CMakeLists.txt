@@ -159,3 +159,13 @@ add_executable(hulk_original_font_draw_test
 target_compile_features(hulk_original_font_draw_test PRIVATE cxx_std_23)
 target_include_directories(hulk_original_font_draw_test PRIVATE ../src)
 add_test(NAME original_font_source_draw COMMAND hulk_original_font_draw_test)
+
+# Exercise the production EoR startup state machine without a GPU, SDK or game files.
+# The fake Vulkan host records ownership order and verifies capture/presenter rollback.
+add_executable(hulk_eor_native_startup_test
+    ../../ci/eor_native_startup_test.cpp
+    ../src/eor_win32_startup.cpp)
+target_compile_features(hulk_eor_native_startup_test PRIVATE cxx_std_23)
+target_compile_definitions(hulk_eor_native_startup_test PRIVATE HULK_EOR_ONLY=1)
+target_include_directories(hulk_eor_native_startup_test PRIVATE ../src)
+add_test(NAME eor_native_startup_transaction COMMAND hulk_eor_native_startup_test)

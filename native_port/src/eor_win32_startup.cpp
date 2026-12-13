@@ -14,7 +14,7 @@ namespace hulk {
 bool StartNativeEorHost(NativeEorStartupServices services,
     const std::filesystem::path& cache,
     const std::filesystem::path& source_root) {
-  if(!services.enable_capture || !services.acquire_window ||
+  if(!services.enable_capture || !services.disable_capture || !services.acquire_window ||
      !services.relinquish_previous_graphics || !services.post ||
      !services.register_window || !services.report) return false;
   using namespace eor::xdk;
@@ -31,28 +31,56 @@ bool StartNativeEorHost(NativeEorStartupServices services,
     services.report(true,"[HULK/EOR-WIN32] startup failed: original shader identity bank unavailable");
     return false;
   }
-  services.enable_capture();
-  if(!CaptureEnabled()) {
-    services.report(true,"[HULK/EOR-WIN32] startup failed: original Draw capture disabled");
-    return false;
-  }
   InstallOriginalEorMaterialCandidateIndexPath(root/"HEORCND1.bin");
   auto* hwnd=services.acquire_window();
   if(!hwnd) {
     services.report(true,"[HULK/EOR-WIN32] startup failed: native HWND missing");
     return false;
   }
-  if(!services.relinquish_previous_graphics()) {
-    services.report(true,"[HULK/EOR-WIN32] startup failed: SDK synchronization-only mode rejected");
-    return false;
-  }
   auto host=std::make_unique<eor::gpu::EorWin32VulkanHost>();
   if(!host->Create(hwnd)) {
     services.report(true,"[HULK/EOR-WIN32] startup failed: independent Vulkan device or swapchain creation");
-    return false;
+    return false; // previous presenter still owns the window
   }
   if(!StartExclusiveEorFrames(std::move(host),std::move(services.post)))return false;
-  services.register_window(hwnd);
+  // Do not enable per-call guest capture until the native Vulkan session owns
+  // the window. A failed HWND/provider/swapchain/session setup must leave the
+  // previous guest presenter untouched and must not leak capture overhead.
+  const bool capture_was_enabled=CaptureEnabled();
+  const auto rollback_capture=[&]() noexcept {
+    if(!capture_was_enabled)try {services.disable_capture();} catch(...) {}
+  };
+  try {
+    services.enable_capture();
+  } catch(...) {
+    StopExclusiveEorFrames();
+    rollback_capture();
+    services.report(true,"[HULK/EOR-WIN32] startup failed: original Draw capture activation threw");
+    return false;
+  }
+  if(!CaptureEnabled()) {
+    StopExclusiveEorFrames();
+    rollback_capture();
+    services.report(true,"[HULK/EOR-WIN32] startup failed: original Draw capture disabled");
+    return false;
+  }
+  try {
+    services.register_window(hwnd);
+  } catch(...) {
+    StopExclusiveEorFrames();
+    rollback_capture();
+    services.report(true,"[HULK/EOR-WIN32] startup failed: native window registration threw");
+    return false;
+  }
+  // This is the commit point of the handoff: until it succeeds the previous
+  // presenter remains active, so every earlier failure can retire the new
+  // Vulkan session and restore the prior capture state without a black window.
+  if(!services.relinquish_previous_graphics()) {
+    StopExclusiveEorFrames();
+    rollback_capture();
+    services.report(true,"[HULK/EOR-WIN32] startup failed: SDK synchronization-only mode rejected");
+    return false;
+  }
   services.report(false,"[HULK/EOR-WIN32] independent Vulkan host initialized without NativeX renderer linkage; awaiting original frame");
   return true;
 }

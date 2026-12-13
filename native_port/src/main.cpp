@@ -48,7 +48,8 @@ bool EorInitialize(rex::system::IGraphicsSystem* graphics,
       [](bool error,const char* message){
         if(error) { REXLOG_ERROR("{}",message); }
         else { REXLOG_INFO("{}",message); }
-      }};
+      },
+      []{rex::cvar::SetFlagByName("hulk_eor_xdk_capture","false");}};
   return StartNativeEorHost(std::move(services),cache,source_root);
 }
 }
