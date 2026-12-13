@@ -120,6 +120,12 @@ Therefore:
 - Keep proprietary game data and generated game-derived payloads out of the public source repository.
 - No duplicate project copies, new repositories, parallel workflows, or unrelated experimental directories.
 
+## Xenos gamma-present MSAA SPIR-V correction — 2026-12-13
+
+The original `BuildNativeXenosGammaPresentSpirv` generator emitted the MSAA averaging scalar through `OpConstant` after entering the shader's `OpFunction` block. A direct `clang++` reproduction over the actual generator logic confirmed invalid module-scope ordering for 2x/4x/8x variants (the 1x path was unaffected). The generator now emits this constant before global `OpVariable` declarations. `xenos_cube_gamma_curve_test.cpp` now checks instruction ordering and fetch/average counts for 1x/2x/4x/8x variants. The same change also updates three obsolete helper-name assertions in `ci/test_hulk_native_eor_link_coverage.py`.
+
+Focused local generator verification passed with `clang++ -std=c++23 -Wall -Wextra -Werror` for 1x/2x/4x/8x: all constants preceded global variables and functions, fetch count matched the sample count, and averaging appeared only for MSAA. This is a focused source-level test, not a `spirv-val` or Vulkan runtime result. The complete PowerShell source gate and Windows Release were not run in this environment.
+
 ## Single-branch enforcement status — 2026-12-13
 
 - The repository owner requires `main` to be the only writable branch for all future chats, agents and workstreams. This includes `native_port/`, `pc2008_mod/`, XEX/PC decompilation, CI, tests and documentation.

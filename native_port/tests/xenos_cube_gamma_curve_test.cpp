@@ -216,8 +216,43 @@ int main() {
     i+=count;
   }
   assert(region_add_result && region_fetch_coordinate==region_add_result);
+  const auto require_spirv_module_scope_order=[](const std::vector<uint32_t>& module) {
+    bool saw_global_variable=false,saw_function=false,has_global_variable=false;
+    for(size_t i=5;i<module.size();) {
+      const uint32_t count=module[i]>>16u,op=module[i]&65535u;
+      assert(count && count<=module.size()-i);
+      if(op==43u || op==44u) {
+        // OpConstant and OpConstantComposite belong before all global
+        // OpVariable declarations and before the first OpFunction.
+        assert(!saw_global_variable && !saw_function);
+      } else if(op==59u) {
+        assert(!saw_function);
+        saw_global_variable=true;has_global_variable=true;
+      } else if(op==54u) {
+        saw_function=true;
+      }
+      i+=count;
+    }
+    assert(has_global_variable && saw_function);
+  };
+  for(const uint32_t samples:std::array<uint32_t,4>{1u,2u,4u,8u}) {
+    const auto module=hulk::eor::gpu::BuildNativeXenosGammaPresentSpirv(13,-7,samples);
+    require_spirv_module_scope_order(module);
+    uint32_t fetches=0,averages=0;
+    for(size_t i=5;i<module.size();) {
+      const uint32_t count=module[i]>>16u,op=module[i]&65535u;
+      assert(count && count<=module.size()-i);
+      if(op==95u)++fetches;
+      if(op==142u)++averages;
+      i+=count;
+    }
+    assert(fetches==samples && averages==(samples>1u?1u:0u));
+  }
   const auto msaa_present=
       hulk::eor::gpu::BuildNativeXenosGammaPresentSpirv(0,0,4u);
+  require_spirv_module_scope_order(present);
+  require_spirv_module_scope_order(region_present);
+  require_spirv_module_scope_order(msaa_present);
   uint32_t msaa_type=0,msaa_fetches=0,msaa_average=0;
   for(size_t i=5;i<msaa_present.size();) {
     const uint32_t count=msaa_present[i]>>16u,op=msaa_present[i]&65535u;

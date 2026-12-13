@@ -87,6 +87,11 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv(
   }
   const auto source_delta=result(44u,type_int2,{
       iconst(source_delta_x),iconst(source_delta_y)});
+  // SPIR-V module-scope constants must precede every global OpVariable and
+  // OpFunction. Prebuild the MSAA averaging scalar here, not in the block.
+  uint32_t sample_average_weight=0u;
+  if(source_samples>1u)
+    sample_average_weight=fconst(1.0f/static_cast<float>(source_samples));
 
   // SPIR-V module logical layout requires all constants before global
   // OpVariable declarations.
@@ -114,8 +119,7 @@ inline std::vector<uint32_t> BuildNativeXenosGammaPresentSpirv(
           {image,source_pixel,64u,sample_indices[sample]});
       color=result(129u,type_float4,{color,value}); // OpFAdd.
     }
-    color=result(142u,type_float4,
-        {color,fconst(1.0f/static_cast<float>(source_samples))});
+    color=result(142u,type_float4,{color,sample_average_weight});
   }
   const auto component=[&](uint32_t index) {
     return result(81u,type_float,{color,index});

@@ -40,13 +40,13 @@ class NativeEorLinkCoverage(unittest.TestCase):
         producer = (root / "eor_live_material_producer.h").read_text(encoding="utf-8")
         scene = (root / "eor_diligent_scene_targets.cpp").read_text(encoding="utf-8")
         self.assertIn("case 1u: return Diligent::TEX_FORMAT_RGBA16_UNORM;", pipeline)
-        self.assertIn("OriginalXenosRenderTargetTextureFormat(1u)==Diligent::TEX_FORMAT_RGBA16_UNORM", pipeline)
+        self.assertIn("XenosRenderTargetTextureFormat(1u)==Diligent::TEX_FORMAT_RGBA16_UNORM", pipeline)
         body = producer.split("inline VerifiedOriginalGraphicsPass OriginalScalarPass(", 1)[1].split(
             "inline std::vector<VerifiedNativeMaterialImage> OriginalScalarVertexImages(", 1
         )[0]
-        self.assertIn("state.RTVFormats[0]=OriginalXenosRenderTargetTextureFormat(", body)
+        self.assertIn("state.RTVFormats[0]=XenosRenderTargetTextureFormat(", body)
         self.assertIn("XenosColorEncodingFromNative(color)", body)
-        self.assertIn("state.RTVFormats[slot]=OriginalXenosRenderTargetTextureFormat(", body)
+        self.assertIn("state.RTVFormats[slot]=XenosRenderTargetTextureFormat(", body)
         self.assertIn("XenosColorEncodingFromNative(mrt->formats[slot])", body)
         self.assertNotIn("TEX_FORMAT_RGBA16_FLOAT", body)
         self.assertIn("return XenosRenderTargetTextureFormat(XenosColorEncodingFromNative(format));", scene)
