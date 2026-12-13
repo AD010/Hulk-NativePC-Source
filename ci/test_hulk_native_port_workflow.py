@@ -86,6 +86,10 @@ class NativePortWorkflowTests(unittest.TestCase):
             "Hulk-Private-Codegen-v1-win64-retail",
             "private_compiler_cache.py restore",
             "python ci/private_compiler_cache.py restore $sccacheDir $compilerArchive",
+            "id: restore_private_cache",
+            "'restored=true' | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8",
+            "steps.restore_private_cache.outcome == 'failure'",
+            "continuing with a clean compiler build",
             "private_compiler_cache.py fingerprint",
             "private_compiler_cache.py pack",
             "private_codegen_cache.py self-test",
@@ -105,7 +109,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("python ci/private_compiler_cache.py restore $compilerArchive $sccacheDir", job)
         self.assertNotIn("actions/cache@", job)
         self.assertIn("continue-on-error: true", job)
-        self.assertIn("if: success() && steps.build_application.outcome == 'success'", job)
+        self.assertIn("steps.restore_private_cache.outputs.restored == 'true'", job)
+        self.assertIn("if: success() && steps.build_application.outcome == 'success' && steps.restore_private_cache.outcome == 'success'", job)
 
     def test_native_port_binary_delivery_is_private_only(self):
         text = WORKFLOW.read_text(encoding="utf-8")

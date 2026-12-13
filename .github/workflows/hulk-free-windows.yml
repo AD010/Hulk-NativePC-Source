@@ -235,6 +235,7 @@ jobs:
           if ($actual -ne $env:HULK_PINNED_XEX_SHA256) { throw "USA XEX SHA-256 mismatch: $actual" }
           Write-Host '[HULK/NATIVE_PORT] Authenticated exact USA XEX input.'
       - name: Restore authenticated private NativePC incremental caches
+        id: restore_private_cache
         continue-on-error: true
         shell: pwsh
         env:
@@ -309,7 +310,15 @@ jobs:
             "HULK_PRIVATE_BUILD_CACHE_DIR=$cacheRoot"
           ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           & $sccacheExe --show-stats
+          if ($LASTEXITCODE -ne 0) { throw 'Restored sccache server statistics unavailable.' }
           Write-Host '[HULK/CACHE] Restored authenticated USA PPC generated source and C++ object caches; incremental compiler launcher enabled.'
+          'restored=true' | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+
+      - name: Report NativePC cold-build fallback
+        if: steps.restore_private_cache.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Write-Host '[HULK/CACHE] Authenticated cache restore failed; continuing with a clean compiler build. Cache persistence is skipped for this run.'
 
       - name: Build the existing native_port EoR Windows application
         id: build_application
@@ -345,7 +354,7 @@ jobs:
           if ($dirs.Count -ne 1 -or $dirs[0] -cne 'game') { throw 'NativePC output contains unexpected root folders.' }
           Write-Host '[HULK/NATIVE_PORT] Existing incredible_hulk.exe target and EoR Vulkan pixel-readback gate completed.'
       - name: Persist changed private NativePC incremental caches
-        if: success() && steps.build_application.outcome == 'success'
+        if: success() && steps.build_application.outcome == 'success' && steps.restore_private_cache.outcome == 'success' && steps.restore_private_cache.outputs.restored == 'true'
         continue-on-error: true
         shell: pwsh
         env:
