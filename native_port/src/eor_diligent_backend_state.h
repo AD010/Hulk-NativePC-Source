@@ -1,5 +1,6 @@
 #pragma once
 #include "eor_diligent_aot_backend.h"
+#include "eor_diligent_material_textures.h"
 #include "eor_rectlist_raster_policy.h"
 #include "volk.h"
 #include "RenderDeviceVk.h"
@@ -69,6 +70,7 @@ struct DiligentEorDirectBackend::State {
   }
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> context;
+  OriginalSamplerCache sampler_cache;
   std::optional<native::HostViewportLimits> viewport_limits;
   DiligentSceneTargets& scene;
   DiligentMeshUploadBackend& meshes;

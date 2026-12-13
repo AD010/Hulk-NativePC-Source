@@ -53,19 +53,51 @@ void ApplyOriginalBorder(Diligent::SamplerDesc& desc,uint32_t fetch5) {
   for(auto& component:desc.BorderColor)component=static_cast<float>(value);
 }
 }
+OriginalSamplerCacheKey SamplerCacheKey(const Diligent::SamplerDesc& d) noexcept {
+  return {
+    static_cast<uint32_t>(d.MinFilter),static_cast<uint32_t>(d.MagFilter),
+    static_cast<uint32_t>(d.MipFilter),static_cast<uint32_t>(d.AddressU),
+    static_cast<uint32_t>(d.AddressV),static_cast<uint32_t>(d.AddressW),
+    static_cast<uint32_t>(d.Flags),static_cast<uint32_t>(d.UnnormalizedCoords),
+    std::bit_cast<uint32_t>(d.MipLODBias),d.MaxAnisotropy,
+    static_cast<uint32_t>(d.ComparisonFunc),
+    std::bit_cast<uint32_t>(d.BorderColor[0]),std::bit_cast<uint32_t>(d.BorderColor[1]),
+    std::bit_cast<uint32_t>(d.BorderColor[2]),std::bit_cast<uint32_t>(d.BorderColor[3]),
+    std::bit_cast<uint32_t>(d.MinLOD),std::bit_cast<uint32_t>(d.MaxLOD)
+  };
+}
+Diligent::RefCntAutoPtr<Diligent::ISampler> AcquireOriginalSampler(
+    Diligent::IRenderDevice* device,const Diligent::SamplerDesc& desc,
+    OriginalSamplerCache* cache) {
+  const auto key=SamplerCacheKey(desc);
+  if(cache) {
+    const auto it=cache->find(key);
+    if(it!=cache->end())return it->second;
+  }
+  Diligent::RefCntAutoPtr<Diligent::ISampler> sampler;
+  device->CreateSampler(desc,&sampler);
+  if(!sampler)throw std::runtime_error("Original texture sampler creation failed");
+  if(cache) {
+    if(cache->size()>=512u)cache->erase(cache->begin());
+    cache->insert_or_assign(key,sampler);
+  }
+  return sampler;
+}
+}
 void BindUsaFontMainAtlas(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& atlas,
-    const std::array<uint32_t,6>& fetch) {
+    const std::array<uint32_t,6>& fetch,OriginalSamplerCache* sampler_cache) {
   if(atlas.original_mip_levels!=1 || !atlas.host_texture ||
      atlas.host_texture->GetDesc().Format!=Diligent::TEX_FORMAT_BGRA8_UNORM ||
      (fetch[4]>>2&15u) || (fetch[5]>>12))
     throw std::invalid_argument("Original single-level font atlas unavailable");
-  BindOriginalPixelImage2D(device,bindings,atlas,0,fetch,false);
+  BindOriginalPixelImage2D(device,bindings,atlas,0,fetch,false,false,-1,nullptr,false,sampler_cache);
 }
 static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& texture,
     uint32_t slot,const std::array<uint32_t,6>& fetch,bool force_point,bool xbox_gamma_lowered,
-    int32_t world_anisotropy,Diligent::ITextureView* verified_pc_prompt,bool full_world_mips) {
+    int32_t world_anisotropy,Diligent::ITextureView* verified_pc_prompt,bool full_world_mips,
+    OriginalSamplerCache* sampler_cache) {
   using namespace Diligent;
   if(!device || !bindings || slot>=16 || !texture.host_texture || !texture.SRV() ||
      (texture.view_kind!=OriginalTextureViewKind::Native2D &&
@@ -179,9 +211,7 @@ static void BindOriginalScalarImage2D(OriginalSamplerStage stage,Diligent::IRend
   auto* sampler=bindings->GetVariableByName(Stage(stage),("HulkSampler_s"+suffix).c_str());
   if(!resource || !sampler)
     throw std::invalid_argument("Original pixel image or sampler descriptor missing");
-  RefCntAutoPtr<ISampler> native;
-  device->CreateSampler(desc,&native);
-  if(!native)throw std::runtime_error("Original texture sampler creation failed");
+  auto native=AcquireOriginalSampler(device,desc,sampler_cache);
   // The guest's active base may be a smaller original streamed level.
   // Preserve normalized coordinates and explicit relative LOD using a
   // view of the verified suffix, not a rescaled or fabricated image.
@@ -210,19 +240,19 @@ void BindOriginalPixelImage2D(Diligent::IRenderDevice* device,
     uint32_t slot,const std::array<uint32_t,6>& fetch,bool force_point,bool xbox_gamma_lowered,
     int32_t world_anisotropy,Diligent::ITextureView* verified_pc_prompt,bool full_world_mips) {
   BindOriginalScalarImage2D(OriginalSamplerStage::Pixel,device,bindings,texture,slot,fetch,
-      force_point,xbox_gamma_lowered,world_anisotropy,verified_pc_prompt,full_world_mips);
+      force_point,xbox_gamma_lowered,world_anisotropy,verified_pc_prompt,full_world_mips,sampler_cache);
 }
 void BindOriginalVertexImage2D(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,const UploadedEorTexture& texture,
-    uint32_t slot,const std::array<uint32_t,6>& fetch) {
+    uint32_t slot,const std::array<uint32_t,6>& fetch,OriginalSamplerCache* sampler_cache) {
   BindOriginalScalarImage2D(OriginalSamplerStage::Vertex,device,bindings,texture,slot,fetch,
-      false,false,-1,nullptr,false);
+      false,false,-1,nullptr,false,sampler_cache);
 }
 
 static void PrepareOriginalResolvedSampler(OriginalSamplerStage stage,Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
     const std::array<uint32_t,6>& fetch,bool force_point,
-    uint32_t width,uint32_t height,bool fp16,bool depth24,bool float24) {
+    uint32_t width,uint32_t height,bool fp16,bool depth24,bool float24,OriginalSamplerCache* sampler_cache) {
   using namespace Diligent;
   if(!device || !bindings || slot>=16 || !width || !height ||
      (stage==OriginalSamplerStage::Vertex && (slot>=4u || force_point)) ||
@@ -251,21 +281,19 @@ static void PrepareOriginalResolvedSampler(OriginalSamplerStage stage,Diligent::
   auto* image=bindings->GetVariableByName(Stage(stage),("HulkTexture2D_s"+suffix).c_str());
   auto* sampler=bindings->GetVariableByName(Stage(stage),("HulkSampler_s"+suffix).c_str());
   if(!image || !sampler)throw std::invalid_argument("Missing native Resolve SRB variables");
-  RefCntAutoPtr<ISampler> native;
-  device->CreateSampler(desc,&native);
-  if(!native)throw std::runtime_error("Original Resolve sampler allocation failed");
+  auto native=AcquireOriginalSampler(device,desc,sampler_cache);
   sampler->Set(native);
 }
 void PrepareOriginalResolvedPixelSampler(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
     const std::array<uint32_t,6>& fetch,bool force_point,
     uint32_t width,uint32_t height,bool fp16,bool depth24,bool float24) {
-  PrepareOriginalResolvedSampler(OriginalSamplerStage::Pixel,device,bindings,slot,fetch,force_point,width,height,fp16,depth24,float24);
+  PrepareOriginalResolvedSampler(OriginalSamplerStage::Pixel,device,bindings,slot,fetch,force_point,width,height,fp16,depth24,float24,sampler_cache);
 }
 void PrepareOriginalResolvedVertexSampler(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
     const std::array<uint32_t,6>& fetch,uint32_t width,uint32_t height,bool fp16,bool depth24,bool float24) {
-  PrepareOriginalResolvedSampler(OriginalSamplerStage::Vertex,device,bindings,slot,fetch,false,width,height,fp16,depth24,float24);
+  PrepareOriginalResolvedSampler(OriginalSamplerStage::Vertex,device,bindings,slot,fetch,false,width,height,fp16,depth24,float24,sampler_cache);
 }
 void BindVerifiedOriginalEorTextures(
     Diligent::IShaderResourceBinding* srb,

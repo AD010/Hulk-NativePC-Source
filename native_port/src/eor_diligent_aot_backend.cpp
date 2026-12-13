@@ -1647,10 +1647,10 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
                 extent.width,extent.height,
                 s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
                 s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
-                s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object));
+                s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),&s.sampler_cache);
           } else {
             if(!texture.uploaded)return false;
-            BindOriginalVertexImage2D(s.device,binding,*texture.uploaded,slot,captured.vertex_fetch[slot]);
+            BindOriginalVertexImage2D(s.device,binding,*texture.uploaded,slot,captured.vertex_fetch[slot],&s.sampler_cache);
           }
           bound_vertex|=bit;
           continue;
@@ -1670,7 +1670,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
               s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).height,
               s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
                 s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
-                s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object));
+                s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),&s.sampler_cache);
         } else {
           if(!texture.uploaded ||
              texture.uploaded->original_runtime_texture_guest_object!=id.original_runtime_texture_guest_object ||
@@ -1687,7 +1687,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
                                    world?s.world_anisotropy:-1,
                                    s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]),
                                    world && mip_program && mip_program->scalar_implicit_texture_samples &&
-                                   (controls->implicit_2d_slots&bit)!=0);
+                                   (controls->implicit_2d_slots&bit)!=0,&s.sampler_cache);
         }
         bound|=bit;
       }
