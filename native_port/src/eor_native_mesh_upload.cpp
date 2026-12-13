@@ -85,7 +85,7 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
         const auto end=std::to_integer<uint32_t>(entry[3]);
         if(offset==layout.original_byte_offset && type==0x11u && usage==2u &&
            std::to_integer<uint32_t>(entry[2])==0u && end==offset+4u &&
-           layout.components==4u && layout.encoding==AttributeEncoding::UInt8)
+           layout.components==4u && layout.encoding==AttributeEncoding::XdkBlendIndicesUInt8x4)
           integer=true;
         offset=end;
       }

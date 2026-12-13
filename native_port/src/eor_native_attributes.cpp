@@ -126,7 +126,7 @@ std::vector<VerifiedAttributeLayout> DecodeOriginalXboxAttributeLayouts(
     } else if(type==0x10u && usage==1u && usage_index==0u && !weights) {
       weights=true;layout.components=4;layout.encoding=AttributeEncoding::UNorm8;
     } else if(type==0x11u && usage==2u && usage_index==0u && !indices) {
-      indices=true;layout.components=4;layout.encoding=AttributeEncoding::UInt8;
+      indices=true;layout.components=4;layout.encoding=AttributeEncoding::XdkBlendIndicesUInt8x4;
     } else {
       throw std::invalid_argument("Unsupported or ambiguous original Xbox attribute");
     }

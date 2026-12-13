@@ -112,6 +112,40 @@ int main(){
    Reject([&]{(void)DecodeVerifiedAttributeBytes(stream,8,2,{4,3,AttributeEncoding::XdkBlendIndicesUInt8x4});});
  }
  {
+   // The original MODELS.ARC declaration (type 0x11 / BLENDINDICES0) and
+   // the live XDK declaration (0x1a2286) describe the same four source
+   // bytes. Exact VB matching is byte-based, so both ingestion routes must
+   // produce the same host uint4 lane order.
+   NativeIndexedMesh source;
+   source.original_vertex_stride=16;
+   source.original_attribute_count=3;
+   source.original_attribute_declarations={
+       {std::byte{2},std::byte{0},std::byte{0},std::byte{12}},
+       {std::byte{0x11},std::byte{2},std::byte{0},std::byte{16}},
+       {std::byte{0},std::byte{5},std::byte{0},std::byte{0}}};
+   source.positions.resize(3);
+   constexpr uint32_t bone_words[]={0x00000005u,0x1c001a0bu,0x0c010203u};
+   for(const auto word:bone_words) {
+     U32(source.original_vertex_stream,0u);
+     U32(source.original_vertex_stream,0u);
+     U32(source.original_vertex_stream,0u);
+     U32(source.original_vertex_stream,word);
+   }
+   const auto layouts=DecodeOriginalXboxAttributeLayouts(source);
+   assert(layouts.size()==1 && layouts[0].original_byte_offset==12u &&
+          layouts[0].components==4u &&
+          layouts[0].encoding==AttributeEncoding::XdkBlendIndicesUInt8x4);
+   const auto archive=DecodeVerifiedAttribute(source,layouts[0]);
+   const auto live=DecodeRuntimeAttributeBytes(source.original_vertex_stream,16u,3u,layouts[0]);
+   assert(archive==live);
+   assert((archive[0]==HostAttribute{5.f,0.f,0.f,0.f}));
+   assert((archive[1]==HostAttribute{11.f,26.f,0.f,28.f}));
+   assert((archive[2]==HostAttribute{3.f,2.f,1.f,12.f}));
+   const auto generic=DecodeVerifiedAttributeBytes(source.original_vertex_stream,16u,3u,
+       {12u,4u,AttributeEncoding::UInt8});
+   assert((generic[0]==HostAttribute{0.f,0.f,0.f,5.f}));
+ }
+ {
    NativeIndexedMesh source;
    source.original_vertex_stride=16;
    source.original_attribute_count=2;

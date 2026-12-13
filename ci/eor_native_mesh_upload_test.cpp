@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_native_mesh_upload.h"
 #include "../native_port/src/eor_host_vertex_layout.h"
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -18,8 +19,12 @@ struct Fake final : NativeMeshUploadBackend {
  std::vector<std::byte> raw;
  std::vector<uint32_t> indices;
  std::vector<HostAttribute> attributes;
+ std::vector<std::array<uint32_t,4>> integer_attributes;
  uint64_t UploadDecodedAttributes(std::span<const HostAttribute> v) override {
    attributes.assign(v.begin(),v.end());return Allocate();
+ }
+ uint64_t UploadDecodedIntegerAttributes(std::span<const std::array<uint32_t,4>> v) override {
+   integer_attributes.assign(v.begin(),v.end());return Allocate();
  }
  uint64_t Allocate(){
    ++allocations;
@@ -85,6 +90,43 @@ int main(){
  assert(!verified_layout({xyz,{1,0,0,16,true,true}}));
  assert(!verified_layout({xyz,{1,5,0,16,true,true}}));
  assert(!verified_layout({xyz,{1,1,3,16,true,true}}));
+ // Archive BLENDINDICES0 must upload as a native integer uint4 buffer,
+ // using the same lane permutation as the authenticated live XDK stream.
+ NativeIndexedMesh skin;
+ skin.source_header_offset=1200u;
+ skin.source_indices_offset=1227u; // 15 + three 4-byte declarations
+ skin.source_vertices_offset=1233u; // three 16-bit triangle indices
+ skin.original_vertex_stride=16u;
+ skin.original_attribute_count=3u;
+ skin.original_attribute_declarations={
+     {std::byte{2},std::byte{0},std::byte{0},std::byte{12}},
+     {std::byte{0x11},std::byte{2},std::byte{0},std::byte{16}},
+     {std::byte{0},std::byte{5},std::byte{0},std::byte{0}}};
+ skin.positions={{0.f,0.f,0.f},{1.f,0.f,0.f},{0.f,1.f,0.f}};
+ skin.triangle_list_indices={0u,1u,2u};
+ constexpr uint32_t bone_words[]={0x00000005u,0x1c001a0bu,0x0c010203u};
+ for(const auto word:bone_words) {
+   U32(skin.original_vertex_stream,0u);
+   U32(skin.original_vertex_stream,0u);
+   U32(skin.original_vertex_stream,0u);
+   U32(skin.original_vertex_stream,word);
+ }
+ const auto skin_slots=DecodeOriginalXboxAttributeLayouts(skin);
+ assert(skin_slots.size()==1u);
+ std::vector<std::vector<VerifiedAttributeLayout>> skin_layouts{skin_slots};
+ Fake skin_backend;
+ {
+   auto uploaded=UploadNativeIndexedMeshes(
+       std::span<const NativeIndexedMesh>(&skin,1u),skin_backend,skin_layouts);
+   assert(uploaded.meshes().size()==1u);
+   assert(uploaded.meshes()[0].decoded_attribute_buffers.size()==1u);
+   assert(uploaded.meshes()[0].decoded_attribute_buffers[0]==4u);
+   assert(skin_backend.attributes.empty());
+   assert(skin_backend.integer_attributes.size()==3u);
+   assert((skin_backend.integer_attributes[0]==std::array<uint32_t,4>{5u,0u,0u,0u}));
+   assert((skin_backend.integer_attributes[1]==std::array<uint32_t,4>{11u,26u,0u,28u}));
+   assert((skin_backend.integer_attributes[2]==std::array<uint32_t,4>{3u,2u,1u,12u}));
+ }
  const std::vector<NativeIndexedMesh> original{Mesh(120),Mesh(300)};
  Fake success;
  {

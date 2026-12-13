@@ -12,7 +12,7 @@ enum class AttributeEncoding : uint8_t {
   BigFloat32, BigFloat16, BigUNorm16, BigSNorm16,
   UNorm8, SNorm8, UInt8, BigUInt16, BigArgb8,
   BigSInt16, BigUInt10_10_10, BigSNorm10_10_10,
-  XdkBlendIndicesUInt8x4 // live XDK 0x1a2286, BLENDINDICES0 only
+  XdkBlendIndicesUInt8x4 // original archive/live XDK BLENDINDICES0 lane order
 };
 struct VerifiedAttributeLayout {
   uint32_t original_byte_offset=0;
