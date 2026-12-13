@@ -15,18 +15,18 @@ std::vector<Step> steps;
 bool roles_ok=true,pack_ok=true,load_ok=true,identity_ok=true,capture_ok=true;
 bool capture_was_enabled=false,enable_throws=false,register_ok=true;
 unsigned capture_checks=0;
-bool window_ok=true,relinquish_ok=true,create_ok=true,start_ok=true;
+bool window_ok=true,relinquish_ok=true,relinquish_throws=false,create_ok=true,start_ok=true;
 int window_token=0;
 void Reset() {
   steps.clear();
   roles_ok=pack_ok=load_ok=identity_ok=capture_ok=window_ok=
       relinquish_ok=create_ok=start_ok=true;
-  capture_was_enabled=false;enable_throws=false;register_ok=true;capture_checks=0;
+  capture_was_enabled=false;enable_throws=false;register_ok=true;relinquish_throws=false;capture_checks=0;
 }
 hulk::NativeEorStartupServices Services() {
   return {[ ]{steps.push_back(Enable);if(enable_throws)throw 1;},
           []()->void* {steps.push_back(Window);return window_ok?&window_token:nullptr;},
-          []{steps.push_back(Relinquish);return relinquish_ok;},
+          []{steps.push_back(Relinquish);if(relinquish_throws)throw 1;return relinquish_ok;},
           [](std::function<void()> task){steps.push_back(Post);task();return true;},
           [](void* handle){Check(handle==&window_token);steps.push_back(Register);if(!register_ok)throw 1;},
           [](bool error,const char*){steps.push_back(error?Error:Ready);},
@@ -94,6 +94,8 @@ int main() {
   Reset();relinquish_ok=false;Check(!Run());
   Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Enable)!=steps.end());
+  Reset();relinquish_throws=true;Check(!Run());
+  Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
   Reset();create_ok=false;Check(!Run());Check(steps.back()==Error && steps[6]==Create);
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();start_ok=false;Check(!Run());Check(steps.back()==Start);

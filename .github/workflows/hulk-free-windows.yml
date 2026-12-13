@@ -15,7 +15,6 @@ on:
       - 'native_port/src/eor_native_startup.h'
       - 'native_port/src/eor_win32_startup.cpp'
       - 'native_port/src/main.cpp'
-      - 'native_port/tests/CMakeLists.txt'
       - 'ci/test_hulk_rectlist_gpu_preflight.py'
       - 'ci/report_hulk_compiler_failure.py'
       - 'ci/test_report_hulk_compiler_failure.py'
@@ -150,6 +149,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC menu regression failed.' }
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
+          $startupTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_startup_test.cpp'
+          $startupHostSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_win32_startup.cpp'
+          $startupTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-startup-test.exe'
+          $nativePortInclude = Join-Path $env:GITHUB_WORKSPACE 'native_port/src'
+          clang++ -std=c++23 -O2 -UNDEBUG -DHULK_EOR_ONLY=1 -I $nativePortInclude $startupTestSource $startupHostSource -o $startupTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Production EoR startup transaction regression did not compile.' }
+          & $startupTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Production EoR startup transaction/rollback regression failed.' }
+          Write-Host '[HULK/EOR-STARTUP] Actual StartNativeEorHost transaction order and rollback failure paths passed.'
+          $guestMemoryTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_guest_memory_test.cpp'
+          $guestMemorySource = Join-Path $nativePortInclude 'eor_guest_memory.cpp'
+          $guestMemoryTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-guest-memory-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -I $nativePortInclude $guestMemoryTestSource $guestMemorySource -o $guestMemoryTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'ReX-free guest-memory provider regression did not compile.' }
+          & $guestMemoryTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'ReX-free guest-memory split mapping/permission/physical alias regression failed.' }
+          Write-Host '[HULK/EOR-GUEST-MEMORY] split mapping, page permission, and XEX physical alias regressions passed.'
           python ci/test_hulk_nativepc_layout.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC portable-folder layout regression failed.' }
           python ci/test_hulk_native_port_workflow.py

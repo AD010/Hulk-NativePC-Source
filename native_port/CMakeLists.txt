@@ -64,6 +64,7 @@ set(INCREDIBLEHULK_SOURCES
 # No SDK include directories, generated PPC, GPU plugin or guest runtime
 # link dependencies are inherited by these translation units.
 add_library(hulk_native_core STATIC
+    src/eor_guest_memory.cpp
     src/launcher/native_input_map.cpp
     src/launcher/native_camera_direct.cpp
     src/native_game_data_root_store.cpp

@@ -293,6 +293,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
     add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
     target_link_libraries(HulkXexNative PRIVATE shell32 ole32 uuid)
+    # ReX-free Win32 guest-memory provider shared with the NativePC source bridge.
+    target_sources(HulkXexNative PRIVATE ../native_port/src/eor_guest_memory.cpp)
+    target_include_directories(HulkXexNative PRIVATE ../native_port/src)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
     # Pinned upstream FindOverrides scans all title src files and the optional

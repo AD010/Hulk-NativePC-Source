@@ -75,7 +75,10 @@ bool StartNativeEorHost(NativeEorStartupServices services,
   // This is the commit point of the handoff: until it succeeds the previous
   // presenter remains active, so every earlier failure can retire the new
   // Vulkan session and restore the prior capture state without a black window.
-  if(!services.relinquish_previous_graphics()) {
+  bool relinquished=false;
+  try { relinquished=services.relinquish_previous_graphics(); }
+  catch(...) { relinquished=false; }
+  if(!relinquished) {
     StopExclusiveEorFrames();
     rollback_capture();
     services.report(true,"[HULK/EOR-WIN32] startup failed: SDK synchronization-only mode rejected");

@@ -8,6 +8,16 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativePortWorkflowTests(unittest.TestCase):
+    def test_eor_native_startup_and_rex_free_guest_memory_run_in_windows_preflight(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("ci/eor_native_startup_test.cpp", text)
+        self.assertIn("native_port/src/eor_win32_startup.cpp", text)
+        self.assertIn("-DHULK_EOR_ONLY=1", text)
+        self.assertIn("[HULK/EOR-STARTUP] Actual StartNativeEorHost transaction order", text)
+        self.assertIn("ci/eor_native_guest_memory_test.cpp", text)
+        self.assertIn("native_port/src/eor_guest_memory.cpp", text)
+        self.assertIn("[HULK/EOR-GUEST-MEMORY] split mapping", text)
+
     def test_native_port_is_the_manual_default_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
