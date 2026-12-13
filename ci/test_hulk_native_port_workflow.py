@@ -46,7 +46,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertLess(build.index("test_report_hulk_compiler_failure.py"),
                         build.index("test_gen_native_x_hooks_probe.py"))
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        push = workflow.split("\\n  push:", 1)[1].split("\\n  workflow_dispatch:", 1)[0]
+        push = workflow.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
         self.assertIn("ci/report_hulk_compiler_failure.py", push)
         self.assertIn("ci/test_report_hulk_compiler_failure.py", push)
         self.assertIn("native_port/BUILD_WINDOWS.ps1", push)
