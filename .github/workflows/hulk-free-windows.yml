@@ -159,7 +159,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Production EoR startup transaction/rollback regression failed.' }
           Write-Host '[HULK/EOR-STARTUP] Actual StartNativeEorHost transaction order and rollback failure paths passed.'
           $guestMemoryTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_guest_memory_test.cpp'
-          $guestMemorySource = Join-Path $nativePortInclude 'eor_guest_memory.cpp'
+          $guestMemorySource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_guest_memory.cpp'
           $guestMemoryTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-guest-memory-test.exe'
           clang++ -std=c++23 -O2 -UNDEBUG -I $nativePortInclude $guestMemoryTestSource $guestMemorySource -o $guestMemoryTestExe
           if ($LASTEXITCODE -ne 0) { throw 'ReX-free guest-memory provider regression did not compile.' }
