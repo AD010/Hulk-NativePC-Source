@@ -32,7 +32,10 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIs(config["hulk_eor_xdk_capture"], True)
         self.assertEqual(config["hulk_world_anisotropy"], 16)
         self.assertIs(config["hulk_world_full_mips"], True)
-        self.assertIs(config["hulk_eor_spatial_aa"], True)
+        self.assertIs(config["hulk_eor_spatial_aa"], False)
+        capture = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        self.assertIn('REXCVAR_DEFINE_BOOL(hulk_eor_spatial_aa,false,', capture)
+        self.assertIn('window->SetSpatialAa(requested);', capture)
         self.assertIn("RemoveRetiredDisplayOptions", (ROOT / "native_port/src/incredible_hulk_app.h").read_text())
         for key in config:
             self.assertFalse(key.startswith(("native_x_renderer", "bind_native_x_renderer_", "hulk_native_x_", "draw_resolution_scale_", "video_mode_")), key)
