@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bounded private transport for sccache v0.10.0 disk entries only."""
 import argparse
+import hashlib
 import re
 import shutil
 import stat
