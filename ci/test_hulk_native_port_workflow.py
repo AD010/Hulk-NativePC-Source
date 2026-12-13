@@ -85,6 +85,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             "Hulk-Private-Sccache-v1-win64-retail",
             "Hulk-Private-Codegen-v1-win64-retail",
             "private_compiler_cache.py restore",
+            "python ci/private_compiler_cache.py restore $sccacheDir $compilerArchive",
             "private_compiler_cache.py fingerprint",
             "private_compiler_cache.py pack",
             "private_codegen_cache.py self-test",
@@ -101,6 +102,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             "$env:GITHUB_RUN_ATTEMPT",
         ):
             self.assertIn(required, job)
+        self.assertNotIn("python ci/private_compiler_cache.py restore $compilerArchive $sccacheDir", job)
         self.assertNotIn("actions/cache@", job)
         self.assertIn("continue-on-error: true", job)
         self.assertIn("if: success() && steps.build_application.outcome == 'success'", job)

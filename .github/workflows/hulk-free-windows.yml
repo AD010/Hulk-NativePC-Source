@@ -280,7 +280,7 @@ jobs:
           python ci/private_codegen_cache.py self-test
           if ($LASTEXITCODE -ne 0) { throw 'Private PPC codegen-cache identity regression failed.' }
           $sccacheDir = Join-Path $cacheRoot 'sccache'
-          python ci/private_compiler_cache.py restore $compilerArchive $sccacheDir
+          python ci/private_compiler_cache.py restore $sccacheDir $compilerArchive
           if ($LASTEXITCODE -ne 0) { throw 'Authenticated sccache entries could not be restored.' }
           $toolArchive = Join-Path $cacheRoot 'sccache-tool.zip'
           $toolUrl = 'https://github.com/mozilla/sccache/releases/download/v0.10.0/sccache-v0.10.0-x86_64-pc-windows-msvc.zip'
