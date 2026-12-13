@@ -172,7 +172,7 @@ PUBLIC_LOCATION = re.compile(
 )
 
 PUBLIC_TRACEBACK_FRAME = re.compile(
-    r"""(?i)\\bFile\\s+["'](?:[^"']*[\\\\/])?(?:native_port[\\\\/](?:src)|ci)[\\\\/]([\\w.-]+\\.(?:cpp|c|h|hpp|py))["'],\\s*line\\s+(\\d+)\\b"""
+    r"""(?i)\bFile\s+["'](?:[^"']*[\\/])?(?:native_port[\\/](?:src)|ci)[\\/]([\w.-]+\.(?:cpp|c|h|hpp|py))["'],\s*line\s+(\d+)\b"""
 )
 
 

@@ -90,16 +90,16 @@ class RedactionTests(unittest.TestCase):
 
     def test_safe_traceback_frame_for_assertion_errors(self):
         raw = (
-            "Traceback (most recent call last):\\n"
-            '  File "D:\\\\a\\\\repo\\\\ci\\\\run_hulk_source_preflight.py", line 79, in main\\n'
-            '  File "D:\\\\a\\\\repo\\\\ci\\\\test_gen_native_x_hooks_probe.py", line 117, in <module>\\n'
-            "    assert private_xex_blob\\n"
-            "AssertionError: private source bytes\\n"
+            "Traceback (most recent call last):\n"
+            r'  File "D:\a\repo\ci\run_hulk_source_preflight.py", line 79, in main' + "\n"
+            r'  File "D:\a\repo\ci\test_gen_native_x_hooks_probe.py", line 117, in <module>' + "\n"
+            "    assert private_xex_blob\n"
+            "AssertionError: private source bytes\n"
         )
-        out = "\\n".join(public_error_locations(raw))
+        out = "\n".join(public_error_locations(raw))
         self.assertIn("test_gen_native_x_hooks_probe.py:117", out)
         self.assertNotIn("run_hulk_source_preflight.py:79", out)
-        self.assertNotIn("D:\\\\a", out)
+        self.assertNotIn(r"D:\a", out)
         self.assertNotIn("private_xex_blob", out)
         self.assertNotIn("private source bytes", out)
 

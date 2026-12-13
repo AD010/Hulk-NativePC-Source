@@ -120,6 +120,10 @@ Therefore:
 - Keep proprietary game data and generated game-derived payloads out of the public source repository.
 - No duplicate project copies, new repositories, parallel workflows, or unrelated experimental directories.
 
+## Windows build #477 diagnostic reporter regression — 2026-12-13
+
+Run #477 (`49085046391`) passed source validation and both private input-authentication steps, then failed in `BUILD_WINDOWS.ps1`. Its safe reporter identified `test_safe_traceback_frame_for_assertion_errors` as the failing source test. Inspection confirmed two defects in that test path: the fixture encoded literal backslash-n sequences rather than actual traceback line breaks, and `PUBLIC_TRACEBACK_FRAME` used over-escaped raw-regex tokens (`\\b`, `\\w`, etc.), so it did not match ordinary Python traceback frames. The reporter regex now uses actual regex metacharacters and Windows path separators; the fixture now supplies real line breaks and a raw Windows path. The full test still requires a Windows rerun; no reporter pass is claimed until then.
+
 ## Windows build #475 fixture failure — 2026-12-13
 
 Run #475 (`49082700447`) passed the Windows source-validation step and private input authentication, then failed during `BUILD_WINDOWS.ps1`. Its last reported command was `ci/test_gen_native_x_hooks_probe.py`. The test constructs a synthetic profile at `root/dev/legacy_native_x/hulk_native_x_profile.ini` but did not create its parent directory after that file was moved from the temp root. This deterministically raises `FileNotFoundError` at the first `write_text`. The fixture now creates `profile.parent` before writing. This fix is committed separately because it is not among the currently configured build-trigger paths; it has not yet been run on Windows CI. The private diagnostics ZIP was not downloadable through the available GitHub connection, so the complete underlying traceback remains private.
