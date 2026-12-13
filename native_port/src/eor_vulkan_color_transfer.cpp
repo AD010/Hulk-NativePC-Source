@@ -22,16 +22,44 @@ bool VulkanColorTransfer::Initialize(IRenderDevice* device,IDeviceContext* conte
       vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
   const auto properties=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
       vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceFormatProperties"));
+  const auto image_properties=
+      reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties>(
+          vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceImageFormatProperties"));
   if(!properties || !get_device)return false;
-  VkFormatProperties rgba{},bgra{};
+  VkFormatProperties rgba{},bgra{},gamma16{};
   properties(vk_device->GetVkPhysicalDevice(),VK_FORMAT_R8G8B8A8_UNORM,&rgba);
   properties(vk_device->GetVkPhysicalDevice(),VK_FORMAT_B8G8R8A8_UNORM,&bgra);
+  properties(vk_device->GetVkPhysicalDevice(),VK_FORMAT_R16G16B16A16_UNORM,&gamma16);
   blit_=reinterpret_cast<PFN_vkCmdBlitImage>(get_device(vk_device->GetVkDevice(),"vkCmdBlitImage"));
   rgba_=rgba.optimalTilingFeatures;
   bgra_=bgra.optimalTilingFeatures;
+
+  // Query the combined usage that the actual gamma working images need.
+  // In addition to being color attachments they are sampled by the post-blend
+  // PWL resolve/present shader; MSAA scenes also resolve the same format.
+  VkImageFormatProperties gamma_image{};
+  VkResult gamma_image_result=VK_ERROR_FORMAT_NOT_SUPPORTED;
+  if(image_properties) {
+    const VkImageUsageFlags usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    gamma_image_result=image_properties(vk_device->GetVkPhysicalDevice(),
+        VK_FORMAT_R16G16B16A16_UNORM,VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
+        usage,0u,&gamma_image);
+  }
+  const auto features=gamma16.optimalTilingFeatures;
+  gamma_target_caps_={
+      (features&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)!=0u,
+      (features&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT)!=0u,
+      (features&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)!=0u,
+      gamma_image_result==VK_SUCCESS,
+      gamma_image_result==VK_SUCCESS?gamma_image.sampleCounts:0u};
   device_=device;
   context_=std::move(vk_context);
   return true;
+}
+bool VulkanColorTransfer::SupportsXenosGammaTarget(uint32_t samples) const noexcept {
+  return hulk::eor::gpu::SupportsXenosGammaTarget(gamma_target_caps_,samples);
 }
 bool VulkanColorTransfer::DrawSpatialAa(ITextureView* source,ITextureView* destination) {
   const auto& desc=destination->GetTexture()->GetDesc();

@@ -52,6 +52,30 @@ class NativeEorLinkCoverage(unittest.TestCase):
         self.assertIn("return XenosRenderTargetTextureFormat(XenosColorEncodingFromNative(format));", scene)
 
 
+    def test_gamma_working_target_checks_real_vulkan_blend_usage_and_samples(self):
+        root = ROOT / "native_port" / "src"
+        header = (root / "eor_xenos_gamma_target_caps.h").read_text(encoding="utf-8")
+        transfer_h = (root / "eor_vulkan_color_transfer.h").read_text(encoding="utf-8")
+        transfer = (root / "eor_vulkan_color_transfer.cpp").read_text(encoding="utf-8")
+        scene = (root / "eor_diligent_scene_targets.cpp").read_text(encoding="utf-8")
+        self.assertIn("color_attachment_blend", header)
+        self.assertIn("sampled_image", header)
+        self.assertIn("required_image_usage", header)
+        self.assertIn("sample_counts & samples", header)
+        self.assertIn("SupportsXenosGammaTarget(uint32_t samples)", transfer_h)
+        self.assertIn("VK_FORMAT_R16G16B16A16_UNORM", transfer)
+        self.assertIn("VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT", transfer)
+        self.assertIn("VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT", transfer)
+        self.assertIn("VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT", transfer)
+        self.assertIn("vkGetPhysicalDeviceImageFormatProperties", transfer)
+        self.assertIn("VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT", transfer)
+        self.assertIn("VK_IMAGE_USAGE_SAMPLED_BIT", transfer)
+        self.assertIn("VK_IMAGE_USAGE_TRANSFER_SRC_BIT", transfer)
+        self.assertIn("VK_IMAGE_USAGE_TRANSFER_DST_BIT", transfer)
+        self.assertIn("SupportsXenosGammaTarget(samples)", scene)
+        self.assertIn("graph.Samples(owner,frame.samples)", scene)
+        self.assertIn("require_gamma_target(1u)", scene)
+
     def test_native_regional_resolve_pixel_fixture_uses_current_api(self):
         # #404: the Vulkan pixel fixture is outside core CTest.
         # Reject the obsolete scratch-buffer ABI before private codegen.

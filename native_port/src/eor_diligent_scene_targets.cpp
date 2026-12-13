@@ -602,6 +602,33 @@ bool DiligentSceneTargets::PrepareImpl(const native::FrameGeometry& frame,
      uint64_t(frame.composite.left)+frame.world.width>frame.backbuffer.width ||
      uint64_t(frame.composite.top)+frame.world.height>frame.backbuffer.height)
     return false;
+
+  // Reject unsupported gamma working images before CreateTexture. A successful
+  // VkImage allocation alone does not prove color-attachment blending, sampled
+  // image use, transfer/resolve usage, or the actual requested MSAA count.
+  const auto require_gamma_target=[&](uint32_t samples) {
+    if(!state_->gamma_transfer_ready) {
+      state_->gamma_transfer_ready=state_->gamma_transfer.Initialize(
+          state_->device.RawPtr(),state_->context.RawPtr());
+    }
+    return state_->gamma_transfer_ready &&
+        state_->gamma_transfer.SupportsXenosGammaTarget(samples);
+  };
+  bool gamma_target_present=false;
+  if(graph.active()) {
+    for(const uint32_t owner:graph.colors) {
+      if(graph.ColorFormat(owner,NativeColorFormat::Unknown)!=
+          NativeColorFormat::GammaRgba16Unorm)continue;
+      gamma_target_present=true;
+      if(!require_gamma_target(graph.Samples(owner,frame.samples)))return false;
+    }
+  } else if(verified.color==NativeColorFormat::GammaRgba16Unorm) {
+    gamma_target_present=true;
+    if(!require_gamma_target(frame.samples))return false;
+  }
+  // The single-sample resolved gamma image is sampled by the final PWL
+  // present pass, even when the original color owner is multisampled.
+  if(gamma_target_present && !require_gamma_target(1u))return false;
   // The final attachment contract applies equally to cached and newly
   // allocated targets. A changed final owner must not bypass validation
   // merely because the other image allocations are reusable.

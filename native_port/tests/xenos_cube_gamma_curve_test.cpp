@@ -1,6 +1,7 @@
 #include "../src/eor_spirv_cube_gamma.h"
 #include "../src/eor_original_scalar_fetch_signs.h"
 #include "../src/eor_native_xenos_gamma_present.h"
+#include "../src/eor_xenos_gamma_target_caps.h"
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -43,6 +44,26 @@ std::vector<uint32_t> MinimalGammaTargetShader() {
 }
 
 int main() {
+  // Physical-device capability selection must independently require blending,
+  // sampled usage, combined image usage support and each actual MSAA count.
+  using hulk::eor::gpu::XenosGammaTargetCapabilities;
+  using hulk::eor::gpu::SupportsXenosGammaTarget;
+  const XenosGammaTargetCapabilities full_gamma_caps{true,true,true,true,1u|2u|4u|8u};
+  for(const uint32_t samples:std::array<uint32_t,4>{1u,2u,4u,8u})
+    assert(SupportsXenosGammaTarget(full_gamma_caps,samples));
+  assert(!SupportsXenosGammaTarget(full_gamma_caps,16u));
+  auto no_blend=full_gamma_caps;no_blend.color_attachment_blend=false;
+  assert(!SupportsXenosGammaTarget(no_blend,1u));
+  auto no_color=full_gamma_caps;no_color.color_attachment=false;
+  assert(!SupportsXenosGammaTarget(no_color,1u));
+  auto no_sample=full_gamma_caps;no_sample.sampled_image=false;
+  assert(!SupportsXenosGammaTarget(no_sample,1u));
+  auto no_usage=full_gamma_caps;no_usage.required_image_usage=false;
+  assert(!SupportsXenosGammaTarget(no_usage,1u));
+  auto no_four=full_gamma_caps;no_four.sample_counts=1u|2u;
+  assert(SupportsXenosGammaTarget(no_four,2u));
+  assert(!SupportsXenosGammaTarget(no_four,4u));
+
   using hulk::eor::aot::OriginalXenosGammaToLinearReference;
   const auto close=[](float a,float b,float tolerance=1.0e-7f) {
     return std::fabs(a-b)<=tolerance;

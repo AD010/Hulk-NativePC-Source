@@ -5,6 +5,7 @@
 #include "RenderDevice.h"
 #include "PipelineState.h"
 #include "eor_native_image_transfer.h"
+#include "eor_xenos_gamma_target_caps.h"
 #include <array>
 #include <map>
 #include <tuple>
@@ -18,6 +19,7 @@ class VulkanColorTransfer {
   bool Copy(Diligent::ITextureView* source,Diligent::ITextureView* destination,bool spatial_aa=false);
   bool CopyXenosGammaRegion(Diligent::ITextureView* source,
       Diligent::ITextureView* destination,const NativeTransferRegion& region);
+  bool SupportsXenosGammaTarget(uint32_t samples) const noexcept;
   bool SpatialAaApplied() const noexcept {return spatial_aa_applied_;}
   bool SpatialAaUnavailable() const noexcept {return spatial_aa_unavailable_;}
  private:
@@ -33,5 +35,6 @@ class VulkanColorTransfer {
   Diligent::RefCntAutoPtr<Diligent::IDeviceContextVk> context_;
   PFN_vkCmdBlitImage blit_=nullptr;
   VkFormatFeatureFlags rgba_=0,bgra_=0;
+  XenosGammaTargetCapabilities gamma_target_caps_{};
 };
 }
