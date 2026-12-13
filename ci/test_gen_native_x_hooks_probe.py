@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory() as d:
     # The old build allowed a profile to name hooks that were never compiled,
     # then silently returned to Xenos despite native_x_renderer=true.
     profile = root / "dev/legacy_native_x/hulk_native_x_profile.ini"
+    profile.parent.mkdir(parents=True, exist_ok=True)
     profile.write_text("[hooks]\n0x8289D730=Clear\n0x8289D888=ClearF\n")
     addresses.write_text("8289D730\n8289D888\n")
     subprocess.run([sys.executable,str(s),str(addresses),str(mapping),str(generated),str(profile)],check=True)

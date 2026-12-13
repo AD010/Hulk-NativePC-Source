@@ -120,6 +120,10 @@ Therefore:
 - Keep proprietary game data and generated game-derived payloads out of the public source repository.
 - No duplicate project copies, new repositories, parallel workflows, or unrelated experimental directories.
 
+## Windows build #475 fixture failure — 2026-12-13
+
+Run #475 (`49082700447`) passed the Windows source-validation step and private input authentication, then failed during `BUILD_WINDOWS.ps1`. Its last reported command was `ci/test_gen_native_x_hooks_probe.py`. The test constructs a synthetic profile at `root/dev/legacy_native_x/hulk_native_x_profile.ini` but did not create its parent directory after that file was moved from the temp root. This deterministically raises `FileNotFoundError` at the first `write_text`. The fixture now creates `profile.parent` before writing. This fix is committed separately because it is not among the currently configured build-trigger paths; it has not yet been run on Windows CI. The private diagnostics ZIP was not downloadable through the available GitHub connection, so the complete underlying traceback remains private.
+
 ## Xenos gamma-present MSAA SPIR-V correction — 2026-12-13
 
 The original `BuildNativeXenosGammaPresentSpirv` generator emitted the MSAA averaging scalar through `OpConstant` after entering the shader's `OpFunction` block. A direct `clang++` reproduction over the actual generator logic confirmed invalid module-scope ordering for 2x/4x/8x variants (the 1x path was unaffected). The generator now emits this constant before global `OpVariable` declarations. `xenos_cube_gamma_curve_test.cpp` now checks instruction ordering and fetch/average counts for 1x/2x/4x/8x variants. The same change also updates three obsolete helper-name assertions in `ci/test_hulk_native_eor_link_coverage.py`.
