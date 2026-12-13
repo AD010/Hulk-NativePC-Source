@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Regression tests for the canonical source gate launcher (no private inputs)."""
+"""Regression tests for the canonical NativePC source-gate launcher."""
 import contextlib
 import io
 import os
-import re
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -13,82 +13,141 @@ from unittest import mock
 import run_hulk_source_preflight as gate
 
 
-def step(name, body='          python ci/test_example.py\n'):
-    return '      - name: ' + name + '\n        shell: pwsh\n        run: |\n' + body
+def step(name, body='          python ci/test_example.py\n', shell='pwsh'):
+    return (
+        '      - name: ' + name + '\n'
+        + '        shell: ' + shell + '\n'
+        + '        run: |\n'
+        + body
+    )
 
 
 def fixture():
-    return ('jobs:\n  build:\n    steps:\n' +
-            ''.join(step(name) for name in gate.STEPS) +
-            step('Private step', '          PRIVATE_SENTINEL\n') +
-            '  other_job:\n    steps: []\n')
+    return (
+        'name: fixture\njobs:\n  native_port:\n    steps:\n'
+        + step(gate.STEP, '          $ErrorActionPreference = \'Stop\'\n          python ci/test_example.py\n')
+        + step('Private download', '          gh release download private.zip\n')
+        + '  build:\n    steps: []\n'
+    )
 
 
 class SourceGateTests(unittest.TestCase):
-    def test_exact_release_steps_and_no_private_work(self):
+    def test_extracts_only_the_native_port_source_step(self):
         scripts = gate.source_steps(fixture())
-        self.assertEqual([name for name, _ in scripts], list(gate.STEPS))
-        self.assertTrue(all(body == 'python ci/test_example.py\n' for _, body in scripts))
-        actual = gate.source_steps(gate.WORKFLOW.read_text(encoding='utf-8'))
-        self.assertIn('python ci/test_hulk_native_eor_link_coverage.py', actual[1][1])
-        self.assertIn('python ci/verify_hulk_release.py --config-only', actual[0][1])
-        self.assertIn('git ls-files', actual[0][1])
-        for _, body in actual:
-            for forbidden in ('gh release download', 'HULK_PRIVATE_REPO_TOKEN', 'gh release upload'):
-                self.assertNotIn(forbidden, body)
+        self.assertEqual([name for name, _ in scripts], [gate.STEP])
+        self.assertEqual(scripts[0][1], "$ErrorActionPreference = 'Stop'\npython ci/test_example.py\n")
+        self.assertNotIn('gh release download', scripts[0][1])
 
-    def test_only_two_manual_build_targets(self):
+    def test_current_workflow_step_is_exact_and_has_no_private_operations(self):
+        actual = gate.source_steps(gate.WORKFLOW.read_text(encoding='utf-8'))
+        self.assertEqual(len(actual), 1)
+        body = actual[0][1]
+        for required in (
+            'native_port/BUILD_WINDOWS.ps1',
+            'native_port/tests/xenos_cube_gamma_curve_test.cpp',
+            'ci/test_hulk_native_port_workflow.py',
+            'ci/test_hulk_rectlist_gpu_preflight.py',
+            'python ci/check_public_source.py',
+        ):
+            self.assertIn(required, body)
+        for forbidden in ('gh release download', 'gh release upload', 'HULK_PRIVATE_REPO_TOKEN'):
+            self.assertNotIn(forbidden, body)
+
+    def test_current_manual_targets_match_the_jobs(self):
         workflow = gate.WORKFLOW.read_text(encoding='utf-8')
         header, jobs = workflow.split('\njobs:\n', 1)
-        self.assertEqual(re.findall(r'(?m)^          - ([a-z_0-9]+)$', header),
-                         ['xbox_nativepc', 'pc2008_asi'])
-        self.assertEqual(re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs),
-                         ['build', 'pc2008_asi'])
-        # A user-requested remote build may arm exactly one marker-only
-        # push on main. The ordinary workflow remains manual.
-        if re.search(r'(?m)^  push:', header):
-            self.assertEqual(len(re.findall(r'(?m)^  push:', header)), 1)
-            self.assertIn("  push:\n    branches: [main]\n"
-                          "    paths: ['ci/hulk-release-request-2026-11-30.txt']\n", header)
-            self.assertIn("github.event.head_commit.message == 'Owner-requested one-time Windows Release 2026-12-09 after 408 native corrections'", jobs)
-        else:
-            self.assertNotIn("github.event.head_commit.message ==", jobs)
-        self.assertIn('workflow_dispatch:', header)
-        self.assertIn('native_port/tests/native_input_map_test.cpp', jobs)
-        self.assertIn('stage_sm3_runtime_bank.py --download $work --gamma $gamma', jobs)
+        self.assertEqual(
+            re.findall(r'(?m)^          - ([a-z_0-9]+)$', header),
+            ['native_port', 'xbox_nativepc', 'pc2008_asi'],
+        )
+        self.assertEqual(
+            re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs),
+            ['native_port', 'build', 'pc2008_asi'],
+        )
+        self.assertIn('default: native_port', header)
+        self.assertIn("inputs.target == 'native_port'", jobs)
+        self.assertIn("inputs.target == 'xbox_nativepc'", jobs)
+        self.assertIn("inputs.target == 'pc2008_asi'", jobs)
+        self.assertNotIn('source_preflight', header)
 
     def test_invalid_layout_fails_closed(self):
         source = fixture()
-        for invalid in (source.replace(gate.STEPS[0], 'renamed'),
-                        source.replace('shell: pwsh', 'shell: bash', 1),
-                        source.replace('          python', '        python', 1),
-                        source.replace('python ci/test_example.py', '$' + '{{ secrets.TOKEN }}', 1),
-                        source.replace('      - name: Private step', step(gate.STEPS[0]) + '      - name: Private step')):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                gate.source_steps(invalid)
+        invalid = (
+            source.replace(gate.STEP, 'renamed step', 1),
+            source.replace('shell: pwsh', 'shell: bash', 1),
+            source.replace('          python ci/test_example.py', '        python ci/test_example.py', 1),
+            source.replace('python ci/test_example.py', '$' + '{{ secrets.TOKEN }}', 1),
+            source.replace(
+                '      - name: Private download',
+                '      - name: ' + gate.STEP,
+                1,
+            ),
+        )
+        for candidate in invalid:
+            with self.subTest(candidate=candidate), self.assertRaises(ValueError):
+                gate.source_steps(candidate)
 
-    def test_exit_status_and_no_later_step_on_failure(self):
-        for statuses, expected in (([7], 7), ([0, 9], 9), ([0, 0], 0)):
-            observed = []
+    def test_list_mode_prints_the_exact_script_without_running_tools(self):
+        output = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['source-gate', '--list']), \
+             mock.patch.object(gate.subprocess, 'run') as run, \
+             contextlib.redirect_stdout(output):
+            self.assertEqual(gate.main(), 0)
+        run.assert_not_called()
+        self.assertIn(gate.STEP + '\n', output.getvalue())
+        self.assertIn('native_port/BUILD_WINDOWS.ps1', output.getvalue())
+
+    def test_exit_status_and_runner_environment_are_preserved(self):
+        for status in (0, 9):
+            power_shell_scripts = []
+            policy_checks = []
+
             def fake_run(args, **kwargs):
-                script = Path(args[-1]).read_text(encoding='utf-8')
-                observed.append(script)
                 self.assertEqual(kwargs['cwd'], gate.ROOT)
+                if args[0] == sys.executable:
+                    policy_checks.append(Path(args[1]).name)
+                    return subprocess.CompletedProcess(args, 0)
+
+                script = Path(args[-1]).read_text(encoding='utf-8')
+                power_shell_scripts.append(script)
                 self.assertEqual(kwargs['env']['GITHUB_WORKSPACE'], str(gate.ROOT))
+                self.assertTrue(Path(kwargs['env']['RUNNER_TEMP']).is_dir())
                 self.assertTrue(script.startswith("$ErrorActionPreference = 'Stop'\n"))
                 self.assertIn('exit $LASTEXITCODE', script)
-                return subprocess.CompletedProcess(args, statuses[len(observed)-1])
-            with self.subTest(statuses=statuses), \
+                return subprocess.CompletedProcess(args, status)
+
+            with self.subTest(status=status), \
                  mock.patch.object(sys, 'argv', ['source-gate']), \
-                 mock.patch.dict(os.environ, {'GITHUB_WORKSPACE': '/stale-checkout'}), \
                  mock.patch.object(gate.shutil, 'which', return_value='pwsh'), \
                  mock.patch.object(gate.subprocess, 'run', side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(gate.main(), expected)
-                self.assertEqual(len(observed), len(statuses))
+                self.assertEqual(gate.main(), status)
+            self.assertEqual(
+                policy_checks,
+                ['require_main_branch.py', 'test_main_branch_policy.py', 'test_run_hulk_source_preflight.py'],
+            )
+            self.assertEqual(len(power_shell_scripts), 1)
+
+    def test_branch_policy_failure_stops_before_powershell(self):
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 17)
+
+        with mock.patch.object(sys, 'argv', ['source-gate']), \
+             mock.patch.object(gate.subprocess, 'run', side_effect=fake_run), \
+             mock.patch.object(gate.shutil, 'which', return_value='pwsh'), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(), 17)
+        self.assertEqual(len(calls), 1)
 
     def test_missing_powershell_does_not_report_success(self):
+        def fake_run(args, **kwargs):
+            return subprocess.CompletedProcess(args, 0)
+
         with mock.patch.object(sys, 'argv', ['source-gate']), \
+             mock.patch.object(gate.subprocess, 'run', side_effect=fake_run), \
              mock.patch.object(gate.shutil, 'which', return_value=None), \
              contextlib.redirect_stderr(io.StringIO()):
             self.assertNotEqual(gate.main(), 0)

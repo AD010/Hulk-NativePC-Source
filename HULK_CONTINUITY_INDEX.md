@@ -1,6 +1,6 @@
 # Hulk project continuity index
 
-**Last verified:** 2026-12-12 (UTC)  
+**Last verified:** 2026-12-13 (UTC)  
 **Purpose:** durable resume pointer for ChatGPT chats, coding agents, and human contributors. This file is an index, not a replacement for the source repositories or private evidence archives.
 
 ## Non-negotiable resume rule
@@ -34,9 +34,9 @@ These are distinct projects and must never be merged into one architecture:
 
 - Repository: `AD010/Hulk-NativePC-Source`
 - Default branch: `main`
-- Current `main` HEAD at this checkpoint: `101dcba010342047e97bf090438e158baabbd40c` (2026-12-12).
+- Current `main` HEAD at this checkpoint: `a3ae639c4809d977089333adc3551f2ca69e3048` (2026-12-13).
 - Latest verified Windows NativePC build/package revision: `bc53210a4f446d10980914fa258cfcf729cb0623`. This is an ancestor of current `main`, not its HEAD.
-- Commits after the tested revision include city-distance setting/documentation changes (`e806d484`), NativeX/diagnostic source moves (`7ba4f340`), legacy ImGui menu source moves (`51365b92`), a compatibility include-path correction (`40f4604f`), and the later main-only policy/documentation commits (`2b09d3d3`, `b301a1f1`, `457e1fb0`). The structural CMake/PowerShell/source-move changes were **not** included in the successful #468 checkout and have no returned Actions run for those commit SHAs. Commit `101dcba0` then corrected five stale legacy-menu paths/expectations in `ci/test_hulk_native_eor_link_coverage.py`; that test edit was source-inspected but not executed in this session. Treat current `main` as not yet Windows-build-verified after the structural changes.
+- There are 15 commits after the tested revision. They include the USA city-distance/LOD x5 adjustments (`e806d484`, `a3ae639c`), NativeX/diagnostic and legacy ImGui source moves (`7ba4f340`, `51365b92`, `40f4604f`), main-only collaboration policy enforcement (`2b09d3d3`, `b301a1f1`, `457e1fb0`), gamma target-format propagation into live PSO/attachment selection (`329f59ce`, `85c4118d`), TOML regression corrections (`cc854d57`, `3f796540`), and continuity/test-path updates (`162b70f1`, `101dcba0`, `68dea315`). The structural CMake/PowerShell/source-move and live-format mapping changes were **not** included in successful #468 and have no returned Actions run for current `main`. Treat current `main` as not yet Windows-build-verified after these changes.
 - Always fetch the actual current `main` HEAD before work and before every write; use the expected-HEAD ref lease.
 - Root instructions already present: `AGENTS.md`, `CLAUDE.md`.
 - Relevant durable source pointers already present:
@@ -120,7 +120,7 @@ Therefore:
 - Keep proprietary game data and generated game-derived payloads out of the public source repository.
 - No duplicate project copies, new repositories, parallel workflows, or unrelated experimental directories.
 
-## Single-branch enforcement status — 2026-12-12
+## Single-branch enforcement status — 2026-12-13
 
 - The repository owner requires `main` to be the only writable branch for all future chats, agents and workstreams. This includes `native_port/`, `pc2008_mod/`, XEX/PC decompilation, CI, tests and documentation.
 - Policy document: `BRANCH_POLICY.md`. Agent instructions: `AGENTS.md`, `CLAUDE.md`, this index and `README.md`.
@@ -129,7 +129,7 @@ Therefore:
 - The historical shader-cache/rectlist branch `work/2026-12-12-fix-native-shader-cache-rectlist` remains present at `bc53210a4f446d10980914fa258cfcf729cb0623`; it has zero unique commits relative to current `main`, and no matching PR was found. It has not been deleted because this GitHub connection has no branch-ref DELETE capability. Do not work on it or claim it is removed.
 - Other non-main refs were not all reviewed for unique content or active dependencies and must not be deleted in bulk. The available connection also does not expose branch-protection/ruleset mutation. No server-side restriction has been installed; only the committed policy and executable guard are present.
 - Actions run `49029094073` (#468) completed successfully on `bc53210a4f446d10980914fa258cfcf729cb0623`. It does not validate the later structural cleanup or the post-build test-path correction.
-- **Source-preflight blocker:** `ci/run_hulk_source_preflight.py` still searches for workflow job `build` and two old step names, while the current workflow has job `native_port` and step `Validate NativePC source and build entrypoint`. The current `workflow_dispatch` inputs contain no `source_preflight` target. Therefore the documented source-preflight route is stale and has not passed. Repair and test the runner/contract before claiming source-gate success.
+- **Source-preflight repair on 2026-12-13:** `ci/run_hulk_source_preflight.py` now targets the single existing `native_port` step `Validate NativePC source and build entrypoint`, and its regression test checks that exact extraction, current manual target/job list, fail-closed parsing, exit propagation and `RUNNER_TEMP` binding. `AGENTS.md` no longer claims a nonexistent `source_preflight` workflow target. This repair has been source-reviewed but **not executed** in this session: the available environment has repository API access, not a checkout with Windows PowerShell 7 and the full Windows toolchain. Do not treat it as a passing source gate. There is no source-only manual Actions target; `native_port` proceeds into private downloads and the game build. No current-main Windows build or GPU/gameplay result has been recorded.
 
 ## Mandatory first response in a new chat or agent session
 
