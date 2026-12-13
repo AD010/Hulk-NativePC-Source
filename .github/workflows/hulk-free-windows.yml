@@ -15,6 +15,7 @@ on:
       - 'native_port/src/eor_native_startup.h'
       - 'native_port/src/eor_win32_startup.cpp'
       - 'native_port/src/main.cpp'
+      - 'native_port/src/launcher/game_window.cpp'
       - 'ci/test_hulk_rectlist_gpu_preflight.py'
       - 'ci/report_hulk_compiler_failure.py'
       - 'ci/test_report_hulk_compiler_failure.py'

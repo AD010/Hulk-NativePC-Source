@@ -397,6 +397,15 @@ void GameWindowRegisterNativeWindow(void* handle) noexcept {
      process!=GetCurrentProcessId())return;
   g_renderer_window.store(hwnd,std::memory_order_release);
 }
+// Clear only the HWND installed by this startup attempt. A newer owner may
+// already have registered another window; never clear that replacement.
+void GameWindowUnregisterNativeWindow(void* handle) noexcept {
+  const HWND hwnd=static_cast<HWND>(handle);
+  if(!hwnd)return;
+  auto expected=hwnd;
+  (void)g_renderer_window.compare_exchange_strong(expected,nullptr,
+      std::memory_order_acq_rel,std::memory_order_acquire);
+}
 bool GameWindowQueueResolution(std::string_view value) {
   const auto requested=display::ParseHostSize(value);
   const HWND hwnd=g_window.load(std::memory_order_acquire);

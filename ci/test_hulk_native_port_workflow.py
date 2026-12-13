@@ -8,6 +8,15 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativePortWorkflowTests(unittest.TestCase):
+    def test_renderer_window_registration_has_matching_rollback(self):
+        window = (ROOT / "native_port/src/launcher/game_window.cpp").read_text(encoding="utf-8")
+        startup = (ROOT / "native_port/src/eor_win32_startup.cpp").read_text(encoding="utf-8")
+        self.assertIn("void GameWindowUnregisterNativeWindow(void* handle) noexcept", window)
+        self.assertIn("compare_exchange_strong(expected,nullptr", window)
+        self.assertIn("std::function<void(void*)> unregister_window", (ROOT / "native_port/src/eor_native_startup.h").read_text())
+        self.assertIn("services.unregister_window(hwnd)", startup)
+        self.assertIn("GameWindowUnregisterNativeWindow(handle)", (ROOT / "native_port/src/main.cpp").read_text())
+
     def test_eor_native_startup_and_rex_free_guest_memory_run_in_windows_preflight(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("ci/eor_native_startup_test.cpp", text)

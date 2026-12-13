@@ -16,7 +16,7 @@ bool StartNativeEorHost(NativeEorStartupServices services,
     const std::filesystem::path& source_root) {
   if(!services.enable_capture || !services.disable_capture || !services.acquire_window ||
      !services.relinquish_previous_graphics || !services.post ||
-     !services.register_window || !services.report) return false;
+     !services.register_window || !services.unregister_window || !services.report) return false;
   using namespace eor::xdk;
   if(CompiledSourceCall(0x82880778u)!=OriginalSourceCall::Present ||
      CompiledSourceCall(0x82888C40u)!=OriginalSourceCall::ClearF ||
@@ -50,6 +50,12 @@ bool StartNativeEorHost(NativeEorStartupServices services,
   const auto rollback_capture=[&]() noexcept {
     if(!capture_was_enabled)try {services.disable_capture();} catch(...) {}
   };
+  bool window_registration_attempted=false;
+  const auto rollback_host=[&]() noexcept {
+    StopExclusiveEorFrames();
+    if(window_registration_attempted)try {services.unregister_window(hwnd);} catch(...) {}
+    rollback_capture();
+  };
   try {
     services.enable_capture();
   } catch(...) {
@@ -64,11 +70,11 @@ bool StartNativeEorHost(NativeEorStartupServices services,
     services.report(true,"[HULK/EOR-WIN32] startup failed: original Draw capture disabled");
     return false;
   }
+  window_registration_attempted=true;
   try {
     services.register_window(hwnd);
   } catch(...) {
-    StopExclusiveEorFrames();
-    rollback_capture();
+    rollback_host();
     services.report(true,"[HULK/EOR-WIN32] startup failed: native window registration threw");
     return false;
   }
@@ -79,8 +85,7 @@ bool StartNativeEorHost(NativeEorStartupServices services,
   try { relinquished=services.relinquish_previous_graphics(); }
   catch(...) { relinquished=false; }
   if(!relinquished) {
-    StopExclusiveEorFrames();
-    rollback_capture();
+    rollback_host();
     services.report(true,"[HULK/EOR-WIN32] startup failed: SDK synchronization-only mode rejected");
     return false;
   }

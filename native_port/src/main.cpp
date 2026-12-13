@@ -28,6 +28,7 @@ REXCVAR_DEFINE_INT32(hulk_guest_swap_fps_cap, 0, "Hulk/Performance",
 
 namespace hulk {
 void GameWindowRegisterNativeWindow(void* handle) noexcept;
+void GameWindowUnregisterNativeWindow(void* handle) noexcept;
 // Transitional launcher adapter only. The native host itself no longer
 // imports the SDK window, graphics interface, logging or cvar headers.
 bool EorInitialize(rex::system::IGraphicsSystem* graphics,
@@ -45,6 +46,7 @@ bool EorInitialize(rex::system::IGraphicsSystem* graphics,
       [graphics]{return graphics->SetHostRendering(false);},
       [ui](std::function<void()> task){return ui->CallInUIThreadDeferred(std::move(task));},
       [](void* handle){GameWindowRegisterNativeWindow(handle);},
+      [](void* handle){GameWindowUnregisterNativeWindow(handle);},
       [](bool error,const char* message){
         if(error) { REXLOG_ERROR("{}",message); }
         else { REXLOG_INFO("{}",message); }

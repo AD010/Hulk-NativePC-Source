@@ -10,7 +10,7 @@
 namespace {
 void Check(bool ok) { if(!ok)std::abort(); }
 enum Step { Roles, Pack, Load, Identity, Enable, Disable, Capture, Material, Window,
-            Relinquish, Create, Start, Post, Stop, Register, Error, Ready };
+            Relinquish, Create, Start, Post, Stop, Register, Unregister, Error, Ready };
 std::vector<Step> steps;
 bool roles_ok=true,pack_ok=true,load_ok=true,identity_ok=true,capture_ok=true;
 bool capture_was_enabled=false,enable_throws=false,register_ok=true;
@@ -29,6 +29,7 @@ hulk::NativeEorStartupServices Services() {
           []{steps.push_back(Relinquish);if(relinquish_throws)throw 1;return relinquish_ok;},
           [](std::function<void()> task){steps.push_back(Post);task();return true;},
           [](void* handle){Check(handle==&window_token);steps.push_back(Register);if(!register_ok)throw 1;},
+          [](void* handle){Check(handle==&window_token);steps.push_back(Unregister);},
           [](bool error,const char*){steps.push_back(error?Error:Ready);},
           []{steps.push_back(Disable);}};
 }
@@ -87,15 +88,18 @@ int main() {
   Reset();enable_throws=true;Check(!Run());
   Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
   Reset();register_ok=false;Check(!Run());
-  Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
+  Check(steps[steps.size()-4]==Stop && steps[steps.size()-3]==Unregister &&
+        steps[steps.size()-2]==Disable && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Relinquish)==steps.end());
   Reset();window_ok=false;Check(!Run());Check(steps.back()==Error && steps[5]==Window);
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();relinquish_ok=false;Check(!Run());
-  Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
+  Check(steps[steps.size()-4]==Stop && steps[steps.size()-3]==Unregister &&
+        steps[steps.size()-2]==Disable && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Enable)!=steps.end());
   Reset();relinquish_throws=true;Check(!Run());
-  Check(steps[steps.size()-3]==Stop && steps[steps.size()-2]==Disable && steps.back()==Error);
+  Check(steps[steps.size()-4]==Stop && steps[steps.size()-3]==Unregister &&
+        steps[steps.size()-2]==Disable && steps.back()==Error);
   Reset();create_ok=false;Check(!Run());Check(steps.back()==Error && steps[6]==Create);
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();start_ok=false;Check(!Run());Check(steps.back()==Start);
@@ -105,4 +109,6 @@ int main() {
   Check(!hulk::StartNativeEorHost(std::move(missing),{},"source"));Check(steps.empty());
   Reset();auto no_rollback=Services();no_rollback.disable_capture={};
   Check(!hulk::StartNativeEorHost(std::move(no_rollback),{},"source"));Check(steps.empty());
+  Reset();auto no_unregister=Services();no_unregister.unregister_window={};
+  Check(!hulk::StartNativeEorHost(std::move(no_unregister),{},"source"));Check(steps.empty());
 }
