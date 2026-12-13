@@ -230,7 +230,85 @@ jobs:
           $actual = (Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash.ToUpperInvariant()
           if ($actual -ne $env:HULK_PINNED_XEX_SHA256) { throw "USA XEX SHA-256 mismatch: $actual" }
           Write-Host '[HULK/NATIVE_PORT] Authenticated exact USA XEX input.'
+      - name: Restore authenticated private NativePC incremental caches
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ProgressPreference = 'SilentlyContinue'
+          if (-not $env:GH_TOKEN) { throw 'Missing private build-cache access token.' }
+          $releaseId = (gh api repos/AD010/hulk-cloud/releases/tags/hulk-ci-input-on-publish --jq '.id').Trim()
+          if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') { throw 'Private build-cache release lookup failed.' }
+          $rows = @(gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | [.id,.name,.size,.created_at,(.digest // "")] | @tsv')
+          if ($LASTEXITCODE -ne 0) { throw 'Private build-cache inventory request failed.' }
+          $assets = foreach ($row in $rows) {
+            $fields = ([string]$row).Split([char]9, 5)
+            if ($fields.Count -eq 5) {
+              [pscustomobject]@{ Id=[long]$fields[0]; Name=$fields[1]; Size=[long]$fields[2]; CreatedAt=$fields[3]; Digest=$fields[4] }
+            }
+          }
+          $compilerAsset = $assets | Where-Object { $_.Name -match '^Hulk-Private-Sccache-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$' -and $_.Digest -match '^sha256:[0-9a-f]{64}$' } | Sort-Object CreatedAt -Descending | Select-Object -First 1
+          $codegenAsset = $assets | Where-Object { $_.Name -match '^Hulk-Private-Codegen-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$' -and $_.Digest -match '^sha256:[0-9a-f]{64}$' } | Sort-Object CreatedAt -Descending | Select-Object -First 1
+          if (-not $compilerAsset -or -not $codegenAsset) { throw 'No fully indexed, SHA-256 authenticated sccache and PPC codegen cache assets were found.' }
+          if ($compilerAsset.Size -gt 1700000000 -or $codegenAsset.Size -gt 536870912) { throw 'Private build-cache asset exceeds its transport budget.' }
+          $cacheRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-incremental-cache'
+          New-Item -ItemType Directory -Force -Path $cacheRoot | Out-Null
+          $headers = @{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'; 'X-GitHub-Api-Version'='2022-11-28' }
+          function Receive-VerifiedPrivateAsset {
+            param($Asset,[string]$Destination)
+            if (([string]$Asset.Digest) -notmatch '^sha256:[0-9a-f]{64}$') { throw "Private cache $($Asset.Name) has no GitHub SHA-256 digest." }
+            Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($Asset.Id)" -Headers $headers -OutFile $Destination -ErrorAction Stop
+            $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
+            $expected = ([string]$Asset.Digest).Substring(7)
+            if ($actual -cne $expected -or (Get-Item -LiteralPath $Destination).Length -ne $Asset.Size) {
+              throw "Private cache $($Asset.Name) failed SHA-256 or size verification."
+            }
+          }
+          $compilerArchive = Join-Path $cacheRoot 'sccache-v0.10.0.zip'
+          $codegenArchive = Join-Path $cacheRoot 'verified-usa-codegen.zip'
+          Receive-VerifiedPrivateAsset $compilerAsset $compilerArchive
+          Receive-VerifiedPrivateAsset $codegenAsset $codegenArchive
+          python ci/private_compiler_cache.py self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Private compiler-cache transport regression failed.' }
+          python ci/private_codegen_cache.py self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Private PPC codegen-cache identity regression failed.' }
+          $sccacheDir = Join-Path $cacheRoot 'sccache'
+          python ci/private_compiler_cache.py restore $compilerArchive $sccacheDir
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticated sccache entries could not be restored.' }
+          $toolArchive = Join-Path $cacheRoot 'sccache-tool.zip'
+          $toolUrl = 'https://github.com/mozilla/sccache/releases/download/v0.10.0/sccache-v0.10.0-x86_64-pc-windows-msvc.zip'
+          Invoke-WebRequest -Uri $toolUrl -OutFile $toolArchive -ErrorAction Stop
+          $toolHash = (Get-FileHash -LiteralPath $toolArchive -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($toolHash -cne '6D8823B5C13E0DBA776D88C537229256ECB2F01A1D775B507FD141CB55D30578') {
+            throw 'Official sccache v0.10.0 tool archive failed its pinned SHA-256 check.'
+          }
+          $toolDir = Join-Path $cacheRoot 'sccache-tool'
+          Expand-Archive -LiteralPath $toolArchive -DestinationPath $toolDir -Force
+          $sccacheExe = Get-ChildItem -LiteralPath $toolDir -Filter sccache.exe -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $sccacheExe) { throw 'Pinned sccache.exe is absent from the verified tool archive.' }
+          $env:SCCACHE_DIR = $sccacheDir
+          $env:SCCACHE_CACHE_SIZE = '1536M'
+          & $sccacheExe --start-server
+          if ($LASTEXITCODE -ne 0) { throw 'Private sccache server failed to start.' }
+          $fingerprint = (python ci/private_compiler_cache.py fingerprint $sccacheDir).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $fingerprint) { throw 'Unable to fingerprint restored content-addressed compiler cache.' }
+          @(
+            "SCCACHE_DIR=$sccacheDir",
+            'SCCACHE_CACHE_SIZE=1536M',
+            "HULK_SCCACHE_EXE=$sccacheExe",
+            "HULK_SCCACHE_BASELINE_FINGERPRINT=$fingerprint",
+            "HULK_CODEGEN_CACHE_INPUT=$codegenArchive",
+            "HULK_CODEGEN_CACHE_OUTPUT=$(Join-Path $cacheRoot 'verified-usa-codegen-updated.zip')",
+            "HULK_PRIVATE_BUILD_CACHE_DIR=$cacheRoot"
+          ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          & $sccacheExe --show-stats
+          Write-Host '[HULK/CACHE] Restored authenticated USA PPC generated source and C++ object caches; incremental compiler launcher enabled.'
+
       - name: Build the existing native_port EoR Windows application
+        id: build_application
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -262,6 +340,89 @@ jobs:
           $dirs = @(Get-ChildItem -LiteralPath $deliver -Directory | ForEach-Object { $_.Name })
           if ($dirs.Count -ne 1 -or $dirs[0] -cne 'game') { throw 'NativePC output contains unexpected root folders.' }
           Write-Host '[HULK/NATIVE_PORT] Existing incredible_hulk.exe target and EoR Vulkan pixel-readback gate completed.'
+      - name: Persist changed private NativePC incremental caches
+        if: success() && steps.build_application.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ProgressPreference = 'SilentlyContinue'
+          try {
+            if (-not $env:GH_TOKEN -or -not $env:SCCACHE_DIR -or -not $env:HULK_PRIVATE_BUILD_CACHE_DIR) {
+              throw 'Verified private build-cache state is unavailable.'
+            }
+            $releaseId = (gh api repos/AD010/hulk-cloud/releases/tags/hulk-ci-input-on-publish --jq '.id').Trim()
+            if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') { throw 'Private cache destination lookup failed.' }
+            function Get-PrivateCacheAssets {
+              $lines = @(gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | [.id,.name,.size,.created_at,(.digest // "")] | @tsv')
+              if ($LASTEXITCODE -ne 0) { throw 'Private cache destination inventory failed.' }
+              foreach ($line in $lines) {
+                $f = ([string]$line).Split([char]9, 5)
+                if ($f.Count -eq 5) {
+                  [pscustomobject]@{ Id=[long]$f[0]; Name=$f[1]; Size=[long]$f[2]; CreatedAt=$f[3]; Digest=$f[4] }
+                }
+              }
+            }
+            function Publish-ImmutableCache {
+              param([string]$File,[string]$Prefix,[string]$Pattern)
+              if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return }
+              $localSize = (Get-Item -LiteralPath $File).Length
+              if ($localSize -le 0 -or $localSize -gt 1700000000) { throw "Updated $Prefix cache exceeds its size budget." }
+              $localDigest = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+              $short = $env:GITHUB_SHA.Substring(0,12)
+              $name = "$Prefix-$short-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT).zip"
+              $before = @(Get-PrivateCacheAssets)
+              $existing = $before | Where-Object { $_.Name -ceq $name } | Select-Object -First 1
+              if ($existing) {
+                if ($existing.Size -ne $localSize -or $existing.Digest -cne "sha256:$localDigest") {
+                  throw "Refusing to replace a different immutable cache asset: $name"
+                }
+              } else {
+                $upload = Join-Path $env:HULK_PRIVATE_BUILD_CACHE_DIR $name
+                Copy-Item -LiteralPath $File -Destination $upload -Force
+                gh release upload hulk-ci-input-on-publish $upload --repo AD010/hulk-cloud
+                if ($LASTEXITCODE -ne 0) { throw "Private cache upload failed: $name" }
+              }
+              $after = @(Get-PrivateCacheAssets)
+              $published = $after | Where-Object { $_.Name -ceq $name -and $_.Digest -match '^sha256:[0-9a-f]{64}$' } | Select-Object -First 1
+              if (-not $published -or $published.Size -ne $localSize -or
+                  $published.Digest -cne "sha256:$localDigest") {
+                throw "Uploaded cache was not verified by the private release API: $name"
+              }
+              $generations = @($after | Where-Object { $_.Name -match $Pattern } | Sort-Object CreatedAt -Descending)
+              foreach ($stale in @($generations | Select-Object -Skip 2)) {
+                gh api -X DELETE "repos/AD010/hulk-cloud/releases/assets/$($stale.Id)" | Out-Null
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Could not prune stale private cache asset $($stale.Name)." }
+              }
+              Write-Host "[HULK/CACHE] Published and verified $name ($localSize bytes, SHA-256 $localDigest)."
+            }
+            $afterFingerprint = (python ci/private_compiler_cache.py fingerprint $env:SCCACHE_DIR).Trim()
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to fingerprint updated sccache entries.' }
+            if ($afterFingerprint -cne $env:HULK_SCCACHE_BASELINE_FINGERPRINT) {
+              & $env:HULK_SCCACHE_EXE --show-stats
+              $compilerArchive = Join-Path $env:HULK_PRIVATE_BUILD_CACHE_DIR 'sccache-updated.zip'
+              python ci/private_compiler_cache.py pack $env:SCCACHE_DIR $compilerArchive
+              if ($LASTEXITCODE -eq 0) {
+                Publish-ImmutableCache -File $compilerArchive -Prefix 'Hulk-Private-Sccache-v1-win64-retail' -Pattern '^Hulk-Private-Sccache-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$'
+              } else {
+                Write-Warning '[HULK/CACHE] Updated sccache archive was not packed; the previous verified cache remains intact.'
+              }
+            } else {
+              Write-Host '[HULK/CACHE] C++ compiler-cache inventory unchanged; skipped a redundant 1.5 GiB upload.'
+            }
+            $codegenOutput = $env:HULK_CODEGEN_CACHE_OUTPUT
+            if ($codegenOutput -and (Test-Path -LiteralPath $codegenOutput -PathType Leaf)) {
+              Publish-ImmutableCache -File $codegenOutput -Prefix 'Hulk-Private-Codegen-v1-win64-retail' -Pattern '^Hulk-Private-Codegen-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$'
+            } else {
+              Write-Host '[HULK/CACHE] Authenticated USA PPC generated sources reused unchanged; skipped regeneration-cache upload.'
+            }
+          } catch {
+            Write-Warning "[HULK/CACHE] Cache persistence failed; existing verified cache assets remain unchanged: $($_.Exception.Message)"
+          }
+
       - name: Verify source-free NativePC runtime ZIP
         id: verify_runtime_zip
         shell: pwsh

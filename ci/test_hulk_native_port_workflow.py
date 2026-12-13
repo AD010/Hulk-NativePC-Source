@@ -64,6 +64,41 @@ class NativePortWorkflowTests(unittest.TestCase):
         cmake = (ROOT / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn('dev/legacy_native_x/hulk_native_x_profile.ini', cmake)
 
+
+    def test_existing_windows_build_restores_and_persists_authenticated_incremental_caches(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        restore = job.index("Restore authenticated private NativePC incremental caches")
+        build = job.index("Build the existing native_port EoR Windows application")
+        persist = job.index("Persist changed private NativePC incremental caches")
+        package = job.index("Verify source-free NativePC runtime ZIP")
+        self.assertLess(restore, build)
+        self.assertLess(build, persist)
+        self.assertLess(persist, package)
+        for required in (
+            "Hulk-Private-Sccache-v1-win64-retail",
+            "Hulk-Private-Codegen-v1-win64-retail",
+            "private_compiler_cache.py restore",
+            "private_compiler_cache.py fingerprint",
+            "private_compiler_cache.py pack",
+            "private_codegen_cache.py self-test",
+            "HULK_SCCACHE_EXE=$sccacheExe",
+            "HULK_CODEGEN_CACHE_INPUT=$codegenArchive",
+            "HULK_CODEGEN_CACHE_OUTPUT=",
+            "SCCACHE_CACHE_SIZE=1536M",
+            "sccache-v0.10.0-x86_64-pc-windows-msvc.zip",
+            "6D8823B5C13E0DBA776D88C537229256ECB2F01A1D775B507FD141CB55D30578",
+            "failed SHA-256 or size verification",
+            "Select-Object -Skip 2",
+            "skipped a redundant 1.5 GiB upload",
+            "$env:GITHUB_RUN_ID",
+            "$env:GITHUB_RUN_ATTEMPT",
+        ):
+            self.assertIn(required, job)
+        self.assertNotIn("actions/cache@", job)
+        self.assertIn("continue-on-error: true", job)
+        self.assertIn("if: success() && steps.build_application.outcome == 'success'", job)
+
     def test_native_port_binary_delivery_is_private_only(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]

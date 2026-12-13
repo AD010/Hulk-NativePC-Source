@@ -72,6 +72,32 @@ def restore(archive, root):
     print(f'[HULK/CACHE] restored {len(items)} entries, {total} bytes')
 
 
+def fingerprint(root):
+    """Return a deterministic inventory fingerprint for immutable sccache entries."""
+    if not root.is_dir():
+        raise ValueError('compiler cache root is missing')
+    entries = []
+    total = 0
+    for path in root.glob('*/*/*'):
+        name = path.relative_to(root).as_posix()
+        if not valid_key(name):
+            continue
+        if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)) or not path.is_file():
+            raise ValueError('invalid cache entry type')
+        size = path.stat().st_size
+        total += size
+        entries.append((name, size))
+    if not entries or total > MAX_BYTES or len(entries) > MAX_ENTRIES:
+        raise ValueError('empty or oversized compiler cache inventory')
+    h = hashlib.sha256()
+    for name, size in sorted(entries):
+        h.update(name.encode('ascii'))
+        h.update(b'\0')
+        h.update(str(size).encode('ascii'))
+        h.update(b'\n')
+    return f'{len(entries)}\t{total}\t{h.hexdigest()}'
+
+
 def self_test():
     key = 'ab' + '0' * 62
     name = 'a/b/' + key
@@ -85,6 +111,7 @@ def self_test():
         pack(src, p / 'good.zip')
         restore(p / 'good.zip', p / 'out')
         assert (p / 'out' / name).read_bytes() == b'object'
+        assert fingerprint(src) == fingerprint(p / 'out')
         assert not (p / 'out/preprocessor').exists()
         for i, bad in enumerate(('../outside', 'C:/outside', 'b/b/' + key, 'a/b/' + key + '.exe')):
             archive = p / f'bad{i}.zip'
@@ -113,12 +140,16 @@ def self_test():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=('pack', 'restore', 'self-test'))
+    parser.add_argument('mode', choices=('pack', 'restore', 'fingerprint', 'self-test'))
     parser.add_argument('root', type=Path, nargs='?')
     parser.add_argument('archive', type=Path, nargs='?')
     args = parser.parse_args()
     if args.mode == 'self-test':
         self_test()
+    elif args.mode == 'fingerprint':
+        if args.root is None:
+            parser.error('root required')
+        print(fingerprint(args.root))
     elif args.root is None or args.archive is None:
         parser.error('root and archive required')
     elif args.mode == 'pack':
