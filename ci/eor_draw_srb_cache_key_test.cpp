@@ -10,6 +10,7 @@ using namespace hulk::eor::gpu;
 
 static OriginalDrawSrbCacheKey MakeKey() {
   OriginalDrawSrbCacheKey key;
+  key.pipeline_owner = 0x50000u;
   key.material = {0x1234u, 7u, 0x9988u, 2u, 0u, 0u, 0x1000u, 0u, 0u};
   OriginalDrawSrbSamplerKey sampler;
   sampler.texture_hash = 0xAABBCCDDu;
@@ -39,7 +40,8 @@ int main() {
   auto check_miss = [&](OriginalDrawSrbCacheKey changed) {
     assert(cache.Find(changed, [](int) { return true; }) == nullptr);
   };
-  auto changed = base; changed.material[0]++; check_miss(changed);
+  auto changed = base; changed.pipeline_owner++; check_miss(changed);
+  changed = base; changed.material[0]++; check_miss(changed);
   changed = base; changed.has_variant = true; check_miss(changed);
   changed = base; changed.variant[7]++; changed.has_variant = true; check_miss(changed);
   changed = base; changed.samplers[0].fetch[0]++; check_miss(changed);

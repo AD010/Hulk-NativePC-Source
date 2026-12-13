@@ -46,6 +46,8 @@ struct OriginalDrawSrbSamplerKey {
 };
 
 struct OriginalDrawSrbCacheKey {
+  // Exact PSO identity is required: SRBs are owned by one IPipelineState.
+  std::uintptr_t pipeline_owner=0;
   // MaterialKey and optional full XDK fixed-state variant.
   std::array<uint64_t,9> material{};
   bool has_variant=false;
@@ -54,8 +56,8 @@ struct OriginalDrawSrbCacheKey {
 
   friend bool operator<(const OriginalDrawSrbCacheKey& a,
                         const OriginalDrawSrbCacheKey& b) noexcept {
-    return std::tie(a.material,a.has_variant,a.variant,a.samplers) <
-           std::tie(b.material,b.has_variant,b.variant,b.samplers);
+    return std::tie(a.pipeline_owner,a.material,a.has_variant,a.variant,a.samplers) <
+           std::tie(b.pipeline_owner,b.material,b.has_variant,b.variant,b.samplers);
   }
 };
 

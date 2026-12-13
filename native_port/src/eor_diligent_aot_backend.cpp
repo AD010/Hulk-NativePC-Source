@@ -1612,6 +1612,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
       // Runtime uploads and source-Resolve results are deliberately excluded.
       if(!item.original_runtime_draw && !textures.empty()) {
         OriginalDrawSrbCacheKey candidate;
+        candidate.pipeline_owner=reinterpret_cast<std::uintptr_t>(pipeline);
         candidate.material={
             std::get<0>(key),std::get<1>(key),std::get<2>(key),
             std::get<3>(key),std::get<4>(key),std::get<5>(key),
