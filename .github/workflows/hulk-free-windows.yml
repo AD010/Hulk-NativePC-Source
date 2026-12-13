@@ -22,6 +22,8 @@ on:
       - 'native_port/src/eor_xdk_*'
       - 'native_port/src/eor_usa_material_textures.*'
       - 'ci/test_hulk_native_port_workflow.py'
+      - 'ci/private_compiler_cache.py'
+      - 'ci/private_codegen_cache.py'
 
   workflow_dispatch:
     inputs:

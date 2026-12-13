@@ -65,6 +65,12 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn('dev/legacy_native_x/hulk_native_x_profile.ini', cmake)
 
 
+    def test_incremental_cache_helpers_trigger_the_existing_windows_validation(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        push = text.split("  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        self.assertIn("'ci/private_compiler_cache.py'", push)
+        self.assertIn("'ci/private_codegen_cache.py'", push)
+
     def test_existing_windows_build_restores_and_persists_authenticated_incremental_caches(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
