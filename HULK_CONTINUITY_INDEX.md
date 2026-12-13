@@ -120,6 +120,10 @@ Therefore:
 - Keep proprietary game data and generated game-derived payloads out of the public source repository.
 - No duplicate project copies, new repositories, parallel workflows, or unrelated experimental directories.
 
+## Windows build #479 failure root cause — 2026-12-13
+
+Run #479 (`49087828424`) failed in the pre-build source-validation step, not in compilation. The safe reporter identified `ci/test_hulk_xex_context_bridge.py::test_direct_xex_mode_owns_capture_and_replay_gates`: it still asserted that `eor_xex_host_bridge.cpp` must not contain `ActivateDirectEor()`. That expectation predated the explicit persistent activation API in `fe01de4e`. The test now distinguishes the per-call capture callback, pure Build function, explicit Enable function and Disable function; it asserts that only the Enable function performs persistent activation and that Build/callback do not. The corrected source gate is now expected to run in the next existing push-triggered validation.
+
 ## Windows build #478 failure root cause — 2026-12-13
 
 Run #478 (`49086199722`) passed the Windows source-validation step, private input authentication and USA XEX hash verification, then failed during the build's source-only Python tests. The safe compiler reporter identified `ci/test_hulk_present_hook_profile.py:22`, test `test_only_frame_end_has_correct_front_buffer_argument`. The test's `PROFILE` path still pointed to `native_port/hulk_native_x_profile.ini`, while the tracked file and CMake profile path had already moved to `native_port/dev/legacy_native_x/hulk_native_x_profile.ini`. The test now reads the relocated legacy-only profile, and `ci/test_hulk_native_port_workflow.py` asserts that this regression file and CMake agree on the new path. No renderer or game source change was implicated by #478.
