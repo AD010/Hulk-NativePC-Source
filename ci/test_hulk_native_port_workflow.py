@@ -40,6 +40,17 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("#ifdef __cpuid", source)
         self.assertIn("ReadPhysical null_reader=nullptr", source)
 
+    def test_private_compiler_reporter_regression_runs_before_hook_generation(self):
+        build = (ROOT / "native_port" / "BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        self.assertIn("ci/test_report_hulk_compiler_failure.py", build)
+        self.assertLess(build.index("test_report_hulk_compiler_failure.py"),
+                        build.index("test_gen_native_x_hooks_probe.py"))
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        push = workflow.split("\\n  push:", 1)[1].split("\\n  workflow_dispatch:", 1)[0]
+        self.assertIn("ci/report_hulk_compiler_failure.py", push)
+        self.assertIn("ci/test_report_hulk_compiler_failure.py", push)
+        self.assertIn("native_port/BUILD_WINDOWS.ps1", push)
+
     def test_native_port_binary_delivery_is_private_only(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]

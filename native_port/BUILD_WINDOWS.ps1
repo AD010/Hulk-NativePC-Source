@@ -702,6 +702,7 @@ try {
     }
     Write-Host "[HULK/EOR-RELEASE] standalone DiligentCore $ActualDiligent"
   }
+  Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_report_hulk_compiler_failure.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_gen_native_x_hooks_probe.py')) $Source
   Invoke-Checked 'python' @((Join-Path (Split-Path $Source -Parent) 'ci/test_hulk_present_hook_profile.py')) $Source
   # Compile and run standalone input tests before the larger game build.

@@ -171,18 +171,43 @@ PUBLIC_LOCATION = re.compile(
     r"(?::(\d{1,6})(?::\d{1,6})?|\((\d{1,6})(?:,\d{1,6})?\))"
 )
 
+PUBLIC_TRACEBACK_FRAME = re.compile(
+    r"""(?i)\\bFile\\s+["'](?:[^"']*[\\\\/])?(?:native_port[\\\\/](?:src)|ci)[\\\\/]([\\w.-]+\\.(?:cpp|c|h|hpp|py))["'],\\s*line\\s+(\\d+)\\b"""
+)
+
+
 def public_error_locations(log: str, cap: int = 16) -> list[str]:
     locations = Counter()
-    for line in log.splitlines():
+    lines = log.splitlines()
+    traceback_start: int | None = None
+    for index, line in enumerate(lines):
+        if "Traceback (most recent call last):" in line:
+            traceback_start = index
+            continue
         if not ERROR.search(line):
             continue
         match = PUBLIC_LOCATION.search(line)
-        if not match:
-            continue
-        name, clang_line, msvc_line = match.groups()
+        if match:
+            name, clang_line, msvc_line = match.groups()
+            line_number = clang_line or msvc_line
+        else:
+            # Python AssertionError/ValueError lines do not repeat their
+            # source path. Associate the failure with the innermost frame
+            # in the active traceback, but publish only a whitelisted
+            # repository basename and line number.
+            name = line_number = None
+            if traceback_start is not None:
+                for frame in reversed(lines[traceback_start + 1:index]):
+                    frame_match = PUBLIC_TRACEBACK_FRAME.search(frame)
+                    if frame_match:
+                        name, line_number = frame_match.groups()
+                        break
+                traceback_start = None
+            if not name:
+                continue
         if PRIVATE.search(name) or SECRET.search(name):
             continue
-        locations[f"{name}:{clang_line or msvc_line}"] += 1
+        locations[f"{name}:{line_number}"] += 1
     return ["public_error_location=" + name + f" count={n}"
             for name, n in locations.most_common(cap)]
 

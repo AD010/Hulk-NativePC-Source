@@ -88,6 +88,21 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("secret", out)
         self.assertNotIn("hulk_recomp", out)
 
+    def test_safe_traceback_frame_for_assertion_errors(self):
+        raw = (
+            "Traceback (most recent call last):\\n"
+            '  File "D:\\\\a\\\\repo\\\\ci\\\\run_hulk_source_preflight.py", line 79, in main\\n'
+            '  File "D:\\\\a\\\\repo\\\\ci\\\\test_gen_native_x_hooks_probe.py", line 117, in <module>\\n'
+            "    assert private_xex_blob\\n"
+            "AssertionError: private source bytes\\n"
+        )
+        out = "\\n".join(public_error_locations(raw))
+        self.assertIn("test_gen_native_x_hooks_probe.py:117", out)
+        self.assertNotIn("run_hulk_source_preflight.py:79", out)
+        self.assertNotIn("D:\\\\a", out)
+        self.assertNotIn("private_xex_blob", out)
+        self.assertNotIn("private source bytes", out)
+
     def test_error_group_count_limit(self):
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))
         out = summarize(raw, cap=3)
