@@ -20,6 +20,17 @@ int main(){
   Check(!PlanGuestMemoryRange(0,0,4));
   Check(!PlanGuestMemoryRange(UINTPTR_MAX-3,0,4));
   Check(!PlanGuestMemoryRange(UINTPTR_MAX-8,16,4));
+  // Pinned XEXRecomp physical alias: 512 MiB at guest VA 0xA0000000.
+  auto xex=PlanXexPhysicalGuestAddress(0u,4u);
+  Check(xex && *xex==0xA0000000u);
+  xex=PlanXexPhysicalGuestAddress(0x12345678u,16u);
+  Check(xex && *xex==0xB2345678u);
+  xex=PlanXexPhysicalGuestAddress(0x1FFFFFFFu,1u);
+  Check(xex && *xex==0xBFFFFFFFu);
+  Check(!PlanXexPhysicalGuestAddress(0x20000000u,1u));
+  Check(!PlanXexPhysicalGuestAddress(0x1FFFFFFFu,2u));
+  Check(!PlanXexPhysicalGuestAddress(0u,0u));
+  Check(!PlanXexPhysicalGuestAddress(0xFFFFFFFFu,1u));
   Check(BigEndianWordForLittleHost(0x3c888889u)==0x8988883cu);
   Check(BigEndianWordForLittleHost(0x01234567u)==0x67452301u);
   Check(BigEndianWordForLittleHost(BigEndianWordForLittleHost(0x12345678u))==0x12345678u);

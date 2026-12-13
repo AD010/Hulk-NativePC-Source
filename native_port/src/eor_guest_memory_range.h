@@ -30,6 +30,20 @@ inline std::optional<GuestMemoryRange> PlanGuestMemoryRange(
   } else if(!add(guest,end))return {};
   return out;
 }
+inline constexpr uint32_t kXexPhysicalGuestWindow=0xA0000000u;
+inline constexpr uint64_t kXexPhysicalMemoryBytes=0x20000000ull;
+// XEXRecomp's pinned kernel::VirtualFromPhysical maps the 512 MiB physical
+// RAM into the 64 KiB virtual alias at 0xA0000000. Reject wrap and spans
+// beyond RAM before forming the guest virtual address.
+inline std::optional<uint32_t> PlanXexPhysicalGuestAddress(
+    uint32_t physical_address,size_t size) noexcept {
+  if(!size || uint64_t(physical_address)>=kXexPhysicalMemoryBytes ||
+     uint64_t(size)>kXexPhysicalMemoryBytes-physical_address)return {};
+  const uint64_t guest=uint64_t(kXexPhysicalGuestWindow)+physical_address;
+  if(guest>UINT32_MAX || uint64_t(size)>(uint64_t{1}<<32)-guest)return {};
+  return static_cast<uint32_t>(guest);
+}
+
 constexpr uint32_t BigEndianWordForLittleHost(uint32_t value) noexcept {
   return ((value&0xff000000u)>>24)|((value&0x00ff0000u)>>8)|
       ((value&0x0000ff00u)<<8)|((value&0x000000ffu)<<24);

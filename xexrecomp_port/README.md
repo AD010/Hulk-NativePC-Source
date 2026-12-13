@@ -13,7 +13,7 @@ primary renderer in the finished migration.
 
 When manually selected as `xbox_nativepc`, this workflow candidate builds the pinned XEXRecomp host and its upstream GPU/UI runtime, but does not link the EoR GPU libraries or the EoR XDK Draw/Present bridge. Consequently it is not yet the unified XEXRecomp + EoR renderer executable. The EoR Vulkan pixel-test stage in that job builds the renderer separately; it does not connect XEX guest Draw calls to the EoR presenter.
 
-The single workflow defaults to the existing `native_port` application. `xbox_nativepc` remains an optional research target using `HULK_XEX_BUILD_RUNTIME`; `HULK_XEX_BUILD_CERTIFIED` remains blocked until the USA 6534 ABI and gameplay gates below are actually resolved. The direct XEX host-service bridge in `native_port` is currently a transport contract: the USA 6534 HLE wrappers do not yet install/call it.
+The single workflow defaults to the existing `native_port` application. `xbox_nativepc` remains an optional research target using `HULK_XEX_BUILD_RUNTIME`; `HULK_XEX_BUILD_CERTIFIED` remains blocked until the USA 6534 ABI and gameplay gates below are actually resolved. The pinned USA 6534 SDK patch now inserts `DispatchSourceCall` into the verified D3D HLE wrappers, and the host side has a versioned callback contract plus a copied XEX register adapter. However, the direct XEX executable still does not link the EoR host/capture libraries or install/enable that host-services table from its Win32 window/boot lifecycle. The wrappers therefore exist but are not yet connected to a live EoR renderer.
 
 The initial 6534 profile uses the established USA EoR device layout and
 nine independently matched XDK function signatures. The masked FNV-1a
@@ -431,15 +431,23 @@ executable or a game package.
 
 ## Existing Hulk host bridge contract
 
-The existing `native_port` now has a versioned C ABI for the future direct
-XEX guest-to-EoR host bridge. The XEX module will pass a copied register
-snapshot, the guest memory base and a synchronous nested-guest-call callback.
-The Hulk host validates that contract and forwards the known USA 6534
-Draw/target/depth/Clear/Resolve/tiling/Present entrypoints into its existing
-EoR source-capture timeline. The guest memory map was verified against the
-existing guarded EoR address translator, so no second guest address-space copy
-is required.
+The existing `native_port` has a versioned C ABI for the direct XEX
+guest-to-EoR host bridge. The pinned USA 6534 SDK patch inserts
+`DispatchSourceCall` into Draw/target/depth/Clear/Resolve/tiling/EndVertices/
+Swap HLE wrappers. The host-side callback copies the XEX register snapshot
+through `XexPpcContextView`; it never aliases ReX's `PPCContext`.
+The XEX physical-memory read route now uses the pinned runtime's
+`VirtualFromPhysical` alias: physical RAM at guest VA `0xA0000000`,
+not ReXGlue's base-plus-4-GiB alias. The ReX path retains its existing
+mapping.
 
-This is only the host side of the boundary. No HLE wrappers call it yet, and
-the original XDK device shadow side effects, queries/fences and nested guest
-calls remain to be integrated. It does not produce a running game by itself.
+The remaining integration gap is explicit: `HulkXexNative`'s Win32
+`wWinMain`/game-info lifecycle still does not build, install and enable
+the host-services table before `kernel::Boot`, and its CMake target still
+does not link the EoR capture/GPU/Win32 host libraries. The current
+`eor_xdk_hook_bridge.cpp` is still a ReX-dependent monolith; the reusable
+capture/Present portions must be separated from ReX CVar/runtime/UI and
+guest-hook adapters before they can be linked into `HulkXexNative`.
+Original XDK device-shadow side effects, query/fence completion and nested
+guest calls also require verified direct-runtime integration. This is not
+yet a unified executable or a running game.

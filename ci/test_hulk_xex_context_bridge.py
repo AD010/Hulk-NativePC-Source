@@ -88,6 +88,22 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("CapturePpcCommandWithContext(kind,guest,ctx,guest_base);", source)
         self.assertIn("CaptureOriginalSourceCall(OriginalSourceCall role", source)
 
+    def test_xex_physical_memory_uses_the_pinned_a0000000_alias(self):
+        mapper = (ROOT / "native_port/src/eor_guest_memory_range.h").read_text()
+        memory = (ROOT / "native_port/src/eor_xdk_guest_memory.cpp").read_text()
+        self.assertIn("kXexPhysicalGuestWindow=0xA0000000u", mapper)
+        self.assertIn("kXexPhysicalMemoryBytes=0x20000000ull", mapper)
+        self.assertIn("PlanXexPhysicalGuestAddress", mapper)
+        self.assertIn("xex_runtime::DirectEorSourceCallsActive()", memory)
+        direct = memory.split("if(xex_runtime::DirectEorSourceCallsActive())", 1)[1].split(
+            "constexpr uint64_t offset=0x100000000ull", 1
+        )[0]
+        self.assertIn("PlanXexPhysicalGuestAddress(address,size)", direct)
+        self.assertIn("ReadGuest(base,*guest,out,size)", direct)
+        self.assertNotIn("0x100000000ull", direct)
+        rex = memory.split("constexpr uint64_t offset=0x100000000ull", 1)[1]
+        self.assertIn("ReadGuest(reinterpret_cast<void*>(host+static_cast<uintptr_t>(offset)),address,out,size)", rex)
+
     def test_register_view_test_covers_all_consumed_nonvolatile_gprs(self):
         source = (ROOT / "ci/eor_xex_guest_runtime_api_test.cpp").read_text()
         for register in ("r1", "r3", "r4", "r5", "r6", "r7", "r8",

@@ -6,6 +6,7 @@
 #include "eor_native_gpu_watchdog.h"
 #include <cstdlib>
 #include "eor_guest_memory_range.h"
+#include "eor_xex_runtime_mode.h"
 #include <rex/ppc/context.h>
 #include <algorithm>
 #include <bit>
@@ -129,14 +130,21 @@ std::optional<bool> CompareGuestBytes(void* state,uint32_t address,const std::by
   return {};
 #endif
 }
-// Pinned SDK's xmemory.cpp maps physical RAM at virtual_membase + 4 GiB.
-// Use the same guarded reader as original PPC snapshots, without guessing
-// whether the CPU resource was allocated through the A/C/E virtual alias.
+// The direct XEXRecomp runtime and the transitional ReXGlue runtime
+// expose different physical-RAM aliases. Never apply the ReX +4 GiB rule
+// to XEX guest memory: its pinned VirtualFromPhysical() is the 0xA0000000
+// 64 KiB window. Select only while the direct XEX host-services mode owns
+// this source callback; the established ReX path remains unchanged.
 bool ReadOriginalPhysical(void* base,uint32_t address,std::byte* out,size_t size) noexcept {
 #ifdef _WIN32
+  if(!base || !out || !size)return false;
+  if(xex_runtime::DirectEorSourceCallsActive()) {
+    const auto guest=memory::PlanXexPhysicalGuestAddress(address,size);
+    return guest && ReadGuest(base,*guest,out,size);
+  }
   constexpr uint64_t offset=0x100000000ull;
   const auto host=reinterpret_cast<uintptr_t>(base);
-  if(!base || !size || uint64_t(address)+size>0x20000000ull ||
+  if(uint64_t(address)+size>0x20000000ull ||
      uint64_t(host)>UINTPTR_MAX-offset)return false;
   return ReadGuest(reinterpret_cast<void*>(host+static_cast<uintptr_t>(offset)),address,out,size);
 #else
