@@ -31,6 +31,16 @@ int main() {
     SetMode(kDirectEorMode | (1u << 31));
     assert(GetMode() == kDirectEorMode);
 
+    // A persistent host-service installation enables the direct route
+    // before guest Boot. A rejected per-call dispatch must restore that
+    // installed mode instead of silently disabling the renderer.
+    ActivateDirectEor();
+    const auto unhandled_while_installed=RunDirectEorSourceCapture([] {
+        assert(GetMode()==kDirectEorMode);
+        return 1;
+    });
+    assert(unhandled_while_installed==1 && GetMode()==kDirectEorMode);
+
     DeactivateDirectEor();
     const auto unhandled=RunDirectEorSourceCapture([] {
         assert(DirectEorSourceCallsActive() && NativeEorReplayActive());

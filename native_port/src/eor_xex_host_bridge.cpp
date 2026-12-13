@@ -35,6 +35,11 @@ extern "C" int32_t HulkNativeBuildXexHostServicesV1(
     return HULK_XEX_BRIDGE_OK;
 }
 
+extern "C" int32_t HulkNativeEnableXexHostServicesV1(void) {
+    hulk::eor::xdk::xex_runtime::ActivateDirectEor();
+    return HULK_XEX_BRIDGE_OK;
+}
+
 extern "C" int32_t HulkNativeDisableXexHostServicesV1(void) {
     hulk::eor::xdk::xex_runtime::DeactivateDirectEor();
     return HULK_XEX_BRIDGE_OK;
