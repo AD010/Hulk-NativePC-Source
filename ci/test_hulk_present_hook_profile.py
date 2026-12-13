@@ -13,7 +13,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = ROOT / "native_port" / "hulk_native_x_profile.ini"
+PROFILE = ROOT / "native_port" / "dev" / "legacy_native_x" / "hulk_native_x_profile.ini"
 
 class TestHulkPresentABI(unittest.TestCase):
     def test_only_frame_end_has_correct_front_buffer_argument(self):

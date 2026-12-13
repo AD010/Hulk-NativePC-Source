@@ -51,6 +51,13 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("ci/test_report_hulk_compiler_failure.py", push)
         self.assertIn("native_port/BUILD_WINDOWS.ps1", push)
 
+    def test_legacy_native_x_profile_test_uses_relocated_profile(self):
+        profile_test = (ROOT / "ci" / "test_hulk_present_hook_profile.py").read_text(encoding="utf-8")
+        self.assertIn('native_port" / "dev" / "legacy_native_x" / "hulk_native_x_profile.ini', profile_test)
+        self.assertNotIn('native_port" / "hulk_native_x_profile.ini', profile_test)
+        cmake = (ROOT / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn('dev/legacy_native_x/hulk_native_x_profile.ini', cmake)
+
     def test_native_port_binary_delivery_is_private_only(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
