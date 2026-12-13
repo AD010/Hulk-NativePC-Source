@@ -128,6 +128,13 @@ jobs:
           & $guestSignalTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Native guest completion/WAIT/IRQ semantics regression failed.' }
           Write-Host '[HULK/GUEST-SYNC] endian writeback, conditional writes, register/memory WAIT, completion order and IRQ mask regressions passed.'
+          $drawSrbTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_draw_srb_cache_key_test.cpp'
+          $drawSrbTestExe = Join-Path $env:RUNNER_TEMP 'eor-draw-srb-cache-key-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $drawSrbTestSource -o $drawSrbTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original Draw immutable SRB cache-key regression did not compile.' }
+          & $drawSrbTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original Draw immutable SRB cache-key regression failed.' }
+          Write-Host '[HULK/DRAW-SRB-CACHE] exact material/variant/fetch/texture identity and bounded LRU regressions passed.'
           python ci/test_hulk_us_gpu_defaults.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC USA GPU defaults regression failed.' }
           python ci/test_hulk_pc_menu.py

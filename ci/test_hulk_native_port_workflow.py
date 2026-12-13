@@ -40,6 +40,12 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("#ifdef __cpuid", source)
         self.assertIn("ReadPhysical null_reader=nullptr", source)
 
+    def test_draw_srb_cache_key_regression_is_in_source_preflight(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("ci/eor_draw_srb_cache_key_test.cpp", text)
+        self.assertIn("eor-draw-srb-cache-key-test.exe", text)
+        self.assertIn("Original Draw immutable SRB cache-key regression failed", text)
+
     def test_private_compiler_reporter_regression_runs_before_hook_generation(self):
         build = (ROOT / "native_port" / "BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
         self.assertIn("ci/test_report_hulk_compiler_failure.py", build)

@@ -39,6 +39,8 @@
 #include <vector>
 
 #include "eor_diligent_backend_keys.h"
+#include "eor_draw_srb_cache_key.h"
+#include "eor_recent_variant_cache.h"
 namespace hulk::eor::gpu {
 using backend_detail::MaterialKey;
 using backend_detail::PipelineVariantKey;
@@ -52,7 +54,7 @@ struct DiligentEorDirectBackend::State {
         VerifiedSceneFormat formats,std::vector<NativeEorPassResources> source_passes,
         std::vector<NativeEorDrawBuffers> buffers,BindConstants bind,
         CompositeOutput present)
-      :device(d),context(c),scene(sc),meshes(ms),shaders(shaders),
+      :device(d),context(c),draw_srb_cache(512u),scene(sc),meshes(ms),shaders(shaders),
        bank(bank),effects(effects),frame(f),format(formats),
        passes(std::move(source_passes)),bind_constants(std::move(bind)),
        composite(std::move(present)) {
@@ -71,6 +73,14 @@ struct DiligentEorDirectBackend::State {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> context;
   OriginalSamplerCache sampler_cache;
+  struct CachedDrawSrb {
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> binding;
+    // Retain source-proven texture owners for as long as cached SRBs live.
+    std::vector<std::shared_ptr<const UploadedEorTexture>> images;
+  };
+  // Device-owner-thread LRU. Only immutable archive-image descriptors enter;
+  // dynamic Resolve SRVs and per-frame runtime images always use private SRBs.
+  RecentVariantCache<OriginalDrawSrbCacheKey,CachedDrawSrb> draw_srb_cache;
   std::optional<native::HostViewportLimits> viewport_limits;
   DiligentSceneTargets& scene;
   DiligentMeshUploadBackend& meshes;

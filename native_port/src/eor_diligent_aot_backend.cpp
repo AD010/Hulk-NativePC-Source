@@ -1605,13 +1605,125 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
           s.bank.Find(item.pixel_source_sha256,aot::Stage::Pixel):nullptr;
       const auto& captured=*item.draw.guest_shader_constants;
       auto& binding=prepared.draw_bindings;
-      // A runtime material is already owned exclusively by this immutable
-      // (frame, ordinal) and its source buffers. Its base/variant SRB is
-      // not shared with another Draw, so reuse that allocation instead of
-      // allocating a second Vulkan descriptor set for the same owner.
-      // Archived material bindings can be shared: keep their private
-      // per-Draw SRB for changing live sampler controls.
       const auto* material=s.material_lookup.at(key);
+      std::optional<OriginalDrawSrbCacheKey> draw_srb_key;
+      std::vector<std::shared_ptr<const UploadedEorTexture>> draw_srb_images;
+      // Archive SRBs can be reused only when every sampled image is immutable.
+      // Runtime uploads and source-Resolve results are deliberately excluded.
+      if(!item.original_runtime_draw && !textures.empty()) {
+        OriginalDrawSrbCacheKey candidate;
+        candidate.material={
+            std::get<0>(key),std::get<1>(key),std::get<2>(key),
+            std::get<3>(key),std::get<4>(key),std::get<5>(key),
+            std::get<6>(key),std::get<7>(key),std::get<8>(key)};
+        if(prepared.variant) {
+          candidate.has_variant=true;
+          candidate.variant=std::get<1>(*prepared.variant);
+        }
+        candidate.samplers.reserve(textures.size());
+        draw_srb_images.reserve(textures.size());
+        uint16_t cached_pixel_slots=0;
+        uint8_t cached_vertex_slots=0;
+        bool cacheable=true;
+        for(const auto& texture:textures) {
+          const auto& id=texture.identity;
+          const auto image=aot::DecodeFixedAotImageSlot(id.exact_shader_variable_name);
+          // These identities may change between Draws even if the guest object
+          // address is recycled. Never retain their descriptors in this cache.
+          if(id.original_resolved_guest_object ||
+             id.original_runtime_texture_guest_object ||
+             id.original_runtime_material ||
+             !image || !texture.uploaded || !texture.uploaded->SRV() ||
+             texture.uploaded->original_runtime_texture_guest_object) {
+            cacheable=false;break;
+          }
+          const std::array<uint32_t,6>* fetch=nullptr;
+          bool force_point=false,xbox_gamma_lowered=false,full_world_mips=false;
+          int32_t world_anisotropy=-1;
+          Diligent::ITextureView* pc_prompt=nullptr;
+          const uint32_t slot=image->slot;
+          if(id.stage==OriginalSamplerStage::Vertex) {
+            if(!IsOriginalScalarVertexTexture(id) || !item.original_vertex_sampling ||
+               item.original_vertex_sampling->source!=item.vertex_source_sha256 ||
+               slot!=id.original_fetch_register || slot>=captured.vertex_fetch.size()) {
+              cacheable=false;break;
+            }
+            const auto bit=static_cast<uint8_t>(1u<<slot);
+            if((cached_vertex_slots&bit) || !(captured.valid_vertex_fetch&bit) ||
+               !(item.original_vertex_sampling->sampled_slots&bit)) {
+              cacheable=false;break;
+            }
+            cached_vertex_slots|=bit;
+            fetch=&captured.vertex_fetch[slot];
+          } else if(id.stage==OriginalSamplerStage::Pixel) {
+            if(!controls || image->dimension==2 || image->dimension>3 ||
+               slot!=id.original_fetch_register || slot>=captured.pixel_fetch.size()) {
+              cacheable=false;break;
+            }
+            const auto bit=static_cast<uint16_t>(1u<<slot);
+            if((cached_pixel_slots&bit) || !(controls->sampled_slots&bit) ||
+               !(captured.valid_pixel_fetch&bit) ||
+               (id.original_runtime_texture_guest_object &&
+                item.draw.guest_vs_matrices->original_texture_guest_objects[slot]!=
+                   id.original_runtime_texture_guest_object)) {
+              cacheable=false;break;
+            }
+            cached_pixel_slots|=bit;
+            fetch=&captured.pixel_fetch[slot];
+            force_point=(controls->point_slots&bit)!=0;
+            const auto& pass=material->pipeline;
+            const bool world=pass.original_view_space_verified &&
+                pass.original_view_space==VerifiedOriginalViewSpace::MainPerspective &&
+                pass.source_main_view.has_value();
+            world_anisotropy=world?s.world_anisotropy:-1;
+            xbox_gamma_lowered=(pass.original_xbox_cube_gamma_mask&bit)!=0;
+            full_world_mips=world && mip_program &&
+                mip_program->scalar_implicit_texture_samples &&
+                (controls->implicit_2d_slots&bit)!=0;
+            pc_prompt=s.AcquirePcPrompt(*texture.uploaded,id,*fetch);
+          } else {
+            cacheable=false;break;
+          }
+          OriginalDrawSrbSamplerKey sampler_key;
+          sampler_key.texture_hash=id.original_texture_hash;
+          sampler_key.fetch_register=id.original_fetch_register;
+          sampler_key.runtime_texture_guest_object=id.original_runtime_texture_guest_object;
+          sampler_key.uploaded_texture_hash=texture.uploaded->original_texture_hash;
+          sampler_key.uploaded_runtime_texture_guest_object=
+              texture.uploaded->original_runtime_texture_guest_object;
+          sampler_key.uploaded_mip_levels=texture.uploaded->original_mip_levels;
+          sampler_key.stage=static_cast<uint8_t>(id.stage);
+          sampler_key.view_kind=static_cast<uint8_t>(texture.uploaded->view_kind);
+          sampler_key.required_view_kind=static_cast<uint8_t>(texture.required_view);
+          sampler_key.flags=static_cast<uint8_t>((force_point?1u:0u)|
+              (xbox_gamma_lowered?2u:0u)|(full_world_mips?4u:0u));
+          sampler_key.ownership_flags=static_cast<uint8_t>(
+              (id.original_material_ownership_verified?1u:0u)|
+              (id.original_shader_fetch_slot_verified?2u:0u)|
+              (id.original_texture_format_and_mips_verified?4u:0u)|
+              (id.original_runtime_material?8u:0u));
+          sampler_key.world_anisotropy=world_anisotropy;
+          sampler_key.variable=id.exact_shader_variable_name;
+          sampler_key.fetch=*fetch;
+          sampler_key.uploaded_owner=reinterpret_cast<std::uintptr_t>(texture.uploaded.get());
+          sampler_key.uploaded_srv=reinterpret_cast<std::uintptr_t>(texture.uploaded->SRV());
+          sampler_key.pc_prompt_view=reinterpret_cast<std::uintptr_t>(pc_prompt);
+          candidate.samplers.push_back(std::move(sampler_key));
+          draw_srb_images.push_back(texture.uploaded);
+        }
+        if(cacheable && !candidate.samplers.empty() &&
+           cached_pixel_slots==(controls?controls->sampled_slots:0u) &&
+           cached_vertex_slots==(item.original_vertex_sampling?
+               item.original_vertex_sampling->sampled_slots:0u))
+          draw_srb_key=std::move(candidate);
+      }
+      const auto* cached_srb=draw_srb_key?
+          s.draw_srb_cache.Find(*draw_srb_key,[](const auto& value) {
+            return static_cast<bool>(value.binding);
+          }):nullptr;
+      const bool draw_srb_cache_hit=cached_srb!=nullptr;
+      // Runtime materials remain frame/ordinal private; immutable archived
+      // texture descriptors may reuse a fully keyed SRB across Draws.
       if(item.original_runtime_draw) {
         if(!material->pipeline.original_runtime_draw_verified ||
            material->pipeline.original_runtime_frame!=item.draw.source_frame ||
@@ -1619,6 +1731,8 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
            !s.runtime_uploads.contains({item.draw.source_frame,item.draw.source_ordinal}))
           return false;
         if(!prepared.variant)binding=s.material_bindings.at(key);
+      } else if(draw_srb_cache_hit) {
+        binding=cached_srb->binding;
       } else {
         binding.Release();
         pipeline->CreateShaderResourceBinding(&binding,true);
@@ -1643,14 +1757,16 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
                item.draw.guest_vs_matrices->original_vertex_texture_guest_objects[slot]!=id.original_resolved_guest_object)
               return false;
             const auto extent=s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest);
-            PrepareOriginalResolvedVertexSampler(s.device,binding,slot,captured.vertex_fetch[slot],
-                extent.width,extent.height,
-                s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
-                s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
-                s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),&s.sampler_cache);
+            if(!draw_srb_cache_hit)
+              PrepareOriginalResolvedVertexSampler(s.device,binding,slot,captured.vertex_fetch[slot],
+                  extent.width,extent.height,
+                  s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
+                  s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
+                  s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),&s.sampler_cache);
           } else {
             if(!texture.uploaded)return false;
-            BindOriginalVertexImage2D(s.device,binding,*texture.uploaded,slot,captured.vertex_fetch[slot],&s.sampler_cache);
+            if(!draw_srb_cache_hit)
+              BindOriginalVertexImage2D(s.device,binding,*texture.uploaded,slot,captured.vertex_fetch[slot],&s.sampler_cache);
           }
           bound_vertex|=bit;
           continue;
@@ -1664,13 +1780,14 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
           if(image->dimension!=1u || !s.format.original_graph.HasResolve(id.original_resolved_guest_object) ||
              item.draw.guest_vs_matrices->original_texture_guest_objects[image->slot]!=id.original_resolved_guest_object)
             return false;
-          PrepareOriginalResolvedPixelSampler(s.device,binding,image->slot,captured.pixel_fetch[image->slot],
-              (controls->point_slots&bit)!=0,
-              s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).width,
-              s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).height,
-              s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
-                s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
-                s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),&s.sampler_cache);
+          if(!draw_srb_cache_hit)
+            PrepareOriginalResolvedPixelSampler(s.device,binding,image->slot,captured.pixel_fetch[image->slot],
+                (controls->point_slots&bit)!=0,
+                s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).width,
+                s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).height,
+                s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
+                  s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
+                  s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),&s.sampler_cache);
         } else {
           if(!texture.uploaded ||
              texture.uploaded->original_runtime_texture_guest_object!=id.original_runtime_texture_guest_object ||
@@ -1681,18 +1798,29 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
           const bool world=pass.original_view_space_verified &&
               pass.original_view_space==VerifiedOriginalViewSpace::MainPerspective &&
               pass.source_main_view.has_value();
-          BindOriginalPixelImage2D(s.device,binding,*texture.uploaded,image->slot,
-                                   captured.pixel_fetch[image->slot],(controls->point_slots&bit)!=0,
-                                   (pass.original_xbox_cube_gamma_mask&bit)!=0,
-                                   world?s.world_anisotropy:-1,
-                                   s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]),
-                                   world && mip_program && mip_program->scalar_implicit_texture_samples &&
-                                   (controls->implicit_2d_slots&bit)!=0,&s.sampler_cache);
+          if(!draw_srb_cache_hit)
+            BindOriginalPixelImage2D(s.device,binding,*texture.uploaded,image->slot,
+                                     captured.pixel_fetch[image->slot],(controls->point_slots&bit)!=0,
+                                     (pass.original_xbox_cube_gamma_mask&bit)!=0,
+                                     world?s.world_anisotropy:-1,
+                                     s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]),
+                                     world && mip_program && mip_program->scalar_implicit_texture_samples &&
+                                     (controls->implicit_2d_slots&bit)!=0,&s.sampler_cache);
         }
         bound|=bit;
       }
       if(bound!=(controls?controls->sampled_slots:0u) ||
          bound_vertex!=(item.original_vertex_sampling?item.original_vertex_sampling->sampled_slots:0u))return false;
+      if(draw_srb_key && !draw_srb_cache_hit) {
+        try {
+          State::CachedDrawSrb cached;
+          cached.binding=binding;
+          cached.images=std::move(draw_srb_images);
+          s.draw_srb_cache.Remember(*draw_srb_key,std::move(cached));
+        } catch(...) {
+          // Caching is optional: allocation failure must not reject a valid Draw.
+        }
+      }
     }
   } catch (const std::exception& error) {witness.Record(error.what());return false;}
     catch (...) {witness.Record("unknown exception");return false;}
