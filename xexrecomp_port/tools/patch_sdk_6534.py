@@ -155,6 +155,74 @@ RESOLVE_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
 RESOLVE_NEW = _with_eor_source_dispatch(
     RESOLVE_OLD, "    ResolveTo(a[0], c);\n", "D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE")
 
+
+BEGIN_TILING_OLD = r'''HLE_FUNC(D3DDevice_BeginTiling) {
+    constexpr uint32_t kSkipFirstClear = 1;
+    constexpr uint32_t kMaxTiles = 15;  // the device's rect arrays
+    uint32_t dev = a[0];
+    uint32_t count = std::min(a[2], kMaxTiles);
+    uint32_t color = a[4];
+    float z = float(a.Float(0));
+    uint32_t stencil = a[6];
+    bool clear = false;
+    gpu::Rect extent{};
+    {
+        std::lock_guard lock(g_lock);
+        FlushVertices(dev);
+        g_tiling = {};
+        for (uint32_t i = 0; i < count; i++) {
+            gpu::Rect r = ReadRect(a[3] + i * 16);
+            g_tiling.tiles.push_back(r);
+            g_tiling.extent.x2 = std::max(g_tiling.extent.x2, r.x2);
+            g_tiling.extent.y2 = std::max(g_tiling.extent.y2, r.y2);
+        }
+        g_tiling.on = count > 0;
+        WriteTileRects(dev);
+        if (g_tiling.on) W8(dev + kDevTilingFlags, uint8_t(R8(dev + kDevTilingFlags) | kTilingOn));
+        clear = g_tiling.on && !(a[1] & kSkipFirstClear);
+        extent = g_tiling.extent;
+    }
+    CallGuest(ctx, SYM(D3DDevice_SetPredication), {dev, 0});
+    // the scissor sized to the extent first: the clear keeps within it, and the last pass's may be smaller
+    CallGuest(ctx, SYM(D3DDevice_SetViewport), {dev, WholeViewport()});
+    if (clear) ClearBound(dev, gpu::kClearColors | kClearDepth | kClearStencil, color, z, stencil, &extent);
+    return 0;
+}'''
+BEGIN_TILING_NEW = _with_eor_source_dispatch_at_entry(
+    BEGIN_TILING_OLD, "D3DDevice_BeginTiling", "HULK_XEX_D3DDEVICE_BEGIN_TILING")
+END_TILING_OLD = r'''HLE_FUNC(D3DDevice_EndTiling) {
+    uint32_t dev = a[0];
+    {
+        std::lock_guard lock(g_lock);
+        FlushVertices(dev);
+        gpu::Rect area{};
+        for (size_t i = 0; i < g_tiling.tiles.size(); i++) {
+            gpu::Rect r = a[2] ? ReadRect(a[2] + uint32_t(i) * 16) : g_tiling.tiles[i];
+            area = i ? Union(area, r) : r;
+        }
+        if (!g_tiling.tiles.empty()) {
+            ResolveCall c;
+            c.flags = a[1];
+            c.tex = a[3];
+            c.rect = &area;
+            c.dst_x = area.x1;
+            c.dst_y = area.y1;
+            c.color = a[4];
+            c.z = float(a.Float(0));
+            c.stencil = a[6];
+            ResolveTo(dev, c);
+        }
+        g_tiling = {};
+        W8(dev + kDevTilingFlags, uint8_t(R8(dev + kDevTilingFlags) & ~kTilingOn));
+        W32(dev + kDevTilingTargets, 0);
+    }
+    CallGuest(ctx, SYM(D3DDevice_SetPredication), {dev, 0});
+    CallGuest(ctx, SYM(D3DDevice_SetViewport), {dev, WholeViewport()});
+    return 0;
+}'''
+END_TILING_NEW = _with_eor_source_dispatch_at_entry(
+    END_TILING_OLD, "D3DDevice_EndTiling", "HULK_XEX_D3DDEVICE_END_TILING")
+
 # Preserve both original USA device-state setters. They update the guest XDK
 # device/command state; the EoR renderer receives a source snapshot only after
 # the original recompiled body has completed.
@@ -307,6 +375,8 @@ EOR_DISPATCH_ENTRY_PREVIOUS = (
     (VERT_DRAW_NEW, VERT_DRAW_EOR_ENTRY_PREVIOUS),
     (CLEAR_F_OLD, CLEAR_F_ENTRY_PREVIOUS),
     (RESOLVE_OLD, RESOLVE_ENTRY_PREVIOUS),
+    (BEGIN_TILING_OLD, BEGIN_TILING_NEW),
+    (END_TILING_OLD, END_TILING_NEW),
 )
 EOR_DISPATCH_PAIRS = (
     (DRAW_VERTICES_OLD, DRAW_VERTICES_NEW),
@@ -314,6 +384,8 @@ EOR_DISPATCH_PAIRS = (
     (VERT_DRAW_NEW, VERT_DRAW_EOR_NEW),
     (CLEAR_F_OLD, CLEAR_F_NEW),
     (RESOLVE_OLD, RESOLVE_NEW),
+    (BEGIN_TILING_OLD, BEGIN_TILING_NEW),
+    (END_TILING_OLD, END_TILING_NEW),
 )
 
 
@@ -334,6 +406,8 @@ def unpatch_eor_dispatch(source):
         ("D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP"),
         ("D3DDevice_ClearF", "HULK_XEX_D3DDEVICE_CLEAR_F"),
         ("D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE"),
+        ("D3DDevice_BeginTiling", "HULK_XEX_D3DDEVICE_BEGIN_TILING"),
+        ("D3DDevice_EndTiling", "HULK_XEX_D3DDEVICE_END_TILING"),
     )
     original = source
     for function, address in handlers:

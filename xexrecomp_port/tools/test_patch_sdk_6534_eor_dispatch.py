@@ -105,12 +105,38 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertEqual(source.count(SWAP_OLD), 0)
 
     def test_routes_use_only_supported_source_call_ids(self):
+    def test_tiling_commands_are_dispatched_before_xenos_gpu_side_effects(self):
+        routes = {after.split("DispatchSourceCall(", 1)[1].split(",", 1)[0].strip(): after
+                  for _, after in EOR_DISPATCH_PAIRS}
+        begin = routes["HULK_XEX_D3DDEVICE_BEGIN_TILING"]
+        end = routes["HULK_XEX_D3DDEVICE_END_TILING"]
+        for marker in ("FlushVertices(dev);", "WriteTileRects(dev);", "ClearBound("):
+            self.assertLess(begin.index("DispatchSourceCall("), begin.index(marker))
+        for marker in ("FlushVertices(dev);", "ResolveTo(dev, c);"):
+            self.assertLess(end.index("DispatchSourceCall("), end.index(marker))
+        for route in (begin, end):
+            self.assertIn("if (eor_dispatch == HULK_XEX_BRIDGE_OK) return 0;", route)
+            self.assertIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", route)
+            self.assertIn("HULK_XEX_BRIDGE_UNHANDLED", route)
+
+    def test_tiling_routes_reach_the_existing_eor_source_capture_switch(self):
+        root = Path(__file__).resolve().parents[2]
+        api = (root / "native_port/src/xex_guest_runtime_api.h").read_text(encoding="utf-8")
+        bridge = (root / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        for name, command in (("BEGIN_TILING", "CommandKind::BeginTiling"),
+                              ("END_TILING", "CommandKind::EndTiling")):
+            self.assertIn(f"HULK_XEX_D3DDEVICE_{name}", api)
+            self.assertIn(f"case HULK_XEX_D3DDEVICE_{name}:", bridge)
+            self.assertIn(command, bridge)
+
         expected = (
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES",
             "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES",
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP",
             "HULK_XEX_D3DDEVICE_CLEAR_F",
             "HULK_XEX_D3DDEVICE_RESOLVE",
+            "HULK_XEX_D3DDEVICE_BEGIN_TILING",
+            "HULK_XEX_D3DDEVICE_END_TILING",
         )
         actual = tuple(after.split("DispatchSourceCall(", 1)[1].split(",", 1)[0].strip()
                        for _, after in EOR_DISPATCH_PAIRS)
