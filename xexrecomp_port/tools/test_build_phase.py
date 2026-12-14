@@ -50,6 +50,21 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("private_symbol", records[0])
         self.assertNotIn("generated\\game", records[0])
 
+    def test_reports_sanitized_ninja_failure_context(self):
+        log = "\n".join([
+            "FAILED: generated/game/ppc_recomp.0.obj",
+            "clang-cl.exe @D:\\a\\_temp\\private.rsp",
+            "generated/game/ppc_recomp.0.cpp(71,3): error: undefined symbol sub_826432F0",
+            "ninja: build stopped: subcommand failed.",
+        ])
+        records = list(diagnostics(log))
+        self.assertTrue(any("FAILED target: ppc_recomp.0.obj" in x for x in records))
+        self.assertTrue(any("<generated source withheld>" in x or
+                            "<generated PPC symbol withheld>" in x for x in records))
+        joined = "\n".join(records)
+        self.assertNotIn("D:\\\\a\\\\_temp", joined)
+        self.assertNotIn("sub_826432F0", joined)
+
     def test_reports_compiler_driver_errors(self):
         log = "clang++: error: unsupported option '-funknown-flag'"
         self.assertEqual(list(diagnostics(log)), ["clang++: error: unsupported option '-funknown-flag'"])
