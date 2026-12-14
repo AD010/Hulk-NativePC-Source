@@ -22,6 +22,8 @@ inline thread_local uint32_t g_source_shader_rejected_nesting=0;
 inline thread_local UsaAppliedMaterial g_applied_item_material{};
 inline thread_local OriginalObservedPassHistory g_source_pass_history;
 inline thread_local OriginalObservedMaterialHistory g_source_material_history;
+struct ObservedFontPass {uint8_t* base=nullptr;uint32_t context=0,state=0;};
+inline thread_local ObservedFontPass g_last_source_pass{};
 inline thread_local std::optional<native::EngineGeometryEntry> g_engine_geometry_entry;
 inline thread_local uint8_t* g_engine_geometry_base=nullptr;
 
