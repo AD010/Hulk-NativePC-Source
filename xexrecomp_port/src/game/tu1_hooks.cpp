@@ -163,8 +163,33 @@ public:
     DirectEorRenderItemScope(uint32_t method,const PPCContext& ctx,
                              uint8_t* base) noexcept {
         using namespace hulk::eor::xdk;
+        const bool geometry_entry=method==0x82667648u ||
+            method==0x826676C0u || method==0x8268BF98u;
+        const bool actual_draw=IsUsaItemDrawEntry(method);
+        if(geometry_entry) {
+            geometry_entered_=true;
+            previous_geometry_=g_engine_geometry_entry;
+            previous_geometry_base_=g_engine_geometry_base;
+            g_engine_geometry_entry.reset();
+            g_engine_geometry_base=nullptr;
+            if(base && g_host_services.Enabled()) {
+                const auto kind=method==0x82667648u?
+                    hulk::eor::native::EngineGeometryKind::IndexedTriangles:
+                    method==0x826676C0u?
+                    hulk::eor::native::EngineGeometryKind::Points:
+                    hulk::eor::native::EngineGeometryKind::ScreenStrip;
+                const uint32_t geometry=static_cast<uint32_t>(ctx.r[3]);
+                const uint32_t engine=static_cast<uint32_t>(ctx.r[4]);
+                if(geometry && engine) {
+                    g_engine_geometry_entry=hulk::eor::native::EngineGeometryEntry{
+                        kind,geometry,engine};
+                    g_engine_geometry_base=base;
+                }
+            }
+        }
         if(!g_host_services.Enabled() || !g_source_shader_method_depth ||
-           g_source_shader_rejected_nesting || !ProvenUsaEorRenderItemMethodEntry(method))
+           g_source_shader_rejected_nesting ||
+           (!actual_draw && !ProvenUsaEorRenderItemMethodEntry(method)))
             return;
 
         shader_source_depth_=g_source_shader_method_depth;
@@ -180,7 +205,7 @@ public:
         prior_applied_material_=g_applied_item_material;
         touched_=true;
 
-        // A sibling must not inherit the previous item's texture descriptor.
+        // A sibling must not inherit a prior item's descriptor.
         g_applied_item_material={};
         parent.original_engine_item_method_guest=0;
         parent.original_engine_render_item_guest=0;
@@ -190,9 +215,45 @@ public:
         parent.original_engine_item_material_source_verified=false;
         parent.original_engine_item_abi_verified=false;
 
-        // These are the exact original dispatcher registers at bctrl
-        // 0x82642BD4: LR 0x82642BD8, r3/r31 shader, r4/r28 item,
-        // r5/r23 render context. Other callers are not EoR item owners.
+        if(actual_draw) {
+            auto read=[&](uint32_t address,uint8_t* data,size_t bytes) {
+                return ReadOriginalEorGuest(base,address,
+                    reinterpret_cast<std::byte*>(data),bytes);
+            };
+            struct VerifiedCode {uint8_t* base=nullptr;bool valid=false;};
+            static thread_local VerifiedCode verified_code;
+            if(verified_code.base!=base)
+                verified_code={base,base && VerifyUsaItemDrawCode(read)};
+            if(!verified_code.valid)return;
+            const UsaItemDrawRegisters regs{
+                method,static_cast<uint32_t>(ctx.lr),
+                static_cast<uint32_t>(ctx.r[3]),static_cast<uint32_t>(ctx.r[4]),
+                static_cast<uint32_t>(ctx.r[31]),static_cast<uint32_t>(ctx.r[28]),
+                static_cast<uint32_t>(ctx.r[23]),static_cast<uint32_t>(ctx.r[27]),
+                static_cast<uint32_t>(ctx.r[30]),static_cast<uint32_t>(ctx.r[24]),
+                static_cast<uint32_t>(ctx.r[19])};
+            const auto owner=ReadUsaItemDrawOwner(regs,read);
+            if(!owner || !parent.original_shader_method_vtable_verified ||
+               regs.shader!=parent.original_shader_instance_guest ||
+               owner->shader_vtable!=parent.original_shader_vtable_guest ||
+               !ProvenUsaEorRenderItemMethodVtablePair(
+                   owner->method,owner->shader_vtable))
+                return;
+            parent.original_engine_item_method_guest=owner->method;
+            parent.original_engine_render_item_guest=regs.item;
+            parent.original_engine_render_item_context_guest=regs.context;
+            parent.original_engine_render_item_vtable_guest=owner->item_vtable;
+            parent.original_engine_render_item_material_guest=owner->material;
+            parent.original_engine_item_material_source_verified=owner->material!=0u;
+            parent.original_engine_item_abi_verified=true;
+            if(owner->material && prior_applied_material_.descriptor==owner->material)
+                g_applied_item_material=prior_applied_material_;
+            return;
+        }
+
+        // Original item virtual methods are reached only by the source
+        // bctrl at 0x82642BD4. Validate the live shader and item vtables,
+        // source LR and saved nonvolatile registers before retaining owner.
         const uint32_t shader=static_cast<uint32_t>(ctx.r[3]);
         const uint32_t item=static_cast<uint32_t>(ctx.r[4]);
         const uint32_t render_context=static_cast<uint32_t>(ctx.r[5]);
@@ -208,7 +269,6 @@ public:
            *shader_vtable!=parent.original_shader_vtable_guest ||
            !ProvenUsaEorRenderItemMethodVtablePair(method,*shader_vtable))
             return;
-
         const auto item_vtable=OriginalEorGuestWord(base,item);
         if(!item_vtable || *item_vtable<0x82000000u || *item_vtable>0x821B1FCCu)
             return;
@@ -226,13 +286,15 @@ public:
         if(source_material && OriginalEorGuestWord(base,source_material)) {
             parent.original_engine_render_item_material_guest=source_material;
             parent.original_engine_item_material_source_verified=true;
-            if(prior_applied_material_.descriptor==source_material)
-                g_applied_item_material=prior_applied_material_;
         }
     }
 
     ~DirectEorRenderItemScope() noexcept {
         using namespace hulk::eor::xdk;
+        if(geometry_entered_) {
+            g_engine_geometry_entry=previous_geometry_;
+            g_engine_geometry_base=previous_geometry_base_;
+        }
         if(!touched_)return;
         if(!shader_source_depth_ || shader_source_depth_!=g_source_shader_method_depth) {
             g_applied_item_material={};
@@ -258,14 +320,15 @@ public:
 
 private:
     hulk::eor::xdk::UsaAppliedMaterial prior_applied_material_{};
+    std::optional<hulk::eor::native::EngineGeometryEntry> previous_geometry_{};
+    uint8_t* previous_geometry_base_=nullptr;
     uint32_t owning_shader_instance_=0;
     uint32_t previous_method_=0,previous_item_=0,previous_context_=0;
     uint32_t previous_item_vtable_=0,previous_material_=0;
     uint8_t shader_source_depth_=0;
     bool previous_material_verified_=false,previous_verified_=false;
-    bool touched_=false;
+    bool touched_=false,geometry_entered_=false;
 };
-
 void ObserveDirectEorShaderPass(PPCContext& ctx,uint8_t* base) noexcept {
     using namespace hulk::eor::xdk;
     if(!g_host_services.Enabled() || !base)return;
@@ -355,66 +418,276 @@ void ObserveDirectEorMaterialDescriptor(PPCContext& ctx,uint8_t* base) noexcept 
 // Wrap the original USA EoR methods at their actual PPC entrypoints. Every
 // wrapper calls the generated original body exactly once; the scope exists
 // only across that source call and rejects mismatched vtables/callers.
-#define HULK_XEX_EOR_SHADER_SCOPE(symbol,address) \
-    PPC_EXTERN_FUNC(__imp__sub_##symbol); \
-    PPC_FUNC(sub_##symbol) { \
-        ::hulk::xex6534::DirectEorShaderMethodScope scope(address,ctx,base); \
-        __imp__sub_##symbol(ctx,base); \
-    }
+// Explicit PPC_FUNC names are required: pinned xex_recomp's FindOverrides scans literal sub_XXXXXXXX tokens.
+PPC_EXTERN_FUNC(__imp__sub_826432F0);
+PPC_FUNC(sub_826432F0) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x826432F0u,ctx,base);
+    __imp__sub_826432F0(ctx,base);
+}
 
-#define HULK_XEX_EOR_ITEM_SCOPE(symbol,address) \
-    PPC_EXTERN_FUNC(__imp__sub_##symbol); \
-    PPC_FUNC(sub_##symbol) { \
-        ::hulk::xex6534::DirectEorRenderItemScope scope(address,ctx,base); \
-        __imp__sub_##symbol(ctx,base); \
-    }
+PPC_EXTERN_FUNC(__imp__sub_82651978);
+PPC_FUNC(sub_82651978) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82651978u,ctx,base);
+    __imp__sub_82651978(ctx,base);
+}
 
-HULK_XEX_EOR_SHADER_SCOPE(826432F0,0x826432F0u)
-HULK_XEX_EOR_SHADER_SCOPE(82651978,0x82651978u)
-HULK_XEX_EOR_SHADER_SCOPE(82652420,0x82652420u)
-HULK_XEX_EOR_SHADER_SCOPE(82652B60,0x82652B60u)
-HULK_XEX_EOR_SHADER_SCOPE(8265B420,0x8265B420u)
-HULK_XEX_EOR_SHADER_SCOPE(82662780,0x82662780u)
-HULK_XEX_EOR_SHADER_SCOPE(82665288,0x82665288u)
-HULK_XEX_EOR_SHADER_SCOPE(82665500,0x82665500u)
-HULK_XEX_EOR_SHADER_SCOPE(82668D50,0x82668D50u)
-HULK_XEX_EOR_SHADER_SCOPE(82669630,0x82669630u)
-HULK_XEX_EOR_SHADER_SCOPE(8266A0C0,0x8266A0C0u)
-HULK_XEX_EOR_SHADER_SCOPE(8266C668,0x8266C668u)
-HULK_XEX_EOR_SHADER_SCOPE(8266CC28,0x8266CC28u)
-HULK_XEX_EOR_SHADER_SCOPE(8266D6D0,0x8266D6D0u)
-HULK_XEX_EOR_SHADER_SCOPE(8266DDD0,0x8266DDD0u)
-HULK_XEX_EOR_SHADER_SCOPE(8266E520,0x8266E520u)
-HULK_XEX_EOR_SHADER_SCOPE(8266EB88,0x8266EB88u)
-HULK_XEX_EOR_SHADER_SCOPE(8266F198,0x8266F198u)
-HULK_XEX_EOR_SHADER_SCOPE(8266FEF8,0x8266FEF8u)
-HULK_XEX_EOR_SHADER_SCOPE(82670738,0x82670738u)
+PPC_EXTERN_FUNC(__imp__sub_82652420);
+PPC_FUNC(sub_82652420) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82652420u,ctx,base);
+    __imp__sub_82652420(ctx,base);
+}
 
-HULK_XEX_EOR_ITEM_SCOPE(8263DCD0,0x8263DCD0u)
-HULK_XEX_EOR_ITEM_SCOPE(82642370,0x82642370u)
-HULK_XEX_EOR_ITEM_SCOPE(82662108,0x82662108u)
-HULK_XEX_EOR_ITEM_SCOPE(82663270,0x82663270u)
-HULK_XEX_EOR_ITEM_SCOPE(82663AA8,0x82663AA8u)
-HULK_XEX_EOR_ITEM_SCOPE(82663EF8,0x82663EF8u)
-HULK_XEX_EOR_ITEM_SCOPE(82664338,0x82664338u)
-HULK_XEX_EOR_ITEM_SCOPE(82664630,0x82664630u)
-HULK_XEX_EOR_ITEM_SCOPE(82664EE0,0x82664EE0u)
-HULK_XEX_EOR_ITEM_SCOPE(82664F88,0x82664F88u)
-HULK_XEX_EOR_ITEM_SCOPE(82665160,0x82665160u)
-HULK_XEX_EOR_ITEM_SCOPE(826656C8,0x826656C8u)
-HULK_XEX_EOR_ITEM_SCOPE(82665988,0x82665988u)
-HULK_XEX_EOR_ITEM_SCOPE(82666090,0x82666090u)
-HULK_XEX_EOR_ITEM_SCOPE(826664F8,0x826664F8u)
-HULK_XEX_EOR_ITEM_SCOPE(82666808,0x82666808u)
-HULK_XEX_EOR_ITEM_SCOPE(82666C70,0x82666C70u)
-HULK_XEX_EOR_ITEM_SCOPE(826672D0,0x826672D0u)
-HULK_XEX_EOR_ITEM_SCOPE(8266B218,0x8266B218u)
-HULK_XEX_EOR_ITEM_SCOPE(8266B588,0x8266B588u)
-HULK_XEX_EOR_ITEM_SCOPE(8266B8B8,0x8266B8B8u)
-HULK_XEX_EOR_ITEM_SCOPE(8266C8D0,0x8266C8D0u)
+PPC_EXTERN_FUNC(__imp__sub_82652B60);
+PPC_FUNC(sub_82652B60) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82652B60u,ctx,base);
+    __imp__sub_82652B60(ctx,base);
+}
 
-#undef HULK_XEX_EOR_SHADER_SCOPE
-#undef HULK_XEX_EOR_ITEM_SCOPE
+PPC_EXTERN_FUNC(__imp__sub_8265B420);
+PPC_FUNC(sub_8265B420) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8265B420u,ctx,base);
+    __imp__sub_8265B420(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82662780);
+PPC_FUNC(sub_82662780) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82662780u,ctx,base);
+    __imp__sub_82662780(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82665288);
+PPC_FUNC(sub_82665288) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82665288u,ctx,base);
+    __imp__sub_82665288(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82665500);
+PPC_FUNC(sub_82665500) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82665500u,ctx,base);
+    __imp__sub_82665500(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82668D50);
+PPC_FUNC(sub_82668D50) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82668D50u,ctx,base);
+    __imp__sub_82668D50(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82669630);
+PPC_FUNC(sub_82669630) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82669630u,ctx,base);
+    __imp__sub_82669630(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266A0C0);
+PPC_FUNC(sub_8266A0C0) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266A0C0u,ctx,base);
+    __imp__sub_8266A0C0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266C668);
+PPC_FUNC(sub_8266C668) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266C668u,ctx,base);
+    __imp__sub_8266C668(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266CC28);
+PPC_FUNC(sub_8266CC28) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266CC28u,ctx,base);
+    __imp__sub_8266CC28(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266D6D0);
+PPC_FUNC(sub_8266D6D0) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266D6D0u,ctx,base);
+    __imp__sub_8266D6D0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266DDD0);
+PPC_FUNC(sub_8266DDD0) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266DDD0u,ctx,base);
+    __imp__sub_8266DDD0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266E520);
+PPC_FUNC(sub_8266E520) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266E520u,ctx,base);
+    __imp__sub_8266E520(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266EB88);
+PPC_FUNC(sub_8266EB88) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266EB88u,ctx,base);
+    __imp__sub_8266EB88(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266F198);
+PPC_FUNC(sub_8266F198) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266F198u,ctx,base);
+    __imp__sub_8266F198(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266FEF8);
+PPC_FUNC(sub_8266FEF8) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x8266FEF8u,ctx,base);
+    __imp__sub_8266FEF8(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82670738);
+PPC_FUNC(sub_82670738) {
+    ::hulk::xex6534::DirectEorShaderMethodScope scope(0x82670738u,ctx,base);
+    __imp__sub_82670738(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8263DCD0);
+PPC_FUNC(sub_8263DCD0) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x8263DCD0u,ctx,base);
+    __imp__sub_8263DCD0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82642370);
+PPC_FUNC(sub_82642370) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82642370u,ctx,base);
+    __imp__sub_82642370(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82662108);
+PPC_FUNC(sub_82662108) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82662108u,ctx,base);
+    __imp__sub_82662108(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82663270);
+PPC_FUNC(sub_82663270) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82663270u,ctx,base);
+    __imp__sub_82663270(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82663AA8);
+PPC_FUNC(sub_82663AA8) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82663AA8u,ctx,base);
+    __imp__sub_82663AA8(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82663EF8);
+PPC_FUNC(sub_82663EF8) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82663EF8u,ctx,base);
+    __imp__sub_82663EF8(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82664338);
+PPC_FUNC(sub_82664338) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82664338u,ctx,base);
+    __imp__sub_82664338(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82664630);
+PPC_FUNC(sub_82664630) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82664630u,ctx,base);
+    __imp__sub_82664630(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82664EE0);
+PPC_FUNC(sub_82664EE0) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82664EE0u,ctx,base);
+    __imp__sub_82664EE0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82664F88);
+PPC_FUNC(sub_82664F88) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82664F88u,ctx,base);
+    __imp__sub_82664F88(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82665160);
+PPC_FUNC(sub_82665160) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82665160u,ctx,base);
+    __imp__sub_82665160(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_826656C8);
+PPC_FUNC(sub_826656C8) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x826656C8u,ctx,base);
+    __imp__sub_826656C8(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82665988);
+PPC_FUNC(sub_82665988) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82665988u,ctx,base);
+    __imp__sub_82665988(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82666090);
+PPC_FUNC(sub_82666090) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82666090u,ctx,base);
+    __imp__sub_82666090(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_826664F8);
+PPC_FUNC(sub_826664F8) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x826664F8u,ctx,base);
+    __imp__sub_826664F8(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82666808);
+PPC_FUNC(sub_82666808) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82666808u,ctx,base);
+    __imp__sub_82666808(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82666C70);
+PPC_FUNC(sub_82666C70) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82666C70u,ctx,base);
+    __imp__sub_82666C70(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_826672D0);
+PPC_FUNC(sub_826672D0) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x826672D0u,ctx,base);
+    __imp__sub_826672D0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266B218);
+PPC_FUNC(sub_8266B218) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x8266B218u,ctx,base);
+    __imp__sub_8266B218(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266B588);
+PPC_FUNC(sub_8266B588) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x8266B588u,ctx,base);
+    __imp__sub_8266B588(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266B8B8);
+PPC_FUNC(sub_8266B8B8) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x8266B8B8u,ctx,base);
+    __imp__sub_8266B8B8(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8266C8D0);
+PPC_FUNC(sub_8266C8D0) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x8266C8D0u,ctx,base);
+    __imp__sub_8266C8D0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_82667648);
+PPC_FUNC(sub_82667648) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x82667648u,ctx,base);
+    __imp__sub_82667648(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_826676C0);
+PPC_FUNC(sub_826676C0) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x826676C0u,ctx,base);
+    __imp__sub_826676C0(ctx,base);
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8268BF98);
+PPC_FUNC(sub_8268BF98) {
+    ::hulk::xex6534::DirectEorRenderItemScope scope(0x8268BF98u,ctx,base);
+    __imp__sub_8268BF98(ctx,base);
+}
 
 PPC_EXTERN_FUNC(__imp__sub_825F84C0);
 PPC_FUNC(sub_825F84C0) {
