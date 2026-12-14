@@ -302,6 +302,10 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         message(FATAL_ERROR "Incomplete 6534 profile: see profile_check output; no runtime candidate will be packaged.")
     endif()
     file(GLOB XEX_HOST_SOURCES CONFIGURE_DEPENDS src/common/*.cpp)
+    # Reuse the reviewed, pure Hulk keyboard-to-XInput mapper in the
+    # standalone runtime; the Raw Input/window bridge remains host-specific.
+    list(APPEND XEX_HOST_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src/launcher/native_input_map.cpp")
     # Same partition source as the pinned upstream template. The CMake
     # list of generated translation units must not diverge from game.toml.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
@@ -440,4 +444,21 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         list(APPEND HULK_XEX_ABI_TEST_TARGETS ${_target})
     endforeach()
     add_custom_target(hulk_xex_abi_tests DEPENDS ${HULK_XEX_ABI_TEST_TARGETS})
+
+    # Exercise the exact mapping code linked into the direct runtime.
+    add_executable(hulk_xex_native_input_map_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/tests/native_input_map_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src/launcher/native_input_map.cpp")
+    set_target_properties(hulk_xex_native_input_map_test PROPERTIES
+        CXX_STANDARD 23
+        CXX_STANDARD_REQUIRED ON)
+    target_include_directories(hulk_xex_native_input_map_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
+    if(MSVC)
+        target_compile_options(hulk_xex_native_input_map_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(hulk_xex_native_input_map_test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME hulk_xex_native_input_map_test COMMAND hulk_xex_native_input_map_test)
+    add_dependencies(hulk_xex_abi_tests hulk_xex_native_input_map_test)
 endif()

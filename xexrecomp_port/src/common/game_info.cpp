@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "hulk_native_input.h"
 
 namespace hulk::xexrecomp {
 void OnNativeWindow(void* hwnd);
@@ -23,7 +24,7 @@ const app::GameInfo app::kGame = {
     .window = &hulk::xexrecomp::OnNativeWindow, // install EoR Vulkan before kernel::Boot
     .message = &hulk::xexrecomp::OnNativeMessage, // drain EoR tasks on the Win32 window thread
     .ui = nullptr,                        // ImGui drawing each frame
-    .pad = nullptr,                       // changes a polled pad
+    .pad = &hulk::xexrecomp::native_input::ApplyPad, // native keyboard/mouse feeds the existing guest XInput ABI
     .rumble = nullptr,                    // changes a rumble before it is set
     .compiler_colours = {},               // first start compiler window, 0xFFRRGGBB as the F10 menu; 0 the default
 };

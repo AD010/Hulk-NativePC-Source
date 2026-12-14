@@ -14,6 +14,7 @@
 #include "eor_xdk_hook_bridge.h"
 #include "xex_guest_runtime_api.h"
 #include "launcher/native_input_map.h"
+#include "hulk_native_input.h"
 
 #include <algorithm>
 #include <atomic>
@@ -100,6 +101,7 @@ void DrainWindowTasks() noexcept {
 
 void DisableBridge() noexcept {
     if(g_stopping.exchange(true,std::memory_order_acq_rel))return;
+    native_input::Shutdown();
     // Stop accepting new guest calls first; HostServicesState waits for any
     // callback already inside the EoR capture bridge before the renderer dies.
     (void)HulkXexRuntimeDisableHostServicesV1();
@@ -134,6 +136,8 @@ void OnNativeWindow(void* native_window) {
     if(g_started.load(std::memory_order_acquire))return;
     g_window.store(hwnd,std::memory_order_release);
     g_stopping.store(false,std::memory_order_release);
+    if(!native_input::Initialize(hwnd))
+        LOGW("[HULK/INPUT] Raw Input initialization failed; keyboard input remains available");
 
     HulkXexHostServicesV1 host_services{};
     if(HulkNativeBuildXexHostServicesV1(&host_services)!=HULK_XEX_BRIDGE_OK)
@@ -183,7 +187,12 @@ void OnNativeWindow(void* native_window) {
 }
 
 bool OnNativeMessage(void* native_window,uint32_t message,uintptr_t wparam,intptr_t lparam,intptr_t* result) {
-    (void)native_window;(void)wparam;(void)lparam;
+    (void)wparam;(void)lparam;
+    if(native_input::HandleMessage(static_cast<HWND>(native_window),message,
+                                   static_cast<WPARAM>(wparam),static_cast<LPARAM>(lparam))) {
+        if(result)*result=0;
+        return true;
+    }
     if(message==kEorDispatchMessage) {
         DrainWindowTasks();
         if(result)*result=0;
