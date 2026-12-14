@@ -93,11 +93,15 @@ std::vector<uint32_t> MinimalGammaTargetShader() {
 }
 
 int main() {
-  // A live Xenos gamma TFETCH applies PWL conversion to every requested
-  // component, not merely RGB. This fixture uses the exact scalar 2D binding
-  // name and a full RGBA sample so W/alpha cannot be silently left encoded.
+  // The exact scalar binding fixture proves only source channels marked gamma
+  // are decoded, while unsigned W/alpha remains unchanged.
+  using hulk::eor::gpu::OriginalXenosGammaComponentMask;
+  assert(OriginalXenosGammaComponentMask(0x00000002u)==0x0u);
+  assert(OriginalXenosGammaComponentMask(0x000000FEu)==0x7u);
+  assert(OriginalXenosGammaComponentMask(0x000003FEu)==0x0fu);
   const auto gamma_texture=MinimalGammaTextureShader();
-  const auto lowered_texture=hulk::eor::aot::LowerOriginalCubeGamma(gamma_texture,1u);
+  // USA 0xFE: RGB gamma, W/alpha unsigned.
+  const auto lowered_texture=hulk::eor::aot::LowerOriginalCubeGamma(gamma_texture,0x7u);
   uint32_t sampled_raw=0u,raw_alpha=0u,lowered_alpha=0u;
   uint32_t sample_clamps=0u,sample_truncs=0u,sample_compares=0u;
   for(size_t i=5;i<lowered_texture.size();) {
@@ -115,8 +119,31 @@ int main() {
     i+=count;
   }
   assert(sampled_raw && raw_alpha && lowered_alpha);
-  assert(lowered_alpha!=raw_alpha);
-  assert(sample_clamps==4u && sample_truncs==4u && sample_compares==12u);
+  assert(lowered_alpha==raw_alpha);
+  assert(sample_clamps==3u && sample_truncs==3u && sample_compares==9u);
+
+  // A separate all-gamma fetch variant must still decode W/alpha.
+  const auto all_gamma=hulk::eor::aot::LowerOriginalCubeGamma(gamma_texture,0x0fu);
+  uint32_t all_gamma_raw_alpha=0u,all_gamma_lowered_alpha=0u;
+  uint32_t all_gamma_clamps=0u,all_gamma_truncs=0u,all_gamma_compares=0u;
+  uint32_t all_gamma_raw_sample=0u;
+  for(size_t i=5;i<all_gamma.size();) {
+    const uint32_t count=all_gamma[i]>>16u,op=all_gamma[i]&65535u;
+    assert(count && count<=all_gamma.size()-i);
+    if(op==87u && count==5u)all_gamma_raw_sample=all_gamma[i+2u];
+    else if(op==81u && count==5u && all_gamma[i+4u]==3u &&
+            all_gamma[i+3u]==all_gamma_raw_sample)all_gamma_raw_alpha=all_gamma[i+2u];
+    else if(op==12u && count>=6u) {
+      if(all_gamma[i+4u]==43u)++all_gamma_clamps;
+      if(all_gamma[i+4u]==3u)++all_gamma_truncs;
+    } else if(op==190u)++all_gamma_compares;
+    else if(op==80u && count==7u && all_gamma[i+1u]==4u)
+      all_gamma_lowered_alpha=all_gamma[i+6u];
+    i+=count;
+  }
+  assert(all_gamma_raw_alpha && all_gamma_lowered_alpha);
+  assert(all_gamma_lowered_alpha!=all_gamma_raw_alpha);
+  assert(all_gamma_clamps==4u && all_gamma_truncs==4u && all_gamma_compares==12u);
 
   // A format-1 source is Resolve-encoded into PWL RGBA8. Only a live gamma
   // TFETCH (sign 0xFE) requests inverse PWL conversion. Non-gamma and depth

@@ -503,7 +503,7 @@ std::size_t DiligentEorDirectBackend::AdoptVerifiedOriginalMaterialPasses(
            pass.pipeline.original_vertex_shader_sha256 ||
        old.pipeline.original_pixel_shader_sha256!=
            pass.pipeline.original_pixel_shader_sha256 ||
-       old.pipeline.original_xbox_cube_gamma_mask!=pass.pipeline.original_xbox_cube_gamma_mask ||
+       old.pipeline.original_xenos_gamma_component_mask!=pass.pipeline.original_xenos_gamma_component_mask ||
        old.original_textures.size()!=pass.original_textures.size() ||
        old.pipeline.exact_host_input_layout.size()!=pass.pipeline.exact_host_input_layout.size() ||
        old.pipeline.original_view_space!=pass.pipeline.original_view_space ||
@@ -1409,7 +1409,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
         const bool pixel=stage==aot::Stage::Pixel;
         const bool rect=pixel && pass.original_rect_list;
         const auto abi=s.shaders.GetFloatRegisterAbi(s.bank,source,stage,
-            pixel?pass.original_xbox_cube_gamma_mask:0u,rect,
+            pixel?pass.original_xenos_gamma_component_mask:0u,rect,
             rect && xdk::RectPerspectiveDisabled(*rect_raster),
             (pixel || implicit_sample)?depth_shader_mode:Depth20e4Mode::None);
         if(abi==FloatRegisterAbi::External) {
@@ -1677,7 +1677,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
                 pass.original_view_space==VerifiedOriginalViewSpace::MainPerspective &&
                 pass.source_main_view.has_value();
             world_anisotropy=world?s.world_anisotropy:-1;
-            xbox_gamma_lowered=(pass.original_xbox_cube_gamma_mask&bit)!=0;
+            xbox_gamma_lowered=((pass.original_xenos_gamma_component_mask>>(slot*4u))&0x0fu)!=0u;
             full_world_mips=world && mip_program &&
                 mip_program->scalar_implicit_texture_samples &&
                 (controls->implicit_2d_slots&bit)!=0;
@@ -1783,7 +1783,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
             return false;
           if(!draw_srb_cache_hit) {
             const bool gamma_lowered=
-                (s.material_lookup.at(key)->pipeline.original_xbox_cube_gamma_mask&bit)!=0u;
+                ((s.material_lookup.at(key)->pipeline.original_xenos_gamma_component_mask>>(image->slot*4u))&0x0fu)!=0u;
             PrepareOriginalResolvedPixelSampler(s.device,binding,image->slot,captured.pixel_fetch[image->slot],
                 (controls->point_slots&bit)!=0,
                 s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).width,
@@ -1806,7 +1806,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
           if(!draw_srb_cache_hit)
             BindOriginalPixelImage2D(s.device,binding,*texture.uploaded,image->slot,
                                      captured.pixel_fetch[image->slot],(controls->point_slots&bit)!=0,
-                                     (pass.original_xbox_cube_gamma_mask&bit)!=0,
+                                     ((pass.original_xenos_gamma_component_mask>>(image->slot*4u))&0x0fu)!=0u,
                                      world?s.world_anisotropy:-1,
                                      s.AcquirePcPrompt(*texture.uploaded,id,captured.pixel_fetch[image->slot]),
                                      world && mip_program && mip_program->scalar_implicit_texture_samples &&

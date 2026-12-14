@@ -608,7 +608,9 @@ inline ProducedWorldMaterial ProduceOriginalWorldMaterial(
     const auto slot=image.original_binding.original_fetch_register;
     if(image.original_binding.stage==OriginalSamplerStage::Pixel &&
        (call.observed_shader_constants->pixel_fetch[slot][0]&1023u)==254u)
-      pass.original_xbox_cube_gamma_mask|=uint16_t(1u<<slot);
+      pass.original_xenos_gamma_component_mask|=
+          uint64_t{OriginalXenosGammaComponentMask(
+              call.observed_shader_constants->pixel_fetch[slot][0])}<<(slot*4u);
   }
   pass.material_pass_verified=true;
   native::VerifiedDrawSource d;
@@ -1029,7 +1031,9 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
     const auto slot=image.original_binding.original_fetch_register;
     if(image.original_binding.stage==OriginalSamplerStage::Pixel &&
        (call.observed_shader_constants->pixel_fetch[slot][0]&1023u)==254u)
-      pass.original_xbox_cube_gamma_mask|=uint16_t(1u<<slot);
+      pass.original_xenos_gamma_component_mask|=
+          uint64_t{OriginalXenosGammaComponentMask(
+              call.observed_shader_constants->pixel_fetch[slot][0])}<<(slot*4u);
   }
   if(pass.original_direct_xdk_runtime) {
     std::vector<VerifiedEorSampler> bindings;

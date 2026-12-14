@@ -35,7 +35,7 @@ class DiligentAotShaderModules final {
   // Failure never creates fallback, magenta or placeholder shaders.
   Diligent::IShader* GetOrCreate(const aot::ShaderBank& bank,
                                 const aot::Digest& original_source_sha256,
-                                aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,bool rect_nonpolygonal=false,
+                                aot::Stage stage,uint64_t xenos_gamma_component_mask=0,bool rect_nonpolygonal=false,
                                 bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None,
                                 uint8_t original_render_target_gamma_mask=0);
   // Immutable GPU PSOs may be shared by exact shader-module and graphics
@@ -48,7 +48,7 @@ class DiligentAotShaderModules final {
   Diligent::IShader* GetPositionOnlyRectGeometry();
   Diligent::IShader* GetRectGeometry(std::span<const rectlist::SmoothVarying> signature);
   FloatRegisterAbi GetFloatRegisterAbi(const aot::ShaderBank& bank,
-      const aot::Digest& digest,aot::Stage stage,uint16_t xbox_cube_gamma_mask=0,
+      const aot::Digest& digest,aot::Stage stage,uint64_t xenos_gamma_component_mask=0,
       bool rect_nonpolygonal=false,bool rect_perspective_disabled=false,Depth20e4Mode depth20e4=Depth20e4Mode::None,
       uint8_t original_render_target_gamma_mask=0);
   // Immediately before CommitShaderResources, rename the stage's dynamic

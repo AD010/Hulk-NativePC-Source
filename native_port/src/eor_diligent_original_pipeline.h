@@ -95,7 +95,8 @@ struct VerifiedOriginalGraphicsPass {
   // The scalar AOT PS contains the original alpha-kill lowering. The
   // caller must bind the current reference and enable flag per Draw.
   bool original_scalar_alpha_test_verified=false;
-  uint16_t original_xbox_cube_gamma_mask=0;
+  // Four-bit source-component gamma masks packed consecutively for 16 texture slots.
+  uint64_t original_xenos_gamma_component_mask=0;
   // Xenos RB_COLOR_INFO format 1: apply forward PWL gamma to this PS output location.
   uint8_t original_render_target_gamma_mask=0;
   bool original_runtime_draw_verified=false;

@@ -1,8 +1,8 @@
 #pragma once
 #include "eor_spirv_literal_string.h"
 #include <initializer_list>
-// Post-filter Xenos piecewise gamma conversion for every sampled component
-// selected by the source fetch sign state, including W/alpha.
+// Post-filter Xenos piecewise gamma conversion for exactly the sampled source
+// components whose independent TextureSign fields request PWL conversion.
 // The original bank remains immutable. No texture re-encoding or sRGB approximation.
 #include <bit>
 #include <cmath>
@@ -37,12 +37,12 @@ inline float OriginalXenosGammaToLinearReference(float gamma) noexcept {
   linear+=std::trunc(linear*(segment.multiplier/1024.0f));
   return linear/1023.0f;
 }
-inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> src,uint16_t mask) {
-  if(!mask)return {src.begin(),src.end()};
+inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> src,uint64_t gamma_components_per_slot) {
+  if(!gamma_components_per_slot)return {src.begin(),src.end()};
   auto fail=[](){throw std::invalid_argument("Unsupported original RGB gamma SPIR-V ABI");};
   if(src.size()<5 || src[0]!=0x07230203u || !src[3] || src[3]>0x1000000u)fail();
   std::map<uint32_t,uint32_t> cubes,loads,sampled,extracted_images,vector_types;
-  uint32_t fp=0,boolean=0,glsl=0;size_t function=0,memory_model=0;uint16_t declared=0,handled=0;
+  uint32_t fp=0,boolean=0,glsl=0;size_t function=0,memory_model=0;uint16_t declared=0;uint64_t handled=0;
   for(size_t i=5;i<src.size();) {
     const uint32_t n=src[i]>>16,op=src[i]&65535u;if(!n || n>src.size()-i)fail();
     auto w=src.subspan(i,n);
@@ -71,7 +71,13 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     else if(op==100 && n==4)extracted_images[w[2]]=w[3];
     i+=n;
   }
-  if(!fp || !function || !memory_model || memory_model>=function || (mask&~declared))fail();
+  uint16_t requested_slots=0;
+  for(unsigned slot=0;slot<16u;++slot) {
+    if(((gamma_components_per_slot>>(slot*4u))&0x0fu)!=0u)
+      requested_slots=static_cast<uint16_t>(requested_slots|(1u<<slot));
+  }
+  if(!fp || !function || !memory_model || memory_model>=function ||
+     (requested_slots&static_cast<uint16_t>(~declared)))fail();
   // A simple texture-only fragment shader may not already contain a
   // Boolean type or GLSL extended-instruction import. Gamma lowering
   // owns these new declarations; do not reject otherwise valid UI/world
@@ -87,7 +93,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
   auto select=[&](uint32_t cond,uint32_t a,uint32_t b){uint32_t id=next++;emit(169,{fp,id,cond,a,b});return id;};
   for(size_t i=function;i<src.size();) {
     const auto n=src[i]>>16,op=src[i]&65535u;auto w=src.subspan(i,n);i+=n;
-    bool gamma=false;uint32_t slot=0;
+    bool gamma=false;uint32_t slot=0;uint8_t component_mask=0;
     // An OpImageQueryLod (105) returns LOD, not sampled colors. It is
     // used by the original getCompTexLOD adapter and needs no RGB decode.
     // Track direct image reads too: do not silently ignore an unsupported
@@ -98,12 +104,14 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
       if(const auto s=sampled.find(image);s!=sampled.end())image=s->second;
       if(const auto l=loads.find(image);l!=loads.end()) {
         if(const auto c=cubes.find(l->second);c!=cubes.end()) {
-          slot=c->second;gamma=(mask&(1u<<slot))!=0;
+          slot=c->second;
+          component_mask=static_cast<uint8_t>((gamma_components_per_slot>>(slot*4u))&0x0fu);
+          gamma=component_mask!=0u;
         }
       }
     }
     if(!gamma){out.insert(out.end(),w.begin(),w.end());continue;}
-    handled|=uint16_t(1u<<slot);
+    handled|=uint64_t{component_mask}<<(slot*4u);
     if(op==105) {
       if(n!=5 || !sampled.contains(w[3]))fail();
       out.insert(out.end(),w.begin(),w.end());continue;
@@ -112,10 +120,15 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     const uint32_t raw=next++,type=w[1],original=w[2];
     auto start=out.size();out.insert(out.end(),w.begin(),w.end());out[start+2]=raw;
     uint32_t components[4]{};
-    for(unsigned c=0;c<4;++c){const uint32_t val=next++;emit(81,{fp,val,raw,c});
-      // Xenos TFETCH TextureSign is per component. Xenia's source-verified
-      // translator applies PWL to every used component, including W/alpha;
-      // preserving encoded alpha here changes particle and decal coverage.
+    for(unsigned c=0;c<4;++c) {
+      const uint32_t val=next++;
+      emit(81,{fp,val,raw,c});
+      // The sign applies to the source data channel before any later shader
+      // swizzle. Preserve unsigned/signed/biased channels byte-for-byte here.
+      if(!(component_mask&(1u<<c))) {
+        components[c]=val;
+        continue;
+      }
       uint32_t clamp=next++;emit(12,{fp,clamp,glsl,43,val,zero,one});
       const auto x=binary(133,fp,clamp,c255);
       // Xenos selects the higher segment at the exact 64/96/192 byte
@@ -131,7 +144,7 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     }
     emit(80,{type,original,components[0],components[1],components[2],components[3]});
   }
-  if(handled!=mask)fail();
+  if(handled!=gamma_components_per_slot)fail();
   out[3]=next;
   return out;
 }
