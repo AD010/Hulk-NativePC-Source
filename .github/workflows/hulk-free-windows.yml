@@ -160,6 +160,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC menu regression failed.' }
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
+          $xexModeTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_xex_runtime_mode_test.cpp'
+          $xexModeTestExe = Join-Path $env:RUNNER_TEMP 'eor-xex-runtime-mode-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -I $nativePortInclude $xexModeTestSource -o $xexModeTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEX/EoR capture-mode regression did not compile.' }
+          & $xexModeTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEX/EoR capture-mode exception rollback regression failed.' }
+          Write-Host '[HULK/XEX-EOR-MODE] rejected and throwing guest captures restore the exact prior renderer mode.'
           python xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEX USA EoR source-owner scope regression failed.' }
           $startupTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_startup_test.cpp'
