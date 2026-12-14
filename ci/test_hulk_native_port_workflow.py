@@ -192,9 +192,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         setup = cmake.split("if(HULK_EOR_EMBEDDED_GUEST_SYNC)", 1)[1].split(
             "# Native Vulkan renderer integration", 1)[0]
         self.assertIn("elseif(HULK_EOR_ONLY)\n    # ReX remains only", setup)
-        self.assertIn("rexglue_setup_target(incredible_hulk)", setup)
-        self.assertNotIn("rexglue_setup_target(incredible_hulk GPU_PLUGINS xenos)",
-                         setup.split("elseif(HULK_EOR_ONLY)", 1)[1])
+        eor_only_setup = setup.split("elseif(HULK_EOR_ONLY)", 1)[1].split("\nelse()\n", 1)[0]
+        self.assertIn("rexglue_setup_target(incredible_hulk)", eor_only_setup)
+        self.assertNotIn("GPU_PLUGINS xenos", eor_only_setup)
         self.assertIn('if(NOT HULK_EOR_ONLY)\n    target_include_directories(incredible_hulk PRIVATE', cmake)
         standalone = cmake.split("if(HULK_NATIVE_EOR_VULKAN_ONLY)", 1)[1].split(
             "if(HULK_NATIVE_CORE_ONLY)", 1)[0]
