@@ -88,7 +88,7 @@ endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_shader_sdk.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE shader_test_status)
     if(NOT shader_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk native shader SDK regression failed")
@@ -103,56 +103,56 @@ endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_blend_sdk.py" --sdk "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE blend_test_status)
     if(NOT blend_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk native blend equation regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_d3d12_query_segments.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE query_segment_test_status)
     if(NOT query_segment_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk D3D12 query segmentation regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_query_lifetime.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE vulkan_lifetime_test_status)
     if(NOT vulkan_lifetime_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk Vulkan query/retirement regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_uniforms.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE vulkan_uniform_test_status)
     if(NOT vulkan_uniform_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk Vulkan native constant binding regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_streams.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE vulkan_stream_test_status)
     if(NOT vulkan_stream_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk Vulkan native vertex stream ownership regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_upload.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE vulkan_upload_test_status)
     if(NOT vulkan_upload_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk Vulkan native upload ownership regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_recording.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE vulkan_recording_test_status)
     if(NOT vulkan_recording_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk Vulkan recording regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_vulkan_wsi.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE vulkan_wsi_test_status)
     if(NOT vulkan_wsi_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk Vulkan WSI acquire regression failed")
@@ -200,14 +200,14 @@ endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE save_test_status)
     if(NOT save_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk native save transaction regression failed")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_stage.py" "${SDK}"
-        --compiler "${CMAKE_CXX_COMPILER}"
+        --compiler clang++
         RESULT_VARIABLE save_stage_test_status)
     if(NOT save_stage_test_status EQUAL 0)
         message(FATAL_ERROR "Hulk native stage lifetime regression failed")
