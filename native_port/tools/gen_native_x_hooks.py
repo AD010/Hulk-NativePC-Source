@@ -642,7 +642,7 @@ generated = h + '\n'.join(
                 if addr in SOURCE_EOR_MATERIAL_METHODS
                 else ('HULK_EOR_SHADER_TRACE_HOOK('+addr+')'
                       if addr in SOURCE_EOR_SHADER_METHODS
-                      else 'HULK_NATIVE_X_HOOK('+addr+','+str(i)+')'))))
+                      else 'HULK_NATIVE_X_HOOK('+addr+','+str(i)+')')))))
     for i,addr in enumerate(a)) + '\n'
 generated += ''.join('HULK_EOR_NOTIFICATION_UPDATE_HOOK('+addr+')\n' for addr in notification_update_hooks)
 generated += '#if defined(HULK_EOR_ONLY)\n'
