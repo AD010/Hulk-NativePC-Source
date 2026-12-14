@@ -7,9 +7,11 @@
 
 #include "eor_xdk_draw_capture.h"
 #include "eor_usa_material_textures.h"
+#include "eor_engine_geometry_submission.h"
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace hulk::eor::xdk {
 
@@ -20,5 +22,7 @@ inline thread_local uint32_t g_source_shader_rejected_nesting=0;
 inline thread_local UsaAppliedMaterial g_applied_item_material{};
 inline thread_local OriginalObservedPassHistory g_source_pass_history;
 inline thread_local OriginalObservedMaterialHistory g_source_material_history;
+inline thread_local std::optional<native::EngineGeometryEntry> g_engine_geometry_entry;
+inline thread_local uint8_t* g_engine_geometry_base=nullptr;
 
 } // namespace hulk::eor::xdk
