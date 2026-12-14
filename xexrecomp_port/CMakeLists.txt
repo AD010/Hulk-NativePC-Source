@@ -334,6 +334,8 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         set_target_properties(${_target} PROPERTIES
             CXX_STANDARD 20
             CXX_STANDARD_REQUIRED ON)
+        target_include_directories(${_target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
         if(MSVC)
             target_compile_options(${_target} PRIVATE /UNDEBUG)
         else()
