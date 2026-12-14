@@ -17,6 +17,53 @@ void EmitSpirv(std::vector<uint32_t>& words,uint16_t opcode,
   words.push_back((uint32_t(operands.size()+1u)<<16u)|opcode);
   words.insert(words.end(),operands.begin(),operands.end());
 }
+std::vector<uint32_t> MinimalGammaTextureShader() {
+  std::vector<uint32_t> words{0x07230203u,0x00010000u,0u,32u,0u};
+  EmitSpirv(words,17u,{1u});                         // Shader capability.
+  EmitSpirv(words,14u,{0u,1u});                     // Logical GLSL450.
+  words.push_back((6u<<16u)|15u);                  // Fragment entry point.
+  words.push_back(4u);words.push_back(17u);         // Fragment, main ID.
+  words.push_back(0x6e69616du);words.push_back(0u);// "main".
+  words.push_back(11u);                             // Output interface.
+  EmitSpirv(words,16u,{17u,7u});                   // OriginUpperLeft.
+  EmitSpirv(words,71u,{11u,30u,0u});               // Output Location 0.
+  EmitSpirv(words,71u,{12u,34u,0u});               // Image DescriptorSet 0.
+  EmitSpirv(words,71u,{12u,33u,0u});               // Image Binding 0.
+  EmitSpirv(words,71u,{13u,34u,0u});               // Sampler DescriptorSet 0.
+  EmitSpirv(words,71u,{13u,33u,1u});               // Sampler Binding 1.
+  // Exact scalar resource name consumed by LowerOriginalCubeGamma.
+  words.push_back((4u<<16u)|5u);words.push_back(12u);
+  words.push_back(0x6b6c7548u); // "Hulk".
+  words.push_back(0x65747875u); // "utex".
+  words.push_back(0x5f643265u); // "e2d_".
+  words.push_back(0x0030735fu); // "s0\0".
+  EmitSpirv(words,19u,{1u});                        // void.
+  EmitSpirv(words,22u,{2u,32u});                  // float.
+  EmitSpirv(words,23u,{3u,2u,2u});                // float2.
+  EmitSpirv(words,23u,{4u,2u,4u});                // float4.
+  EmitSpirv(words,25u,{5u,2u,1u,0u,0u,0u,1u,0u}); // sampled 2D image.
+  EmitSpirv(words,26u,{6u});                       // sampler.
+  EmitSpirv(words,27u,{7u,5u});                    // sampled image.
+  EmitSpirv(words,32u,{8u,0u,5u});                // UniformConstant image*.
+  EmitSpirv(words,32u,{9u,0u,6u});                // UniformConstant sampler*.
+  EmitSpirv(words,32u,{10u,3u,4u});               // Output float4*.
+  EmitSpirv(words,33u,{14u,1u});                  // void().
+  EmitSpirv(words,59u,{10u,11u,3u});              // output variable.
+  EmitSpirv(words,59u,{8u,12u,0u});               // image variable.
+  EmitSpirv(words,59u,{9u,13u,0u});               // sampler variable.
+  EmitSpirv(words,43u,{2u,15u,std::bit_cast<uint32_t>(0.5f)});
+  EmitSpirv(words,44u,{3u,16u,15u,15u});          // UV=(0.5,0.5).
+  EmitSpirv(words,54u,{1u,17u,0u,14u});           // main.
+  EmitSpirv(words,248u,{18u});                     // label.
+  EmitSpirv(words,61u,{5u,19u,12u});              // load image.
+  EmitSpirv(words,61u,{6u,20u,13u});              // load sampler.
+  EmitSpirv(words,86u,{7u,21u,19u,20u});          // OpSampledImage.
+  EmitSpirv(words,87u,{4u,22u,21u,16u});          // OpImageSampleImplicitLod.
+  EmitSpirv(words,62u,{11u,22u});                 // store full RGBA.
+  EmitSpirv(words,253u,{});                       // return.
+  EmitSpirv(words,56u,{});                        // function end.
+  return words;
+}
 std::vector<uint32_t> MinimalGammaTargetShader() {
   std::vector<uint32_t> words{0x07230203u,0x00010000u,0u,14u,0u};
   EmitSpirv(words,17u,{1u});                         // Shader capability
@@ -45,6 +92,31 @@ std::vector<uint32_t> MinimalGammaTargetShader() {
 }
 
 int main() {
+  // A live Xenos gamma TFETCH applies PWL conversion to every requested
+  // component, not merely RGB. This fixture uses the exact scalar 2D binding
+  // name and a full RGBA sample so W/alpha cannot be silently left encoded.
+  const gamma_texture=MinimalGammaTextureShader();
+  const lowered_texture=hulk::eor::aot::LowerOriginalCubeGamma(gamma_texture,1u);
+  uint32_t sampled_raw=0u,raw_alpha=0u,lowered_alpha=0u;
+  uint32_t sample_clamps=0u,sample_truncs=0u,sample_compares=0u;
+  for(size_t i=5;i<lowered_texture.size();) {
+    const uint32_t count=lowered_texture[i]>>16u,op=lowered_texture[i]&65535u;
+    assert(count && count<=lowered_texture.size()-i);
+    if(op==87u && count==5u)sampled_raw=lowered_texture[i+2u];
+    else if(op==81u && count==5u && lowered_texture[i+4u]==3u &&
+            lowered_texture[i+3u]==sampled_raw)raw_alpha=lowered_texture[i+2u];
+    else if(op==12u && count>=6u) {
+      if(lowered_texture[i+4u]==43u)++sample_clamps;
+      if(lowered_texture[i+4u]==3u)++sample_truncs;
+    } else if(op==190u)++sample_compares;
+    else if(op==80u && count==7u && lowered_texture[i+1u]==4u)
+      lowered_alpha=lowered_texture[i+6u];
+    i+=count;
+  }
+  assert(sampled_raw && raw_alpha && lowered_alpha);
+  assert(lowered_alpha!=raw_alpha);
+  assert(sample_clamps==4u && sample_truncs==4u && sample_compares==12u);
+
   // A format-1 source is Resolve-encoded into PWL RGBA8. Only a live gamma
   // TFETCH (sign 0xFE) requests inverse PWL conversion. Non-gamma and depth
   // Resolve paths retain the existing unsigned linear contract.
