@@ -258,10 +258,9 @@ def diagnostics(log):
         index += 1
 
     if not any(not item.startswith("Build tool:") for item in records):
-            # Ninja sometimes emits only "subcommand failed" on stderr although
+        # Ninja sometimes emits only "subcommand failed" on stderr although
         # the useful clang-cl/LINK line is present in the private combined log.
-        # Add a small sanitized failure tail so errors remain actionable even if
-        # a compiler changes its diagnostic prefix.
+        # Add a small sanitized failure tail when structured diagnostics miss it.
         failure_lines = []
         seen_failure_lines = set()
         for line in lines:
