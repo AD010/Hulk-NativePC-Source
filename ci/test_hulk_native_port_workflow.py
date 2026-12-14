@@ -216,5 +216,22 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)
 
 
+
+    def test_runtime_texture_capture_reports_failures_for_every_verified_admission_path(self):
+        bridge = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        admission = bridge.split("const bool capture_authorized=", 1)[1].split(";", 1)[0]
+        for proof in (
+            "kind==Kind::EndVertices",
+            "frontend_quad",
+            "raw_wrapper_verified",
+            "engine_indexed",
+            "live_texture_header_verified",
+        ):
+            self.assertIn(proof, admission)
+        self.assertIn("if(capture_authorized && runtime_object", bridge)
+        self.assertIn("if(capture_authorized && !admitted)", bridge)
+        self.assertIn("authorized={} header={} engine_indexed={} raw_wrapper={} frontend_quad={} immediate={}", bridge)
+        self.assertNotIn("if(live_texture_header_verified && !admitted)", bridge)
+
 if __name__ == "__main__":
     unittest.main()
