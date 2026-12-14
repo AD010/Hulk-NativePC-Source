@@ -50,6 +50,16 @@ configure_file("src/sdk/hulk_eor_guest_bridge.h"
     "${SDK}/runtime/xdk/hulk_eor_guest_bridge.h" COPYONLY)
 configure_file("src/sdk/hulk_eor_guest_bridge.cpp"
     "${SDK}/runtime/xdk/hulk_eor_guest_bridge.cpp" COPYONLY)
+# This host bridge uses try/catch to keep callback lifetime and shutdown failures
+# contained. Keep exception support local to this translation unit; generated PPC
+# code remains built with the upstream runtime flags.
+if(MSVC)
+    set_source_files_properties("${SDK}/runtime/xdk/hulk_eor_guest_bridge.cpp"
+        PROPERTIES COMPILE_OPTIONS "/EHsc")
+else()
+    set_source_files_properties("${SDK}/runtime/xdk/hulk_eor_guest_bridge.cpp"
+        PROPERTIES COMPILE_OPTIONS "-fexceptions")
+endif()
 # Reuse the same verified USA watchdog as the active EoR port.
 configure_file("../native_port/src/eor_native_gpu_watchdog.h"
     "${SDK}/runtime/xdk/eor_native_gpu_watchdog.h" COPYONLY)
@@ -350,6 +360,13 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
             target_compile_options(${_target} PRIVATE /UNDEBUG)
         else()
             target_compile_options(${_target} PRIVATE -UNDEBUG)
+        endif()
+        if(_test STREQUAL "eor_guest_bridge_state_test")
+            if(MSVC)
+                target_compile_options(${_target} PRIVATE /EHsc)
+            else()
+                target_compile_options(${_target} PRIVATE -fexceptions)
+            endif()
         endif()
         if(_test STREQUAL "event_test" OR
            _test STREQUAL "eor_guest_bridge_state_test")
