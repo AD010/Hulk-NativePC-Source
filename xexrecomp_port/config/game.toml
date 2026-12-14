@@ -33,6 +33,153 @@ D3DQuery_Release = 0x828821A0
 
 [data]
 
+# Force the exact original USA EoR source owners into generated PPC so the
+# host wrappers can call their unmodified __imp__ bodies. These are not
+# guesses or XDK API aliases: addresses are paired with the source-proven
+# shader/item vtable inventories in native_port/src/eor_xdk_draw_capture.h.
+# The 82667648/826676C0 draw owners also require the pinned original mesh
+# routine bytes in eor_original_item_draw_owner.h.
+[[function]]
+at = 0x826432F0
+
+[[function]]
+at = 0x82651978
+
+[[function]]
+at = 0x82652420
+
+[[function]]
+at = 0x82652B60
+
+[[function]]
+at = 0x8265B420
+
+[[function]]
+at = 0x82662780
+
+[[function]]
+at = 0x82665288
+
+[[function]]
+at = 0x82665500
+
+[[function]]
+at = 0x82668D50
+
+[[function]]
+at = 0x82669630
+
+[[function]]
+at = 0x8266A0C0
+
+[[function]]
+at = 0x8266C668
+
+[[function]]
+at = 0x8266CC28
+
+[[function]]
+at = 0x8266D6D0
+
+[[function]]
+at = 0x8266DDD0
+
+[[function]]
+at = 0x8266E520
+
+[[function]]
+at = 0x8266EB88
+
+[[function]]
+at = 0x8266F198
+
+[[function]]
+at = 0x8266FEF8
+
+[[function]]
+at = 0x82670738
+
+[[function]]
+at = 0x8263DCD0
+
+[[function]]
+at = 0x82642370
+
+[[function]]
+at = 0x82662108
+
+[[function]]
+at = 0x82663270
+
+[[function]]
+at = 0x82663AA8
+
+[[function]]
+at = 0x82663EF8
+
+[[function]]
+at = 0x82664338
+
+[[function]]
+at = 0x82664630
+
+[[function]]
+at = 0x82664EE0
+
+[[function]]
+at = 0x82664F88
+
+[[function]]
+at = 0x82665160
+
+[[function]]
+at = 0x826656C8
+
+[[function]]
+at = 0x82665988
+
+[[function]]
+at = 0x82666090
+
+[[function]]
+at = 0x826664F8
+
+[[function]]
+at = 0x82666808
+
+[[function]]
+at = 0x82666C70
+
+[[function]]
+at = 0x826672D0
+
+[[function]]
+at = 0x8266B218
+
+[[function]]
+at = 0x8266B588
+
+[[function]]
+at = 0x8266B8B8
+
+[[function]]
+at = 0x8266C8D0
+
+[[function]]
+at = 0x82667648
+
+[[function]]
+at = 0x826676C0
+
+[[function]]
+at = 0x8268BF98
+
+[[function]]
+at = 0x825F84C0
+
+[[function]]
+at = 0x825F8A50
+
 # Source-matched equivalents of the existing USA TU1 codegen patches.
 # Use the original epilogue for the regional rejection; do not return
 # from the middle of a PPC stack frame.
