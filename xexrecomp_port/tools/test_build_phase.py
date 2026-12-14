@@ -216,6 +216,31 @@ class DiligentClangClPolicyTests(unittest.TestCase):
         self.assertIn("target_compile_options(Diligent-Win32Platform PRIVATE /EHsc)", cmake)
         self.assertIn("target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)", cmake)
 
+    def test_clang_cl_enables_exceptions_on_standalone_spirv_targets(self):
+        root = Path(__file__).resolve().parents[2]
+        cmake = (root / "xexrecomp_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        native_subdir = cmake.index(
+            'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"'
+        )
+        bridge_target = cmake.index("add_library(hulk_xex_eor_bridge STATIC", native_subdir)
+        exception_targets = (
+            "SPIRV-Tools-static",
+            "SPIRV-Tools-opt",
+            "spirv-cross-core",
+            "spirv-cross-glsl",
+            "Diligent-ShaderTools",
+        )
+        for target in exception_targets:
+            self.assertIn(target, cmake[native_subdir:bridge_target])
+        self.assertIn(
+            "target_compile_options(${_target} PRIVATE /EHsc)",
+            cmake[native_subdir:bridge_target],
+        )
+        self.assertIn(
+            'if(NOT TARGET spirv-cross-core)',
+            cmake[native_subdir:bridge_target],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

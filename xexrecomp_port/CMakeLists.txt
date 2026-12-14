@@ -363,6 +363,26 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         target_compile_options(Diligent-BuildSettings INTERFACE /EHsc)
         target_compile_options(Diligent-Win32Platform PRIVATE /EHsc)
         target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)
+
+        # SPIRV-Tools and SPIRV-Cross are separate third-party projects. They
+        # do not consume Diligent-BuildSettings, and clang-cl's default is
+        # still -fno-exceptions for their objects. Their headers and sources
+        # explicitly throw (spirv_common.hpp, spirv_parser.cpp,
+        # spirv_cross.cpp); enable synchronous C++ exceptions on the exact
+        # static libraries linked by the Vulkan shader pipeline.
+        foreach(_target IN ITEMS
+            SPIRV-Tools-static
+            SPIRV-Tools-opt
+            spirv-cross-core
+            spirv-cross-glsl
+            Diligent-ShaderTools)
+            if(TARGET ${_target})
+                target_compile_options(${_target} PRIVATE /EHsc)
+            endif()
+        endforeach()
+        if(NOT TARGET spirv-cross-core)
+            message(FATAL_ERROR "Pinned DiligentCore Vulkan requires spirv-cross-core")
+        endif()
     endif()
     add_library(hulk_xex_eor_bridge STATIC
         ../native_port/src/eor_xdk_hook_bridge.cpp
