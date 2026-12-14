@@ -342,8 +342,16 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     endif()
     set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL "" FORCE)
     set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${HULK_XEX_DILIGENT_SOURCE_DIR}" CACHE PATH "" FORCE)
+    set(HULK_NATIVE_AVX2 ON CACHE BOOL
+        "Use AVX2 only for the Diligent Vulkan graphics engine" FORCE)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
+    # Diligent BasicPlatform uses throw in its filesystem/debug sources.
+    # The standalone XEXRecomp runtime turns exceptions off for generated
+    # PPC code, so enable them only on this native dependency target.
+    if(MSVC)
+        target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)
+    endif()
     add_library(hulk_xex_eor_bridge STATIC
         ../native_port/src/eor_xdk_hook_bridge.cpp
         ../native_port/src/eor_xex_host_bridge.cpp
