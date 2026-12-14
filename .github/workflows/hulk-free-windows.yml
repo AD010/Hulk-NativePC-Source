@@ -405,7 +405,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $log = Join-Path $env:RUNNER_TEMP 'hulk-native-port-private.log'
           $gameRoot = Join-Path $env:GITHUB_WORKSPACE 'native_port/game'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative *> $log
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative -Avx2 *> $log
           $rc = $LASTEXITCODE
           New-Item -ItemType Directory -Force -Path native_port/out | Out-Null
           if (Test-Path -LiteralPath $log -PathType Leaf) {

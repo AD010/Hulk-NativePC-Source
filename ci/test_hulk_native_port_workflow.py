@@ -43,11 +43,23 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_existing_application_builder_is_invoked(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", text)
+        self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative -Avx2", text)
         self.assertIn("native_port/out/HULK_NATIVE_PC_TEST", text)
         self.assertIn("incredible_hulk.exe", text)
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         self.assertNotIn("HulkXexNative.exe", job)
+
+    def test_private_nativepc_release_uses_scoped_diligent_avx2(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        audit = (ROOT / "ci/audit_hulk_cpu_baseline.py").read_text(encoding="utf-8")
+        self.assertIn("-EorNative -Avx2", workflow)
+        self.assertIn("option(HULK_NATIVE_AVX2", cmake)
+        self.assertIn("target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE /arch:AVX2)", cmake)
+        self.assertIn("target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -mavx2)", cmake)
+        self.assertIn("--allow-diligent-avx2", build)
+        self.assertIn("/diligent-core/", audit)
 
     def test_runtime_texture_compile_regression_is_in_preflight(self):
         text = WORKFLOW.read_text(encoding="utf-8")
