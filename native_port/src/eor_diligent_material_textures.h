@@ -51,7 +51,7 @@ void PrepareOriginalResolvedPixelSampler(Diligent::IRenderDevice* device,
     Diligent::IShaderResourceBinding* bindings,uint32_t slot,
     const std::array<uint32_t,6>& fetch,bool force_point,
     uint32_t source_width,uint32_t source_height,bool fp16,bool depth24=false,bool float24=false,
-    OriginalSamplerCache* sampler_cache=nullptr);
+    bool xbox_gamma_lowered=false,OriginalSamplerCache* sampler_cache=nullptr);
 // Resolve all shader variables before mutating the binding. Never invent
 // variable names, register numbers, or bind a fallback/magenta texture.
 // An empty list is valid only when the calling shader uses no textures;

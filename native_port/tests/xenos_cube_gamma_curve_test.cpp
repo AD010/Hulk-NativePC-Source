@@ -1,4 +1,5 @@
 #include "../src/eor_spirv_cube_gamma.h"
+#include "../src/eor_original_resolved_gamma.h"
 #include "../src/eor_original_scalar_fetch_signs.h"
 #include "../src/eor_native_xenos_gamma_present.h"
 #include "../src/eor_xenos_gamma_target_caps.h"
@@ -44,6 +45,19 @@ std::vector<uint32_t> MinimalGammaTargetShader() {
 }
 
 int main() {
+  // A format-1 source is Resolve-encoded into PWL RGBA8. Only a live gamma
+  // TFETCH (sign 0xFE) requests inverse PWL conversion. Non-gamma and depth
+  // Resolve paths retain the existing unsigned linear contract.
+  using hulk::eor::gpu::OriginalResolvedFetchUsesPwlGamma;
+  using hulk::eor::gpu::OriginalResolvedFetchColorSpaceSupported;
+  assert(OriginalResolvedFetchColorSpaceSupported(false,0x00000002u));
+  assert(!OriginalResolvedFetchColorSpaceSupported(false,0x000000FEu));
+  assert(OriginalResolvedFetchColorSpaceSupported(true,0x00000002u));
+  assert(OriginalResolvedFetchColorSpaceSupported(true,0x000000FEu));
+  assert(!OriginalResolvedFetchUsesPwlGamma(false,0x000000FEu));
+  assert(OriginalResolvedFetchUsesPwlGamma(true,0x000000FEu));
+  assert(!OriginalResolvedFetchUsesPwlGamma(true,0x00000002u));
+
   // Physical-device capability selection must independently require blending,
   // sampled usage, combined image usage support and each actual MSAA count.
   using hulk::eor::gpu::XenosGammaTargetCapabilities;

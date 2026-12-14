@@ -1781,14 +1781,18 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
           if(image->dimension!=1u || !s.format.original_graph.HasResolve(id.original_resolved_guest_object) ||
              item.draw.guest_vs_matrices->original_texture_guest_objects[image->slot]!=id.original_resolved_guest_object)
             return false;
-          if(!draw_srb_cache_hit)
+          if(!draw_srb_cache_hit) {
+            const bool gamma_lowered=
+                (s.material_lookup.at(key)->pipeline.original_xbox_cube_gamma_mask&bit)!=0u;
             PrepareOriginalResolvedPixelSampler(s.device,binding,image->slot,captured.pixel_fetch[image->slot],
                 (controls->point_slots&bit)!=0,
                 s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).width,
                 s.format.original_graph.SourceExtent(id.original_resolved_guest_object,s.frame.original_guest).height,
                 s.format.original_graph.ColorFormat(id.original_resolved_guest_object,s.format.color)==NativeColorFormat::Rgba16Float,
-                  s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
-                  s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),&s.sampler_cache);
+                s.format.original_graph.HasDepthResolve(id.original_resolved_guest_object),
+                s.format.original_graph.HasFloat24DepthResolve(id.original_resolved_guest_object),
+                gamma_lowered,&s.sampler_cache);
+          }
         } else {
           if(!texture.uploaded ||
              texture.uploaded->original_runtime_texture_guest_object!=id.original_runtime_texture_guest_object ||

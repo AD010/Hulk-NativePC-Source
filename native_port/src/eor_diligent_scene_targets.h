@@ -267,6 +267,19 @@ struct OriginalNativeTargetGraph {
     const auto it=color_resolve_sources.find(dest);
     return it!=color_resolve_sources.end() && it->second.contains(src);
   }
+  // Format-1 color Resolves are PWL-encoded to RGBA8 on output. Permit
+  // inverse gamma only when every recorded source owner is a real format-1 target.
+  bool HasGammaColorResolve(uint32_t dest) const noexcept {
+    if(!HasResolve(dest) || HasDepthResolve(dest) ||
+       ColorFormat(dest,NativeColorFormat::Unknown)!=NativeColorFormat::Rgba8)
+      return false;
+    const auto it=color_resolve_sources.find(dest);
+    if(it==color_resolve_sources.end() || it->second.empty())return false;
+    return std::all_of(it->second.begin(),it->second.end(),[this](uint32_t source) {
+      return HasColor(source) &&
+          ColorFormat(source,NativeColorFormat::Unknown)==NativeColorFormat::GammaRgba16Unorm;
+    });
+  }
   bool HasFinalColorResolveSource(uint32_t dest,uint32_t src) const noexcept {
     return src && dest && dest==front_buffer && src==final_color && HasColor(src);
   }

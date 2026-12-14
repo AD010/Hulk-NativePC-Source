@@ -1,4 +1,5 @@
 #pragma once
+#include "eor_original_resolved_gamma.h"
 // Runtime producer for the scalar Hulk AOT ABI. No original game bytes are
 // included here. Each accepted material is proved by the original live XDK
 // Draw, its ShaderContainer hashes, exact archive geometry and texture owner.
@@ -439,7 +440,10 @@ inline std::vector<VerifiedNativeMaterialImage> OriginalScalarImages(
       throw std::invalid_argument("Unsupported original scalar color space");
     const auto guest=call.observed_vs_matrices->original_texture_guest_objects[slot->slot];
     if(scene.original_graph.HasResolve(guest)) {
-      if(slot->dimension!=1u || signs!=2u)throw std::invalid_argument("Original resolved image must be unsigned linear 2D");
+      const bool gamma_resolve=scene.original_graph.HasGammaColorResolve(guest);
+      if(slot->dimension!=1u ||
+         !OriginalResolvedFetchColorSpaceSupported(gamma_resolve,fetch[0]))
+        throw std::invalid_argument("Original resolved image format and live TFETCH sign disagree");
       VerifiedEorSampler binding{model,surface,call.observed_live_eor_effect_pass->effect_hash,
         call.observed_live_eor_effect_pass->pass_index,0u,slot->slot,OriginalSamplerStage::Pixel,
         image.exact_variable_name,true,true,true,guest};
@@ -603,7 +607,6 @@ inline ProducedWorldMaterial ProduceOriginalWorldMaterial(
   for(const auto& image:out.material.original_images) {
     const auto slot=image.original_binding.original_fetch_register;
     if(image.original_binding.stage==OriginalSamplerStage::Pixel &&
-       !image.original_binding.original_resolved_guest_object &&
        (call.observed_shader_constants->pixel_fetch[slot][0]&1023u)==254u)
       pass.original_xbox_cube_gamma_mask|=uint16_t(1u<<slot);
   }
@@ -1025,7 +1028,6 @@ inline ProducedRuntimeMaterial ProduceOriginalRuntimeMaterial(
     image.original_binding.original_runtime_material=true;
     const auto slot=image.original_binding.original_fetch_register;
     if(image.original_binding.stage==OriginalSamplerStage::Pixel &&
-       !image.original_binding.original_resolved_guest_object &&
        (call.observed_shader_constants->pixel_fetch[slot][0]&1023u)==254u)
       pass.original_xbox_cube_gamma_mask|=uint16_t(1u<<slot);
   }
