@@ -176,6 +176,32 @@ int main() {
   RememberOriginalParticleTextureOwners(64u,particles,Read,&particle);
   assert(!particles.Find(900u,Read,&particle) && particles.Find(804u,Read,&particle));
 
+  // Particle2 may publish the active ERTexture wrapper while its original
+  // parameter setter executes. The pre-call observation must remain inert
+  // when the wrapper is not yet present; the post-call observation must
+  // learn only the exact asset -> wrapper -> live XDK object that appeared.
+  {
+    Memory p;
+    constexpr uint32_t particle_data=64u,asset=256u,wrapper=512u;
+    constexpr uint32_t bound=0xf4142000u,hash=0x13579bdfu;
+    Write(p,particle_data,0x8206b458u);
+    Write(p,particle_data+60u,asset); // EParticleShaderData2 slot 0
+    Write(p,asset,0x82070CB8u);
+    Write(p,asset+12u,hash);
+    OriginalTextureOwnerCache cache;
+    RememberOriginalParticleTextureOwners(particle_data,cache,Read,&p);
+    assert(!cache.Find(bound,Read,&p));
+    // The authentic 82640930 -> 825F6D58 call-through publishes this
+    // wrapper/resource pair; repeat the same source read after call-through.
+    Write(p,asset+20u,wrapper);
+    Write(p,wrapper+24u,bound);
+    RememberOriginalParticleTextureOwners(particle_data,cache,Read,&p);
+    assert((cache.Find(bound,Read,&p)==
+        OriginalTextureOwner{asset,wrapper,bound,hash}));
+    Write(p,wrapper+24u,bound+4u);
+    assert(!cache.Find(bound,Read,&p));
+  }
+
   // Actual Particle2 Draw slot 1 bound address from run350. The asset
   // records and resource hashes are synthetic regression fixtures.
   {
