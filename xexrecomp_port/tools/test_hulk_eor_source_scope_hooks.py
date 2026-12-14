@@ -98,7 +98,7 @@ def main():
     for symbol in (
         "g_source_shader_method_stack", "g_source_shader_method_depth",
         "g_source_shader_rejected_nesting", "g_applied_item_material",
-        "g_source_pass_history", "g_source_material_history",
+        "g_source_pass_history", "g_source_material_history", "g_last_source_pass",
         "g_engine_geometry_entry", "g_engine_geometry_base",
     ):
         if "inline thread_local" not in state or symbol not in state:
