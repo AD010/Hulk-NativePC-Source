@@ -684,12 +684,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($tool in @('clang-cl','clang','cmake','ninja','git','python')) {
+          foreach ($tool in @('clang-cl','clang++','clang','cmake','ninja','git','python')) {
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing XEXRecomp tool: $tool" }
           }
           cmake --version
           ninja --version
           clang-cl --version
+          clang++ --version
       - name: Download and authenticate original USA XEX privately
         shell: pwsh
         env:
