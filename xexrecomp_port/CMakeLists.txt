@@ -353,6 +353,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # gets exception support; generated PPC and HulkXexNative keep their own
     # upstream exception policy because they do not consume this interface.
     if(MSVC)
+        if(NOT TARGET Diligent-BuildSettings OR NOT TARGET Diligent-Common)
+            message(FATAL_ERROR "Pinned DiligentCore exception-policy targets are unavailable")
+        endif()
         target_compile_options(Diligent-BuildSettings INTERFACE /EHsc)
         target_compile_options(Diligent-Win32Platform PRIVATE /EHsc)
         target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)

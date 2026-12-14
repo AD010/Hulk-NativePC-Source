@@ -212,6 +212,7 @@ class DiligentClangClPolicyTests(unittest.TestCase):
         bridge_target = cmake.index("add_library(hulk_xex_eor_bridge STATIC", native_subdir)
         self.assertLess(native_subdir, exception_policy)
         self.assertLess(exception_policy, bridge_target)
+        self.assertIn("if(NOT TARGET Diligent-BuildSettings OR NOT TARGET Diligent-Common)", cmake)
         self.assertIn("target_compile_options(Diligent-Win32Platform PRIVATE /EHsc)", cmake)
         self.assertIn("target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)", cmake)
 
