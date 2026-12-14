@@ -96,8 +96,8 @@ int main() {
   // A live Xenos gamma TFETCH applies PWL conversion to every requested
   // component, not merely RGB. This fixture uses the exact scalar 2D binding
   // name and a full RGBA sample so W/alpha cannot be silently left encoded.
-  const gamma_texture=MinimalGammaTextureShader();
-  const lowered_texture=hulk::eor::aot::LowerOriginalCubeGamma(gamma_texture,1u);
+  const auto gamma_texture=MinimalGammaTextureShader();
+  const auto lowered_texture=hulk::eor::aot::LowerOriginalCubeGamma(gamma_texture,1u);
   uint32_t sampled_raw=0u,raw_alpha=0u,lowered_alpha=0u;
   uint32_t sample_clamps=0u,sample_truncs=0u,sample_compares=0u;
   for(size_t i=5;i<lowered_texture.size();) {
