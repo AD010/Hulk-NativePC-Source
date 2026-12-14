@@ -199,5 +199,22 @@ class DiligentClangClPolicyTests(unittest.TestCase):
         self.assertIn("target_compile_options(Diligent-Common PRIVATE /arch:AVX2)", cmake)
 
 
+    def test_clang_cl_enables_exceptions_on_diligentcore_only(self):
+        root = Path(__file__).resolve().parents[2]
+        cmake = (root / "xexrecomp_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        native_subdir = cmake.index(
+            'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"'
+        )
+        exception_policy = cmake.index(
+            "target_compile_options(Diligent-BuildSettings INTERFACE /EHsc)",
+            native_subdir,
+        )
+        bridge_target = cmake.index("add_library(hulk_xex_eor_bridge STATIC", native_subdir)
+        self.assertLess(native_subdir, exception_policy)
+        self.assertLess(exception_policy, bridge_target)
+        self.assertIn("target_compile_options(Diligent-Win32Platform PRIVATE /EHsc)", cmake)
+        self.assertIn("target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)", cmake)
+
+
 if __name__ == "__main__":
     unittest.main()

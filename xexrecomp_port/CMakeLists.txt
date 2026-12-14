@@ -346,11 +346,14 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         "Use AVX2 only for the Diligent Vulkan graphics engine" FORCE)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
-    # Diligent's Win32 platform sources use throw/try in their filesystem
-    # and debug implementations. The standalone XEXRecomp runtime turns
-    # exceptions off for generated PPC code, so enable them only for this
-    # native Windows dependency target.
+    # Diligent-Common (including Array2DTools.cpp) and the Vulkan engine
+    # instantiate Diligent::ThrowIf<true>, which contains std::runtime_error.
+    # clang-cl disables C++ exceptions by default. Apply /EHsc through the
+    # Diligent-only interface target so every dependent DiligentCore module
+    # gets exception support; generated PPC and HulkXexNative keep their own
+    # upstream exception policy because they do not consume this interface.
     if(MSVC)
+        target_compile_options(Diligent-BuildSettings INTERFACE /EHsc)
         target_compile_options(Diligent-Win32Platform PRIVATE /EHsc)
         target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)
     endif()
