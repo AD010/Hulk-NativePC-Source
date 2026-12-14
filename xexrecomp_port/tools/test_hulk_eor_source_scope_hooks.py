@@ -107,7 +107,7 @@ def main():
         fail("legacy NativePC producer is not using the shared TLS state")
     for symbol in ("g_source_shader_method_stack", "g_source_shader_method_depth",
                    "g_source_shader_rejected_nesting", "g_applied_item_material",
-                   "g_source_pass_history", "g_source_material_history",
+                   "g_source_pass_history", "g_source_material_history", "g_last_source_pass",
                    "g_engine_geometry_entry", "g_engine_geometry_base"):
         if re.search(rf"\bthread_local\b[^;\n]*\b{symbol}\b", legacy):
             fail(f"legacy file still owns a duplicate TLS instance: {symbol}")
